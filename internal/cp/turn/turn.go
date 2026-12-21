@@ -14,10 +14,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/ratelimit"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -52,6 +55,24 @@ type Minter struct {
 	now        func() time.Time
 	perUser    *ratelimit.Window
 	perMachine *ratelimit.Window
+
+	mu     sync.Mutex
+	issued map[issueKey]issued
+}
+
+// A credential names only its expiry and the user's pool handle, so a new one per connection gave
+// nothing a reused one does not: coturn's quota and the meter key on the handle, and no credential
+// can be withdrawn before its expiry. Reuse never extends a credential's life. The machine is in the
+// key so an engine is only ever given what was handed out for its own machine: another machine's
+// owner cannot read from a shared expiry when this user connected elsewhere.
+type issueKey struct {
+	user, machine string
+	pool          Pool
+}
+
+type issued struct {
+	server  wire.ICEServer
+	expires time.Time
 }
 
 func New(cfg Config, now func() time.Time) *Minter {
@@ -59,7 +80,26 @@ func New(cfg Config, now func() time.Time) *Minter {
 		now = time.Now
 	}
 	return &Minter{cfg: cfg, now: now,
-		perUser: ratelimit.New(MintsPerUser, MintWindow), perMachine: ratelimit.New(MintsPerMachine, MintWindow)}
+		perUser: ratelimit.New(MintsPerUser, MintWindow), perMachine: ratelimit.New(MintsPerMachine, MintWindow),
+		issued: map[issueKey]issued{}}
+}
+
+// coturn checks the expiry only when an allocation starts, so a credential handed out must outlast
+// the longest wait before either end allocates: the handshake, which ends the attempt either way.
+// Half the lifetime is kept as well, so a short TTL still leaves room for a slow end.
+func (m *Minter) reuseFloor() time.Duration {
+	return max(m.cfg.TTL/2, protocol.HandshakeDeadline)
+}
+
+// Minted counts the user's new credentials in the pool within the current MintWindow.
+func (m *Minter) Minted(userID string, pool Pool) int {
+	return m.perUser.Count(userID+"/"+string(pool), m.now())
+}
+
+// LimitedFor is how long until a mint refused with ErrLimited could pass.
+func (m *Minter) LimitedFor(userID, machineID string, pool Pool) time.Duration {
+	now := m.now()
+	return max(m.perUser.FreeIn(userID+"/"+string(pool), now), m.perMachine.FreeIn(machineID, now))
 }
 
 func (m *Minter) RelayAvailable() bool {
@@ -96,11 +136,27 @@ func (m *Minter) ICEServers(userID, machineID string, pool Pool) ([]wire.ICEServ
 		return out, nil
 	}
 	now := m.now()
+	key := issueKey{user: userID, machine: machineID, pool: pool}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.issued[key]; ok && c.expires.Sub(now) >= m.reuseFloor() {
+		return append(out, wire.ICEServer{URLs: slices.Clone(c.server.URLs), Username: c.server.Username,
+			Credential: c.server.Credential}), nil
+	}
+	// Only a new credential is counted: the limits bound how many exist, not how often one is handed out.
 	if !m.perUser.Allow(userID+"/"+string(pool), now) || !m.perMachine.Allow(machineID, now) {
 		return nil, ErrLimited
 	}
-	user := fmt.Sprintf("%d:%s", now.Add(m.cfg.TTL).Unix(), PoolHandle(m.cfg.Secret, userID, pool))
-	return append(out, wire.ICEServer{URLs: relay, Username: user, Credential: Credential(m.cfg.Secret, user)}), nil
+	expires := now.Add(m.cfg.TTL)
+	user := fmt.Sprintf("%d:%s", expires.Unix(), PoolHandle(m.cfg.Secret, userID, pool))
+	server := wire.ICEServer{URLs: relay, Username: user, Credential: Credential(m.cfg.Secret, user)}
+	for k, c := range m.issued {
+		if !c.expires.After(now) {
+			delete(m.issued, k)
+		}
+	}
+	m.issued[key] = issued{server: server, expires: time.Unix(expires.Unix(), 0)}
+	return append(out, server), nil
 }
 
 func (m *Minter) STUN() []wire.ICEServer {

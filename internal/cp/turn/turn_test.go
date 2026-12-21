@@ -195,12 +195,12 @@ func TestMintLimitPerPool(t *testing.T) {
 	for _, c := range []struct{ spent, other turn.Pool }{{turn.Shared, turn.Own}, {turn.Own, turn.Shared}} {
 		m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute}, nil)
 		for i := 0; i < turn.MintsPerUser; i++ {
-			// Across machines, so only the per-user limit is reached.
-			if _, err := m.ICEServers(alice, "m_"+strconv.Itoa(i%3), c.spent); err != nil {
+			// A machine each, so every one is a new credential and only the per-user limit is reached.
+			if _, err := m.ICEServers(alice, "m_"+strconv.Itoa(i), c.spent); err != nil {
 				t.Fatalf("%s mint %d: %v", c.spent, i, err)
 			}
 		}
-		if _, err := m.ICEServers(alice, "m_9", c.spent); err != turn.ErrLimited {
+		if _, err := m.ICEServers(alice, "m_new", c.spent); err != turn.ErrLimited {
 			t.Fatalf("over the %s pool's mint limit: %v", c.spent, err)
 		}
 		if _, err := m.ICEServers(alice, "m_9", c.other); err != nil {
@@ -208,6 +208,112 @@ func TestMintLimitPerPool(t *testing.T) {
 		}
 		if _, err := m.ICEServers(bob, "m_9", c.spent); err != nil {
 			t.Fatalf("another user: %v", err)
+		}
+	}
+}
+
+func relayEntry(t *testing.T, m *turn.Minter, user, machine string, pool turn.Pool) (username, credential string) {
+	t.Helper()
+	ice, err := m.ICEServers(user, machine, pool)
+	if err != nil {
+		t.Fatalf("%s on %s (%s): %v", user, machine, pool, err)
+	}
+	for _, s := range ice {
+		if s.Username != "" {
+			return s.Username, s.Credential
+		}
+	}
+	t.Fatalf("no TURN entry in %+v", ice)
+	return "", ""
+}
+
+// A dozen panes after a laptop wake: each pane's connection fails six restart rounds, 5 s apart,
+// then the dashboard reconnects it three times; a second wake follows within the same window.
+// Minted once per connection and round that is 240 credentials, past the ceiling of 90.
+func TestADozenPanesStayFarUnderTheCeiling(t *testing.T) {
+	for _, ttl := range []time.Duration{time.Minute, 10 * time.Minute} {
+		start := time.Unix(1_800_000_000, 0)
+		now := start
+		m := turn.New(turn.Config{URLs: []string{"stun:t:3478", "turn:t:3478?transport=udp"}, Secret: secret, TTL: ttl},
+			func() time.Time { return now })
+		handed := 0
+		for _, wake := range []time.Duration{0, 4 * time.Minute} {
+			now = start.Add(wake)
+			for round := 0; round < 1+6+3; round++ {
+				for pane := 0; pane < 12; pane++ {
+					relayEntry(t, m, alice, "m_laptop", turn.Own)
+					handed++
+				}
+				now = now.Add(5 * time.Second)
+			}
+		}
+		got := m.Minted(alice, turn.Own)
+		if handed != 240 || got > 6 {
+			t.Fatalf("ttl %s: %d credentials handed out took %d mints, want at most 6 (ceiling %d)", ttl, handed, got,
+				turn.MintsPerUser)
+		}
+	}
+}
+
+// coturn checks the expiry when an allocation starts: a credential with too little left could
+// fail a slow end, so one near its expiry is replaced, and reuse never moves an expiry.
+func TestACredentialNearExpiryIsReplaced(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	now := start
+	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute},
+		func() time.Time { return now })
+	first, cred := relayEntry(t, m, alice, "m_one", turn.Own)
+	now = start.Add(30 * time.Second)
+	if u, c := relayEntry(t, m, alice, "m_one", turn.Own); u != first || c != cred {
+		t.Fatalf("30 s of 60 left: got %q, want %q handed out again", u, first)
+	}
+	now = start.Add(31 * time.Second)
+	second, _ := relayEntry(t, m, alice, "m_one", turn.Own)
+	if second == first {
+		t.Fatalf("29 s of 60 left: %q handed out again", first)
+	}
+	exp, _ := strconv.ParseInt(strings.SplitN(second, ":", 2)[0], 10, 64)
+	if exp != now.Add(time.Minute).Unix() {
+		t.Fatalf("the new credential expires at %d, want %d", exp, now.Add(time.Minute).Unix())
+	}
+	if n := m.Minted(alice, turn.Own); n != 2 {
+		t.Fatalf("%d mints counted, want 2", n)
+	}
+	for i := 0; i < 200; i++ {
+		now = start.Add(31*time.Second + time.Duration(i)*700*time.Millisecond)
+		u, _ := relayEntry(t, m, alice, "m_one", turn.Own)
+		exp, _ := strconv.ParseInt(strings.SplitN(u, ":", 2)[0], 10, 64)
+		if left := time.Unix(exp, 0).Sub(now); left < 30*time.Second || left > time.Minute {
+			t.Fatalf("at +%s a credential with %s left", now.Sub(start), left)
+		}
+	}
+}
+
+// Reuse is per user, pool and machine: two users, a guest's shared pool and the owner's own, or one
+// user's connections to two owners' machines never get one credential.
+func TestReuseNeverCrossesUsersPoolsOrMachines(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: 10 * time.Minute},
+		func() time.Time { return now })
+	seen := map[string]string{}
+	for _, c := range []struct {
+		user, machine string
+		pool          turn.Pool
+	}{{alice, "m_one", turn.Own}, {bob, "m_one", turn.Own}, {bob, "m_one", turn.Shared},
+		{alice, "m_one", turn.Shared}, {bob, "m_two", turn.Shared}} {
+		// A second apart: two mints in one second for one handle are one username, as they always were.
+		now = now.Add(time.Second)
+		name := c.user + "/" + c.machine + "/" + string(c.pool)
+		u, cred := relayEntry(t, m, c.user, c.machine, c.pool)
+		if o, ok := seen[cred]; ok {
+			t.Fatalf("%s and %s were handed one credential", o, name)
+		}
+		seen[cred] = name
+		if again, _ := relayEntry(t, m, c.user, c.machine, c.pool); again != u {
+			t.Fatalf("%s: %q then %q", name, u, again)
+		}
+		if _, h, _ := strings.Cut(u, ":"); h != turn.PoolHandle(secret, c.user, c.pool) {
+			t.Fatalf("%s: handle %q", name, h)
 		}
 	}
 }

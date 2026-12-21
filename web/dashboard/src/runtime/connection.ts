@@ -92,6 +92,9 @@ const FREE_AGAIN_MS = 250;
 // is not this page's own burst, and nobody is told anything by a pane that waits for ever.
 export const LIMITED_MAX_MS = 120_000;
 export const LIMITED_TEXT = 'Too many connections are starting; try again in a few minutes.';
+// The control plane said how long until it may answer (the relay credential limit): the pane waits
+// that long and asks again, spending no reconnect on a limit that cannot clear sooner.
+export const MINT_WAIT_TEXT = 'Too many connections at once; waiting to reconnect.';
 
 export interface ConnSnapshot {
   status: ConnStatus;
@@ -336,6 +339,7 @@ export class ResourceConnection {
   private freeTimer: ReturnType<typeof setTimeout> | null = null;
   private turn: Turn | null = null;
   private limitedSince: number | null = null;
+  private waitTimer: ReturnType<typeof setTimeout> | null = null;
   // The queue was charged for the permit request about to be made.
   private charged = false;
   private readonly offEvents: () => void;
@@ -665,6 +669,7 @@ export class ResourceConnection {
       return;
     }
     this.leaveQueue();
+    this.stopWaitTimer();
     const charged = this.charged;
     this.charged = false;
     const id = this.d.resource.ref.id;
@@ -768,6 +773,20 @@ export class ResourceConnection {
       }
       // Charged for a request that issued no permit: given back.
       if (charged && e instanceof ProblemError && e.problem.code === 'rate_limited') this.d.queue?.uncharge();
+      if (e instanceof ProblemError && e.problem.code === 'rate_limited' && (e.retryAfter ?? 0) > 0) {
+        // No permit was issued: nothing taken for it is spent.
+        if (turn) this.d.queue?.refund(this.key);
+        if (isReconnect && !retry) this.d.limiter.refund(this.key);
+        this.stopWaiting();
+        this.limitedSince = null;
+        this.set({ status: 'connecting', path: null, detail: MINT_WAIT_TEXT });
+        const ms = (e.retryAfter ?? 0) * 1000 * (1 + 0.2 * Math.random());
+        this.waitTimer = setTimeout(() => {
+          this.waitTimer = null;
+          if (gen === this.generation && !this.closed) void this.connect(isReconnect, false, retry, turn);
+        }, ms);
+        return;
+      }
       if (
         turn &&
         this.d.queue !== undefined &&
@@ -1316,6 +1335,11 @@ export class ResourceConnection {
     }
   }
 
+  private stopWaitTimer(): void {
+    if (this.waitTimer !== null) clearTimeout(this.waitTimer);
+    this.waitTimer = null;
+  }
+
   private stopWaiting(): void {
     const l = this.lost;
     if (l === null) return;
@@ -1578,6 +1602,7 @@ export class ResourceConnection {
 
   close(reason: 'user' | 'signout' = 'user'): void {
     this.closed = true;
+    this.stopWaitTimer();
     if (this.hintTimer !== null) clearTimeout(this.hintTimer);
     this.hintTimer = null;
     if (this.freeTimer !== null) clearTimeout(this.freeTimer);
