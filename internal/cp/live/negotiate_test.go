@@ -11,23 +11,19 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Every hello lists 1, so with a v1-only control plane "none" is reached
-// only by a future engine that drops 1.
+// The same list whether or not the deployment shares: a connection needs the newest version.
 func TestNegotiate(t *testing.T) {
 	t.Parallel()
 	if v, ok := negotiate(SupportedProto, []int{1}); !ok || v != 1 {
 		t.Fatal(v, ok)
 	}
-	if v, ok := negotiate(SupportedProto, []int{3, 1, 2}); !ok || v != 1 {
+	if v, ok := negotiate(SupportedProto, []int{3, 1, 2}); !ok || v != 3 {
 		t.Fatal(v, ok)
 	}
-	if _, ok := negotiate(SupportedProto, []int{2, 3}); ok {
+	if _, ok := negotiate(SupportedProto, []int{wire.MaxVersion + 1}); ok {
 		t.Fatal("no common version accepted")
 	}
-	if v, ok := negotiate(SharingProto, []int{1, 2}); !ok || v != 2 {
-		t.Fatal(v, ok)
-	}
-	if v, ok := negotiate(SharingProto, []int{1}); !ok || v != 1 {
+	if v, ok := negotiate(SupportedProto, []int{1, 2, 3, 4, 5, 6, 7, 8}); !ok || v != wire.VersionDeviceProof {
 		t.Fatal(v, ok)
 	}
 }

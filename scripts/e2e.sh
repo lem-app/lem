@@ -41,7 +41,7 @@ say() { printf '==> %s\n' "$*"; }
 # Measured seconds per test or spec, to deal shards by; an unlisted one counts 60.
 PROBE_SECONDS="TestSharingApps=332 TestSharing=316 TestApp=180 TestRelayQuotaPerUser=77 TestBehindNAT=44 TestControlChannelBlipKeepsTheTerminal=31 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestRelayAllowanceCut=4 TestControlChannelCannotBeTakenOver=4 TestTerminalSurvivesEngineRestart=3 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0 TestBundleTLS=0"
 PROBE_SECONDS_samesite="TestSharing=314 TestApp=184 TestRelayQuotaPerUser=77 TestBehindNAT=43 TestControlChannelBlipKeepsTheTerminal=16 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestControlChannelCannotBeTakenOver=4 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestTerminalSurvivesEngineRestart=2 TestSharingApps=2 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAllowanceCut=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTLS=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0"
-SPEC_SECONDS="own-tabs=417 baseline=195 long=115 hostile=100 sharing-apps=94 relay=79 signout=49 nat=46 frame-site=44 sharing=43 mobile=42 workspace=33 admin=16 restart=11 signin=7 signup=4 own-tabs:548=125 own-tabs:441=51 own-tabs:582=51 own-tabs:391=48 own-tabs:643=42 own-tabs:300=18 own-tabs:324=17 own-tabs:603=16 own-tabs:181=13 own-tabs:224=13 own-tabs:356=13 own-tabs:271=12 own-tabs:721=0"
+SPEC_SECONDS="own-tabs=417 baseline=195 long=115 hostile=100 sharing-apps=94 relay=79 signout=49 nat=46 frame-site=44 sharing=43 mobile=42 workspace=33 admin=16 restart=11 signin=7 signup=4 own-tabs:581=125 own-tabs:474=51 own-tabs:687=42 own-tabs:356=17 own-tabs:766=14 own-tabs:206=13 own-tabs:254=13 own-tabs:388=13 own-tabs:301=0 own-tabs:331=0 own-tabs:423=0 own-tabs:616=0 own-tabs:638=0"
 SPEC_SECONDS_firefox="baseline=193 own-tabs=133 long=119 hostile=106 relay=88 signout=64 sharing-apps=56 nat=52 frame-site=50 workspace=31 signin=14 restart=12 signup=9"
 SPEC_SECONDS_webkit="baseline=217 hostile=136 relay=95 signout=72 sharing-apps=60 frame-site=53 nat=52 workspace=41 long=24 restart=16 signin=14 signup=9 own-tabs=0"
 SPEC_SECONDS_samesite="hostile=99 signout=47 frame-site=45 own-tabs=8 sharing-apps=8"
@@ -278,6 +278,23 @@ serve_requests() {
           say "asked: $action"
           if "${COMPOSE[@]}" logs --no-color --timestamps control meter 2>&1 |
             "${COMPOSE[@]}" exec -T dns sh -c 'cat >/logs/control-meter.log.tmp && mv /logs/control-meter.log.tmp /logs/control-meter.log'; then
+            res=ok
+          else res="failed"; fi ;;
+        "approve "[abc]" "*)
+          # The machine runs the line a signed-in page's Link this machine dialog shows; that
+          # page answers while it waits. With a key, only that browser's (--expect-key); without,
+          # the bare line as a person pastes it, which asks nothing either.
+          say "asked: ${action%% lem1_*} lem1_..."
+          read -r _ m key token <<<"$action"
+          if [ -z "$token" ]; then token=$key key=""; fi
+          if [[ (-z $key || $key =~ ^[A-Za-z0-9_-]{43}$) && $token =~ ^lem1_[A-Za-z0-9_-]{43}$ ]] &&
+            "${COMPOSE[@]}" exec -T "$m-engine" sh -c 'timeout 150 lem approve ${1:+--expect-key "$1"} "$2" >>"/logs/$3-approve.log" 2>&1' \
+              sh "$key" "$token" "$m"; then res=ok; else res="failed"; fi ;;
+        "status "[abc])
+          # What `lem status` says on the machine, into the logs volume.
+          say "asked: $action"
+          m="${action#status }"
+          if "${COMPOSE[@]}" exec -T "$m-engine" sh -c 'lem status >"/logs/$1-status.log.tmp" 2>&1; mv "/logs/$1-status.log.tmp" "/logs/$1-status.log"' sh "$m"; then
             res=ok
           else res="failed"; fi ;;
         "reenrol b-engine")

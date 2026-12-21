@@ -15,7 +15,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-func appSharingCP(cp *fakeCP) { cp.helloAckProto = wire.VersionAppSharing }
+func appSharingCP(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }
 
 func (h *harness) shareApp(life time.Duration) {
 	h.res.setShare(protocol.Share{ID: shareID, Subject: guestSub, Resource: protocol.Ref{Kind: protocol.KindApp, ID: appA},
@@ -41,7 +41,7 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
-	if fmt.Sprint(hello.Proto) != "[1 2 3 4 5 6 7]" {
+	if fmt.Sprint(hello.Proto) != "[1 2 3 4 5 6 7 8]" {
 		t.Fatalf("hello.proto %v", hello.Proto)
 	}
 	h.shareApp(time.Hour)
@@ -58,10 +58,6 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 		if s == "established" || s == "offer" {
 			t.Fatalf("an app guest on a v3 session got %q", s)
 		}
-	}
-	owner := h3.establish(browserOpts{res: appA})
-	if status, _, body := owner.get(1, "/hello"); status != 200 || body != "hello /hello" {
-		t.Fatalf("the owner at v3: %d %q", status, body)
 	}
 }
 

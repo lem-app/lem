@@ -155,3 +155,12 @@ func (d *Dir) Remove(name string) error {
 	}
 	return nil
 }
+
+func statFile(path string) (os.FileInfo, error) { return os.Lstat(path) }
+
+func inode(fi os.FileInfo) uint64 {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return uint64(st.Ino)
+	}
+	return 0
+}

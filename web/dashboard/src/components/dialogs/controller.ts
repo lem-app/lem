@@ -12,6 +12,12 @@ export type DialogRequest =
   | { kind: 'resource'; machineId: string; ref: ResourceRef }
   | { kind: 'rename'; machineId: string; ref: ResourceRef }
   | { kind: 'rename-machine'; machineId: string }
+  // Linking a machine to this browser; machineId: the one whose panes wait for it.
+  | { kind: 'link-machine'; machineId?: string }
+  // This browser, on the account's roster, shows a link that adds another browser.
+  | { kind: 'add-browser' }
+  // This browser takes such a link; machineId: the one whose panes wait for it.
+  | { kind: 'join-browser'; machineId?: string }
   // keys: its frame had the keys by D's give when the press opened it; they go back to it as the
   // dialog closes, unless it was struck since.
   | { kind: 'connection'; tabId: string; keys?: { struck: number } }

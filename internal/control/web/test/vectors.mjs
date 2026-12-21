@@ -83,6 +83,8 @@ export async function computeOutputs({ identity: f, permits: p }) {
             keyVersion: x.key_version,
             permitHash: bytesField(x.permit_hash),
             hostFingerprint: bytesField(x.host_fingerprint),
+            rosterSeq: x.roster_seq,
+            rosterHead: bytesField(x.roster_head),
         }))));
     }
     for (const c of f.ed25519.public_key) put('public_key', c.id, await check(() => lp.isStrictPoint(unhex(c.pub_hex))));
@@ -103,6 +105,8 @@ export async function computeOutputs({ identity: f, permits: p }) {
             hostKey: c.host_key,
             proof: c.proof,
             offerSdp: c.offer_sdp,
+            rosterSeq: c.roster_seq,
+            rosterHead: c.roster_head,
         }))));
     }
 

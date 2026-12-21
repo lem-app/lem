@@ -19,6 +19,9 @@ test('plant: steady', async () => {
   expect(1).toBe(1);
 });
 
+// Built with the image, with no fakes to learn machine keys from: these contexts pin nothing.
+ft.use({ pinned: false });
+
 // The suite's test fails a test whose page logged NotSettled, as the release build logs it;
 // another console error fails nothing.
 ft('plant: not settled', async ({ page }) => {

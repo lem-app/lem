@@ -111,10 +111,14 @@ test('a terminal and its machine renamed: the engine and the control plane keep 
     await mname.fill(`${MACHINES.a} renamed`);
     await mname.press('Enter');
     await expect(md).toBeHidden();
-    await expect(page.getByRole('heading', { name: `${MACHINES.a} renamed`, level: 1 })).toBeVisible();
+    // A machine this browser linked is headed by the name it gave itself at the link, which no
+    // server could change; the account's new name is shown beside it in the list.
     expect((await machines(page)).find((x) => x.machine_id === m)?.alias).toBe(`${MACHINES.a} renamed`);
+    await expect(page.getByRole('heading', { name: MACHINES.a, level: 1 })).toBeVisible();
+    await go(page, '/machines');
+    await expect(page.getByText(`${MACHINES.a} · ${MACHINES.a} renamed`)).toBeVisible();
     await go(page, '/workspace');
-    await expect(workspace(page).getByRole('button', { name: `${renamed} on ${MACHINES.a} renamed`, exact: true })).toBeVisible();
+    await expect(workspace(page).getByRole('button', { name: `${renamed} on ${MACHINES.a}`, exact: true })).toBeVisible();
     // The control plane must refuse a taken name itself, not only the dialog.
     const taken = await page.request.post(`${D}/v1/machines/${m}/rename`, { headers, data: { alias: ` ${MACHINES.b} ` } });
     expect(taken.status()).toBe(409);

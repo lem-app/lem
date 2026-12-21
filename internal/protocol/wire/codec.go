@@ -38,7 +38,10 @@ const (
 	VersionUpdate = 6
 	// agent_view: whether the owner's account has the agent view.
 	VersionAgentView = 7
-	MaxVersion       = VersionAgentView
+	// The device proof on connection.answer. An engine admits no connection without it, so a
+	// session below this version carries none.
+	VersionDeviceProof = 8
+	MaxVersion         = VersionDeviceProof
 )
 
 const (
@@ -99,7 +102,7 @@ func init() {
 		v    any
 	}{
 		{"connection.open", ConnectionOpen{}}, {"connection.offer", ConnectionOffer{}},
-		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
+		{"connection.answer", BrowserConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
 		{"connection.error", BrowserConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"connection.client_error", ConnectionClientError{}},
 		{"operation.result", BrowserOperationResult{}}, {"heartbeat", Heartbeat{}},
@@ -118,6 +121,9 @@ func init() {
 		{"enrollment.confirm.request", EnrollmentConfirmRequest{}}, {"enrollment.confirm.response", EnrollmentConfirmResponse{}},
 		{"enrollment.lookup.request", EnrollmentLookupRequest{}}, {"enrollment.lookup.response", EnrollmentLookupResponse{}},
 		{"enrollment.approve.request", EnrollmentApproveRequest{}},
+		{"link.open.request", LinkOpenRequest{}}, {"link.hello.request", LinkHelloRequest{}},
+		{"link.hello.response", LinkHelloResponse{}}, {"link.reply.request", LinkReplyRequest{}},
+		{"link.reply.poll.request", LinkReplyPollRequest{}}, {"link.reply.response", LinkReplyResponse{}},
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
 		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
@@ -330,6 +336,13 @@ func (*EnrollmentConfirmResponse) UnmarshalJSON([]byte) error  { return ErrUseDe
 func (*EnrollmentLookupRequest) UnmarshalJSON([]byte) error    { return ErrUseDecode }
 func (*EnrollmentLookupResponse) UnmarshalJSON([]byte) error   { return ErrUseDecode }
 func (*EnrollmentApproveRequest) UnmarshalJSON([]byte) error   { return ErrUseDecode }
+func (*BrowserConnectionAnswer) UnmarshalJSON([]byte) error    { return ErrUseDecode }
+func (*LinkOpenRequest) UnmarshalJSON([]byte) error            { return ErrUseDecode }
+func (*LinkHelloRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*LinkHelloResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*LinkReplyRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*LinkReplyPollRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
+func (*LinkReplyResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*ConnectionCreateRequest) UnmarshalJSON([]byte) error    { return ErrUseDecode }
 func (*ConnectionCreateResponse) UnmarshalJSON([]byte) error   { return ErrUseDecode }
 func (*OperationCreateRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }

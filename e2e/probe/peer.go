@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
@@ -272,16 +273,17 @@ type ConnOpts struct {
 }
 
 type Conn struct {
-	s       *Signal
-	Machine string
-	CID     string
-	Permit  string
-	Created wire.ConnectionCreateResponse
-	PC      *webrtc.PeerConnection
-	dc      *webrtc.DataChannel
-	events  chan any
-	fp      protocol.Fingerprint // the frame's certificate, fp_B
-	fpH     protocol.Fingerprint // the host's, from the first offer
+	s        *Signal
+	Machine  string
+	Resource string
+	CID      string
+	Permit   string
+	Created  wire.ConnectionCreateResponse
+	PC       *webrtc.PeerConnection
+	dc       *webrtc.DataChannel
+	events   chan any
+	fp       protocol.Fingerprint // the frame's certificate, fp_B
+	fpH      protocol.Fingerprint // the host's, from the first offer
 
 	mu         sync.Mutex
 	remoteSet  bool
@@ -351,7 +353,7 @@ func (s *Signal) Connect(machineID, resource string, o ConnOpts) (*Conn, error) 
 	if st != http.StatusCreated {
 		return nil, &CreateError{Status: st, Code: p.Code, Limit: p.Limit}
 	}
-	return s.open(machineID, created, cert, fp, o)
+	return s.open(machineID, resource, created, cert, fp, o)
 }
 
 type CreateError struct {
@@ -364,9 +366,10 @@ func (e *CreateError) Error() string {
 }
 
 type Minted struct {
-	Created wire.ConnectionCreateResponse
-	cert    webrtc.Certificate
-	fp      protocol.Fingerprint
+	Created  wire.ConnectionCreateResponse
+	Resource string
+	cert     webrtc.Certificate
+	fp       protocol.Fingerprint
 }
 
 func (s *Signal) Mint(machineID, resource string, o ConnOpts) (*Minted, error) {
@@ -382,17 +385,17 @@ func (s *Signal) Mint(machineID, resource string, o ConnOpts) (*Minted, error) {
 	if st != http.StatusCreated {
 		return nil, &CreateError{Status: st, Code: p.Code, Limit: p.Limit}
 	}
-	return &Minted{Created: created, cert: cert, fp: fp}, nil
+	return &Minted{Created: created, Resource: resource, cert: cert, fp: fp}, nil
 }
 
 func (s *Signal) OpenMinted(machineID string, m *Minted, o ConnOpts) (*Conn, error) {
 	if o.Transport == "" {
 		o.Transport = "auto"
 	}
-	return s.open(machineID, m.Created, m.cert, m.fp, o)
+	return s.open(machineID, m.Resource, m.Created, m.cert, m.fp, o)
 }
 
-func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, cert webrtc.Certificate, fp protocol.Fingerprint, o ConnOpts) (*Conn, error) {
+func (s *Signal) open(machineID, resource string, created wire.ConnectionCreateResponse, cert webrtc.Certificate, fp protocol.Fingerprint, o ConnOpts) (*Conn, error) {
 	// As lem-frame.js: relay only gathers over UDP first, TCP and TLS only if
 	// UDP gives no relay candidate within wire.RelayFallbackAfter.
 	tiers := [][]wire.ICEServer{created.ICEServers}
@@ -401,7 +404,7 @@ func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, c
 			tiers = [][]wire.ICEServer{first, fallback}
 		}
 	}
-	c := &Conn{s: s, Machine: machineID, CID: created.CID, Permit: created.Permit, Created: created,
+	c := &Conn{s: s, Machine: machineID, Resource: resource, CID: created.CID, Permit: created.Permit, Created: created,
 		events: make(chan any, 16), closedCh: make(chan struct{}), streams: map[uint32]*Stream{}, nextID: 1,
 		ctrl: make(chan swsp.Frame, 64), dead: make(chan struct{}), fp: fp, holdICE: len(tiers) > 1}
 	s.b.T.Cleanup(c.Close)
@@ -547,7 +550,7 @@ func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, c
 	if got, err := protocol.ParseSDPFingerprint(answer.SDP); err != nil || !got.Equal(fp) {
 		return nil, errors.New("the answer does not carry fp_B")
 	}
-	if err := s.Send(&wire.ConnectionAnswer{Envelope: env(), CID: c.CID, SDP: answer.SDP}); err != nil {
+	if err := s.Send(c.proven(answer.SDP)); err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
@@ -623,15 +626,70 @@ func (c *Conn) signal() *Signal {
 	return c.s
 }
 
+// The machine keys this process pinned, by machine id: from the link ceremony (LinkMachine) or
+// the enroll phase's pins file (LoadPins).
+var (
+	pinMu sync.Mutex
+	pins  = map[string]protocol.MachineKeys{}
+)
+
+// Pin records a machine's key as a ceremony gave it.
+func Pin(k protocol.MachineKeys) {
+	pinMu.Lock()
+	defer pinMu.Unlock()
+	pins[k.MachineID] = k
+}
+
+// Against the pinned key only: the control plane names none.
 func (c *Conn) verifyOffer(offer *wire.ConnectionOffer) (protocol.Fingerprint, error) {
+	pinMu.Lock()
+	pin, ok := pins[c.Machine]
+	pinMu.Unlock()
+	if !ok {
+		return protocol.Fingerprint{}, fmt.Errorf("machine %s is not linked to the probe's browser key", c.Machine)
+	}
 	fpH, err := protocol.VerifyOffer(protocol.OfferCheck{
-		CPOrigin: c.signal().b.Top.CP, CID: c.CID, MachineID: c.Machine, KeyVersion: c.Created.HostKey.KeyVersion,
-		Permit: c.Permit, HostKey: c.Created.HostKey.Pub, Proof: offer.HP, OfferSDP: offer.SDP,
+		CPOrigin: c.signal().b.Top.CP, CID: c.CID, MachineID: c.Machine, KeyVersion: pin.KeyVersion,
+		Permit: c.Permit, HostKey: protocol.EncodeBase64URL(pin.Pub[:]), Proof: offer.HP, OfferSDP: offer.SDP,
+		RosterSeq: offer.RS, RosterHash: offer.RH,
 	})
 	if err != nil {
 		return protocol.Fingerprint{}, fmt.Errorf("host identity check failed: %w", err)
 	}
+	// As the page: a roster the offer carries is taken only when it ends at the head hp covers.
+	if len(offer.RC) > 0 {
+		raws := make([]json.RawMessage, len(offer.RC))
+		for i, e := range offer.RC {
+			raws[i] = json.RawMessage(e)
+		}
+		entries, err := protocol.ParseRoster(raws)
+		head, herr := protocol.DecodeBase64URL(offer.RH)
+		if err != nil || herr != nil || len(head) != 32 || offer.RS == nil || !protocol.ChainEndsAt(entries, *offer.RS, [32]byte(head)) {
+			return protocol.Fingerprint{}, fmt.Errorf("the offer's roster does not end at the head it signed")
+		}
+	}
 	return fpH, nil
+}
+
+// The answer with this browser's signature over the connection.
+func (c *Conn) proven(answerSDP string) *wire.BrowserConnectionAnswer {
+	pinMu.Lock()
+	pin := pins[c.Machine]
+	pinMu.Unlock()
+	act := protocol.ActTerminalAttach
+	if strings.HasPrefix(c.Resource, "app_") {
+		act = protocol.ActAppOpen
+	}
+	d := DeviceOf(c.signal().b.Sub)
+	ev := d.Sign(protocol.DeviceProof{
+		CPOrigin: c.signal().b.Top.CP, CID: c.CID, MachineID: c.Machine, KeyVersion: max(pin.KeyVersion, 1),
+		PermitHash: sha256.Sum256([]byte(c.Permit)), Resource: c.Resource, Action: act,
+		HostFingerprint: c.fpH, BrowserFingerprint: c.fp, Device: d.ID,
+		RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash,
+	})
+	return &wire.BrowserConnectionAnswer{Envelope: env(), CID: c.CID, SDP: answerSDP,
+		DK: protocol.EncodeBase64URL(ev.Device[:]), DP: protocol.EncodeBase64URL(ev.Signature),
+		RS: ev.RosterSeq, RH: protocol.EncodeBase64URL(ev.RosterHead[:])}
 }
 
 type RestartRefused struct{ Code string }
@@ -739,7 +797,7 @@ func (c *Conn) RestartWith(s2 *Signal, o RestartOpts) error {
 	if o.MangleAnswer != nil {
 		asdp = o.MangleAnswer(asdp)
 	}
-	if err := s2.Send(&wire.ConnectionAnswer{Envelope: env(), CID: c.CID, SDP: asdp}); err != nil {
+	if err := s2.Send(c.proven(asdp)); err != nil {
 		return err
 	}
 	if o.MangleAnswer != nil {

@@ -17,6 +17,9 @@ import {
 
 const I = 'AAAAAAAAAAAAAAAAAAAAAA';
 const C = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA';
+// 176 bytes: 235 characters, the last holding 4 bits.
+const D = `${'D'.repeat(234)}A`;
+const R = 'WyJhIl0';
 const at = (href: string) => {
   const u = new URL(href, 'https://tabcdefghijklmnopqrst.u.lem.test');
   return { pathname: u.pathname, search: u.search, hash: u.hash };
@@ -83,8 +86,51 @@ describe('the tab address', () => {
   it('reads the start and land pages only by their own members', () => {
     expect(readAddress(at(`/__lem/tab/start#w=${I}`))).toEqual({ kind: 'start', w: I });
     expect(readAddress(at('/__lem/tab/start'))).toEqual({ kind: 'start', w: null });
-    expect(readAddress(at(`/__lem/tab/land#i=${I}&c=${C}`))).toEqual({ kind: 'land', i: I, c: C });
-    expect(readAddress(at(`/__lem/tab/land#c=${C}&i=${I}`))).toEqual({ kind: 'land', i: I, c: C });
+    expect(readAddress(at(`/__lem/tab/land#i=${I}&c=${C}`))).toEqual({
+      kind: 'land',
+      i: I,
+      c: C,
+      grant: null,
+    });
+    expect(readAddress(at(`/__lem/tab/land#c=${C}&i=${I}`))).toEqual({
+      kind: 'land',
+      i: I,
+      c: C,
+      grant: null,
+    });
+  });
+
+  it("reads a land's grant only whole: d, r and m all, each well formed, or none", () => {
+    const ok = `#i=${I}&c=${C}&d=${D}&r=${R}&m=${C}`;
+    expect(readAddress(at(`/__lem/tab/land${ok}`))).toEqual({
+      kind: 'land',
+      i: I,
+      c: C,
+      grant: { d: D, r: R, m: C },
+    });
+    // The whole roster fits: the land's bound is far above the other pages'.
+    const long = 'A'.repeat(60_000);
+    expect(readAddress(at(`/__lem/tab/land#i=${I}&c=${C}&d=${D}&r=${long}&m=${C}`))).toMatchObject({
+      i: I,
+      grant: { r: long },
+    });
+    for (const h of [
+      `#i=${I}&c=${C}&d=${D}`,
+      `#i=${I}&c=${C}&d=${D}&r=${R}`,
+      `#i=${I}&c=${C}&r=${R}&m=${C}`,
+      `#i=${I}&c=${C}&d=${D.slice(1)}&r=${R}&m=${C}`,
+      `#i=${I}&c=${C}&d=${D}A&r=${R}&m=${C}`,
+      `#i=${I}&c=${C}&d=${D}&r=${R}&m=${C}x`,
+      `#i=${I}&c=${C}&d=${D}&r=a.b&m=${C}`,
+      `#i=${I}&c=${C}&d=${D}&r=&m=${C}`,
+      `#i=${I}&c=${C}&d=${D}&r=${R}&m=${C}&d=${D}`,
+      `#i=${I}&c=${C}&d=${D}&r=${'A'.repeat(65_536)}&m=${C}`,
+    ]) {
+      const l = readAddress(at(`/__lem/tab/land${h}`));
+      expect(l, h).toMatchObject({ kind: 'land', i: null, grant: null });
+      // Its code is still burnt.
+      expect(l, h).toMatchObject(h.length > 65_536 ? { c: null } : { c: C });
+    }
   });
 
   it('takes no malformed, doubled or extra fragment member', () => {
@@ -101,9 +147,19 @@ describe('the tab address', () => {
   });
 
   it('still finds a lone well-formed code in a fragment it refuses, to burn it', () => {
-    expect(readAddress(at(`/__lem/tab/land#i=short&c=${C}`))).toEqual({ kind: 'land', i: null, c: C });
-    expect(readAddress(at(`/__lem/tab/land#c=${C}`))).toEqual({ kind: 'land', i: null, c: C });
-    expect(readAddress(at(`/__lem/tab/land#c=${C}&c=${C}`))).toEqual({ kind: 'land', i: null, c: null });
+    expect(readAddress(at(`/__lem/tab/land#i=short&c=${C}`))).toEqual({
+      kind: 'land',
+      i: null,
+      c: C,
+      grant: null,
+    });
+    expect(readAddress(at(`/__lem/tab/land#c=${C}`))).toEqual({ kind: 'land', i: null, c: C, grant: null });
+    expect(readAddress(at(`/__lem/tab/land#c=${C}&c=${C}`))).toEqual({
+      kind: 'land',
+      i: null,
+      c: null,
+      grant: null,
+    });
   });
 
   it('reads a handed-over look on the start page only, with its w, and the address is / after', () => {
@@ -171,6 +227,7 @@ describe("an app tab's #at", () => {
       kind: 'land',
       i: null,
       c: C,
+      grant: null,
     });
   });
 

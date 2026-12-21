@@ -7,6 +7,7 @@
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { chromium, firefox, webkit, type Browser, type BrowserContext, type Frame, type Page, type Request } from '@playwright/test';
+import { seedContext } from '../lib/device.ts';
 import { test, expect } from '../lib/fixtures.ts';
 import {
   accountMenu,
@@ -127,11 +128,14 @@ test(`the app's cookie jar, IndexedDB and localStorage survive a reload (${LAYOU
 async function persistent(browserName: string, dir: string): Promise<BrowserContext> {
   const use = test.info().project.use;
   const type = browserName === 'firefox' ? firefox : browserName === 'webkit' ? webkit : chromium;
-  return type.launchPersistentContext(dir, {
+  const ctx = await type.launchPersistentContext(dir, {
     ...(use.launchOptions ?? {}),
     ignoreHTTPSErrors: use.ignoreHTTPSErrors ?? false,
     viewport: use.viewport ?? null,
   });
+  // A browser of its own, so it is made the run's one browser too (lib/device.ts).
+  await seedContext(ctx);
+  return ctx;
 }
 
 async function firstPage(ctx: BrowserContext): Promise<Page> {
@@ -267,6 +271,7 @@ test(`a frame ${CROSS_SITE ? 'cannot set' : 'can set'} a cookie the dashboard's 
 
 async function appWorksIn(b: Browser | BrowserContext, precondition: (f: Frame) => Promise<void>): Promise<void> {
   const ctx = 'newContext' in b ? await b.newContext(contextOptions()) : b;
+  await seedContext(ctx);
   const page = await ctx.newPage();
   await signIn(page);
   const app = await connectApp(page, await machineId(page, 'a'));

@@ -56,6 +56,8 @@ const (
 	ReasonPrincipal Reason = "principal"
 	ReasonOperation Reason = "operation"
 	ReasonLease     Reason = "lease"
+	// No roster pinned, or no valid signature from a browser on it.
+	ReasonDevice Reason = "device"
 )
 
 type RejectError struct {

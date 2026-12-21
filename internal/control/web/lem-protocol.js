@@ -196,6 +196,12 @@ function u32be(n) {
     return Uint8Array.of(n >>> 24, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
 }
 
+// A roster sequence: 0 is one.
+function seqU32(n) {
+    if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) fail('roster_seq: an integer from 0 to 2^32-1');
+    return Uint8Array.of(n >>> 24, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
+}
+
 function f32(b, what) {
     if (!(b instanceof Uint8Array) || b.length !== 32) fail(`${what}: must be 32 bytes`);
     return b;
@@ -213,9 +219,12 @@ function concat(parts) {
 
 /**
  * M_host = D("lem-connect-host-v1") ‖ str16(cp_origin) ‖ str16(cid) ‖
- *          str16(machine_id) ‖ u32be(key_version) ‖ F32(permit_hash) ‖ fp(fp_H)
+ *          str16(machine_id) ‖ u32be(key_version) ‖ F32(permit_hash) ‖ fp(fp_H) ‖
+ *          u32be(roster_seq) ‖ F32(roster_head)
+ * The roster head is the one the machine held as it sent the offer: the chain the offer carries
+ * must end there.
  */
-export function encodeHostProof({ cpOrigin, cid, machineId, keyVersion, permitHash, hostFingerprint }) {
+export function encodeHostProof({ cpOrigin, cid, machineId, keyVersion, permitHash, hostFingerprint, rosterSeq, rosterHead }) {
     validateOrigin(cpOrigin);
     return concat([
         encodeDomain(DOMAIN_CONNECT_HOST),
@@ -226,6 +235,8 @@ export function encodeHostProof({ cpOrigin, cid, machineId, keyVersion, permitHa
         f32(permitHash, 'permit_hash'),
         Uint8Array.of(0x01),
         f32(hostFingerprint, 'host_fingerprint'),
+        seqU32(rosterSeq),
+        f32(rosterHead, 'roster_head'),
     ]);
 }
 
@@ -312,7 +323,8 @@ export async function verifyEd25519(pub, msg, sig) {
 }
 
 // Only once this resolves may the frame call setRemoteDescription.
-export async function verifyOffer({ cpOrigin, cid, machineId, keyVersion, permit, hostKey, proof, offerSdp }) {
+// rosterSeq and rosterHead are the offer's rs and rh; an offer without them is refused.
+export async function verifyOffer({ cpOrigin, cid, machineId, keyVersion, permit, hostKey, proof, offerSdp, rosterSeq, rosterHead }) {
     const refuse = () => { throw new ProtocolError('host identity check failed'); };
     let fpH, msg, pub, sig;
     try {
@@ -324,6 +336,8 @@ export async function verifyOffer({ cpOrigin, cid, machineId, keyVersion, permit
             cpOrigin, cid, machineId, keyVersion,
             permitHash: await permitHash(permit),
             hostFingerprint: fpH,
+            rosterSeq,
+            rosterHead: decodeBase64UrlN(rosterHead, 32),
         });
     } catch (e) {
         if (e instanceof ProtocolError) refuse();

@@ -3,8 +3,8 @@
 
 // The dashboard never holds the open's key or secret: the tab shell on t<core> does.
 // Nothing from a fragment is rendered or put in a URL except i (checked against the land URL) and b
-// (sent as
-// binding); w only names a storage key, after its syntax is checked.
+// (sent as binding); w only names a storage key, after its syntax is checked. n is never sent
+// anywhere: it only seals the grant this page hands the tab.
 
 import { originCore, type OriginIds } from '@lem/runtime/lem-label.js';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
@@ -36,11 +36,11 @@ export function signInReturn(pathname: string): string {
 
 export type TabFragment =
   | { kind: 'none' }
-  | { kind: 'open'; i: string; b: string; w: string | null }
+  | { kind: 'open'; i: string; b: string; n: string; w: string | null }
   | { kind: 'bad'; w: string | null };
 
-const MAX_FRAGMENT = 160;
-const FIELD: Record<string, RegExp> = { i: ID16_RE, b: B64_32_RE, w: ID16_RE };
+const MAX_FRAGMENT = 224;
+const FIELD: Record<string, RegExp> = { i: ID16_RE, b: B64_32_RE, n: B64_32_RE, w: ID16_RE };
 
 // Anything off-format, repeated or percent-encoded makes the whole fragment bad.
 export function parseTabFragment(hash: string): TabFragment {
@@ -60,9 +60,9 @@ export function parseTabFragment(hash: string): TabFragment {
     seen[k] = v;
   }
   const w = seen.w ?? null;
-  const { i, b } = seen;
-  if (bad || i === undefined || b === undefined) return { kind: 'bad', w };
-  return { kind: 'open', i, b, w };
+  const { i, b, n } = seen;
+  if (bad || i === undefined || b === undefined || n === undefined) return { kind: 'bad', w };
+  return { kind: 'open', i, b, n, w };
 }
 
 export interface TabOpenRecord {

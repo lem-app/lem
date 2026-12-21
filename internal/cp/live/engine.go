@@ -23,20 +23,10 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Versions are cumulative: discovery, app sharing and ICE restart are offered only with
-// sharing's, since offering any of them alone would admit sharing's messages too.
-var (
-	SupportedProto = []int{wire.Version}
-	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
-		wire.VersionUpdate, wire.VersionAgentView}
-)
-
-func (h *Hub) supportedProto() []int {
-	if h.sharing() {
-		return SharingProto
-	}
-	return SupportedProto
-}
+// One list whatever the deployment has switched on: a connection needs the newest version, and a
+// deployment without sharing sends none of sharing's messages and mounts none of its routes.
+var SupportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
+	wire.VersionUpdate, wire.VersionAgentView, wire.VersionDeviceProof}
 
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0
@@ -70,6 +60,9 @@ type engineSession struct {
 }
 
 func (a *engineSession) sharing() bool { return a.proto >= wire.VersionSharing }
+
+// Below it the engine cannot be given the browser's proof, and it opens nothing without one.
+func (a *engineSession) deviceProof() bool { return a.proto >= wire.VersionDeviceProof }
 
 func (a *engineSession) discovery() bool { return a.proto >= wire.VersionDiscovery }
 
@@ -276,7 +269,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	if !ok || hello.MachineID != m.ID {
 		return nil, fail(p, &closeErr{wire.CloseProtocol, "expected hello for this machine"}, 0)
 	}
-	proto, ok := negotiate(h.supportedProto(), hello.Proto)
+	proto, ok := negotiate(SupportedProto, hello.Proto)
 	if !ok {
 		return nil, fail(p, &closeErr{wire.CloseVersion, "no common version"}, 0)
 	}
@@ -428,7 +421,7 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		h.operationResult(ctx, a, m)
 	case *wire.ConnectionOffer:
 		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.offers, MaxSDPPerCID) {
-			b.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
+			b.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP, RS: m.RS, RH: m.RH, RC: m.RC})
 		}
 	case *wire.ConnectionICE:
 		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.engineICE, MaxICEPerCID) {

@@ -66,3 +66,27 @@ test('verifyEd25519 never throws on malformed input', async () => {
 test('verifyOffer rejects with the uniform message', async () => {
     await assert.rejects(lp.verifyOffer({}), { name: 'ProtocolError', message: 'host identity check failed' });
 });
+
+test('an offer whose rs or rh is missing or malformed is refused with the uniform message', async () => {
+    const ok = vectors.identity.offer.find((c) => c.id === 'offer-ok');
+    const check = {
+        cpOrigin: ok.cp_origin, cid: ok.cid, machineId: ok.machine_id, keyVersion: ok.key_version,
+        permit: ok.permit, hostKey: ok.host_key, proof: ok.proof, offerSdp: ok.offer_sdp,
+        rosterSeq: ok.roster_seq, rosterHead: ok.roster_head,
+    };
+    await lp.verifyOffer(check);
+    for (const [what, change] of [
+        ['no rh', { rosterHead: undefined }],
+        ['rh null', { rosterHead: null }],
+        ['rh a number', { rosterHead: 7 }],
+        ['rh an object', { rosterHead: { length: 43 } }],
+        ['rh not base64url', { rosterHead: '!'.repeat(43) }],
+        ['rh 31 bytes', { rosterHead: ok.roster_head.slice(0, 42) }],
+        ['no rs', { rosterSeq: undefined }],
+        ['rs a string', { rosterSeq: '3' }],
+        ['rs negative', { rosterSeq: -1 }],
+        ['rs 2^32', { rosterSeq: 2 ** 32 }],
+    ]) {
+        await assert.rejects(lp.verifyOffer({ ...check, ...change }), { name: 'ProtocolError', message: 'host identity check failed' }, what);
+    }
+});

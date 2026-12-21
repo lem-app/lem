@@ -72,12 +72,18 @@ type hooks struct {
 
 	guestBudget    func(kind string) *session.Budget
 	noGuestBudgets bool
+
+	trustPoll time.Duration
+	// The guest paths stay built and tested, but no engine admits a guest: a guest holds no key
+	// the machine has seen. Only a test sets this.
+	guests bool
 }
 
 type Engine struct {
 	cfg      Config
 	log      *log.Logger
 	verifier *protocol.PermitVerifier
+	roster   *pinnedRoster
 
 	mu         sync.Mutex
 	enr        devstate.Enrollment
@@ -135,6 +141,10 @@ func New(cfg Config) (*Engine, error) {
 		cfg.EngineVersion = "lem-dev"
 	}
 	e := cfg.Enrollment
+	roster := newPinnedRoster(cfg.Dir, e.MachineID, func(format string, args ...any) {
+		cfg.Logger.Print(display.Sprintf(format, args...))
+	}, cfg.WallClock)
+	roster.refresh()
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin:   e.CPOrigin,
 		MachineID:  e.MachineID,
@@ -145,6 +155,7 @@ func New(cfg Config) (*Engine, error) {
 		Named:      cfg.Resources.Named,
 		Replay:     cfg.Resources.Replay,
 		Shares:     sharesOf(cfg.Resources),
+		Devices:    roster,
 		Clock:      cfg.Clock,
 	})
 	if err != nil {
@@ -161,6 +172,7 @@ func New(cfg Config) (*Engine, error) {
 		cfg:       cfg,
 		log:       cfg.Logger,
 		verifier:  v,
+		roster:    roster,
 		enr:       *e,
 		conns:     map[string]*hostConn{},
 		streams:   engineBudget(cfg),
@@ -172,6 +184,7 @@ func New(cfg Config) (*Engine, error) {
 
 func (a *Engine) Run(ctx context.Context) error {
 	a.opsCtx = ctx
+	go a.watchRoster(ctx)
 	final, finalErr := devstate.ControlStopped, ""
 	defer func() {
 		a.closeAll(closeReason{wire: "failed", audit: protocol.ReasonLease})
@@ -218,6 +231,30 @@ func (a *Engine) Run(ctx context.Context) error {
 	}
 }
 
+// A roster replaced or removed ends the connections it admitted, within a poll.
+func (a *Engine) watchRoster(ctx context.Context) {
+	ival := trustPoll
+	if a.cfg.hooks.trustPoll > 0 {
+		ival = a.cfg.hooks.trustPoll
+	}
+	t := time.NewTicker(ival)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			a.rosterChanged()
+		}
+	}
+}
+
+func (a *Engine) rosterChanged() {
+	if a.roster.refresh() {
+		a.verifier.PolicyChanged()
+	}
+}
+
 func (a *Engine) CPNow() (time.Time, bool) { return a.verifier.CPNow() }
 
 // The resource side admits an app's guest only then, as the verifier does.
@@ -240,6 +277,17 @@ func (a *Engine) status(control, lastErr string) {
 	}); err != nil {
 		a.logf("status: %v", err)
 	}
+}
+
+// The control session's version; 0 with none.
+func (a *Engine) version() int {
+	a.mu.Lock()
+	c := a.ctrl
+	a.mu.Unlock()
+	if c == nil {
+		return 0
+	}
+	return c.version()
 }
 
 func (a *Engine) send(msg any) {

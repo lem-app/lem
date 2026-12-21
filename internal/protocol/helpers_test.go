@@ -4,6 +4,9 @@
 package protocol
 
 import (
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -123,3 +126,91 @@ func (p *fakePolicy) revoke(epoch uint64, ids ...string) {
 		p.revoked[id] = true
 	}
 }
+
+// A browser and the roster as it holds it; and, as the verifier's Devices, the roster a machine
+// pinned: this browser's own unless the test pins another.
+type testDevice struct {
+	key   *ecdsa.PrivateKey
+	pub   []byte
+	id    DeviceID
+	head  RosterHead
+	chain []RosterEntry
+	*PinnedRoster
+	forks int
+}
+
+func newTestDevice() *testDevice {
+	key, pub, err := GenerateP256()
+	if err != nil {
+		panic(err)
+	}
+	var root [32]byte
+	_, _ = rand.Read(root[:])
+	e, err := NewRosterGenesis(rand.Reader, key, root)
+	if err != nil {
+		panic(err)
+	}
+	head, err := VerifyGenesis(e)
+	if err != nil {
+		panic(err)
+	}
+	d := &testDevice{key: key, pub: pub, id: e.By, head: head, chain: []RosterEntry{e}, PinnedRoster: &PinnedRoster{}}
+	d.Fork = func(uint32, [32]byte, DeviceID) { d.forks++ }
+	d.pin(d.chain)
+	return d
+}
+
+// A key with no roster of its own: a browser before another adds it.
+func newTestKey() *testDevice {
+	key, pub, err := GenerateP256()
+	if err != nil {
+		panic(err)
+	}
+	return &testDevice{key: key, pub: pub, id: sha256.Sum256(pub), PinnedRoster: &PinnedRoster{}}
+}
+
+// d adds n to its roster; both then hold the longer chain. No machine has seen it yet.
+func (d *testDevice) add(n *testDevice) RosterEntry {
+	e, err := NewRosterAdd(rand.Reader, d.key, d.head, RosterDevice{Sig: [P256PublicKeyLen]byte(n.pub)})
+	if err != nil {
+		panic(err)
+	}
+	head, err := ExtendRoster(d.head, []RosterEntry{e})
+	if err != nil {
+		panic(err)
+	}
+	d.chain, d.head = append(append([]RosterEntry(nil), d.chain...), e), head
+	n.chain, n.head = d.chain, head
+	return e
+}
+
+// nil is a machine nobody approved.
+func (d *testDevice) pin(chain []RosterEntry) {
+	if chain == nil {
+		d.Unpin()
+		return
+	}
+	if err := d.Pin(chain); err != nil {
+		panic(err)
+	}
+}
+
+func (d *testDevice) sign(m DeviceProof) DeviceEvidence {
+	msg, err := m.Encode()
+	if err != nil {
+		panic(err)
+	}
+	sig, err := SignP256(rand.Reader, d.key, msg)
+	if err != nil {
+		panic(err)
+	}
+	return DeviceEvidence{Device: m.Device, Signature: sig, RosterSeq: m.RosterSeq, RosterHead: m.RosterHead}
+}
+
+// The proof l's connection needs, by the browser its verifier pins.
+func proofFor(l *ConnectionLease) DeviceEvidence {
+	d := deviceOf(l)
+	return d.sign(l.DeviceProof(d.id, d.head))
+}
+
+func deviceOf(l *ConnectionLease) *testDevice { return l.v.cfg.Devices.(*testDevice) }

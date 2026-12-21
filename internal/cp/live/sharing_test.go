@@ -52,8 +52,8 @@ func sharingSetup(t *testing.T, v1 bool, opts ...func(*cptest.Setup)) *sworld {
 	_, _, w.aliceID = w.alice.Me()
 	_, _, w.bobID = w.bob.Me()
 	w.m = cptest.EnrollMachine(t, w.alice, h.NewEngine("192.0.2.10"))
-	if !v1 {
-		w.m.Sharing()
+	if v1 {
+		w.m.First()
 	}
 	w.ctl = w.m.Connect(t, h)
 	w.snap()
@@ -267,8 +267,10 @@ func TestSharingOffIsNotFound(t *testing.T) {
 	b.Login("idp", cptest.Alice.Subject)
 	m := cptest.EnrollMachine(t, b, h.NewEngine("192.0.2.10")).Sharing()
 	ctl := m.Connect(t, h)
-	if m.Negotiated != wire.Version {
-		t.Fatalf("sharing off negotiated control version %d", m.Negotiated)
+	// The version is the engine's and the control plane's to agree, whatever the deployment has
+	// switched on: what is off is every route of sharing.
+	if m.Negotiated != wire.VersionSharing {
+		t.Fatalf("negotiated control version %d", m.Negotiated)
 	}
 	m.Snapshot(t, ctl, 1, cptest.Terminal(trm))
 	if me := b.Do(http.MethodGet, "/v1/me", nil); me.Status != http.StatusOK || bytes.Contains(me.Body, []byte(`"sharing"`)) {
@@ -312,7 +314,7 @@ func TestSharingOffIsNotFound(t *testing.T) {
 func TestShareFlow(t *testing.T) {
 	parallel(t)
 	w := sharingSetup(t, false)
-	if w.m.Negotiated != wire.VersionSharing {
+	if w.m.Negotiated != wire.MaxVersion {
 		t.Fatalf("negotiated %d", w.m.Negotiated)
 	}
 	sv, tok := w.invite(trm, "terminal.viewer", "")

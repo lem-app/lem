@@ -19,16 +19,16 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 |---|---|---|---|
 | [control](#control) | 25 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 16 | 96 KiB | `v: 1` in every message |
-| [http](#http) | 55 | 256 KiB | `/v1/` in the path |
+| [http](#http) | 61 | 256 KiB | `/v1/` in the path |
 | [frame](#frame) | 43 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 9 | 16 KiB | the carrying channel's |
-| **total** | **148** | | |
+| **total** | **154** | | |
 
 ## control
 
 Engine ↔ control plane control channel. WSS /v1/engine/control; the engine dials with full TLS validation. Cap: 256 KiB per message.
 
-Envelope: `type` (the message name), `v` integer 1..7, `id` `ulid`, beside the message's own members.
+Envelope: `type` (the message name), `v` integer 1..8, `id` `ulid`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap |
 |---|---|---|---|---|
@@ -48,8 +48,8 @@ Envelope: `type` (the message name), `v` integer 1..7, `id` `ulid`, beside the m
 | `agent_view`, from v7 | cp→engine | once per session, right after hello_ack and before the session is routable: whether the agent view is on for the account that owns the machine, false also when the CP could not read it. The engine starts off, holds the last value in memory while it has no session, and is off on a session below v7. It admits nobody: who may open what stays the permit's | `on` boolean | — |
 | `lease.extend` | cp→engine | every 120 s while the connection's own user, session and opening signaling socket are valid | `cid` `id16` | — |
 | `connection.request` | cp→engine | a browser opened a connection (signaling connection.open); the only connection entry | `cid` `id16`; `permit` `permit`; `transport?` `transport`; `ice_servers` `ice_servers` | 16 KiB |
-| `connection.offer` | engine→cp | after the host's permit checks pass; hp is Ed25519(M_host). From v5, once more per restart (connection.restart), with the same fp_H | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64` | — |
-| `connection.answer` | cp→engine | the browser's answer, relayed; once per offer | `cid` `id16`; `sdp` `sdp` | — |
+| `connection.offer` | engine→cp | after the host's permit checks pass, which need a pinned roster: a machine nobody approved in its terminal (lem approve) refuses every connection.request with reason device; hp is Ed25519(M_host). From v5, once more per restart (connection.restart), with the same fp_H. From v8 the first offer carries rc, the whole roster the machine holds, first entry first: a browser whose own roster it extends takes the longer one, so browsers learn of each other through the machines they share, and the browser knows which entries the machine lacks. From v8 every offer carries rs and rh, the sequence and hash of the roster head the machine holds as it sends it, and hp covers them (M_host ends u32 rs ‖ rh[32]); a first offer's rc ends at exactly that head, so the relay can neither put another validly signed chain in its place nor drop entries from it unseen | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64`; `rs?` integer 0..4294967295, from v8; `rh?` string `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`, from v8; `rc?` array of `roster_entry` (1..32), from v8 | — |
+| `connection.answer` | cp→engine | the browser's answer, relayed; once per offer. From v8 it carries the device proof, as the browser sent it: dk names the browser's signing key (SHA-256 of the uncompressed P-256 key), dp is its ECDSA P-256 signature, r ‖ s, over M_dev, and rs and rh are the sequence and hash of the roster head the browser signed under. The host builds M_dev from its own values (the permit it verified, its own certificate, the permit's cnf, the roster head it pinned) and takes the answer only when dk is on that roster at that head and dp verifies; an answer without all four, on any session, ends the connection, and so does one after a restart that does not prove again with the same dk. The CP relays the four unchanged and can make none of them. rc, when the browser's roster is longer than the one the offer showed, is the entries the machine lacks, in order: the host takes them only when each is the very next entry of its own roster (the same root, the next sequence, the hash of the entry before, signed by a browser already on it) and they end at exactly rs and rh; it then keeps the longer roster and never goes back. A browser behind the machine (a lower rs) is admitted when it is still on the machine's roster and rh is what that roster was at rs; a verified proof under any other head is a roster fork, which the machine refuses and records for its terminal. dg, from a resource's own tab, which runs at another origin and cannot reach the browser's key: base64url of sig[64] ‖ u64 not_after_ms ‖ the tab's uncompressed P-256 key[65] ‖ o[32] ‖ str16 t_origin. dp is then by the tab's key over the same M_dev, and sig is the ECDSA P-256 signature of the browser dk names over M_dg (lem-device-delegate-v1: the control plane's origin, t_origin, SHA-256(o ‖ the RFC 7638 thumbprint of the tab's key), the machine, the resource, not_after_ms, dk, rs, rh). The host builds M_dg from its own values and the permit's resource, so a delegation opens that one resource on that one machine and nothing else, for as long as dk is on the machine's roster; not_after_ms 0 is no end of its own | `cid` `id16`; `sdp` `sdp`; `rc?` array of `roster_entry` (1..32), from v8; `dk?` string `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`, from v8; `dp?` string `^[A-Za-z0-9_-]{85}[AQgw]$`, from v8; `rs?` integer 0..4294967295, from v8; `rh?` string `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`, from v8; `dg?` string `^[A-Za-z0-9_-]{228,568}$`, from v8 | — |
 | `connection.ice` | both | trickled candidates, relayed; at most 100 per cid in each direction, counted again from each restart | `cid` `id16`; `candidate` `candidate` | — |
 | `connection.error` | engine→cp | the host refused connection.request or closed during the handshake; reason is for the CP's audit and is never relayed | `cid` `id16`; `code` `"rejected"`; `reason` `audit_reason` | — |
 | `connection.established` | engine→cp | after the post-DTLS certificate check passes. After a restart (v5), only once the certificate is still cnf, a relay-only connection's pair is still relayed, and a stream-0 session.ping has had its session.pong: never on ICE alone | `cid` `id16` | — |
@@ -67,8 +67,8 @@ Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's 
 | Name | Direction | When | Fields | Cap |
 |---|---|---|---|---|
 | `connection.open` | browser→cp | after POST /v1/connections returned cid; the CP then sends connection.request to the host. A guest connection (one under a share, terminal or app) is sent only to the engine session its permit was minted for: if the machine's engine reconnected between the create and the open, the open is rejected (connection.error, code rejected) and its permit revoked, and the client creates a new connection, with a fresh permit, to retry | `cid` `id16` | — |
-| `connection.offer` | cp→browser | the host's offer, routed only to the session that owns cid | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64` | — |
-| `connection.answer` | browser→cp | after the browser verified HP and the frame answered with fp_B | `cid` `id16`; `sdp` `sdp` | — |
+| `connection.offer` | cp→browser | the host's offer, routed only to the session that owns cid; rs, rh and rc, the roster head hp covers and the roster the machine holds, are relayed as the host sent them. The browser takes no offer without rs and rh | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64`; `rs?` integer 0..4294967295; `rh?` `b64_32`; `rc?` `roster_chain` | — |
+| `connection.answer` | browser→cp | after the browser verified HP against the machine key it pinned and the frame answered with fp_B: the answer and the browser's device proof over M_dev (dk, dp, and the roster head it signed under, rs and rh), which the CP relays to the host unchanged. A restart's answer is proven again. rc is the roster entries the machine lacks, when the browser's roster is longer than the offer's. dg is sent by a resource's own tab in place of a proof by the browser's key: the delegation the dashboard signed for that tab's key when it opened the tab, relayed unchanged | `cid` `id16`; `sdp` `sdp`; `dk` `b64_32`; `dp` `b64_64`; `rs` integer 0..4294967295; `rh` `b64_32`; `rc?` `roster_chain`; `dg?` `delegation` | — |
 | `connection.ice` | both | trickled candidates; at most 100 per cid | `cid` `id16`; `candidate` `candidate` | — |
 | `connection.error` | cp→browser | the host refused or the CP could not route; uniform, no reason | `cid` `id16`; `code` `"rejected"` | — |
 | `connection.established` | cp→browser | the host reported the connection established | `cid` `id16` | — |
@@ -100,8 +100,14 @@ No envelope: the endpoint names the body.
 | `enrollment.lookup.request` | browser→cp | `POST /v1/enrollments/lookup`. the signed-in human typed a user_code; counts towards the failure limit | `user_code` `user_code` | 4 KiB |
 | `enrollment.lookup.response` | cp→browser | `200`. what the approval page shows before approving; start_network is the IPv4 /24 or the IPv6 /48 the start came from, never the address | `enrollment_id` `str16`; `hints` `hints`; `key_fingerprint` `key_fingerprint`; `start_network` string `^[0-9a-f.:/]{3,49}$`; `expires_at` `unix_ms` | — |
 | `enrollment.approve.request` | browser→cp | `POST /v1/enrollments/approve (answers 204)`. approval with step-up and the Origin check; enrollment_id echoes the lookup, so the human approves exactly what was shown; the replaced machine comes from this body, never from the URL. Exactly one of: alias, for a new machine; or replaces_machine_id, and no alias, because a replacement keeps the machine's alias | `user_code` `user_code`; `enrollment_id` `str16`; `tenant_id` `str16`; and exactly one of {`alias` `label`} \| {`replaces_machine_id` `str16`} | 4 KiB |
+| `link.open.request` | browser→cp | `POST /v1/links (answers 204; 429 limit_reached)`. a browser that holds a roster shows a link token and opens its meeting point: rid is the token's public half, 16 random bytes; the other half is a secret the CP never sees. The CP keeps rid for the session's user for 10 minutes and relays, for that rid, one first message from whatever holds the token and one reply from this user's sessions; it keeps both in memory only. Everything in either message is authenticated or sealed with keys derived from the secret, so the CP can drop or delay them and nothing else. At most 4 open at once per user | `rid` `id16` | 256 B |
+| `link.hello.request` | engine→cp | `POST /v1/link/hello (answers 204; 404 not_found; 409 conflict); a browser: POST /v1/links/{rid}/hello (the same answers), with its session, which must be the user's who opened rid`. lem approve on a machine, given a token: the machine's first message; or a browser being added to an account's roster, given the link another of the account's browsers shows (kind browser: keys is its signing key and its box key, 65 bytes each, the box key all zero while it has none; sealed holds its name for itself). No credential: rid is one a browser opened (else the uniform not_found), and only the first hello for it is kept (a second is 409 conflict). keys is the machine's key, id and key version (E ‖ str16 machine_id ‖ u32 key_version); mac authenticates kind, keys and sealed under the token's secret; sealed holds the machine's own name for itself | `rid` `id16`; `kind` `"machine"` \| `"browser"`; `keys` string base64url 52..392 B; `mac` `b64_32`; `sealed` string base64url 38..512 B | 2 KiB |
+| `link.hello.response` | cp→browser | `GET /v1/links/{rid} → 200 (204 while no hello has come; 404 not_found)`. the browser that opened rid asks for the first message; only the user who opened it gets it, anyone else the uniform not_found. The browser checks mac with the token's secret before it reads anything else, and pins the machine's key from keys, never from anything the CP says of a machine | `kind` `"machine"` \| `"browser"`; `keys` string base64url 52..392 B; `mac` `b64_32`; `sealed` string base64url 38..512 B | — |
+| `link.reply.request` | browser→cp | `POST /v1/links/{rid}/reply (answers 204; 404 not_found; 409 conflict)`. the browser's reply to a hello it verified, once: mac authenticates the hello's keys, the roster's root and head, the browser's own key name and sealed; sealed holds the browser's name for itself, its key name and the roster; to a browser, the roster has that browser added and sealed also holds the machines to trust, each with the key and name its own ceremony gave, and the origin suffix the replying browser pinned. 409 conflict before a hello or after a reply | `mac` `b64_32`; `sealed` string base64url 38..65536 B | 70000 B |
+| `link.reply.poll.request` | engine→cp | `POST /v1/link/reply → 200 link.reply.response (400 authorization_pending; 404 not_found); a browser asks with GET /v1/links/{rid}/reply → 200 link.reply.response (204 while there is none; 404 not_found), with its session`. the machine asks for the reply to its hello, once a second; no credential. The reply is given once, and rid is forgotten with it | `rid` `id16` | 256 B |
+| `link.reply.response` | cp→engine | `200`. the browser's reply, as it sent it. The machine opens sealed and checks mac with the token's secret; what its terminal then shows of the browser, and the roster it pins, come from this message alone | `mac` `b64_32`; `sealed` string base64url 38..65536 B | — |
 | `connection.create.request` | browser→cp | `POST /v1/connections → 201 connection.create.response (403 user_mismatch)`. the top page decided to connect to one resource (never on a frame message). user_id names the user the page was built for, the one its resource origins are labelled with: anyone but the session's user is refused (403 user_mismatch) before the machine is looked up, and no permit, TURN credential or connection is made, so a page left open as one user never frames another's resource after the browser's session changed. share_id is present exactly when the user connects to another user's terminal or app shared with them (Shared with me): the CP mints a guest permit naming that share (grt) only if the share is active and unexpired, the session's user is its grantee, and machine_id and resource are the share's; anything else, an owner naming a share among it, is the uniform not_found. A guest permit for an app (app.open) is minted only while the machine's engine session negotiated v4 and the deployment has app sharing on (me.response app_sharing); otherwise the request is the uniform not_found. Without share_id the request is the owner's, as before, and a share never authorises it. replaces is the cid of an attempt the page gave up before it connected (the fallback to the relay, a reconnect): the CP forgets that connection and revokes its permit on the engine before anything is counted, only when it is the same user's, the same session's, made the same way (on the dashboard, or under the same tab session and key), to the same machine, resource and share, and never established; otherwise replaces is ignored without a word and the request is decided as if it named nothing | `user_id` `str16`; `machine_id` `str16`; `resource` `resource_id`; `fp_b` `b64_32`; `transport` `transport`; `share_id?` `share_id`; `replaces?` `id16` | 4 KiB |
-| `connection.create.response` | cp→browser | `201`. the permit was minted. relay is present when ice_servers holds no relay for the user: exhausted, the user's monthly relay allowance of the connection's pool is used up (own for a connection to the user's own machine, shared for one with share_id; the other pool is unaffected); unavailable, the relay meter is not reporting and no one relays. A relay-only request gets the problem relay_exhausted or unavailable instead. mode is present exactly on a guest connection to a terminal (a request with share_id): the stream mode the frame must open the terminal in, view under Can view (terminal.view), control under Can type (terminal.attach); the engine refuses any other. A guest connection to an app (Can use, app.open) carries no mode, as the owner's does not | `cid` `id16`; `permit` `permit`; `host_key` {pub: `b64_32`, key_version: `key_version`}; `ice_servers` `ice_servers`; `relay?` `"exhausted"` \| `"unavailable"`; `mode?` `"control"` \| `"view"` | — |
+| `connection.create.response` | cp→browser | `201`. the permit was minted. It names no machine key: the browser checks the host's offer against the key it pinned at the link ceremony, never one the CP sends. relay is present when ice_servers holds no relay for the user: exhausted, the user's monthly relay allowance of the connection's pool is used up (own for a connection to the user's own machine, shared for one with share_id; the other pool is unaffected); unavailable, the relay meter is not reporting and no one relays. A relay-only request gets the problem relay_exhausted or unavailable instead. mode is present exactly on a guest connection to a terminal (a request with share_id): the stream mode the frame must open the terminal in, view under Can view (terminal.view), control under Can type (terminal.attach); the engine refuses any other. A guest connection to an app (Can use, app.open) carries no mode, as the owner's does not | `cid` `id16`; `permit` `permit`; `ice_servers` `ice_servers`; `relay?` `"exhausted"` \| `"unavailable"`; `mode?` `"control"` \| `"view"` | — |
 | `relay.usage.response` | cp→browser | `GET /v1/relay/usage → 200 (404 not_found when the deployment sets no allowance, or both of the user's allowances are unlimited)`. the signed-in user's relayed bytes this UTC month, in and out at both ends, and the monthly allowance, for each of the user's two relay pools whose allowance is not unlimited: own, connections to the user's own machines; shared, every connection through a share, to what others shared with the user (a pool apart, so a shared app cannot spend what the user's own machines need); and when the month resets (the next UTC month's start). A pool with an unlimited allowance is absent; at least one is present (both unlimited is the 404). The shape before the two pools ({used, allowance, resets_at}) is refused, so a dashboard and a control plane of different releases show no usage rather than a wrong one | `resets_at` `unix_ms`; and exactly one of {`own` {used: `u53`, allowance: `u53`}; `shared?` {used: `u53`, allowance: `u53`}} \| {`shared` {used: `u53`, allowance: `u53`}} | — |
 | `operation.create.request` | browser→cp | `POST /v1/operations (answers 202 with operation.create.response)`. the owner asked for an operation; request is base64url of the operation document, hashed and relayed as is | `machine_id` `str16`; `request` string base64url 2..21846 B | 32 KiB |
 | `operation.create.response` | cp→browser | `202`. the request was relayed; results arrive as signaling operation.result | `key` `str16` | — |
@@ -226,12 +232,13 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `app_hash` | string `^#[\x21-\x7e]{1,511}$` 0..512 B. an app page's fragment in its content frame, with its #: printable ASCII without whitespace or control characters (a browser's URL parser percent-encodes the rest), at most 512 bytes. It never reaches the machine or the control plane: a browser sends no fragment |
 | `app_id` | string `^app_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
 | `app_path` | string `^/(?:(?:(?:[!"$&-\-0->@-\[\]\^`-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABDEabde]))(?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))*\\|\.(?:[!"$&-\-0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))(?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))*\\|\.\.(?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))+\\|_(?:[!"$&-.0->@-\[\]\^`-~](?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))*)?\\|__(?:[!"$&-.0->@AC-KM-\[\]-ac-km-~](?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))*)?\\|__[Bb](?:[!"$&-.0->@AC-HJ-\[\]-ac-hj-~](?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))*)?\\|__[Ll](?:[!"$&-.0->@-DF-\[\]-df-~](?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))*)?\\|__[Ll][Ee](?:[!"$&-.0->@-LN-\[\]-ln-~](?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))*)?)(?:/(?:(?:[!"$&-\-0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))(?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))*\\|\.(?:[!"$&-\-0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))(?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))*\\|\.\.(?:[!"$&-.0->@-\[\]-~]\\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\\|2[0-9A-Da-d]\\|5[0-9ABD-Fabd-f]))+)?)*)?(?:\?(?:[!"$&-\[\]-~]\\|%[0-9A-Fa-f]{2})*)?$` 0..2048 B. an app's path and query in its content frame: starts with / and not //, printable ASCII without #, \ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one |
-| `audit_reason` | `"size"` \\| `"malformed"` \\| `"header"` \\| `"signature"` \\| `"claims"` \\| `"binding"` \\| `"time"` \\| `"epoch"` \\| `"revoked"` \\| `"replay"` \\| `"scope"` \\| `"resource"` \\| `"principal"` \\| `"operation"` \\| `"lease"`. the permit check's reason codes, for the CP's audit only and never relayed to a browser |
+| `audit_reason` | `"size"` \\| `"malformed"` \\| `"header"` \\| `"signature"` \\| `"claims"` \\| `"binding"` \\| `"time"` \\| `"epoch"` \\| `"revoked"` \\| `"replay"` \\| `"scope"` \\| `"resource"` \\| `"principal"` \\| `"operation"` \\| `"lease"` \\| `"device"`. the permit check's reason codes, for the CP's audit only and never relayed to a browser |
 | `b64_32` | string `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`. 32 bytes in base64url |
 | `b64_64` | string `^[A-Za-z0-9_-]{85}[AQgw]$`. 64 bytes in base64url (an Ed25519 signature) |
 | `build` | string `^[0-9a-f]{12}$`. the runtime build stamp |
 | `candidate` | string `^(candidate:[\x20-\x7e]+)?$` 0..2048 B. an ICE candidate attribute value (no a= prefix); empty marks the end of candidates. Every candidate belongs to the single data m-line: receivers add it with sdpMid "0" and sdpMLineIndex 0 |
 | `colour` | string `^#[0-9a-f]{6}$`. a colour, #rrggbb in lower case |
+| `delegation` | string `^[A-Za-z0-9_-]{228,568}$` |
 | `discovered_listener` | {port: `port`, addr: `"127.0.0.1"` \\| `"::1"`, foreign: boolean, uid?: integer 0..4294967295, user?: `printable64`, process?: string `^[\x20-\x7e]{1,64}$`, title?: string text 1..120 B}. one port: addr is the address app.create would pin, by its own precedence less the connect; foreign when the listener is not the engine's user's, with uid and user when it is one other user (absent when several users listen); process, a process name only (no command line, arguments, environment or path), and title, the first <title> of the page its GET / answered, made plain (at most 80 characters): both only for the engine's user's own listeners and only when the engine could get them. title is text a local program chose: shown as text, never as markup or a link |
 | `family` | `"v4"` \\| `"v6"` |
 | `hints` | {hostname?: string text 1..64 B, os?: string `^[a-z0-9_.-]{1,32}$`, engine_version?: `printable64`} |
@@ -260,6 +267,8 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `release_version` | string `^(0\\|[1-9][0-9]{0,8})\.(0\\|[1-9][0-9]{0,8})\.(0\\|[1-9][0-9]{0,8})(-rc\.[1-9][0-9]{0,8})?$`. a release version without its v: X.Y.Z, or X.Y.Z-rc.N for a release candidate |
 | `resource_id` | string `^(trm\\|app)_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
 | `resource_ref` | one of {kind: `"terminal"`, id: `terminal_id`} \\| {kind: `"app"`, id: `app_id`} |
+| `roster_chain` | array of `roster_entry` (1..32) |
+| `roster_entry` | string `^\{[\x20-\x7e]+\}$` 0..2048 B. one entry of an account's roster of browsers, as the browser that made it signed it: the JSON text of the entry. The relay passes it on unread; its holder parses it strictly and takes it only when it extends the roster it holds |
 | `sdp` | string `^[\x20-\x7e\r\n]+$` 0..65536 B. printable ASCII, CR and LF only |
 | `sealed` | string base64url 110..77824 B. a reply sealed to a p256_pub the request carried: base64url of E ‖ AES-256-GCM ciphertext and tag (protocol/app-discover-v1-vectors.json); only the holder of the request's private key can read it |
 | `share_grantee` | {kind: `"user"`, sub: `str16`}. a Lem user, by user ID; publishing's grantee kinds come with its own version |
@@ -340,8 +349,8 @@ Self-hosted engines upgrade apart from the CP, so this is the one hop that negot
   not list closes 4003 too.
 - A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.
   What is marked "from vN" is refused, like an unknown member, in a message of an earlier version.
-- Versions are cumulative: the CP offers 2 to 7 together, and only with sharing on, since offering
-  any of them alone would admit sharing's messages too.
+- Versions are cumulative, and the CP offers every one up to 8: an engine admits no connection
+  on a session below 8, where the device proof cannot be carried.
 - An operation document carries no `v`: it is checked at the version of the session that carries
   it (`wire.ValidateOperationAt`), and without one (`wire.Validate`) at the newest.
 
@@ -353,6 +362,7 @@ Self-hosted engines upgrade apart from the CP, so this is the one hop that negot
 | 5 | the ICE restart | control `connection.restart`, control `connection.disconnected` |
 | 6 | updating the engine from the dashboard | operation `machine.update` |
 | 7 | the agent view | control `agent_view` |
+| 8 | the device proof: a connection opens only with a signature from one of the owner's browsers | `connection.offer.rs`, `connection.offer.rh`, `connection.offer.rc`, `connection.answer.rc`, `connection.answer.dk`, `connection.answer.dp`, `connection.answer.rs`, `connection.answer.rh`, `connection.answer.dg` |
 
 Version 2 also brings guest permits (`pv` 2, `grt`, `terminal.view`) and version 4 app guest
 permits (`app.open` under `grt`): the CP sends what a version adds, and mints those permits, only on
@@ -374,6 +384,114 @@ a session that chose it; a request that needs a later one is 409 `engine_outdate
   document with the operation channel's schema before minting its permit; it relays the bytes
   unchanged.
 
+## The device proof (control v8)
+
+A permit says what the control plane allows; it opens nothing by itself. A machine admits a
+connection only when one of the owner's own browsers also signed for it, with a key that never
+leaves that browser and that the machine learned in its own terminal (`lem approve`).
+
+- **Device key.** ECDSA P-256 with SHA-256, the signature as r ‖ s (64 bytes). `dk` is SHA-256 of
+  the uncompressed public key (0x04 ‖ X ‖ Y). A person is shown the first 8 bytes of `dk` in
+  base32, the first 12 characters in groups of four.
+- **Roster.** The account's list of its browsers: a chain of entries, each
+  `{root, seq, prev, op, device {sig, box}, epoch, boxes, by, sig}`, signed over
+  `lem-roster-v1` ‖ 0x00 ‖ root[32] ‖ u32 seq ‖ prev[32] ‖ str16 op ‖ u16 k ‖ k × (sig[65] ‖ box[65]) ‖
+  u32 epoch ‖ u16 n ‖ n × (to[32] ‖ SHA-256(sealed)[32]) ‖ by[32]; an entry's hash is SHA-256 of
+  those bytes and the signature. The first entry has seq 0, a zero prev, op `add`, and is signed by
+  the browser it adds. A browser with no encryption key yet carries 65 zero bytes as `box`. This
+  version reads a roster of one browser: a longer chain is refused.
+- **M_dev** = `lem-connect-device-v1` ‖ 0x00 ‖ str16 cp_origin ‖ str16 cid ‖ str16 machine_id ‖ u32 mkv ‖
+  SHA-256(permit)[32] ‖ str16 res ‖ str16 act ‖ fp_H ‖ fp_B ‖ dk[32] ‖ u32 roster_seq ‖
+  hash(head)[32], the fingerprints as in M_host (0x01 and 32 bytes). `connection.answer` carries
+  `dk`, `dp` (the signature), `rs` and `rh` (the head signed under).
+- **M_host** = `lem-connect-host-v1` ‖ 0x00 ‖ str16 cp_origin ‖ str16 cid ‖ str16 machine_id ‖ u32 mkv ‖
+  SHA-256(permit)[32] ‖ 0x01 ‖ fp_H[32] ‖ u32 roster_seq ‖ hash(head)[32], the head the machine
+  holds as it sends the offer. `connection.offer` carries `hp` (Ed25519 by the machine key), and
+  `rs` and `rh`, that head; the `rc` of a first offer ends at it.
+- **The host's check**, before it applies the answer: a roster is pinned; `rs` and `rh` name a
+  head of it (a later sequence only with the entries that reach it, an earlier one only with the
+  hash the roster had there; another hash is a fork and refused); `dk` is on the roster the
+  machine then holds; `dp` verifies over M_dev built from the host's own values. So
+  a proof for another connection, certificate, resource, action, machine or roster is refused,
+  and a machine with no roster refuses every `connection.request` (`reason: device`).
+- **The browser's check** of `hp` uses the machine key and key version it pinned at the ceremony,
+  never a key the CP sends, and the offer's `rs` and `rh`; with no pin it asks for no connection.
+  A first offer's `rc` must then end at exactly that head, its last entry's seq and hash; any
+  other chain was put there by the relay, and the browser answers nothing and judges no roster.
+- A machine admits no guest permit and no `share.grant`: a guest holds no key the machine has seen.
+
+## Linking a machine
+
+The browser shows `lem approve lem1_<base64url(rid[16] ‖ s[16])>`; the person runs it in the
+machine's terminal. `rid` names the meeting point at the CP (`link.*`), `s` never reaches it.
+
+- k_mac, k_enc = HKDF-SHA-256(s, salt rid, info `lem-link-v1 mac` | `lem-link-v1 enc`), 32 bytes each.
+- Sealing is AES-256-GCM under k_enc: nonce[12] ‖ ciphertext and tag, the associated data the
+  sender's label (below) ‖ rid.
+- **Machine → browser** (`link.hello.request`): keys = E[32] ‖ str16 machine_id ‖ u32 mkv; sealed =
+  `{hostname}`; mac = HMAC-SHA-256(k_mac, `lem-link-v1 responder` ‖ rid ‖ str16 kind ‖ keys ‖
+  SHA-256(sealed)). The browser pins E and mkv for machine_id.
+- **Browser → machine** (`link.reply.request`): sealed = `{name, dk, roster, floors}` (the roster's
+  entries; floors empty for a machine); mac = HMAC-SHA-256(k_mac, `lem-link-v1 initiator` ‖ rid ‖
+  keys ‖ root[32] ‖ u32 head_seq ‖ hash(head)[32] ‖ dk[32] ‖ SHA-256(sealed)).
+- The machine pins the roster once the reply checks out against the token, and its terminal
+  shows the browser's name and fingerprint from that message; it asks nothing. A roster that
+  continues the one already pinned is taken the same way. A token from a browser that none of
+  the pinned roster's browsers added is refused; `lem approve --replace`, for a person who has
+  lost every approved browser, needs a terminal, lists the browsers it drops and asks for the
+  word `replace`.
+- Vectors: `protocol/device-v1-vectors.json`.
+
+## The roster
+
+An account's browsers are a chain of entries. The first is made by the first browser and signed
+by itself; every later one adds one browser and is signed by a browser already on the chain:
+
+    {root, seq, prev, op: "add", device: {sig, box}, epoch, boxes: [{to, sealed}], by, sig}
+    M = `lem-roster-v1` ‖ 0x00 ‖ root[32] ‖ u32 seq ‖ prev[32] ‖ str16 op ‖ u16 1 ‖ sig[65] ‖ box[65]
+        ‖ u32 epoch ‖ u16 n ‖ n × (to[32] ‖ SHA-256(sealed)[32]) ‖ by[32]
+    sig = ECDSA-P256-SHA256(by's key, M)        hash(entry) = SHA-256(M ‖ sig)
+
+- An entry is taken only as the very next one: the same root, seq one more, prev the hash of the
+  entry before, the epoch unchanged, a browser not yet on the chain, at most 32 browsers, and a
+  signature by a browser the entries before it put on the chain. Any other op is refused, never
+  skipped. box is all zero and boxes empty while browsers hold no box key; a machine bounds
+  boxes (at most one, for the added browser) and does not open them.
+- A machine holds the whole chain from `lem approve` on and it only grows: `connection.offer`
+  shows it (`rc`), and `connection.answer` brings the entries the machine lacks (`rc`) with a proof
+  under the longer head. The machine verifies them against its own head, writes the longer chain
+  to disk, and then checks the proof. Nothing takes it back to a shorter chain.
+- A browser whose chain the offer's continues takes the longer one. One whose chain neither
+  continues nor is continued by the machine's does not connect: the two have forked.
+- What a machine can tell: an entry no member signed, an entry out of order, and a chain that is
+  not its own are refused. A proof that verifies under a member's key but names a head the
+  machine's chain never had is a fork, signed by that member: refused and recorded for
+  `lem status`. What it cannot tell: that entries exist which nobody has shown it (it then admits
+  the browsers it knows, and a browser it does not know brings its own entries), and which of two
+  branches a member signed came first: it keeps the one it saw first. A fork takes a member's
+  key; a relay can cause one only by keeping two of the account's browsers from learning of
+  each other's entries.
+
+## Adding a browser
+
+A browser on the roster shows a link with the same token as above; the browser being added takes
+it. No machine takes part.
+
+- **New browser → browser** (`link.hello.request`, kind `browser`, `POST /v1/links/{rid}/hello`):
+  keys = sig[65] ‖ box[65]; sealed = `{name}`; mac as for a machine, over kind `browser`.
+- **Browser → new browser** (`link.reply.request`; read with `GET /v1/links/{rid}/reply`): the
+  browser appends an entry adding the new one and answers sealed = `{name, dk, roster, floors,
+  machines, suffix}`: the whole chain, each machine it trusts as `{machine_id, pub, key_version,
+  hostname}`, and the origin suffix it pinned when its key was made; mac as above, over the new
+  head. The new browser takes it only when the mac verifies, the chain verifies, it is itself on
+  it and the suffix is the one its own page names; it then holds that chain and those machine
+  keys. The first machine it connects to learns of it from its answer's `rc`.
+- A browser keeps the origin suffix its key was made under (or was given here) with the key,
+  and makes every frame and tab origin, and the tab origin a delegation signs, under it. A
+  page that names another suffix, which is data its server put there, connects nothing.
+- Both routes need the session of the user who opened rid; the token's secret is what each side
+  believes.
+
 ## ICE restart
 
 An established connection's ICE path is replaced without a new connection: DTLS, SCTP and the data
@@ -393,7 +511,8 @@ channel stay, nothing in flight is lost and no permit is spent. The host stays t
 - The host paces restarts a second shorter (9 s, 4 s), so it never refuses one the CP accepted; any
   refusal ends the connection. It keeps its certificate and transport policy, and sends a new
   `connection.offer` with the same fp_H and a fresh `hp`. The dashboard checks both; the host takes
-  one `connection.answer` whose fp_B is `cnf` and ends the connection on any other.
+  one `connection.answer` whose fp_B is `cnf` and whose device proof is by the same browser, and
+  ends the connection on any other.
 - The offer, the answer and up to 100 candidates each way are counted again from each restart.
 - The host then sends stream-0 `session.ping`; on its `session.pong` it checks again that the
   peer's certificate is `cnf` and, for relay only, that the selected pair is relayed, and only then

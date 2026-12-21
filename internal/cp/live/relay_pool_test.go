@@ -66,7 +66,7 @@ type poolWorld struct {
 func poolSetup(t *testing.T, opts ...func(*cptest.Setup)) *poolWorld {
 	t.Helper()
 	opts = append([]func(*cptest.Setup){withAllowance, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"}))}, opts...)
-	w := &poolWorld{sworld: appSetup(t, wire.VersionAppSharing, false, opts...)}
+	w := &poolWorld{sworld: appSetup(t, wire.VersionRestart, false, opts...)}
 	w.s1, w.s2 = w.give(w.bob, app1, use), w.give(w.bob, app2, use)
 	w.snap(item(w.s1), item(w.s2))
 	w.bm = cptest.EnrollMachine(t, w.bob, w.h.NewEngine("192.0.2.11"))

@@ -413,7 +413,7 @@ func TestOneOfferOneAnswer(t *testing.T) {
 	cptest.Expect[wire.ConnectionOffer](t, sig, wait)
 	sig.Quiet(200 * time.Millisecond)
 	for i := 0; i < 2; i++ {
-		sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: "v=0\r\n"})
+		sig.Send(cptest.Answer(cr.CID))
 	}
 	cptest.Expect[wire.ConnectionAnswer](t, w.ctl, wait)
 	w.ctl.Quiet(200 * time.Millisecond)

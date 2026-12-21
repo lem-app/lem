@@ -133,7 +133,14 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     s.posted.flatMap((m) => (m.t === 'offer' ? [m.transport] : []));
   const offer = async (s: Awaited<ReturnType<typeof connected>>) => {
     const cid = lastOpen(s);
-    s.signal(cid, { type: 'connection.offer', cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(cid, {
+      type: 'connection.offer',
+      cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
   };
   // The path checks start with the frame's answer, and the fallback's time with them.
@@ -316,7 +323,14 @@ describe('ResourceConnection: no network path (16)', () => {
   /** '' ends a side's candidates. */
   const handshake = async (local: string[], remote: string[]) => {
     const s = await connected(base);
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     await flush();

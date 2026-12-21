@@ -7,6 +7,8 @@ import { AppDialog } from './AppDialog';
 import { ConnectionDialog } from './ConnectionDialog';
 import { DialogsContext, type DialogRequest, type Dialogs } from './controller';
 import { CreateDialog } from './CreateDialog';
+import { AddBrowserDialog, JoinBrowserDialog } from './BrowserDialogs';
+import { LinkMachineDialog } from './LinkMachineDialog';
 import { RenameDialog, RenameMachineDialog } from './RenameDialog';
 import { ResourceDialog } from './ResourceDialog';
 import { SearchDialog } from './SearchDialog';
@@ -31,6 +33,12 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
       return <RenameDialog request={request} close={close} />;
     case 'rename-machine':
       return <RenameMachineDialog request={request} close={close} />;
+    case 'link-machine':
+      return <LinkMachineDialog request={request} close={close} />;
+    case 'add-browser':
+      return <AddBrowserDialog request={request} close={close} />;
+    case 'join-browser':
+      return <JoinBrowserDialog request={request} close={close} />;
     case 'connection':
       return <ConnectionDialog request={request} close={close} />;
     case 'terminal-details':

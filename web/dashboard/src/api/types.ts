@@ -176,10 +176,24 @@ export interface TabResolveResponse {
 export interface ConnectionCreateResponse {
   cid: string;
   permit: string;
-  host_key: { pub: string; key_version: number };
   ice_servers: IceServer[];
   relay?: 'exhausted' | 'unavailable';
   mode?: 'control' | 'view';
+}
+
+// The first message in the link ceremony, relayed as it came: a machine's, or a browser's being
+// added to the account's roster.
+export interface LinkHello {
+  kind: 'machine' | 'browser';
+  keys: string;
+  mac: string;
+  sealed: string;
+}
+
+// The reply to a browser's hello, relayed as the browser on the roster sent it.
+export interface LinkReply {
+  mac: string;
+  sealed: string;
 }
 
 export interface RelayPoolUsage {
@@ -518,6 +532,8 @@ export interface HttpBodies {
   'report.create.response': ReportCreateResponse;
   'tab.create.response': TabCreateResponse;
   'tab.resolve.response': TabResolveResponse;
+  'link.hello.response': LinkHello;
+  'link.reply.response': LinkReply;
   problem: Problem;
 }
 
@@ -527,8 +543,17 @@ interface Envelope {
 }
 
 export type SignalingIn = Envelope &
+  // rc: the roster the machine holds, first entry first; not under hp, and needs no trust.
   (
-    | { type: 'connection.offer'; cid: string; sdp: string; hp: string }
+    | {
+        type: 'connection.offer';
+        cid: string;
+        sdp: string;
+        hp: string;
+        rs?: number;
+        rh?: string;
+        rc?: string[];
+      }
     | { type: 'connection.ice'; cid: string; candidate: string }
     | { type: 'connection.error'; cid: string; code: 'rejected' }
     | { type: 'connection.established'; cid: string }
@@ -555,7 +580,19 @@ export type SignalingOut =
   | { type: 'tab.auth'; jkt: string; sig: string }
   | { type: 'connection.open'; cid: string }
   | { type: 'connection.restart'; cid: string }
-  | { type: 'connection.answer'; cid: string; sdp: string }
+  // dk, dp, rs, rh: this browser's proof over this connection (device/device.ts); rc: the roster
+  // entries the machine lacks; dg: from a resource's own tab, the delegation to the tab's key.
+  | {
+      type: 'connection.answer';
+      cid: string;
+      sdp: string;
+      dk: string;
+      dp: string;
+      rs: number;
+      rh: string;
+      rc?: string[];
+      dg?: string;
+    }
   | { type: 'connection.ice'; cid: string; candidate: string }
   | {
       type: 'connection.client_error';

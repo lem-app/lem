@@ -18,6 +18,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/enroll"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -196,6 +197,43 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "m_1") || !strings.Contains(out, k.Fingerprint()) || !strings.Contains(out, "never run") {
 		t.Fatalf("%d %q", code, out)
 	}
+	// Nobody is approved yet, and status says what to run.
+	if !strings.Contains(out, "approved:       none") || !strings.Contains(out, "lem approve") {
+		t.Fatalf("status with no approved browser: %q", out)
+	}
+	dev := devicetest.New()
+	if err := d.SaveTrust(devstate.NewTrust("m_1", dev.Chain, map[protocol.DeviceID]string{dev.ID: "Firefox on Linux"})); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := lem(t, "status"); !strings.Contains(out, "approved:       Firefox on Linux ("+dev.ID.Fingerprint()+")\n") {
+		t.Fatalf("status with an approved browser: %q", out)
+	}
+	// A second browser the first added is listed too, and a fork the engine recorded is said
+	// in words a person cannot miss.
+	second := devicetest.NewKey()
+	dev.Add(second)
+	two := devstate.NewTrust("m_1", dev.Chain, map[protocol.DeviceID]string{dev.ID: "Firefox on Linux"})
+	if err := d.SaveTrust(two); err != nil {
+		t.Fatal(err)
+	}
+	want := "approved:       Firefox on Linux (" + dev.ID.Fingerprint() + "), a browser (" + second.ID.Fingerprint() + ")\n"
+	if _, out, _ := lem(t, "status"); !strings.Contains(out, want) {
+		t.Fatalf("status with two approved browsers: %q", out)
+	}
+	two.SawFork(devstate.TrustFork{At: 1, Seq: 1, Theirs: protocol.EncodeBase64URL(make([]byte, 32)), By: protocol.EncodeBase64URL(second.ID[:])})
+	if err := d.SaveTrust(two); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := lem(t, "status"); !strings.Contains(out, "ROSTER FORK") {
+		t.Fatalf("status after a recorded fork: %q", out)
+	}
+	// A roster pinned for another enrollment admits nobody, and status does not show it as approved.
+	if err := d.SaveTrust(devstate.NewTrust("m_2", dev.Chain, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := lem(t, "status"); !strings.Contains(out, "approved:       none") {
+		t.Fatalf("status with another enrollment's roster: %q", out)
+	}
 	_ = d.SaveStatus(devstate.Status{PID: os.Getpid(), Control: devstate.ControlConnected, Connections: 2})
 	if _, out, _ := lem(t, "status"); !strings.Contains(out, "control channel: connected") || !strings.Contains(out, "connections:     2") ||
 		!strings.Contains(out, fmt.Sprintf("engine: pid %d\n", os.Getpid())) {
@@ -293,5 +331,17 @@ func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {
 		if code, _, stderr := lem(t, "enroll", "--expect-issuer", "https://accounts.google.com", "--expect-account", "a@example.com"); code != 1 || !strings.Contains(stderr, line) {
 			t.Fatalf("%s, enroll on a revoked machine: %d %q", v, code, stderr)
 		}
+	}
+}
+
+func TestApproveCommand(t *testing.T) {
+	stateHome(t)
+	for _, args := range [][]string{{"approve"}, {"approve", "a", "b"}, {"approve", "--replace", "--expect-key", "AAAA", "lem1_x"}} {
+		if code, _, stderr := lem(t, args...); code != 2 || !strings.Contains(stderr, "lem approve") {
+			t.Errorf("%v: exit %d %q", args, code, stderr)
+		}
+	}
+	if code, _, stderr := lem(t, "approve", "lem1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"); code != 1 || !strings.Contains(stderr, "not enrolled") {
+		t.Fatalf("approve before enroll: %d %q", code, stderr)
 	}
 }

@@ -107,6 +107,8 @@ type offerCase struct {
 	HostKey     string `json:"host_key"`
 	Proof       string `json:"proof"`
 	OfferSDP    string `json:"offer_sdp"`
+	RosterSeq   uint32 `json:"roster_seq"`
+	RosterHead  string `json:"roster_head"`
 	OK          bool   `json:"ok"`
 	Fingerprint string `json:"fingerprint_hex"`
 }
@@ -264,6 +266,7 @@ func computeIdentity(t testing.TB, f *identityFile, browserOnly bool) map[string
 			fp, err = VerifyOffer(OfferCheck{
 				CPOrigin: c.CPOrigin, CID: c.CID, MachineID: c.MachineID, KeyVersion: uint32(c.KeyVersion),
 				Permit: c.Permit, HostKey: c.HostKey, Proof: c.Proof, OfferSDP: c.OfferSDP,
+				RosterSeq: &c.RosterSeq, RosterHash: c.RosterHead,
 			})
 		}
 		res("offer", c.ID, hex.EncodeToString(fp[:]), err)
@@ -345,6 +348,7 @@ func encodeMessage(c messageCase) ([]byte, error) {
 		msg = HostProof{
 			CPOrigin: S("cp_origin"), CID: S("cid"), MachineID: S("machine_id"), KeyVersion: U("key_version"),
 			PermitHash: F("permit_hash"), HostFingerprint: Fingerprint(F("host_fingerprint")),
+			RosterSeq: U("roster_seq"), RosterHash: F("roster_head"),
 		}
 	default:
 		return nil, fmt.Errorf("unknown layout %q", c.Layout)

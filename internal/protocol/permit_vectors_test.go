@@ -77,6 +77,7 @@ type testHost struct {
 	policy *fakePolicy
 	res    map[Ref]bool
 	shares *fakeShares
+	dev    *testDevice
 }
 
 func newTestHost(t testing.TB, f *permitFile) *testHost {
@@ -87,6 +88,7 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 		policy: &fakePolicy{max: ctx.PolicyEpochMax, revoked: map[string]bool{}},
 		res:    map[Ref]bool{},
 		shares: &fakeShares{m: map[string]Share{}},
+		dev:    newTestDevice(),
 	}
 	for _, id := range ctx.Revoked {
 		h.policy.revoked[id] = true
@@ -102,6 +104,7 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 		Policy:     h.policy,
 		Resources:  func(r Ref) bool { return h.res[r] },
 		Shares:     h.shares,
+		Devices:    h.dev,
 		Clock:      h.clock,
 	})
 	if err != nil {
@@ -179,7 +182,7 @@ func runConnection(t *testing.T, h *testHost, c permitCase) {
 	if _, live := l.Grant(); live {
 		t.Errorf("%s: lease grants before the handshake", c.ID)
 	}
-	if err := l.AcceptAnswer(answerSDP(sha256.Sum256(testBrowserCert))); err != nil {
+	if err := l.AcceptAnswer(answerSDP(sha256.Sum256(testBrowserCert)), proofFor(l)); err != nil {
 		t.Errorf("%s: answer: %v", c.ID, err)
 	}
 	if err := l.CheckPeerCertificate(testBrowserCert); err != nil {

@@ -11,6 +11,17 @@ import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { canUpdate } from '@/lib/machine-update';
 import { machinePath, navigate } from '@/lib/router';
 import { cn, since } from '@/lib/utils';
+import { useMachineName } from '@/components/dialogs/LinkMachineDialog';
+
+function MachineRowName({ m, revoked }: { m: MachineSummary; revoked: boolean }) {
+  const { name, alias } = useMachineName(m.machine_id, m.alias);
+  return (
+    <span className={cn('truncate font-medium', revoked && 'text-muted-foreground')}>
+      {name}
+      {alias !== null && <span className="font-normal text-muted-foreground"> · {alias}</span>}
+    </span>
+  );
+}
 
 export function MachineStatus({ m, className }: { m: MachineSummary; className?: string }) {
   if (m.status === 'revoked')
@@ -128,9 +139,7 @@ export function MachineRows({
                     {revoked ? <ProhibitIcon className="size-4" /> : <HardDrivesIcon className="size-4" />}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className={cn('truncate font-medium', revoked && 'text-muted-foreground')}>
-                      {m.alias}
-                    </span>
+                    <MachineRowName m={m} revoked={revoked} />
                     <MachineStatus m={m} className="sm:hidden" />
                     <EngineVersion m={m} />
                   </span>

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { createPrivateKey, sign } from 'node:crypto';
-import { encodeBase64Url, encodeHostProof, permitHash } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { SignalingOut } from '@/api/types';
 import {
@@ -16,7 +14,7 @@ import {
   RESTART_TIMEOUT_MS,
   RESTARTS_MAX,
 } from './connection';
-import { identity, flush, FP, sdpWith, connected, base } from '@/test-connection';
+import { flush, FP, sdpWith, connected, base, hostOffer } from '@/test-connection';
 
 describe('ResourceConnection: an ICE restart (17)', () => {
   const FRESH = [{ urls: ['turn:turn.example:3478'], username: '2:h', credential: 'c2' }];
@@ -36,7 +34,14 @@ describe('ResourceConnection: an ICE restart (17)', () => {
 
   const established = async () => {
     const s = await connected(base);
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await settle();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     s.signal(base.cid, { type: 'connection.established', cid: base.cid });
@@ -47,23 +52,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
 
   // A genuine HP by the vector's host key over another fp_H: the real host
   // with another certificate.
-  const signedOffer = async (fpH: Uint8Array): Promise<{ sdp: string; hp: string }> => {
-    const keys = identity as unknown as { keys: { device: { seed_hex: string } } };
-    const der = Buffer.concat([
-      Buffer.from('302e020100300506032b657004220420', 'hex'),
-      Buffer.from(keys.keys.device.seed_hex, 'hex'),
-    ]);
-    const key = createPrivateKey({ key: der, format: 'der', type: 'pkcs8' });
-    const msg = encodeHostProof({
-      cpOrigin: base.cp_origin,
-      cid: base.cid,
-      machineId: base.machine_id,
-      keyVersion: base.key_version,
-      permitHash: await permitHash(base.permit),
-      hostFingerprint: fpH,
-    });
-    return { sdp: sdpWith(fpH), hp: encodeBase64Url(new Uint8Array(sign(null, msg, key))) };
-  };
+  const signedOffer = (fpH: Uint8Array) => hostOffer(base, { fpH });
 
   it('signaling back within the bound: a restart on the same connection, no permit, the frame kept', async () => {
     vi.useFakeTimers();
@@ -80,7 +69,14 @@ describe('ResourceConnection: an ICE restart (17)', () => {
         cid: base.cid,
         candidate: 'candidate:1 1 udp 1 192.0.2.7 9 typ host',
       });
-      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      s.signal(base.cid, {
+        type: 'connection.offer',
+        cid: base.cid,
+        sdp: base.offer_sdp,
+        hp: base.proof,
+        rs: base.roster_seq,
+        rh: base.roster_head,
+      });
       await settle();
       const restart = s.posted.filter((m) => m.t === 'restart');
       expect(restart).toEqual([
@@ -124,7 +120,12 @@ describe('ResourceConnection: an ICE restart (17)', () => {
         // forged: signaling swapped fp_H, so HP fails. Else HP passes and
         // only the pin to the first certificate refuses it.
         const other = forged
-          ? { sdp: sdpWith(new Uint8Array(32).fill(0x77)), hp: base.proof }
+          ? {
+              sdp: sdpWith(new Uint8Array(32).fill(0x77)),
+              hp: base.proof,
+              rs: base.roster_seq,
+              rh: base.roster_head,
+            }
           : await signedOffer(new Uint8Array(32).fill(0x77));
         s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
         s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
@@ -153,7 +154,14 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     const s = await established();
     s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
     s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await settle();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(new Uint8Array(32).fill(9)) });
     s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: 'candidate:2 1 udp 1 192.0.2.8 9 typ host' });
@@ -250,7 +258,14 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     const s = await established();
     const done = async () => {
       s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
-      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      s.signal(base.cid, {
+        type: 'connection.offer',
+        cid: base.cid,
+        sdp: base.offer_sdp,
+        hp: base.proof,
+        rs: base.roster_seq,
+        rh: base.roster_head,
+      });
       await settle();
       s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
       s.signal(base.cid, { type: 'connection.established', cid: base.cid });
@@ -410,7 +425,14 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       s.signalingOpened();
       await flush();
       s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
-      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      s.signal(base.cid, {
+        type: 'connection.offer',
+        cid: base.cid,
+        sdp: base.offer_sdp,
+        hp: base.proof,
+        rs: base.roster_seq,
+        rh: base.roster_head,
+      });
       await settle();
       s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(new Uint8Array(32).fill(9)) });
       const sent = s.sent.length;
@@ -425,7 +447,14 @@ describe('ResourceConnection: an ICE restart (17)', () => {
 
   it('a connection not yet established, or a view that ended, is never asked about', async () => {
     const s = await connected(base);
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await settle();
     s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
     s.signalingClosed(1006, true);
@@ -444,7 +473,14 @@ describe('ResourceConnection: an ICE restart (17)', () => {
      * established in, the frame not yet open. */
     const establishedNotOpen = async () => {
       const s = await connected(base, { relay: true });
-      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      s.signal(base.cid, {
+        type: 'connection.offer',
+        cid: base.cid,
+        sdp: base.offer_sdp,
+        hp: base.proof,
+        rs: base.roster_seq,
+        rh: base.roster_head,
+      });
       await settle();
       s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
       s.signal(base.cid, { type: 'connection.established', cid: base.cid });
@@ -500,7 +536,14 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       vi.useFakeTimers();
       const s = await connected(base, { relay: true });
       try {
-        s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+        s.signal(base.cid, {
+          type: 'connection.offer',
+          cid: base.cid,
+          sdp: base.offer_sdp,
+          hp: base.proof,
+          rs: base.roster_seq,
+          rh: base.roster_head,
+        });
         await settle();
         s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
         open(s as Awaited<ReturnType<typeof establishedNotOpen>>);

@@ -258,17 +258,45 @@ type ConnectionRequest struct {
 	ICEServers []ICEServer `json:"ice_servers"`
 }
 
+// RS and RH are the roster head hp covers; RS is a pointer because 0 is a sequence.
 type ConnectionOffer struct {
 	Envelope
-	CID string `json:"cid"`
-	SDP string `json:"sdp"`
-	HP  string `json:"hp"`
+	CID string  `json:"cid"`
+	SDP string  `json:"sdp"`
+	HP  string  `json:"hp"`
+	RS  *uint32 `json:"rs,omitempty"`
+	RH  string  `json:"rh,omitempty"`
+	// The roster the machine holds, each entry as its maker signed it; it ends at RS and RH.
+	RC []string `json:"rc,omitempty"`
 }
 
+// DK, DP, RS and RH are the browser's device proof. RS is a pointer because 0 is a sequence.
 type ConnectionAnswer struct {
 	Envelope
-	CID string `json:"cid"`
-	SDP string `json:"sdp"`
+	CID string  `json:"cid"`
+	SDP string  `json:"sdp"`
+	DK  string  `json:"dk,omitempty"`
+	DP  string  `json:"dp,omitempty"`
+	RS  *uint32 `json:"rs,omitempty"`
+	RH  string  `json:"rh,omitempty"`
+	// The roster entries the machine lacks.
+	RC []string `json:"rc,omitempty"`
+	// A resource's own tab proving for the browser DK names: the browser's word for the tab's key.
+	DG string `json:"dg,omitempty"`
+}
+
+// The browser's answer always carries its proof; on the control channel the same members are
+// optional only because sessions below the proof's version exist.
+type BrowserConnectionAnswer struct {
+	Envelope
+	CID string   `json:"cid"`
+	SDP string   `json:"sdp"`
+	DK  string   `json:"dk"`
+	DP  string   `json:"dp"`
+	RS  uint32   `json:"rs"`
+	RH  string   `json:"rh"`
+	RC  []string `json:"rc,omitempty"`
+	DG  string   `json:"dg,omitempty"`
 }
 
 type ConnectionICE struct {
@@ -434,15 +462,42 @@ type ConnectionCreateRequest struct {
 	Replaces  string `json:"replaces,omitempty"`
 }
 
-type HostKey struct {
-	Pub        string `json:"pub"`
-	KeyVersion uint32 `json:"key_version"`
+type LinkOpenRequest struct {
+	RID string `json:"rid"`
+}
+
+type LinkHelloRequest struct {
+	RID    string `json:"rid"`
+	Kind   string `json:"kind"`
+	Keys   string `json:"keys"`
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
+}
+
+type LinkHelloResponse struct {
+	Kind   string `json:"kind"`
+	Keys   string `json:"keys"`
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
+}
+
+type LinkReplyRequest struct {
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
+}
+
+type LinkReplyPollRequest struct {
+	RID string `json:"rid"`
+}
+
+type LinkReplyResponse struct {
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
 }
 
 type ConnectionCreateResponse struct {
 	CID        string      `json:"cid"`
 	Permit     string      `json:"permit"`
-	HostKey    HostKey     `json:"host_key"`
 	ICEServers []ICEServer `json:"ice_servers"`
 	Relay      string      `json:"relay,omitempty"`
 	Mode       string      `json:"mode,omitempty"`

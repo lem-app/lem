@@ -87,7 +87,9 @@
         for (; relayed < seen.length; relayed++) {
           const d = seen[relayed].data;
           if (!d || d.cid !== conn.cid) continue;
-          if (d.t === 'answer') send({ type: 'connection.answer', cid: d.cid, sdp: d.sdp });
+          // A device proof of the right shape and no worth: this fixture holds no browser key, and
+          // the fake host checks none. What it tests is the frame under a shell, not the trust.
+          if (d.t === 'answer') send({ type: 'connection.answer', cid: d.cid, sdp: d.sdp, dk: 'A'.repeat(43), dp: 'A'.repeat(86), rs: 0, rh: 'A'.repeat(43) });
           else if (d.t === 'ice') send({ type: 'connection.ice', cid: d.cid, candidate: d.candidate });
         }
       }, 20);

@@ -304,6 +304,11 @@ describe('ResourceConnection: is the frame still running', () => {
     // Someone else's engine reports its resource under the id of one of the user's own.
     const t = setup(base, { liveness: true });
     t.conn.close();
+    await t.device.setPin('m_01JDX5Q0Z8K3M4N5P6R7S8T9MB', {
+      pub: base.host_key,
+      key_version: 1,
+      hostname: 'b',
+    });
     const theirs = {
       ...t,
       conn: new ResourceConnection({
@@ -363,6 +368,11 @@ describe('ResourceConnection: is the frame still running', () => {
     const queue = new StartQueue(new AbortController().signal);
     const t = setup(base, { liveness: true });
     t.conn.close();
+    await t.device.setPin('m_01JDX5Q0Z8K3M4N5P6R7S8T9MB', {
+      pub: base.host_key,
+      key_version: 1,
+      hostname: 'b',
+    });
     const s = { ...t, conn: new ResourceConnection({ ...t.deps, queue }) };
     void s.conn.start(document.createElement('div'));
     s.frame({ v: 1, t: 'ready', build: BUILD });

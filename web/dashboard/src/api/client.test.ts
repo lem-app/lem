@@ -35,6 +35,7 @@ const bound = (f: Fetch, onForeign: () => void = () => {}) => new HttpApi(f).for
 const TRM = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
 const SHR = 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
 const TOKEN = 'A'.repeat(43);
+const RID = 'A'.repeat(22);
 
 const EMPTY: WorkspaceState = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 
@@ -88,7 +89,47 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
       open_id: 'A'.repeat(22),
     }),
   lowerTabCopy: (a) => a.lowerTabCopy('m_1', 'off'),
+  openLink: (a) => a.openLink(RID),
+  linkHello: (a) => a.linkHello(RID),
+  replyLink: (a) => a.replyLink(RID, TOKEN, 'A'.repeat(52)),
+  sendLinkHello: (a) =>
+    a.sendLinkHello(RID, { kind: 'browser', keys: 'A'.repeat(174), mac: TOKEN, sealed: 'A'.repeat(52) }),
+  linkReply: (a) => a.linkReply(RID),
 };
+
+describe('HttpApi: the link ceremony', () => {
+  it('nothing yet is null; a hello is read through the schema; open and reply send rid, mac and sealed only', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    expect(await bound(fake(204, '', seen)).linkHello(RID)).toBeNull();
+    expect(seen[0]?.url).toBe(`/v1/links/${RID}`);
+    const hello = { kind: 'machine', keys: 'A'.repeat(52), mac: TOKEN, sealed: 'A'.repeat(52) };
+    expect(await bound(fake(200, JSON.stringify(hello))).linkHello(RID)).toEqual(hello);
+    await expect(
+      bound(fake(200, JSON.stringify({ ...hello, host_key: TOKEN }))).linkHello(RID),
+    ).rejects.toThrow();
+    const sent: { url: string; init: RequestInit | undefined }[] = [];
+    await bound(fake(204, '', sent)).openLink(RID);
+    await bound(fake(204, '', sent)).replyLink(RID, TOKEN, 'A'.repeat(52));
+    expect(sent.map((x) => [x.url, x.init?.method, x.init?.body])).toEqual([
+      ['/v1/links', 'POST', JSON.stringify({ rid: RID })],
+      [`/v1/links/${RID}/reply`, 'POST', JSON.stringify({ mac: TOKEN, sealed: 'A'.repeat(52) })],
+    ]);
+  });
+
+  it('a browser being added: its hello goes to rid, and the reply is null until it comes', async () => {
+    const sent: { url: string; init: RequestInit | undefined }[] = [];
+    const hello = { kind: 'browser' as const, keys: 'A'.repeat(174), mac: TOKEN, sealed: 'A'.repeat(52) };
+    await bound(fake(204, '', sent)).sendLinkHello(RID, hello);
+    expect(sent.map((x) => [x.url, x.init?.method, x.init?.body])).toEqual([
+      [`/v1/links/${RID}/hello`, 'POST', JSON.stringify({ rid: RID, ...hello })],
+    ]);
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    expect(await bound(fake(204, '', seen)).linkReply(RID)).toBeNull();
+    expect(seen[0]?.url).toBe(`/v1/links/${RID}/reply`);
+    const reply = { mac: TOKEN, sealed: 'A'.repeat(52) };
+    expect(await bound(fake(200, JSON.stringify(reply))).linkReply(RID)).toEqual(reply);
+  });
+});
 
 const header = (init: RequestInit | undefined): string | undefined =>
   (init?.headers as Record<string, string> | undefined)?.[USER_HEADER];

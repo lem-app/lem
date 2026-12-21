@@ -16,6 +16,7 @@ import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api
 import { useLem } from '@/app-context';
 import { CommandBox, PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
+import { LinkMachineButton, useMachineName, usePin } from '@/components/dialogs/LinkMachineDialog';
 import { useListNotice } from '@/components/dialogs/operate';
 import { EngineVersion, MachineStatus } from '@/components/MachineRows';
 import { UpdateButton, UpdateStatus } from '@/components/UpdateMachine';
@@ -159,9 +160,11 @@ export function MachineView({ machineId }: { machineId: string }) {
   const [removing, setRemoving] = useState(false);
   const { notice, clear } = useListNotice(machineId);
   const waiting = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.waiting);
+  const pin = usePin(workspace.device, machineId);
 
   const machine = inv.machine(machineId);
   const alias = machine?.alias ?? machineId;
+  const { name } = useMachineName(machineId, alias);
   const revoked = machine?.status === 'revoked';
   // Perhaps enrolled since the list was read: read once more before saying there is no such
   // machine.
@@ -220,7 +223,7 @@ export function MachineView({ machineId }: { machineId: string }) {
           Machines
         </a>
         <PageHeader
-          title={alias}
+          title={name}
           description={
             machine !== undefined ? (
               <div className="flex flex-col gap-1">
@@ -231,6 +234,9 @@ export function MachineView({ machineId }: { machineId: string }) {
           }
           actions={
             <>
+              {present && machine !== undefined && pin === null && (
+                <LinkMachineButton machineId={machineId} />
+              )}
               {present && machine !== undefined && (
                 <Button
                   variant="outline"

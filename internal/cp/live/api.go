@@ -66,8 +66,13 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		httpx.NotFound(w) // not on that machine: the same answer as an unknown machine
 		return
 	}
-	if h.engine(req.MachineID) == nil {
+	a := h.engine(req.MachineID)
+	if a == nil {
 		httpx.Problem(w, "unavailable")
+		return
+	}
+	if !a.deviceProof() {
+		httpx.Problem(w, "engine_outdated")
 		return
 	}
 	if !h.connectsUser.Allow(p.User.ID, now) || !h.connectsMachine.Allow(req.MachineID, now) ||
@@ -124,7 +129,6 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 	}
 	httpx.Reply(w, r, http.StatusCreated, "connection.create.response", wire.ConnectionCreateResponse{
 		CID: issued.CID, Permit: issued.Permit, ICEServers: ice, Relay: note,
-		HostKey: wire.HostKey{Pub: protocol.EncodeBase64URL(t.Machine.PublicKey), KeyVersion: t.Machine.KeyVersion},
 	})
 }
 

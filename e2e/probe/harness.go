@@ -21,24 +21,41 @@ import (
 // start <service>"), requested as a file in <logs>/ctl.
 func (tp Topology) Ask(t testing.TB, action string, d time.Duration) {
 	t.Helper()
+	if err := tp.AskErr(action, d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AskErr is Ask for a goroutine, which may not stop the test.
+func (tp Topology) AskErr(action string, d time.Duration) error {
 	dir := filepath.Join(tp.Logs, "ctl")
 	if err := os.MkdirAll(dir, 0o777); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	id := ULID()
 	req := filepath.Join(dir, id+".req")
 	if err := os.WriteFile(req+".tmp", []byte(action+"\n"), 0o666); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if err := os.Rename(req+".tmp", req); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	done := filepath.Join(dir, id+".done")
-	Eventually(t, d, "the harness to "+action, func() bool { _, err := os.Stat(done); return err == nil })
+	deadline := time.Now().Add(d)
+	for {
+		if _, err := os.Stat(done); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out after %s waiting for the harness to %s", d, action)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 	b, _ := os.ReadFile(done)
 	if s := strings.TrimSpace(string(b)); s != "ok" {
-		t.Fatalf("harness: %s: %s", action, s)
+		return fmt.Errorf("harness: %s: %s", action, s)
 	}
+	return nil
 }
 
 func (tp Topology) Log(name string) string {
