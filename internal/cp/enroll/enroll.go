@@ -4,8 +4,8 @@
 // A machine is enrolled by the link ceremony: its first message comes with its enrollment's
 // start, a browser of the account checks it and claims the enrollment, and the machine confirms
 // the owner that browser's reply named. Both messages are authenticated with a secret the
-// control plane never sees, so what it records here is its own word and admits nobody: the
-// machine admits only the roster the browser sent it.
+// control plane never sees, so the owner the machine takes is the one the browser named, not
+// one the control plane records here.
 package enroll
 
 import (

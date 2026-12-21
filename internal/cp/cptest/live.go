@@ -4,7 +4,6 @@
 package cptest
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
@@ -222,12 +221,9 @@ func (s *Socket) Drain() {
 
 func (s *Socket) Close() { _ = s.ws.Close() }
 
-// A page's answer with a device proof's members: the control plane carries them and checks
-// only their shape, so any bytes of the right lengths do.
-func Answer(cid string) *wire.BrowserConnectionAnswer {
-	return &wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: "v=0\r\n",
-		DK: protocol.EncodeBase64URL(bytes.Repeat([]byte{1}, 32)), DP: protocol.EncodeBase64URL(bytes.Repeat([]byte{2}, 64)),
-		RS: 0, RH: protocol.EncodeBase64URL(bytes.Repeat([]byte{3}, 32))}
+// A page's answer.
+func Answer(cid string) *wire.ConnectionAnswer {
+	return &wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: "v=0\r\n"}
 }
 
 func env() wire.Envelope { return wire.Envelope{ID: token.ULID(time.Now())} }
@@ -274,12 +270,6 @@ func (m *Machine) Restart() *Machine {
 func (m *Machine) Update() *Machine {
 	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
 		wire.VersionUpdate}
-	return m
-}
-
-// An engine of the device proof, before operations carried one.
-func (m *Machine) DeviceProof() *Machine {
-	m.Proto = []int{wire.Version, wire.VersionDeviceProof}
 	return m
 }
 
@@ -354,7 +344,7 @@ func (m *Machine) Hello() *wire.Hello {
 	proto := m.Proto
 	if proto == nil {
 		// As today's engine lists them: only the versions it serves.
-		proto = []int{wire.Version, wire.VersionDeviceProof, wire.MaxVersion}
+		proto = []int{wire.Version, wire.VersionSealed}
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}
@@ -494,20 +484,18 @@ func randomB64(n int) string {
 	return protocol.EncodeBase64URL(b)
 }
 
-// A browser's operation as the control plane receives it: bytes sealed for the machine and a
-// proof only the machine checks. Neither says what the operation is.
+// A browser's operation as the control plane receives it: bytes sealed for the machine, which
+// say nothing of what the operation is.
 func OpBody(machineID, key string) map[string]any {
-	return map[string]any{"machine_id": machineID, "key": key, "request": randomB64(protocol.OpRequestLen),
-		"dk": randomB64(32), "dp": randomB64(64), "rs": 0, "rh": randomB64(32), "ctr": 1}
+	return map[string]any{"machine_id": machineID, "key": key, "request": randomB64(protocol.OpRequestLen)}
 }
 
 func RandomB64(n int) string { return randomB64(n) }
 
-// A browser's request for the machine's secret: its one-time key and its proof.
+// A browser's request for the machine's secret: its one-time key.
 func SecretBody(machineID, key string) map[string]any {
 	epk := append([]byte{4}, token.Random(64)...)
-	return map[string]any{"machine_id": machineID, "key": key, "epk": protocol.EncodeBase64URL(epk),
-		"dk": randomB64(32), "dp": randomB64(64), "rs": 0, "rh": randomB64(32), "ctr": 1}
+	return map[string]any{"machine_id": machineID, "key": key, "epk": protocol.EncodeBase64URL(epk)}
 }
 
 // The engine's one answer to request: sealed for the browser, signed by the machine.

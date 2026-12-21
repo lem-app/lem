@@ -2,7 +2,10 @@
 // Copyright (c) 2025 Lem
 
 import { test, expect } from '../lib/fixtures.ts';
-import { D, PROVIDERS, connectGitHub, disconnectGitHub, me, openSettings, sessionCookie, signIn, signInAttempt } from '../lib/lem.ts';
+import { hookContext } from '../lib/term-hook.ts';
+import {
+  D, PROVIDERS, connectGitHub, createTerminal, disconnectGitHub, machineId, me, openSettings, resourceFrame, sessionCookie, signIn, signInAttempt, tab, typeIn, uniq,
+} from '../lib/lem.ts';
 
 // The harness's control plane is self-hosted; the hosted case is covered by
 // unit tests.
@@ -17,6 +20,26 @@ test('the sign-in page offers each provider, and links off-site to nothing when 
   await expect(page.getByText('two-step verification')).toHaveCount(0);
   const hrefs = await page.getByRole('link').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
   expect(hrefs.every((h) => h?.startsWith('/auth/login?')), `links ${hrefs.join(' ')}`).toBe(true);
+});
+
+// Identity is the proof: a browser that has never seen Lem (no storage, no key, no cookie) signs
+// in and reaches a machine added from another, with no step of its own and nothing to approve.
+test('a new browser reaches a machine after signing in, and nothing else', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const fresh = await browser.newContext();
+  // Only so the test can read the terminal's screen, as the fixtures' contexts are.
+  await hookContext(fresh);
+  try {
+    const page = await fresh.newPage();
+    await signIn(page);
+    const t = await createTerminal(page, await machineId(page, 'a'), uniq('fresh'));
+    await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    const word = uniq('w');
+    await typeIn(page, await resourceFrame(page, t), `echo ${word}-$((6*7))\r`, `${word}-42`);
+    await expect(page.getByRole('dialog'), 'a dialog asked something of the new browser').toHaveCount(0);
+  } finally {
+    await fresh.close();
+  }
 });
 
 // Never by email: a GitHub account at the address Alice's account verified joins it only once

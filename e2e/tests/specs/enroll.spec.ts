@@ -1,33 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The machines are added by alice's one browser of the run (lib/device.ts), each pinned to it as
-// it enrols: a by the link its lem enroll shows on its terminal, opened here; b and c (c behind
-// its NAT) by the Add machine dialog's line, run with no terminal, as CI runs it. Every later
-// spec uses them, with the pins this writes.
+// The machines are added by alice, signed in: a by the link its lem enroll shows on its terminal,
+// opened here; b and c (c behind its NAT) by the Add machine dialog's line, run with no terminal,
+// as CI runs it. Every later spec uses them, from any browser alice signs in on.
 
 import { appendFileSync } from 'node:fs';
 import { test, expect } from '../lib/fixtures.ts';
-import { knownUsers, pinsOf, savePins, seedOf } from '../lib/device.ts';
-import { D, ENROLL_SESSION, MACHINES, handLine, hostnameOf, log, machines, openSettings, shownLink, signIn } from '../lib/lem.ts';
+import { D, ENROLL_SESSION, MACHINES, handLine, hostnameOf, log, machines, shownLink, signIn } from '../lib/lem.ts';
 
-const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-test('the machines are added: a by the link it shows, b and c by the dashboard line, each pinned to the browser that added it', async ({ page }) => {
+test('the machines are added: a by the link it shows, b and c by the dashboard line', async ({ page }) => {
   await signIn(page);
-  const alice = seedOf('alice');
-  const me = knownUsers().alice;
-  expect(me, "the sign-in learnt alice's user id").toBeTruthy();
-  // The name and fingerprint the machine is told it was added by.
-  await openSettings(page);
-  const shown = /^This browser: (.+) · ([A-Z2-7]{4}(?:-[A-Z2-7]{4})+)\s*$/.exec((await page.getByTestId('settings-this-browser').textContent()) ?? '');
-  const [name, fp] = [shown?.[1] ?? '', shown?.[2] ?? ''];
-  expect(fp, "the run's browser").toBe(alice.fingerprint);
+  // Who the machine is told added it: the browser's name, and the account as the service reports it.
   const addedBy = (m: 'a' | 'b' | 'c') =>
     expect.poll(() => log(`${m}-enroll.log`), { timeout: 60_000 }).toMatch(
-      new RegExp(
-        `Added to Lem by ${esc(name)} \\(${fp}\\), account alice@lem\\.test, as the service reports it\\.[\\s\\S]*Not you\\? Take this machine back at once: lem uninstall --purge-state`,
-      ),
+      /Added to Lem by [^\n]+, account alice@lem\.test, as the service reports it\.[\s\S]*Not you\? Take this machine back at once: lem uninstall --purge-state/,
     );
 
   // a: the link its terminal shows, opened in the signed-in browser.
@@ -65,10 +52,6 @@ test('the machines are added: a by the link it shows, b and c by the dashboard l
   await page.goto(D);
   const list = page.getByRole('list', { name: 'Machines' });
   for (const m of [MACHINES.a, MACHINES.b, MACHINES.c]) await expect(list.getByRole('listitem').filter({ hasText: m })).toContainText('online');
-  // Pinned as they enrolled: nothing is left to link.
-  const pins = (await pinsOf(page)).filter((p) => p.user === me);
-  expect(pins.map((p) => p.hostname).sort()).toEqual([MACHINES.a, MACHINES.b, MACHINES.c]);
-  savePins(pins);
   appendFileSync('/logs/enrolled', `${Date.now()}\n`);
   // The revoke phase adds a machine with this session again, by then past the 10-minute
   // re-authentication window.

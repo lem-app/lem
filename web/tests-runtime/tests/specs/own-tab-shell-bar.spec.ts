@@ -7,14 +7,10 @@
 import { expect, test, type Request } from '@playwright/test';
 import { D, RES, U1, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { ACCOUNT_FLOOR, guestOf, hostOf, live, measureBar, shellAt, tabOf, tabRt as rt, tabState, watchFrames, watchRequests, type ToFrame } from '../lib/tab-shell.ts';
-import { seedPins } from '../lib/pins.ts';
 
-// The dashboard opens the owner's tab only for a machine this browser linked: the context holds
-// the pins the link would have stored.
-test.beforeEach(async ({ context }) => {
+test.beforeEach(async () => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
   await rt('reset');
-  await seedPins(context);
 });
 
 test.afterEach(async () => {
@@ -149,7 +145,6 @@ test("on a phone the bar is one row as tall as the desktop's; More holds Program
 
 for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
   test(`a guest's bar, long names, ${role}: one row; the whose mark there at every width, whole and named; the resource named, the account and More on the screen`, async ({ page, context }) => {
-    test.fixme(true, 'guests are refused until sharing works with browser keys');
     await guestOf(context);
     await rt('me-names', { role, owner_name: OWNER_LONG, resource_label: 'production-database-maintenance-shell', account_name: 'Bartholomew Fitzgerald-Wolcott' });
     await rt('presence', { attached_by: [{ user_id: U1, mode: 'control', name: 'Alexandria' }] });
@@ -303,7 +298,6 @@ test.describe('the whose mark, by touch', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
   test("a tap on a guest's whose mark opens its panel, and shows no tooltip", async ({ page, context }) => {
-    test.fixme(true, 'guests are refused until sharing works with browser keys');
     await guestOf(context);
     await signIn(page, 'u2');
     const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);

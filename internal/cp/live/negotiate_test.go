@@ -23,8 +23,20 @@ func TestNegotiate(t *testing.T) {
 	if _, ok := negotiate(SupportedProto, []int{wire.MaxVersion + 1}); ok {
 		t.Fatal("no common version accepted")
 	}
-	if v, ok := negotiate(SupportedProto, []int{1, 2, 3, 4, 5, 6, 7, 8}); !ok || v != wire.VersionDeviceProof {
+	// The engine of the last stable release lists one to seven and keeps working at seven.
+	if v, ok := negotiate(SupportedProto, []int{1, 2, 3, 4, 5, 6, 7}); !ok || v != 7 {
 		t.Fatal(v, ok)
+	}
+	if v, ok := negotiate(SupportedProto, []int{1, wire.VersionSealed}); !ok || v != wire.VersionSealed {
+		t.Fatal(v, ok)
+	}
+	// Eight and nine are retired: an engine that lists them is not met at either, and falls back
+	// to the highest version both still speak.
+	if v, ok := negotiate(SupportedProto, []int{1, 8, 9}); !ok || v != 1 {
+		t.Fatal(v, ok)
+	}
+	if _, ok := negotiate(SupportedProto, []int{8, 9}); ok {
+		t.Fatal("a retired version accepted")
 	}
 }
 

@@ -79,7 +79,6 @@ const cases = [
 
 for (const [name, open, labels, reloaded] of cases) {
   test(`${name}: which user messages say they were not sent from this page, before and after a reload`, async ({ page }) => {
-    test.fixme(open === guest, 'guests are refused until sharing works with browser keys');
     await agent.session();
     await agent.say(user('u1', 'typed in the terminal'), sent('u2', 'sent from another page'), { ...user('u3', 'from a script'), source: 'other' });
     const f = await open(page);
@@ -167,7 +166,6 @@ test('a localhost link in the conversation opens the owner’s app on its port',
 });
 
 test('a guest’s localhost link says it opens on the owner’s machine only, and gives the guest nothing', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await agent.session();
   await agent.say(says('a1', 'The server is up at http://localhost:8080/admin'));
   const g = await guest(page);

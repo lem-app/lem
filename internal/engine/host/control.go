@@ -29,10 +29,10 @@ const (
 	writeTimeout     = 10 * time.Second
 )
 
-// Only the versions this engine serves: below 8 no answer can carry a device proof, so no
-// connection opens, and below 9 no operation can carry one, so none runs. 1 is listed because
-// hello must hold it; the frozen hello also takes at most 8 entries.
-var supportedProto = []int{wire.Version, wire.VersionDeviceProof, wire.VersionOperate}
+// Only the versions this engine serves: it runs no operation that is not sealed but the control
+// plane's share.grant, which every version from 2 carries, and below 10 no sealed one can come.
+// 1 is listed because hello must hold it; the frozen hello also takes at most 8 entries.
+var supportedProto = []int{wire.Version, wire.VersionSealed}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -245,14 +245,12 @@ func (c *ctrl) handshake() error {
 		return violation("hello_ack origin configuration refused")
 	}
 	a.applyEpoch(ack.PolicyEpoch)
-	// No guest permit and no share.grant on any session: the control plane alone would be
-	// vouching for the guest, which is what a machine no longer takes anyone's word for.
-	guests := a.cfg.hooks.guests
+	// Sharing only on a session that negotiated its version.
 	c.session = protocol.Session{
 		Anchors:    set,
 		CPTime:     protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
-		Sharing:    guests && ack.Proto >= wire.VersionSharing,
-		AppSharing: guests && ack.Proto >= wire.VersionAppSharing,
+		Sharing:    ack.Proto >= wire.VersionSharing,
+		AppSharing: ack.Proto >= wire.VersionAppSharing,
 	}
 	return nil
 }

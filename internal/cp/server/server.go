@@ -165,7 +165,8 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Entitlements: ents, Reports: intake, StepUpFresh: func(s store.Session) bool { return a.StepUpFresh(s) },
 		SessionPrincipal: func(ctx context.Context, sid, user string) (auth.Principal, error) {
 			return a.SessionPrincipal(ctx, sid, user)
-		}})
+		},
+		EngineRelease: strings.TrimPrefix(EngineRelease(cfg, o.Version), "v")})
 	// Neither listener blocks on a socket.
 	listener := func(ctx context.Context, s store.Session) {
 		hub.SessionRevoked(ctx, s)
@@ -330,10 +331,6 @@ func (c *Core) routes() {
 	c.HandleCookie("POST /v1/links", c.Link.Open)
 	c.HandleCookie("GET /v1/links/{rid}", c.Link.HelloFor)
 	c.HandleCookie("POST /v1/links/{rid}/reply", c.Link.Reply)
-	c.HandleCookie("POST /v1/links/{rid}/hello", c.Link.BrowserHello)
-	c.HandleCookie("GET /v1/links/{rid}/reply", c.Link.BrowserReplyFor)
-	c.HandleEngine("POST /v1/link/hello", c.Link.Hello)
-	c.HandleEngine("POST /v1/link/reply", c.Link.ReplyFor)
 
 	// An engine still on v0.1.3 is told this endpoint is gone, not that nothing is there.
 	c.mux.HandleFunc(retiredEnginePath, retiredEngine)

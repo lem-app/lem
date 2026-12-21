@@ -364,8 +364,7 @@ func TestRenameThroughTheVerifier(t *testing.T) {
 		{"another label in the clear", req("terminal.rename", renameArgs("evil"))},
 		{"the rename with a byte changed", func() []byte { b := append([]byte(nil), rename...); b[40] ^= 1; return b }()},
 	} {
-		ev := ve.proof(t, rename)
-		if _, err := ve.v.VerifyOperationRequest(ve.permit(t, randomID(), "K", c.request, 0), c.request, ev); err == nil {
+		if _, err := ve.v.VerifyOperationRequest(ve.permit(t, randomID(), "K", c.request, 0), c.request); err == nil {
 			t.Fatalf("%s was accepted", c.name)
 		}
 	}
@@ -376,7 +375,7 @@ func TestRenameThroughTheVerifier(t *testing.T) {
 	if o := e.op(randomID(), resource.OpTerminalStop, trm(id), `{}`); o.State != resource.OpSucceeded {
 		t.Fatalf("stop: %+v", o)
 	}
-	vop, err := ve.v.VerifyOperationRequest(ve.permit(t, randomID(), "K", rename, 0), rename, ve.proof(t, rename))
+	vop, err := ve.v.VerifyOperationRequest(ve.permit(t, randomID(), "K", rename, 0), rename)
 	if err != nil {
 		t.Fatalf("a stopped terminal's rename: %v", err)
 	}

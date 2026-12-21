@@ -24,7 +24,6 @@ const clear = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('@/session/signout', async (orig) => ({
   ...(await orig<typeof import('@/session/signout')>()),
   clearOriginInFrame: clear,
-  clearKeptOrigin: clear,
 }));
 
 const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VX';

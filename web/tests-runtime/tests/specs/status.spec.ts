@@ -263,7 +263,6 @@ test('a connection that drops and comes back shows the latest title and state ag
 });
 
 test("a view-only guest: no title from the owner's machine; its state and bell under the guest mark, cleared when the view ends; never a notification; nothing sent upstream", async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await statusPage(page, 'granted');
   const t0 = Date.now();
   await openAsViewer(page);

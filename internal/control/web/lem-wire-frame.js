@@ -640,7 +640,7 @@ export const FRAME_CONTRACT = Object.freeze({
       "type": "object"
     },
     "ice_servers": {
-      "doc": "TURN credentials reach the resource frame, whose origin app script shares, so the CP mints them per connection and short-lived",
+      "doc": "TURN credentials reach the resource frame, whose origin app script shares, so they are short-lived and never cross machines: the CP hands one user's still-valid credential for a machine and pool to that user's other connections and restarts on the same machine while at least half its lifetime (and the handshake deadline) remains, and mints a new one otherwise; only a new one counts against the mint limits",
       "items": "ice_server",
       "max_items": 8,
       "type": "array"

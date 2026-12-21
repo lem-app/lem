@@ -7,8 +7,6 @@
 
 import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
-import { Device } from '@/device/device';
-import { IdbDeviceStore } from '@/device/store';
 import type { DashboardConfig } from '@/lib/config';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
@@ -28,15 +26,12 @@ export class PageSignIn {
     userId: string,
     onForeign: () => void,
     store?: Storage | null,
-    device: Device = new Device(userId, new IdbDeviceStore(), { suffix: cfg.originSuffix }),
   ) {
     const foreign = () => this.end(onForeign);
     this.userId = userId;
     this.api = meApi.forUser(userId, foreign);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
-    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, { device });
-    // Made at sign-in, not at the first connection: a second tab signing in at once waits for it.
-    void device.identity().catch(() => {});
+    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store);
     const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {
       onForeign: foreign,
       format: V2,

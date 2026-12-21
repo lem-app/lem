@@ -72,18 +72,12 @@ type hooks struct {
 
 	guestBudget    func(kind string) *session.Budget
 	noGuestBudgets bool
-
-	trustPoll time.Duration
-	// The guest paths stay built and tested, but no engine admits a guest: a guest holds no key
-	// the machine has seen. Only a test sets this.
-	guests bool
 }
 
 type Engine struct {
 	cfg      Config
 	log      *log.Logger
 	verifier *protocol.PermitVerifier
-	roster   *pinnedRoster
 	// The answers given, for a browser that asks again.
 	replies *replyLog
 
@@ -143,13 +137,15 @@ func New(cfg Config) (*Engine, error) {
 		cfg.EngineVersion = "lem-dev"
 	}
 	e := cfg.Enrollment
-	roster := newPinnedRoster(cfg.Dir, e.MachineID, func(format string, args ...any) {
-		cfg.Logger.Print(display.Sprintf(format, args...))
-	}, cfg.WallClock)
-	roster.refresh()
 	secret, epoch, err := cfg.Dir.MachineSecret()
 	if err != nil {
 		return nil, err
+	}
+	// The list of browsers an earlier release kept: nothing reads it now.
+	for _, name := range []string{"trust.json", "trust.json.lock"} {
+		if err := cfg.Dir.Remove(name); err != nil {
+			cfg.Logger.Printf("engine: %v", err)
+		}
 	}
 	replies := newReplyLog()
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
@@ -160,11 +156,9 @@ func New(cfg Config) (*Engine, error) {
 		Policy:      cfg.Policy,
 		Resources:   cfg.Resources.Exists,
 		Shares:      sharesOf(cfg.Resources),
-		Devices:     roster,
 		Secret:      secret,
 		SecretEpoch: epoch,
 		Replies:     replies,
-		Counters:    roster,
 		Wall:        cfg.WallClock,
 		Clock:       cfg.Clock,
 	})
@@ -183,7 +177,6 @@ func New(cfg Config) (*Engine, error) {
 		replies:   replies,
 		log:       cfg.Logger,
 		verifier:  v,
-		roster:    roster,
 		enr:       *e,
 		conns:     map[string]*hostConn{},
 		streams:   engineBudget(cfg),
@@ -195,7 +188,6 @@ func New(cfg Config) (*Engine, error) {
 
 func (a *Engine) Run(ctx context.Context) error {
 	a.opsCtx = ctx
-	go a.watchRoster(ctx)
 	final, finalErr := devstate.ControlStopped, ""
 	defer func() {
 		a.closeAll(closeReason{wire: "failed", audit: protocol.ReasonLease})
@@ -239,37 +231,6 @@ func (a *Engine) Run(ctx context.Context) error {
 		case <-time.After(wait):
 		}
 		delay = min(delay*2, a.cfg.BackoffMax)
-	}
-}
-
-// A roster replaced or removed ends the connections it admitted, within a poll.
-func (a *Engine) watchRoster(ctx context.Context) {
-	ival := trustPoll
-	if a.cfg.hooks.trustPoll > 0 {
-		ival = a.cfg.hooks.trustPoll
-	}
-	t := time.NewTicker(ival)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			a.rosterChanged()
-		}
-	}
-}
-
-// lem approve --replace makes a new secret with the new roster: from then on requests sealed
-// under the old one do not open.
-func (a *Engine) rosterChanged() {
-	if a.roster.refresh() {
-		if s, epoch, err := a.cfg.Dir.MachineSecret(); err != nil {
-			a.logf("machine secret: %v", err)
-		} else {
-			a.verifier.SetSecret(s, epoch)
-		}
-		a.verifier.PolicyChanged()
 	}
 }
 
