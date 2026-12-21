@@ -27,7 +27,7 @@ var commit = "unknown"
 var releaseVersion = sync.OnceValue(func() string { return release.SelfVersion(commit) })
 
 const usage = `usage:
-  lem enroll [--cp https://lem.example] [<the token of a line Lem showed>]
+  lem enroll [--cp https://lem.example]   (a line's token in LEM_TOKEN)
   lem approve [--replace] <the token the browser shows>
   lem engine run
   lem status

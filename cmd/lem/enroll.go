@@ -33,15 +33,16 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() > 1 {
-		fmt.Fprintln(stderr, "usage: lem enroll [--cp https://lem.example] [<the token of a line Lem showed>]")
+	// A token goes in the environment: as an argument every process listing would show it
+	// for as long as the enrollment waits.
+	if fs.NArg() > 0 {
+		fmt.Fprintln(stderr, "usage: lem enroll [--cp https://lem.example], with a line's token in LEM_TOKEN (LEM_TOKEN=lem1_… lem enroll), never as an argument")
 		return 2
 	}
 	env := environment()
-	token := fs.Arg(0)
-	if token == "" {
-		token = env[tokenEnv]
-	}
+	token := env[tokenEnv]
+	// Read once; the programs this one runs have no use for it.
+	_ = os.Unsetenv(tokenEnv)
 	layout := layoutFrom(env)
 	kept := ""
 	if *cp == "" {

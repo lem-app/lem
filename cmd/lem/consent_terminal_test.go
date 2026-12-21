@@ -479,7 +479,7 @@ func TestTheLinkGoesOnlyToTheTerminal(t *testing.T) {
 	if strings.Contains(out+stderr, "#k=") {
 		t.Fatalf("the link left the terminal:\n%s\n%s", out, stderr)
 	}
-	if !strings.Contains(out, "Added to Lem by Firefox on Linux (") || !strings.Contains(out, "account a@example.com.") ||
+	if !strings.Contains(out, "Added to Lem by Firefox on Linux (") || !strings.Contains(out, "account a@example.com, as the service reports it.") ||
 		!strings.Contains(out, "lem uninstall --purge-state") {
 		t.Fatalf("who added it: %q", out)
 	}
@@ -522,26 +522,26 @@ func TestWithoutATerminalALinkIsNotShown(t *testing.T) {
 	}
 }
 
-// A line's token needs no terminal: as an argument or, from install.sh, in the environment.
+// A line's token needs no terminal, and comes in the environment: as an argument it would be in
+// every process listing while the enrollment waits, so an argument is refused before anything starts.
 func TestALineNeedsNoTerminal(t *testing.T) {
-	for _, how := range []string{"argument", "environment"} {
-		t.Run(how, func(t *testing.T) {
-			path := stateHome(t)
-			cp := newFakeEnrollCP(t)
-			args := []string{"--cp", cp.srv.URL}
-			if tok := cp.line(); how == "argument" {
-				args = append(args, tok)
-			} else {
-				t.Setenv(tokenEnv, tok)
-			}
-			code, out, stderr := lemEnrollOn(t, strings.NewReader(""), func() (*os.File, error) { return nil, errors.New("ENXIO") }, args...)
-			if code != 0 || cp.start.Shown || !strings.Contains(out, "Added to Lem by Firefox on Linux (") {
-				t.Fatalf("exit %d\n%s\n%s", code, out, stderr)
-			}
-			if _, err := os.Stat(filepath.Join(path, "enrollment.json")); err != nil {
-				t.Fatal("not enrolled")
-			}
-		})
+	path := stateHome(t)
+	cp := newFakeEnrollCP(t)
+	tok := cp.line()
+	noTTY := func() (*os.File, error) { return nil, errors.New("ENXIO") }
+	if code, _, stderr := lemEnrollOn(t, strings.NewReader(""), noTTY, "--cp", cp.srv.URL, tok); code != 2 || !strings.Contains(stderr, "LEM_TOKEN") {
+		t.Fatalf("a token as an argument: exit %d %q", code, stderr)
+	}
+	if started, _ := cp.got(); started != 0 {
+		t.Fatal("started with a token from the arguments")
+	}
+	t.Setenv(tokenEnv, tok)
+	code, out, stderr := lemEnrollOn(t, strings.NewReader(""), noTTY, "--cp", cp.srv.URL)
+	if code != 0 || cp.start.Shown || !strings.Contains(out, "Added to Lem by Firefox on Linux (") {
+		t.Fatalf("exit %d\n%s\n%s", code, out, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(path, "enrollment.json")); err != nil {
+		t.Fatal("not enrolled")
 	}
 }
 
@@ -558,7 +558,8 @@ func TestEnrollUsesTheKeptControlPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	enrollIt := func() (int, string, string) {
-		return lemEnrollOn(t, strings.NewReader(""), func() (*os.File, error) { return nil, errors.New("ENXIO") }, cp.line())
+		t.Setenv(tokenEnv, cp.line())
+		return lemEnrollOn(t, strings.NewReader(""), func() (*os.File, error) { return nil, errors.New("ENXIO") })
 	}
 	if code, out, stderr := enrollIt(); code != 1 || !strings.Contains(stderr, "--cp") || strings.Contains(out, "Enrolling") {
 		t.Fatalf("unreadable: exit %d\n%s\n%s", code, out, stderr)

@@ -62,14 +62,15 @@ func TestOnlyTheAlphaCommands(t *testing.T) {
 func TestEnrollArguments(t *testing.T) {
 	path := stateHome(t)
 	for _, args := range [][]string{
-		{"enroll", "--cp", "https://lem.example", "lem1_a", "lem1_b"},
+		{"enroll", "--cp", "https://lem.example", "lem1_a"},
 		{"enroll", "--expect-issuer", "https://accounts.google.com"},
 	} {
 		if code, _, stderr := lem(t, args...); code != 2 {
 			t.Errorf("%v: exit %d, %q", args, code, stderr)
 		}
 	}
-	code, out, stderr := lem(t, "enroll", "lem1_short")
+	t.Setenv(tokenEnv, "lem1_short")
+	code, out, stderr := lem(t, "enroll")
 	if code != 1 || !strings.Contains(out, "Enrolling this machine to https://app.lem.gg, the hosted service") ||
 		!strings.Contains(stderr, "not a token from Lem") {
 		t.Fatalf("a bad token: exit %d, %q, %q", code, out, stderr)
@@ -270,7 +271,8 @@ func TestEnrollPrintsNoRawControlPlaneText(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(tlstrust.CAFileEnv, ca)
-	code, out, stderr := lem(t, "enroll", "--cp", origin, "lem1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	t.Setenv(tokenEnv, "lem1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	code, out, stderr := lem(t, "enroll", "--cp", origin)
 	if code != 1 || !strings.Contains(stderr, "unknown member") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
@@ -320,7 +322,8 @@ func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {
 		if code != exitRevoked || !strings.Contains(stderr, line) {
 			t.Fatalf("%s, engine run on a revoked machine: %d %q", v, code, stderr)
 		}
-		if code, _, stderr := lem(t, "enroll", "lem1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"); code != 1 || !strings.Contains(stderr, line) {
+		t.Setenv(tokenEnv, "lem1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+		if code, _, stderr := lem(t, "enroll"); code != 1 || !strings.Contains(stderr, line) {
 			t.Fatalf("%s, enroll on a revoked machine: %d %q", v, code, stderr)
 		}
 	}

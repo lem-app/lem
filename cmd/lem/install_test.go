@@ -273,3 +273,22 @@ func TestTestHelpersAreNotInTheBinary(t *testing.T) {
 		}
 	}
 }
+
+// As root, a line's token is never used: Lem installs for one user, and a token spent under root
+// would give root's machine to the browser that made the line.
+func TestInstallWithALineAsRoot(t *testing.T) {
+	m := installtest.NewMachine(t)
+	m.Env[tokenEnv] = "lem1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	rel := m.Release(releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH})
+	root := func(in io.Reader, out io.Writer, cmd string) (*installDeps, error) {
+		d, err := fakeDeps(m)(in, out, cmd)
+		if d != nil {
+			d.euid = 0
+		}
+		return d, err
+	}
+	code, out, stderr := lemWith(root, "install", "--release-dir", rel)
+	if code == 0 || !strings.Contains(out+stderr, "refuses to run as root") || len(m.Enroll.Tokens) != 0 || m.Sys.Running() != "" {
+		t.Fatalf("exit %d, tokens %v\n%s\n%s", code, m.Enroll.Tokens, out, stderr)
+	}
+}
