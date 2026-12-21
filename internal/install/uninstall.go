@@ -170,6 +170,9 @@ func (in *Installer) removeAgentPlugin() {
 			in.say("note: %v", cerr)
 		}
 		in.say("note: Lem's plugin was not taken out of Claude Code: %v. In Claude's settings.json, remove \"lem\" under \"extraKnownMarketplaces\" and \"lem-agent@lem\" under \"enabledPlugins\".", err)
+	case err != nil:
+		// Not installed: what may be left is the record that the user took it out.
+		_ = set.RemoveFiles()
 	}
 }
 

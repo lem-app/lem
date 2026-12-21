@@ -17,6 +17,9 @@
 #               units, links, the engine healthy, nothing outside HOME
 #   reinstall   the same version again: nothing restarted; a unit
 #               the user edited is kept; --enable-linger
+#   plugin      with Claude Code there, lem install adds Lem's
+#               plugin and says what it changed; --no-plugin adds nothing;
+#               uninstall gives the settings back byte for byte
 #   chain       install over an older version, update with a changed unit,
 #               --rollback, a crash-looping release, a downgrade,
 #               format-change consent and the rollback floor, the terminal
@@ -512,6 +515,7 @@ pid="$(engine_pid)"
 check "fresh: the engine runs with NoNewPrivs" grep -qx $'NoNewPrivs:\t1' "/proc/$pid/status"
 check "fresh: install.json records the directories install.sh made" bash -c \
   "grep -q '\"$H/.local/lib\"' $LIB/install.json && grep -q '\"$LIB\"' $LIB/install.json"
+check "fresh: without Claude Code nothing of its plugin is added or said" bash -c "! grep -q plugin $OUT && test ! -e $LIB/agent"
 check "fresh: nothing outside HOME changed" test "$(outside)" = "$base_outside"
 outside_diff
 
@@ -641,6 +645,33 @@ if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0" --enable-linger; the
 check "linger: enabled with consent, by logind, as the user" bash -c \
   "test -e /var/lib/systemd/linger/$U && test \"\$(loginctl show-user $UIDN --property=Linger --value)\" = yes"
 check "linger: recorded as enabled by Lem" grep -q '"linger_enabled_by_lem": true' "$LIB/install.json"
+
+# ==== the Claude Code plugin =======================================================================
+# Claude Code on the machine, of a version that loads the plugin: lem install adds Lem's plugin to
+# it unasked and says what it changed, unless --no-plugin.
+echo "==> plugin"
+CLAUDE_SETTINGS="$H/.claude/settings.json"
+# By digest: alma9's minimal image has no cmp (diffutils).
+same_settings() { [ "$(sha256sum <"$CLAUDE_SETTINGS")" = "$(sha256sum </var/tmp/lemt-claude-settings.json)" ]; }
+# The program as its native installer lays it out, the file named by its version, in a folder of
+# Claude's that Lem looks in: what is there to read the version from.
+su -l "$U" -c 'mkdir -p ~/.claude/local ~/.claude/versions && printf "#!/bin/sh\n" >~/.claude/versions/2.1.400 &&
+  chmod 755 ~/.claude/versions/2.1.400 && ln -s ../versions/2.1.400 ~/.claude/local/claude &&
+  printf "{\n  \"theme\": \"dark\"\n}\n" >~/.claude/settings.json' </dev/null
+cp "$CLAUDE_SETTINGS" /var/tmp/lemt-claude-settings.json
+as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0" --no-plugin
+nothing_added() { ! said plugin && test ! -e "$LIB/agent" && same_settings; }
+check "plugin: --no-plugin adds nothing and says nothing of it" nothing_added
+if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then ok "plugin: lem install with Claude Code there"; else bad "plugin: lem install with Claude Code there"; dump; fi
+check "plugin: lem install says which file it changed, the two entries and how to take it out" bash -c \
+  "grep -qxF \"added Lem's plugin to Claude Code; in $CLAUDE_SETTINGS:\" $OUT &&
+   grep -qxF '  extraKnownMarketplaces: {\"lem\": {\"source\":{\"source\":\"directory\",\"path\":\"$LIB/agent/claude\"}}}' $OUT &&
+   grep -qxF '  enabledPlugins: {\"lem-agent@lem\": true}' $OUT && grep -qxF 'to take it out: lem plugin remove' $OUT"
+check "plugin: the two entries are in Claude Code's settings, beside the user's own" bash -c \
+  "grep -q '\"lem-agent@lem\": true' $CLAUDE_SETTINGS && grep -qF '\"$LIB/agent/claude\"' $CLAUDE_SETTINGS &&
+   grep -q '\"theme\": \"dark\"' $CLAUDE_SETTINGS && test -f $LIB/agent/claude/lem-agent/hooks/hooks.json"
+as_user "$H/.local/bin/lem" plugin
+check "plugin: lem plugin says it is installed" said "Claude Code plugin: installed"
 
 # ==== the update chain ===========================================================================
 echo "==> chain"
@@ -772,6 +803,12 @@ check "uninstall: the canaries survive" bash -c \
   "test \"\$(cat $H/.lem/keep)\" = keep && grep -q canary $H/.ssh/authorized_keys && grep -q canary $H/.tmux.conf && test -f $UNITS/foreign.service"
 check "uninstall: the state directory is kept" test -f "$H/.local/state/lem/enrollment.json"
 check "uninstall: linger disabled, as Lem had enabled it" test ! -e "/var/lib/systemd/linger/$U"
+check "uninstall: says it takes the plugin out of Claude Code's settings, and does" bash -c \
+  "grep -qF \"It also takes Lem's plugin out of Claude Code's settings, $CLAUDE_SETTINGS.\" $OUT &&
+   grep -qF \"removed Lem's plugin from Claude Code ($CLAUDE_SETTINGS)\" $OUT"
+check "uninstall: Claude Code's settings are again byte for byte what the user had" same_settings
+rm -f /var/tmp/lemt-claude-settings.json
+su -l "$U" -c 'rm -r ~/.claude' </dev/null
 left="$(comm -13 <(echo "$base_home") <(home_list) | grep -v '^\.local/state/lem/' || true)"
 check "uninstall: nothing of Lem is left in HOME (only the engine's state)" test -z "$left"
 [ -z "$left" ] || note "left: $(tr '\n' ' ' <<<"$left")"

@@ -15,6 +15,9 @@
 # --cp (and --ca-file only with it). A machine already enrolled stays where
 # it is. --no-enroll installs without enrolling.
 #
+# Where Claude Code is on the machine, lem install adds Lem's plugin to it,
+# for the Agent view, and prints what it changed; --no-plugin leaves it out.
+#
 # At a terminal it is one run: lem install shows the enrollment code and
 # asks for the consent on the controlling terminal (/dev/tty; stdin is this
 # script, and lem install gets /dev/null). With no terminal at all (CI,

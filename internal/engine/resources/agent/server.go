@@ -257,16 +257,18 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn, at uint64) {
 		delete(s.conns, c)
 		s.mu.Unlock()
 	}()
-	if !s.cfg.Hub.on() {
-		s.refuse(c, codeOff)
-		return
-	}
 	tctx, cancel := context.WithTimeout(ctx, helloWait)
 	agent, term, same, release, err := s.agentOf(tctx, c, pid, at)
 	cancel()
 	defer release()
+	// No terminal first, whatever the switch: that ends the helper of an agent outside Lem's
+	// terminals for good, while off is tried again, as the switch may be turned on later.
 	if errors.Is(err, ErrNoTerminal) {
 		s.refuse(c, codeNoTerminal)
+		return
+	}
+	if !s.cfg.Hub.on() {
+		s.refuse(c, codeOff)
 		return
 	}
 	if err != nil {
