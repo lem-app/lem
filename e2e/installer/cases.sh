@@ -204,7 +204,7 @@ for t in sh bash id uname grep sed tr sha256sum tar gzip od dd awk mkdir rmdir r
   p="$(command -v "$t")" && for d in nossl fips wget okssl wget2 mac; do ln -sf "$p" "$TOOLS/$d/$t"; done
 done
 # An Apple silicon Mac on macOS 15 with a GUI session, LibreSSL's openssl, and
-# neither tmux nor minisign: what the Add machine dialog no longer warns about.
+# neither tmux nor minisign.
 # Removed first: writing through the links above would rewrite the real tools.
 rm -f "$TOOLS/mac/uname" "$TOOLS/mac/sysctl" "$TOOLS/mac/sw_vers" "$TOOLS/mac/launchctl" "$TOOLS/mac/openssl"
 printf '#!/bin/sh\ncase "$1" in -m) echo arm64;; *) echo Darwin;; esac\n' >"$TOOLS/mac/uname"
@@ -253,7 +253,9 @@ hostile "a release candidate where no version was asked for" h-candidate "holds 
 # Named, the same candidate gets past that refusal (this directory holds no tarball of it).
 hostile "... and the candidate asked for by version is looked for" h-candidate "has no single lem_0.2.0-rc.1_linux_" LEM_VERSION=v0.2.0-rc.1
 hostile "no OpenSSL 3 and no minisign" v0.1.0 "OpenSSL 3.0 or later is required, this is: OpenSSL 1.1.1w  11 Sep 2023, and minisign is not installed" PATH="$TOOLS/nossl"
-hostile "a Mac without tmux and minisign: it names both, before any download" v0.1.0 "Lem on macOS needs tmux minisign from Homebrew: brew install tmux minisign" PATH="$TOOLS/mac"
+# Its one prerequisite is named before any download, and tmux is not asked for: Lem runs no tmux.
+hostile "a Mac without minisign: it names it, before any download" v0.1.0 "Lem on macOS needs minisign from Homebrew: brew install minisign" PATH="$TOOLS/mac"
+check "install.sh on a Mac asks for no tmux" bash -c '! grep -q tmux "$1"' _ "$OUT"
 hostile "OpenSSL in FIPS mode (no BLAKE2b)" v0.1.0 "FIPS mode has no BLAKE2b" PATH="$TOOLS/fips"
 hostile "the wget path: the tampered tarball" h-tampered "does not have the signed SHA-256" PATH="$TOOLS/wget"
 hostile "an http:// mirror" v0.1.0 "LEM_DOWNLOAD_URL must be an https:// URL" LEM_DOWNLOAD_URL=http://127.0.0.1:8443/v0.1.0
