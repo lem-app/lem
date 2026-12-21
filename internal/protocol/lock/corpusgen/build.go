@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"math/big"
 	"strings"
 )
 
@@ -282,6 +283,7 @@ func statements(c *corpus, pass passFields, next changeFields, first firstFields
 	p("pass-account-delete", "account-id", false, func(f *passFields) { f.AccountID = "u\x7f" })
 	key := unb64(pass.BrowserKey)
 	p("pass-key-short", "browser-key", false, func(f *passFields) { f.BrowserKey = b64(key[:64]) })
+	p("pass-key-other-form", "browser-key", false, func(f *passFields) { f.BrowserKey = b64(cat([]byte{5}, key[1:])) })
 	p("pass-key-compressed", "browser-key", false, func(f *passFields) { f.BrowserKey = b64(cat([]byte{2 + key[64]&1}, key[1:33])) })
 	p("pass-key-off-curve", "browser-key", true, func(f *passFields) { f.BrowserKey = b64(cat(key[:64], []byte{key[64] ^ 1})) })
 	p("pass-epoch-zero", "number", false, func(f *passFields) { f.Epoch = 0 })
@@ -320,6 +322,8 @@ func statements(c *corpus, pass passFields, next changeFields, first firstFields
 	ch("change-nine-origins", "origins", false, func(f *changeFields) { f.Origins = origins(9) })
 	ch("change-origin-twice", "origins", false, func(f *changeFields) { f.Origins[1] = f.Origins[0] })
 	ch("change-origin-http", "origins", false, func(f *changeFields) { f.Origins[1] = "http://lem.example" })
+	ch("change-origin-default-port", "origins", false, func(f *changeFields) { f.Origins[1] = "https://lem.example:443" })
+	ch("change-origin-upper-case", "origins", false, func(f *changeFields) { f.Origins[1] = "https://App.lem.example" })
 	ch("change-origin-other-site", "origins", false, func(f *changeFields) { f.Origins[1] = "https://other.example" })
 	ch("change-origin-suffix-without-dot", "origins", false, func(f *changeFields) { f.Origins[1] = "https://evillem.example" })
 	ch("change-no-passkey", "passkeys", false, func(f *changeFields) { f.Passkeys = []passkey{} })
@@ -347,8 +351,14 @@ func statements(c *corpus, pass passFields, next changeFields, first firstFields
 	ch("change-key-off-curve", "public-key", true, func(f *changeFields) {
 		f.Passkeys[0].Key = b64(cat(phoneKey[:90], []byte{phoneKey[90] ^ 1}))
 	})
-	// The same P-256 key with its length written the long way: one key, a second encoding.
-	ch("change-key-second-encoding", "public-key", false, func(f *changeFields) {
+	// The same P-256 key as a bit string four bits shorter, its zeros left out at the front: a parser
+	// that aligns the bits reads the same key.
+	ch("change-key-shifted", "public-key", false, func(f *changeFields) {
+		point := new(big.Int).SetBytes(phoneKey[26:])
+		f.Passkeys[0].Key = b64(cat(phoneKey[:25], []byte{4}, point.Lsh(point, 4).FillBytes(make([]byte, 65))))
+	})
+	// And with its length written the long way.
+	ch("change-key-long-length", "public-key", false, func(f *changeFields) {
 		f.Passkeys[0].Key = b64(cat([]byte{0x30, 0x81, 0x59}, phoneKey[2:]))
 	})
 

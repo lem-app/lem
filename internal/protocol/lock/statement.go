@@ -20,12 +20,7 @@ type Pass struct {
 	Epoch uint32
 }
 
-const browserKeyLen = 65
-
 func parseBrowserKey(b []byte) (*ecdsa.PublicKey, error) {
-	if len(b) != browserKeyLen {
-		return nil, ErrBrowser
-	}
 	k, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), b)
 	if err != nil {
 		return nil, ErrBrowser
