@@ -75,6 +75,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -103,7 +104,7 @@ jobs:
         run: ./scripts/e2e.sh
 
       - name: Retried tests to the job summary
-        if: always()
+        if: ${{ always() && steps.live.outcome != 'failure' }}
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
@@ -134,7 +135,7 @@ jobs:
           done
 
       - name: Upload the retried tests' record
-        if: always() && steps.retried.outputs.retried_pass == 'report'
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retried-tests-e2e-${{ strategy.job-index }}-${{ github.run_attempt }}
@@ -155,7 +156,7 @@ jobs:
         run: ./scripts/e2e-clean-test.sh
 
       - name: Upload logs
-        if: failure()
+        if: ${{ failure() && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -176,6 +177,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}

@@ -20,6 +20,7 @@ QUEUE_LIVE="$(cat <<'EOF'
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}

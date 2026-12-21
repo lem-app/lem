@@ -51,6 +51,9 @@ jobs:
           RT_PROJECT: ${{ matrix.engine }}
           RT_SHARD: ${{ matrix.shard }}/2
           RT_SPLIT: "2"
+          # A pass on retry is listed by the report job, which is red on any:
+          # the run job stays for tests that failed every attempt.
+          LEM_RETRIED_PASS: report
         run: ./scripts/runtime-e2e.sh
       - name: Collect the reports
         if: always()

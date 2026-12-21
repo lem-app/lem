@@ -69,9 +69,8 @@ Docker globally. Several agents at once: one worktree and one scratch folder eac
 
 ## Pull requests
 
-- Write the title, body and labels when opening: an edit re-runs the gate.
 - A pull request runs the short checks; the full tier runs once, in the merge queue. The `full-ci`
-  label runs the full tier on the pull request too, when you want its result before queueing.
+  label runs the full tier on the pull request too; added later, from a push or "Re-run all jobs".
 - The wire format, permits, frame isolation, the focus guard, the engine, sign-in, CI and releases
   get an independent review. Layout and copy changes get one test and `scripts/preview.sh`
   screenshots.

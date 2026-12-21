@@ -33,6 +33,8 @@ allowed() { # path
       printf '%s\n' '          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}' ;;
     .github/workflows/e2e.yml | .github/workflows/runtime-e2e.yml)
       printf '%s\n' '          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}' ;;
+    .github/workflows/flake-watch.yml)
+      printf '%s\n' '          LEM_RETRIED_PASS: report' ;;
   esac
 }
 
