@@ -31,6 +31,7 @@ type deviceFile struct {
 	Proofs  []proofCase   `json:"proofs"`
 	Deleg   delegCase     `json:"delegation"`
 	Link    linkCase      `json:"link"`
+	Op      *opCase       `json:"operation"`
 }
 
 type deviceKeyCase struct {
@@ -166,6 +167,7 @@ type linkMachine struct {
 	Pub        string `json:"pub_hex"`
 	MachineID  string `json:"machine_id"`
 	KeyVersion uint32 `json:"key_version"`
+	KM         string `json:"km_hex"`
 	Keys       string `json:"keys_hex"`
 	Nonce      string `json:"nonce_hex"`
 	Plaintext  string `json:"plaintext"`
@@ -467,7 +469,8 @@ func deviceVectors() (*deviceFile, error) {
 	const hostname = "build-box"
 	keys := cat(deviceKey.pub(), str16(machineID), u32(1))
 	nonceR := seedOf("lem test vectors: link nonce responder")[:12]
-	ptR := []byte(`{"hostname":"` + hostname + `"}`)
+	km := seedOf("lem test vectors: machine secret")
+	ptR := []byte(`{"hostname":"` + hostname + `","km":"` + b64(km) + `"}`)
 	sealedR, err := seal("lem-link-v1 responder", nonceR, ptR)
 	if err != nil {
 		return nil, err
@@ -486,7 +489,7 @@ func deviceVectors() (*deviceFile, error) {
 	f.Link = linkCase{
 		Comment: "k_mac and k_enc are HKDF-SHA-256(secret, salt rid). A sealed value is nonce ‖ AES-256-GCM ciphertext and tag, the associated data the sender's label ‖ rid.",
 		RID:     hx(rid), Secret: hx(secret), Token: "lem1_" + b64(cat(rid, secret)), KMac: hx(kMac), KEnc: hx(kEnc), Hostname: hostname,
-		Machine: linkMachine{Pub: hx(deviceKey.pub()), MachineID: machineID, KeyVersion: 1, Keys: hx(keys), Nonce: hx(nonceR),
+		Machine: linkMachine{Pub: hx(deviceKey.pub()), MachineID: machineID, KeyVersion: 1, KM: hx(km), Keys: hx(keys), Nonce: hx(nonceR),
 			Plaintext: string(ptR), Sealed: hx(sealedR), MAC: hx(macR)},
 		Browser: linkBrowser{Name: name, Nonce: hx(nonceI), Plaintext: string(ptI), Sealed: hx(sealedI), MAC: hx(macI)},
 	}
@@ -501,7 +504,15 @@ func deviceVectors() (*deviceFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A machine that sends no secret: no browser could seal an operation to it.
+	ptNoKM := []byte(`{"hostname":"` + hostname + `"}`)
+	sealedNoKM, err := seal("lem-link-v1 responder", nonceR, ptNoKM)
+	if err != nil {
+		return nil, err
+	}
 	f.Link.Refused = []linkRefuse{
+		{ID: "machine-without-secret", Side: "machine", Note: "the hello carries the machine's secret", Keys: hx(keys), Sealed: hx(sealedNoKM),
+			MAC: hx(mac([]byte("lem-link-v1 responder"), rid, str16("machine"), keys, sum(sealedNoKM)))},
 		{ID: "machine-key-swapped", Side: "machine", Note: "the relay's own machine key under the machine's MAC", Keys: hx(swapped), Sealed: hx(sealedR), MAC: hx(macR)},
 		{ID: "machine-name-swapped", Side: "machine", Note: "a sealed value the MAC does not cover", Keys: hx(keys), Sealed: hx(append(append([]byte(nil), sealedR[:len(sealedR)-1]...), sealedR[len(sealedR)-1]^1)), MAC: hx(macR)},
 		{ID: "reply-for-other-keys", Side: "browser", Note: "a reply is bound to the hello it answers: the machine checks it against the keys it sent, here the relay's", Keys: hx(swapped), Sealed: hx(sealedI), MAC: hx(macI)},
@@ -523,7 +534,7 @@ func deviceVectors() (*deviceFile, error) {
 	}
 	macBR := mac([]byte("lem-link-v1 responder"), rid, str16("browser"), bkeys, sum(sealedBR))
 	nonceBI := seedOf("lem test vectors: browser link nonce initiator")[:12]
-	machinesJSON := fmt.Sprintf(`[{"machine_id":%q,"pub":%q,"key_version":1,"hostname":%q}]`, machineID, b64(deviceKey.pub()), hostname)
+	machinesJSON := fmt.Sprintf(`[{"machine_id":%q,"pub":%q,"key_version":1,"hostname":%q,"km":%q}]`, machineID, b64(deviceKey.pub()), hostname, b64(km))
 	const suffix = "lem.test"
 	ptBI := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s,%s],"floors":[],"machines":%s,"suffix":%q}`, name, b64(dev.dk[:]), entry, addJSON, machinesJSON, suffix))
 	sealedBI, err := seal("lem-link-v1 initiator", nonceBI, ptBI)
@@ -549,6 +560,13 @@ func deviceVectors() (*deviceFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A machine with no secret: the new browser could not operate it.
+	machinesNoKM := fmt.Sprintf(`[{"machine_id":%q,"pub":%q,"key_version":1,"hostname":%q}]`, machineID, b64(deviceKey.pub()), hostname)
+	ptNoKMs := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s,%s],"floors":[],"machines":%s,"suffix":%q}`, name, b64(dev.dk[:]), entry, addJSON, machinesNoKM, suffix))
+	sealedNoKMs, err := seal("lem-link-v1 initiator", nonceBI, ptNoKMs)
+	if err != nil {
+		return nil, err
+	}
 	thirdKeys := cat(third.pub, zero65)
 	f.Link.Added = linkAdded{
 		Name: addedName, Keys: hx(bkeys), HelloNonce: hx(nonceBR), HelloPlain: string(ptBR), HelloSeal: hx(sealedBR), HelloMAC: hx(macBR),
@@ -562,9 +580,14 @@ func deviceVectors() (*deviceFile, error) {
 				MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(0), head[:], dev.dk[:], sum(sealedNotAdded)))},
 			{ID: "reply-without-machines", Side: "reply", Note: "a reply to a browser always says which machines to trust, even if none", Keys: hx(bkeys), Sealed: hx(sealedNoMachines),
 				MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(1), head1[:], dev.dk[:], sum(sealedNoMachines)))},
+			{ID: "reply-machine-without-secret", Side: "reply", Note: "every machine comes with its secret", Keys: hx(bkeys), Sealed: hx(sealedNoKMs),
+				MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(1), head1[:], dev.dk[:], sum(sealedNoKMs)))},
 			{ID: "reply-without-suffix", Side: "reply", Note: "a reply to a browser always names the origin suffix the adding browser pinned", Keys: hx(bkeys), Sealed: hx(sealedNoSuffix),
 				MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(1), head1[:], dev.dk[:], sum(sealedNoSuffix)))},
 		},
+	}
+	if f.Op, err = opVectors(dev, head); err != nil {
+		return nil, err
 	}
 	return f, nil
 }

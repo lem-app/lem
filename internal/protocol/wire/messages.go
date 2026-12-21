@@ -213,24 +213,45 @@ type InventoryAck struct {
 	Seq uint64 `json:"seq"`
 }
 
-// Decode the bytes only through protocol.PermitVerifier.ForOperationRequest.
+// Open the bytes only through protocol.PermitVerifier.VerifyOperationRequest. The proof members
+// are optional only because sessions below the operation proof's version exist; the engine runs
+// nothing without them.
 type OperationRequestMsg struct {
 	Envelope
-	Request string `json:"request"`
-	Permit  string `json:"permit"`
+	Request string   `json:"request"`
+	Permit  string   `json:"permit"`
+	DK      string   `json:"dk,omitempty"`
+	DP      string   `json:"dp,omitempty"`
+	RS      *uint32  `json:"rs,omitempty"`
+	RH      string   `json:"rh,omitempty"`
+	Ctr     uint64   `json:"ctr,omitempty"`
+	RC      []string `json:"rc,omitempty"`
 }
 
-// Reason is the permit audit code, which the CP never relays.
+// Sealed and Sig answer a request a browser proved. The members in the clear answer only a
+// request with no proof, which only the CP can have sent: its own, refused. Reason is the audit
+// code of a request refused before it was opened, which the CP never relays.
 type OperationResult struct {
 	Envelope
 	RequestID string   `json:"request_id"`
+	Sealed    string   `json:"sealed,omitempty"`
+	Sig       string   `json:"sig,omitempty"`
 	Key       string   `json:"key,omitempty"`
 	OpID      string   `json:"op_id,omitempty"`
-	State     string   `json:"state"`
+	State     string   `json:"state,omitempty"`
 	Target    *Ref     `json:"target,omitempty"`
 	Error     *OpError `json:"error,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
-	Sealed    string   `json:"sealed,omitempty"`
+}
+
+// The plaintext of a sealed reply.
+type OperationReply struct {
+	Key       string        `json:"key,omitempty"`
+	State     string        `json:"state"`
+	OpID      string        `json:"op_id,omitempty"`
+	Target    *Ref          `json:"target,omitempty"`
+	Error     *OpError      `json:"error,omitempty"`
+	Discovery *AppDiscovery `json:"discovery,omitempty"`
 }
 
 type PolicyRevoke struct {
@@ -370,13 +391,10 @@ type ConnectionClientError struct {
 
 type BrowserOperationResult struct {
 	Envelope
-	MachineID string   `json:"machine_id"`
-	Key       string   `json:"key"`
-	OpID      string   `json:"op_id,omitempty"`
-	State     string   `json:"state"`
-	Target    *Ref     `json:"target,omitempty"`
-	Error     *OpError `json:"error,omitempty"`
-	Sealed    string   `json:"sealed,omitempty"`
+	MachineID string `json:"machine_id"`
+	Key       string `json:"key"`
+	Sealed    string `json:"sealed"`
+	Sig       string `json:"sig"`
 }
 
 type EnrollmentStartRequest struct {
@@ -750,8 +768,15 @@ type RelayPoolUsage struct {
 }
 
 type OperationCreateRequest struct {
-	MachineID string `json:"machine_id"`
-	Request   string `json:"request"`
+	MachineID string   `json:"machine_id"`
+	Key       string   `json:"key"`
+	Request   string   `json:"request"`
+	DK        string   `json:"dk"`
+	DP        string   `json:"dp"`
+	RS        uint32   `json:"rs"`
+	RH        string   `json:"rh"`
+	Ctr       uint64   `json:"ctr"`
+	RC        []string `json:"rc,omitempty"`
 }
 
 type OperationCreateResponse struct {
@@ -1320,14 +1345,10 @@ type AppRename struct {
 }
 
 type AppDiscover struct {
-	Key    string          `json:"key"`
-	Kind   string          `json:"kind"`
-	Target Ref             `json:"target"`
-	Args   AppDiscoverArgs `json:"args"`
-}
-
-type AppDiscoverArgs struct {
-	ReplyKey string `json:"reply_key"`
+	Key    string    `json:"key"`
+	Kind   string    `json:"kind"`
+	Target Ref       `json:"target"`
+	Args   EmptyArgs `json:"args"`
 }
 
 type MachineUpdate struct {

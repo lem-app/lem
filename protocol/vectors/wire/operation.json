@@ -155,32 +155,32 @@
     {
       "id": "app.discover-ok",
       "name": "app.discover",
-      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"}}",
+      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{}}",
       "ok": true
     },
     {
       "id": "app.discover-unknown-member",
       "name": "app.discover",
-      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"},\"x_unknown\":1}",
+      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{},\"x_unknown\":1}",
       "ok": false,
       "note": "unknown members are refused"
     },
     {
       "id": "app.discover-missing-key",
       "name": "app.discover",
-      "json": "{\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"}}",
+      "json": "{\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{}}",
       "ok": false
     },
     {
       "id": "app.discover-missing-kind",
       "name": "app.discover",
-      "json": "{\"key\":\"opkey-14\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"}}",
+      "json": "{\"key\":\"opkey-14\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{}}",
       "ok": false
     },
     {
       "id": "app.discover-missing-target",
       "name": "app.discover",
-      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"}}",
+      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"args\":{}}",
       "ok": false
     },
     {
@@ -192,17 +192,9 @@
     {
       "id": "app.discover-case-folded-duplicate",
       "name": "app.discover",
-      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"},\"Args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"}}",
+      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{},\"Args\":{}}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
-    },
-    {
-      "id": "app.discover-at-v3",
-      "name": "app.discover",
-      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"}}",
-      "ok": true,
-      "note": "on a version 3 session, the first that defines it",
-      "version": 3
     },
     {
       "id": "machine.update-ok",
@@ -553,10 +545,17 @@
     {
       "id": "app-discover-at-v2",
       "name": "app.discover",
-      "json": "{\"key\":\"k\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"reply_key\":\"BGiIayDAZ43CleVbxpLabUAdWMl3Z1JKuj3266EavcacBY2DBPXAfTV73XzqtnQsx5schcZP_CuEAQiAzVDrZNQ\"}}",
+      "json": "{\"key\":\"k\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{}}",
       "ok": false,
       "note": "app.discover is version 3",
       "version": 2
+    },
+    {
+      "id": "app-discover-reply-key",
+      "name": "app.discover",
+      "json": "{\"key\":\"k\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"reply_key\":\"BHMGwH0eFroJVywjl2jWg0NXKrvHGa4ju9ncgEIpCPuHhgmJ8JKa6dAKOM3Iah2LNtOsl3P8TMIgOsFVbLxt3tE\"}}",
+      "ok": false,
+      "note": "the reply is sealed under the machine's secret: no key of its own"
     },
     {
       "id": "share-repin-terminal",

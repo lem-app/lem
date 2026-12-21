@@ -130,12 +130,7 @@ test('ICE candidates go to m-line 0', () => {
         { candidate: 'candidate:1 1 udp 1 192.0.2.1 1 typ host', sdpMid: '0', sdpMLineIndex: 0 });
 });
 
-test('validateType: app.discover\'s opened answer (app_discovery) as the Go side checks it', async () => {
-    const { readFileSync } = await import('node:fs');
-    const { fileURLToPath } = await import('node:url');
-    const path = fileURLToPath(new URL('../../../../protocol/app-discover-v1-vectors.json', import.meta.url));
-    const vec = JSON.parse(readFileSync(path, 'utf8'));
-    for (const c of vec.cases) assert.equal(validateType(schema, 'app_discovery', JSON.parse(c.plaintext)), 'app_discovery', c.id);
+test('validateType: app.discover\'s list (app_discovery) as the Go side checks it', () => {
     const one = (l) => ({ v: 1, listeners: [{ port: 1, addr: '127.0.0.1', foreign: false, ...l }], truncated: false });
     assert.equal(validateType(schema, 'app_discovery', one({ title: '<script>alert(1)</script>' })), 'app_discovery');
     for (const bad of [

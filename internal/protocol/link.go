@@ -170,8 +170,11 @@ func (k LinkSecret) responderMAC(kind string, keys, sealed []byte) ([]byte, erro
 	return k.sum([]byte(linkResponder), k.RID[:], kb, keys, h[:]), nil
 }
 
+// The machine's secret travels here, under the token's secret, and nowhere else a server could
+// read it: whoever holds it can seal an operation for the machine, and open its replies.
 type machineSealed struct {
 	Hostname string `json:"hostname"`
+	KM       string `json:"km"`
 }
 
 func validLinkName(s string) bool {
@@ -186,15 +189,15 @@ func validLinkName(s string) bool {
 	return true
 }
 
-func (k LinkSecret) MachineHello(m MachineKeys, hostname string) (LinkHello, error) {
+func (k LinkSecret) MachineHello(m MachineKeys, hostname string, secret MachineSecret) (LinkHello, error) {
 	nonce := make([]byte, linkNonceLen)
 	if _, err := rand.Read(nonce); err != nil {
 		return LinkHello{}, err
 	}
-	return k.machineHello(m, hostname, nonce)
+	return k.machineHello(m, hostname, secret, nonce)
 }
 
-func (k LinkSecret) machineHello(m MachineKeys, hostname string, nonce []byte) (LinkHello, error) {
+func (k LinkSecret) machineHello(m MachineKeys, hostname string, secret MachineSecret, nonce []byte) (LinkHello, error) {
 	if !validLinkName(hostname) {
 		return LinkHello{}, fieldErr("hostname", "must be 1-64 bytes of text")
 	}
@@ -202,7 +205,10 @@ func (k LinkSecret) machineHello(m MachineKeys, hostname string, nonce []byte) (
 	if err != nil {
 		return LinkHello{}, err
 	}
-	pt, err := json.Marshal(machineSealed{Hostname: hostname})
+	if secret == (MachineSecret{}) {
+		return LinkHello{}, fieldErr("km", "required")
+	}
+	pt, err := json.Marshal(machineSealed{Hostname: hostname, KM: EncodeBase64URL(secret[:])})
 	if err != nil {
 		return LinkHello{}, err
 	}
@@ -218,29 +224,30 @@ func (k LinkSecret) machineHello(m MachineKeys, hostname string, nonce []byte) (
 }
 
 // The browser's side of the first message; here for the tests, which play the browser.
-func (k LinkSecret) OpenMachineHello(h LinkHello) (MachineKeys, string, error) {
+func (k LinkSecret) OpenMachineHello(h LinkHello) (LinkMachine, error) {
 	want, err := k.responderMAC(h.Kind, h.Keys, h.Sealed)
 	if err != nil || h.Kind != LinkKindMachine || subtle.ConstantTimeCompare(want, h.MAC) != 1 {
-		return MachineKeys{}, "", ErrLink
+		return LinkMachine{}, ErrLink
 	}
 	m, err := ParseMachineKeys(h.Keys)
 	if err != nil {
-		return MachineKeys{}, "", err
+		return LinkMachine{}, err
 	}
 	pt, err := k.open(linkResponder, h.Sealed)
 	if err != nil {
-		return MachineKeys{}, "", err
+		return LinkMachine{}, err
 	}
 	doc, err := strictObject(pt)
 	if err != nil {
-		return MachineKeys{}, "", ErrLink
+		return LinkMachine{}, ErrLink
 	}
 	cs := newClaimSet(doc)
 	name := cs.str("hostname")
-	if cs.done() != nil || !validLinkName(name) {
-		return MachineKeys{}, "", ErrLink
+	km, kerr := decodeBase64URLN(cs.str("km"), MachineSecretLen)
+	if cs.done() != nil || kerr != nil || !validLinkName(name) {
+		return LinkMachine{}, ErrLink
 	}
-	return m, name, nil
+	return LinkMachine{Keys: m, Hostname: name, Secret: MachineSecret(km)}, nil
 }
 
 // The second message, from the browser that showed the token.
@@ -277,20 +284,28 @@ func (k LinkSecret) Reply(keys []byte, name string, dk DeviceID, roster []Roster
 	return k.reply(keys, name, dk, roster, nil, "", nonce)
 }
 
-// A machine as one browser hands it to another: the key it pinned and the name the machine
-// gave itself, so the new browser trusts the same machines and no server names one.
+// A machine as one browser hands it to another: the key it pinned, the name the machine gave
+// itself and the machine's secret, so the new browser trusts the same machines and can operate
+// them, and no server names one. A browser that pinned a machine before machines had a secret
+// has none to hand on and leaves it out: the new browser then links that machine itself.
 type LinkMachine struct {
 	Keys     MachineKeys
 	Hostname string
+	Secret   MachineSecret
 }
 
 func (m LinkMachine) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
+	v := struct {
 		MachineID  string `json:"machine_id"`
 		Pub        string `json:"pub"`
 		KeyVersion uint32 `json:"key_version"`
 		Hostname   string `json:"hostname"`
-	}{m.Keys.MachineID, EncodeBase64URL(m.Keys.Pub[:]), m.Keys.KeyVersion, m.Hostname})
+		KM         string `json:"km"`
+	}{m.Keys.MachineID, EncodeBase64URL(m.Keys.Pub[:]), m.Keys.KeyVersion, m.Hostname, EncodeBase64URL(m.Secret[:])}
+	if m.Secret == (MachineSecret{}) {
+		return nil, fieldErr("km", "required")
+	}
+	return json.Marshal(v)
 }
 
 // machines nil is a reply to a machine, which takes none; a reply to a browser always has the
@@ -399,6 +414,14 @@ func (k LinkSecret) openReply(keys []byte, r LinkReply, browser bool) (LinkIniti
 			mc := newClaimSet(mo)
 			m := LinkMachine{Keys: MachineKeys{MachineID: mc.str("machine_id"), KeyVersion: uint32(mc.uint("key_version", 1, 0xffffffff))}, Hostname: mc.str("hostname")}
 			pub, perr := decodeBase64URLN(mc.str("pub"), 32)
+			if _, ok := mo["km"]; !ok {
+				return fail()
+			}
+			km, kerr := decodeBase64URLN(mc.str("km"), MachineSecretLen)
+			if kerr != nil || MachineSecret(km) == (MachineSecret{}) {
+				return fail()
+			}
+			m.Secret = MachineSecret(km)
 			if mc.done() != nil || perr != nil || !validLinkName(m.Hostname) || !validStr16(m.Keys.MachineID) || ValidatePublicKey(pub) != nil {
 				return fail()
 			}

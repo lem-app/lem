@@ -29,9 +29,8 @@ type DiscoveredListener struct {
 
 const MaxDiscovered = 200
 
-// Sealed and in base64url it stays under the schema's 77824, and a signaling
-// operation.result under its channel's 96 KiB.
-const MaxDiscoveryBytes = 56 << 10
+// Leaves room in the one reply size for the rest of the reply.
+const MaxDiscoveryBytes = 28 << 10
 
 func ValidateType(name string, raw []byte) error {
 	sp, ok := theSchema.types[name]
@@ -65,6 +64,11 @@ func EncodeAppDiscovery(d AppDiscovery) ([]byte, error) {
 			d.Listeners[i].Title = ""
 			b, err = marshalDiscovery(d)
 		}
+	}
+	// Still over: the last listeners go, and the list says it is not all.
+	for err == nil && len(b) > MaxDiscoveryBytes && len(d.Listeners) > 0 {
+		d.Listeners, d.Truncated = d.Listeners[:len(d.Listeners)-1], true
+		b, err = marshalDiscovery(d)
 	}
 	if err != nil {
 		return nil, err

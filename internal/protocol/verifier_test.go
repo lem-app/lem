@@ -104,9 +104,9 @@ func TestForConnectionReturnsUntypedNilError(t *testing.T) {
 	if err != nil || l == nil {
 		t.Fatalf("lease %v, err %v", l, err)
 	}
-	g, err := v.ForOperation([]byte("x"), "k", [32]byte{})
-	if err == nil {
-		t.Fatalf("accepted garbage: %+v", g)
+	op, err := fx.h.v.VerifyOperationRequest([]byte("x"), make([]byte, OpRequestLen), OpEvidence{})
+	if err == nil || op.Valid() {
+		t.Fatalf("accepted garbage: %+v", op)
 	}
 }
 
@@ -416,6 +416,8 @@ func TestNewPermitVerifierValidatesConfig(t *testing.T) {
 		"resources":   func(c *VerifierConfig) { c.Resources = nil },
 		"clock":       func(c *VerifierConfig) { c.Clock = nil },
 		"devices":     func(c *VerifierConfig) { c.Devices = nil },
+		"counters":    func(c *VerifierConfig) { c.Counters = nil },
+		"secret":      func(c *VerifierConfig) { c.Secret = MachineSecret{} },
 	} {
 		c := good
 		mut(&c)
@@ -462,7 +464,7 @@ func TestSignerRefusesInvalidClaims(t *testing.T) {
 		t.Error("bad kid minted")
 	}
 	op := OperationClaims{PermitClaims: base.PermitClaims, OpKey: "k1", RequestHash: EncodeBase64URL(make([]byte, 32))}
-	op.Resource, op.Action = "m_1", ActTerminalCreate
+	op.Resource, op.Action = "m_1", ActMachineOperate
 	if _, err := SignOperationPermit(op, now, "k", key); err != nil {
 		t.Fatalf("valid op refused: %v", err)
 	}
@@ -489,7 +491,7 @@ func TestSignerSetsTimes(t *testing.T) {
 		{"connection", func() (string, error) { return SignConnectionPermit(claims, now, "k", key) }, 60},
 		{"operation", func() (string, error) {
 			op := OperationClaims{PermitClaims: claims.PermitClaims, OpKey: "k1", RequestHash: EncodeBase64URL(make([]byte, 32))}
-			op.Resource, op.Action = claims.MachineID(), ActTerminalCreate
+			op.Resource, op.Action = claims.MachineID(), ActMachineOperate
 			return SignOperationPermit(op, now, "k", key)
 		}, 60},
 	} {
@@ -839,11 +841,24 @@ func TestCheckPeerCertificateOnRevokedLease(t *testing.T) {
 	}
 }
 
+type swapOnCheck struct {
+	*fakePolicy
+	swap func()
+}
+
+func (p *swapOnCheck) Revoked(id string) bool {
+	if p.swap != nil {
+		p.swap()
+		p.swap = nil
+	}
+	return p.fakePolicy.Revoked(id)
+}
+
 func TestForOperationSessionChange(t *testing.T) {
 	f := loadPermits(t)
 	var c permitCase
 	for _, x := range f.Operation {
-		if x.ID == "op-ok-terminal-stop" {
+		if x.ID == "op-ok-machine-operate" {
 			c = x
 		}
 	}
@@ -855,17 +870,16 @@ func TestForOperationSessionChange(t *testing.T) {
 	h := newTestHost(t, f)
 	cfg := h.v.cfg
 	var v *PermitVerifier
-	cfg.Resources = func(Ref) bool {
-		v.SetSession(Session{Anchors: set, CPTime: NewCPTime(time.Unix(f.Context.CPNow, 0), 0)})
-		return true
-	}
+	pol := &swapOnCheck{fakePolicy: h.policy}
+	pol.swap = func() { v.SetSession(Session{Anchors: set, CPTime: NewCPTime(time.Unix(f.Context.CPNow, 0), 0)}) }
+	cfg.Policy = pol
 	if v, err = NewPermitVerifier(cfg); err != nil {
 		t.Fatal(err)
 	}
 	v.SetSession(*h.v.session)
 	var rh [32]byte
 	copy(rh[:], unhex(t, c.ReqHash))
-	if _, err := v.ForOperation([]byte(c.Token), c.OpKey, rh); reasonOf(err) != string(ReasonHeader) {
+	if _, _, err := v.forOperation([]byte(c.Token), rh); reasonOf(err) != string(ReasonHeader) {
 		t.Fatalf("got %v", err)
 	}
 }

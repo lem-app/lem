@@ -41,7 +41,11 @@ const (
 	// The device proof on connection.answer. An engine admits no connection without it, so a
 	// session below this version carries none.
 	VersionDeviceProof = 8
-	MaxVersion         = VersionDeviceProof
+	// Operations sealed and proven by a browser on the roster, replies sealed and signed by the
+	// machine. An engine runs no operation without the proof, so a session below this version is
+	// sent none.
+	VersionOperate = 9
+	MaxVersion     = VersionOperate
 )
 
 const (
@@ -530,6 +534,7 @@ func init() {
 		{"invitation_mismatch", "Invitation for someone else", 403},
 		{"limit_reached", "Limit reached", 429},
 		{"engine_outdated", "Engine update needed", 409},
+		{"page_outdated", "This page is out of date: reload it", 409},
 		// Distinct from the uniform not_found so the shell clears its partition only for
 		// a key truly unknown.
 		{"unknown_key", "Unknown key", 404},
