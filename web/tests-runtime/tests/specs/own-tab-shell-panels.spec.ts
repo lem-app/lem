@@ -138,6 +138,9 @@ test("a guest's tab marks the owner, and never offers Stop sharing, even when an
   await signIn(page, 'u2');
   const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
   await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 30_000 });
+  // A guest's tab connects to nothing yet, and the bar is drawn again when it says so: the panel
+  // is opened once it has, or that redraw closes it.
+  await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'failed', { timeout: 30_000 });
   const line = await panelOf(p, 'Ada');
   await expect(line('Ada')).toContainText('owner');
   await expect(line('Carol')).not.toContainText('owner');
