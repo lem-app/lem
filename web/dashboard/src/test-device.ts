@@ -10,7 +10,7 @@ import { ascii, concat, sha256 } from '@/device/codec';
 import type { LinkEnrol } from '@/device/link';
 import { verifyRoster } from '@/device/roster';
 import type { TabJwk } from '@/api/types';
-import { Device } from '@/device/device';
+import { Device, type RosterAck } from '@/device/device';
 import { MemoryDeviceStore } from '@/device/store';
 
 export interface Proof {
@@ -37,6 +37,7 @@ export interface Key {
   pub_hex: string;
   dk_hex: string;
   fingerprint: string;
+  box_pub_hex: string;
 }
 
 export const deviceVectors = JSON.parse(
@@ -94,7 +95,7 @@ export async function vectorDevice(
   userId = 'u_1',
   suffix = 'u.lem.test',
 ): Promise<{ device: Device; store: MemoryDeviceStore }> {
-  const k = deviceVectors.device as Key & { d_hex: string };
+  const k = deviceVectors.device as Key & { d_hex: string; box_d_hex: string };
   const pub = fromHex(k.pub_hex);
   const jwk = {
     kty: 'EC',
@@ -111,10 +112,29 @@ export async function vectorDevice(
     ['sign'],
   );
   const publicKey = await crypto.subtle.importKey('jwk', jwk, alg, true, ['verify']);
+  const boxPub = fromHex(k.box_pub_hex);
+  const boxJwk = {
+    kty: 'EC',
+    crv: 'P-256',
+    x: encodeBase64Url(boxPub.slice(1, 33)),
+    y: encodeBase64Url(boxPub.slice(33, 65)),
+  };
+  const ecdh = { name: 'ECDH', namedCurve: 'P-256' };
+  const box = {
+    privateKey: await crypto.subtle.importKey(
+      'jwk',
+      { ...boxJwk, d: encodeBase64Url(fromHex(k.box_d_hex)) },
+      ecdh,
+      false,
+      ['deriveBits'],
+    ),
+    publicKey: await crypto.subtle.importKey('jwk', boxJwk, ecdh, true, []),
+  };
   const r = deviceVectors.roster;
   const store = new MemoryDeviceStore();
   store.ids.set(userId, {
     keys: { privateKey, publicKey },
+    box,
     entries: [r.entry_json],
     root: fromHex(r.root_hex),
     seq: 0,
@@ -228,6 +248,12 @@ export async function newPub(): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey));
 }
 
+// A browser's box key, as another browser would bring it.
+export async function newBox(): Promise<Uint8Array> {
+  const k = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey));
+}
+
 // The same browser's key and roster in a store of its own: a roster grown there is another
 // branch of this one, as a tab of a profile that went its own way would make.
 export function branch(store: MemoryDeviceStore, userId = 'u_1'): Device {
@@ -312,8 +338,14 @@ export function slotOf() {
   const s = {
     version: 0,
     entries: [] as string[],
+    // The machines' signed heads, as the control plane stores and serves them.
+    acks: [] as RosterAck[],
     roster: () =>
-      Promise.resolve({ version: s.version, ...(s.entries.length > 0 ? { entries: [...s.entries] } : {}) }),
+      Promise.resolve({
+        version: s.version,
+        ...(s.entries.length > 0 ? { entries: [...s.entries] } : {}),
+        ...(s.acks.length > 0 ? { acks: [...s.acks] } : {}),
+      }),
     putRoster: (v: number, e: string[]) => {
       if (v !== s.version)
         return Promise.resolve({ kind: 'conflict' as const, version: s.version, entries: [...s.entries] });

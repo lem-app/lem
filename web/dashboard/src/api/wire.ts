@@ -35,7 +35,8 @@ export function decodeSignaling(text: string): SignalingIn {
     t === 'connection.open' ||
     t === 'connection.answer' ||
     t === 'connection.client_error' ||
-    t === 'tab.auth'
+    t === 'tab.auth' ||
+    t === 'roster.deliver'
   ) {
     throw new Error(`signaling: ${t} is browser to control plane`);
   }

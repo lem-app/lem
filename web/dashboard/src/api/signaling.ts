@@ -7,6 +7,7 @@ import { decodeSignaling, encodeSignaling } from './wire';
 
 export type CidMessage = Extract<SignalingIn, { cid: string }>;
 export type OperationResult = Extract<SignalingIn, { type: 'operation.result' }>;
+export type RosterAckMessage = Extract<SignalingIn, { type: 'roster.ack' }>;
 
 export interface Signaling {
   // Nothing routed to this session before the socket opens reaches it; the CP does not replay.
@@ -45,6 +46,7 @@ export class SignalingSocket implements Signaling {
   private opening: Promise<WebSocket> | null = null;
   private readonly byCid = new Map<string, (m: CidMessage) => void>();
   private readonly byKey = new Map<string, (m: OperationResult) => void>();
+  private readonly rosterAcks = new Set<(m: RosterAckMessage) => void>();
   private readonly opens = new Set<() => void>();
   private readonly closes = new Set<(code: number, reopens: boolean) => void>();
   private reopenTimer: ReturnType<typeof setTimeout> | null = null;
@@ -171,6 +173,10 @@ export class SignalingSocket implements Signaling {
           tab?.onCopy(m.copy);
           return;
         }
+        if (m.type === 'roster.ack') {
+          for (const fn of [...this.rosterAcks]) fn(m);
+          return;
+        }
         if (m.type === 'operation.result') this.byKey.get(m.key)?.(m);
         else if (m.type !== 'heartbeat') this.byCid.get(m.cid)?.(m);
       };
@@ -221,6 +227,14 @@ export class SignalingSocket implements Signaling {
     this.byKey.set(key, fn);
     return () => {
       if (this.byKey.get(key) === fn) this.byKey.delete(key);
+    };
+  }
+
+  // A machine's signed roster head, as it sent it: the device verifies it against its pin.
+  onRosterAck(fn: (m: RosterAckMessage) => void): () => void {
+    this.rosterAcks.add(fn);
+    return () => {
+      this.rosterAcks.delete(fn);
     };
   }
 

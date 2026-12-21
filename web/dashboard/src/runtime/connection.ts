@@ -1053,8 +1053,8 @@ export class ResourceConnection {
         }
         if (a !== this.attempt || a.restart !== r || r.offerSent) return true;
         if (same && a.fpH !== null) {
-          // Signed again, under the machine's head or a later one: the engine takes a restart's
-          // answer only with a proof of its own, and under no head older than the one it holds.
+          // Signed again: the engine takes a restart's answer only with a proof of its own, from a
+          // browser on its roster now that was not removed after the head the proof names.
           const fp = a.fpH;
           const rcOk = m.rc === undefined || (await chainEndsAt(m.rc, m.rs, m.rh));
           const proof = rcOk ? await this.prove(a, fp, m.rc).catch(() => null) : null;

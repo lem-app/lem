@@ -3,11 +3,12 @@
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { rosterAckMessage } from '@/device/codec';
 import { LemContext, type Lem } from '@/app-context';
 import type { Device } from '@/device/device';
 import { verifyRoster } from '@/device/roster';
-import { account, newPub } from '@/test-device';
-import { ZERO65 } from '@/device/codec';
+import { account, newBox, newPub } from '@/test-device';
 import { BrowserList, ROSTER_COPY, RosterBanner } from './BrowserRoster';
 
 afterEach(cleanup);
@@ -41,23 +42,93 @@ describe('Settings: Browsers', () => {
   });
 });
 
+describe('Settings: a removal the machines have not all confirmed', () => {
+  it('names each machine and its answer; the unconfirmed stay in view with Try again until they answer', async () => {
+    const { a, bid } = await account();
+    const ed = { name: 'Ed25519' } as const;
+    const keys = new Map<string, CryptoKeyPair>();
+    for (const [id, hostname] of [
+      ['m_1', 'atlas'],
+      ['m_2', 'borealis'],
+    ] as const) {
+      const k = (await crypto.subtle.generateKey(ed, true, ['sign', 'verify'])) as CryptoKeyPair;
+      keys.set(id, k);
+      const pub = new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey));
+      await a.setPin(id, { pub: encodeBase64Url(pub), key_version: 1, hostname });
+    }
+    const reach = new Set(['m_1']);
+    const asked: string[] = [];
+    a.useCourier({
+      deliver: async (id) => {
+        asked.push(id);
+        const k = keys.get(id);
+        if (!reach.has(id) || k === undefined) return;
+        const at = await a.current();
+        const sig = await crypto.subtle.sign(ed, k.privateKey, rosterAckMessage(id, 1, at.seq, at.head));
+        await a.takeAck({
+          machine_id: id,
+          rs: at.seq,
+          rh: encodeBase64Url(at.head),
+          kv: 1,
+          sig: encodeBase64Url(new Uint8Array(sig)),
+        });
+      },
+    });
+    withLem(a, <BrowserList device={a} />);
+    const list = await screen.findByRole('list', { name: 'Browsers' });
+    fireEvent.click(within(list).getByRole('button', { name: 'Remove Safari on iPhone' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Safari on iPhone' }));
+    const machines = await within(dialog).findByRole('list', { name: 'Machines' });
+    await waitFor(() =>
+      expect(
+        within(machines)
+          .getAllByTestId('removal-machine')
+          .map((r) => r.textContent),
+      ).toEqual(['atlas' + ROSTER_COPY.confirmed, 'borealis' + ROSTER_COPY.waiting]),
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    const pending = await screen.findByTestId('removal-pending');
+    expect(pending.textContent).toContain(`${ROSTER_COPY.pending} borealis`);
+    expect(pending.textContent).not.toContain('atlas');
+    expect(pending.textContent).toContain(ROSTER_COPY.pendingBody);
+    expect(
+      within(pending)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual([ROSTER_COPY.retry]);
+    reach.add('m_2');
+    asked.length = 0;
+    fireEvent.click(within(pending).getByRole('button', { name: ROSTER_COPY.retry }));
+    await waitFor(() => expect(screen.queryByTestId('removal-pending')).toBeNull());
+    expect(asked).toEqual(['m_2']);
+    expect(bid.fingerprint).not.toBe('');
+  });
+});
+
 describe('the roster banner', () => {
   it("another browser's addition shows at next load with who, what and when, and one action: Remove", async () => {
     const { a, b } = await account();
     const c = await newPub();
-    await a.addBrowser(c, ZERO65, 'Chrome on macOS');
+    await a.addBrowser(c, await newBox(), 'Chrome on macOS');
     await b.sync();
     withLem(b, <RosterBanner />);
     const notice = await screen.findByRole('status', { name: 'Browser added' });
     expect(notice.textContent).toMatch(
       /^Firefox on Linux added the browser Chrome on macOS \([A-Z2-7-]+\) just now\./,
     );
+    // A machine pinned, so the dialog stays to show its answer once the notice is gone.
+    await b.setPin('m_1', { pub: encodeBase64Url(new Uint8Array(32)), key_version: 1, hostname: 'atlas' });
     fireEvent.click(within(notice).getByRole('button', { name: 'Remove' }));
     const dialog = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Chrome on macOS' }));
     await waitFor(() => expect(screen.queryByTestId('roster-notices')).toBeNull());
     expect((await verifyRoster((await b.current()).entries)).members).toHaveLength(2);
     expect(await b.notices()).toEqual([]);
+    const machines = await within(await screen.findByRole('alertdialog')).findByRole('list', {
+      name: 'Machines',
+    });
+    expect(machines.textContent).toContain('atlas');
   });
 
   it('a browser that was removed says so, and offers to forget it', async () => {

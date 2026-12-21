@@ -20,7 +20,8 @@ export interface StoredChain {
 export interface StoredIdentity extends StoredChain {
   keys: CryptoKeyPair;
   // ECDH P-256, made with the signing key and as unexportable: what the account key is boxed to.
-  // Absent for a browser set up before box keys, which is on the roster with a zero box key.
+  // A record from before box keys has none, and its roster no longer verifies: the device starts
+  // afresh in its place.
   box?: CryptoKeyPair;
   // The highest roster sequence whose notices the person has seen here.
   ack?: number;

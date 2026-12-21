@@ -9,7 +9,7 @@
 
 import { bytesEqual } from '@lem/runtime/lem-protocol.js';
 import { ascii, concat, sha256, u32 } from './codec';
-import { hasBox, parseEntry, type RosterDevice, type RosterEntry } from './roster';
+import { parseEntry, type RosterDevice, type RosterEntry } from './roster';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const;
 const BOX_INFO = 'lem-roster-box-v1';
@@ -155,7 +155,7 @@ export async function accountKeys(
   return out;
 }
 
-// The boxes of a new or the same A for every member with a box key.
+// The boxes of a new or the same A for each of to.
 export async function boxesFor(
   a: Uint8Array,
   to: readonly RosterDevice[],
@@ -163,7 +163,7 @@ export async function boxesFor(
   epoch: number,
 ): Promise<RosterEntry['boxes']> {
   const out: RosterEntry['boxes'] = [];
-  for (const d of to) if (hasBox(d)) out.push(await sealBox(a, d, root, epoch));
+  for (const d of to) out.push(await sealBox(a, d, root, epoch));
   return out;
 }
 

@@ -12,7 +12,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SignalingOut } from '@/api/types';
 import { deviceProofMessage } from '@/device/codec';
 import { SIG } from '@/device/device';
-import { ZERO65 } from '@/device/codec';
 import { Device } from '@/device/device';
 import { MemoryDeviceStore } from '@/device/store';
 import {
@@ -23,7 +22,7 @@ import {
   ROSTER_TEXT,
   UNLINKED_TEXT,
 } from './connection';
-import { branch, deviceVectors, fromHex, must, newPub, vectorTabKey } from '@/test-device';
+import { branch, deviceVectors, fromHex, must, newBox, newPub, vectorTabKey } from '@/test-device';
 import { TabDevice } from '@/tab/grant';
 import {
   BUILD,
@@ -441,7 +440,7 @@ describe("ResourceConnection: the machine's roster on the offer", () => {
   it('the machine is ahead: this browser takes the longer roster and proves under its head', async () => {
     let longer: string[] = [];
     const s = await offered(async (x) => {
-      longer = (await branch(x.store).addBrowser(await newPub(), ZERO65)).entries;
+      longer = (await branch(x.store).addBrowser(await newPub(), await newBox())).entries;
       return longer;
     });
     expect(stored(s)).toEqual(longer);
@@ -456,8 +455,8 @@ describe("ResourceConnection: the machine's roster on the offer", () => {
     let first: string[] = [];
     const s = await offered(async (x) => {
       first = (await x.device.identity()).entries;
-      await x.device.addBrowser(await newPub(), ZERO65);
-      await x.device.addBrowser(await newPub(), ZERO65);
+      await x.device.addBrowser(await newPub(), await newBox());
+      await x.device.addBrowser(await newPub(), await newBox());
       return first;
     });
     const [a] = answers(s);
@@ -472,7 +471,7 @@ describe("ResourceConnection: the machine's roster on the offer", () => {
       // A longer chain of this very roster, every entry signed by a member, in place of the one the
       // machine signed for, which is this browser's own.
       async (x) => {
-        const other = (await branch(x.store).addBrowser(await newPub(), ZERO65)).entries;
+        const other = (await branch(x.store).addBrowser(await newPub(), await newBox())).entries;
         before = [...stored(x)];
         return other;
       },
@@ -503,7 +502,7 @@ describe("ResourceConnection: the machine's roster on the offer", () => {
     let longer: string[] = [];
     const s = await offered(
       async (x) => {
-        longer = (await branch(x.store).addBrowser(await newPub(), ZERO65)).entries;
+        longer = (await branch(x.store).addBrowser(await newPub(), await newBox())).entries;
         return longer.slice(0, -1);
       },
       async () => longer,
@@ -518,8 +517,8 @@ describe("ResourceConnection: the machine's roster on the offer", () => {
       async (x) => {
         // Both grow from this browser's first entry, each by another browser.
         const other = branch(x.store);
-        await x.device.addBrowser(await newPub(), ZERO65);
-        return (await other.addBrowser(await newPub(), ZERO65)).entries;
+        await x.device.addBrowser(await newPub(), await newBox());
+        return (await other.addBrowser(await newPub(), await newBox())).entries;
       },
       ROSTER_TEXT.fork,
     ],
@@ -533,7 +532,7 @@ describe("ResourceConnection: the machine's roster on the offer", () => {
     [
       'an entry that does not verify',
       async (x) => {
-        const e = (await branch(x.store).addBrowser(await newPub(), ZERO65)).entries;
+        const e = (await branch(x.store).addBrowser(await newPub(), await newBox())).entries;
         return [must(e[0]), must(e[1]).replace('"epoch":0', '"epoch":1')];
       },
       ROSTER_TEXT.foreign,

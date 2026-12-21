@@ -38,6 +38,13 @@ export class PageSignIn {
     // Made at sign-in, not at the first connection: a second tab signing in at once waits for it.
     // Then the roster is compared with the account's: a removal or a new browser shows at load.
     device.useSlot(this.api);
+    // A removal is sent to each machine over this socket, and each machine's signed head comes back
+    // on it; the device takes only what verifies under the key it pinned.
+    const signaling = this.signaling;
+    device.useCourier({
+      deliver: (machineId) => signaling.send({ type: 'roster.deliver', machine_id: machineId }),
+    });
+    signaling.onRosterAck((m) => void device.takeAck(m).catch(() => {}));
     void device
       .identity()
       .then(() => device.sync())

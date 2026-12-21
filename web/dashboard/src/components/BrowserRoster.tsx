@@ -8,8 +8,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowClockwiseIcon,
   BrowsersIcon,
+  CheckCircleIcon,
   CircleNotchIcon,
+  ClockIcon,
   DesktopIcon,
   DeviceMobileIcon,
   HardDrivesIcon,
@@ -29,7 +32,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { BrowserRow, Device, RosterNotice, RosterState } from '@/device/device';
+import type {
+  BrowserRow,
+  Device,
+  MachineConfirmation,
+  RemovalStatus,
+  RosterNotice,
+  RosterState,
+} from '@/device/device';
 import { cn, since } from '@/lib/utils';
 
 export const ROSTER_COPY = {
@@ -45,6 +55,15 @@ export const ROSTER_COPY = {
   forgetKept:
     "This browser's keys are deleted. It is still listed on your account: remove it from another browser's Settings.",
   removed: 'A browser of your account removed this one. It can no longer open your machines.',
+  pending: 'Removal not yet confirmed on:',
+  pendingBody:
+    'A machine that is not reached stays unconfirmed, and the removed browser can still open it until it does.',
+  retry: 'Try again',
+  confirmed: 'Confirmed',
+  waiting: 'Waiting',
+  notReached: 'Not reached yet',
+  removing: 'Telling your machines',
+  forgotten: 'This browser is removed from your account.',
   fork: 'Roster conflict: your browsers were shown different lists of browsers. This browser changes neither.',
   gap: "This browser's list of browsers is too old to check against your account's.",
 } as const;
@@ -73,6 +92,100 @@ export function useRoster(device: Device | null): RosterView & { reload: () => v
     };
   }, [device, tick]);
   return { ...view, reload };
+}
+
+// The latest removal and which machines confirmed it, read again whenever the device changes: a
+// machine's signed head arriving is such a change.
+export function useRemoval(device: Device | null): RemovalStatus | null {
+  const [st, setSt] = useState<RemovalStatus | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => device?.subscribe(() => setTick((n) => n + 1)), [device]);
+  useEffect(() => {
+    if (device === null) return;
+    let live = true;
+    void device.removal().then(
+      (r) => live && setSt(r),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [device, tick]);
+  return st;
+}
+
+// How long a machine is shown as waiting before it is shown as not reached.
+const REACH_MS = 5_000;
+
+// One machine's standing on a removal: a status, never a control.
+function MachineStatus({ m, waiting }: { m: MachineConfirmation; waiting: boolean }) {
+  const [Icon, text, tone] = m.confirmed
+    ? [CheckCircleIcon, ROSTER_COPY.confirmed, 'text-green-700']
+    : waiting
+      ? [CircleNotchIcon, ROSTER_COPY.waiting, 'text-muted-foreground']
+      : [ClockIcon, ROSTER_COPY.notReached, 'text-muted-foreground'];
+  return (
+    <li
+      className="flex min-w-0 items-center justify-between gap-3 py-2 text-sm"
+      data-testid="removal-machine"
+    >
+      <span className="min-w-0 truncate font-medium">{m.hostname}</span>
+      <span
+        className={cn('flex shrink-0 items-center gap-1.5 text-xs', tone)}
+        data-testid="removal-machine-status"
+      >
+        <Icon aria-hidden="true" className={cn('size-3.5', !m.confirmed && waiting && 'animate-spin')} />
+        {text}
+      </span>
+    </li>
+  );
+}
+
+// Settings: a removal some machine has not confirmed stays in view, with the one way to ask again.
+export function RemovalPending({ device }: { device: Device }) {
+  const st = useRemoval(device);
+  const [busy, setBusy] = useState(false);
+  const left = st?.machines.filter((m) => !m.confirmed) ?? [];
+  if (st === null || left.length === 0) return null;
+  const retry = async () => {
+    setBusy(true);
+    await device.deliverRemoval().catch(() => {});
+    setBusy(false);
+  };
+  return (
+    <div
+      role="status"
+      data-testid="removal-pending"
+      className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-2.5 border-t border-border px-5 py-3.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center"
+    >
+      <span
+        aria-hidden="true"
+        className="grid size-9 place-items-center rounded-lg border border-amber-300 bg-amber-50 text-amber-600"
+      >
+        <ClockIcon className="size-4" />
+      </span>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <p className="font-medium break-words">
+          {ROSTER_COPY.pending} {left.map((m) => m.hostname).join(', ')}
+        </p>
+        <p className="text-xs text-muted-foreground">{ROSTER_COPY.pendingBody}</p>
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        className="col-start-2 justify-self-start sm:col-start-3"
+        disabled={busy}
+        onClick={() => void retry()}
+      >
+        {busy ? (
+          <CircleNotchIcon className="animate-spin" aria-hidden="true" />
+        ) : (
+          <ArrowClockwiseIcon aria-hidden="true" />
+        )}
+        {ROSTER_COPY.retry}
+      </Button>
+    </div>
+  );
 }
 
 const isPhone = (name: string | null) => /iPhone|iPad|Android/i.test(name ?? '');
@@ -161,6 +274,7 @@ export function BrowserList({ device }: { device: Device }) {
           );
         })}
       </ul>
+      <RemovalPending device={device} />
       {removing !== null && (
         <RemoveBrowserDialog
           device={device}
@@ -195,7 +309,10 @@ export function RemoveBrowserDialog({
   onRemoved: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const st = useRemoval(done === null ? null : device);
+  const waiting = useWaiting(done);
   const name = browser.name ?? ROSTER_COPY.unnamed;
   const remove = async () => {
     setBusy(true);
@@ -203,12 +320,42 @@ export function RemoveBrowserDialog({
     try {
       await device.removeBrowser(browser.dk);
       onRemoved();
-      onClose();
+      if ((await device.allPins()).size === 0) {
+        onClose();
+        return;
+      }
+      setBusy(false);
+      setDone(Date.now());
     } catch (e) {
       setBusy(false);
       setError(e instanceof Error ? e.message : 'Failed.');
     }
   };
+  if (done !== null) {
+    const machines = st?.machines ?? [];
+    const left = machines.some((m) => !m.confirmed);
+    return (
+      <Dialog open role="alertdialog" size="sm" onOpenChange={(o) => !o && onClose()}>
+        <DialogHeader>
+          <DialogTitle>{name} removed</DialogTitle>
+        </DialogHeader>
+        <DialogBody>
+          <DialogDescription className="text-foreground">{ROSTER_COPY.removing}</DialogDescription>
+          <ul className="divide-y divide-border" aria-label="Machines" data-testid="removal-machines">
+            {machines.map((m) => (
+              <MachineStatus key={m.machineId} m={m} waiting={waiting} />
+            ))}
+          </ul>
+          {left && !waiting && <p className="text-xs text-muted-foreground">{ROSTER_COPY.pendingBody}</p>}
+        </DialogBody>
+        <DialogFooter>
+          <Button data-autofocus onClick={onClose}>
+            Done
+          </Button>
+        </DialogFooter>
+      </Dialog>
+    );
+  }
   return (
     <Dialog open role="alertdialog" size="sm" onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogHeader>
@@ -236,6 +383,20 @@ export function RemoveBrowserDialog({
   );
 }
 
+// True from since until REACH_MS after it: a machine not confirmed yet is shown as waiting, then as
+// not reached.
+function useWaiting(since: number | null): boolean {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (since === null) return;
+    const left = since + REACH_MS - Date.now();
+    if (left <= 0) return;
+    const t = setTimeout(() => setNow(Date.now()), left);
+    return () => clearTimeout(t);
+  }, [since]);
+  return since !== null && now < since + REACH_MS;
+}
+
 export function ForgetBrowserDialog({
   device,
   last,
@@ -248,29 +409,54 @@ export function ForgetBrowserDialog({
   const { signOut } = useLem();
   const [busy, setBusy] = useState(false);
   const [kept, setKept] = useState(false);
+  const [left, setLeft] = useState<MachineConfirmation[] | null>(null);
   const forget = async () => {
     setBusy(true);
-    const out = await device.forget();
+    const { out, machines } = await device.forget();
     // Still listed while another browser stays: said here, before the page signs out.
     if (out === 'kept' && !last) {
       setBusy(false);
       setKept(true);
       return;
     }
+    // Machines that did not confirm in time are said here too: the keys are gone already, and the
+    // other browsers of the account keep showing them until each confirms.
+    if (machines.some((m) => !m.confirmed)) {
+      setBusy(false);
+      setLeft(machines);
+      return;
+    }
     signOut();
   };
+  const after = kept || left !== null;
   return (
-    <Dialog open role="alertdialog" size="sm" onOpenChange={(o) => !o && !busy && !kept && onClose()}>
+    <Dialog open role="alertdialog" size="sm" onOpenChange={(o) => !o && !busy && !after && onClose()}>
       <DialogHeader>
         <DialogTitle>{ROSTER_COPY.forget}</DialogTitle>
       </DialogHeader>
       <DialogBody>
         <DialogDescription className="text-foreground">
-          {kept ? ROSTER_COPY.forgetKept : last ? ROSTER_COPY.forgetLast : ROSTER_COPY.forgetBody}
+          {kept
+            ? ROSTER_COPY.forgetKept
+            : left !== null
+              ? ROSTER_COPY.forgotten
+              : last
+                ? ROSTER_COPY.forgetLast
+                : ROSTER_COPY.forgetBody}
         </DialogDescription>
+        {left !== null && (
+          <>
+            <ul className="divide-y divide-border" aria-label="Machines" data-testid="removal-machines">
+              {left.map((m) => (
+                <MachineStatus key={m.machineId} m={m} waiting={false} />
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground">{ROSTER_COPY.pendingBody}</p>
+          </>
+        )}
       </DialogBody>
       <DialogFooter>
-        {kept ? (
+        {after ? (
           <Button onClick={signOut}>
             <SignOutIcon aria-hidden="true" />
             Sign out
@@ -338,38 +524,14 @@ export function RosterBanner() {
       </Alert>
     );
   }
-  if (notices.length === 0) return null;
   const seen = async (n: RosterNotice) => {
     await device.acknowledge(n.seq);
     reload();
   };
-  return (
-    <div className="mb-4 flex flex-col gap-2" data-testid="roster-notices">
-      {notices.map((n) => (
-        <Alert
-          key={n.seq}
-          variant="warning"
-          icon={n.op === 'machine' ? HardDrivesIcon : BrowsersIcon}
-          className="py-2"
-          aria-label={
-            n.op === 'machine' ? 'Machine added' : n.op === 'add' ? 'Browser added' : 'Browser removed'
-          }
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <p className="min-w-48 flex-1">{noticeLine(n)}</p>
-            <div className="flex shrink-0 gap-1.5">
-              {n.removable && (
-                <Button size="xs" variant="destructive-outline" onClick={() => setRemoving(n)}>
-                  Remove
-                </Button>
-              )}
-              <Button size="xs" variant="ghost" onClick={() => void seen(n)}>
-                Got it
-              </Button>
-            </div>
-          </div>
-        </Alert>
-      ))}
+  // The removal's dialog outlives its notice: the notice is seen once the browser is removed, and
+  // the dialog then shows each machine's answer.
+  const dialogs = (
+    <>
       {removing !== null && removing.op === 'machine' && (
         <RemoveMachineDialog
           machineId={removing.subject}
@@ -385,6 +547,41 @@ export function RosterBanner() {
           onRemoved={() => void seen(removing)}
         />
       )}
-    </div>
+    </>
+  );
+  // One place in the tree whether or not a notice is left, so the dialog keeps its state.
+  return (
+    <>
+      {notices.length > 0 && (
+        <div className="mb-4 flex flex-col gap-2" data-testid="roster-notices">
+          {notices.map((n) => (
+            <Alert
+              key={n.seq}
+              variant="warning"
+              icon={n.op === 'machine' ? HardDrivesIcon : BrowsersIcon}
+              className="py-2"
+              aria-label={
+                n.op === 'machine' ? 'Machine added' : n.op === 'add' ? 'Browser added' : 'Browser removed'
+              }
+            >
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <p className="min-w-48 flex-1">{noticeLine(n)}</p>
+                <div className="flex shrink-0 gap-1.5">
+                  {n.removable && (
+                    <Button size="xs" variant="destructive-outline" onClick={() => setRemoving(n)}>
+                      Remove
+                    </Button>
+                  )}
+                  <Button size="xs" variant="ghost" onClick={() => void seen(n)}>
+                    Got it
+                  </Button>
+                </div>
+              </div>
+            </Alert>
+          ))}
+        </div>
+      )}
+      {dialogs}
+    </>
   );
 }

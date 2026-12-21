@@ -6,16 +6,22 @@
 // the two in the machine's terminal: the control plane can relay, and can neither stand in for the
 // browser nor for the machine.
 
-import { bytesEqual, decodeBase64Url, encodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
+import {
+  bytesEqual,
+  decodeBase64Url,
+  encodeBase64Url,
+  permitHash,
+  verifyEd25519,
+} from '@lem/runtime/lem-protocol.js';
 import {
   browserName,
   delegationMessage,
   deviceProofMessage,
   isNameText,
   keyFingerprint,
+  rosterAckMessage,
   sha256,
   ZERO32,
-  ZERO65,
 } from './codec';
 import { packGrant } from './delegation';
 import { tabOrigin } from '@/lib/own-tab';
@@ -51,13 +57,14 @@ export type { MachinePin } from './store';
 const ALG = { name: 'ECDSA', namedCurve: 'P-256' } as const;
 export const SIG = { name: 'ECDSA', hash: 'SHA-256' } as const;
 export const ROSTER_LOCK = 'lem-roster';
+// How long forgetting this browser waits for its machines to confirm its removal before its keys go.
+export const FORGET_WAIT_MS = 5_000;
 
 export interface Identity {
   keys: CryptoKeyPair;
   pub: Uint8Array;
-  // The box key the account key is sealed to; ZERO65 on the roster, and no pair, when set up before
-  // box keys.
-  box?: CryptoKeyPair;
+  // The box key the account key is sealed to.
+  box: CryptoKeyPair;
   boxPub: Uint8Array;
   // Notices of entries up to this sequence were seen here.
   ack: number;
@@ -191,20 +198,6 @@ export async function signP1363(key: CryptoKey, msg: Uint8Array): Promise<Uint8A
   return sig;
 }
 
-export function genesisEntry(root: Uint8Array, pub: Uint8Array, dk: Uint8Array, sig: Uint8Array): string {
-  return JSON.stringify({
-    root: encodeBase64Url(root),
-    seq: 0,
-    prev: encodeBase64Url(ZERO32),
-    op: 'add',
-    device: { sig: encodeBase64Url(pub), box: encodeBase64Url(ZERO65) },
-    epoch: 0,
-    boxes: [],
-    by: encodeBase64Url(dk),
-    sig: encodeBase64Url(sig),
-  });
-}
-
 async function signEntry(keys: CryptoKeyPair, e: Omit<RosterEntry, 'sig'>): Promise<string> {
   return entryJson({ ...e, sig: await signP1363(keys.privateKey, await entryMessage(e)) });
 }
@@ -234,14 +227,14 @@ export async function newIdentity(suffix: string, name = 'This browser'): Promis
   return { keys, box, entries: [text], root, seq: 0, head: head.hash, suffix, ack: 0 };
 }
 
-async function loaded(s: StoredIdentity): Promise<Identity> {
+async function loaded(s: StoredIdentity & { box: CryptoKeyPair }): Promise<Identity> {
   const pub = new Uint8Array(await crypto.subtle.exportKey('raw', s.keys.publicKey));
   const dk = await sha256(pub);
   return {
     keys: s.keys,
     pub,
-    ...(s.box === undefined ? {} : { box: s.box }),
-    boxPub: s.box === undefined ? ZERO65 : await boxPublic(s.box),
+    box: s.box,
+    boxPub: await boxPublic(s.box),
     ack: s.ack ?? s.seq,
     dk,
     root: s.root,
@@ -253,14 +246,48 @@ async function loaded(s: StoredIdentity): Promise<Identity> {
   };
 }
 
+function withBox(s: StoredIdentity): StoredIdentity & { box: CryptoKeyPair } {
+  if (s.box === undefined) throw new Error('this browser has no box key');
+  return s as StoredIdentity & { box: CryptoKeyPair };
+}
+
 // Where the account's roster is kept between browsers: the control plane, which can withhold or
 // replay it and can forge none of it.
 export interface RosterSlot {
-  roster(): Promise<{ version: number; entries?: string[] }>;
+  roster(): Promise<{ version: number; entries?: string[]; acks?: RosterAck[] }>;
   putRoster(
     version: number,
     entries: string[],
   ): Promise<{ kind: 'stored'; version: number } | { kind: 'conflict'; version: number; entries: string[] }>;
+}
+
+// A machine's signed roster head (roster.ack), as the control plane relays and stores it.
+export interface RosterAck {
+  machine_id: string;
+  rs: number;
+  rh: string;
+  kv: number;
+  sig: string;
+}
+
+// Sends the account's stored roster to one machine: the page's signaling socket.
+export interface RosterCourier {
+  deliver(machineId: string): Promise<void>;
+}
+
+export interface MachineConfirmation {
+  machineId: string;
+  hostname: string;
+  confirmed: boolean;
+}
+
+// The latest removal on the roster and, for each machine this browser pinned, whether that machine
+// said under its own key that it holds a roster with the removal in it.
+export interface RemovalStatus {
+  seq: number;
+  fingerprint: string;
+  name: string | null;
+  machines: MachineConfirmation[];
 }
 
 // 'ok': this browser is on the roster and agrees with what it was shown. 'fork': two rosters
@@ -310,6 +337,9 @@ export class Device implements ConnectionDevice {
   private stateNow: RosterState = 'ok';
   // Set once forget ran: this page makes no new key; the next sign-in does.
   private forgotten = false;
+  private courier: RosterCourier | null = null;
+  // Each machine's latest head that verified under the key pinned for it.
+  private readonly acks = new Map<string, { rs: number; rh: Uint8Array }>();
 
   constructor(
     readonly userId: string,
@@ -330,14 +360,19 @@ export class Device implements ConnectionDevice {
   identity(): Promise<Identity> {
     if (this.forgotten) return Promise.reject(new Error('this browser was forgotten'));
     this.id ??= (async () => {
-      const run = async (): Promise<StoredIdentity> =>
-        (await this.store.identity(this.userId)) ??
-        (await this.store.keepIdentity(this.userId, await newIdentity(this.served, this.name)));
+      const run = async (): Promise<StoredIdentity> => {
+        const had = await this.store.identity(this.userId);
+        if (had !== null && had.box !== undefined) return had;
+        // A record from before box keys is on no roster that verifies now, nor are the machines it
+        // pinned: nothing of it can be used, and a new key starts in its place.
+        if (had !== null) await this.store.forget(this.userId);
+        return this.store.keepIdentity(this.userId, await newIdentity(this.served, this.name));
+      };
       const s = this.locks === null ? await run() : await this.locks.request(ROSTER_LOCK, run);
       // A record with no suffix is refused like a mismatch: taking the page's would let the server
       // choose it, and a new key would drop the roster and pins this one holds.
       if (s.suffix !== this.served) throw new OriginRefused(s.suffix, this.served);
-      return loaded(s);
+      return loaded(withBox(s));
     })();
     this.id.catch(() => {
       this.id = null;
@@ -351,7 +386,7 @@ export class Device implements ConnectionDevice {
 
   private async remember(s: StoredIdentity): Promise<Identity> {
     if (s.suffix !== this.served) throw new OriginRefused(s.suffix, this.served);
-    const v = await loaded(s);
+    const v = await loaded(withBox(s));
     this.id = Promise.resolve(v);
     this.emit();
     return v;
@@ -473,6 +508,90 @@ export class Device implements ConnectionDevice {
     this.slot = slot;
   }
 
+  // How the stored roster is sent to a machine: set once the page has its signaling socket.
+  useCourier(courier: RosterCourier): void {
+    this.courier = courier;
+  }
+
+  // A machine's roster head, taken only when it verifies under the key this browser pinned for that
+  // machine and key version: the control plane relays acknowledgements and can make none. A
+  // machine's head only moves forward, so an older one than held is dropped: replaying one cannot
+  // take a confirmation back.
+  async takeAck(a: RosterAck): Promise<boolean> {
+    const pin = (await this.loadPins()).get(a.machine_id);
+    if (pin === undefined || pin.key_version !== a.kv) return false;
+    let rh: Uint8Array;
+    let sig: Uint8Array;
+    try {
+      rh = decodeBase64Url(a.rh);
+      sig = decodeBase64Url(a.sig);
+      if (rh.length !== 32) return false;
+    } catch {
+      return false;
+    }
+    const msg = rosterAckMessage(a.machine_id, a.kv, a.rs, rh);
+    if (!(await verifyEd25519(decodeBase64Url(pin.pub), msg, sig))) return false;
+    const had = this.acks.get(a.machine_id);
+    if (had !== undefined && (had.rs > a.rs || (had.rs === a.rs && bytesEqual(had.rh, rh)))) return true;
+    this.acks.set(a.machine_id, { rs: a.rs, rh });
+    this.emit();
+    return true;
+  }
+
+  // The latest removal this browser holds, and which of its machines confirmed it: a machine whose
+  // verified head is at or after the removal, with the hash this browser's own roster has there.
+  // A machine that never answered, or answered with an older head or another roster's, is not.
+  async removal(): Promise<RemovalStatus | null> {
+    const id = await this.current();
+    let last: RosterEntry | null = null;
+    for (const t of id.entries) {
+      const e = parseEntry(t);
+      if (e.op === 'remove') last = e;
+    }
+    const gone = last?.devices[0];
+    if (last === null || gone === undefined) return null;
+    const hashes = new Map((await hashedChain(id.entries)).map((h) => [h.seq, h.hash]));
+    const machines: MachineConfirmation[] = [];
+    for (const [machineId, pin] of await this.allPins()) {
+      const a = this.acks.get(machineId);
+      const at = a === undefined ? undefined : hashes.get(a.rs);
+      const confirmed = a !== undefined && a.rs >= last.seq && at !== undefined && bytesEqual(at, a.rh);
+      machines.push({ machineId, hostname: pin.hostname, confirmed });
+    }
+    machines.sort((x, y) => x.hostname.localeCompare(y.hostname));
+    const dk = await sha256(gone.sig);
+    return {
+      seq: last.seq,
+      fingerprint: keyFingerprint(dk),
+      name: (await this.namesOf(id)).get(encodeBase64Url(dk)) ?? null,
+      machines,
+    };
+  }
+
+  // Asks for the stored roster to be sent to each machine that has not confirmed the latest
+  // removal. A machine that is off gets it at its next connection, which carries the roster too.
+  async deliverRemoval(): Promise<void> {
+    const st = await this.removal();
+    const courier = this.courier;
+    if (st === null || courier === null) return;
+    await Promise.all(
+      st.machines.filter((m) => !m.confirmed).map((m) => courier.deliver(m.machineId).catch(() => {})),
+    );
+  }
+
+  private async namesOf(id: Identity): Promise<Map<string, string>> {
+    const keys = await accountKeys(id.entries, id);
+    const names = new Map<string, string>();
+    for (const t of id.entries) {
+      const e = parseEntry(t);
+      const dev = e.devices[0];
+      if (e.op !== 'add' || dev === undefined) continue;
+      const note = await this.noteOf(e, keys);
+      if (note?.name !== undefined) names.set(encodeBase64Url(await sha256(dev.sig)), note.name);
+    }
+    return names;
+  }
+
   rosterState(): RosterState {
     return this.stateNow;
   }
@@ -495,6 +614,7 @@ export class Device implements ConnectionDevice {
     await this.identity();
     for (let i = 0; i < 3; i++) {
       const got = await this.slot.roster();
+      for (const a of got.acks ?? []) await this.takeAck(a);
       const theirs = got.entries ?? [];
       const id = await this.current();
       let push = theirs.length === 0;
@@ -572,13 +692,12 @@ export class Device implements ConnectionDevice {
       };
       if ((head.seq + 1) % CHECKPOINT_EVERY === 0) {
         const a = keys.get(head.epoch);
-        if (a === undefined && head.members.some((m) => !bytesEqual(m.box, ZERO65)))
-          throw new Error('this browser holds no account key to write a checkpoint with');
+        if (a === undefined) throw new Error('this browser holds no account key to write a checkpoint with');
         await append({
           op: 'checkpoint',
           devices: head.members.map((m) => ({ sig: m.sig, box: m.box })),
           epoch: head.epoch,
-          boxes: a === undefined ? [] : await boxesFor(a, head.members, head.root, head.epoch),
+          boxes: await boxesFor(a, head.members, head.root, head.epoch),
         });
       }
       await append(await build(head, cur, keys));
@@ -596,21 +715,18 @@ export class Device implements ConnectionDevice {
   }
 
   // Adds another browser's key to this browser's roster, signed by this browser, with the account
-  // key boxed to its box key. A browser that holds no account key (set up before box keys) adds it
-  // without one: there is nothing to give it.
+  // key boxed to its box key.
   async addBrowser(sig: Uint8Array, box: Uint8Array, name?: string): Promise<Identity> {
     return this.write(async (head, _id, keys) => {
       const a = keys.get(head.epoch);
-      const dev = { sig, box: a === undefined ? ZERO65 : box };
-      const seq = head.seq + 1;
+      if (a === undefined) throw new Error('this browser holds no account key to add a browser with');
+      const dev = { sig, box };
       return {
         op: 'add',
         devices: [dev],
         epoch: head.epoch,
-        boxes: a === undefined ? [] : await boxesFor(a, [dev], head.root, head.epoch),
-        ...(a === undefined
-          ? {}
-          : { note: await sealNote(a, head.root, seq, { ...(name ? { name } : {}), at: Date.now() }) }),
+        boxes: await boxesFor(a, [dev], head.root, head.epoch),
+        note: await sealNote(a, head.root, head.seq + 1, { ...(name ? { name } : {}), at: Date.now() }),
       };
     });
   }
@@ -618,7 +734,7 @@ export class Device implements ConnectionDevice {
   // Removes a browser: a new epoch, and a new account key boxed to every browser that stays, so
   // the removed one learns no key from here on. Refused for the last browser.
   async removeBrowser(dk: Uint8Array): Promise<Identity> {
-    return this.write(async (head) => {
+    const out = await this.write(async (head) => {
       const gone = head.members.find((m) => bytesEqual(m.dk, dk));
       if (gone === undefined) throw new Error('that browser is not on the roster');
       const rest = head.members.filter((m) => m !== gone);
@@ -633,6 +749,10 @@ export class Device implements ConnectionDevice {
         note: await sealNote(a, head.root, head.seq + 1, { at: Date.now() }),
       };
     });
+    // Not done until the machines have it: each is sent the stored roster now, and answers with
+    // its head under its own key.
+    await this.deliverRemoval().catch(() => {});
+    return out;
   }
 
   // Records a machine this browser pinned, so the account's other browsers pin it and are told.
@@ -736,12 +856,16 @@ export class Device implements ConnectionDevice {
     if (s !== null) await this.remember({ ...s, suffix: (await this.identity()).suffix });
   }
 
-  // Removes this browser from the roster when another browser stays on it, then its keys, roster
-  // and pins from this profile. 'removed': the account's roster no longer lists it. 'kept': it
-  // could not be removed (the last browser, or the roster not written): its key is gone from here,
-  // and it stays listed until another browser removes it.
-  async forget(): Promise<'removed' | 'kept'> {
+  // Removes this browser from the roster when another browser stays on it, waits up to waitMs for
+  // its machines to confirm, then deletes its keys, roster and pins from this profile. 'removed':
+  // the account's roster no longer lists it, and machines says which machines confirmed it before
+  // the keys went. 'kept': it could not be removed (the last browser, or the roster not written):
+  // its key is gone from here, and it stays listed until another browser removes it.
+  async forget(
+    waitMs = FORGET_WAIT_MS,
+  ): Promise<{ out: 'removed' | 'kept'; machines: MachineConfirmation[] }> {
     let out: 'removed' | 'kept' = 'kept';
+    let machines: MachineConfirmation[] = [];
     try {
       const id = await this.current();
       const head = await this.headOf(id);
@@ -754,6 +878,7 @@ export class Device implements ConnectionDevice {
           const stored = got.entries ?? [];
           if (stored.length > 0 && !isMember(await verifyRoster(stored), id.dk)) out = 'removed';
         }
+        if (out === 'removed') machines = await this.confirmedWithin(waitMs);
       }
     } catch {
       out = 'kept';
@@ -762,8 +887,31 @@ export class Device implements ConnectionDevice {
     await this.store.forget(this.userId);
     this.id = null;
     this.pinned = null;
+    this.acks.clear();
     this.emit();
-    return out;
+    return { out, machines };
+  }
+
+  // The machines' confirmations of the latest removal, once all are in or ms has passed.
+  private async confirmedWithin(ms: number): Promise<MachineConfirmation[]> {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      const st = await this.removal();
+      const left = deadline - Date.now();
+      if (st === null || st.machines.every((m) => m.confirmed) || left <= 0) return st?.machines ?? [];
+      await new Promise<void>((resolve) => {
+        let off = (): void => {};
+        const t = setTimeout(() => {
+          off();
+          resolve();
+        }, left);
+        off = this.subscribe(() => {
+          clearTimeout(t);
+          off();
+          resolve();
+        });
+      });
+    }
   }
 
   // Whether this browser may join another's roster: only while it holds nothing to lose, its own

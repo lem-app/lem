@@ -16,7 +16,7 @@ import {
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
 import type { LinkClaim, LinkHello, LinkReply } from '@/api/types';
-import { ascii, concat, isNameText, keyFingerprint, sha256, u32, ZERO65 } from './codec';
+import { ascii, concat, isNameText, keyFingerprint, sha256, u32 } from './codec';
 import { AlreadySetUp, PinRefused, type Device, type Identity, type MachinePin } from './device';
 import {
   isMember,
@@ -209,7 +209,8 @@ export async function checkBrowserHello(
   const sig = keys.slice(0, 65);
   const box = keys.slice(65);
   if ((await p256Key(sig)) === null) return null;
-  if (!box.every((b, i) => b === ZERO65[i]) && (await p256Key(box)) === null) return null;
+  // Every member has a box key: the account key is boxed to it when this browser adds it.
+  if ((await p256Key(box)) === null) return null;
   const pt = await open(k, rid, sealed);
   if (pt === null) return null;
   const o = sealedObject(pt, ['name'], 2);

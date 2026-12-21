@@ -7,7 +7,6 @@
 import { encodeDomain, encodeStr16, validateOrigin } from '@lem/runtime/lem-protocol.js';
 
 export const ZERO32 = new Uint8Array(32);
-export const ZERO65 = new Uint8Array(65);
 
 export function concat(parts: readonly Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -53,24 +52,6 @@ export function exact(b: Uint8Array, n: number, what: string): Uint8Array {
 
 export async function sha256(b: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', b));
-}
-
-// The first member of a roster: a browser adding itself. The box key and boxes are empty until
-// browsers share an account key.
-export function rosterGenesisMessage(root: Uint8Array, pub: Uint8Array, dk: Uint8Array): Uint8Array {
-  return concat([
-    encodeDomain('lem-roster-v1'),
-    exact(root, 32, 'root'),
-    u32(0),
-    ZERO32,
-    encodeStr16('add'),
-    u16(1),
-    exact(pub, 65, 'device key'),
-    ZERO65,
-    u32(0),
-    u16(0),
-    exact(dk, 32, 'by'),
-  ]);
 }
 
 export interface DeviceProofFields {
@@ -199,4 +180,15 @@ export function browserName(ua: string): string {
                 ? 'Linux'
                 : null;
   return os === null ? browser : `${browser} on ${os}`;
+}
+
+// M_ack: a machine's word, under its own key, on the roster head it holds.
+export function rosterAckMessage(machineId: string, kv: number, seq: number, hash: Uint8Array): Uint8Array {
+  return concat([
+    encodeDomain('lem-roster-ack-v1'),
+    encodeStr16(machineId),
+    u32(kv),
+    u32(seq),
+    exact(hash, 32, 'rh'),
+  ]);
 }

@@ -15,7 +15,7 @@ import {
   encodeDomain,
   encodeStr16,
 } from '@lem/runtime/lem-protocol.js';
-import { concat, sha256, u16, u32, ZERO32, ZERO65 } from './codec';
+import { concat, sha256, u16, u32, ZERO32 } from './codec';
 
 export const MAX_MEMBERS = 32;
 // Every entry at a multiple of this sequence is a checkpoint, and no other.
@@ -241,13 +241,10 @@ export async function p256Key(raw: Uint8Array): Promise<CryptoKey | null> {
   }
 }
 
-export function hasBox(d: RosterDevice): boolean {
-  return !bytesEqual(d.box, ZERO65);
-}
-
+// Both keys are P-256 points: every member has a box key, the one the account key is boxed to.
 async function validDevice(d: RosterDevice): Promise<boolean> {
   if ((await p256Key(d.sig)) === null) return false;
-  return !hasBox(d) || (await p256Key(d.box)) !== null;
+  return (await p256Key(d.box)) !== null;
 }
 
 async function signedBy(pub: Uint8Array, m: Uint8Array, sig: Uint8Array): Promise<boolean> {
@@ -263,9 +260,9 @@ function sameDevice(a: RosterDevice, b: RosterDevice): boolean {
   return bytesEqual(a.sig, b.sig) && bytesEqual(a.box, b.box);
 }
 
-// Exactly one box for each of `to` that has a box key, and none for anybody else.
+// Exactly one box for each of `to`, and none for anybody else.
 function boxesFor(to: readonly RosterMember[], boxes: RosterEntry['boxes']): boolean {
-  const want = to.filter(hasBox);
+  const want = to;
   if (boxes.length !== want.length) return false;
   const seen = new Set<string>();
   for (const x of boxes) {

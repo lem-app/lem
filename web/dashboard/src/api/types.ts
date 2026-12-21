@@ -424,9 +424,19 @@ export interface WorkspacePutResponse {
 }
 
 // The account's roster as the control plane keeps it: entries it cannot forge and does not read.
+export interface RosterAckItem {
+  machine_id: string;
+  rs: number;
+  rh: string;
+  kv: number;
+  sig: string;
+}
+
 export interface RosterResponse {
   version: number;
   entries?: string[];
+  // Each of the user's machines' latest signed roster head, as the machine sent it.
+  acks?: RosterAckItem[];
 }
 
 export interface RosterPutResponse {
@@ -578,6 +588,7 @@ export type SignalingIn = Envelope &
     | { type: 'heartbeat'; ts: number }
     | { type: 'tab.challenge'; nonce: string }
     | { type: 'tab.copy'; copy: 'off' | 'ask' }
+    | ({ type: 'roster.ack' } & RosterAckItem)
   );
 
 export type SignalingOut =
@@ -603,6 +614,7 @@ export type SignalingOut =
       cid: string;
       code: 'host_identity_check_failed' | 'answer_fingerprint_mismatch';
     }
+  | { type: 'roster.deliver'; machine_id: string }
   | { type: 'heartbeat'; ts: number };
 
 export type FrameIn =
