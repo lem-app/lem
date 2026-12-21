@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -200,6 +201,285 @@ func TestResendAfterSuccess(t *testing.T) {
 	}
 	if o := e.m.ApplyOperation(context.Background(), op3, wire.MaxVersion); o.Error == nil || o.Error.Code != resource.ErrNotFound {
 		t.Fatalf("a new stop for a stopped terminal: %+v", o)
+	}
+}
+
+func TestRefusedOperationsAreBounded(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	writeTime := func(n int) time.Duration {
+		start := time.Now()
+		for i := 0; i < n; i++ {
+			e.op(randomID(), resource.OpTerminalCreate, machine, `{"label":"bad#label","cols":80,"rows":24}`)
+		}
+		return time.Since(start) / time.Duration(n)
+	}
+	size := func() int64 {
+		fi, err := os.Stat(filepath.Join(e.dir, state.FileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Size()
+	}
+	early := writeTime(100)
+	earlySize := size()
+	writeTime(1300)
+	late := writeTime(100)
+	lateSize := size()
+	ops := e.m.cfg.Store.Snapshot().Operations
+	t.Logf("per refused create: first 100 %v, last 100 %v; state.json %d then %d bytes, %d operations", early, late, earlySize, lateSize, len(ops))
+	if len(ops) > resource.MaxRefusedOps || lateSize > 64<<10 {
+		t.Fatalf("%d operations, %d bytes", len(ops), lateSize)
+	}
+	// File size, not wall-clock write time, which a loaded machine skews.
+	if lateSize > earlySize+earlySize/10 {
+		t.Fatalf("state.json grew from %d to %d bytes", earlySize, lateSize)
+	}
+	k := randomID()
+	f1 := e.op(k, resource.OpTerminalCreate, machine, `{"label":"bad#label","cols":80,"rows":24}`)
+	if f2 := e.op(k, resource.OpTerminalCreate, machine, `{"label":"bad#label","cols":80,"rows":24}`); f2.OpID != f1.OpID {
+		t.Fatal("a retained refusal was not returned")
+	}
+}
+
+func TestAppOpenJournalledOncePerLease(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	web := newWebApp(t)
+	id := e.createApp(web.port)
+	l := e.lease(app(id), protocol.ActAppOpen)
+	for i := 0; i < 100; i++ {
+		u, err := e.m.openApp(context.Background(), l, app(id), netip.Addr{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = u.Close()
+	}
+	bad := e.lease(app(id), protocol.ActAppOpen)
+	bad.g.Principal.Subject = "u_other"
+	for i := 0; i < 3; i++ {
+		_ = openApp(e, bad, app(id))
+	}
+	j, _ := os.ReadFile(filepath.Join(e.dir, state.JournalName))
+	admitted := bytes.Count(j, []byte(`"action":"app.open","outcome":"admitted"`))
+	refused := bytes.Count(j, []byte(`"action":"app.open","outcome":"not_found"`))
+	if admitted != 1 || refused != 3 {
+		t.Fatalf("journal: %d admitted, %d refused lines", admitted, refused)
+	}
+}
+
+func TestDegradedHelloIsStable(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	stored := e.m.cfg.Store.Snapshot().StateID
+	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(fmt.Sprintf(`{"schema":4,"state_id":%q,"resources":{}}`, stored)), 0o600)
+	e.restart()
+	h1, h2 := e.m.Hello(context.Background()), e.m.Hello(context.Background())
+	if h1.StateID != stored || h2.StateID != stored || h1.Degraded != state.DegradedNewerSchema {
+		t.Fatalf("degraded hello: %+v %+v, stored %s", h1, h2, stored)
+	}
+	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(`{"schema":4,"state_id":17}`), 0o600)
+	e.restart()
+	h1, h2 = e.m.Hello(context.Background()), e.m.Hello(context.Background())
+	if h1.StateID != h2.StateID || h1.StateID != sentinelStateID(machineID) {
+		t.Fatalf("sentinel: %q %q", h1.StateID, h2.StateID)
+	}
+}
+
+func TestOnlyVerifierValues(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	web := newWebApp(t)
+	tid, aid := e.createTerminal("t"), e.createApp(web.port)
+	if o := e.m.ApplyOperation(context.Background(), protocol.VerifiedOperation{}, wire.MaxVersion); o.Error == nil || o.Error.Code != resource.ErrNotFound {
+		t.Fatalf("zero VerifiedOperation: %+v", o)
+	}
+	for _, l := range []*protocol.ConnectionLease{nil, {}} {
+		if _, err := e.m.OpenTerminalStream(context.Background(), l, trm(tid), provider.AttachControl, 80, 24, true, false); resource.CodeOf(err) != resource.ErrNotFound {
+			t.Fatalf("terminal with a forged lease: %v", err)
+		}
+		if _, err := e.m.OpenAppStream(context.Background(), l, app(aid), netip.Addr{}); resource.CodeOf(err) != resource.ErrNotFound {
+			t.Fatalf("app with a forged lease: %v", err)
+		}
+	}
+	ve := newVerifier(t, e)
+	l := ve.connect(t, app(aid), protocol.ActAppOpen)
+	u, err := e.m.OpenAppStream(context.Background(), l, app(aid), netip.Addr{})
+	if err != nil {
+		t.Fatalf("verifier lease: %v", err)
+	}
+	_ = u.Close()
+}
+
+func (ve *verifierEnv) connect(t *testing.T, res resource.Ref, act protocol.Action) *protocol.ConnectionLease {
+	t.Helper()
+	der := []byte("browser certificate " + randomID())
+	fp := protocol.CertificateFingerprint(der)
+	cid := randomID()
+	c := protocol.ConnectionClaims{
+		PermitClaims: protocol.PermitClaims{Issuer: owner.Issuer, Audience: protocol.AudiencePrefix + machineID,
+			Subject: owner.Subject, Tenant: owner.Tenant, PermitID: randomID(), IssuedAt: ve.now.Unix(), NotBefore: ve.now.Unix(),
+			Expires: ve.now.Unix() + 60, KeyVersion: 1, Resource: res.ID, Action: act, Version: 1},
+		SessionID: randomID(), CID: cid, Transport: protocol.TransportAuto, Confirmation: protocol.Confirmation{X5tS256: fp.X5tS256()},
+	}
+	tok, err := protocol.SignConnectionPermit(c, ve.now, ve.kid, ve.priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := ve.v.VerifyConnection([]byte(tok), protocol.ConnBinding{CID: cid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := make([]string, 32)
+	for i, b := range fp {
+		parts[i] = fmt.Sprintf("%02X", b)
+	}
+	if err := l.AcceptAnswer("v=0\r\na=fingerprint:sha-256 "+strings.Join(parts, ":")+"\r\n", ve.dev.Prove(l)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.CheckPeerCertificate(der); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func TestAppStreamsCloseOnRevocationAndLeaseEnd(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	web := newWebApp(t)
+	id := e.createApp(web.port)
+	ve := newVerifier(t, e)
+	origin, _ := e.origins.AppOrigin(owner.Issuer, owner.Subject, machineID, id)
+
+	open := func(l *protocol.ConnectionLease) (*AppUpstream, *websocket.Conn) {
+		u, err := e.m.OpenAppStream(context.Background(), l, app(id), netip.Addr{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _, err := u.DialWebSocket(context.Background(), "/ws", "", http.Header{"Origin": {origin}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u, c
+	}
+	closed := func(u *AppUpstream, c *websocket.Conn, why string) {
+		select {
+		case <-u.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s left the app stream open", why)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, _, err := c.ReadMessage(); err == nil || strings.Contains(err.Error(), "timeout") {
+			t.Fatalf("%s left the WebSocket open: %v", why, err)
+		}
+	}
+
+	l := ve.connect(t, app(id), protocol.ActAppOpen)
+	u, c := open(l)
+	g, _ := l.Grant()
+	if err := e.m.PolicyRevoke(0, []string{g.PermitID}, e.now()); err != nil {
+		t.Fatal(err)
+	}
+	ve.v.PolicyChanged()
+	closed(u, c, "revocation")
+
+	l = ve.connect(t, app(id), protocol.ActAppOpen)
+	u, c = open(l)
+	l.Close() // lease end
+	closed(u, c, "lease end")
+}
+
+// Nothing in the request can stand in for the computed origin.
+func TestOriginComputedFromLeaseResource(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	web := newWebApp(t)
+	a, b := e.createApp(web.port), e.createApp(web.port)
+	own, _ := e.origins.AppOrigin(owner.Issuer, owner.Subject, machineID, a)
+	if !regexp.MustCompile(`^https://a[a-z2-7]{20}\.u\.lem\.test$`).MatchString(own) {
+		t.Fatalf("app origin %q", own)
+	}
+	ofB, _ := e.origins.AppOrigin(owner.Issuer, owner.Subject, machineID, b)
+	otherUser, _ := e.origins.AppOrigin(owner.Issuer, "u_other", machineID, a)
+	u, err := e.m.openApp(context.Background(), e.lease(app(a), protocol.ActAppOpen), app(a), netip.Addr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	post := func(origin string) error {
+		req, _ := http.NewRequest("POST", "http://"+ofB+"/x", strings.NewReader("x"))
+		req.Host = ofB
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-Lem-Origin", ofB)
+		resp, err := u.RoundTrip(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+	if err := post(own); err != nil {
+		t.Fatalf("own origin: %v", err)
+	}
+	before := web.hits()
+	for _, o := range []string{ofB, otherUser, "null"} {
+		if err := post(o); resource.CodeOf(err) != resource.ErrPermissionDenied {
+			t.Fatalf("Origin %q: %v", o, err)
+		}
+	}
+	if web.hits() != before {
+		t.Fatal("a refused request reached the upstream")
+	}
+	web.mu.Lock()
+	gotOrigin := web.origins[0]
+	web.mu.Unlock()
+	if gotOrigin != fmt.Sprintf("http://127.0.0.1:%d", web.port) {
+		t.Fatalf("upstream saw Origin %q", gotOrigin)
+	}
+	c, _, err := u.DialWebSocket(context.Background(), "/ws", "", http.Header{"Origin": {own}})
+	if err != nil {
+		t.Fatalf("same-origin WebSocket check through the engine: %v", err)
+	}
+	_ = c.Close()
+}
+
+func TestGrantForAnotherMachine(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	l := e.lease(trm(id), protocol.ActTerminalAttach)
+	l.g.Machine = "m_other"
+	if err := openTerm(e, l, trm(id)); resource.CodeOf(err) != resource.ErrNotFound {
+		t.Fatalf("other machine: %v", err)
+	}
+	g := e.grant(trm(id), protocol.ActTerminalStop)
+	g.Machine = "m_other"
+	if o := e.apply(g, "k", resource.OpTerminalStop, trm(id), `{}`); o.Error == nil || o.Error.Code != resource.ErrNotFound {
+		t.Fatalf("op for another machine: %+v", o)
+	}
+}
+
+func TestReadyGate(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	web := newWebApp(t)
+	e.m.hooks.afterNewSession = func() error { return errKilled }
+	e.op("pending", resource.OpTerminalCreate, machine, `{"label":"t","cols":80,"rows":24}`)
+	f := e.flaky()
+	f.set(holderDown)
+	e.restart()
+	if o := e.op(randomID(), resource.OpTerminalCreate, machine, `{"label":"u","cols":80,"rows":24}`); o.Error == nil || o.Error.Message != "engine is reconciling" {
+		t.Fatalf("terminal op before reconciliation: %+v", o)
+	}
+	if o := e.op(randomID(), resource.OpAppCreate, machine, fmt.Sprintf(`{"label":"w","port":%d}`, web.port)); o.State != resource.OpSucceeded {
+		t.Fatalf("app op before terminal reconciliation: %+v", o)
+	}
+	f.set(nil)
+	e.m.Reconcile(context.Background())
+	if o := e.op(randomID(), resource.OpTerminalCreate, machine, `{"label":"u","cols":80,"rows":24}`); o.State != resource.OpSucceeded {
+		t.Fatalf("after reconciliation: %+v", o)
+	}
+	if op := findByKey(e.m.cfg.Store.Snapshot(), resource.PrincipalString(owner), "pending"); op.State != resource.OpSucceeded {
+		t.Fatalf("pending op: %+v", op)
 	}
 }
 
