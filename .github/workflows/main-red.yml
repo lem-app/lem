@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# One issue, "main is red", open while a push run on main's newest commit has
+# failed, and closed once a later commit's push runs all ended with none
+# failed (scripts/ci-main-red.sh). Main's runs no longer hold back staging,
+# so a red one has to be seen.
+#
+# workflow_run runs this file as main has it, with a write token, whatever
+# the run that triggered it: only a push run on main in this repository
+# counts, and the only code checked out is main's own script, at main's
+# commit (never the triggering run's), which reads the runs and logs as data.
+#
+# The list is every workflow with a push to main (the harness tests check).
+
+name: Main is red
+
+on:
+  workflow_run:
+    workflows:
+      - Bundle
+      - CI
+      - Dashboard
+      - E2E
+      - Go
+      - Installer
+      - macOS
+      - macOS installer
+      - Publish main
+      - Runtime E2E
+    types: [completed]
+    branches: [main]
+
+# One at a time, each reading main as it is then: a later one sees all an
+# earlier one would have.
+concurrency:
+  group: main-red
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  alert:
+    name: main is red?
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Issues to write; the runs, jobs and logs to read, and main's script.
+    permissions:
+      issues: write
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout main's script alone
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci-main-red.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Open, update or close the issue (scripts/ci-main-red.sh)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # The commit of the run that ended, as data: the script checks its form.
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: scripts/ci-main-red.sh

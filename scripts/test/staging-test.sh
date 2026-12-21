@@ -219,6 +219,16 @@ NOW=1796800000
 fxurl() { echo "$FX/http/$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/_/g')"; }
 RUNS_URL="https://api.test/repos/lem-app/lem/actions/runs?branch=main&per_page=100"
 checks_url() { echo "https://api.test/repos/lem-app/lem/commits/$1/check-runs?per_page=100&filter=all"; }
+jobs_url() { echo "https://api.test/repos/lem-app/lem/actions/runs/$1/jobs?filter=all&per_page=100"; }
+# run_of N WORKFLOW: the id of commit N's run of it.
+run_of() { awk -F'\t' -v w=".github/workflows/$2" -v s="${C[$1]}" '$1 == w && $7 == s {print $2}' "$T/runs.tsv" | tail -1; }
+asked_jobs() { # N: requests for the jobs of commit N's runs
+  local id n=0
+  for id in $(awk -F'\t' -v s="${C[$1]}" '$7 == s {print $2}' "$T/runs.tsv"); do
+    n=$((n + $(grep -cF "/actions/runs/$id/jobs" "$FX/curl.log")))
+  done
+  echo "$n"
+}
 
 # world STAGING: a fresh instance on commit 1 (image D1, schema 18, healthy);
 # nothing in the API yet.
@@ -267,47 +277,78 @@ export LEM_ETC="$T/etc" LEM_ENV="$T/etc/lem.env" LEM_STAGING_STATE="$T/state" LE
 shards_of() {
   case "$1" in
     go.yml) printf '%s\n' go 'go (harness tests)' 'go -race (engine, installer)' ;;
-    e2e.yml) printf '%s\n' 'e2e (chromium:1/6)' 'e2e (cut)' ;;
+    e2e.yml) printf '%s\n' 'e2e (chromium:1/6)' 'e2e (cut)' 'e2e full size (chromium)' ;;
     runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/6)' 'runtime-e2e (firefox 1/4)' ;;
     bundle.yml) printf '%s\n' 'bundle (part 1)' 'bundle (part 2)' ;;
   esac
 }
-# api N STATE: commit N's runs and check runs. STATE: green; red (go.yml
+# api N STATE: commit N's runs and each run's jobs. STATE: green; red (go.yml
 # failed); pending (e2e.yml running); cancelled (e2e.yml's run cancelled by a
-# newer push, every job of it cancelled); jobred (a job of go.yml failed); nopub.
+# newer push, every job of it cancelled); jobred (a job of go.yml failed); nopub;
+# old (e2e.yml's run as main made it before its reuse: every lane, no reuse
+# job, no full-size job); old-cancelled (... that run cancelled).
 api() {
   local n="$1" st="$2" sha="${C[$1]}" wf suite jobs status concl c j checks="$T/checks.tsv"
   local created="2026-12-09T0$n:00:00Z"
   : >"$checks"
+  # A commit's runs are replaced whole: its world is this state alone.
+  [ ! -f "$T/runs.tsv" ] || { awk -F'\t' -v s="$sha" '$7 != s' "$T/runs.tsv" >"$T/runs.x" && mv "$T/runs.x" "$T/runs.tsv"; }
   while IFS='|' read -r wf suite jobs; do
     SUITE=$((SUITE + 1)) status=completed concl=success
     [ "$st" = red ] && [ "$wf" = go.yml ] && concl=failure
     [ "$st" = pending ] && [ "$wf" = e2e.yml ] && status=in_progress concl=""
-    [ "$st" = cancelled ] && [ "$wf" = e2e.yml ] && concl=cancelled
+    [ "$st" = cancelled ] || [ "$st" = old-cancelled ] && [ "$wf" = e2e.yml ] && concl=cancelled
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t1\n' ".github/workflows/$wf" "$SUITE" "$status" "$concl" "$created" push "$sha" >>"$T/runs.tsv"
     IFS=';' read -ra js <<<"$jobs"
-    mapfile -t -O "${#js[@]}" js < <(shards_of "$wf")
+    mapfile -t -O "${#js[@]}" js < <(shards_of "$wf" | { case "$st" in old*) grep -v '^e2e full size ' ;; *) cat ;; esac; })
     for j in "${js[@]}"; do
       c=success
       [ "$st" = jobred ] && [ "$j" = "go -race (engine, installer)" ] && c=failure
-      [ "$st" = cancelled ] && [ "$wf" = e2e.yml ] && c=cancelled
+      [ "$st" = cancelled ] || [ "$st" = old-cancelled ] && [ "$wf" = e2e.yml ] && c=cancelled
       CHECK=$((CHECK + 1))
       printf '%s\t%s\t%s\t%s\n' "$SUITE" "$j" "$c" "$CHECK" >>"$checks"
     done
     # A reusable workflow's run on a push starts with its reuse job.
-    if [ "$suite" != - ]; then
+    if [ "$suite" != - ] && ! { [ "$wf" = e2e.yml ] && [[ "$st" == old* ]]; }; then
       CHECK=$((CHECK + 1))
       printf '%s\treuse / tested on its pull request? (%s)\tsuccess\t%s\n' "$SUITE" "$suite" "$CHECK" >>"$checks"
     fi
   done < <(lem_green_want)
   if [ "$st" != nopub ]; then
     SUITE=$((SUITE + 1))
-    printf '%s\t%s\tcompleted\tsuccess\t%s\tpush\t%s\t1\n' .github/workflows/publish-main.yml "$SUITE" "$created" "$sha" >>"$T/runs.tsv"
+    printf '%s\t%s\tcompleted\t%s\t%s\tpush\t%s\t1\n' .github/workflows/publish-main.yml "$SUITE" "$([ "${PUB:-}" = red ] && echo failure || echo success)" "$created" "$sha" >>"$T/runs.tsv"
+    # QUEUE: the merge queue's proof in publish-main.yml's run. proven: its
+    # job "staging may deploy" green; skipped: not proven; forged: green, but
+    # in a check suite that is no run of main; none (unset): no such job.
+    case "${QUEUE:-}" in
+      proven | skipped)
+        CHECK=$((CHECK + 1))
+        printf '%s\tstaging may deploy\t%s\t%s\n' "$SUITE" "$([ "$QUEUE" = proven ] && echo success || echo skipped)" "$CHECK" >>"$checks"
+        ;;
+      forged)
+        # A check run made through the API, in publish-main.yml's own
+        # check suite: on the commit's check runs, never in the run's jobs.
+        CHECK=$((CHECK + 1))
+        printf '%s\tstaging may deploy\tsuccess\t%s\n' "$SUITE" "$CHECK" >"$T/forged.tsv"
+        checks_json "$T/forged.tsv" >"$(fxurl "$(checks_url "$sha")")"
+        ;;
+    esac
   fi
-  checks_json "$checks" >"$(fxurl "$(checks_url "$sha")")"
+  cp "$checks" "$T/jobs.$sha.tsv"
+  for j in $(cut -f1 "$checks" | sort -u); do
+    awk -F'\t' -v k="$j" '$1 == k' "$checks" | jobs_json >"$(fxurl "$(jobs_url "$j")")"
+  done
+  # A run that has no jobs yet answers an empty list.
+  for j in $(awk -F'\t' -v s="$sha" '$7 == s {print $2}' "$T/runs.tsv"); do
+    [ -f "$(fxurl "$(jobs_url "$j")")" ] || echo '{"jobs":[]}' >"$(fxurl "$(jobs_url "$j")")"
+  done
   runs_json "$T/runs.tsv" >"$(fxurl "$RUNS_URL")"
   echo '"etag-runs"' >"$(fxurl "$RUNS_URL").etag"
   grep -F "$sha" "$T/runs.tsv" | runs_json - >"$(fxurl "https://api.test/repos/lem-app/lem/actions/runs?head_sha=$sha&per_page=100")"
+}
+jobs_json() {
+  jq -R -s '{jobs: [split("\n")[] | select(. != "") | split("\t")
+    | {name: .[1], conclusion: (if .[2] == "" then null else .[2] end), id: (.[3] | tonumber)}]}'
 }
 checks_json() {
   jq -R -s '{check_runs: [split("\n")[] | select(. != "") | split("\t")
@@ -315,7 +356,7 @@ checks_json() {
 }
 runs_json() {
   jq -R -s '{workflow_runs: [split("\n")[] | select(. != "") | split("\t")
-    | {path: .[0], check_suite_id: (.[1] | tonumber), status: .[2], conclusion: (if .[3] == "" then null else .[3] end),
+    | {path: .[0], id: (.[1] | tonumber), status: .[2], conclusion: (if .[3] == "" then null else .[3] end),
        created_at: .[4], event: .[5], head_sha: .[6], run_attempt: (.[7] | tonumber)}]}' "$1"
 }
 # image N [DIGEST]: commit N's image published as DIGEST, labelled and signed.
@@ -363,7 +404,7 @@ api 2 green
 api 3 red
 api 4 pending
 lg() { (LEM_GREEN_JOBS="$T/jobs.tsv" && lem_green_judge "$1" "$T/runs.tsv" lem_green_jobs_file 2>/dev/null); }
-jq -r '.check_runs[] | [(.check_suite.id | tostring), .name, (.conclusion // "-"), (.id | tostring)] | @tsv' "$(fxurl "$(checks_url "${C[2]}")")" >"$T/jobs.tsv"
+cp "$T/jobs.${C[2]}.tsv" "$T/jobs.tsv"
 check "green rule: every workflow and job green is green" lg "${C[2]}"
 check "green rule: a failed workflow is not green" fails_with lg "${C[3]}"
 check "green rule: a workflow still running is not green" fails_with lg "${C[4]}"
@@ -383,8 +424,8 @@ skip() {
 }
 skip "$GO" go "go (harness tests)" "go -race (engine, installer)"
 check "reused suite: go.yml skipped on main's first attempt, every other attempt green, is green" lgx "$T/jobs.skip" "$T/runs.tsv"
-skip "$E2E" "e2e (chromium:1/6)"
-check "reused suite: a skipped job of e2e.yml (suite -: never reused) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
+skip "$E2E" "e2e (chromium:1/6)" "e2e (cut)"
+check "reused suite: e2e.yml's lanes skipped on main's first attempt, its full size and verdict green, is green" lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$DASH" dashboard
 check "reused suite: dashboard.yml skipped (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$GO" go "go (harness tests)" "go -race (engine, installer)"
@@ -418,7 +459,7 @@ awk -F'\t' -v OFS='\t' -v k="$RT" '$2 == k {$8 = 2} {print}' "$T/runs.tsv" >"$T/
 check "reused suite: an unexpanded matrix job concluding success in run attempt 2 is not green" \
   fails_with lgx "$T/jobs.skip" "$T/runs.rt2"
 mskip "$E2E" 'e2e (${{ matrix.lanes }})' success
-check "reused suite: e2e.yml's unexpanded matrix job concluding success (suite -) is not green" \
+check "reused suite: e2e.yml's unexpanded matrix job concluding success is not green" \
   fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 mskip "$RT" "$RT_TPL" cancelled
 check "reused suite: an unexpanded matrix job cancelled is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
@@ -446,8 +487,6 @@ mskip "$RT" "$RT_TPL" skipped
 printf '%s\truntime-e2e (webkit 1/6)\tfailure\t4999\n' "$RT" >>"$T/jobs.skip"
 check "reused suite: a matrix skipped whole beside an attempt of one of its jobs that failed is not green" \
   fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
-mskip "$E2E" 'e2e (${{ matrix.lanes }})' skipped
-check "reused suite: e2e.yml's matrix skipped whole (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 # Each suite is read by its verdict; a run from before the verdicts is not green.
 # verdict KEY CONCLUSION (- drops it) [SHARDS' CONCLUSION]
 verdict() {
@@ -474,8 +513,8 @@ check "verdicts: a shard of go.yml failed and no verdict (a run from before them
 verdict "$GO" success
 awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (harness tests)" {$3 = "failure"} {print}' "$T/jobs.v" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.v"
 check "verdicts: a shard of go.yml failed beside its verdict green is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
-verdict "$E2E" success skipped
-check "verdicts: e2e.yml's shards skipped beside its verdict green (suite -) is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+verdict "$E2E" failure
+check "verdicts: e2e.yml's verdict failed (its full sizes red), every lane green, is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
 # A schedule or manual run skips the reuse caller job: GitHub records it as
 # one job named `reuse`, which is not a suite job skipped.
 sched() {
@@ -633,14 +672,15 @@ image 3
 pull
 check "no green commit: exits 0" test "$?" = 0
 check "no green commit: nothing changes" unchanged
-check "no green commit: the commit green but for one job was judged by its jobs" grep -qF "commits/${C[3]}/check-runs" "$FX/curl.log"
+check "no green commit: the commit green but for one job was judged by its runs' jobs" grep -qF "/actions/runs/$(run_of 3 go.yml)/jobs" "$FX/curl.log"
 check "no green commit: a commit with no image published is not a candidate" bash -c '! grep -qF "main-$1" "$2"' _ "${C[4]}" "$FX/curl.log"
 
 staging_ready
-p1="$(fxurl "$(checks_url "${C[2]}")")"
-jq '{check_runs: [.check_runs[] | select(.name == "go verdict")]}' "$p1" >"$(fxurl "$(checks_url "${C[2]}")&page=2")"
-jq '{check_runs: [.check_runs[] | select(.name != "go verdict")]}' "$p1" >"$p1.x" && mv "$p1.x" "$p1"
-echo "link: <$(checks_url "${C[2]}")&page=2>; rel=\"next\"" >"$p1.headers"
+GOJ="$(jobs_url "$(run_of 2 go.yml)")"
+p1="$(fxurl "$GOJ")"
+jq '{jobs: [.jobs[] | select(.name == "go verdict")]}' "$p1" >"$(fxurl "$GOJ&page=2")"
+jq '{jobs: [.jobs[] | select(.name != "go verdict")]}' "$p1" >"$p1.x" && mv "$p1.x" "$p1"
+echo "link: <$GOJ&page=2>; rel=\"next\"" >"$p1.headers"
 pull
 check "jobs on a second page (Link: next) are read: commit 2 deployed" deployed 2
 
@@ -873,6 +913,92 @@ sed -i "s|^LEM_CONTROL_IMAGE=.*|LEM_CONTROL_IMAGE=$IMG@${D[2]}|" "$T/etc/lem.env
 echo "$IMG@${D[2]}" >"$FX/running"
 pull
 check "cut short, healthy: the switch is finished and recorded" bash -c '[ "$1" = "$2" ] && [ ! -e "$3" ]' _ "$(state commit)" "${C[2]}" "$T/state/previous/switching"
+
+# Staging's other way: the merge queue's run proved every suite
+# (publish-main.yml's job "staging may deploy"); main's runs are not awaited.
+lq() { (LEM_GREEN_JOBS="$T/jobs.tsv" && lem_green_queue "$1" "$T/runs.tsv" lem_green_jobs_file 2>/dev/null); }
+jobs_of() { cp "$T/jobs.${C[$1]}.tsv" "$T/jobs.tsv"; }
+world on
+QUEUE=proven api 2 red
+image 2
+pull
+check "queue proof: main's go.yml red, the queue proved every suite: deployed" deployed 2
+check "... and says how" grep -qF "the merge queue's run of ${C[2]} proved every suite" "$T/out"
+world on
+QUEUE=proven api 2 pending
+image 2
+pull
+check "queue proof: main's e2e.yml still running: deployed" deployed 2
+world on
+QUEUE=proven api 2 cancelled
+image 2
+pull
+check "queue proof: main's e2e.yml cancelled by a newer push: deployed" deployed 2
+world on
+QUEUE=skipped api 2 red
+image 2
+pull
+check "queue proof: not proven (the job skipped), main red: not deployed" unchanged
+check "... the queue's answer is kept" bash -c '[[ " $1 " == *" $2 "* ]]' _ "$(state queue_no)" "${C[2]}"
+: >"$FX/curl.log"
+pull
+check "... and not asked again while main is not green: no request for its jobs" test "$(asked_jobs 2)" = 0
+check "... still not deployed" unchanged
+world on
+QUEUE=skipped api 2 green
+image 2
+pull
+check "queue proof: not proven, main's runs all green: deployed by main's rule" deployed 2
+world on
+api 2 red
+image 2
+pull
+check "queue proof: no such job in publish-main.yml's run (a run from before it), main red: not deployed" unchanged
+world on
+QUEUE=forged api 2 red
+image 2
+pull
+check "queue proof: a check run of the job's name made in publish-main.yml's own check suite (not one of its jobs): not deployed" unchanged
+jobs_of 2
+check "... lem-green alone refuses it too" fails_with lq "${C[2]}"
+world on
+QUEUE=proven PUB=red api 2 red
+image 2
+pull
+check "queue proof: publish-main.yml's run failed, its proof job green: not deployed" unchanged
+world on
+QUEUE=proven api 2 nopub
+image 2
+pull
+check "queue proof: no run of publish-main.yml on the commit: not deployed" unchanged
+world on
+QUEUE=proven api 2 red
+pull
+check "queue proof: proven, no image published: not deployed" unchanged
+check "... and says so" grep -qF "no image for ${C[2]}" "$T/out"
+world on
+QUEUE=proven api 2 red
+image 2
+: >"$FX/signed"
+pull
+RC=$?
+check "queue proof: proven, the image not signed by publish-main.yml: refused" test "$RC" = 1
+check "... and not deployed" untouched
+world on
+QUEUE=proven api 2 red
+api 3 red
+QUEUE=proven api 4 red
+image 2
+image 3
+image 4
+pull
+check "queue proof: the newest proven commit (4) is deployed over an older one" deployed 4
+# lem-green alone, on the fixture the api function writes.
+world on
+QUEUE=proven api 2 red
+jobs_of 2
+check "lem-green queue: proven" lq "${C[2]}"
+check "lem-green judge: the same commit is not green by main's rule" fails_with lg "${C[2]}"
 
 promote() { "$T/opt/lem/deploy/bin/lem-promote" "$@" >"$T/out" 2>&1; }
 said() { grep -qF -- "$1" "$T/out"; }
@@ -1246,6 +1372,35 @@ RC=$?
 rm -f "$SBIN/git"
 check "promote: the changed files cannot be listed: 30 minutes" held "under 30"
 check "... and says why" said "soak: 30 minutes: the files changed since ${C[4]} could not be listed"
+
+# Production never takes the queue's proof: main's rule alone.
+pworld
+QUEUE=proven api 2 red
+promote "${C[2]}"
+RC=$?
+check "promote: the queue proved every suite, main's go.yml red: refused" refused "not green"
+pworld
+QUEUE=proven api 2 cancelled
+promote "${C[2]}"
+RC=$?
+check "promote: the queue proved every suite, main's e2e.yml run cancelled (missing): refused" refused "not green"
+
+# A rollback target from before e2e.yml's reuse: main ran its every lane, at
+# the full size, with no reuse job; its verdict is what it was judged by then
+# and what it is judged by now.
+pworld
+on 3
+api 2 old
+promote --allow-rollback "${C[2]}"
+check "rollback: to a commit whose e2e.yml run is main's own whole run (no reuse job, as before): taken" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = c2 ]' _ "$?" "$(version)"
+pworld
+on 3
+api 2 old-cancelled
+promote --allow-rollback "${C[2]}"
+RC=$?
+check "rollback: ... its e2e.yml run cancelled (a newer push's, as main cancelled them): refused" \
+  bash -c '[ "$1" != 0 ] && grep -q "not green" "$2" && [ "$(sed -n "s/^LEM_CONTROL_IMAGE=//p" "$3")" = "$4" ]' _ "$RC" "$T/out" "$T/etc/lem.env" "$IMG@${D[3]}"
 
 seams() {
   env -u LEM_TEST LEM_COSIGN=/bin/true LEM_GITHUB_API=https://elsewhere.test LEM_STAGING_MARKER=/tmp/m LEM_TEST_CRASH=env \

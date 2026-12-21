@@ -193,9 +193,9 @@ for s in runtime e2e go bundle installer macos macos_installer dashboard license
   check "candidate: ci-reuse.sh --candidate proves $s on the queue's run" proof "$s"
 done
 # Main's own reuse never takes the queue's run of a never-reused suite: only
-# --candidate names them.
+# --candidate names them. (e2e is main's too, every lane: 48-main-only.sh.)
 cg_usage() { PATH="$CG/bin:$PATH" REPO="$CG_R" bash scripts/ci-reuse.sh "$@" >/dev/null 2>&1; [ $? = 2 ]; }
-for s in e2e dashboard license-headers; do
+for s in dashboard license-headers; do
   check "candidate: ci-reuse.sh without --candidate: $s is a usage error" cg_usage "$s" "$CG_S"
 done
 check "candidate: ci-reuse.sh --candidate with no suite is a usage error" cg_usage --candidate "$CG_S"

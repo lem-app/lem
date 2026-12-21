@@ -11,8 +11,8 @@ green_tables_match() { diff <(bash "$1" want) <(bash scripts/ci-full-green.sh --
 check "lem-green: its workflows, suites and jobs are release-check's (scripts/ci-full-green.sh --want)" \
   green_tables_match deploy/bin/lem-green
 LG="$(mktemp -d)"
-sed 's/^e2e\.yml|-|/e2e.yml|e2e|/' deploy/bin/lem-green >"$LG/suite"
-check "lem-green: e2e.yml made reusable in lem-green alone fails the table check" not green_tables_match "$LG/suite"
+sed 's/^e2e\.yml|e2e|/e2e.yml|-|/' deploy/bin/lem-green >"$LG/suite"
+check "lem-green: e2e.yml made never-reused in lem-green alone fails the table check" not green_tables_match "$LG/suite"
 sed 's/^go\.yml|go|go verdict$/go.yml|go|go/' deploy/bin/lem-green >"$LG/job"
 check "lem-green: a job changed in lem-green alone fails the table check" not green_tables_match "$LG/job"
 rm -rf "$LG"
@@ -23,7 +23,9 @@ rm -rf "$LG"
 # its reuse job (push only, reuse.yml, its own suite) and every other job
 # exactly the reuse condition on `needs: reuse`, or, chained, exactly
 # success of one such job; a `-` one has no job condition at all. The
-# suite's verdict job alone runs always() (its needs: section 29).
+# suite's verdict job alone runs always() (its needs: section 29). e2e.yml's
+# full-size job is skipped only outside main's own runs.
+E2E_FULL_IF="\${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}"
 REUSE_IF="\${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}"
 wf_jobs() { # FILE: id, needs, number of if lines, if, uses (0x1f between: not whitespace, so an empty field stays), a job a line
   awk 'function out() {if (id != "") print id "\037" nd "\037" n "\037" cond "\037" us}
@@ -55,6 +57,8 @@ skip_only_by_reuse() { # the workflows directory
       [ "$n" = 1 ] || return 1
       if [ "$id" = verdict ]; then
         [ "$cond" = "always()" ] || return 1
+      elif [ "$wf" = e2e.yml ] && [ "$id" = e2e-full ]; then
+        [ "$nd" = reuse ] && [ "$cond" = "$E2E_FULL_IF" ] || return 1
       elif [ "$id" = reuse ]; then
         [ "$cond" = "github.event_name == 'push'" ] && [ "$us" = ./.github/workflows/reuse.yml ] && [ -z "$nd" ] || return 1
         awk '/^  reuse:$/ {p = 1; next} p && /^  [^ ]/ {p = 0} p' "$f" | grep -qx "      suite: $suite" || return 1
@@ -90,11 +94,15 @@ check "skip guard: a reuse job asking for another suite (go.yml) fails" \
   skip_plant go.yml 's/^      suite: go$/      suite: bundle/'
 check "skip guard: a job condition in dashboard.yml (suite -) fails" \
   skip_plant dashboard.yml "/^    name: dashboard\$/a\\    if: github.ref == 'refs/heads/main'"
-check "skip guard: \`if: false\` on e2e.yml's job (suite -) fails" \
-  skip_plant e2e.yml '/^    name: e2e (/a\    if: false'
+check "skip guard: \`if: false\` on dashboard.yml's job (suite -) fails" \
+  skip_plant dashboard.yml '/^    name: dashboard$/a\    if: false'
 check "skip guard: the verdict job in go.yml on another condition fails" \
   skip_plant go.yml 's/^    if: always()$/    if: ${{ !cancelled() }}/'
-check "skip guard: the verdict job in e2e.yml (suite -) on another condition fails" \
+check "skip guard: the verdict job in e2e.yml on another condition fails" \
   skip_plant e2e.yml 's/^    if: always()$/    if: false/'
+check "skip guard: e2e.yml's full-size job skipped on main's push too fails" \
+  skip_plant e2e.yml "s/^    if: \${{ !cancelled() \&\& github.event_name != 'pull_request' \&\& github.event_name != 'merge_group' }}\$/    if: \${{ !cancelled() \&\& github.event_name != 'push' }}/"
+check "skip guard: \`if: false\` on e2e.yml's lanes (reused) fails" \
+  skip_plant e2e.yml "s/^    if: \${{ !cancelled() \&\& needs.reuse.outputs.proven != 'true' }}\$/    if: false/"
 rm -rf "$SK"
 if bash scripts/test/staging-test.sh; then ok "staging and promotion scripts"; else bad "staging and promotion scripts"; fi

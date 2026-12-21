@@ -4,8 +4,10 @@
 #
 # The staging instance deploys main by itself, every 5 minutes, as root. It
 # holds no credential and nothing reaches in: it asks GitHub's public API
-# which of main's newest commits has the full tier green, and deploys a later
-# one's signed image and tree.
+# which of main's newest commits the merge queue's run proved whole
+# (publish-main.yml's job "staging may deploy"), or else has the full tier
+# green on main, and deploys a later one's signed image and tree. Main's own
+# runs do not hold back a commit the queue proved.
 #
 #   lem-staging-pull          one run (the timer's)
 #   lem-staging-pull status   the commit running, since when, the last error
@@ -60,6 +62,7 @@ state_set() { # KEY=VALUE ...: replaced in the state file, whole; fails on any e
   rm -f "$tmp"
 }
 record() { state_set "$@" || lem_die "staging: could not write $STATE (a full disk?)"; }
+list_add() { { state_get "$1" | tr ' ' '\n'; echo "$2"; } | grep . | tail -20 | tr '\n' ' ' | sed 's/ $//'; }
 failed_add() { { state_get failed | tr ' ' '\n'; echo "$1"; } | grep . | tail -20 | tr '\n' ' ' | sed 's/ $//'; }
 fail() { # the run's error: logged, kept for status, exit 1
   lem_say "staging: $*"
@@ -227,21 +230,35 @@ lem_api "repos/$LEM_REPO/actions/runs?branch=main&per_page=100" | jq -r "$LEM_JQ
   fail "could not read main's runs from GitHub's API"
 record "checked_at=$now"
 candidate="" judged=0
+queue_no="$(state_get queue_no)" main_no="$(state_get main_no)"
 while IFS= read -r sha; do
   [ "$sha" != "$current" ] || break # nothing newer than what runs
   case " $failed " in *" $sha "*) continue ;; esac
-  # Cheap first, from the runs alone.
-  ok=1
+  # Cheap first, from the runs alone: its image published, and either the
+  # merge queue's proof not yet read or main's runs all green.
+  [ -n "$(lem_green_pick "$sha" "$runs" publish-main.yml)" ] || continue
+  main=1
   while IFS='|' read -r wf _; do
-    [ -n "$(lem_green_pick "$sha" "$runs" "$wf")" ] || { ok=0; break; }
+    [ -n "$(lem_green_pick "$sha" "$runs" "$wf")" ] || { main=0; break; }
   done < <(lem_green_want)
-  [ "$ok" = 1 ] && [ -n "$(lem_green_pick "$sha" "$runs" publish-main.yml)" ] || continue
+  queue=1
+  case " $queue_no " in *" $sha "*) queue=0 ;; esac
+  # Main's rule reads every run's jobs: asked again only once the runs change.
+  fp="$sha:$(awk -F'\t' -v s="$sha" '$7 == s {print $1, $2, $3, $4, $8}' "$runs" | sort | sha256sum | cut -c1-16)"
+  case " $main_no " in *" $fp "*) main=0 ;; esac
+  [ "$queue" = 1 ] || [ "$main" = 1 ] || continue
   [ "$judged" -lt "$MAX_JUDGED" ] || break
   judged=$((judged + 1))
-  if why="$(lem_commit_green "$sha" "$runs")"; then
+  rc=0
+  why="$(lem_commit_staging "$sha" "$runs" "$queue" "$main")" || rc=$?
+  if [ "$rc" = 0 ]; then
+    lem_say "staging: $sha: $(tail -1 <<<"$why")"
     candidate="$sha"
     break
   fi
+  # publish-main.yml's run has ended: its answer stands, and is not asked again.
+  [ "$rc" != 1 ] || [ "$queue" = 0 ] || record "queue_no=$(list_add queue_no "$sha")"
+  [ "$rc" != 1 ] || [ "$main" = 0 ] || record "main_no=$(list_add main_no "$fp")"
   lem_say "staging: $sha is not green: $(tr '\n' ' ' <<<"$why")"
 done < <(awk -F'\t' '$6 == "push" {print $5 "\t" $7}' "$runs" | sort -r | awk -F'\t' '!seen[$2]++ {print $2}')
 

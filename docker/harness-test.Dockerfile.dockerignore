@@ -9,6 +9,9 @@
 !e2e/compose.yaml
 !e2e/tests/playwright.config.ts
 !e2e/tests/lib/retry-reporter.ts
+!e2e/tests/specs/
+!e2e/tests/lib/
+!e2e/**/*.go
 !web/dashboard/scripts/check-rules.mjs
 !docker/go.Dockerfile
 !docker/go.Dockerfile.dockerignore
