@@ -6,6 +6,8 @@
 
 export type Refusal =
   | 'size'
+  | 'encoding'
+  | 'kind'
   | 'lock-id'
   | 'account-id'
   | 'number'
@@ -16,7 +18,33 @@ export type Refusal =
   | 'algorithm'
   | 'public-key'
   | 'browser-key'
-  | 'binding';
+  | 'binding'
+  | 'client-data'
+  | 'type'
+  | 'challenge'
+  | 'origin'
+  | 'cross-origin'
+  | 'authenticator-data'
+  | 'rp-id-hash'
+  | 'user-present'
+  | 'user-verified'
+  | 'backup-state'
+  | 'not-signed'
+  | 'not-locked'
+  | 'other-account'
+  | 'other-lock'
+  | 'genesis'
+  | 'head'
+  | 'chain-full'
+  | 'rp-id-changed'
+  | 'epoch'
+  | 'sequence'
+  | 'lifetime'
+  | 'issued-ahead'
+  | 'expired'
+  | 'not-endorsed'
+  // The browser's own: this machine had another key when this browser last knew it.
+  | 'machine-key';
 
 // Thrown for a value the engine would refuse too, under the same code.
 export class LockError extends Error {
@@ -64,4 +92,51 @@ export function same(a: Uint8Array, b: Uint8Array): boolean {
 
 export async function sha256(b: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', b));
+}
+
+// Reads the shape alone; whoever decodes checks the values. Views, not copies: nothing here writes
+// into what it was given.
+export class Reader {
+  private at = 0;
+  constructor(private readonly b: Uint8Array) {}
+
+  take(n: number): Uint8Array {
+    if (this.b.length - this.at < n) throw new LockError('encoding');
+    this.at += n;
+    return this.b.subarray(this.at - n, this.at);
+  }
+
+  // Leaves the reader where it was when the tag is another.
+  isTag(domain: Uint8Array): boolean {
+    if (!same(this.b.subarray(this.at, this.at + domain.length), domain)) return false;
+    this.at += domain.length;
+    return true;
+  }
+
+  tag(domain: Uint8Array): void {
+    if (!this.isTag(domain)) throw new LockError('kind');
+  }
+
+  u8 = (): number => this.take(1)[0] ?? 0;
+  u32 = (): number => this.view(4).getUint32(0);
+  // Above 2^53 the number is not exact, and no longer a safe integer, which every check wants.
+  u64 = (): number => Number(this.view(8).getBigUint64(0));
+  bytes = (): Uint8Array => this.take(this.view(2).getUint16(0));
+  // One character for each byte, so that nothing outside ASCII passes for something inside.
+  text = (): string => String.fromCharCode(...this.bytes());
+
+  flag(): boolean {
+    const v = this.u8();
+    if (v > 1) throw new LockError('encoding');
+    return v === 1;
+  }
+
+  done(): void {
+    if (this.at !== this.b.length) throw new LockError('encoding');
+  }
+
+  private view(n: number): DataView {
+    const b = this.take(n);
+    return new DataView(b.buffer, b.byteOffset, n);
+  }
 }

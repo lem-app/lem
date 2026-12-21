@@ -1185,8 +1185,7 @@ func vouchCases(c *corpus, pass passFields, base trust, phone authenticator, bro
 		longer := pass
 		longer.NotAfter--
 		add("made-under-another-pass", k.not, func(m *made) {
-			m.statement = longer.encode()
-			m.blob = func(b []byte) []byte {
+			m.blob = func([]byte) []byte {
 				return k.fields.blob(k.do, signedPass, rawSign(browser, k.fields.vouch(k.do, longer.encode())).raw())
 			}
 		})
