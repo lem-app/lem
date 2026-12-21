@@ -14,6 +14,7 @@ export interface PinRow {
   pub: string;
   key_version: number;
   hostname: string;
+  km: string;
 }
 
 let known: Promise<PinRow[]> | null = null;
@@ -44,10 +45,13 @@ export async function seedPins(context: BrowserContext, rows?: PinRow[]): Promis
       // The dashboard's own schema (web/dashboard/src/device/store.ts): a copy would fail its
       // first open if the two drifted, so it is the same upgrade.
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const r = indexedDB.open('lem-device', 1);
-        r.onupgradeneeded = () => {
-          r.result.createObjectStore('identity');
-          r.result.createObjectStore('pins', { keyPath: ['user', 'machine'] }).createIndex('user', 'user');
+        const r = indexedDB.open('lem-device', 2);
+        r.onupgradeneeded = (ev) => {
+          if (ev.oldVersion < 1) {
+            r.result.createObjectStore('identity');
+            r.result.createObjectStore('pins', { keyPath: ['user', 'machine'] }).createIndex('user', 'user');
+          }
+          if (ev.oldVersion < 2) r.result.createObjectStore('counters');
         };
         r.onsuccess = () => resolve(r.result);
         r.onerror = () => reject(r.error ?? new Error('lem-device did not open'));

@@ -34,6 +34,8 @@ export interface PinRow {
   pub: string;
   key_version: number;
   hostname: string;
+  // The machine's secret, which its operations are sealed under.
+  km?: string;
 }
 
 export const SEEDS = JSON.parse(readFileSync(SEEDS_FILE, 'utf8')) as Record<string, Seed>;
@@ -111,11 +113,14 @@ async function seedInPage({
   };
   const ALG = { name: 'ECDSA', namedCurve: 'P-256' };
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const r = indexedDB.open('lem-device', 1);
+    const r = indexedDB.open('lem-device', 2);
     // Exactly the dashboard's upgrade.
-    r.onupgradeneeded = () => {
-      r.result.createObjectStore('identity');
-      r.result.createObjectStore('pins', { keyPath: ['user', 'machine'] }).createIndex('user', 'user');
+    r.onupgradeneeded = (ev) => {
+      if (ev.oldVersion < 1) {
+        r.result.createObjectStore('identity');
+        r.result.createObjectStore('pins', { keyPath: ['user', 'machine'] }).createIndex('user', 'user');
+      }
+      if (ev.oldVersion < 2) r.result.createObjectStore('counters');
     };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error ?? new Error('lem-device did not open'));
@@ -147,7 +152,8 @@ export async function pinsOf(page: Page): Promise<PinRow[]> {
   return page.evaluate(
     () =>
       new Promise<PinRow[]>((resolve, reject) => {
-        const r = indexedDB.open('lem-device', 1);
+        // Whatever version the dashboard made it.
+        const r = indexedDB.open('lem-device');
         r.onsuccess = () => {
           const g = r.result.transaction('pins').objectStore('pins').getAll();
           g.onsuccess = () => {

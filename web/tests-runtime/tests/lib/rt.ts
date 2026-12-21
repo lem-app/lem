@@ -47,7 +47,7 @@ export interface CpState {
   signaling_in: { at: number; user: string; type: string; cid: string | null }[];
   hosts: string[];
   /** Each fake machine's key as a browser pins it at the link ceremony. */
-  machine_keys: Record<string, { pub: string; key_version: number; hostname: string }>;
+  machine_keys: Record<string, { pub: string; key_version: number; hostname: string; km: string }>;
   build: string;
   workspace_puts: { user: string; revision: number; stored: boolean; tabs: number }[];
   /** Connection requests refused as user_mismatch. */

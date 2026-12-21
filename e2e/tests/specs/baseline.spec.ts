@@ -108,7 +108,8 @@ test('a final operation result lost to a signaling reconnect: the page resends a
     sockets++;
     const server = ws.connectToServer();
     server.onMessage((m) => {
-      if (dropped === 0 && typeof m === 'string' && m.includes('"type":"operation.result"') && /"state":"(succeeded|failed)"/.test(m)) {
+      // The engine answers once, sealed: the first result is the final one.
+      if (dropped === 0 && typeof m === 'string' && m.includes('"type":"operation.result"')) {
         dropped++;
         ws.close({ code: 4000, reason: 'e2e: closed before the result' });
         server.close();
@@ -126,7 +127,9 @@ test('a final operation result lost to a signaling reconnect: the page resends a
   expect(dropped, 'the final result was withheld once').toBe(1);
   expect(sockets, 'signaling reopened').toBeGreaterThanOrEqual(2);
   expect(posts.length, 'the document was sent again').toBeGreaterThanOrEqual(2);
-  expect(new Set(posts).size, 'a resend is the same bytes').toBe(1);
+  const sent = posts.map((p) => JSON.parse(p) as { request: string; ctr: number });
+  expect(new Set(sent.map((p) => p.request)).size, 'a resend is the same sealed bytes').toBe(1);
+  expect(new Set(sent.map((p) => p.ctr)).size, 'each under a counter of its own').toBe(sent.length);
   await expect(tab(page, t)).toHaveAttribute('data-status', 'open');
   const r = await page.request.get(`${D}/v1/machines/${t.machine}/resources`, { headers: await asPage(page) });
   const same = ((await r.json()) as { resources: { label: string }[] }).resources.filter((x) => x.label === t.label);

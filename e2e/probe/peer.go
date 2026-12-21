@@ -232,16 +232,82 @@ func (s *Signal) dispatch(v any) {
 	}
 }
 
-func (s *Signal) Operation(machineID string, doc any) (*wire.BrowserOperationResult, int, string) {
-	t := s.b.T
+// A sealed operation as the dashboard sends it, and what its reply is checked against.
+type sealedOp struct {
+	Body    *wire.OperationCreateRequest
+	b       protocol.OpBinding
+	pub     [32]byte
+	km      protocol.MachineSecret
+	request []byte
+}
+
+// OperationBody is doc as this browser sends it to machineID: sealed under the machine's secret and
+// proven by this user's key. A machine not linked to the probe's key gets bytes it cannot open, so
+// the control plane's own refusals can still be seen.
+func (b *Browser) OperationBody(machineID string, doc any) *wire.OperationCreateRequest {
+	return b.sealOperation(machineID, doc).Body
+}
+
+func (b *Browser) sealOperation(machineID string, doc any) sealedOp {
+	t := b.T
 	t.Helper()
 	raw, err := wire.Encode(wire.ChanOperation, doc)
 	if err != nil {
 		t.Fatalf("operation document: %v", err)
 	}
+	var key struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(raw, &key); err != nil {
+		t.Fatalf("operation document: %v", err)
+	}
+	pinMu.Lock()
+	pin, pinned := pins[machineID]
+	km, secret := secrets[machineID]
+	pinMu.Unlock()
+	if !pinned || !secret {
+		_, _ = rand.Read(km[:])
+	}
+	ob := protocol.OpBinding{CPOrigin: b.Top.CP, MachineID: machineID, KeyVersion: max(pin.KeyVersion, 1)}
+	request, err := km.SealRequest(ob, raw)
+	if err != nil {
+		t.Fatalf("sealing the operation: %v", err)
+	}
+	d := DeviceOf(b.Sub)
+	ctr := nextCounter()
+	msg, err := protocol.OpProof{OpBinding: ob, RequestHash: protocol.RequestHash(request), Device: d.ID,
+		RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash, Counter: ctr}.Encode()
+	if err != nil {
+		t.Fatalf("operation proof: %v", err)
+	}
+	dp, err := protocol.SignP256(rand.Reader, d.Key, msg)
+	if err != nil {
+		t.Fatalf("operation proof: %v", err)
+	}
+	var rc []string
+	for _, e := range d.Chain[1:] {
+		j, err := json.Marshal(e)
+		if err != nil {
+			t.Fatalf("roster entry: %v", err)
+		}
+		rc = append(rc, string(j))
+	}
+	return sealedOp{Body: &wire.OperationCreateRequest{MachineID: machineID, Key: key.Key,
+		Request: protocol.EncodeBase64URL(request), DK: protocol.EncodeBase64URL(d.ID[:]), DP: protocol.EncodeBase64URL(dp),
+		RS: d.Head.Seq, RH: protocol.EncodeBase64URL(d.Head.Hash[:]), Ctr: ctr, RC: rc},
+		b: ob, pub: pin.Pub, km: km, request: request}
+}
+
+// Operation runs doc on the machine as the dashboard does, and takes only a reply the pinned
+// machine key signed for this very request. The reply is nil when the control plane refused the
+// request (st and code say how).
+func (s *Signal) Operation(machineID string, doc any) (*wire.OperationReply, int, string) {
+	t := s.b.T
+	t.Helper()
+	op := s.b.sealOperation(machineID, doc)
+	b, km, request, pub := op.b, op.km, op.request, op.pub
 	var created wire.OperationCreateResponse
-	st, code := s.b.API(http.MethodPost, "/v1/operations", &wire.OperationCreateRequest{MachineID: machineID, Request: protocol.EncodeBase64URL(raw)},
-		"operation.create.response", &created)
+	st, code := s.b.API(http.MethodPost, "/v1/operations", op.Body, "operation.create.response", &created)
 	if st != http.StatusAccepted {
 		return nil, st, code
 	}
@@ -252,13 +318,28 @@ func (s *Signal) Operation(machineID string, doc any) (*wire.BrowserOperationRes
 		s.ops[created.Key] = ch
 	}
 	s.mu.Unlock()
+	deadline := time.After(60 * time.Second)
 	for {
 		select {
 		case r := <-ch:
-			if r.State == "succeeded" || r.State == "failed" {
-				return r, st, ""
+			sealed, e1 := protocol.DecodeBase64URL(r.Sealed)
+			sig, e2 := protocol.DecodeBase64URL(r.Sig)
+			if e1 != nil || e2 != nil || r.MachineID != machineID || !protocol.VerifySealedReply(pub[:], b, request, sealed, sig) {
+				t.Errorf("operation %s: a reply the machine did not sign for this request", created.Key)
+				continue
 			}
-		case <-time.After(60 * time.Second):
+			pt, err := km.OpenReply(b, request, sealed)
+			if err != nil {
+				t.Fatalf("operation %s: the signed reply does not open: %v", created.Key, err)
+			}
+			reply := &wire.OperationReply{}
+			if err := wire.ValidateType("op_reply", pt); err != nil || json.Unmarshal(pt, reply) != nil {
+				t.Fatalf("operation %s: reply: %v (%s)", created.Key, err, pt)
+			}
+			if reply.State == "succeeded" || reply.State == "failed" {
+				return reply, st, ""
+			}
+		case <-deadline:
 			t.Fatalf("operation %s: no final result", created.Key)
 		}
 	}
@@ -629,8 +710,9 @@ func (c *Conn) signal() *Signal {
 // The machine keys this process pinned, by machine id: from the link ceremony (LinkMachine) or
 // the enroll phase's pins file (LoadPins).
 var (
-	pinMu sync.Mutex
-	pins  = map[string]protocol.MachineKeys{}
+	pinMu   sync.Mutex
+	pins    = map[string]protocol.MachineKeys{}
+	secrets = map[string]protocol.MachineSecret{}
 )
 
 // Pin records a machine's key as a ceremony gave it.
@@ -638,6 +720,28 @@ func Pin(k protocol.MachineKeys) {
 	pinMu.Lock()
 	defer pinMu.Unlock()
 	pins[k.MachineID] = k
+}
+
+// PinSecret records the machine's secret the ceremony gave with its key.
+func PinSecret(machineID string, km protocol.MachineSecret) {
+	pinMu.Lock()
+	defer pinMu.Unlock()
+	secrets[machineID] = km
+}
+
+// The probe's operation counter, shared by every user's key: never below the clock in
+// milliseconds, as the dashboard's, since the run's browser contexts hold the same keys and take
+// their own.
+var (
+	ctrMu   sync.Mutex
+	lastCtr uint64
+)
+
+func nextCounter() uint64 {
+	ctrMu.Lock()
+	defer ctrMu.Unlock()
+	lastCtr = max(lastCtr+1, uint64(time.Now().UnixMilli()))
+	return lastCtr
 }
 
 // Against the pinned key only: the control plane names none.
