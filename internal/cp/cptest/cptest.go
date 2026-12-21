@@ -25,12 +25,12 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/config"
-	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/cp/server"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -440,7 +440,7 @@ func (b *Browser) StartLogin(issuer, returnTo string) string {
 
 func (b *Browser) StartStepUp() string {
 	b.H.T.Helper()
-	resp := b.DoHeader(http.MethodGet, "/auth/step-up?return_to=/enroll", nil, http.Header{"Sec-Fetch-Site": {"same-origin"}})
+	resp := b.DoHeader(http.MethodGet, "/auth/step-up?return_to=/add", nil, http.Header{"Sec-Fetch-Site": {"same-origin"}})
 	if resp.Status != http.StatusFound {
 		b.H.T.Fatalf("step-up: %d %s", resp.Status, resp.Body)
 	}
@@ -546,36 +546,124 @@ func (a *Engine) Post(path string, body any) *Response {
 	return a.H.Do(Request{Method: http.MethodPost, Path: path, Body: body, Header: hdr})
 }
 
-func (a *Engine) StartWith(pub []byte) *Response {
-	a.H.T.Helper()
-	return a.Post("/v1/enrollments", map[string]any{
-		"device_pub": protocol.EncodeBase64URL(pub),
-		"hints":      map[string]string{"hostname": "box", "os": "linux", "engine_version": "0.1.0"},
-	})
+// One machine's side of the ceremony: rid, the secret, and its first message.
+type Ceremony struct {
+	RID    string
+	Link   protocol.LinkSecret
+	Hello  protocol.LinkHello
+	Shown  bool
+	Engine *Engine
+	Start  wire.EnrollmentStartResponse
 }
 
-func (a *Engine) Start() wire.EnrollmentStartResponse {
+func NewRID() ([16]byte, [16]byte) {
+	var rid, secret [16]byte
+	_, _ = rand.Read(rid[:])
+	_, _ = rand.Read(secret[:])
+	return rid, secret
+}
+
+// The machine's first message for rid, under the keys of a line's token or of a shown link.
+func (a *Engine) Ceremony(rid, secret [16]byte, shown bool) *Ceremony {
 	a.H.T.Helper()
-	resp := a.StartWith(a.Pub)
+	k, err := protocol.NewLinkSecret(rid, secret)
+	if shown {
+		k, err = protocol.NewShownLinkSecret(rid, secret)
+	}
+	if err != nil {
+		a.H.T.Fatal(err)
+	}
+	hello, err := k.MachineHello(protocol.MachineKeys{Pub: [32]byte(a.Pub)}, "box")
+	if err != nil {
+		a.H.T.Fatal(err)
+	}
+	return &Ceremony{RID: protocol.EncodeBase64URL(rid[:]), Link: k, Hello: hello, Shown: shown, Engine: a}
+}
+
+func (a *Engine) StartBody(c *Ceremony, pub []byte) map[string]any {
+	return map[string]any{
+		"device_pub": protocol.EncodeBase64URL(pub), "rid": c.RID, "shown": c.Shown,
+		"platform": map[string]string{"os": "linux", "engine_version": "0.1.0"},
+		"mac":      protocol.EncodeBase64URL(c.Hello.MAC), "sealed": protocol.EncodeBase64URL(c.Hello.Sealed),
+	}
+}
+
+func (a *Engine) StartWith(c *Ceremony, pub []byte) *Response {
+	a.H.T.Helper()
+	return a.Post("/v1/enrollments", a.StartBody(c, pub))
+}
+
+// A start with this key, as a machine that shows its own link sends it.
+func (a *Engine) StartKey(pub []byte) *Response {
+	a.H.T.Helper()
+	rid, secret := NewRID()
+	return a.StartWith(a.Ceremony(rid, secret, true), pub)
+}
+
+// Starts the enrollment of a machine that shows its own link.
+func (a *Engine) StartShown() *Ceremony {
+	a.H.T.Helper()
+	rid, secret := NewRID()
+	c := a.Ceremony(rid, secret, true)
+	a.mustStart(c)
+	return c
+}
+
+func (a *Engine) mustStart(c *Ceremony) {
+	a.H.T.Helper()
+	resp := a.StartWith(c, a.Pub)
 	if resp.Status != http.StatusCreated {
 		a.H.T.Fatalf("start: %d %s", resp.Status, resp.Body)
 	}
-	return Body[wire.EnrollmentStartResponse](a.H.T, resp, "enrollment.start.response")
+	c.Start = Body[wire.EnrollmentStartResponse](a.H.T, resp, "enrollment.start.response")
 }
 
-func (a *Engine) Exchange(deviceCode string) *Response {
-	a.H.T.Helper()
-	return a.Post("/v1/enrollments/exchange", map[string]string{"device_code": deviceCode})
+// A line's token: the browser opens rid for enrollment, the machine starts with it.
+func (b *Browser) OpenLine() ([16]byte, [16]byte, *Response) {
+	b.H.T.Helper()
+	rid, secret := NewRID()
+	return rid, secret, b.Do(http.MethodPost, "/v1/links", map[string]any{"rid": protocol.EncodeBase64URL(rid[:]), "enrol": true})
 }
 
-func (a *Engine) Approved(deviceCode string) wire.EnrollmentExchangeResponse {
+func (a *Engine) StartLine(rid, secret [16]byte) *Ceremony {
 	a.H.T.Helper()
-	a.H.Clock.Advance(enroll.PollInterval + time.Second)
-	resp := a.Exchange(deviceCode)
-	if resp.Status != http.StatusOK {
-		a.H.T.Fatalf("exchange: %d %s", resp.Status, resp.Body)
+	c := a.Ceremony(rid, secret, false)
+	a.mustStart(c)
+	return c
+}
+
+func (a *Engine) Reply(deviceCode string) *Response {
+	a.H.T.Helper()
+	return a.Post("/v1/enrollments/reply", map[string]string{"device_code": deviceCode})
+}
+
+func (b *Browser) Claim(rid, tenantID string) *Response {
+	b.H.T.Helper()
+	alias := "box"
+	if n := b.H.approvals.Add(1); n > 1 {
+		alias = fmt.Sprintf("box %d", n)
 	}
-	return Body[wire.EnrollmentExchangeResponse](a.H.T, resp, "enrollment.exchange.response")
+	return b.ClaimAs(rid, tenantID, alias)
+}
+
+func (b *Browser) ClaimAs(rid, tenantID, alias string) *Response {
+	b.H.T.Helper()
+	return b.Do(http.MethodPost, "/v1/links/"+rid+"/claim", map[string]string{"tenant_id": tenantID, "alias": alias})
+}
+
+// The browser's reply to the machine's first message, naming the enrollment the claim gave.
+func (b *Browser) ReplyEnrol(c *Ceremony, d *devicetest.Device, e protocol.LinkEnrol) *Response {
+	b.H.T.Helper()
+	keys, err := protocol.MachineKeys{Pub: [32]byte(c.Engine.Pub)}.Encode()
+	if err != nil {
+		b.H.T.Fatal(err)
+	}
+	r, err := c.Link.EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, e)
+	if err != nil {
+		b.H.T.Fatal(err)
+	}
+	return b.Do(http.MethodPost, "/v1/links/"+c.RID+"/reply", map[string]string{
+		"mac": protocol.EncodeBase64URL(r.MAC), "sealed": protocol.EncodeBase64URL(r.Sealed)})
 }
 
 func SignConfirm(t testing.TB, key ed25519.PrivateKey, start wire.EnrollmentStartResponse, devicePub []byte, decision, tenantID, ownerID string) string {
@@ -601,48 +689,63 @@ func (a *Engine) Confirm(deviceCode, decision, sig string) *Response {
 	})
 }
 
-func (b *Browser) Lookup(userCode string) *Response {
-	b.H.T.Helper()
-	return b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": userCode})
-}
-
-func (b *Browser) Approve(userCode, tenantID string, extra map[string]string) *Response {
-	b.H.T.Helper()
-	body := map[string]string{"user_code": userCode, "tenant_id": tenantID}
-	if _, replacing := extra["replaces_machine_id"]; !replacing {
-		if n := b.H.approvals.Add(1); n == 1 {
-			body["alias"] = "box"
-		} else {
-			body["alias"] = fmt.Sprintf("box %d", n)
-		}
-	}
-	for k, v := range extra {
-		body[k] = v
-	}
-	if _, given := body["enrollment_id"]; !given {
-		lk := b.Lookup(userCode)
-		if lk.Status != http.StatusOK {
-			return lk
-		}
-		body["enrollment_id"] = Body[wire.EnrollmentLookupResponse](b.H.T, lk, "enrollment.lookup.response").EnrollmentID
-	}
-	return b.Do(http.MethodPost, "/v1/enrollments/approve", body)
-}
-
-func Enroll(t testing.TB, b *Browser, a *Engine, extra map[string]string) wire.EnrollmentConfirmResponse {
+// The machine's side after the claim: it reads the reply, checks it against its secret and
+// confirms the owner the reply named.
+func (c *Ceremony) Finish(t testing.TB) (protocol.LinkInitiator, *Response) {
 	t.Helper()
-	_, tenant, _ := b.Me()
-	s := a.Start()
-	if resp := b.Approve(s.UserCode, tenant, extra); resp.Status != http.StatusNoContent {
-		t.Fatalf("approve: %d %s", resp.Status, resp.Body)
+	a := c.Engine
+	resp := a.Reply(c.Start.DeviceCode)
+	if resp.Status != http.StatusOK {
+		t.Fatalf("reply: %d %s", resp.Status, resp.Body)
 	}
-	ex := a.Approved(s.DeviceCode)
-	sig := SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.OwnerUserID)
-	resp := a.Confirm(s.DeviceCode, protocol.DecisionAccept, sig)
+	rr := Body[wire.LinkReplyResponse](t, resp, "link.reply.response")
+	mac, _ := protocol.DecodeBase64URL(rr.MAC)
+	sealed, _ := protocol.DecodeBase64URL(rr.Sealed)
+	in, err := c.Link.OpenReply(c.Hello.Keys, protocol.LinkReply{MAC: mac, Sealed: sealed})
+	if err != nil || in.Enrol == nil {
+		t.Fatalf("the reply does not check out: %v", err)
+	}
+	sig := SignConfirm(t, a.Priv, c.Start, a.Pub, protocol.DecisionAccept, in.Enrol.Tenant, in.Enrol.Owner)
+	return in, a.Confirm(c.Start.DeviceCode, protocol.DecisionAccept, sig)
+}
+
+// A machine added from the dashboard up to its confirmation: b opens a line, a starts with it,
+// and b claims and replies as device d (a fresh one when nil).
+func Claimed(t testing.TB, b *Browser, a *Engine, d *devicetest.Device) *Ceremony {
+	t.Helper()
+	_, tenant, user := b.Me()
+	rid, secret, open := b.OpenLine()
+	if open.Status != http.StatusNoContent {
+		t.Fatalf("open: %d %s", open.Status, open.Body)
+	}
+	c := a.StartLine(rid, secret)
+	claim := b.Claim(c.RID, tenant)
+	if claim.Status != http.StatusOK {
+		t.Fatalf("claim: %d %s", claim.Status, claim.Body)
+	}
+	cl := Body[wire.LinkClaimResponse](t, claim, "link.claim.response")
+	if d == nil {
+		d = devicetest.New()
+	}
+	if r := b.ReplyEnrol(c, d, protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: cl.KeyVersion, Owner: user, Tenant: tenant}); r.Status != http.StatusNoContent {
+		t.Fatalf("reply: %d %s", r.Status, r.Body)
+	}
+	return c
+}
+
+// A machine added from the dashboard, confirmed.
+func EnrollAs(t testing.TB, b *Browser, a *Engine, d *devicetest.Device) wire.EnrollmentConfirmResponse {
+	t.Helper()
+	_, resp := Claimed(t, b, a, d).Finish(t)
 	if resp.Status != http.StatusOK {
 		t.Fatalf("confirm: %d %s", resp.Status, resp.Body)
 	}
 	return Body[wire.EnrollmentConfirmResponse](t, resp, "enrollment.confirm.response")
+}
+
+func Enroll(t testing.TB, b *Browser, a *Engine) wire.EnrollmentConfirmResponse {
+	t.Helper()
+	return EnrollAs(t, b, a, nil)
 }
 
 func (h *Harness) MachineCount() int {

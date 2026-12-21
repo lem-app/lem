@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+// A machine is enrolled by the link ceremony: its first message comes with its enrollment's
+// start, a browser of the account checks it and claims the enrollment, and the machine confirms
+// the owner that browser's reply named. Both messages are authenticated with a secret the
+// control plane never sees, so what it records here is its own word and admits nobody: the
+// machine admits only the roster the browser sent it.
 package enroll
 
 import (
@@ -9,6 +14,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +23,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/httpx"
+	"github.com/lem-app/lem/internal/cp/link"
 	"github.com/lem-app/lem/internal/cp/ratelimit"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
@@ -26,28 +33,22 @@ import (
 )
 
 const (
-	Lifetime            = 600 * time.Second
-	PollInterval        = 5 * time.Second
-	SlowDownStep        = 5 * time.Second
+	Lifetime            = link.TTL
+	PollInterval        = time.Second
 	StartsPerNetPerHour = 10
 	StartsGlobalPerHour = 1000
 	MaxPendingPerNet    = 3
-	CodeFailuresPerUser = 10
-	CodeFailureWindow   = 10 * time.Minute
-	CodeFailuresGlobal  = 1000
-	UserCodeLength      = 8
+	// Another machine of the account with the same name gets a number: "build-box 2", ...
+	maxAliasNumber = 99
 )
 
 const (
-	bodyStartReq     = "enrollment.start.request"
-	bodyStartResp    = "enrollment.start.response"
-	bodyExchangeReq  = "enrollment.exchange.request"
-	bodyExchangeResp = "enrollment.exchange.response"
-	bodyConfirmReq   = "enrollment.confirm.request"
-	bodyConfirmResp  = "enrollment.confirm.response"
-	bodyLookupReq    = "enrollment.lookup.request"
-	bodyLookupResp   = "enrollment.lookup.response"
-	bodyApproveReq   = "enrollment.approve.request"
+	bodyStartReq    = "enrollment.start.request"
+	bodyStartResp   = "enrollment.start.response"
+	bodyReplyReq    = "enrollment.reply.request"
+	bodyConfirmReq  = "enrollment.confirm.request"
+	bodyConfirmResp = "enrollment.confirm.response"
+	bodyReplyResp   = "link.reply.response"
 )
 
 type Handlers struct {
@@ -56,19 +57,17 @@ type Handlers struct {
 	authz  authz.Authorizer
 	auth   *auth.Service
 	signer signing.Service
+	links  *link.Handlers
 	now    func() time.Time
 	limits Limits
 	sleep  func(context.Context, time.Duration)
-	onMach func(context.Context, string)
 
 	startsPerNet     *ratelimit.Window
 	startsPerWideNet *ratelimit.Window
 	startsGlobal     *flood
-	codeFailUser     *ratelimit.Window
-	codeFailTotal    *flood
 }
 
-func New(cfg *config.Config, db *store.DB, az authz.Authorizer, a *auth.Service, signer signing.Service, now func() time.Time, o Options) *Handlers {
+func New(cfg *config.Config, db *store.DB, az authz.Authorizer, a *auth.Service, signer signing.Service, links *link.Handlers, now func() time.Time, o Options) *Handlers {
 	if now == nil {
 		now = time.Now
 	}
@@ -80,18 +79,28 @@ func New(cfg *config.Config, db *store.DB, az authz.Authorizer, a *auth.Service,
 	if sleep == nil {
 		sleep = sleepCtx
 	}
-	return &Handlers{
-		cfg: cfg, db: db, authz: az, auth: a, signer: signer, now: now, limits: l, sleep: sleep, onMach: o.OnMachineChanged,
+	h := &Handlers{
+		cfg: cfg, db: db, authz: az, auth: a, signer: signer, links: links, now: now, limits: l, sleep: sleep,
 		startsPerNet:     ratelimit.New(l.StartsPerNet, time.Hour),
 		startsPerWideNet: ratelimit.New(l.StartsPerWideNet, time.Hour),
 		startsGlobal:     newFlood(l.StartsGlobal, time.Hour, audit.EnrollmentStartFlood),
-		codeFailUser:     ratelimit.New(l.CodeFailuresPerUser, CodeFailureWindow),
-		codeFailTotal:    newFlood(l.CodeFailuresGlobal, CodeFailureWindow, audit.EnrollmentCodeFlood),
 	}
+	links.SetClaimer(h.claim)
+	return h
 }
 
-func unixMS(t time.Time) int64 { return t.UnixMilli() }
+// The machine id is fixed when the enrollment is claimed, before the machine confirms, so the
+// browser can name it in its sealed reply: it is the enrollment's own.
+func MachineIDOf(enrollmentID string) string {
+	return "m_" + strings.TrimPrefix(enrollmentID, "enr_")
+}
 
+// The first message's keys for a machine not enrolled yet: its key, no id, key version 0.
+func enrollingKeys(pub []byte) []byte {
+	return append(append([]byte(nil), pub...), 0, 0, 0, 0, 0, 0)
+}
+
+// POST /v1/enrollments
 func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 	now := h.now()
 	ip, netKey := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
@@ -125,71 +134,58 @@ func (h *Handlers) Start(w http.ResponseWriter, r *http.Request) {
 	deviceCode := token.Secret()
 	challenge := token.Random(32)
 	id := token.NewID("enr", now)
-	for attempt := 0; ; attempt++ {
-		userCode := newUserCode()
-		err = h.db.CreateEnrollment(r.Context(), store.Enrollment{
+	hello := wire.LinkHelloResponse{Kind: protocol.LinkKindMachine, Keys: protocol.EncodeBase64URL(enrollingKeys(pub)), MAC: req.MAC, Sealed: req.Sealed}
+	expires, err := h.links.StartMachine(req.RID, req.Shown, hello, func(expires time.Time) (string, error) {
+		// rid takes the user code's place: one enrollment per rid, ever.
+		return id, h.db.CreateEnrollment(r.Context(), store.Enrollment{
 			ID:                id,
 			DeviceCodeHash:    token.HashString(deviceCode),
-			UserCodeHash:      token.HashString(userCode),
+			UserCodeHash:      token.HashString(req.RID),
 			DevicePub:         pub,
 			EnrollChallenge:   challenge,
-			HintHostname:      req.Hints.Hostname,
-			HintOS:            req.Hints.OS,
-			HintEngineVersion: req.Hints.EngineVersion,
+			HintOS:            req.Platform.OS,
+			HintEngineVersion: req.Platform.EngineVersion,
 			StartIP:           ip,
 			StartNet:          netKey,
 			PollInterval:      PollInterval,
 			CreatedAt:         now,
-			ExpiresAt:         now.Add(Lifetime),
+			ExpiresAt:         expires,
 		}, h.limits.MaxPendingPerNet, audit.Event{Type: audit.EnrollmentStarted, Enrollment: id, ClientIP: ip})
-		switch {
-		case err == nil:
-			// No verification_uri_complete: the code is never in a link.
-			httpx.Reply(w, r, http.StatusCreated, bodyStartResp, wire.EnrollmentStartResponse{
-				EnrollmentID:    id,
-				DeviceCode:      deviceCode,
-				UserCode:        userCode,
-				VerificationURI: h.cfg.PublicOrigin + "/enroll",
-				EnrollChallenge: protocol.EncodeBase64URL(challenge),
-				ExpiresIn:       int(Lifetime / time.Second),
-				Interval:        int(PollInterval / time.Second),
-			})
-			return
-		case errors.Is(err, store.ErrCodeTaken) && attempt < 5:
-			continue
-		case errors.Is(err, store.ErrKeyKnown):
-			httpx.Problem(w, "conflict")
-		case errors.Is(err, store.ErrTooManyPending):
-			httpx.Problem(w, "rate_limited")
-		default:
-			httpx.Internal(w, r, err)
-		}
+	})
+	switch {
+	case err == nil:
+	case errors.Is(err, link.ErrNotFound):
+		httpx.NotFound(w)
+		return
+	case errors.Is(err, link.ErrConflict), errors.Is(err, store.ErrCodeTaken), errors.Is(err, store.ErrKeyKnown):
+		httpx.Problem(w, "conflict")
+		return
+	case errors.Is(err, store.ErrTooManyPending):
+		httpx.Problem(w, "rate_limited")
+		return
+	default:
+		httpx.Internal(w, r, err)
 		return
 	}
+	httpx.Reply(w, r, http.StatusCreated, bodyStartResp, wire.EnrollmentStartResponse{
+		EnrollmentID:    id,
+		DeviceCode:      deviceCode,
+		EnrollChallenge: protocol.EncodeBase64URL(challenge),
+		ExpiresIn:       max(1, int(expires.Sub(now)/time.Second)),
+		Interval:        int(PollInterval / time.Second),
+	})
 }
 
-func newUserCode() string {
-	alphabet := wire.UserCodeAlphabet
-	out := make([]byte, 0, UserCodeLength)
-	limit := byte(256 - 256%len(alphabet))
-	for len(out) < UserCodeLength {
-		for _, b := range token.Random(16) {
-			if b < limit && len(out) < UserCodeLength {
-				out = append(out, alphabet[int(b)%len(alphabet)])
-			}
-		}
+// POST /v1/enrollments/reply: the browser's reply, for the holder of the device code.
+func (h *Handlers) Reply(w http.ResponseWriter, r *http.Request) {
+	if !h.links.EngineAllowed(w, r) {
+		return
 	}
-	return string(out)
-}
-
-// Only the holder of the device code learns who approved.
-func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
-	v, ok := httpx.Decode(w, r, bodyExchangeReq)
+	v, ok := httpx.Decode(w, r, bodyReplyReq)
 	if !ok {
 		return
 	}
-	ctx, now := r.Context(), h.now()
-	e, ok := h.byDeviceCode(w, r, v.(*wire.EnrollmentExchangeRequest).DeviceCode)
+	e, ok := h.byDeviceCode(w, r, v.(*wire.EnrollmentReplyRequest).DeviceCode)
 	if !ok {
 		return
 	}
@@ -200,34 +196,21 @@ func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
 	case e.Status == store.EnrollConfirmed || e.ConsumedAt != nil:
 		httpx.Problem(w, "bad_request")
 		return
-	case !now.Before(e.ExpiresAt):
-		httpx.Problem(w, "expired_token")
+	case !h.now().Before(e.ExpiresAt):
+		httpx.NotFound(w)
 		return
 	}
-	// RFC 8628: polling faster than the interval adds 5 s to it; the engine adds it itself.
-	interval := e.PollInterval
-	if e.LastPollAt != nil && now.Sub(*e.LastPollAt) < interval {
-		if err := h.db.RecordPoll(ctx, e.ID, now, interval+SlowDownStep); err != nil {
-			httpx.Internal(w, r, err)
-			return
-		}
-		httpx.Problem(w, "slow_down")
-		return
-	}
-	if err := h.db.RecordPoll(ctx, e.ID, now, interval); err != nil {
+	reply, err := h.links.MachineReply(e.ID)
+	switch {
+	case errors.Is(err, link.ErrNotFound):
+		httpx.NotFound(w)
+	case err != nil:
 		httpx.Internal(w, r, err)
-		return
-	}
-	if e.Status == store.EnrollPending {
+	case reply == nil:
 		httpx.Problem(w, "authorization_pending")
-		return
+	default:
+		httpx.Reply(w, r, http.StatusOK, bodyReplyResp, reply)
 	}
-	resp, err := h.approvedView(r, e)
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	httpx.Reply(w, r, http.StatusOK, bodyExchangeResp, resp)
 }
 
 func (h *Handlers) byDeviceCode(w http.ResponseWriter, r *http.Request, code string) (store.Enrollment, bool) {
@@ -243,39 +226,56 @@ func (h *Handlers) byDeviceCode(w http.ResponseWriter, r *http.Request, code str
 	return e, true
 }
 
-func (h *Handlers) approvedView(r *http.Request, e store.Enrollment) (wire.EnrollmentExchangeResponse, error) {
+// Files the enrollment under the claiming user, named alias or alias with a number when the
+// account has a machine of that name, and gives the machine id it will take.
+func (h *Handlers) claim(r *http.Request, enrollment string, p auth.Principal, req *wire.LinkClaimRequest) (*wire.LinkClaimResponse, error) {
 	ctx := r.Context()
-	u, err := h.db.UserByID(ctx, e.ApproverUserID)
-	if err != nil {
-		return wire.EnrollmentExchangeResponse{}, err
+	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
+	target, err := h.authz.Authorize(ctx, p, authz.TenantEnroll, authz.Tenant(req.TenantID))
+	if errors.Is(err, authz.ErrNotFound) {
+		return nil, link.ErrNotFound
 	}
-	t, err := h.db.TenantByID(ctx, e.TenantID)
 	if err != nil {
-		return wire.EnrollmentExchangeResponse{}, err
+		return nil, err
 	}
-	// email_verified is true only for an issuer the operator marked authoritative
-	// for email; otherwise it never matches --expect-account.
-	verified := false
-	for _, iss := range h.cfg.Issuers {
-		if iss.URL == u.Issuer && iss.EmailVerifiedTrusted {
-			verified = u.EmailVerified
+	now := h.now()
+	for n := 1; n <= maxAliasNumber; n++ {
+		alias := req.Alias
+		if n > 1 {
+			suffix := " " + strconv.Itoa(n)
+			alias = truncateRunes(req.Alias, 64-len(suffix)) + suffix
 		}
+		err = h.db.ApproveEnrollment(ctx, store.Approval{
+			EnrollmentID: enrollment, TenantID: target.Tenant.ID, ApproverUserID: p.User.ID, Alias: alias, Now: now,
+		}, audit.Event{
+			Type: audit.EnrollmentApproved, ActorID: p.User.ID, TenantID: target.Tenant.ID, Enrollment: enrollment,
+			SessionSID: p.Session.SID, ClientIP: ip,
+		})
+		switch {
+		case errors.Is(err, store.ErrAliasTaken):
+			continue
+		case errors.Is(err, store.ErrConflict):
+			return nil, link.ErrConflict
+		case err != nil:
+			return nil, err
+		}
+		return &wire.LinkClaimResponse{MachineID: MachineIDOf(enrollment), KeyVersion: 1, Alias: alias}, nil
 	}
-	// No email: the member is absent (never a placeholder) and the engine refuses
-	// unattended enrollment.
-	email := u.Email
-	if len(email) < 3 {
-		email, verified = "", false
-	}
-	name := u.Name()
-	return wire.EnrollmentExchangeResponse{
-		EnrollmentID:      e.ID,
-		Approver:          wire.Approver{Name: name, Email: email, EmailVerified: verified, Issuer: u.Issuer},
-		Tenant:            wire.Tenant{ID: t.ID, Name: t.Name},
-		OwnerUserID:       u.ID,
-		ReplacesMachineID: e.ReplacesMachineID,
-	}, nil
+	return nil, link.ErrConflict
 }
+
+// At most n bytes, cut at a character boundary.
+func truncateRunes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
 // The CP rebuilds M_confirm from its own rows; the request names nothing the
 // signature covers.
@@ -320,8 +320,8 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
-	// Verified with the key bound at start, over the tenant and approver
-	// the CP recorded: another key, tenant or approver fails here.
+	// Verified with the key bound at start, over the tenant and owner the CP recorded: a machine
+	// whose browser named another account fails here.
 	if !protocol.VerifyEd25519(e.DevicePub, msg, sig) {
 		// Only the device-code holder gets here, and it cannot sign:
 		// end the enrollment rather than let it try again.
@@ -352,22 +352,15 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	continuity := token.Random(32)
-	events := []audit.Event{{
-		Type: audit.MachineEnrolled, ActorID: e.ApproverUserID, TenantID: e.TenantID,
-		Enrollment: e.ID, ClientIP: ip,
-	}}
-	if e.ReplacesMachineID != "" {
-		events = append(events, audit.Event{
-			Type: audit.MachineKeyReplaced, ActorID: e.ApproverUserID, TenantID: e.TenantID,
-			Enrollment: e.ID, ClientIP: ip, Reason: "re_enrollment",
-		})
-	}
 	m, err := h.db.ConfirmEnrollment(ctx, store.Confirmation{
 		EnrollmentID:   e.ID,
-		NewMachineID:   token.NewID("m", now),
+		NewMachineID:   MachineIDOf(e.ID),
 		ContinuityHash: token.Hash(continuity),
 		Now:            now,
-	}, events...)
+	}, audit.Event{
+		Type: audit.MachineEnrolled, ActorID: e.ApproverUserID, TenantID: e.TenantID,
+		Enrollment: e.ID, ClientIP: ip,
+	})
 	switch {
 	case errors.Is(err, store.ErrApproverInactive):
 		if err := h.db.Record(ctx, audit.Event{
@@ -385,8 +378,10 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
-	if e.ReplacesMachineID != "" && h.onMach != nil {
-		h.onMach(context.WithoutCancel(ctx), m.ID)
+	u, err := h.db.UserByID(ctx, m.OwnerUserID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
 	}
 	var anchors []wire.Anchor
 	for kid, pub := range h.signer.Anchors() {
@@ -398,139 +393,17 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 		Owner:           wire.Principal{Iss: h.cfg.PublicOrigin, Sub: m.OwnerUserID, Ten: m.TenantID},
 		ContinuityToken: protocol.EncodeBase64URL(continuity),
 		PermitAnchors:   anchors,
+		Account:         accountOf(u),
 	})
 }
 
-// Only the per-user count locks: a per-session count resets on sign-in, and a
-// global lock would let one user close approval for everyone.
-func (h *Handlers) lockedOut(p auth.Principal, now time.Time) bool {
-	return h.codeFailUser.Exceeded(p.User.ID, now)
-}
-
-func (h *Handlers) codeFailed(r *http.Request, p auth.Principal, now time.Time) {
-	h.codeFailTotal.add(r.Context(), h.db, now)
-	if h.codeFailUser.Add(p.User.ID, now) == h.limits.CodeFailuresPerUser {
-		ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
-		if err := h.db.Record(r.Context(), audit.Event{
-			Type: audit.EnrollmentCodeLocked, ActorID: p.User.ID, SessionSID: p.Session.SID, ClientIP: ip,
-		}); err != nil {
-			slog.Error("cp: audit", "err", err)
-		}
+// The account as the terminal names it: its email, else its name.
+func accountOf(u store.User) string {
+	if s := wire.SanitizeText(u.Email, 254); len(s) >= 3 {
+		return s
 	}
-}
-
-func (h *Handlers) findByCode(w http.ResponseWriter, r *http.Request, p auth.Principal, code string) (store.Enrollment, bool) {
-	now := h.now()
-	if h.lockedOut(p, now) {
-		httpx.Problem(w, "rate_limited")
-		return store.Enrollment{}, false
+	if s := wire.SanitizeText(u.Name(), 254); s != "" {
+		return s
 	}
-	// Past the global wrong-code count every lookup is slowed, correct codes included;
-	// none is refused for it.
-	if h.codeFailTotal.over(now) {
-		h.sleep(r.Context(), h.limits.Slowdown)
-	}
-	e, err := h.db.PendingEnrollmentByUserCode(r.Context(), token.HashString(code), now)
-	if errors.Is(err, store.ErrNotFound) {
-		h.codeFailed(r, p, now)
-		httpx.NotFound(w)
-		return store.Enrollment{}, false
-	}
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return store.Enrollment{}, false
-	}
-	return e, true
-}
-
-func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	v, ok := httpx.Decode(w, r, bodyLookupReq)
-	if !ok {
-		return
-	}
-	e, ok := h.findByCode(w, r, p, v.(*wire.EnrollmentLookupRequest).UserCode)
-	if !ok {
-		return
-	}
-	fp, err := protocol.HumanFingerprint(e.DevicePub)
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	httpx.Reply(w, r, http.StatusOK, bodyLookupResp, wire.EnrollmentLookupResponse{
-		EnrollmentID:   e.ID,
-		Hints:          wire.Hints{Hostname: e.HintHostname, OS: e.HintOS, EngineVersion: e.HintEngineVersion},
-		KeyFingerprint: fp,
-		StartNetwork:   httpx.Network(e.StartIP, 24, 48), // the network, never the address
-		ExpiresAt:      unixMS(e.ExpiresAt),
-	})
-}
-
-func (h *Handlers) Approve(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	v, ok := httpx.Decode(w, r, bodyApproveReq)
-	if !ok {
-		return
-	}
-	req := v.(*wire.EnrollmentApproveRequest)
-	if !h.auth.StepUpFresh(p.Session) {
-		httpx.Problem(w, "reauth_required")
-		return
-	}
-	e, ok := h.findByCode(w, r, p, req.UserCode)
-	if !ok {
-		return
-	}
-	// The human approves exactly what the lookup showed.
-	if e.ID != req.EnrollmentID {
-		httpx.NotFound(w)
-		return
-	}
-	ctx, now := r.Context(), h.now()
-	target, err := h.authz.Authorize(ctx, p, authz.TenantEnroll, authz.Tenant(req.TenantID))
-	if errors.Is(err, authz.ErrNotFound) {
-		httpx.NotFound(w)
-		return
-	}
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	alias := req.Alias
-	if req.ReplacesMachineID == "" && strings.TrimSpace(alias) == "" {
-		httpx.Problem(w, "bad_request")
-		return
-	}
-	if req.ReplacesMachineID != "" {
-		mt, err := h.authz.Authorize(ctx, p, authz.MachineReplace, authz.Machine(req.ReplacesMachineID))
-		if errors.Is(err, authz.ErrNotFound) || (err == nil && mt.Tenant.ID != target.Tenant.ID) {
-			httpx.NotFound(w)
-			return
-		}
-		if err != nil {
-			httpx.Internal(w, r, err)
-			return
-		}
-		alias = mt.Machine.Alias
-	}
-	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
-	err = h.db.ApproveEnrollment(ctx, store.Approval{
-		EnrollmentID: e.ID, TenantID: target.Tenant.ID, ApproverUserID: p.User.ID, Alias: alias,
-		ReplacesMachineID: req.ReplacesMachineID, Now: now,
-	}, audit.Event{
-		Type: audit.EnrollmentApproved, ActorID: p.User.ID, TenantID: target.Tenant.ID, Enrollment: e.ID,
-		MachineID: req.ReplacesMachineID, SessionSID: p.Session.SID, ClientIP: ip,
-	})
-	if errors.Is(err, store.ErrConflict) {
-		httpx.Problem(w, "conflict")
-		return
-	}
-	if errors.Is(err, store.ErrAliasTaken) {
-		httpx.Problem(w, "alias_taken")
-		return
-	}
-	if err != nil {
-		httpx.Internal(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return u.ID
 }

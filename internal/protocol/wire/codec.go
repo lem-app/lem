@@ -117,11 +117,10 @@ func init() {
 		v    any
 	}{
 		{"enrollment.start.request", EnrollmentStartRequest{}}, {"enrollment.start.response", EnrollmentStartResponse{}},
-		{"enrollment.exchange.request", EnrollmentExchangeRequest{}}, {"enrollment.exchange.response", EnrollmentExchangeResponse{}},
+		{"enrollment.reply.request", EnrollmentReplyRequest{}},
 		{"enrollment.confirm.request", EnrollmentConfirmRequest{}}, {"enrollment.confirm.response", EnrollmentConfirmResponse{}},
-		{"enrollment.lookup.request", EnrollmentLookupRequest{}}, {"enrollment.lookup.response", EnrollmentLookupResponse{}},
-		{"enrollment.approve.request", EnrollmentApproveRequest{}},
 		{"link.open.request", LinkOpenRequest{}}, {"link.hello.request", LinkHelloRequest{}},
+		{"link.claim.request", LinkClaimRequest{}}, {"link.claim.response", LinkClaimResponse{}},
 		{"link.hello.response", LinkHelloResponse{}}, {"link.reply.request", LinkReplyRequest{}},
 		{"link.reply.poll.request", LinkReplyPollRequest{}}, {"link.reply.response", LinkReplyResponse{}},
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
@@ -329,15 +328,13 @@ func (*FrameEnvelope) UnmarshalJSON([]byte) error { return ErrUseDecode }
 
 func (*EnrollmentStartRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*EnrollmentStartResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
-func (*EnrollmentExchangeRequest) UnmarshalJSON([]byte) error  { return ErrUseDecode }
-func (*EnrollmentExchangeResponse) UnmarshalJSON([]byte) error { return ErrUseDecode }
+func (*EnrollmentReplyRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*EnrollmentConfirmRequest) UnmarshalJSON([]byte) error   { return ErrUseDecode }
 func (*EnrollmentConfirmResponse) UnmarshalJSON([]byte) error  { return ErrUseDecode }
-func (*EnrollmentLookupRequest) UnmarshalJSON([]byte) error    { return ErrUseDecode }
-func (*EnrollmentLookupResponse) UnmarshalJSON([]byte) error   { return ErrUseDecode }
-func (*EnrollmentApproveRequest) UnmarshalJSON([]byte) error   { return ErrUseDecode }
 func (*BrowserConnectionAnswer) UnmarshalJSON([]byte) error    { return ErrUseDecode }
 func (*LinkOpenRequest) UnmarshalJSON([]byte) error            { return ErrUseDecode }
+func (*LinkClaimRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*LinkClaimResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*LinkHelloRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*LinkHelloResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*LinkReplyRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }

@@ -19,10 +19,10 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 |---|---|---|---|
 | [control](#control) | 25 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 16 | 96 KiB | `v: 1` in every message |
-| [http](#http) | 61 | 256 KiB | `/v1/` in the path |
+| [http](#http) | 59 | 256 KiB | `/v1/` in the path |
 | [frame](#frame) | 41 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 9 | 16 KiB | the carrying channel's |
-| **total** | **152** | | |
+| **total** | **150** | | |
 
 ## control
 
@@ -91,18 +91,16 @@ No envelope: the endpoint names the body.
 
 | Name | Direction | When | Fields | Cap |
 |---|---|---|---|---|
-| `enrollment.start.request` | engine→cp | `POST /v1/enrollments`. the engine generated its key; unauthenticated, rate limited | `device_pub` `b64_32`; `hints` `hints` | 4 KiB |
-| `enrollment.start.response` | cp→engine | `201` | `enrollment_id` `str16`; `device_code` `b64_32`; `user_code` `user_code`; `verification_uri` `https_url`; `enroll_challenge` `b64_32`; `expires_in` integer 1..600; `interval` integer 1..60 | — |
-| `enrollment.exchange.request` | engine→cp | `POST /v1/enrollments/exchange`. polled every interval; slow_down adds 5 s; pending states are problems (authorization_pending, slow_down, expired_token, access_denied) | `device_code` `b64_32` | 4 KiB |
-| `enrollment.exchange.response` | cp→engine | `200`. the enrollment was approved; reveals the approver to the holder of device_code. approver.email is absent when the provider sent none: the engine then warns that the account has no email address, shows the issuer and owner_user_id as the identity, and refuses non-interactive enrollment; email_verified is then false | `enrollment_id` `str16`; `approver` {name: string text 1..128 B, email?: string text 3..254 B, email_verified: boolean, issuer: `https_url`}; `tenant` {id: `str16`, name: string text 1..64 B}; `owner_user_id` `str16`; `replaces_machine_id?` `str16` | — |
-| `enrollment.confirm.request` | engine→cp | `POST /v1/enrollments/confirm`. after the local yes or the --expect-* match; sig is Ed25519(M_confirm) | `device_code` `b64_32`; `decision` `"accept"` \| `"reject"`; `sig` `b64_64` | 4 KiB |
-| `enrollment.confirm.response` | cp→engine | `200 (accept; reject answers 204 with no body)`. the Machine was created | `machine_id` `str16`; `key_version` `key_version`; `owner` `principal`; `continuity_token` `b64_32`; `permit_anchors` `anchors` | — |
-| `enrollment.lookup.request` | browser→cp | `POST /v1/enrollments/lookup`. the signed-in human typed a user_code; counts towards the failure limit | `user_code` `user_code` | 4 KiB |
-| `enrollment.lookup.response` | cp→browser | `200`. what the approval page shows before approving; start_network is the IPv4 /24 or the IPv6 /48 the start came from, never the address | `enrollment_id` `str16`; `hints` `hints`; `key_fingerprint` `key_fingerprint`; `start_network` string `^[0-9a-f.:/]{3,49}$`; `expires_at` `unix_ms` | — |
-| `enrollment.approve.request` | browser→cp | `POST /v1/enrollments/approve (answers 204)`. approval with step-up and the Origin check; enrollment_id echoes the lookup, so the human approves exactly what was shown; the replaced machine comes from this body, never from the URL. Exactly one of: alias, for a new machine; or replaces_machine_id, and no alias, because a replacement keeps the machine's alias | `user_code` `user_code`; `enrollment_id` `str16`; `tenant_id` `str16`; and exactly one of {`alias` `label`} \| {`replaces_machine_id` `str16`} | 4 KiB |
-| `link.open.request` | browser→cp | `POST /v1/links (answers 204; 429 limit_reached)`. a browser that holds a roster shows a link token and opens its meeting point: rid is the token's public half, 16 random bytes; the other half is a secret the CP never sees. The CP keeps rid for the session's user for 10 minutes and relays, for that rid, one first message from whatever holds the token and one reply from this user's sessions; it keeps both in memory only. Everything in either message is authenticated or sealed with keys derived from the secret, so the CP can drop or delay them and nothing else. At most 4 open at once per user | `rid` `id16` | 256 B |
+| `enrollment.start.request` | engine→cp | `POST /v1/enrollments (201; 404 not_found: the line's rid is not open, or expired; 409 conflict: its rid already has a machine, so the line was used)`. the engine made its key and is in the link ceremony as a machine not enrolled yet; unauthenticated, rate limited. rid and the secret are a line's token the browser made (shown false: the CP files the enrollment under the account that opened rid) or a link this machine made and shows (shown true: the enrollment waits unclaimed until a signed-in browser claims rid). mac and sealed are the machine's first message of the ceremony, its keys E ‖ str16 "" ‖ u32 0: the CP keeps it for the browser and can neither read nor change it. platform is all the CP learns of the machine; its name is sealed | `device_pub` `b64_32`; `rid` `id16`; `shown` boolean; `platform` `platform`; `mac` `b64_32`; `sealed` string base64url 38..512 B | 4 KiB |
+| `enrollment.start.response` | cp→engine | `201`. device_code is the engine's credential for this enrollment, never shown; the engine asks for the browser's reply every interval seconds until expires_in | `enrollment_id` `str16`; `device_code` `b64_32`; `enroll_challenge` `b64_32`; `expires_in` integer 1..600; `interval` integer 1..60 | — |
+| `enrollment.reply.request` | engine→cp | `POST /v1/enrollments/reply → 200 link.reply.response (400 authorization_pending until a browser replied; 404 not_found once expired)`. the engine asks for the browser's reply to its first message; given once | `device_code` `b64_32` | 256 B |
+| `enrollment.confirm.request` | engine→cp | `POST /v1/enrollments/confirm`. once the browser's reply checked out against the ceremony's secret; sig is Ed25519(M_confirm) over the owner and tenant that reply named | `device_code` `b64_32`; `decision` `"accept"` \| `"reject"`; `sig` `b64_64` | 4 KiB |
+| `enrollment.confirm.response` | cp→engine | `200 (accept; reject answers 204 with no body)`. the Machine was created; the engine takes it only if machine_id, key_version and owner are the ones the browser's reply named | `machine_id` `str16`; `key_version` `key_version`; `owner` `principal`; `continuity_token` `b64_32`; `permit_anchors` `anchors`; `account` string text 1..254 B | — |
+| `link.open.request` | browser→cp | `POST /v1/links (answers 204; 429 limit_reached)`. a browser that holds a roster shows a link token and opens its meeting point: rid is the token's public half, 16 random bytes; the other half is a secret the CP never sees. The CP keeps rid for the session's user for 10 minutes and relays, for that rid, one first message from whatever holds the token and one reply from this user's sessions; it keeps both in memory only. Everything in either message is authenticated or sealed with keys derived from the secret, so the CP can drop or delay them and nothing else. At most 4 open at once per user. enrol: the token is for a machine not enrolled yet, in an install line (POST /v1/links needs a recent sign-in then, 401 reauth_required): the machine's enrollment is filed under this user | `rid` `id16`; `enrol?` `true` | 256 B |
 | `link.hello.request` | engine→cp | `POST /v1/link/hello (answers 204; 404 not_found; 409 conflict); a browser: POST /v1/links/{rid}/hello (the same answers), with its session, which must be the user's who opened rid`. lem approve on a machine, given a token: the machine's first message; or a browser being added to an account's roster, given the link another of the account's browsers shows (kind browser: keys is its signing key and its box key, 65 bytes each, the box key all zero while it has none; sealed holds its name for itself). No credential: rid is one a browser opened (else the uniform not_found), and only the first hello for it is kept (a second is 409 conflict). keys is the machine's key, id and key version (E ‖ str16 machine_id ‖ u32 key_version); mac authenticates kind, keys and sealed under the token's secret; sealed holds the machine's own name for itself | `rid` `id16`; `kind` `"machine"` \| `"browser"`; `keys` string base64url 52..392 B; `mac` `b64_32`; `sealed` string base64url 38..512 B | 2 KiB |
-| `link.hello.response` | cp→browser | `GET /v1/links/{rid} → 200 (204 while no hello has come; 404 not_found)`. the browser that opened rid asks for the first message; only the user who opened it gets it, anyone else the uniform not_found. The browser checks mac with the token's secret before it reads anything else, and pins the machine's key from keys, never from anything the CP says of a machine | `kind` `"machine"` \| `"browser"`; `keys` string base64url 52..392 B; `mac` `b64_32`; `sealed` string base64url 38..512 B | — |
+| `link.hello.response` | cp→browser | `GET /v1/links/{rid} → 200 (204 while no hello has come; 404 not_found)`. the browser that opened rid asks for the first message; only the user who opened it gets it, anyone else the uniform not_found. A machine that showed its own link (enrollment.start.request, shown) opened rid itself: any signed-in user who has the link gets its first message until one of them claims rid (link.claim.request), and then only that user. The browser checks mac with the token's secret before it reads anything else, and pins the machine's key from keys, never from anything the CP says of a machine | `kind` `"machine"` \| `"browser"`; `keys` string base64url 51..392 B; `mac` `b64_32`; `sealed` string base64url 38..512 B | — |
+| `link.claim.request` | browser→cp | `POST /v1/links/{rid}/claim → 200 link.claim.response (401 reauth_required without a recent sign-in; 404 not_found; 409 conflict: another account claimed it, or the machine is enrolled)`. a browser checked a machine's first message and adds it: the CP files the machine's enrollment under this user in tenant_id, named alias, and fixes its machine id. For a line the user's own browser made, rid is already theirs; for a link a machine showed, the first claim takes it. The browser then names the id, key version, owner and tenant in its sealed reply, and the machine confirms exactly those | `tenant_id` `str16`; `alias` `label` | 512 B |
+| `link.claim.response` | cp→browser | `200`. the machine id and key version the machine is to take; alias is the name the CP gave it: alias, or when another machine of the account has that name, alias with a number | `machine_id` `str16`; `key_version` `key_version`; `alias` `label` | — |
 | `link.reply.request` | browser→cp | `POST /v1/links/{rid}/reply (answers 204; 404 not_found; 409 conflict)`. the browser's reply to a hello it verified, once: mac authenticates the hello's keys, the roster's root and head, the browser's own key name and sealed; sealed holds the browser's name for itself, its key name and the roster; to a browser, the roster has that browser added and sealed also holds the machines to trust, each with the key and name its own ceremony gave, and the origin suffix the replying browser pinned. 409 conflict before a hello or after a reply | `mac` `b64_32`; `sealed` string base64url 38..65536 B | 70000 B |
 | `link.reply.poll.request` | engine→cp | `POST /v1/link/reply → 200 link.reply.response (400 authorization_pending; 404 not_found); a browser asks with GET /v1/links/{rid}/reply → 200 link.reply.response (204 while there is none; 404 not_found), with its session`. the machine asks for the reply to its hello, once a second; no credential. The reply is given once, and rid is forgotten with it | `rid` `id16` | 256 B |
 | `link.reply.response` | cp→engine | `200`. the browser's reply, as it sent it. The machine opens sealed and checks mac with the token's secret; what its terminal then shows of the browser, and the roster it pins, come from this message alone | `mac` `b64_32`; `sealed` string base64url 38..65536 B | — |
@@ -238,7 +236,6 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `delegation` | string `^[A-Za-z0-9_-]{228,568}$` |
 | `discovered_listener` | {port: `port`, addr: `"127.0.0.1"` \\| `"::1"`, foreign: boolean, uid?: integer 0..4294967295, user?: `printable64`, process?: string `^[\x20-\x7e]{1,64}$`, title?: string text 1..120 B}. one port: addr is the address app.create would pin, by its own precedence less the connect; foreign when the listener is not the engine's user's, with uid and user when it is one other user (absent when several users listen); process, a process name only (no command line, arguments, environment or path), and title, the first <title> of the page its GET / answered, made plain (at most 80 characters): both only for the engine's user's own listeners and only when the engine could get them. title is text a local program chose: shown as text, never as markup or a link |
 | `family` | `"v4"` \\| `"v6"` |
-| `hints` | {hostname?: string text 1..64 B, os?: string `^[a-z0-9_.-]{1,32}$`, engine_version?: `printable64`} |
 | `https_url` | string `^https://[\x21-\x7e]{1,500}$` |
 | `ice_server` | {urls: array of string `^(stun\\|turn\\|turns):[\x21-\x7e]{1,250}$` (1..4), username?: string `^[\x21-\x7e]{1,256}$`, credential?: string `^[\x21-\x7e]{1,256}$`} |
 | `ice_servers` | array of `ice_server` (0..8). TURN credentials reach the resource frame, whose origin app script shares, so the CP mints them per connection and short-lived |
@@ -255,6 +252,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `origin` | string origin. serialized https origin |
 | `p256_pub` | string `^B[A-Za-z0-9_-]{85}[AEIMQUYcgkosw048]$`. an uncompressed P-256 public key, 0x04 ‖ X ‖ Y (65 bytes), in base64url |
 | `permit` | string `^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$` 0..16384 B. compact JWS |
+| `platform` | {os?: string `^[a-z0-9_.-]{1,32}$`, engine_version?: `printable64`}. what a machine being enrolled tells the CP of itself; its name is not here, it is sealed in the ceremony |
 | `port` | integer 1..65535 |
 | `principal` | {iss: `origin`, sub: `str16`, ten: `str16`} |
 | `printable64` | string `^[\x21-\x7e]{1,64}$` |
@@ -285,7 +283,6 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `u53` | integer 0..2^53−1 |
 | `ulid` | string `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`. 26-character ULID, canonical upper-case Crockford base32 |
 | `unix_ms` | integer 0..2^53−1. Unix time in milliseconds |
-| `user_code` | string `^[BCDFGHJKLMNPQRSTVWXZ]{8}$`. 8 characters from BCDFGHJKLMNPQRSTVWXZ, normalised (no dash) |
 | `workspace_cell` | {workspace: integer 0..19, parent?: integer 0..14, weight: integer 1000..10000, split?: `"row"` \\| `"column"`, pane?: `workspace_tab_id`}. one node of a workspace's split tree: with split a split (row: children left to right; column: top to bottom), with pane a leaf showing that pane, with neither the empty pane. workspace is the index of its workspace; parent the position of its parent among that workspace's cells, absent for the root; weight its share of its parent in ten-thousandths (the root's 10000) |
 | `workspace_item` | {id: `workspace_tab_id`, name?: string text 1..32 B}. one workspace of version 2: its own ID, made by the dashboard, and the name the user gave it, at most 32 UTF-8 bytes; unnamed, the dashboard labels it by its panes |
 | `workspace_pane` | one of {id: `workspace_tab_id`, machine_id: `machine_id`, kind: `"terminal"`, ref: `terminal_id`, share_id?: `share_id`} \\| {id: `workspace_tab_id`, machine_id: `machine_id`, kind: `"app"`, ref: `app_id`, share_id?: `share_id`}. one pane of version 2, a view of one resource: its own ID (a version-1 tab's, migrated), the resource, and share_id when it is another user's resource through a share. No names. A share_id grants nothing: a connection through it is authorised when it is asked for |
@@ -438,6 +435,35 @@ machine's terminal. `rid` names the meeting point at the CP (`link.*`), `s` neve
   lost every approved browser, needs a terminal, lists the browsers it drops and asks for the
   word `replace`.
 - Vectors: `protocol/device-v1-vectors.json`.
+
+## Adding a machine
+
+A machine is installed, enrolled and linked in one ceremony, the one above with the machine not
+enrolled yet. Either side makes `rid` and `s` and shows them; the person carries them to the other.
+
+- **From the dashboard**: the browser opens `rid` with `link.open.request` `enrol` and shows the
+  install line with the token appended; `install.sh` hands the token to `lem install` in the
+  environment. Keys as above.
+- **From the bare install line**: the installer makes `rid` and `s` and writes the link
+  `https://<cp>/add#k=<base64url(rid ‖ s)>` and a QR code of it to the controlling terminal only.
+  k_mac, k_enc = HKDF-SHA-256(s, salt rid, info `lem-link-v1 shown mac` | `lem-link-v1 shown enc`):
+  a secret made for one way in opens nothing in the other. The page moves the fragment out of the
+  address before anything else, so no request, log or `Referer` carries it.
+- **Machine → browser** (`enrollment.start.request`, relayed as `link.hello.response`): keys =
+  E[32] ‖ str16 "" ‖ u32 0, a machine not enrolled yet; sealed = `{hostname}`; mac as above. The
+  CP learns E, the platform and nothing of the name.
+- The browser checks mac, then `link.claim.request` has the CP file the enrollment under its
+  account and fix the machine id. **Browser → machine** (`link.reply.request`, read with
+  `enrollment.reply.request`): sealed = `{name, dk, roster, floors, enrol}`, enrol = `{machine_id,
+  key_version, owner, tenant}`; mac as above. Only a machine not enrolled takes enrol, and it
+  must.
+- The machine checks mac, signs `M_confirm` for the owner and tenant enrol names, takes the
+  confirmation only if its machine id, key version and owner are enrol's, and pins the roster.
+  Its terminal shows the browser's name and fingerprint from the reply, and the account as the
+  CP reports it (`enrollment.confirm.response` `account`); it asks nothing.
+- One answer per `rid` at each end: the CP keeps one first message and one reply for it, ten
+  minutes, and a second start with it is `conflict`. A machine already enrolled is never
+  enrolled again this way.
 
 ## The roster
 

@@ -67,13 +67,14 @@ type Clock interface {
 	Sleep(ctx context.Context, d time.Duration) error
 }
 
+// Enroll adds the machine to an account by the link ceremony: with token, a line's, else by a
+// link it shows at the terminal.
 type Enroller interface {
-	Enroll(ctx context.Context, cpOrigin string) error
+	Enroll(ctx context.Context, cpOrigin, token string) error
 }
 
-var ErrEnrollmentNeedsConsent = errors.New("enrollment needs a terminal, or both --expect-issuer and --expect-account")
-
-var ErrEnrollmentDeclined = errors.New("the approving account was not accepted on this machine")
+// Without a token the machine shows a link, which needs a terminal.
+var ErrEnrollmentNeedsTerminal = errors.New("enrollment shows a link, and there is no terminal to show it on")
 
 type RealClock struct{}
 

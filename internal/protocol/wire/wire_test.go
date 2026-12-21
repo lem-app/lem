@@ -334,22 +334,6 @@ func TestEncodeRefusesInvalid(t *testing.T) {
 	}
 }
 
-func TestUserCode(t *testing.T) {
-	for in, want := range map[string]string{"bcdf-ghjk": "BCDFGHJK", " BCDF GHJK ": "BCDFGHJK", "bcdfghjk": "BCDFGHJK"} {
-		if got, err := NormalizeUserCode(in); err != nil || got != want {
-			t.Errorf("%q: %q %v", in, got, err)
-		}
-	}
-	for _, in := range []string{"BCDFGHJ", "BCDFGHJKL", "BCDFGHJA", "BCDF\tGHJK", "BCDFGHJK", "BCDFGHJ1"} {
-		if _, err := NormalizeUserCode(in); err == nil {
-			t.Errorf("%q accepted", in)
-		}
-	}
-	if FormatUserCode("BCDFGHJK") != "BCDF-GHJK" {
-		t.Fatal("format")
-	}
-}
-
 // Sanitised, not refused: IdP names come from outside.
 func TestSanitizeText(t *testing.T) {
 	for in, want := range map[string]string{

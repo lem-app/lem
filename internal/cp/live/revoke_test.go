@@ -36,7 +36,7 @@ func TestMachineRevoke(t *testing.T) {
 	if code := s.CloseCode(wait); code != wire.CloseRevoked {
 		t.Fatalf("re-authentication with the revoked key: %d", code)
 	}
-	if r := w.m.A.StartWith(w.m.A.Pub); r.Status != http.StatusConflict {
+	if r := w.m.A.StartKey(w.m.A.Pub); r.Status != http.StatusConflict {
 		t.Fatalf("enrollment with the revoked key: %d %s", r.Status, r.Body)
 	}
 	ml := cptest.Body[wire.MachineListResponse](t, w.b.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response")

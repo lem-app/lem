@@ -15,8 +15,8 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/enroll"
-	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -35,78 +35,20 @@ func auditCount(t *testing.T, h *cptest.Harness, typ audit.Type) int {
 	return len(evs)
 }
 
-func TestGlobalCodeLockoutBySessionRotation(t *testing.T) {
-	h := cptest.New(t)
-	victim, vt, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	s := h.NewEngine("192.0.2.40").Start()
-	for i := 0; i < enroll.CodeFailuresGlobal/enroll.CodeFailuresPerUser; i++ {
-		m, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
-		for j := 0; j < enroll.CodeFailuresPerUser; j++ {
-			m.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BBBBBBBB"})
-		}
-	}
-	if r := victim.Approve(s.UserCode, vt, nil); r.Status != http.StatusNoContent {
-		t.Fatalf("victim refused: %d %s", r.Status, r.Body)
-	}
-}
-
-func TestCodeFailuresArePerUser(t *testing.T) {
-	h := cptest.New(t)
-	b, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
-	for i := 0; i < enroll.CodeFailuresPerUser; i++ {
-		b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BBBBBBBB"})
-	}
-	s := h.NewEngine("192.0.2.41").Start()
-	again, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
-	if r := again.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": s.UserCode}); r.Status != http.StatusTooManyRequests {
-		t.Fatalf("new session reset the count: %d", r.Status)
-	}
-}
-
-func TestGlobalCodeLimitAlertsAndSlows(t *testing.T) {
-	var slowed atomic.Int64
-	l := enroll.DefaultLimits
-	l.CodeFailuresGlobal = 20
-	h := cptest.New(t, withLimits(l, &slowed))
-	for i := 0; i < 3; i++ {
-		u := oidctest.User{Subject: fmt.Sprintf("guesser-%d", i), Email: fmt.Sprintf("g%d@example.test", i)}
-		h.IdP.AddUser(u)
-		g, _, _ := signedIn(t, h, "idp", u.Subject)
-		for j := 0; j < enroll.CodeFailuresPerUser; j++ {
-			g.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BBBBBBBB"})
-		}
-	}
-	if n := auditCount(t, h, audit.EnrollmentCodeFlood); n != 1 {
-		t.Fatalf("%d flood alerts", n)
-	}
-	if slowed.Load() == 0 {
-		t.Fatal("no slowdown")
-	}
-	victim, vt, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	before := slowed.Load()
-	s := h.NewEngine("192.0.2.42").Start()
-	if r := victim.Approve(s.UserCode, vt, nil); r.Status != http.StatusNoContent {
-		t.Fatalf("correct code refused: %d %s", r.Status, r.Body)
-	}
-	if slowed.Load() == before {
-		t.Fatal("the correct code was not slowed while over the limit")
-	}
-}
-
 func TestGlobalStartLockoutFromManyNets(t *testing.T) {
 	h := cptest.New(t)
 	for n := 0; n < enroll.StartsGlobalPerHour/enroll.StartsPerNetPerHour; n++ {
 		for i := 0; i < enroll.StartsPerNetPerHour; i++ {
-			h.NewEngine(fmt.Sprintf("2001:db8:0:%x::%x", n, i+1)).StartWith(make([]byte, 3))
+			h.NewEngine(fmt.Sprintf("2001:db8:0:%x::%x", n, i+1)).StartKey(make([]byte, 3))
 		}
 	}
-	if r := h.NewEngine("192.0.2.99").StartWith(mustKey(t)); r.Status != http.StatusCreated {
+	if r := h.NewEngine("192.0.2.99").StartKey(mustKey(t)); r.Status != http.StatusCreated {
 		t.Fatalf("honest start refused: %d %s", r.Status, r.Body)
 	}
-	if r := h.NewEngine("2001:db8:0:ffff::1").StartWith(mustKey(t)); r.Status != http.StatusTooManyRequests {
+	if r := h.NewEngine("2001:db8:0:ffff::1").StartKey(mustKey(t)); r.Status != http.StatusTooManyRequests {
 		t.Fatalf("the flooding /48: %d", r.Status)
 	}
-	if r := h.NewEngine("2001:db8:1:0::1").StartWith(mustKey(t)); r.Status != http.StatusCreated {
+	if r := h.NewEngine("2001:db8:1:0::1").StartKey(mustKey(t)); r.Status != http.StatusCreated {
 		t.Fatalf("another /48: %d", r.Status)
 	}
 }
@@ -117,13 +59,13 @@ func TestGlobalStartLimitAlertsAndSlows(t *testing.T) {
 	l.StartsGlobal = 5
 	h := cptest.New(t, withLimits(l, &slowed))
 	for i := 0; i < 20; i++ {
-		h.NewEngine(fmt.Sprintf("198.51.100.%d", i+1)).StartWith(make([]byte, 3))
+		h.NewEngine(fmt.Sprintf("198.51.100.%d", i+1)).StartKey(make([]byte, 3))
 	}
 	if n := auditCount(t, h, audit.EnrollmentStartFlood); n != 0 || slowed.Load() != 0 {
 		t.Fatalf("malformed starts counted globally: %d alerts, %d slowdowns", n, slowed.Load())
 	}
 	for i := 0; i < 8; i++ {
-		if r := h.NewEngine(fmt.Sprintf("203.0.113.%d", i+1)).StartWith(mustKey(t)); r.Status != http.StatusCreated {
+		if r := h.NewEngine(fmt.Sprintf("203.0.113.%d", i+1)).StartKey(mustKey(t)); r.Status != http.StatusCreated {
 			t.Fatalf("start %d refused: %d %s", i+1, r.Status, r.Body)
 		}
 	}
@@ -161,24 +103,24 @@ func TestUpgradeNeedsOrigin(t *testing.T) {
 func TestProxyHeaderIgnoredByDefault(t *testing.T) {
 	h := cptest.New(t, func(s *cptest.Setup) { s.Config.TrustProxyHeaders = false })
 	for i := 0; i < enroll.StartsPerNetPerHour; i++ {
-		h.NewEngine(fmt.Sprintf("198.51.100.%d", i+1)).StartWith(make([]byte, 3))
+		h.NewEngine(fmt.Sprintf("198.51.100.%d", i+1)).StartKey(make([]byte, 3))
 	}
-	if r := h.NewEngine("203.0.113.50").StartWith(mustKey(t)); r.Status != http.StatusTooManyRequests {
+	if r := h.NewEngine("203.0.113.50").StartKey(mustKey(t)); r.Status != http.StatusTooManyRequests {
 		t.Fatalf("a forged X-Real-IP escaped the per-address limit: %d", r.Status)
 	}
 }
 
-func TestHintGrammar(t *testing.T) {
+func TestPlatformGrammar(t *testing.T) {
 	h := cptest.New(t)
-	for i, hints := range []map[string]string{
-		{"hostname": "box\x1b[2J"}, {"hostname": strings.Repeat("a", 65)}, {"os": "linux\n"}, {"os": "Linux"},
-		{"engine_version": "1 0"}, {"platform": "linux"}, {"hostname": ""},
+	for i, platform := range []map[string]string{
+		{"os": "linux\n"}, {"os": "Linux"}, {"engine_version": "1 0"}, {"hostname": "box"},
 	} {
-		r := h.NewEngine(fmt.Sprintf("192.0.2.%d", 150+i)).Post("/v1/enrollments", map[string]any{
-			"device_pub": protocol.EncodeBase64URL(mustKey(t)), "hints": hints,
-		})
-		if r.Status != http.StatusBadRequest {
-			t.Errorf("hints %q: %d", hints, r.Status)
+		a := h.NewEngine(fmt.Sprintf("192.0.2.%d", 150+i))
+		rid, secret := cptest.NewRID()
+		body := a.StartBody(a.Ceremony(rid, secret, true), a.Pub)
+		body["platform"] = platform
+		if r := a.Post("/v1/enrollments", body); r.Status != http.StatusBadRequest {
+			t.Errorf("platform %q: %d", platform, r.Status)
 		}
 	}
 }
@@ -186,52 +128,29 @@ func TestHintGrammar(t *testing.T) {
 func TestAliasRule(t *testing.T) {
 	h := cptest.New(t)
 	b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	s := h.NewEngine("192.0.2.160").Start()
+	c := h.NewEngine("192.0.2.160").StartShown()
 	for _, alias := range []string{"a#b", "bell\x07", strings.Repeat("x", 65), "", "rtl\u202e", "c1\u0085", "zw\u200b"} {
-		if r := b.Approve(s.UserCode, tenant, map[string]string{"alias": alias}); r.Status != http.StatusBadRequest || r.Error() != "bad_request" {
+		if r := b.ClaimAs(c.RID, tenant, alias); r.Status != http.StatusBadRequest || r.Error() != "bad_request" {
 			t.Errorf("alias %q: %d %s", alias, r.Status, r.Body)
 		}
 	}
-	if r := b.Approve(s.UserCode, tenant, map[string]string{"alias": "Büro-Rechner"}); r.Status != http.StatusNoContent {
+	if r := b.ClaimAs(c.RID, tenant, "Büro-Rechner"); r.Status != http.StatusOK {
 		t.Fatalf("UTF-8 alias: %d %s", r.Status, r.Body)
 	}
 }
 
-func TestReplacementRecheckedAtConfirm(t *testing.T) {
+// The alias is the browser's choice; a second machine of one name gets a number, never a refusal.
+func TestAliasNumbered(t *testing.T) {
 	h := cptest.New(t)
-	b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
-	first := cptest.Enroll(t, b, h.NewEngine("192.0.2.170"), map[string]string{"alias": "nas"})
-	a := h.NewEngine("192.0.2.171")
-	s := a.Start()
-	if r := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": first.MachineID}); r.Status != http.StatusNoContent {
-		t.Fatalf("approve: %d %s", r.Status, r.Body)
-	}
-	ex := a.Approved(s.DeviceCode)
-	var alias string
-	if err := h.Core.DB.SQL().QueryRow(`SELECT alias FROM enrollments WHERE id = ?`, s.EnrollmentID).Scan(&alias); err != nil ||
-		ex.ReplacesMachineID != first.MachineID || alias != "nas" {
-		t.Fatalf("replacement recorded alias %q (%v), exchange %+v", alias, err, ex)
-	}
-	if _, err := h.Core.DB.SQL().Exec(`UPDATE machines SET status = 'revoked' WHERE id = ?`, first.MachineID); err != nil {
-		t.Fatal(err)
-	}
-	sig := cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, tenant, user)
-	if r := a.Confirm(s.DeviceCode, protocol.DecisionAccept, sig); r.Status != http.StatusConflict {
-		t.Fatalf("confirm onto a removed machine: %d %s", r.Status, r.Body)
-	}
-	if known, _ := h.Core.DB.KeyEverRecorded(context.Background(), a.Pub); known {
-		t.Fatal("the new key was recorded")
-	}
-}
-
-func TestLookupShowsTheNetwork(t *testing.T) {
-	h := cptest.New(t)
-	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	for ip, want := range map[string]string{"192.0.2.201": "192.0.2.0/24", "2001:db8:5:6::7": "2001:db8:5::/48"} {
-		s := h.NewEngine(ip).Start()
-		lk := cptest.Body[wire.EnrollmentLookupResponse](t, b.Lookup(s.UserCode), "enrollment.lookup.response")
-		if lk.StartNetwork != want {
-			t.Errorf("%s: %q", ip, lk.StartNetwork)
+	b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	for i, want := range []string{"box", "box 2", "box 3"} {
+		c := h.NewEngine(fmt.Sprintf("192.0.2.%d", 170+i)).StartShown()
+		cl := cptest.Body[wire.LinkClaimResponse](t, b.ClaimAs(c.RID, tenant, "box"), "link.claim.response")
+		if r := b.ReplyEnrol(c, devicetest.New(), protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: 1, Owner: b.Principal().User.ID, Tenant: tenant}); r.Status != http.StatusNoContent {
+			t.Fatalf("reply: %d", r.Status)
+		}
+		if _, r := c.Finish(t); r.Status != http.StatusOK || cl.Alias != want {
+			t.Fatalf("machine %d: %q (%d), want %q", i+1, cl.Alias, r.Status, want)
 		}
 	}
 }

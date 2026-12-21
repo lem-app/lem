@@ -22,7 +22,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
-	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -386,16 +385,9 @@ func TestApprovalOfADisallowedUserCannotBeConfirmed(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
-	_, tenant, _ := b.Me()
-	a := h.NewEngine("192.0.2.10")
-	s := a.Start()
-	if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
-		t.Fatalf("approve: %d %s", resp.Status, resp.Body)
-	}
-	ex := a.Approved(s.DeviceCode)
+	c := cptest.Claimed(t, b, h.NewEngine("192.0.2.10"), nil)
 	h.MustAdmin("disallow", "idp", h.IdP.Issuer(), cptest.Alice.Subject)
-	sig := cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.OwnerUserID)
-	if resp := a.Confirm(s.DeviceCode, protocol.DecisionAccept, sig); resp.Status == http.StatusOK || resp.Error() != "access_denied" {
+	if _, resp := c.Finish(t); resp.Status == http.StatusOK || resp.Error() != "access_denied" {
 		t.Fatalf("a disallowed approver's enrollment was confirmed: %d %s", resp.Status, resp.Body)
 	}
 	if n := h.MachineCount(); n != 0 {

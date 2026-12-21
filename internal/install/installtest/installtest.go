@@ -547,12 +547,15 @@ type Enroller struct {
 	m         *Machine
 	NeedsTerm bool
 	Origins   []string
+	Tokens    []string
 }
 
-func (e *Enroller) Enroll(_ context.Context, cp string) error {
+// Without a token the machine shows a link, and NeedsTerm says there is no terminal for it.
+func (e *Enroller) Enroll(_ context.Context, cp, token string) error {
 	e.Origins = append(e.Origins, cp)
-	if e.NeedsTerm {
-		return install.ErrEnrollmentNeedsConsent
+	e.Tokens = append(e.Tokens, token)
+	if e.NeedsTerm && token == "" {
+		return install.ErrEnrollmentNeedsTerminal
 	}
 	e.m.Enrolled(cp, 1)
 	return nil
