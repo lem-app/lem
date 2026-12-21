@@ -20,6 +20,8 @@ export const PINS_FILE = '/logs/device-pins.json';
 
 export interface Seed {
   jwk: { kty: string; crv: string; d: string; x: string; y: string };
+  /** The box key, an ECDH JWK of the same shape: every browser on a roster has one. */
+  box_jwk: { kty: string; crv: string; d: string; x: string; y: string };
   dk: string;
   fingerprint: string;
   root: string;
@@ -132,9 +134,15 @@ async function seedInPage({
     const privateKey = await crypto.subtle.importKey('jwk', { ...seed.jwk, ext: false }, ALG, false, ['sign']);
     const { kty, crv, x, y } = seed.jwk;
     const publicKey = await crypto.subtle.importKey('jwk', { kty, crv, x, y, ext: true }, ALG, true, ['verify']);
+    const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
+    const bj = seed.box_jwk;
+    const box = {
+      privateKey: await crypto.subtle.importKey('jwk', { ...bj, ext: false }, ECDH, false, ['deriveBits']),
+      publicKey: await crypto.subtle.importKey('jwk', { kty: bj.kty, crv: bj.crv, x: bj.x, y: bj.y, ext: true }, ECDH, true, []),
+    };
     rows.push({
       user,
-      value: { keys: { privateKey, publicKey }, entries: seed.entries, root: b64(seed.root), seq: seed.seq, head: b64(seed.head), suffix },
+      value: { keys: { privateKey, publicKey }, box, entries: seed.entries, root: b64(seed.root), seq: seed.seq, head: b64(seed.head), suffix },
     });
   }
   await new Promise<void>((resolve, reject) => {

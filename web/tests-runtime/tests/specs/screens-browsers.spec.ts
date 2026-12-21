@@ -3,12 +3,13 @@
 
 // Screenshots for design review, not a test: scripts/preview.sh screens-browsers. Three browsers
 // of one account linked as a person links them; then Settings, the notice another browser shows
-// at its next load, the confirm that names a browser, and a removed browser.
+// at its next load, the confirm that names a browser, each machine's answer to the removal (one
+// withheld), the removal still unconfirmed in Settings, and a removed browser.
 
-import type { Browser, Locator, Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, cpState, go, signIn } from '../lib/rt.ts';
-import { hookContext } from '../lib/term-hook.ts';
+import { BETA, addBrowser as add, browserAs, pinOwnMachines } from '../lib/browsers.ts';
+import { D, go, setGlobalHooks, signIn } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -31,37 +32,10 @@ async function shot(page: Page, name: string, show?: Locator) {
   }
 }
 
-async function browserAs(browser: Browser, userAgent: string): Promise<Page> {
-  const c = await browser.newContext({ userAgent, ignoreHTTPSErrors: true });
-  await hookContext(c);
-  const p = await c.newPage();
-  await signIn(p);
-  return p;
-}
-
-// The trusted page adds the joining one, as Settings' Add browser and a machine's Use another
-// browser do.
-async function add(trusted: Page, joining: Page, machine: string) {
-  await go(trusted, '/settings');
-  await trusted.getByRole('button', { name: 'Add browser' }).click();
-  const dialog = trusted.getByRole('dialog', { name: 'Add browser' });
-  const link = dialog.getByText(/^lem1_/);
-  await expect(link).toBeVisible();
-  const token = ((await link.textContent()) ?? '').trim();
-  await go(joining, `/machines/${machine}`);
-  await joining.getByRole('button', { name: 'Use another browser' }).first().click();
-  const join = joining.getByRole('dialog', { name: 'Use another browser' });
-  await join.getByLabel('Link').fill(token);
-  await join.getByRole('button', { name: 'Add this browser' }).click();
-  await expect(dialog.getByTestId('new-browser')).toBeVisible({ timeout: 30_000 });
-  await dialog.getByRole('button', { name: 'Add browser' }).click();
-  await dialog.getByRole('button', { name: 'Done' }).click();
-  await expect(join).toHaveCount(0, { timeout: 30_000 });
-}
-
 test('Browsers: Settings, a new browser at the next load, the confirm, a removed browser', async ({ page, browser }) => {
+  await pinOwnMachines(page);
   await signIn(page, 'u1', '/settings');
-  const machine = Object.keys((await cpState()).machine_keys)[0] ?? '';
+  const machine = 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA';
   const phone = await browserAs(browser, IPHONE);
   await add(page, phone, machine);
   const mac = await browserAs(browser, MAC);
@@ -81,8 +55,21 @@ test('Browsers: Settings, a new browser at the next load, the confirm, a removed
   await notice.getByRole('button', { name: 'Remove' }).click();
   await expect(phone.getByRole('alertdialog')).toBeVisible();
   await shot(phone, 'confirm');
-  await phone.getByRole('alertdialog').getByRole('button', { name: /^Remove / }).click();
-  await expect(phone.getByRole('alertdialog')).toHaveCount(0);
+  await setGlobalHooks([`roster-withhold:${BETA}`]);
+  try {
+    const dialog = phone.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: /^Remove / }).click();
+    await expect(dialog.getByText('Not reached yet', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(dialog.getByText('Confirmed', { exact: true })).toBeVisible();
+    await shot(phone, 'removal-machines');
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await go(phone, '/settings');
+    const pending = phone.getByTestId('removal-pending');
+    await expect(pending).toBeVisible({ timeout: 30_000 });
+    await shot(phone, 'removal-pending', pending);
+  } finally {
+    await setGlobalHooks([]);
+  }
 
   // The Mac, removed: at its next load it says so.
   await mac.goto(`${D}/machines`);

@@ -207,6 +207,7 @@ globalThis.rtWire = (kind, text) => {
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
 const rosters = new Map(); // user -> { version, entries }
+const rosterAcks = new Map(); // machine -> the machine's latest roster.ack, as the CP stores it
 // The link ceremony's meeting points, by rid: in memory, as the CP keeps them.
 // { owner: user key or null for a machine's own link, enrol, shown, hello, reply, claimedBy, machine, expires }
 const links = new Map();
@@ -524,7 +525,10 @@ function createConnection(res, s, text, via = 'dashboard') {
 async function roster(req, res, s) {
     const cur = rosters.get(s.user) ?? { version: 0, entries: [] };
     const body = () => ({ version: cur.version, ...(cur.entries.length > 0 ? { entries: cur.entries } : {}) });
-    if (req.method === 'GET') return json(res, 200, 'roster.response', body());
+    if (req.method === 'GET') {
+        const acks = [...rosterAcks].filter(([m]) => MACHINES[m]?.owner === s.user).map(([, a]) => a);
+        return json(res, 200, 'roster.response', { ...body(), ...(acks.length > 0 ? { acks } : {}) });
+    }
     const text = await readBody(req, 196608);
     validateText(SCHEMA, 'http', 'roster.put.request', text);
     const put = parseStrictJSON(text);
@@ -663,6 +667,7 @@ function signalingSocket(s, ws) {
         log.signaling_in.push({ at: now(), user: s.user, type, cid: msg.cid ?? null, code: msg.code ?? null });
         if (type === 'heartbeat') return;
         if (type === 'connection.restart') return restartConnection(s, ws, msg.cid);
+        if (type === 'roster.deliver') return deliverRoster(s, msg.machine_id);
         const c = conns.get(msg.cid);
         if (!c || c.session !== s || s.revoked) return;
         if (type === 'connection.open') {
@@ -676,6 +681,15 @@ function signalingSocket(s, ws) {
             log.client_errors.push({ at: now(), cid: c.cid, code: msg.code });
         }
     };
+}
+
+// As the CP: the account's stored roster to one of its machines. Global hook
+// roster-withhold:<machine> drops it, as a control plane hiding a removal would.
+function deliverRoster(s, machine) {
+    const entries = rosters.get(s.user)?.entries ?? [];
+    if (MACHINES[machine]?.owner !== s.user || entries.length === 0) return;
+    if (globalHooks.has(`roster-withhold:${machine}`)) return;
+    toHost(machine, { v: 9, type: 'roster.deliver', rc: entries });
 }
 
 // The CP also checks the tab; the fake has one page per session. Refusals are
@@ -709,6 +723,13 @@ function hostSocket(machine, ws) {
         const msg = parseStrictJSON(text);
         if (type === 'hello') {
             hostProto[machine] = msg.proto;
+            return;
+        }
+        if (type === 'roster.ack') {
+            // Kept for the owner and relayed to the owner's pages as it came: the pages verify it.
+            const ack = { machine_id: machine, rs: msg.rs, rh: msg.rh, kv: msg.kv, sig: msg.sig };
+            rosterAcks.set(machine, ack);
+            for (const s of sessions.values()) if (s.user === MACHINES[machine]?.owner) toSession(s, { type: 'roster.ack', ...ack });
             return;
         }
         const c = conns.get(msg.cid);
@@ -911,6 +932,7 @@ async function testApi(req, res, url) {
     }
     if (url.pathname === '/__rt/workspaces/reset' && req.method === 'POST') {
         rosters.clear();
+        rosterAcks.clear();
         workspaces.clear();
         return send(res, 204, '');
     }

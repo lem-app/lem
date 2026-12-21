@@ -147,6 +147,8 @@ func (c *control) handle(msg map[string]any) {
 		if s := c.get(cid); s != nil {
 			s.remoteICE(str(msg, "candidate"))
 		}
+	case "roster.deliver":
+		c.ackRoster(msg)
 	case "policy.revoke":
 		ids, _ := msg["permit_ids"].([]any)
 		for _, id := range ids {
@@ -655,4 +657,30 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		termOpened(s, id, res)
 		s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
 	}
+}
+
+// As the engine answers a delivered roster: the head of the chain, signed by this machine's key.
+// The fake holds no roster of its own, so the head is the delivered chain's, verified as a chain.
+func (c *control) ackRoster(msg map[string]any) {
+	list, _ := msg["rc"].([]any)
+	raws := make([]json.RawMessage, 0, len(list))
+	for _, e := range list {
+		s, _ := e.(string)
+		raws = append(raws, json.RawMessage(s))
+	}
+	chain, err := protocol.ParseRoster(raws)
+	if err != nil {
+		return
+	}
+	head, err := protocol.VerifyRoster(chain)
+	if err != nil {
+		return
+	}
+	m, err := protocol.RosterAckMessage(c.m.id, 1, head)
+	if err != nil {
+		return
+	}
+	c.send(map[string]any{"v": 9, "type": "roster.ack", "rs": head.Seq,
+		"rh": base64.RawURLEncoding.EncodeToString(head.Hash[:]), "kv": 1,
+		"sig": base64.RawURLEncoding.EncodeToString(ed25519.Sign(c.m.priv, m))})
 }
