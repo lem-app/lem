@@ -161,13 +161,3 @@ export function CommandBox({
     </div>
   );
 }
-
-// The system openssl cannot verify the signature, hence Homebrew's minisign.
-export function MacNote() {
-  return (
-    <p className="text-xs text-muted-foreground">
-      On a Mac (Apple silicon, macOS 15 or later), first run{' '}
-      <code className="whitespace-nowrap font-mono text-[13px]">brew install tmux minisign</code>.
-    </p>
-  );
-}

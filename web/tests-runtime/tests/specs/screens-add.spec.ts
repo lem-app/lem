@@ -58,3 +58,16 @@ for (const w of WIDTHS) {
     await snap(page, `add-page-added-${w}`);
   });
 }
+
+// A machine named as one the account has: its key fingerprint shows beside the name.
+test('the /add page, a name the account has, at 1280', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: height(1280) });
+  const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const k = await linkKeys(rid, secret, true);
+  await plant(rid, true, await machineHello(k, rid, enrollingKeys(), 'alpha'));
+  await signIn(page, 'u1', '/machines');
+  await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
+  await expect(page.getByTestId('add-fingerprint')).toBeVisible();
+  await snap(page, 'add-page-samename-1280');
+});

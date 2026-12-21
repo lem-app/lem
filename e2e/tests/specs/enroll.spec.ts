@@ -26,7 +26,7 @@ test('the machines are added: a by the link it shows, b and c by the dashboard l
   const addedBy = (m: 'a' | 'b' | 'c') =>
     expect.poll(() => log(`${m}-enroll.log`), { timeout: 60_000 }).toMatch(
       new RegExp(
-        `Added to Lem by ${esc(name)} \\(${fp}\\), account alice@lem\\.test\\.[\\s\\S]*Not you\\? Take this machine back at once: lem uninstall --purge-state`,
+        `Added to Lem by ${esc(name)} \\(${fp}\\), account alice@lem\\.test, as the service reports it\\.[\\s\\S]*Not you\\? Take this machine back at once: lem uninstall --purge-state`,
       ),
     );
 

@@ -15,10 +15,10 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
-import { useEnrolFlow } from '@/components/dialogs/AddMachineDialog';
+import { useEnrolFlow, useSameName } from '@/components/dialogs/AddMachineDialog';
 import { Button } from '@/components/ui/button';
 import { Alert, Card } from '@/components/ui/card';
-import { ENROL_TEXT, LINK_TEXT, type EnrolFlow } from '@/device/link';
+import { ENROL_TEXT, LINK_TEXT, type EnrolFlow, type EnrolState } from '@/device/link';
 import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
@@ -29,6 +29,17 @@ export const ADD_TEXT = {
   expired: 'This link expired or was used. Run lem enroll on the machine for a new one.',
   bad: `${ENROL_TEXT.bad} Run lem enroll on the machine for a new link.`,
 } as const;
+
+// Where the link is done with, added or not: it opens nothing more, so the tab keeps no secret.
+const DONE: ReadonlySet<EnrolState['s']> = new Set([
+  'added',
+  'claimed',
+  'expired',
+  'bad',
+  'refused',
+  'failed',
+  'unlinked',
+]);
 
 export function AddPage() {
   const { workspace, session } = useLem();
@@ -67,10 +78,10 @@ function AddLink({
   const reload = useRef(inv.reload);
   reload.current = inv.reload;
   const s = state.s;
+  const asked = state.s === 'confirm' || state.s === 'adding';
+  const sameName = useSameName(workspace.device ?? null, asked ? state.hostname : null);
   useEffect(() => {
-    // Done with, either way: the link opens nothing more.
-    if (s === 'added' || s === 'claimed' || s === 'expired' || s === 'bad' || s === 'refused')
-      forgetAddLink(tabStorage());
+    if (DONE.has(s)) forgetAddLink(tabStorage());
     if (s === 'added') void reload.current();
     // The sign-in is too old to add a machine: renewed, and the person adds it on coming back.
     if (s === 'reauth') location.assign(stepUpUrl(ADD_PATH));
@@ -109,8 +120,13 @@ function AddLink({
         <Frame>
           <MachineMark />
           <h1 className="text-xl font-semibold tracking-tight text-balance break-words">
-            Add <span className="font-mono">{state.hostname}</span> to {account}?
+            Add <bdi className="font-mono">{state.hostname}</bdi> to <bdi>{account}</bdi>?
           </h1>
+          {sameName && (
+            <p className="-mt-2 font-mono text-sm text-muted-foreground" data-testid="add-fingerprint">
+              {state.fingerprint}
+            </p>
+          )}
           <Button size="lg" className="w-full" disabled={state.s !== 'confirm'} onClick={add}>
             {state.s === 'confirm' ? (
               <PlusIcon aria-hidden="true" />
@@ -126,7 +142,7 @@ function AddLink({
         <Frame>
           <MachineMark done />
           <h1 className="text-xl font-semibold tracking-tight break-words">
-            Added <span className="font-mono">{state.hostname}</span>
+            Added <bdi className="font-mono">{state.hostname}</bdi>
           </h1>
           <Button size="lg" className="w-full" onClick={() => navigate(machinePath(state.machineId))}>
             Open machine
@@ -145,7 +161,9 @@ function AddLink({
     case 'claimed':
       return (
         <Frame>
-          <Alert role="status">{`${state.hostname} was already added to Lem.`}</Alert>
+          <Alert role="status">
+            <bdi>{state.hostname}</bdi> was already added to Lem.
+          </Alert>
         </Frame>
       );
     case 'expired':
@@ -166,7 +184,7 @@ function AddLink({
           <Alert variant="destructive">
             <p>{LINK_TEXT.taken}</p>
             <p>
-              {state.hostname}: <span className="font-mono">{state.fingerprint}</span>
+              <bdi>{state.hostname}</bdi>: <span className="font-mono">{state.fingerprint}</span>
             </p>
           </Alert>
         </Frame>

@@ -48,13 +48,16 @@ function keep() {
   );
   sessionStorage.setItem(`lem-pending-open:${SHR}`, String(Date.now()));
   sessionStorage.setItem('lem-invitation', TOKEN);
+  sessionStorage.setItem('lem.add', ADD);
 }
 const kept = () => ({
   draft: sessionStorage.getItem('lem-share-draft'),
   marker: sessionStorage.getItem(`lem-pending-open:${SHR}`),
   invitation: sessionStorage.getItem('lem-invitation'),
+  add: sessionStorage.getItem('lem.add'),
 });
-const NONE = { draft: null, marker: null, invitation: null };
+const NONE = { draft: null, marker: null, invitation: null, add: null };
+const ADD = 'A'.repeat(43);
 
 class FakeSocket extends EventTarget {
   readyState = 0;
@@ -102,7 +105,24 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
     serve(async () => problem(401, 'unauthenticated'));
     render(<App cfg={CFG} invitationCaptured />);
     await waitFor(() => expect(kept().draft).toBeNull());
-    expect(kept()).toEqual({ draft: null, marker: null, invitation: TOKEN });
+    expect(kept()).toEqual({ draft: null, marker: null, invitation: TOKEN, add: null });
+  });
+
+  it('no session, the add page opened with its link: that link stays (the person signs in for it)', async () => {
+    keep();
+    history.replaceState(null, '', '/add');
+    serve(async () => problem(401, 'unauthenticated'));
+    render(<App cfg={CFG} addCaptured />);
+    await waitFor(() => expect(kept().draft).toBeNull());
+    expect(kept()).toEqual({ draft: null, marker: null, invitation: null, add: ADD });
+  });
+
+  it('no session, the add page opened bare: a link kept from before goes', async () => {
+    keep();
+    history.replaceState(null, '', '/add');
+    serve(async () => problem(401, 'unauthenticated'));
+    render(<App cfg={CFG} />);
+    await waitFor(() => expect(kept()).toEqual(NONE));
   });
 
   it('no session, the invitation page opened bare: a token kept from before goes, and none is shown', async () => {

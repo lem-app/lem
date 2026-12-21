@@ -2,16 +2,21 @@
 // Copyright (c) 2025 Lem
 
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { decodeBase64Url, encodeBase64Url, encodeStr16 } from '@lem/runtime/lem-protocol.js';
+import {
+  decodeBase64Url,
+  encodeBase64Url,
+  encodeStr16,
+  humanFingerprint,
+} from '@lem/runtime/lem-protocol.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
-import type { LinkHello } from '@/api/types';
+import type { LinkHello, MachineSummary } from '@/api/types';
 import { ascii, concat, sha256 } from '@/device/codec';
 import { Device } from '@/device/device';
 import { linkKeys, seal } from '@/device/link';
 import { MemoryDeviceStore } from '@/device/store';
 import { machineReadsEnrolReply, must } from '@/test-device';
-import { fakeWorkspace, OpenDialog, renderSignedIn } from '@/test-utils';
+import { fakeWorkspace, machine, OpenDialog, renderSignedIn } from '@/test-utils';
 
 afterEach(() => {
   cleanup();
@@ -20,6 +25,7 @@ afterEach(() => {
 
 const INSTALL = 'curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://app.lem.test';
 const NOT_ENROLLED = Uint8Array.of(0, 0, 0, 0, 0, 0);
+const NEW = 'm_01JZ0000000000000000000000';
 const ENROLLED = concat([encodeStr16('m_old'), Uint8Array.of(0, 0, 0, 1)]);
 
 function tokenOf(line: string): { rid: Uint8Array; secret: Uint8Array } {
@@ -52,25 +58,30 @@ async function machineHello(line: string, tail: Uint8Array, breakMac = false) {
   return { hello, pub, keys, k, rid };
 }
 
-function setup() {
+function setup(opts: { pinned?: [string, string]; listed?: MachineSummary[] } = {}) {
   const store = new MemoryDeviceStore();
+  if (opts.pinned !== undefined) {
+    const [id, hostname] = opts.pinned;
+    const m = new Map([[id, { pub: encodeBase64Url(new Uint8Array(32).fill(1)), key_version: 1, hostname }]]);
+    store.pinned.set('u_1', m);
+  }
   const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
   let hello: LinkHello | null = null;
   const order: string[] = [];
   const replies: { mac: string; sealed: string }[] = [];
   const claimLink = vi.fn(async (_rid: string, tenant: string, alias: string) => {
     order.push(`claim:${tenant}:${alias}`);
-    return { machine_id: 'm_new', key_version: 2, alias };
+    return { machine_id: NEW, key_version: 1, alias };
   });
   const api: Partial<Api> = {
-    machines: vi.fn(async () => ({ machines: [] })),
+    machines: vi.fn(async () => ({ machines: opts.listed ?? [] })),
     openLink: vi.fn(async () => {
       order.push('open');
     }),
     linkHello: vi.fn(async () => hello),
     claimLink,
     replyLink: vi.fn(async (_rid: string, mac: string, sealed: string) => {
-      order.push(`reply:${(await device.pin('m_new')) === null ? 'unpinned' : 'pinned'}`);
+      order.push(`reply:${(await device.pin(NEW)) === null ? 'unpinned' : 'pinned'}`);
       replies.push({ mac, sealed });
     }),
   };
@@ -110,9 +121,9 @@ describe('AddMachineDialog', () => {
     expect(await screen.findByText('Added to your machines', undefined, { timeout: 4000 })).toBeTruthy();
     expect(screen.getByText('build-box')).toBeTruthy();
     expect(t.order).toEqual(['open', 'claim:t_1:build-box', 'reply:pinned']);
-    expect(await t.device.pin('m_new')).toEqual({
+    expect(await t.device.pin(NEW)).toEqual({
       pub: encodeBase64Url(m.pub),
-      key_version: 2,
+      key_version: 1,
       hostname: 'build-box',
     });
     const reply = must(t.replies[0]);
@@ -121,8 +132,40 @@ describe('AddMachineDialog', () => {
       sealed: decodeBase64Url(reply.sealed),
     });
     // Owner and tenant from the session; id and key version from the claim.
-    expect(read?.enrol).toEqual({ machine_id: 'm_new', key_version: 2, owner: 'u_1', tenant: 't_1' });
+    expect(read?.enrol).toEqual({ machine_id: NEW, key_version: 1, owner: 'u_1', tenant: 't_1' });
     expect(screen.getByRole('button', { name: 'Open machine' })).toBeTruthy();
+    // No other machine goes by its name: no fingerprint to tell them apart.
+    expect(screen.queryByTestId('added-fingerprint')).toBeNull();
+  });
+
+  it('a control carries a label only: nothing is said under the line', async () => {
+    setup();
+    await screen.findByText(/lem1_/);
+    expect(screen.queryByText(/brew install|On a Mac/)).toBeNull();
+  });
+
+  it('a machine named as one this browser has pinned is shown with its key fingerprint', async () => {
+    const t = setup({ pinned: ['m_01JY0000000000000000000000', 'Build-Box'] });
+    const line = (await screen.findByText(/lem1_/)).textContent ?? '';
+    const m = await machineHello(line, NOT_ENROLLED);
+    t.answer(m.hello);
+    expect(await screen.findByText('Added to your machines', undefined, { timeout: 4000 })).toBeTruthy();
+    const fp = await screen.findByTestId('added-fingerprint');
+    expect(fp.textContent).toBe(await humanFingerprint(m.pub));
+    // The name is isolated from the text around it.
+    expect(screen.getByText('build-box').tagName).toBe('BDI');
+  });
+
+  it('a machine named as one in the account’s list is shown with its key fingerprint', async () => {
+    const t = setup({
+      pinned: ['m_01JY0000000000000000000000', 'db'],
+      listed: [machine('m_01JX0000000000000000000000', 'build-box')],
+    });
+    const line = (await screen.findByText(/lem1_/)).textContent ?? '';
+    const m = await machineHello(line, NOT_ENROLLED);
+    t.answer(m.hello);
+    const fp = await screen.findByTestId('added-fingerprint', undefined, { timeout: 4000 });
+    expect(fp.textContent).toBe(await humanFingerprint(m.pub));
   });
 
   const refused: [string, (line: string) => ReturnType<typeof machineHello>][] = [

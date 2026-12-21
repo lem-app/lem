@@ -17,16 +17,21 @@ export function captureAddLink(
   loc: Pick<Location, 'pathname' | 'hash'>,
   hist: Pick<History, 'replaceState'>,
   store: Pick<Storage, 'setItem'> | null,
-): void {
-  if (loc.pathname !== ADD_PATH || loc.hash === '') return;
+): boolean {
+  if (loc.pathname !== ADD_PATH || loc.hash === '') return false;
   const m = /^#k=(.*)$/.exec(loc.hash);
+  let kept = false;
   try {
-    if (m?.[1] !== undefined && VALUE_RE.test(m[1])) store?.setItem(KEY, m[1]);
+    if (m?.[1] !== undefined && VALUE_RE.test(m[1])) {
+      store?.setItem(KEY, m[1]);
+      kept = store !== null;
+    }
   } catch {
     // No storage: the page asks for the link again.
   }
   // Whatever the fragment held, it leaves the address.
   hist.replaceState(null, '', ADD_PATH);
+  return kept;
 }
 
 export function addLink(

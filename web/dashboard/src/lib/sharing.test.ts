@@ -291,18 +291,26 @@ describe('what a tab keeps', () => {
       sessionStorage.setItem('lem-share-draft', '{}');
       sessionStorage.setItem('lem-invitation', TOKEN);
       sessionStorage.setItem(`lem-pending-open:${SHR}`, '1');
+      sessionStorage.setItem('lem.add', 'k');
       sessionStorage.setItem('other', 'x');
     };
     kept();
     forgetOnSignOut(sessionStorage, false);
     expect(sessionStorage.getItem('lem-share-draft')).toBeNull();
     expect(sessionStorage.getItem('lem-invitation')).toBeNull();
+    // A machine's link secret is not left for whoever signs in next in this tab.
+    expect(sessionStorage.getItem('lem.add')).toBeNull();
     expect(sessionStorage.getItem(`lem-pending-open:${SHR}`)).toBeNull();
     expect(sessionStorage.getItem('other')).toBe('x');
     kept();
     forgetOnSignOut(sessionStorage, true);
     expect(sessionStorage.getItem('lem-share-draft')).toBeNull();
     expect(sessionStorage.getItem('lem-invitation')).toBe(TOKEN);
+    expect(sessionStorage.getItem('lem.add')).toBeNull();
+    kept();
+    // The link this load brought, on its page, waits for the sign-in.
+    forgetOnSignOut(sessionStorage, false, true);
+    expect(sessionStorage.getItem('lem.add')).toBe('k');
     sessionStorage.clear();
   });
 

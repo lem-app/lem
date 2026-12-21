@@ -294,9 +294,11 @@ function Splash({ children }: { children: ReactNode }) {
 export function App({
   cfg,
   invitationCaptured = false,
+  addCaptured = false,
 }: {
   cfg: DashboardConfig;
   invitationCaptured?: boolean;
+  addCaptured?: boolean;
 }) {
   const api = useMemo(() => new HttpApi(), []);
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
@@ -374,10 +376,13 @@ export function App({
       }
       const session = await api.me();
       if (session === null) {
-        // An invitation's token stays only if this load brought it, on its page: one kept from
-        // before
-        // may be someone else's.
-        forgetOnSignOut(tabStorage(), invitationCaptured && location.pathname === INVITATION_PATH);
+        // An invitation's token or a machine's link stays only if this load brought it, on its
+        // page: one kept from before may be someone else's.
+        forgetOnSignOut(
+          tabStorage(),
+          invitationCaptured && location.pathname === INVITATION_PATH,
+          addCaptured && location.pathname === ADD_PATH,
+        );
         if (live) setBoot({ state: 'signed-out' });
         clearInBackground();
         return;
@@ -479,7 +484,7 @@ export function App({
       document.removeEventListener('resume', resume);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [api, cfg, deps, invitationCaptured]);
+  }, [api, cfg, deps, invitationCaptured, addCaptured]);
 
   // Signed out, however it came about: this browser keeps no push subscription for Lem.
   const out = boot.state === 'signed-out';

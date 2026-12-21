@@ -839,6 +839,14 @@ describe('adding a machine not enrolled yet', () => {
   const E = L.enrolling_machine;
   const owner = { user: 'u_1', tenant: 't_1' };
   const enrollingKeys = fromHex(E.keys_hex);
+  // An id of the control plane's shape.
+  const NEW = 'm_01JZ0000000000000000000000';
+  const shownHello = (): LinkHello => ({
+    kind: 'machine',
+    keys: b64(E.keys_hex),
+    mac: b64(E.hello_mac_hex),
+    sealed: b64(E.hello_sealed_hex),
+  });
 
   // The machine's hello under a token's keys (the install line), over keys of the test's.
   async function tokenHello(keys: Uint8Array, hostname = 'build-box'): Promise<LinkHello> {
@@ -861,7 +869,12 @@ describe('adding a machine not enrolled yet', () => {
 
   function harness(
     hello: LinkHello | null,
-    opts: { claim?: ProblemError; open?: ProblemError; machines?: { status: string }[] } = {},
+    opts: {
+      claim?: ProblemError;
+      claimed?: { machine_id: string; key_version: number };
+      open?: ProblemError;
+      machines?: { status: string }[];
+    } = {},
   ) {
     const store = new MemoryDeviceStore();
     const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
@@ -883,10 +896,10 @@ describe('adding a machine not enrolled yet', () => {
         calls.push('claim');
         if (opts.claim !== undefined) throw opts.claim;
         claims.push({ rid: r, tenant, alias });
-        return { machine_id: 'm_new', key_version: 3, alias };
+        return { machine_id: NEW, key_version: 1, ...opts.claimed, alias };
       },
       replyLink: async (_r, mac, sealed) => {
-        calls.push(`reply:${(await device.pin('m_new')) === null ? 'unpinned' : 'pinned'}`);
+        calls.push(`reply:${(await device.pin(NEW)) === null ? 'unpinned' : 'pinned'}`);
         replies.push({ mac, sealed });
       },
       machines: async () => ({ machines: opts.machines ?? [] }),
@@ -912,13 +925,18 @@ describe('adding a machine not enrolled yet', () => {
     await h.settled('added');
     expect(shown).toEqual([`curl -fsSL https://lem.gg/install.sh | sh -s -- ${L.token}`]);
     expect(h.opened).toEqual([{ rid: encodeBase64Url(rid), enrol: true }]);
-    expect(h.flow.snapshot).toEqual({ s: 'added', hostname: 'build-box', machineId: 'm_new' });
+    expect(h.flow.snapshot).toEqual({
+      s: 'added',
+      hostname: 'build-box',
+      fingerprint: await humanFingerprint(enrollingKeys.slice(0, 32)),
+      machineId: NEW,
+    });
     expect(h.calls).toEqual(['open', 'hello', 'claim', 'reply:pinned']);
     expect(h.claims).toEqual([{ rid: encodeBase64Url(rid), tenant: 't_1', alias: 'build-box' }]);
     // The key from the hello, the id and version the control plane fixed.
-    expect(await h.device.pin('m_new')).toEqual({
+    expect(await h.device.pin(NEW)).toEqual({
       pub: encodeBase64Url(enrollingKeys.slice(0, 32)),
-      key_version: 3,
+      key_version: 1,
       hostname: 'build-box',
     });
     const reply = must(h.replies[0]);
@@ -926,7 +944,7 @@ describe('adding a machine not enrolled yet', () => {
       mac: decodeBase64Url(reply.mac),
       sealed: decodeBase64Url(reply.sealed),
     });
-    expect(read?.enrol).toEqual({ machine_id: 'm_new', key_version: 3, owner: 'u_1', tenant: 't_1' });
+    expect(read?.enrol).toEqual({ machine_id: NEW, key_version: 1, owner: 'u_1', tenant: 't_1' });
     expect(read?.dk).toBe(encodeBase64Url((await h.device.identity()).dk));
   });
 
@@ -934,7 +952,8 @@ describe('adding a machine not enrolled yet', () => {
     expect(enrolCommand('curl -fsSL https://x/install.sh | sh -s -- --cp https://cp', 'lem1_t')).toBe(
       'curl -fsSL https://x/install.sh | sh -s -- --cp https://cp lem1_t',
     );
-    expect(enrolCommand(null, 'lem1_t')).toBe('lem enroll lem1_t');
+    // Never an argument, where the machine's process list would show it.
+    expect(enrolCommand(null, 'lem1_t')).toBe('LEM_TOKEN=lem1_t lem enroll');
   });
 
   it("the machine's name, as a label takes it", () => {
@@ -990,7 +1009,11 @@ describe('adding a machine not enrolled yet', () => {
     });
     await h.flow.open(rid, secret);
     await h.settled('confirm');
-    expect(h.flow.snapshot).toEqual({ s: 'confirm', hostname: 'build-box' });
+    expect(h.flow.snapshot).toEqual({
+      s: 'confirm',
+      hostname: 'build-box',
+      fingerprint: await humanFingerprint(enrollingKeys.slice(0, 32)),
+    });
     expect(h.calls).toEqual(['hello']);
     await h.flow.add();
     await h.settled('added');
@@ -1000,7 +1023,7 @@ describe('adding a machine not enrolled yet', () => {
       mac: decodeBase64Url(reply.mac),
       sealed: decodeBase64Url(reply.sealed),
     });
-    expect(read?.enrol).toEqual({ machine_id: 'm_new', key_version: 3, owner: 'u_1', tenant: 't_1' });
+    expect(read?.enrol).toEqual({ machine_id: NEW, key_version: 1, owner: 'u_1', tenant: 't_1' });
   });
 
   it('a shown link whose hello was made under a token: refused, nothing claimed', async () => {
@@ -1009,6 +1032,45 @@ describe('adding a machine not enrolled yet', () => {
     await h.settled('bad');
     expect(h.calls).toEqual(['hello']);
   });
+
+  // The control plane picks the id and key version; it could name a machine this browser trusts, so
+  // the new key would replace that machine's, or a version a new machine cannot have.
+  const pinnedBefore = { pub: encodeBase64Url(new Uint8Array(32).fill(9)), key_version: 1, hostname: 'db' };
+  const badClaims: [string, { machine_id: string; key_version: number }, boolean][] = [
+    ['key version 2', { machine_id: NEW, key_version: 2 }, false],
+    ['key version 0', { machine_id: NEW, key_version: 0 }, false],
+    ['an id of no id shape', { machine_id: 'm_new', key_version: 1 }, false],
+    ['the id of a machine this browser has pinned', { machine_id: NEW, key_version: 1 }, true],
+  ];
+  for (const [what, claimed, pinFirst] of badClaims) {
+    it(`a claim that names ${what}: bad, no pin changed, nothing sent`, async () => {
+      const h = harness(shownHello(), { claimed });
+      if (pinFirst) await h.device.setPin(NEW, pinnedBefore);
+      await h.flow.open(rid, secret);
+      await h.settled('confirm');
+      await h.flow.add();
+      await h.settled('bad', 'added', 'failed');
+      expect(h.flow.snapshot).toEqual({ s: 'bad' });
+      expect([...h.store.pinned.values()].flatMap((m) => [...m])).toEqual(
+        pinFirst ? [[NEW, pinnedBefore]] : [],
+      );
+      expect(h.replies).toHaveLength(0);
+      expect(h.calls).toEqual(['hello', 'claim']);
+    });
+  }
+
+  for (const [what, name] of [
+    ['a right-to-left override', 'evil\u202excod.exe'],
+    ['a left-to-right isolate', 'prod\u2066-box'],
+  ] as const) {
+    it(`a hostname with ${what}: bad, nothing claimed`, async () => {
+      const h = harness(await tokenHello(enrollingKeys, name));
+      await h.flow.start(null);
+      await h.settled('bad');
+      expect(h.calls).toEqual(['open', 'hello']);
+      expect(h.store.pinned.size).toBe(0);
+    });
+  }
 
   const claimRefusals: [ProblemError, EnrolState][] = [
     [problem(409, 'conflict'), { s: 'claimed', hostname: 'build-box' }],

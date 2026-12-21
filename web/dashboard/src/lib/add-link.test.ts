@@ -20,13 +20,14 @@ describe('a machine’s link', () => {
   it('its secret moves from the fragment to this tab, and the address keeps only /add', () => {
     const replaceState = vi.fn();
     const store = new Map<string, string>();
-    captureAddLink(
+    const kept = captureAddLink(
       { pathname: '/add', hash: `#k=${VALUE}` },
       { replaceState },
       {
         setItem: (k, v) => store.set(k, v),
       },
     );
+    expect(kept).toBe(true);
     expect([...store.values()]).toEqual([VALUE]);
     expect(replaceState).toHaveBeenCalledWith(null, '', '/add');
   });
@@ -34,7 +35,7 @@ describe('a machine’s link', () => {
   it('a fragment that is no secret is dropped from the address all the same, and kept nowhere', () => {
     const replaceState = vi.fn();
     const setItem = vi.fn();
-    captureAddLink({ pathname: '/add', hash: '#k=short' }, { replaceState }, { setItem });
+    expect(captureAddLink({ pathname: '/add', hash: '#k=short' }, { replaceState }, { setItem })).toBe(false);
     expect(setItem).not.toHaveBeenCalled();
     expect(replaceState).toHaveBeenCalledWith(null, '', '/add');
   });

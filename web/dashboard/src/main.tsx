@@ -13,7 +13,7 @@ import { captureInvitation, tabStorage } from './lib/sharing';
 import './index.css';
 
 // Tokens and a machine's link secret leave the address bar before anything else runs.
-captureAddLink(location, history, tabStorage());
+const addCaptured = captureAddLink(location, history, tabStorage());
 const invitationCaptured = captureInvitation(location, history, tabStorage());
 captureTabOpen(location, history);
 
@@ -26,6 +26,6 @@ const root = document.getElementById('root');
 if (root === null) throw new Error('no #root');
 createRoot(root).render(
   <IconDefaults>
-    <App cfg={readConfig()} invitationCaptured={invitationCaptured} />
+    <App cfg={readConfig()} invitationCaptured={invitationCaptured} addCaptured={addCaptured} />
   </IconDefaults>,
 );

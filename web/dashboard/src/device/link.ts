@@ -711,9 +711,10 @@ export type EnrolState =
   | { s: 'unlinked' }
   | { s: 'reauth' }
   | { s: 'waiting'; command: string; token: string }
-  | { s: 'confirm'; hostname: string }
-  | { s: 'adding'; hostname: string }
-  | { s: 'added'; hostname: string; machineId: string }
+  // fingerprint: the machine key's, shown beside a name another machine has too.
+  | { s: 'confirm'; hostname: string; fingerprint: string }
+  | { s: 'adding'; hostname: string; fingerprint: string }
+  | { s: 'added'; hostname: string; fingerprint: string; machineId: string }
   // Another account added it first.
   | { s: 'claimed'; hostname: string }
   | { s: 'refused'; hostname: string; fingerprint: string }
@@ -728,7 +729,10 @@ export const ENROL_TEXT = {
   unlinked: 'This browser is not linked to your account.',
 } as const;
 
-type EnrolDevice = Pick<Device, 'current' | 'pinMachine' | 'name' | 'canJoin'>;
+type EnrolDevice = Pick<Device, 'current' | 'pinMachine' | 'pin' | 'name' | 'canJoin'>;
+
+// The control plane's machine id (token.NewID): prefix, then an upper-case Crockford ULID.
+const MACHINE_ID_RE = /^m_[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 
 // What the control plane may call the machine: the name it gave itself, as a label allows.
 export function aliasOf(hostname: string): string {
@@ -737,7 +741,8 @@ export function aliasOf(hostname: string): string {
 
 // The install line with the token: given to the installer as its own argument.
 export function enrolCommand(installCommand: string | null, token: string): string {
-  if (installCommand === null) return `lem enroll ${token}`;
+  // Not an argument: the token would show in the machine's process list.
+  if (installCommand === null) return `LEM_TOKEN=${token} lem enroll`;
   return installCommand.includes(' -s -- ')
     ? `${installCommand} ${token}`
     : `${installCommand} -s -- ${token}`;
@@ -748,6 +753,7 @@ interface Pending {
   rid: Uint8Array;
   ridText: string;
   hello: CheckedHello;
+  fingerprint: string;
 }
 
 export class EnrolFlow {
@@ -845,10 +851,17 @@ export class EnrolFlow {
     this.started = true;
     if (!(await this.linkedHere())) return;
     const k = await linkKeys(rid, secret, true);
-    this.wait(k, rid, encodeBase64Url(rid), (hostname) => this.set({ s: 'confirm', hostname }));
+    this.wait(k, rid, encodeBase64Url(rid), (hostname, fingerprint) =>
+      this.set({ s: 'confirm', hostname, fingerprint }),
+    );
   }
 
-  private wait(k: LinkKeys, rid: Uint8Array, ridText: string, then: (hostname: string) => void): void {
+  private wait(
+    k: LinkKeys,
+    rid: Uint8Array,
+    ridText: string,
+    then: (hostname: string, fingerprint: string) => void,
+  ): void {
     this.deadline = setTimeout(() => this.end({ s: 'expired' }), LINK_MS);
     const poll = async (): Promise<void> => {
       this.timer = null;
@@ -876,8 +889,10 @@ export class EnrolFlow {
         return;
       }
       this.clearTimers();
-      this.pending = { k, rid, ridText, hello: ok };
-      then(ok.hostname);
+      const fingerprint = await humanFingerprint(ok.machine.pub);
+      if (this.stopped) return;
+      this.pending = { k, rid, ridText, hello: ok, fingerprint };
+      then(ok.hostname, fingerprint);
     };
     void poll();
   }
@@ -893,7 +908,8 @@ export class EnrolFlow {
     if (p === null || this.stopped) return;
     this.pending = null;
     const { hostname } = p.hello;
-    this.set({ s: 'adding', hostname });
+    const { fingerprint } = p;
+    this.set({ s: 'adding', hostname, fingerprint });
     let claim: LinkClaim;
     try {
       claim = await this.api.claimLink(p.ridText, this.owner.tenant, aliasOf(hostname));
@@ -912,6 +928,24 @@ export class EnrolFlow {
     }
     if (this.stopped) return;
     const pub = p.hello.machine.pub;
+    // The control plane picks the id and version. A new machine's key is at version 1, and its id
+    // is one this browser has never pinned: under a pinned id the new key would replace the key of
+    // a machine this browser already trusts.
+    try {
+      if (
+        claim.key_version !== 1 ||
+        typeof claim.machine_id !== 'string' ||
+        !MACHINE_ID_RE.test(claim.machine_id) ||
+        (await this.device.pin(claim.machine_id)) !== null
+      ) {
+        this.end({ s: 'bad' });
+        return;
+      }
+    } catch {
+      this.end({ s: 'failed', text: ENROL_TEXT.failed });
+      return;
+    }
+    if (this.stopped) return;
     try {
       // The key from the hello, the id and version the control plane fixed for it.
       await this.device.pinMachine(claim.machine_id, {
@@ -921,7 +955,7 @@ export class EnrolFlow {
       });
     } catch (e) {
       if (e instanceof PinRefused && e.why === 'taken') {
-        this.end({ s: 'refused', hostname, fingerprint: await humanFingerprint(pub) });
+        this.end({ s: 'refused', hostname, fingerprint });
       } else this.end({ s: 'failed', text: ENROL_TEXT.failed });
       return;
     }
@@ -946,7 +980,7 @@ export class EnrolFlow {
       this.end({ s: 'failed', text: ENROL_TEXT.replyFailed });
       return;
     }
-    this.end({ s: 'added', hostname, machineId: claim.machine_id });
+    this.end({ s: 'added', hostname, fingerprint, machineId: claim.machine_id });
   }
 }
 
