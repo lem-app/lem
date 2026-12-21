@@ -688,9 +688,6 @@ export class ResourceConnection {
       this.attempt = a;
       const note = relayNote(a, this.d.guest !== undefined);
       if (note !== '') this.set({ detail: note });
-      if (transport === 'auto' && offersRelay(resp)) {
-        a.fallback = setTimeout(() => this.fallBack(a), AUTO_FALLBACK_MS);
-      }
       a.off = this.d.signaling.onCid(resp.cid, (m) => void this.onSignal(a, m));
       await this.d.signaling.send({ type: 'connection.open', cid: resp.cid });
     } catch (e) {
@@ -1257,6 +1254,12 @@ export class ResourceConnection {
           return;
         }
         void this.d.signaling.send({ type: 'connection.answer', cid: a.cid, sdp: m.sdp });
+        // Counted from here, where the path checks start, not from the permit: a frame slow to
+        // answer (a page restoring many panes) has not yet tried a direct path, and the relay
+        // would wait on the same answer.
+        if (a.transport === 'auto' && offersRelay(a.resp)) {
+          a.fallback = setTimeout(() => this.fallBack(a), AUTO_FALLBACK_MS);
+        }
         return;
       }
       case 'ice': {

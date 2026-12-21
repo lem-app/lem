@@ -136,10 +136,22 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     s.signal(cid, { type: 'connection.offer', cid, sdp: base.offer_sdp, hp: base.proof });
     await flush();
   };
+  // The path checks start with the frame's answer, and the fallback's time with them.
+  const answered = async (s: Awaited<ReturnType<typeof connected>>) => {
+    // The offer check's WebCrypto runs on real time.
+    vi.useRealTimers();
+    const before = offered(s).length;
+    await offer(s);
+    await vi.waitFor(() => expect(offered(s).length).toBe(before + 1));
+    // The fallback's timer is set at the answer, so on the clock the test then moves.
+    vi.useFakeTimers();
+    s.frame({ v: 1, t: 'answer', cid: lastOpen(s), sdp: sdpWith(FP) });
+    await flush();
+  };
 
   it('after AUTO_FALLBACK_MS a relay-only attempt replaces it once, spending no reconnect', async () => {
-    vi.useFakeTimers();
-    const s = await connected(base, { relay: true, vectorOn: 2 });
+    const s = await connected(base, { relay: true, vectorOn: 0 });
+    await answered(s);
     const first = lastOpen(s);
     await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 100);
     expect(s.creates.length, 'not before the time').toBe(1);
@@ -153,11 +165,8 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
       reconnectsLeft: 3,
       detail: 'No direct path; trying the relay.',
     });
-    // The offer check's WebCrypto runs on real time.
-    vi.useRealTimers();
-    await offer(s);
-    expect(offered(s)).toEqual(['relay']);
-    vi.useFakeTimers();
+    await answered(s);
+    expect(offered(s)).toEqual(['auto', 'relay']);
     s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'open', path: 'relay' });
     expect(s.conn.snapshot).toMatchObject({
       status: 'open',
@@ -170,8 +179,8 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
   });
 
   it('14: the fallback names the attempt it gives up (replaces), so the CP stops counting it', async () => {
-    vi.useFakeTimers();
     const s = await connected(base, { relay: true });
+    await answered(s);
     const first = lastOpen(s);
     await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
     await flush();
@@ -201,8 +210,8 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
 
   it('an attempt its host reports established and its frame open in time is kept, in either order', async () => {
     for (const hostFirst of [true, false]) {
-      vi.useFakeTimers();
       const s = await connected(base, { relay: true });
+      await answered(s);
       await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 1_000);
       const established = () => s.signal(lastOpen(s), { type: 'connection.established', cid: lastOpen(s) });
       const open = () => s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'open', path: 'direct' });
@@ -221,8 +230,8 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
   });
 
   it('an attempt established whose frame never says open falls back all the same', async () => {
-    vi.useFakeTimers();
     const s = await connected(base, { relay: true });
+    await answered(s);
     s.signal(lastOpen(s), { type: 'connection.established', cid: lastOpen(s) });
     await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 1_000);
     expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
@@ -232,8 +241,8 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
   });
 
   it('a frame state never hastens or causes it', async () => {
-    vi.useFakeTimers();
     const s = await connected(base, { relay: true });
+    await answered(s);
     s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'failed' });
     await flush();
     expect(s.creates.length).toBe(1);
@@ -248,9 +257,24 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
   });
 
-  it('none without a relay, none for relay only, none while signaling is lost', async () => {
+  it("counts from the frame's answer, when the path checks start: a frame slow to answer is not sent to the relay", async () => {
+    const s = await connected(base, { relay: true });
+    await offer(s);
+    await vi.waitFor(() => expect(s.posted.some((m) => m.t === 'offer')).toBe(true));
     vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(3 * AUTO_FALLBACK_MS);
+    expect(s.creates.length, 'no path was tried yet').toBe(1);
+    s.frame({ v: 1, t: 'answer', cid: lastOpen(s), sdp: sdpWith(FP) });
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 100);
+    expect(s.creates.length, 'not before the checks had their time').toBe(1);
+    await vi.advanceTimersByTimeAsync(200);
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
+  });
+
+  it('none without a relay, none for relay only, none while signaling is lost', async () => {
     const none = await connected(base);
+    await answered(none);
     await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
     expect(
       none.creates.map((c) => c.transport),
@@ -264,6 +288,7 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     expect(relayOnly.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
 
     const lost = await connected(base, { relay: true });
+    await answered(lost);
     lost.machine.online = false;
     lost.signalingClosed(1006, true);
     await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
@@ -271,8 +296,8 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
   });
 
   it("after it, a host close reconnects relay-only at once; the user's reconnect tries auto again", async () => {
-    vi.useFakeTimers();
     const s = await connected(base, { relay: true });
+    await answered(s);
     await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
     await flush();
     s.signal(lastOpen(s), { type: 'connection.closed', cid: lastOpen(s), reason: 'peer' });

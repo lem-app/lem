@@ -165,8 +165,8 @@ export function setup(
       if (refused !== undefined) throw refused;
       n++;
       return {
-        // vectorOn: which permit gets the vector's cid, so that its offer verifies.
-        cid: n === vectorOn ? v.cid : encodeBase64Url(new Uint8Array(16).fill(n)),
+        // vectorOn: which permit gets the vector's cid, so that its offer verifies; 0: every one.
+        cid: vectorOn === 0 || n === vectorOn ? v.cid : encodeBase64Url(new Uint8Array(16).fill(n)),
         permit: v.permit,
         host_key: { pub: v.host_key, key_version: v.key_version },
         // relay: the CP handed out a relay, as the hosted service does.
