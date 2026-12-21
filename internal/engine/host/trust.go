@@ -40,6 +40,9 @@ type pinnedRoster struct {
 	// Called, off every lock, once a longer roster is kept: a removal in it ends the removed
 	// browser's connections and its tabs' at once.
 	advanced func()
+	// Called with the roster's lock held once a removal replaced the machine secret: the verifier
+	// takes the new one before the roster without the removed browser is in force.
+	secretReplaced func(protocol.MachineSecret, uint32)
 }
 
 var _ protocol.DeviceRoster = (*pinnedRoster)(nil)
@@ -144,9 +147,27 @@ func (p *pinnedRoster) keep(all []protocol.RosterEntry, joined map[protocol.Devi
 	for id, s := range joined {
 		t.Joined[protocol.EncodeBase64URL(id[:])] = s
 	}
+	// A browser removed held the secret: a new one once the roster without it is kept, under the
+	// same lock, as lem approve --replace does, so what is sealed from then on is not for it.
+	removes := false
+	for _, e := range all[i+1:] {
+		removes = removes || e.Op == protocol.RosterRemove
+	}
 	if err := p.dir.SaveTrust(t); err != nil {
 		p.logf("roster: a longer roster could not be written, so it is not taken: %v", err)
 		return err
+	}
+	if !removes {
+		return nil
+	}
+	// The removal stands either way: the removed browser's proofs are refused from here on.
+	secret, epoch, err := p.dir.NextMachineSecret()
+	if err != nil {
+		p.logf("roster: the machine secret could not be replaced after a removal: %v", err)
+		return nil
+	}
+	if p.secretReplaced != nil {
+		p.secretReplaced(secret, epoch)
 	}
 	return nil
 }

@@ -381,6 +381,16 @@ export class FakeMachine {
     );
   }
 
+  // The same machine once it replaced its secret, as it does when it takes a removal.
+  async next(): Promise<FakeMachine> {
+    return new FakeMachine(
+      { ...this.b, epoch: this.b.epoch + 1 },
+      crypto.getRandomValues(new Uint8Array(32)),
+      this.key,
+      this.pin,
+    );
+  }
+
   // The secret as a browser holds it once it asked for it: for tests that are not about the asking.
   async held(): Promise<HeldSecret> {
     const key = await crypto.subtle.importKey('raw', this.km, 'HKDF', false, ['deriveKey']);

@@ -121,3 +121,88 @@ func TestSecretGoesOnlyToTheRoster(t *testing.T) {
 		t.Fatalf("an operation under the new secret: %+v", reply)
 	}
 }
+
+// A removal taken replaces the secret at once, with no restart: the removed browser kept the old
+// one, so an operation sealed under it no longer runs, a reply is sealed under a secret it never
+// had, and a request that itself brings the removal gets the new secret, never the old.
+func TestRemovalReplacesTheSecret(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	gone := devicetest.NewKey()
+	h.dev.Add(gone)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	h.expectRosterAck(h.dev.Head.Seq)
+	old, oldKM := h.binding(), h.secret()
+
+	// Sealed under the old secret, the removal in its own entries: the machine takes the removal
+	// and then refuses it, so nothing is answered under the secret the removed browser holds.
+	h.dev.Remove(gone)
+	stale, err := oldKM.SealRequest(old, []byte(h.ended(createDoc)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	om := h.opProof(h.dev, stale, h.ctr.Add(1))
+	om.RC = rosterTexts(t, h.dev.Chain[1:])
+	om.Permit = h.cp.opPermit(t, stale, "key-1", nil)
+	h.sendOp(om)
+	if r := h.result(om.ID); !h.refusedClear(r) || r.Reason != "device" {
+		t.Fatalf("sealed under the secret its own entries replaced: %+v", r)
+	}
+	if now := h.binding(); now.Epoch != old.Epoch+1 || h.secret() == oldKM {
+		t.Fatalf("after the removal: epoch %d, was %d", now.Epoch, old.Epoch)
+	}
+
+	// The next operation under the old secret, the machine already holding the removal.
+	stale2, _ := oldKM.SealRequest(old, []byte(h.ended(createDoc)))
+	msg, _ := protocol.OpProof{OpBinding: old, RequestHash: protocol.RequestHash(stale2), Device: h.dev.ID,
+		RosterSeq: h.dev.Head.Seq, RosterHead: h.dev.Head.Hash, Counter: h.ctr.Add(1)}.Encode()
+	psig, _ := protocol.SignP256(nil, h.dev.Key, msg)
+	om2 := h.opProof(h.dev, stale2, h.ctr.Load())
+	om2.DP = protocol.EncodeBase64URL(psig)
+	om2.Permit = h.cp.opPermit(t, stale2, "key-1", nil)
+	h.sendOp(om2)
+	if r := h.result(om2.ID); !h.refusedClear(r) {
+		t.Fatalf("sealed under the secret from before the removal: %+v", r)
+	}
+
+	// A remaining browser's next operation runs, and its reply does not open under the old secret.
+	req := h.seal(createDoc)
+	m := h.opProof(h.dev, req, h.ctr.Add(1))
+	m.Permit = h.cp.opPermit(t, req, "key-1", nil)
+	h.sendOp(m)
+	r, reply := h.replyTo(m)
+	if reply.State != "succeeded" {
+		t.Fatalf("an operation under the new secret: %+v", reply)
+	}
+	sealed, _ := protocol.DecodeBase64URL(r.Sealed)
+	if _, err := oldKM.OpenReply(old, req, sealed); err == nil {
+		t.Fatal("the old secret opens a reply sealed after the removal")
+	}
+	if _, err := oldKM.OpenReply(h.binding(), req, sealed); err == nil {
+		t.Fatal("the old secret opens a reply sealed after the removal, under the new epoch")
+	}
+}
+
+// A browser that asks for the secret with the removal in its own entries gets the secret made for
+// it, never the one the removed browser holds.
+func TestSecretAskedWithTheRemovalIsTheNewOne(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	gone := devicetest.NewKey()
+	h.dev.Add(gone)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	h.expectRosterAck(h.dev.Head.Seq)
+	oldKM := h.secret()
+
+	h.dev.Remove(gone)
+	m, priv := h.secretRequest(h.dev, h.ctr.Add(1))
+	m.RC = rosterTexts(t, h.dev.Chain[1:])
+	h.session().send(m)
+	r := h.secretResult(m.ID)
+	sealed, _ := protocol.DecodeBase64URL(r.Sealed)
+	sb := protocol.SecretBinding{CPOrigin: h.cp.origin, MachineID: testMachine, KeyVersion: 1}
+	km, err := protocol.OpenSecret(priv, sb, r.Epoch, sealed)
+	if err != nil || r.Epoch != 2 || km == oldKM || km != h.secret() {
+		t.Fatalf("asked with the removal: epoch %d %v", r.Epoch, err)
+	}
+}

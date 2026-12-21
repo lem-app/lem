@@ -195,6 +195,7 @@ func New(cfg Config) (*Engine, error) {
 		v.PolicyChanged()
 		eng.sendRosterAck()
 	}
+	roster.secretReplaced = v.SetSecret
 	return eng, nil
 }
 

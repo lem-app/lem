@@ -3,8 +3,9 @@
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
-import type { MachinePin } from '@/device/store';
-import { FakeMachine, vectorDevice } from '@/test-device';
+import type { Device } from '@/device/device';
+import type { MachinePin, MemoryDeviceStore } from '@/device/store';
+import { account, FakeMachine, vectorDevice } from '@/test-device';
 import { ProblemError, type Api } from './client';
 import {
   appCreate,
@@ -55,10 +56,11 @@ async function harness(
     secret?: (n: number) => SecretAnswer[];
     refuseSecret?: (n: number) => Error | null;
     epoch?: number;
+    device?: { device: Device; store: MemoryDeviceStore };
   } = {},
 ) {
-  const machine = await FakeMachine.make('m_1', undefined, opts.epoch);
-  const { device, store } = await vectorDevice();
+  let machine = await FakeMachine.make('m_1', undefined, opts.epoch);
+  const { device, store } = opts.device ?? (await vectorDevice());
   const pin = opts.pin === undefined ? machine.pin : opts.pin(machine.pin);
   if (pin !== null) await device.setPin('m_1', pin);
   const op: Operator = { device, cpOrigin: machine.b.cpOrigin };
@@ -177,7 +179,13 @@ async function harness(
     op,
     device,
     store,
-    machine,
+    get machine() {
+      return machine;
+    },
+    // The machine took a removal.
+    replaceSecret: async () => {
+      machine = await machine.next();
+    },
     sent,
     requests,
     bodies,
@@ -305,6 +313,7 @@ describe('runOperation: a lost result', () => {
         proveOperation: (b, r) => d.proveOperation(b, r),
         proveSecret: (b, e) => d.proveSecret(b, e),
         secret: (id) => d.secret(id),
+        accountEpoch: () => d.accountEpoch(),
         keepSecret: (id, s) => d.keepSecret(id, s),
         dropSecret: (id) => d.dropSecret(id),
         countPast: (id, n) => d.countPast(id, n),
@@ -354,7 +363,7 @@ describe('runOperation: a lost result', () => {
       (s) => seen.push(s),
       fast,
     );
-    await tick(20);
+    await expect.poll(() => h.requests.length).toBe(1);
     expect(h.requests).toHaveLength(1);
     h.reopen();
     expect((await out).ok).toBe(true);
@@ -608,6 +617,20 @@ describe('runOperation: the secret', () => {
       await expect(out).rejects.toMatchObject({ sent: false, code });
       expect(h.requests).toHaveLength(0);
     }
+  });
+
+  it('after a removal the machine took, the first operation asks for the new secret and runs: none is sent under the old', async () => {
+    const acc = await account();
+    const h = await harness(() => ['succeeded'], undefined, { device: { device: acc.a, store: acc.aStore } });
+    const run = () =>
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+    expect((await run()).ok).toBe(true);
+    await acc.a.removeBrowser(acc.bid.dk);
+    await h.replaceSecret();
+    expect((await run()).ok).toBe(true);
+    expect(h.secrets, 'asked again once').toHaveLength(2);
+    expect(h.bodies, 'no operation sent under the replaced secret').toHaveLength(2);
+    expect((await acc.a.secret('m_1'))?.epoch).toBe(2);
   });
 
   it('a link of the machine drops the secret held for it', async () => {
@@ -911,6 +934,20 @@ describe('runOperation: a count that went back', () => {
       ).toBe(true);
       expect(counted(h), 'no jump').toBeLessThan(500);
       expect(new Set(h.bodies.map((b) => JSON.stringify(b))).size, 'the same body sent again').toBe(1);
+    }
+  });
+
+  it('a "behind" whose count is no safe integer is ignored, as on the secret path', async () => {
+    for (const max of [2 ** 53, 0, -1, 1.5]) {
+      const h = await harness((_doc, n) =>
+        n === 0 ? [(m, req) => m.answer(req, behindReply(max))] : ['succeeded'],
+      );
+      expect(
+        (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+        String(max),
+      ).toBe(true);
+      expect(counted(h), `${max}: no count taken`).toBeLessThan(10);
+      expect(new Set(h.bodies.map((b) => b.ctr)).size, `${max}: the same proof sent again`).toBe(1);
     }
   });
 

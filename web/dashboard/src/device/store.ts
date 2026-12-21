@@ -61,6 +61,9 @@ export interface MachinePin {
 export interface HeldSecret {
   key: CryptoKey;
   epoch: number;
+  // The account's epoch when it was asked for: each removal moves it, and the machine replaces its
+  // secret when it takes a removal.
+  ae?: number;
 }
 
 export interface DeviceStore {
@@ -389,7 +392,17 @@ export class IdbDeviceStore implements DeviceStore {
   async keepSecret(userId: string, machineId: string, s: HeldSecret): Promise<void> {
     const db = await this.open();
     const tx = db.transaction(SECRETS, 'readwrite');
-    tx.objectStore(SECRETS).put({ key: s.key, epoch: s.epoch }, [userId, machineId]);
+    tx.objectStore(SECRETS).put({ key: s.key, epoch: s.epoch, ...(s.ae === undefined ? {} : { ae: s.ae }) }, [
+      userId,
+      machineId,
+    ]);
+    await done(tx);
+  }
+
+  async dropSecret(userId: string, machineId: string): Promise<void> {
+    const db = await this.open();
+    const tx = db.transaction(SECRETS, 'readwrite');
+    tx.objectStore(SECRETS).delete([userId, machineId]);
     await done(tx);
   }
 }

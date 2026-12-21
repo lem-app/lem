@@ -616,6 +616,7 @@ export class Device implements ConnectionDevice {
   // machine's head only moves forward between replaces of its roster, and pn counts those, so an
   // older one than held is dropped: replaying one from before cannot take a confirmation back, or
   // stand in for what the machine holds since lem approve --replace.
+  private pulledFor = -1;
   async takeAck(a: RosterAck): Promise<boolean> {
     const pin = (await this.loadPins()).get(a.machine_id);
     if (pin === undefined || pin.key_version !== a.kv) return false;
@@ -628,8 +629,15 @@ export class Device implements ConnectionDevice {
     } catch {
       return false;
     }
-    const msg = rosterAckMessage(a.machine_id, a.kv, a.pn, (await this.current()).root, a.rs, rh);
+    const id = await this.current();
+    const msg = rosterAckMessage(a.machine_id, a.kv, a.pn, id.root, a.rs, rh);
     if (!(await verifyEd25519(decodeBase64Url(pin.pub), msg, sig))) return false;
+    // A machine holds more of this roster than this page: another browser wrote to it, perhaps a
+    // removal, after which this page's held secrets no longer open. Read once per head.
+    if (a.rs > id.seq && a.rs > this.pulledFor) {
+      this.pulledFor = a.rs;
+      void this.sync().catch(() => {});
+    }
     const had = this.acks.get(a.machine_id);
     if (
       had !== undefined &&
@@ -1183,9 +1191,19 @@ export class Device implements ConnectionDevice {
     });
   }
 
-  // The machine's secret as this browser holds it, or null: then it asks the machine for it.
-  secret(machineId: string): Promise<HeldSecret | null> {
-    return this.store.secret(this.userId, machineId);
+  // The machine's secret as this browser holds it, or null: then it asks the machine for it. One
+  // asked for before a removal this browser now holds is dropped: the machine replaced it when it
+  // took the removal, so an operation sealed under it would not run.
+  async secret(machineId: string): Promise<HeldSecret | null> {
+    const held = await this.store.secret(this.userId, machineId);
+    if (held === null || (held.ae ?? 0) === (await this.accountEpoch())) return held;
+    await this.store.dropSecret(this.userId, machineId);
+    return null;
+  }
+
+  // Moved by each removal only.
+  async accountEpoch(): Promise<number> {
+    return (await this.headOf(await this.current())).epoch;
   }
 
   keepSecret(machineId: string, s: HeldSecret): Promise<void> {

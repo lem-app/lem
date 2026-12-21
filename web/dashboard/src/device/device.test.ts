@@ -457,6 +457,37 @@ describe('Device: removing a browser', () => {
       });
       return { id, pin: { pub: encodeBase64Url(pub), key_version: 1, hostname }, sign };
     };
+    it("a machine's secret asked for before a removal is dropped once this browser holds the removal, on its own page or another's", async () => {
+      const acc = await account();
+      const cStore = new MemoryDeviceStore();
+      const c = new Device('u_1', cStore, { suffix: 'u.lem.test', locks: null, slot: acc.slot });
+      const cid = await c.identity();
+      const t = await acc.a.addBrowser(cid.pub, cid.boxPub, 'Chrome on Windows');
+      await c.joinRoster(t.entries, [], 'u.lem.test');
+      expect(await c.sync()).toBe('ok');
+      const m = await machine('m_1', 'atlas', acc.aid.root);
+      const km = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(7), 'HKDF', false, [
+        'deriveKey',
+      ]);
+      for (const d of [acc.a, c]) {
+        await d.setPin('m_1', m.pin);
+        await d.keepSecret('m_1', { key: km, epoch: 1, ae: await d.accountEpoch() });
+        expect(await d.secret('m_1')).not.toBeNull();
+      }
+      // The remover's page.
+      const after = await acc.a.removeBrowser(acc.bid.dk);
+      expect(await acc.a.secret('m_1')).toBeNull();
+      // A page that has not read the roster since: the machine's signed head, ahead of its own, has
+      // it read the roster, and the secret goes.
+      expect(await c.secret('m_1'), 'not yet read').not.toBeNull();
+      expect(await c.takeAck(await m.sign(after.seq, after.head))).toBe(true);
+      await expect.poll(async () => (await c.current()).seq).toBe(after.seq);
+      expect(await c.secret('m_1')).toBeNull();
+      // One kept before the account had epochs recorded is asked for again once.
+      await cStore.keepSecret('u_1', 'm_1', { key: km, epoch: 1 });
+      expect(await c.secret('m_1')).toBeNull();
+    });
+
     // a, b and two machines a pinned; the courier answers for the machines it reaches.
     const world = async (reached: Set<string>) => {
       const acc = await account();

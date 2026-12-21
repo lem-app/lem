@@ -483,6 +483,11 @@ func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvi
 	}); rerr != nil {
 		return VerifiedOperation{}, rerr
 	}
+	// The entries the request brought removed a browser, so the secret it was sealed under was
+	// replaced: the removed browser held it too, and could read what this answer is sealed under.
+	if v.Sealing().Binding.Epoch != b.Epoch {
+		return VerifiedOperation{}, reject(ReasonDevice, "sealed under a secret its own roster entries replaced")
+	}
 	if v.cfg.Replies != nil && v.cfg.Replies.Took(ev.Device, ev.Counter, rh) {
 		return VerifiedOperation{}, ErrRepeat
 	}

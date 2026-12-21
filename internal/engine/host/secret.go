@@ -37,8 +37,9 @@ func (a *Engine) onSecretRequest(m *wire.SecretRequestMsg) {
 		return
 	}
 	a.rosterChanged()
-	sl := a.verifier.Sealing()
 	err = a.verifier.VerifySecretRequest([]byte(m.Permit), epk, ev)
+	// After the entries the request brought: a removal among them replaced the secret.
+	sl := a.verifier.Sealing()
 	b := a.verifier.SecretBinding()
 	var behind *protocol.CounterBehind
 	if errors.As(err, &behind) {

@@ -47,6 +47,7 @@ export interface OperationDevice {
   proveOperation(b: OpBinding, requestHash: Uint8Array): Promise<OperationProof>;
   proveSecret(b: SecretBinding, epk: Uint8Array): Promise<OperationProof>;
   secret(machineId: string): Promise<HeldSecret | null>;
+  accountEpoch(): Promise<number>;
   keepSecret(machineId: string, s: HeldSecret): Promise<void>;
   dropSecret(machineId: string): Promise<void>;
   // Only ever with a count the machine signed.
@@ -367,7 +368,9 @@ export async function runOperation(
       const pub = decodeBase64Url(pin.pub);
       let held = await device.secret(machineId);
       if (held === null) {
-        held = await askSecret(sb, pub);
+        // Read before asking: a removal taken meanwhile only makes the next operation ask again.
+        const ae = await device.accountEpoch();
+        held = { ...(await askSecret(sb, pub)), ae };
         if (done) throw new Error('ended');
         await device.keepSecret(machineId, held);
       }
@@ -396,7 +399,7 @@ export async function runOperation(
     // key once, whichever sending reaches it. Told again, the page keeps waiting.
     let caughtUp = false;
     async function behind(r: OperationReply): Promise<void> {
-      if (caughtUp || r.ctr_max === undefined) return;
+      if (caughtUp || r.ctr_max === undefined || !Number.isSafeInteger(r.ctr_max) || r.ctr_max < 1) return;
       caughtUp = true;
       await device.countPast(machineId, r.ctr_max);
       const p = await prepare();

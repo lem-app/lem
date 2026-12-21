@@ -39,12 +39,17 @@ func (d *Dir) MachineSecret() (protocol.MachineSecret, uint32, error) {
 // A new secret with the next epoch, for a roster that replaces every browser: none of them can
 // seal for this machine again. The caller holds the roster's lock.
 func (d *Dir) ReplaceMachineSecret() (uint32, error) {
+	_, next, err := d.NextMachineSecret()
+	return next, err
+}
+
+// ReplaceMachineSecret, and the new secret.
+func (d *Dir) NextMachineSecret() (protocol.MachineSecret, uint32, error) {
 	_, epoch, err := d.readSecret()
 	if err != nil && !errors.Is(err, ErrNotExist) {
-		return 0, err
+		return protocol.MachineSecret{}, 0, err
 	}
-	_, next, err := d.newSecret(epoch + 1)
-	return next, err
+	return d.newSecret(epoch + 1)
 }
 
 func (d *Dir) readSecret() (protocol.MachineSecret, uint32, error) {
