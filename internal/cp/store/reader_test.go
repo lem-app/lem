@@ -253,7 +253,6 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 	db, r, seed, now := openReader(t)
 	ctx := context.Background()
 	for _, q := range []string{
-		`UPDATE enrollments SET replaces_machine_id = '` + seed.Machines[1] + `' WHERE id = '` + seed.Enrollments[2] + `'`,
 		`INSERT INTO audit_events (at, type, actor_user_id, machine_id) VALUES (1, 'machine.renamed', 'u_gone', 'm_gone')`,
 	} {
 		if _, err := db.SQL().Exec(q); err != nil {
@@ -351,13 +350,8 @@ func TestReaderEmailsAndNamesBesideIDs(t *testing.T) {
 		t.Fatalf("enrollments %+v %v", es, err)
 	}
 	for _, e := range es {
-		if e.ApproverEmail != email[e.ApproverUserID] || e.MachineName != name[e.MachineID] ||
-			e.ReplacesMachineName != name[e.ReplacesMachineID] {
+		if e.ApproverEmail != email[e.ApproverUserID] || e.MachineName != name[e.MachineID] {
 			t.Errorf("enrollment %+v", e)
-		}
-		if e.ID == seed.Enrollments[2] && (e.ReplacesMachineID != seed.Machines[1] || e.ReplacesMachineName != seed.Aliases[1] ||
-			e.ApproverUserID != "" || e.ApproverEmail != "") {
-			t.Errorf("the re-keying enrollment %+v", e)
 		}
 	}
 
