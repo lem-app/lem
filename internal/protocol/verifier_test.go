@@ -314,6 +314,7 @@ func TestHostProofRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	hp := l.HostProof()
+	hp.RosterSeq, hp.RosterHash = 2, sha256.Sum256([]byte("roster head (test)"))
 	if hp.CID != fx.cid || hp.MachineID != fx.f.Context.MachineID || hp.PermitHash != PermitHash(fx.tok) || hp.HostFingerprint != fpH {
 		t.Fatalf("host proof fields: %+v", hp)
 	}
@@ -326,6 +327,7 @@ func TestHostProofRoundTrip(t *testing.T) {
 		CPOrigin: fx.f.Context.CPOrigin, CID: fx.cid, MachineID: fx.f.Context.MachineID, KeyVersion: 1,
 		Permit: string(fx.tok), HostKey: EncodeBase64URL(dev.Public().(ed25519.PublicKey)),
 		Proof: EncodeBase64URL(ed25519.Sign(dev, msg)), OfferSDP: answerSDP(fpH),
+		RosterSeq: &hp.RosterSeq, RosterHash: EncodeBase64URL(hp.RosterHash[:]),
 	})
 	if err != nil || got != fpH {
 		t.Fatalf("offer check: %v %x", err, got)

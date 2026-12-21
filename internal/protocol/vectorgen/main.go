@@ -128,7 +128,11 @@ var (
 	fpB        = sha256.Sum256([]byte("browser certificate DER (test)"))
 	fpH        = sha256.Sum256([]byte("host certificate DER (test)"))
 	fpOther    = sha256.Sum256([]byte("attacker certificate DER (test)"))
+	// The roster head an offer's hp covers.
+	rosterHead = sha256.Sum256([]byte("roster head (test)"))
 )
+
+const rosterSeq uint32 = 3
 
 func mustHex(s string) []byte {
 	b, err := hex.DecodeString(s)
@@ -269,6 +273,8 @@ type caseOffer struct {
 	HostKey     string `json:"host_key"`
 	Proof       string `json:"proof"`
 	OfferSDP    string `json:"offer_sdp"`
+	RosterSeq   uint64 `json:"roster_seq"`
+	RosterHead  string `json:"roster_head"`
 	OK          bool   `json:"ok"`
 	Fingerprint string `json:"fingerprint_hex,omitempty"`
 	Note        string `json:"note,omitempty"`
@@ -467,9 +473,10 @@ func messageVectors(f *identityFile) error {
 		fields := map[string]any{
 			"cp_origin": origin, "cid": c, "machine_id": machineID, "key_version": kv,
 			"permit_hash": hx(permitHash[:]), "host_fingerprint": hx(fp[:]),
+			"roster_seq": rosterSeq, "roster_head": hx(rosterHead[:]),
 		}
 		m := cat(dTag("lem-connect-host-v1"), str16(origin), str16(c), str16(machineID), u32(kv),
-			permitHash[:], []byte{0x01}, fp[:])
+			permitHash[:], []byte{0x01}, fp[:], u32(rosterSeq), rosterHead[:])
 		return caseMessage{ID: id, Layout: "M_host", Roles: engineBrowser, Fields: fields, OK: true,
 			Hex: hx(m), Signer: "device", Signature: sign(m)}
 	}
@@ -510,6 +517,8 @@ func messageVectors(f *identityFile) error {
 		rejectCase(h, "m-host-key-version-2^32", "key_version", uint64(1)<<32, "u32 overflow"),
 		rejectCase(h, "m-host-short-fp", "host_fingerprint", hx(fpH[:31]), "fp needs 32 bytes"),
 		rejectCase(h, "m-host-short-permit-hash", "permit_hash", hx(permitHash[:31]), "F32 needs 32 bytes"),
+		rejectCase(h, "m-host-short-roster-head", "roster_head", hx(rosterHead[:31]), "F32 needs 32 bytes"),
+		rejectCase(h, "m-host-roster-seq-2^32", "roster_seq", uint64(1)<<32, "u32 overflow"),
 	}
 	return nil
 }
@@ -772,7 +781,8 @@ func sdpVectors(f *identityFile) {
 func offerVectors(f *identityFile, permit string) {
 	ph := sha256.Sum256([]byte(permit))
 	mhost := func(c string, kv uint32, ph [32]byte, fp [32]byte) []byte {
-		return cat(dTag("lem-connect-host-v1"), str16(cpOrigin), str16(c), str16(machineID), u32(kv), ph[:], []byte{0x01}, fp[:])
+		return cat(dTag("lem-connect-host-v1"), str16(cpOrigin), str16(c), str16(machineID), u32(kv), ph[:], []byte{0x01}, fp[:],
+			u32(rosterSeq), rosterHead[:])
 	}
 	offer := func(fps ...[32]byte) string {
 		s := "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\n"
@@ -785,6 +795,7 @@ func offerVectors(f *identityFile, permit string) {
 	base := caseOffer{
 		CPOrigin: cpOrigin, CID: cid, MachineID: machineID, KeyVersion: 1, Permit: permit,
 		HostKey: b64(deviceKey.pub()), Proof: b64(good), OfferSDP: offer(fpH),
+		RosterSeq: uint64(rosterSeq), RosterHead: b64(rosterHead[:]),
 	}
 	mk := func(id string, ok bool, note string, mut func(*caseOffer)) caseOffer {
 		c := base
@@ -822,6 +833,12 @@ func offerVectors(f *identityFile, permit string) {
 		}),
 		mk("offer-permit-not-compact", false, "", func(c *caseOffer) { c.Permit = "not a permit" }),
 		mk("offer-bad-origin", false, "trailing slash", func(c *caseOffer) { c.CPOrigin = cpOrigin + "/" }),
+		mk("offer-other-roster-seq", false, "the relay names another roster sequence", func(c *caseOffer) { c.RosterSeq = uint64(rosterSeq) + 1 }),
+		mk("offer-other-roster-head", false, "the relay names another roster head", func(c *caseOffer) {
+			other := sha256.Sum256([]byte("another roster head (test)"))
+			c.RosterHead = b64(other[:])
+		}),
+		mk("offer-short-roster-head", false, "rh is 32 bytes", func(c *caseOffer) { c.RosterHead = b64(rosterHead[:31]) }),
 	}
 	// A lookalike line carrying an attacker's fingerprint rides along with a genuine HP. Every one must reject.
 	evil := sdpFP(fpOther, true)

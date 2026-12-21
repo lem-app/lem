@@ -258,12 +258,15 @@ type ConnectionRequest struct {
 	ICEServers []ICEServer `json:"ice_servers"`
 }
 
+// RS and RH are the roster head hp covers; RS is a pointer because 0 is a sequence.
 type ConnectionOffer struct {
 	Envelope
-	CID string `json:"cid"`
-	SDP string `json:"sdp"`
-	HP  string `json:"hp"`
-	// The roster the machine holds, each entry as its maker signed it.
+	CID string  `json:"cid"`
+	SDP string  `json:"sdp"`
+	HP  string  `json:"hp"`
+	RS  *uint32 `json:"rs,omitempty"`
+	RH  string  `json:"rh,omitempty"`
+	// The roster the machine holds, each entry as its maker signed it; it ends at RS and RH.
 	RC []string `json:"rc,omitempty"`
 }
 

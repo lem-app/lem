@@ -651,6 +651,7 @@ func (c *Conn) verifyOffer(offer *wire.ConnectionOffer) (protocol.Fingerprint, e
 	fpH, err := protocol.VerifyOffer(protocol.OfferCheck{
 		CPOrigin: c.signal().b.Top.CP, CID: c.CID, MachineID: c.Machine, KeyVersion: pin.KeyVersion,
 		Permit: c.Permit, HostKey: protocol.EncodeBase64URL(pin.Pub[:]), Proof: offer.HP, OfferSDP: offer.SDP,
+		RosterSeq: offer.RS, RosterHash: offer.RH,
 	})
 	if err != nil {
 		return protocol.Fingerprint{}, fmt.Errorf("host identity check failed: %w", err)

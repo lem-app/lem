@@ -350,13 +350,19 @@ func (s *session) start() {
 	hp, err := protocol.HostProof{
 		CPOrigin: s.c.cfg.cpOrigin, CID: s.cid, MachineID: m.id, KeyVersion: 1,
 		PermitHash: protocol.PermitHash([]byte(s.permit)), HostFingerprint: fpH,
+		// The fake machine pins no roster: the head it names is the empty one, as a real engine's
+		// before its first browser.
+		RosterSeq: 0, RosterHash: [32]byte{},
 	}.Encode()
 	if err != nil {
 		s.close("failed")
 		return
 	}
 	sig := ed25519.Sign(m.priv, hp)
-	s.c.send(map[string]any{"type": "connection.offer", "cid": s.cid, "sdp": sdp, "hp": base64.RawURLEncoding.EncodeToString(sig)})
+	s.c.send(map[string]any{
+		"v": 8, "type": "connection.offer", "cid": s.cid, "sdp": sdp, "hp": base64.RawURLEncoding.EncodeToString(sig),
+		"rs": 0, "rh": base64.RawURLEncoding.EncodeToString(make([]byte, 32)),
+	})
 }
 
 func (s *session) answer(sdp string) {

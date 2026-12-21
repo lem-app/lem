@@ -154,16 +154,20 @@ func (p *pinnedRoster) load(statErr error) (*devstate.Trust, error) {
 	return t, nil
 }
 
-// The roster as the first offer of a connection carries it.
-func (p *pinnedRoster) chain() []string {
-	entries := p.held.Entries()
+// The roster as an offer carries it, and the head the offer signs: one reading, so the chain
+// ends at that head. Nothing pinned: no chain, and the zero head.
+func (p *pinnedRoster) offered() ([]string, uint32, [32]byte) {
+	entries, head, ok := p.held.Snapshot()
+	if !ok {
+		return nil, 0, [32]byte{}
+	}
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {
 		b, err := json.Marshal(e)
 		if err != nil {
-			return nil
+			return nil, head.Seq, head.Hash
 		}
 		out = append(out, string(b))
 	}
-	return out
+	return out, head.Seq, head.Hash
 }

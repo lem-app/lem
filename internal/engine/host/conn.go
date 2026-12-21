@@ -440,26 +440,32 @@ func (hc *hostConn) sendOffer(sdp string) error {
 	if err := hc.ended(); err != nil {
 		return err
 	}
-	proof, err := hc.lease.HostProof().Encode()
+	// The roster goes with the first offer: the browser learns what this machine holds, takes it
+	// when it is longer than its own, and answers with what this machine lacks. hp covers the
+	// head that chain ends at, so a relay that put another chain in its place is caught.
+	chain, seq, head := a.roster.offered()
+	hp := hc.lease.HostProof()
+	hp.RosterSeq, hp.RosterHash = seq, head
+	proof, err := hp.Encode()
 	if err != nil {
 		return err
 	}
 	// Marked before the write: the answer is read on the control loop and may come back first.
 	hc.mu.Lock()
 	hc.offerGoing = true
+	restart := hc.restarting
 	hc.mu.Unlock()
 	offer := &wire.ConnectionOffer{
 		Envelope: env(), CID: hc.cid, SDP: sdp,
 		HP: protocol.EncodeBase64URL(a.cfg.Key.Sign(proof)),
 	}
-	// The roster goes with the first offer, on a session that knows the member: the browser
-	// learns what this machine holds, takes it when it is longer than its own, and answers
-	// with what this machine lacks.
-	hc.mu.Lock()
-	restart := hc.restarting
-	hc.mu.Unlock()
-	if !restart && a.version() >= wire.VersionDeviceProof {
-		offer.RC = a.roster.chain()
+	// A session below the device proof's version has no members for them; nothing connects on
+	// one anyway.
+	if a.version() >= wire.VersionDeviceProof {
+		offer.RS, offer.RH = &seq, protocol.EncodeBase64URL(head[:])
+		if !restart && len(chain) > 0 {
+			offer.RC = chain
+		}
 	}
 	a.send(offer)
 	if h := a.cfg.hooks.afterOfferWrite; h != nil {

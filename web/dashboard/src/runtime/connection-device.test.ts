@@ -15,10 +15,28 @@ import { SIG } from '@/device/device';
 import { ZERO65 } from '@/device/codec';
 import { Device } from '@/device/device';
 import { MemoryDeviceStore } from '@/device/store';
-import { NO_KEY_TEXT, OUTDATED_TEXT, ResourceConnection, ROSTER_TEXT, UNLINKED_TEXT } from './connection';
+import {
+  ALTERED_TEXT,
+  NO_KEY_TEXT,
+  OUTDATED_TEXT,
+  ResourceConnection,
+  ROSTER_TEXT,
+  UNLINKED_TEXT,
+} from './connection';
 import { branch, deviceVectors, fromHex, must, newPub, vectorTabKey } from '@/test-device';
 import { TabDevice } from '@/tab/grant';
-import { BUILD, base, connected, flush, FP, refusal, sdpWith, setup, terminal } from '@/test-connection';
+import {
+  BUILD,
+  base,
+  connected,
+  flush,
+  FP,
+  hostOffer,
+  refusal,
+  sdpWith,
+  setup,
+  terminal,
+} from '@/test-connection';
 
 type Answer = Extract<SignalingOut, { type: 'connection.answer' }>;
 const answers = (s: { sent: SignalingOut[] }) =>
@@ -48,7 +66,14 @@ async function verifies(
 }
 
 async function answered(s: ReturnType<typeof setup>, cid = base.cid) {
-  s.signal(cid, { type: 'connection.offer', cid, sdp: base.offer_sdp, hp: base.proof });
+  s.signal(cid, {
+    type: 'connection.offer',
+    cid,
+    sdp: base.offer_sdp,
+    hp: base.proof,
+    rs: base.roster_seq,
+    rh: base.roster_head,
+  });
   await flush();
   s.frame({ v: 1, t: 'answer', cid, sdp: sdpWith(FP) });
   await flush();
@@ -119,7 +144,14 @@ describe('ResourceConnection: this browser proves itself to the machine', () => 
     await flush();
     s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
     s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: [] });
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     expect(s.posted.filter((m) => m.t === 'restart')).toHaveLength(1);
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
@@ -149,6 +181,8 @@ describe('ResourceConnection: the machine key is the one this browser pinned', (
       keyVersion: base.key_version,
       permitHash: await permitHash(base.permit),
       hostFingerprint: parseSdpFingerprint(base.offer_sdp),
+      rosterSeq: base.roster_seq,
+      rosterHead: decodeBase64Url(base.roster_head),
     });
     const hp = new Uint8Array(await crypto.subtle.sign('Ed25519', k.privateKey, msg));
     return { pub: encodeBase64Url(pub), sdp: base.offer_sdp, hp: encodeBase64Url(hp) };
@@ -157,7 +191,14 @@ describe('ResourceConnection: the machine key is the one this browser pinned', (
   it('an offer signed by a key the CP put in is refused, even when the create response names that key', async () => {
     const evil = await attackerOffer();
     const s = await connected(base, { hostKey: { pub: evil.pub, key_version: base.key_version } });
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: evil.sdp, hp: evil.hp });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: evil.sdp,
+      hp: evil.hp,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     expect(s.conn.snapshot.status).toBe('identity_failed');
     expect(
@@ -283,7 +324,14 @@ describe("ResourceConnection: a resource's own tab with the browser's grant", ()
   it('answers with dk, dp, rs, rh and dg; dp is by the tab key; a restart proves again with dg', async () => {
     const s = await tabConn();
     expect(s.creates).toHaveLength(1);
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     await flush();
@@ -301,7 +349,14 @@ describe("ResourceConnection: a resource's own tab with the browser's grant", ()
     await flush();
     s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
     s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: [] });
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     await flush();
@@ -317,9 +372,7 @@ describe("ResourceConnection: a resource's own tab with the browser's grant", ()
     s.signal(base.cid, {
       type: 'connection.offer',
       cid: base.cid,
-      sdp: base.offer_sdp,
-      hp: base.proof,
-      rc: [r.entry_json],
+      ...(await hostOffer(base, { rc: [r.entry_json] })),
     });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
@@ -344,7 +397,14 @@ describe("ResourceConnection: a resource's own tab with the browser's grant", ()
     void conn.start(document.createElement('div'));
     s.frame({ v: 1, t: 'ready', build: BUILD });
     await flush();
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     expect(conn.snapshot.status).toBe('identity_failed');
     expect(device.prove).not.toHaveBeenCalled();
@@ -353,17 +413,16 @@ describe("ResourceConnection: a resource's own tab with the browser's grant", ()
 });
 
 describe("ResourceConnection: the machine's roster on the offer", () => {
-  async function offered(rc: (s: ReturnType<typeof setup>) => Promise<string[]>) {
+  // signed: the chain the machine signed the head of, when the relay swapped in another.
+  async function offered(
+    rc: (s: ReturnType<typeof setup>) => Promise<string[]>,
+    signed?: (s: ReturnType<typeof setup>) => Promise<string[]>,
+  ) {
     const s = await connected(base);
     await s.device.identity();
     const chain = await rc(s);
-    s.signal(base.cid, {
-      type: 'connection.offer',
-      cid: base.cid,
-      sdp: base.offer_sdp,
-      hp: base.proof,
-      rc: chain,
-    });
+    const genuine = await hostOffer(base, { rc: signed === undefined ? chain : await signed(s) });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, ...genuine, rc: chain });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     await flush();
@@ -405,6 +464,52 @@ describe("ResourceConnection: the machine's roster on the offer", () => {
     expect(must(a).rc).toEqual(stored(s).slice(1));
     expect(must(a).rc).toHaveLength(2);
     expect(must(a).rs).toBe(2);
+  });
+
+  it('the relay swapped rc for another validly signed chain: refused as a changed message, no roster alarm, nothing stored', async () => {
+    let before: string[] = [];
+    const s = await offered(
+      // A longer chain of this very roster, every entry signed by a member, in place of the one the
+      // machine signed for, which is this browser's own.
+      async (x) => {
+        const other = (await branch(x.store).addBrowser(await newPub(), ZERO65)).entries;
+        before = [...stored(x)];
+        return other;
+      },
+      async (x) => (await x.device.identity()).entries,
+    );
+    expect(answers(s)).toHaveLength(0);
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: ALTERED_TEXT });
+    expect(Object.values(ROSTER_TEXT)).not.toContain(s.conn.snapshot.detail);
+    expect(stored(s)).toEqual(before);
+    expect(
+      s.posted.some((m) => m.t === 'offer'),
+      'the frame saw the offer',
+    ).toBe(false);
+  });
+
+  it("the relay swapped rc for another account's chain: the same, not 'a different set of browsers'", async () => {
+    const s = await offered(
+      async () =>
+        (await new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null }).identity())
+          .entries,
+      async (x) => (await x.device.identity()).entries,
+    );
+    expect(answers(s)).toHaveLength(0);
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: ALTERED_TEXT });
+  });
+
+  it('the relay dropped the last entry of a longer chain the machine signed: refused as a changed message', async () => {
+    let longer: string[] = [];
+    const s = await offered(
+      async (x) => {
+        longer = (await branch(x.store).addBrowser(await newPub(), ZERO65)).entries;
+        return longer.slice(0, -1);
+      },
+      async () => longer,
+    );
+    expect(answers(s)).toHaveLength(0);
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: ALTERED_TEXT });
   });
 
   const refusedCases: [string, (s: ReturnType<typeof setup>) => Promise<string[]>, string][] = [

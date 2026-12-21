@@ -285,6 +285,44 @@ func TestSecondBrowserIsAdmittedByItsEntry(t *testing.T) {
 	h.establish(browserOpts{res: trmA, head: &old})
 }
 
+// The roster an offer shows travels beside the signature, so the head it ends at is signed into
+// hp: a relay that swaps the chain for another makes the browser's check of hp fail.
+func TestOfferSignsTheRosterItShows(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	second := devicetest.NewKey()
+	h.dev.Add(second)
+	h.establish(browserOpts{res: trmA, device: second})
+	b := h.establish(browserOpts{res: trmA, device: second})
+	b.mu.Lock()
+	rc, rs, rh, hp := b.offerRC, b.offerRS, b.offerRH, b.offerHP
+	b.mu.Unlock()
+	if len(rc) != 2 || rs == nil {
+		t.Fatalf("the offer showed %d entries, rs %v", len(rc), rs)
+	}
+	last, err := protocol.ParseRosterEntry([]byte(rc[len(rc)-1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := last.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *rs != last.Seq || rh != protocol.EncodeBase64URL(hash[:]) {
+		t.Fatalf("rs %d rh %s: the chain shown ends at %d %x", *rs, rh, last.Seq, hash)
+	}
+	// What the browser checks hp against, with the head of another chain: refused.
+	pub := h.key.Public()
+	other := *rs - 1
+	if _, err := protocol.VerifyOffer(protocol.OfferCheck{
+		CPOrigin: h.cp.origin, CID: b.cid, MachineID: testMachine, KeyVersion: 1,
+		Permit: b.permit, HostKey: protocol.EncodeBase64URL(pub[:]), Proof: hp, OfferSDP: b.lastOffer(),
+		RosterSeq: &other, RosterHash: rh,
+	}); err == nil {
+		t.Fatal("hp verified for a roster head the machine did not send")
+	}
+}
+
 func TestRosterEntriesNobodyApprovedSigned(t *testing.T) {
 	parallel(t)
 	cases := map[string]func(h *harness) browserOpts{

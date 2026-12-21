@@ -22,6 +22,7 @@ import {
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError, type Api } from '@/api/client';
 import { RosterRefused, type ConnectionDevice, type DeviceProof, type MachinePin } from '@/device/device';
+import { chainEndsAt } from '@/device/roster';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { parseVersion } from '@/lib/engine-version';
 import { USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
@@ -181,6 +182,9 @@ export const ROSTER_TEXT = {
   fork: 'Roster conflict: this machine and this browser hold different lists of browsers. Nothing was sent to it.',
 } as const;
 export const IDENTITY_TEXT = "This machine's key does not match the one this browser linked. Link it again.";
+// An offer whose roster is not the one the machine signed for: changed on the way, so nothing of it
+// is judged and nothing is said about rosters.
+export const ALTERED_TEXT = "Lem couldn't connect to this machine. Try again.";
 
 // Fixed words, never the engine's.
 export const VIEW_TEXT = {
@@ -834,7 +838,7 @@ export class ResourceConnection {
         let fpH: Uint8Array;
         try {
           // Before the frame sees the offer, so before setRemoteDescription.
-          fpH = await verifyOffer(this.offerCheck(a, m.hp, m.sdp));
+          fpH = await verifyOffer(this.offerCheck(a, m));
         } catch (e) {
           if (!(e instanceof ProtocolError)) throw e;
           if (a !== this.attempt) return;
@@ -845,6 +849,18 @@ export class ResourceConnection {
           });
           this.endAttempt('error');
           this.set({ status: 'identity_failed', detail: IDENTITY_TEXT });
+          return;
+        }
+        // hp covers rs and rh: the chain the offer carries must end there before it is judged.
+        if (m.rc !== undefined && !(await chainEndsAt(m.rc, m.rs, m.rh))) {
+          if (a !== this.attempt) return;
+          void this.d.signaling.send({
+            type: 'connection.client_error',
+            cid: a.cid,
+            code: 'host_identity_check_failed',
+          });
+          this.endAttempt('error');
+          this.set({ status: 'failed', path: null, detail: ALTERED_TEXT });
           return;
         }
         if (a !== this.attempt || a.offerSent) return;
@@ -1020,7 +1036,7 @@ export class ResourceConnection {
         // HP over this permit again, and the first offer's fp_H.
         let same = false;
         try {
-          const fpH = await verifyOffer(this.offerCheck(a, m.hp, m.sdp));
+          const fpH = await verifyOffer(this.offerCheck(a, m));
           same = a.fpH !== null && bytesEqual(fpH, a.fpH);
         } catch (e) {
           if (!(e instanceof ProtocolError)) throw e;
@@ -1076,7 +1092,7 @@ export class ResourceConnection {
   }
 
   // The pin's key and version only: the CP names neither.
-  private offerCheck(a: Attempt, proof: string, offerSdp: string) {
+  private offerCheck(a: Attempt, m: { hp: string; sdp: string; rs?: number; rh?: string }) {
     return {
       cpOrigin: this.d.cpOrigin,
       cid: a.cid,
@@ -1084,8 +1100,10 @@ export class ResourceConnection {
       keyVersion: a.pin.key_version,
       permit: a.resp.permit,
       hostKey: a.pin.pub,
-      proof,
-      offerSdp,
+      proof: m.hp,
+      offerSdp: m.sdp,
+      rosterSeq: m.rs,
+      rosterHead: m.rh,
     };
   }
 

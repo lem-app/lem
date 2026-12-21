@@ -195,7 +195,14 @@ describe('ResourceConnection', () => {
   for (const v of identity.offer) {
     it(`offer vector ${v.id}: the frame gets the offer only if the host proof verifies`, async () => {
       const s = await connected(v);
-      s.signal(v.cid, { type: 'connection.offer', cid: v.cid, sdp: v.offer_sdp, hp: v.proof });
+      s.signal(v.cid, {
+        type: 'connection.offer',
+        cid: v.cid,
+        sdp: v.offer_sdp,
+        hp: v.proof,
+        rs: v.roster_seq,
+        rh: v.roster_head,
+      });
       await flush();
       const offered = s.posted.some((m) => m.t === 'offer');
       expect(offered).toBe(v.ok);
@@ -218,7 +225,14 @@ describe('ResourceConnection', () => {
       candidate: 'candidate:1 1 udp 1 10.0.0.1 1 typ host',
     });
     expect(s.posted.some((m) => m.t === 'ice')).toBe(false);
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     expect(s.posted.map((m) => m.t).slice(-2)).toEqual(['offer', 'ice']);
     for (let i = 0; i < 150; i++)
@@ -228,7 +242,14 @@ describe('ResourceConnection', () => {
 
   it('the answer must carry fp_b', async () => {
     const good = await connected(base);
-    good.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    good.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     good.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     await flush();
@@ -237,7 +258,14 @@ describe('ResourceConnection', () => {
     );
 
     const bad = await connected(base);
-    bad.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    bad.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     bad.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(new Uint8Array(32).fill(9)) });
     await flush();
@@ -278,7 +306,14 @@ describe('ResourceConnection', () => {
     expect(s.creates[0]?.fp_b, 'the permit names the certificate the frame holds').toBe(
       encodeBase64Url(held()),
     );
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(held()) });
     await flush();
@@ -307,7 +342,14 @@ describe('ResourceConnection', () => {
     const s = await connected(base);
     const iceOut = () => s.sent.filter((m) => m.type === 'connection.ice').length;
     s.frame({ v: 1, t: 'ice', cid: base.cid, candidate: '' });
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     await flush();

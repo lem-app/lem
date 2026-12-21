@@ -5,12 +5,19 @@
  * (runtime/connection*.test.ts): one harness, so the tests can be split over
  * files that run at once. */
 
+import { createPrivateKey, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import {
+  encodeBase64Url,
+  encodeHostProof,
+  parseSdpFingerprint,
+  permitHash,
+} from '@lem/runtime/lem-protocol.js';
 import { vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import { Device, type MachinePin } from '@/device/device';
+import { entryHash, parseEntry } from '@/device/roster';
 import { MemoryDeviceStore } from '@/device/store';
 import type { CidMessage, Signaling } from '@/api/signaling';
 import type { AppItem, FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalItem } from '@/api/types';
@@ -29,11 +36,51 @@ export interface OfferVector {
   host_key: string;
   proof: string;
   offer_sdp: string;
+  roster_seq: number;
+  roster_head: string;
   ok: boolean;
 }
 export const identity = JSON.parse(
   readFileSync(resolve(process.cwd(), '../../protocol/identity-v1-vectors.json'), 'utf8'),
-) as { offer: OfferVector[] };
+) as { offer: OfferVector[]; keys: { device: { seed_hex: string } } };
+
+// An offer as the machine of v's vectors makes it: hp by its key over fpH (v's own by default) and
+// the roster head the offer names, which is rc's last entry when rc is given, else v's.
+export async function hostOffer(
+  v: OfferVector,
+  o: { fpH?: Uint8Array; rc?: string[]; rs?: number; rh?: string } = {},
+): Promise<{ sdp: string; hp: string; rs: number; rh: string; rc?: string[] }> {
+  const fpH = o.fpH ?? parseSdpFingerprint(v.offer_sdp);
+  let rs = v.roster_seq;
+  let rh = v.roster_head;
+  const last = o.rc?.at(-1);
+  if (last !== undefined) {
+    const e = parseEntry(last);
+    rs = e.seq;
+    rh = encodeBase64Url(await entryHash(e));
+  }
+  rs = o.rs ?? rs;
+  rh = o.rh ?? rh;
+  const der = Buffer.concat([
+    Buffer.from('302e020100300506032b657004220420', 'hex'),
+    Buffer.from(identity.keys.device.seed_hex, 'hex'),
+  ]);
+  const msg = encodeHostProof({
+    cpOrigin: v.cp_origin,
+    cid: v.cid,
+    machineId: v.machine_id,
+    keyVersion: v.key_version,
+    permitHash: await permitHash(v.permit),
+    hostFingerprint: fpH,
+    rosterSeq: rs,
+    rosterHead: Uint8Array.from(Buffer.from(rh, 'base64url')),
+  });
+  const hp = encodeBase64Url(
+    new Uint8Array(sign(null, msg, createPrivateKey({ key: der, format: 'der', type: 'pkcs8' }))),
+  );
+  const sdp = o.fpH === undefined ? v.offer_sdp : sdpWith(o.fpH);
+  return { sdp, hp, rs, rh, ...(o.rc === undefined ? {} : { rc: o.rc }) };
+}
 
 // Omit, distributed over the union.
 export type Bare<T> = T extends unknown ? Omit<T, 'v' | 'id'> : never;

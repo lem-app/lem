@@ -544,7 +544,15 @@ interface Envelope {
 export type SignalingIn = Envelope &
   // rc: the roster the machine holds, first entry first; not under hp, and needs no trust.
   (
-    | { type: 'connection.offer'; cid: string; sdp: string; hp: string; rc?: string[] }
+    | {
+        type: 'connection.offer';
+        cid: string;
+        sdp: string;
+        hp: string;
+        rs?: number;
+        rh?: string;
+        rc?: string[];
+      }
     | { type: 'connection.ice'; cid: string; candidate: string }
     | { type: 'connection.error'; cid: string; code: 'rejected' }
     | { type: 'connection.established'; cid: string }

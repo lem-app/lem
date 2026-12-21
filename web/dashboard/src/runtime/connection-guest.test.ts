@@ -59,7 +59,14 @@ describe('ResourceConnection: a terminal or app shared with the user (guest)', (
 
   it('an owner connection never offers a mode, whatever its permit says', async () => {
     const s = await connected(base, { mode: 'view' });
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     const offer = s.posted.find((x) => x.t === 'offer');
     expect(offer).toBeDefined();
@@ -87,7 +94,14 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
     new ProblemError({ type: 'about:blank', title: 'Not this user', status: 403, code: 'user_mismatch' });
   const live = async () => {
     const s = await connected(base);
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
@@ -176,7 +190,14 @@ describe('ResourceConnection: the user the page was built for (3)', () => {
 describe("ResourceConnection: an app frame's content word (display only) and Reload", () => {
   const openApp = async () => {
     const s = await connected(base, { kind: 'app' });
-    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rs: base.roster_seq,
+      rh: base.roster_head,
+    });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'relay' });

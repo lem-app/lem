@@ -630,7 +630,8 @@ function hostSocket(machine, ws) {
                 const fake = [...randomBytes(32)].map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
                 sdp = sdp.replace(/a=fingerprint:sha-256 [0-9A-F:]+/gi, `a=fingerprint:sha-256 ${fake}`);
             }
-            toBrowser(c.socket, { type: 'connection.offer', cid: c.cid, sdp, hp: msg.hp });
+            const roster = { rs: msg.rs, rh: msg.rh, ...(msg.rc === undefined ? {} : { rc: msg.rc }) };
+            toBrowser(c.socket, { type: 'connection.offer', cid: c.cid, sdp, hp: msg.hp, ...(msg.rs === undefined ? {} : roster) });
         } else if (type === 'connection.ice') {
             toBrowser(c.socket, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
         } else if (type === 'connection.error') {

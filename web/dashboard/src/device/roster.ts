@@ -248,6 +248,24 @@ export async function chainHashes(entries: readonly string[]): Promise<Uint8Arra
   return Promise.all(entries.map((t) => entryHash(parseEntry(t))));
 }
 
+// Whether a chain's last entry is the head a machine signed (seq, and rh as base64url): read from
+// that entry alone, before anything else of the chain is judged. Its hash covers every entry
+// before it through prev, which the chain's verification then checks. False for anything else.
+export async function chainEndsAt(
+  entries: readonly string[],
+  seq: number | undefined,
+  rh: string | undefined,
+): Promise<boolean> {
+  const last = entries.at(-1);
+  if (last === undefined || seq === undefined || rh === undefined) return false;
+  try {
+    const e = parseEntry(last);
+    return e.seq === seq && bytesEqual(await entryHash(e), decodeBase64Url(rh));
+  } catch {
+    return false;
+  }
+}
+
 export function isMember(head: RosterHead, dk: Uint8Array): boolean {
   return head.members.some((m) => bytesEqual(m.dk, dk));
 }

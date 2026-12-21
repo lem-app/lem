@@ -421,7 +421,7 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		h.operationResult(ctx, a, m)
 	case *wire.ConnectionOffer:
 		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.offers, MaxSDPPerCID) {
-			b.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP, RC: m.RC})
+			b.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP, RS: m.RS, RH: m.RH, RC: m.RC})
 		}
 	case *wire.ConnectionICE:
 		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.engineICE, MaxICEPerCID) {

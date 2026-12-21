@@ -421,6 +421,13 @@ func (p *PinnedRoster) RosterHead() (RosterHead, bool) {
 	return p.head, p.pinned
 }
 
+// The chain and its head, read together: an offer signs the head of the very chain it carries.
+func (p *PinnedRoster) Snapshot() ([]RosterEntry, RosterHead, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]RosterEntry(nil), p.entries...), p.head, p.pinned
+}
+
 func (p *PinnedRoster) Entries() []RosterEntry {
 	p.mu.Lock()
 	defer p.mu.Unlock()

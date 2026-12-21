@@ -1365,8 +1365,11 @@ type browser struct {
 	// answers counts the answers sent; the first closes answered. A
 	// restart answers again.
 	answers int
-	// The roster the machine's first offer showed.
+	// The roster the machine's first offer showed, and the head its hp covers (rs, rh).
 	offerRC  []string
+	offerRS  *uint32
+	offerRH  string
+	offerHP  string
 	offerSDP string
 }
 
@@ -1448,7 +1451,7 @@ func mustCert(t *testing.T) (webrtc.Certificate, []byte) {
 func (b *browser) onOffer(m *wire.ConnectionOffer) {
 	if len(m.RC) > 0 {
 		b.mu.Lock()
-		b.offerRC = m.RC
+		b.offerRC, b.offerRS, b.offerRH, b.offerHP = m.RC, m.RS, m.RH, m.HP
 		b.mu.Unlock()
 	}
 	h := b.h
@@ -1460,6 +1463,7 @@ func (b *browser) onOffer(m *wire.ConnectionOffer) {
 	if _, err := protocol.VerifyOffer(protocol.OfferCheck{
 		CPOrigin: h.cp.origin, CID: b.cid, MachineID: testMachine, KeyVersion: 1,
 		Permit: b.permit, HostKey: protocol.EncodeBase64URL(pub[:]), Proof: m.HP, OfferSDP: sdp,
+		RosterSeq: m.RS, RosterHash: m.RH,
 	}); err != nil {
 		b.verifyErr <- err
 		return
