@@ -455,15 +455,26 @@
       "ok": true
     },
     {
+      "id": "non-ascii",
+      "note": "a value outside ASCII",
+      "chain": "short",
+      "from": 0,
+      "to": 3,
+      "extra": [
+        "{\"root\":\"8vSHG6kBgztIYRTEzhU_KzPe8DVuilu5HEC5mIF_5tg\",\"seq\":3,\"prev\":\"PEgO1bZfbrpzWWsx71vsX9i1kMnV5gjND9_7CKJOcqA\",\"op\":\"machine\",\"machine\":{\"id\":\"m_twö\",\"key\":\"5jgqWqx5h5gETDRna8XThF078sIH0MePUSDtT9zCEd4\",\"mkv\":1},\"epoch\":0,\"boxes\":[],\"by\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sig\":\"WDKcslhVLL2GkPlzpbKfO6mazxMZTDaxNu3i8nue2Pgu59H-YZ3hmEr3cTldqq3cJxpV9I-R9HzDhn_UdEKqvQ\"}"
+      ],
+      "ok": false
+    },
+    {
       "id": "tab",
-      "note": "a tab between tokens: only printable ASCII",
+      "note": "a tab between tokens",
       "chain": "short",
       "from": 0,
       "to": 3,
       "extra": [
         "{\"root\":\"8vSHG6kBgztIYRTEzhU_KzPe8DVuilu5HEC5mIF_5tg\",\"seq\":\t3,\"prev\":\"PEgO1bZfbrpzWWsx71vsX9i1kMnV5gjND9_7CKJOcqA\",\"op\":\"machine\",\"machine\":{\"id\":\"m_two\",\"key\":\"5jgqWqx5h5gETDRna8XThF078sIH0MePUSDtT9zCEd4\",\"mkv\":1},\"epoch\":0,\"boxes\":[],\"by\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sig\":\"WDKcslhVLL2GkPlzpbKfO6mazxMZTDaxNu3i8nue2Pgu59H-YZ3hmEr3cTldqq3cJxpV9I-R9HzDhn_UdEKqvQ\"}"
       ],
-      "ok": false
+      "ok": true
     },
     {
       "id": "newline",
@@ -474,7 +485,7 @@
       "extra": [
         "{\"root\":\"8vSHG6kBgztIYRTEzhU_KzPe8DVuilu5HEC5mIF_5tg\",\"seq\":3,\"prev\":\"PEgO1bZfbrpzWWsx71vsX9i1kMnV5gjND9_7CKJOcqA\",\"op\":\"machine\",\"machine\":{\"id\":\"m_two\",\"key\":\"5jgqWqx5h5gETDRna8XThF078sIH0MePUSDtT9zCEd4\",\"mkv\":1},\"epoch\":0,\"boxes\":[],\"by\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sig\":\"WDKcslhVLL2GkPlzpbKfO6mazxMZTDaxNu3i8nue2Pgu59H-YZ3hmEr3cTldqq3cJxpV9I-R9HzDhn_UdEKqvQ\"}\n"
       ],
-      "ok": false
+      "ok": true
     },
     {
       "id": "seq-fraction",

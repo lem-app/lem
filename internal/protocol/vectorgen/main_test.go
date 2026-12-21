@@ -16,8 +16,8 @@ func TestCommittedVectorsAreGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 5 {
-		t.Fatalf("generated %d files, want 5", len(files))
+	if len(files) != 6 {
+		t.Fatalf("generated %d files, want 6", len(files))
 	}
 	for name, want := range files {
 		got, err := os.ReadFile(filepath.Join("..", "..", "..", "protocol", name))

@@ -115,7 +115,13 @@ function validMachineId(s: string): boolean {
 
 // One entry's JSON text, strictly: every member present, nothing else, every length exact.
 export function parseEntry(text: string): RosterEntry {
-  if (typeof text !== 'string' || text.length > MAX_ENTRY_TEXT || !/^\{[\x20-\x7e]+\}$/.test(text)) {
+  // An entry is stored and relayed as JSON, which may carry whitespace between tokens: taken as
+  // the engine takes it. Every value in it is ASCII.
+  if (
+    typeof text !== 'string' ||
+    text.length > MAX_ENTRY_TEXT ||
+    !/^[\t\n\r ]*\{[\t\n\r\x20-\x7e]+\}[\t\n\r ]*$/.test(text)
+  ) {
     refuse('not an entry text');
   }
   let v: unknown;

@@ -94,7 +94,9 @@ func TestRequestCarriesTheStoredRoster(t *testing.T) {
 	if req := open(); req.RC != nil {
 		t.Fatalf("nothing stored, yet the request carries %q", req.RC)
 	}
-	stored := []string{`{"seq":0}`, `{"seq":1,  "spaced":"as signed"}`}
+	stored := cptest.NewRoster(t).Texts(2)
+	// Kept and sent as the browser wrote it, spacing and all.
+	stored[1] = strings.Replace(stored[1], `"seq":1,`, `"seq": 1,`, 1)
 	if r := w.b.Do(http.MethodPut, "/v1/roster", map[string]any{"version": 0, "entries": stored}); r.Status != http.StatusOK {
 		t.Fatalf("store: %d %s", r.Status, r.Body)
 	}
@@ -113,7 +115,7 @@ func TestRosterDeliveredAndAcknowledged(t *testing.T) {
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
 	bobSig := bob.Signal()
-	mine, theirs := []string{`{"seq":0,"who":"alice"}`, `{"seq":1}`}, []string{`{"seq":0,"who":"bob"}`}
+	mine, theirs := cptest.NewRoster(t).Texts(2), cptest.NewRoster(t).Texts(1)
 	for b, e := range map[*cptest.Browser][]string{w.b: mine, bob: theirs} {
 		if r := b.Do(http.MethodPut, "/v1/roster", map[string]any{"version": 0, "entries": e}); r.Status != http.StatusOK {
 			t.Fatalf("store: %d %s", r.Status, r.Body)

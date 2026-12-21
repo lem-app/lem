@@ -6,25 +6,16 @@ package server_test
 import (
 	"net/http"
 	"reflect"
-	"strconv"
 	"testing"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Shaped as entries; the control plane checks nothing in them, and its readers verify each.
-func rosterTexts(n int) []string {
-	out := make([]string, n)
-	for i := range out {
-		out[i] = `{"seq":` + strconv.Itoa(i) + `}`
-	}
-	return out
-}
-
 // One chain per account, written only over the version the writer read: two browsers writing at
 // once leave one chain and a conflict, never a mix, and nobody reads another account's.
 func TestRosterStoredPerAccountWithCompareAndSwap(t *testing.T) {
+	rosterTexts := cptest.NewRoster(t).Texts
 	h := cptest.New(t)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
 	b := wsSignedIn(t, h, cptest.Bob.Subject)
