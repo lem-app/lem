@@ -78,6 +78,23 @@ func (d *Dir) newSecret(epoch uint32) (protocol.MachineSecret, uint32, error) {
 	return s, epoch, nil
 }
 
+// Browser id's counter as the roster's file has it: zero for one that took none.
+func (d *Dir) CounterNow(machineID string, id protocol.DeviceID) (protocol.OpCounter, error) {
+	unlock, err := d.LockTrust()
+	if err != nil {
+		return protocol.OpCounter{}, err
+	}
+	defer unlock()
+	t, err := d.LoadTrust()
+	if err != nil {
+		return protocol.OpCounter{}, err
+	}
+	if t.MachineID != machineID {
+		return protocol.OpCounter{}, errors.New("devstate: the roster was pinned for another enrollment")
+	}
+	return t.Ctr[protocol.EncodeBase64URL(id[:])], nil
+}
+
 // Takes counter c of browser id on the roster's file, under its lock: true only when c was never
 // taken and is not below the window, and only once the file with c taken is on disk.
 func (d *Dir) TakeCounter(machineID string, id protocol.DeviceID, c uint64) (bool, error) {

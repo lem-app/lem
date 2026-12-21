@@ -435,3 +435,69 @@ func jtiOf(t *testing.T, permit string) string {
 }
 
 func splitDots(s string) []string { return strings.Split(s, ".") }
+
+// A browser restored from a backup counts from below the machine's window. Its proof verifies,
+// so the machine tells it its count, signed for that request and proof, taking no counter and
+// running nothing; counting past it, the browser's next sending runs. Without the proof it hears
+// nothing it could take for an answer.
+func TestRestoredBrowserCatchesUp(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	ahead := h.seal(createDoc)
+	m := h.opProof(h.dev, ahead, 500)
+	m.Permit = h.cp.opPermit(t, ahead, "key-1", nil)
+	h.sendOp(m)
+	if _, r := h.replyTo(m); r.State != "succeeded" {
+		t.Fatalf("%+v", r)
+	}
+	<-h.res.opsDone
+
+	doc := `{"key":"key-2","kind":"terminal.create","target":{"kind":"machine","id":"m_test"},"args":{"label":"again","cols":80,"rows":24}}`
+	req := h.seal(doc)
+	low := h.opProof(h.dev, req, 7)
+	low.Permit = h.cp.opPermit(t, req, "key-2", nil)
+	h.sendOp(low)
+	r, reply := h.replyTo(low)
+	if reply.State != "failed" || reply.Error == nil || reply.Error.Code != "counter_behind" || reply.CtrMax != 500 || reply.Key != "" || r.Reason != "" {
+		t.Fatalf("a restored browser's operation: %+v %+v", r, reply)
+	}
+	// The same, with a proof by a key not on the roster: nothing signed.
+	stranger := devicetest.NewKey()
+	stranger.Head = h.dev.Head
+	sm := h.opProof(stranger, req, 7)
+	sm.Permit = h.cp.opPermit(t, req, "key-2", nil)
+	h.sendOp(sm)
+	if r := h.result(sm.ID); !h.refusedClear(r) {
+		t.Fatalf("a stranger below the window: %+v", r)
+	}
+	h.barrier()
+	select {
+	case op := <-h.res.opsDone:
+		t.Fatalf("an operation below the window ran: %+v", op.Document())
+	default:
+	}
+	// Counting past the machine's count, the same document runs once.
+	next := h.opProof(h.dev, req, reply.CtrMax+1)
+	next.Permit = h.cp.opPermit(t, req, "key-2", nil)
+	h.sendOp(next)
+	if _, r := h.replyTo(next); r.State != "succeeded" {
+		t.Fatalf("past the machine's count: %+v", r)
+	}
+
+	// Asking for the secret: told the count the same way, signed for the key it asked with.
+	sr, priv := h.secretRequest(h.dev, 9)
+	h.session().send(sr)
+	res := h.secretResult(sr.ID)
+	sig, _ := protocol.DecodeBase64URL(res.Sig)
+	pub := h.key.Public()
+	sb := protocol.SecretBinding{CPOrigin: h.cp.origin, MachineID: testMachine, KeyVersion: 1}
+	if res.Sealed != "" || res.Reason != "" || res.CtrMax != 501 || !(protocol.SecretBehind{SecretBinding: sb, Key: [protocol.SecretKeyLen]byte(priv.PublicKey().Bytes()),
+		Device: h.dev.ID, Counter: 9, Max: 501}).Verify(pub[:], sig) {
+		t.Fatalf("a restored browser asking for the secret: %+v", res)
+	}
+	sr2, _ := h.secretRequest(h.dev, 502)
+	h.session().send(sr2)
+	if res := h.secretResult(sr2.ID); res.Sealed == "" {
+		t.Fatalf("past the machine's count, the secret: %+v", res)
+	}
+}

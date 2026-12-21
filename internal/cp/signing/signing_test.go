@@ -191,6 +191,8 @@ type anyCounter struct{}
 
 func (anyCounter) TakeCounter(protocol.DeviceID, uint64) bool { return true }
 
+func (anyCounter) CounterNow(protocol.DeviceID) protocol.OpCounter { return protocol.OpCounter{} }
+
 const term = "trm_01JABCDEFGHJKMNPQRSTVWXYZ0"
 
 // Claims come from the decision and the authenticated principal, never from

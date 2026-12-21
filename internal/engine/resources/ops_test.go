@@ -81,6 +81,12 @@ type memCounters struct {
 	m  map[protocol.DeviceID]protocol.OpCounter
 }
 
+func (c *memCounters) CounterNow(d protocol.DeviceID) protocol.OpCounter {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.m[d]
+}
+
 func (c *memCounters) TakeCounter(d protocol.DeviceID, n uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()

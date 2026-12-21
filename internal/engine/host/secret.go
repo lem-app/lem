@@ -38,11 +38,24 @@ func (a *Engine) onSecretRequest(m *wire.SecretRequestMsg) {
 	}
 	a.rosterChanged()
 	sl := a.verifier.Sealing()
-	if err := a.verifier.VerifySecretRequest([]byte(m.Permit), epk, ev); err != nil {
+	err = a.verifier.VerifySecretRequest([]byte(m.Permit), epk, ev)
+	b := a.verifier.SecretBinding()
+	var behind *protocol.CounterBehind
+	if errors.As(err, &behind) {
+		msg, err := protocol.SecretBehind{SecretBinding: b, Key: [protocol.SecretKeyLen]byte(epk), Device: ev.Device,
+			Counter: ev.Counter, Max: behind.Max}.Encode()
+		if err != nil {
+			refuse(err)
+			return
+		}
+		a.logf("secret request %s: the counter of %s is behind this machine's (%d): told so", m.ID, ev.Device.Fingerprint(), behind.Max)
+		a.send(&wire.SecretResult{Envelope: env(), RequestID: m.ID, CtrMax: behind.Max, Sig: protocol.EncodeBase64URL(a.cfg.Key.Sign(msg))})
+		return
+	}
+	if err != nil {
 		refuse(err)
 		return
 	}
-	b := a.verifier.SecretBinding()
 	sealed, err := sl.Secret.SealTo(nil, b, sl.Binding.Epoch, epk)
 	if err != nil {
 		refuse(err)

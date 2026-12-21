@@ -97,6 +97,16 @@ func (p *pinnedRoster) TakeCounter(d protocol.DeviceID, c uint64) bool {
 	return ok
 }
 
+// Unreadable, it is zero: the browser is then told nothing and stays refused, as before.
+func (p *pinnedRoster) CounterNow(d protocol.DeviceID) protocol.OpCounter {
+	c, err := p.dir.CounterNow(p.machineID, d)
+	if err != nil {
+		p.logf("operation: the counter of %s could not be read: %v", d.Fingerprint(), err)
+		return protocol.OpCounter{}
+	}
+	return c
+}
+
 // Only a member's verified signature gets here, so this is a member's word that a second
 // roster exists. Recorded for lem status; the connection is refused either way.
 func (p *pinnedRoster) RosterFork(seq uint32, theirs [32]byte, by protocol.DeviceID) {

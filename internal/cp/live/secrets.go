@@ -105,7 +105,7 @@ func (h *Hub) secretResult(ctx context.Context, a *engineSession, m *wire.Secret
 		h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, SessionSID: o.sid, Reason: m.Reason})
 		return
 	}
-	out := &wire.BrowserSecretResult{Envelope: env(), MachineID: a.machineID, Key: o.key, Sealed: m.Sealed, Epoch: m.Epoch, Sig: m.Sig}
+	out := &wire.BrowserSecretResult{Envelope: env(), MachineID: a.machineID, Key: o.key, Sealed: m.Sealed, Epoch: m.Epoch, CtrMax: m.CtrMax, Sig: m.Sig}
 	for _, b := range socks {
 		b.p.send(out)
 	}

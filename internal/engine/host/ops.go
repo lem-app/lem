@@ -48,6 +48,24 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 			a.send(&res)
 			return
 		}
+		a.logf("operation %s: refused: a request taken before whose answer is no longer kept", m.ID)
+		a.refuseClear(m, protocol.ReasonReplay)
+		return
+	}
+	// Signed, so only the machine can say it; bound to this request and proof like every answer;
+	// kept nowhere, since nothing was taken or run.
+	var behind *protocol.CounterBehind
+	if errors.As(err, &behind) {
+		a.logf("operation %s: the counter of %s is behind this machine's (%d): told so", m.ID, ev.Device.Fingerprint(), behind.Max)
+		res, err := sealReply(sl, a.cfg.Key.Sign, raw, to, wire.OperationReply{State: string(resource.OpFailed),
+			Error: &wire.OpError{Code: "counter_behind", Message: "this browser's operation counter is behind this machine's"}, CtrMax: behind.Max})
+		if err != nil {
+			a.logf("operation %s: the reply could not be sealed: %v", m.ID, err)
+			return
+		}
+		res.RequestID = m.ID
+		a.send(res)
+		return
 	}
 	var re *protocol.RejectError
 	if errors.As(err, &re) && re.Opened {
