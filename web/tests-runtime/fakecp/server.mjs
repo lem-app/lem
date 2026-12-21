@@ -15,7 +15,7 @@
  * Test hooks and logs live under app.lem.test/__rt/.
  */
 
-import { createCipheriv, createDecipheriv, createHash, createPrivateKey, hkdfSync, randomBytes, sign } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createECDH, createHash, createPrivateKey, hkdfSync, randomBytes, sign } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createServer as createHttp } from 'node:http';
@@ -195,7 +195,7 @@ function workerAsHooked(body) {
     }
     return body;
 }
-const log = { held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
+const log = { held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], secrets: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
 
@@ -222,10 +222,11 @@ async function loadHostKeys() {
 // Harness only: what a browser would have pinned at the link ceremony for each fake machine, so
 // the specs can store it in their browser contexts. A machine's alias stands in for its hostname.
 const machineKeys = () => Object.fromEntries(Object.entries(MACHINES).filter(([id]) => hostKeys[id] !== undefined)
-    .map(([id, m]) => [id, { pub: hostKeys[id], key_version: 1, hostname: m.alias, km: b64u(machineSecret(id)) }]));
+    .map(([id, m]) => [id, { pub: hostKeys[id], key_version: 1, hostname: m.alias }]));
 
-// As the engine answers an operation: this fake stands in for the machine here, so it holds what
-// the machine holds, its secret and the fake host's signing key, made from the same seed.
+// As the engine answers an operation and a request for its secret: this fake stands in for the
+// machine here, so it holds what the machine holds, its secret (epoch 1) and the fake host's
+// signing key, made from the same seed. No spec is handed the secret: a page asks for it.
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const machineSecret = (id) => createHash('sha256').update(`lem-rt-secret-${id}`).digest();
 function machineSigner(id) {
@@ -240,7 +241,10 @@ function machineSigner(id) {
 const str16 = (t) => { const b = Buffer.from(t, 'ascii'); const n = Buffer.alloc(2); n.writeUInt16BE(b.length); return Buffer.concat([n, b]); };
 const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v); return b; };
 const domain = (t) => Buffer.concat([Buffer.from(t, 'ascii'), Buffer.of(0)]);
-const opBinding = (id) => Buffer.concat([str16(CP), str16(id), u32(1)]);
+const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(v)); return b; };
+const EPOCH = 1;
+const secretBinding = (id) => Buffer.concat([str16(CP), str16(id), u32(1)]);
+const opBinding = (id) => Buffer.concat([secretBinding(id), u32(EPOCH)]);
 const opKey = (id, label) => Buffer.from(hkdfSync('sha256', machineSecret(id), Buffer.alloc(0), Buffer.concat([domain(label), opBinding(id)]), 32));
 const requestHash = (request) => createHash('sha256').update(Buffer.concat([domain('lem-op-request-v1'), request])).digest();
 function openOperation(id, request) {
@@ -250,7 +254,8 @@ function openOperation(id, request) {
     const pt = Buffer.concat([d.update(request.subarray(12, request.length - 16)), d.final()]);
     return pt.subarray(4, 4 + pt.readUInt32BE(0)).toString('utf8');
 }
-function sealReply(id, request, reply) {
+// to: the proof the reply answers, dk and ctr as the request carried them.
+function sealReply(id, request, to, reply) {
     const pt = Buffer.alloc(32768);
     const doc = Buffer.from(JSON.stringify(reply));
     pt.writeUInt32BE(doc.length);
@@ -259,9 +264,30 @@ function sealReply(id, request, reply) {
     const c = createCipheriv('aes-256-gcm', opKey(id, 'lem-op-reply-v1'), iv);
     c.setAAD(requestHash(request));
     const sealed = Buffer.concat([iv, c.update(pt), c.final(), c.getAuthTag()]);
-    const msg = Buffer.concat([domain('lem-sealed-reply-v1'), opBinding(id), requestHash(request), createHash('sha256').update(sealed).digest()]);
+    const msg = Buffer.concat([domain('lem-sealed-reply-v1'), opBinding(id), requestHash(request), Buffer.from(decodeBase64Url(to.dk)),
+        u64(to.ctr), createHash('sha256').update(sealed).digest()]);
     return { sealed: b64u(sealed), sig: b64u(sign(null, msg, machineSigner(id))) };
 }
+// The machine's secret sealed to the browser's one-time key, and signed, as the engine answers.
+// The browser's proof is the machine's to check; this fake does not stand in for that.
+function sealSecret(id, body) {
+    const epk = Buffer.from(decodeBase64Url(body.epk));
+    const mine = createECDH('prime256v1');
+    const mepk = mine.generateKeys();
+    const shared = mine.computeSecret(epk);
+    const info = Buffer.concat([domain('lem-secret-v1'), secretBinding(id), epk, mepk]);
+    const key = Buffer.from(hkdfSync('sha256', shared, Buffer.alloc(0), info, 32));
+    const iv = randomBytes(12);
+    const c = createCipheriv('aes-256-gcm', key, iv);
+    c.setAAD(u32(EPOCH));
+    const sealed = Buffer.concat([mepk, iv, c.update(machineSecret(id)), c.final(), c.getAuthTag()]);
+    const msg = Buffer.concat([domain('lem-secret-reply-v1'), secretBinding(id), u32(EPOCH), epk, Buffer.from(decodeBase64Url(body.dk)),
+        u64(body.ctr), createHash('sha256').update(sealed).digest()]);
+    return { sealed: b64u(sealed), epoch: EPOCH, sig: b64u(sign(null, msg, machineSigner(id))) };
+}
+// As the engine's log of answers: a request sent again under the proof it was answered for gets
+// that answer again, and does not run twice.
+const answered = new Map();
 
 const problem = (res, status, code, title) => send(res, status,
     JSON.stringify({ type: 'about:blank', title, status, code }), { 'Content-Type': 'application/problem+json' });
@@ -422,9 +448,26 @@ async function api(req, res, url) {
             validateText(SCHEMA, 'operation', null, docText);
             const doc = parseStrictJSON(docText);
             if (doc.key !== body.key) throw new Error('fakecp: the routing key is not the sealed one');
-            log.operations.push({ at: now(), machine: body.machine_id, doc, request_len: body.request.length, ctr: body.ctr });
             json(res, 202, 'operation.create.response', { key: body.key });
-            setTimeout(() => runOperation(s, body.machine_id, m, doc, request), 50);
+            const once = `${body.machine_id}\n${body.dk}\n${body.ctr}`;
+            if (answered.has(once)) {
+                const was = answered.get(once);
+                if (was !== null && was.request === body.request) setTimeout(() => toSession(s, was.msg), 50);
+                return undefined;
+            }
+            answered.set(once, null);
+            log.operations.push({ at: now(), machine: body.machine_id, doc, request_len: body.request.length, ctr: body.ctr });
+            setTimeout(() => runOperation(s, body.machine_id, m, doc, request, body, (msg) => answered.set(once, { request: body.request, msg })), 50);
+            return undefined;
+        }
+        if (p === '/v1/secrets') {
+            validateText(SCHEMA, 'http', 'secret.create.request', text);
+            const body = parseStrictJSON(text);
+            const m = ownMachine(s, body.machine_id);
+            if (!m) return problem(res, 404, 'not_found', 'Not found');
+            log.secrets.push({ at: now(), machine: body.machine_id, ctr: body.ctr });
+            json(res, 202, 'secret.create.response', { key: body.key });
+            setTimeout(() => toSession(s, { type: 'secret.result', machine_id: body.machine_id, key: body.key, ...sealSecret(body.machine_id, body) }), 20);
             return undefined;
         }
         const rn = /^\/v1\/machines\/([^/]+)\/rename$/.exec(p);
@@ -517,13 +560,20 @@ async function workspace(req, res, s) {
     return json(res, 200, 'workspace.put.response', { revision: next.revision });
 }
 
-function runOperation(s, machineId, m, doc, request) {
+function runOperation(s, machineId, m, doc, request, to, keep) {
     // The engine's one answer, sealed and signed: the CP relays it as it is.
     const result = (state, extra = {}) => {
         const reply = { key: doc.key, state, ...extra };
         validateType(SCHEMA, 'op_reply', reply);
-        toSession(s, { type: 'operation.result', machine_id: machineId, key: doc.key, ...sealReply(machineId, request, reply) });
+        const msg = { type: 'operation.result', machine_id: machineId, key: doc.key, ...sealReply(machineId, request, to, reply) };
+        keep(msg);
+        toSession(s, msg);
     };
+    // As the engine, on its own clock with its allowance: a request past its end, or with an end
+    // too far ahead, does not run.
+    if (now() > doc.not_after + 30_000 || doc.not_after > now() + 630_000) {
+        return result('failed', { error: { code: 'expired', message: 'the request arrived after its end, or this machine\'s clock is off', retryable: false } });
+    }
     if (doc.kind === 'terminal.create') {
         const id = `trm_${ulid()}`;
         m.resources.push(term(id, doc.args.label));

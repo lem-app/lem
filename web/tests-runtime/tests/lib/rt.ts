@@ -47,7 +47,7 @@ export interface CpState {
   signaling_in: { at: number; user: string; type: string; cid: string | null }[];
   hosts: string[];
   /** Each fake machine's key as a browser pins it at the link ceremony. */
-  machine_keys: Record<string, { pub: string; key_version: number; hostname: string; km: string }>;
+  machine_keys: Record<string, { pub: string; key_version: number; hostname: string }>;
   build: string;
   workspace_puts: { user: string; revision: number; stored: boolean; tabs: number }[];
   /** Connection requests refused as user_mismatch. */
@@ -60,6 +60,8 @@ export interface CpState {
   updates: { machine: string; version: string }[];
   /** Every operation the fake machine opened, with the counter its proof carried. */
   operations: { machine: string; doc: { key: string; kind: string }; ctr: number }[];
+  /** Requests for a machine's secret, each with the counter its proof took. */
+  secrets: { machine: string; ctr: number }[];
 }
 
 export async function cpState(): Promise<CpState> {

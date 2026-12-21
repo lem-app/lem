@@ -46,8 +46,6 @@ type PinRow struct {
 	Pub        string `json:"pub"`
 	KeyVersion uint32 `json:"key_version"`
 	Hostname   string `json:"hostname"`
-	// The machine's secret, which its operations are sealed under.
-	KM string `json:"km,omitempty"`
 }
 
 func (tp Topology) PinsFile() string { return filepath.Join(tp.Logs, "device-pins.json") }
@@ -71,13 +69,6 @@ func (tp Topology) LoadPins() ([]PinRow, error) {
 			return nil, fmt.Errorf("%s: machine %s: a key of %d bytes", tp.PinsFile(), r.Machine, len(pub))
 		}
 		Pin(protocol.MachineKeys{Pub: [32]byte(pub), MachineID: r.Machine, KeyVersion: r.KeyVersion})
-		if r.KM != "" {
-			km, err := protocol.DecodeBase64URL(r.KM)
-			if err != nil || len(km) != protocol.MachineSecretLen {
-				return nil, fmt.Errorf("%s: machine %s: a secret of %d bytes", tp.PinsFile(), r.Machine, len(km))
-			}
-			PinSecret(r.Machine, protocol.MachineSecret(km))
-		}
 	}
 	return rows, nil
 }
@@ -154,8 +145,7 @@ func (b *Browser) LinkMachine(name string) (PinRow, error) {
 	if err := errors.Join(e1, e2, e3); err != nil {
 		return PinRow{}, err
 	}
-	lm, err := ls.OpenMachineHello(protocol.LinkHello{Kind: hello.Kind, Keys: keys, MAC: mac, Sealed: sealed})
-	mk, host := lm.Keys, lm.Hostname
+	mk, host, err := ls.OpenMachineHello(protocol.LinkHello{Kind: hello.Kind, Keys: keys, MAC: mac, Sealed: sealed})
 	if err != nil {
 		return PinRow{}, fmt.Errorf("the machine's hello: %w", err)
 	}
@@ -171,9 +161,7 @@ func (b *Browser) LinkMachine(name string) (PinRow, error) {
 		return PinRow{}, fmt.Errorf("lem approve on machine %s: %w", name, err)
 	}
 	Pin(mk)
-	PinSecret(mk.MachineID, lm.Secret)
-	return PinRow{User: b.UserID, Machine: mk.MachineID, Pub: protocol.EncodeBase64URL(mk.Pub[:]), KeyVersion: mk.KeyVersion, Hostname: host,
-		KM: protocol.EncodeBase64URL(lm.Secret[:])}, nil
+	return PinRow{User: b.UserID, Machine: mk.MachineID, Pub: protocol.EncodeBase64URL(mk.Pub[:]), KeyVersion: mk.KeyVersion, Hostname: host}, nil
 }
 
 func mustJSONLink(v any) []byte {
