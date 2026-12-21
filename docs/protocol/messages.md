@@ -396,8 +396,25 @@ leaves that browser and that the machine learned in its own terminal (`lem appro
   `lem-roster-v1` ‖ 0x00 ‖ root[32] ‖ u32 seq ‖ prev[32] ‖ str16 op ‖ u16 k ‖ k × (sig[65] ‖ box[65]) ‖
   u32 epoch ‖ u16 n ‖ n × (to[32] ‖ SHA-256(sealed)[32]) ‖ by[32]; an entry's hash is SHA-256 of
   those bytes and the signature. The first entry has seq 0, a zero prev, op `add`, and is signed by
-  the browser it adds. A browser with no encryption key yet carries 65 zero bytes as `box`. This
-  version reads a roster of one browser: a longer chain is refused.
+  the browser it adds. A browser with no encryption key yet carries 65 zero bytes as `box`.
+- **Roster ops.** `add` (a member adds a browser; at most 32 members), `remove` (a member removes
+  one, itself included but never the last; the epoch goes up by one), `checkpoint` (at every
+  seq that is a multiple of 32 and nowhere else: `members`, the whole set in order, in place of
+  `device`) and `machine` (a member pinned a machine: `machine {id, key, mkv}` in place of `device`,
+  signed after `by` as str16 id ‖ key[32] ‖ u32 mkv). An optional `note` (at most 512 bytes) is
+  signed after all that as SHA-256(note). A chain may begin at a checkpoint; a holder keeps and a
+  message carries at most 64 entries, from the last checkpoint at least 32 behind the head.
+- **Account key.** 32 random bytes per epoch, boxed in `boxes` to each member with a box key:
+  the first entry to itself, an `add` to the browser it adds, a `remove` (a new key) and a
+  `checkpoint` to every member. A box is ep[65] ‖ AES-256-GCM, key and nonce the 44 bytes of
+  HKDF-SHA-256(ECDH(e, box), salt ep ‖ box, info `lem-roster-box-v1` ‖ 0x00 ‖ root ‖ u32 epoch ‖ to).
+  A note is nonce[12] ‖ AES-256-GCM under HKDF-SHA-256(key, salt root, info `lem-roster-note-v1`
+  ‖ 0x00 ‖ u32 seq): the name and time a browser shows. Vectors: `protocol/roster-v1-vectors.json`.
+- **Where a machine learns of a removal.** From the chain a browser's answer carries, and from
+  `connection.request` `rc`, the account's chain as stored at `GET /v1/roster`: before it judges a
+  request the machine takes what extends its head. A browser is admitted, and a pop-out tab's
+  delegation honoured, only while it has been a member at every head since the one it signed
+  under; a restart is proven under the machine's head or a later one.
 - **M_dev** = `lem-connect-device-v1` ‖ 0x00 ‖ str16 cp_origin ‖ str16 cid ‖ str16 machine_id ‖ u32 mkv ‖
   SHA-256(permit)[32] ‖ str16 res ‖ str16 act ‖ fp_H ‖ fp_B ‖ dk[32] ‖ u32 roster_seq ‖
   hash(head)[32], the fingerprints as in M_host (0x01 and 32 bytes). `connection.answer` carries
