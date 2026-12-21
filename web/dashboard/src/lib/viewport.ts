@@ -33,9 +33,26 @@ function subscribe(fn: () => void): () => void {
   };
 }
 
+// The layout viewport's height as the page is laid out, read from a fixed box as tall as it, as the
+// shell is. Safari on an iPhone can read innerHeight as short as the visual viewport for a moment
+// with its keyboard up and a frame's field in the focus, though nothing is laid out shorter, and
+// tell no one when it reads the page's height again: by innerHeight the page was laid out without
+// the keyboard and stayed so. jsdom lays out nothing: innerHeight there.
+let probe: HTMLElement | null = null;
+function layoutHeight(): number {
+  if (probe === null || !probe.isConnected) {
+    probe = document.createElement('div');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText =
+      'position:fixed;top:0;bottom:0;left:0;width:0;visibility:hidden;pointer-events:none';
+    document.body.append(probe);
+  }
+  return probe.offsetHeight || window.innerHeight;
+}
+
 let last: KeyboardViewport | null = null;
 function snapshot(): KeyboardViewport | null {
-  const now = keyboardViewport(window.visualViewport ?? null, window.innerHeight);
+  const now = keyboardViewport(window.visualViewport ?? null, layoutHeight());
   // The same object while nothing changed, as useSyncExternalStore needs.
   if (now === null || last === null || now.top !== last.top || now.height !== last.height) last = now;
   return last;
@@ -86,7 +103,7 @@ function subscribeCompact(fn: () => void): () => void {
 
 export function compactNow(): boolean {
   if (compactQuery()?.matches === true) return true;
-  return keyboardViewport(window.visualViewport ?? null, window.innerHeight) !== null;
+  return keyboardViewport(window.visualViewport ?? null, layoutHeight()) !== null;
 }
 
 export function useCompact(): boolean {
