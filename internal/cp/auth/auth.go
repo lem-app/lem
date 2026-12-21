@@ -100,9 +100,12 @@ type Service struct {
 var _ SessionAuthenticator = (*Service)(nil)
 
 type provider struct {
-	iss              config.Issuer
-	oauth            oauth2.Config
-	verifier         *oidc.IDTokenVerifier
+	iss      config.Issuer
+	oauth    oauth2.Config
+	verifier *oidc.IDTokenVerifier
+	// The authorization server's issuer identifier, which a callback's iss parameter must equal:
+	// the issuer itself for OIDC, GitHub's OAuth server for GitHub.
+	issParam         string
 	issParamRequired bool
 }
 
@@ -142,7 +145,9 @@ func (s *Service) provider(ctx context.Context, slug string) (*provider, error) 
 		return nil, fmt.Errorf("auth: unknown issuer %q", slug)
 	}
 	if iss.Kind == config.KindGitHub {
-		p = &provider{iss: iss, oauth: gitHubOAuth(iss, s.cfg.RedirectURI(slug))}
+		// GitHub sends iss on every authorization response and advertises it in its metadata.
+		p = &provider{iss: iss, oauth: gitHubOAuth(iss, s.cfg.RedirectURI(slug)),
+			issParam: iss.GitHub().AuthIssuer(), issParamRequired: true}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if existing := s.providers[slug]; existing != nil {
@@ -175,6 +180,7 @@ func (s *Service) provider(ctx context.Context, slug string) (*provider, error) 
 			SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256, oidc.EdDSA},
 			Now:                  s.now,
 		}),
+		issParam:         iss.URL,
 		issParamRequired: meta.IssParam,
 	}
 	s.mu.Lock()
@@ -465,9 +471,10 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		httpx.Problem(w, "unavailable")
 		return
 	}
-	// RFC 9207: an iss parameter must equal the issuer, and is required when the provider advertises it.
+	// RFC 9207: an iss parameter must equal the authorization server's issuer, and is required when
+	// the provider advertises it.
 	if iss, present := q["iss"]; present {
-		if len(iss) != 1 || iss[0] != p.iss.URL {
+		if len(iss) != 1 || p.issParam == "" || iss[0] != p.issParam {
 			fail(failType, "issuer.param", "", failSID)
 			return
 		}

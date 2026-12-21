@@ -176,6 +176,7 @@ services:
     image: lem-e2e/fakeoidc:${E2E_TAG:?}
     environment:
       FAKE_KIND: github
+      FAKE_OIDC_ISSUER: https://github.lem.test/login/oauth
       FAKE_OIDC_CLIENT_ID: Iv23lie2eGITHUBAPP
       FAKE_OIDC_CLIENT_SECRET: e2e-github-client-secret
       FAKE_OIDC_USERS: >-

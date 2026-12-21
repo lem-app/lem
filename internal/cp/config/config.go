@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -199,6 +200,19 @@ var gitHubDotCom = GitHubEndpoints{
 	AuthorizeURL: "https://github.com/login/oauth/authorize",
 	TokenURL:     "https://github.com/login/oauth/access_token",
 	APIURL:       "https://api.github.com",
+}
+
+// The authorization server's own issuer identifier (RFC 8414), which the callback's iss parameter
+// must equal (RFC 9207): the authorize endpoint's directory, https://github.com/login/oauth for
+// github.com. It is not the identity issuer: identities stay under the issuer URL.
+func (e GitHubEndpoints) AuthIssuer() string {
+	u, err := url.Parse(e.AuthorizeURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	u.Path = strings.TrimSuffix(path.Dir(u.Path), "/")
+	u.RawPath, u.RawQuery, u.Fragment = "", "", ""
+	return u.String()
 }
 
 func (i Issuer) GitHub() GitHubEndpoints {
