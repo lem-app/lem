@@ -46,6 +46,10 @@ SPEC_SECONDS_firefox="baseline=193 own-tabs=133 long=119 hostile=106 relay=88 si
 SPEC_SECONDS_webkit="baseline=217 hostile=136 relay=95 signout=72 sharing-apps=60 frame-site=53 nat=52 workspace=41 long=24 restart=16 signin=14 signup=9 own-tabs=0"
 SPEC_SECONDS_samesite="hostile=99 signout=47 frame-site=45 own-tabs=8 sharing-apps=8"
 SPEC_SPLIT_chromium="own-tabs"
+# What E2E_FULL makes bigger (scripts/test/harness/48-main-only.sh checks):
+# the soak and transfers of these specs, and the probe's transfers in TestApp.
+FULL_SIZE_SPECS="long baseline"
+FULL_SIZE_PROBE='^TestApp$'
 
 # deal I N WEIGHTS: shard I of N of the items on stdin. Ties break by name so
 # every runner deals the same.
@@ -361,7 +365,17 @@ run_lanes() {
       smoke | cut) phases="enroll browsers egress" ;;
       *) echo "e2e: unknown lane $l" >&2; return 1 ;;
     esac
-    local projects="$l" pw="${PW_ARGS:-}"
+    local projects="$l" pw="${PW_ARGS:-}" run=""
+    # Main's full-size job (e2e.yml's e2e-full): only what E2E_FULL changes, the
+    # rest being the queue's to prove at the short size.
+    if [ "${E2E_FULL_ONLY:-}" = 1 ]; then
+      [ "${E2E_FULL:-}" = 1 ] && [ -z "$shard" ] || { echo "e2e: E2E_FULL_ONLY takes E2E_FULL=1 and whole lanes" >&2; return 1; }
+      case "$l" in
+        chromium | firefox | webkit) pw="${pw:+$pw }$(printf 'specs/%s.spec.ts ' $FULL_SIZE_SPECS)" ;;
+        probe | samesite) phases="probe egress" run="$FULL_SIZE_PROBE" ;;
+        *) echo "e2e: lane $l has no full-size test" >&2; return 1 ;;
+      esac
+    fi
     if [ "$l" = smoke ]; then
       projects=chromium
       # Playwright drops a renamed spec without a word.
@@ -370,7 +384,7 @@ run_lanes() {
         pw="${pw:+$pw }specs/$s.spec.ts"
       done
     fi
-    local cfg="${E2E_CONTROL_CONFIG:-}" run="" suffix="${E2E_SUFFIX:-}"
+    local cfg="${E2E_CONTROL_CONFIG:-}" suffix="${E2E_SUFFIX:-}"
     # The allowance lane leaves own tabs off on a cross-site layout, so
     # TestOwnTabs checks the switch there; samesite checks the site gate.
     if [ "$l" = allowance ]; then cfg=control-allowance.json run='^(TestRelayAllowance.*|TestOwnTabs)$'; fi

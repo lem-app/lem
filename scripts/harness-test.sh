@@ -5,7 +5,10 @@
 # The harness scripts' own tests (scripts/test/harness-test.sh), in a
 # container with no network, no Docker socket and no bind mount.
 #
-#   scripts/harness-test.sh
+#   scripts/harness-test.sh [PATTERN...]   # only the sections whose file name holds one
+#
+# A section may use an earlier one's helpers: a partial run names those too
+# (12- and 13- define not and is_all; 48-main-only.sh's header names its own).
 
 set -euo pipefail
 
@@ -25,4 +28,4 @@ rm -f "$IIDFILE"
 lem_after_build
 
 docker run --rm --network none --security-opt no-new-privileges \
-  --label "$LEM_LABEL=harness-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$IMAGE_ID"
+  --label "$LEM_LABEL=harness-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$IMAGE_ID" bash scripts/test/harness-test.sh "$@"
