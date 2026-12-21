@@ -7,6 +7,7 @@ import { decodeSignaling, encodeSignaling } from './wire';
 
 export type CidMessage = Extract<SignalingIn, { cid: string }>;
 export type OperationResult = Extract<SignalingIn, { type: 'operation.result' }>;
+export type SecretResult = Extract<SignalingIn, { type: 'secret.result' }>;
 
 export interface Signaling {
   // Nothing routed to this session before the socket opens reaches it; the CP does not replay.
@@ -14,6 +15,7 @@ export interface Signaling {
   send(msg: SignalingOut): Promise<void>;
   onCid(cid: string, fn: (m: CidMessage) => void): () => void;
   onOperation(key: string, fn: (m: OperationResult) => void): () => void;
+  onSecret(key: string, fn: (m: SecretResult) => void): () => void;
   onOpen(fn: () => void): () => void;
   onClose(fn: (code: number, reopens: boolean) => void): () => void;
 }
@@ -45,6 +47,7 @@ export class SignalingSocket implements Signaling {
   private opening: Promise<WebSocket> | null = null;
   private readonly byCid = new Map<string, (m: CidMessage) => void>();
   private readonly byKey = new Map<string, (m: OperationResult) => void>();
+  private readonly bySecret = new Map<string, (m: SecretResult) => void>();
   private readonly opens = new Set<() => void>();
   private readonly closes = new Set<(code: number, reopens: boolean) => void>();
   private reopenTimer: ReturnType<typeof setTimeout> | null = null;
@@ -172,6 +175,7 @@ export class SignalingSocket implements Signaling {
           return;
         }
         if (m.type === 'operation.result') this.byKey.get(m.key)?.(m);
+        else if (m.type === 'secret.result') this.bySecret.get(m.key)?.(m);
         else if (m.type !== 'heartbeat') this.byCid.get(m.cid)?.(m);
       };
     });
@@ -180,7 +184,7 @@ export class SignalingSocket implements Signaling {
   }
 
   private needed(): boolean {
-    return this.byKey.size > 0 || this.byCid.size > 0;
+    return this.byKey.size > 0 || this.bySecret.size > 0 || this.byCid.size > 0;
   }
 
   private reopensAfter(code: number, refused: boolean): boolean {
@@ -221,6 +225,13 @@ export class SignalingSocket implements Signaling {
     this.byKey.set(key, fn);
     return () => {
       if (this.byKey.get(key) === fn) this.byKey.delete(key);
+    };
+  }
+
+  onSecret(key: string, fn: (m: SecretResult) => void): () => void {
+    this.bySecret.set(key, fn);
+    return () => {
+      if (this.bySecret.get(key) === fn) this.bySecret.delete(key);
     };
   }
 

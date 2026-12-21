@@ -35,7 +35,7 @@ function relay() {
   return api;
 }
 
-const PIN = { pub: 'A'.repeat(43), key_version: 1, hostname: 'build-box', km: 'A'.repeat(43) };
+const PIN = { pub: 'A'.repeat(43), key_version: 1, hostname: 'build-box' };
 
 describe('AddBrowserDialog', () => {
   it('shows a link, then the new browser by name and fingerprint; adds it only on the press', async () => {

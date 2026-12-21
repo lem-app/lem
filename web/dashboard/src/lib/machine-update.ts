@@ -45,7 +45,7 @@ function reached(engine: string | undefined, to: string): boolean {
 }
 
 export interface UpdateDeps {
-  api: Pick<Api, 'machines' | 'createOperation'>;
+  api: Pick<Api, 'machines' | 'createOperation' | 'createSecret'>;
   signaling: Signaling;
   operator: Operator;
   // Read once the machine reports the new version, so every view shows it.
@@ -107,7 +107,9 @@ export class UpdateStore {
         phase: 'failed',
         to,
         message:
-          e instanceof Error && e.message !== '' ? `${capital(e.message)}.` : 'The update did not start.',
+          e instanceof Error && e.message !== ''
+            ? `${capital(e.message.replace(/\.$/, ''))}.`
+            : 'The update did not start.',
       });
       return;
     }

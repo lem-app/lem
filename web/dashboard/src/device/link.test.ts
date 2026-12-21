@@ -36,8 +36,6 @@ import { MemoryDeviceStore } from './store';
 import { deviceVectors, fromHex, must, toHex } from '@/test-device';
 
 const L = deviceVectors.link;
-// The machine's secret its hello carries.
-const KM = (JSON.parse(L.machine.plaintext) as { km: string }).km;
 const R = deviceVectors.roster;
 const rid = fromHex(L.rid_hex);
 const secret = fromHex(L.secret_hex);
@@ -220,7 +218,7 @@ describe('LinkFlow: linking a machine from this page', () => {
       new Map([
         [
           L.machine.machine_id,
-          { pub: b64(L.machine.pub_hex), key_version: L.machine.key_version, hostname: L.hostname, km: KM },
+          { pub: b64(L.machine.pub_hex), key_version: L.machine.key_version, hostname: L.hostname },
         ],
       ]),
     );
@@ -317,12 +315,7 @@ describe('LinkFlow: linking a machine from this page', () => {
   const X = L.machine.machine_id;
   const C = 'm_01JDX5Q0Z8K3M4N5P6R7S8T9CC';
   const XPIN = { pub: encodeBase64Url(new Uint8Array(32).fill(5)), key_version: 1, hostname: 'x-box' };
-  const helloPin = {
-    pub: b64(L.machine.pub_hex),
-    key_version: L.machine.key_version,
-    hostname: L.hostname,
-    km: KM,
-  };
+  const helloPin = { pub: b64(L.machine.pub_hex), key_version: L.machine.key_version, hostname: L.hostname };
 
   const change = async () => ({
     s: 'change',
@@ -493,7 +486,7 @@ describe('adding a browser: the shared vectors', () => {
     expect(ok?.machines).toEqual([
       [
         L.machine.machine_id,
-        { pub: b64(L.machine.pub_hex), key_version: L.machine.key_version, hostname: L.hostname, km: KM },
+        { pub: b64(L.machine.pub_hex), key_version: L.machine.key_version, hostname: L.hostname },
       ],
     ]);
   });
@@ -581,12 +574,7 @@ describe('adding a browser: the two pages, through a relay', () => {
       name: 'Firefox on Linux',
     });
     await trusted.identity();
-    await trusted.setPin('m_1', {
-      pub: b64(L.machine.pub_hex),
-      key_version: 1,
-      hostname: 'build-box',
-      km: KM,
-    });
+    await trusted.setPin('m_1', { pub: b64(L.machine.pub_hex), key_version: 1, hostname: 'build-box' });
     const newStore = new MemoryDeviceStore();
     const added = new Device('u_1', newStore, {
       suffix: 'u.lem.test',
@@ -626,7 +614,6 @@ describe('adding a browser: the two pages, through a relay', () => {
       pub: b64(L.machine.pub_hex),
       key_version: 1,
       hostname: 'build-box',
-      km: KM,
     });
   });
 

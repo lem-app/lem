@@ -193,6 +193,7 @@ export function setup(
       return () => handlers.delete(cid);
     },
     onOperation: () => () => {},
+    onSecret: () => () => {},
     onOpen: (fn) => {
       opens.add(fn);
       return () => opens.delete(fn);

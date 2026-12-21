@@ -10,6 +10,11 @@ import {
   OP_REQUEST_LEN,
   opInfo,
   opKeys,
+  openSecret,
+  secretInfo,
+  secretProofMessage,
+  secretReplyMessage,
+  secretRequestHash,
   opProofMessage,
   openReply,
   openSealedReply,
@@ -18,11 +23,18 @@ import {
   sealRequest,
   unpad,
   type OpBinding,
+  type SecretBinding,
 } from './operate';
 import { SIG } from './device';
 
 const v = deviceVectors.operation;
-const b: OpBinding = { cpOrigin: v.cp_origin, machineId: v.machine_id, keyVersion: v.key_version };
+const b: OpBinding = {
+  cpOrigin: v.cp_origin,
+  machineId: v.machine_id,
+  keyVersion: v.key_version,
+  epoch: v.epoch,
+};
+const to = { dk: fromHex(v.dk_hex), ctr: v.ctr };
 const km = fromHex(v.km_hex);
 const request = decodeBase64Url(v.request_b64);
 const sealed = decodeBase64Url(v.sealed_b64);
@@ -99,16 +111,30 @@ describe('operation vectors (protocol/device-v1-vectors.json, operation)', () =>
 
   it('opens the reply only under the pinned machine key, for this request', async () => {
     const rqh = await requestHash(request);
-    expect(toHex(await replyMessage(b, rqh, sealed))).toBe(v.reply_message_hex);
+    expect(toHex(await replyMessage(b, rqh, to, sealed))).toBe(v.reply_message_hex);
     const keys = await opKeys(km, b);
-    const pt = await openReply(b, pub, keys.reply, rqh, sealed, sig);
+    const pt = await openReply(b, pub, keys.reply, rqh, to, sealed, sig);
     expect(pt === null ? null : new TextDecoder().decode(pt)).toBe(v.reply);
     const other = new Uint8Array(pub);
     other[0] = (other[0] ?? 0) ^ 1;
-    expect(await openReply(b, other, keys.reply, rqh, sealed, sig), 'another machine key').toBeNull();
+    expect(await openReply(b, other, keys.reply, rqh, to, sealed, sig), 'another machine key').toBeNull();
     expect(
-      await openReply({ ...b, machineId: 'm_other' }, pub, keys.reply, rqh, sealed, sig),
+      await openReply({ ...b, machineId: 'm_other' }, pub, keys.reply, rqh, to, sealed, sig),
       'another machine',
+    ).toBeNull();
+    expect(
+      await openReply({ ...b, epoch: b.epoch + 1 }, pub, keys.reply, rqh, to, sealed, sig),
+      'another epoch',
+    ).toBeNull();
+    expect(
+      await openReply(b, pub, keys.reply, rqh, { ...to, ctr: to.ctr + 1 }, sealed, sig),
+      'another counter',
+    ).toBeNull();
+    const dk = to.dk.slice();
+    dk[0] = (dk[0] ?? 0) ^ 1;
+    expect(
+      await openReply(b, pub, keys.reply, rqh, { ...to, dk }, sealed, sig),
+      'another browser',
     ).toBeNull();
   });
 
@@ -120,10 +146,11 @@ describe('operation vectors (protocol/device-v1-vectors.json, operation)', () =>
       if (r.side === 'request') continue; // the machine opens requests: the Go side checks these
       if (r.flip >= 0) sl[r.flip] = (sl[r.flip] ?? 0) ^ 1;
       const rqh = await requestHash(req);
+      const at = r.id === 'sig-for-another-counter' ? { ...to, ctr: to.ctr + 1 } : to;
       const got =
         r.side === 'reply'
           ? await openSealedReply(keys.reply, rqh, sl)
-          : await openReply(b, pub, keys.reply, rqh, sl, sig);
+          : await openReply(b, pub, keys.reply, rqh, at, sl, sig);
       expect(got, r.id).toBeNull();
     }
   });
@@ -132,5 +159,112 @@ describe('operation vectors (protocol/device-v1-vectors.json, operation)', () =>
     expect(() => unpad(Uint8Array.of(0, 0, 0, 1, 7, 1))).toThrow();
     expect(() => unpad(Uint8Array.of(0, 0, 0, 9, 7))).toThrow();
     expect(unpad(Uint8Array.of(0, 0, 0, 1, 7, 0))).toEqual(Uint8Array.of(7));
+  });
+});
+
+const sv = deviceVectors.secret;
+const sb: SecretBinding = { cpOrigin: sv.cp_origin, machineId: sv.machine_id, keyVersion: sv.key_version };
+const sto = { dk: fromHex(sv.dk_hex), ctr: sv.ctr };
+
+// The vector's one-time browser key, as WebCrypto takes a P-256 private key.
+async function vectorEphemeral(): Promise<CryptoKey> {
+  const epk = fromHex(sv.epk_hex);
+  return crypto.subtle.importKey(
+    'jwk',
+    {
+      kty: 'EC',
+      crv: 'P-256',
+      d: encodeBase64Url(fromHex(sv.epk_d_hex)),
+      x: encodeBase64Url(epk.slice(1, 33)),
+      y: encodeBase64Url(epk.slice(33)),
+    },
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false,
+    ['deriveBits'],
+  );
+}
+
+// The secret as the same seal: what it derives must be what the machine's bytes derive.
+async function sealsAs(k: CryptoKey | Uint8Array): Promise<string> {
+  const ob: OpBinding = { ...sb, epoch: sv.epoch };
+  const keys = await opKeys(k, ob);
+  return encodeBase64Url(await sealRequest(keys.args, new TextEncoder().encode('{}'), new Uint8Array(12)));
+}
+
+describe('the secret request vectors (protocol/device-v1-vectors.json, secret)', () => {
+  it('makes every message the machine checks or signs', async () => {
+    const epk = fromHex(sv.epk_hex);
+    expect(toHex(await secretRequestHash(epk))).toBe(sv.rqh_hex);
+    const msg = secretProofMessage({
+      ...sb,
+      epk,
+      dk: sto.dk,
+      rosterSeq: sv.roster_seq,
+      head: fromHex(sv.roster_head_hex),
+      ctr: sv.ctr,
+    });
+    expect(toHex(msg)).toBe(sv.proof_message_hex);
+    const key = await crypto.subtle.importKey(
+      'raw',
+      fromHex(deviceVectors.device.pub_hex),
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['verify'],
+    );
+    expect(await crypto.subtle.verify(SIG, key, fromHex(sv.proof_sig_hex), msg)).toBe(true);
+    expect(toHex(secretInfo(sb, epk, fromHex(sv.machine_epk_hex)))).toBe(sv.info_hex);
+    const sealed = decodeBase64Url(sv.sealed_b64);
+    expect(toHex(await secretReplyMessage(sb, sv.epoch, epk, sto, sealed))).toBe(sv.reply_message_hex);
+  });
+
+  it('opens the secret into a key nothing can export, which derives what the bytes derive', async () => {
+    const k = await openSecret(
+      sb,
+      fromHex(sv.machine_pub_hex),
+      await vectorEphemeral(),
+      fromHex(sv.epk_hex),
+      sto,
+      sv.epoch,
+      decodeBase64Url(sv.sealed_b64),
+      fromHex(sv.reply_sig_hex),
+    );
+    expect(k).not.toBeNull();
+    if (k === null) return;
+    expect(k.extractable).toBe(false);
+    expect(k.usages).toEqual(['deriveKey']);
+    await expect(crypto.subtle.exportKey('raw', k)).rejects.toThrow();
+    expect(await sealsAs(k)).toBe(await sealsAs(fromHex(sv.km_hex)));
+  });
+
+  it('refuses every refused case, another proof, another key and a bad signature', async () => {
+    const priv = await vectorEphemeral();
+    const epk = fromHex(sv.epk_hex);
+    const pub = fromHex(sv.machine_pub_hex);
+    const sig = fromHex(sv.reply_sig_hex);
+    const sealed = decodeBase64Url(sv.sealed_b64);
+    for (const r of sv.refused) {
+      const sl = r.sealed_b64 === undefined ? sealed.slice() : decodeBase64Url(r.sealed_b64);
+      if (r.flip >= 0) sl[r.flip] = (sl[r.flip] ?? 0) ^ 1;
+      expect(await openSecret(sb, pub, priv, epk, sto, r.epoch ?? sv.epoch, sl, sig), r.id).toBeNull();
+    }
+    const bad = sig.slice();
+    bad[0] = (bad[0] ?? 0) ^ 1;
+    expect(await openSecret(sb, pub, priv, epk, sto, sv.epoch, sealed, bad), 'bad signature').toBeNull();
+    expect(
+      await openSecret(sb, pub, priv, epk, { ...sto, ctr: sto.ctr + 1 }, sv.epoch, sealed, sig),
+      'another counter',
+    ).toBeNull();
+    const other = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
+      'deriveBits',
+    ])) as CryptoKeyPair;
+    const otherEpk = new Uint8Array(await crypto.subtle.exportKey('raw', other.publicKey));
+    expect(
+      await openSecret(sb, pub, other.privateKey, otherEpk, sto, sv.epoch, sealed, sig),
+      'another key asked with',
+    ).toBeNull();
+    expect(
+      await openSecret({ ...sb, machineId: 'm_other' }, pub, priv, epk, sto, sv.epoch, sealed, sig),
+      'another machine',
+    ).toBeNull();
   });
 });

@@ -64,7 +64,8 @@ export interface OpError {
     | 'state_unavailable'
     | 'too_large'
     | 'name_taken'
-    | 'internal';
+    | 'internal'
+    | 'expired';
   message: string;
   retryable: boolean;
   listener?: { uid: number; user?: string } | 'none';
@@ -229,6 +230,24 @@ export interface OperationReply {
 }
 
 export interface OperationCreateResponse {
+  key: string;
+}
+
+// A request for the machine's secret: epk, this browser's key for the one request; the proof as an
+// operation's, over that key.
+export interface SecretCreateRequest {
+  machine_id: string;
+  key: string;
+  epk: string;
+  dk: string;
+  dp: string;
+  rs: number;
+  rh: string;
+  ctr: number;
+  rc?: string[];
+}
+
+export interface SecretCreateResponse {
   key: string;
 }
 
@@ -535,6 +554,7 @@ export interface HttpBodies {
   'resource.list.response': ResourceListResponse;
   'connection.create.response': ConnectionCreateResponse;
   'operation.create.response': OperationCreateResponse;
+  'secret.create.response': SecretCreateResponse;
   'enrollment.lookup.response': EnrollmentLookupResponse;
   'session.list.response': SessionListResponse;
   'relay.usage.response': RelayUsageResponse;
@@ -583,6 +603,14 @@ export type SignalingIn = Envelope &
         machine_id: string;
         key: string;
         sealed: string;
+        sig: string;
+      }
+    | {
+        type: 'secret.result';
+        machine_id: string;
+        key: string;
+        sealed: string;
+        epoch: number;
         sig: string;
       }
     | { type: 'heartbeat'; ts: number }

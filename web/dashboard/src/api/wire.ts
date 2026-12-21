@@ -48,7 +48,9 @@ export function encodeSignaling(msg: SignalingOut, id: string): string {
   return JSON.stringify(full);
 }
 
-export function encodeOperation(doc: OperationDoc): Uint8Array {
-  validate(SCHEMA, 'operation', null, doc);
-  return new TextEncoder().encode(JSON.stringify(doc));
+// notAfter: the time, in ms, after which the machine runs the document no more.
+export function encodeOperation(doc: OperationDoc, notAfter: number): Uint8Array {
+  const sealed = { ...doc, not_after: notAfter };
+  validate(SCHEMA, 'operation', null, sealed);
+  return new TextEncoder().encode(JSON.stringify(sealed));
 }

@@ -30,12 +30,7 @@ async function machineHello(
   const k = await linkKeys(rid, token.slice(16));
   const pub = new Uint8Array(32).fill(0x5a);
   const keys = concat([pub, encodeStr16('m_1'), Uint8Array.of(0, 0, 0, 1)]);
-  const sealed = await seal(
-    k,
-    'responder',
-    rid,
-    new TextEncoder().encode(JSON.stringify({ hostname, km: 'A'.repeat(43) })),
-  );
+  const sealed = await seal(k, 'responder', rid, new TextEncoder().encode(JSON.stringify({ hostname })));
   const mac = new Uint8Array(
     await crypto.subtle.sign(
       'HMAC',
@@ -98,7 +93,6 @@ describe('LinkMachineDialog', () => {
       pub: encodeBase64Url(made.pub),
       key_version: 1,
       hostname: 'build<b>box</b>',
-      km: 'A'.repeat(43),
     });
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(workspace.linked).toHaveBeenCalledWith('m_1');
@@ -159,7 +153,6 @@ describe('LinkMachineDialog', () => {
       pub: encodeBase64Url(made.pub),
       key_version: 1,
       hostname: 'new-box',
-      km: 'A'.repeat(43),
     });
   });
 });

@@ -46,9 +46,13 @@ export interface MachinePin {
   pub: string;
   key_version: number;
   hostname: string;
-  // The machine's secret, base64url, which its operations are sealed under. Absent in a pin made
-  // before machines had one: that machine is linked again before it can be operated.
-  km?: string;
+}
+
+// The machine's secret as the machine handed it to this browser: a key nothing can export, which
+// derives the operation keys and nothing else, and which of the machine's secrets it is.
+export interface HeldSecret {
+  key: CryptoKey;
+  epoch: number;
 }
 
 export interface DeviceStore {
@@ -66,12 +70,16 @@ export interface DeviceStore {
   // across tabs too, and never again, since the machine refuses one it took. A plain count, so the
   // control plane that relays it learns nothing but how many operations went before.
   takeCounter(userId: string, machineId: string): Promise<number>;
+  secret(userId: string, machineId: string): Promise<HeldSecret | null>;
+  keepSecret(userId: string, machineId: string, s: HeldSecret): Promise<void>;
+  dropSecret(userId: string, machineId: string): Promise<void>;
 }
 
 export class MemoryDeviceStore implements DeviceStore {
   readonly ids = new Map<string, StoredIdentity>();
   readonly pinned = new Map<string, Map<string, MachinePin>>();
   readonly counters = new Map<string, number>();
+  readonly secrets = new Map<string, HeldSecret>();
 
   identity(userId: string): Promise<StoredIdentity | null> {
     return Promise.resolve(this.ids.get(userId) ?? null);
@@ -107,6 +115,17 @@ export class MemoryDeviceStore implements DeviceStore {
     this.counters.set(k, n);
     return Promise.resolve(n);
   }
+  secret(userId: string, machineId: string): Promise<HeldSecret | null> {
+    return Promise.resolve(this.secrets.get(`${userId}\n${machineId}`) ?? null);
+  }
+  keepSecret(userId: string, machineId: string, s: HeldSecret): Promise<void> {
+    this.secrets.set(`${userId}\n${machineId}`, { ...s });
+    return Promise.resolve();
+  }
+  dropSecret(userId: string, machineId: string): Promise<void> {
+    this.secrets.delete(`${userId}\n${machineId}`);
+    return Promise.resolve();
+  }
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -120,6 +139,9 @@ function copyChain(c: StoredChain): StoredChain {
 const IDENTITY = 'identity';
 const PINS = 'pins';
 const COUNTERS = 'counters';
+const SECRETS = 'secrets';
+// The database's version: an upgrade adds what an older one lacks.
+export const DB_VERSION = 3;
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -144,24 +166,47 @@ interface PinRow extends MachinePin {
 export class IdbDeviceStore implements DeviceStore {
   private db: Promise<IDBDatabase> | null = null;
 
+  // A page of a newer version upgrades the database while this one may hold it open: this page
+  // closes its connection at once, so the upgrade is not blocked, and opens the database as it is
+  // then on its next read, so what it reads is what is stored then. A page that waits on another's
+  // old connection waits until that one closes; nothing is read or written meanwhile, and an
+  // operation waiting on it ends at its deadline.
   private open(): Promise<IDBDatabase> {
-    this.db ??= new Promise((resolve, reject) => {
-      const r = indexedDB.open(DB_NAME, 2);
+    this.db ??= this.openAt(DB_VERSION).catch((e: unknown) => {
+      if (e instanceof DOMException && e.name === 'VersionError') return this.openAt(undefined);
+      throw e;
+    });
+    this.db.catch(() => {
+      this.db = null;
+    });
+    return this.db;
+  }
+
+  // version: undefined opens the database at the version it has, a newer page's.
+  private openAt(version: number | undefined): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+      const r = version === undefined ? indexedDB.open(DB_NAME) : indexedDB.open(DB_NAME, version);
       r.onupgradeneeded = (ev) => {
         if (ev.oldVersion < 1) {
           r.result.createObjectStore(IDENTITY);
           r.result.createObjectStore(PINS, { keyPath: ['user', 'machine'] }).createIndex('user', 'user');
         }
         if (ev.oldVersion < 2) r.result.createObjectStore(COUNTERS);
+        if (ev.oldVersion < 3) r.result.createObjectStore(SECRETS);
       };
-      r.onsuccess = () => resolve(r.result);
+      r.onsuccess = () => {
+        const db = r.result;
+        db.onversionchange = () => {
+          db.close();
+          this.db = null;
+        };
+        db.onclose = () => {
+          this.db = null;
+        };
+        resolve(db);
+      };
       r.onerror = () => reject(r.error ?? new Error('lem-device did not open'));
-      r.onblocked = () => reject(new Error('lem-device is blocked'));
     });
-    this.db.catch(() => {
-      this.db = null;
-    });
-    return this.db;
   }
 
   async identity(userId: string): Promise<StoredIdentity | null> {
@@ -206,15 +251,7 @@ export class IdbDeviceStore implements DeviceStore {
     const db = await this.open();
     const rows = (await req(db.transaction(PINS).objectStore(PINS).index('user').getAll(userId))) as PinRow[];
     return new Map(
-      rows.map((r) => [
-        r.machine,
-        {
-          pub: r.pub,
-          key_version: r.key_version,
-          hostname: r.hostname,
-          ...(r.km === undefined ? {} : { km: r.km }),
-        },
-      ]),
+      rows.map((r) => [r.machine, { pub: r.pub, key_version: r.key_version, hostname: r.hostname }]),
     );
   }
 
@@ -249,5 +286,26 @@ export class IdbDeviceStore implements DeviceStore {
     s.put(n, k);
     await done(tx);
     return n;
+  }
+
+  async secret(userId: string, machineId: string): Promise<HeldSecret | null> {
+    const db = await this.open();
+    const v = (await req(db.transaction(SECRETS).objectStore(SECRETS).get([userId, machineId]))) as
+      HeldSecret | undefined;
+    return v ?? null;
+  }
+
+  async keepSecret(userId: string, machineId: string, s: HeldSecret): Promise<void> {
+    const db = await this.open();
+    const tx = db.transaction(SECRETS, 'readwrite');
+    tx.objectStore(SECRETS).put({ key: s.key, epoch: s.epoch }, [userId, machineId]);
+    await done(tx);
+  }
+
+  async dropSecret(userId: string, machineId: string): Promise<void> {
+    const db = await this.open();
+    const tx = db.transaction(SECRETS, 'readwrite');
+    tx.objectStore(SECRETS).delete([userId, machineId]);
+    await done(tx);
   }
 }

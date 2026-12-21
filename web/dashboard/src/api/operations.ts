@@ -2,31 +2,50 @@
 // Copyright (c) 2025 Lem
 
 // The CP keeps no result and the engine drops one produced while its control session is down,
-// so the same sealed bytes are resent under the same key until the final result, each time with a
-// new counter and a new proof; the engine answers a resend from its operation log. A retry after an
-// approval is a new document with a new key.
+// so the request is sent again, the very same body, under the same key until the final result:
+// one seal, one proof and one counter for the operation, and the engine answers a request it
+// finished with the answer it gave, so the operation runs once. A retry after an approval is a
+// new document with a new key.
 //
 // The control plane relays the request and its answer and can read or make neither: the document is
-// sealed under the machine's secret, which this browser took from the machine when the two were
-// linked, and an answer counts only when the pinned machine key signed it for this very request.
+// sealed under the machine's secret, which this browser asked of the machine itself, and an answer
+// counts only when the pinned machine key signed it for this very request and this very proof.
+// Anything else, a refusal in the clear above all, is not an answer: the page keeps waiting. The
+// document carries the time after which the machine runs it no more, so a request the relay holds
+// back does not run after the page stopped waiting for it.
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { parseStrictJSON, validateType } from '@lem/runtime/lem-wire.js';
-import type { MachinePin, OperationProof } from '@/device/device';
-import { opKeys, openReply, requestHash, sealRequest, type OpBinding } from '@/device/operate';
+import type { HeldSecret, MachinePin, OperationProof } from '@/device/device';
+import {
+  opKeys,
+  openReply,
+  openSecret,
+  requestHash,
+  sealRequest,
+  secretKeyPair,
+  type OpBinding,
+  type ReplyTo,
+  type SecretBinding,
+} from '@/device/operate';
 import { opKey } from '@/lib/ids';
 import { ProblemError, type Api } from './client';
-import type { Signaling, OperationResult } from './signaling';
-import type { OpError, OperationDoc, OperationReply, Target } from './types';
+import type { Signaling, OperationResult, SecretResult } from './signaling';
+import type { OpError, OperationCreateRequest, OperationDoc, OperationReply, Target } from './types';
 import { encodeOperation, SCHEMA } from './wire';
 
 export type OperationOutcome =
   { ok: true; target?: Target; discovery?: unknown } | { ok: false; error: OpError };
 
-// What an operation needs of this browser: the machine's pin and a proof by this browser's key.
+// What an operation needs of this browser: the machine's pin, the machine's secret as this browser
+// holds it, and proofs by this browser's key.
 export interface OperationDevice {
   pin(machineId: string): Promise<MachinePin | null>;
   proveOperation(b: OpBinding, requestHash: Uint8Array): Promise<OperationProof>;
+  proveSecret(b: SecretBinding, epk: Uint8Array): Promise<OperationProof>;
+  secret(machineId: string): Promise<HeldSecret | null>;
+  keepSecret(machineId: string, s: HeldSecret): Promise<void>;
+  dropSecret(machineId: string): Promise<void>;
 }
 
 export interface Operator {
@@ -37,16 +56,20 @@ export interface Operator {
 // Fixed words: a person can act on each.
 export const OPERATION_TEXT = {
   unlinked: 'Link this machine to this browser to manage it.',
-  relink: 'Link this machine to this browser again to manage it from here.',
   outdated: 'This machine runs an older Lem Engine. Update Lem Engine on it, then try again.',
   page: 'This page is out of date. Reload it, then try again.',
-  noAnswer: 'No answer from the machine.',
+  // Sent, and no answer the machine signed: it may have run.
+  noAnswer: 'No answer from the machine. It may or may not have done this: check, then try again.',
+  // Nothing was sent.
+  notSent: 'No answer from the machine. Nothing was changed.',
+  clock: "This machine's clock and this browser's disagree. Set the right time on both, then try again.",
 } as const;
 
 export interface OperationTiming {
   timeoutMs: number;
   // Each later wait is twice this, capped (10, 20, 20 s): a longer one would leave a lost final
-  // result unrecovered before the 60 s deadline.
+  // result unrecovered before the 60 s deadline. Also the longest one sending may take before
+  // the next is tried.
   resendMs: number;
   // Each request costs one of the user's operations a minute.
   minGapMs: number;
@@ -54,48 +77,35 @@ export interface OperationTiming {
 
 export const OPERATION_TIMING: OperationTiming = { timeoutMs: 60_000, resendMs: 10_000, minGapMs: 1_000 };
 
+// The machine runs a request no later than this past the page's deadline, by its own clock (and
+// its allowance for clocks that differ a little): a request held back longer does not run.
+export const NOT_AFTER_SLACK_MS = 120_000;
+
 const ONE_READ = { tries: 1, delayMs: 0 };
 
 export interface OperationOptions {
   // Nothing is sent after it aborts, so a document never goes under another sign-in's cookie.
   signal?: AbortSignal;
   timing?: OperationTiming;
+  // The page's clock; tests move it.
+  now?: () => number;
 }
 
-interface Sealed {
+interface Prepared {
   b: OpBinding;
   pub: Uint8Array;
   reply: CryptoKey;
-  request: string;
   rqh: Uint8Array;
+  to: ReplyTo;
+  body: OperationCreateRequest;
 }
 
-async function sealFor(
-  device: OperationDevice,
-  cpOrigin: string,
-  machineId: string,
-  doc: OperationDoc,
-): Promise<Sealed> {
-  const pin = await device.pin(machineId);
-  if (pin === null) throw new Error(OPERATION_TEXT.unlinked);
-  if (pin.km === undefined) throw new Error(OPERATION_TEXT.relink);
-  const b: OpBinding = { cpOrigin, machineId, keyVersion: pin.key_version };
-  const keys = await opKeys(decodeBase64Url(pin.km), b);
-  const request = await sealRequest(keys.args, encodeOperation(doc));
-  return {
-    b,
-    pub: decodeBase64Url(pin.pub),
-    reply: keys.reply,
-    request: encodeBase64Url(request),
-    rqh: await requestHash(request),
-  };
-}
-
-// The answer, or null for anything the machine did not sign for this request and this key.
-async function openAnswer(s: Sealed, key: string, m: OperationResult): Promise<OperationReply | null> {
+// The answer, or null for anything the machine did not sign for this request, this proof and this
+// key.
+async function openAnswer(p: Prepared, key: string, m: OperationResult): Promise<OperationReply | null> {
   let pt: Uint8Array | null;
   try {
-    pt = await openReply(s.b, s.pub, s.reply, s.rqh, decodeBase64Url(m.sealed), decodeBase64Url(m.sig));
+    pt = await openReply(p.b, p.pub, p.reply, p.rqh, p.to, decodeBase64Url(m.sealed), decodeBase64Url(m.sig));
   } catch {
     return null;
   }
@@ -104,7 +114,7 @@ async function openAnswer(s: Sealed, key: string, m: OperationResult): Promise<O
     const v = parseStrictJSON(new TextDecoder('utf-8', { fatal: true }).decode(pt), SCHEMA.max_depth);
     validateType(SCHEMA, 'op_reply', v);
     const r = v as OperationReply;
-    // No key: refused before it was opened, which only this request's bytes can have been.
+    // No key: refused once opened, which only this request's bytes can have been.
     return r.key === undefined || r.key === key ? r : null;
   } catch {
     return null;
@@ -117,6 +127,23 @@ const REFUSED: OpError = {
   retryable: false,
 };
 
+// Rejects after ms: a step that never ends must not hold the next sending back.
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('no response')), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(t);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
+}
+
 export async function runOperation(
   api: Api,
   signaling: Signaling,
@@ -124,31 +151,37 @@ export async function runOperation(
   machineId: string,
   doc: OperationDoc,
   onProgress?: (state: OperationReply['state']) => void,
-  { signal, timing = OPERATION_TIMING }: OperationOptions = {},
+  { signal, timing = OPERATION_TIMING, now = Date.now }: OperationOptions = {},
 ): Promise<OperationOutcome> {
   const removes = doc.kind === 'terminal.stop' || doc.kind === 'app.delete';
   if (signal?.aborted) throw new Error('the operation was cancelled');
   const maybe = operator.device;
   if (maybe === null) throw new Error(OPERATION_TEXT.unlinked);
   const device: OperationDevice = maybe;
+  const start = now();
   return new Promise<OperationOutcome>((resolve, reject) => {
-    // Set before anything is awaited: whatever holds the operation up, sealing it included, the
-    // person hears of it by then.
+    // Set before anything is awaited: whatever holds the operation up, asking for the secret,
+    // sealing and proving included, the person hears of it by then.
     let done = false;
     let open = false;
     let sending = false;
     let again = false;
+    // Whether the request went out at least once: then it may have run.
+    let posted = false;
     let lastPost = 0;
     let quietMs = timing.resendMs;
     let quiet: ReturnType<typeof setTimeout> | undefined;
     let soon: ReturnType<typeof setTimeout> | undefined;
     const offs: (() => void)[] = [];
     let answers: Promise<void> = Promise.resolve();
-    let sealed: Sealed | null = null;
-    const deadline = setTimeout(
-      () => finish(() => reject(new Error(OPERATION_TEXT.noAnswer))),
-      timing.timeoutMs,
-    );
+    let prepared: Prepared | null = null;
+    const deadline = setTimeout(() => {
+      if (posted) {
+        // Perhaps a secret the machine replaced: the next operation asks the machine again.
+        void device.dropSecret(machineId).catch(() => {});
+        finish(() => reject(new Error(OPERATION_TEXT.noAnswer)));
+      } else finish(() => reject(new Error(OPERATION_TEXT.notSent)));
+    }, timing.timeoutMs);
     function finish(settle: () => void): void {
       if (done) return;
       done = true;
@@ -158,6 +191,7 @@ export async function runOperation(
       for (const off of offs) off();
       settle();
     }
+    const fail = (e: unknown) => finish(() => reject(e instanceof Error ? e : new Error(String(e))));
     function wait(): void {
       clearTimeout(quiet);
       if (done) return;
@@ -166,18 +200,13 @@ export async function runOperation(
         resend();
       }, quietMs);
     }
+    // The same body every time.
     async function post(): Promise<void> {
-      const s = sealed;
-      if (s === null) return;
-      lastPost = Date.now();
-      const proof = await device.proveOperation(s.b, s.rqh);
-      if (done) return;
-      const { key } = await api.createOperation({
-        machine_id: machineId,
-        key: doc.key,
-        request: s.request,
-        ...proof,
-      });
+      const p = prepared;
+      if (p === null || done) return;
+      lastPost = now();
+      posted = true;
+      const { key } = await within(api.createOperation(p.body), timing.resendMs);
       if (key !== doc.key) throw new Error('the control plane answered for another key');
     }
     function sent(): void {
@@ -187,8 +216,10 @@ export async function runOperation(
         resend();
       } else wait();
     }
-    async function refused(e: unknown): Promise<void> {
-      if (!(e instanceof ProblemError)) return; // a network blip: the next trigger sends again
+    // first: the first sending, whose refusal by the control plane is the outcome. A failure that
+    // is not the control plane's word (a network blip, no response) is sent again.
+    async function refused(e: unknown, first: boolean): Promise<void> {
+      if (!(e instanceof ProblemError)) return;
       const code = e.problem.code;
       if (code === 'unauthenticated') {
         finish(() => reject(e));
@@ -199,19 +230,23 @@ export async function runOperation(
         finish(() => reject(new Error(text)));
         return;
       }
+      if (first) {
+        finish(() => reject(e));
+        return;
+      }
       // not_found also means the machine is gone, revoked or unreadable: done only if the machine's
       // list, read now, shows it.
       if (removes && code === 'not_found' && (await awaitInventory(api, machineId, doc, undefined, ONE_READ)))
         finish(() => resolve({ ok: true }));
     }
-    function resend(): void {
-      if (done || !open) return;
+    function resend(first = false): void {
+      if (done || !open || prepared === null) return;
       if (sending) {
         again = true;
         return;
       }
-      const early = lastPost + timing.minGapMs - Date.now();
-      if (early > 0) {
+      const early = lastPost + timing.minGapMs - now();
+      if (!first && early > 0) {
         soon ??= setTimeout(() => {
           soon = undefined;
           resend();
@@ -219,21 +254,107 @@ export async function runOperation(
         return;
       }
       sending = true;
-      post().catch(refused).finally(sent);
+      post()
+        .catch((e: unknown) => refused(e, first))
+        .finally(sent);
     }
     if (signal) {
       const abort = () => finish(() => reject(new Error('the operation was cancelled')));
       signal.addEventListener('abort', abort);
       offs.push(() => signal.removeEventListener('abort', abort));
     }
-    function begin(s: Sealed): void {
-      sealed = s;
+
+    // The machine's secret, from the machine: a new key pair and proof per asking, sent again while
+    // no answer comes; an answer counts only for one of them, signed by the pinned machine key.
+    function askSecret(sb: SecretBinding, pub: Uint8Array): Promise<HeldSecret> {
+      return new Promise<HeldSecret>((resolveSecret) => {
+        const key = opKey();
+        const asked: { priv: CryptoKey; epk: Uint8Array; to: ReplyTo }[] = [];
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let got = false;
+        offs.push(() => clearTimeout(timer));
+        offs.push(
+          signaling.onSecret(key, (m: SecretResult) => {
+            if (m.machine_id !== machineId || done || got) return;
+            answers = answers.then(async () => {
+              for (const a of asked) {
+                const k = await openSecret(
+                  sb,
+                  pub,
+                  a.priv,
+                  a.epk,
+                  a.to,
+                  m.epoch,
+                  decodeBase64Url(m.sealed),
+                  decodeBase64Url(m.sig),
+                ).catch(() => null);
+                if (k === null || done || got) continue;
+                got = true;
+                clearTimeout(timer);
+                resolveSecret({ key: k, epoch: m.epoch });
+                return;
+              }
+            });
+          }),
+        );
+        async function ask(first: boolean): Promise<void> {
+          if (done || got) return;
+          timer = setTimeout(() => void ask(false), timing.resendMs);
+          try {
+            const { priv, epk } = await secretKeyPair();
+            const proof = await device.proveSecret(sb, epk);
+            if (done || got) return;
+            asked.push({ priv, epk, to: { dk: decodeBase64Url(proof.dk), ctr: proof.ctr } });
+            await within(
+              api.createSecret({ machine_id: machineId, key, epk: encodeBase64Url(epk), ...proof }),
+              timing.resendMs,
+            );
+          } catch (e) {
+            if (e instanceof ProblemError) await refused(e, first);
+          }
+        }
+        void ask(true);
+      });
+    }
+
+    async function prepare(): Promise<Prepared> {
+      const pin = await device.pin(machineId);
+      if (pin === null) throw new Error(OPERATION_TEXT.unlinked);
+      const sb: SecretBinding = { cpOrigin: operator.cpOrigin, machineId, keyVersion: pin.key_version };
+      const pub = decodeBase64Url(pin.pub);
+      let held = await device.secret(machineId);
+      if (held === null) {
+        held = await askSecret(sb, pub);
+        if (done) throw new Error('ended');
+        await device.keepSecret(machineId, held);
+      }
+      const b: OpBinding = { ...sb, epoch: held.epoch };
+      const keys = await opKeys(held.key, b);
+      const request = await sealRequest(
+        keys.args,
+        encodeOperation(doc, start + timing.timeoutMs + NOT_AFTER_SLACK_MS),
+      );
+      const rqh = await requestHash(request);
+      if (done) throw new Error('ended');
+      const proof = await device.proveOperation(b, rqh);
+      return {
+        b,
+        pub,
+        reply: keys.reply,
+        rqh,
+        to: { dk: decodeBase64Url(proof.dk), ctr: proof.ctr },
+        body: { machine_id: machineId, key: doc.key, request: encodeBase64Url(request), ...proof },
+      };
+    }
+
+    function begin(p: Prepared): void {
+      prepared = p;
       offs.push(
         signaling.onOperation(doc.key, (m) => {
           if (m.machine_id !== machineId || done) return;
           // One at a time, in the order they came: opening takes a moment.
           answers = answers
-            .then(() => openAnswer(s, doc.key, m))
+            .then(() => openAnswer(p, doc.key, m))
             .then((r) => {
               if (r === null || done) return;
               onProgress?.(r.state);
@@ -245,37 +366,32 @@ export async function runOperation(
                     ...(r.discovery === undefined ? {} : { discovery: r.discovery }),
                   }),
                 );
-              else if (r.state === 'failed') finish(() => resolve({ ok: false, error: r.error ?? REFUSED }));
-              else if (!sending) wait();
+              else if (r.state === 'failed') {
+                const error = r.error ?? REFUSED;
+                finish(() =>
+                  resolve({
+                    ok: false,
+                    error: error.code === 'expired' ? { ...error, message: OPERATION_TEXT.clock } : error,
+                  }),
+                );
+              } else if (!sending) wait();
             });
         }),
-        signaling.onOpen(resend),
+        signaling.onOpen(() => resend()),
       );
-      // Waits for an open socket: a result routed before one is open goes nowhere.
-      sending = true;
-      signaling
-        .ready()
-        .then(() => {
-          open = true;
-          return post();
-        })
-        .then(sent, (e: unknown) => {
-          if (
-            e instanceof ProblemError &&
-            (e.problem.code === 'engine_outdated' || e.problem.code === 'page_outdated')
-          ) {
-            void refused(e);
-            return;
-          }
-          finish(() => reject(e instanceof Error ? e : new Error(String(e))));
-        });
+      resend(true);
     }
-    sealFor(device, operator.cpOrigin, machineId, doc).then(
-      (s) => {
-        if (!done) begin(s);
-      },
-      (e: unknown) => finish(() => reject(e instanceof Error ? e : new Error(String(e)))),
-    );
+
+    // Waits for an open socket: a result routed before one is open goes nowhere.
+    signaling
+      .ready()
+      .then(() => {
+        open = true;
+        return prepare();
+      })
+      .then((p) => {
+        if (!done) begin(p);
+      }, fail);
   });
 }
 

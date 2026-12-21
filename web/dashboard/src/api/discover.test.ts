@@ -27,13 +27,14 @@ async function world(answer?: (doc: OperationDoc) => OperationReply) {
   const machine = await FakeMachine.make('m_1');
   const { device } = await vectorDevice();
   await device.setPin('m_1', machine.pin);
+  await device.keepSecret('m_1', await machine.held());
   const sig = fakeSignaling();
   const sent: OperationDoc[] = [];
   const createOperation = vi.fn(async (req: OperationCreateRequest) => {
     const doc = await machine.open(req.request);
     sent.push(doc);
     if (answer !== undefined) {
-      const a = await machine.answer(req.request, answer(doc));
+      const a = await machine.answer(req, answer(doc));
       setTimeout(() =>
         sig.emit({
           v: 1,

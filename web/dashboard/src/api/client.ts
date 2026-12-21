@@ -14,6 +14,8 @@ import type {
   MachineListResponse,
   OperationCreateRequest,
   OperationCreateResponse,
+  SecretCreateRequest,
+  SecretCreateResponse,
   PresenceResponse,
   Problem,
   ReportCreateRequest,
@@ -54,6 +56,7 @@ export interface Api {
   resources(machineId: string): Promise<ResourceListResponse>;
   createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
   createOperation(req: OperationCreateRequest): Promise<OperationCreateResponse>;
+  createSecret(req: SecretCreateRequest): Promise<SecretCreateResponse>;
   lookupEnrollment(userCode: string): Promise<EnrollmentLookupResponse>;
   approveEnrollment(req: EnrollmentApproveRequest): Promise<void>;
   revokeMachine(machineId: string): Promise<void>;
@@ -255,6 +258,15 @@ export class HttpApi implements Api {
     return must(
       await this.call('POST', '/v1/operations', 'operation.create.response', 202, {
         name: 'operation.create.request',
+        value: req,
+      }),
+    );
+  }
+
+  async createSecret(req: SecretCreateRequest): Promise<SecretCreateResponse> {
+    return must(
+      await this.call('POST', '/v1/secrets', 'secret.create.response', 202, {
+        name: 'secret.create.request',
         value: req,
       }),
     );
