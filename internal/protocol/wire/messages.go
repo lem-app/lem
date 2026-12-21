@@ -1058,6 +1058,19 @@ type FrameAgentLayout struct {
 	Layout string `json:"layout"`
 }
 
+type FrameAgentPush struct {
+	FrameEnvelope
+	Endpoint string `json:"endpoint"`
+	P256DH   string `json:"p256dh"`
+	Auth     string `json:"auth"`
+	Key      string `json:"key"`
+}
+
+type FrameAgentUnpush struct {
+	FrameEnvelope
+	Endpoint string `json:"endpoint"`
+}
+
 type FrameWheel struct {
 	FrameEnvelope
 	X     int   `json:"x"`

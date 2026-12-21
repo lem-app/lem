@@ -25,6 +25,7 @@ import { forgetOnSignOut, INVITATION_PATH, isInvitationPath, tabStorage } from '
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
+import { dropPush, pusherFor } from '@/runtime/push';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
 import { assertOwnOrigin } from '@/session/me';
@@ -362,6 +363,7 @@ export function App({
         if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
       });
       page.current = p;
+      void pusherFor(session.user.id).start();
       workspace.current = p.workspace;
       workspaceSync.current = p.sync;
       p.sync.start();
@@ -419,6 +421,12 @@ export function App({
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [api, cfg, deps, invitationCaptured]);
+
+  // Signed out, however it came about: this browser keeps no push subscription for Lem.
+  const out = boot.state === 'signed-out';
+  useEffect(() => {
+    if (out) void dropPush();
+  }, [out]);
 
   if (boot.state === 'loading')
     return (

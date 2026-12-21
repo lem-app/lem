@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 25 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 16 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 54 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 39 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 41 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 9 | 16 KiB | the carrying channel's |
-| **total** | **143** | | |
+| **total** | **145** | | |
 
 ## control
 
@@ -171,6 +171,8 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `agent_bar` | D→frame | a terminal's: whether the pane's own bar shows what agent says. Only while it does (on true) does the frame leave its own bar out, so with a D that does not know agent the frame keeps it | `on` boolean | — |
 | `agent_others` | D→frame | a terminal's: whether someone other than this page's user may type in this terminal: true in a guest's tab (a Workspace or its own); in the owner's Workspace while share.list.response has a share of this machine's terminal that may type and is invited, accepted or active; in the owner's own tab while its presence names an active share that may type. Sent when it changes, and again after each init while true. With on true the frame's agent view names a user message by where it was written, and says You only for what this page sent; never told, or false, every user message is the user's own. It carries no name, id or count, and grants nothing | `on` boolean | — |
 | `agent_layout` | D→frame | a terminal's: the user pressed Agent or Terminal in the pane's own bar. It changes the layout and nothing more: it gives no keys, and the terminal takes none until a press on its grid | `layout` `"agent"` \| `"terminal"` | — |
+| `agent_push` | D→frame | a terminal's: this browser's push subscription, for the machine to tell this browser by a push notification, with Lem closed, that an agent's session waits or has finished. D sends it only into a terminal frame of the user's own machine that the user opened as its owner: never a guest's, never an app's (an app frame makes nothing of it). Sent after each init while the user has push notifications on, and when they turn them on. The frame keeps it and gives it to the machine as the agent stream's push action each time that stream opens, inside the terminal's connection: the control plane never has it. endpoint is the push service's address for this browser (web.push.apple.com and no other host, no query, fragment or user, at most 512 bytes), p256dh the browser's public key, auth its 16-byte secret, each as the browser gave them; key is the private key D made in this browser for this subscription and subscribed with (RFC 8292), with which the machine signs what it sends: it is of use for this one subscription and nothing else. It grants nothing: the engine takes the action from the terminal's owner alone | `endpoint` `push_endpoint`; `p256dh` `p256_pub`; `auth` `push_auth`; `key` `b64_32` | — |
+| `agent_unpush` | D→frame | a terminal's: the user turned push notifications off, or signs out: the frame forgets the subscription it was given and tells the machine to forget it (the agent stream's unpush action), now if that stream is open, else never: the browser has ended the subscription itself, and the push service tells the machine so. Sent only where agent_push is. It grants nothing | `endpoint` `push_endpoint` | — |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — |
 | `fp` | frame→D | answer to prepare; accepted only while D awaits it | `fp_b` `b64_32` | — |
 | `answer` | frame→D | the frame's answer; D checks its fingerprint equals fp_b | `cid` `id16`; `sdp` `sdp` | — |
@@ -249,6 +251,8 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `principal` | {iss: `origin`, sub: `str16`, ten: `str16`} |
 | `printable64` | string `^[\x21-\x7e]{1,64}$` |
 | `proto_version` | integer 1..65535 |
+| `push_auth` | string `^[A-Za-z0-9_-]{21}[AQgw]$`. a push subscription's 16-byte secret in base64url |
+| `push_endpoint` | string `^https://web\.push\.apple\.com/[\x21\x22\x24-\x3e\x41-\x5b\x5d-\x7e]{1,485}$`. a browser's push endpoint at Apple's push service: no other host, no port, user, query or fragment, at most 512 bytes |
 | `release_version` | string `^(0\\|[1-9][0-9]{0,8})\.(0\\|[1-9][0-9]{0,8})\.(0\\|[1-9][0-9]{0,8})(-rc\.[1-9][0-9]{0,8})?$`. a release version without its v: X.Y.Z, or X.Y.Z-rc.N for a release candidate |
 | `resource_id` | string `^(trm\\|app)_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
 | `resource_ref` | one of {kind: `"terminal"`, id: `terminal_id`} \\| {kind: `"app"`, id: `app_id`} |
@@ -575,6 +579,21 @@ acted.
 | decide | id, epoch, question, answers | answers an open question: answers has each of its questions, by its words, with one label or the person's own words, or for a question with multi as many as it has |
 | set | id, epoch, model or mode | changes the session's model to one of those its last choices named; mode is a member of the form, and no mode is offered (below) |
 | command | id, epoch, name, args? | runs one of the slash commands its last commands named, without the slash; args, at most 16 KiB, is handed to the agent's own command runner as data: Lem types nothing and runs no shell, and a command does with its args what it does when typed |
+| push | id, endpoint, p256dh, auth, key | gives the machine a browser of the owner's to tell, by a push notification, that an agent waits or has finished: the browser's own push subscription |
+| unpush | id, endpoint | the machine forgets that browser |
+
+push and unpush are the machine's and no session's: they have no epoch, and never reach an agent. They are
+the owner's alone, on any terminal of the machine: anyone else's is `unsupported`, as is either on a
+machine that sends no push. endpoint is the push service's address for the browser: https, the host
+`web.push.apple.com` and no other, no port, user, query or fragment, at most 512 bytes; p256dh is the
+browser's public key (an uncompressed P-256 point, base64url, 87 characters), auth its secret (16
+bytes, 22 characters), and key the private key the page made for this subscription and subscribed
+with (a P-256 scalar, 32 bytes, 43 characters; RFC 8292): else `invalid`. They go from the page to the
+machine inside the connection and the control plane never has them, nor any part in what follows.
+The machine keeps at most 8, on its own disk, readable by its user alone; it forgets one on unpush,
+when the push service says it is gone, and after 90 days in which nothing was delivered to it. It
+sends the notification itself: fixed words ("A session needs you", "A session finished") sealed to
+the browser (RFC 8291), under a token it signs with key.
 
 files, only where can names `attach`, are 1 to 16 absolute paths of at most 4 KiB each, files the page
 put on the machine first over the file stream; with files, text may be empty. Only the owner's

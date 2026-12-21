@@ -40,6 +40,11 @@ type Config struct {
 	AgentSocket string
 	// Whether the owner's account has the agent view. Unset: no.
 	AgentView func() bool
+	// Told when an agent's session in a terminal has waited for its owner, or has ended a long
+	// turn (agent.NeedsYou, agent.Done). Unset: nobody is.
+	Attention func(terminal, why string)
+	// Keeps the browsers of the owner's that are told so by push. Unset: none is.
+	Push agent.Pusher
 
 	Store   *state.Store
 	Opened  state.Opened
@@ -275,6 +280,10 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		follows:     map[string]*follower{},
 	}
 	m.agents = agent.NewHub(m.agentView)
+	m.agents.OnAttention(cfg.Attention)
+	if cfg.Push != nil {
+		m.agents.OnPush(cfg.Push)
+	}
 	if m.apps == nil {
 		m.apps = loopback.Resolver{ProcRoot: cfg.ProcRoot}
 	}

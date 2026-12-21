@@ -1146,7 +1146,10 @@ export class Workspaces {
         unpend(localStorage, entry);
       }
       const kind = resource.ref.kind;
-      const host = new FrameHost(kind, origin, FrameHost.title(kind, resource.label));
+      // The user's own terminal, opened as its owner: the one kind of frame that is handed this
+      // browser's push subscription. It rests on every machine that is not a guest's being this
+      // user's own: an account with more than one member must compare the machine's owner too.
+      const host = new FrameHost(kind, origin, FrameHost.title(kind, resource.label), guest === undefined);
       const engineVersion = guest === undefined ? this.engineOf?.(machineId) : undefined;
       const conn = new ResourceConnection({
         cpOrigin: this.cfg.cpOrigin,

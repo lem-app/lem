@@ -362,3 +362,53 @@ test('the mark carries a fixed word only, and the agent\'s goes before the progr
     assert.equal(shownStatus('working', 'SECRET'), 'working');
     assert.equal(shownStatus('none', undefined), 'none');
 });
+
+const SUB = { endpoint: 'https://web.push.apple.com/abc', p256dh: 'B'.repeat(87), auth: 'A'.repeat(22), key: 'K'.repeat(43) };
+
+test('the machine is given the browser\'s subscription once each time the stream opens, with no epoch', () => {
+    const { s, say, swsp, timers } = setup();
+    const lines = () => swsp.dats.map((d) => JSON.parse(new TextDecoder().decode(d)));
+    s.push(SUB);
+    assert.equal(swsp.dats.length, 0, 'sent before the stream was whole');
+    // No session there: the engine says start and ready all the same.
+    say({ ...START, can: [], session: undefined }, READY);
+    assert.equal(lines().length, 1);
+    const { id, ...rest } = lines()[0];
+    assert.deepEqual(rest, { do: 'push', ...SUB });
+    assert.match(id, /^[0-9a-f]{16}$/);
+    // Another session on the same stream: not again.
+    say(START, READY);
+    s.push(SUB);
+    assert.equal(lines().length, 1, 'given twice on one stream');
+    // Its outcome is nobody's: nothing waits for it.
+    say({ kind: 'outcome', re: id, ok: false, code: 'unsupported' });
+    // A stream opened again: given again, which heals a machine that lost it.
+    s.onReset(s.s.id, 'unavailable');
+    timers.shift().fn();
+    say({ ...START, resumed: false }, READY);
+    assert.equal(lines().length, 2);
+    assert.equal(lines()[1].do, 'push');
+    assert.notEqual(lines()[1].id, id);
+    // A new key for the same browser is given at once.
+    s.push({ ...SUB, key: 'L'.repeat(43) });
+    assert.equal(lines().at(-1).key, 'L'.repeat(43));
+});
+
+test('unpush tells the machine now, or not at all, and nothing is given after it', () => {
+    const { s, say, swsp, timers } = setup();
+    const lines = () => swsp.dats.map((d) => JSON.parse(new TextDecoder().decode(d)));
+    s.push(SUB);
+    s.unpush(SUB.endpoint);
+    say(START, READY);
+    assert.equal(lines().length, 0, 'a subscription that was taken back was given');
+    s.push(SUB);
+    s.unpush(SUB.endpoint);
+    const { id, ...rest } = lines().at(-1);
+    assert.deepEqual(rest, { do: 'unpush', endpoint: SUB.endpoint });
+    assert.ok(typeof id === 'string');
+    const n = lines().length;
+    s.onReset(s.s.id, 'unavailable');
+    timers.shift().fn();
+    say({ ...START, resumed: false }, READY);
+    assert.equal(lines().length, n, 'given again after it was taken back');
+});

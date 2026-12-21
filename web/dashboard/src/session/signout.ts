@@ -9,6 +9,7 @@
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import { forgetNotifications } from '@/runtime/notify';
+import { forgetPush } from '@/runtime/push';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { appOrigin, FRAMED_KEY, readOrigins, writeOrigins, type OriginEntry } from './origins';
 
@@ -162,6 +163,8 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   // Again at the end too: another tab may write before it hears the broadcast.
   forgetWorkspaces(deps.storage);
   forgetNotifications();
+  // While the frames are still there to tell the machines through.
+  forgetPush();
   const sent = attempt(deps, marker);
   deps.broadcast();
   deps.teardownLocal();

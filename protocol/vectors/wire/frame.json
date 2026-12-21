@@ -948,6 +948,114 @@
       "ok": true
     },
     {
+      "id": "agent_push-ok",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": true
+    },
+    {
+      "id": "agent_push-unknown-member",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "agent_push-missing-v",
+      "name": "agent_push",
+      "json": "{\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_push-missing-t",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_push-missing-endpoint",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_push-missing-p256dh",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_push-missing-auth",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_push-missing-key",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_push-case-folded-duplicate",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\",\"Key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "agent_push-other-version",
+      "name": "agent_push",
+      "json": "{\"v\":2,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "agent_unpush-ok",
+      "name": "agent_unpush",
+      "json": "{\"v\":1,\"t\":\"agent_unpush\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\"}",
+      "ok": true
+    },
+    {
+      "id": "agent_unpush-unknown-member",
+      "name": "agent_unpush",
+      "json": "{\"v\":1,\"t\":\"agent_unpush\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "agent_unpush-missing-v",
+      "name": "agent_unpush",
+      "json": "{\"t\":\"agent_unpush\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_unpush-missing-t",
+      "name": "agent_unpush",
+      "json": "{\"v\":1,\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_unpush-missing-endpoint",
+      "name": "agent_unpush",
+      "json": "{\"v\":1,\"t\":\"agent_unpush\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_unpush-case-folded-duplicate",
+      "name": "agent_unpush",
+      "json": "{\"v\":1,\"t\":\"agent_unpush\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"Endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "agent_unpush-other-version",
+      "name": "agent_unpush",
+      "json": "{\"v\":2,\"t\":\"agent_unpush\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
@@ -2532,6 +2640,118 @@
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"rows\":true}",
       "ok": false,
       "note": "rows is a terminal's only"
+    },
+    {
+      "id": "agent-push-another-host",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://api.push.apple.com/abc\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "the push service's one host"
+    },
+    {
+      "id": "agent-push-any-host",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://evil.example/abc\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "not the push service"
+    },
+    {
+      "id": "agent-push-http",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"http://web.push.apple.com/abc\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "https only"
+    },
+    {
+      "id": "agent-push-port",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com:8443/abc\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "no port"
+    },
+    {
+      "id": "agent-push-user",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com@evil.example/abc\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "the host is another"
+    },
+    {
+      "id": "agent-push-query",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/abc?to=x\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "no query"
+    },
+    {
+      "id": "agent-push-fragment",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/abc#x\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "no fragment"
+    },
+    {
+      "id": "agent-push-no-path",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "names no browser"
+    },
+    {
+      "id": "agent-push-short-auth",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/abc\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0OD\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "auth is 16 bytes"
+    },
+    {
+      "id": "agent-push-auth-padded",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/abc\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw==\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "base64url without padding"
+    },
+    {
+      "id": "agent-push-short-key",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/abc\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHy\"}",
+      "ok": false,
+      "note": "key is 32 bytes"
+    },
+    {
+      "id": "agent-push-extra",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/abc\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\",\"text\":\"hi\"}",
+      "ok": false,
+      "note": "no other member"
+    },
+    {
+      "id": "agent-push-no-key",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/abc\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\"}",
+      "ok": false,
+      "note": "key is required"
+    },
+    {
+      "id": "agent-push-private-for-public",
+      "name": "agent_push",
+      "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/abc\",\"p256dh\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "p256dh is a public key"
+    },
+    {
+      "id": "agent-unpush-another-host",
+      "name": "agent_unpush",
+      "json": "{\"v\":1,\"t\":\"agent_unpush\",\"endpoint\":\"https://evil.example/abc\"}",
+      "ok": false,
+      "note": "not the push service"
+    },
+    {
+      "id": "agent-unpush-keys",
+      "name": "agent_unpush",
+      "json": "{\"v\":1,\"t\":\"agent_unpush\",\"endpoint\":\"https://web.push.apple.com/abc\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
+      "ok": false,
+      "note": "the endpoint alone"
     },
     {
       "id": "agent-others-string",

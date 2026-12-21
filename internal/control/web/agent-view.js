@@ -536,6 +536,9 @@ export class AgentView {
     // --- The terminal's page ---
 
     connect(swsp) { this.stream.connect(swsp); }
+    // This browser's push subscription, for the machine; and that it is over.
+    push(sub) { this.stream.push(sub); }
+    unpush(endpoint) { this.stream.unpush(endpoint); }
     disconnect() { this.stream.disconnect(); }
     // Not for this page any more: nothing of the session stays on it.
     close() {

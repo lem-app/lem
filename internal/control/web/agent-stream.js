@@ -252,6 +252,9 @@ export class AgentStream {
         this.timer = 0;
         this.waiting = new Map();
         this.random = random;
+        // This browser's push subscription, which the machine is given each time the stream opens:
+        // a machine keeps what it was given, and this heals one that lost it.
+        this.pushSub = null;
     }
 
     get live() { return this.s !== null && this.s.ready; }
@@ -393,6 +396,7 @@ export class AgentStream {
         if (e.kind === 'ready') {
             s.ready = true;
             this.retryMs = AGENT.retry;
+            this.givePush(s);
         }
         if (s.ready) this.seq = s.seq;
         const what = this.model.take(e);
@@ -400,6 +404,42 @@ export class AgentStream {
         this.changed(what);
         const gone = what.fresh === true ? this.model.trim() : null;
         if (gone !== null) this.changed({ gone });
+    }
+
+    newId() { return [...this.random()].map((n) => n.toString(16).padStart(8, '0')).join(''); }
+
+    // The browser's push subscription and the key made for it ({ endpoint, p256dh, auth, key }),
+    // for the machine to keep. Only the terminal owner's page is ever given one, and the engine
+    // takes it from no other.
+    push(sub) {
+        this.pushSub = sub;
+        if (this.s !== null && this.s.ready) this.givePush(this.s);
+    }
+
+    // The machine is told to forget it, if it can be told now. Otherwise the push service tells
+    // it: the browser has ended the subscription.
+    unpush(endpoint) {
+        if (this.pushSub?.endpoint === endpoint) this.pushSub = null;
+        if (this.s !== null && this.s.ready) this.machine(this.s, { do: 'unpush', endpoint });
+    }
+
+    // Once for each stream and subscription.
+    givePush(s) {
+        const sub = this.pushSub;
+        if (sub === null || s.pushed === sub) return;
+        s.pushed = sub;
+        this.machine(s, { do: 'push', endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, key: sub.key });
+    }
+
+    // An action that is the machine's and no session's: it names no epoch, no session's can
+    // lists it, and its outcome changes nothing here.
+    machine(s, action) {
+        const bytes = new TextEncoder().encode(`${JSON.stringify({ ...action, id: this.newId() })}\n`);
+        s.swsp.queueOnStream(s, s.id, [[FLAG_DAT, bytes]]).then((whole) => {
+            if (whole || this.s !== s) return;
+            s.swsp.resetStream(s.id, 'cancelled', 'not sent');
+            this.lost(true);
+        });
     }
 
     // Sends one action of the contract, for the session shown now; resolves to its outcome, and
@@ -412,7 +452,7 @@ export class AgentStream {
         if (s === null || !s.ready) return no('failed');
         // Never counted: another page of this terminal, or this one before a reload, would count the
         // same, and the engine resets a stream that uses an id again.
-        const id = [...this.random()].map((n) => n.toString(16).padStart(8, '0')).join('');
+        const id = this.newId();
         // An action may name the epoch it was meant for: what was in sight when it was pressed.
         const epoch = typeof action.epoch === 'string' ? action.epoch : this.epoch;
         const bytes = new TextEncoder().encode(`${JSON.stringify({ ...action, id, epoch })}\n`);

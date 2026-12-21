@@ -109,6 +109,30 @@ onLookChange(() => {
   }
 });
 
+// This browser's push subscription and the key made for it: what a machine needs to send its
+// owner a push notification.
+export interface PushSub {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  key: string;
+}
+
+// What the user has on now. It goes into the frames of terminals the user owns, and into no
+// other frame: each host decides for itself (FrameHost.push).
+let pushNow: PushSub | null = null;
+
+export function setPush(sub: PushSub): void {
+  pushNow = sub;
+  for (const h of terminals) h.push(sub);
+}
+
+// endpoint null: nothing is on, and there is nobody to tell.
+export function endPush(endpoint: string | null): void {
+  pushNow = null;
+  if (endpoint !== null) for (const h of terminals) h.unpush(endpoint);
+}
+
 export interface FrameHostLike {
   mount(parent: HTMLElement): void;
   post(msg: FrameOut): void;
@@ -124,6 +148,7 @@ export interface FrameHostLike {
 export class FrameHost implements FrameHostLike {
   readonly origin: string;
   readonly kind: FrameKind;
+  private readonly own: boolean;
   private frameEl: HTMLIFrameElement;
   private readonly elementWatchers = new Set<(el: HTMLIFrameElement, was: HTMLIFrameElement) => void>();
   onMessage: ((m: FrameIn) => void) | null = null;
@@ -152,8 +177,11 @@ export class FrameHost implements FrameHostLike {
     return `${kind === 'app' ? 'App' : 'Terminal'}: ${label}`;
   }
 
-  constructor(kind: FrameKind, origin: string, title: string) {
+  // own: a terminal of the user's own machine, opened as its owner. Only such a frame is handed
+  // the browser's push subscription.
+  constructor(kind: FrameKind, origin: string, title: string, own = false) {
     this.kind = kind;
+    this.own = kind === 'terminal' && own;
     this.origin = origin;
     this.frameEl = this.make(title);
     this.listener = (e: MessageEvent) => {
@@ -244,6 +272,16 @@ export class FrameHost implements FrameHostLike {
     if (this.inited) this.post({ v: 1, t: 'agent_others', on });
   }
 
+  // A guest's frame, a shared terminal's and an app's are given nothing: what goes in here is
+  // a key to notify this browser, for the user's own machine alone.
+  push(sub: PushSub): void {
+    if (this.own && this.inited) this.post({ v: 1, t: 'agent_push', ...sub });
+  }
+
+  unpush(endpoint: string): void {
+    if (this.own && this.inited) this.post({ v: 1, t: 'agent_unpush', endpoint });
+  }
+
   // It moves no keys: the terminal has them only by a press in it.
   agentLayout(layout: AgentLayout): void {
     if (this.inited) this.post({ v: 1, t: 'agent_layout', layout });
@@ -285,6 +323,7 @@ export class FrameHost implements FrameHostLike {
     if (msg.t !== 'init') return;
     this.inited = true;
     if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });
+    if (pushNow !== null) this.push(pushNow);
     if (waiting?.host !== this) return;
     const ok = performance.now() - waiting.at < GIVE_WAIT_MS;
     waiting = null;

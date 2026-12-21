@@ -80,6 +80,16 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "a terminal's: whether someone other than this page's user may type in this terminal: true in a guest's tab (a Workspace or its own); in the owner's Workspace while share.list.response has a share of this machine's terminal that may type and is invited, accepted or active; in the owner's own tab while its presence names an active share that may type. Sent when it changes, and again after each init while true. With on true the frame's agent view names a user message by where it was written, and says You only for what this page sent; never told, or false, every user message is the user's own. It carries no name, id or count, and grants nothing"
         },
+        "agent_push": {
+          "dir": "D→frame",
+          "fields": {
+            "auth": "push_auth",
+            "endpoint": "push_endpoint",
+            "key": "b64_32",
+            "p256dh": "p256_pub"
+          },
+          "when": "a terminal's: this browser's push subscription, for the machine to tell this browser by a push notification, with Lem closed, that an agent's session waits or has finished. D sends it only into a terminal frame of the user's own machine that the user opened as its owner: never a guest's, never an app's (an app frame makes nothing of it). Sent after each init while the user has push notifications on, and when they turn them on. The frame keeps it and gives it to the machine as the agent stream's push action each time that stream opens, inside the terminal's connection: the control plane never has it. endpoint is the push service's address for this browser (web.push.apple.com and no other host, no query, fragment or user, at most 512 bytes), p256dh the browser's public key, auth its 16-byte secret, each as the browser gave them; key is the private key D made in this browser for this subscription and subscribed with (RFC 8292), with which the machine signs what it sends: it is of use for this one subscription and nothing else. It grants nothing: the engine takes the action from the terminal's owner alone"
+        },
         "agent_setup": {
           "dir": "frame→D",
           "fields": {
@@ -88,6 +98,13 @@ export const FRAME_CONTRACT = Object.freeze({
             }
           },
           "when": "a terminal's: whether its engine answers about the Claude Code plugin and Claude Code is on that machine; D then shows Agent view in the pane's menu, or no longer. Sent when it changes. It grants nothing and says nothing else"
+        },
+        "agent_unpush": {
+          "dir": "D→frame",
+          "fields": {
+            "endpoint": "push_endpoint"
+          },
+          "when": "a terminal's: the user turned push notifications off, or signs out: the frame forgets the subscription it was given and tells the machine to forget it (the agent stream's unpush action), now if that stream is open, else never: the browser has ended the subscription itself, and the push service tells the machine so. Sent only where agent_push is. It grants nothing"
         },
         "answer": {
           "dir": "frame→D",
@@ -633,10 +650,25 @@ export const FRAME_CONTRACT = Object.freeze({
       ],
       "type": "object"
     },
+    "p256_pub": {
+      "doc": "an uncompressed P-256 public key, 0x04 ‖ X ‖ Y (65 bytes), in base64url",
+      "pattern": "^B[A-Za-z0-9_-]{85}[AEIMQUYcgkosw048]$",
+      "type": "string"
+    },
     "port": {
       "max": 65535,
       "min": 1,
       "type": "integer"
+    },
+    "push_auth": {
+      "doc": "a push subscription's 16-byte secret in base64url",
+      "pattern": "^[A-Za-z0-9_-]{21}[AQgw]$",
+      "type": "string"
+    },
+    "push_endpoint": {
+      "doc": "a browser's push endpoint at Apple's push service: no other host, no port, user, query or fragment, at most 512 bytes",
+      "pattern": "^https://web\\.push\\.apple\\.com/[\\x21\\x22\\x24-\\x3e\\x41-\\x5b\\x5d-\\x7e]{1,485}$",
+      "type": "string"
     },
     "sdp": {
       "doc": "printable ASCII, CR and LF only",
