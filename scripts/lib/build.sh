@@ -25,6 +25,176 @@ LEM_CHECKOUT="${REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 LEM_CHECKOUT_ID="$(printf '%s' "$LEM_CHECKOUT" | sha256sum | cut -c1-8)"
 export LEM_CHECKOUT LEM_CHECKOUT_ID
 
+# Many runs share one machine: agents in several checkouts start whole suites
+# at once. A run is named by its process, BOOT/PID-NAMESPACE/PID/START, with
+# the start time because a process number comes round again. Empty where the
+# system does not say (no /proc): nothing below then does anything.
+lem_proc_start() { # PID: its start time in REPLY; fails for one that has ended
+  REPLY=
+  { read -r REPLY <"/proc/$1/stat"; } 2>/dev/null || return 1
+  # The command's name, in brackets, may hold spaces and brackets itself.
+  # shellcheck disable=SC2086
+  set -- ${REPLY##*) }
+  REPLY="${20:-}"
+  [ "${1:-Z}" != Z ]
+}
+lem_run_id() {
+  local boot ns
+  { read -r boot </proc/sys/kernel/random/boot_id; } 2>/dev/null && ns="$(readlink /proc/self/ns/pid)" &&
+    lem_proc_start "$$" && printf '%s/%s/%s/%s\n' "$boot" "${ns//[!0-9]/}" "$$" "$REPLY" || true
+}
+LEM_RUN_LABEL=org.lem.run
+LEM_RUN="$(lem_run_id)"
+export LEM_RUN
+
+# lem_run_gone RUN: exit 0 only on evidence. A run of another boot, machine or
+# process namespace cannot be seen from here, nor another user's where /proc
+# hides them (process 1 is hidden then too).
+lem_run_gone() {
+  [ -n "$LEM_RUN" ] && [[ "$1" =~ ^([0-9a-f-]+/[0-9]+)/([0-9]+)/([0-9]+)$ ]] || return 1
+  local at="${BASH_REMATCH[1]}" pid="${BASH_REMATCH[2]}" start="${BASH_REMATCH[3]}"
+  [ "$at" = "${LEM_RUN%/*/*}" ] && lem_proc_start 1 || return 1
+  ! lem_proc_start "$pid" || [ "$REPLY" != "$start" ]
+}
+
+# Every container and network a harness makes carries its run, for lem_sweep (a
+# compose project's network does, in the compose file), and no container writes
+# core dumps: each crash of a browser would leave gigabytes in its container.
+docker() {
+  case "${1:-} ${2:-}" in
+    "run "* | "create "*) command docker "$1" --ulimit core=0 --label "$LEM_RUN_LABEL=$LEM_RUN" "${@:2}" ;;
+    "network create") command docker network create --label "$LEM_RUN_LABEL=$LEM_RUN" "${@:3}" ;;
+    *) command docker "$@" ;;
+  esac
+}
+
+# What the runs of every checkout share is kept in a directory of this user's.
+lem_machine_dir() {
+  local d="${LEM_MACHINE_DIR:-/tmp/lem-machine-$(id -u)}"
+  [ -n "$LEM_RUN" ] && [ "${GITHUB_ACTIONS:-}" != true ] && command -v flock >/dev/null 2>&1 || return 1
+  [ -e "$d" ] || mkdir -m 700 -- "$d" 2>/dev/null || [ -d "$d" ] || return 1
+  # Another user's directory (or a link) is never written into.
+  [ ! -L "$d" ] && [ -d "$d" ] && [ -O "$d" ] || return 1
+  printf '%s\n' "$d"
+}
+
+# lem_sweep removes what runs that are gone left up: one killed outright tears
+# nothing down, and its browsers and servers go on using the machine.
+lem_sweep() {
+  local d run what id project last="" gone=0
+  d="$(lem_machine_dir)" || return 0
+  (
+    # One at a time: a second would find the same things.
+    flock -n 9 || exit 0
+    {
+      docker ps -a --filter "label=$LEM_RUN_LABEL" --format "{{.Label \"$LEM_RUN_LABEL\"}}|container|{{.ID}}|"
+      docker network ls --filter "label=$LEM_RUN_LABEL" \
+        --format "{{.Label \"$LEM_RUN_LABEL\"}}|network|{{.ID}}|{{.Label \"com.docker.compose.project\"}}"
+    } 2>/dev/null | sort -s -t'|' -k1,1 | while IFS='|' read -r run what id project; do
+      if [ "$run" != "$last" ]; then
+        last="$run" gone=0
+        if lem_run_gone "$run"; then
+          gone=1 run="${run%/*}"
+          echo "==> removing what a run that is gone left up (process ${run##*/})" >&2
+        fi
+      fi
+      [ "$gone" = 1 ] || continue
+      case "$what $project" in
+        "container ") docker rm -f "$id" ;;
+        "network ") docker network rm "$id" ;;
+        "network lem-"*) lem_teardown_project "$project" ;;
+      esac </dev/null >/dev/null 2>&1 || true
+    done
+  ) 9>>"$d/sweep.lock"
+}
+
+# The machine's cores, shared by the suites of every checkout. A suite takes
+# cores for each part it starts (a runner, a lane) and gives them back as the
+# part ends: alone, it starts them all at once; beside others, as many as fit,
+# and more as cores come free. Who is next: a selection before a whole suite,
+# then the checkout holding the least, then who asked first. A checkout that
+# holds nothing may start one part up to a quarter over the cores, so a new run
+# does not sit out the suites already going.
+#
+# A share is a file in the machine's directory, named for the process that
+# holds it. One whose process has ended counts for nothing and is removed by
+# the next to ask, so a run however killed leaves nothing held.
+#
+#   lem_cores_take [--now | --small] CORES WHAT  # LEM_CORES_SHARE: the share
+#   lem_cores_give SHARE                         # else it ends with the script
+#
+# --now, for a selection someone is waiting on: counted, and never waits.
+# --small: a selection's further parts. On a CI runner, whose one job has all
+# of it, nothing is taken and nothing waits.
+LEM_CORES_SHARE=
+LEM_CORES_N=0
+lem_cores_take() {
+  local class=1 want total what d f asked=$SECONDS say=0
+  case "$1" in --now) class=now; shift ;; --small) class=0; shift ;; esac
+  want="$1" what="$2" LEM_CORES_SHARE=
+  d="$(lem_machine_dir)" || return 0
+  total="$(nproc)" || return 0
+  [ "$want" -le "$total" ] || want="$total"
+  LEM_CORES_N=$((LEM_CORES_N + 1))
+  f="$d/share.${LEM_RUN//\//.}.$LEM_CORES_N"
+  until lem_cores_try "$d" "$f" "$want" "$total" "$class" "$what"; do
+    if [ $((SECONDS - asked)) -ge "$say" ]; then
+      echo "==> $what: waiting for $want of the machine's $total cores; held by $REPLY" >&2
+      say=$((SECONDS - asked + 60))
+    fi
+    sleep 1
+  done
+  [ "$say" = 0 ] || echo "==> $what: has its $want cores after $((SECONDS - asked)) s" >&2
+  LEM_CORES_SHARE="$f"
+}
+lem_cores_give() { [ -z "$1" ] || rm -f -- "$1"; }
+
+# One try, under the lock. Fails with who holds the cores in REPLY.
+lem_cores_try() {
+  local d="$1" mine="$2" want="$3" total="$4" class="$5" what="$6"
+  local f n state c t co w pid start held=0 ticket=0 best="" next="" k
+  local -A by=() live=() holder=()
+  local -a waiting=() id=()
+  exec 9>>"$d/cores.lock"
+  # Without the lock the counting is off, never the run.
+  flock --timeout 30 9 || { exec 9>&-; return 0; }
+  for f in "$d"/share.*; do
+    IFS=. read -ra id <<<"${f##*/}"
+    [ "${id[1]:-}/${id[2]:-}" = "${LEM_RUN%/*/*}" ] || { [ "${id[1]:-}" = "${LEM_RUN%%/*}" ] || rm -f -- "$f"; continue; }
+    pid="${id[3]}" start="${id[4]}"
+    if [ -z "${live[$pid.$start]:-}" ]; then
+      live[$pid.$start]=0
+      if lem_proc_start "$pid" && [ "$REPLY" = "$start" ]; then live[$pid.$start]=1; fi
+    fi
+    [ "${live[$pid.$start]}" = 1 ] || { rm -f -- "$f"; continue; }
+    { IFS='|' read -r n state c t co w <"$f"; } 2>/dev/null || continue
+    [ "$t" -le "$ticket" ] || ticket="$t"
+    if [ "$state" = held ]; then
+      held=$((held + n)) by[$co]=$((${by[$co]:-0} + n))
+      k="${co##*/} ($w)"
+      holder[$k]=$((${holder[$k]:-0} + n))
+    else
+      waiting+=("$c|$t|$co|$f")
+    fi
+  done
+  t=$((ticket + 1)) state=held
+  if [ "$class" != now ]; then
+    if [ -f "$mine" ]; then IFS='|' read -r n state c t co w <"$mine"; else waiting+=("$class|$t|$LEM_CHECKOUT|$mine"); fi
+    state=held
+    for k in "${waiting[@]}"; do
+      IFS='|' read -r c n co f <<<"$k"
+      printf -v k '%s %09d %012d' "$c" "${by[$co]:-0}" "$n"
+      if [ -z "$best" ] || [[ "$k" < "$best" ]]; then best="$k" next="$f"; fi
+    done
+    [ "$next" = "$mine" ] && { [ $((held + want)) -le "$total" ] ||
+      { [ "${by[$LEM_CHECKOUT]:-0}" = 0 ] && [ $((held + want)) -le $((total * 5 / 4)) ]; }; } || state=waiting
+  fi
+  echo "$want|$state|$class|$t|$LEM_CHECKOUT|$what" >"$mine"
+  exec 9>&-
+  REPLY="$(for k in "${!holder[@]}"; do echo "${holder[$k]} $k"; done | sort -rn | sed -n '1,5s/^\([0-9]*\) \(.*\)/\2: \1/p' | paste -sd, | sed 's/,/, /g')"
+  [ "$state" = held ]
+}
+
 lem_image_ids() {
   local r
   for r in "$@"; do
@@ -663,6 +833,7 @@ lem_hub_logout() {
 }
 
 lem_builder() {
+  lem_sweep
   lem_hub_logout
   lem_hub_mirror
   if [ "$LEM_BUILDER_DAEMON" = 1 ]; then
