@@ -486,8 +486,8 @@ describe("A line that comes under a pane's header", () => {
   it("leaves the header's own row to the pointer, and takes no press itself until the panes settle", async () => {
     const { accepted, line } = await pane();
     await accepted();
-    expect(screen.getByTestId('pane-name').closest('.pointer-events-none')).toBeNull();
-    expect(line().closest('.pointer-events-none')).not.toBeNull();
-    await waitFor(() => expect(line().closest('.pointer-events-none')).toBeNull());
+    expect(screen.getByTestId('pane-head').getAttribute('data-inert')).toBeNull();
+    expect(line().closest('[data-inert]')).not.toBeNull();
+    await waitFor(() => expect(line().closest('[data-inert]')).toBeNull());
   });
 });

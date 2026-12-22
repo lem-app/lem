@@ -459,7 +459,8 @@ function TabLines({ tab, shown, inert }: { tab: Tab; shown: boolean; inert: bool
   const { moved } = useOwnTab(tab);
   return (
     <div
-      className={cn('contents', inert && 'pointer-events-none')}
+      // Off inside only: a press must end here, or it lands on the header's drag handle behind.
+      className={cn('flex flex-col', inert && '[&_*]:pointer-events-none')}
       data-no-drag=""
       data-inert={inert ? 'true' : undefined}
     >
