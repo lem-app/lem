@@ -444,14 +444,25 @@ lem_check_images() {
   return "$bad"
 }
 
-# A failed listing, or a failed inspect of a network still listed, fails:
-# a missed subnet could be picked again.
+# A failed listing, or a network still listed that no inspect answers for,
+# fails: a missed subnet could be picked again. A network whose bridge is an
+# interface here is left out: this machine's routes have it, and to ask Docker
+# for each of hundreds is slow.
 lem_used_subnets() {
-  local nets n s left out=""
-  nets="$(docker network ls -q --no-trunc)" || { echo "lem: docker network ls failed" >&2; return 1; }
+  local all nets="" n s left
+  local -A subnets=()
+  all="$(docker network ls -q --no-trunc)" || { echo "lem: docker network ls failed" >&2; return 1; }
+  for n in $all; do
+    [ -e "$LEM_HOST_NET/br-${n:0:12}" ] && command -v ip >/dev/null 2>&1 || nets="$nets $n"
+  done
+  [ -n "$nets" ] || return 0
+  while read -r n s; do
+    [ -z "$n" ] || subnets[$n]="$s"
+    # shellcheck disable=SC2086 # ids
+  done < <(docker network inspect --format '{{.ID}}{{range .IPAM.Config}} {{.Subnet}}{{end}}' $nets 2>/dev/null)
   for n in $nets; do
-    if s="$(docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$n" 2>/dev/null)"; then
-      out="$out $s"
+    if [ -n "${subnets[$n]+x}" ]; then
+      [ -z "${subnets[$n]}" ] || printf '%s\n' ${subnets[$n]}
       continue
     fi
     left="$(docker network ls -q --no-trunc --filter "id=$n")" ||
@@ -461,7 +472,6 @@ lem_used_subnets() {
       return 1
     fi
   done
-  tr ' ' '\n' <<<"$out" | grep . || true
 }
 
 # A /24 picked is used only once compose makes its network, minutes later, so
@@ -469,12 +479,39 @@ lem_used_subnets() {
 # under a host-wide lock and reserved in LEM_SUBNET_DIR by the picker's pid.
 LEM_SUBNET_DIR="${LEM_SUBNET_DIR:-/tmp/lem-subnets-$(id -u)}"
 
-# lem_pick_subnet WHAT [PREFIX...] prints 172.30.N, a free /24 not among PREFIX.
-# N is 30 to 229: go-test.sh's networks are /28s of 172.30.240.0/20.
+# Every network of the harnesses is a /24 of the 4096 in 10.48.0.0/12. Docker
+# places networks of its own in 172.17-31 and 192.168, homes are in 192.168,
+# 10.0 and 10.1, CI's runners in 10.1, OpenVPN in 10.8, Weave in 10.32-47, k3s
+# in 10.42-43, Mullvad in 10.64-127, Podman in 10.88-89, Kubernetes in 10.96-111
+# and 10.244, Google's clouds in 10.128-255, Tailscale in 100.64/10.
+# LEM_SUBNET_FROM names another sixteen, for a machine that has these in use.
+LEM_SUBNET_FROM="${LEM_SUBNET_FROM:-10.48}"
+
+# lem_subnets_of FIRST CIDR: which of the 4096 it overlaps, as "START COUNT" in
+# REPLY; fails if none.
+lem_subnets_of() {
+  [[ "$2" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.[0-9]+(/([0-9]+))?$ ]] || return 1
+  local a="${BASH_REMATCH[1]}" b="${BASH_REMATCH[2]}" c="${BASH_REMATCH[3]}" len="${BASH_REMATCH[5]:-32}" at n
+  [ "$len" -le 24 ] || len=24
+  n=$((1 << (24 - len)))
+  at=$((((a << 16 | b << 8 | c) & ~(n - 1)) - (10 << 16 | $1 << 8)))
+  [ "$at" -lt 4096 ] && [ $((at + n)) -gt 0 ] || return 1
+  if [ "$at" -lt 0 ]; then n=$((n + at)) at=0; fi
+  [ $((at + n)) -le 4096 ] || n=$((4096 - at))
+  REPLY="$at $n"
+}
+
+# lem_pick_subnet WHAT [PREFIX...] prints 10.B.C, a free /24 not among PREFIX.
+# Every run on the machine takes the lock, so all that is slow comes before it.
+# A network made since then has its run's reservation, or, that run gone, its
+# route. A gone run's reservation is written over by who picks that one next.
 lem_pick_subnet() (
   what="$1"
   shift
   d="$LEM_SUBNET_DIR"
+  [[ "$LEM_SUBNET_FROM" =~ ^10\.(0|[1-9][0-9]{0,2})$ ]] && first="${BASH_REMATCH[1]}" && [ "$first" -le 240 ] && [ $((first % 16)) = 0 ] ||
+    { echo "$what: LEM_SUBNET_FROM is 10.0, 10.16 and so on to 10.240, the first of sixteen, not $LEM_SUBNET_FROM" >&2; exit 1; }
+  range="10.$first.0.0/12"
   command -v flock >/dev/null 2>&1 || { echo "$what: flock not found (util-linux)" >&2; exit 1; }
   [ -e "$d" ] || mkdir -m 700 -- "$d" 2>/dev/null || [ -d "$d" ] ||
     { echo "$what: cannot make $d" >&2; exit 1; }
@@ -483,34 +520,62 @@ lem_pick_subnet() (
     echo "$what: $d is not a directory of this user's; refusing it (LEM_SUBNET_DIR names another)" >&2
     exit 1
   fi
+  # Before the routes: what is left out here is in them.
+  used="$(lem_used_subnets)" || exit 1
+  # Where Docker runs in a machine of its own (macOS) there may be no ip.
+  routes_now() { ! command -v ip >/dev/null 2>&1 || ip -4 route show table all; }
+  routes="$(routes_now)" || { echo "$what: this machine's routes cannot be listed (ip -4 route show table all)" >&2; exit 1; }
+  # A route for everything, or for half of it, is the way out.
+  routes="$(sed -nE 's/^([a-z]+ )?([0-9]+(\.[0-9]+){3}(\/([89]|[1-3][0-9]))?) .*/\2/p' <<<"$routes")"
+  taken=()
+  while read -r cidr; do
+    lem_subnets_of "$first" "$cidr" || continue
+    read -r at n <<<"$REPLY"
+    if [ "$n" = 4096 ]; then
+      echo "$what: a Docker network or a route of this machine, $cidr, holds all of $range, which the tests' networks are in. Find whose it is (docker network inspect, ip route: a VPN, or another project) and take it down for as long as this runs, or name other addresses: LEM_SUBNET_FROM=10.176 is 10.176.0.0/12" >&2
+      exit 1
+    fi
+    for ((; n > 0; n--)); do taken[at++]=1; done
+  done < <(printf '%s\n' "$used" "$routes" "${@/%/.0/24}" | sort -u)
+  start=$((RANDOM % 4096))
   exec 8>"$d/.lock" || { echo "$what: cannot open $d/.lock" >&2; exit 1; }
   flock --timeout 120 8 || { echo "$what: $d/.lock held for 120 s; giving up" >&2; exit 1; }
-  used="$(lem_used_subnets)" || exit 1
-  for f in "$d"/172.30.*; do
-    [ -f "$f" ] || continue
-    pid="$(cat -- "$f" 2>/dev/null)"
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      used="$used"$'\n'"${f##*/}.0/24"
-    else
-      rm -f -- "$f"
-    fi
-  done
-  for i in "$@"; do used="$used"$'\n'"$i.0/24"; done
-  if grep -q '^172\.30\.0\.0/16$\|^172\.16\.0\.0/12$' <<<"$used"; then
-    echo "$what: a Docker network holds all of 172.30.0.0/16; no /24 under it is free" >&2
-    exit 1
-  fi
-  start=$((RANDOM % 200))
-  for i in $(seq 0 199); do
-    n=$(((start + i) % 200 + 30))
-    grep -q "^172\.30\.$n\." <<<"$used" && continue
-    echo "$$" >"$d/172.30.$n" || { echo "$what: cannot reserve 172.30.$n.0/24 in $d" >&2; exit 1; }
-    echo "172.30.$n"
+  routes="$(routes_now)" || { echo "$what: this machine's routes cannot be listed (ip -4 route show table all)" >&2; exit 1; }
+  routes=" ${routes//$'\n'/ }"
+  for ((i = 0; i < 4096; i++)); do
+    n=$(((start + i) % 4096))
+    [ -z "${taken[n]:-}" ] || continue
+    net="10.$((first + n / 256)).$((n % 256))"
+    pid=
+    [ ! -f "$d/$net" ] || read -r pid <"$d/$net" || true
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
+    [[ "$routes" != *" $net."* ]] || continue
+    echo "$$" >"$d/$net" || { echo "$what: cannot reserve $net.0/24 in $d" >&2; exit 1; }
+    echo "$net"
     exit 0
   done
-  echo "$what: no free 172.30.x.0/24" >&2
+  echo "$what: no free /24 in $range: networks and other runs hold all 4096. Wait for a run to end, or free what killed ones left with scripts/e2e-clean.sh --mine (and --stale)" >&2
   exit 1
 )
+
+# lem_make_network WHAT NAME ARG...: an --internal network on a /24 of its own,
+# which is in REPLY. One that a run whose reservations cannot be seen from here
+# (another user's, or in a container) took first is passed over.
+lem_make_network() {
+  local what="$1" name="$2" net err rc mine="$LEM_HOST_IN"
+  shift 2
+  for _ in 1 2 3 4 5; do
+    net="$(lem_pick_subnet "$what")" || return 1
+    lem_host_enter || return 1
+    rc=0
+    err="$(docker network create --internal --subnet "$net.0/24" "$@" "$name" 2>&1 >/dev/null)" || rc=$?
+    [ "$mine" = 1 ] || lem_host_leave
+    if [ "$rc" = 0 ]; then REPLY="$net.0/24"; return 0; fi
+    case "$err" in *[Oo]verlap*) ;; *) break ;; esac
+  done
+  echo "$err" >&2
+  return 1
+}
 
 # lem_build_retry COMMAND...: a build pulls base images and packages, and a
 # runner's network drops a connection now and then, which fails the job before

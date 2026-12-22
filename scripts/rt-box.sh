@@ -12,9 +12,7 @@
 #
 # A box is one container holding the resolver, fakes and runner that
 # compose.yaml spreads over four, on an --internal network. The boxes of a run
-# share one network: Docker's address pools hold about 30 networks for the
-# whole host, and a network a box used them up. Not the merge gate; CI runs
-# runtime-e2e.sh.
+# share one network: each is an interface of the machine's. Not the merge gate; CI runs runtime-e2e.sh.
 
 set -euo pipefail
 
@@ -168,7 +166,7 @@ say "$total test(s) in $shards box(es), $project (output: $OUT)"
 # The first box's cores before the network, so that a run with nothing up
 # holds nothing while it waits.
 lem_cores_take box
-docker network create --internal "${LABELS[@]}" "$NAME" >/dev/null
+lem_make_network rt-box "$NAME" "${LABELS[@]}"
 [ "$(docker network inspect --format '{{.Internal}}' "$NAME")" = true ] || { echo "rt-box: $NAME is not internal" >&2; exit 1; }
 logs=() waits=()
 for i in $(seq 1 "$shards"); do

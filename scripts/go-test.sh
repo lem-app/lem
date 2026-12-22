@@ -7,10 +7,6 @@
 # The tests run on a fresh `--internal` network: a NIC but no route out. Not
 # `--network none`: the pion e2e tests in internal/engine/client need a
 # non-loopback interface to gather ICE candidates, and time out without one.
-# The network is a /28 this script names, under 172.30.240.0/20: left to
-# itself Docker hands out a whole /16 a network, and the one it gets to on a
-# busy machine is 172.30.0.0/16, which the end-to-end and runtime harnesses
-# take their /24s from (lem_pick_subnet, 172.30.30 to 172.30.229).
 #
 # A run is bounded, so that several at once cannot take the machine: at most
 # LEM_GO_TEST_CPUS CPUs (16, or every core where there are fewer; down to 4
@@ -235,7 +231,7 @@ if [ "${#NODE[@]}" != 0 ]; then
 fi
 
 # A run killed outright, or whose container was removed under it, leaves its
-# network, and enough of them use up the daemon's address pools. Only this
+# network, and each is an interface of the machine's. Only this
 # script's networks are looked at, and one goes only when it is empty and the
 # process that made it is gone. A network is empty for a moment between its
 # creation and its container's start, so emptiness alone would take a live
@@ -264,26 +260,6 @@ sweep_networks() {
   done <<<"$rows"
 }
 
-# Creating the network is what reserves its addresses: the daemon refuses a
-# subnet that overlaps another, so two runs at once never share one, and the
-# next is tried. 256 of them: 172.30.240.0/28 to 172.30.255.240/28.
-create_network() {
-  local start i k err
-  start=$((RANDOM % 256))
-  for i in $(seq 0 255); do
-    k=$(((start + i) % 256))
-    SUBNET="172.30.$((240 + k / 16)).$((k % 16 * 16))/28"
-    if err="$(docker network create --internal --subnet "$SUBNET" --label "$LEM_LABEL=go-test" \
-      --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --label "$HOST_LABEL=$HOST_NAME" "$NETWORK" 2>&1 >/dev/null)"; then
-      NETWORK_MADE=1
-      return 0
-    fi
-    case "$err" in *[Oo]verlap*) ;; *) echo "$err" >&2; return 1 ;; esac
-  done
-  echo "go-test: no free /28 under 172.30.240.0/20: every one overlaps a Docker network. A network over all of 172.30.0.0/16 does (docker network ls, then inspect); runs that are gone free theirs at the next start" >&2
-  return 1
-}
-
 # Only what this run made. A create refused because the name is taken leaves
 # a network, and the container on it, that are another run's: one whose
 # process has this one's number where processes are numbered apart. The
@@ -304,11 +280,10 @@ trap cleanup EXIT
 trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 sweep_networks
-# Here, not in create_network, which keeps what docker says to itself.
-lem_host_enter
-create_network
-lem_host_leave
-echo "==> network $NETWORK $SUBNET"
+lem_make_network go-test "$NETWORK" --label "$LEM_LABEL=go-test" \
+  --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --label "$HOST_LABEL=$HOST_NAME"
+NETWORK_MADE=1
+echo "==> network $NETWORK $REPLY"
 
 # The test containers run with --init: a shell that is process 1 ignores a
 # TERM, so a killed run would go on to its last test before it ended.
