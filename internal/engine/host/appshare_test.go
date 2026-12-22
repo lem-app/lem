@@ -41,7 +41,7 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
-	if fmt.Sprint(hello.Proto) != "[1 10]" {
+	if fmt.Sprint(hello.Proto) != "[1 10 11]" {
 		t.Fatalf("hello.proto %v", hello.Proto)
 	}
 	h.shareApp(time.Hour)

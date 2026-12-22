@@ -66,7 +66,7 @@ var DefaultTiming = Timing{
 }
 
 const (
-	MaxICEPerCID = 100 // counted again from each restart
+	MaxICEPerCID = wire.MaxICEPerCID // counted again from each restart
 	// One offer and one answer per connection, and per ICE restart round.
 	MaxSDPPerCID    = 1
 	RestartEvery    = 5 * time.Second
@@ -201,7 +201,9 @@ type conn struct {
 	engine     *engineSession
 	guestLimit int64
 	// Only that tab session's sockets under that key open it; a re-key or the tab session's end ends it.
-	tabID, jkt            string
+	tabID, jkt string
+	// Its answer had lock, so it knows a lock_code.
+	readsLock             bool
 	transport             string
 	ice                   []wire.ICEServer
 	browser               *browserSession
@@ -240,6 +242,10 @@ type op struct {
 	wait chan *wire.OperationResult
 	// A request for the machine's secret, answered by secret.result alone.
 	secret bool
+	// A browser's question about the machine's lock, answered by lock.result alone.
+	lock bool
+	// The browser sent lock, so it knows a lock_code.
+	readsLock bool
 	// A machine.update in the clear to an engine below the sealed version, answered in the clear
 	// with progress before its end.
 	clear bool
@@ -302,6 +308,7 @@ func (h *Hub) Mount(r Router) {
 	r.HandleCookie("POST /v1/connections", h.createConnection)
 	r.HandleCookie("POST /v1/operations", h.createOperation)
 	r.HandleCookie("POST /v1/secrets", h.createSecret)
+	r.HandleCookie("POST /v1/locks", h.createLock)
 	r.HandleCookie("GET /v1/machines", h.listMachines)
 	r.HandleCookie("GET /v1/machines/{machine_id}/resources", h.listResources)
 	r.HandleCookie("POST /v1/machines/{machine_id}/revoke", h.revokeMachine)
