@@ -214,5 +214,6 @@ done
 for k in harness dashboard; do
   check "ci-paths: check-rules.mjs runs $k" has "$k" web/dashboard/scripts/check-rules.mjs
 done
+check "ci-paths: the dashboard's check.sh runs harness" has harness web/dashboard/scripts/check.sh
 bad_tier() { ! CI_TIER=slow bash scripts/ci-paths.sh --files "$CP/files" 2>/dev/null | grep -q plan_ok; }
 check "ci-paths: an unknown tier fails, with no plan" bad_tier

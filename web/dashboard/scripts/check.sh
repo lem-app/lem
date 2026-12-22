@@ -21,6 +21,9 @@
 # which eslint and prettier ignore. --quick is for the inner loop
 # (scripts/dev.sh); it never stands for the whole check.
 set -u
+# vitest starts a worker for each core it sees. Past 16 cores that makes the
+# check no faster, and takes them from whatever else runs on the machine.
+if [ "$(nproc)" -gt 16 ]; then export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-15}"; fi
 LOGS="$(mktemp -d)"
 names=""
 pids=""
