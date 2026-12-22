@@ -853,7 +853,8 @@ test.describe('two at once', () => {
     expect(ids[0]).not.toBe('');
     expect(new Set(ids), 'the lock of each machine').toHaveProperty('size', 1);
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
-    // Its list of terminals is from before this one was made.
+    // With Lock or without, a tab learns of a terminal made in another only once a person comes back to it
+    // or loads it again, and in this test nobody ever leaves either.
     await page.reload();
     await openFromMachine(page, t);
     await open(page, t);
