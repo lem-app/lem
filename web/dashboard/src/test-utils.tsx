@@ -155,20 +155,24 @@ export function TestPaneHeader({
   narrow = false,
   width = 900,
   on = true,
+  over = false,
   onEnter = () => {},
   onPress = () => {},
   zoom = () => {},
   close = () => {},
+  add = { run: () => {}, refusal: null },
 }: {
   tab: Tab | null;
   beside?: BesideAction | null;
   narrow?: boolean;
   width?: number;
   on?: boolean;
+  over?: boolean;
   onEnter?: () => void;
   onPress?: ComponentProps<typeof PaneHeader>['onPress'];
-  zoom?: () => void;
+  zoom?: PaneActions['zoom'];
   close?: () => void;
+  add?: PaneActions['add'];
 }) {
   const a: PaneActions = {
     canSplit: () => true,
@@ -183,6 +187,7 @@ export function TestPaneHeader({
     full: () => {},
     beside,
     longSide: 'right',
+    add,
   };
   return (
     <PaneHeader
@@ -194,6 +199,7 @@ export function TestPaneHeader({
       keyed={false}
       tone="plain"
       on={on}
+      over={over}
       tried={false}
       shown
       width={width}
