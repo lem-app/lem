@@ -129,6 +129,40 @@ func TestMigration20OnVersion19(t *testing.T) {
 	}
 }
 
+// The most a machine may report and more, with many shares: every other write waits for the
+// migration, an end to a guest's access among them. Read whole for each item, as an expression over
+// the inventory easily is, this takes minutes.
+func TestMigration20OnALargeInventory(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	old := at19(t, filepath.Join(t.TempDir(), "cp.db"))
+	const items, shares = 3000, 30
+	id := func(i int) string { return fmt.Sprintf("trm_01JDX5Q0Z8K3M4N5P6R7S9%04d", i) }
+	var list []string
+	for i := range items {
+		list = append(list, fmt.Sprintf(`{"ref":{"kind":"terminal","id":%q},"label":"terminal %d","state":"running"}`, id(i), i))
+	}
+	if _, err := old.Exec(`UPDATE inventories SET resources = ? WHERE machine_id = 'm_0'`, "["+strings.Join(list, ",")+"]"); err != nil {
+		t.Fatal(err)
+	}
+	for n := range shares {
+		if _, err := old.Exec(`INSERT INTO shares (id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state,
+			lifetime, created_at, invite_expires_at) VALUES (?, 'u_1', 't_1', 'm_0', ?, 'terminal', 'terminal.viewer', 'invited',
+			3600, 1, 604801)`, shareN(100+n), id(items-1-n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Migrate(ctx, old, store.Migrations()[:20]); err != nil {
+		t.Fatalf("migration 20 on %d items and %d shares: %v", items, shares, err)
+	}
+	_, got := dump(t, old, `SELECT shared_name FROM shares WHERE id >= '`+shareN(100)+`' ORDER BY id`)
+	for n := range shares {
+		if want := fmt.Sprintf("terminal %d", items-1-n); got[n][0] != want {
+			t.Fatalf("share %d is named %v, want %q", n, got[n][0], want)
+		}
+	}
+}
+
 // The control plane of the version before, open on the file through the migration, with the
 // statements it runs: it goes on inviting, ending shares and removing machines, and what it does not
 // know of never blocks it nor is left behind to be served.

@@ -187,21 +187,24 @@ func TestSealedReplacedIsKept(t *testing.T) {
 	}
 	replaced(1, one)
 
-	// A removed machine's wrap goes from every set, and with it a set that no other machine opens.
+	// A removed machine's wrap goes from every set. The sets stay, with no wrap at all too: a browser
+	// that kept the key may be the last that opens one.
 	if _, err := w.db.RevokeMachine(ctx, "m_1", w.now, audit.Event{Type: audit.MachineRevoked, ActorID: owner}); err != nil {
 		t.Fatal(err)
 	}
 	one.Wraps, one.Names = wrapsFor(keyN(1), "m_0"), doc(2, keyN(1), "names")
 	replaced(1, one)
-	replaced(2, store.Sealed{})
-	three.Replaced = []uint32{1}
+	two.Wraps, two.Names = nil, doc(3, keyN(2), "names")
+	replaced(2, two)
+	three.Replaced = []uint32{1, 2}
 	w.wantSealed(t, o, three)
 
 	// The newest three; the current one can not be discarded.
-	put(4, []string{"m_0"}, 1, 3)
-	put(5, []string{"m_0"}, 1, 3, 4)
-	put(6, []string{"m_0"}, 3, 4, 5)
+	put(4, []string{"m_0"}, 1, 2, 3)
+	replaced(2, two)
+	put(5, []string{"m_0"}, 2, 3, 4)
 	replaced(1, store.Sealed{})
+	put(6, []string{"m_0"}, 3, 4, 5)
 	if err := w.db.DropSealedReplaced(ctx, o, 6); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the current key was discarded: %v", err)
 	}
@@ -213,9 +216,17 @@ func TestSealedReplacedIsKept(t *testing.T) {
 		UNION ALL SELECT generation FROM sealed_wraps WHERE generation IN (1, 2, 4)`); len(left) != 0 {
 		t.Fatalf("left of the sets that are gone: %v", left)
 	}
-	// A set that no machine opens is not kept.
-	put(7, nil, 3, 5, 6)
-	put(8, []string{"m_0"}, 5, 6)
+	// Kept as well: a set that was replaced after its last machine was removed.
+	seven := put(7, []string{"m_0"}, 3, 5, 6)
+	if _, err := w.db.RevokeMachine(ctx, "m_0", w.now, audit.Event{Type: audit.MachineRevoked, ActorID: owner}); err != nil {
+		t.Fatal(err)
+	}
+	next := namesWrite(8, keyN(8), "names", "m_2") // over 7, and 8 since the removal
+	next.Workspace = doc(7, keyN(8), "layout")
+	w.putSealed(t, o, next, store.Sealed{Key: keyN(8), Names: doc(9, keyN(8), "names"), Workspace: doc(8, keyN(8), "layout"),
+		Wraps: wrapsFor(keyN(8), "m_2"), Replaced: []uint32{5, 6, 7}})
+	seven.Wraps, seven.Names = nil, doc(8, keyN(7), "names")
+	replaced(7, seven)
 }
 
 // A wrap that does not open is replaced alone: the others stay as they are, byte for byte.

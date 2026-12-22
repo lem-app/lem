@@ -609,7 +609,7 @@ ALTER TABLE login_attempts ADD COLUMN link_sid TEXT;
 -- are in the clear: they say which key, so that a document under another one,
 -- which nobody could open, is not stored.
 -- A key that a newer one replaces is kept with all that is under it: a machine
--- that was off may be the only one that opens it, and hold names no other does.
+-- that was off, or a browser that kept the key, may be all that opens it.
 CREATE TABLE sealed_keys (
 	tenant_id   TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
 	user_id     TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -650,16 +650,19 @@ CREATE INDEX sealed_wraps_machine ON sealed_wraps (machine_id);
 -- with. The control plane can read it, as those people can: a guest has no key
 -- to anything sealed. Kept only while the share is invited, accepted or active.
 -- The label the machine last reported is the name a live share has until now.
+-- Each item is parsed by itself: reading them all out of the whole inventory
+-- takes seconds on a large one, and every other write waits.
 ALTER TABLE shares ADD COLUMN shared_name TEXT
 	CHECK (shared_name IS NULL OR length(CAST(shared_name AS BLOB)) BETWEEN 1 AND 64);
 UPDATE shares SET shared_name = (
-	SELECT json_extract(i.items, r.fullkey || '.label')
-	FROM (SELECT CASE WHEN json_valid(resources) THEN resources ELSE '[]' END AS items
-		FROM inventories WHERE machine_id = shares.machine_id) i, json_each(i.items) r
-	WHERE json_extract(i.items, r.fullkey || '.ref.id') = shares.resource_id
-		AND json_extract(i.items, r.fullkey || '.ref.kind') = shares.resource_kind
-		AND json_type(i.items, r.fullkey || '.label') = 'text'
-		AND length(CAST(json_extract(i.items, r.fullkey || '.label') AS BLOB)) BETWEEN 1 AND 64
+	SELECT json_extract(r.item, '$.label')
+	FROM (SELECT CASE e.type WHEN 'object' THEN e.value ELSE '{}' END AS item
+		FROM inventories i, json_each(CASE WHEN json_valid(i.resources) THEN i.resources ELSE '[]' END) e
+		WHERE i.machine_id = shares.machine_id) r
+	WHERE json_extract(r.item, '$.ref.id') = shares.resource_id
+		AND json_extract(r.item, '$.ref.kind') = shares.resource_kind
+		AND json_type(r.item, '$.label') = 'text'
+		AND length(CAST(json_extract(r.item, '$.label') AS BLOB)) BETWEEN 1 AND 64
 	LIMIT 1)
 	WHERE ended_at IS NULL;
 -- A trigger and not a CHECK: a control plane of the version before may still be
@@ -670,7 +673,7 @@ CREATE TRIGGER shares_ended_name AFTER UPDATE OF state ON shares
 BEGIN
 	UPDATE shares SET shared_name = NULL WHERE id = NEW.id;
 END;
-`, "846bd95240a0a8f70aa199b63a45c5e8c0605dfd570ef4fc08b4d7ee734903e2"},
+`, "2c7e61f70b55688fe8009a4f6f99bb61d35617a062abdce9caad179cc216b146"},
 }
 
 func checksum(m migration) []byte {

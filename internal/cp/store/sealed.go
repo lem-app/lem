@@ -45,8 +45,9 @@ type Sealed struct {
 	Replaced  []uint32
 }
 
-// How many replaced keys are kept with what is under them. One goes sooner once a browser has taken
-// from it what it holds, or no machine is left that could open it.
+// How many replaced keys are kept with what is under them. One goes sooner only when a browser that
+// has taken over what it holds says so: with no wrap left in it, a browser that kept the key may
+// still be able to open it, and nothing tells the control plane of that one.
 const SealedReplacedMax = 3
 
 func (d *DB) Sealed(ctx context.Context, o SealedOwner) (Sealed, error) {
@@ -66,7 +67,7 @@ func (d *DB) SealedReplaced(ctx context.Context, o SealedOwner, generation uint3
 }
 
 func (d *DB) DropSealedReplaced(ctx context.Context, o SealedOwner, generation uint32) error {
-	res, err := d.db.ExecContext(ctx, `DELETE FROM sealed_keys
+	res, err := d.exec(ctx, `DELETE FROM sealed_keys
 		WHERE tenant_id = ? AND user_id = ? AND generation = ? AND replaced_at IS NOT NULL`,
 		o.TenantID, o.UserID, int64(generation))
 	if err != nil {
@@ -196,17 +197,15 @@ func (d *DB) PutSealed(ctx context.Context, o SealedOwner, next Sealed, now time
 	return cur, stored, nil
 }
 
-// The first key, or the one that replaces the current one, which is kept if a machine can open it.
+// The first key, or the one that replaces the current one, which is kept.
 func putSealedKey(ctx context.Context, tx *sql.Tx, o SealedOwner, k SealedKey, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE sealed_keys SET replaced_at = ?
 		WHERE tenant_id = ? AND user_id = ? AND replaced_at IS NULL`, unix(now), o.TenantID, o.UserID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sealed_keys AS k
-		WHERE k.tenant_id = ?1 AND k.user_id = ?2 AND (k.generation NOT IN (SELECT generation FROM sealed_keys
-				WHERE tenant_id = ?1 AND user_id = ?2 ORDER BY generation DESC LIMIT ?3)
-			OR NOT EXISTS (SELECT 1 FROM sealed_wraps w JOIN machines m ON m.id = w.machine_id
-				WHERE w.tenant_id = ?1 AND w.user_id = ?2 AND w.generation = k.generation AND m.status = 'active'))`,
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sealed_keys WHERE tenant_id = ?1 AND user_id = ?2
+		AND generation NOT IN (SELECT generation FROM sealed_keys
+			WHERE tenant_id = ?1 AND user_id = ?2 ORDER BY generation DESC LIMIT ?3)`,
 		o.TenantID, o.UserID, SealedReplacedMax); err != nil {
 		return err
 	}
@@ -238,17 +237,9 @@ func putWraps(ctx context.Context, tx *sql.Tx, o SealedOwner, k SealedKey, wraps
 	return nil
 }
 
-// A removed machine's wraps go with it, and a replaced key that no other machine opens. The revision
-// of the names moves, so that a browser that read the set before cannot write it back.
+// A removed machine's wraps go with it. The revision of the names moves, so that a browser that read
+// the set before cannot write it back.
 func dropWraps(ctx context.Context, tx *sql.Tx, machineID string, now time.Time) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sealed_keys AS k WHERE k.replaced_at IS NOT NULL
-		AND EXISTS (SELECT 1 FROM sealed_wraps w WHERE w.tenant_id = k.tenant_id AND w.user_id = k.user_id
-			AND w.generation = k.generation AND w.machine_id = ?1)
-		AND NOT EXISTS (SELECT 1 FROM sealed_wraps w JOIN machines m ON m.id = w.machine_id
-			WHERE w.tenant_id = k.tenant_id AND w.user_id = k.user_id
-			AND w.generation = k.generation AND w.machine_id <> ?1 AND m.status = 'active')`, machineID); err != nil {
-		return err
-	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sealed_docs SET revision = revision + 1, updated_at = ?
 		WHERE doc = 'names' AND (tenant_id, user_id, generation) IN
 			(SELECT tenant_id, user_id, generation FROM sealed_wraps WHERE machine_id = ?)`,
