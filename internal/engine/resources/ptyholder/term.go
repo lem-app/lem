@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -239,6 +240,9 @@ type term struct {
 	viewSnap    [2]time.Time
 	// When the screen last took output.
 	lastFeed time.Time
+	// The reader has output that the screen has not all taken: it may be kept waiting for the
+	// screen, and the program is then not silent, however old lastFeed is.
+	feeding atomic.Bool
 	// The size last asked for and not yet looked at, and whether a goroutine is at it.
 	sizeAsk *sizeAsk
 	sizing  bool
@@ -625,7 +629,9 @@ func (t *term) read() {
 	for {
 		n, err := t.pty.Read(buf)
 		if n > 0 {
+			t.feeding.Store(true)
 			t.feed(buf[:n])
+			t.feeding.Store(false)
 		}
 		if err != nil {
 			return
@@ -928,7 +934,7 @@ func (t *term) due(s *sub, now time.Time, lost bool) bool {
 		// A guest's share of the holder's time is far smaller than the owner's.
 		return !s.synced || now.Sub(s.lastSnap) >= max(lim.ResyncGap, guestResyncGap)
 	}
-	return !s.synced || now.Sub(s.lastSnap) >= lim.ResyncGap || now.Sub(t.lastFeed) >= dryWait
+	return !s.synced || now.Sub(s.lastSnap) >= lim.ResyncGap || !t.feeding.Load() && now.Sub(t.lastFeed) >= dryWait
 }
 
 // mayCut says, under mu, whether a snapshot would be given s now. One that is on its way to
