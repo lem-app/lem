@@ -519,10 +519,11 @@ test.describe('a tab of its own', () => {
       .getByRole('button', { name: 'Open', exact: true })
       .click({ timeout: 45_000 });
     // It never met the lock: the machine turns the tab away, and going back leads to the passkey.
-    const down = tabPage.getByTestId('tab-lock-down');
-    await expect(down).toContainText('This machine could not be opened.', { timeout: 45_000 });
+    await expect(tabPage.getByTestId('tab-lock-down')).toHaveText('This machine could not be opened.', {
+      timeout: 45_000,
+    });
     await a.refused();
-    await down.getByRole('button', { name: 'Open again' }).click();
+    await tabPage.getByRole('button', { name: 'Open again' }).click();
     await expect(unlockButton(tabPage)).toBeVisible({ timeout: 45_000 });
     await picture(tabPage, 'unlock-tab');
     a.letNobodyIn();
