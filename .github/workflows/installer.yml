@@ -103,7 +103,7 @@ jobs:
   verdict:
     name: installer verdict
     # Not always(): in a run a newer push has replaced, that waits for a runner
-    # and holds the new run back. Skipped then, which no reader takes for green.
+    # and holds the new run back. Cancelled then, which no reader takes for green.
     if: ${{ !cancelled() }}
     needs: [reuse, installer, release]
     runs-on: ubuntu-24.04

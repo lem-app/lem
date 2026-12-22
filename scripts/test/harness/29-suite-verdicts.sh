@@ -35,6 +35,8 @@ verdicts_ok() { # the workflows directory
     [ "$(sed -n '/^  workflow_call:$/,/^  [a-z]\|^[a-z]/p' "$y" | grep -A3 '^      verdict:$' | sed -n '3p')" = '        value: ${{ jobs.verdict.result }}' ] ||
       { echo "$f: a caller is not told how the verdict ended" >&2; return 1; }
     [ "$(grep -c '^    if:' <<<"$b")" = 1 ] && grep -qx '    permissions: {}' <<<"$b" || { echo "$f: the verdict's condition or permissions" >&2; return 1; }
+    # The liveness check's condition and no other: a step left out passes.
+    [ "$(grep -cE '^ +(- )?(if|continue-on-error):' <<<"$b")" = 2 ] || { echo "$f: a condition on the verdict's step" >&2; return 1; }
     others="$(sv_jobs "$y" | grep -vx verdict | sort)"
     needs="$(sed -nE 's/^    needs: \[(.*)\]$/\1/p' <<<"$b" | tr -d ' ' | tr ',' '\n' | sort)"
     [ -n "$others" ] && [ "$others" = "$needs" ] || { echo "$f: the verdict does not need every other job" >&2; return 1; }
@@ -69,6 +71,14 @@ check "suite verdicts guard: a caller not told the verdict fails" svplant go.yml
 check "suite verdicts guard: the verdict renamed fails" svplant runtime-e2e.yml 's/^    name: runtime-e2e verdict$/    name: runtime verdict/'
 check "suite verdicts guard: the verdict with permissions fails" svplant e2e.yml 's/^    permissions: {}$/    permissions: write-all/'
 check "suite verdicts guard: one workflow's verdict step changed fails" svplant macos-installer.yml 's/^            success:skipped) .*/            success:skipped) exit 0 ;;/'
+sv_all_if() { # the same condition on every verdict's step: they still agree with each other
+  local f
+  rm -rf /tmp/sv && cp -r .github/workflows /tmp/sv
+  for f in $SV_FILES; do sed -i "/^  verdict:\$/,\$s/^\(      - name: Every .*\)\$/\1\n        $1/" "/tmp/sv/$f"; done
+  ! cmp -s .github/workflows/go.yml /tmp/sv/go.yml && ! verdicts_ok /tmp/sv 2>/dev/null
+}
+check "suite verdicts guard: every verdict's step under one false condition fails" sv_all_if 'if: false'
+check "suite verdicts guard: every verdict's step allowed to fail fails" sv_all_if 'continue-on-error: true'
 check "suite verdicts guard: the verdict job dropped fails" svplant bundle.yml '/^  verdict:$/,$d'
 check "suite verdicts guard: a second job in macos.yml fails" svplant macos.yml '$a\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true'
 
@@ -79,26 +89,32 @@ sed -n '/^  gate:$/,$p' .github/workflows/gate.yml | awk '/^        run: \|$/ {r
 SVG_JOBS="$(sed -n '/^  gate:$/,$p' .github/workflows/gate.yml | sed -nE 's/^    needs: \[(.*)\]$/\1/p' | tr -d ' ' | tr ',' ' ')"
 # The jobs of gate.yml that call a workflow with a verdict.
 SVG_SUITES="$(for f in $SV_FILES; do awk -v u="    uses: ./.github/workflows/$f" '/^  [a-z0-9-]+:$/ {j = $1} $0 == u {sub(/:$/, "", j); print j}' .github/workflows/gate.yml; done | tr '\n' ' ')"
-sv_gate_needs() { # everything planned and green, then a jq edit of it
+sv_gate_needs() { # everything planned and green
   local j o='{}'
   for j in $SVG_JOBS; do o="$(jq -c --arg j "$j" '.[$j] = {result: "success", outputs: {}}' <<<"$o")"; done
   for j in $SVG_SUITES; do o="$(jq -c --arg j "$j" '.[$j].outputs.verdict = "success"' <<<"$o")"; done
   jq -c --arg k "$(grep -oE '[a-z0-9-]+:[a-z0-9_]+' "$SVG" | sed 's/.*://' | sort -u | tr '\n' ' ')" \
-    '.plan.outputs = ([$k | split(" ")[] | select(. != "") | {(.): "true"}] | add) + {plan_ok: "true", risky: "true", e2e_full: "true", full: "true"}' <<<"$o" | jq -c "$1"
+    '.plan.outputs = ([$k | split(" ")[] | select(. != "") | {(.): "true"}] | add) + {plan_ok: "true", risky: "true", e2e_full: "true", full: "true"}' <<<"$o"
 }
-sv_gate() { NEEDS="$(sv_gate_needs "$2")" PATH=/usr/bin:/bin bash -eo pipefail "$1" >/dev/null 2>&1; }
+# Made once: a case is one edit of it.
+SVG_NEEDS="$(sv_gate_needs)"
+sv_gate() { NEEDS="$(jq -c "$2" <<<"$SVG_NEEDS")" PATH=/usr/bin:/bin bash -eo pipefail "$1" >/dev/null 2>&1; }
+sv_gate_suite() { # the step's script, a job that calls a suite: red on every way it can end but green
+  local j="$2" r
+  for r in failure cancelled skipped; do
+    ! sv_gate "$1" ".[\"$j\"].result = \"$r\"" || { echo "gate green with $j $r" >&2; return 1; }
+    ! sv_gate "$1" ".[\"$j\"].outputs.verdict = \"$r\"" || { echo "gate green with the verdict of $j $r" >&2; return 1; }
+  done
+  ! sv_gate "$1" ".[\"$j\"].outputs = {}" || { echo "gate green with no verdict of $j" >&2; return 1; }
+  ! sv_gate "$1" "del(.[\"$j\"])" || { echo "gate green without $j" >&2; return 1; }
+}
 sv_gate_ok() { # the step's script
-  local j r
+  local j p bad=0 pids=()
   [ "$(wc -w <<<"$SVG_SUITES")" = 6 ] || return 1
   sv_gate "$1" . || { echo "gate red with everything green" >&2; return 1; }
-  for j in $SVG_SUITES; do
-    for r in failure cancelled skipped; do
-      ! sv_gate "$1" ".[\"$j\"].result = \"$r\"" || { echo "gate green with $j $r" >&2; return 1; }
-      ! sv_gate "$1" ".[\"$j\"].outputs.verdict = \"$r\"" || { echo "gate green with the verdict of $j $r" >&2; return 1; }
-    done
-    ! sv_gate "$1" ".[\"$j\"].outputs = {}" || { echo "gate green with no verdict of $j" >&2; return 1; }
-    ! sv_gate "$1" "del(.[\"$j\"])" || { echo "gate green without $j" >&2; return 1; }
-  done
+  for j in $SVG_SUITES; do sv_gate_suite "$1" "$j" & pids+=($!); done
+  for p in "${pids[@]}"; do wait "$p" || bad=1; done
+  [ "$bad" = 0 ] || return 1
   # A suite the plan did not ask for has no verdict, and needs none.
   sv_gate "$1" '.bundle = {result: "skipped", outputs: {}} | .plan.outputs.bundle = "false"' || { echo "gate red on a suite not planned" >&2; return 1; }
 }

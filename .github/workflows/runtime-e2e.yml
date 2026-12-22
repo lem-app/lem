@@ -150,7 +150,7 @@ jobs:
   verdict:
     name: runtime-e2e verdict
     # Not always(): in a run a newer push has replaced, that waits for a runner
-    # and holds the new run back. Skipped then, which no reader takes for green.
+    # and holds the new run back. Cancelled then, which no reader takes for green.
     if: ${{ !cancelled() }}
     needs: [reuse, runtime-e2e]
     runs-on: ubuntu-24.04
