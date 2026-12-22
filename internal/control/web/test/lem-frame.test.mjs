@@ -674,6 +674,39 @@ test('session.hello, connect, ready: then open with the path', async () => {
     assert.equal(s.frame.swsp.version, 4);
 });
 
+test('a frame whose length field is not its payload\'s length is dropped whole in the session, and ends the handshake', async () => {
+    // The length field says two bytes more than came, then two fewer.
+    const wrong = [2, -2].map((by) => (buf) => {
+        const v = new DataView(buf);
+        v.setUint16(6, v.getUint16(6, true) + by, true);
+        return buf;
+    });
+    for (const spoil of wrong) {
+        const got = [];
+        const s = await ready({ hooks: { onStreamFrame: (f) => got.push(f.payload.byteLength), onStreamReset: () => got.push('reset') } });
+        s.send(offer());
+        await settle();
+        const pc = FakePC.instances[1];
+        const dc = { readyState: 'open', send() {}, close() { this.readyState = 'closed'; } };
+        pc.ondatachannel({ channel: dc });
+        dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+        dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+        await settle();
+        dc.onmessage({ data: spoil(SwspChannel.createFrame(1, 0, new Uint8Array(4))) });
+        dc.onmessage({ data: spoil(SwspChannel.createFrame(0, FLAG_SYN, `${JSON.stringify({ type: 'stream_reset', stream_id: 1 })}  `)) });
+        assert.deepEqual(got, []);
+        assert.equal(pc.closed, false, 'the session goes on, as the engine\'s does');
+        dc.onmessage({ data: SwspChannel.createFrame(1, 0, new Uint8Array(4)) });
+        assert.deepEqual(got, [4]);
+
+        const h = await withChannel();
+        // Padded, so that what a short length leaves is a whole hello.
+        h.dc.onmessage({ data: spoil(SwspChannel.createFrame(0, FLAG_SYN, `${JSON.stringify({ type: 'session.hello', cid: CID })}  `)) });
+        assert.ok(h.pc.closed);
+        assert.equal(h.s.posted.at(-1).msg.s, 'failed');
+    }
+});
+
 // A session whose channel stops taking sends at `dies` (a function of the frames sent so far),
 // with no close event: readyState no longer open, and send() throwing as the browser's does.
 async function dyingSession(hooks, dies = () => true) {

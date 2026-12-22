@@ -710,6 +710,7 @@ export class ResourceFrame {
             if (pc !== this.pc) return;
             if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 8) return this.teardown('failed');
             const frame = SwspChannel.parseFrame(e.data);
+            if (frame === null) return phase === 'open' ? undefined : this.teardown('failed');
             if (frame.streamId !== 0) {
                 if (phase !== 'open') return this.teardown('failed');
                 if (this.hooks.onStreamFrame) this.hooks.onStreamFrame(frame);
