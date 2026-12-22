@@ -11,7 +11,7 @@ import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useCreateResource } from '@/components/dialogs/create';
 import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
+import { Alert, AlertRow } from '@/components/ui/card';
 import { ExitFull, giveTab, type BesideAction } from '@/components/workspace/Panes';
 import { TabSignalKeeper } from '@/components/workspace/TabSignals';
 import { Tiling } from '@/components/workspace/Tiling';
@@ -125,16 +125,21 @@ function RefusedWrite() {
   const refused = useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.refused ?? false);
   if (sync === undefined || !refused) return null;
   return (
-    <Alert variant="warning" data-testid="workspace-refused" className="items-center py-2">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="min-w-0 flex-1">Your layout could not be saved</span>
-        <Button size="sm" variant="ghost" onClick={() => sync.useSaved()}>
-          Use the saved layout
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => sync.tryAgain()}>
-          Try again
-        </Button>
-      </div>
+    <Alert variant="warning" data-testid="workspace-refused" className="py-2 lg:items-center">
+      <AlertRow
+        actions={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => sync.useSaved()}>
+              Use the saved layout
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => sync.tryAgain()}>
+              Try again
+            </Button>
+          </>
+        }
+      >
+        Your layout could not be saved
+      </AlertRow>
     </Alert>
   );
 }
@@ -414,13 +419,16 @@ export function WorkspaceView({
       </p>
       {LIST_MOUNT === 'toolbar' && !full && !prefs.focus && !narrow && <WorkspaceList mount="toolbar" />}
       {view.notice !== null && !full && (
-        <Alert variant="warning" data-testid="workspace-notice" className="items-center py-2">
-          <div className="flex items-center gap-3">
-            <span className="min-w-0 flex-1">{view.notice}</span>
-            <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
-              Dismiss
-            </Button>
-          </div>
+        <Alert variant="warning" data-testid="workspace-notice" className="py-2 lg:items-center">
+          <AlertRow
+            actions={
+              <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
+                Dismiss
+              </Button>
+            }
+          >
+            {view.notice}
+          </AlertRow>
         </Alert>
       )}
       {!full && <RefusedWrite />}
