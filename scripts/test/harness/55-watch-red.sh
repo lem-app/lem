@@ -96,6 +96,8 @@ check "watch red: green with no issue open: nothing written" w_none 700000000
 w_world "600000000|completed|failure" "700000000|completed|cancelled"
 w_issue
 check "watch red: a cancelled watch changes nothing" w_none 700000000
+w_run 600000000
+check "watch red: ... and the red one before it still counts" w_wrote '^PATCH repos/lem-app/lem/issues/9 body=@'
 for c in success failure; do
   w_world "600000000|completed|$c" "700000000|completed|success"
   w_issue
