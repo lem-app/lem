@@ -5,11 +5,11 @@
 
 # Each suite workflow ends in one verdict job under a stable name, so its
 # shards can be renamed without touching what the hosts read. The verdict
-# needs every other job, runs whatever they did but not in a cancelled run
-# (there it would wait for a runner and hold the newer run back), holds no
-# permission, and runs the same step: green only when every job passed, or
-# when reuse.yml proved the suite on main's first attempt and every job was
-# skipped for it.
+# is for a run of the workflow itself: called by gate.yml it takes no runner,
+# and the caller gets how every job ended instead. It needs every other job,
+# runs whatever they did but not in a cancelled run, holds no permission, and
+# runs the same step: green only when every job passed, or when reuse.yml
+# proved the suite on main's first attempt and every job was skipped for it.
 SV_FILES="go.yml e2e.yml runtime-e2e.yml bundle.yml installer.yml macos-installer.yml"
 # e2e.yml's verdict has a step of its own: on a push its lanes may be skipped
 # only beside its full-size job green.
@@ -22,18 +22,21 @@ sv_script() { # the verdict step's run script, unindented
     r && /^          / {sub(/^          /, ""); print; next} r {exit}'
 }
 verdicts_ok() { # the workflows directory
-  local d="$1" f y b others needs script first=""
+  local d="$1" f y b call want id others needs script first=""
   for f in $SV_FILES; do
     y="$d/$f"
     [ -f "$y" ] || return 1
     [ "$(sv_jobs "$y" | grep -cx verdict)" = 1 ] || { echo "$f: not one verdict job" >&2; return 1; }
     [ "$(grep -c '^    name: .*verdict' "$y")" = 1 ] || { echo "$f: another job named a verdict" >&2; return 1; }
     b="$(sv_block "$y" | sed '1,/^    if:/{/^    # /d}')"
-    [ "$(sed -n 2,3p <<<"$b")" = "$(printf '    name: %s verdict\n    if: ${{ !cancelled() }}' "${f%.yml}")" ] ||
-      { echo "$f: the verdict is not \`${f%.yml} verdict\` on !cancelled()" >&2; return 1; }
-    # What gate.yml reads of it: how it ended, never a word of its own.
-    [ "$(sed -n '/^  workflow_call:$/,/^  [a-z]\|^[a-z]/p' "$y" | grep -A3 '^      verdict:$' | sed -n '3p')" = '        value: ${{ jobs.verdict.result }}' ] ||
-      { echo "$f: a caller is not told how the verdict ended" >&2; return 1; }
+    [ "$(sed -n 2,3p <<<"$b")" = "$(printf '    name: %s verdict\n    if: ${{ !cancelled() && !inputs.called }}' "${f%.yml}")" ] ||
+      { echo "$f: the verdict is not \`${f%.yml} verdict\` on !cancelled() && !inputs.called" >&2; return 1; }
+    call="$(sed -n '/^  workflow_call:$/,/^  [a-z]\|^[a-z]/p' "$y")"
+    [ "$(grep -A3 '^      called:$' <<<"$call" | sed 1,2d | tr -s ' ')" = "$(printf ' type: boolean\n default: true')" ] ||
+      { echo "$f: not every call is known for one" >&2; return 1; }
+    # What gate.yml reads: how each job ended, every one of them, in GitHub's words.
+    want="        value:$(for id in $(sv_jobs "$y" | grep -vx verdict); do printf ' %s=${{ jobs.%s.result }}' "$id" "$id"; done)"
+    [ "$(grep -A2 '^      jobs:$' <<<"$call" | sed -n 3p)" = "$want" ] || { echo "$f: a caller is not told how each job ended" >&2; return 1; }
     [ "$(grep -c '^    if:' <<<"$b")" = 1 ] && grep -qx '    permissions: {}' <<<"$b" || { echo "$f: the verdict's condition or permissions" >&2; return 1; }
     # The liveness check's condition and no other: a step left out passes.
     [ "$(grep -cE '^ +(- )?(if|continue-on-error):' <<<"$b")" = 2 ] || { echo "$f: a condition on the verdict's step" >&2; return 1; }
@@ -51,11 +54,13 @@ verdicts_ok() { # the workflows directory
     [ -n "$first" ] || first="$script"
     [ "$script" = "$first" ] || { echo "$f: its verdict step differs from ${SV_FILES%% *}'s" >&2; return 1; }
   done
+  # GitHub calls a job allowed to fail a success, to a verdict and a caller alike.
+  ! (cd "$d" && grep -nE '^[^#]*continue-on-error' $SV_FILES macos.yml dashboard.yml burn-in.yml gate.yml) >&2 || return 1
   # macos.yml needs none: one job besides reuse, no matrix, its name already stable.
   [ "$(sv_jobs "$d/macos.yml" | tr '\n' ' ')" = "reuse darwin " ] && ! grep -q '^    strategy:' "$d/macos.yml" ||
     { echo "macos.yml: more than its one job: give it a verdict" >&2; return 1; }
 }
-check "suite verdicts: one per suite workflow, !cancelled(), no permissions, needing every other job" verdicts_ok .github/workflows
+check "suite verdicts: one per suite workflow, in its own runs alone, no permissions, needing every other job" verdicts_ok .github/workflows
 SVD=/tmp/sv
 svplant() { # file, sed script
   rm -rf "$SVD" && cp -r .github/workflows "$SVD" && sed -i "$2" "$SVD/$1"
@@ -64,10 +69,13 @@ svplant() { # file, sed script
 check "suite verdicts guard: a job missing from go.yml's verdict's needs fails" svplant go.yml 's/^    needs: \[reuse, go, go-race-cp, go-race-engine, go-race-holder, go-harness\]$/    needs: [reuse, go, go-race-cp, go-race-holder, go-harness]/'
 check "suite verdicts guard: a new job in bundle.yml its verdict does not need fails" svplant bundle.yml '/^  verdict:$/i\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n'
 check "suite verdicts guard: a new job with a capital in its id that bundle.yml's verdict does not need fails" svplant bundle.yml '/^  verdict:$/i\  Extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n'
-check "suite verdicts guard: the verdict on always() (a replaced run holds the new one back) fails" svplant installer.yml 's/^    if: ${{ !cancelled() }}$/    if: always()/'
-check "suite verdicts guard: the verdict on success() (skipped beside a red job) fails" svplant installer.yml 's/^    if: ${{ !cancelled() }}$/    if: success()/'
-check "suite verdicts guard: a verdict its caller is told is green whatever it was fails" svplant bundle.yml 's/^        value: ${{ jobs.verdict.result }}$/        value: success/'
-check "suite verdicts guard: a caller not told the verdict fails" svplant go.yml '/^    outputs:$/,/^        value: /d'
+check "suite verdicts guard: the verdict on always() (a replaced run holds the new one back) fails" svplant installer.yml 's/^    if: ${{ !cancelled() && !inputs.called }}$/    if: always()/'
+check "suite verdicts guard: the verdict on success() (skipped beside a red job) fails" svplant installer.yml 's/^    if: ${{ !cancelled() && !inputs.called }}$/    if: success()/'
+check "suite verdicts guard: a verdict that takes a runner in a call fails" svplant bundle.yml 's/^    if: ${{ !cancelled() && !inputs.called }}$/    if: ${{ !cancelled() }}/'
+check "suite verdicts guard: a call that is not known for one fails" svplant bundle.yml 's/^        default: true$/        default: false/'
+check "suite verdicts guard: a job its caller is not told of fails" svplant go.yml 's/ go-harness=${{ jobs.go-harness.result }}$//'
+check "suite verdicts guard: a job its caller is told is green whatever it was fails" svplant go.yml 's/ go=${{ jobs.go.result }}/ go=success/'
+check "suite verdicts guard: a job its caller is told another one's end of fails" svplant installer.yml 's/ release=${{ jobs.release.result }}$/ release=${{ jobs.installer.result }}/'
 check "suite verdicts guard: the verdict renamed fails" svplant runtime-e2e.yml 's/^    name: runtime-e2e verdict$/    name: runtime verdict/'
 check "suite verdicts guard: the verdict with permissions fails" svplant e2e.yml 's/^    permissions: {}$/    permissions: write-all/'
 check "suite verdicts guard: one workflow's verdict step changed fails" svplant macos-installer.yml 's/^            success:skipped) .*/            success:skipped) exit 0 ;;/'
@@ -80,6 +88,8 @@ sv_all_if() { # the same condition on every verdict's step: they still agree wit
 check "suite verdicts guard: every verdict's step under one false condition fails" sv_all_if 'if: false'
 check "suite verdicts guard: every verdict's step allowed to fail fails" sv_all_if 'continue-on-error: true'
 check "suite verdicts guard: the verdict job dropped fails" svplant bundle.yml '/^  verdict:$/,$d'
+check "suite verdicts guard: a suite's job allowed to fail fails" svplant go.yml 's/^  go-harness:$/&\n    continue-on-error: true/'
+check "suite verdicts guard: ... or one of gate.yml's own" svplant gate.yml 's/^  dashboard:$/&\n    continue-on-error: true/'
 check "suite verdicts guard: a second job in macos.yml fails" svplant macos.yml '$a\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true'
 
 # gate.yml's step, as written, on needs as GitHub gives them. It is always()
@@ -87,42 +97,72 @@ check "suite verdicts guard: a second job in macos.yml fails" svplant macos.yml 
 SVG=/tmp/sv-gate.sh
 sed -n '/^  gate:$/,$p' .github/workflows/gate.yml | awk '/^        run: \|$/ {r = 1; next} r {sub(/^          /, ""); print}' >"$SVG"
 SVG_JOBS="$(sed -n '/^  gate:$/,$p' .github/workflows/gate.yml | sed -nE 's/^    needs: \[(.*)\]$/\1/p' | tr -d ' ' | tr ',' ' ')"
-# The jobs of gate.yml that call a workflow with a verdict.
-SVG_SUITES="$(for f in $SV_FILES; do awk -v u="    uses: ./.github/workflows/$f" '/^  [a-z0-9-]+:$/ {j = $1} $0 == u {sub(/:$/, "", j); print j}' .github/workflows/gate.yml; done | tr '\n' ' ')"
-sv_gate_needs() { # everything planned and green
+# The jobs of gate.yml that call a workflow with a verdict, as call:file.
+SVG_SUITES="$(for f in $SV_FILES; do awk -v u="    uses: ./.github/workflows/$f" -v f="$f" '/^  [a-z0-9-]+:$/ {j = $1} $0 == u {print j f}' .github/workflows/gate.yml; done | tr '\n' ' ')"
+sv_ends() { # suite file, e2e's full size: what a caller is handed with every job green
+  sv_jobs ".github/workflows/$1" | grep -vx verdict | sed "s/\$/=success/; s/^reuse=.*/reuse=skipped/; s/^e2e-full=.*/e2e-full=${2:-skipped}/" | paste -sd' '
+}
+sv_gate_needs() { # e2e's full size: everything planned and green
   local j o='{}'
   for j in $SVG_JOBS; do o="$(jq -c --arg j "$j" '.[$j] = {result: "success", outputs: {}}' <<<"$o")"; done
-  for j in $SVG_SUITES; do o="$(jq -c --arg j "$j" '.[$j].outputs.verdict = "success"' <<<"$o")"; done
+  for j in $SVG_SUITES; do o="$(jq -c --arg j "${j%%:*}" --arg r "$(sv_ends "${j#*:}" "$1")" '.[$j].outputs.jobs = $r' <<<"$o")"; done
   jq -c --arg k "$(grep -oE '[a-z0-9-]+:[a-z0-9_]+' "$SVG" | sed 's/.*://' | sort -u | tr '\n' ' ')" \
     '.plan.outputs = ([$k | split(" ")[] | select(. != "") | {(.): "true"}] | add) + {plan_ok: "true", risky: "true", e2e_full: "true", full: "true"}' <<<"$o"
 }
-# Made once: a case is one edit of it.
-SVG_NEEDS="$(sv_gate_needs)"
-sv_gate() { NEEDS="$(jq -c "$2" <<<"$SVG_NEEDS")" PATH=/usr/bin:/bin bash -eo pipefail "$1" >/dev/null 2>&1; }
-sv_gate_suite() { # the step's script, a job that calls a suite: red on every way it can end but green
-  local j="$2" r
+SVG_NEEDS="$(sv_gate_needs skipped)" SVG_BY_HAND="$(sv_gate_needs success)"
+sv_gate() { # the step's script, a jq edit of the needs, [event], [the needs]
+  NEEDS="$(jq -c "$2" <<<"${4:-$SVG_NEEDS}")" EVENT="${3:-merge_group}" PATH=/usr/bin:/bin bash -eo pipefail "$1" >/dev/null 2>&1
+}
+sv_gate_suite() { # the step's script, call:file: red on every way this suite can end but green
+  local j="${2%%:*}" f="${2#*:}" r id first=1 n=0 ways each=(skipped failure cancelled timed_out "")
+  # The call's own result stands beside its jobs', never replaced by them.
   for r in failure cancelled skipped; do
-    ! sv_gate "$1" ".[\"$j\"].result = \"$r\"" || { echo "gate green with $j $r" >&2; return 1; }
-    ! sv_gate "$1" ".[\"$j\"].outputs.verdict = \"$r\"" || { echo "gate green with the verdict of $j $r" >&2; return 1; }
+    ! sv_gate "$1" ".[\"$j\"].result = \"$r\"" || { echo "gate green with the call $j $r" >&2; return 1; }
   done
-  ! sv_gate "$1" ".[\"$j\"].outputs = {}" || { echo "gate green with no verdict of $j" >&2; return 1; }
+  # Its first job each way it can end (reuse: skipped is its green), the
+  # others one way in turn.
+  for id in $(sv_jobs ".github/workflows/$f" | grep -vx verdict); do
+    if [ "$first" = 1 ]; then ways=(failure cancelled timed_out "" success); first=0; else ways=("${each[n++ % 5]}"); fi
+    [ "$id" != e2e-full ] || ways=(failure success "")
+    for r in "${ways[@]}"; do
+      ! sv_gate "$1" ".[\"$j\"].outputs.jobs |= sub(\"(?<a>^| )$id=[a-z]+\"; .a + \"$id=$r\")" || { echo "gate green with $id of $j '$r'" >&2; return 1; }
+    done
+    ! sv_gate "$1" ".[\"$j\"].outputs.jobs |= (split(\" \") | map(select(startswith(\"$id=\") | not)) | join(\" \"))" || { echo "gate green with $j not telling of $id" >&2; return 1; }
+  done
+  # What a caller may be left with of a call that did not end well.
+  for r in '{}' '{jobs: ""}' '{jobs: null}' '{jobs: "reuse=skipped"}'; do
+    ! sv_gate "$1" ".[\"$j\"].outputs = $r" || { echo "gate green with $j telling $r" >&2; return 1; }
+  done
   ! sv_gate "$1" "del(.[\"$j\"])" || { echo "gate green without $j" >&2; return 1; }
 }
-sv_gate_ok() { # the step's script
-  local j p bad=0 pids=()
+sv_gate_ok() ( # the step's script; a shell of its own, whose children are the suites below alone
+  local e pids=()
   [ "$(wc -w <<<"$SVG_SUITES")" = 6 ] || return 1
-  sv_gate "$1" . || { echo "gate red with everything green" >&2; return 1; }
-  for j in $SVG_SUITES; do sv_gate_suite "$1" "$j" & pids+=($!); done
-  for p in "${pids[@]}"; do wait "$p" || bad=1; done
-  [ "$bad" = 0 ] || return 1
-  # A suite the plan did not ask for has no verdict, and needs none.
+  sv_gate "$1" . && sv_gate "$1" . pull_request && sv_gate "$1" . workflow_dispatch "$SVG_BY_HAND" || { echo "gate red with everything green" >&2; return 1; }
+  # By hand Gate runs e2e's full size too.
+  ! sv_gate "$1" . workflow_dispatch || { echo "gate green by hand without e2e's full size" >&2; return 1; }
+  # A suite the plan did not ask for has no jobs to tell of; one that ran is red.
   sv_gate "$1" '.bundle = {result: "skipped", outputs: {}} | .plan.outputs.bundle = "false"' || { echo "gate red on a suite not planned" >&2; return 1; }
+  ! sv_gate "$1" '.plan.outputs.bundle = "false"' || { echo "gate green on a suite that ran unplanned" >&2; return 1; }
+  for e in $SVG_SUITES; do sv_gate_suite "$1" "$e" & pids+=("$!"); done
+  # One suite wrong is the answer: the others need not finish.
+  for e in "${pids[@]}"; do wait -n || { kill "${pids[@]}" 2>/dev/null; wait; return 1; }; done
+)
+check "suite results: gate.yml is green only on each suite's call and every one of its jobs green" sv_gate_ok "$SVG"
+svgmut() { # sed script, [a job that calls a suite]: caught by that suite's cases alone, else by any
+  sed "$1" "$SVG" >/tmp/sv-gmut.sh && ! cmp -s "$SVG" /tmp/sv-gmut.sh || return 1
+  if [ -z "${2:-}" ]; then ! sv_gate_ok /tmp/sv-gmut.sh 2>/dev/null; return; fi
+  [[ " $SVG_SUITES" =~ \ ($2:[a-z0-9-]+\.yml)\  ]] && ! sv_gate_suite /tmp/sv-gmut.sh "${BASH_REMATCH[1]}" 2>/dev/null
 }
-check "suite verdicts: gate.yml is green only on each suite's own verdict green, never skipped, cancelled or missing" sv_gate_ok "$SVG"
-svgmut() { sed "$1" "$SVG" >/tmp/sv-gmut.sh && ! cmp -s "$SVG" /tmp/sv-gmut.sh && ! sv_gate_ok /tmp/sv-gmut.sh 2>/dev/null; }
-check "suite verdicts: a gate that reads no verdict fails" svgmut 's/^  \[ "\$v" = success \] || no .*/  :/'
-check "suite verdicts: a gate that takes a skipped verdict fails" svgmut 's/^  \[ "\$v" = success \] || no/  [ "$v" = success ] || [ "$v" = skipped ] || no/'
-check "suite verdicts: a gate that leaves one suite's verdict out fails" svgmut 's/^for j in e2e runtime-full /for j in e2e /'
+check "suite results: a gate that takes a job ended any way fails" svgmut 's/^      \*) no "\$j: \$r" ;;$/      *) ;;/' go-full
+check "suite results: a gate that takes a list that lacks a job fails" svgmut 's/^  \[ "\$(for r in \$jobs; .*/  :/' bundle
+check "suite results: a gate that knows one job fewer of a suite than it has fails" svgmut 's/ go-race-holder go-harness"/ go-harness"/'
+check "suite results: a gate that takes a job of no result fails" svgmut 's/^      \*=success) ;;$/      *=success | *=) ;;/' go-full
+check "suite results: a gate that takes a reuse job's word fails" svgmut 's/^      reuse=\* | e2e-full=\*) .*/      reuse=*) ;; e2e-full=*) no "$j: $r" ;;/' installer
+check "suite results: the gate is told the event as it is" grep -qxF '          EVENT: ${{ github.event_name }}' <(sed -n '/^  gate:$/,$p' .github/workflows/gate.yml)
+check "suite results: a gate that takes e2e's full size skipped by hand fails" svgmut 's/^case "\$EVENT" in .*/full_size=skipped/'
+check "suite results: a gate that leaves one suite's jobs out fails" svgmut 's/^for j in e2e runtime-full /for j in e2e /' runtime-full
+check "suite results: a gate that reads the jobs and not the call's own result fails" svgmut 's/^    true) \[ "\$got" = success \] || no .*/    true) ;;/' go-full
 
 # The step's logic, on needs as GitHub gives them (toJSON(needs)).
 SVS=/tmp/sv-step.sh
@@ -201,36 +241,28 @@ check "e2e verdict: a step that ignores the proof fails" svemut 's/\[ "\$proven"
 check "e2e verdict: a step that takes skipped full sizes on a reused push fails" svemut 's/^  push:success:skipped:success)/  push:success:skipped:*)/'
 check "e2e verdict: a step that ignores the event fails" svemut 's/^  schedule:skipped:success:success | /  *:skipped:success:* | /'
 
-# The hosts (lem-green), release-check (ci-full-green.sh) and the reuse proof
-# (ci-reuse.sh) read each suite by its verdict, never by its shards, so a
+# On main's own runs the hosts (lem-green) and release-check
+# (ci-full-green.sh) read each suite by its verdict, never by its shards, so a
 # shard count can change without stalling a host that judges the new commit
-# with its own older table. ci-reuse.sh keeps gate.yml's own runtime Chromium
-# shards beside runtime's verdict: in the queue they run outside every verdict.
-SV_CALLERS="runtime:runtime-full:runtime-e2e go:go-full:go bundle:bundle:bundle installer:installer:installer macos_installer:macos-installer:macos-installer"
+# with its own older table. ci-reuse.sh, which comes with the commit it judges,
+# reads a queue run by every job's name (section 55).
 sv_reuse_jobs() { # ci-reuse.sh, suite: its jobs_of
   bash -c '. <(sed -n "/^jobs_of() {\$/,/^}\$/p" "$1") && jobs_of "$2"' _ "$1" "$2"
 }
-sv_tables_ok() { # lem-green, ci-full-green.sh, ci-reuse.sh
-  local f row e suite caller wf got want
+sv_tables_ok() { # lem-green, ci-full-green.sh
+  local f row
   for f in $SV_FILES; do
     row="$(bash "$1" want | awk -F'|' -v w="$f" '$1 == w {print $3}')"
     [ "$row" = "${f%.yml} verdict" ] || { echo "$1: $f reads \"$row\", not its verdict alone" >&2; return 1; }
     row="$(bash "$2" --want | awk -F'|' -v w="$f" '$1 == w {print $3}')"
     [ "$row" = "${f%.yml} verdict" ] || { echo "$2: $f reads \"$row\", not its verdict alone" >&2; return 1; }
   done
-  for e in $SV_CALLERS; do
-    IFS=: read -r suite caller wf <<<"$e"
-    got="$(sv_reuse_jobs "$3" "$suite")"
-    want="$caller / $wf verdict"
-    [ "$suite" != runtime ] || want="$(printf 'runtime (chromium %s/8)\n' 1 2 3 4 5 6 7 8)"$'\n'"$want"
-    [ "$got" = "$want" ] || { echo "$3: $suite reads \"$got\", not its verdict" >&2; return 1; }
-  done
 }
-check "suite verdicts: lem-green, ci-full-green.sh and ci-reuse.sh read each suite by its verdict" \
-  sv_tables_ok deploy/bin/lem-green scripts/ci-full-green.sh scripts/ci-reuse.sh
+check "suite verdicts: lem-green and ci-full-green.sh read each suite of main's by its verdict" \
+  sv_tables_ok deploy/bin/lem-green scripts/ci-full-green.sh
 SVT=/tmp/sv-tables
-svtplant() { # which (1 lem-green, 2 ci-full-green.sh, 3 ci-reuse.sh), sed script: the table check fails on the planted copy
-  local f=(deploy/bin/lem-green scripts/ci-full-green.sh scripts/ci-reuse.sh) i="$(($1 - 1))"
+svtplant() { # which (1 lem-green, 2 ci-full-green.sh), sed script: the table check fails on the planted copy
+  local f=(deploy/bin/lem-green scripts/ci-full-green.sh) i="$(($1 - 1))"
   rm -rf "$SVT" && mkdir -p "$SVT" && sed "$2" "${f[$i]}" >"$SVT/x" && ! cmp -s "${f[$i]}" "$SVT/x" || return 1
   f[i]="$SVT/x"
   ! sv_tables_ok "${f[@]}" 2>/dev/null
@@ -239,10 +271,8 @@ check "suite verdicts guard: lem-green reading go.yml's shards fails" \
   svtplant 1 's/^go\.yml|go|go verdict$/go.yml|go|go;go (harness tests)/'
 check "suite verdicts guard: ci-full-green.sh reading a shard beside bundle.yml's verdict fails" \
   svtplant 2 's/^bundle\.yml|bundle|bundle verdict$/bundle.yml|bundle|bundle verdict;bundle (part 1)/'
-check "suite verdicts guard: ci-reuse.sh reading an installer shard for its verdict fails" \
-  svtplant 3 "s|'installer / installer verdict'|'installer / installer (debian12)'|"
 
-# The checkers name no shard, so the jobs each suite runs are pinned here:
+# The hosts name no shard, so the jobs each suite runs are pinned here:
 # a job, lane or shard added or dropped fails until this list changes with
 # it. Each `k/N` set in the names is whole, 1 to N.
 SV_PINNED='go.yml|go;go (harness tests);go -race (control plane, protocol);go -race (engine, installer);go -race (terminal holder, screen);go verdict;reuse

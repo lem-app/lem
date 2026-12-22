@@ -21,7 +21,7 @@ HARNESS="$(cd "$(dirname "$0")" && pwd)/harness"
 
 # Measured seconds of each section on CI's runner, to deal the parts by; one
 # not listed counts 3.
-SECONDS_OF="20-staging=150 16-ci-reuse=120 29-suite-verdicts=104 38-candidate-green=78 54-host-limit=40 56-rollup=29 36-go-test-bounds=18 48-main-only=15 30-deps-images=12 49-undone-work=8 28-retried-pass=5 47-check-pr-diff=5"
+SECONDS_OF="20-staging=150 16-ci-reuse=120 29-suite-verdicts=104 38-candidate-green=78 55-suite-results=45 54-host-limit=40 56-rollup=29 36-go-test-bounds=18 48-main-only=15 30-deps-images=12 49-undone-work=8 28-retried-pass=5 47-check-pr-diff=5"
 
 # parts N: each section in exactly one, the longest first to the lightest part.
 parts() {

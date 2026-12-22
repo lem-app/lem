@@ -582,6 +582,7 @@ jobs:
         shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
         run: |
           result() { jq -r --arg j "$1" '.[$j].result // "missing"' <<<"$NEEDS"; }
           out() { jq -r --arg k "$1" '.plan.outputs[$k] // "missing"' <<<"$NEEDS"; }
@@ -604,12 +605,33 @@ jobs:
               *) no "plan output $k is '$want', not true or false" ;;
             esac
           done
-          # In a cancelled run a suite's own verdict is skipped, and what is left
-          # of the suite may still be called a success: its verdict counts.
+          # What a call ended as leaves out a job that was skipped: in a cancelled
+          # run the rest of a suite may be called a success. So each job counts,
+          # as the suite's workflow hands them over (id=result ...). It is held to
+          # the ids here: a list that lacks one is no word on it. None ran a reuse
+          # job; e2e's full size runs only when Gate is started by hand.
+          case "$EVENT" in pull_request | merge_group) full_size=skipped ;; *) full_size=success ;; esac
           for j in e2e runtime-full go-full bundle installer macos-installer; do
             [ "$(result "$j")" = skipped ] && continue
-            v="$(jq -r --arg j "$j" '.[$j].outputs.verdict // "missing"' <<<"$NEEDS")"
-            [ "$v" = success ] || no "$j: its verdict is $v"
+            jobs="$(jq -r --arg j "$j" '.[$j].outputs.jobs // ""' <<<"$NEEDS")"
+            echo "$j: ${jobs:-no jobs}"
+            case "$j" in
+              e2e) ids="e2e e2e-full" ;;
+              runtime-full) ids="runtime-e2e" ;;
+              go-full) ids="go go-race-cp go-race-engine go-race-holder go-harness" ;;
+              bundle) ids="bundle" ;;
+              installer) ids="installer release" ;;
+              macos-installer) ids="release macos shipped" ;;
+            esac
+            [ "$(for r in $jobs; do echo "${r%%=*}"; done | sort)" = "$(printf '%s\n' reuse $ids | sort)" ] || no "$j: its list of jobs is not reuse $ids"
+            for r in $jobs; do
+              case "$r" in
+                reuse=skipped | "e2e-full=$full_size") ;;
+                reuse=* | e2e-full=*) no "$j: $r" ;;
+                *=success) ;;
+                *) no "$j: $r" ;;
+              esac
+            done
           done
           [ "$fail" = 0 ] && echo "gate: green"
           exit "$fail"
