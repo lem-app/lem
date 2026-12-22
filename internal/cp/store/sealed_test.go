@@ -183,6 +183,7 @@ func TestSealedReplacedIsKept(t *testing.T) {
 		if err := w.db.DropSealedReplaced(ctx, other, 1); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("%s discarded a replaced key: %v", name, err)
 		}
+		w.wantSealed(t, other, store.Sealed{}) // nor are they told which there are
 	}
 	replaced(1, one)
 
