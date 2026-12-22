@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
+# needs: 16-
+# needs: 29-
 # Sourced by scripts/test/harness-test.sh; not run alone. It reads what
 # sections 16 (ci-reuse.sh against a made-up GitHub) and 29 (sv_expand)
 # define: scripts/harness-test.sh 16- 29- 55-
