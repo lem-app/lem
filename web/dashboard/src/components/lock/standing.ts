@@ -46,10 +46,15 @@ export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly Ma
   ];
 }
 
+// Nobody vouches for the key it answers under, so whatever it says settles nothing, now or later. Plain
+// strings, for 'unmet' is no Standing of this keeper yet.
+const UNPROVEN: ReadonlySet<string> = new Set(['key', 'unmet']);
+export const unproven = (r: Pick<LockRow, 'stands'>): boolean => UNPROVEN.has(r.stands);
+
 // Why a machine has said nothing that counts now, in the same words wherever it is named; null where it
 // has. One that answered under a key this browser does not believe is not silent.
 export function unheard(r: Pick<LockRow, 'stands' | 'reached'>): string | null {
-  if (r.stands === 'key') return STANDING_TEXT.key;
+  if (unproven(r)) return STANDING_TEXT[r.stands];
   return r.reached ? null : 'Did not answer';
 }
 
@@ -57,7 +62,7 @@ export function unheard(r: Pick<LockRow, 'stands' | 'reached'>): string | null {
 export function standingText(r: LockRow): string {
   const why = unheard(r);
   if (why === null) return STANDING_TEXT[r.stands];
-  if (r.stands === 'key' || r.stands === 'unknown') return why;
+  if (unproven(r) || r.stands === 'unknown') return why;
   // An age is one word to the eye: broken over two lines of a phone it reads as two facts.
   const age = r.at === null ? '' : `, ${since(r.at * 1000).replaceAll(' ', '\u00a0')}`;
   return `${why}. Before: ${STANDING_TEXT[r.stands]}${age}`;

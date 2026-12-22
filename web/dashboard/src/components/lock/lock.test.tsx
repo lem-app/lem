@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { HomePage } from '@/components/pages/HomePage';
-import { LockStop, OFF, STOP_TEXT, type Outcome, type TurnedOn } from '@/lock/keeper';
+import { LockStop, OFF, STOP_TEXT, type Outcome, type Standing, type TurnedOn } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import {
   ALPHA,
@@ -470,6 +470,25 @@ describe('Turning Lock off', () => {
     expect(d.textContent).not.toContain('delete');
     act(() => lock.show({ state: 'off', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) }));
     expect(screen.getByRole('dialog', { name: 'Lock is off' }).textContent).toContain('You can delete');
+  });
+
+  it('tells nobody to wait for a machine whose word settles nothing', async () => {
+    const list = (d: HTMLElement, name: string) => within(d).queryByRole('list', { name })?.textContent;
+    for (const stands of ['key', 'unmet'] as Standing[]) {
+      const lock = on();
+      await open(lock);
+      await press('Turn off Lock');
+      act(() => lock.show(known({ m_a: at('unlocked'), m_b: at(stands, false) })));
+      const d = screen.getByRole('dialog', { name: 'Lock is off on 1 of 2 machines' });
+      expect(list(d, 'Not checked'), stands).toBe('beta');
+      expect(list(d, 'Not off yet'), stands).toBeUndefined();
+      expect(d.textContent).not.toContain('once they are online');
+      expect(d.textContent).toContain('Keep your passkey');
+      act(() => lock.show(known({ m_a: at('behind'), m_b: at(stands, false) })));
+      expect(list(d, 'Not checked'), stands).toBe('beta');
+      expect(list(d, 'Not off yet'), stands).toBe('alpha');
+      cleanup();
+    }
   });
 
   it('does not say off while what is kept here cannot be read', async () => {
