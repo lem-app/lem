@@ -205,12 +205,24 @@ func (c *content) end(id string) {
 	}
 }
 
+// For tests alone: what a read of the lock file fails with.
+var unread func() error
+
+func readLock(d *devstate.Dir) ([]byte, error) {
+	if unread != nil {
+		if err := unread(); err != nil {
+			return nil, err
+		}
+	}
+	return d.ReadFile(File, maxFile)
+}
+
 // The file, or none if this machine never had one. Everything else is an error: a file lost,
 // unreadable or not its own is no reason to admit anybody.
 func read(d *devstate.Dir, account string) (c content, b built, marked bool, err error) {
 	_, merr := d.ReadFile(markerFile, 64)
 	marked = !errors.Is(merr, devstate.ErrNotExist)
-	raw, err := d.ReadFile(File, maxFile)
+	raw, err := readLock(d)
 	if errors.Is(err, devstate.ErrNotExist) && !marked {
 		return content{}, built{}, false, nil
 	}

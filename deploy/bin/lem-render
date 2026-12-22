@@ -71,6 +71,15 @@ $one"; fi
         lem_say "warning: LEM_OWN_TABS=on, but LEM_ORIGIN_SUFFIX ($LEM_ORIGIN_SUFFIX) is on the dashboard's site (under ${LEM_APP_HOST#*.}): own tabs stay off there, and lem-control logs so at start. Put the frames on a domain of their own (docs/operations/frame-domain.md) to turn them on"
       fi
     fi
+    lock=""
+    if [ "$LEM_LOCK" = on ]; then
+      lock='
+  "lock": {"enabled": true},'
+      case "$LEM_ORIGIN_SUFFIX" in
+        "$LEM_APP_HOST" | *".$LEM_APP_HOST")
+          lem_say "warning: LEM_LOCK=on, but LEM_ORIGIN_SUFFIX ($LEM_ORIGIN_SUFFIX) is the dashboard's host or under it ($LEM_APP_HOST): Lock stays off there, and lem-control logs so at start. Put the frames elsewhere (docs/operations/frame-domain.md) to turn it on" ;;
+      esac
+    fi
     owned=""
     [ "$LEM_ORIGIN_SUFFIX_OWNED" != yes ] || owned='
   "origin_suffix_owned": true,'
@@ -89,7 +98,7 @@ $one"; fi
       staging="
   \"staging\": {\"commit\": \"$rev\", \"image\": \"$digest\", \"runs\": \"/etc/lem-control/staging-runs\"},"
     fi
-    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing$own_tabs$engine_release$staging" LEM_ABUSE_JSON="$abuse" \
+    LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing$own_tabs$lock$engine_release$staging" LEM_ABUSE_JSON="$abuse" \
       LEM_OWNED_JSON="$owned" LEM_TURN_SHARED_JSON="$shared_allowance" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"
     ;;
   iam-policy)

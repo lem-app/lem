@@ -1,6 +1,9 @@
 package protocol
 
 import (
+	"encoding/hex"
+	"encoding/json"
+	"os"
 	"testing"
 )
 
@@ -67,6 +70,47 @@ func TestParseFrameRejectsOversizedAndMismatchedPayloads(t *testing.T) {
 	}
 	if err := ValidateFramePayload(make([]byte, MaxChunkSize+1)); err == nil {
 		t.Fatal("ValidateFramePayload accepted an oversized payload")
+	}
+}
+
+// The browser reads the same file (connection.test.mjs), so neither side takes a message the
+// other would drop.
+func TestParseFrameVectors(t *testing.T) {
+	b, err := os.ReadFile("../../../protocol/vectors/swsp-frame-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Frames []struct {
+			ID    string `json:"id"`
+			Hex   string `json:"hex"`
+			Zeros int    `json:"zeros"`
+			OK    *struct {
+				StreamID uint32 `json:"stream_id"`
+				Flags    uint16 `json:"flags"`
+				Length   int    `json:"length"`
+			} `json:"ok"`
+		} `json:"frames"`
+	}
+	if err := json.Unmarshal(b, &file); err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Frames) == 0 {
+		t.Fatal("no vectors")
+	}
+	for _, v := range file.Frames {
+		head, err := hex.DecodeString(v.Hex)
+		if err != nil {
+			t.Fatalf("%s: %v", v.ID, err)
+		}
+		f, err := ParseFrame(append(head, make([]byte, v.Zeros)...))
+		if (err == nil) != (v.OK != nil) {
+			t.Errorf("%s: err = %v, want a frame: %v", v.ID, err, v.OK != nil)
+			continue
+		}
+		if v.OK != nil && (f.StreamID != v.OK.StreamID || f.Flags != v.OK.Flags || len(f.Payload) != v.OK.Length) {
+			t.Errorf("%s: stream %d, flags %d, %d bytes; want %+v", v.ID, f.StreamID, f.Flags, len(f.Payload), *v.OK)
+		}
 	}
 }
 

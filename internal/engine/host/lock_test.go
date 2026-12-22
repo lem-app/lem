@@ -661,7 +661,26 @@ func (r *lockRig) sendClearGrant(role, sub string) *wire.OperationRequestMsg {
 }
 
 func (r *lockRig) grantArgs(role, sub string) string {
-	return fmt.Sprintf(`{"grant_id":"%s","grantee":{"kind":"user","sub":"%s"},"role":"%s","not_after":%d}`, shareID, sub, role, r.now().Add(time.Hour).UnixMilli())
+	return grantUntil(role, sub, r.now().Add(time.Hour).UnixMilli())
+}
+
+func grantUntil(role, sub string, end int64) string {
+	return fmt.Sprintf(`{"grant_id":"%s","grantee":{"kind":"user","sub":"%s"},"role":"%s","not_after":%d}`, shareID, sub, role, end)
+}
+
+// proveShare is the owner's own share.grant for the share in the tests.
+func (r *lockRig) proveShare(key, role string, end int64) wire.OperationReply {
+	r.t.Helper()
+	o := r.op(key, "share.grant", grantUntil(role, guestSub, end))
+	m, res := r.operate(o, r.opProof(r.browser, o))
+	return r.opened(m, res)
+}
+
+// lists makes the fake's list of shares what the machine's would be: the share, until end.
+func (r *lockRig) lists(role string, end int64) {
+	r.res.mu.Lock()
+	defer r.res.mu.Unlock()
+	r.res.grants = []wire.ShareItem{{ID: shareID, Resource: trmA, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestSub}, Role: role, NotAfter: end}}
 }
 
 // The control plane's grant is taken while Lock is off, and Lock comes on before it is written.
@@ -704,11 +723,13 @@ func TestProvenShares(t *testing.T) {
 	r.turnOn()
 	// The fake keeps no share of its own: this is what the grant that follows would make.
 	r.share(protocol.RoleTerminalViewer, time.Hour)
-	r.res.mu.Lock()
-	r.res.grants = []wire.ShareItem{{ID: shareID}}
-	r.res.mu.Unlock()
+	end := r.now().Add(time.Hour).UnixMilli()
+	r.lists(role, end)
+	want := func(ended bool) wire.LockShare {
+		return wire.LockShare{ID: shareID, Resource: trmA, Grantee: guestSub, Role: role, NotAfter: end, Ended: ended}
+	}
 	r.refused("a guest on a share nobody proved", guest, "")
-	if rep := r.ask(1, nil); !slices.Equal(rep.SharesEnded, []string{shareID}) {
+	if rep := r.ask(1, nil); len(rep.Shares) != 1 || rep.Shares[0] != want(true) {
 		t.Errorf("not named to the owner: %+v", rep)
 	}
 	if res := r.clearGrant(role, guestSub); !r.refusedClear(res) || res.Lock != "pass_required" {
@@ -716,7 +737,7 @@ func TestProvenShares(t *testing.T) {
 	}
 	prove := func(key string) {
 		t.Helper()
-		o := r.op(key, "share.grant", r.grantArgs(role, guestSub))
+		o := r.op(key, "share.grant", grantUntil(role, guestSub, end))
 		if _, res := r.operate(o, "AA"); !r.refusedClear(res) {
 			t.Fatalf("a share.grant with no proof: %+v", res)
 		}
@@ -727,7 +748,7 @@ func TestProvenShares(t *testing.T) {
 	}
 	prove("key-1")
 	g := r.establish(guest)
-	if rep := r.ask(1, nil); len(rep.SharesEnded) != 0 {
+	if rep := r.ask(1, nil); len(rep.Shares) != 1 || rep.Shares[0] != want(false) {
 		t.Errorf("a proven share is named as ended: %+v", rep)
 	}
 
@@ -753,7 +774,7 @@ func TestProvenShares(t *testing.T) {
 	r.change(r.passkey, locktest.Remove(1))
 	r.closedFor(g, "")
 	r.refused("a guest after a removal", guest, "")
-	if rep := r.ask(1, nil); !slices.Equal(rep.SharesEnded, []string{shareID}) {
+	if rep := r.ask(1, nil); len(rep.Shares) != 1 || rep.Shares[0] != want(true) {
 		t.Errorf("after a removal: %+v", rep)
 	}
 	r.lock.Grant(r.passkey, r.browser, r.now(), time.Hour)
@@ -761,6 +782,109 @@ func TestProvenShares(t *testing.T) {
 	r.establish(guest)
 	r.restart()
 	r.establish(guest)
+}
+
+// The control plane never says that the share was accepted, nor grants it itself: to it the share is
+// still an invitation, or nothing. The machine lets the guest in all the same, and the owner is told.
+func TestTheReportNamesAShareTheControlPlaneHides(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{cp: sharingCP})
+	r.barrier()
+	r.turnOn()
+	const role = "terminal.viewer"
+	end := r.now().Add(time.Hour).UnixMilli()
+	if reply := r.proveShare("key-1", role, end); reply.State != "succeeded" {
+		t.Fatalf("share.grant: %+v", reply)
+	}
+	r.share(protocol.RoleTerminalViewer, time.Hour)
+	r.lists(role, end)
+	want := wire.LockShare{ID: shareID, Resource: trmA, Grantee: guestSub, Role: role, NotAfter: end}
+	for _, when := range []string{"at once", "after a restart"} {
+		if rep := r.ask(1, nil); len(rep.Shares) != 1 || rep.Shares[0] != want {
+			t.Errorf("%s: %+v, want %+v", when, rep.Shares, want)
+		}
+		r.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+		r.restart()
+	}
+}
+
+// "None" would have the owner believe that nobody comes in.
+func TestSharesThatCannotBeReadAreNotNone(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{cp: sharingCP})
+	r.barrier()
+	r.turnOn()
+	if rep := r.ask(0, nil); rep.Shares == nil || len(rep.Shares) != 0 {
+		t.Errorf("with none: %+v", rep.Shares)
+	}
+	r.lists("terminal.viewer", r.now().Add(time.Hour).UnixMilli())
+	r.res.mu.Lock()
+	r.res.unread = true
+	r.res.mu.Unlock()
+	if rep := r.ask(0, nil); rep.State != "on" || rep.Shares != nil || rep.SharesCut {
+		t.Errorf("with a list it cannot read: %+v", rep)
+	}
+}
+
+// The gate and the list of shares are two files. Whichever write fails between them, the gate has the
+// earlier end, which is the one by the machine's own clock, and the report gives that.
+func TestAShareEndsAtTheEarlierOfTwo(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{cp: sharingCP})
+	r.barrier()
+	r.turnOn()
+	const role = "terminal.viewer"
+	hour, days := r.now().Add(time.Hour).UnixMilli(), r.now().Add(48*time.Hour).UnixMilli()
+	full := filepath.Join(r.dir.Path(), gate.File+".tmp")
+	fails := func(on bool) {
+		t.Helper()
+		var err error
+		if on {
+			err = os.Mkdir(full, 0o700)
+		} else {
+			err = os.Remove(full)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	reported := func(what string, end int64) {
+		t.Helper()
+		if rep := r.ask(1, nil); len(rep.Shares) != 1 || rep.Shares[0].NotAfter != end || rep.Shares[0].Ended {
+			t.Errorf("%s: %+v, want the end %d", what, rep.Shares, end)
+		}
+	}
+	if reply := r.proveShare("key-1", role, days); reply.State != "succeeded" {
+		t.Fatalf("share.grant: %+v", reply)
+	}
+	r.lists(role, days)
+
+	fails(true)
+	ran := r.ran()
+	if reply := r.proveShare("key-2", role, hour); reply.State != "failed" || r.ran() != ran {
+		t.Errorf("an earlier end the gate could not write: %+v, and the list heard of it: %v", reply, r.ran() != ran)
+	}
+	reported("not shortened", days)
+	fails(false)
+
+	// The list fails, or the engine stops, once the gate has it.
+	r.res.mu.Lock()
+	r.res.answers = []wire.OperationReply{{Key: "key-3", State: "failed", Error: &wire.OpError{Code: "state_unavailable", Message: "no"}}}
+	r.res.mu.Unlock()
+	if reply := r.proveShare("key-3", role, hour); reply.State != "failed" {
+		t.Fatalf("share.grant: %+v", reply)
+	}
+	reported("shortened in the gate alone", hour)
+
+	fails(true)
+	if reply := r.proveShare("key-4", role, days); reply.State != "failed" {
+		t.Errorf("a later end the gate could not write: %+v", reply)
+	}
+	r.lists(role, days)
+	reported("lengthened in the list alone", hour)
+	fails(false)
+	r.restart()
+	reported("after a restart", hour)
 }
 
 // That the owner proved a share adds a way for it to end and takes none away.
@@ -922,4 +1046,72 @@ func TestAJoiningMachineWaitsForItsLock(t *testing.T) {
 		t.Fatalf("the chain: %+v", rep)
 	}
 	r.enter(r.browser)
+}
+
+// The answer to lock.start is lost, or somebody brings the request again. It cannot be opened any
+// more, and the machine's signed report says what became of it.
+func TestALostAnswerToLockStart(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.lock = locktest.New(r.cp.owner.Subject, r.passkey, r.browser, r.now(), time.Hour, r.other)
+	args, err := json.Marshal(r.lock.StartArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := r.op("lock-start", "lock.start", string(args))
+	shown := r.opProof(r.browser, o)
+	if _, res := r.operate(o, shown); res.Sealed == "" {
+		t.Fatalf("lock.start: %+v", res)
+	}
+	if _, res := r.operate(o, shown); !r.refusedClear(res) || res.Lock != "ask_again" {
+		t.Errorf("sent again: %+v", res)
+	}
+	head := r.lock.Head()
+	if rep := r.ask(0, nil); rep.State != "on" || rep.LockID != protocol.EncodeBase64URL(r.lock.ID[:]) || rep.Head != protocol.EncodeBase64URL(head[:]) {
+		t.Errorf("the report: %+v", rep)
+	}
+	if err := gate.Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	r.operate(o, shown)
+	if rep := r.ask(0, nil); rep.State != "off" {
+		t.Errorf("brought again after lem unlock, it turned Lock on: %+v", rep)
+	}
+}
+
+// Another browser of the lock, as it goes over the wire: the machine asks for the chain, takes it and
+// is then started, by the very same request.
+func TestALateStart(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	l := locktest.New(r.cp.owner.Subject, r.passkey, r.browser, r.now(), time.Hour, r.other)
+	l.Change(r.passkey, locktest.Remove(1))
+	second := locktest.NewBrowser()
+	l.Grant(r.passkey, second, r.now(), time.Hour)
+	r.lock = l
+	args, err := json.Marshal(l.StartArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := r.op("lock-start", "lock.start", string(args))
+	if _, res := r.operate(o, r.opProof(second, o)); !r.refusedClear(res) || res.Lock != "machine_behind" {
+		t.Errorf("with no chain handed over: %+v", res)
+	}
+	in := r.establish(browserOpts{res: trmA, lock: knows})
+	take := l.JoinTake(l.Head(), l.Changes...)
+	if rep := r.ask(0, &take); rep.Refused != "" || rep.State != "off" {
+		t.Fatalf("the chain handed over: %+v", rep)
+	}
+	r.barrier()
+	if got := r.sent(in.cid); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "closed:") }) {
+		t.Errorf("a chain handed over ended a session: %v", got)
+	}
+	if _, res := r.operate(o, r.opProof(second, o)); res.Sealed == "" || res.Lock != "" {
+		t.Fatalf("lock.start: %+v", res)
+	}
+	r.closedFor(in, "pass_required")
+	if rep := r.ask(0, nil); rep.State != "on" || rep.Seq != 2 {
+		t.Errorf("the report: %+v", rep)
+	}
+	r.enter(second)
 }

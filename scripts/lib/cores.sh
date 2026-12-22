@@ -132,8 +132,8 @@ lem_cores_take() {
   [ "$say" = 5 ] || echo "==> $what: has $n cores after $((SECONDS - asked)) s" >&2
 }
 
-lem_cores_give() { # [SHARE]
-  local f="${1:-$LEM_CORES_SHARE}"
+lem_cores_give() { # [SHARE], which is empty for a part that went on uncounted
+  local f="${1-$LEM_CORES_SHARE}"
   [ -n "$f" ] || return 0
   LEM_CORES_SHARE=
   lem_cores_deal "${f%/*}" "$f" || rm -f -- "$f"

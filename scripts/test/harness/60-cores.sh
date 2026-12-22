@@ -44,7 +44,8 @@ co_run() { # NAME COMMANDS
     eval "$2"; echo done >>"$CO_OUT"; exec /bin/sleep 120' _ "$CO_LIB" "$2" >/dev/null 2>"$CD/$1.err" &
   CO_PIDS+=("$!") CO_PID[$1]=$!
 }
-co_until() { local i; for i in $(seq 1 500); do "$@" && return 0; /bin/sleep 0.02; done; return 1; }
+CO_TRIES=500
+co_until() { local i; for i in $(seq 1 "$CO_TRIES"); do "$@" && return 0; /bin/sleep 0.02; done; return 1; }
 co_tries() { if [ -e "$CD/$1.tries" ]; then wc -l <"$CD/$1.tries"; else echo 0; fi; }
 co_ended() { [ -s "$CD/$1" ] || [ "$(co_tries "$1")" -ge "$2" ] || ! kill -0 "${CO_PID[$1]}" 2>/dev/null; }
 co_has() { # NAME: it got through; not once it has asked sixty times more
@@ -262,6 +263,12 @@ co_gone_place() { # its place in line removed under it
   co_has b && grep -q '^lem: topology: going on uncounted, with 2 cores: its place in line is gone' "$CD/b.err"
 }
 check "cores: ... so does one whose place in line is gone" co_gone_place
+co_nothing() { # one without a share gives no other part's back
+  co_reset
+  co_run a 'lem_cores_take lane; lem_cores_give ""'
+  co_has a && [ "$(grep -ls "^held|" "$CD/dir"/part.* | wc -l)" = 1 ]
+}
+check "cores: ... and as it ends it gives back no other part's" co_nothing
 co_never() { # NAME-THAT-WAITS: past the limit on waiting
   co_reset
   co_run a 'lem_cores_take topology 6 6'
@@ -287,10 +294,10 @@ co_gate() {
   local c
   co_reset
   grep -qx '  for c in dashboard go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done' scripts/gate.sh &&
-    grep -q 'RT_SPLIT=2 RT_OUT' scripts/burn-in.sh && [ "$CO_QUEUE_LANES" -ge 6 ] || return 1
+    grep -q 'RT_SPLIT=2 RT_OUT' scripts/burn-in.sh && grep -qxF 'PARTS="${LEM_HARNESS_PARTS:-4}"' scripts/harness-test.sh && [ "$CO_QUEUE_LANES" -ge 6 ] || return 1
   co_run dashboard "$CO_128 lem_cores_take dashboard; $(co_got)"
   co_run go "$CO_128 lem_cores_take go-test; $(co_got)"
-  co_run harness "$CO_128 lem_cores_take harness-test"
+  co_run harness "$CO_128 for i in 1 2 3 4; do lem_cores_take harness-test; done"
   co_run runtime "$CO_128"' for i in $(seq "$(lem_runners)"); do lem_cores_take topology; done'
   co_run e2e "$CO_128 lem_cores_take lane"
   co_run e2e_cp "$CO_128 for i in \$(seq $CO_QUEUE_LANES); do lem_cores_take lane; done"
@@ -313,6 +320,8 @@ co_takes() {
 check "cores: every suite takes what it starts" co_takes
 
 # Without its rule each fails. The planted library is what the runs source.
+# Some would wait for good; with the rule each is through in two seconds.
+CO_TRIES=150
 co_plant() { # NAME FILE SED TEST
   rm -rf -- "${CO:?}/lib"
   cp -r scripts/lib "$CO/lib"
