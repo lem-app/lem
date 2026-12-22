@@ -106,7 +106,7 @@ const VERIFIED = 0x04;
 const CAN_SYNC = 0x08;
 const user = (n: number) => Array.from({ length: 32 }, () => n);
 
-test('a passkey is made and used on the dashboard: resident, verified, for its host alone; a refused touch makes and signs nothing', async ({
+test('a passkey is made and used on the dashboard: resident, verified, kept for the host it was asked for; a refused touch makes and signs nothing', async ({
   context,
 }) => {
   const page = await inertDashboardPage(context);
@@ -124,7 +124,7 @@ test('a passkey is made and used on the dashboard: resident, verified, for its h
   expect(held).toHaveLength(1);
   expect(held[0]).toMatchObject({
     isResidentCredential: true,
-    rpId: RP_ID,
+    rpId: 'app.lem.test',
     backupEligibility: true,
     backupState: true,
   });
@@ -249,6 +249,8 @@ test('a machine whose lock cannot be read lets no browser in, until lem unlock i
   browser,
 }) => {
   test.setTimeout(240_000);
+  // An attempt that failed half way leaves it damaged, and nothing below would open.
+  if ((await lockOf('b')) !== 'off') await unlockAt('b');
   await signIn(page);
   const t = await createTerminal(page, await machineId(page, 'b'));
   const before = uniq('before');

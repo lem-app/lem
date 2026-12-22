@@ -158,7 +158,10 @@ async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promis
   await shoot('turn-on-done');
   await done.click();
   await expect(lockSection(page).getByRole('button', { name: 'Turn off' })).toBeVisible({ timeout: 60_000 });
-  expect(await device.passkeys(), 'one passkey made').toHaveLength(1);
+  const made = await device.passkeys();
+  expect(made, 'one passkey made').toHaveLength(1);
+  // Lem's own choice: one made for a parent domain could be asked for by any page under it.
+  expect(made[0]?.rpId, 'the host the passkey is for').toBe('app.lem.test');
 }
 
 const unlockCard = (page: Page): Locator => page.getByTestId('unlock-card').first();
