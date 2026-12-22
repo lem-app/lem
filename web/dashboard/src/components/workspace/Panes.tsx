@@ -44,7 +44,7 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { atStart, granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import { STOP_TEXT } from '@/lock/keeper';
+import { cardStop, STOP_TEXT, type CardStop } from '@/lock/keeper';
 import { RESTARTED_TEXT } from '@/runtime/connection';
 import type { FramedTab, Tab } from '@/runtime/workspace';
 import {
@@ -52,7 +52,6 @@ import {
   HELD_TEXT,
   IDLE_DETAIL,
   WAIT_TEXT,
-  cardStop,
   connecting,
   inQueue,
   overText,
@@ -62,7 +61,6 @@ import {
   useConn,
   viewEndText,
   waitTime,
-  type CardStop,
   type TabStatus,
 } from './conn';
 import { CopyAsk } from './CopyAsk';

@@ -42,7 +42,7 @@ import {
   useNarrow,
   watchPress,
 } from '@/lib/viewport';
-import { WorkspaceFull, accessEnded, type Tab } from '@/runtime/workspace';
+import { WorkspaceFull, frameAway, type Tab } from '@/runtime/workspace';
 import type { SyncStatus } from '@/runtime/workspace-sync';
 import { cn } from '@/lib/utils';
 
@@ -351,7 +351,7 @@ export function WorkspaceView({
             id: t.id,
             el: t.host.el,
             kind: t.ref.kind,
-            shown: visible && isShown(t.id) && !accessEnded(t),
+            shown: visible && isShown(t.id) && !frameAway(t),
           },
         ]
       : [],

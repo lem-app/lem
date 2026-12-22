@@ -631,6 +631,31 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       expect(ws.currentWorkspace, 'another device switched the workspace').toBe(l.workspaces[0]?.id);
     });
 
+    it('Lock cuts off the terminal with the keys: the keys to the Workspace, and Enter presses nothing for HUSH_MS, each time', async () => {
+      const { shell, toasts } = await panesOn();
+      const stop = (lock?: 'unlock') =>
+        act(() =>
+          fake(shell).set(lock === undefined ? { status: 'open', lock } : { status: 'failed', lock }),
+        );
+      for (const time of ['first', 'second']) {
+        expect(document.activeElement, time).toBe(el(shell));
+        stop('unlock');
+        await wait(POLL_MS * 3);
+        expect(document.activeElement, `${time}: the terminal put away kept the keys`).toBe(region());
+        expect(enterOn('Type in web on alpha').defaultPrevented, `${time}: Enter pressed a button`).toBe(
+          true,
+        );
+        await wait(HUSH_MS);
+        expect(enterOn('Type in web on alpha').defaultPrevented).toBe(false);
+        stop();
+        await wait(POLL_MS * 3);
+        expect(document.activeElement, 'it took the keys back by itself').toBe(region());
+        press(cover(shell));
+        await wait(POLL_MS * 3);
+      }
+      expect(toasts.getSnapshot(), 'the terminal was blamed').toEqual([]);
+    });
+
     it('a pane not shown (another workspace) is under the cover too', async () => {
       const { build } = await panesOn();
       expect(slotOf(build).classList.contains('hidden') || slotOf(build).hidden).toBe(true);

@@ -18,7 +18,7 @@ import type { Touch } from './touch';
 
 import { LockStop, type Stop } from './stop';
 
-export { LockStop, STOP_TEXT, type Stop } from './stop';
+export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
 
 // What a person is told of a machine. Locked and not locked are its own signed word, under the key this
 // browser knows it by; before it was asked on this visit, its last. offline: it is not there, did not

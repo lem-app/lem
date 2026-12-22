@@ -7,7 +7,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { grantMark } from '@/runtime/focus-guard';
 import type { ShareItem } from '@/api/types';
 import { endText, isOver, plain, stateText, toastName } from '@/lib/sharing';
-import type { Stop } from '@/lock/keeper';
+import { cardStop } from '@/lock/keeper';
 import { GUEST_TEXT, VIEW_TEXT, type ConnSnapshot, type ConnStatus } from '@/runtime/connection';
 import type { Idle, Tab } from '@/runtime/workspace';
 
@@ -119,13 +119,6 @@ export const reconnecting = (s: TabSnapshot): boolean => s.status === 'open' && 
 export const unresponsive = (s: TabSnapshot): boolean => s.status === 'open' && s.unresponsive === true;
 
 export const HELD_TEXT = 'The dashboard stopped unexpectedly; shared apps were not restarted';
-
-// The stops that a press in a card of the dashboard's own can end.
-export type CardStop = Extract<Stop, 'unlock' | 'account'>;
-
-export function cardStop(s: TabSnapshot): CardStop | null {
-  return s.lock === 'unlock' || s.lock === 'account' ? s.lock : null;
-}
 
 // Which pane has the card: the chosen one, else the first that needs it. One at a time, as one press
 // ends the stop in every pane.

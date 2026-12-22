@@ -13,6 +13,8 @@ import { DEBOUNCE_MS, MAX_CONFLICTS, REFOCUS_MS, WorkspaceSync } from './workspa
 
 vi.mock('./connection', () => ({
   ResourceConnection: class {
+    snapshot = {};
+    subscribe = () => () => {};
     close = vi.fn();
   },
 }));

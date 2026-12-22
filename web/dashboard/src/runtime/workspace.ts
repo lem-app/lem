@@ -17,7 +17,7 @@ import type {
   Transport,
 } from '@/api/types';
 import type { Loaded } from '@/app-context';
-import { forMachine, type Lock } from '@/lock/keeper';
+import { cardStop, forMachine, type Lock } from '@/lock/keeper';
 import { MachineSecrets } from '@/api/operations';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
@@ -190,6 +190,10 @@ export function accessEnded(t: Tab): boolean {
   const s = t.conn.snapshot;
   return s.viewEnd !== undefined || s.revoked === true;
 }
+
+// Nothing of its frame is on screen, so the keys are never its. A guest's pane has no card.
+export const frameAway = (t: Tab): boolean =>
+  t.guest === undefined ? t.conn !== null && cardStop(t.conn.snapshot) !== null : accessEnded(t);
 
 export interface IdleTab extends TabBase {
   idle: Idle;
@@ -614,9 +618,7 @@ export class Workspaces {
   }
 
   private watchEnds(): void {
-    const framed = new Map(
-      this.view.tabs.flatMap((t) => (t.guest !== undefined && t.conn !== null ? [[t.id, t]] : [])),
-    );
+    const framed = new Map(this.view.tabs.flatMap((t) => (t.conn !== null ? [[t.id, t]] : [])));
     for (const [id, off] of [...this.watched]) {
       if (framed.has(id)) continue;
       off();
@@ -624,14 +626,15 @@ export class Workspaces {
     }
     for (const [id, t] of framed) {
       if (this.watched.has(id) || t.conn === null) continue;
-      let ended = accessEnded(t);
+      let away = frameAway(t);
       this.watched.set(
         id,
         t.conn.subscribe(() => {
           const now = this.view.tabs.find((x) => x.id === id);
-          if (now === undefined || ended || !accessEnded(now)) return;
-          ended = true;
-          this.auto();
+          const was = away;
+          away = now !== undefined && frameAway(now);
+          if (was === away) return;
+          if (away) this.auto();
           this.update({});
           this.autoDone();
         }),
