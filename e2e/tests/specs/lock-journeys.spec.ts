@@ -568,6 +568,8 @@ test.describe('a share', () => {
     await picture(owner.page, 'give-access');
     await give.getByTestId('give-access').click();
     await expect(owner.page.getByTestId('access-given')).toBeVisible({ timeout: 30_000 });
+    await picture(owner.page, 'access-given');
+    await owner.page.getByRole('dialog', { name: 'Access given' }).getByRole('button', { name: 'Done' }).click();
     await go(guest.page, '/shared');
     await guest.page
       .getByRole('list', { name: 'Shared with you' })
