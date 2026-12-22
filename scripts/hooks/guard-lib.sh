@@ -266,7 +266,9 @@ check_words() { # DEPTH SEGMENT WORDS...
     esac
   done
   [ $# -gt 0 ] || return 0
+  # GUARD_WORD: the program as typed, its path with it.
   local prog="${1##*/}"
+  GUARD_WORD="$1"
   shift
   case "$prog" in
     sudo | doas)

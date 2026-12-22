@@ -13,6 +13,8 @@
 #   git add or git commit naming a *.local.md, docs/*.local/ or LEM_Workbench_02.html
 #   scripts/gate.sh's whole local run from a worktree under .worktrees/
 #     (the full gate is CI's): --quick, --dry-run, --files, GATE_ONLY=..., or --full-local
+#   a suite that makes Docker networks, from a checkout whose scripts do not
+#     hold themselves to the machine's limit (scripts/lib/build.sh): merge main
 #
 # Agents push with the maintainer's own credentials, so GitHub's rulesets
 # cannot tell them apart: this is the only layer that is the agent's alone.
@@ -226,12 +228,33 @@ check_gate() { # SEGMENT WORDS... (after scripts/gate.sh)
   refuse "the whole local gate from an agent's worktree: the full gate is CI's, on the pull request and in the queue. Run what you changed: scripts/gate.sh --quick, GATE_ONLY=\"go\" scripts/gate.sh, scripts/gate.sh --dry-run to see the plan; --full-local when you mean it" "$seg"
 }
 
+# The machine is shared with the person whose it is: a checkout older than the
+# limit on networks would start every one of its at once and could take the
+# machine's own connections down. SUITE_DIR follows a cd earlier on the line.
+SUITE_DIR=
+check_suite() { # SEGMENT SCRIPT-AS-TYPED ARGS...
+  local seg="$1" script="$2" root lib w
+  shift 2
+  for w in "$@"; do case "$w" in --dry-run | --plan | --code-changed | --gofmt | -h | --help) return 0 ;; esac; done
+  root="$(abs "$script" "${SUITE_DIR:-$CWD}")"
+  root="${root%/scripts/*}"
+  lib="$root/scripts/lib/build.sh"
+  [ -f "$lib" ] || return 0
+  ! grep -q '^lem_host_enter() {' "$lib" 2>/dev/null || return 0
+  refuse "the scripts of $root are older than the limit on Docker networks that keeps this machine usable: merge main there first (git fetch origin && git merge origin/main), then run it again" "$seg"
+}
+
 guard_check() { # DEPTH SEGMENT PROGRAM ARGS...
   local seg="$2" word="$3" prog="${3##*/}"
   shift 3
   case "$prog" in
     gh) check_gh "$seg" "$@" ;;
     git) check_git "$seg" "$@" ;;
+    cd | pushd) [ $# = 0 ] || [[ "$1" == -* ]] || SUITE_DIR="$(abs "$1" "${SUITE_DIR:-$CWD}")" ;;
+    gate.sh | runtime-e2e.sh | e2e.sh | rt-box.sh | go-test.sh | burn-in.sh | bundle-test.sh | preview.sh | term-bench.sh)
+      check_suite "$seg" "$GUARD_WORD" "$@" ;;
+  esac
+  case "$prog" in
     gate.sh) [[ "$word" == gate.sh || "$word" == */scripts/gate.sh || "$word" == scripts/gate.sh ]] && check_gate "$seg" "$@" ;;
   esac
   return 0
