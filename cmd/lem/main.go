@@ -37,7 +37,7 @@ const usage = `usage:
   (without --cp: the hosted service, https://app.lem.gg; a self-hosted control plane needs --cp)
   lem update [--from DIR | --version vX.Y.Z] [--check] [--accept-format-change] | lem update --rollback
   lem uninstall [--yes] [--purge-state] [--disable-linger]
-  lem plugin | lem plugin remove [--yes]
+  lem plugin | lem plugin add AGENT | lem plugin remove [AGENT] [--yes]   (AGENT: claude-code, opencode)
   lem version [--keys | --formats]
 `
 

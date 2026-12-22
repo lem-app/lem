@@ -57,7 +57,7 @@ type Resources interface {
 	// Whether the owner's pages may ask about the agent view's plugin, and one such ask
 	// (resources.AgentSetup): the answer's JSON document.
 	HasAgentSetup() bool
-	AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, do, digest string) ([]byte, error)
+	AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, agent, do, digest string) ([]byte, error)
 
 	// The one answer to the operation, to be sealed for the browser that asked.
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int) wire.OperationReply
@@ -261,6 +261,6 @@ func (r managerResources) OpenRead(ctx context.Context, l *protocol.ConnectionLe
 
 func (r managerResources) HasAgentSetup() bool { return r.m.HasAgentSetup() }
 
-func (r managerResources) AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, do, digest string) ([]byte, error) {
-	return r.m.AgentSetup(l, ref, do, digest)
+func (r managerResources) AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, agent, do, digest string) ([]byte, error) {
+	return r.m.AgentSetup(l, ref, agent, do, digest)
 }

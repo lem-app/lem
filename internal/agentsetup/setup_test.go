@@ -26,6 +26,11 @@ func pluginV(v string) fstest.MapFS {
 	}
 }
 
+const (
+	claudeDir  = "agent/claude"
+	recordFile = "agent/claude.json"
+)
+
 type box struct {
 	t    *testing.T
 	home string
@@ -736,7 +741,7 @@ func TestOneAtATime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = b.locked(func(*os.Root) error {
+	err = b.store().locked(func(*os.Root) error {
 		if err := b.Apply(Install, p.Digest); CodeOf(err) != CodeBusy {
 			t.Fatalf("%v", err)
 		}
@@ -774,15 +779,15 @@ func TestClaudesVersion(t *testing.T) {
 	_ = os.Chmod(script, 0o755)
 	for _, c := range []struct {
 		programs []string
-		want     claude
+		want     program
 	}{
-		{nil, claude{}},
-		{[]string{old}, claude{found: true, old: true, version: "2.1.335"}},
-		{[]string{npm}, claude{found: true, version: "2.1.336"}},
-		{[]string{old, recent}, claude{found: true, version: "2.1.1000"}},
-		{[]string{old, script}, claude{found: true}},
+		{nil, program{}},
+		{[]string{old}, program{found: true, old: true, version: "2.1.335"}},
+		{[]string{npm}, program{found: true, version: "2.1.336"}},
+		{[]string{old, recent}, program{found: true, version: "2.1.1000"}},
+		{[]string{old, script}, program{found: true}},
 	} {
-		if got := findClaude(c.programs); got != c.want {
+		if got := find(c.programs, minClaude, "@anthropic-ai/claude-code"); got != c.want {
 			t.Errorf("%v: %+v, want %+v", c.programs, got, c.want)
 		}
 	}
@@ -836,7 +841,7 @@ func TestAddNow(t *testing.T) {
 	before = b.snapshot()
 	b.addNow(false)
 	b.unchanged(before)
-	if b.SettingsFile() != "" {
+	if b.Place() != "" {
 		t.Fatal("a removal's record is taken for the plugin")
 	}
 	b.do(Install)

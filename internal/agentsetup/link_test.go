@@ -1,0 +1,676 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package agentsetup
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/lem-app/lem/internal/agentplugin"
+)
+
+// linkBox is a home with Lem's folder and OpenCode in it, as npm installs that.
+type linkBox struct {
+	*box
+	l *Link
+}
+
+func newLinkBox(t *testing.T, version string) *linkBox {
+	t.Helper()
+	b := newBox(t)
+	b.home = filepath.Join(b.home, "u")
+	b.Lib = filepath.Join(b.home, ".local/lib/lem")
+	if err := os.MkdirAll(b.Lib, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lb := &linkBox{box: b, l: Of(b.Lib, b.home, nil).Links[0]}
+	// Not what this machine itself has.
+	lb.l.Programs = nil
+	if version != "" {
+		lb.l.Programs = []string{b.opencode(filepath.Join(b.home, "npm"), version)}
+	}
+	return lb
+}
+
+// opencode puts the program below dir as npm does, a link to it in bin, and gives its path.
+func (b *box) opencode(dir, version string) string {
+	b.t.Helper()
+	pkg := filepath.Join(dir, "lib/node_modules/@opencode/cli")
+	for _, d := range []string{filepath.Join(pkg, "bin"), filepath.Join(dir, "bin")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+	if version != "unknown" {
+		b.write(filepath.Join(pkg, "package.json"), fmt.Sprintf(`{"name":"@opencode/cli","version":%q}`, version))
+	}
+	b.write(filepath.Join(pkg, "bin/opencode.exe"), "#!/bin/sh\ntouch "+b.home+"/ran\n")
+	if err := os.Chmod(filepath.Join(pkg, "bin/opencode.exe"), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	p := filepath.Join(dir, "bin/opencode")
+	if err := os.Symlink("../lib/node_modules/@opencode/cli/bin/opencode.exe", p); err != nil {
+		b.t.Fatal(err)
+	}
+	return p
+}
+
+func (b *linkBox) place() string { return filepath.Join(b.home, ".config/opencode/plugins/lem-agent") }
+
+func (b *linkBox) mkdir(dir string) {
+	b.t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b *linkBox) symlink(to, at string) {
+	b.t.Helper()
+	if err := os.Symlink(to, at); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b *linkBox) do(a Action) *Plan {
+	b.t.Helper()
+	p, err := b.l.Plan(a)
+	if err == nil {
+		err = b.l.Apply(a, p.Digest)
+	}
+	if err != nil {
+		b.t.Fatalf("%s: %v", a, err)
+	}
+	return p
+}
+
+func (b *linkBox) state(want State, why string) Status {
+	b.t.Helper()
+	st, err := b.l.Look()
+	if err != nil || st.State != want || st.Why != why {
+		b.t.Fatalf("state %+v, %v; want %s %s", st, err, want, why)
+	}
+	return st
+}
+
+// refused says that installing is, by every way in, and that nothing was written.
+func (b *linkBox) refused(want Code) error {
+	b.t.Helper()
+	before := b.snapshot()
+	_, err := b.l.Plan(Install)
+	if err == nil || CodeOf(err) != want {
+		b.t.Fatalf("plan: %v, want %s", err, want)
+	}
+	if err := b.l.Apply(Install, strings.Repeat("0", 64)); err == nil || CodeOf(err) != want {
+		b.t.Fatalf("apply: %v, want %s", err, want)
+	}
+	if p, err := b.l.AddNow(); p != nil || err == nil || CodeOf(err) != want {
+		b.t.Fatalf("AddNow: %v %v, want %s", p, err, want)
+	}
+	b.unchanged(before)
+	return err
+}
+
+// One link is all there is of Lem's outside Lem's folder, to the plugin's files, and a removal takes
+// out that and the folders made for it. The agent's settings are not touched.
+func TestALinkIsAllThatIsAdded(t *testing.T) {
+	for _, there := range []string{"", ".config", ".config/opencode", ".config/opencode/plugins", ".config/opencode/plugins/theirs"} {
+		t.Run("there: "+there, func(t *testing.T) {
+			b := newLinkBox(t, "2.6.7")
+			if there != "" {
+				b.mkdir(filepath.Join(b.home, there))
+			}
+			if strings.Contains(there, "opencode") {
+				b.write(filepath.Join(b.home, ".config/opencode/opencode.jsonc"), "{ // mine\n}")
+			}
+			b.state(NotInstalled, "")
+			before := b.snapshot()
+			p := b.do(Install)
+			if p.Link != b.place() || p.Folder != filepath.Join(b.Lib, "agent/opencode") || len(p.Files) != 3 {
+				t.Fatalf("the plan: %+v", p)
+			}
+			if to, err := os.Readlink(b.place()); err != nil || to != p.Folder {
+				t.Fatalf("the link: %q %v", to, err)
+			}
+			for name, want := range agentplugin.OpenCode() {
+				if got := b.read(filepath.Join(b.place(), name)); got != string(want) {
+					t.Errorf("%s is not the plugin's", name)
+				}
+			}
+			b.state(Installed, "")
+			after := b.snapshot()
+			for name, was := range before {
+				if after[name] != was {
+					t.Errorf("%s was changed", name)
+				}
+			}
+			for name := range after {
+				ours := strings.HasPrefix(name, b.Lib) || strings.HasPrefix(b.place(), name)
+				if _, was := before[name]; !was && !ours {
+					t.Errorf("%s was added", name)
+				}
+			}
+			if _, err := b.l.RemoveNow(); err != nil {
+				t.Fatal(err)
+			}
+			b.unchanged(before)
+			b.do(Install)
+			b.do(Remove)
+			if left, err := os.ReadDir(filepath.Join(b.Lib, "agent")); err != nil || len(left) != 1 || left[0].Name() != "opencode.removed" {
+				t.Fatalf("Lem's folder holds %v: %v", left, err)
+			}
+		})
+	}
+}
+
+// What the user put beside the link stays, with the folders it is in.
+func TestAFolderLemMadeAndTheUserUsed(t *testing.T) {
+	b := newLinkBox(t, "2.6.7")
+	b.do(Install)
+	mine := filepath.Join(filepath.Dir(b.place()), "mine.js")
+	b.write(mine, "mine")
+	b.do(Remove)
+	if b.read(mine) != "mine" {
+		t.Fatal("changed")
+	}
+	if _, err := os.Lstat(b.place()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("the link is still there")
+	}
+}
+
+// Whatever has the link's name and is not Lem's stays: installing refuses, and removing takes out
+// Lem's own part alone.
+func TestNeverOverWhatLemDidNotMake(t *testing.T) {
+	for name, plant := range map[string]func(b *linkBox){
+		"a file":            func(b *linkBox) { b.write(b.place(), "mine") },
+		"a folder":          func(b *linkBox) { b.mkdir(b.place()); b.write(filepath.Join(b.place(), "tui.js"), "mine") },
+		"an empty folder":   func(b *linkBox) { b.mkdir(b.place()) },
+		"a link elsewhere":  func(b *linkBox) { b.symlink(filepath.Join(b.home, "npm"), b.place()) },
+		"a link to nothing": func(b *linkBox) { b.symlink("gone", b.place()) },
+		"a link below ours": func(b *linkBox) { b.symlink(filepath.Join(b.Lib, "agent/opencode/tui.js"), b.place()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newLinkBox(t, "2.6.7")
+			b.mkdir(filepath.Dir(b.place()))
+			before := b.snapshot()
+			plant(b)
+			err := b.refused(CodeConflict)
+			if !strings.Contains(err.Error(), b.place()) {
+				t.Errorf("it does not say what is there: %v", err)
+			}
+			b.state(NotInstalled, "conflict")
+			if _, err := b.l.Plan(Remove); CodeOf(err) != CodeNotInstalled {
+				t.Fatalf("removing: %v", err)
+			}
+
+			// The same put there after Lem's, in its place.
+			if err := os.RemoveAll(b.place()); err != nil {
+				t.Fatal(err)
+			}
+			b.unchanged(before)
+			b.do(Install)
+			if err := os.Remove(b.place()); err != nil {
+				t.Fatal(err)
+			}
+			plant(b)
+			if done, err := b.l.Refresh(); done || err != nil {
+				t.Fatalf("refreshed: %v %v", done, err)
+			}
+			now := b.snapshot()
+			if p, err := b.l.RemoveNow(); err != nil || p.Link != "" {
+				t.Fatalf("removing: %+v %v", p, err)
+			}
+			for at, was := range now {
+				if got := b.snapshot()[at]; got != was && !strings.HasPrefix(at, b.Lib) {
+					t.Errorf("%s was changed", at)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(b.Lib, "agent")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("Lem's own part is still there: %v", err)
+			}
+		})
+	}
+}
+
+// The folder of the settings may be a link, as people keep theirs elsewhere; the folder of the
+// plugins may not lead anywhere, within the settings included.
+func TestTheWayToTheLink(t *testing.T) {
+	t.Run("settings elsewhere", func(t *testing.T) {
+		b := newLinkBox(t, "2.6.7")
+		dot := filepath.Join(b.home, "dotfiles/opencode")
+		b.mkdir(dot)
+		b.mkdir(filepath.Join(b.home, ".config"))
+		b.symlink("../dotfiles/opencode", filepath.Join(b.home, ".config/opencode"))
+		before := b.snapshot()
+		b.do(Install)
+		if _, err := os.Readlink(filepath.Join(dot, "plugins/lem-agent")); err != nil {
+			t.Fatal(err)
+		}
+		b.state(Installed, "")
+		if _, err := b.l.RemoveNow(); err != nil {
+			t.Fatal(err)
+		}
+		b.unchanged(before)
+	})
+	for name, to := range map[string]string{"outside": "../../outside", "inside": "own", "nothing": "gone"} {
+		t.Run("plugins lead "+name, func(t *testing.T) {
+			b := newLinkBox(t, "2.6.7")
+			b.mkdir(filepath.Join(b.home, ".config/opencode/own"))
+			b.mkdir(filepath.Join(b.home, "outside"))
+			b.symlink(to, filepath.Dir(b.place()))
+			b.refused(CodeUnsafe)
+			b.state(NotInstalled, "unsafe")
+		})
+	}
+	t.Run("settings lead to nothing", func(t *testing.T) {
+		b := newLinkBox(t, "2.6.7")
+		b.mkdir(filepath.Join(b.home, ".config"))
+		b.symlink("gone", filepath.Join(b.home, ".config/opencode"))
+		b.refused(CodeUnsafe)
+	})
+	t.Run("plugins is a file", func(t *testing.T) {
+		b := newLinkBox(t, "2.6.7")
+		b.mkdir(filepath.Join(b.home, ".config/opencode"))
+		b.write(filepath.Dir(b.place()), "mine")
+		b.refused(CodeUnsafe)
+	})
+	t.Run("another user's", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("non-root only")
+		}
+		b := newLinkBox(t, "2.6.7")
+		b.mkdir(filepath.Join(b.home, ".config"))
+		b.symlink("/usr/share", filepath.Join(b.home, ".config/opencode"))
+		b.refused(CodeUnsafe)
+	})
+	t.Run("read-only", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("non-root only")
+		}
+		b := newLinkBox(t, "2.6.7")
+		dir := filepath.Dir(b.place())
+		b.mkdir(dir)
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chmod(dir, 0o700) }()
+		before := b.snapshot()
+		if p, err := b.l.AddNow(); p != nil || CodeOf(err) != CodeUnsafe {
+			t.Fatalf("%v %v", p, err)
+		}
+		b.unchanged(before)
+	})
+}
+
+// The planted race: what is on the way changes between the look and the write. Nothing is written
+// over it, through it or beside it, and nothing of Lem's stays.
+func TestTheWayChangesMeanwhile(t *testing.T) {
+	outside := func(b *linkBox) string { return filepath.Join(b.home, "outside") }
+	swap := func(b *linkBox) {
+		dir := filepath.Dir(b.place())
+		_ = os.Rename(dir, dir+"-was")
+		b.symlink(outside(b), dir)
+	}
+	for name, c := range map[string]struct {
+		made bool // the folder is there before
+		do   func(b *linkBox)
+	}{
+		"a file comes":              {true, func(b *linkBox) { b.write(b.place(), "mine") }},
+		"a link comes":              {true, func(b *linkBox) { b.symlink(outside(b), b.place()) }},
+		"plugins becomes a link":    {true, swap},
+		"plugins comes, a link":     {false, swap},
+		"plugins comes, and is new": {false, func(b *linkBox) { b.mkdir(filepath.Dir(b.place())) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newLinkBox(t, "2.6.7")
+			b.mkdir(outside(b))
+			b.mkdir(filepath.Join(b.home, ".config/opencode"))
+			if c.made {
+				b.mkdir(filepath.Dir(b.place()))
+			}
+			p, err := b.l.Plan(Install)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var planted map[string]string
+			beforeLink = func() { c.do(b); planted = b.snapshot() }
+			defer func() { beforeLink = nil }()
+			if err := b.l.Apply(Install, p.Digest); CodeOf(err) != CodeChanged && CodeOf(err) != CodeUnsafe {
+				t.Fatalf("%v", err)
+			}
+			delete(planted, filepath.Join(b.Lib, "agent")) // the lock's, gone with it
+			b.unchanged(planted)
+		})
+	}
+	t.Run("removing, a file in its place", func(t *testing.T) {
+		b := newLinkBox(t, "2.6.7")
+		b.do(Install)
+		p, err := b.l.Plan(Remove)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeLink = func() { _ = os.Remove(b.place()); b.write(b.place(), "mine") }
+		defer func() { beforeLink = nil }()
+		if err := b.l.Apply(Remove, p.Digest); CodeOf(err) != CodeChanged {
+			t.Fatalf("%v", err)
+		}
+		if b.read(b.place()) != "mine" {
+			t.Fatal("changed")
+		}
+	})
+	t.Run("removing", func(t *testing.T) {
+		b := newLinkBox(t, "2.6.7")
+		b.mkdir(outside(b))
+		theirs := filepath.Join(outside(b), "lem-agent")
+		b.symlink(filepath.Join(b.Lib, "agent/opencode"), theirs)
+		b.do(Install)
+		p, err := b.l.Plan(Remove)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeLink = func() { swap(b) }
+		defer func() { beforeLink = nil }()
+		if err := b.l.Apply(Remove, p.Digest); err == nil {
+			t.Fatal("removed through a link")
+		}
+		if _, err := os.Lstat(theirs); err != nil {
+			t.Fatalf("what the link led to is gone: %v", err)
+		}
+	})
+}
+
+// The planted attack: a yes to one thing used for another.
+func TestAYesToALinkIsToExactlyIt(t *testing.T) {
+	b := newLinkBox(t, "2.6.7")
+	b.mkdir(filepath.Dir(b.place()))
+	p, err := b.l.Plan(Install)
+	if err != nil {
+		t.Fatal(err)
+	}
+	try := func(what string, a Action, digest string, want Code) {
+		t.Helper()
+		before := b.snapshot()
+		if err := b.l.Apply(a, digest); CodeOf(err) != want {
+			t.Fatalf("%s: %v", what, err)
+		}
+		b.unchanged(before)
+	}
+	try("no yes at all", Install, "", CodeChanged)
+	try("a made-up one", Install, strings.Repeat("a", 64), CodeChanged)
+	files := b.l.Plugin
+	b.l.Plugin = map[string][]byte{"tui.js": []byte("//")}
+	try("another plugin", Install, p.Digest, CodeChanged)
+	b.l.Plugin = files
+	_ = os.Remove(filepath.Dir(b.place()))
+	try("the folder went", Install, p.Digest, CodeChanged)
+	b.mkdir(filepath.Dir(b.place()))
+	config := b.l.ConfigDir
+	b.l.ConfigDir = filepath.Join(b.home, "other")
+	try("another place", Install, p.Digest, CodeChanged)
+	b.l.ConfigDir = config
+	if err := b.l.Apply(Install, p.Digest); err != nil {
+		t.Fatalf("the same thing as was shown: %v", err)
+	}
+	try("a yes to installing, for removing", Remove, p.Digest, CodeChanged)
+}
+
+// OpenCode is found and its version told without a run of it. Too old is refused with what to do;
+// one whose version cannot be told is not known to be.
+func TestOpenCodesVersion(t *testing.T) {
+	b := newLinkBox(t, "2.6.6")
+	if err := b.refused(CodeOldAgent); !strings.Contains(err.Error(), "OpenCode 2.6.6 is too old") || !strings.Contains(err.Error(), "2.6.7 or later") {
+		t.Fatalf("%v", err)
+	}
+	b.state(NotInstalled, "old_agent")
+	old := b.l.Programs[0]
+
+	unknown := b.opencode(filepath.Join(b.home, "own"), "unknown")
+	for _, programs := range [][]string{{unknown}, {old, unknown}, {old, b.opencode(filepath.Join(b.home, "new"), "2.10.0")}} {
+		b.l.Programs = programs
+		if p, err := b.l.AddNow(); p == nil || err != nil {
+			t.Fatalf("%v: %v %v", programs, p, err)
+		}
+		st := b.state(Installed, "")
+		if told := st.Version != ""; told == strings.Contains(st.Note, "cannot be told") || told != (st.Version == "2.10.0") {
+			t.Errorf("%v: %+v", programs, st)
+		}
+		b.l.Programs = []string{old} // gone back to since
+		b.state(Broken, WhyOld)
+		if _, err := b.l.RemoveNow(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(b.home, "ran")); err == nil {
+		t.Fatal("opencode was run")
+	}
+}
+
+// The plugin holds to a version as well, for where the installer cannot tell it.
+func TestTheFloorIsThePluginsOwn(t *testing.T) {
+	want := "const MIN_VERSION = [" + strings.ReplaceAll(links[0].min, ".", ", ") + "]"
+	if !strings.Contains(string(agentplugin.OpenCode()["tui.js"]), want) {
+		t.Fatalf("tui.js does not say %s", want)
+	}
+}
+
+// The planted attack: a program called opencode where another user can put one, in a folder on the
+// way or where a link on the way leads.
+func TestAnAgentOthersCouldHavePut(t *testing.T) {
+	for name, c := range map[string]struct {
+		plant func(b *linkBox) (program, shared string)
+		safe  bool
+	}{
+		"in one's own": {func(b *linkBox) (string, string) { return b.l.Programs[0], "" }, true},
+		"anyone writes the folder": {func(b *linkBox) (string, string) {
+			dir := filepath.Join(b.home, "npm/bin")
+			_ = os.Chmod(dir, 0o777)
+			return b.l.Programs[0], dir
+		}, false},
+		"as /tmp, with the program in it": {func(b *linkBox) (string, string) {
+			dir := filepath.Join(b.home, "npm/bin")
+			_ = os.Chmod(dir, 0o777|os.ModeSticky)
+			return b.l.Programs[0], dir
+		}, false},
+		"as /tmp, above one's own": {func(b *linkBox) (string, string) {
+			_ = os.Chmod(filepath.Join(b.home, "npm"), 0o777|os.ModeSticky)
+			return b.l.Programs[0], ""
+		}, true},
+		"anyone writes above it": {func(b *linkBox) (string, string) {
+			dir := filepath.Join(b.home, "npm")
+			_ = os.Chmod(dir, 0o777)
+			return b.l.Programs[0], dir
+		}, false},
+		"where its link leads": {func(b *linkBox) (string, string) {
+			dir := filepath.Join(b.home, "npm/lib/node_modules/@opencode/cli/bin")
+			_ = os.Chmod(dir, 0o777)
+			return b.l.Programs[0], dir
+		}, false},
+		"where the first of two links leads": {func(b *linkBox) (string, string) {
+			dir := filepath.Join(b.home, "shared")
+			b.mkdir(dir)
+			b.symlink(b.l.Programs[0], filepath.Join(dir, "opencode"))
+			_ = os.Chmod(dir, 0o777)
+			b.symlink(filepath.Join(dir, "opencode"), filepath.Join(b.home, "opencode"))
+			return filepath.Join(b.home, "opencode"), dir
+		}, false},
+		"the program itself": {func(b *linkBox) (string, string) {
+			dir := filepath.Join(b.home, "npm/lib/node_modules/@opencode/cli/bin")
+			_ = os.Chmod(filepath.Join(dir, "opencode.exe"), 0o777)
+			return b.l.Programs[0], dir
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newLinkBox(t, "2.6.7")
+			program, shared := c.plant(b)
+			b.l.Programs = []string{program}
+			if c.safe {
+				if p, err := b.l.AddNow(); p == nil || err != nil {
+					t.Fatalf("%v %v", p, err)
+				}
+				return
+			}
+			if err := b.refused(CodeUnsafe); !strings.Contains(err.Error(), shared) {
+				t.Errorf("it does not say where: %v", err)
+			}
+			// One of the user's own beside it counts.
+			b.l.Programs = append(b.l.Programs, b.opencode(filepath.Join(b.home, "mine"), "2.6.7"))
+			if p, err := b.l.AddNow(); p == nil || err != nil {
+				t.Fatalf("%v %v", p, err)
+			}
+		})
+	}
+}
+
+type infoOf struct {
+	os.FileInfo
+	mode     fs.FileMode
+	uid, gid uint32
+}
+
+func (i infoOf) Mode() fs.FileMode { return i.mode }
+func (i infoOf) Sys() any          { return &syscall.Stat_t{Uid: i.uid, Gid: i.gid} }
+
+// Who else can write a folder, by its owner, its group and its mode.
+func TestShared(t *testing.T) {
+	const nobodys = 987654 // a user and a group that are not this one's
+	me := uint32(os.Geteuid())
+	for _, c := range []struct {
+		mode     fs.FileMode
+		uid, gid uint32
+		want     bool
+	}{
+		{0o755, me, nobodys, false}, {0o755, 0, nobodys, false}, {0o775, me, 0, false},
+		{0o775, me, nobodys, true}, {0o757, me, 0, true}, {0o700, nobodys, 0, true},
+	} {
+		if got := shared(infoOf{mode: c.mode, uid: c.uid, gid: c.gid}); got != c.want {
+			t.Errorf("%o of %d, group %d: %v", c.mode, c.uid, c.gid, got)
+		}
+	}
+}
+
+// Unasked only where OpenCode is and the user has not said otherwise.
+func TestAddNowOfALink(t *testing.T) {
+	b := newLinkBox(t, "")
+	add := func(want bool) {
+		t.Helper()
+		before := b.snapshot()
+		p, err := b.l.AddNow()
+		if err != nil || (p != nil) != want {
+			t.Fatalf("%v %v, want a plan %v", p, err, want)
+		}
+		if !want {
+			b.unchanged(before)
+		}
+	}
+	add(false)
+	b.state(NoAgent, "")
+	b.mkdir(filepath.Join(b.home, ".config/opencode")) // left by one that is gone
+	add(false)
+	b.l.Programs = []string{b.opencode(filepath.Join(b.home, "npm"), "2.6.7")}
+	add(true)
+	add(false)
+	if err := os.Remove(b.place()); err != nil { // the user's own way of taking it out
+		t.Fatal(err)
+	}
+	b.state(NotInstalled, "")
+	add(false)
+	b.do(Install)
+	b.state(Installed, "")
+	b.do(Remove)
+	add(false)
+	if b.l.Place() != "" {
+		t.Fatal("a removal's record is taken for the plugin")
+	}
+	b.do(Install)
+	if b.l.Place() != b.place() {
+		t.Fatalf("%q", b.l.Place())
+	}
+}
+
+// A newer engine replaces the files alone, and nothing where the user took them or the link away.
+func TestRefreshOfALink(t *testing.T) {
+	b := newLinkBox(t, "2.6.7")
+	refresh := func(want bool) {
+		t.Helper()
+		before := b.snapshot()
+		done, err := b.l.Refresh()
+		if err != nil || done != want {
+			t.Fatalf("refreshed %v, %v", done, err)
+		}
+		if !want {
+			b.unchanged(before)
+		}
+	}
+	refresh(false)
+	b.do(Install)
+	refresh(false)
+	b.l.Plugin = map[string][]byte{"tui.js": []byte("// 2"), "new.js": []byte("//")}
+	b.state(Outdated, "")
+	refresh(true)
+	b.state(Installed, "")
+	if names, _ := filepath.Glob(filepath.Join(b.place(), "*")); len(names) != 2 {
+		t.Fatalf("the files are %v", names)
+	}
+	js := filepath.Join(b.place(), "tui.js")
+	b.write(js, "// edited")
+	b.state(Broken, WhyFiles)
+	refresh(true)
+	record := filepath.Join(b.Lib, "agent/opencode.json")
+	kept := b.read(record)
+	for _, no := range []string{"{}", strings.Replace(kept, `"link":"`, `"link":"/x`, 1), strings.Replace(kept, "lem-agent", "else", 1)} {
+		b.write(record, no)
+		b.l.Plugin["tui.js"] = append(b.l.Plugin["tui.js"], ' ')
+		refresh(false)
+	}
+	_ = os.Remove(record)
+	b.state(Broken, WhyRecord)
+	refresh(false)
+	b.do(Install)
+	_ = os.RemoveAll(filepath.Join(b.Lib, "agent/opencode"))
+	b.l.Plugin["tui.js"] = append(b.l.Plugin["tui.js"], ' ')
+	refresh(false)
+	b.do(Install)
+	b.state(Installed, "")
+}
+
+// One agent's plugin is nothing to another's: what a Lem that knows Claude Code alone reads and
+// removes is as it would be without OpenCode.
+func TestTheAgentsAreApart(t *testing.T) {
+	b := newLinkBox(t, "2.6.7")
+	b.write(b.file(), "{}")
+	b.box.do(Install)
+	before := b.snapshot()
+	b.do(Install)
+	b.box.state(Installed, "")
+	if _, err := b.l.RemoveNow(); err != nil {
+		t.Fatal(err)
+	}
+	b.unchanged(before)
+	b.do(Install)
+	if _, err := b.RemoveNow(); err != nil {
+		t.Fatal(err)
+	}
+	b.state(Installed, "")
+}
+
+func TestWhereOpenCodesPluginsAre(t *testing.T) {
+	for want, env := range map[string]map[string]string{
+		"/h/.config/opencode": {"OPENCODE_CONFIG_DIR": "rel", "XDG_CONFIG_HOME": "rel"},
+		"/x/opencode":         {"XDG_CONFIG_HOME": "/x"},
+		"/own":                {"XDG_CONFIG_HOME": "/x", "OPENCODE_CONFIG_DIR": "/own"},
+	} {
+		if got := Of("/h/lib", "/h", env).Find(OpenCode).(*Link).ConfigDir; got != want {
+			t.Errorf("%v: %s, want %s", env, got, want)
+		}
+	}
+	a := Of("/h/lib", "/h", nil)
+	if a.Find("pi") != nil || a.Find("") != nil || a.Find(ClaudeCode) == nil {
+		t.Fatal("found by another name")
+	}
+}

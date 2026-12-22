@@ -179,9 +179,9 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		}
 	}
 	// Only once the machine is enrolled and Lem runs: an install that stops short of that,
-	// declined, failed or waiting on a step, leaves Claude's settings as they were.
+	// declined, failed or waiting on a step, leaves the agents as they were.
 	if !opt.NoPlugin {
-		in.addAgentPlugin()
+		in.addAgentPlugins()
 	}
 	if !off {
 		if err := s.retireTmux(v, false); err != nil {

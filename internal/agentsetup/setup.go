@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// Package agentsetup puts Lem's plugin into the user's Claude Code, and takes it out again.
+// Package agentsetup puts Lem's plugin into the user's coding agents, and takes it out again.
 //
-// It is two things: the plugin's files in Lem's own folder, and two entries in Claude's
-// settings, one naming that folder as a marketplace and one switching the plugin on. Nothing
-// else of Claude's is touched, its program and sign-in least of all.
+// It is two things for each: the plugin's files in Lem's own folder (store), and what makes the
+// agent load them. For Claude Code (Setup) that is two entries in its settings, one naming that
+// folder as a marketplace and one switching the plugin on; for an agent that loads what stands
+// in a folder of its own (Link), one link there. Nothing else of an agent's is touched, its
+// program and sign-in least of all, and none of its programs is run.
 //
 // Nothing is written without a yes to exactly what will be: a Plan says it, and Apply takes
 // the plan's digest back, works the plan out again and refuses when anything in it is no
 // longer so. The yes is remembered in a record beside the files, with what was added, so that
 // a newer engine may replace the files and a removal undoes that much and no more. Installing
-// Lem where Claude Code is (AddNow) is such a yes, unless the user has taken the plugin out.
+// Lem where the agent is (AddNow) is such a yes, unless the user has taken the plugin out.
 package agentsetup
 
 import (
@@ -20,15 +22,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"reflect"
-	"sort"
-
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -40,12 +37,6 @@ const (
 	keyMarketsAlias = "additionalMarketplaces"
 	keyPlugins      = "enabledPlugins"
 
-	agentDir   = "agent"
-	claudeDir  = "agent/claude"
-	recordFile = "agent/claude.json"
-	// That the user took the plugin out: installing Lem again does not bring it back.
-	removedFile = "agent/claude.removed"
-
 	recordSchema = 1
 )
 
@@ -53,6 +44,7 @@ type State string
 
 const (
 	NoClaude     State = "no_claude"
+	NoAgent      State = "no_agent" // the same of any other
 	NotInstalled State = "not_installed"
 	Installed    State = "installed"
 	Outdated     State = "outdated" // the files are another engine's
@@ -65,6 +57,8 @@ const (
 	WhyOff      = "off"      // switched off in Claude
 	WhyFiles    = "files"    // the plugin's files are not as Lem wrote them
 	WhyRecord   = "record"   // Lem does not know that it was agreed to
+	WhyFolder   = "folder"   // the agent's folder for plugins cannot be used
+	WhyOld      = "old"      // the agent is too old for it
 )
 
 type Code string
@@ -74,6 +68,9 @@ const (
 	CodeBusy            Code = "busy"
 	CodeNoClaude        Code = "no_claude"
 	CodeOldClaude       Code = "old_claude"
+	CodeNoAgent         Code = "no_agent"
+	CodeOldAgent        Code = "old_agent"
+	CodeUnsafe          Code = "unsafe" // a folder on the way is another user's to write, or a link
 	CodeNotInstalled    Code = "not_installed"
 	CodeSettingsInvalid Code = "settings_invalid"
 	CodeSettingsUnsafe  Code = "settings_unsafe"
@@ -110,10 +107,11 @@ func CodeOf(err error) Code {
 // ErrChanged refuses a yes to something other than what would be done.
 var ErrChanged = fail(CodeChanged, "this is no longer what would be changed", nil)
 
+// Setup is Claude Code's.
 type Setup struct {
 	Lib       string   // Lem's own folder, the installer's
 	ConfigDir string   // Claude's: ~/.claude, or what CLAUDE_CONFIG_DIR names
-	Programs  []string // where claude may be (Programs)
+	Programs  []string // where claude may be
 	Plugin    fs.FS    // the plugin this engine has, its marketplace.json's folder at the root
 }
 
@@ -138,27 +136,32 @@ type File struct {
 	SHA256 string `json:"sha256"`
 }
 
-// Plan is everything an action would change. It holds nothing else of the user's settings.
+// Plan is everything an action would change: Claude Code's settings, or another agent's link. It
+// holds nothing else of the user's settings.
 type Plan struct {
 	Action   Action   `json:"action"`
-	Settings string   `json:"settings"`         // the file
-	Target   string   `json:"target,omitempty"` // where it leads, when it is a link
+	Settings string   `json:"settings,omitempty"` // the file
+	Target   string   `json:"target,omitempty"`   // where it leads, when it is a link
 	Creates  bool     `json:"creates,omitempty"`
 	Deletes  bool     `json:"deletes,omitempty"`
-	Changes  []Change `json:"changes"`
-	Folder   string   `json:"folder"` // the plugin's: written whole, or removed
+	Changes  []Change `json:"changes,omitzero"`
+	Link     string   `json:"link,omitempty"` // made, or removed: it leads to Folder
+	Folder   string   `json:"folder"`         // the plugin's: written whole, or removed
 	Files    []File   `json:"files"`
 	Digest   string   `json:"digest"`
 
 	at     *settings
 	after  []byte // nil: the file goes
 	record *record
+	linked *linkRecord
 }
 
 type Status struct {
-	State  State  `json:"state"`
-	Why    string `json:"why,omitempty"`
-	Claude string `json:"claude,omitempty"` // its version, when it can be told
+	State   State  `json:"state"`
+	Why     string `json:"why,omitempty"`
+	Version string `json:"version,omitempty"` // the agent's, when it can be told
+	// What there is to say of it to the person at the machine.
+	Note string `json:"-"`
 }
 
 type record struct {
@@ -180,7 +183,24 @@ type source struct {
 	} `json:"source"`
 }
 
-func (s *Setup) folder() string { return filepath.Join(s.Lib, filepath.FromSlash(claudeDir)) }
+func (s *Setup) ID() string   { return ClaudeCode }
+func (s *Setup) Name() string { return "Claude Code" }
+
+// The first Claude Code that loads a plugin of this kind.
+const minClaude = "2.1.336"
+
+func (s *Setup) find() program { return find(s.Programs, minClaude, "@anthropic-ai/claude-code") }
+
+func (s *Setup) Here() bool { return s.here(s.find()) }
+
+func (s *Setup) here(c program) bool {
+	_, err := os.Stat(s.ConfigDir)
+	return err == nil || c.found
+}
+
+func (s *Setup) store() store { return store{s.Lib, "claude"} }
+
+func (s *Setup) folder() string { return s.store().folder() }
 
 func (s *Setup) market() source {
 	var m source
@@ -197,31 +217,6 @@ func digest(v any) string {
 func shaOf(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
-}
-
-// tree lists fsys, and refuses anything in it but files and folders.
-func tree(fsys fs.FS, root string) ([]File, error) {
-	files := []File{}
-	err := fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		if !d.Type().IsRegular() {
-			return fmt.Errorf("%s is not a regular file", p)
-		}
-		b, err := fs.ReadFile(fsys, p)
-		if err != nil {
-			return err
-		}
-		name := p
-		if root != "." {
-			name = p[len(root)+1:]
-		}
-		files = append(files, File{Name: name, Size: len(b), SHA256: shaOf(b)})
-		return nil
-	})
-	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
-	return files, err
 }
 
 // found is what there is now.
@@ -255,27 +250,13 @@ func strictly(b []byte, v any) bool {
 
 func (f *found) on() bool { return string(f.enabled) == "true" }
 
-// The root keeps every path below inside Lem's folder, whatever links are in it.
-func (s *Setup) open() (*os.Root, error) {
-	r, err := os.OpenRoot(s.Lib)
-	if err != nil {
-		return nil, fail(CodeFailed, "Lem is not installed in "+s.Lib, err)
-	}
-	return r, nil
-}
-
 func (s *Setup) look(r *os.Root) *found {
 	f := &found{}
-	if b, err := r.ReadFile(recordFile); err == nil {
-		rec := &record{}
-		if strictly(b, rec) && rec.Schema == recordSchema && filepath.IsAbs(rec.Settings) {
-			f.rec = rec
-		}
+	if rec := (record{}); s.store().readRecord(r, &rec) && rec.Schema == recordSchema && filepath.IsAbs(rec.Settings) {
+		f.rec = &rec
 	}
-	if f.files, f.filesErr = tree(r.FS(), claudeDir); errors.Is(f.filesErr, fs.ErrNotExist) {
-		f.files, f.filesErr = nil, nil
-	}
-	name := filepath.Join(s.ConfigDir, "settings.json")
+	f.files, f.filesErr = s.store().files(r)
+	name := s.SettingsFile()
 	if f.rec != nil {
 		name = f.rec.Settings // where it was agreed to, whatever this process's own setting
 	}
@@ -319,9 +300,9 @@ func (f *found) body() []byte {
 
 func (s *Setup) Look() (Status, error) {
 	st := Status{}
-	c := findClaude(s.Programs)
-	st.Claude = c.version
-	r, err := s.open()
+	c := s.find()
+	st.Version = c.version
+	r, err := s.store().open()
 	if err != nil {
 		return st, err
 	}
@@ -331,9 +312,9 @@ func (s *Setup) Look() (Status, error) {
 	return st, nil
 }
 
-func (s *Setup) judge(f *found, c claude) (State, string) {
+func (s *Setup) judge(f *found, c program) (State, string) {
 	absent := NotInstalled
-	if _, err := os.Stat(s.ConfigDir); err != nil && !c.found {
+	if !s.here(c) {
 		absent = NoClaude
 	}
 	if f.setErr != nil {
@@ -363,7 +344,7 @@ func (s *Setup) judge(f *found, c claude) (State, string) {
 
 // Plan says what an action would change, and changes nothing.
 func (s *Setup) Plan(a Action) (*Plan, error) {
-	r, err := s.open()
+	r, err := s.store().open()
 	if err != nil {
 		return nil, err
 	}
@@ -454,8 +435,8 @@ func values(b []byte) (m map[string]any, ok bool) {
 }
 
 func (s *Setup) planInstall(f *found) (*Plan, error) {
-	c := findClaude(s.Programs)
-	if _, err := os.Stat(s.ConfigDir); err != nil && !c.found {
+	c := s.find()
+	if !s.here(c) {
 		return nil, fail(CodeNoClaude, "Claude Code was not found", nil)
 	}
 	if c.old {
@@ -555,7 +536,7 @@ func (s *Setup) planRemove(f *found) (*Plan, error) {
 // Apply does what Plan said, for the digest it gave and nothing else. A removal is remembered,
 // so that installing Lem again leaves the plugin out; adding it again forgets that.
 func (s *Setup) Apply(a Action, agreed string) error {
-	return s.locked(func(r *os.Root) error {
+	return s.store().locked(func(r *os.Root) error {
 		p, err := s.plan(r, a)
 		if err != nil {
 			return err
@@ -567,21 +548,10 @@ func (s *Setup) Apply(a Action, agreed string) error {
 			return err
 		}
 		if a == Install {
-			return forget(r)
+			return s.store().forget(r)
 		}
-		if err := put(r, removedFile, nil); err != nil {
-			return fail(CodeFailed, "Lem's record cannot be written", err)
-		}
-		return nil
+		return s.store().tookOut(r)
 	})
-}
-
-// forget drops the record that the user took the plugin out.
-func forget(r *os.Root) error {
-	if err := r.Remove(removedFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fail(CodeFailed, "Lem's record cannot be removed", err)
-	}
-	return nil
 }
 
 // AddNow adds the plugin for someone installing Lem on a machine with Claude Code, for whom
@@ -593,12 +563,12 @@ func forget(r *os.Root) error {
 // done.
 func (s *Setup) AddNow() (*Plan, error) {
 	var p *Plan
-	err := s.locked(func(r *os.Root) error {
-		if _, err := r.Lstat(removedFile); err == nil {
+	err := s.store().locked(func(r *os.Root) error {
+		if s.store().wasTakenOut(r) {
 			return nil
 		}
-		c := findClaude(s.Programs)
-		if _, err := os.Stat(s.ConfigDir); err != nil && !c.found {
+		c := s.find()
+		if !s.here(c) {
 			return nil
 		}
 		f := s.look(r)
@@ -625,55 +595,57 @@ func (s *Setup) AddNow() (*Plan, error) {
 // earlier removal included.
 func (s *Setup) RemoveNow() (*Plan, error) {
 	var p *Plan
-	err := s.locked(func(r *os.Root) (err error) {
+	err := s.store().locked(func(r *os.Root) (err error) {
 		if p, err = s.plan(r, Remove); err != nil {
 			return err
 		}
 		if err = s.apply(r, p); err != nil {
 			return err
 		}
-		return forget(r)
+		return s.store().forget(r)
 	})
 	return p, err
 }
 
-// SettingsFile is the file of Claude's that a removal would change, and empty when nothing of
-// the plugin is in Lem's own folder, as it is from the yes on: a removal's record is not.
-func (s *Setup) SettingsFile() string {
-	r, err := s.open()
+// Place is the file of Claude's that a removal would change, and empty when nothing of the
+// plugin is in Lem's own folder, as it is from the yes on: a removal's record is not.
+func (s *Setup) Place() string {
+	r, err := s.store().open()
 	if err != nil {
 		return ""
 	}
 	defer r.Close()
-	_, rerr := r.Lstat(recordFile)
-	if _, err := r.Lstat(claudeDir); err != nil && rerr != nil {
+	if !s.store().there(r) {
 		return ""
 	}
 	if f := s.look(r); f.rec != nil {
 		return f.rec.Settings
 	}
-	return filepath.Join(s.ConfigDir, "settings.json")
+	return s.SettingsFile()
 }
+
+// SettingsFile is Claude's as this process's own setting has it.
+func (s *Setup) SettingsFile() string { return filepath.Join(s.ConfigDir, "settings.json") }
 
 // RemoveFiles removes Lem's own part and leaves Claude's settings, for an uninstall that could
 // not change them or found nothing in them to change.
 func (s *Setup) RemoveFiles() error {
-	return s.locked(func(r *os.Root) error {
+	return s.store().locked(func(r *os.Root) error {
 		if err := s.clear(r, false); err != nil {
 			return err
 		}
-		return forget(r)
+		return s.store().forget(r)
 	})
 }
 
 // Refresh replaces the plugin's files with this engine's where the user agreed to the plugin
 // and it is still on in their settings, which are not written. It never installs.
 func (s *Setup) Refresh() (bool, error) {
-	if _, err := os.Lstat(filepath.Join(s.Lib, filepath.FromSlash(recordFile))); err != nil {
-		return false, nil // never agreed to: not even the lock's folder is made
+	if !s.store().agreed() {
+		return false, nil
 	}
 	done := false
-	err := s.locked(func(r *os.Root) error {
+	err := s.store().locked(func(r *os.Root) error {
 		f := s.look(r)
 		if f.rec == nil || f.setErr != nil || !f.ours(s) || !f.on() {
 			return nil
@@ -694,31 +666,9 @@ func (s *Setup) Refresh() (bool, error) {
 		if err := s.writeFiles(r, want); err != nil {
 			return err
 		}
-		return writeRecord(r, &rec)
+		return s.store().writeRecord(r, &rec)
 	})
 	return done && err == nil, err
-}
-
-func (s *Setup) locked(do func(*os.Root) error) error {
-	r, err := s.open()
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-	if err := r.MkdirAll(agentDir, 0o700); err != nil {
-		return fail(CodeFailed, "Lem's folder cannot be written", err)
-	}
-	d, err := r.Open(agentDir)
-	if err != nil {
-		return fail(CodeFailed, "Lem's folder cannot be read", err)
-	}
-	defer d.Close()
-	if err := unix.Flock(int(d.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return fail(CodeBusy, "another change to it is under way", err)
-	}
-	err = do(r)
-	_ = r.Remove(agentDir) // only when nothing is in it
-	return err
 }
 
 // apply leaves either everything or, when a step fails, a state a removal clears: the record
@@ -733,20 +683,20 @@ func (s *Setup) apply(r *os.Root, p *Plan) error {
 		}
 		return s.clear(r, p.Deletes)
 	}
-	old, _ := r.ReadFile(recordFile)
+	old := s.store().hasRecord(r)
 	if p.record.MadeDir {
 		if err := os.Mkdir(filepath.Dir(p.at.path), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return fail(CodeSettingsUnsafe, "Claude's folder cannot be made", err)
 		}
 	}
-	err := writeRecord(r, p.record)
+	err := s.store().writeRecord(r, p.record)
 	if err == nil {
 		err = s.writeFiles(r, p.Files)
 	}
 	if err == nil && changed {
 		err = p.at.replace(p.after)
 	}
-	if err != nil && old == nil {
+	if err != nil && !old {
 		if cerr := s.clear(r, p.record.MadeDir); cerr != nil {
 			return errors.Join(err, cerr)
 		}
@@ -755,87 +705,17 @@ func (s *Setup) apply(r *os.Root, p *Plan) error {
 }
 
 func (s *Setup) clear(r *os.Root, dir bool) error {
-	b, _ := r.ReadFile(recordFile)
-	if err := r.RemoveAll(claudeDir); err != nil {
-		return fail(CodeFailed, s.folder()+" cannot be removed", err)
-	}
-	if err := r.Remove(recordFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fail(CodeFailed, "Lem's record cannot be removed", err)
-	}
 	var rec record
-	if dir && strictly(b, &rec) && rec.MadeDir {
+	known := s.store().readRecord(r, &rec)
+	if err := s.store().clear(r); err != nil {
+		return err
+	}
+	if dir && known && rec.MadeDir {
 		_ = os.Remove(filepath.Dir(rec.Settings)) // only when nothing is in it
 	}
 	return nil
 }
 
-func put(r *os.Root, name string, b []byte) error {
-	tmp := path.Join(path.Dir(name), ".lem-tmp")
-	if err := r.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	f, err := r.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(b)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = r.Rename(tmp, name)
-	}
-	if err != nil {
-		_ = r.Remove(tmp)
-	}
-	return err
-}
-
-func writeRecord(r *os.Root, rec *record) error {
-	b, _ := json.Marshal(rec)
-	if err := put(r, recordFile, append(b, '\n')); err != nil {
-		return fail(CodeFailed, "Lem's record cannot be written", err)
-	}
-	return nil
-}
-
-// writeFiles makes the plugin's folder exactly this engine's files. Each is replaced whole and
-// what is no longer part of it goes last, so a session that starts meanwhile finds a plugin.
 func (s *Setup) writeFiles(r *os.Root, files []File) error {
-	bad := func(err error) error { return fail(CodeFailed, s.folder()+" cannot be written", err) }
-	if have, err := tree(r.FS(), claudeDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		// Something in it is not a file or folder, so not Lem's: made anew.
-		if err := r.RemoveAll(claudeDir); err != nil {
-			return bad(err)
-		}
-	} else if err == nil {
-		keep := map[string]bool{}
-		for _, f := range files {
-			keep[f.Name] = true
-		}
-		defer func() {
-			for _, f := range have {
-				if !keep[f.Name] {
-					_ = r.Remove(path.Join(claudeDir, f.Name))
-				}
-			}
-		}()
-	}
-	for _, f := range files {
-		b, err := fs.ReadFile(s.Plugin, f.Name)
-		if err != nil {
-			return bad(err)
-		}
-		name := path.Join(claudeDir, f.Name)
-		if err := r.MkdirAll(path.Dir(name), 0o700); err != nil {
-			return bad(err)
-		}
-		if err := put(r, name, b); err != nil {
-			return bad(err)
-		}
-	}
-	return nil
+	return s.store().writeFiles(r, files, func(name string) ([]byte, error) { return fs.ReadFile(s.Plugin, name) })
 }

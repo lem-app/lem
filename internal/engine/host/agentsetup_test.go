@@ -19,14 +19,14 @@ var offersSetup sync.Map // *fakeResources → true
 
 func (r *fakeResources) HasAgentSetup() bool { _, ok := offersSetup.Load(r); return ok }
 
-func (r *fakeResources) AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, do, digest string) ([]byte, error) {
+func (r *fakeResources) AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, agent, do, digest string) ([]byte, error) {
 	r.mu.Lock()
 	r.opens = append(r.opens, openCall{ref: ref, kind: "agent-setup"})
 	r.mu.Unlock()
 	if _, live := l.Grant(); !live || do == "gone" {
 		return nil, resource.NotFound()
 	}
-	return []byte(fmt.Sprintf(`{"state":"not_installed","claude":"%s %s %s"}`, do, digest, strings.Repeat("x", 40000))), nil
+	return []byte(fmt.Sprintf(`{"state":"not_installed","claude":"%s %s %s %s"}`, agent, do, digest, strings.Repeat("x", 40000))), nil
 }
 
 func setupSYN(res, more string) string {
@@ -56,27 +56,33 @@ func TestAgentSetupStream(t *testing.T) {
 	if !offers(3) {
 		t.Fatal("not offered to the owner")
 	}
-	if _, reset := b.open(5, setupSYN(trmA, `,"do":"install","digest":"d1"`)); reset != nil {
-		t.Fatalf("%+v", reset)
-	}
-	var doc strings.Builder
-	for {
-		f := b.nextOn(5)
-		doc.Write(f.Payload)
-		if f.IsFIN() {
-			break
+	for id, c := range map[uint32][2]string{
+		5: {`,"do":"install","digest":"d1"`, `"claude-code install d1 `},
+		7: {`,"agent":"opencode","do":"install","digest":"d1"`, `"opencode install d1 `},
+	} {
+		if _, reset := b.open(id, setupSYN(trmA, c[0])); reset != nil {
+			t.Fatalf("%+v", reset)
+		}
+		var doc strings.Builder
+		for {
+			f := b.nextOn(id)
+			doc.Write(f.Payload)
+			if f.IsFIN() {
+				break
+			}
+		}
+		if !strings.Contains(doc.String(), c[1]) || !json.Valid([]byte(doc.String())) {
+			t.Fatalf("%.80s", doc.String())
 		}
 	}
-	if !strings.Contains(doc.String(), `"install d1 `) || !json.Valid([]byte(doc.String())) {
-		t.Fatalf("%.80s", doc.String())
-	}
-	if _, reset := b.open(7, setupSYN(trmA, `,"do":"gone"`)); reset == nil || reset.Code != "not_found" {
+	if _, reset := b.open(9, setupSYN(trmA, `,"do":"gone"`)); reset == nil || reset.Code != "not_found" {
 		t.Fatalf("%+v", reset)
 	}
 	before := h.res.openCount()
 	for i, more := range []string{``, `,"do":""`, `,"do":1`, `,"do":"state","digest":""`, `,"do":"state","digest":null`,
-		`,"do":"state","mode":"control"`, `,"do":"state","force":true`, `,"do":"state","do":"install"`} {
-		if _, reset := b.open(uint32(9+2*i), setupSYN(trmA, more)); reset == nil {
+		`,"do":"state","mode":"control"`, `,"do":"state","force":true`, `,"do":"state","do":"install"`,
+		`,"do":"state","agent":""`, `,"do":"state","agent":null`, `,"do":"state","agent":["opencode"]`} {
+		if _, reset := b.open(uint32(11+2*i), setupSYN(trmA, more)); reset == nil {
 			t.Fatalf("taken: %s", more)
 		}
 	}

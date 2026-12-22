@@ -48,7 +48,7 @@ func claudeCode(t *testing.T, m *installtest.Machine, version string) {
 
 func withPlugin(m *installtest.Machine) *install.Installer {
 	in := m.Installer()
-	in.Plugin = pluginSetup(m)
+	in.Agents.Claude = pluginSetup(m)
 	return in
 }
 
@@ -85,7 +85,7 @@ func TestInstallAddsThePluginWhereClaudeIs(t *testing.T) {
 		"added Lem's plugin to Claude Code; in " + file + ":\n",
 		`  extraKnownMarketplaces: {"lem": {"source":{"source":"directory","path":"` + lib(m, "agent/claude") + `"}}}` + "\n",
 		`  enabledPlugins: {"lem-agent@lem": true}` + "\n",
-		"to take it out: lem plugin remove\n",
+		"to take it out: lem plugin remove claude-code\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("not said: %q\n%s", want, out)
@@ -235,6 +235,141 @@ func TestInstallKeepsARemovedPluginOut(t *testing.T) {
 	}
 	if done, err := pluginSetup(m).Refresh(); done || err != nil || m.Read(".claude/settings.json") != theirs {
 		t.Fatalf("an update added it: %v %v", done, err)
+	}
+}
+
+// openCode puts the program where its own installer does, or npm for a version that can be told.
+func openCode(t *testing.T, m *installtest.Machine, version string) {
+	t.Helper()
+	bin := filepath.Join(m.Home, ".opencode/bin/opencode")
+	if version != "" {
+		pkg := filepath.Join(m.Home, ".npm-global/lib/node_modules/@opencode/cli")
+		plant(t, filepath.Join(pkg, "package.json"), `{"name":"@opencode/cli","version":"`+version+`"}`)
+		link := filepath.Join(m.Home, ".npm-global/bin/opencode")
+		bin = filepath.Join(pkg, "bin/opencode.exe")
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(bin, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plant(t, bin, "#!/bin/sh\n")
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func openCodeLink(m *installtest.Machine) string {
+	return filepath.Join(m.Home, ".config/opencode/plugins/lem-agent")
+}
+
+// withAgents is an installer that finds what is in the machine's home, and what PATH names not.
+func withAgents(m *installtest.Machine) *install.Installer {
+	in := m.Installer()
+	in.Agents = agentsetup.Of(m.L.Lib(), m.Home, nil)
+	return in
+}
+
+// Each agent there gets its own plugin and its own words, and an uninstall takes out each.
+func TestInstallAddsThePluginToEachAgent(t *testing.T) {
+	for _, claude := range []bool{false, true} {
+		m := installtest.NewMachine(t)
+		openCode(t, m, "")
+		plant(t, filepath.Join(m.Home, ".config/opencode/opencode.json"), "{ // theirs\n}")
+		if claude {
+			claudeCode(t, m, "2.1.400")
+		}
+		if err := withAgents(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+			t.Fatalf("%v\n%s", err, m.Lines())
+		}
+		link := openCodeLink(m)
+		if !strings.Contains(m.Lines(), "added Lem's plugin to OpenCode: "+link+" links to "+lib(m, "agent/opencode")+"\nto take it out: lem plugin remove opencode\n") {
+			t.Errorf("not said:\n%s", m.Lines())
+		}
+		if to, err := os.Readlink(link); err != nil || to != lib(m, "agent/opencode") {
+			t.Fatalf("%q %v", to, err)
+		}
+		if strings.Contains(m.Lines(), "to Claude Code") != claude {
+			t.Errorf("claude %v:\n%s", claude, m.Lines())
+		}
+		m.Out.Reset()
+		if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+			t.Fatalf("%v\n%s", err, m.Lines())
+		}
+		if !strings.Contains(m.Lines(), "It also takes Lem's plugin out of OpenCode, "+link+".") || !strings.Contains(m.Lines(), "removed Lem's plugin from OpenCode ("+link+")") {
+			t.Errorf("uninstall:\n%s", m.Lines())
+		}
+		if _, err := os.Lstat(filepath.Dir(link)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the folder Lem made is still there: %v", err)
+		}
+		if m.Read(".config/opencode/opencode.json") != "{ // theirs\n}" || claude && m.Read(".claude/settings.json") != theirs {
+			t.Error("the user's settings were changed")
+		}
+		if _, err := os.Lstat(m.L.Lib()); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still there: %v", m.L.Lib(), err)
+		}
+	}
+}
+
+// Why one agent cannot have it is said, and stops neither the other nor the install.
+func TestInstallSaysWhyAnAgentHasNoPlugin(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		m := installtest.NewMachine(t)
+		claudeCode(t, m, "2.1.400")
+		link := openCodeLink(m)
+		why := "note: Lem's plugin was not added to OpenCode: " + link + " is there already and is not Lem's, so Lem leaves it alone: move it away, then run lem plugin add opencode.\n"
+		if old {
+			openCode(t, m, "2.6.6")
+			why = "note: Lem's plugin was not added to OpenCode: OpenCode 2.6.6 is too old for it, and 2.6.7 or later is needed: update OpenCode, then run lem plugin add opencode.\n"
+		} else {
+			openCode(t, m, "2.6.7")
+			plant(t, link, "theirs")
+		}
+		if err := withAgents(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+			t.Fatalf("%v\n%s", err, m.Lines())
+		}
+		if !strings.Contains(m.Lines(), why) || !strings.Contains(m.Lines(), "added Lem's plugin to Claude Code") {
+			t.Errorf("old %v:\n%s", old, m.Lines())
+		}
+		if _, err := os.Lstat(lib(m, "agent/opencode")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("old %v: %v", old, err)
+		}
+		if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil || strings.Contains(m.Lines(), "from OpenCode") {
+			t.Fatalf("%v\n%s", err, m.Lines())
+		}
+		if !old && m.Read(".config/opencode/plugins/lem-agent") != "theirs" {
+			t.Error("the user's file was changed")
+		}
+	}
+}
+
+// A link that cannot be taken out is said, with where it is, and stops no uninstall.
+func TestUninstallSaysWhatItLeaves(t *testing.T) {
+	m := installtest.NewMachine(t)
+	openCode(t, m, "")
+	if err := withAgents(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	link := openCodeLink(m)
+	moved := filepath.Join(m.Home, "dotfiles")
+	if err := os.Rename(filepath.Dir(link), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, filepath.Dir(link)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if !strings.Contains(m.Lines(), "note: Lem's plugin was not taken out of OpenCode: ") || !strings.Contains(m.Lines(), "Remove the link "+link+" if it is there.") {
+		t.Errorf("%s", m.Lines())
+	}
+	if _, err := os.Readlink(filepath.Join(moved, "lem-agent")); err != nil {
+		t.Errorf("removed through the link: %v", err)
+	}
+	if _, err := os.Lstat(m.L.Lib()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s is still there: %v", m.L.Lib(), err)
 	}
 }
 

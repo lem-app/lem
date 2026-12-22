@@ -63,9 +63,9 @@ type Config struct {
 	EngineVersion func() string
 	Update        func(ctx context.Context, version string) error
 
-	// What puts the agent view's plugin into the user's Claude Code (agentsetup.go), and reads what
-	// that calls its sessions (sessions.go). Unset: nothing does.
-	AgentSetup *agentsetup.Setup
+	// What puts the agent view's plugin into the user's coding agents (agentsetup.go), says which of
+	// them there are, and reads what Claude Code calls its sessions (sessions.go). None: nothing does.
+	AgentSetup agentsetup.Agents
 
 	ReconcileInterval time.Duration
 	Debounce          time.Duration
