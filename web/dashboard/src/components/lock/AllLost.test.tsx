@@ -45,11 +45,11 @@ describe('every passkey lost', () => {
   it('names the two commands, and offers nothing but to copy them and go back', async () => {
     const { lock, onBack } = await show({ m_1: at('locked') }, { m_1: 'studio' });
     expect(screen.getByText('lem lock status')).toBeTruthy();
-    expect(screen.getByText('lem unlock')).toBeTruthy();
+    expect(screen.getByText('lem lock off')).toBeTruthy();
     const buttons = screen.getAllByRole('button');
     expect(buttons.map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
       'Copy lem lock status',
-      'Copy lem unlock',
+      'Copy lem lock off',
       'Back',
     ]);
     expect(screen.queryAllByRole('link')).toHaveLength(0);
@@ -72,7 +72,7 @@ describe('every passkey lost', () => {
   it('says what taking Lock off lets in before it gives the command', async () => {
     await show({});
     const cost = screen.getByText(/Until it is on again, any browser signed in to your account gets in\./);
-    const command = screen.getByText('lem unlock');
+    const command = screen.getByText('lem lock off');
     expect(cost.compareDocumentPosition(command) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -98,7 +98,7 @@ describe('every passkey lost', () => {
     cleanup();
     await show({ m_1: at('unlocked'), m_2: at('offline') }, names, true);
     expect(says()).toBe(
-      'You can turn on Lock again now. Every machine that is not off yet still needs lem unlock.',
+      'You can turn on Lock again now. Every machine that is not off yet still needs lem lock off.',
     );
     cleanup();
     await show({ m_1: at('unlocked'), m_2: at('unlocked') }, names, true);

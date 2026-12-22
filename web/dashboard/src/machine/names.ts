@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The names of an account's machines, terminals, apps and workspaces, kept where the control plane
-// cannot read them. A machine seals its own names under a key made from its secret. The browsers
+// The names of an account's machines, terminals, apps and workspaces, which the control plane is
+// given sealed. A machine seals its own names under a key made from its secret. The browsers
 // seal two documents under the account key: `names` (what each machine is called, and the key that
 // opens its names) and `workspace` (the layout). The control plane stores the account key wrapped
 // once per machine, so any one machine that answers gives a new browser everything. Each byte
@@ -131,6 +131,21 @@ export async function nameKeyBytes(a: Account, m: HeldMachine): Promise<Uint8Arr
 // A page only opens names: the machine seals them. 'encrypt' is for the tests, which play one.
 export function nameKey(raw: Uint8Array, use: 'decrypt' | 'encrypt' = 'decrypt'): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', exact(raw, KEY, 'name key'), 'AES-GCM', false, [use]);
+}
+
+// As a browser keeps it: nothing can export it, and it opens names and nothing else.
+export interface HeldNameKey extends MachineRef {
+  key: CryptoKey;
+}
+
+export async function nameKeyOf(a: Account, m: HeldMachine): Promise<HeldNameKey> {
+  const { machineId, keyVersion, epoch } = m;
+  const raw = await nameKeyBytes(a, m);
+  try {
+    return { machineId, keyVersion, epoch, key: await nameKey(raw) };
+  } finally {
+    raw.fill(0);
+  }
 }
 
 // The resource is bound in, so the control plane cannot show one name as another's.

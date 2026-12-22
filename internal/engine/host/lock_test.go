@@ -1075,7 +1075,7 @@ func TestALostAnswerToLockStart(t *testing.T) {
 	}
 	r.operate(o, shown)
 	if rep := r.ask(0, nil); rep.State != "off" {
-		t.Errorf("brought again after lem unlock, it turned Lock on: %+v", rep)
+		t.Errorf("brought again after lem lock off, it turned Lock on: %+v", rep)
 	}
 }
 

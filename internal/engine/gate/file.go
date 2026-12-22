@@ -257,7 +257,7 @@ func write(d *devstate.Dir, c content) error {
 
 func mark(d *devstate.Dir) error { return d.WriteFile(markerFile, []byte("1\n")) }
 
-// One writer at a time: lem unlock runs beside the engine.
+// One writer at a time: lem lock off runs beside the engine.
 func guarded(d *devstate.Dir, f func() error) error {
 	g, err := os.OpenFile(d.Path()+"/"+guardFile, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {

@@ -23,8 +23,9 @@ import {
   tab,
   typeIn,
   uniq,
+  unnamed,
 } from '../lib/lem.ts';
-import { damageLock, lockOf, lockStatus, unlockAt } from '../lib/lock.ts';
+import { damageLock, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
 import { Device } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
@@ -220,7 +221,7 @@ function keyCode(pub: string): string {
   return [0, 4, 8, 12, 16].map((at) => [0, 1, 2, 3].map((n) => letter(at + n)).join('')).join('-');
 }
 
-test('lem lock status says that Lock is off, with the key browsers know the machine by; lem unlock then changes nothing', async ({
+test('lem lock status says that Lock is off, with the key browsers know the machine by; lem lock off then changes nothing', async ({
   page,
 }) => {
   await signIn(page);
@@ -236,21 +237,21 @@ test('lem lock status says that Lock is off, with the key browsers know the mach
     expect(s.code).toBe(0);
   }
   const before = await lockStatus('a');
-  const u = await unlockAt('a');
+  const u = await lockOffAt('a');
   expect(u.text).toContain('Lock is not on for this machine. Nothing changed.');
   expect(u.code).toBe(0);
-  expect(await lockStatus('a'), 'after a lem unlock with nothing to unlock').toEqual(before);
+  expect(await lockStatus('a'), 'after lem lock off where Lock was off already').toEqual(before);
 });
 
 // The attack: whoever can damage the file hopes that a machine that cannot read its lock takes it
 // for none, and lets in whoever is signed in.
-test('a machine whose lock cannot be read lets no browser in, until lem unlock is run there', async ({
+test('a machine whose lock cannot be read lets no browser in, until lem lock off is run there', async ({
   page,
   browser,
 }) => {
   test.setTimeout(240_000);
   // An attempt that failed half way leaves it damaged, and nothing below would open.
-  if ((await lockOf('b')) !== 'off') await unlockAt('b');
+  if ((await lockOf('b')) !== 'off') await lockOffAt('b');
   await signIn(page);
   const t = await createTerminal(page, await machineId(page, 'b'));
   const before = uniq('before');
@@ -267,7 +268,7 @@ test('a machine whose lock cannot be read lets no browser in, until lem unlock i
     await signIn(p);
     const from = log('b-engine.log').length;
     const since = () => log('b-engine.log').slice(from);
-    await open(p, t, { expectOpen: false });
+    await open(p, unnamed(t), { expectOpen: false });
     await expect
       .poll(since, { timeout: 60_000, message: 'the machine refused the browser' })
       .toMatch(/connection \S+: answer refused: lock: unreadable/);
@@ -275,7 +276,7 @@ test('a machine whose lock cannot be read lets no browser in, until lem unlock i
     await picture(p, 'machine-unreadable');
     expect(since(), 'the machine let a browser in').not.toMatch(/admission: .*: admitted$/m);
 
-    const u = await unlockAt('b');
+    const u = await lockOffAt('b');
     expect(u.text).toContain('Lock is off for this machine.');
     expect(u.code).toBe(0);
     expect(await lockOf('b')).toBe('off');

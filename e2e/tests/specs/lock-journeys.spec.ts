@@ -24,6 +24,7 @@ import {
   machines,
   open,
   openActivity,
+  openButton,
   openFromMachine,
   openSettings,
   originOf,
@@ -36,13 +37,14 @@ import {
   tab,
   typeIn,
   uniq,
+  unnamed,
   workspace,
   MACHINES,
   type MachineName,
   type Person,
   type Res,
 } from '../lib/lem.ts';
-import { addMachines, lockOf, lockStatus, unlockAt } from '../lib/lock.ts';
+import { addMachines, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
 import { Device, holdTouch, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
@@ -174,7 +176,7 @@ async function unlock({ page, device }: Seat): Promise<void> {
  * a Home like any other until then: every journey that takes this for granted does so here.
  */
 async function unlockAnew(seat: Seat, t: Res): Promise<void> {
-  await openFromMachine(seat.page, t);
+  await openFromMachine(seat.page, unnamed(t));
   await expect(unlockCard(seat.page)).toBeVisible({ timeout: 60_000 });
   await unlock(seat);
 }
@@ -297,7 +299,7 @@ test.describe('the screens', () => {
     const late = await createTerminal(me.page, b);
     const other = await seat();
     const atB = door('b');
-    await openFromMachine(other.page, late);
+    await openFromMachine(other.page, unnamed(late));
     await atB.refused();
     atB.letNobodyIn();
   });
@@ -335,7 +337,7 @@ test.describe('the screens', () => {
 
     const second = await seat();
     const a = door('a');
-    await openFromMachine(second.page, t);
+    await openFromMachine(second.page, unnamed(t));
     await a.refused();
     a.letNobodyIn();
     await expect(tab(second.page, t)).not.toHaveAttribute('data-status', 'open');
@@ -371,7 +373,7 @@ test.describe('the screens', () => {
 
     const thief = await seat();
     const a = door('a');
-    await openFromMachine(thief.page, t);
+    await openFromMachine(thief.page, unnamed(t));
     await a.refused();
     await go(thief.page, '/');
     await unlockFails(thief.page);
@@ -426,7 +428,7 @@ test.describe('the screens', () => {
     await own.close();
     const a = door('a');
     const touches = me.device.signed;
-    await openFromMachine(me.page, t);
+    await openFromMachine(me.page, unnamed(t));
     await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
     await expect(tab(me.page, t)).not.toHaveAttribute('data-status', 'open');
     a.letNobodyIn();
@@ -472,7 +474,7 @@ test.describe('the screens', () => {
       await expect(me.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
       const other = await seat();
       const a = door('a');
-      await openFromMachine(other.page, t);
+      await openFromMachine(other.page, unnamed(t));
       await a.refused();
       a.letNobodyIn();
 
@@ -869,7 +871,7 @@ test.describe('the passkeys', () => {
     await other.page.reload();
     await expect(other.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
     await signIn(other.page, owner);
-    await openFromMachine(other.page, t);
+    await openFromMachine(other.page, unnamed(t));
     // It is still marked as open in its own tab.
     await workspace(other.page).getByTestId('pane-elsewhere').getByRole('button', { name: 'Use here' }).click();
     await expect(unlockCard(other.page)).toBeVisible({ timeout: 60_000 });
@@ -954,7 +956,7 @@ test.describe('the code of a machine', () => {
 });
 
 test.describe('every passkey lost', () => {
-  test('lem unlock opens the machine it is run on and no other; with every machine unlocked, Lock is turned on anew', async ({
+  test('lem lock off opens the machine it is run on and no other; with every machine unlocked, Lock is turned on anew', async ({
     seat,
   }) => {
     test.setTimeout(300_000);
@@ -966,7 +968,7 @@ test.describe('every passkey lost', () => {
 
     const next = await seat();
     const a = door('a');
-    await openFromMachine(next.page, t);
+    await openFromMachine(next.page, unnamed(t));
     await a.refused();
     a.letNobodyIn();
     await go(next.page, '/');
@@ -976,15 +978,21 @@ test.describe('every passkey lost', () => {
     await expect(wayBack).toHaveCount(0);
     await unlockFails(next.page);
     await wayBack.click();
-    await expect(next.page.getByTestId('all-lost')).toContainText('lem unlock');
+    await expect(next.page.getByTestId('all-lost')).toContainText('lem lock off');
     await picture(next.page, 'all-lost');
 
-    expect((await unlockAt('a')).code).toBe(0);
+    expect((await lockOffAt('a')).code).toBe(0);
     expect(await lockOf('a')).toBe('off');
-    await open(next.page, t);
+    await go(next.page, `/machines/${t.machine}`);
+    // It gives its names once this browser has heard that it is off, which may be only as it is opened.
+    await openButton(next.page, unnamed(t)).or(openButton(next.page, t)).click();
+    await expect(tab(next.page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    await expect(paneHead(next.page, t).getByRole('button', { name: new RegExp(`^${t.label} on `) })).toBeVisible({
+      timeout: 20_000,
+    });
     expect(await lockOf('b')).toBe('on');
     expect(await lockOf('c')).toBe('on');
-    for (const m of ['b', 'c'] as const) expect((await unlockAt(m)).code).toBe(0);
+    for (const m of ['b', 'c'] as const) expect((await lockOffAt(m)).code).toBe(0);
 
     await turnOn(next);
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');

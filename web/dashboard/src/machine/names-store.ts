@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// What this browser keeps of the signed-in account (HeldAccount), until sign-out: keys nothing can
-// export, and the newest versions seen. Only a convenience: whatever fails here reads as nothing
-// kept, and a machine gives the account's names again.
+// What this browser keeps of the signed-in account until sign-out, as keys nothing can export: the
+// account's own (HeldAccount), with the newest versions seen, and the one that opens each machine's
+// names (HeldNameKey). Only a convenience: whatever fails here reads as nothing kept, and a machine
+// gives the names again.
 
 import { bytesEqual } from '@lem/runtime/lem-protocol.js';
-import type { Account, DocKind, HeldAccount, Seen } from './names';
+import type { Account, DocKind, HeldAccount, HeldNameKey, Seen } from './names';
 
 export const NAMES_DB = 'lem-names';
 const ACCOUNTS = 'accounts';
+// By [account id, machine id].
+const MACHINES = 'machines';
 const FORGET_WAIT_MS = 3_000;
 
 const factory = (): IDBFactory | undefined => globalThis.indexedDB;
 
 function connect(idb: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const r = idb.open(NAMES_DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(ACCOUNTS);
+    const r = idb.open(NAMES_DB, 2);
+    r.onupgradeneeded = (e) => {
+      if (e.oldVersion < 1) r.result.createObjectStore(ACCOUNTS);
+      r.result.createObjectStore(MACHINES);
+    };
     r.onsuccess = () => {
       r.result.onversionchange = () => r.result.close();
       resolve(r.result);
@@ -28,17 +34,20 @@ function connect(idb: IDBFactory): Promise<IDBDatabase> {
 }
 
 // One connection per use, so sign-out's deleteDatabase never waits for this tab.
-async function withStore(run: (s: IDBObjectStore) => unknown): Promise<void> {
+async function withStore(
+  run: (s: IDBObjectStore) => unknown,
+  store: typeof ACCOUNTS | typeof MACHINES = ACCOUNTS,
+): Promise<void> {
   const idb = factory();
   if (idb === undefined) throw new Error('no IndexedDB');
   const db = await connect(idb);
   try {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(ACCOUNTS, 'readwrite');
+      const tx = db.transaction(store, 'readwrite');
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('lem-names failed'));
       tx.onabort = () => reject(tx.error ?? new Error('lem-names aborted'));
-      run(tx.objectStore(ACCOUNTS));
+      run(tx.objectStore(store));
     });
   } finally {
     db.close();
@@ -59,6 +68,18 @@ function readHeld(v: unknown, a: Account): HeldAccount | null {
     isSecret(h.own?.key) &&
     h.seen !== undefined;
   return whole ? (h as HeldAccount) : null;
+}
+
+function readNameKey(v: unknown, machineId: string): HeldNameKey | null {
+  const h = v as Partial<HeldNameKey> | null | undefined;
+  const whole =
+    typeof h === 'object' &&
+    h !== null &&
+    h.machineId === machineId &&
+    Number.isInteger(h.keyVersion) &&
+    Number.isInteger(h.epoch) &&
+    isSecret(h.key);
+  return whole ? (h as HeldNameKey) : null;
 }
 
 const newer = (x: Seen | null, y: Seen | null) =>
@@ -91,6 +112,13 @@ export class AccountStore {
           found = mine.result;
         };
       });
+      await withStore((s) => {
+        if (this.over) return;
+        const keys = s.getAllKeys();
+        keys.onsuccess = () => {
+          for (const k of keys.result) if (!Array.isArray(k) || k[0] !== this.a.id) s.delete(k);
+        };
+      }, MACHINES);
     } catch {
       return null;
     }
@@ -123,15 +151,56 @@ export class AccountStore {
     }
   }
 
+  async nameKey(machineId: string): Promise<HeldNameKey | null> {
+    if (this.over) return null;
+    let found: unknown;
+    try {
+      await withStore((s) => {
+        const r = s.get([this.a.id, machineId]);
+        r.onsuccess = () => {
+          found = r.result;
+        };
+      }, MACHINES);
+    } catch {
+      return null;
+    }
+    return this.over ? null : readNameKey(found, machineId);
+  }
+
+  // One for each machine: what was sealed before the machine's secret changed opens here no more.
+  async keepNameKey(k: HeldNameKey): Promise<void> {
+    await this.onNameKeys((s) => s.put(k, [this.a.id, k.machineId]));
+  }
+
+  async dropNameKey(machineId: string): Promise<void> {
+    await this.onNameKeys((s) => s.delete([this.a.id, machineId]));
+  }
+
+  private async onNameKeys(run: (s: IDBObjectStore) => unknown): Promise<void> {
+    try {
+      await withStore((s) => {
+        if (!this.over) run(s);
+      }, MACHINES);
+    } catch {
+      // Not kept: the next page asks the machine.
+    }
+  }
+
   end(): void {
     this.over = true;
   }
 
-  // This account's record alone, for when the browser is another account's already.
+  // This account's records alone, for when the browser is another account's already.
   async forget(): Promise<void> {
     this.over = true;
     try {
       await withStore((s) => s.delete(this.a.id));
+      await withStore((s) => {
+        const keys = s.getAllKeys();
+        keys.onsuccess = () => {
+          for (const k of keys.result) if (Array.isArray(k) && k[0] === this.a.id) s.delete(k);
+        };
+      }, MACHINES);
     } catch {
       // Nothing was kept, or the other account's page removes it as it loads.
     }

@@ -29,6 +29,7 @@ import { ADD_PATH } from '@/lib/add-link';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { AccountStore, forgetAccounts } from '@/machine/names-store';
+import type { Names } from '@/machine/open-names';
 import { dropPush, pusherFor } from '@/runtime/push';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
@@ -67,6 +68,7 @@ type Boot =
       api: Api;
       signaling: SignalingSocket;
       lock: Lock;
+      names: Names;
     };
 
 const ANOTHER_USER =
@@ -380,7 +382,16 @@ export function App({
         notices: session.notices ?? [],
         more: session.notices_more === true,
       });
-      if (live) setBoot({ state: 'in', session, notices, api: p.api, signaling: p.signaling, lock: p.lock });
+      if (live)
+        setBoot({
+          state: 'in',
+          session,
+          notices,
+          api: p.api,
+          signaling: p.signaling,
+          lock: p.lock,
+          names: p.names,
+        });
       clearInBackground(session.user.id);
     };
     start().catch(
@@ -499,6 +510,7 @@ export function App({
         workspaceSync: workspaceSync.current ?? undefined,
         machineNotices: boot.notices,
         lock: boot.lock,
+        names: boot.names,
         signOut: () => signOutRef.current(),
         signOutTo: (path) => signOutRef.current(path),
         // The CP revokes every session first; this tab's own teardown then finds its logout

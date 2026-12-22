@@ -83,6 +83,7 @@ type Engine struct {
 	log      *log.Logger
 	verifier *protocol.PermitVerifier
 	gate     *gate.Gate
+	names    *sealedNames
 	// The answers given, for a browser that asks again.
 	replies *replyLog
 
@@ -149,14 +150,23 @@ func New(cfg Config) (*Engine, error) {
 		return nil, err
 	}
 	if err := g.Problem(); err != nil {
-		what := "until lem unlock is run on this machine"
+		what := "until lem lock off is run on this machine"
 		if gate.CodeOf(err) == gate.Unwritable {
 			what = "until the disk works again"
 		}
 		cfg.Logger.Printf("engine: %s: %v; nobody is let in %s", gate.File, err, what)
 	}
 	var v *protocol.PermitVerifier
-	secret, epoch := g.Secret(func(s protocol.MachineSecret, epoch uint32) { v.SetSecret(s, epoch) })
+	names := newSealedNames(e.CPOrigin, e.Owner.Sub, e.MachineID, e.KeyVersion)
+	secret, epoch := g.Secret(func(s protocol.MachineSecret, epoch uint32) {
+		v.SetSecret(s, epoch)
+		if err := names.replace(s, epoch); err != nil {
+			cfg.Logger.Printf("engine: names: %v", err)
+		}
+	})
+	if err := names.setSecret(secret, epoch); err != nil {
+		return nil, err
+	}
 	// The list of browsers an earlier release kept: nothing reads it now.
 	for _, name := range []string{"trust.json", "trust.json.lock"} {
 		if err := cfg.Dir.Remove(name); err != nil {
@@ -199,6 +209,7 @@ func New(cfg Config) (*Engine, error) {
 		log:       cfg.Logger,
 		verifier:  v,
 		gate:      g,
+		names:     names,
 		enr:       *e,
 		conns:     map[string]*hostConn{},
 		streams:   engineBudget(cfg),

@@ -38,6 +38,7 @@ import { granteeName } from '@/lib/sharing';
 import { OwnTabButton } from '@/components/own-tab/OwnTab';
 import { Text } from '@/components/sharing/bits';
 import { useAgentBar } from '@/components/workspace/agent-bar';
+import { AllowanceNote } from './AllowanceNote';
 import { useDialogs, type DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
@@ -295,6 +296,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
         {body}
         {request.tabId !== undefined && !asking && <PaneDetails tabId={request.tabId} close={close} />}
         {error !== null && <Alert variant="destructive">{error}</Alert>}
+        <AllowanceNote />
         {ready && !asking && !up && (
           <p id={waitId} className="text-xs text-muted-foreground">
             {terminal

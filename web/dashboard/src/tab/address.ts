@@ -9,6 +9,7 @@
 // sessionStorage; any other #at (pasted, bookmarked, from another tab or a link) asks, as a link to
 // a path does.
 
+import { decodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { validateType } from '@lem/runtime/lem-wire.js';
 import { SCHEMA } from '@/api/wire';
 import { readoutAsked } from '@/lib/keyboard-readout';
@@ -25,6 +26,8 @@ export type Landing =
       i: string | null;
       c: string | null;
       lock?: { n: string; d: string; word?: never } | { n: string; word: 'off' | 'none'; d?: never };
+      // What the dashboard calls the terminal or app: the control plane, asked by this tab, cannot say.
+      name?: string;
     }
   | { kind: 'front' }
   // path: the app's path and query, then its fragment when it has one. restore: it is this tab's
@@ -124,7 +127,26 @@ function readStart(hash: string): Landing {
   return m?.k === undefined ? { kind: 'start', w } : { kind: 'start', w, lock: { r: m.r ?? null } };
 }
 
-function readLand(hash: string): Landing {
+function readLand(address: string): Landing {
+  const { rest: hash, name } = takeName(address);
+  const found = readLandRest(hash);
+  return found.kind === 'land' && found.i !== null && name !== null ? { ...found, name } : found;
+}
+
+// The last member, and never a reason to refuse the rest.
+function takeName(hash: string): { rest: string; name: string | null } {
+  const m = /^(.*)&m=([A-Za-z0-9_-]{1,86})$/.exec(hash);
+  if (m === null) return { rest: hash, name: null };
+  const [, rest = '', raw = ''] = m;
+  try {
+    const name = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(decodeBase64Url(raw));
+    return { rest, name: fits('label', name) ? name : null };
+  } catch {
+    return { rest, name: null };
+  }
+}
+
+function readLandRest(hash: string): Landing {
   const plain = { i: 'id16', c: 'b64_32' };
   const m =
     members(hash, plain) ??

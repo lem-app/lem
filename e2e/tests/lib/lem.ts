@@ -474,17 +474,24 @@ export async function go(page: Page, path: string): Promise<void> {
   }, path);
 }
 
+/** The ways text holds name: as it is, escaped as JSON may, or in base64 wherever in the bytes it starts. */
+export function spelled(text: string, name: string): string[] {
+  const escaped = name.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const forms = new Set([name, escaped]);
+  for (let before = 0; before < 3; before++) {
+    const bytes = Buffer.concat([Buffer.alloc(before), Buffer.from(name)]);
+    // Only the characters that these bytes alone decide.
+    const b64 = bytes.toString('base64url').slice(Math.ceil((before * 4) / 3), Math.floor((bytes.length * 4) / 3));
+    forms.add(b64).add(b64.replaceAll('-', '+').replaceAll('_', '/'));
+  }
+  return [...forms].filter((f) => text.includes(f));
+}
+
 export interface Res {
   machine: string;
   id: string;
   label: string;
   kind: 'terminal' | 'app';
-}
-
-async function inventory(page: Page, machine: string): Promise<{ ref: { kind: string; id: string }; label: string; state?: string }[]> {
-  const r = await page.request.get(`${D}/v1/machines/${machine}/resources`, { headers: await asPage(page) });
-  if (r.status() !== 200) return [];
-  return ((await r.json()) as { resources: { ref: { kind: string; id: string }; label: string; state?: string }[] }).resources;
 }
 
 export function workspace(page: Page) {
@@ -512,6 +519,12 @@ export function openButton(page: Page, r: Res) {
     .getByRole('list', { name: r.kind === 'terminal' ? 'Terminals' : 'Apps' })
     .getByRole('button', { name: `${r.kind === 'terminal' ? 'Resume' : 'Open'} ${r.label}`, exact: true });
 }
+
+/** r as a browser shows it that the machine gives no names, such as a locked one. */
+export const unnamed = (r: Res): Res => ({
+  ...r,
+  label: `${r.kind === 'terminal' ? 'Terminal' : 'App'} · ${r.id.slice(-4).toLowerCase()}`,
+});
 
 /** Makes r's pane the one the user is in: only that one has controls. */
 export async function choosePane(page: Page, r: Res): Promise<void> {
@@ -561,6 +574,20 @@ export interface Making {
   wait?: boolean;
 }
 
+/** The id of what the pane with this name shows. The control plane's list has no names to find it by. */
+async function paneNamed(page: Page, kind: Res['kind'], name: string): Promise<string> {
+  const heads = workspace(page).getByTestId('pane-head');
+  const named = heads.filter({ has: page.getByRole('button', { name: new RegExp(`^${name} on `) }) });
+  const mark = named.locator('[data-status][data-testid^="tab-"]');
+  try {
+    await expect(mark).toHaveCount(1, { timeout: 20_000 });
+  } catch {
+    const seen = await heads.getByTestId('pane-name').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+    throw new Error(`the new ${kind} has no pane: looked for one pane head named "${name} on …", found ${await mark.count()} among ${JSON.stringify(seen)}`);
+  }
+  return ((await mark.getAttribute('data-testid')) ?? '').slice('tab-'.length);
+}
+
 async function created(page: Page, machine: string, dialog: Locator, kind: Res['kind'], name: string, { wait = true }: Making): Promise<Res> {
   try {
     await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`), { timeout: 45_000 });
@@ -568,9 +595,7 @@ async function created(page: Page, machine: string, dialog: Locator, kind: Res['
     const said = await dialog.innerText().catch(() => '');
     throw new Error(`${(e as Error).message}\nthe dialog says: ${said}`);
   }
-  const it = (await inventory(page, machine)).find((x) => x.label === name);
-  if (!it) throw new Error(`${kind} ${name} not in the inventory`);
-  const r: Res = { machine, id: it.ref.id, label: name, kind };
+  const r: Res = { machine, id: await paneNamed(page, kind, name), label: name, kind };
   if (!wait) {
     await expect(tab(page, r)).toHaveCount(1);
     return r;

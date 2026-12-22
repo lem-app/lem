@@ -114,7 +114,7 @@ func (g *Gate) fail(err error) {
 	g.broken, g.again = &Refusal{Code: Unwritable, Detail: err.Error()}, true
 }
 
-// change runs f as the one writer, on the lock as it is on disk at that moment: lem unlock may have
+// change runs f as the one writer, on the lock as it is on disk at that moment: lem lock off may have
 // had its turn while this one waited, and what it took off must not be written back.
 func (g *Gate) change(f func() error) error {
 	if g.beforeTurn != nil {
@@ -223,7 +223,7 @@ func (g *Gate) Secret(f func(protocol.MachineSecret, uint32)) (protocol.MachineS
 	return g.secret, g.epoch
 }
 
-// sync sees a file that lem unlock, or anybody else, changed under the engine.
+// sync sees a file that lem lock off, or anybody else, changed under the engine.
 func (g *Gate) sync() {
 	if g.offer != nil && g.cfg.Now().Sub(g.offer.at) > offerLife {
 		g.offer = nil

@@ -31,7 +31,7 @@ const usage = `usage:
   lem engine run
   lem status
   lem lock status
-  lem unlock
+  lem lock off
   lem install --from DIR [--cp ORIGIN [--ca-file F]] [--enable-linger] [--no-plugin]   (a line's token in LEM_TOKEN)
   lem install --from DIR --no-enroll [--enable-linger] [--no-plugin]
   (without --cp: the hosted service, https://app.lem.gg; a self-hosted control plane needs --cp)
@@ -104,13 +104,7 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 			return runStatus(stdout, stderr)
 		}
 	case "lock":
-		if len(args) == 2 && args[1] == "status" {
-			return runLockStatus(stdout, stderr)
-		}
-	case "unlock":
-		if len(args) == 1 {
-			return runUnlock(stdin, stdout, stderr)
-		}
+		return runLock(args[1:], stdin, stdout, stderr)
 	case "install", "update", "uninstall":
 		return runInstall(newDeps, args[0], args[1:], stdin, stdout, stderr)
 	case "plugin":

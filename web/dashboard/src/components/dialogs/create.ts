@@ -7,6 +7,7 @@ import {
   awaitInventory,
   listenerApproval,
   runOperation,
+  TURN_MS,
   type ListenerApproval,
   type Operator,
 } from '@/api/operations';
@@ -38,7 +39,10 @@ export async function createResource(
 ): Promise<CreateOutcome> {
   const { api, signaling, operator, signal, reloadMachine } = deps;
   try {
-    const out = await runOperation(api, signaling, operator, machineId, doc, undefined, { signal });
+    const out = await runOperation(api, signaling, operator, machineId, doc, undefined, {
+      signal,
+      turnMs: TURN_MS,
+    });
     if (!out.ok) {
       const listener = doc.kind === 'app.create' ? listenerApproval(out.error) : null;
       if (listener !== null) return { kind: 'approval', listener };

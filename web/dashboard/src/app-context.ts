@@ -8,6 +8,7 @@ import type { MeResponse } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import type { NoticesStore } from '@/lib/notices';
 import type { Lock, LockView } from '@/lock/keeper';
+import type { Names } from '@/machine/open-names';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
 
@@ -20,6 +21,7 @@ export interface Lem {
   workspaceSync?: SyncHandle;
   machineNotices: NoticesStore;
   lock: Lock;
+  names?: Pick<Names, 'subscribe'>;
   signOut: () => void;
   signOutTo: (path: string) => void;
   signOutEverywhere: () => Promise<void>;

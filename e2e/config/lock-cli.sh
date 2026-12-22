@@ -8,7 +8,7 @@
 # this script fails only when it could not ask.
 #
 #   lock-cli.sh lock-status   lem lock status
-#   lock-cli.sh unlock        lem unlock, on a terminal, its question answered yes
+#   lock-cli.sh lock-off      lem lock off, on a terminal, its question answered yes
 #   lock-cli.sh damage-lock   a lock file that cannot be read, as a failing disk
 #                             leaves it
 set -euo pipefail
@@ -21,12 +21,12 @@ rc=0
 
 case "${1:-}" in
   lock-status) lem lock status >"$said" 2>&1 </dev/null || rc=$? ;;
-  unlock)
-    # lem unlock asks only on a terminal, which script gives it, and drops
+  lock-off)
+    # lem lock off asks only on a terminal, which script gives it, and drops
     # whatever was typed before its question: the answer waits for that.
     mkfifo "$work/in"
     exec 3<>"$work/in"
-    script -qfec "lem unlock" "$said" <"$work/in" >/dev/null &
+    script -qfec "lem lock off" "$said" <"$work/in" >/dev/null &
     pid=$!
     while kill -0 "$pid" 2>/dev/null && ! grep -qF '[y/N]' "$said" 2>/dev/null; do sleep 0.1; done
     printf 'y\n' >&3
@@ -40,7 +40,7 @@ case "${1:-}" in
     echo "lock.json damaged" >"$said"
     ;;
   *)
-    echo "lock-cli.sh: lock-status, unlock or damage-lock" >&2
+    echo "lock-cli.sh: lock-status, lock-off or damage-lock" >&2
     exit 2
     ;;
 esac

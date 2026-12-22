@@ -7,6 +7,7 @@ import { ToastContext, type ToastStore } from '@/lib/toasts';
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
 import { useEffect, type ComponentProps, type ReactNode } from 'react';
+import { Actions } from '@/api/operations';
 import type { Api } from '@/api/client';
 import type { AppItem, InventoryItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
 import { LemContext, type Lem } from '@/app-context';
@@ -57,6 +58,7 @@ export function fakeWorkspace() {
     dropKeys: vi.fn(),
     signal: new AbortController().signal,
     copy: new ProgramCopy(null, 'u_1'),
+    actions: new Actions(),
   };
 }
 

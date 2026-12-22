@@ -24,7 +24,7 @@ func failReadOnce(t *testing.T) {
 	}
 }
 
-// lem unlock has its turn while a writer waits, and then the writer cannot read what is there. It
+// lem lock off has its turn while a writer waits, and then the writer cannot read what is there. It
 // writes nothing: what it has in memory is the lock that was just taken off.
 func TestAWriterThatCannotReadWritesNothing(t *testing.T) {
 	for what, write := range map[string]func(r *rig, raise lock.Signed, end int64) error{
@@ -61,13 +61,13 @@ func TestAWriterThatCannotReadWritesNothing(t *testing.T) {
 				t.Error("it says that it wrote")
 			}
 			if r.open(); !r.g.Off() {
-				t.Errorf("the lock that lem unlock took off is back (%v)", err)
+				t.Errorf("the lock that lem lock off took off is back (%v)", err)
 			}
 		})
 	}
 }
 
-// Of a file it could not read lem unlock would keep nothing, and the lock it took off could start again.
+// Of a file it could not read lem lock off would keep nothing, and the lock it took off could start again.
 func TestUnlockThatCannotReadChangesNothing(t *testing.T) {
 	r := newRig(t)
 	r.turnOn()

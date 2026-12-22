@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { Api } from '@/api/client';
@@ -18,6 +19,7 @@ import {
   writeIntent,
 } from '@/lib/own-tab';
 import { SharingStore } from '@/lib/share-store';
+import { placeholder } from '@/machine/names';
 import { app, fakeClock, list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { HOSTILE, share } from '@/test-sharing';
 
@@ -149,6 +151,23 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     expect(hasOpened(localStorage)).toBe(true);
     // An intent that moves no pane leaves no mark.
     expect(Object.keys(localStorage).filter((k) => k.startsWith(MOVED_PREFIX))).toEqual([]);
+  });
+
+  it('hands on the name its machine sealed, which the tab cannot open, and never a placeholder', async () => {
+    const opened = { ...terminal(TRM, 'the build'), name: 'sealed' };
+    const shut = { ...opened, label: placeholder('terminal', TRM) };
+    const cases: [InventoryItem, string][] = [
+      [opened, `${LAND}&m=${encodeBase64Url(new TextEncoder().encode('the build'))}`],
+      [shut, LAND],
+    ];
+    for (const [item, url] of cases) {
+      const w = writeIntent(localStorage, LABEL, 'u_1');
+      arrive(`#i=${I}&b=${B}&w=${w}`);
+      page({ items: [item] });
+      await waitFor(() => expect(replace).toHaveBeenLastCalledWith(url, expect.any(Function)));
+      cleanup();
+      resetTabOpen();
+    }
   });
 
   it('a moving intent (from a pane): the minted code marks it, the mark its Workspace waits for', async () => {

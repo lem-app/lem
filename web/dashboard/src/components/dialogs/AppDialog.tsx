@@ -20,6 +20,7 @@ import {
 import { useInventory } from '@/lib/inventory';
 import { nameTaken, nameTooLong, namesOn } from '@/lib/names';
 import { openInWorkspace } from '@/lib/open-resource';
+import { AllowanceNote } from './AllowanceNote';
 import type { DialogProps } from './controller';
 import { useCreateResource } from './create';
 import { FoundApps, suggestedName } from './FoundApps';
@@ -171,6 +172,7 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
             </>
           )}
           {error !== null && <Alert variant="destructive">{error}</Alert>}
+          <AllowanceNote />
         </DialogBody>
         <DialogFooter>
           {approval !== null ? (

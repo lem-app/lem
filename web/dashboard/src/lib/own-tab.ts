@@ -357,6 +357,10 @@ export function withHandover(land: string, handover: Uint8Array | 'off' | 'none'
   return `${land}&${answer}&n=${n}`;
 }
 
+export function withName(land: string, name: string | null): string {
+  return name === null ? land : `${land}&m=${encodeBase64Url(new TextEncoder().encode(name))}`;
+}
+
 export const tabNav = {
   replace: (url: string, stuck?: () => void): void =>
     replaceUntilGone(url, stuck === undefined ? {} : { gaveUp: stuck }),

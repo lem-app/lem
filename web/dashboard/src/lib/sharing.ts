@@ -459,6 +459,7 @@ export interface ShareDraft {
   email: string;
   role: ShareRole;
   lifetime: number;
+  name: string;
 }
 
 export function roleFits(resourceId: string, role: ShareRole): boolean {
@@ -492,6 +493,7 @@ export function takeDraft(store: Pick<Storage, 'getItem' | 'removeItem'> | null)
       typeof v.machineId !== 'string' ||
       typeof v.resourceId !== 'string' ||
       typeof v.email !== 'string' ||
+      typeof v.name !== 'string' ||
       (v.role !== 'terminal.viewer' && v.role !== 'terminal.typist' && v.role !== 'app.user') ||
       !roleFits(v.resourceId, v.role) ||
       typeof v.lifetime !== 'number' ||
@@ -504,6 +506,7 @@ export function takeDraft(store: Pick<Storage, 'getItem' | 'removeItem'> | null)
       email: v.email,
       role: v.role,
       lifetime: v.lifetime,
+      name: v.name,
     };
   } catch {
     return null;

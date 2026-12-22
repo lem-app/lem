@@ -106,7 +106,7 @@ func TestLockStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on\n") || strings.Count(out, "passkey: ") != 1 ||
-		!strings.Contains(out, "turned on:      "+st.Since.Format("2006-01-02 15:04 MST")+" by this machine's clock, with passkey "+st.By+"\n") || !strings.Contains(out, "lem unlock") {
+		!strings.Contains(out, "turned on:      "+st.Since.Format("2006-01-02 15:04 MST")+" by this machine's clock, with passkey "+st.By+"\n") || !strings.Contains(out, "lem lock off") {
 		t.Errorf("on: exit %d\n%s", code, out)
 	} else if want := "(number 1, epoch " + hex.EncodeToString(st.Trust.Epoch[:8]) + ")\n"; !strings.Contains(out, want) {
 		t.Errorf("not %q in\n%s", want, out)
@@ -115,14 +115,14 @@ func TestLockStatus(t *testing.T) {
 	if err := gate.Join(d, [32]byte{1}, [32]byte{2}); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on, and nobody is let in") || !strings.Contains(out, "lem unlock") {
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on, and nobody is let in") || !strings.Contains(out, "lem lock off") {
 		t.Errorf("waiting for its lock: exit %d\n%s", code, out)
 	}
 	if err := d.WriteFile(gate.File, []byte("{")); err != nil {
 		t.Fatal(err)
 	}
 	code, out := lockStatus(t)
-	if code != 1 || !strings.Contains(out, "nobody is let in") || !strings.Contains(out, "lem unlock") {
+	if code != 1 || !strings.Contains(out, "nobody is let in") || !strings.Contains(out, "lem lock off") {
 		t.Errorf("damaged: exit %d\n%s", code, out)
 	}
 	if b, _ := d.ReadFile(gate.File, 64); string(b) != "{" {
@@ -141,10 +141,10 @@ func TestLockedHere(t *testing.T) {
 		t.Error("with Lock on")
 	}
 	if err := gate.Forget(d); err != nil || lockedHere() {
-		t.Errorf("after lem unlock: %v", err)
+		t.Errorf("after lem lock off: %v", err)
 	}
-	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: off, taken off at this machine\n") || !strings.Contains(out, "add it again from a browser that has Lock. If you have lost all your passkeys, run lem unlock on every machine") {
-		t.Errorf("after lem unlock: exit %d\n%s", code, out)
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: off, turned off at this machine\n") || !strings.Contains(out, "add it again from a browser that has Lock. If you have lost all your passkeys, run lem lock off on every machine") {
+		t.Errorf("after lem lock off: exit %d\n%s", code, out)
 	}
 	if err := d.WriteFile(gate.File, []byte("{")); err != nil || !lockedHere() {
 		t.Errorf("with a lock nobody can read: %v", err)
@@ -157,8 +157,8 @@ func isLocked(t *testing.T, d *devstate.Dir) bool {
 	return err != nil || st.On
 }
 
-// No script takes Lock off: not with an answer piped in, and there is no flag that says yes.
-func TestUnlockNeedsAPersonAtATerminal(t *testing.T) {
+// No script turns Lock off: not with an answer piped in, and there is no flag that says yes.
+func TestLockOffNeedsAPersonAtATerminal(t *testing.T) {
 	d := lockHome(t, true)
 	r, w := pipeFiles(t)
 	if _, err := w.WriteString("y\ny\n"); err != nil {
@@ -170,13 +170,13 @@ func TestUnlockNeedsAPersonAtATerminal(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = null.Close() })
 	for what, in := range map[string]io.Reader{"a pipe": r, "</dev/null": null, "text": strings.NewReader("y\n")} {
-		if code, stderr := lemRun(in, null, "unlock"); code != 1 || !strings.Contains(stderr, "in a terminal") || !isLocked(t, d) {
+		if code, stderr := lemRun(in, null, "lock", "off"); code != 1 || !strings.Contains(stderr, "in a terminal") || !isLocked(t, d) {
 			t.Errorf("%s: exit %d, locked %v: %s", what, code, isLocked(t, d), stderr)
 		}
 	}
 	for _, flag := range []string{"--yes", "-y", "now"} {
-		if code, _ := lemRun(null, null, "unlock", flag); code != 2 || !isLocked(t, d) {
-			t.Errorf("lem unlock %s: exit %d", flag, code)
+		if code, _ := lemRun(null, null, "lock", "off", flag); code != 2 || !isLocked(t, d) {
+			t.Errorf("lem lock off %s: exit %d", flag, code)
 		}
 	}
 	for _, c := range []struct {
@@ -188,7 +188,7 @@ func TestUnlockNeedsAPersonAtATerminal(t *testing.T) {
 		seen := screenOf(t, master)
 		done := make(chan int, 1)
 		go func() {
-			code, _ := lemRun(tty, tty, "unlock")
+			code, _ := lemRun(tty, tty, "lock", "off")
 			done <- code
 		}()
 		for !strings.Contains(seen(), "[y/N]") {
@@ -205,11 +205,24 @@ func TestUnlockNeedsAPersonAtATerminal(t *testing.T) {
 			t.Errorf("answered %q: exit %d, locked %v", c.answer, code, isLocked(t, d))
 		}
 	}
-	if code, _ := lemRun(null, null, "unlock"); code != 0 {
+	if code, _ := lemRun(null, null, "lock", "off"); code != 0 {
 		t.Errorf("with Lock off: exit %d", code)
 	}
 	// What can start the old lock again stays known.
 	if b, err := os.ReadFile(filepath.Join(d.Path(), gate.File)); err != nil || !strings.Contains(string(b), `"ended":["`) {
-		t.Errorf("after lem unlock: %s %v", b, err)
+		t.Errorf("after lem lock off: %s %v", b, err)
+	}
+}
+
+func TestLockSaysWhatThereIs(t *testing.T) {
+	d := lockHome(t, true)
+	for _, args := range [][]string{{"lock"}, {"lock", "on"}, {"lock", "status", "now"}, {"lock", "off", "--yes"}} {
+		code, stderr := lemRun(nil, io.Discard, args...)
+		if code != 2 || !strings.Contains(stderr, "lem lock status ") || !strings.Contains(stderr, "lem lock off ") {
+			t.Errorf("lem %s: exit %d\n%s", strings.Join(args, " "), code, stderr)
+		}
+	}
+	if !isLocked(t, d) {
+		t.Error("one of them turned Lock off")
 	}
 }

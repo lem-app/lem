@@ -36,6 +36,24 @@ func lockHere(stderr io.Writer, cmd string) (*devstate.Dir, gate.Status, error, 
 	return dir, st, broken, true
 }
 
+const lockUsage = `usage:
+  lem lock status   whether Lock is on for this machine, and which passkeys open it
+  lem lock off      turn Lock off for this machine
+`
+
+func runLock(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 1 {
+		switch args[0] {
+		case "status":
+			return runLockStatus(stdout, stderr)
+		case "off":
+			return runLockOff(stdin, stdout, stderr)
+		}
+	}
+	sayTo(stderr, "%s", lockUsage)
+	return 2
+}
+
 func runLockStatus(stdout, stderr io.Writer) int {
 	dir, st, broken, ok := lockHere(stderr, "lem lock status")
 	if !ok {
@@ -44,12 +62,12 @@ func runLockStatus(stdout, stderr io.Writer) int {
 	code := 0
 	switch {
 	case broken != nil:
-		sayTo(stdout, "lock: cannot be read, so nobody is let in to this machine\n  %s: %v\n  To take Lock off this machine, run: lem unlock\n", gate.File, broken)
+		sayTo(stdout, "lock: cannot be read, so nobody is let in to this machine\n  %s: %v\n  To turn Lock off for this machine, run: lem lock off\n", gate.File, broken)
 		code = 1
 	case st.Joining:
-		sayTo(stdout, "lock: on, and nobody is let in until a browser of yours with a passkey opens this machine once\n  To take Lock off this machine, run: lem unlock\n")
+		sayTo(stdout, "lock: on, and nobody is let in until a browser of yours with a passkey opens this machine once\n  To turn Lock off for this machine, run: lem lock off\n")
 	case st.Trust == nil && st.Ended:
-		sayTo(stdout, "lock: off, taken off at this machine\n  %s\n", backUnderLock)
+		sayTo(stdout, "lock: off, turned off at this machine\n  %s\n", backUnderLock)
 	case st.Trust == nil:
 		sayTo(stdout, "lock: off\n")
 	default:
@@ -64,7 +82,7 @@ func runLockStatus(stdout, stderr io.Writer) int {
 			sayTo(stdout, "  passkey:        %s\n", passkeyLine(p))
 		}
 		if st.On {
-			sayTo(stdout, "  Not your doing? Take Lock off this machine: lem unlock\n")
+			sayTo(stdout, "  Not your doing? Turn Lock off for this machine: lem lock off\n")
 		}
 	}
 	// What the dashboard shows for this machine: the same check, so a person can compare them.
@@ -87,7 +105,7 @@ func passkeyLine(p lock.Passkey) string {
 	return p.Name() + ", added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
 }
 
-const backUnderLock = "To put this machine back under the same Lock, remove it from your account and add it again from a browser that has Lock. If you have lost all your passkeys, run lem unlock on every machine, then turn Lock on again in Settings."
+const backUnderLock = "To put this machine back under the same Lock, remove it from your account and add it again from a browser that has Lock. If you have lost all your passkeys, run lem lock off on every machine, then turn Lock on again in Settings."
 
 // lockedHere is for the installer, which is about to set this machine's lock aside: a lock it cannot
 // read counts as one.
@@ -108,8 +126,8 @@ func lockedHere() bool {
 // terminal. That keeps out the control plane and a page, and a script or pipe that runs this by
 // mistake. It proves no person: a program of the same user can open a terminal of its own, and it
 // can write the lock's files as well.
-func runUnlock(stdin io.Reader, stdout, stderr io.Writer) int {
-	dir, st, broken, ok := lockHere(stderr, "lem unlock")
+func runLockOff(stdin io.Reader, stdout, stderr io.Writer) int {
+	dir, st, broken, ok := lockHere(stderr, "lem lock off")
 	if !ok {
 		return 1
 	}
@@ -120,21 +138,21 @@ func runUnlock(stdin io.Reader, stdout, stderr io.Writer) int {
 	con := openConsole(stdin, stdout, nil)
 	defer con.close()
 	if !con.interactive {
-		sayTo(stderr, "lem unlock: it asks before it takes Lock off, and there is no terminal here to ask on: run it in a terminal on this machine. Nothing changed.\n")
+		sayTo(stderr, "lem lock off: it asks before it turns Lock off, and there is no terminal here to ask on: run it in a terminal on this machine. Nothing changed.\n")
 		return 1
 	}
 	if broken != nil {
 		sayTo(con.out, "This machine's lock cannot be read (%v), so nobody is let in.\n", broken)
 	}
-	sayTo(con.out, "Taking Lock off lets in any browser signed in to your account, with no passkey. Your other machines keep Lock on.\n%s\n", backUnderLock)
+	sayTo(con.out, "Turning Lock off lets in any browser signed in to your account, with no passkey. Your other machines keep Lock on.\n%s\n", backUnderLock)
 	p := &termPrompter{in: bufio.NewReader(con.in), out: con.out, interactive: true, flush: con.flush}
-	yes, err := p.Confirm("Take Lock off this machine?")
+	yes, err := p.Confirm("Turn Lock off for this machine?")
 	if err != nil || !yes {
 		sayTo(stdout, "Nothing changed.\n")
 		return 1
 	}
 	if err := gate.Forget(dir); err != nil {
-		sayTo(stderr, "lem unlock: %v\n", err)
+		sayTo(stderr, "lem lock off: %v\n", err)
 		return 1
 	}
 	sayTo(stdout, "Lock is off for this machine.\n")
