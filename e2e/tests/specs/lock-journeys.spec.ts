@@ -150,7 +150,8 @@ async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promis
 }
 
 const unlockCard = (page: Page): Locator => page.getByTestId('unlock-card').first();
-const unlockButton = (page: Page): Locator => unlockCard(page).getByRole('button', { name: 'Use passkey', exact: true });
+const unlockButton = (page: Page): Locator =>
+  unlockCard(page).getByRole('button', { name: 'Use passkey', exact: true });
 
 /** A press that does not unlock: the card says so and stays. */
 async function unlockFails(page: Page): Promise<void> {
@@ -907,8 +908,6 @@ test.describe('every passkey lost', () => {
 
     expect((await unlockAt('a')).code).toBe(0);
     expect(await lockOf('a')).toBe('off');
-    // A terminal refused before that asks its machine again only once the page is loaded again.
-    await next.page.reload();
     await open(next.page, t);
     expect(await lockOf('b')).toBe('on');
     expect(await lockOf('c')).toBe('on');
