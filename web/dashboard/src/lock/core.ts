@@ -261,7 +261,19 @@ export class LockKeeper implements Lock {
 
   // A lock is in force, as far as this browser knows.
   private get on(): boolean {
-    return this.chain?.state.locked === true;
+    return this.chain?.state.locked === true && !this.freed;
+  }
+
+  // Each machine known here last signed that it is off, and one of them had this lock: it was taken off at the
+  // machines themselves, which no Change tells. One that is only silent goes by what it signed last.
+  private get freed(): boolean {
+    const all = [...this.known.values()].map((m) => this.placed(m));
+    return all.includes('unlocked') && all.every((w) => w === 'unlocked' || w === 'never');
+  }
+
+  // A Change for a lock that is over goes to no machine any more.
+  private get due(): Uint8Array | null {
+    return this.on ? this.pending : null;
   }
 
   // This browser knew a lock in force, and what it kept of it is gone. A machine has to show it again.
@@ -327,12 +339,17 @@ export class LockKeeper implements Lock {
     const holding = [...machines.keys()].filter((id) => this.where(id) === 'locked');
     const passkeys = chain !== null && this.on ? passkeyViews(chain, this.pending, holding) : [];
     if (chain !== null && this.on)
-      for (const [id, m] of this.known) {
+      for (const id of new Set([...this.known.keys(), ...this.listed])) {
         // By the head it last signed for under its own key, whoever has answered in its place since. One that
-        // took other Changes may take any passkey that was ever in: nothing here tells what it removed.
-        const at = indexOf(chain, m.head);
-        const forked = m.lockId !== null && same(m.lockId, chain.state.lockId) && this.placed(m) === 'fork';
-        const then = forked ? chain.heads.flatMap((_, i) => passkeysAt(chain, i)) : passkeysAt(chain, at);
+        // took other Changes, or was never heard here, may take any passkey that was ever in.
+        const m = this.known.get(id);
+        const where = m === undefined ? this.where(id) : this.placed(m);
+        const lockId = m?.lockId ?? null;
+        const forked = where === 'fork' && lockId !== null && same(lockId, chain.state.lockId);
+        const unheard = where === 'unknown' && !this.outdated.has(id);
+        const at = m === undefined ? -1 : indexOf(chain, m.head);
+        const then =
+          forked || unheard ? chain.heads.flatMap((_, i) => passkeysAt(chain, i)) : passkeysAt(chain, at);
         for (const p of then.filter((q, i) => keepsNot(then.slice(0, i), q))) {
           if (!keepsNot(chain.state.passkeys, p)) continue;
           const n = passkeys.findIndex((q) => same(p.credentialId, q.credentialId));
@@ -344,11 +361,11 @@ export class LockKeeper implements Lock {
     this.snap = {
       kept: this.kept,
       state: this.state,
-      until: this.live ? this.until : null,
+      until: this.on && this.live ? this.until : null,
       checked: this.checked,
       asking: this.asking.size > 0,
       passkeys,
-      pending: this.pending !== null && chain !== null ? kindOf(chain, this.pending) : null,
+      pending: this.due !== null && chain !== null ? kindOf(chain, this.due) : null,
       lost: this.lost,
       account: this.stranger,
       mayRetire: this.mayRetire,
@@ -918,9 +935,11 @@ export class LockKeeper implements Lock {
   }
 
   // The lock to go over to: that of this machine, where it has another than the one kept here, or that of
-  // any where the one kept here is over.
+  // any where the one kept here is over, or no machine known here has it any more.
   private async otherLock(machineId?: string): Promise<Chain | null> {
-    const ids = machineId !== undefined ? [machineId] : this.on ? [] : [...this.known.keys()];
+    const has = (m: KnownMachine) => m.state !== 'off' && !['other', 'unknown'].includes(this.placed(m));
+    const ours = this.on && [...this.known.values()].some(has);
+    const ids = machineId !== undefined ? [machineId] : ours ? [] : [...this.known.keys()];
     for (const id of ids) {
       if (this.chain === null || this.where(id) !== 'other') continue;
       // What it said while this browser held another chain is only what came after that one's.
@@ -1196,12 +1215,7 @@ export class LockKeeper implements Lock {
   // so that what became of it is known before the others hear of it.
   private async send(there: readonly string[]): Promise<void> {
     const hand = async (id: string) => {
-      const lacks = () => this.pending !== null || this.where(id) === 'behind';
-      // The machine checks what it is handed, so one that was heard is asked anew only where that did not do.
-      if (this.answers.get(id) === true) await this.brought(id);
-      else if ((await this.consult(id)) !== null) await this.brought(id);
-      if (this.answers.get(id) === true && lacks() && (await this.consult(id)) !== null)
-        await this.brought(id);
+      if ((await this.consult(id)) !== null) await this.brought(id);
     };
     let n = 0;
     while (n < there.length && this.pending !== null) await hand(there[n++] ?? '').catch(() => {});
@@ -1220,7 +1234,7 @@ export class LockKeeper implements Lock {
     if (answered) await this.brought(machineId);
     const there = (): boolean => {
       if (this.over) throw new LockStop('silent');
-      if (this.answers.get(machineId) !== true || this.pending !== null) return false;
+      if (this.answers.get(machineId) !== true || this.due !== null) return false;
       const stands = this.where(machineId);
       if (stands === 'behind' || stands === 'joining' || stands === 'unknown') return false;
       if (this.on ? stands === 'locked' : stands === 'unlocked' || stands === 'never') return true;
@@ -1294,7 +1308,8 @@ export class LockKeeper implements Lock {
     this.away(new Set(there));
     if (machines.length > 0 && there.length === 0) return 'silent';
     const said = await this.lookAt(there);
-    if (said === 'silent' && there.every((id) => this.outdated.has(id))) throw new LockStop('old');
+    if (said === 'silent' && there.length > 0 && there.every((id) => this.outdated.has(id)))
+      throw new LockStop('old');
     return said;
   }
 
@@ -1347,7 +1362,7 @@ export class LockKeeper implements Lock {
   // those it has heard nothing from since Lock is on, such as one that was off at the time; and all it
   // knows while a Change is on its way, or while a person may press Unlock and none has answered yet.
   private wanted(ids: ReadonlySet<string>): string[] {
-    const all = this.pending !== null || (this.on && !this.live && !this.checked);
+    const all = this.due !== null || (this.on && !this.live && !this.checked);
     return [...ids].filter((id) => {
       if (all && this.known.has(id)) return true;
       const stands = this.chain === null ? null : this.where(id);
@@ -1402,8 +1417,6 @@ export class LockKeeper implements Lock {
       await this.judge(machineId, s);
       await this.refresh();
     });
-    // Believed from now on, so it is given what it lacks: a removal it missed, or the lock's end.
-    this.brought(machineId).catch(() => {});
     return true;
   }
 
