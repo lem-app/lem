@@ -89,7 +89,7 @@ const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.j
 const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
 // The row stream's reader and renderer, as internal/cp/serve's list has them.
 const R_FILES = new Set([...COMMON, 'term.js', 'keybar.js', 'term.css', 'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js',
-    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'markdown.js', 'agent.css', 'agent-ask.js', 'agent-ask.css',
+    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'markdown.js', 'agent.css', 'agent-ask.js', 'agent-ask.css', 'agent-sessions.js', 'machine.js',
     'fonts/InstrumentSans-Regular.woff2', 'fonts/InstrumentSans-SemiBold.woff2']);
 const R_VENDOR = ['vendor/xterm-6.0.0/', 'vendor/addon-fit-0.11.0/', 'vendor/addon-webgl-0.19.0/',
     'vendor/addon-search-0.16.0/', 'vendor/addon-web-links-0.12.0/', 'vendor/addon-unicode-graphemes-0.4.0/'];
@@ -105,6 +105,7 @@ const CSP = {
     term: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
         + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
     clear: `script-src 'self'; frame-ancestors ${CP}`,
+    machine: `default-src 'none'; script-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
     // With own tabs on, added to each label page's frame-ancestors.
     tab: 'https://t{core}',
 };
@@ -819,10 +820,10 @@ function serveLabel(req, res, url, host) {
             send(res, 200, body, headers);
         });
     }
-    const page = (file, base, start) => {
+    const page = (file, base, start, tabToo = true) => {
         // A worker's re-fetch (dest empty) is refused too, not only a top-level load.
         if (req.headers['sec-fetch-dest'] !== 'iframe') return refuse(res);
-        let csp = ownTab() ? `${base} ${CSP.tab.replace('{core}', host.slice(1))}` : base;
+        let csp = tabToo && ownTab() ? `${base} ${CSP.tab.replace('{core}', host.slice(1))}` : base;
         // Harness only: plays a browser that ignores frame-ancestors, so a spec
         // sees the frame's own parent check alone.
         if (globalHooks.has('no-ancestors')) csp = csp.replace(/; frame-ancestors [^;]*$/, '');
@@ -833,6 +834,7 @@ function serveLabel(req, res, url, host) {
     if (kind === 'app' && p === '/__bb/clear' && globalHooks.has('clear-refuse')) return refuse(res);
     if (kind === 'app' && p === '/__bb/clear') return page('clear.html', CSP.clear, false);
     if (kind === 'terminal' && p === '/__bb/term') return page('term.html', CSP.term, false);
+    if (kind === 'terminal' && p === '/__bb/machine') return page('machine.html', CSP.machine, false, false);
     if (kind === 'app' && (!p.startsWith('/__bb/') || p === '/__bb/start')) return page('label-start.html', CSP.start, true);
     return refuse(res);
 }

@@ -2534,6 +2534,7 @@ export class EarlyHooks {
             onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
             // A setting: it may come right after init, before the terminal is built.
             onAgentOthers: hold('onAgentOthers'),
+            onSessionsAsk: hold('onSessionsAsk'),
             onAgentPush: hold('onAgentPush'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.
             onAgentUnpush: (...args) => {
@@ -4472,6 +4473,31 @@ function terminal(frame, trip, early) {
         }).catch(() => { askLoading = false; });
     }
 
+    // The machine's live agent sessions (agent-sessions.js), told to the dashboard over this
+    // terminal's connection while it asks, so that it needs none of its own to the machine.
+    let sessions = null;
+    let sessionsOn = null;
+    let sessionsWanted = false;
+    let sessionsLoading = false;
+    function askSessions(on) {
+        sessionsWanted = on;
+        if (sessions !== null) {
+            sessions.want(on);
+            return;
+        }
+        if (!on || sessionsLoading) return;
+        sessionsLoading = true;
+        import('./agent-sessions.js').then(({ SessionsStream }) => {
+            sessions = new SessionsStream({ resource: () => frame.resourceId, post: (m) => frame.post(m) });
+            // What was asked for, and connected, meanwhile.
+            sessions.want(sessionsWanted);
+            if (sessionsOn !== null) sessions.connect(sessionsOn);
+        }).catch(() => {
+            sessionsLoading = false;
+            frame.post({ v: 1, t: 'sessions', s: 'cannot' });
+        });
+    }
+
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
     // own, where no note a program can cause replaces it, and not in the grid, where a program
     // could print one. A name is a box of its own, isolated in direction, so nothing in a name
@@ -6234,6 +6260,9 @@ function terminal(frame, trip, early) {
             if (agentPush?.endpoint === endpoint) agentPush = null;
             agentView?.unpush(endpoint);
         },
+        onSessionsAsk(on) {
+            askSessions(on);
+        },
         onTimings(reset) {
             if (reset) trip.reset();
             trip.use(tripRenderer());
@@ -6268,6 +6297,10 @@ function terminal(frame, trip, early) {
             setView(sessionMode(session) === 'view');
             if (viewMode) agentView?.close();
             const swsp = session.swsp;
+            // A view's permit is no owner's: nothing of the machine is asked for on it.
+            sessionsOn = viewMode ? null : swsp;
+            if (sessionsOn === null) sessions?.disconnect();
+            else sessions?.connect(sessionsOn);
             const id = swsp.newStreamId();
             // A stream replaced with a snapshot half drawn would leave the grid hidden, whatever
             // the stream said it was.
@@ -6325,6 +6358,10 @@ function terminal(frame, trip, early) {
             }
             if (agentAsk?.stream.owns(f.streamId)) {
                 agentAsk.stream.onFrame(f);
+                return;
+            }
+            if (sessions?.owns(f.streamId)) {
+                sessions.onFrame(f);
                 return;
             }
             if (stream === null || f.streamId !== stream.id) return;
@@ -6400,6 +6437,10 @@ function terminal(frame, trip, early) {
                 agentAsk.stream.onReset(id, code);
                 return;
             }
+            if (sessions?.owns(id)) {
+                sessions.onReset(id, code);
+                return;
+            }
             if (stream !== null && id === stream.id) {
                 dropSize();
                 closeHistory();
@@ -6415,6 +6456,8 @@ function terminal(frame, trip, early) {
             lister.endAll();
             agentView?.disconnect();
             agentAsk?.disconnect();
+            sessionsOn = null;
+            sessions?.disconnect();
             sessionWaits = null;
             dropSize();
             closeHistory();

@@ -333,6 +333,10 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 	case prefix == "r" && p == PagePrefix+"term":
 		s.page(w, r, "term.html", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
 			"font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+ancestors, false)
+	case prefix == "r" && p == PagePrefix+"machine":
+		// Framed by the dashboard alone: a tab of its own has no list of a machine's sessions.
+		s.page(w, r, "machine.html", "default-src 'none'; script-src 'self'; frame-src 'none'; worker-src 'none'; "+
+			"frame-ancestors "+s.frameD, false)
 	case prefix == "a" && !strings.HasPrefix(p, PagePrefix):
 		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+ancestors, true)
 	case prefix == "a" && p == PagePrefix+"start":
@@ -394,13 +398,15 @@ var (
 		// The row stream's reader and renderer: loaded only where term.js's developers' switch is on.
 		// The agent view: loaded only where the engine offers the agent stream.
 		// agent-ask.js, the question about the Claude Code plugin: only where it offers that.
+		// machine.js, the page of a connection with no terminal open, and agent-sessions.js, the
+		// machine's live sessions: only where the dashboard asks for them.
 		// markdown.js: loaded with the first document the viewer opens.
 		// The app's typeface, for the Agent view in the app's look: the page takes fonts from its own
 		// origin only.
 		"r": fileSet(append([]string{"term.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
 			"draw-glyphs.js", "draw-gl.js", "draw-2d.js", "draw-dom.js", "draw-text.js", "draw-input.js", "term-rows.js",
 			"agent-view.js", "agent-stream.js", "agent-box.js", "agent-decide.js", "markdown.js", "agent.css",
-			"agent-ask.js", "agent-ask.css", "fonts/InstrumentSans-Regular.woff2", "fonts/InstrumentSans-SemiBold.woff2"},
+			"agent-ask.js", "agent-ask.css", "agent-sessions.js", "machine.js", "fonts/InstrumentSans-Regular.woff2", "fonts/InstrumentSans-SemiBold.woff2"},
 			sharedFiles...)),
 	}
 	rVendor = []string{"vendor/xterm-6.0.0/", "vendor/addon-fit-0.11.0/", "vendor/addon-webgl-0.19.0/",
