@@ -608,34 +608,42 @@ ALTER TABLE login_attempts ADD COLUMN link_sid TEXT;
 -- machines. The control plane has no key to any of it. key_id and generation
 -- are in the clear: they say which key, so that a document under another one,
 -- which nobody could open, is not stored.
+-- A key that a newer one replaces is kept with all that is under it: a machine
+-- that was off may be the only one that opens it, and hold names no other does.
 CREATE TABLE sealed_keys (
-	tenant_id  TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
-	user_id    TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-	generation INTEGER NOT NULL CHECK (generation >= 1),
-	key_id     BLOB NOT NULL CHECK (length(key_id) = 16),
-	PRIMARY KEY (tenant_id, user_id)
+	tenant_id   TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+	user_id     TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	generation  INTEGER NOT NULL CHECK (generation >= 1),
+	key_id      BLOB NOT NULL CHECK (length(key_id) = 16),
+	replaced_at INTEGER,
+	PRIMARY KEY (tenant_id, user_id, generation)
 ) STRICT;
--- revision counts the writes; a write names the revision it read, and is stored
--- only if that is still current.
+CREATE UNIQUE INDEX sealed_keys_current ON sealed_keys (tenant_id, user_id) WHERE replaced_at IS NULL;
+-- revision counts the writes, on from one key to the next; a write names the
+-- revision it read, and is stored only if that is still current.
 CREATE TABLE sealed_docs (
 	tenant_id  TEXT NOT NULL,
 	user_id    TEXT NOT NULL,
+	generation INTEGER NOT NULL,
 	doc        TEXT NOT NULL CHECK (doc IN ('names', 'workspace')),
 	revision   INTEGER NOT NULL CHECK (revision >= 1),
 	sealed     BLOB NOT NULL CHECK (length(sealed) IN (4096, 8192, 16384, 32768)
 		OR doc = 'names' AND length(sealed) IN (65536, 131072)),
 	updated_at INTEGER NOT NULL,
-	PRIMARY KEY (tenant_id, user_id, doc),
-	FOREIGN KEY (tenant_id, user_id) REFERENCES sealed_keys (tenant_id, user_id) ON DELETE CASCADE
+	PRIMARY KEY (tenant_id, user_id, generation, doc),
+	FOREIGN KEY (tenant_id, user_id, generation)
+		REFERENCES sealed_keys (tenant_id, user_id, generation) ON DELETE CASCADE
 ) STRICT;
 -- A row each, not the set as it came, so that a removed machine's goes with it.
 CREATE TABLE sealed_wraps (
 	tenant_id  TEXT NOT NULL,
 	user_id    TEXT NOT NULL,
+	generation INTEGER NOT NULL,
 	machine_id TEXT NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
 	wrap       BLOB NOT NULL CHECK (length(wrap) BETWEEN 1 AND 256),
-	PRIMARY KEY (tenant_id, user_id, machine_id),
-	FOREIGN KEY (tenant_id, user_id) REFERENCES sealed_keys (tenant_id, user_id) ON DELETE CASCADE
+	PRIMARY KEY (tenant_id, user_id, generation, machine_id),
+	FOREIGN KEY (tenant_id, user_id, generation)
+		REFERENCES sealed_keys (tenant_id, user_id, generation) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX sealed_wraps_machine ON sealed_wraps (machine_id);
 -- What the owner calls the terminal or app towards the people they share it
@@ -662,7 +670,7 @@ CREATE TRIGGER shares_ended_name AFTER UPDATE OF state ON shares
 BEGIN
 	UPDATE shares SET shared_name = NULL WHERE id = NEW.id;
 END;
-`, "69eef86eb1d1c637b8bcec3b453e03530d283df8dbce212707dc7539ab23bf5d"},
+`, "846bd95240a0a8f70aa199b63a45c5e8c0605dfd570ef4fc08b4d7ee734903e2"},
 }
 
 func checksum(m migration) []byte {

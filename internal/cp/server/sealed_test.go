@@ -74,22 +74,23 @@ func mustPutSealed(t *testing.T, b wsClient, names, workspace *wire.SealedDoc, w
 	return cptest.Body[wire.SealedPutResponse](t, r, "sealed.put.response")
 }
 
-func wantSealed(t *testing.T, b wsClient, names, workspace *wire.SealedDoc, wraps string) {
+func wantSealed(t *testing.T, b wsClient, names, workspace *wire.SealedDoc, wraps string, replaced ...uint32) {
 	t.Helper()
-	want := wire.SealedResponse{UserID: b.user, Names: names, Workspace: workspace, Wraps: wraps}
+	want := wire.SealedResponse{UserID: b.user, Names: names, Workspace: workspace, Wraps: wraps, Replaced: replaced}
 	if got := getSealed(t, b); !reflect.DeepEqual(got, want) {
 		t.Fatalf("stored for %s: %.400s, want %.400s", b.user, fmt.Sprintf("%+v %+v", got, got.Names), fmt.Sprintf("%+v %+v", want, names))
 	}
 }
 
-func wantConflict(t *testing.T, r *cptest.Response, b wsClient, names, workspace *wire.SealedDoc, wraps string) {
+func wantConflict(t *testing.T, r *cptest.Response, b wsClient, names, workspace *wire.SealedDoc, wraps string, replaced ...uint32) {
 	t.Helper()
 	if r.Status != http.StatusConflict || r.Header.Get("Content-Type") != "application/problem+json" {
 		t.Fatalf("no conflict: %d %.300s", r.Status, r.Body)
 	}
 	got := cptest.Body[wire.SealedConflict](t, r, "sealed.conflict")
 	if got.Code != "conflict" || got.UserID != b.user || !reflect.DeepEqual(got.Names, names) ||
-		!reflect.DeepEqual(got.Workspace, workspace) || got.Wraps != wraps {
+		!reflect.DeepEqual(got.Workspace, workspace) || got.Wraps != wraps ||
+		!slices.Equal(got.Replaced, replaced) {
 		t.Fatalf("the conflict shows %.400s", r.Body)
 	}
 }
@@ -123,7 +124,34 @@ func TestSealedRoundTripAndConflict(t *testing.T) {
 	set = wrapSet(2, m.ID)
 	mustPutSealed(t, a, sealedOf(2, 2, "names 3"), sealedOf(2, 2, "layout 3"), set)
 	names, layout = sealedOf(3, 2, "names 3"), sealedOf(3, 2, "layout 3")
-	wantConflict(t, putSealed(other, nil, sealedOf(3, 1, "under the old key"), ""), a, names, layout, set)
+	wantConflict(t, putSealed(other, nil, sealedOf(3, 1, "under the old key"), ""), a, names, layout, set, 1)
+	old := func(b wsClient, generation string) *cptest.Response {
+		return b.Do(http.MethodGet, sealedPath+"/replaced/"+generation, nil)
+	}
+	want := wire.SealedResponse{UserID: a.user, Names: sealedOf(2, 1, "names 2"), Workspace: sealedOf(2, 1, "layout 2"), Wraps: wrapSet(1, m.ID)}
+	if got := cptest.Body[wire.SealedResponse](t, old(a, "1"), "sealed.response"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("what was replaced: %.400s", fmt.Sprintf("%+v", got))
+	}
+	bob := wsSignedIn(t, h, cptest.Bob.Subject)
+	discard := func(b wsClient, generation string) *cptest.Response {
+		return b.Do(http.MethodPost, sealedPath+"/replaced/"+generation+"/discard", nil)
+	}
+	for _, r := range []*cptest.Response{old(bob, "1"), discard(bob, "1"), old(a, "2"), discard(a, "2"), old(a, "0"), old(a, "x"),
+		old(a, "-1"), old(a, "4294967297"), discard(a, "4294967297")} {
+		if r.Status != http.StatusNotFound || r.Error() != "not_found" {
+			t.Fatalf("no replaced key of theirs: %d %.200s", r.Status, r.Body)
+		}
+	}
+	if r := a.DoHeader(http.MethodPost, sealedPath+"/replaced/1/discard", nil, http.Header{"Origin": {cptest.AppOrigin}}); r.Status != http.StatusForbidden {
+		t.Fatalf("discarded from another origin: %d", r.Status)
+	}
+	wantSealed(t, a, names, layout, set, 1)
+	if r := discard(a, "1"); r.Status != http.StatusNoContent {
+		t.Fatalf("discard: %d %s", r.Status, r.Body)
+	}
+	if r := old(a, "1"); r.Status != http.StatusNotFound {
+		t.Fatalf("discarded, and still there: %d", r.Status)
+	}
 
 	if r := a.Do(http.MethodPost, "/v1/machines/"+m.ID+"/revoke", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("remove the machine: %d %s", r.Status, r.Body)
@@ -237,6 +265,11 @@ func TestSealedShapesAndSizes(t *testing.T) {
 		return encode(wire.SealedPutRequest{UserID: a.user, Names: d, Wraps: set})
 	}
 	small, set := sized(0, 4096), wrapSet(1, m.ID)
+	var ids []string
+	for i := range sealed.MaxWraps + 1 {
+		ids = append(ids, fmt.Sprintf("m_%03d", i))
+	}
+	short := wrapSet(1, ids...)
 	largest := encode(wire.SealedPutRequest{UserID: a.user, Names: sized(1<<53-1, sealed.MaxNames),
 		Workspace: sized(1<<53-1, sealed.MaxWorkspace), Wraps: many(sealed.MaxWraps)})
 	if len(largest) > sealed.MaxBody {
@@ -262,6 +295,7 @@ func TestSealedShapesAndSizes(t *testing.T) {
 		"wraps alone":                       {encode(wire.SealedPutRequest{UserID: a.user, Wraps: set}), "bad_request"},
 		"nothing to write":                  {encode(wire.SealedPutRequest{UserID: a.user}), "bad_request"},
 		"201 wraps":                         {names(small, many(sealed.MaxWraps+1)), "bad_request"},
+		"201 wraps with short ids":          {names(small, short), "bad_request"},
 		"wraps of generation 0":             {names(small, rawSet(0, 1, 0)), "bad_request"},
 		"two wraps for one machine":         {names(small, rawSet(1, 1, 2, rawWrap(1, m.ID, 1, 1, key), rawWrap(1, m.ID, 1, 2, key))), "bad_request"},
 		"wraps out of order":                {names(small, wrapSet(1, id(2), id(1))), "bad_request"},

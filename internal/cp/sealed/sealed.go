@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/auth"
@@ -68,6 +69,49 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		return
 	}
 	httpx.Reply(w, r, http.StatusOK, "sealed.response", view(p.User.ID, cur))
+}
+
+// What is kept of a key that was replaced: a browser that reaches a machine with a wrap in it takes
+// the names it holds into the current documents, then discards it.
+func (s *Service) GetReplaced(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	if !s.reads.Allow(p.User.ID, s.now()) {
+		httpx.Problem(w, "rate_limited")
+		return
+	}
+	old, err := s.db.SealedReplaced(r.Context(), ownerOf(p), generationOf(r))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		httpx.NotFound(w)
+	case err != nil:
+		httpx.Internal(w, r, err)
+	default:
+		httpx.Reply(w, r, http.StatusOK, "sealed.response", view(p.User.ID, old))
+	}
+}
+
+func (s *Service) DiscardReplaced(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	if !s.attempts.Allow(p.User.ID, s.now()) {
+		httpx.Problem(w, "rate_limited")
+		return
+	}
+	err := s.db.DropSealedReplaced(r.Context(), ownerOf(p), generationOf(r))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		httpx.NotFound(w)
+	case err != nil:
+		httpx.Internal(w, r, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// 0, which no key has, for anything that is not one.
+func generationOf(r *http.Request) uint32 {
+	n, err := strconv.ParseUint(r.PathValue("generation"), 10, 32)
+	if err != nil {
+		return 0
+	}
+	return uint32(n)
 }
 
 func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) {
@@ -173,7 +217,7 @@ func view(user string, cur store.Sealed) wire.SealedResponse {
 		}
 		return &wire.SealedDoc{Revision: uint64(d.Revision), Sealed: protocol.EncodeBase64URL(d.Blob)}
 	}
-	out := wire.SealedResponse{UserID: user, Names: doc(cur.Names), Workspace: doc(cur.Workspace)}
+	out := wire.SealedResponse{UserID: user, Names: doc(cur.Names), Workspace: doc(cur.Workspace), Replaced: cur.Replaced}
 	if cur.Names != nil {
 		out.Wraps = protocol.EncodeBase64URL(encodeWraps(cur.Key, cur.Wraps))
 	}
@@ -187,7 +231,7 @@ func conflict(w http.ResponseWriter, r *http.Request, cur wire.SealedResponse) {
 		return
 	}
 	b, err := wire.Encode(wire.ChanHTTP, wire.SealedConflict{Type: pr.Type, Title: pr.Title, Status: pr.Status,
-		Code: pr.Code, UserID: cur.UserID, Names: cur.Names, Workspace: cur.Workspace, Wraps: cur.Wraps})
+		Code: pr.Code, UserID: cur.UserID, Names: cur.Names, Workspace: cur.Workspace, Wraps: cur.Wraps, Replaced: cur.Replaced})
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return

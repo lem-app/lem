@@ -326,6 +326,8 @@ func (c *Core) routes() {
 	c.HandleCookie("PUT /v1/workspace", c.Workspace.Put)
 	c.HandleCookie("GET /v1/sealed", c.Sealed.Get)
 	c.HandleCookie("PUT /v1/sealed", c.Sealed.Put)
+	c.HandleCookie("GET /v1/sealed/replaced/{generation}", c.Sealed.GetReplaced)
+	c.HandleCookie("POST /v1/sealed/replaced/{generation}/discard", c.Sealed.DiscardReplaced)
 	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
 	c.mux.HandleFunc("POST /__lem/clear-cookies", c.clearCookies)
 	c.HandleEngine("POST /v1/enrollments", c.Enroll.Start)

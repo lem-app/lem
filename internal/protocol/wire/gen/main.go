@@ -1520,7 +1520,7 @@ func examples() map[string][]example {
 		"http/workspace.conflict":     {ex("ok", workspaceConflict(9, splitWorkspace)), ex("v2", workspaceConflict(9, v2(wsBase())))},
 		"http/sealed.response": {
 			ex("none", wire.SealedResponse{UserID: userID}),
-			ex("both", wire.SealedResponse{UserID: userID, Names: sealedDoc(3, "names"), Workspace: sealedDoc(9, "layout"), Wraps: sealedWraps(machineID, wsMachine2)}),
+			ex("both", wire.SealedResponse{UserID: userID, Names: sealedDoc(3, "names"), Workspace: sealedDoc(9, "layout"), Wraps: sealedWraps(machineID, wsMachine2), Replaced: []uint32{1, 2}}),
 			ex("every-machine-removed", wire.SealedResponse{UserID: userID, Names: sealedDoc(4, "names"), Wraps: sealedWraps()}),
 		},
 		"http/sealed.put.request": {

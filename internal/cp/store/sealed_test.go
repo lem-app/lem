@@ -135,12 +135,98 @@ func TestSealedDocumentsShareOneKey(t *testing.T) {
 	mixed.Workspace = doc(1, k1, "old layout")
 	w.refuseSealed(t, o, "a new key with the layout under the old one", mixed, is)
 
-	is = store.Sealed{Key: k2, Names: doc(2, k2, "new names"), Workspace: doc(2, k2, "new layout"), Wraps: wrapsFor(k2, "m_1")}
+	is = store.Sealed{Key: k2, Names: doc(2, k2, "new names"), Workspace: doc(2, k2, "new layout"), Wraps: wrapsFor(k2, "m_1"),
+		Replaced: []uint32{1}}
 	w.putSealed(t, o, replace(k2), is)
 	back := namesWrite(2, k1, "names", "m_0")
 	back.Workspace = doc(2, k1, "layout")
 	w.refuseSealed(t, o, "back to the replaced key", back, is)
 	w.refuseSealed(t, o, "a layout under the replaced key", store.Sealed{Workspace: doc(2, k1, "layout")}, is)
+}
+
+// A browser that no machine answers, or whose wraps do not open, starts over. What it could not open
+// is kept for the machine that comes back.
+func TestSealedReplacedIsKept(t *testing.T) {
+	ctx := context.Background()
+	w := newShareWorld(t)
+	o := ownersNames(w)
+	replaced := func(generation uint32, want store.Sealed) {
+		t.Helper()
+		got, err := w.db.SealedReplaced(ctx, o, generation)
+		if want.Names == nil && !errors.Is(err, store.ErrNotFound) || want.Names != nil && (err != nil || !reflect.DeepEqual(got, want)) {
+			t.Fatalf("replaced %d: %s %v, want %s", generation, show(got), err, show(want))
+		}
+	}
+	put := func(n byte, machines []string, kept ...uint32) store.Sealed {
+		t.Helper()
+		next := namesWrite(int64(n)-1, keyN(n), "names", machines...)
+		next.Workspace = doc(int64(n)-1, keyN(n), "layout")
+		is := store.Sealed{Key: keyN(n), Names: doc(int64(n), keyN(n), "names"), Workspace: doc(int64(n), keyN(n), "layout"),
+			Wraps: wrapsFor(keyN(n), machines...), Replaced: kept}
+		w.putSealed(t, o, next, is)
+		is.Replaced = nil // of the current set only
+		return is
+	}
+	one := put(1, []string{"m_0", "m_1"})
+	replaced(1, store.Sealed{}) // the current one is not a replaced one
+	two := put(2, []string{"m_1"}, 1)
+	three := put(3, []string{"m_2"}, 1, 2)
+	replaced(1, one)
+	replaced(2, two)
+	replaced(0, store.Sealed{})
+	replaced(4, store.Sealed{})
+	for name, other := range map[string]store.SealedOwner{"another user": {TenantID: "t_bob", UserID: bob},
+		"another user in the tenant": {TenantID: w.tenant, UserID: bob}, "another tenant": {TenantID: "t_bob", UserID: owner}} {
+		if got, err := w.db.SealedReplaced(ctx, other, 1); !errors.Is(err, store.ErrNotFound) || got.Names != nil || got.Wraps != nil {
+			t.Fatalf("%s read a replaced key's: %s %v", name, show(got), err)
+		}
+		if err := w.db.DropSealedReplaced(ctx, other, 1); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("%s discarded a replaced key: %v", name, err)
+		}
+	}
+	replaced(1, one)
+
+	// A removed machine's wrap goes from every set, and with it a set that no other machine opens.
+	if _, err := w.db.RevokeMachine(ctx, "m_1", w.now, audit.Event{Type: audit.MachineRevoked, ActorID: owner}); err != nil {
+		t.Fatal(err)
+	}
+	one.Wraps, one.Names = wrapsFor(keyN(1), "m_0"), doc(2, keyN(1), "names")
+	replaced(1, one)
+	replaced(2, store.Sealed{})
+	three.Replaced = []uint32{1}
+	w.wantSealed(t, o, three)
+
+	// The newest three; the current one can not be discarded.
+	put(4, []string{"m_0"}, 1, 3)
+	put(5, []string{"m_0"}, 1, 3, 4)
+	put(6, []string{"m_0"}, 3, 4, 5)
+	replaced(1, store.Sealed{})
+	if err := w.db.DropSealedReplaced(ctx, o, 6); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the current key was discarded: %v", err)
+	}
+	if err := w.db.DropSealedReplaced(ctx, o, 4); err != nil {
+		t.Fatal(err)
+	}
+	replaced(4, store.Sealed{})
+	if _, left := dump(t, w.db.SQL(), `SELECT generation FROM sealed_docs WHERE generation IN (1, 2, 4)
+		UNION ALL SELECT generation FROM sealed_wraps WHERE generation IN (1, 2, 4)`); len(left) != 0 {
+		t.Fatalf("left of the sets that are gone: %v", left)
+	}
+	// A set that no machine opens is not kept.
+	put(7, nil, 3, 5, 6)
+	put(8, []string{"m_0"}, 5, 6)
+}
+
+// A wrap that does not open is replaced alone: the others stay as they are, byte for byte.
+func TestSealedOneWrapReplaced(t *testing.T) {
+	w := newShareWorld(t)
+	o, k := ownersNames(w), keyN(1)
+	is := store.Sealed{Key: k, Names: doc(1, k, "names"), Wraps: wrapsFor(k, "m_0", "m_1", "m_2")}
+	w.putSealed(t, o, namesWrite(0, k, "names", "m_0", "m_1", "m_2"), is)
+	next := namesWrite(1, k, "names", "m_0", "m_1", "m_2")
+	next.Wraps[1].Wrap = []byte("made again")
+	is.Names, is.Wraps = doc(2, k, "names"), next.Wraps
+	w.putSealed(t, o, next, is)
 }
 
 // Every writer at once from the same revision: one is stored, and the others are told so.
@@ -294,7 +380,8 @@ func TestSealedTablesRefuse(t *testing.T) {
 		"an empty wrap":            `UPDATE sealed_wraps SET wrap = x''`,
 		"a wrap over 256 bytes":    `UPDATE sealed_wraps SET wrap = zeroblob(257)`,
 		"a key id of another size": `UPDATE sealed_keys SET key_id = zeroblob(15)`,
-		"generation 0":             `UPDATE sealed_keys SET generation = 0`,
+		"generation 0":             `INSERT INTO sealed_keys (tenant_id, user_id, generation, key_id) VALUES ('t_1', 'u_bob', 0, zeroblob(16))`,
+		"two current keys":         `INSERT INTO sealed_keys (tenant_id, user_id, generation, key_id) VALUES ('t_1', 'u_1', 2, zeroblob(16))`,
 	} {
 		if _, err := w.db.SQL().Exec(q); err == nil {
 			t.Errorf("the table took %s", name)

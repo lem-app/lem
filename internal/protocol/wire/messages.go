@@ -931,6 +931,7 @@ type SealedResponse struct {
 	Names     *SealedDoc `json:"names,omitempty"`
 	Workspace *SealedDoc `json:"workspace,omitempty"`
 	Wraps     string     `json:"wraps,omitempty"`
+	Replaced  []uint32   `json:"replaced,omitempty"`
 }
 
 type SealedPutRequest struct {
@@ -954,6 +955,7 @@ type SealedConflict struct {
 	Names     *SealedDoc `json:"names,omitempty"`
 	Workspace *SealedDoc `json:"workspace,omitempty"`
 	Wraps     string     `json:"wraps,omitempty"`
+	Replaced  []uint32   `json:"replaced,omitempty"`
 }
 
 type MachineNotice struct {

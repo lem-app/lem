@@ -473,10 +473,12 @@ export interface SealedResponse {
   names?: SealedDocument;
   workspace?: SealedDocument;
   wraps?: string;
+  /** Generations of the replaced keys still kept: `/v1/sealed/replaced/{generation}`. */
+  replaced?: number[];
 }
 
 /** `wraps` goes with `names`, always and only. Stored whole or not at all. */
-export type SealedPutRequest = SealedResponse;
+export type SealedPutRequest = Omit<SealedResponse, 'replaced'>;
 
 export interface SealedPutResponse {
   names_revision?: number;
