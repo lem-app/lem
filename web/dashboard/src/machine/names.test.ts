@@ -512,10 +512,11 @@ describe('a replaced account key', () => {
   });
 
   it('gives way to the newer one, which takes no older set back', async () => {
-    const old = await held();
-    const now = must(await openNames(await held(rotated, m1, old), rotatedNames)).held;
-    expect(now.generation).toBe(2);
-    expect(now.seen).toMatchObject({ names: { version: 3 }, workspace: null });
+    const old = must(await openNames(await held(), decodeBase64Url(docOf('names-second').blob_b64))).held;
+    const first = await held(rotated, m1, old);
+    expect(first.generation).toBe(2);
+    expect(first.seen, "the older key's versions").toEqual({ names: null, workspace: null });
+    const now = must(await openNames(first, rotatedNames)).held;
     // The set of the old key, whose wraps are still good.
     expect(standing(now, wraps)).toBe('refused');
     expect(await unlock(acct, m0, wraps, now)).toBeNull();
@@ -604,10 +605,12 @@ describe('what this browser keeps (names-store.ts)', () => {
   });
 
   it('nor by a write that was under way as it ended', async () => {
-    const late = store.keep(await held());
+    const h = await held();
+    // The store is emptied first, and the sign-in ends while the write has begun.
+    const gone = forgetAccounts();
+    const late = store.keep(h);
     store.end();
-    await forgetAccounts();
-    await late;
+    await Promise.all([gone, late]);
     expect(kept()).toBeUndefined();
   });
 

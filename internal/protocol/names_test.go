@@ -295,7 +295,7 @@ func TestSealedSizes(t *testing.T) {
 }
 
 // As many machines as may have a wrap fit in `names`, with ids as they are minted and the longest
-// names; more, or a set too long, is refused written or read.
+// names; more, or a set too long, is refused written or read. The browser has the same number.
 func TestMachineLimits(t *testing.T) {
 	f := loadNames(t)
 	rows := func(n, id int, name string) (ms []MachineNames, held []HeldMachine) {
@@ -306,7 +306,7 @@ func TestMachineLimits(t *testing.T) {
 		}
 		return ms, held
 	}
-	ms, held := rows(maxMachines, 28, strings.Repeat("n", 64))
+	ms, held := rows(750, 28, strings.Repeat("n", 64))
 	plain, err := EncodeNames(ms)
 	if err != nil {
 		t.Fatal(err)
@@ -317,14 +317,14 @@ func TestMachineLimits(t *testing.T) {
 	if _, err := f.key.Wrap(nil, held); err != nil {
 		t.Fatalf("%d wraps: %v", len(held), err)
 	}
-	ms, held = rows(maxMachines+1, 28, "n")
+	ms, held = rows(751, 28, "n")
 	if _, err := EncodeNames(ms); err == nil {
 		t.Errorf("named %d machines", len(ms))
 	}
 	if _, err := f.key.Wrap(nil, held); err == nil {
 		t.Errorf("wrapped for %d machines", len(held))
 	}
-	if _, held = rows(maxMachines, 150, "n"); true {
+	if _, held = rows(750, 150, "n"); true {
 		if _, err := f.key.Wrap(nil, held); err == nil {
 			t.Error("wrapped to more than the longest set")
 		}

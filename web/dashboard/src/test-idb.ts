@@ -25,9 +25,7 @@ export class FakeIdb {
   }
 
   open(name: string) {
-    const fresh = !this.dbs.has(name);
-    const stores = this.dbs.get(name) ?? new Map<string, Map<unknown, unknown>>();
-    this.dbs.set(name, stores);
+    let stores = new Map<string, Map<unknown, unknown>>();
     const conns = this.connections.get(name) ?? new Set<{ onversionchange: Handler }>();
     this.connections.set(name, conns);
     const db = {
@@ -84,7 +82,11 @@ export class FakeIdb {
     };
     queueMicrotask(() => {
       conns.add(db);
-      if (fresh) r.onupgradeneeded?.();
+      // Opened in its turn: a delete asked for before it has gone through.
+      const was = this.dbs.get(name);
+      stores = was ?? stores;
+      this.dbs.set(name, stores);
+      if (was === undefined) r.onupgradeneeded?.();
       r.onsuccess?.();
     });
     return r;
