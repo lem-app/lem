@@ -3,7 +3,8 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn } from '../lib/rt.ts';
+import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn, accountItem, menusSettled } from '../lib/rt.ts';
+import { STORY, agent } from '../lib/agent.ts';
 
 const SETTLE_MS = 300;
 
@@ -457,6 +458,186 @@ test.describe('frames and sizes', () => {
     const sent = (await hostLog('resize')).length - before;
     expect(sent, '[regression] the terminal was resized at each step').toBeLessThanOrEqual(2);
     expect(sent).toBeGreaterThanOrEqual(1);
+  });
+});
+
+test.describe('the controls of a pane the user is not in', () => {
+  const CONTROLS = ['New pane', 'Zoom', 'Close pane'];
+  const control = (page: Page, r: Res, name: string) => head(page, r).getByRole('button', { name, exact: true });
+  // Each control drawn, and each that the browser would give a press to.
+  const state = async (page: Page, r: Res, names = CONTROLS) => {
+    const drawn: string[] = [];
+    const pressed: string[] = [];
+    for (const name of names) {
+      const s = await control(page, r, name).evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+        return { drawn: el.checkVisibility({ opacityProperty: true }), pressed: hit !== null && el.contains(hit) };
+      });
+      if (s.drawn) drawn.push(name);
+      if (s.pressed) pressed.push(name);
+    }
+    return { drawn, pressed };
+  };
+  // Playwright gives a move over another site's frame to that frame alone. A real pointer's entry
+  // and exit are told to the page too, so here it goes in and out by the pane's header.
+  const toHead = async (page: Page, r: Res) => {
+    const b = await boxOf(page, head(page, r));
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const all = { drawn: CONTROLS, pressed: CONTROLS };
+  const none = { drawn: [], pressed: [] };
+
+  test('out of sight and reach at rest; there, in the same place, with the pointer anywhere over the pane', async ({ page }) => {
+    await setup(page);
+    const t = await boxOf(page, slot(page, RES.termA));
+    await toHead(page, RES.a1);
+    expect(await state(page, RES.termA), 'at rest').toEqual(none);
+    expect(await state(page, RES.a1), 'the pane the user is in').toEqual(all);
+    const name = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
+
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height - 40);
+    await expect.poll(() => state(page, RES.termA), { message: 'over the body' }).toEqual(all);
+    expect(await boxOf(page, head(page, RES.termA).getByTestId('pane-name')), 'the name moved').toEqual(name);
+    await page.waitForTimeout(500); // wait-ok: that they stay has no event
+    expect(await state(page, RES.termA), 'at rest over the body').toEqual(all);
+
+    await toHead(page, RES.a1);
+    await expect.poll(() => state(page, RES.termA), { message: 'the pointer left' }).toEqual(none);
+
+    await control(page, RES.termA, 'Close pane').focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(control(page, RES.termA, 'Zoom')).toBeFocused();
+    expect(await state(page, RES.termA), 'the keyboard on one').toEqual(all);
+    await head(page, RES.a1).getByTestId('pane-name').focus();
+    expect(await state(page, RES.termA)).toEqual(none);
+
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height - 40);
+    await control(page, RES.termA, 'Close pane').click();
+    await expect(slot(page, RES.termA)).toHaveCount(0);
+  });
+
+  test('New pane opens an empty one along the longer side, its field with the keys; pressed again it leads there', async ({ page }) => {
+    await setup(page);
+    const t = await boxOf(page, slot(page, RES.termA));
+    expect(t.height).toBeGreaterThan(t.width);
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2);
+    await control(page, RES.termA, 'New pane').click();
+    const empty = workspace(page).getByTestId('empty-pane');
+    const field = empty.getByRole('textbox', { name: 'Open a terminal or app here' });
+    await expect(field).toBeFocused();
+    const e = await boxOf(page, empty);
+    expect(e.x).toBe(t.x);
+    expect(e.y).toBeGreaterThan(t.y);
+    await page.keyboard.type(RES.a2.label);
+    await expect(field).toHaveValue(RES.a2.label);
+    await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+    await choosePane(page, RES.a1);
+    await expect(field).not.toBeFocused();
+    await control(page, RES.a1, 'New pane').click();
+    await expect(field).toBeFocused();
+    await expect(empty).toHaveCount(1);
+    await expect(workspace(page).getByTestId('pane-head')).toHaveCount(3);
+  });
+
+  test('a press on the bar keeps them; a drag puts them away', async ({ page }) => {
+    await setup(page);
+    const n = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
+    await page.mouse.move(n.x + n.width / 2, n.y + n.height / 2);
+    await expect.poll(() => state(page, RES.termA)).toEqual(all);
+    await page.mouse.down();
+    await page.waitForTimeout(100); // wait-ok: that they stay has no event
+    expect(await state(page, RES.termA), 'the press put them away').toEqual(all);
+    await page.mouse.move(n.x + n.width / 2 + 30, n.y + n.height / 2, { steps: 4 });
+    await expect(page.getByTestId('drag-cover')).toBeVisible();
+    expect((await state(page, RES.termA)).drawn, 'mid-drag').toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  });
+
+  test.describe('on a touch screen', () => {
+    test.use({ hasTouch: true });
+    test.beforeEach(() => agent.on());
+    test.afterEach(() => agent.off());
+
+    const NAMES = ['Agent', 'Terminal', ...CONTROLS];
+    const seenAll = { drawn: NAMES, pressed: NAMES };
+    const lit = (page: Page) => control(page, RES.termA, 'Terminal').getAttribute('aria-pressed');
+    const start = async (page: Page) => {
+      await agent.session();
+      await agent.say(...STORY);
+      await setup(page);
+      await expect(control(page, RES.termA, 'Terminal')).toHaveAttribute('aria-pressed', 'true');
+    };
+    const rest = async (page: Page) => {
+      await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+      await choosePane(page, RES.a1);
+      await toHead(page, RES.a1);
+      await expect.poll(() => state(page, RES.termA, NAMES)).toEqual(none);
+    };
+    const untouched = async (page: Page, what: string) => {
+      await expect(head(page, RES.termA), what).toHaveAttribute('data-on', 'true');
+      await page.waitForTimeout(400); // wait-ok: that nothing happens has no event
+      await expect(workspace(page).getByTestId('pane-head'), what).toHaveCount(2);
+      expect(await lit(page), what).toBe('true');
+    };
+
+    for (const style of ['Compact', 'Comfortable'])
+      test(`${style}: a tap anywhere at a control at rest makes the pane the one, and presses none`, async ({ page }) => {
+        await start(page);
+        await (await accountItem(page, style)).click();
+        if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
+        await menusSettled(page);
+        const row = await boxOf(page, head(page, RES.termA));
+        for (const name of NAMES) {
+          const b = await boxOf(page, control(page, RES.termA, name));
+          const x = b.x + b.width / 2;
+          for (const [where, px, py] of [
+            ['above', x, row.y + 2],
+            ['centre', x, b.y + b.height / 2],
+            ['below', x, row.y + row.height - 2],
+            ['at its left', b.x - 1, b.y + b.height / 2],
+          ] as const) {
+            await rest(page);
+            await page.touchscreen.tap(px, py);
+            await untouched(page, `a tap ${where} of ${name}`);
+          }
+        }
+        expect(await state(page, RES.termA, NAMES)).toEqual(seenAll);
+      });
+
+    test('a double tap’s second press is no control’s either; the next one is', async ({ page }) => {
+      await start(page);
+      for (const name of ['Agent', ...CONTROLS]) {
+        await rest(page);
+        const b = await boxOf(page, control(page, RES.termA, name));
+        const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+        await held(page, async () => {
+          await page.touchscreen.tap(x, y);
+          await expect.poll(() => state(page, RES.termA, NAMES)).toEqual(seenAll);
+          await page.touchscreen.tap(x, y);
+          await untouched(page, `a double tap on ${name}`);
+        });
+      }
+      const b = await boxOf(page, control(page, RES.termA, 'Close pane'));
+      await page.waitForTimeout(600); // wait-ok: past DOUBLE_PRESS_MS, which has no event
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+      await expect(slot(page, RES.termA)).toHaveCount(0);
+    });
+
+    test('a tap on the status of pane mode ends it, and presses no control that comes in its place', async ({ page }) => {
+      await start(page);
+      for (const name of CONTROLS) {
+        await choosePane(page, RES.termA);
+        await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+        const b = await boxOf(page, control(page, RES.termA, name));
+        await page.keyboard.press('Control+Shift+Space');
+        await expect(head(page, RES.termA).getByTestId('pane-status')).toBeVisible();
+        await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+        await expect(head(page, RES.termA).getByTestId('pane-status')).toHaveCount(0);
+        await untouched(page, `a tap where ${name} comes`);
+      }
+    });
   });
 });
 

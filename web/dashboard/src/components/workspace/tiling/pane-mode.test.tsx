@@ -46,6 +46,7 @@ const noActions = (): PaneActions => ({
   full: null,
   beside: null,
   longSide: 'right',
+  add: null,
 });
 
 function Harness({ slots, section = true }: { slots: FakeTab[]; section?: boolean }) {
