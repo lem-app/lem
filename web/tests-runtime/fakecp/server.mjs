@@ -98,7 +98,7 @@ const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.j
 const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
 // The row stream's reader and renderer, as internal/cp/serve's list has them.
 const R_FILES = new Set([...COMMON, 'term.js', 'dictation.js', 'keybar.js', 'term.css', 'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js',
-    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'markdown.js', 'agent.css', 'agent-ask.js', 'agent-ask.css',
+    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'markdown.js', 'svg.js', 'agent.css', 'agent-ask.js', 'agent-ask.css',
     'fonts/InstrumentSans-Regular.woff2', 'fonts/InstrumentSans-SemiBold.woff2']);
 const R_VENDOR = ['vendor/xterm-6.0.0/', 'vendor/addon-fit-0.11.0/', 'vendor/addon-webgl-0.19.0/',
     'vendor/addon-search-0.16.0/', 'vendor/addon-web-links-0.12.0/', 'vendor/addon-unicode-graphemes-0.4.0/'];
@@ -112,7 +112,7 @@ const CSP = {
     d: D_CSP,
     start: `script-src 'self'; frame-src 'self'; frame-ancestors ${CP}`,
     term: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
-        + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
+        + `img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
     clear: `script-src 'self'; frame-ancestors ${CP}`,
     // With own tabs on, added to each label page's frame-ancestors.
     tab: 'https://t{core}',

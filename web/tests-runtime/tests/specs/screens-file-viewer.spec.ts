@@ -2,13 +2,15 @@
 // Copyright (c) 2025 Lem
 
 // Screenshots for design review, not a test: scripts/preview.sh screens-file-viewer. The viewer a
-// path in a terminal opens, with a text file, one it cannot show, a Markdown document, tables
-// and JSON.
+// path in a terminal opens, with a text file, one it cannot show, a Markdown document, tables,
+// SVG pictures and JSON.
 
 import { expect, test } from '../lib/fixtures.ts';
 import { clickText } from '../lib/term-hook.ts';
 import { shell } from '../lib/local-link.ts';
 import { barOneRow, print, viewer } from '../lib/file-viewer.ts';
+import { hostFile } from '../lib/rt.ts';
+import { HOSTILE, ORDINARY } from '../lib/svg.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 
@@ -47,12 +49,13 @@ for (const w of WIDTHS) {
       }
       await page.keyboard.press('Escape');
     }
-    for (const [name, path] of [['table', './orders.csv'], ['table-big', './big.csv']] as const) {
+    await hostFile('chart.svg', ORDINARY['D3 chart'] as string);
+    await hostFile('hostile.svg', HOSTILE);
+    for (const [name, path] of [['table', './orders.csv'], ['table-big', './big.csv'], ['svg', './chart.svg'], ['svg-source', './hostile.svg']] as const) {
       await print(f, `\r\n${path}\r\n`, path);
       await clickText(f, path, { mod: 'Control' });
-      await expect(viewer(f)).toHaveAttribute('data-view', 'rendered');
+      await expect(f.locator('.lem-viewer-table, .lem-viewer-picture, .lem-viewer-part').first()).toBeVisible();
       await barOneRow(f);
-      await expect(f.locator('.lem-viewer-table')).toBeVisible();
       await page.screenshot({ path: `${OUT}/file-viewer-${w}-${name}.png` });
       await page.keyboard.press('Escape');
     }

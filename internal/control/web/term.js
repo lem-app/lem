@@ -803,7 +803,7 @@ export function byteSize(n) {
     return n < 1024 ? `${n} bytes` : sizeText(n);
 }
 
-// HTML and SVG are text here: no picture is drawn, so neither is anything else.
+// Pictures not drawn. HTML and SVG are text, and SVG is also drawn, as a picture alone.
 const PICTURE_EXT = /\.(?:png|jpe?g|gif|webp|bmp|ico|avif|heic|heif|tiff?)$/i;
 
 // What the viewer shows of a file: its lines around line, or a line that says what it is.
@@ -822,8 +822,10 @@ export function viewOf(path, size, bytes, line = 0) {
     return { kind: 'text', ...shownLines(text, line) };
 }
 
-// Files with a second view: Markdown drawn as a document, CSV and TSV as a table, JSON indented.
+// Files with a second view: Markdown drawn as a document, SVG as a picture, CSV and TSV as a
+// table, JSON indented.
 const MARKDOWN_EXT = /\.(?:md|markdown)$/i;
+const SVG_EXT = /\.svg$/i;
 const TABLE_EXT = /\.[ct]sv$/i;
 const JSON_EXT = /\.json$/i;
 
@@ -3766,12 +3768,13 @@ function terminal(frame, trip, early) {
         viewerBody.replaceChildren(p);
     };
     const count = (n) => n.toLocaleString('en-US');
-    // What of the file is shown, under it, where that is not all.
-    const sayPart = (text) => {
+    // What of the file is shown, where that is not all: under it, or first.
+    const sayPart = (text, first = false) => {
         const part = document.createElement('p');
         part.className = 'lem-viewer-plain lem-viewer-part';
         part.textContent = text;
-        viewerBody.append(part);
+        if (first) viewerBody.prepend(part);
+        else viewerBody.append(part);
     };
     const showLines = ({ lines, first, total }, line) => {
         const code = document.createElement('div');
@@ -3848,6 +3851,26 @@ function terminal(frame, trip, early) {
         viewerBody.replaceChildren(md.el);
         if (md.cut) sayPart('Showing the start of the file');
     };
+    // Only ever an <img>, in which the browser runs no script, follows no link and fetches nothing
+    // the file names; as markup it would be part of this page. Opened as a page by the address of
+    // its bytes, it would run as one of this origin: the address ends before the picture is on the
+    // page, so there is never one to open.
+    const showSvg = (text, name) => {
+        plain('Opening\u2026');
+        const waiting = viewerBody.firstChild;
+        const img = document.createElement('img');
+        img.className = 'lem-viewer-picture';
+        img.alt = name;
+        // The encoding it was read in, whatever the file says its own is.
+        const url = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml;charset=utf-8' }));
+        const done = (show) => {
+            URL.revokeObjectURL(url);
+            if (waiting.isConnected) show();
+        };
+        img.addEventListener('load', () => done(() => viewerBody.replaceChildren(img)));
+        img.addEventListener('error', () => done(() => plain('This picture cannot be drawn')));
+        img.src = url;
+    };
     // The first row stays in view as the column names.
     const showTable = ({ rows, more, wide }) => {
         const table = document.createElement('table');
@@ -3895,6 +3918,7 @@ function terminal(frame, trip, early) {
         r.done.then(async (v) => {
             const bytes = v.body === null ? null : new Uint8Array(await v.body.arrayBuffer());
             // Asked for with the first document, not with every terminal. Without it, the source.
+            const svg = SVG_EXT.test(v.path) && bytes !== null ? await import('./svg.js').catch(() => null) : null;
             const md = MARKDOWN_EXT.test(v.path) && bytes !== null ? await import('./markdown.js').catch(() => null) : null;
             if (viewing !== r) return;
             viewing = null;
@@ -3908,12 +3932,16 @@ function terminal(frame, trip, early) {
             const text = new TextDecoder().decode(bytes);
             const pretty = JSON_EXT.test(v.path) ? prettyJson(text) : null;
             const table = TABLE_EXT.test(v.path) ? parseTable(text, /\.tsv$/i.test(v.path)) : null;
+            // The copy svg.js made of the file, never the file: what is drawn is what was judged.
+            const picture = svg?.judge(text).text ?? null;
             let rendered = null;
             if (md !== null) rendered = () => showMarkdown(md.markdown, text);
+            else if (picture !== null) rendered = () => showSvg(picture, downloadName(v.path));
             else if (table !== null) rendered = () => showTable(table);
             else if (pretty !== null) rendered = () => showLines(shownLines(pretty), 0);
             if (rendered === null) {
                 source();
+                if (svg !== null && !(link.line > 0)) sayPart('Not drawn: only simple SVG pictures are', true);
                 return;
             }
             viewerViews = { source, rendered };

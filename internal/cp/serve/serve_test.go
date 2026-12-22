@@ -232,8 +232,19 @@ func TestHeadersPerRole(t *testing.T) {
 		t.Errorf("start page: %d %v", start.status, start.h)
 	}
 	tm := get(t, h, term, "/__bb/term", iframe)
-	if tm.status != 200 || tm.h.Get("Content-Security-Policy") != "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+cptest.Origin {
+	if tm.status != 200 || tm.h.Get("Content-Security-Policy") != "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors "+cptest.Origin {
 		t.Errorf("term page: %d %v", tm.status, tm.h)
+	}
+	// Pictures: only what the page makes itself. An address, or data:, would let what is in a file
+	// or a terminal load one.
+	var pictures []string
+	for _, d := range strings.Split(tm.h.Get("Content-Security-Policy"), ";") {
+		if f := strings.Fields(d); len(f) > 0 && f[0] == "img-src" {
+			pictures = append(pictures, strings.Join(f[1:], " "))
+		}
+	}
+	if len(pictures) != 1 || pictures[0] != "blob:" {
+		t.Errorf("the terminal page's img-src is %q, not blob: alone", pictures)
 	}
 	cl := get(t, h, app, "/__bb/clear", iframe)
 	if cl.status != 200 || cl.h.Get("Content-Security-Policy") != "script-src 'self'; frame-ancestors "+cptest.Origin {
@@ -392,7 +403,7 @@ func TestOwnTabFrameAncestors(t *testing.T) {
 		{"a", app, "/__bb/start", "script-src 'self'; frame-src 'self'; frame-ancestors "},
 		{"a", app, "/inbox", "script-src 'self'; frame-src 'self'; frame-ancestors "},
 		{"a", app, "/__bb/clear", "script-src 'self'; frame-ancestors "},
-		{"r", term, "/__bb/term", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "},
+		{"r", term, "/__bb/term", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors "},
 	}
 	serveAt := func(ownTab bool, port int) *serve.Server {
 		s, err := serve.New(serve.Options{PublicOrigin: cptest.Origin, Suffix: cptest.Suffix, Port: port, RuntimeDir: rt, OwnTab: ownTab})
