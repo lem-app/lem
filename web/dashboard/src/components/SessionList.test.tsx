@@ -3,9 +3,10 @@
 
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomePage } from '@/components/pages/HomePage';
 import { Sidebar } from '@/components/shell/Sidebar';
+import { ToastStore } from '@/lib/toasts';
 import type { MachineSessions } from '@/runtime/sessions';
 import { aMachine, aSession, FakeSessions, listed } from '@/runtime/test-sessions';
 import type { MachineSummary } from '@/api/types';
@@ -20,9 +21,14 @@ const STUDIO = aMachine('studio');
 const SIDE = <Sidebar route={{ name: 'home' }} workspaces={0} />;
 const SEARCH = <OpenDialog request={{ kind: 'search' }} />;
 
-function show(ui: ReactNode, machines: Machines | null) {
+function show(
+  ui: ReactNode,
+  machines: Machines | null,
+  more: { lem?: Partial<Lem>; toasts?: ToastStore } = {},
+) {
   const source = machines === null ? null : new FakeSessions(machines);
   const r = renderSignedIn(ui, {
+    ...more,
     ...(source === null ? {} : { sessions: source }),
     api: {
       machines: async () => ({ machines: machines === null ? [ALPHA] : machines.map(([m]) => m) }),
@@ -77,9 +83,9 @@ describe('Sessions on Home', () => {
         .getAllByRole('button')
         .map((b) => b.textContent),
     ).toEqual([
-      'Move uploads studio · api Needs you 6 min',
-      'Add export alpha · web Working 12 min',
-      'Fix the login alpha · web Idle 1 h',
+      'Move uploads, on studio · api Needs you 6 min',
+      'Add export, on alpha · web Working 12 min',
+      'Fix the login, on alpha · web Idle 1 h',
     ]);
   });
 
@@ -173,7 +179,11 @@ describe('Sessions in the sidebar', () => {
       within(ul)
         .getAllByRole('button')
         .map((b) => b.textContent),
-    ).toEqual(['Needs you: Move uploads studio', 'Working: Add export alpha', 'Idle: Fix the login alpha']);
+    ).toEqual([
+      'Needs you: Move uploads, on studio',
+      'Working: Add export, on alpha',
+      'Idle: Fix the login, on alpha',
+    ]);
     await act(async () => {
       fireEvent.click(within(ul).getByRole('button', { name: /Add export/ }));
     });
@@ -234,6 +244,37 @@ describe('sessions in search', () => {
       fireEvent.keyDown(box, { key: 'Enter' });
     });
     expect(workspace.open).toHaveBeenCalledWith(ALPHA.machine_id, 'alpha', ONE.terminal);
+  });
+});
+
+describe('a press that opens nothing', () => {
+  it.each([
+    ['Home', <HomePage key="h" />, 'button'],
+    ['the sidebar', SIDE, 'button'],
+    ['search', SEARCH, 'option'],
+  ] as [string, ReactNode, string][])('is said in %s', async (_, ui, role) => {
+    const open = vi.fn(() => Promise.reject(new Error('no connection')));
+    show(ui, BOTH, {
+      lem: { workspace: { ...fakeWorkspace(), open } as unknown as Lem['workspace'] },
+      toasts: new ToastStore(),
+    });
+    const row = await screen.findByRole(role, { name: /Move uploads/ });
+    await act(async () => {
+      fireEvent.click(row);
+    });
+    expect(open).toHaveBeenCalled();
+    expect(screen.getByTestId('toast').textContent).toContain("Couldn't open the session. Try again.");
+  });
+});
+
+describe('a title that ends in another machine’s name', () => {
+  it.each([
+    ['Home', <HomePage key="h" />, 'button'],
+    ['the sidebar', SIDE, 'button'],
+    ['search', SEARCH, 'option'],
+  ] as [string, ReactNode, string][])('is read apart from the machine in %s', async (_, ui, role) => {
+    show(ui, [[ALPHA, listed(aSession(ALPHA, 'one', { title: 'Deploy to studio' }))]]);
+    expect(await screen.findByRole(role, { name: /Deploy to studio ?, on alpha/ })).toBeTruthy();
   });
 });
 
