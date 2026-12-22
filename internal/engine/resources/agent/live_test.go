@@ -136,6 +136,10 @@ func TestTitleIsForTheListAlone(t *testing.T) {
 	is("taken back", "s1", "")
 	c.say(titled("SECRET three"))
 	is("and given again", "s1", "SECRET three")
+	c.say(begin, live)
+	is("the same conversation told anew", "s1", "")
+	c.say(titled("SECRET three"))
+	is("its title sent anew", "s1", "SECRET three")
 
 	other := strings.Replace(begin, "s1", "s2", 1)
 	c.say(other, titled("SECRET four"), msg("b", "x", true))

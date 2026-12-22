@@ -306,7 +306,7 @@ func TestDecideIsReadExactly(t *testing.T) {
 func TestOnlyItsOptionsAnswerAQuestion(t *testing.T) {
 	r := newRig(t, nil)
 	card := `{"kind":"question","id":"q1","at":1,"tool":"t","state":"open","questions":[` +
-		`{"question":"Go on?","header":"","multi":false,"only":true,"options":[{"label":"Café","description":"no"},{"label":"Yes","description":""},{"label":"a\u001bb","description":""}]},` +
+		`{"question":"Go on?","header":"","multi":false,"only":true,"options":[{"label":"Café","description":"no"},{"label":"Yes","description":""}]},` +
 		`{"question":"Parts?","header":"","multi":true,"only":true,"options":[{"label":"A","description":""},{"label":"B","description":""}]},` +
 		`{"question":"Why?","header":"","multi":false,"options":[{"label":"So","description":""}]}]}`
 	c, p, epoch := r.deciding(card)
@@ -321,8 +321,6 @@ func TestOnlyItsOptionsAnswerAQuestion(t *testing.T) {
 		`"Go on?":["Cafe\u0301"],"Parts?":["A"],"Why?":["So"]`,
 		`"Go on?":["no"],"Parts?":["A"],"Why?":["So"]`,
 		`"Go on?":["A"],"Parts?":["A"],"Why?":["So"]`,
-		// Its control character is left out of what any page answers, so this option has no answer.
-		`"Go on?":["a\u001bb"],"Parts?":["A"],"Why?":["So"]`,
 		`"Go on?":["Yes","Café"],"Parts?":["A"],"Why?":["So"]`,
 		`"Go on?":["Yes"],"Parts?":["A","my own words"],"Why?":["So"]`,
 		`"Go on?":["Yes"],"Parts?":["A","A"],"Why?":["So"]`,
@@ -336,6 +334,39 @@ func TestOnlyItsOptionsAnswerAQuestion(t *testing.T) {
 	var m message
 	if err := json.Unmarshal([]byte(c.hears()), &m); err != nil || m.Do.ID != "last" || fmt.Sprint(m.Do.Answers) != "map[Go on?:[Café] Parts?:[B A] Why?:[my own words]]" {
 		t.Fatalf("the plugin was told %+v, %v", m.Do, err)
+	}
+}
+
+// Planted: a question of its options only with a label no page's answer can be, as a page's words
+// are cleaned, or with two that one answer is both of. An answer would be refused for ever, or
+// reach the option that was not pressed: the link ends. A question that takes any words has them.
+func TestEachOptionOfOnlyCanBeTheAnswer(t *testing.T) {
+	const card = `{"kind":"question","id":"q1","at":1,"tool":"t","state":"open","questions":[{"question":"Go on?","header":"","multi":%v,"only":%v,"options":[{"label":"No","description":""},{"label":"%s","description":""}]}]}`
+	for name, label := range map[string]string{
+		"a bell":         `No\u0007`,
+		"an escape":      `\u001b[31mYes`,
+		"a C1 control":   `Yes\u009b`,
+		"a line's end":   `Yes\r\nplease`,
+		"a return":       `Yes\r`,
+		"blank":          ` \n`,
+		"the same twice": `No`,
+	} {
+		for _, multi := range []bool{false, true} {
+			t.Run(fmt.Sprint(name, multi), func(t *testing.T) {
+				r := newRig(t, nil)
+				r.link(beginDecide, live, event(fmt.Sprintf(card, multi, true, label))).ended(t)
+				r.deciding(fmt.Sprintf(card, multi, false, label))
+			})
+		}
+	}
+	// Nor is one taken for looking like another, or for a tab and a newline, which an answer keeps.
+	for _, label := range []string{`no`, `No `, `No\n\tway`} {
+		r := newRig(t, nil)
+		c, p, epoch := r.deciding(fmt.Sprintf(card, false, true, label))
+		p.do(decideAs("d", epoch, `"question":"q1","answers":{"Go on?":["`+label+`"]}`))
+		if got := c.hears(); !strings.Contains(got, `["`+label+`"]`) {
+			t.Fatalf("the plugin was told %s", got)
+		}
 	}
 }
 
