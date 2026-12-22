@@ -15,11 +15,14 @@ const settle = (p, ms) => Promise.race([p.catch(() => {}), new Promise((r) => se
 const within = (p, ms) => Promise.race([p.then(() => true, () => true), new Promise((r) => setTimeout(() => r(false), ms))]);
 
 async function wipe() {
+    // A worker that does not answer may still write: the origin is not cleared then, and the next try
+    // finds it unregistered.
+    let answered = true;
     try {
         const reg = await settle(navigator.serviceWorker.getRegistration('/'), 1000);
         const w = reg?.active;
         if (w) {
-            await settle(new Promise((resolve) => {
+            answered = await within(new Promise((resolve) => {
                 const ch = new MessageChannel();
                 ch.port1.onmessage = () => resolve();
                 w.postMessage({ type: 'wipe' }, [ch.port2]);
@@ -55,7 +58,7 @@ async function wipe() {
         }
     } catch (e) {  }
     // Cleared means read back empty; otherwise the dashboard keeps the origin pending and retries.
-    if (!complete) return false;
+    if (!answered || !complete) return false;
     const left = await settle((async () => {
         const names = await caches.keys();
         const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];

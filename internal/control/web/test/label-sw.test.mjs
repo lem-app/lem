@@ -501,6 +501,8 @@ test('a document served with CSP sandbox (no allow-same-origin) is never a refer
 test('wipe drops the jar and the worker stops answering', async () => {
     const w = load();
     w.get(`cookieJar.set(JAR_KEY, [{ name: 'sid', value: 'x', path: '/', expires: null, httpOnly: true }])`);
+    // Still waiting for the jar to be read when the wipe comes.
+    w.listeners.message({ data: { type: 'cookie_write', value: 'late=1; Path=/' }, waitUntil() {} });
     w.listeners.message({ data: { type: 'wipe' }, ports: [], waitUntil() {} });
     await settle();
     assert.equal(w.get('cookieJar.size'), 0);
@@ -533,6 +535,11 @@ test('a wipe answers once a cookie being written has landed, and leaves nothing 
     await settle();
     assert.equal(answered(), true);
     assert.deepEqual([...w.store.keys()], []);
+});
+
+test('every write to Cache Storage goes through the one place a wipe closes', () => {
+    assert.equal(SRC.split('caches.open(').length - 1, 1);
+    assert.equal(SRC.split('.put(').length - 1, 1);
 });
 
 test("a wipe leaves nothing of the kept list of documents, in what a sign-out reads back", async () => {
@@ -572,9 +579,11 @@ test("an app's answer that sets a cookie after the wipe writes nothing", async (
     assert.equal(answered(), true);
     port.postMessage({ type: 'proxy_headers', status: 200, upstream: 'http://127.0.0.1:8080', headers: { 'set-cookie': 'sid=1; Path=/' } });
     port.postMessage({ type: 'proxy_end' });
-    await e.responded;
+    const got = (await e.responded).headers;
     await settle();
     assert.deepEqual([...w.store.keys()], []);
+    assert.equal(w.get('cookieJar.size'), 0, 'the wiped worker keeps the cookie in memory');
+    assert.deepEqual([got.get('set-cookie'), got.get('x-bb-set-cookie')], [null, null], 'the page was given the cookie');
 });
 
 test('activation at any scope but / unregisters; claim claims', async () => {

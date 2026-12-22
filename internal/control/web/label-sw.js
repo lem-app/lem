@@ -87,7 +87,8 @@ function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v, m
     }
     let chain = ready;
     function save() {
-        chain = chain.then(() => store(cacheName, key, snapshot, { headers: { 'Content-Type': 'application/json' } }));
+        chain = chain.then(() => store(cacheName, key, snapshot, { headers: { 'Content-Type': 'application/json' } }))
+            .catch(() => {});
         return chain;
     }
     return { map, ready, save };
@@ -325,7 +326,7 @@ function jsonForScript(value) {
 }
 
 function storeCookies(setCookieHeaders) {
-    if (!setCookieHeaders) return Promise.resolve();
+    if (wiped || !setCookieHeaders) return Promise.resolve();
     const headers = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
 
     if (!cookieJar.has(JAR_KEY)) cookieJar.set(JAR_KEY, []);
@@ -789,8 +790,8 @@ async function proxyToDevice(event, attributed) {
                 clearTimeout(timeout);
                 resolved = true;
                 // Only from an attributed response: an unattributed one must not plant cookies in
-                // this app's jar.
-                if (!config.noCookieJar && attributed) keepSetCookies(event, headers);
+                // this app's jar. None after a wipe: the page would be given them too.
+                if (!wiped && !config.noCookieJar && attributed) keepSetCookies(event, headers);
                 else dropSetCookies(headers);
 
                 const { external } = locationRule(headers, upstream);
