@@ -19,7 +19,7 @@ import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { passkeys, STOP_TEXT } from '@/lock/keeper';
 import { OUTCOME_TEXT, useAttempt } from './attempt';
-import { isOff, lockRows, offTitle, unproven, untold, UNTOLD, type LockRow } from './standing';
+import { isOff, lockRows, offTitle, untold, UNTOLD } from './standing';
 import { UnlockCard } from './UnlockCard';
 
 export function TurnOff() {
@@ -120,22 +120,6 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
   );
 }
 
-function Left({ label, says, rows }: { label: string; says: string; rows: readonly LockRow[] }) {
-  if (rows.length === 0) return null;
-  return (
-    <>
-      <p className="text-sm">{says}</p>
-      <ul className="flex list-disc flex-col gap-1 pl-5 text-sm" aria-label={label}>
-        {rows.map((r) => (
-          <li key={r.id}>
-            <Text value={r.name} className="font-medium" />
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
 function Over({ close }: { close: () => void }) {
   const view = useLock();
   const inv = useInventory();
@@ -156,17 +140,14 @@ function Over({ close }: { close: () => void }) {
       </DialogHeader>
       {left.length > 0 && !untold(view) && (
         <DialogBody>
-          <Left
-            label="Not off yet"
-            says="These have not said that it is off. Open Lem here once they are online:"
-            rows={left.filter((r) => !unproven(r))}
-          />
-          {/* Being online settles nothing for these, so the person is not told to wait for it. */}
-          <Left
-            label="Not checked"
-            says="Not checked. This browser cannot tell if Lock is off on these:"
-            rows={left.filter(unproven)}
-          />
+          <p className="text-sm">Not off yet. Open Lem here once they are online:</p>
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-sm" aria-label="Not off yet">
+            {left.map((r) => (
+              <li key={r.id}>
+                <Text value={r.name} className="font-medium" />
+              </li>
+            ))}
+          </ul>
         </DialogBody>
       )}
       <DialogFooter>

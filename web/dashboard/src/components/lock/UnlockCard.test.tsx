@@ -57,7 +57,7 @@ describe('The unlock card', () => {
     ['other-passkey', 'That passkey belongs to another lock. Choose a different one.'],
     ['removed', 'That passkey was removed from Lock. Choose a different one.'],
     ['unsupported', 'This browser cannot use passkeys. Open Lem in another browser.'],
-    ['no-machine', 'No answer from any of your machines yet. One of them has to be online.'],
+    ['no-machine', 'Your machines are offline. One of them has to be online.'],
   ] as const)('%s: says so, opens nothing, and takes another press', async (out, words) => {
     const lock = fakeLock({ state: 'locked' });
     lock.answer('unlock', async () => out);

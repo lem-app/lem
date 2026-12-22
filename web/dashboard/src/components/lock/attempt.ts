@@ -13,7 +13,7 @@ export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   unsupported: 'This browser cannot use passkeys. Open Lem in another browser.',
   lost: 'Another change to Lock was made first. Check what there is now, then try again.',
   pending: 'An earlier change to Lock is still on its way to your machines. Try again once one is online.',
-  'no-machine': 'No answer from any of your machines yet. One of them has to be online.',
+  'no-machine': 'Your machines are offline. One of them has to be online.',
   locked: 'Lock is on already. Unlock this browser instead.',
   'needs-unlock': 'Unlock this browser first.',
   'no-passkey-stays': 'Add another passkey first.',
