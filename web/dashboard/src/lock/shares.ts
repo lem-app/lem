@@ -604,4 +604,4 @@ export const isSilent = (e: unknown): boolean => e instanceof LockStop && e.what
 export const NOT_ENDED = "The machine hasn't confirmed that this share ended.";
 export const UNCONFIRMED = "The machine hasn't confirmed this share.";
 
-export const GUEST_LINE = 'Until this share ends, your machine relies on Lem to say who the guest is.';
+export const GUEST_LINE = 'Lem signs your guest in, and your machine goes by that until this share ends.';
