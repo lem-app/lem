@@ -638,16 +638,13 @@ export async function open(page: Page, r: Res, { expectOpen = true } = {}): Prom
 }
 
 export async function openConnection(page: Page, r: Res): Promise<Locator> {
-  // Left out of the header where there is nothing wrong with it to say: then it is in Details.
-  const chip = workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true });
-  if (await chip.isVisible()) await chip.click();
-  else {
-    await (await paneMenuItem(page, r, 'Details')).click();
-    // A guest's Details are the connection's.
-    const more = page.getByRole('dialog').getByRole('button', { name: 'Connection', exact: true });
-    await expect(more.or(page.getByRole('dialog', { name: 'Connection' })).first()).toBeVisible();
-    if (await more.isVisible()) await more.click();
-  }
+  // Through the menu, which has it in every state: the header's button goes as the pane connects,
+  // so it can be there when looked for and gone when pressed.
+  await (await paneMenuItem(page, r, 'Details')).click();
+  // A guest's Details are the connection's.
+  const more = page.getByRole('dialog').getByRole('button', { name: 'Connection', exact: true });
+  await expect(more.or(page.getByRole('dialog', { name: 'Connection' })).first()).toBeVisible();
+  if (await more.isVisible()) await more.click();
   const dialog = page.getByRole('dialog', { name: 'Connection' });
   await expect(dialog).toBeVisible();
   return dialog;
