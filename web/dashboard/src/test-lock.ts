@@ -11,7 +11,7 @@
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { OperationOutcome } from '@/api/operations';
 import type { LockResult } from '@/api/signaling';
-import type { HostKey, LockCreateRequest, LockReport, LockTake } from '@/api/types';
+import type { HostKey, LockCreateRequest, LockReport, LockTake, MachineSummary } from '@/api/types';
 import type { AskDeps } from '@/lock/ask';
 import { onceKey, openBox, reportMessage, sealBox } from '@/lock/box';
 import { extend, newLock, openChain, type Chain, type History } from '@/lock/chain';
@@ -513,9 +513,15 @@ export class MemoryLockStore implements LockStore {
     this.known.set(this.at(m.account, m.machineId), next);
     return next;
   };
-  keepPending = async (a: string, change: Uint8Array | null) => {
-    if (change === null) this.pendings.delete(a);
-    else this.pendings.set(a, change);
+  keepPending = async (a: string, change: Uint8Array) => {
+    const kept = this.pendings.get(a);
+    if (kept !== undefined) return same(kept, change);
+    this.pendings.set(a, change);
+    return true;
+  };
+  dropPending = async (a: string, change: Uint8Array) => {
+    const kept = this.pendings.get(a);
+    if (kept !== undefined && same(kept, change)) this.pendings.delete(a);
   };
   keepMe = async (a: string, me: Me) => void this.mes.set(a, me);
   dropMachine = async (a: string, id: string) => void this.known.delete(this.at(a, id));
@@ -573,7 +579,11 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
     heed: call('heed', undefined),
     tend: call('tend', undefined),
     unlock: call('unlock', 'done'),
-    turnOn: call('turnOn', 'done'),
+    // As if each machine that is there had locked.
+    turnOn: (k: unknown, name: unknown, list: readonly MachineSummary[], created: unknown) => {
+      const ids = (online: boolean) => list.filter((m) => m.online === online).map((m) => m.machine_id);
+      return call('turnOn', { locked: ids(true), notLocked: ids(false) })(k, name, list, created);
+    },
     change: call('change', 'done'),
     lockMachine: call('lockMachine', undefined),
     taken: call('taken', undefined),
@@ -585,6 +595,9 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
     },
     delegate: call('delegate', null),
     look: call('look', 'none'),
+    // Told with every reading of the machine list: no screen's own asking, so not among the calls.
+    online: (list: readonly MachineSummary[]) =>
+      void (answers.get('online') as Lock['online'] | undefined)?.(list),
     forNew: () => null,
     forget: call('forget', undefined),
     added: call('added', undefined),

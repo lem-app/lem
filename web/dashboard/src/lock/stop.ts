@@ -48,8 +48,12 @@ export const STOP_TEXT: Record<Stop, string> = {
 };
 
 export class LockStop extends Error {
-  constructor(readonly what: Stop) {
-    super(STOP_TEXT[what]);
+  // sent: what was asked for had gone out already, and only the machine could say that it did not do it.
+  constructor(
+    readonly what: Stop,
+    readonly sent = false,
+  ) {
+    super(sent ? `${STOP_TEXT[what]} It may or may not have done this: check first.` : STOP_TEXT[what]);
     this.name = 'LockStop';
   }
 }
