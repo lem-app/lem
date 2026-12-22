@@ -152,7 +152,10 @@ async function unlock({ page, device }: Seat): Promise<void> {
   await expect.poll(() => device.signed - before, { message: 'one touch for every machine' }).toBe(1);
 }
 
-/** Unlocks a browser that never met the lock: it hears of it from the first machine it opens. */
+/**
+ * Unlocks a browser that never met the lock. It hears of it from the first machine it opens, and shows
+ * a Home like any other until then: every journey that takes this for granted does so here.
+ */
 async function unlockAnew(seat: Seat, t: Res): Promise<void> {
   await openFromMachine(seat.page, t);
   await expect(unlockCard(seat.page)).toBeVisible({ timeout: 60_000 });
