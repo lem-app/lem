@@ -548,6 +548,7 @@ func init() {
 		{"invitation_mismatch", "Invitation for someone else", 403},
 		{"limit_reached", "Limit reached", 429},
 		{"engine_outdated", "Engine update needed", 409},
+		{"machine_locked", "Lock is on", 409},
 		// Distinct from the uniform not_found so the shell clears its partition only for
 		// a key truly unknown.
 		{"unknown_key", "Unknown key", 404},

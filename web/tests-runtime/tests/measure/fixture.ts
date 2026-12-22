@@ -250,7 +250,7 @@ function handle(req: IncomingMessage, res: ServerResponse, log: Logged[]): void 
   if (hostName === host(R)) {
     if (path === '/__bb/term' && frameOk) {
       send(res, 200, 'text/html; charset=utf-8', html('term', '<p>term</p>'), {
-        'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors ${D} ${T}`,
+        'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors ${D} ${T}`,
         'Origin-Agent-Cluster': '?1',
         'Cache-Control': 'no-cache',
       });

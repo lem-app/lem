@@ -51,7 +51,7 @@ var uncovered = []string{
 	"uncovered *: any path not listed; a document served there runs with that origin's authority",
 	"uncovered *: a listed path asked with a query string",
 	"uncovered d:/* other paths without a file: the dashboard's page, checked at d:/ and d:/workspaces/x only",
-	"uncovered a:/* other paths outside /__bb/: label-start.html, checked at a:/ and a:/x only",
+	"uncovered a:/* other paths outside /__bb/: label-start.html in a frame, checked at a:/ and a:/x only; label-open.html at top level, checked at a:/__bb/open only",
 	"uncovered d:/i/* the invitation page: the dashboard's page with the invitation's preview spliced in per request",
 	"uncovered d:/auth/* d:/v1/* d:/__lem/*: the API, and the pages it writes itself (the sign-in refusal, the cookie-clearing page, own-tab navigations)",
 	"uncovered *: the refusal page every origin answers what it does not serve with",
@@ -228,7 +228,7 @@ func entries(dashboardDir string, runtime map[string][32]byte) ([]entry, error) 
 	sort.Strings(names)
 	// label-start.html is every a path outside /__bb/: checked at two.
 	pages := map[string][]string{"clear.html": {"a:/__bb/clear"}, "label-start.html": {"a:/", "a:/__bb/start", "a:/x"},
-		"term.html": {"r:/__bb/term"}}
+		openPageFile: {"a:" + OpenPath}, "term.html": {"r:/__bb/term"}}
 	for _, n := range names {
 		spliced := path.Ext(n) == ".js" || path.Ext(n) == ".html"
 		add := func(where string) {

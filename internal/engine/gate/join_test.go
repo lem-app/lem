@@ -1,0 +1,554 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package gate
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
+	"github.com/lem-app/lem/internal/protocol/lock/locktest"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+func (r *rig) report(from uint32, shares ...string) (rep wire.LockReport) {
+	r.t.Helper()
+	b, err := r.g.Report(from, "", shares)
+	if err != nil || json.Unmarshal(b, &rep) != nil {
+		r.t.Fatalf("report: %s %v", b, err)
+	}
+	return rep
+}
+
+func (r *rig) join(l *locktest.Lock) {
+	r.t.Helper()
+	if err := Join(r.dir, l.ID, l.Head()); err != nil {
+		r.t.Fatal(err)
+	}
+	r.lock = l
+	r.open()
+}
+
+// Nobody comes in, whatever they show.
+func (r *rig) waits(what string) {
+	r.t.Helper()
+	if r.g.Off() {
+		r.t.Fatalf("%s: read as no lock", what)
+	}
+	for _, shown := range []string{"", "AA", r.connection(r.browser)} {
+		_, err := r.g.Connection(conn(), "", shown)
+		r.want(err, MachineBehind, what+": a connection")
+	}
+	if _, err := r.g.Connection(conn(), share, ""); err == nil {
+		r.t.Errorf("%s: a guest came in", what)
+	}
+	o := r.opened("k")
+	r.want(r.g.Operation(o, r.operation(r.browser, o)), MachineBehind, what+": an operation")
+	r.want(r.g.SecretRequest([32]byte{}, ""), MachineBehind, what+": the secret")
+	r.want(r.g.Holds(Admission{}), MachineBehind, what+": a session")
+	if _, err := r.g.Use("k", o.NotAfter); err == nil {
+		r.t.Errorf("%s: an operation may run", what)
+	}
+	if err := r.g.Shared(share, 1<<50, r.g.epoch); err == nil {
+		r.t.Errorf("%s: a share was taken", what)
+	}
+	if rep := r.report(0); rep.State != "joining" {
+		r.t.Errorf("%s: reported %+v", what, rep)
+	}
+	if st, err := Inspect(r.dir, account); err != nil || !st.On || !st.Joining {
+		r.t.Errorf("%s: lem lock status has %+v %v", what, st, err)
+	}
+}
+
+// A machine added while Lock is on lets nobody in until it has the chain up to the head it was
+// added with. The control plane brings the chain and may stop short, before a passkey was removed.
+func TestJoining(t *testing.T) {
+	r := newRig(t)
+	l := r.newLock()
+	stolen := locktest.NewBrowser()
+	l.Grant(r.other, stolen, r.now, time.Hour)
+	l.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	at1 := *l
+	l.Change(r.passkey, locktest.Remove(1))
+	r.join(l)
+	r.waits("at first")
+
+	if got := r.g.Take(locktest.Take(l.Head(), l.Changes...)); got != refusedGap {
+		t.Errorf("Changes with no First: %q", got)
+	}
+	theirs := locktest.New(account, locktest.NewPasskey(), locktest.NewBrowser(), r.now, time.Hour)
+	if got := r.g.Take(theirs.JoinTake(theirs.Head())); got != refusedBad {
+		t.Errorf("another lock's chain: %q", got)
+	}
+	r.waits("after another lock's chain")
+
+	if got := r.g.Take(l.JoinTake(at1.Head(), l.Changes[0])); got != "" {
+		t.Fatalf("the first part: %q", got)
+	}
+	r.waits("on a chain cut short")
+	if _, err := r.enter(stolen); err == nil {
+		t.Error("a removed passkey's browser came in on a chain cut short")
+	}
+	r.open()
+	r.waits("on a chain cut short, after a restart")
+	if rep := r.report(0); rep.Seq != 2 || len(rep.Changes) != 1 {
+		t.Errorf("what it holds so far: %+v", rep)
+	}
+
+	r.take(l, "", l.Changes[1])
+	_, err := r.enter(r.browser)
+	r.want(err, PassRequired, "a pass from before the removal")
+	l.Grant(r.passkey, r.browser, r.now, time.Hour)
+	r.mustEnter(r.browser)
+	if _, err := r.enter(stolen); err == nil {
+		t.Error("a removed passkey's browser came in")
+	}
+	if rep := r.report(0); rep.State != "on" || rep.Seq != 3 {
+		t.Errorf("joined: %+v", rep)
+	}
+	r.open()
+	r.mustEnter(r.browser)
+}
+
+func TestJoiningAtOnce(t *testing.T) {
+	r := newRig(t)
+	// Turned off here before by a person at the machine, and brought back by the owner's browser.
+	r.turnOn()
+	if err := Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	l := r.lock
+	r.join(l)
+	if got := r.g.Take(l.JoinTake(l.Head())); got != "" {
+		t.Fatalf("a chain with no Change: %q", got)
+	}
+	r.mustEnter(r.browser)
+
+	r = newRig(t)
+	l = locktest.New("u_other", r.passkey, r.browser, r.now, time.Hour)
+	r.join(l)
+	if got := r.g.Take(l.JoinTake(l.Head())); got != refusedBad {
+		t.Errorf("another account's lock: %q", got)
+	}
+	r.waits("another account's lock")
+	if err := Forget(r.dir); err != nil || !r.g.Off() {
+		t.Errorf("lem unlock of a machine that waits: %v, off %v", err, r.g.Off())
+	}
+}
+
+func (r *rig) guest() error {
+	_, err := r.g.Connection(conn(), share, "")
+	return err
+}
+
+func (r *rig) shared() {
+	r.t.Helper()
+	if err := r.g.Shared(share, r.now.Add(time.Hour).UnixMilli(), r.g.epoch); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestSharesBelongToTheLockAndItsEpoch(t *testing.T) {
+	r := newRig(t)
+	r.shared()
+	if _, err := os.Stat(filepath.Join(r.dir.Path(), File)); !os.IsNotExist(err) {
+		t.Fatal("a share wrote a file of Lock's with Lock never on")
+	}
+	before, err := r.g.Connection(conn(), share, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := func(what string, a Admission) {
+		t.Helper()
+		if r.g.Holds(a) == nil {
+			t.Errorf("%s: a guest's session goes on", what)
+		}
+		if err := r.guest(); err == nil || CodeOf(err) != "" {
+			t.Errorf("%s: a guest comes in: %v", what, err)
+		}
+		if got := r.report(200, share).SharesEnded; len(got) != 1 || got[0] != share {
+			t.Errorf("%s: the owner is told of %v", what, got)
+		}
+	}
+	old := r.g.epoch
+	r.turnOn()
+	ended("Lock turned on", before)
+	if err := r.g.Shared(share, 1<<50, old); err == nil || r.guest() == nil {
+		t.Error("a share asked for before Lock was on counts after")
+	}
+
+	good := func(what string) Admission {
+		t.Helper()
+		r.shared()
+		r.open()
+		a, err := r.g.Connection(conn(), share, "")
+		if err != nil || r.g.Holds(a) != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if rep := r.report(200, share); len(rep.SharesEnded) != 0 {
+			t.Errorf("%s: %v ended", what, rep.SharesEnded)
+		}
+		return a
+	}
+	a := good("a proven share")
+	if r.g.Holds(before) == nil {
+		t.Error("a session from before Lock was on came back with the share")
+	}
+	if _, err := r.g.Connection(conn(), "shr_01J00000000000000000000002", ""); err == nil {
+		t.Error("a guest on a share the owner did not prove")
+	}
+	r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.take(r.lock, "", r.lock.Changes[0])
+	if err := r.g.Holds(a); err != nil || r.guest() != nil {
+		t.Errorf("a passkey added ended a share: %v", err)
+	}
+	for i, bend := range []func(*lock.Trust){locktest.Remove(1), locktest.NewEpoch} {
+		r.lock.Change(r.passkey, bend)
+		r.take(r.lock, "", r.lock.Changes[i+1])
+		ended("after a removal or a new epoch", a)
+		again := good("proven again")
+		if r.g.Holds(a) == nil {
+			t.Error("a session from before came back with the share")
+		}
+		a = again
+	}
+
+	// Another key under the ID of a passkey is a removal of that passkey.
+	r.lock.Change(r.passkey, func(p *lock.Trust) {
+		locktest.NewEpoch(p)
+		id := p.Passkeys[1].CredentialID
+		p.Passkeys[1] = locktest.NewPasskey().Entry()
+		p.Passkeys[1].CredentialID = id
+	})
+	r.take(r.lock, "", r.lock.Changes[3])
+	ended("after another key took a passkey's ID", a)
+	a = good("and once more")
+
+	// The secret changes for reasons of its own, which are none of a share's.
+	if err := os.Remove(filepath.Join(r.dir.Path(), usedFile)); err != nil {
+		t.Fatal(err)
+	}
+	was := r.g.epoch
+	r.open()
+	if r.g.epoch == was || r.g.Holds(a) != nil || r.guest() != nil {
+		t.Errorf("a new secret, epoch %d after %d, ended a share", r.g.epoch, was)
+	}
+	full := filepath.Join(r.dir.Path(), markerFile+".tmp")
+	if err := errors.Join(os.Mkdir(full, 0o700), os.Remove(filepath.Join(r.dir.Path(), markerFile))); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	if r.g.Holds(a) == nil || r.guest() == nil {
+		t.Error("a guest on a machine that cannot write its lock")
+	}
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
+	}
+
+	// Off ends nothing, and brings nothing back.
+	off := r.lock.Change(r.passkey, locktest.TurnOff)
+	r.take(r.lock, "", off)
+	if !r.g.Off() || r.guest() != nil || r.g.Holds(a) != nil {
+		t.Error("Lock off ended a share")
+	}
+	if _, err := r.g.Connection(conn(), "shr_01J00000000000000000000002", ""); err == nil {
+		t.Error("Lock off brought back a share it had ended")
+	}
+	if err := Forget(r.dir); err != nil || r.guest() != nil {
+		t.Errorf("lem unlock ended a share: %v", err)
+	}
+	r.shared()
+	r.now = r.now.Add(48 * time.Hour)
+	if err := r.g.Shared("shr_01J00000000000000000000003", r.now.Add(time.Hour).UnixMilli(), r.g.epoch); err != nil || r.guest() == nil {
+		t.Errorf("a share long over is still kept: %v", err)
+	}
+	if err := r.dir.WriteFile(File, []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	if r.guest() == nil || r.g.Holds(a) == nil {
+		t.Error("a guest on a machine that cannot read its lock")
+	}
+}
+
+func identity() lock.MachineIdentity { return lock.MachineIdentity{Machine: here, Key: machineKey} }
+
+func TestEndorsement(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	put := func(e []byte, refused, what string) {
+		t.Helper()
+		take := locktest.Take(r.lock.Head())
+		take.Endorsement = protocol.EncodeBase64URL(e)
+		if got := r.g.Take(take); got != refused {
+			t.Errorf("%s: refused %q, want %q", what, got, refused)
+		}
+	}
+	id := identity()
+	other := id
+	other.Key = [32]byte(ed25519.NewKeyFromSeed(append(make([]byte, 31), 1)).Public().(ed25519.PublicKey))
+	put(r.lock.Endorse(r.browser, other), refusedEndorsement, "another key's")
+	thief := locktest.NewBrowser()
+	thief.Pass = r.browser.Pass
+	put(r.lock.Endorse(thief, id), refusedEndorsement, "by somebody without the pass's key")
+	if rep := r.report(0); rep.Endorsement != "" {
+		t.Fatal("one that was refused is shown")
+	}
+	b := locktest.NewBrowser()
+	r.lock.Grant(r.passkey, b, r.now, time.Hour)
+	short := r.lock.Endorse(b, id)
+	put(short, "", "one for an hour")
+	first := r.lock.Endorse(r.browser, id)
+	put(first, "", "one that holds longer")
+	put(short, "", "the control plane brings the first back")
+	r.open()
+	if got := r.report(1).Endorsement; got != protocol.EncodeBase64URL(first) {
+		t.Fatal("an older one that ends sooner took the place of the one it had")
+	}
+	r.now = r.now.Add(2 * time.Hour)
+	put(short, refusedEndorsement, "one that is over, again")
+	r.now = r.now.Add(30 * 24 * time.Hour)
+	if r.report(1).Endorsement != "" {
+		t.Error("one that is over is shown")
+	}
+	r.lock.Grant(r.passkey, r.browser, r.now, time.Hour)
+	first = r.lock.Endorse(r.browser, id)
+	put(first, "", "one after it")
+
+	// Changes that come with a bad one count all the same.
+	c := r.lock.Change(r.passkey, locktest.NewEpoch)
+	take := locktest.Take(r.lock.Head(), c)
+	take.Endorsement = protocol.EncodeBase64URL(first)
+	if got := r.g.Take(take); got != refusedEndorsement || r.g.built.head() != r.lock.Head() {
+		t.Errorf("an older epoch's beside a Change: %q", got)
+	}
+}
+
+// What does not fit the last part comes in one more.
+func TestTheReportsLastPart(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	take := locktest.Take(r.lock.Head())
+	take.Endorsement = protocol.EncodeBase64URL(r.lock.Endorse(r.browser, identity()))
+	if got := r.g.Take(take); got != "" {
+		t.Fatal(got)
+	}
+	if rep := r.report(0); rep.More || rep.Endorsement == "" {
+		t.Errorf("one part is enough: %+v", rep)
+	}
+	for !r.report(0).More {
+		r.take(r.lock, "", r.lock.Change(r.passkey, func(*lock.Trust) {}))
+	}
+	rep := r.report(0, share)
+	if rep.Endorsement != "" || rep.SharesEnded != nil {
+		t.Errorf("more to come, and the last part's members are in this one")
+	}
+	if rep = r.report(1+uint32(len(rep.Changes)), share); rep.More || rep.Endorsement == "" || len(rep.SharesEnded) != 1 {
+		t.Errorf("the last part: %d changes, more %v, %v", len(rep.Changes), rep.More, rep.SharesEnded)
+	}
+}
+
+// A tab comes in to its one resource on the pass above it, and ends with that.
+func TestATab(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	b := locktest.NewBrowser()
+	r.lock.Grant(r.other, b, r.now, time.Hour)
+	p := conn()
+	tab := r.lock.Delegate(b, identity(), p.Resource, p.Action)
+	enter := func(tab *locktest.Tab, bend func(*lock.ConnectionProof)) (Admission, error) {
+		signed := p
+		if bend != nil {
+			bend(&signed)
+		}
+		return r.g.Connection(p, "", r.seal(tab.Connection(signed)))
+	}
+	a, err := enter(tab, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, ends := r.g.Until(a); !ends || left != time.Hour {
+		t.Errorf("a tab under an hour's pass has %v", left)
+	}
+	for what, bend := range map[string]func(*lock.ConnectionProof){
+		"connection":          func(p *lock.ConnectionProof) { p.ConnectionID = "other" },
+		"permit":              func(p *lock.ConnectionProof) { p.PermitHash[0]++ },
+		"machine certificate": func(p *lock.ConnectionProof) { p.HostFingerprint[0]++ },
+		"browser certificate": func(p *lock.ConnectionProof) { p.BrowserFingerprint[0]++ },
+	} {
+		_, err := enter(tab, bend)
+		r.want(err, PassRequired, "a tab's proof for another "+what)
+	}
+	elsewhere := identity()
+	elsewhere.Machine.MachineID = "m_other"
+	thief := locktest.NewBrowser()
+	thief.Pass = b.Pass
+	for what, bad := range map[string]*locktest.Tab{
+		"another resource":       r.lock.Delegate(b, identity(), "trm_2", p.Action),
+		"another action":         r.lock.Delegate(b, identity(), p.Resource, "terminal.view"),
+		"another machine":        r.lock.Delegate(b, elsewhere, p.Resource, p.Action),
+		"a pass without its key": r.lock.Delegate(thief, identity(), p.Resource, p.Action),
+	} {
+		_, err := enter(bad, nil)
+		r.want(err, PassRequired, "a tab delegated for "+what)
+	}
+	shown := r.seal(tab.Connection(p))
+	r.want(r.g.Operation(r.opened("k"), shown), PassRequired, "a tab's operation")
+	r.want(r.g.SecretRequest([32]byte{}, shown), PassRequired, "a tab that asks for the secret")
+
+	r.now = r.now.Add(time.Hour)
+	r.want(r.g.Holds(a), PassEnded, "a tab past the pass above it")
+	r.lock.Grant(r.other, b, r.now, time.Hour)
+	tab = r.lock.Delegate(b, identity(), p.Resource, p.Action)
+	if a, err = enter(tab, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.lock.Change(r.passkey, locktest.Remove(1))
+	r.take(r.lock, "", r.lock.Changes[0])
+	r.want(r.g.Holds(a), PassRequired, "a tab of a removed passkey")
+	_, err = enter(tab, nil)
+	r.want(err, PassRequired, "a tab of a removed passkey, again")
+}
+
+// What was proven has the end that was proven, by this machine's clock and whatever the control plane
+// says of the time.
+func TestAProvenShareEndsOnThisClock(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	r.shared()
+	a, err := r.g.Connection(conn(), share, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, ends := r.g.Until(a); !ends || left != time.Hour {
+		t.Errorf("a guest on an hour's share has %v left, %v", left, ends)
+	}
+	r.now = r.now.Add(time.Hour - time.Millisecond)
+	if err := errors.Join(r.guest(), r.g.Holds(a)); err != nil {
+		t.Errorf("before its end: %v", err)
+	}
+	r.now = r.now.Add(time.Millisecond)
+	if r.guest() == nil || r.g.Holds(a) == nil {
+		t.Error("a guest at the share's end")
+	}
+	r.now = r.now.Add(365 * 24 * time.Hour)
+	r.open()
+	if r.guest() == nil {
+		t.Error("a guest a year later, after a restart")
+	}
+}
+
+// Nothing ends a session once Lock is off, so there is nothing to look at again.
+func TestNoNextLookWithLockOff(t *testing.T) {
+	for what, off := range map[string]func(*rig){
+		"a Change": func(r *rig) { r.take(r.lock, "", r.lock.Change(r.passkey, locktest.TurnOff)) },
+		"lem unlock": func(r *rig) {
+			if err := Forget(r.dir); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		r := newRig(t)
+		r.turnOn()
+		r.shared()
+		guest, err := r.g.Connection(conn(), share, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := map[string]Admission{"the owner": r.mustEnter(r.browser), "a guest": guest}
+		for who, a := range in {
+			if left, ends := r.g.Until(a); !ends || left <= 0 {
+				t.Errorf("%s, with Lock on: %v %v", who, left, ends)
+			}
+		}
+		off(r)
+		for who, a := range in {
+			if err := r.g.Holds(a); err != nil {
+				t.Errorf("%s: %s is out: %v", what, who, err)
+			}
+			if left, ends := r.g.Until(a); ends {
+				t.Errorf("%s: %s is to be looked at again in %v", what, who, left)
+			}
+		}
+	}
+}
+
+// Shares the control plane gave while Lock was off, on a machine that is then added with a lock.
+func TestJoiningEndsSharesFromBefore(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	if err := Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	r.shared()
+	if err := r.guest(); err != nil {
+		t.Fatalf("a share with Lock off: %v", err)
+	}
+	l := r.newLock()
+	r.join(l)
+	if got := r.g.Take(l.JoinTake(l.Head())); got != "" {
+		t.Fatal(got)
+	}
+	if r.guest() == nil {
+		t.Error("a share from before the machine was added with a lock lets its guest in")
+	}
+}
+
+// A tab names no head, so only the wait keeps it out where a chain was cut short before a removal.
+func TestJoiningTakesNoTab(t *testing.T) {
+	r := newRig(t)
+	l := r.newLock()
+	stolen := locktest.NewBrowser()
+	l.Grant(r.other, stolen, r.now, time.Hour)
+	l.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	at1 := *l
+	l.Change(r.passkey, locktest.Remove(1))
+	r.join(l)
+	if got := r.g.Take(l.JoinTake(at1.Head(), l.Changes[0])); got != "" {
+		t.Fatalf("the first part: %q", got)
+	}
+	p := conn()
+	for who, b := range map[string]*locktest.Browser{"a removed passkey's browser": stolen, "the owner's": r.browser} {
+		_, err := r.g.Connection(p, "", r.seal(at1.Delegate(b, identity(), p.Resource, p.Action).Connection(p)))
+		r.want(err, MachineBehind, "a tab of "+who)
+	}
+}
+
+func TestNoOtherLockStartsWhileJoining(t *testing.T) {
+	r := newRig(t)
+	r.join(r.newLock())
+	if err := r.start(locktest.New(account, locktest.NewPasskey(), r.browser, r.now, time.Hour)); !errors.Is(err, ErrOn) {
+		t.Errorf("another lock was started: %v", err)
+	}
+	if st, err := Inspect(r.dir, account); err != nil || !st.Joining {
+		t.Errorf("it waits no longer: %+v %v", st, err)
+	}
+}
+
+// The control plane has a true Change, made for another head, that turns this lock off.
+func TestJoiningOnABranchThatEndsOff(t *testing.T) {
+	r := newRig(t)
+	l := r.newLock()
+	branch := *l
+	off := branch.Change(r.passkey, locktest.TurnOff)
+	l.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.join(l)
+	if got := r.g.Take(branch.JoinTake(branch.Head(), off)); got != "" {
+		t.Fatalf("the branch: %q", got)
+	}
+	for range 2 {
+		if r.g.Off() || r.guest() == nil {
+			t.Error("a branch that ends off opened the machine")
+		}
+		_, err := r.g.Connection(conn(), "", "")
+		r.want(err, MachineBehind, "a permit alone")
+		r.open()
+	}
+}

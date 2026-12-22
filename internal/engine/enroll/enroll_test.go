@@ -536,3 +536,34 @@ func TestUntrustedCPRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// With Lock on, the browser that adds a machine names the lock, and there is no moment at which the
+// machine is enrolled without it.
+func TestAnEnrollmentWithALock(t *testing.T) {
+	enrol := aliceEnrol
+	enrol.Lock = &protocol.LinkLock{ID: [32]byte{1}, Head: [32]byte{2}}
+	run := func(d *devstate.Dir) error {
+		f := newFakeCP(t)
+		token, rid, s := line(t)
+		f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, enrol)
+		_, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token))
+		return err
+	}
+	d := testDir(t)
+	if err := run(d); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := gate.Inspect(d, "u_alice"); err != nil || !st.Joining || !st.On {
+		t.Errorf("the lock was not taken up: %+v %v", st, err)
+	}
+	d = testDir(t)
+	if err := os.Mkdir(filepath.Join(d.Path(), gate.File+".tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(d); err == nil {
+		t.Error("enrolled without the lock it was given")
+	}
+	if _, err := d.LoadEnrollment(); !errors.Is(err, devstate.ErrNotExist) {
+		t.Errorf("an enrollment without its lock is on disk: %v", err)
+	}
+}
