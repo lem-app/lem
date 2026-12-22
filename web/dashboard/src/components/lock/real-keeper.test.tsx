@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
+import type { MeResponse } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
 import { ASK_MS } from '@/lock/ask';
 import { createdPasskey } from '@/lock/passkey';
@@ -21,6 +22,7 @@ import {
 import { ALPHA, BETA, button } from '@/test-lock-screens';
 import { list, renderSignedIn } from '@/test-utils';
 import { LockMachines } from './LockMachines';
+import { NEW_TEXT, NewLocked } from '@/components/dialogs/AddMachineDialog';
 import { PasskeyList } from './PasskeyList';
 import { SignOutOthersDialog } from './SignOutOthers';
 
@@ -76,6 +78,7 @@ function draw(lock: ReturnType<typeof lockPage>, more: ReactNode = null, logoutO
         machines: async () => ({ machines: BOTH }),
         resources: async (id: string) => list(id, []),
         logoutOthers,
+        me: async () => ({ step_up_fresh: true }) as MeResponse,
       },
       lem: { lock },
     },
@@ -141,4 +144,18 @@ it('signing out others while one machine is away: it is named until it has taken
   if (beta !== undefined) cp.machines.set('m_b', beta);
   await act(async () => lock.taken('m_b'));
   expect(screen.getByRole('heading', { name: 'Other browsers locked out' })).toBeTruthy();
+}, 30_000);
+
+it('a machine that starts late is asked again, and Locked is said only once it has answered', async () => {
+  const { cp, lock } = await world();
+  const beta = cp.machines.get('m_b');
+  cp.machines.delete('m_b');
+  await act(async () => void (await lock.look(BOTH)));
+  draw(lock, <NewLocked machineId="m_b" />);
+  const said = () => screen.getByTestId('new-locked').textContent;
+  expect(said()).toBe(NEW_TEXT.waiting);
+  await act(async () => void (await new Promise((r) => setTimeout(r, 1500))));
+  expect(said()).toBe(NEW_TEXT.waiting);
+  if (beta !== undefined) cp.machines.set('m_b', beta);
+  await waitFor(() => expect(said()).toBe('Locked'), { timeout: 12_000 });
 }, 30_000);

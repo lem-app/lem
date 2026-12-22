@@ -21,6 +21,7 @@ import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
+import { untold, UNTOLD } from '@/components/lock/standing';
 import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
 
@@ -243,8 +244,7 @@ export function NewLocked({ machineId }: { machineId: string }) {
   const { lock } = useLem();
   const view = useLock();
   const [slow, setSlow] = useState(false);
-  // Until this browser has read what it keeps, no lock is not a fact either.
-  const on = view.state !== 'off' || view.kept === 'loading' || view.kept === 'unreadable';
+  const on = view.state !== 'off' && !untold(view);
   const m = view.machines.get(machineId);
   // One that answers under another key counts as not reached.
   const answered = m !== undefined && (m.stands === 'key' || (m.reached && m.stands !== 'unknown'));
@@ -252,6 +252,7 @@ export function NewLocked({ machineId }: { machineId: string }) {
     if (!on || answered) return;
     // It has yet to start and connect: one question now would find nobody, and no other would follow.
     // Where it stands, if not with this browser, is in the view.
+    // A call does not end while it is silent, so the next one does not wait for it.
     const ask = () => void lock.taken(machineId).catch(() => {});
     ask();
     const again = setInterval(ask, ASK_AGAIN_MS);
@@ -261,10 +262,10 @@ export function NewLocked({ machineId }: { machineId: string }) {
       clearTimeout(late);
     };
   }, [lock, machineId, on, answered]);
-  if (!on) return null;
+  if (!on && view.kept !== 'unreadable') return null;
   return (
-    <p role="status" className="text-sm text-muted-foreground">
-      {answered ? STANDING_TEXT[m.stands] : slow ? NEW_TEXT.slow : NEW_TEXT.waiting}
+    <p role="status" data-testid="new-locked" className="text-sm text-muted-foreground">
+      {!on ? UNTOLD : answered ? STANDING_TEXT[m.stands] : slow ? NEW_TEXT.slow : NEW_TEXT.waiting}
     </p>
   );
 }

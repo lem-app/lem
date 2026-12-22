@@ -145,6 +145,17 @@ describe('AddPage', () => {
     expect(p.replyLink).toHaveBeenCalledTimes(1);
   });
 
+  it('nothing is said of Lock before it is read, and nothing but that where it cannot be', async () => {
+    const lock = fakeLock({ state: 'off', kept: 'loading' });
+    renderSignedIn(<NewLocked machineId={NEW} />, {
+      api: { machines: async () => ({ machines: [] }) },
+      lem: { lock },
+    });
+    expect(document.body.textContent).not.toMatch(/lock/i);
+    act(() => lock.show({ kept: 'unreadable' }));
+    expect(screen.getByRole('status').textContent).toBe('Lock could not be checked');
+  });
+
   it('with Lock off nothing is said of it', async () => {
     page();
     fireEvent.click(await screen.findByRole('button', { name: 'Add' }));

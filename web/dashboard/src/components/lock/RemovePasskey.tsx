@@ -21,6 +21,7 @@ import { Busy } from './AddPasskey';
 import { useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
+import { untold, UNTOLD } from './standing';
 import { addedOn, keeperName } from './passkey-kind';
 
 // What a Change that cuts others off does besides, in every dialog that makes one.
@@ -63,11 +64,13 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
     ? [`Remove ${keeperName(passkey)}?`, `It no longer opens your machines. ${ENDS_TEXT}`]
     : view.lost === 'remove'
       ? ['Passkey not removed', 'Another browser changed your passkeys first. Try again.']
-      : gone
-        ? still.length > 0
-          ? ['Not removed everywhere yet', 'Some machines have not taken the change.']
-          : ['Passkey removed', 'You can now delete it from your password manager.']
-        : ['Not removed yet', 'It still opens each machine until that machine has taken the change.'];
+      : untold(view)
+        ? [UNTOLD, 'Reload the page to see whether the passkey is removed.']
+        : gone
+          ? still.length > 0
+            ? ['Not removed everywhere yet', 'Some machines have not taken the change.']
+            : ['Passkey removed', 'You can now delete it from your password manager.']
+          : ['Not removed yet', 'It still opens each machine until that machine has taken the change.'];
   return (
     <Dialog open role={signed ? 'dialog' : 'alertdialog'} onOpenChange={(o) => !o && close()}>
       <DialogHeader>

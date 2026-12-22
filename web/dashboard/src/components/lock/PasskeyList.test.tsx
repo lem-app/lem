@@ -169,6 +169,14 @@ describe('removing one', () => {
     },
   );
 
+  it('what this browser keeps can no longer be read: nothing is called removed', async () => {
+    const lock = await draw(two);
+    await openRemove();
+    await press('Remove passkey');
+    act(() => lock.show({ kept: 'unreadable', state: 'off', passkeys: [], machines: new Map() }));
+    expect(screen.getByRole('heading', { name: 'Lock could not be checked' })).toBeTruthy();
+  });
+
   it('a press before the button is armed signs nothing', async () => {
     const lock = await draw(two);
     await openRemove();
