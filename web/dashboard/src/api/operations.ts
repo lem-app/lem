@@ -353,7 +353,7 @@ export async function runOperation(
         await lock.heed(machineId, code);
       } catch (e) {
         if (e instanceof LockStop && e.what === 'silent') heeded = false;
-        else fail(e);
+        else fail(e instanceof LockStop && posted ? new LockStop(e.what, true) : e);
         return false;
       }
       return !done;
