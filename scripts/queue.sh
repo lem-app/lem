@@ -290,6 +290,13 @@ for n in "${order[@]}"; do
     rc=1
     continue 2
   done
+  # A batch (scripts/rollup.sh) lands only as that script built it, and while
+  # every member is as it was merged into it: one closed or pushed to since may
+  # have been withdrawn.
+  branch="$(api gh pr view "$n" --json headRefName -q .headRefName)" || { rc=1; continue; }
+  if [[ "$branch" == land/rollup-* ]]; then
+    bash "$REPO_ROOT/scripts/rollup.sh" --check "$n" "$head" || { rc=1; continue; }
+  fi
   # The head the verdict was read for: a push since then is refused.
   pos="$(gh api graphql -f id="$id" -f oid="$head" -q .data.enqueuePullRequest.mergeQueueEntry.position \
     -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position}}}')" || { rc=1; continue; }

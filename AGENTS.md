@@ -41,6 +41,7 @@ scripts/rt-box.sh <spec>...         # browser-runtime specs in sealed boxes
 scripts/preview.sh [-g state]       # screenshots of the bars at 320-1280 px
 scripts/e2e.sh                      # the end-to-end lanes (E2E_LANES picks)
 scripts/queue.sh --wait N [N...]    # merge pull requests: into the queue once each gate is green
+scripts/rollup.sh N@COMMIT [...]    # merge several reviewed ones as one batch, one Gate and one queue run
 scripts/e2e-clean.sh --mine --yes   # when you finish, and before removing a worktree
 ```
 
