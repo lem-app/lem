@@ -24,6 +24,7 @@ import {
   machines,
   open,
   openActivity,
+  openButton,
   openFromMachine,
   openSettings,
   originOf,
@@ -36,6 +37,7 @@ import {
   tab,
   typeIn,
   uniq,
+  unnamed,
   workspace,
   MACHINES,
   type MachineName,
@@ -174,7 +176,7 @@ async function unlock({ page, device }: Seat): Promise<void> {
  * a Home like any other until then: every journey that takes this for granted does so here.
  */
 async function unlockAnew(seat: Seat, t: Res): Promise<void> {
-  await openFromMachine(seat.page, t);
+  await openFromMachine(seat.page, unnamed(t));
   await expect(unlockCard(seat.page)).toBeVisible({ timeout: 60_000 });
   await unlock(seat);
 }
@@ -297,7 +299,7 @@ test.describe('the screens', () => {
     const late = await createTerminal(me.page, b);
     const other = await seat();
     const atB = door('b');
-    await openFromMachine(other.page, late);
+    await openFromMachine(other.page, unnamed(late));
     await atB.refused();
     atB.letNobodyIn();
   });
@@ -335,7 +337,7 @@ test.describe('the screens', () => {
 
     const second = await seat();
     const a = door('a');
-    await openFromMachine(second.page, t);
+    await openFromMachine(second.page, unnamed(t));
     await a.refused();
     a.letNobodyIn();
     await expect(tab(second.page, t)).not.toHaveAttribute('data-status', 'open');
@@ -371,7 +373,7 @@ test.describe('the screens', () => {
 
     const thief = await seat();
     const a = door('a');
-    await openFromMachine(thief.page, t);
+    await openFromMachine(thief.page, unnamed(t));
     await a.refused();
     await go(thief.page, '/');
     await unlockFails(thief.page);
@@ -426,7 +428,7 @@ test.describe('the screens', () => {
     await own.close();
     const a = door('a');
     const touches = me.device.signed;
-    await openFromMachine(me.page, t);
+    await openFromMachine(me.page, unnamed(t));
     await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
     await expect(tab(me.page, t)).not.toHaveAttribute('data-status', 'open');
     a.letNobodyIn();
@@ -472,7 +474,7 @@ test.describe('the screens', () => {
       await expect(me.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
       const other = await seat();
       const a = door('a');
-      await openFromMachine(other.page, t);
+      await openFromMachine(other.page, unnamed(t));
       await a.refused();
       a.letNobodyIn();
 
@@ -869,7 +871,7 @@ test.describe('the passkeys', () => {
     await other.page.reload();
     await expect(other.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
     await signIn(other.page, owner);
-    await openFromMachine(other.page, t);
+    await openFromMachine(other.page, unnamed(t));
     // It is still marked as open in its own tab.
     await workspace(other.page).getByTestId('pane-elsewhere').getByRole('button', { name: 'Use here' }).click();
     await expect(unlockCard(other.page)).toBeVisible({ timeout: 60_000 });
@@ -966,7 +968,7 @@ test.describe('every passkey lost', () => {
 
     const next = await seat();
     const a = door('a');
-    await openFromMachine(next.page, t);
+    await openFromMachine(next.page, unnamed(t));
     await a.refused();
     a.letNobodyIn();
     await go(next.page, '/');
@@ -981,7 +983,13 @@ test.describe('every passkey lost', () => {
 
     expect((await unlockAt('a')).code).toBe(0);
     expect(await lockOf('a')).toBe('off');
-    await open(next.page, t);
+    await go(next.page, `/machines/${t.machine}`);
+    // It gives its names once this browser has heard that it is off, which may be only as it is opened.
+    await openButton(next.page, unnamed(t)).or(openButton(next.page, t)).click();
+    await expect(tab(next.page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    await expect(paneHead(next.page, t).getByRole('button', { name: new RegExp(`^${t.label} on `) })).toBeVisible({
+      timeout: 20_000,
+    });
     expect(await lockOf('b')).toBe('on');
     expect(await lockOf('c')).toBe('on');
     for (const m of ['b', 'c'] as const) expect((await unlockAt(m)).code).toBe(0);

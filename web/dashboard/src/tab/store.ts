@@ -45,9 +45,11 @@ export interface TabStore {
   current(): Promise<CurrentKey | null>;
   // lock, in the same transaction: what to hold from now on, null for nothing. Without it what is held
   // stays.
-  setCurrent(c: CurrentKey, lock?: Held | null): Promise<void>;
+  // name: without one, the name kept before stays.
+  setCurrent(c: CurrentKey, lock?: Held | null, name?: string): Promise<void>;
   held(): Promise<Held | null>;
-  // Lets go of the key and the delegation, and keeps the machine's key.
+  name(): Promise<string | null>;
+  // Lets go of the key, the delegation and the name, and keeps the machine's key.
   letGo(): Promise<void>;
   setKind(jkt: string, kind: 'terminal' | 'app'): Promise<void>;
   dropCurrent(jkt: string): Promise<void>;
@@ -67,6 +69,7 @@ const withoutKey = (h: Held): Held => ({
 
 export class MemoryTabStore implements TabStore {
   lock: Held | null = null;
+  called: string | null = null;
   pending = new Map<string, PendingOpen>();
   cur: CurrentKey | null = null;
 
@@ -89,12 +92,17 @@ export class MemoryTabStore implements TabStore {
   held(): Promise<Held | null> {
     return Promise.resolve(this.lock);
   }
+  name(): Promise<string | null> {
+    return Promise.resolve(this.called);
+  }
   letGo(): Promise<void> {
+    this.called = null;
     if (this.lock !== null) this.lock = withoutKey(this.lock);
     return Promise.resolve();
   }
-  setCurrent(c: CurrentKey, lock?: Held | null): Promise<void> {
+  setCurrent(c: CurrentKey, lock?: Held | null, name?: string): Promise<void> {
     if (lock !== undefined) this.lock = lock;
+    if (name !== undefined) this.called = name;
     const kind = c.kind ?? this.cur?.kind;
     this.cur = kind === undefined ? c : { ...c, kind };
     return Promise.resolve();
@@ -112,9 +120,10 @@ export class MemoryTabStore implements TabStore {
 const PENDING = 'pending';
 const CURRENT = 'current';
 const CURRENT_KEY = 'current';
-// Beside the current key rather than in a database or a version of its own: one transaction writes
-// both, and an older tab left open cannot hold up an upgrade.
+// Beside the current key rather than in a database or a version of their own: one transaction writes
+// them all, and an older tab left open cannot hold up an upgrade.
 const LOCK_KEY = 'lock';
+const NAME_KEY = 'name';
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -188,21 +197,29 @@ export class IdbTabStore implements TabStore {
     return h ?? null;
   }
 
+  async name(): Promise<string | null> {
+    const db = await this.open();
+    const n: unknown = await req(db.transaction(CURRENT).objectStore(CURRENT).get(NAME_KEY));
+    return typeof n === 'string' ? n : null;
+  }
+
   async letGo(): Promise<void> {
     const db = await this.open();
     const tx = db.transaction(CURRENT, 'readwrite');
     const s = tx.objectStore(CURRENT);
+    s.delete(NAME_KEY);
     const h = (await req(s.get(LOCK_KEY))) as Held | undefined;
     if (h !== undefined) s.put(withoutKey(h), LOCK_KEY);
     await done(tx);
   }
 
-  async setCurrent(c: CurrentKey, lock?: Held | null): Promise<void> {
+  async setCurrent(c: CurrentKey, lock?: Held | null, name?: string): Promise<void> {
     const db = await this.open();
     const tx = db.transaction(CURRENT, 'readwrite');
     const s = tx.objectStore(CURRENT);
     if (lock === null) s.delete(LOCK_KEY);
     else if (lock !== undefined) s.put(lock, LOCK_KEY);
+    if (name !== undefined) s.put(name, NAME_KEY);
     const was = (await req(s.get(CURRENT_KEY))) as CurrentKey | undefined;
     const kind = c.kind ?? was?.kind;
     s.put(kind === undefined ? c : { ...c, kind }, CURRENT_KEY);

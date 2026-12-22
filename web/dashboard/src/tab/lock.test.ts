@@ -146,6 +146,42 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('the name the dashboard gives', () => {
+  const arrives = async (w: World, name?: string) => {
+    const o = await start(w, null);
+    const c = w.cp.mint(o.b);
+    const s = shellOf(w, { kind: 'land', i: o.i, c, ...(name === undefined ? {} : { name }) });
+    await s.shell.run();
+    expect(s.shell.screen.s).toBe('live');
+    return s.shell.me?.resource_label;
+  };
+
+  it('stands in for what the control plane calls it, on a reload too, until the tab is signed out', async () => {
+    const w = await world();
+    w.cp.meBody = { ...ME, resource_label: 'App' };
+    expect(await arrives(w)).toBe('App');
+    expect(await arrives(w, 'the build')).toBe('the build');
+    expect(await arrives(w), 'opened again with none').toBe('the build');
+    const again = shellOf(w, { kind: 'front' });
+    await again.shell.run();
+    expect(again.shell.me?.resource_label).toBe('the build');
+    await w.store.letGo();
+    expect(await w.store.name()).toBeNull();
+  });
+
+  it('is never put in place of the name a guest was given', async () => {
+    const w = await world();
+    w.cp.meBody = {
+      ...ME,
+      resource_label: 'for Bob',
+      share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9AB',
+      role: 'app.user',
+      owner_name: 'Ana',
+    };
+    expect(await arrives(w, 'the build')).toBe('for Bob');
+  });
+});
+
 describe('an open that sent a key', () => {
   it('goes live with the dashboard’s answer to it, and holds the machine to the key in it', async () => {
     const w = await world();

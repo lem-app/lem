@@ -18,6 +18,7 @@ import {
 import { useInventory } from '@/lib/inventory';
 import { nameTaken, nameTooLong, namesOn, nextName } from '@/lib/names';
 import { openInWorkspace } from '@/lib/open-resource';
+import { AllowanceNote } from './AllowanceNote';
 import type { DialogProps } from './controller';
 import { useCreateResource } from './create';
 import { RunOnField, RunOnUnavailable, useRunOn } from './run-on';
@@ -89,6 +90,7 @@ export function TerminalDialog({ request, close }: DialogProps<'terminal'>) {
             </>
           )}
           {error !== null && <Alert variant="destructive">{error}</Alert>}
+          <AllowanceNote />
         </DialogBody>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={close}>

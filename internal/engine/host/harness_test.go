@@ -519,6 +519,7 @@ func (u *fakeUpstream) Done() <-chan struct{} { return u.ctx.Done() }
 func (u *fakeUpstream) Close() error          { u.stop(); return nil }
 
 type fakeCP struct {
+	received [][]byte // every message of the engine's, as it came
 	t        *testing.T
 	srv      *httptest.Server
 	origin   string
@@ -659,12 +660,19 @@ func (cp *fakeCP) handle(w http.ResponseWriter, r *http.Request) {
 	cp.sessions <- s
 }
 
+func (cp *fakeCP) keep(b []byte) {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	cp.received = append(cp.received, b)
+}
+
 func (s *cpSession) read() (any, error) {
 	_ = s.ws.SetReadDeadline(time.Now().Add(waitLong))
 	_, b, err := s.ws.ReadMessage()
 	if err != nil {
 		return nil, err
 	}
+	s.cp.keep(b)
 	return wire.Decode(wire.ChanControl, "", b)
 }
 
@@ -790,6 +798,7 @@ func (s *cpSession) reader() {
 			}
 			return
 		}
+		s.cp.keep(b)
 		v, err := wire.Decode(wire.ChanControl, "", b)
 		if err != nil {
 			s.cp.t.Errorf("fake CP: the engine sent a message the contract refuses: %v: %s", err, b)

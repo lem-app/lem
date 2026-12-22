@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,7 +33,7 @@ const (
 // Only the versions this engine serves: it runs no operation that is not sealed but the control
 // plane's share.grant, which every version from 2 carries, and below 10 no sealed one can come.
 // 1 is listed because hello must hold it; the frozen hello also takes at most 8 entries.
-var supportedProto = []int{wire.Version, wire.VersionSealed, wire.VersionLock}
+var supportedProto = []int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -67,6 +68,9 @@ type ctrl struct {
 	proto      int
 
 	session protocol.Session
+
+	// The names the last snapshot went without.
+	unnamed int
 }
 
 func (c *ctrl) version() int {
@@ -465,6 +469,7 @@ func (c *ctrl) inventory() {
 		case <-c.done:
 			return
 		case <-changed:
+		case <-c.a.names.replaced:
 		}
 		c.sendSnapshot()
 	}
@@ -486,12 +491,36 @@ func (c *ctrl) sendSnapshot() {
 	if c.version() >= wire.VersionSharing && c.version() < wire.VersionAppSharing {
 		snap.Grants, snap.AttachedBy = belowAppSharing(inv.Grants, inv.AttachedBy)
 	}
+	if c.version() >= wire.VersionNames {
+		c.a.names.seal(items)
+	}
+	// At every version: a control plane that wanted the names would choose one without sealed ones.
+	for i := range items {
+		items[i].Label = wire.ConstantLabel(items[i].Ref.Kind)
+	}
+	c.fitNames(snap)
 	if err := c.send(snap); err != nil {
 		c.a.logf("control: inventory.snapshot: %v", err)
 		return
 	}
 	// Not "control:": the probe reads that prefix as the control session ending.
 	c.a.logf("inventory: snapshot seq %d sent (%d resources)", inv.Seq, len(items))
+}
+
+// More names than one message holds are left off, and the machine's journal says how many.
+func (c *ctrl) fitNames(snap *wire.InventorySnapshot) {
+	// As it is sent, for its size.
+	sized := *snap
+	sized.V, sized.Type = c.version(), "inventory.snapshot"
+	b, err := json.Marshal(sized)
+	if err != nil {
+		return
+	}
+	left := wire.LeaveOffNames(snap.Resources, len(b)-maxControlBytes)
+	if left != c.unnamed {
+		c.a.logf("inventory: %d of %d names left off, to fit in one message", left, len(snap.Resources))
+	}
+	c.unnamed = left
 }
 
 func belowAppSharing(grants []wire.ShareItem, att []wire.Attachment) ([]wire.ShareItem, []wire.Attachment) {

@@ -3,7 +3,7 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { awaitInventory, runOperation } from '@/api/operations';
+import { awaitInventory, runOperation, TURN_MS } from '@/api/operations';
 import type { InventoryItem, MachineSummary, OperationDoc } from '@/api/types';
 import { fakeWorkspace, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
 import type { DialogRequest } from './controller';
@@ -108,6 +108,7 @@ describe('a terminal', () => {
     expect(docs()).toHaveLength(1);
     expect(docs()[0]).toMatchObject({ kind: 'terminal.stop', target: { kind: 'terminal', id: 't_1' } });
     expect(ran.mock.calls[0]?.[3]).toBe('m_1');
+    expect(ran.mock.calls[0]?.[6]).toMatchObject({ turnMs: TURN_MS });
     expect(awaited).toHaveBeenCalledWith(expect.anything(), 'm_1', docs()[0], undefined);
     expect(resources.mock.calls.length).toBeGreaterThan(reads);
   });

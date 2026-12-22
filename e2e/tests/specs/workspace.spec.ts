@@ -16,6 +16,7 @@ import {
   resourceFrame,
   signIn,
   sleep,
+  spelled,
   tab,
   typeIn,
   uniq,
@@ -81,7 +82,7 @@ test('a terminal and its machine renamed: the engine and the control plane keep 
   const f = await resourceFrame(page, t);
   const wb = workspace(page);
 
-  const renamed = uniq('logs');
+  const renamed = `${uniq('logs')} für alle`;
   await (await paneMenuItem(page, t, 'Rename…')).click();
   const dialog = page.getByRole('dialog', { name: 'Rename terminal' });
   const name = dialog.getByRole('textbox', { name: 'Name' });
@@ -91,9 +92,10 @@ test('a terminal and its machine renamed: the engine and the control plane keep 
   await expect(dialog).toBeHidden({ timeout: 45_000 });
   await expect(wb.getByRole('button', { name: `${renamed} on ${MACHINES.a}`, exact: true })).toBeVisible();
   await expect(wb.locator(`iframe[title="Terminal: ${renamed}"]`)).toHaveCount(1);
-  const r = await page.request.get(`${D}/v1/machines/${m}/resources`, { headers: await asPage(page) });
-  const listed = ((await r.json()) as { resources: { ref: { id: string }; label: string }[] }).resources;
-  expect(listed.find((x) => x.ref.id === t.id)?.label).toBe(renamed);
+  const r = await page.request.get(`${D}/v1/machines/${m}/resources?names=1`, { headers: await asPage(page) });
+  const said = await r.text();
+  expect(said, 'the control plane lists the terminal').toContain(t.id);
+  for (const name of [t.label, renamed]) expect(spelled(said, name), `the control plane knows it as ${name}`).toEqual([]);
   await expect(tab(page, t)).toHaveAttribute('data-status', 'open');
   await typeIn(page, f, 'echo still-$((40+2))\r', 'still-42');
   expect(permits, 'no new connection for the renamed terminal').toHaveLength(0);

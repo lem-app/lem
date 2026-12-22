@@ -5,7 +5,7 @@
 // terminal running must not pass for current, so the machine's page says so.
 
 import { useCallback, useContext, useSyncExternalStore } from 'react';
-import { awaitInventory, runOperation } from '@/api/operations';
+import { awaitInventory, runOperation, TURN_MS } from '@/api/operations';
 import type { InventoryItem, OpError, OperationDoc } from '@/api/types';
 import { WireError } from '@/api/wire';
 import { useLem } from '@/app-context';
@@ -69,7 +69,10 @@ export async function operate(
 ): Promise<OperateOutcome> {
   const { api, signaling, operator, signal, reloadMachine } = deps;
   try {
-    const out = await runOperation(api, signaling, operator, machineId, doc, undefined, { signal });
+    const out = await runOperation(api, signaling, operator, machineId, doc, undefined, {
+      signal,
+      turnMs: TURN_MS,
+    });
     if (!out.ok) return { ok: false, message: out.error.message, code: out.error.code };
     onRefreshing?.();
     const fresh = await awaitInventory(api, machineId, doc, out.target);

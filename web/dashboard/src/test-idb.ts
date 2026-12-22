@@ -10,6 +10,7 @@ type Handler = (() => void) | null;
 
 export class FakeIdb {
   readonly dbs = new Map<string, Map<string, Map<unknown, unknown>>>();
+  private readonly versions = new Map<string, number>();
   // Transactions that never complete, so their connection stays open.
   stuck = false;
   private readonly connections = new Map<string, Set<{ onversionchange: Handler }>>();
@@ -24,7 +25,7 @@ export class FakeIdb {
     return r;
   }
 
-  open(name: string) {
+  open(name: string, version = 1) {
     let stores = new Map<string, Map<unknown, unknown>>();
     const conns = this.connections.get(name) ?? new Set<{ onversionchange: Handler }>();
     this.connections.set(name, conns);
@@ -38,6 +39,9 @@ export class FakeIdb {
       transaction: (s: string) => {
         const data = stores.get(s);
         if (data === undefined) throw new Error(`no store ${s}`);
+        // A key made of several is the same key whichever array holds it.
+        const at = (k: unknown) =>
+          Array.isArray(k) ? ([...data.keys()].find((x) => JSON.stringify(x) === JSON.stringify(k)) ?? k) : k;
         let left = 0;
         let asked = 0;
         const tx = {
@@ -46,14 +50,14 @@ export class FakeIdb {
           onerror: null as Handler,
           onabort: null as Handler,
           objectStore: () => ({
-            get: (k: unknown) => ask(data.get(k)),
+            get: (k: unknown) => ask(data.get(at(k))),
             getAllKeys: () => ask([...data.keys()]),
             put: (v: unknown, k: unknown) => {
-              data.set(k, v);
+              data.set(at(k), v);
               return ask(k);
             },
             delete: (k: unknown) => {
-              data.delete(k);
+              data.delete(at(k));
               return ask(undefined);
             },
           }),
@@ -78,7 +82,7 @@ export class FakeIdb {
       onsuccess: null as Handler,
       onerror: null as Handler,
       onblocked: null as Handler,
-      onupgradeneeded: null as Handler,
+      onupgradeneeded: null as ((e: { oldVersion: number }) => void) | null,
     };
     queueMicrotask(() => {
       conns.add(db);
@@ -86,7 +90,10 @@ export class FakeIdb {
       const was = this.dbs.get(name);
       stores = was ?? stores;
       this.dbs.set(name, stores);
-      if (was === undefined) r.onupgradeneeded?.();
+      // Stores a test put there itself are of the first version.
+      const oldVersion = was === undefined ? 0 : (this.versions.get(name) ?? 1);
+      if (oldVersion < version) r.onupgradeneeded?.({ oldVersion });
+      this.versions.set(name, version);
       r.onsuccess?.();
     });
     return r;
@@ -101,6 +108,7 @@ export class FakeIdb {
         return;
       }
       this.dbs.delete(name);
+      this.versions.delete(name);
       r.onsuccess?.();
     };
     queueMicrotask(() => {

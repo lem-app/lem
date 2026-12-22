@@ -329,6 +329,7 @@ export class TabShell {
           l.i,
           l.c,
           l.lock,
+          l.name,
         );
         if (r.state !== 'live') return this.set({ s: 'used' });
         this.path = r.path;
@@ -382,7 +383,9 @@ export class TabShell {
   }
 
   private async live(): Promise<void> {
-    const me = await this.session.me();
+    const told = await this.session.me();
+    const name = told.share_id === undefined ? await this.d.store.name().catch(() => null) : null;
+    const me = name === null ? told : { ...told, resource_label: name };
     const origin = await frameOriginFor(this.d.cfg, me);
     if (origin === null) return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });
     let held: Held | null;
