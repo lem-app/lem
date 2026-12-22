@@ -752,6 +752,18 @@ describe('Stop sharing under Lock', () => {
     expect(screen.queryByText(/They were disconnected/)).toBeNull();
   });
 
+  it('a machine that is offline is still held to Lock: not active, and not stopped, by any other word', async () => {
+    const s = active();
+    const lock = locked(null, { stands: 'offline' });
+    lock.answer('taken', async () => {
+      throw new LockStop('silent');
+    });
+    expect(seen(s, lock).on).toBe('unconfirmed');
+    await press(lock, s);
+    expect(await screen.findByText(NOT_ENDED)).toBeTruthy();
+    expect(screen.queryByText(/They were disconnected/)).toBeNull();
+  });
+
   it('a machine that could not be asked, or whose list was cut, proves nothing', async () => {
     const silent = locked([]);
     silent.answer('taken', async () => {
