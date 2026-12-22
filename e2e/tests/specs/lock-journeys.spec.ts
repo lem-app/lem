@@ -110,6 +110,25 @@ const LOCKED = /^(?!.*(No answer|Did not answer)).*Locked/s;
 
 const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'Lock', exact: true });
 
+/**
+ * The person comes back to this window, from the machine they have just started. The dashboard reads
+ * its list of machines again then, and not while it stays in front; Playwright's pages never lose the
+ * focus, so the event is given to them.
+ */
+const comeBack = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+/** Machine m's row, until it says so, with the person looking in now and then. */
+const rowSays = (page: Page, m: MachineName, what: string) =>
+  expect
+    .poll(
+      async () => {
+        await comeBack(page);
+        return lockRow(page, m).innerText();
+      },
+      { timeout: 90_000, intervals: [1_000], message: `the row of machine ${m}` },
+    )
+    .toContain(what);
+
 /** pictured: takes the pictures of the way there too. */
 async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promise<void> {
   const shoot = (state: string, tall = false) => (pictured ? picture(page, state, { tall }) : undefined);
@@ -261,7 +280,7 @@ test.describe('the screens', () => {
     await ask('start b-engine');
     // It gave no answer when Lock came on, so this browser has only the control plane's word for its
     // key: the person compares it at the machine before anything is locked with it.
-    await expect(lockRow(me.page, 'b')).toContainText('Not verified', { timeout: 60_000 });
+    await rowSays(me.page, 'b', 'Not verified');
     await expect(lockRow(me.page, 'b').getByRole('button', { name: /^Lock( |$)/ })).toHaveCount(0);
     await verify(me.page, 'b', { wrong: 'a' });
     await expect(lockRow(me.page, 'b')).toContainText('Not locked', { timeout: 60_000 });
@@ -660,7 +679,15 @@ test.describe('the passkeys', () => {
     await expect(stillOpens).toContainText(MACHINES.b, { timeout: 60_000 });
     await picture(me.page, 'passkeys-removal-pending', { tall: true });
     await ask('start b-engine');
-    await expect(stillOpens).toHaveCount(0, { timeout: 60_000 });
+    await expect
+      .poll(
+        async () => {
+          await comeBack(me.page);
+          return stillOpens.count();
+        },
+        { timeout: 90_000, intervals: [1_000], message: 'machines that have not taken the removal' },
+      )
+      .toBe(0);
     await picture(me.page, 'passkeys-removal-taken', { tall: true });
 
     await expect(tab(lost.page, t), "the lost device's session outlived its passkey").not.toHaveAttribute(
@@ -911,7 +938,7 @@ test.describe('a machine this browser has no reason to believe', () => {
 
     await openSettings(second.page);
     const row = lockRow(second.page, 'b');
-    await expect(row).toContainText('Not verified', { timeout: 60_000 });
+    await rowSays(second.page, 'b', 'Not verified');
     await expect(row.getByRole('button', { name: /^Lock( |$)/ })).toHaveCount(0);
     await verify(second.page, 'b', { wrong: 'a' });
     await row.getByRole('button', { name: /^Lock( |$)/ }).click();
@@ -932,7 +959,7 @@ test.describe('a machine this browser has no reason to believe', () => {
     await ask('start b-engine');
     await allOnline(me.page);
     await openSettings(me.page);
-    await expect(lockRow(me.page, 'b')).toContainText('Not verified', { timeout: 60_000 });
+    await rowSays(me.page, 'b', 'Not verified');
 
     await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
     await me.page
