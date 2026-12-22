@@ -111,6 +111,12 @@ function Machines() {
     reached(r.id) || r.stands === 'key' ? r : { ...r, stands: 'unknown' as const },
   );
   if (!rows.some((r) => r.stands !== 'key' && r.stands !== 'unknown')) return null;
+  // Where Lock can be turned on without them, why a machine is not known to be off the old lock.
+  const says = (r: (typeof rows)[number]): string => {
+    if (view.mayRetire && r.stands === 'key') return STANDING_TEXT.unknown;
+    if (view.mayRetire && r.stands === 'unknown' && view.machines.has(r.id)) return 'No answer yet';
+    return STANDING_TEXT[r.stands];
+  };
   const left = rows.filter((r) => !isOff(r)).map((r) => r.name);
   return (
     <div className="flex flex-col gap-2">
@@ -118,7 +124,7 @@ function Machines() {
         {rows.map((r) => (
           <li key={r.id} className="flex items-center justify-between gap-3 px-3 py-2">
             <span className="min-w-0 truncate">{r.name}</span>
-            <span className="shrink-0 text-secondary-foreground">{STANDING_TEXT[r.stands]}</span>
+            <span className="shrink-0 text-secondary-foreground">{says(r)}</span>
           </li>
         ))}
       </ul>

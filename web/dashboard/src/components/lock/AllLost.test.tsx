@@ -102,6 +102,17 @@ describe('every passkey lost', () => {
     expect(left()).toBeUndefined();
   });
 
+  it('where Lock can come on, tells a machine that is silent from one that is not believed', async () => {
+    const machines = { m_1: stands('unlocked'), m_2: stands('locked', false), m_3: stands('key', false) };
+    const names = { m_1: 'studio', m_2: 'nas', m_3: 'attic' };
+    await show(machines, names, true);
+    expect(rows()).toEqual(['studioNot locked', 'nasNo answer yet', 'atticNot checked']);
+    expect(screen.getByTestId('machines-left').textContent).toContain('nas, attic.');
+    cleanup();
+    await show(machines, names);
+    expect(rows()).toEqual(['studioNot locked', 'nasNot checked', 'atticNot verified']);
+  });
+
   it('still lists a machine that the control plane leaves out', async () => {
     await show({ m_1: stands('unlocked'), m_2: stands('locked') }, { m_1: 'studio' });
     expect(rows()).toEqual(['studioNot locked', 'Not in your list (m_2)Locked']);
