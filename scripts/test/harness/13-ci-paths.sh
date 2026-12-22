@@ -58,6 +58,10 @@ done
 for k in go_full e2e_full installer macos bundle; do
   check "ci-paths: the engine runs $k" has "$k" cmd/lem/main.go
 done
+# The lock lane is in the queue's full tier alone.
+for f in web/dashboard/src/lock/core.ts web/dashboard/src/components/lock/UnlockCard.tsx; do
+  check "ci-paths: $f in the queue is the whole full tier" has full "$f"
+done
 check "ci-paths: an engine change in the queue is the whole full tier (40-queue-full.sh)" has full cmd/lem/main.go
 check "ci-paths: an engine change: go_full's job, not the gate's go job too" lacks go cmd/lem/main.go
 check "ci-paths: the Go test image (go_full's own): no gate go job" lacks go docker/go.Dockerfile
