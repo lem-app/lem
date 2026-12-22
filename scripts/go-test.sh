@@ -195,6 +195,32 @@ read -r cores ram quota < <(docker info --format '{{.NCPU}} {{.MemTotal}} {{.CPU
 case "${cores:-}" in '' | 0 | *[!0-9]*) cores="$(nproc)" ;; esac
 case "${ram:-}" in '' | *[!0-9]*) ram=0 ;; esac
 [ "$CPUS" -le "$cores" ] || CPUS="$cores"
+# Its cores (lib/cores.sh), fewer than asked for where others have the most.
+lem_cores_take go-test "$CPUS"
+CPUS="$LEM_CORES_GOT"
+# GOMAXPROCS is what the darwin links below, the tests' harness limits and a
+# fuzz run's workers read. A daemon that cannot hold a container to a share
+# of the CPUs (no cpu controller: some rootless ones) refuses --cpus, so
+# there GOMAXPROCS is the whole bound: Go keeps to it, other programs do not.
+LIMITS=(--env GOMAXPROCS="$CPUS")
+cpu_bound="$CPUS of $cores CPUs"
+if [ "${quota:-}" = false ]; then
+  cpu_bound="GOMAXPROCS $CPUS of $cores CPUs, no --cpus (the daemon cannot limit CPU time)"
+else
+  LIMITS=(--cpus "$CPUS" "${LIMITS[@]}")
+fi
+# Swap is no way around the limit, so the limit takes the container's swap:
+# worth it only where the limit is below the daemon's memory. A daemon that
+# does not say how much it has gets the limit.
+if [ "$MEMORY" = 0 ]; then
+  memory_bound="no limit"
+elif [ "$ram" != 0 ] && [ "$MEMORY_BYTES" -ge "$ram" ]; then
+  memory_bound="no limit ($MEMORY is not below the daemon's $((ram / 1024 / 1024)) MiB)"
+else
+  LIMITS+=(--memory "$MEMORY" --memory-swap "$MEMORY")
+  memory_bound="$MEMORY"
+fi
+echo "==> bounds: $cpu_bound (LEM_GO_TEST_CPUS), memory $memory_bound (LEM_GO_TEST_MEMORY)"
 
 # They open no socket, so they need no network of this script's.
 if [ "${#NODE[@]}" != 0 ]; then
@@ -275,38 +301,11 @@ trap cleanup EXIT
 trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 sweep_networks
-# Its cores (lib/cores.sh), fewer than asked for where others have the most.
-lem_cores_take go-test "$CPUS"
 # Here, not in create_network, which keeps what docker says to itself.
 lem_host_enter
 create_network
 lem_host_leave
 echo "==> network $NETWORK $SUBNET"
-
-CPUS="$LEM_CORES_GOT"
-# GOMAXPROCS is what the darwin links below, the tests' harness limits and a
-# fuzz run's workers read. A daemon that cannot hold a container to a share
-# of the CPUs (no cpu controller: some rootless ones) refuses --cpus, so
-# there GOMAXPROCS is the whole bound: Go keeps to it, other programs do not.
-LIMITS=(--env GOMAXPROCS="$CPUS")
-cpu_bound="$CPUS of $cores CPUs"
-if [ "${quota:-}" = false ]; then
-  cpu_bound="GOMAXPROCS $CPUS of $cores CPUs, no --cpus (the daemon cannot limit CPU time)"
-else
-  LIMITS=(--cpus "$CPUS" "${LIMITS[@]}")
-fi
-# Swap is no way around the limit, so the limit takes the container's swap:
-# worth it only where the limit is below the daemon's memory. A daemon that
-# does not say how much it has gets the limit.
-if [ "$MEMORY" = 0 ]; then
-  memory_bound="no limit"
-elif [ "$ram" != 0 ] && [ "$MEMORY_BYTES" -ge "$ram" ]; then
-  memory_bound="no limit ($MEMORY is not below the daemon's $((ram / 1024 / 1024)) MiB)"
-else
-  LIMITS+=(--memory "$MEMORY" --memory-swap "$MEMORY")
-  memory_bound="$MEMORY"
-fi
-echo "==> bounds: $cpu_bound (LEM_GO_TEST_CPUS), memory $memory_bound (LEM_GO_TEST_MEMORY)"
 
 # The test containers run with --init: a shell that is process 1 ignores a
 # TERM, so a killed run would go on to its last test before it ended.
