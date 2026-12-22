@@ -3,8 +3,10 @@
 
 import { PlusIcon } from '@phosphor-icons/react';
 import type { TerminalItem } from '@/api/types';
+import { useLock } from '@/app-context';
 import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
+import { UnlockCard } from '@/components/lock/UnlockCard';
 import { AddFirstMachine, MachinesSection } from '@/components/MachineList';
 import { Button } from '@/components/ui/button';
 import { useInventory, type InventoryEntry } from '@/lib/inventory';
@@ -32,6 +34,7 @@ export function recentTerminals(
 export function HomePage() {
   const inv = useInventory();
   const dialogs = useDialogs();
+  const lock = useLock();
   const none = inv.machines.state === 'ok' && inv.machines.value.length === 0;
   const failed = inv.machines.state === 'error';
   const machinesSection = (
@@ -51,6 +54,7 @@ export function HomePage() {
   );
   return (
     <div className="flex flex-col gap-8">
+      {lock.state === 'locked' && <UnlockCard className="self-center" />}
       <PageHeader title="Your environment" description="Open your apps or pick up where you left off." />
       {none ? (
         <AddFirstMachine />
