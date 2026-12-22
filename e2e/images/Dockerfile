@@ -58,7 +58,7 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && [ "$(diff /tmp/engine.go.orig "$f" | grep -c '^[<>]')" = 2 ] \
  && go build -mod=vendor -trimpath -o /out/lem-v0.2.3 ./cmd/lem
 
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dash-deps
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS dash-deps
 RUN npm install -g --silent pnpm@10.34.9
 WORKDIR /src/web/dashboard
 COPY web/dashboard/package.json web/dashboard/pnpm-lock.yaml ./
@@ -73,7 +73,7 @@ COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
 RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS control
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS control
 COPY --from=go-build /out/lem-control /usr/local/bin/lem-control
 COPY internal/control/web /usr/share/lem-control/runtime
 COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
@@ -89,7 +89,7 @@ COPY --from=go-build /out/fakeoidc /fakeoidc
 USER 10001:10001
 ENTRYPOINT ["/fakeoidc"]
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS nat
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS nat
 RUN apk add --no-cache iptables iproute2 conntrack-tools >/dev/null
 COPY e2e/config/nat.sh /usr/local/bin/nat.sh
 ENTRYPOINT ["sh", "/usr/local/bin/nat.sh"]
@@ -97,7 +97,7 @@ CMD ["router"]
 
 # The shells the terminal holder starts live in the machine's own container, so
 # this image has the user's tools.
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS machine
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS machine
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends ca-certificates bash procps >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
@@ -120,12 +120,12 @@ ENV XDG_RUNTIME_DIR=/run/user/10001 XDG_CONFIG_HOME=/data/.config XDG_STATE_HOME
 # No SSL_CERT_FILE: the engine puts LEM_CA_FILE into its system pool itself.
 CMD ["lem", "--help"]
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS dns
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS dns
 RUN apk add --no-cache dnsmasq >/dev/null
 COPY e2e/config/dns.sh /usr/local/bin/dns.sh
 CMD ["sh", "/usr/local/bin/dns.sh"]
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS certs
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS certs
 RUN apk add --no-cache openssl >/dev/null
 COPY e2e/config/gen-certs.sh /usr/local/bin/gen-certs.sh
 CMD ["sh", "-c", "gen-certs.sh && mkdir -p /logs/ctl && chmod 1777 /logs /logs/ctl"]
@@ -141,7 +141,7 @@ COPY e2e/config/coturn.sh /usr/local/bin/coturn.sh
 ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]
 
 # @playwright/test in e2e/tests/package.json must match this version.
-FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright-deps
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS playwright-deps
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends libnss3-tools >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
@@ -159,7 +159,7 @@ RUN pnpm exec tsc --noEmit -p .
 ENTRYPOINT ["playwright-entry.sh"]
 CMD ["pnpm", "exec", "playwright", "test"]
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS probe
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS probe
 COPY --from=go-build /out/probe.test /usr/local/bin/probe.test
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/probe.test"]
