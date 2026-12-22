@@ -26,12 +26,16 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = {
     const listeners = {};
     const store = new Map();
     const key = (k) => (typeof k === 'string' ? k : k.url);
+    // Set to a promise, it holds back every cache opened from then on, as a busy disk does.
+    const disk = { held: null };
     const caches = {
         open: async (n) => {
+            await disk.held;
             if (!store.has(n)) store.set(n, new Map());
             const m = store.get(n);
             return { match: async (k) => m.get(key(k))?.clone(), put: async (k, r) => { m.set(key(k), r); } };
         },
+        match: async (k, { cacheName }) => store.get(cacheName)?.get(key(k))?.clone(),
         keys: async () => [...store.keys()],
         delete: async (n) => store.delete(n),
     };
@@ -56,7 +60,7 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = {
     });
     vm.runInContext('const UPLOAD_CREDIT = 1 << 20;', ctx);
     vm.runInContext(ownTab === null ? SRC : SRC.replaceAll('__LEM_OWN_TAB__', ownTab).replaceAll('__LEM_ORIGIN_SUFFIX__', 'u.lem.test'), ctx);
-    return { listeners, windows, calls, store, get: (expr) => vm.runInContext(expr, ctx) };
+    return { listeners, windows, calls, store, disk, get: (expr) => vm.runInContext(expr, ctx) };
 }
 
 function fetchEvent({ path, mode = 'navigate', destination = 'iframe', method = 'GET', referrer = '', clientId = '' }) {
@@ -412,6 +416,56 @@ test('wipe drops the jar and the worker stops answering', async () => {
     const e = fetchEvent({ path: '/x', mode: 'cors', destination: '' });
     w.listeners.fetch(e);
     assert.equal((await e.responded).status, 503, 'a wiped worker answered');
+});
+
+// A sign-out reads the origin back empty right after the wipe: a cookie written later would stay in
+// the browser unseen.
+const wipe = (w) => {
+    const ch = new UnrefChannel();
+    let answered = false;
+    ch.port1.onmessage = () => { answered = true; };
+    w.listeners.message({ data: { type: 'wipe' }, ports: [ch.port2], waitUntil() {} });
+    return () => answered;
+};
+
+test('a wipe answers once a cookie being written has landed, and leaves nothing of it', async () => {
+    const w = load();
+    await settle();
+    let land;
+    w.disk.held = new Promise((r) => { land = r; });
+    w.listeners.message({ data: { type: 'cookie_write', value: 'sid=1; Path=/' }, waitUntil() {} });
+    await settle();
+    const answered = wipe(w);
+    await settle();
+    assert.equal(answered(), false, 'the wipe answered with a write under way');
+    land();
+    await settle();
+    assert.equal(answered(), true);
+    assert.deepEqual([...w.store.keys()], []);
+});
+
+test("an app's answer that sets a cookie after the wipe writes nothing", async () => {
+    const w = load();
+    page(w, '/');
+    let port;
+    w.windows.push({
+        id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+        postMessage(msg, ports) {
+            if (msg.type === 'connection_state') ports[0].postMessage({ connected: true });
+            else if (msg.type === 'proxy_request') port = ports[0];
+        },
+    });
+    const e = fetchEvent({ path: '/login', mode: 'cors', destination: '', clientId: 'page-/' });
+    w.listeners.fetch(e);
+    await settle();
+    const answered = wipe(w);
+    await settle();
+    assert.equal(answered(), true);
+    port.postMessage({ type: 'proxy_headers', status: 200, upstream: 'http://127.0.0.1:8080', headers: { 'set-cookie': 'sid=1; Path=/' } });
+    port.postMessage({ type: 'proxy_end' });
+    await e.responded;
+    await settle();
+    assert.deepEqual([...w.store.keys()], []);
 });
 
 test('activation at any scope but / unregisters; claim claims', async () => {
