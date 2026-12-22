@@ -223,7 +223,9 @@ describe('Share dialog: inviting', () => {
     fireEvent.click(within(d).getByRole('radio', { name: 'Create a link' }));
     const name = within(d).getByLabelText('Name they see') as HTMLInputElement;
     const create = within(d).getByRole('button', { name: 'Create link' }) as HTMLButtonElement;
-    for (const value of ['', '  ', 'é'.repeat(33)]) {
+    expect(name.value).toBe('');
+    expect(create.disabled).toBe(true);
+    for (const value of ['  ', 'é'.repeat(33)]) {
       fireEvent.change(name, { target: { value } });
       expect(create.disabled, value).toBe(true);
       fireEvent.submit(create.closest('form') as HTMLFormElement);

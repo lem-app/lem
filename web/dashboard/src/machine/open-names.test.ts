@@ -54,6 +54,8 @@ const labels = (r: ResourceListResponse) => r.resources.map((x) => x.label);
 const settled = () => new Promise((r) => setTimeout(r, 20));
 
 describe('the names a machine sealed', () => {
+  let id: string;
+  let made = 0;
   let m: FakeMachine;
   let now: number;
   let may: boolean;
@@ -62,7 +64,9 @@ describe('the names a machine sealed', () => {
   let store: AccountStore;
   beforeEach(async () => {
     vi.stubGlobal('indexedDB', new FakeIdb().asFactory());
-    m = await FakeMachine.make('m_1');
+    // Its own in every test: an asking that one leaves under way keeps its key a moment later.
+    id = `m_${++made}`;
+    m = await FakeMachine.make(id);
     now = 1_000_000;
     may = true;
     ask = vi.fn(() => m.held());
@@ -80,7 +84,7 @@ describe('the names a machine sealed', () => {
       ...over,
     });
     const told: string[] = [];
-    names.subscribe((id) => told.push(id));
+    names.subscribe((x) => told.push(x));
     return { names, told };
   };
 
@@ -90,7 +94,7 @@ describe('the names a machine sealed', () => {
     const first = await names.open(r);
     expect(labels(first)).toEqual([HIDDEN_A, 'Terminal · c3d4']);
     expect(first.resources.every(isPlaceholder)).toBe(true);
-    await vi.waitFor(() => expect(told).toEqual(['m_1']));
+    await vi.waitFor(() => expect(told).toEqual([id]));
     const next = await names.open(r);
     expect(labels(next)).toEqual(['build', 'logs']);
     expect(next.resources.some(isPlaceholder)).toBe(false);
@@ -98,13 +102,13 @@ describe('the names a machine sealed', () => {
   });
 
   it('are the labels of an engine that seals none, a terminal called Terminal too', async () => {
-    const r = list('m_1', [terminal(A, 'Terminal'), terminal(B, 'logs')]);
+    const r = list(id, [terminal(A, 'Terminal'), terminal(B, 'logs')]);
     expect(await page().names.open(r)).toBe(r);
     expect(ask).not.toHaveBeenCalled();
   });
 
   it('left out by the engine: a placeholder, for which nobody is asked', async () => {
-    secrets.keep('m_1', await m.held());
+    secrets.keep(id, await m.held());
     const { names } = page();
     expect(labels(await names.open(await report(m, { [A]: null, [B]: 'logs' })))).toEqual([HIDDEN_A, 'logs']);
     await settled();
@@ -112,7 +116,7 @@ describe('the names a machine sealed', () => {
   });
 
   it('open with the secret an operation asked for, and on the next page with none', async () => {
-    secrets.keep('m_1', await m.held());
+    secrets.keep(id, await m.held());
     const r = await report(m, { [A]: 'build' });
     expect(labels(await page().names.open(r))).toEqual(['build']);
     secrets = new MachineSecrets();
@@ -121,7 +125,7 @@ describe('the names a machine sealed', () => {
   });
 
   it('one shown as another terminal’s, or made up, does not open, and the machine is asked once for a report', async () => {
-    secrets.keep('m_1', await m.held());
+    secrets.keep(id, await m.held());
     const { names, told } = page();
     const r = await report(m, { [A]: 'build', [B]: 'logs' });
     const swapped = {
@@ -143,7 +147,7 @@ describe('the names a machine sealed', () => {
   describe('once the machine has another secret', () => {
     it('the new names open, and the ones from before no longer do', async () => {
       const old = await report(m, { [A]: 'before' });
-      secrets.keep('m_1', await m.held());
+      secrets.keep(id, await m.held());
       const { names, told } = page();
       expect(labels(await names.open(old))).toEqual(['before']);
       m = m.renewed();
@@ -157,14 +161,14 @@ describe('the names a machine sealed', () => {
 
     it('told so: the old key is gone at once, from this browser too', async () => {
       const old = await report(m, { [A]: 'before' });
-      secrets.keep('m_1', await m.held());
+      secrets.keep(id, await m.held());
       const { names } = page();
-      await names.open(old);
-      expect(await store.nameKey('m_1')).not.toBeNull();
-      secrets.drop('m_1');
-      names.drop('m_1');
+      expect(labels(await names.open(old))).toEqual(['before']);
+      expect(await store.nameKey(id)).not.toBeNull();
+      secrets.drop(id);
+      names.drop(id);
       await settled();
-      expect(await store.nameKey('m_1')).toBeNull();
+      expect(await store.nameKey(id)).toBeNull();
       may = false;
       expect(labels(await names.open(old))).toEqual([HIDDEN_A]);
     });
@@ -178,11 +182,11 @@ describe('the names a machine sealed', () => {
       await names.open(old);
       await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
       m = m.renewed();
-      names.drop('m_1');
+      names.drop(id);
       give(await was.held());
       await vi.waitFor(() => expect(told).toHaveLength(1));
       expect(ask).toHaveBeenCalledTimes(2);
-      expect((await store.nameKey('m_1'))?.epoch).toBe(m.b.epoch);
+      expect((await store.nameKey(id))?.epoch).toBe(m.b.epoch);
       expect(labels(await names.open(old))).toEqual([HIDDEN_A]);
     });
   });
@@ -198,7 +202,7 @@ describe('the names a machine sealed', () => {
     expect(told).toEqual([]);
     may = true;
     names.retry();
-    expect(told).toEqual(['m_1']);
+    expect(told).toEqual([id]);
     await names.open(r);
     await vi.waitFor(() => expect(told).toHaveLength(2));
     expect(ask).toHaveBeenCalledTimes(1);
@@ -223,13 +227,13 @@ describe('the names a machine sealed', () => {
     expect(ask).toHaveBeenCalledTimes(2);
     may = true;
     names.retry();
-    expect(told).toEqual(['m_1']);
+    expect(told).toEqual([id]);
   });
 
   it('a sign-in that ended keeps no key, and gives none', async () => {
-    secrets.keep('m_1', await m.held());
+    secrets.keep(id, await m.held());
     store.end();
     await page().names.open(await report(m, { [A]: 'build' }));
-    expect(await new AccountStore(ACCOUNT).nameKey('m_1')).toBeNull();
+    expect(await new AccountStore(ACCOUNT).nameKey(id)).toBeNull();
   });
 });
