@@ -45,6 +45,7 @@ import {
 } from '@/runtime/layout/tile';
 import { WorkspaceFull, accessEnded, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
 import { FrameSlot, PaneState, giveTab, type BesideAction } from './Panes';
+import { useViewKey } from './tiling/view-key';
 import { EmptyPane, PaneChips, PaneHeader, type PaneActions, type PaneTone } from './PaneHeader';
 import {
   DRAG_START,
@@ -527,6 +528,11 @@ export function Tiling({
     const tab = slots.find((t) => t.id === key);
     if (tab?.idle === null) giveTab(tab, onGive);
   };
+  useViewKey({
+    visible,
+    tab: view.tabs.find((t) => t.id === (view.full ?? tiles.selected)) ?? null,
+    giveKeys,
+  });
 
   const others = tiles.workspaces.filter((w) => w.id !== tiles.current.id);
   const splitOk = canSplit(tiles.current) === null;
@@ -535,6 +541,8 @@ export function Tiling({
     const nudge: Partial<Record<Side, () => void>> = {};
     if (tab !== null && !narrow && tiles.zoom === null)
       for (const s of sides) if (workspace.canNudge(key, s)) nudge[s] = () => void workspace.nudge(key, s);
+    const at = shownTiles.find((t) => t.key === key)?.rect;
+    const longSide: Side = at !== undefined && at.h > at.w ? 'bottom' : 'right';
     const canSplitTo = (side: Side) =>
       splitOk && (one || fits(placed(model, null, { beside: key, side }), all, gap));
     return {
@@ -565,6 +573,7 @@ export function Tiling({
       moveNew: tab === null || !multi ? null : () => void workspace.movePane(key, { newWorkspace: true }),
       full: tab === null ? null : () => onFull(tab),
       beside: tab === null || tab.guest !== undefined ? null : beside(tab),
+      longSide,
     };
   };
   const topRight = focusStyle
@@ -606,6 +615,7 @@ export function Tiling({
                 narrow={narrow}
                 keyed={tab !== null && tab.id === keys}
                 tone={toneOf(t.key)}
+                on={shownTiles.length === 1 || t.key === tiles.selected}
                 paneStatus={t.key === chosen ? status : null}
                 tried={tab !== null && tab.id === tried}
                 shown={visible}
@@ -617,15 +627,16 @@ export function Tiling({
                 }
                 onHeight={(h) => setHeads((m) => (m.get(t.key) === h ? m : new Map(m).set(t.key, h)))}
                 onEnter={() => giveKeys(t.key)}
-                onPress={(e) => {
+                onPress={(e, menu) => {
                   // A press that closes a menu, or a double click's second
                   // landing where one was: not a press on this header.
                   if (!menusSettled()) return;
+                  const click = menu ?? (() => giveKeys(t.key));
                   if (narrow || tab === null) {
-                    tapGive(e, () => giveKeys(t.key));
+                    tapGive(e, click, menu !== null);
                     return;
                   }
-                  startGrab(e, { pane: t.key }, tab.label, () => giveKeys(t.key));
+                  startGrab(e, { pane: t.key }, tab.label, click);
                 }}
               />
             );

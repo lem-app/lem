@@ -3,12 +3,14 @@
 
 import {
   CircleNotchIcon,
+  GaugeIcon,
   PencilSimpleIcon,
+  PlugsConnectedIcon,
   ShareNetworkIcon,
   StopCircleIcon,
   TrashIcon,
 } from '@phosphor-icons/react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { appDelete, terminalStop } from '@/api/operations';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -108,6 +110,30 @@ function TouchScrollbackHint({ machine }: { machine: MachineSummary }) {
         <>Run the Lem installer again on {machine.alias}.</>
       )}
     </p>
+  );
+}
+
+// There whatever the list says of the resource: a connection that is down is a reason to look.
+function PaneDetails({ tabId }: { tabId: string }) {
+  const { workspace } = useLem();
+  const dialogs = useDialogs();
+  const tab = useSyncExternalStore(workspace.subscribe, () =>
+    workspace.snapshot.tabs.find((t) => t.id === tabId),
+  );
+  if (tab === undefined || tab.elsewhere === true) return null;
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'connection', tabId })}>
+        <PlugsConnectedIcon aria-hidden="true" />
+        Connection
+      </Button>
+      {tab.ref.kind === 'terminal' && tab.host !== null && (
+        <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'terminal-details', tabId })}>
+          <GaugeIcon aria-hidden="true" />
+          Terminal details
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -242,6 +268,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
       </DialogHeader>
       <DialogBody className={ready && !asking ? undefined : 'pb-5'}>
         {body}
+        {request.tabId !== undefined && !asking && <PaneDetails tabId={request.tabId} />}
         {error !== null && <Alert variant="destructive">{error}</Alert>}
         {ready && !asking && !up && (
           <p id={waitId} className="text-xs text-muted-foreground">

@@ -58,23 +58,23 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
     (e instanceof DOMException && e.name === 'AbortError') || e instanceof WorkspaceFull;
   const up = (machineId: string) => inv.active.some((m) => m.machine_id === machineId && m.online);
   const again = (tab: Tab): BesideAction => ({
-    label: `Open ${tab.label} in another tab`,
-    title: `Open ${tab.label} again in a new tab, next to this one`,
+    label: 'Duplicate',
     disabled: tab.item === null || tab.idle === 'offline' || !up(tab.machineId),
-    run: () => {
+    run: (side) => {
       if (tab.item === null) return;
-      workspace.beside(tab.id, tab.machineId, tab.machineAlias, tab.item).catch((e: unknown) => {
-        if (!aborted(e)) throw e;
-      });
+      workspace
+        .beside(tab.id, tab.machineId, tab.machineAlias, tab.item, undefined, side)
+        .catch((e: unknown) => {
+          if (!aborted(e)) throw e;
+        });
     },
   });
   // The engine refuses a name the list did not show taken with name_taken: the list is read again
   // and the next free name tried once, under a new key.
   const fresh = (tab: Tab): BesideAction => ({
-    label: `New terminal on ${tab.machineAlias}`,
-    title: `A new terminal on ${tab.machineAlias}, opened next to this one`,
+    label: 'New terminal',
     disabled: tab.idle === 'offline' || !up(tab.machineId) || making.has(tab.id),
-    run: () => {
+    run: (side) => {
       const { id, machineId, machineAlias } = tab;
       setMaking((m) => new Set(m).add(id));
       said(`Making a terminal on ${machineAlias}…`);
@@ -96,7 +96,7 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
             dialogs.open({ kind: 'terminal', machineId });
             return;
           }
-          await workspace.beside(id, machineId, machineAlias, out.item);
+          await workspace.beside(id, machineId, machineAlias, out.item, undefined, side);
         })
         .catch((e: unknown) => {
           if (!aborted(e)) throw e;

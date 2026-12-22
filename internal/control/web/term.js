@@ -195,9 +195,9 @@ export function gridFocuser(env) {
     };
 }
 
-// An Enter or Space that chose this terminal in the dashboard, and is still held when the terminal
-// gets the keys: only its repeats come here, and they are no typing of the user's. One that went
-// down here repeats as ever. device-shim.js does the same for an app's page.
+// A key that brought the user to this terminal, and is still held when the terminal gets the keys:
+// only its repeats come here, and they are no typing of the user's. An Enter or Space chose it in
+// the dashboard, a ` changed to it from the Agent view. One that went down here repeats as ever. device-shim.js does the same for an app's page.
 export class CarriedPress {
     constructor() {
         this.here = new Set();
@@ -205,7 +205,7 @@ export class CarriedPress {
 
     // Whether the keydown is to be dropped.
     down(e) {
-        if (e.key !== 'Enter' && e.key !== ' ') return false;
+        if (e.key !== 'Enter' && e.key !== ' ' && e.key !== '`') return false;
         if (e.repeat) return !this.here.has(e.key);
         this.here.add(e.key);
         return false;
@@ -225,6 +225,14 @@ export function paneChord(e) {
     if (e.type !== 'keydown' || e.isTrusted !== true || e.isComposing) return false;
     if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return false;
     return e.code === 'Space' || e.key === ' ' || e.keyCode === 32;
+}
+
+// Between an agent's conversation and its terminal. By the character, not the place on the keyboard:
+// elsewhere that place has a character of its own, whose Ctrl programs use.
+// Must match isViewKey in the dashboard's agent-bar.ts.
+export function viewKey(e) {
+    if (e.type !== 'keydown' || e.isTrusted !== true || e.isComposing) return false;
+    return e.key === '`' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
 }
 
 // Ctrl+F stays ^F, the shell's and the editors'.
@@ -2741,6 +2749,17 @@ function terminal(frame, trip, early) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (!e.repeat) tellFocusOut();
+    }, true);
+    // With no Agent view there is nothing to change to, and the key is the program's.
+    window.addEventListener('keydown', (e) => {
+        if (!viewKey(e) || agentView === null || agentView.layout === null) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        // The rest of this press is no typing in the view it goes to, also once Ctrl is let go.
+        carried.up(e);
+        // What lies over both has the keys, and keeps them.
+        if (e.repeat || viewerOpen() || filesKeys() || askKeys()) return;
+        agentView.flip();
     }, true);
     for (const type of ['pointerdown', 'mousedown', 'touchstart']) {
         window.addEventListener(type, (e) => {

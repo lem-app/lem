@@ -623,6 +623,15 @@ export class AgentView {
         this.giveKeys();
     }
 
+    // The key that changes view, pressed in this frame: to the one the user is not in. Whoever
+    // presses it has a keyboard, so the view has the keys on a touch screen too.
+    flip() {
+        const agent = !this.front && !(this.layout === 'both' && this.keys);
+        this.choose(agent ? 'agent' : 'terminal');
+        if (!agent) this.host.focusTerminal();
+        else if (!this.boxEl.contains(document.activeElement)) this.box.focus();
+    }
+
     // Asked for by the pane's own bar, outside the frame: a layout and no keys. On a touch screen
     // the terminal has them at a press on its grid, as while the agent asks. Elsewhere the press on
     // that bar counts as one on this, so the keys the dashboard gives after it are the terminal's.

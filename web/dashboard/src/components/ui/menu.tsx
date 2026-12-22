@@ -18,6 +18,7 @@ import {
   type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Eyebrow } from '@/components/brand';
@@ -237,6 +238,7 @@ export function MenuButton({
   menuLabel,
   align = 'end',
   wrapClassName,
+  opener,
   ...button
 }: Omit<ComponentProps<typeof Button>, 'onClick' | 'children'> & {
   items: readonly (MenuItem | Submenu)[];
@@ -244,6 +246,9 @@ export function MenuButton({
   menuLabel: string;
   align?: 'start' | 'end';
   wrapClassName?: string;
+  // For a button that is a handle too: whoever tells a press from a drag opens the menu through
+  // this. By itself the button then opens it from the keyboard only.
+  opener?: RefObject<(() => void) | null>;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -268,6 +273,14 @@ export function MenuButton({
     setSub(null);
     setOpen(true);
   };
+
+  useLayoutEffect(() => {
+    if (opener === undefined) return;
+    opener.current = show;
+    return () => {
+      opener.current = null;
+    };
+  });
 
   const close = (focus: boolean) => {
     setOpen(false);
@@ -601,7 +614,14 @@ export function MenuButton({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => (open ? setOpen(false) : show())}
+        onPointerDown={() => {
+          if (opener !== undefined) setOpen(false);
+        }}
+        onClick={(e) => {
+          if (opener !== undefined && e.detail !== 0) return;
+          if (open) setOpen(false);
+          else show();
+        }}
         onKeyDown={(e) => {
           if (e.key !== 'ArrowDown' || open) return;
           e.preventDefault();

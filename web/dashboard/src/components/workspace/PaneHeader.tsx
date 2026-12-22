@@ -4,27 +4,16 @@
 import {
   AppWindowIcon,
   ArrowsInSimpleIcon,
-  ArrowsOutCardinalIcon,
   ArrowsOutSimpleIcon,
-  ArrowDownIcon,
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  ArrowUpIcon,
-  BrowsersIcon,
+  CaretDownIcon,
   CaretLeftIcon,
   CornersInIcon,
-  CornersOutIcon,
-  DotsThreeIcon,
-  EqualsIcon,
   MagnifyingGlassIcon,
   PlusIcon,
-  SquareSplitHorizontalIcon,
-  SquareSplitVerticalIcon,
-  SquaresFourIcon,
-  TerminalIcon,
   TerminalWindowIcon,
   UsersThreeIcon,
   XIcon,
+  type Icon,
 } from '@phosphor-icons/react';
 import {
   useId,
@@ -33,8 +22,8 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
-  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from 'react';
 import type { AgentBar, AgentLayout, InventoryItem, MachineSummary, ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -51,18 +40,20 @@ import { navigate } from '@/lib/router';
 import { useSharing } from '@/lib/share-store';
 import { isAppShare, ownersMachine, plain, resourceName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import { coarseNow } from '@/lib/viewport';
 import { leaves } from '@/runtime/layout/model';
 import { keyOf, type Side } from '@/runtime/layout/ops';
 import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
 import {
   AGENT_BOTH_MIN,
   AGENT_ICON,
-  AGENT_LAYOUT,
+  AGENT_VIEW,
   AGENT_WORD,
+  VIEW_KEY,
   agentShown,
-  showsAll,
+  inView,
+  showLayout,
   useAgentBar,
+  type AgentHost,
   type AgentShown,
 } from './agent-bar';
 import {
@@ -76,7 +67,7 @@ import {
   useConn,
   useConnectionOpen,
 } from './conn';
-import { kindIcon, usePaneMenu, type BesideAction } from './Panes';
+import { useOwnTab, usePaneMenu, type BesideAction } from './Panes';
 import { useNeedsYou, usePhoneItems } from './phone-row';
 import { emptyText, useOpenIds, useResourceGroups } from './ResourceList';
 import {
@@ -111,6 +102,8 @@ export interface PaneActions {
   moveNew: (() => void) | null;
   full: (() => void) | null;
   beside: BesideAction | null;
+  // Where a new pane goes beside this one: along its longer side.
+  longSide: Side;
 }
 
 export const onHandle = (target: EventTarget | null): boolean =>
@@ -144,161 +137,145 @@ function ConnChip({ tab, small, phone }: { tab: Tab; small: boolean; phone: bool
   );
 }
 
-function PaneName({
+// The pane's name, and the menu of what is not needed often. The whole name is also the pane's handle:
+// Tiling.tsx tells a press from a drag, and opens the menu of the pane the user is in. A press on
+// another pane's only makes it the one; Enter opens any.
+function NameMenu({
   tab,
-  agent,
+  name,
+  title,
+  on,
   phone,
-  machine,
   compact,
   dim,
-  title,
-  onEnter,
+  items,
+  opener,
 }: {
-  tab: Tab;
-  agent: boolean;
+  tab: Tab | null;
+  name: string;
+  title: string;
+  on: boolean;
   phone: boolean;
-  // Room for the machine beside a title: cut to two letters it says nothing.
-  machine: boolean;
   compact: boolean;
   dim: boolean;
-  title: string;
-  onEnter: () => void;
+  items: (MenuItem | Submenu)[];
+  opener: RefObject<(() => void) | null>;
 }) {
-  // An agent's session is known by what its program calls it, once it has said. Those words are the
-  // program's, so they keep the marks that set a program's title apart from the dashboard's words.
-  const said = agent && title !== '';
+  const said = title !== '';
+  const full = tab === null ? name : `${tab.label} on ${tab.machineAlias}`;
   return (
-    <button
-      type="button"
+    <MenuButton
+      size="xs"
+      variant="ghost"
+      align="start"
+      opener={opener}
+      items={items}
+      menuLabel={full}
+      wrapClassName={cn('min-w-0 shrink', phone && 'h-full')}
       className={cn(
-        'flex min-w-0 shrink items-center gap-1.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        phone && 'h-full text-[15px]',
+        'min-w-0 shrink justify-start gap-1 px-1.5 font-normal text-inherit aria-expanded:bg-muted focus-visible:ring-inset focus-visible:ring-offset-0 [&_svg]:size-3',
+        phone ? 'h-full text-[15px]' : compact ? 'h-5 rounded text-[11px]' : 'h-6 text-xs',
       )}
-      aria-label={`${tab.label} on ${tab.machineAlias}`}
+      aria-label={full}
       aria-description={titleDescription(title)}
-      title={said ? `${tab.label} on ${tab.machineAlias}` : undefined}
-      // A press is the handle's (a click or a drag: Tiling.tsx); Enter clicks.
-      onClick={(e) => {
-        if (e.detail === 0) onEnter();
-      }}
+      title={said ? full : undefined}
       data-testid="pane-name"
-      data-tab-select={tab.id}
+      data-tab-select={tab?.id}
     >
-      {(!agent || tab.guest !== undefined) && <PaneIcon tab={tab} />}
-      {said ? (
-        <>
-          <span
-            className={cn('flex min-w-0 shrink', !dim && (phone ? 'font-semibold' : 'font-medium'))}
-            data-testid="pane-said"
-          >
+      {tab?.guest !== undefined && <UsersThreeIcon className="text-muted-foreground" aria-hidden="true" />}
+      <span className={cn('flex min-w-0 shrink', on && !dim && 'font-semibold')}>
+        {said ? (
+          // The program's words keep the marks that set them apart from the dashboard's.
+          <span className="flex min-w-0 shrink" data-testid="pane-said">
             <span aria-hidden="true">“</span>
             <bdi className="min-w-0 truncate">{title}</bdi>
             <span aria-hidden="true">”</span>
           </span>
-          {machine && (
-            <span className="min-w-0 shrink-[4] truncate text-muted-foreground">{tab.machineAlias}</span>
-          )}
-        </>
-      ) : (
-        <span className={cn('truncate', compact && 'text-[11px]')}>
-          <span className={cn(!dim && (phone ? 'font-semibold' : 'font-medium'))}>{tab.label}</span>
-          {!(phone && agent) && <span className="text-muted-foreground"> on {tab.machineAlias}</span>}
-        </span>
-      )}
-    </button>
+        ) : (
+          <span className="truncate">{name}</span>
+        )}
+      </span>
+      {on && <CaretDownIcon className="text-muted-foreground" aria-hidden="true" />}
+    </MenuButton>
   );
 }
 
-function AgentState({ state, word }: { state: AgentShown; word: boolean }) {
+function AgentState({ state, words }: { state: AgentShown; words: boolean }) {
   const mark = AGENT_ICON[state];
   return (
     <span
       role="status"
       className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap',
+        mark === undefined ? 'sr-only' : 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap',
         state === 'waiting' ? 'font-medium text-foreground' : 'text-muted-foreground',
       )}
       title={AGENT_WORD[state] || undefined}
       data-testid="agent-state"
       data-state={state}
     >
-      {mark !== null && (
-        <mark.icon
-          aria-hidden="true"
-          weight="bold"
-          className={cn('shrink-0', word ? 'size-3.5' : 'size-4', mark.className)}
-        />
+      {mark !== undefined && (
+        <mark.icon aria-hidden="true" weight="bold" className={cn('size-3.5 shrink-0', mark.className)} />
       )}
-      <span className={cn(!word && 'sr-only')}>{AGENT_WORD[state]}</span>
+      <span className={cn(!(mark?.word === true && words) && 'sr-only')}>{AGENT_WORD[state]}</span>
     </span>
   );
 }
 
-// In place of the switch in the frame's own bar. With room it holds every layout; without, the one
-// to change to.
-function AgentSwitch({
+// One control with two halves: the raised one is the view on screen, or both are.
+function ViewSwitch({
   host,
   layout,
   phone,
-  width,
-  both,
+  compact,
   onKeys,
 }: {
-  host: NonNullable<Tab['host']>;
+  host: AgentHost;
   layout: AgentLayout;
   phone: boolean;
-  width: number;
-  both: boolean;
+  compact: boolean;
   onKeys: () => void;
 }) {
-  const all = showsAll(width);
-  const press = (l: AgentLayout) => ({
-    // The keys stay in the frame that has them, as a press on its own bar would leave them.
-    onMouseDown: (e: ReactMouseEvent) => e.preventDefault(),
-    onClick: () => {
-      host.agentLayout(l);
-      // On a touch screen they would raise the keyboard, which only a press in the frame may.
-      if (!coarseNow()) onKeys();
-    },
-  });
-  const other = layout === 'terminal' ? 'agent' : 'terminal';
   return (
     <span
       role="group"
-      aria-label="Layout"
-      className={cn('flex shrink-0', all ? 'self-stretch' : 'items-center')}
+      aria-label="View"
+      className={cn(
+        'flex shrink-0 items-center bg-muted',
+        phone ? 'mr-2 rounded-lg p-0.5' : compact ? 'mr-1 rounded-[5px] p-px' : 'mr-1.5 rounded-md p-0.5',
+      )}
       data-testid="agent-switch"
     >
-      {all ? (
-        AGENT_LAYOUT.filter(([l]) => l !== 'both' || both).map(([l, label]) => (
+      {AGENT_VIEW.map(({ view, label, icon: I }) => {
+        const lit = inView(layout, view);
+        return (
           <button
-            key={l}
+            key={view}
             type="button"
-            aria-pressed={l === layout}
+            aria-label={label}
+            aria-pressed={lit}
+            aria-keyshortcuts="Control+`"
+            title={`${label} (${VIEW_KEY})`}
             className={cn(
-              'min-w-11 cursor-pointer border-y-2 border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-              phone ? 'px-3 text-sm' : 'px-2',
-              l === layout
-                ? 'border-b-brand font-medium text-foreground'
-                : 'text-muted-foreground hover:text-foreground',
+              'relative grid cursor-pointer place-items-center before:absolute before:inset-x-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              phone
+                ? 'h-8 w-11 rounded-md before:-inset-y-1.5 [&_svg]:size-4'
+                : cn(
+                    'w-7 [&_svg]:size-3.5',
+                    compact ? 'h-[18px] rounded before:-inset-y-[3px]' : 'h-5 rounded before:-inset-y-1.5',
+                  ),
+              lit ? 'bg-surface text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
             )}
-            {...press(l)}
+            // The keys stay in the frame that has them, as a press on its own bar would leave them.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (layout !== view) showLayout(host, view, onKeys);
+            }}
+            data-view={view}
           >
-            {label}
+            <I aria-hidden="true" />
           </button>
-        ))
-      ) : (
-        <Button
-          size={phone ? 'sm' : 'xs'}
-          variant="outline"
-          className={cn(
-            phone ? 'relative before:absolute before:inset-x-0 before:-inset-y-1.5' : 'h-5 px-2 text-[11px]',
-          )}
-          {...press(other)}
-        >
-          {other === 'agent' ? 'Agent' : 'Terminal'}
-        </Button>
-      )}
+        );
+      })}
     </span>
   );
 }
@@ -329,164 +306,166 @@ function Back({ except }: { except: string | null }) {
   );
 }
 
-function PaneIcon({ tab }: { tab: Tab | null }) {
-  const Icon = tab === null ? PlusIcon : tab.guest !== undefined ? UsersThreeIcon : kindIcon(tab);
-  return <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />;
-}
-
 function StatusMark({ tab }: { tab: Tab }) {
   const s = useConn(tab);
   return <span hidden data-testid={`tab-${tab.ref.id}`} data-status={s.status} data-path={s.path ?? ''} />;
 }
 
-function Tiny({
+function BarButton({
   label,
+  hint,
   icon: I,
   run,
-  disabled = false,
-  words,
+  word = false,
+  className,
 }: {
   label: string;
-  icon: typeof XIcon;
+  hint?: string;
+  icon: Icon;
   run: () => void;
-  disabled?: boolean;
-  words: boolean;
+  word?: boolean;
+  className?: string;
 }) {
   return (
     <Button
       size="xs"
       variant="ghost"
-      className={cn(words ? 'h-6 px-1.5' : 'size-6 p-0')}
+      className={cn(word ? 'h-6 px-1.5' : 'size-6 p-0', className)}
       aria-label={label}
-      title={label}
-      disabled={disabled}
-      aria-disabled={disabled || undefined}
+      title={hint === undefined ? label : `${label} (${hint})`}
       onClick={run}
     >
       <I aria-hidden="true" />
-      {words && label}
+      {word && label}
     </Button>
   );
 }
 
-function moveItems(a: PaneActions): MenuItem[] {
-  const nudges: [Side, string, typeof XIcon][] = [
-    ['left', 'Move left', ArrowLeftIcon],
-    ['right', 'Move right', ArrowRightIcon],
-    ['top', 'Move up', ArrowUpIcon],
-    ['bottom', 'Move down', ArrowDownIcon],
-  ];
-  return [
-    ...(a.even === null
-      ? []
-      : [{ label: 'Even sizes', icon: <EqualsIcon aria-hidden="true" />, onSelect: a.even }]),
-    ...nudges.flatMap(([side, label, I]) => {
-      const run = a.nudge[side];
-      return run === undefined ? [] : [{ label, icon: <I aria-hidden="true" />, onSelect: run }];
-    }),
-    ...a.moveTo.map((m) => ({
-      label: `Move to ${m.label}`,
-      icon: <SquaresFourIcon aria-hidden="true" />,
-      onSelect: m.run,
-    })),
-    ...(a.moveNew === null
-      ? []
-      : [{ label: 'Move to new workspace', icon: <PlusIcon aria-hidden="true" />, onSelect: a.moveNew }]),
-  ];
-}
-
-function moreItems(
-  tab: Tab | null,
-  a: PaneActions,
-  resource: MenuItem[],
-  ownTab: MenuItem[],
-): (MenuItem | Submenu)[] {
-  const move = moveItems(a);
-  return [
-    ...(a.beside === null || a.beside.disabled
-      ? []
-      : [
-          {
-            label: a.beside.label,
-            icon:
-              tab?.ref.kind === 'app' ? (
-                <BrowsersIcon aria-hidden="true" />
-              ) : (
-                <TerminalIcon aria-hidden="true" />
-              ),
-            onSelect: a.beside.run,
-          },
-        ]),
-    ...ownTab,
-    ...(a.full === null
-      ? []
-      : [{ label: 'Full screen', icon: <CornersOutIcon aria-hidden="true" />, onSelect: a.full }]),
-    ...resource,
-    ...(move.length === 0
-      ? []
-      : [{ label: 'Move', icon: <ArrowsOutCardinalIcon aria-hidden="true" />, items: move }]),
-    { label: 'Close pane', icon: <XIcon aria-hidden="true" />, onSelect: a.close },
-  ];
-}
-
-function More({
-  label,
-  items,
-  phone,
-  small,
-}: {
-  label: string;
-  items: (MenuItem | Submenu)[];
-  phone: boolean;
-  small: boolean;
-}) {
+function PopOut({ tab }: { tab: Tab }) {
+  const { ownTab } = useOwnTab(tab);
+  if (ownTab === null) return null;
   return (
-    <MenuButton
-      size="xs"
-      variant="ghost"
-      className={cn(phone ? 'h-full w-11 p-0 [&_svg]:size-5' : small ? 'size-6 p-0' : 'h-6 px-1.5')}
-      aria-label={`More: ${label}`}
-      title="More"
-      menuLabel={`More: ${label}`}
-      items={items}
-    >
-      <DotsThreeIcon aria-hidden="true" />
-    </MenuButton>
+    <BarButton
+      label={ownTab.name}
+      icon={ownTab.icon}
+      word={ownTab.back}
+      // Not the second press of a double click on a menu that lay here.
+      run={() => {
+        if (menusSettled()) ownTab.run();
+      }}
+    />
   );
 }
 
-function TabMenu({ tab, a, label, small }: { tab: Tab; a: PaneActions; label: string; small: boolean }) {
-  return <More label={label} items={useTabItems(tab, a)} phone={false} small={small} />;
+function moveItems(a: PaneActions): MenuItem[] {
+  const nudges: [Side, string][] = [
+    ['left', 'Move left'],
+    ['right', 'Move right'],
+    ['top', 'Move up'],
+    ['bottom', 'Move down'],
+  ];
+  return [
+    ...(a.even === null ? [] : [{ label: 'Even sizes', onSelect: a.even }]),
+    ...nudges.flatMap(([side, label]) => {
+      const run = a.nudge[side];
+      return run === undefined ? [] : [{ label, onSelect: run }];
+    }),
+    ...a.moveTo.map((m) => ({ label: `Move to ${m.label}`, onSelect: m.run })),
+    ...(a.moveNew === null ? [] : [{ label: 'Move to new workspace', onSelect: a.moveNew }]),
+  ];
 }
 
-function useTabItems(tab: Tab, a: PaneActions): (MenuItem | Submenu)[] {
-  const { more, ownTab } = usePaneMenu(tab);
-  const own: MenuItem[] =
-    ownTab === null || ownTab.disabled
-      ? []
-      : [{ label: ownTab.name, icon: ownTab.icon, onSelect: ownTab.run }];
-  return moreItems(tab, a, more, own);
+const groups = (...of: (MenuItem | Submenu)[][]): (MenuItem | Submenu)[] =>
+  of
+    .filter((g) => g.length > 0)
+    .flatMap((g) =>
+      g.map((item, i) => (i === 0 && item.section === undefined ? { ...item, section: '' } : item)),
+    );
+
+// What the menu has, in its order: what the pane shows, what goes beside it and where it is, and
+// what is known of it. On a phone the bar has neither the own tab nor the close, so they are here.
+function useTabItems(
+  tab: Tab,
+  a: PaneActions,
+  agent: AgentBar | null,
+  both: boolean,
+  phone: boolean,
+  onKeys: () => void,
+): (MenuItem | Submenu)[] {
+  const { files, setup, about } = usePaneMenu(tab);
+  const { ownTab } = useOwnTab(tab);
+  const { host } = tab;
+  const move = moveItems(a);
+  // Never both: with a session there is nothing to set up, and without one nothing to show beside.
+  const view: MenuItem[] =
+    agent === null || host === null
+      ? setup
+      : both && agent.layout !== 'both'
+        ? [{ label: 'Show both', onSelect: () => showLayout(host, 'both', onKeys) }]
+        : [];
+  return groups(
+    [
+      ...files,
+      ...view,
+      ...(phone && ownTab !== null ? [{ label: ownTab.name, onSelect: ownTab.run }] : []),
+      ...(a.full === null ? [] : [{ label: 'Full screen', onSelect: a.full }]),
+    ],
+    [
+      ...(a.beside === null || a.beside.disabled
+        ? []
+        : [{ label: a.beside.label, onSelect: () => a.beside?.run(a.longSide) }]),
+      ...(move.length === 0 ? [] : [{ label: 'Move', items: move }]),
+    ],
+    about,
+    phone ? [{ label: 'Close pane', onSelect: a.close }] : [],
+  );
 }
 
-// On a phone the pane's menu leads to the other panes and the workspaces too: nothing else there
-// does.
-const withPhone = (phone: (MenuItem | Submenu)[], own: (MenuItem | Submenu)[]): (MenuItem | Submenu)[] => [
-  ...phone,
-  ...own.map((i, n) => (n === 0 ? { ...i, section: '' } : i)),
-];
-
-function PhoneTabMenu({ tab, a, label }: { tab: Tab; a: PaneActions; label: string }) {
-  return <More label={label} items={withPhone(usePhoneItems(), useTabItems(tab, a))} phone small />;
+interface NameProps {
+  a: PaneActions;
+  on: boolean;
+  compact: boolean;
+  dim: boolean;
+  opener: RefObject<(() => void) | null>;
 }
 
-function PhoneEmptyMenu({ a }: { a: PaneActions }) {
+interface TabNameProps extends NameProps {
+  tab: Tab;
+  agent: AgentBar | null;
+  title: string;
+  both: boolean;
+  onKeys: () => void;
+}
+
+function DeskName({ tab, a, agent, title, both, onKeys, ...rest }: TabNameProps) {
+  const items = useTabItems(tab, a, agent, both, false, onKeys);
+  return <NameMenu {...rest} tab={tab} name={tab.label} title={title} phone={false} items={items} />;
+}
+
+// On a phone the menu leads to the other panes and the workspaces too: nothing else there does.
+function PhoneName({ tab, a, agent, title, both, onKeys, ...rest }: TabNameProps) {
+  const items = useTabItems(tab, a, agent, both, true, onKeys);
   return (
-    <More label="Empty pane" items={withPhone(usePhoneItems(), moreItems(null, a, [], []))} phone small />
+    <NameMenu
+      {...rest}
+      tab={tab}
+      name={tab.label}
+      title={title}
+      phone
+      items={[...usePhoneItems(), ...items]}
+    />
+  );
+}
+
+function PhoneEmptyName({ a, ...rest }: NameProps) {
+  const close = groups([{ label: 'Close pane', onSelect: a.close }]);
+  return (
+    <NameMenu {...rest} tab={null} name="Empty pane" title="" phone items={[...usePhoneItems(), ...close]} />
   );
 }
 
 function TabLines({ tab, shown }: { tab: Tab; shown: boolean }) {
-  const { moved } = usePaneMenu(tab);
+  const { moved } = useOwnTab(tab);
   return (
     <div className="contents" data-no-drag="">
       <SharedLine tab={tab} shown={shown} />
@@ -495,51 +474,41 @@ function TabLines({ tab, shown }: { tab: Tab; shown: boolean }) {
   );
 }
 
-// The pane's name and what there is to say of it. With an agent, or on a phone, the connection is
-// left out while there is nothing wrong with it: the menu has it.
+// The pane's name and what there is to say of it: its machine, and a state or a connection the user
+// need be told of. Neither is a control, and neither is drawn while all is well.
 function TabWords({
-  tab,
-  agent,
-  phone,
-  small,
-  compact,
-  dim,
   width,
-  onEnter,
-}: {
-  tab: Tab;
-  agent: AgentBar | null;
-  phone: boolean;
-  small: boolean;
-  compact: boolean;
-  dim: boolean;
-  width: number;
-  onEnter: () => void;
-}) {
+  phone,
+  ...name
+}: Omit<TabNameProps, 'title'> & { width: number; phone: boolean }) {
+  const { tab, agent, compact, on } = name;
   const conn = useConn(tab);
   const sig = useShownSignals(tab, conn);
   const ok = fine(conn);
+  // An agent's session is known by what its program calls it, once it has said.
+  const title = agent === null ? '' : sig.title;
+  const Name = phone ? PhoneName : DeskName;
   return (
     <>
-      <PaneName
-        tab={tab}
-        agent={agent !== null}
-        phone={phone}
-        machine={!phone && width >= 560}
-        compact={compact}
-        dim={dim}
-        title={sig.title}
-        onEnter={onEnter}
-      />
+      <Name {...name} title={title} />
+      {!phone && width >= (agent !== null && on ? 480 : 320) && (
+        <span
+          aria-hidden="true"
+          className={cn('min-w-0 shrink-[4] truncate text-muted-foreground', compact && 'text-[11px]')}
+          data-testid="pane-machine"
+        >
+          {tab.machineAlias}
+        </span>
+      )}
       {agent !== null && ok && (
         <AgentState
           state={agentShown(agent.state, sig.state, tab.guest !== undefined)}
-          word={!phone && showsAll(width)}
+          words={width >= 360}
         />
       )}
-      {(!ok || (agent === null && !phone)) && <ConnChip tab={tab} small={small} phone={phone} />}
+      {!ok && <ConnChip tab={tab} small={phone || compact || width < 420} phone={phone} />}
       {/* Beside the agent's own state the program's would say it twice. */}
-      <TabMarks signals={agent !== null ? { ...sig, state: null } : sig} />
+      <TabMarks signals={agent !== null ? { ...sig, state: null } : sig} calm />
       {agent === null && <TabTitle title={sig.title} className={cn(compact && 'text-[11px]')} />}
     </>
   );
@@ -553,6 +522,7 @@ export function PaneHeader({
   narrow,
   keyed,
   tone,
+  on,
   tried,
   shown,
   width,
@@ -571,12 +541,15 @@ export function PaneHeader({
   narrow: boolean;
   keyed: boolean;
   tone: PaneTone;
+  // The pane the user is in: the others show what they are, and no controls.
+  on: boolean;
   tried: boolean;
   shown: boolean;
   width: number;
   // The terminal's own, less what the pane keeps around it.
   frameWidth: number;
-  onPress: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  // `menu`: the press was on the name of the pane the user is in, and opens this unless it drags.
+  onPress: (e: ReactPointerEvent<HTMLDivElement>, menu: (() => void) | null) => void;
   onEnter: () => void;
   onHeight: (h: number) => void;
   exitFocus: (() => void) | null;
@@ -597,23 +570,22 @@ export function PaneHeader({
   }, []);
   const said = useAgentBar(tab);
   const agent = paneStatus === null ? said : null;
-  const name = tab === null ? 'Empty pane' : tab.label;
   const group =
     tab === null
       ? 'Empty pane'
       : `${tab.ref.kind === 'terminal' ? 'Terminal' : 'App'}: ${tab.label} on ${tab.machineAlias}${
           tab.guest !== undefined ? ", someone else's" : ''
         }`;
-  const words = !compact && !narrow && agent === null && width >= 760;
-  const small = compact || narrow || width < 420;
-  const tight = width < (agent === null ? 300 : 360);
+  const opener = useRef<(() => void) | null>(null);
+  const dim = tone === 'dim';
+  const live = paneStatus === null;
   return (
     <div
       ref={ref}
       role="group"
       aria-label={group}
       className={cn(
-        'absolute z-10 flex touch-none select-none flex-col overflow-hidden',
+        'group/head absolute z-10 flex touch-none select-none flex-col overflow-hidden',
         narrow
           ? 'border-b border-border text-xs'
           : compact
@@ -638,7 +610,10 @@ export function PaneHeader({
       onPointerDown={(e) => {
         if (!startsGesture(e) || !onHandle(e.target)) return;
         e.preventDefault();
-        onPress(e);
+        const name = (e.target as Element).closest('[data-testid="pane-name"]');
+        // Read before this press closes it: the release must not open it again.
+        const open = name?.getAttribute('aria-expanded') === 'true';
+        onPress(e, name === null || !on ? null : open ? () => {} : () => opener.current?.());
       }}
       {...captureMarks}
       data-testid="pane-head"
@@ -658,21 +633,23 @@ export function PaneHeader({
         {tab !== null ? (
           <TabWords
             tab={tab}
+            a={a}
             agent={agent}
+            both={frameWidth >= AGENT_BOTH_MIN}
+            on={on && live}
             phone={narrow}
-            small={small}
             compact={compact}
-            dim={tone === 'dim'}
+            dim={dim}
             width={width}
-            onEnter={onEnter}
+            opener={opener}
+            onKeys={onEnter}
           />
+        ) : narrow ? (
+          <PhoneEmptyName a={a} on={live} compact={compact} dim={dim} opener={opener} />
         ) : (
           <button
             type="button"
-            className={cn(
-              'flex min-w-0 shrink items-center gap-1.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              narrow && 'h-full text-[15px]',
-            )}
+            className="flex min-w-0 shrink items-center rounded px-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="Empty pane"
             // A press is the handle's (a click or a drag: Tiling.tsx); Enter clicks.
             onClick={(e) => {
@@ -680,13 +657,10 @@ export function PaneHeader({
             }}
             data-testid="pane-name"
           >
-            {!narrow && <PaneIcon tab={null} />}
-            <span className="truncate">
-              <span className={cn(tone !== 'dim' && (narrow ? 'font-semibold' : 'font-medium'))}>{name}</span>
-            </span>
+            <span className={cn('truncate', on && !dim && 'font-semibold')}>Empty pane</span>
           </button>
         )}
-        {paneStatus !== null ? (
+        {!live ? (
           <span
             role="status"
             className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap text-muted-foreground"
@@ -698,62 +672,39 @@ export function PaneHeader({
             {paneStatus.text}
           </span>
         ) : (
-          <span
-            className={cn(
-              'ml-auto flex shrink-0 items-center gap-0.5',
-              (narrow || agent !== null) && 'self-stretch',
-            )}
-            data-no-drag=""
-          >
-            {agent !== null && tab?.host != null && (
-              <AgentSwitch
+          <span className="ml-auto flex shrink-0 items-center gap-0.5" data-no-drag="">
+            {on && agent !== null && tab?.host != null && (
+              <ViewSwitch
                 host={tab.host}
                 layout={agent.layout}
                 phone={narrow}
-                width={width}
-                both={frameWidth >= AGENT_BOTH_MIN || agent.layout === 'both'}
+                compact={compact}
                 onKeys={onEnter}
               />
             )}
-            {!narrow && !tight && (
-              <>
-                <Tiny
-                  label="Split right"
-                  icon={SquareSplitHorizontalIcon}
-                  run={() => a.split('right')}
-                  disabled={!a.canSplit('right')}
-                  words={words}
-                />
-                <Tiny
-                  label="Split down"
-                  icon={SquareSplitVerticalIcon}
-                  run={() => a.split('bottom')}
-                  disabled={!a.canSplit('bottom')}
-                  words={words}
-                />
-                {a.zoom !== null && (
-                  <Tiny
-                    label={a.zoomed ? 'Unzoom' : 'Zoom'}
-                    icon={a.zoomed ? ArrowsInSimpleIcon : ArrowsOutSimpleIcon}
-                    run={a.zoom}
-                    words={words}
-                  />
+            {!narrow && on && a.zoom !== null && (
+              <BarButton
+                label={a.zoomed ? 'Unzoom' : 'Zoom'}
+                hint="Ctrl+Shift+Space Z"
+                icon={a.zoomed ? ArrowsInSimpleIcon : ArrowsOutSimpleIcon}
+                run={a.zoom}
+              />
+            )}
+            {!narrow && on && tab !== null && <PopOut tab={tab} />}
+            {exitFocus !== null && <BarButton label="Exit focus" icon={CornersInIcon} run={exitFocus} />}
+            {!narrow && (
+              <BarButton
+                label="Close pane"
+                icon={XIcon}
+                className={cn(
+                  // Its room is kept, and no press reaches it unseen.
+                  !on &&
+                    'pointer-events-none opacity-0 group-hover/head:pointer-events-auto group-hover/head:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100',
                 )}
-              </>
-            )}
-            {narrow ? (
-              tab !== null ? (
-                <PhoneTabMenu tab={tab} a={a} label={name} />
-              ) : (
-                <PhoneEmptyMenu a={a} />
-              )
-            ) : tab !== null ? (
-              <TabMenu tab={tab} a={a} label={name} small={!words} />
-            ) : (
-              <More label="Empty pane" items={moreItems(null, a, [], [])} phone={false} small={!words} />
-            )}
-            {exitFocus !== null && (
-              <Tiny label="Exit focus" icon={CornersInIcon} run={exitFocus} words={false} />
+                run={() => {
+                  if (menusSettled()) a.close();
+                }}
+              />
             )}
           </span>
         )}

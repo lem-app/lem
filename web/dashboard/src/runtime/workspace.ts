@@ -914,6 +914,7 @@ export class Workspaces {
     machineAlias: string,
     resource: InventoryItem,
     page?: AppPage,
+    side: Side = 'right',
   ): Promise<string> {
     const inFlight = this.besides.get(tabId);
     if (inFlight) return inFlight;
@@ -927,7 +928,7 @@ export class Workspaces {
       'auto',
       tabId,
       undefined,
-      undefined,
+      { beside: tabId, side },
       page,
     ).finally(() => this.besides.delete(tabId));
     this.besides.set(tabId, p);
@@ -1097,10 +1098,7 @@ export class Workspaces {
     if (this.v2) {
       // Placed in the model in the same update as the tab, so no tab is ever drawn without its
       // pane.
-      const placed = this.place(
-        tab,
-        place ?? (after === undefined ? undefined : { beside: after, side: 'right' }),
-      );
+      const placed = this.place(tab, place);
       if (!placed.ok) {
         framed.conn.close('user');
         if (!this.hasFrames()) this.dropLock();

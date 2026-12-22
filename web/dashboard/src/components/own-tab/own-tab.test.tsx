@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { menusSettled } from '@/components/ui/menu';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
@@ -68,8 +69,9 @@ function head(
   ownTab: boolean,
   elsewhere: (id: string) => void = () => {},
   ws: { close?: (id: string) => void; useHere?: (id: string) => void } = {},
+  narrow = false,
 ) {
-  return renderSignedIn(<TestPaneHeader tab={t} />, {
+  return renderSignedIn(<TestPaneHeader tab={t} narrow={narrow} />, {
     api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
     lem: {
       cfg: CFG as never,
@@ -91,48 +93,42 @@ function intentOf(w: string): Record<string, unknown> {
   return JSON.parse(localStorage.getItem(INTENT_PREFIX + w) ?? 'null') as Record<string, unknown>;
 }
 
-function moreItems(name: string): string[] {
-  if (screen.queryByRole('menu', { name: `More: ${name}` }) === null)
-    fireEvent.click(screen.getByRole('button', { name: `More: ${name}` }));
-  return within(screen.getByRole('menu', { name: `More: ${name}` }))
+function moreItems(): string[] {
+  if (screen.queryByRole('menu') === null) fireEvent.click(screen.getByTestId('pane-name'));
+  return within(screen.getByRole('menu'))
     .getAllByRole('menuitem')
     .map((e) => e.textContent ?? '');
 }
 
-async function ownTabButton(name: string): Promise<HTMLElement> {
-  if (screen.queryByRole('menu', { name: `More: ${name}` }) === null)
-    fireEvent.click(screen.getByRole('button', { name: `More: ${name}` }));
-  return waitFor(() => screen.getByRole('menuitem', { name: 'Open in its own tab' }));
-}
+// By its title: Safari's line has a button of the same name.
+const ownTabButton = () => screen.findByTitle('Open in its own tab');
 
 async function clickOwnTab(
-  name: string,
   open: { mock: { calls: unknown[][] } },
   beforeClick: () => void = () => {},
 ): Promise<string> {
-  const item = await ownTabButton(name);
+  const item = await ownTabButton();
   beforeClick();
   fireEvent.click(item);
   const url = String(open.mock.calls[0]?.[0] ?? '');
   return /#w=([A-Za-z0-9_-]{22})&look=[A-Za-z0-9_.-]+$/.exec(url)?.[1] ?? '';
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear();
+  // The bar's button takes no press where a menu lay a moment ago, the test before's included.
+  await waitFor(() => expect(menusSettled()).toBe(true));
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-describe('Open in its own tab, an item of the pane’s More', () => {
+describe('Open in its own tab, in the pane’s bar, and in its menu on a phone', () => {
   it('the owner’s terminal: writes the intent and opens the shell’s start page, in the click', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(TRM), true);
-    const item = await ownTabButton('shell');
-    const items = moreItems('shell');
-    expect(items.filter((t) => t === 'Open in its own tab')).toHaveLength(1);
-    expect(items).toEqual(expect.arrayContaining(['Rename…', 'Details']));
+    const item = await ownTabButton();
     fireEvent.click(item);
     expect(open).toHaveBeenCalledTimes(1);
     const url = open.mock.calls[0]?.[0] ?? '';
@@ -142,18 +138,31 @@ describe('Open in its own tab, an item of the pane’s More', () => {
       );
     expect(m).not.toBeNull();
     expect(takeIntent(localStorage, m?.[1] ?? '', LABEL, 'u_1')).toBe(true);
+    expect(moreItems(), 'said twice').not.toContain('Open in its own tab');
   });
 
   it('a guest’s app: the item, and none of the owner’s', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(APP, true), true);
-    const item = await ownTabButton('grafana');
-    expect(moreItems('grafana')).not.toEqual(expect.arrayContaining(['Rename…']));
-    expect(moreItems('grafana')).not.toEqual(expect.arrayContaining(['Details']));
+    const item = await ownTabButton();
     fireEvent.click(item);
     expect(open.mock.calls[0]?.[0]).toMatch(
       /^https:\/\/tabcdefghijklmnopqrst\.u\.lem\.test\/__lem\/tab\/start#w=/,
     );
+    expect(moreItems()).not.toContain('Rename…');
+  });
+
+  it('on a phone, where the bar has no room for it: the menu’s, for a terminal and an app', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    for (const ref of [TRM, APP]) {
+      head(tab(ref), true, () => {}, {}, true);
+      await waitFor(() => expect(moreItems()).toContain('Open in its own tab'));
+      expect(screen.queryByTitle('Open in its own tab')).toBeNull();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Open in its own tab' }));
+      expect(open).toHaveBeenCalledTimes(1);
+      open.mockClear();
+      cleanup();
+    }
   });
 
   it('with own tabs off: no button and no item, for the owner or a guest, and nothing written', async () => {
@@ -161,14 +170,14 @@ describe('Open in its own tab, an item of the pane’s More', () => {
     head(tab(TRM), false);
     await act(async () => {});
     expect(screen.queryByRole('button', { name: /own tab/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
+    fireEvent.click(screen.getByTestId('pane-name'));
     await act(async () => {});
     expect(screen.queryByRole('menuitem', { name: /own tab/ })).toBeNull();
     cleanup();
     head(tab(APP, true), false);
     await act(async () => {});
     expect(screen.queryByRole('button', { name: /own tab/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'More: grafana' }));
+    fireEvent.click(screen.getByTestId('pane-name'));
     await act(async () => {});
     expect(screen.queryByRole('menuitem', { name: /own tab/ })).toBeNull();
     expect(open).not.toHaveBeenCalled();
@@ -186,7 +195,7 @@ describe('Open in its own tab: the pane lets go of its connection once the tab i
     const close = vi.fn();
     const elsewhere = vi.fn();
     head(tab(APP, true), true, elsewhere, { close });
-    const w = await clickOwnTab('grafana', open);
+    const w = await clickOwnTab(open);
     expect(w).not.toBe('');
     expect(intentOf(w).move).toBe(true);
     // The window is open but its tab is not yet: the pane must stay connected.
@@ -208,7 +217,7 @@ describe('Open in its own tab: the pane lets go of its connection once the tab i
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     const elsewhere = vi.fn();
     head(tab(TRM), true, elsewhere);
-    const w = await clickOwnTab('shell', open, () =>
+    const w = await clickOwnTab(open, () =>
       vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
         throw new Error('QuotaExceededError');
       }),

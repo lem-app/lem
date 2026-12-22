@@ -151,8 +151,8 @@ export interface TapPress {
   clientY: number;
   currentTarget: Element;
 }
-export function tapGive(e: TapPress, give: () => void): void {
-  if (e.pointerType !== 'touch' && e.pointerType !== 'pen') {
+export function tapGive(e: TapPress, give: () => void, atLift = false): void {
+  if (!atLift && e.pointerType !== 'touch' && e.pointerType !== 'pen') {
     give();
     return;
   }

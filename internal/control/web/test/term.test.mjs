@@ -10,7 +10,7 @@ import {
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, pausedCopy, touchScroll, wordAt,
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
-    CarriedPress, GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
+    CarriedPress, GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord, viewKey,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
     TRIP, Durations, TripTimes, EarlyHooks,
     LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, contrastOf, lookOf, panelColours,
@@ -1328,10 +1328,10 @@ test('localLink: the fragment goes with the link when it fits app_hash, and is l
     assert.equal(validateFrameMessage(m), 'link');
 });
 
-test('CarriedPress: repeats of an Enter or Space that did not go down here are dropped, and no other key', () => {
+test('CarriedPress: repeats of an Enter, Space or ` that did not go down here are dropped, and no other key', () => {
     const c = new CarriedPress();
     const down = (k, repeat = false) => c.down({ key: k, repeat });
-    for (const k of ['Enter', ' ']) {
+    for (const k of ['Enter', ' ', '`']) {
         assert.equal(down(k, true), true);
         c.up({ key: k });
         assert.equal(down(k), false);
@@ -1346,6 +1346,16 @@ test('CarriedPress: repeats of an Enter or Space that did not go down here are d
     assert.equal(down('ArrowUp', true), false);
     down(' ');
     assert.equal(down('Enter', true), true);
+});
+
+test('viewKey: a trusted Ctrl+` going down, by its character, and nothing near it', () => {
+    const e = { type: 'keydown', isTrusted: true, isComposing: false, key: '`', code: 'Backquote', ctrlKey: true, shiftKey: false, altKey: false, metaKey: false };
+    assert.equal(viewKey(e), true);
+    assert.equal(viewKey({ ...e, code: 'IntlBackslash' }), true, 'the character elsewhere on the keyboard');
+    for (const not of [{ isTrusted: false }, { isTrusted: undefined }, { type: 'keyup' }, { isComposing: true }, { ctrlKey: false },
+        { shiftKey: true }, { altKey: true }, { metaKey: true }, { key: '~' }, { key: '^' }, { key: 'Dead' }, { key: ' ' }]) {
+        assert.equal(viewKey({ ...e, ...not }), false, JSON.stringify(not));
+    }
 });
 
 test('linkMessage: only for a trusted event right after a trusted press', () => {

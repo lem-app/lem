@@ -6,7 +6,7 @@ import { PresenceContext, type PresenceStore } from '@/lib/presence-store';
 import { ToastContext, type ToastStore } from '@/lib/toasts';
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, type ComponentProps, type ReactNode } from 'react';
 import type { Api } from '@/api/client';
 import type { AppItem, InventoryItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
 import { LemContext, type Lem } from '@/app-context';
@@ -144,13 +144,17 @@ export function TestPaneHeader({
   beside = null,
   narrow = false,
   width = 900,
+  on = true,
   onEnter = () => {},
+  onPress = () => {},
 }: {
   tab: Tab | null;
   beside?: BesideAction | null;
   narrow?: boolean;
   width?: number;
+  on?: boolean;
   onEnter?: () => void;
+  onPress?: ComponentProps<typeof PaneHeader>['onPress'];
 }) {
   const a: PaneActions = {
     canSplit: () => true,
@@ -164,6 +168,7 @@ export function TestPaneHeader({
     moveNew: () => {},
     full: () => {},
     beside,
+    longSide: 'right',
   };
   return (
     <PaneHeader
@@ -174,11 +179,12 @@ export function TestPaneHeader({
       narrow={narrow}
       keyed={false}
       tone="plain"
+      on={on}
       tried={false}
       shown
       width={width}
       frameWidth={width}
-      onPress={() => {}}
+      onPress={onPress}
       onEnter={onEnter}
       onHeight={() => {}}
       exitFocus={null}

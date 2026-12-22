@@ -5,15 +5,18 @@
 // from a fixed set (runtime/frame-host.ts); every word and icon for them is the dashboard's, here.
 
 import {
-  CheckCircleIcon,
+  ChatTextIcon,
   CircleDashedIcon,
   CircleNotchIcon,
   HandIcon,
+  TerminalIcon,
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
 import { useSyncExternalStore } from 'react';
 import type { AgentBar, AgentLayout } from '@/api/types';
+import { coarseNow } from '@/lib/viewport';
+import type { KeyLike } from '@/runtime/pane-mode';
 import type { ProgramState } from '@/runtime/terminal-signals';
 import type { Tab } from '@/runtime/workspace';
 
@@ -42,29 +45,48 @@ export const AGENT_WORD: Record<AgentShown, string> = {
   reconnecting: 'Reconnecting',
 };
 
-export const AGENT_ICON: Record<AgentShown, { icon: Icon; className: string } | null> = {
-  none: null,
-  idle: { icon: CircleDashedIcon, className: 'text-muted-foreground' },
-  done: { icon: CheckCircleIcon, className: 'text-emerald-600' },
-  owner: { icon: CircleDashedIcon, className: 'text-muted-foreground' },
-  busy: { icon: CircleNotchIcon, className: 'text-sky-600 motion-safe:animate-spin' },
-  waiting: { icon: HandIcon, className: 'text-amber-600' },
-  ended: { icon: CheckCircleIcon, className: 'text-muted-foreground' },
-  reconnecting: { icon: WifiSlashIcon, className: 'text-muted-foreground' },
+// Only a state that says something is drawn: at work, waiting for someone, cut off. The others are
+// words for a screen reader.
+export const AGENT_ICON: Partial<Record<AgentShown, { icon: Icon; className: string; word: boolean }>> = {
+  owner: { icon: CircleDashedIcon, className: 'text-muted-foreground', word: true },
+  busy: { icon: CircleNotchIcon, className: 'text-sky-600 motion-safe:animate-spin', word: false },
+  waiting: { icon: HandIcon, className: 'text-amber-600', word: true },
+  reconnecting: { icon: WifiSlashIcon, className: 'text-muted-foreground', word: true },
 };
-
-export const AGENT_LAYOUT: [AgentLayout, string][] = [
-  ['agent', 'Agent'],
-  ['terminal', 'Terminal'],
-  ['both', 'Both'],
-];
 
 // The least width of a frame that shows the conversation beside the terminal. Must match VIEW.both
 // in internal/control/web/agent-view.js.
 export const AGENT_BOTH_MIN = 720;
 
-// Whether a bar this wide has room for every layout's name and the state's word.
-export const showsAll = (width: number): boolean => width >= 460;
+export type AgentView = 'agent' | 'terminal';
+
+export const AGENT_VIEW: { view: AgentView; label: string; icon: Icon }[] = [
+  { view: 'agent', label: 'Agent', icon: ChatTextIcon },
+  { view: 'terminal', label: 'Terminal', icon: TerminalIcon },
+];
+
+export const inView = (layout: AgentLayout, view: AgentView): boolean => layout === view || layout === 'both';
+
+export type AgentHost = NonNullable<Tab['host']>;
+
+/** Asks the frame for a layout, and gives it the keys as a press on its own bar would. */
+export function showLayout(host: AgentHost, layout: AgentLayout, giveKeys: () => void): void {
+  host.agentLayout(layout);
+  // On a touch screen they would raise the keyboard, which only a press in the frame may.
+  if (!coarseNow()) giveKeys();
+}
+
+/** The view the key changes to. From both, the terminal: the key is known for it elsewhere. */
+export const otherView = (layout: AgentLayout): AgentView => (layout === 'terminal' ? 'agent' : 'terminal');
+
+export const VIEW_KEY = 'Ctrl+`';
+
+// By the character, not the place on the keyboard: elsewhere that place has a character of its own,
+// whose Ctrl a terminal's programs use. Must match term.js viewKey.
+export function isViewKey(e: KeyLike & { type: string; isTrusted: boolean }): boolean {
+  if (e.type !== 'keydown' || !e.isTrusted || e.isComposing === true) return false;
+  return e.key === '`' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
+}
 
 const unwatched = () => () => {};
 

@@ -9,7 +9,8 @@ export type DialogRequest =
   | { kind: 'create' }
   | { kind: 'terminal'; machineId?: string }
   | { kind: 'app'; machineId?: string }
-  | { kind: 'resource'; machineId: string; ref: ResourceRef }
+  // tabId: asked for from this pane, whose connection and timings it then leads to.
+  | { kind: 'resource'; machineId: string; ref: ResourceRef; tabId?: string }
   | { kind: 'rename'; machineId: string; ref: ResourceRef }
   | { kind: 'rename-machine'; machineId: string }
   // Adding a machine not enrolled yet, with an install line this browser makes.

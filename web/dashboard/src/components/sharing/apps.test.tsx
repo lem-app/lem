@@ -284,11 +284,11 @@ describe('The guest: an app shared with the user', () => {
     expect(within(line).getByTestId('guest-marker').textContent).toBe('Shared with you');
     expect(line.textContent).toContain('Shared by Alice');
     expect(within(line).getByTestId('can-use').textContent).toBe('Can use');
-    fireEvent.click(screen.getByRole('button', { name: 'More: grafana' }));
-    const items = within(screen.getByRole('menu', { name: 'More: grafana' }))
+    fireEvent.click(screen.getByTestId('pane-name'));
+    const items = within(screen.getByRole('menu'))
       .getAllByRole('menuitem')
       .map((e) => e.textContent ?? '');
-    for (const owners of ['Rename…', 'Details', 'Share…', 'Stop sharing', 'Open grafana in another tab'])
+    for (const owners of ['Rename…', 'Share…', 'Stop sharing', 'Duplicate'])
       expect(
         items.some((t) => t.startsWith(owners)),
         `${owners} on a guest's pane`,
