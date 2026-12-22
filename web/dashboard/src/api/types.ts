@@ -20,6 +20,8 @@ export type Target = ResourceRef | { kind: 'machine'; id: string };
 export interface TerminalItem {
   ref: { kind: 'terminal'; id: string };
   label: string;
+  // Sealed by the machine; label is then the constant "Terminal" or "App".
+  name?: string;
   recovered?: boolean;
   created_at: number;
   updated_at: number;
@@ -33,6 +35,8 @@ export interface TerminalItem {
 export interface AppItem {
   ref: { kind: 'app'; id: string };
   label: string;
+  // Sealed by the machine; label is then the constant "Terminal" or "App".
+  name?: string;
   recovered?: boolean;
   created_at: number;
   updated_at: number;
