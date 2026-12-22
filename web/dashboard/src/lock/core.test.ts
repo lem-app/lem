@@ -95,6 +95,14 @@ async function locked(...ids: string[]) {
 
 const go = (again: () => void) => again();
 
+const given = {
+  id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9V1',
+  resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VX',
+  grantee: 'u_2',
+  role: 'terminal.viewer' as const,
+  not_after: 1_800_000_000_000,
+};
+
 // A request with Changes in it.
 const handed = (q: { request: string }) => q.request.length > 92;
 
@@ -191,6 +199,11 @@ describe('turning Lock on', () => {
     const b = new Browser(cp);
     const all = listed('mch_1');
     let slow = false;
+    const [open, ended] = [
+      { ...given, id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9V1' },
+      { ...given, ended: true as const },
+    ];
+    m.shares = [open];
     b.lock.subscribe(() => {
       if (b.lock.view.state !== 'open' || slow) return;
       slow = true;
@@ -199,6 +212,7 @@ describe('turning Lock on', () => {
     cp.relay = async (r) => {
       // Signed before the start, and handed over after it.
       if (slow && m.state === 'off') await vi.waitFor(() => expect(m.state).toBe('on'));
+      if (m.state === 'on') m.shares = [ended];
       return [r];
     };
     expect(await b.lock.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toEqual({
@@ -206,6 +220,8 @@ describe('turning Lock on', () => {
       notLocked: [],
     });
     expect(slow).toBe(true);
+    // Nor are the shares those of before: a machine called locked has said so together with them.
+    expect(b.lock.view.machines.get('mch_1')?.shares).toMatchObject([{ ended: true }]);
   });
 
   it('works again right after it was turned off, though the machines have new secrets by then', async () => {
@@ -1667,15 +1683,57 @@ describe('a machine with another chain', () => {
   });
 });
 
-describe('the shares a machine holds', () => {
-  const given = {
-    id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9V1',
-    resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VX',
-    grantee: 'u_2',
-    role: 'terminal.viewer' as const,
-    not_after: 1_800_000_000_000,
-  };
+describe('a machine nobody has asked on this visit', () => {
+  it('is not called silent: after a reload its row is what it last said, until it was asked', async () => {
+    const { b, cp, all } = await locked('mch_1', 'mch_2');
+    const said = now;
+    now += 3600;
+    const page = b.page();
+    await vi.waitFor(() => expect(page.view.kept).toBe('known'));
+    const row = (id: string) => page.view.machines.get(id);
+    // Nobody asks at load.
+    const before = cp.requests.length;
+    page.online(all);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cp.requests).toHaveLength(before);
+    const unasked = { stands: 'locked', reached: false, silent: false, at: said };
+    expect(row('mch_1')).toMatchObject(unasked);
+    cp.machines.delete('mch_2');
+    const meanwhile: unknown[] = [];
+    const off = page.subscribe(() => {
+      if (page.view.asking) meanwhile.push(row('mch_2'));
+    });
+    expect(await page.look(all, true)).toBe('locked');
+    off();
+    expect(meanwhile[0]).toMatchObject(unasked);
+    await vi.waitFor(() => expect(row('mch_2')).toMatchObject({ ...unasked, silent: true }));
+    expect(row('mch_1')).toMatchObject({ stands: 'locked', reached: true, silent: false, at: now });
+    // One the list calls away was not there to be asked.
+    page.online(all.map((m) => ({ ...m, online: false })));
+    await vi.waitFor(() => expect(row('mch_2')).toMatchObject(unasked));
+  });
 
+  it('is asked by a screen that opens, and one that answered a moment ago is not asked again', async () => {
+    const { b, cp, m, all } = await locked();
+    const page = b.page();
+    const asked = () => cp.requests.length;
+    const was = asked();
+    expect(await page.look(all, true)).toBe('locked');
+    expect(asked()).toBe(was + 1);
+    now += 9;
+    expect(await page.look(all, true)).toBe('locked');
+    expect(asked()).toBe(was + 1);
+    // A press asks anew.
+    expect(await page.look(all)).toBe('locked');
+    expect(asked()).toBe(was + 2);
+    m.unlock();
+    now += 10;
+    await page.look(all, true);
+    expect(page.view.machines.get('mch_1')?.stands).toBe('unlocked');
+  });
+});
+
+describe('the shares a machine holds', () => {
   it('are shown as it tells them, and as not told where it could not read them', async () => {
     const { b, m, phone, all } = await locked();
     const row = () => b.lock.view.machines.get('mch_1');

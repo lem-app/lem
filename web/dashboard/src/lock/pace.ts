@@ -10,8 +10,9 @@ import { LockStop } from './stop';
 
 const MINUTE = 60;
 // Of the 60 that the control plane takes in a minute. Other pages and other work spend from it too, so
-// these are no promise that it never refuses.
-const ROOM = { press: 45, page: 20 } as const;
+// these are no promise that it never refuses. A press has room for three machines to be locked, unlocked
+// and locked again at once, and leaves some for starting a terminal.
+const ROOM = { press: 50, page: 20 } as const;
 // press: the rest of what a person pressed for. page: nobody did.
 export type Level = keyof typeof ROOM;
 

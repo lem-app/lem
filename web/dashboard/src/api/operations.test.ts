@@ -1225,6 +1225,8 @@ describe('runOperation under Lock', () => {
     op.secrets.keep('m_1', await other.held());
     expect((await run(terminalCreate('m_1', 'x'))).ok).toBe(true);
     expect(h.secrets).toHaveLength(1);
+    // Nothing went out sealed to it, for whoever holds it to read.
+    expect(h.requests).toHaveLength(1);
   });
 
   it('sends no update in the clear because the control plane calls the machine too old', async () => {

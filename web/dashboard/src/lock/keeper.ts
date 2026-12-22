@@ -91,6 +91,9 @@ export interface MachineView {
   // signed answer counts. While it is asked again, what it answered before on this visit stays until the
   // new answer is here or fails.
   reached: boolean;
+  // It was asked on this visit, was there, and said nothing the last time. Only this is "did not answer":
+  // neither reached nor silent is a machine nobody has asked yet, and a row shows what it last said.
+  silent: boolean;
   // When the last report came, in Unix seconds; null for none.
   at: number | null;
   // By its last report it still takes a passkey that has been removed.
@@ -310,8 +313,9 @@ export interface Lock {
   // silent: there are machines, and none was reached that settles it. While no lock is known here there is
   // no key to hold an answer to, so any signed answer counts, a made-up one too: one that says "on" stops
   // Lock from being turned on, as silence would, and one that says "off" is what turning Lock on for the
-  // first time has to rest on. Not at page load. quiet: for no press, such as a reminder's; it waits for
-  // room beside what the person does. Throws the 'busy' stop where the control plane takes no more for now,
+  // first time has to rest on. Not at page load. quiet: for no press, such as a reminder's
+  // or Settings as it opens; it waits for room beside what the person does, and asks none again that
+  // answered a moment ago. Throws the 'busy' stop where the control plane takes no more for now,
   // as every method here that asks a machine may: no machine stands otherwise for that.
   look(machines: readonly MachineSummary[], quiet?: boolean): Promise<'none' | 'locked' | 'silent'>;
   // The page's machine list, each time it is read. While machines lack something this browser holds signed,

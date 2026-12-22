@@ -73,6 +73,8 @@ const MAX_PARTS = 1300;
 const ROUNDS = 3;
 // What locking one machine takes: its secret, the start, a report and the endorsement.
 const LOCKING = 4;
+// What a machine said this many seconds ago is still news to a screen that opens.
+const FRESH_S = 10;
 // A machine that is there and still lacks a Change is asked again no sooner, in seconds.
 const AGAIN_S = 30;
 
@@ -318,6 +320,7 @@ export class LockKeeper implements Lock {
       machines.set(id, {
         stands,
         reached: this.answers.get(id) === true && stands !== 'key' && (chain === null || this.known.has(id)),
+        silent: this.answers.get(id) === false,
         at: m?.at || null,
         acceptsRemoved: false,
         ...sharesIn(this.believed(id) ? this.seen.get(id)?.report : undefined),
@@ -1251,10 +1254,18 @@ export class LockKeeper implements Lock {
     return false;
   }
 
+  private justHeard(machineId: string): boolean {
+    const ago = this.now() - (this.seen.get(machineId)?.at ?? 0);
+    return this.answers.get(machineId) === true && ago >= 0 && ago < FRESH_S;
+  }
+
   // The pending Change to every machine that is there. To one alone first, so that what became of it is
   // known before the others hear of it.
   private async send(there: readonly string[], level: Level = 'press'): Promise<void> {
     const hand = async (id: string) => {
+      // The machine checks what it is handed and answers with a report. One that was heard just before the
+      // touch is asked first only where that did not settle it.
+      if (this.justHeard(id) && (await this.brought(id)) !== 'behind' && this.pending === null) return;
       if ((await this.consult(id)) !== null) await this.brought(id);
     };
     let n = 0;
@@ -1353,9 +1364,10 @@ export class LockKeeper implements Lock {
     if (this.pace.busy && !quiet) throw new LockStop('busy');
     const there = machines.filter((m) => m.online).map((m) => m.machine_id);
     this.away(new Set(there));
-    return machines.length > 0 && there.length === 0
-      ? 'silent'
-      : this.lookAt(there, quiet ? 'page' : 'press');
+    if (machines.length > 0 && there.length === 0) return 'silent';
+    if (!quiet) return this.lookAt(there);
+    const due = there.filter((id) => !this.justHeard(id));
+    return this.lookAt(due, 'page', due.length < there.length);
   }
 
   // What the machines have said, and never what this browser remembers.
@@ -1371,8 +1383,8 @@ export class LockKeeper implements Lock {
   private async lookAt(
     there: readonly string[],
     level: Level = 'press',
+    answered = false,
   ): Promise<'none' | 'locked' | 'silent'> {
-    let answered = false;
     const asked = there.map(async (id) => {
       const done = await this.pace.room(level, 1);
       return { id, s: await this.consult(id).finally(done) };

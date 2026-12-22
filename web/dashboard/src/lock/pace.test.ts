@@ -63,7 +63,7 @@ describe('room for requests', () => {
     const { c, p, got, want } = setup();
     p.spend(20);
     want('page', 1, 'page');
-    want('press', 25, 'press');
+    want('press', 30, 'press');
     want('press', 1, 'next');
     await settle();
     expect(got).toEqual(['press']);
@@ -77,9 +77,9 @@ describe('room for requests', () => {
 
   it('is given back once', async () => {
     const { p, got, want } = setup();
-    const back = await p.room('press', 45);
-    want('press', 45, 'second');
-    want('press', 45, 'third');
+    const back = await p.room('press', 50);
+    want('press', 50, 'second');
+    want('press', 50, 'third');
     await settle();
     expect(got).toEqual([]);
     back();
@@ -118,7 +118,7 @@ describe('room for requests', () => {
 
   it('is not waited for any more by a page that closed', async () => {
     const { c, p, got, want } = setup();
-    p.spend(45);
+    p.spend(50);
     want('press', 1, 'press');
     p.close();
     want('press', 1, 'late');
@@ -200,6 +200,24 @@ describe('the control plane takes 60 requests a minute', () => {
     expect(took).toBeLessThanOrEqual(240);
     for (const t of at) expect(at.filter((x) => x >= t && x < t + 60).length).toBeLessThanOrEqual(50);
   }, 60_000);
+
+  it('so Lock goes on, off and on again at three machines with no wait at all', async () => {
+    const { lock, all, at, refusals } = await world(3);
+    const opened = () => lock.look(all, true);
+    const phone = new FakeAuthenticator();
+    // The clock stands still all through: whoever waited for room would never get it.
+    await opened();
+    expect(await lock.look(all)).toBe('none');
+    expect(await lock.turnOn(phone, 'Lem', all, go)).toMatchObject({ notLocked: [] });
+    await opened();
+    expect(await lock.look(all)).toBe('locked');
+    expect(await lock.change({ off: true }, phone, all)).toBe('done');
+    await opened();
+    expect(await lock.look(all)).toBe('none');
+    expect(await lock.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toMatchObject({ notLocked: [] });
+    expect(refusals()).toBe(0);
+    expect(at.length).toBeLessThanOrEqual(50);
+  }, 20_000);
 
   it('and holds with a page that also asks each machine twice, as one that shares does', async () => {
     const { lock, all, at, refusals } = await world(20);
