@@ -68,7 +68,8 @@ export function sessionNotes(machines: SessionsSnapshot['machines']): string[] {
         add(
           `old ${is.needs}`,
           name,
-          (who, many) => `${who} ${many ? 'need' : 'needs'} Lem Engine ${is.needs} to list sessions.`,
+          (who, many) =>
+            `${who} ${many ? 'need' : 'needs'} Lem Engine ${is.needs} or newer to list sessions.`,
         );
         break;
       case 'unavailable':

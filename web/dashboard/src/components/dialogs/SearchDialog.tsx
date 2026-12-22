@@ -222,7 +222,7 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={current !== undefined ? id(index) : undefined}
-          placeholder={sessions ? 'Sessions, apps, terminals, machines' : 'Apps, terminals, machines, pages'}
+          placeholder={sessions ? 'Sessions, apps, terminals' : 'Apps, terminals, machines, pages'}
           autoComplete="off"
           spellCheck={false}
           className="h-10"

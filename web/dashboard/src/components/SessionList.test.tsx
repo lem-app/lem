@@ -139,7 +139,7 @@ describe('a machine that has no list', () => {
     ).toEqual([
       'alpha has more sessions than are shown.',
       'attic and den are offline.',
-      'old needs Lem Engine v0.3.0 to list sessions.',
+      'old needs Lem Engine v0.3.0 or newer to list sessions.',
       'Connecting to x…',
       'Could not connect to y.',
     ]);
@@ -148,7 +148,7 @@ describe('a machine that has no list', () => {
 
   it.each([
     [{ state: 'offline' }, 'alpha is offline.'],
-    [{ state: 'old', needs: 'v0.3.0' }, 'alpha needs Lem Engine v0.3.0 to list sessions.'],
+    [{ state: 'old', needs: 'v0.3.0' }, 'alpha needs Lem Engine v0.3.0 or newer to list sessions.'],
     [{ state: 'unavailable', why: 'refused' }, 'alpha does not list sessions.'],
   ] as [MachineSessions, string][])('%o is never "no sessions"', async (is, text) => {
     show(<HomePage />, [[ALPHA, is]]);

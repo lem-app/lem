@@ -53,9 +53,9 @@ function HomeRow({ s, now }: { s: AgentSession; now: number }) {
       onClick={() => void openSession(workspace, s)}
     >
       <StateIcon state={s.state} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-4">
-        <bdi className="truncate text-sm font-medium sm:min-w-0 sm:flex-[3]">{sessionTitle(s)}</bdi>{' '}
-        <span className="flex min-w-0 text-xs text-muted-foreground sm:flex-[2] sm:text-sm">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5 lg:flex-row lg:items-center lg:gap-4">
+        <bdi className="truncate text-sm font-medium lg:min-w-0 lg:flex-[3]">{sessionTitle(s)}</bdi>{' '}
+        <span className="flex min-w-0 text-xs text-muted-foreground lg:flex-[2] lg:text-sm">
           <span className={cn('truncate', folder !== '' && 'max-w-[60%] shrink-0')}>{s.machine.alias}</span>
           {folder !== '' && (
             <>
