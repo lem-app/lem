@@ -1,29 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// An SVG file opens in the viewer as a picture, and its source is a press away. The file is
-// hostile: drawn as anything but an <img>, its style and its forms would be the page's own.
+// An SVG file opens in the viewer as a picture, and its source is a press away. Two walls stand
+// between a hostile one and the page. svg.js draws only what it can show to be cheap, and the rest
+// opens as its source. And what is drawn is an <img> and no more: as anything else, its style and
+// its forms would be the page's own.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { watchCsp } from '../lib/rt.ts';
+import { hostFile, watchCsp } from '../lib/rt.ts';
 import { shell } from '../lib/local-link.ts';
 import { barOneRow, print, viewer } from '../lib/file-viewer.ts';
+import { ATTACKS, HOSTILE, ICON, ORDINARY, REFUSED } from '../lib/svg.ts';
 import { clickText } from '../lib/term-hook.ts';
+
+interface Judge { judge(text: string): { text: string | null; refused?: string } }
 
 const picture = (f: Frame) => f.locator('.lem-viewer-picture');
 
-async function openSvg(f: Frame, path: string) {
+async function openSvg(f: Frame, path: string, text = '') {
+  if (text !== '') await hostFile(path.slice(2), text);
   await print(f, `\r\n${path}\r\n`, path);
   await clickText(f, path, { mod: 'Control' });
   await expect(viewer(f)).toHaveAttribute('data-kind', 'text');
 }
 
+const NOT_DRAWN = 'Not drawn: only simple SVG pictures are';
+
+/** The file is its source, with a word that it is no picture, and there is no picture to turn to. */
+async function sourceOnly(f: Frame, name: string) {
+  await expect(f.locator('.lem-viewer-plain').first(), name).toHaveText(NOT_DRAWN);
+  await expect(f.locator('.lem-viewer-text').first(), name).toContainText('<');
+  await expect(picture(f), name).toHaveCount(0);
+  await expect(f.locator('.lem-viewer-bar').getByRole('button', { name: 'Rendered' }), name).toHaveCount(0);
+}
+
+/** Draws text whatever svg.js says of it: the second wall, were the first to fail. */
+const drawAnyway = (f: Frame, text: string) => f.evaluate((t) => { XMLSerializer.prototype.serializeToString = () => t; }, text);
+
 const drawn = (f: Frame) => expect.poll(() => picture(f).evaluate((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 0)).toBe(true);
 
 test('an SVG file opens as a picture that fits, its source is a press away, and a line asked for opens the source', async ({ page }) => {
   const f = await shell(page);
-  await openSvg(f, './icon.svg');
+  await openSvg(f, './icon.svg', ICON);
   await expect(viewer(f)).toHaveAttribute('data-view', 'rendered');
   await drawn(f);
   await barOneRow(f);
@@ -38,12 +57,6 @@ test('an SVG file opens as a picture that fits, its source is a press away, and 
   await expect(viewer(f)).toBeHidden();
   await openSvg(f, './icon.svg:1');
   await expect(viewer(f)).toHaveAttribute('data-view', 'source');
-  await page.keyboard.press('Escape');
-  // One that is not well formed says so, and its source is there.
-  await openSvg(f, './broken.svg');
-  await expect(f.locator('.lem-viewer-plain')).toHaveText('This picture cannot be drawn');
-  await f.getByRole('button', { name: 'Source', exact: true }).click();
-  await expect(f.locator('.lem-viewer-text')).toContainText('<g>');
 });
 
 test('nothing in a hostile SVG runs, loads, navigates or reaches the page around it', async ({ page, context }) => {
@@ -52,7 +65,11 @@ test('nothing in a hostile SVG runs, loads, navigates or reaches the page around
   context.on('request', (r) => asked.push(r.url()));
   const f = await shell(page);
   const url = f.url();
-  await openSvg(f, './hostile.svg');
+  await openSvg(f, './hostile.svg', HOSTILE);
+  await sourceOnly(f, 'hostile');
+  await page.keyboard.press('Escape');
+  await drawAnyway(f, HOSTILE);
+  await openSvg(f, './icon.svg', ICON);
   await expect(viewer(f)).toHaveAttribute('data-view', 'rendered');
   // Its own style would take the bar away, and its own elements would be the page's.
   await expect(f.locator('.lem-viewer-bar')).toBeVisible();
@@ -95,7 +112,8 @@ test('a hostile SVG cannot be opened by itself: its address is gone before the p
       end(u);
     };
   });
-  await openSvg(f, './hostile.svg');
+  await drawAnyway(f, HOSTILE);
+  await openSvg(f, './icon.svg', ICON);
   await drawn(f);
   const [made, ended] = await f.evaluate(() => {
     const w = window as unknown as { __made: string[]; __ended: [string, boolean][] };
@@ -125,16 +143,56 @@ test('a hostile SVG cannot be opened by itself: its address is gone before the p
   }
 });
 
-test('an SVG that stands for millions of elements, and one too large, are not drawn, and the pane goes on', async ({ page }) => {
+test('ordinary files are drawn as they would be themselves', async ({ page }) => {
   const f = await shell(page);
-  for (const path of ['./bomb.svg', './bomb-inside.svg', './large.svg']) {
-    await openSvg(f, path);
-    await expect(f.locator('.lem-viewer-plain')).toHaveText('This picture is too large to draw');
-    await expect(picture(f)).toHaveCount(0);
-    await f.getByRole('button', { name: 'Source', exact: true }).click();
-    await expect(f.locator('.lem-viewer-text')).toContainText('<svg xmlns=');
+  for (const [name, text] of Object.entries(ORDINARY)) {
+    const [refused, differ, inked] = await f.evaluate(async (file) => {
+      const { judge } = (await import('/__bitbang__/svg.js' as string)) as Judge;
+      const { text: copy, refused } = judge(file);
+      if (copy === null) return [refused, 0, 0];
+      const pixels = async (svg: string) => {
+        const img = new Image();
+        const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+        await new Promise((done, failed) => { img.onload = done; img.onerror = failed; img.src = url; });
+        URL.revokeObjectURL(url);
+        const at = new OffscreenCanvas(300, 300).getContext('2d') as OffscreenCanvasRenderingContext2D;
+        at.drawImage(img, 0, 0, 300, 300);
+        return at.getImageData(0, 0, 300, 300).data;
+      };
+      const [a, b] = [await pixels(file), await pixels(copy)];
+      return [refused, a.filter((v, i) => Math.abs(v - (b[i] as number)) > 8).length, b.filter((v) => v > 0).length];
+    }, text);
+    expect(refused, name).toBeUndefined();
+    expect(differ, `${name}: pixels that differ from the file's own`).toBe(0);
+    expect(inked, `${name}: nothing was drawn`).toBeGreaterThan(300);
+    await openSvg(f, './drawn.svg', text);
+    await expect(viewer(f), name).toHaveAttribute('data-view', 'rendered');
+    await drawn(f);
     await page.keyboard.press('Escape');
     await expect(viewer(f)).toBeHidden();
+  }
+});
+
+test('ordinary files that need more than is drawn open as their source, which says so', async ({ page }) => {
+  const f = await shell(page);
+  for (const [name, [text, why]] of Object.entries(REFUSED)) {
+    const refused = await f.evaluate(async (file) => ((await import('/__bitbang__/svg.js' as string)) as Judge).judge(file).refused, text);
+    expect(refused, name).toMatch(why);
+    await openSvg(f, './not-drawn.svg', text);
+    await sourceOnly(f, name);
+    await page.keyboard.press('Escape');
+    await expect(viewer(f)).toBeHidden();
+  }
+});
+
+test('files made to be costly open as their source, and the pane goes on', async ({ page }) => {
+  test.slow();
+  const f = await shell(page);
+  for (const [name, text] of Object.entries(ATTACKS)) {
+    await openSvg(f, './attack.svg', text);
+    await sourceOnly(f, name);
+    await page.keyboard.press('Escape');
+    await expect(viewer(f), name).toBeHidden();
   }
 });
 

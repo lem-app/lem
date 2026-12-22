@@ -828,45 +828,6 @@ const SVG_EXT = /\.svg$/i;
 const TABLE_EXT = /\.[ct]sv$/i;
 const JSON_EXT = /\.json$/i;
 
-// The largest SVG drawn: its characters, and its elements, one that others use counted each time.
-export const SVG = Object.freeze({ chars: 2 * 1024 * 1024, elements: 50000 });
-
-// Whether an SVG is small enough to draw. A few hundred bytes in which elements use elements that
-// use others stand for millions, and drawing them stops the whole tab, the dashboard with it. It
-// is counted in a document of its own, which runs and loads nothing; one that is not well formed
-// is left to the picture to refuse, and one that uses itself, or has an SVG inside an image of its
-// own, is not drawn.
-function svgDraws(text) {
-    if (text.length > SVG.chars) return false;
-    // Without its event handlers: they never run there, but the page's policy would report each.
-    const doc = new DOMParser().parseFromString(text.replace(/\bon(?=\w+\s*=)/gi, 'x'), 'image/svg+xml');
-    const sizes = new Map();
-    const size = (el) => {
-        const known = sizes.get(el);
-        if (known !== undefined) return known;
-        sizes.set(el, Infinity);
-        let n = 1;
-        for (const { localName, value } of el.attributes) {
-            if (localName === 'href' && /^\s*data:\s*image\/svg/i.test(value)) return Infinity;
-            const ids = [...value.matchAll(/url\(\s*["']?#([^\s"')]+)/g)].map((m) => m[1]);
-            if (localName === 'href' && /^(?:use|pattern|feImage)$/.test(el.localName) && value.trim().startsWith('#')) ids.push(value.trim().slice(1));
-            for (const id of ids) {
-                const used = doc.getElementById(id);
-                if (used !== null) n += size(used);
-            }
-        }
-        for (const child of el.children) n += size(child);
-        sizes.set(el, n);
-        return n;
-    };
-    try {
-        return size(doc.documentElement) <= SVG.elements;
-    } catch (e) {
-        // Nested too deep to count.
-        return false;
-    }
-}
-
 // How much of a file its table holds, so that none can hold the pane up; the source has the rest.
 // cells is over all rows, cellMax the characters of one.
 export const TABLE = Object.freeze({ rows: 2000, cols: 100, cells: 20000, cellMax: 500 });
@@ -3776,12 +3737,13 @@ function terminal(frame, trip, early) {
         viewerBody.replaceChildren(p);
     };
     const count = (n) => n.toLocaleString('en-US');
-    // What of the file is shown, under it, where that is not all.
-    const sayPart = (text) => {
+    // What of the file is shown, where that is not all: under it, or first.
+    const sayPart = (text, first = false) => {
         const part = document.createElement('p');
         part.className = 'lem-viewer-plain lem-viewer-part';
         part.textContent = text;
-        viewerBody.append(part);
+        if (first) viewerBody.prepend(part);
+        else viewerBody.append(part);
     };
     const showLines = ({ lines, first, total }, line) => {
         const code = document.createElement('div');
@@ -3863,10 +3825,6 @@ function terminal(frame, trip, early) {
     // its bytes, it would run as one of this origin: the address ends before the picture is on the
     // page, so there is never one to open.
     const showSvg = (text, name) => {
-        if (!svgDraws(text)) {
-            plain('This picture is too large to draw');
-            return;
-        }
         plain('Opening\u2026');
         const waiting = viewerBody.firstChild;
         const img = document.createElement('img');
@@ -3929,6 +3887,7 @@ function terminal(frame, trip, early) {
         r.done.then(async (v) => {
             const bytes = v.body === null ? null : new Uint8Array(await v.body.arrayBuffer());
             // Asked for with the first document, not with every terminal. Without it, the source.
+            const svg = SVG_EXT.test(v.path) && bytes !== null ? await import('./svg.js').catch(() => null) : null;
             const md = MARKDOWN_EXT.test(v.path) && bytes !== null ? await import('./markdown.js').catch(() => null) : null;
             if (viewing !== r) return;
             viewing = null;
@@ -3942,13 +3901,16 @@ function terminal(frame, trip, early) {
             const text = new TextDecoder().decode(bytes);
             const pretty = JSON_EXT.test(v.path) ? prettyJson(text) : null;
             const table = TABLE_EXT.test(v.path) ? parseTable(text, /\.tsv$/i.test(v.path)) : null;
+            // The copy svg.js made of the file, never the file: what is drawn is what was judged.
+            const picture = svg?.judge(text).text ?? null;
             let rendered = null;
             if (md !== null) rendered = () => showMarkdown(md.markdown, text);
-            else if (SVG_EXT.test(v.path)) rendered = () => showSvg(text, downloadName(v.path));
+            else if (picture !== null) rendered = () => showSvg(picture, downloadName(v.path));
             else if (table !== null) rendered = () => showTable(table);
             else if (pretty !== null) rendered = () => showLines(shownLines(pretty), 0);
             if (rendered === null) {
                 source();
+                if (svg !== null && !(link.line > 0)) sayPart('Not drawn: only simple SVG pictures are', true);
                 return;
             }
             viewerViews = { source, rendered };
