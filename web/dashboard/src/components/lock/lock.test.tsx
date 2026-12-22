@@ -119,7 +119,7 @@ describe('Turning Lock on', () => {
     const listed = [ALPHA, BETA, { ...machine('m_c', 'gone'), status: 'revoked' as const }];
     const { store } = await open(lock, listed);
     const rows = within(screen.getByRole('region', { name: 'Machines to lock' })).getAllByRole('listitem');
-    expect(rows.map((r) => r.textContent)).toEqual(['alpha', 'betaNo answer: nothing changes there']);
+    expect(rows.map((r) => r.textContent)).toEqual(['alpha', 'betaDid not answer: nothing changes there']);
     // One that the control plane adds after the person has looked.
     listed.push(machine('m_x', 'planted'));
     await act(async () => void (await store.reload()));
@@ -228,7 +228,7 @@ describe('Turning Lock on', () => {
     lock.show({ mayRetire: true, ...known({ m_a: at('unlocked'), m_b: at('locked', false) }) });
     await open(lock);
     expect(screen.getByRole('region', { name: 'Machines to lock' }).textContent).toContain(
-      'betaNo answer: may still have the old lock',
+      'betaDid not answer: may still have the old lock',
     );
   });
 
@@ -239,7 +239,7 @@ describe('Turning Lock on', () => {
       lock.show({ mayRetire: true, ...known({ m_a: at('unlocked'), m_b: at('key', r) }) });
       await open(lock);
       expect(screen.getByRole('region', { name: 'Machines to lock' }).textContent).toContain(
-        'betaCould not be checked: may still have the old lock',
+        'betaNot checked: may still have the old lock',
       );
     },
   );
@@ -250,8 +250,8 @@ describe('Turning Lock on', () => {
     lock.show(known({ m_a: at('locked'), m_b: at('locked', false) }));
     await press('Create passkey');
     const d = screen.getByRole('dialog', { name: 'Locked on 1 of 2 machines' });
-    expect(within(d).getByRole('list', { name: 'Machines' }).textContent).toBe(
-      'alphaLockedbetaNo answer. Before: Locked',
+    expect(within(d).getByRole('list', { name: 'Machines' }).textContent).toMatch(
+      /^alphaLockedbetaDid not answer\. Before: Locked, /,
     );
   });
 

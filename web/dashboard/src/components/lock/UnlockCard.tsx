@@ -4,15 +4,14 @@
 import { FingerprintIcon, LockIcon } from '@phosphor-icons/react';
 import { useId, useState, type ReactNode } from 'react';
 import { useLem } from '@/app-context';
-import { Text } from '@/components/sharing/bits';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useArming } from '@/lib/arming';
 import { plain } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import { passkeys, type Outcome } from '@/lock/keeper';
 import { AllLost } from './AllLost';
 import { failure, useAttempt, type Ended } from './attempt';
+import { Names } from './Names';
 import { PhoneHelp } from './PhoneHelp';
 
 function Frame({
@@ -103,10 +102,14 @@ export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, c
             : 'This machine has another lock. If you turned Lock on again, use the passkey you made then.'}
         </p>
         {opens !== undefined && (
-          <p>
-            Then <Text wrap value={opens.name} className="font-medium text-foreground" /> on{' '}
-            <Text wrap value={opens.machine} className="font-medium text-foreground" /> opens.
-          </p>
+          <div className="mx-auto max-w-full">
+            <Names
+              rows={[
+                ['Opens', opens.name],
+                ['Machine', opens.machine],
+              ]}
+            />
+          </div>
         )}
         {opens?.note}
       </div>
@@ -156,10 +159,10 @@ export function AccountCard({ className }: { className?: string }) {
   return (
     <Frame title="Did you change accounts?" className={className} testid="account-card">
       <div className="flex flex-col gap-2 text-sm text-muted-foreground">
-        <p>
-          This browser is locked for another Lem account. You are signed in as{' '}
-          <Text wrap value={who} className="font-medium text-foreground" />.
-        </p>
+        <p>This browser is locked for another Lem account.</p>
+        <div className="mx-auto max-w-full">
+          <Names rows={[['Signed in as', who]]} />
+        </div>
         <p>If you did not change accounts, do not go on.</p>
       </div>
       <Failed text={failed} />
