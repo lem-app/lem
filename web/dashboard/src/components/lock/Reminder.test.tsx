@@ -58,7 +58,7 @@ async function show(
   return { ...r, lock };
 }
 
-const row = () => screen.queryByText(/^Passkey needed again by/)?.textContent ?? null;
+const row = () => screen.queryByText(/^Passkey due by/)?.textContent ?? null;
 const button = () => {
   const b = document.querySelector<HTMLElement>('[data-arm="unlock-again"]');
   if (b === null) throw new Error('no Unlock');
@@ -80,10 +80,10 @@ describe('when it shows', () => {
     const day = new Date(NOW).toLocaleDateString(undefined, { weekday: 'short' });
     const time = new Date(NOW).toLocaleTimeString(undefined, { timeStyle: 'short' });
     expect(text(REMIND + 1)).toBeNull();
-    expect(text(REMIND)).toBe(`Passkey needed again by ${day}`);
-    expect(text(DAY)).toBe(`Passkey needed again by ${day}`);
-    expect(text(DAY - 1)).toBe(`Passkey needed again by ${time}`);
-    expect(text(1)).toBe(`Passkey needed again by ${time}`);
+    expect(text(REMIND)).toBe(`Passkey due by ${day}`);
+    expect(text(DAY)).toBe(`Passkey due by ${day}`);
+    expect(text(DAY - 1)).toBe(`Passkey due by ${time}`);
+    expect(text(1)).toBe(`Passkey due by ${time}`);
     expect(text(0)).toBeNull();
     expect(reminderText(null, NOW)).toBeNull();
   });
