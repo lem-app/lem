@@ -44,6 +44,8 @@ LOGS="$(mktemp -d)"
 shown=0
 finish() {
   local i
+  # A second signal must not end this half way, with containers left running.
+  trap '' INT TERM HUP
   for ((i = shown + 1; i <= PARTS; i++)); do
     docker rm -f "$NAME-$i" >/dev/null 2>&1 || true
     [ ! -s "$LOGS/$i" ] || { echo "== part $i of $PARTS, not finished"; cat "$LOGS/$i"; }
