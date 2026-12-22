@@ -70,6 +70,12 @@ co_alone() {
   co_has a && [ ! -s "$CD/a.err" ] && [ "$(co_tries a)" = 0 ]
 }
 check "cores: a run alone starts everything at once, and says nothing" co_alone
+co_strict() { # as the suites run
+  co_reset
+  co_run a 'set -euo pipefail; lem_cores_take topology; lem_cores_give'
+  co_has a && [ ! -s "$CD/a.err" ]
+}
+check "cores: ... so it does where any failure ends it" co_strict
 
 co_full() {
   co_reset
@@ -283,6 +289,23 @@ co_line() {
 }
 check "cores: of a run's topologies only as many hold cores as may start at once" co_line
 
+# A count is everyone's and takes the lock: a hundred that wait and each count
+# every few seconds keep it taken, until one cannot have it in time.
+co_beside() { # held|waiting TRIES: a hundred of those, and b, which asks so often, a second each
+  local i f
+  co_reset
+  co_run a 'lem_cores_take topology 8 8'
+  co_has a || return 1
+  f="$(compgen -G "$CD/dir/part.*")"
+  for i in $(seq 101 200); do sed "s/^held|[0-9]*/$1|1/" "$f" >"${f%.*}.$i"; done
+  co_run b 'LEM_CORES_LOOK=1; sleep() { SECONDS=$((SECONDS + 1)); command sleep; }; lem_cores_take topology'
+  co_until co_turned b "$2"
+}
+co_turns() { co_beside waiting 200 && [ "$(wc -l <"$CD/b.flock")" -le 30 ]; }
+check "cores: of a hundred that wait, one counts as seldom as makes a few counts together" co_turns
+co_only() { co_beside held 40 && [ "$(wc -l <"$CD/b.flock")" -ge 12 ]; }
+check "cores: ... and one that waits alone counts as often beside a hundred that hold" co_only
+
 # Where they cannot be counted: at the smallest size, and said once.
 co_uncounted() {
   co_reset
@@ -291,12 +314,18 @@ co_uncounted() {
   co_has a && co_is a 4 && [ "$(cat "$CD/a.runners")" = 4 ] && [ "$(grep -cx 'lem: going on uncounted, with as few cores as it can' "$CD/a.err")" = 1 ]
 }
 check "cores: where they cannot be counted a run goes on at its smallest, and says so" co_uncounted
+co_unlocked() { # the lock is not to be had in time
+  co_reset
+  co_run a "flock() { return 1; }; lem_cores_take go-test; $(co_got)"
+  co_has a && co_is a 4 && [ "$(grep -cx 'lem: going on uncounted, with as few cores as it can' "$CD/a.err")" = 1 ] && ! compgen -G "$CD/dir/part.*" >/dev/null
+}
+check "cores: ... so it does where the lock is not to be had in time" co_unlocked
 co_gone_place() { # its place in line removed under it
   co_full || return 1
   rm "$CD/dir"/part.*."${CO_PID[b]}".*
   co_has b && grep -q '^lem: topology: going on uncounted, with 2 cores: its place in line is gone' "$CD/b.err"
 }
-check "cores: ... so does one whose place in line is gone" co_gone_place
+check "cores: ... and so does one whose place in line is gone" co_gone_place
 co_nothing() { # one without a share gives no other part's back
   co_reset
   co_run a 'lem_cores_take lane; lem_cores_give ""'
@@ -388,7 +417,11 @@ co_plant "not taken again" build.sh 's/^      LEM_CORES_TICKET=.*lem_cores_take.
 co_plant "asking for the first number again" cores.sh 's/ LEM_CORES_ASKED=("\$what" "\$n" "\$n")$//' co_again
 co_unlined() { local CO_TOPOLOGY; CO_TOPOLOGY="$(awk '/^topology\(\) \{/,/^}/' scripts/runtime-e2e.sh | sed 's/^    flock 9$//')"; co_line; }
 check "cores guard: every topology asking at once fails" not co_unlined
+co_plant "each of a hundred counting as if it were alone" cores.sh 's/ \* \${#waiting\[@\]} + 1/ + 1/' co_turns
+co_plant "nobody waiting taken for a failure" cores.sh 's/^  mapfile -t waiting < <(\(.*\))$/  waiting="$(\1 | wc -l)"/' co_strict
+co_plant "those that hold given a turn too" cores.sh "s/ -ls '^waiting|' / -ls '' /" co_only
 co_plant "a count that fails unnoticed" cores.sh 's/LEM_CORES_GOT="\$least"; return 0/return 0/' co_uncounted
+co_plant "going on without the lock" cores.sh 's/^  flock --timeout 10 8 ||.*/  flock --timeout 10 8 || true/' co_unlocked
 co_plant "waiting for good" cores.sh 's/^    if \[ "\$waited" -ge "\$LEM_HOST_WAIT" \].*//' co_never
 co_plant "a CI runner counting too" build.sh 's/ && \[ "\${GITHUB_ACTIONS:-}" != true \] || return 1/ || return 1/' co_ci
 co_plant "less handed out than a gate asks" cores.sh 's/limit="\$LEM_CORES_ALL"/limit=112/' co_gate

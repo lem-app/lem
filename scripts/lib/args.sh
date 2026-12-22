@@ -13,7 +13,7 @@
 # -h or --help prints the calls named in the script's head and exits 0;
 # anything else refused exits 2.
 
-lem_usage() { sed -n '/^$/q; s/^#   //p' "$0"; }
+lem_usage() { sed -n '/^$/q; s/^#   //p' "scripts/${0##*/}"; }
 lem_args() {
   local rule="$1" a last=""
   shift

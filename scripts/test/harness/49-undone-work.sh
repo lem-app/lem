@@ -117,6 +117,15 @@ uw_reset && uw_git switch -q -c feat main && uw_git revert --no-edit -m 1 HEAD
 uw_pass "git revert of the newest merge"
 uw_put feat.txt mine && uw_git add -A && uw_git commit -q --amend --no-edit
 uw_pass "that revert with other work amended into it, its message kept"
+uw_git commit -q --amend -m "feat: back" -m "$(PATH=/usr/bin:/bin git -C "$UW" log -1 --format=%B | sed 's/^/    /')"
+uw_pass "that revert, its message kept indented"
+uw_rename_undone() { # the newest merge renamed a file; the commit takes that back, its message its own
+  uw_reset && uw_git switch -q -c pr-4 main && uw_git mv old.txt moved.txt && uw_git commit -qm "pr 4: work" && uw_git switch -q main &&
+    uw_git merge -q --no-ff -m "Merge pull request #4 from o/pr-4" pr-4 &&
+    uw_git switch -q -c feat main && uw_git revert --no-edit -m 1 HEAD && uw_git commit -q --amend -m "drop it"
+}
+uw_rename_undone
+uw_pass "an undoing of a merge that renamed a file, and nothing else"
 uw_reset && uw_git switch -q -c feat main && uw_git revert --no-edit -m 1 'HEAD^1'
 uw_pass "git revert of an earlier merge"
 uw_reset && uw_stale cut && uw_git checkout main -- a.txt b.txt new1.txt new3.txt && uw_commit "fix: put main's files back"
@@ -141,10 +150,14 @@ uw_mutant "a file kept" "s/^    if grep -q '^kept' .*/    :/" refused
 uw_lib_gone
 uw_mutant "a file gone with its directory" 's/ || with_its_directory(f)//' refused
 uw_renamed
-uw_mutant "a file renamed" 's/f in renamed || //' refused
+uw_mutant "a file renamed" 's/moved_on(f) || //' refused
+uw_rename_undone
+uw_mutant "a rename taken back" 's/ && !(renamed\[f\] in was.*) }$/ }/' refused
 uw_reset && uw_git switch -q -c feat main && uw_git revert --no-edit -m 1 HEAD && uw_git commit -q --amend -m "drop it"
 uw_mutant "the undoing alone" "/^  grep -q '^own' /d" refused
 uw_reset && uw_git switch -q -c feat main && uw_git revert --no-edit -m 1 HEAD && uw_put feat.txt mine && uw_git add -A && uw_git commit -q --amend --no-edit
+uw_git commit -q --amend -m "feat: back" -m "$(PATH=/usr/bin:/bin git -C "$UW" log -1 --format=%B | sed 's/^/    /')"
+uw_mutant "a revert named, indented" 's/\^\[\[:space:\]\]\*This/^This/' refused
 uw_mutant "a revert named" 's/^    \[ "\$r" != "\$1" \] || return 0$/    :/; s/^    if git merge-base --is-ancestor "\$r" "\$1".*/    :/' refused
 
 # In the gate's cheap job, on a pull request and in the queue, and locally.

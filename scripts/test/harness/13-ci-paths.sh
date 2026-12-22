@@ -95,6 +95,9 @@ for f in deploy/bin/lem-staging-pull deploy/bin/lem-promote deploy/bin/lem-deplo
   check "ci-paths: $f runs the harness tests (in go_full)" has go_full "$f"
   check "ci-paths: $f runs the bundle" has bundle "$f"
 done
+for f in deploy/test/world.yaml deploy/test/peers.yaml; do
+  check "ci-paths: $f runs the harness tests, and the bundle" eval 'has harness "$f" && has bundle "$f"'
+done
 check "ci-paths: the staging tests run everything" is_all scripts/test/staging-test.sh
 check "ci-paths: publish-main.yml runs everything" is_all .github/workflows/publish-main.yml
 # A rename lists both paths (--no-renames), in a real repository.
