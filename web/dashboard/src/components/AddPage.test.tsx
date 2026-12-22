@@ -145,6 +145,16 @@ describe('AddPage', () => {
     expect(p.replyLink).toHaveBeenCalledTimes(1);
   });
 
+  it('a new machine that is not verified: it is named, with Verify', async () => {
+    const lock = fakeLock({ state: 'open', ...known({ [NEW]: at('key', false) }) });
+    renderSignedIn(<NewLocked machineId={NEW} />, {
+      api: { machines: async () => ({ machines: [machine(NEW, 'build-box')] }) },
+      lem: { lock },
+    });
+    expect(await screen.findByRole('button', { name: 'Verify build-box' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('Not verified');
+  });
+
   it('nothing is said of Lock before it is read, and nothing but that where it cannot be', async () => {
     const lock = fakeLock({ state: 'off', kept: 'loading' });
     renderSignedIn(<NewLocked machineId={NEW} />, {

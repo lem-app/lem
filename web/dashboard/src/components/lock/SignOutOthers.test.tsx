@@ -11,6 +11,7 @@ import { fakeLock } from '@/test-lock';
 import { ALPHA, armedPage, at, BETA, button, flush, known, press } from '@/test-lock-screens';
 import { list, renderSignedIn } from '@/test-utils';
 import { SignOutOthersDialog } from './SignOutOthers';
+import { VERIFY_FIRST } from './VerifyMachine';
 
 // Pressed as it comes on screen.
 async function early(name: string): Promise<void> {
@@ -115,6 +116,15 @@ it('what this browser keeps can no longer be read: nobody is called locked out',
   await flush();
   act(() => lock.show({ kept: 'unreadable', state: 'off', passkeys: [], machines: new Map() }));
   expect(title()).toBe('Lock could not be checked');
+});
+
+it('refused for want of a verified machine: it is named, with Verify, and no sign-in ends', async () => {
+  const { order } = await open('no-machine', known({ m_a: at('key', false), m_b: at('locked', false) }));
+  await press('Sign out others');
+  await flush();
+  expect(screen.getByRole('alert').textContent).toBe(VERIFY_FIRST);
+  expect(button('Verify alpha')).toBeTruthy();
+  expect(order).toEqual(['{"signOut":true}']);
 });
 
 it('a press before the button is armed signs nothing', async () => {

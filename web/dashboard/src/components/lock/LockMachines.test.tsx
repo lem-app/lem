@@ -15,7 +15,8 @@ import {
 import { fakeLock } from '@/test-lock';
 import { at, button, flush, known, showLocked } from '@/test-lock-screens';
 import { machine } from '@/test-utils';
-import { actionOf, LockMachines, WRONG_CODE } from './LockMachines';
+import { actionOf, LockMachines } from './LockMachines';
+import { WRONG_CODE } from './VerifyMachine';
 
 afterEach(cleanup);
 
@@ -56,7 +57,7 @@ describe('machines and Lock', () => {
   it.each(ALL)('%s: its own words, called locked only when it is, and at most one action', async (stands) => {
     await draw({ m_a: at(stands) });
     const li = row('alpha');
-    expect(within(li).getByText(stands === 'key' ? 'Not checked' : STANDING_TEXT[stands])).toBeTruthy();
+    expect(within(li).getByText(STANDING_TEXT[stands])).toBeTruthy();
     expect(li.textContent?.includes('Locked')).toBe(stands === 'locked' || stands === 'other');
     expect(within(li).queryAllByRole('button').length).toBeLessThanOrEqual(1);
   });
@@ -95,10 +96,11 @@ describe('machines and Lock', () => {
     expect(button('Lock alpha')).toBeTruthy();
   });
 
-  it('one that answers under another key is not checked, never silent or dated', async () => {
+  it('one that answers under another key is not verified, never silent or dated', async () => {
     await draw({ m_a: at('key', false) });
-    expect(row('alpha').textContent).toContain('Not checked');
+    expect(row('alpha').textContent).toContain('Not verified');
     expect(row('alpha').textContent).not.toMatch(/Did not answer|Before/);
+    expect(row('alpha').textContent).toContain('Run lem lock status on it');
     expect(button('Verify alpha')).toBeTruthy();
   });
 

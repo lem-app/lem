@@ -23,6 +23,7 @@ import { createdPasskey } from '@/lock/passkey';
 import type { Passkey } from '@/lock/statements';
 import { OUTCOME_TEXT, useAttempt } from './attempt';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
+import { Failed, Unverified, useUnverified, VERIFY_FIRST } from './VerifyMachine';
 import { passkeyName } from './passkey-name';
 
 const MOST = 8;
@@ -44,7 +45,8 @@ function signalUnknown(rpId: string, credentialId: Uint8Array): void {
 
 type Step =
   | { s: 'checking' }
-  | { s: 'stopped'; why: string }
+  // silent: no machine this browser believes has answered.
+  | { s: 'stopped'; why: string; silent?: true }
   | { s: 'ready' }
   // The passkey is made, and none of the present ones has signed for it.
   | { s: 'made' }
@@ -65,7 +67,8 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
   const active = useActive();
   const [step, setStep] = useState<Step>({ s: 'checking' });
   const [note, setNote] = useState<string | null>(null);
-  const { busy, failed, run } = useAttempt();
+  const unverified = useUnverified();
+  const { busy, failed, outcome, run } = useAttempt();
   const machines = useRef(active);
   machines.current = active;
 
@@ -82,16 +85,26 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
     lock.look(machines.current).then(
       (found) => {
         // Only a machine that answered just now says that the list is not old.
-        if (found !== 'locked') return show({ s: 'stopped', why: OUTCOME_TEXT['no-machine'] });
+        if (found !== 'locked') return show({ s: 'stopped', why: OUTCOME_TEXT['no-machine'], silent: true });
         const n = lock.view.passkeys.filter((p) => p.state === 'in').length;
         show(n >= MOST ? { s: 'stopped', why: ADD_TEXT.full } : { s: 'ready' });
       },
-      () => show({ s: 'stopped', why: OUTCOME_TEXT['no-machine'] }),
+      () => show({ s: 'stopped', why: OUTCOME_TEXT['no-machine'], silent: true }),
     );
     return () => {
       live = false;
     };
   }, [checking, lock]);
+
+  // One of them was verified, so there may be an answer now. By the view: it changes before the dialog that
+  // did it has heard so, and takes that dialog off the screen.
+  const silent = step.s === 'stopped' && step.silent === true;
+  const count = unverified.length;
+  const were = useRef(count);
+  useEffect(() => {
+    if (silent && count < were.current) setStep({ s: 'checking' });
+    were.current = count;
+  }, [silent, count]);
 
   const made = useRef<Made | null>(null);
   const asking = useRef(false);
@@ -159,7 +172,7 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
     const isIn = view.passkeys.some((p) => p.state === 'in' && id !== undefined && same(p.credentialId, id));
     return <Signed is={isIn ? 'in' : view.lost === 'add' ? 'lost' : 'waiting'} close={close} />;
   }
-  const trouble = step.s === 'stopped' ? null : (note ?? failed);
+  const verify = silent && count > 0;
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogHeader>
@@ -173,12 +186,9 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
       <DialogBody>
         {step.s === 'checking' && <Busy>Asking your machines…</Busy>}
         {busy && <Busy>Waiting for your passkey…</Busy>}
-        {step.s === 'stopped' && <Alert variant="warning">{step.why}</Alert>}
-        {trouble !== null && (
-          <p role="alert" className="text-sm text-red-700">
-            {trouble}
-          </p>
-        )}
+        {step.s === 'stopped' && <Alert variant="warning">{verify ? VERIFY_FIRST : step.why}</Alert>}
+        {verify && <Unverified rows={unverified} />}
+        {step.s !== 'stopped' && <Failed failed={note ?? failed} outcome={outcome} />}
       </DialogBody>
       <DialogFooter>
         <Button variant="outline" onClick={close}>

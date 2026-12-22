@@ -5,26 +5,19 @@
 // on the account's list are the control plane's.
 
 import { CircleNotchIcon, HardDrivesIcon } from '@phosphor-icons/react';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { useLem, useLock } from '@/app-context';
-import { CommandBox } from '@/components/brand';
 import { Text } from '@/components/sharing/bits';
 import { Button } from '@/components/ui/button';
-import { Card, Input, Label } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogBody,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Card } from '@/components/ui/card';
+import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { LockView } from '@/lock/keeper';
 import { failure } from './attempt';
 import { useListed, useLockRows } from './MachineNames';
 import { Names } from './Names';
 import { standingText, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
+import { VerifyDialog } from './VerifyMachine';
 
 type Act = 'lock' | 'verify' | 'unlock' | 'forget';
 const LABEL: Record<Act, string> = { lock: 'Lock', verify: 'Verify', unlock: 'Unlock', forget: 'Forget' };
@@ -70,6 +63,8 @@ export function noteOf(view: LockView, id: string): string | null {
     case 'fork':
     case 'unreadable':
       return 'Run lem unlock on it. Any browser signed in as you can open it then, until you remove it and add it again.';
+    case 'key':
+      return 'Run lem lock status on it, then verify its machine key.';
     case 'unwritable':
       return 'Its disk is full or failing.';
     default:
@@ -169,84 +164,5 @@ function Row({
         </Button>
       )}
     </li>
-  );
-}
-
-export const WRONG_CODE = 'That is not the code of this machine. If you typed it right, do not go on.';
-
-// The page never says which code it expects: shown here, it would be copied rather than compared.
-function VerifyDialog({ row, close }: { row: LockRow; close: () => void }) {
-  const { lock } = useLem();
-  const id = useId();
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (busy || code.trim() === '') return;
-    setBusy(true);
-    setFailed(null);
-    let why: string | null;
-    try {
-      why = (await lock.trust(row.id, code)) ? null : WRONG_CODE;
-    } catch (x) {
-      why = failure(x);
-    }
-    if (!live.current) return;
-    if (why === null) return close();
-    setBusy(false);
-    setFailed(why);
-  };
-  return (
-    <Dialog open size="sm" onOpenChange={(o) => !o && close()}>
-      <form className="contents" onSubmit={(e) => void submit(e)}>
-        <DialogHeader>
-          <DialogTitle>Verify machine</DialogTitle>
-          <DialogDescription>Run this on the machine, then enter its machine key.</DialogDescription>
-        </DialogHeader>
-        <DialogBody className="gap-4">
-          <Names rows={[['Machine', row.name]]} />
-          <CommandBox command="lem lock status" />
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={id}>Machine key</Label>
-            <Input
-              id={id}
-              value={code}
-              className="font-mono"
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              data-autofocus
-              aria-invalid={failed !== null}
-              onChange={(e) => {
-                setCode(e.target.value);
-                setFailed(null);
-              }}
-            />
-          </div>
-          {failed !== null && (
-            <p role="alert" className="text-sm text-red-700">
-              {failed}
-            </p>
-          )}
-        </DialogBody>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy || code.trim() === ''}>
-            {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
-            Verify
-          </Button>
-        </DialogFooter>
-      </form>
-    </Dialog>
   );
 }

@@ -7,6 +7,7 @@ import { stepUpUrl } from '@/api/client';
 import { useLem, useLock } from '@/app-context';
 import { CommandBox, Dot } from '@/components/brand';
 import { UnlockCard } from '@/components/lock/UnlockCard';
+import { Unverified, useUnverified } from '@/components/lock/VerifyMachine';
 import { Button } from '@/components/ui/button';
 import { Alert, Skeleton } from '@/components/ui/card';
 import {
@@ -21,7 +22,7 @@ import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
-import { unheard, untold, UNTOLD } from '@/components/lock/standing';
+import { untold, UNTOLD } from '@/components/lock/standing';
 import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
 
@@ -243,6 +244,7 @@ export const NEW_TEXT = {
 export function NewLocked({ machineId }: { machineId: string }) {
   const { lock } = useLem();
   const view = useLock();
+  const unverified = useUnverified();
   const [slow, setSlow] = useState(false);
   const on = view.state !== 'off' && !untold(view);
   const m = view.machines.get(machineId);
@@ -263,15 +265,10 @@ export function NewLocked({ machineId }: { machineId: string }) {
     };
   }, [lock, machineId, on, answered]);
   if (!on && view.kept !== 'unreadable') return null;
+  if (on && m?.stands === 'key') return <Unverified rows={unverified.filter((r) => r.id === machineId)} />;
   return (
     <p role="status" data-testid="new-locked" className="text-sm text-muted-foreground">
-      {!on
-        ? UNTOLD
-        : answered
-          ? (unheard(m) ?? STANDING_TEXT[m.stands])
-          : slow
-            ? NEW_TEXT.slow
-            : NEW_TEXT.waiting}
+      {!on ? UNTOLD : answered ? STANDING_TEXT[m.stands] : slow ? NEW_TEXT.slow : NEW_TEXT.waiting}
     </p>
   );
 }

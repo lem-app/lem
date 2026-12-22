@@ -8,6 +8,7 @@ import { dismissed, FakeAuthenticator, fakeLock, type FakeLock } from '@/test-lo
 import { armedPage, at, button, count, flush, known, press, showLocked } from '@/test-lock-screens';
 import { machine } from '@/test-utils';
 import { ADD_TEXT } from './AddPasskey';
+import { VERIFY_FIRST } from './VerifyMachine';
 import { PasskeyList } from './PasskeyList';
 
 const DAY = Date.UTC(2026, 10, 28, 12) / 1000;
@@ -177,6 +178,21 @@ describe('removing one', () => {
     expect(screen.getByRole('heading', { name: 'Lock could not be checked' })).toBeTruthy();
   });
 
+  it('refused for want of a verified machine: it is named, and its way out goes with the words', async () => {
+    const lock = await draw({ ...two, ...known({ m_a: at('key', false) }) });
+    lock.answer('change', async () => 'no-machine');
+    await openRemove();
+    await press('Remove passkey');
+    expect(screen.getByRole('alert').textContent).toBe(VERIFY_FIRST);
+    expect(names('Not verified')).toEqual(['alphaVerify']);
+    act(() => lock.show(known({ m_a: at('locked') })));
+    expect(screen.queryByRole('alert')).toBeNull();
+    // Nobody to verify: the plain words.
+    act(() => lock.show(known({ m_a: at('locked', false) })));
+    await press('Remove passkey');
+    expect(screen.getByRole('alert').textContent).toMatch(/^No answer from any/);
+  });
+
   it('a press before the button is armed signs nothing', async () => {
     const lock = await draw(two);
     await openRemove();
@@ -325,6 +341,25 @@ describe('adding one', () => {
       expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
     },
   );
+
+  it('only a machine that is not verified answers: the refusal names it, and verifying it there goes on', async () => {
+    const keyed = known({ m_a: at('key', false), m_b: at('locked', false) });
+    const lock = await openAdd(keyed, 'silent');
+    expect(screen.getByText(VERIFY_FIRST)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('No answer from any');
+    expect(names('Not verified')).toEqual(['alphaVerify']);
+    lock.answer('trust', async () => {
+      lock.show(known({ m_a: at('locked'), m_b: at('locked', false) }));
+      return true;
+    });
+    lock.answer('look', async () => 'locked');
+    await act(async () => button('Verify alpha').click());
+    fireEvent.change(screen.getByLabelText('Machine key'), { target: { value: 'ABCD' } });
+    await act(async () => void fireEvent.submit(screen.getByLabelText('Machine key')));
+    await flush();
+    expect(lock.calls.find((c) => c.what === 'trust')?.args).toEqual(['m_a', 'ABCD']);
+    expect(button('Create passkey')).toBeTruthy();
+  });
 
   it('there are eight: no passkey is offered', async () => {
     await openAdd({ passkeys: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => key(n)) });

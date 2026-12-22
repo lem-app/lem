@@ -11,6 +11,7 @@ import type { MeResponse } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
 import { ASK_MS } from '@/lock/ask';
 import { createdPasskey } from '@/lock/passkey';
+import { humanFingerprint } from '@lem/runtime/lem-protocol.js';
 import {
   FakeAuthenticator,
   FakeControlPlane,
@@ -25,6 +26,7 @@ import { LockMachines } from './LockMachines';
 import { NEW_TEXT, NewLocked } from '@/components/dialogs/AddMachineDialog';
 import { PasskeyList } from './PasskeyList';
 import { SignOutOthersDialog } from './SignOutOthers';
+import { VERIFY_FIRST } from './VerifyMachine';
 
 const NOW = 1_800_000_000;
 const clock = () => NOW;
@@ -158,4 +160,42 @@ it('a machine that starts late is asked again, and Locked is said only once it h
   expect(said()).toBe(NEW_TEXT.waiting);
   if (beta !== undefined) cp.machines.set('m_b', beta);
   await waitFor(() => expect(said()).toBe('Locked'), { timeout: 12_000 });
+}, 30_000);
+
+// Only machines that answer under keys this browser does not believe.
+async function strangers() {
+  const w = await world();
+  w.cp.machines.delete('m_b');
+  const alpha = await LockedMachine.make('m_a');
+  w.cp.machines.set('m_a', alpha);
+  return { ...w, alpha };
+}
+
+it('no passkey can be added while no machine is verified: verifying it in the refusal is the way on', async () => {
+  const { lock, alpha } = await strangers();
+  draw(lock);
+  await act(async () => (await screen.findByRole('button', { name: 'Add passkey' })).click());
+  expect(await screen.findByText(VERIFY_FIRST, undefined, { timeout: 8000 })).toBeTruthy();
+  const refusal = screen.getByRole('dialog', { name: 'Add passkey' });
+  await act(async () => within(refusal).getByRole('button', { name: 'Verify alpha' }).click());
+  const code = await humanFingerprint(alpha.machineKey);
+  fireEvent.change(screen.getByLabelText('Machine key'), { target: { value: code } });
+  await act(async () => void fireEvent.submit(screen.getByLabelText('Machine key')));
+  await waitFor(() => expect(lock.view.machines.get('m_a')?.stands).not.toBe('key'), { timeout: 8000 });
+  await waitFor(() => expect(screen.queryByText(VERIFY_FIRST)).toBeNull(), { timeout: 8000 });
+}, 30_000);
+
+it('a machine that is not verified does not keep another from being added', async () => {
+  const { cp, lock } = await strangers();
+  await lock.look(BOTH);
+  expect(lock.view.machines.get('m_a')?.stands).toBe('key');
+  const enrol = lock.forNew();
+  expect(enrol).not.toBeNull();
+  const fresh = await LockedMachine.make('m_c');
+  fresh.state = 'joining';
+  fresh.waits = enrol === null ? null : { lockId: enrol.id, head: enrol.head };
+  cp.machines.set('m_c', fresh);
+  await lock.added('m_c', fresh.machineKey, 1);
+  await lock.taken('m_c');
+  expect(lock.view.machines.get('m_c')).toMatchObject({ stands: 'locked', reached: true });
 }, 30_000);

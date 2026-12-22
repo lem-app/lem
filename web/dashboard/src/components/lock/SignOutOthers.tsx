@@ -25,6 +25,7 @@ import { useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { untold, UNTOLD } from './standing';
+import { Failed } from './VerifyMachine';
 import { ENDS_TEXT } from './RemovePasskey';
 
 type Accounts = 'ending' | 'ended' | 'failed' | 'stale';
@@ -38,7 +39,7 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
   const active = useActive();
   const ids = useMemo(() => active.map((m) => m.machine_id), [active]);
   const keep = useKeepShares();
-  const { busy, failed, run } = useAttempt();
+  const { busy, failed, outcome, run } = useAttempt();
   // Null until the Change is signed.
   const [accounts, setAccounts] = useState<Accounts | null>(null);
   const signed = accounts !== null;
@@ -121,9 +122,10 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
         {!signIn && <KeepShares machineIds={ids} {...keep.props} />}
         {busy && <Busy>Waiting for your passkey…</Busy>}
         {accounts === 'ending' && <Busy>Ending their sign-ins…</Busy>}
-        {(failed !== null || accounts === 'failed' || accounts === 'stale') && (
+        <Failed failed={failed} outcome={outcome} />
+        {(accounts === 'failed' || accounts === 'stale') && (
           <p role="alert" className="text-sm text-red-700">
-            {failed ?? 'The other browsers are still signed in to your account.'}
+            The other browsers are still signed in to your account.
           </p>
         )}
       </DialogBody>
