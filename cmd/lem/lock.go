@@ -87,7 +87,7 @@ func passkeyLine(p lock.Passkey) string {
 	return p.Name() + ", added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
 }
 
-const backUnderLock = "To get this machine back under Lock, remove it from your account and add it again from a browser that has Lock."
+const backUnderLock = "To put this machine back under the same Lock, remove it from your account and add it again from a browser that has Lock. If you have lost all your passkeys, run lem unlock on every machine, then turn Lock on again in Settings."
 
 // lockedHere is for the installer, which is about to set this machine's lock aside: a lock it cannot
 // read counts as one.
