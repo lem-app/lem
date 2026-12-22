@@ -18,11 +18,11 @@ test('an identity not on the allowlist gets the no-access page and no session, a
     const page = await context.newPage();
     await signInAttempt(page, who, provider);
     await expect(page.getByRole('heading', { name: 'No access yet' }), `${who} at ${provider} was not refused`).toBeVisible();
-    await expect(page.getByText('only admits accounts its operator has allowed')).toBeVisible();
+    await expect(page.getByText('admits only accounts its operator has allowed')).toBeVisible();
     await expect(page.getByText(/invite/i)).toHaveCount(0);
     expect(await sessionCookie(context), `${who} at ${provider} got a session cookie`).toBe('');
     expect((await page.request.get(`${D}/v1/me`)).status(), `${who} at ${provider} is signed in`).toBe(401);
-    await page.getByRole('link', { name: 'Back to the sign-in page' }).click();
+    await page.getByRole('link', { name: 'Back to sign in' }).click();
     await expect(page.getByRole('link', { name: PROVIDERS.idp })).toBeVisible();
     await context.close();
   }
