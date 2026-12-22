@@ -1258,19 +1258,22 @@ export class LockKeeper implements Lock {
       await this.loaded;
       if (this.over) return;
       this.away(up);
-      const wanted = this.wanted.filter((id) => up.has(id));
       const due = (id: string) => !were.has(id) || this.now() - (this.asked.get(id) ?? 0) >= AGAIN_S;
-      await this.send(wanted.filter(due));
+      await this.send(this.wanted(up).filter(due));
     };
     run().catch(() => {});
   }
 
-  // Machines that have not signed for everything this browser holds signed; or all, while a person may
-  // press Unlock and none has answered yet.
-  private get wanted(): string[] {
-    const ids = [...this.known.keys()];
-    if (this.pending !== null || (this.on && !this.live && !this.checked)) return ids;
-    return this.chain === null ? [] : ids.filter((id) => this.stands(id) === 'behind');
+  // Of the machines that are there: those that have not signed for everything this browser holds signed,
+  // those it has heard nothing from since Lock is on, such as one that was off at the time; and all it
+  // knows while a Change is on its way, or while a person may press Unlock and none has answered yet.
+  private wanted(up: ReadonlySet<string>): string[] {
+    const all = this.pending !== null || (this.on && !this.live && !this.checked);
+    return [...up].filter((id) => {
+      if (all && this.known.has(id)) return true;
+      const stands = this.chain === null ? null : this.stands(id);
+      return stands === 'behind' || (this.on && stands === 'unknown');
+    });
   }
 
   forNew(): { id: Uint8Array; head: Uint8Array } | null {

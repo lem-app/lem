@@ -282,8 +282,9 @@ export interface Lock {
   look(machines: readonly MachineSummary[]): Promise<'none' | 'locked' | 'silent'>;
   // The page's machine list, each time it is read. While machines lack something this browser holds signed,
   // it is sent to those that are there, without a touch. While this browser is locked and none has
-  // answered, those that are there are asked, so that a press can go straight to the dialog. Otherwise
-  // nobody is asked anything: a screen that has to notice a change on a machine asks by look().
+  // answered, those that are there are asked, so that a press can go straight to the dialog. While Lock is
+  // on, so is a machine nothing was heard from yet: one this browser never met then stands 'key', for only
+  // its code can tell whose it is. Otherwise nobody is asked anything: a screen that has to notice a change on a machine asks by look().
   online(machines: readonly MachineSummary[]): void;
   // What a machine being added is told of the lock; null where none is known. Throws the 'unlock' stop
   // while this browser has not made sure that the lock is the owner's.

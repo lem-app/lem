@@ -122,6 +122,8 @@ describe('with Lock off', () => {
     expect(await lock.connection('mch_1', ask())).toBe('AA');
     expect(await lock.secret('mch_1', new Uint8Array(65))).toBe('AA');
     await lock.tend('mch_1');
+    lock.online(listed('mch_1'));
+    await new Promise((r) => setTimeout(r, 20));
     expect(lock.view).toMatchObject({ state: 'off', known: false, account: false });
     expect(cp.requests).toHaveLength(0);
     expect(touched).toEqual([]);
@@ -182,6 +184,33 @@ describe('turning Lock on', () => {
     expect(b.lock.view.machines.get('mch_1')?.stands).toBe('locked');
     expect(b.lock.view.machines.get('mch_2')?.stands).toBe('key');
     expect(await stop(b.lock.machine('mch_2', null))).toBe('key');
+  });
+
+  it('asks a machine that was off once it is there, and locks it only when its code was compared', async () => {
+    const { cp, machines } = await world('mch_1', 'mch_2');
+    const late = machines[1];
+    if (late === undefined) throw new Error('no machine');
+    const b = new Browser(cp);
+    const off = listed('mch_2').map((x) => ({ ...x, online: false }));
+    expect(
+      await b.lock.turnOn(new FakeAuthenticator(), 'Lem', [...listed('mch_1'), ...off], go),
+    ).toMatchObject({ notLocked: ['mch_2'] });
+    const all = listed('mch_1', 'mch_2');
+    const stands = () => b.lock.view.machines.get('mch_2')?.stands;
+    b.lock.online(all);
+    // Its key is only the control plane's word.
+    await vi.waitFor(() => expect(stands()).toBe('key'));
+    expect(await stop(b.lock.lockMachine('mch_2'))).toBe('key');
+    expect(late.state).toBe('off');
+    const asked = cp.requests.length;
+    now += 60;
+    b.lock.online(all);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cp.requests).toHaveLength(asked);
+    expect(await b.lock.trust('mch_2', await humanFingerprint(late.machineKey))).toBe(true);
+    expect(stands()).toBe('never');
+    await b.lock.lockMachine('mch_2');
+    expect(stands()).toBe('locked');
   });
 
   it('is off again at a machine that lost its lock, and never by the word of another key', async () => {
