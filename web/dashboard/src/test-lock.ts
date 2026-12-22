@@ -183,7 +183,7 @@ export class LockedMachine {
   sharesCut = false;
   /** Added with a lock, whose chain it still waits for. */
   waits: { lockId: Uint8Array; head: Uint8Array } | null = null;
-  /** lem unlock was run on it: it takes no lock again. */
+  /** lem lock off was run on it: it takes no lock again. */
   unlocked = false;
   /** A chain handed to it while it has no lock: nothing yet. */
   /** A lock it was handed and has not taken: in its memory only. */
@@ -253,7 +253,7 @@ export class LockedMachine {
   shown = (lock: string): Promise<Uint8Array | null> =>
     openBox('lem-lock-shown-v1', this.binding, this.box.priv, this.box.pub, decodeBase64Url(lock));
 
-  /** What lem unlock does. */
+  /** What lem lock off does. */
   unlock(): void {
     this.state = 'off';
     this.chain = null;

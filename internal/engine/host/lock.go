@@ -239,7 +239,7 @@ func (a *Engine) lockShares() []wire.LockShare {
 // owner finds out.
 func (a *Engine) logLockOn() {
 	if st := a.gate.Status(); st.On {
-		a.logf("lock: on, turned on with passkey %s; to take it off this machine: lem unlock", st.By)
+		a.logf("lock: on, turned on with passkey %s; to turn it off for this machine: lem lock off", st.By)
 	}
 }
 

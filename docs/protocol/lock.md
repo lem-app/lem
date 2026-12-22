@@ -369,7 +369,7 @@ signed first would need a second touch.
 | `browser_behind` | holds an earlier state: asks for the Changes                       |
 | `clock`          | and the machine disagree on the time                               |
 | `ask_again`      | sealed to a key from before: asks for the report, then tries again |
-| `unreadable`     | can do nothing: `lem unlock` on the machine                        |
+| `unreadable`     | can do nothing: `lem lock off` on the machine                        |
 | `unwritable`     | waits: the machine's disk is full or fails. It tries again         |
 
 ### Shares
@@ -471,10 +471,10 @@ removed. Its report says `joining`. Any browser of the owner's brings the chain:
 Lock does not read a reply that names a lock, and is not added.
 
 A joining machine that is handed a true branch of its lock that ends with Lock off stays shut, since
-that branch never reaches the head it waits for. The way out is `lem unlock`, and then to remove the
+that branch never reaches the head it waits for. The way out is `lem lock off`, and then to remove the
 machine and add it again.
 
-This is also the way back for a machine whose lock was taken off with `lem unlock`: that lock's ID does
+This is also the way back for a machine whose lock was taken off with `lem lock off`: that lock's ID does
 not start there again at anybody's word over the network, so the owner removes the machine and adds it
 again from a browser that has Lock. When a removed machine still has Lock on, or a lock that cannot
 be read, the installer says before it connects the machine again that Lock will be off unless a browser
@@ -504,7 +504,7 @@ control plane can turn Lock on there with a passkey of their own, and shut the o
 more than they can do already to a machine without Lock, and it is not asked about at the machine,
 where the owner who turns Lock on is usually not. It is shown there instead: the engine's log and
 `lem lock status` say when Lock came on, by the machine's own clock, and with which passkey, and
-`lem unlock` takes it off with no network.
+`lem lock off` takes it off with no network.
 
 A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
@@ -531,7 +531,7 @@ secret's epoch is written with the Change that calls for it, so a crash before t
 replaced is made good at the next start. When `lock-used.json` is lost the machine makes a new
 secret, which opens none of the operations sealed before.
 
-`lem lock status` reads the file and changes nothing. `lem unlock` asks at a terminal, takes Lock off
+`lem lock status` reads the file and changes nothing. `lem lock off` asks at a terminal, takes Lock off
 this machine alone and makes a new secret; its lock ID stays among those that never start again.
 `lem uninstall` leaves the files with the rest of the state, and `--purge-state` sets all of it
 aside. Once `lock.json` exists the installer goes back to no engine that cannot read it.
@@ -539,7 +539,7 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 ## What Lock does not do
 
 - It does not keep a control plane from turning it on at a machine where it is off, with a passkey
-  that is not the owner's. `lem unlock` at the machine undoes it.
+  that is not the owner's. `lem lock off` at the machine undoes it.
 - The page that asks for a touch is served by the control plane. A touch on a page that lies can
   sign any statement, turning Lock off included: the passkey's own prompt does not show what is
   signed.
@@ -555,7 +555,7 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - The control plane together with whoever holds a removed passkey can start the lock at an old head, or
   on a branch of it, at a machine that has Lock off. That lets nobody in whom the control plane could
   not let in there already, and the machine's report shows that it is behind or on a fork.
-- `lem unlock` does not keep it off: the control plane can turn Lock on again with another lock.
+- `lem lock off` does not keep it off: the control plane can turn Lock on again with another lock.
 - A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
   passkey from a machine until a browser that has the Change opens that machine.
 - An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in

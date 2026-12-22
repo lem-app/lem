@@ -332,7 +332,7 @@ func TestUnlockBeatsAChainOnOffer(t *testing.T) {
 	if err := r.startAt(r.l, r.second); !errors.Is(err, ErrEnded) {
 		t.Errorf("the old lock started: %v", err)
 	}
-	r.stillOff("after lem unlock")
+	r.stillOff("after lem lock off")
 }
 
 // Only a machine with Lock off keeps a chain on offer: once it has one of its own, is waiting for one
@@ -357,7 +357,7 @@ func TestNoOfferBesideALock(t *testing.T) {
 				t.Errorf("a chain handed over: %q, want %q", got, c.want)
 			}
 			if err := Forget(r.dir); err != nil || !r.g.Off() {
-				t.Fatalf("lem unlock: %v", err)
+				t.Fatalf("lem lock off: %v", err)
 			}
 			r.want(r.startAt(r.l, r.second), MachineBehind, "a start once Lock is off")
 			r.stillOff("after it")

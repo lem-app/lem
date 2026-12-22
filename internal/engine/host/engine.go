@@ -149,7 +149,7 @@ func New(cfg Config) (*Engine, error) {
 		return nil, err
 	}
 	if err := g.Problem(); err != nil {
-		what := "until lem unlock is run on this machine"
+		what := "until lem lock off is run on this machine"
 		if gate.CodeOf(err) == gate.Unwritable {
 			what = "until the disk works again"
 		}
