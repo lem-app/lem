@@ -29,9 +29,6 @@ func (s *Setup) SessionTitle(pid int, id string) (title string, torn bool) {
 }
 
 func sessionTitle(config string, pid int, id string, user int) (title string, torn bool) {
-	if pid <= 0 || id == "" {
-		return "", false
-	}
 	path := filepath.Join(config, "sessions", strconv.Itoa(pid)+".json")
 	// Not through a link, and without waiting for whoever writes to a pipe.
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
@@ -59,7 +56,7 @@ func sessionTitle(config string, pid int, id string, user int) (title string, to
 		return s
 	}
 	var of int
-	if json.Unmarshal(m["pid"], &of) != nil || of != pid || text("sessionId") != id {
+	if json.Unmarshal(m["pid"], &of) != nil || of != pid || id == "" || text("sessionId") != id {
 		return "", false
 	}
 	// The folder's name and a number, until there is a title.

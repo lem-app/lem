@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -379,6 +380,10 @@ func TestSessionsEndWithTheirPermit(t *testing.T) {
 	}
 	if got, err := p.list(t); !errors.Is(err, agent.ErrClosed) {
 		t.Fatalf("its terminal ended: %+v, %v", got, err)
+	}
+	// Nor is any of them told of a change any more.
+	if n := reflect.ValueOf(e.m.agents).Elem().FieldByName("watchers").Len(); n != 0 {
+		t.Fatalf("%d still watch", n)
 	}
 }
 

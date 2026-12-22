@@ -216,17 +216,13 @@ func encodeSessions(rows []SessionRow) []byte {
 // listText cleans s as a page cleans a terminal's title: line ends and tabs are spaces, so that two
 // words stay two; what is no text, or would change how the rest reads, is left out.
 func listText(s string, most int) string {
-	// Enough for most bytes of what is left, without going through a text of any length.
-	if len(s) > 8*most {
-		s = s[:8*most]
-	}
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
 			return ' '
 		}
 		return r
 	}, s)
-	s = strings.Join(strings.Fields(wire.SanitizeText(s, 8*most)), " ")
+	s = strings.Join(strings.Fields(wire.SanitizeText(s, len(s))), " ")
 	return strings.TrimSpace(wire.SanitizeText(s, most))
 }
 

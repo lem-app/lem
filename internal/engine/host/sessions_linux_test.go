@@ -31,16 +31,23 @@ func TestSessionsStreamClosedByItsPage(t *testing.T) {
 	if _, err := unix.InotifyAddWatch(fd, file, unix.IN_OPEN); err != nil {
 		t.Fatal(err)
 	}
-	opened := func() bool {
-		n, _ := unix.Read(fd, make([]byte, 64<<10))
-		return n > 0
+	// opened is how many times it was within a time. The kernel tells of several at once as one
+	// until it is asked, so it is asked often: what is opened without end is many.
+	opened := func(within time.Duration) (n int) {
+		for end := time.Now().Add(within); ; time.Sleep(10 * time.Millisecond) {
+			if got, _ := unix.Read(fd, make([]byte, 64<<10)); got > 0 {
+				n++
+			}
+			if time.Now().After(end) {
+				return n
+			}
+		}
 	}
-	// Longer than the time between two lists with nothing told.
+	// Longer than the time between two lists with nothing told, and shorter than two of it.
 	const quiet = 5 * time.Second
 	say(`{"t":"event","event":{"kind":"state","status":"busy"}}`)
-	time.Sleep(quiet)
-	if opened() {
-		t.Fatal("read with no page there")
+	if n := opened(quiet); n != 0 {
+		t.Fatalf("read %d times with no page there", n)
 	}
 	b := h.establish(browserOpts{res: id})
 	for i, end := range map[uint32]func(stream uint32){
@@ -54,18 +61,14 @@ func TestSessionsStreamClosedByItsPage(t *testing.T) {
 		if l, ended := p.next(); ended != "" || len(l["sessions"].([]any)) != 1 {
 			t.Fatalf("%v, %q", l, ended)
 		}
-		opened()
-		time.Sleep(quiet)
-		if !opened() {
-			t.Fatal("not read again while a page reads")
+		if n := opened(quiet); n < 1 || n > 3 {
+			t.Fatalf("read %d times in %v with nothing told", n, quiet)
 		}
 		end(i)
-		time.Sleep(time.Second)
-		opened()
+		opened(time.Second)
 		say(`{"t":"event","event":{"kind":"state","status":"idle"}}`)
-		time.Sleep(quiet)
-		if opened() {
-			t.Fatalf("stream %d: still read once the page has gone", i)
+		if n := opened(quiet); n != 0 {
+			t.Fatalf("stream %d: read %d times once the page has gone", i, n)
 		}
 	}
 }
