@@ -294,15 +294,17 @@ export function Tiling({
       return `${t.key}:${f.x},${f.y},${f.w},${f.h}`;
     })
     .join('|');
+  // In full screen there is no header: the one that comes back after it is under the pointer anew.
+  const rowHeight = full !== null ? 0 : headDefault;
   // Heights left out: the on-screen keyboard changes them without moving a header, and must not
   // close an open menu.
   const headsAt = shownTiles
     .filter((t) => t.key !== '')
-    .map((t) => `${t.key}:${t.rect.x},${t.rect.y},${t.rect.w}`)
+    .map((t) => `${t.key}:${t.rect.x},${t.rect.y},${t.rect.w},${rowHeight}`)
     .join('|');
   const panesAt = shownTiles
     .filter((t) => t.key !== '')
-    .map((t) => `${t.key}:${t.rect.x},${t.rect.y},${t.rect.w},${t.rect.h}`)
+    .map((t) => `${t.key}:${t.rect.x},${t.rect.y},${t.rect.w},${t.rect.h},${rowHeight}`)
     .join('|');
   const [settling, setSettling] = useState(false);
   const [panesMoved, setPanesMoved] = useState(false);

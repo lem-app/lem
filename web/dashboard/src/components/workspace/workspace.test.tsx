@@ -472,7 +472,7 @@ describe("A line that comes under a pane's header", () => {
       act(() => resized.forEach((fn) => fn()));
       expect(settling()).toBe(true);
     };
-    return { accepted, line: () => screen.getByTestId('shared-line') };
+    return { ws, accepted, line: () => screen.getByTestId('shared-line') };
   }
 
   it("leaves the pane's open menu open", async () => {
@@ -489,5 +489,15 @@ describe("A line that comes under a pane's header", () => {
     expect(screen.getByTestId('pane-head').getAttribute('data-inert')).toBeNull();
     expect(line().closest('[data-inert]')).not.toBeNull();
     await waitFor(() => expect(line().closest('[data-inert]')).toBeNull());
+  });
+
+  it('a header back from full screen takes no press until the panes settle, though its pane is where it was', async () => {
+    const { ws } = await pane();
+    const inert = () => screen.getByTestId('pane-head').getAttribute('data-inert');
+    act(() => ws.maximize(ws.snapshot.tabs[0]?.id ?? ''));
+    expect(screen.queryByTestId('pane-head')).toBeNull();
+    act(() => ws.restore());
+    expect(inert()).toBe('true');
+    await waitFor(() => expect(inert()).toBeNull());
   });
 });
