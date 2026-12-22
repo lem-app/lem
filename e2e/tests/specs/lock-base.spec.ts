@@ -23,6 +23,7 @@ import {
   tab,
   typeIn,
   uniq,
+  unnamed,
 } from '../lib/lem.ts';
 import { damageLock, lockOf, lockStatus, unlockAt } from '../lib/lock.ts';
 import { Device } from '../lib/passkeys.ts';
@@ -267,7 +268,7 @@ test('a machine whose lock cannot be read lets no browser in, until lem unlock i
     await signIn(p);
     const from = log('b-engine.log').length;
     const since = () => log('b-engine.log').slice(from);
-    await open(p, t, { expectOpen: false });
+    await open(p, unnamed(t), { expectOpen: false });
     await expect
       .poll(since, { timeout: 60_000, message: 'the machine refused the browser' })
       .toMatch(/connection \S+: answer refused: lock: unreadable/);

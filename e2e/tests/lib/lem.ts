@@ -520,6 +520,12 @@ export function openButton(page: Page, r: Res) {
     .getByRole('button', { name: `${r.kind === 'terminal' ? 'Resume' : 'Open'} ${r.label}`, exact: true });
 }
 
+/** r as a browser shows it that the machine gives no names, such as a locked one. */
+export const unnamed = (r: Res): Res => ({
+  ...r,
+  label: `${r.kind === 'terminal' ? 'Terminal' : 'App'} · ${r.id.slice(-4).toLowerCase()}`,
+});
+
 /** Makes r's pane the one the user is in: only that one has controls. */
 export async function choosePane(page: Page, r: Res): Promise<void> {
   await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
