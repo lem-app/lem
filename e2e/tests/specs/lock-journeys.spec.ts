@@ -783,6 +783,10 @@ test.describe('the passkeys', () => {
     // Nor does the sign-in alone bring the tab back: it has lost its own leave.
     await own.goto(`${(await originOf(other.page, t)).replace(/^https:\/\/[ar]/, 'https://t')}/`);
     await own.getByRole('button', { name: 'Sign in', exact: true }).click();
+    // The page may ask whether to open it before it has read that this browser needs the passkey.
+    const confirm = own.getByTestId('own-tab-confirm').getByRole('button', { name: 'Open', exact: true });
+    await expect(confirm.or(unlockButton(own))).toBeVisible({ timeout: 45_000 });
+    if (await confirm.isVisible()) await confirm.click();
     await expect(unlockButton(own)).toBeVisible({ timeout: 45_000 });
     a.letNobodyIn();
     const touches = other.device.signed;
