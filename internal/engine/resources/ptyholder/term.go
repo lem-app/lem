@@ -45,8 +45,8 @@ type Limits struct {
 	// guests'. They are counted apart from the output that waits: a snapshot is never thrown
 	// away for what comes after it. The owner's and guests' are counted apart, and one that
 	// both hold is counted in both, so nothing a guest holds is ever the owner's to wait for.
-	// Each terminal's first may pass its bound, and so may the screen alone, up to twice it in
-	// all (see admit).
+	// Each terminal's first may pass its bound, and so may a few screens alone, up to twice it
+	// in all (see admit).
 	//
 	// So the most the holder holds of snapshots is 2*Snapshots of the owner's and
 	// 2*GuestSnapshots of guests', and, counted nowhere, what is being composed: no more than
@@ -227,13 +227,16 @@ type term struct {
 	subs  map[*sub]struct{}
 	// Output waiting for all subscribers and for the viewers among them.
 	queued, viewQueued int64
-	// The size of the last whole snapshot and of the last of the screen alone: what the next
-	// one of its kind is taken to need before it is made.
-	snapSize, screenSize int64
-	// Bytes of this terminal's whole snapshots that some subscriber of the owner's, and of a
+	// The size of the last whole snapshot: what the next one is taken to need before it is
+	// made. And that of the last of the screen alone, which says nothing of the screen once it
+	// has changed: the offset and size it was made at.
+	snapSize, screenSize   int64
+	screenAt               uint64
+	screenCols, screenRows uint16
+	// Bytes of this terminal's snapshots that some subscriber of the owner's, and of a
 	// guest's, is still to be sent (see admit), and the last one made while any subscriber
 	// has it.
-	shots [2]int64
+	shots [2]held
 	last  *shot
 	// For the owner's subscribers and for guests', apart: the soonest another snapshot may be
 	// made for them, and when one was last made for a viewer. What a guest makes the holder do
@@ -1017,12 +1020,16 @@ func (t *term) snapHead(n int, alone bool) []byte {
 	return jsonFrame(msgSnap, snapMsg{Cols: t.cols, Rows: t.rows, Offset: t.ground, Bytes: n, Title: t.title, Status: t.status, Held: alone})
 }
 
-// guess is what the next snapshot is taken to need: what the last of its kind took, with mu
-// held.
+// guess is what the next snapshot is taken to need, with mu held: what the last whole one took,
+// or the last of the screen alone while the screen is as it was. A screen that has changed is
+// made to know its size, no more often than any other (see mayCut).
 func (t *term) guess(screen bool) int64 {
 	size := t.snapSize
 	if screen {
-		size = t.screenSize
+		size = 0
+		if t.screenAt == t.total && t.screenCols == t.cols && t.screenRows == t.rows {
+			size = t.screenSize
+		}
 	}
 	return int64(len(t.snapHead(0, false))) + 16 + size + int64(t.total-max(t.ground, t.tailStart))
 }
@@ -1176,7 +1183,7 @@ func (t *term) cut(s *sub, last bool) bool {
 		sh.size += int64(len(f))
 	}
 	if text := sh.size - int64(len(sh.frames[0])) - int64(len(rest)); screenOnly {
-		t.screenSize = text
+		t.screenSize, t.screenAt, t.screenCols, t.screenRows = text, t.total, t.cols, t.rows
 	} else {
 		t.snapSize = text
 	}

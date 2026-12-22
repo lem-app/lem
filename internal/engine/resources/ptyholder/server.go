@@ -146,6 +146,17 @@ func (s *Server) reserve(n int64, view bool) bool {
 
 func (s *Server) notePeakOfTerm(n int64) { noteMax(&s.peakOfTerm, n) }
 
+// held is bytes of one terminal's snapshots on their way: of whole ones, and of the screen alone.
+type held struct{ wholes, screens int64 }
+
+func (h *held) add(n int64, screen bool) {
+	if screen {
+		h.screens += n
+	} else {
+		h.wholes += n
+	}
+}
+
 // admit counts n more bytes of terminal t's snapshots held by subscribers of class c, unless
 // that class's bound would be passed, with t.mu held. The owner's are counted against
 // Snapshots and guests' against GuestSnapshots, and a snapshot that both hold is counted in
@@ -157,8 +168,11 @@ func (s *Server) notePeakOfTerm(n int64) { noteMax(&s.peakOfTerm, n) }
 // is let through past the bound, up to twice it in all: one terminal's, however large, does
 // not keep another's waiting, and every terminal can be drawn. Past its first, a terminal has
 // at most half the bound, and all terminals together the bound. last is a terminal's last
-// snapshot, at its shell's exit, which is taken as its first. So is the screen alone (screen):
-// what is live waits for no history, whoever holds it.
+// snapshot, at its shell's exit, which is taken as its first.
+//
+// Beside that, a terminal's screens alone (screen) may pass the bound too, up to an eighth of
+// it a terminal: what is live waits for no history, and no crowd of one terminal's takes the
+// room of another's first. Within that eighth they leave the terminal its first whole one.
 func (s *Server) admit(t *term, c class, n int64, last, screen bool) bool {
 	s.snapMu.Lock()
 	defer s.snapMu.Unlock()
@@ -166,9 +180,7 @@ func (s *Server) admit(t *term, c class, n int64, last, screen bool) bool {
 		return false
 	}
 	s.snapAll[c] += n
-	if !screen {
-		t.shots[c] += n
-	}
+	t.shots[c].add(n, screen)
 	s.snapPeak = max(s.snapPeak, s.snapAll[owners]+s.snapAll[guests])
 	return true
 }
@@ -191,10 +203,11 @@ func (s *Server) fits(t *term, c class, n int64, last, screen bool) bool {
 		// The owner is never sent an exit in place of the screen.
 		return true
 	}
-	if last || screen || t.shots[c] == 0 {
+	held, part := t.shots[c], bound/8
+	if last || held.wholes == 0 && held.screens <= part || screen && held.screens+n <= part {
 		return all+n <= 2*bound
 	}
-	return all+n <= bound && t.shots[c]+n <= bound/2
+	return all+n <= bound && held.wholes+held.screens+n <= bound/2
 }
 
 // unadmit gives back n bytes of t's snapshots of class c, with t.mu held.
@@ -202,9 +215,7 @@ func (s *Server) unadmit(t *term, c class, n int64, screen bool) {
 	s.snapMu.Lock()
 	defer s.snapMu.Unlock()
 	s.snapAll[c] -= n
-	if !screen {
-		t.shots[c] -= n
-	}
+	t.shots[c].add(-n, screen)
 }
 
 func (s *Server) logf(format string, args ...any) {

@@ -156,7 +156,17 @@ func TestThoseThatShareASnapshotAreAllKept(t *testing.T) {
 // never take the owner's room or the owner's a guest's, and all of it is given back once.
 func TestScreensPastTheBoundStayWithinTwiceIt(t *testing.T) {
 	lim := Limits{Snapshots: 2 << 20, GuestSnapshots: 2 << 20, ViewerSnapshotGap: time.Millisecond}
-	h, id, ty, f := painted(t, lim)
+	h := realHolder(t, func(tc *testConfig) { tc.Limits = lim })
+	type terminal struct {
+		id string
+		ty *Typist
+		f  *follower
+	}
+	var all []terminal
+	for range 12 {
+		id, ty, f := h.painted(120, 60)
+		all = append(all, terminal{id, ty, f})
+	}
 	peak := func() int64 {
 		st, err := h.c.Stats(ctx(t))
 		if err != nil {
@@ -165,47 +175,87 @@ func TestScreensPastTheBoundStayWithinTwiceIt(t *testing.T) {
 		return st.SnapshotsPeak
 	}
 	var conns []net.Conn
-	// Each is given its own, where there is room, before the terminal moves on.
+	// Each is given its own, where there is room, before its terminal moves on.
 	crowd := func(attach func(t *testing.T, sock, role, id string) net.Conn) (held int64) {
 		before := snapshotsHeld(t, h)
-		for i := range 10 {
-			c := attach(t, h.cfg.Socket, roleView, id)
-			firstFrame(t, c, time.Second)
-			conns = append(conns, c)
-			run(t, ty, f, fmt.Sprintf("echo on$((%d))on", i), fmt.Sprintf("on%don", i))
+		for i := range 4 {
+			for _, o := range all {
+				c := attach(t, h.cfg.Socket, roleView, o.id)
+				firstFrame(t, c, 300*time.Millisecond)
+				conns = append(conns, c)
+				run(t, o.ty, o.f, fmt.Sprintf("echo on$((%d))on", i), fmt.Sprintf("on%don", i))
+			}
 		}
 		return snapshotsHeld(t, h) - before
 	}
 	owners := crowd(hello)
-	t.Logf("10 stalled of the owner's hold %d, bound %d", owners, lim.Snapshots)
+	t.Logf("48 stalled of the owner's hold %d, bound %d", owners, lim.Snapshots)
 	if owners <= lim.Snapshots || peak() > 2*lim.Snapshots {
 		t.Errorf("the owner's held %d, at most %d: past the bound %d, and never past twice it, is what was to be seen", owners, peak(), lim.Snapshots)
 	}
 	guests := crowd(guestHello)
-	t.Logf("10 stalled guests hold %d, bound %d", guests, lim.GuestSnapshots)
-	if guests <= lim.GuestSnapshots || guests > 2*lim.GuestSnapshots || peak() > 2*lim.Snapshots+2*lim.GuestSnapshots {
+	t.Logf("48 stalled guests hold %d, bound %d", guests, lim.GuestSnapshots)
+	if guests <= lim.GuestSnapshots || peak() > 2*lim.Snapshots+2*lim.GuestSnapshots {
 		t.Errorf("guests held %d, all at most %d: the owner's took their room, or they passed twice their bound %d", guests, peak(), lim.GuestSnapshots)
 	}
 	for _, c := range conns {
 		_ = c.Close()
 	}
-	_ = ty.Close()
+	for _, o := range all {
+		_ = o.ty.Close()
+	}
 	waitFor(t, "every byte to be given back", func() bool { return snapshotsHeld(t, h) == 0 })
 }
 
-// painted is a holder with a terminal whose every cell has a colour of its own: its screen
-// alone is described in some hundreds of kilobytes, more than a connection takes unread.
-func painted(t *testing.T, lim Limits) (h *holderProc, id string, ty *Typist, f *follower) {
-	t.Helper()
-	h = realHolder(t, func(tc *testConfig) { tc.Limits = lim })
+// Attachments of one terminal take nothing, each of a snapshot of its own, as the terminal has
+// moved on between them. Another terminal is drawn at once all the same, at the size of the
+// first's: one terminal's crowd has no more of the room than its first and a part.
+func TestOneTerminalsCrowdKeepsNoOtherWaiting(t *testing.T) {
+	small := Limits{Snapshots: 2 << 20, GuestSnapshots: 2 << 20, ViewerSnapshotGap: time.Millisecond}
+	scant := small
+	scant.GuestSnapshots = 900 << 10
+	for _, c := range []struct {
+		name       string
+		attach     func(t *testing.T, sock, role, id string) net.Conn
+		n          int
+		lim        Limits
+		cols, rows uint16
+		wait       time.Duration
+	}{
+		{"the owner's", hello, 12, small, 300, 120, 500 * time.Millisecond},
+		{"guests'", guestHello, 12, small, 300, 120, 500 * time.Millisecond},
+		{"one guest's two", guestHello, 2, scant, 300, 120, 500 * time.Millisecond},
+		{"guests' at the holder's own limits", guestHello, 13, Limits{}, 600, 500, 2 * time.Second},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := realHolder(t, func(tc *testConfig) { tc.Limits = c.lim })
+			id, ty, f := h.painted(c.cols, c.rows)
+			other, _, _ := h.painted(c.cols, c.rows)
+			for i := range c.n {
+				firstFrame(t, c.attach(t, h.cfg.Socket, roleType, id), c.wait)
+				run(t, ty, f, fmt.Sprintf("echo on$((%d))on", i), fmt.Sprintf("on%don", i))
+			}
+			from := time.Now()
+			if !firstFrame(t, c.attach(t, h.cfg.Socket, roleType, other), 10*time.Second) {
+				t.Fatalf("the stalled of one terminal hold %d, and another terminal is not drawn", snapshotsHeld(t, h))
+			}
+			t.Logf("the stalled of one terminal hold %d; another is drawn after %v", snapshotsHeld(t, h), time.Since(from))
+		})
+	}
+}
+
+// painted is a terminal with no two cells of one colour side by side: its screen alone is
+// described in some 20 bytes a cell, more than a connection takes unread.
+func (h *holderProc) painted(cols, rows uint16) (id string, ty *Typist, f *follower) {
+	h.t.Helper()
 	id = termID()
-	if _, _, err := h.c.Create(ctx(t), id, "", 300, 120); err != nil {
-		t.Fatal(err)
+	if _, _, err := h.c.Create(ctx(h.t), id, "", cols, rows); err != nil {
+		h.t.Fatal(err)
 	}
 	ty, f = h.typist(id)
-	paint := h.script("paint.sh", `awk 'BEGIN { for (r = 0; r < 119; r++) { for (c = 0; c < 299; c++) printf "\033[38;2;%d;%d;%dm#", r, c % 256, (r * c) % 256; printf "\n" } }'`)
-	run(t, ty, f, paint+`; echo painted$((1))`, "painted1")
-	return h, id, ty, f
+	paint := h.script("paint.sh", `awk -v R="$1" -v C="$2" 'BEGIN { for (r = 1; r < R; r++) { for (c = 1; c < C; c++) printf "\033[38;2;%d;%d;%dm#", 100 + r % 9, 100 + c % 9, 100 + (r + c) % 9; printf "\n" } }'`)
+	run(h.t, ty, f, fmt.Sprintf("%s %d %d; echo painted$((1))", paint, rows, cols), "painted1")
+	return id, ty, f
 }
 
 func (h *holderProc) come(id string) *follower {
@@ -248,12 +298,21 @@ func TestAGuestsWholeSnapshotStandsInNoOwnersWay(t *testing.T) {
 // A screen on its way to one that takes nothing is no whole snapshot: the terminal's next whole
 // one is still its first, and passes the bound as that does.
 func TestAScreenOnItsWayTakesNoWholeOnesPlace(t *testing.T) {
-	h, id, ty, f := painted(t, Limits{Snapshots: 2 << 20, ViewerSnapshotGap: time.Millisecond})
+	h := realHolder(t, func(tc *testConfig) {
+		tc.Limits = Limits{Snapshots: 3 << 19, ViewerSnapshotGap: time.Millisecond}
+	})
+	id, ty, f := h.painted(80, 60)
+	h.settled(id, h.status(id).Output+flood(t, ty, 20000), f)
+	run(t, ty, f, "sh "+h.root+"/home/paint.sh 60 80; echo again$((1))", "again1")
+	waitFor(t, "the typist's history", f.owesNothing)
 	whole := hello(t, h.cfg.Socket, roleView, id)
 	if !firstFrame(t, whole, 10*time.Second) {
-		t.Fatal("no whole snapshot")
+		t.Fatal("no first snapshot")
 	}
 	held := snapshotsHeld(t, h)
+	if held <= 3<<18 {
+		t.Fatalf("a whole snapshot takes %d, no more than half the bound: the test shows nothing", held)
+	}
 	run(t, ty, f, `echo on$((1))`, "on1")
 	if !firstFrame(t, hello(t, h.cfg.Socket, roleView, id), 10*time.Second) || snapshotsHeld(t, h) <= held {
 		t.Fatal("no screen on its way beside it")
@@ -264,4 +323,92 @@ func TestAScreenOnItsWayTakesNoWholeOnesPlace(t *testing.T) {
 	late := h.come(id)
 	soonLive(t, h, id, late)
 	soon(t, "the typist that came to have its history", late.owesNothing)
+}
+
+// A screen large when it was last sent has since been cleared to a prompt: room is asked for at
+// the size it has now.
+func TestAClearedScreenNeedsLittleRoom(t *testing.T) {
+	h := realHolder(t, func(tc *testConfig) {
+		tc.Limits = Limits{Snapshots: 1 << 20, ViewerSnapshotGap: time.Millisecond}
+	})
+	id, ty, f := h.painted(300, 120)
+	other, _, _ := h.painted(300, 120)
+	if !firstFrame(t, hello(t, h.cfg.Socket, roleView, id), 10*time.Second) {
+		t.Fatal("no first snapshot")
+	}
+	run(t, ty, f, `echo on$((1))`, "on1")
+	// Refused, once its size is known: the terminal's last screen is a large one.
+	if firstFrame(t, hello(t, h.cfg.Socket, roleView, id), time.Second) {
+		t.Fatal("there was room for a painted screen: the test shows nothing")
+	}
+	if !firstFrame(t, hello(t, h.cfg.Socket, roleView, other), 10*time.Second) {
+		t.Fatal("another terminal was not drawn")
+	}
+	run(t, ty, f, `printf '\033[H\033[2J\033[3J'; echo clear$((1))`, "clear1")
+	soonLive(t, h, id, h.come(id))
+}
+
+// aloneScreen is a stand-in that can describe its screen without the scrollback.
+type aloneScreen struct{ *standIn }
+
+func (a aloneScreen) ComposedScreen() []byte { return []byte("a screen") }
+
+// What a snapshot took of its kind's room it gives back to that kind: when it is made, for the
+// guess it was let through at, and when its last subscriber has let go of it.
+func TestASnapshotGivesBackWhatItTook(t *testing.T) {
+	for _, screen := range []bool{true, false} {
+		tm, subs := lagTerm(Limits{}, false)
+		s := subs[0]
+		tm.scr = aloneScreen{newStandIn(80, 24)}
+		s.stale, s.synced = true, screen
+		tm.scrMu.Lock()
+		given := tm.cut(s, false)
+		tm.scrMu.Unlock()
+		if !given || s.shot == nil || s.shot.screen != screen {
+			t.Fatalf("screen %v: not given", screen)
+		}
+		var want held
+		want.add(s.shot.size, screen)
+		if got := tm.shots[owners]; got != want {
+			t.Errorf("screen %v: with it on its way the terminal holds %+v, not %+v", screen, got, want)
+		}
+		tm.mu.Lock()
+		s.letGo()
+		tm.mu.Unlock()
+		if got := tm.shots[owners]; got != (held{}) {
+			t.Errorf("screen %v: let go of, the terminal still holds %+v", screen, got)
+		}
+	}
+}
+
+// What a terminal may have, by what it and all terminals have already: its first passes the
+// bound of 800, and so do small screens, a hundred of them in all; the rest is as it always was.
+func TestWhatATerminalMayTakePastTheBound(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		has    held
+		others int64
+		n      int64
+		screen bool
+		want   bool
+	}{
+		{"a first whole one", held{}, 1000, 600, false, true},
+		{"a first screen, a large one", held{}, 1000, 600, true, true},
+		{"a first past twice the bound", held{}, 1000, 601, false, false},
+		{"a whole one beside small screens", held{screens: 100}, 900, 600, false, true},
+		{"a whole one beside a large screen", held{screens: 101}, 900, 200, false, false},
+		{"a small screen beside a whole one", held{wholes: 700}, 700, 100, true, true},
+		{"a small screen past twice the bound", held{wholes: 700}, 801, 100, true, false},
+		{"a large screen beside a whole one", held{wholes: 700}, 700, 101, true, false},
+		{"one small screen too many", held{wholes: 700, screens: 60}, 700, 41, true, false},
+		{"a second whole one within the bound", held{wholes: 200}, 400, 200, false, true},
+		{"a second whole one, past half the bound", held{wholes: 200, screens: 1}, 0, 200, false, false},
+	} {
+		tm, _ := lagTerm(Limits{Snapshots: 800})
+		tm.shots[owners] = c.has
+		tm.srv.snapAll[owners] = c.others + c.has.wholes + c.has.screens
+		if got := tm.srv.admit(tm, owners, c.n, false, c.screen); got != c.want {
+			t.Errorf("%s: let through %v", c.name, got)
+		}
+	}
 }
