@@ -603,31 +603,39 @@ UPDATE sessions SET issuer = (SELECT u.issuer FROM users u WHERE u.id = sessions
 ALTER TABLE login_attempts ADD COLUMN link_sid TEXT;
 `, "6d09453bcb39da79d4da11e1cbe88d1a7dc7d9c388146bb2f586123282e9d7e6"},
 	{20, "sealed documents, and a share's own name", `
--- Two documents per user that the user's browsers seal before they send them:
--- the names (names) and the layout (workspace). The control plane has no key to
--- either: it holds the bytes, their size and how often they were written.
+-- What a user's browsers seal before they send it: the names, and the layout
+-- (workspace), both under one key, which is wrapped once for each of the user's
+-- machines. The control plane has no key to any of it. key_id and generation
+-- are in the clear: they say which key, so that a document under another one,
+-- which nobody could open, is not stored.
+CREATE TABLE sealed_keys (
+	tenant_id  TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+	user_id    TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL CHECK (generation >= 1),
+	key_id     BLOB NOT NULL CHECK (length(key_id) = 16),
+	PRIMARY KEY (tenant_id, user_id)
+) STRICT;
 -- revision counts the writes; a write names the revision it read, and is stored
 -- only if that is still current.
 CREATE TABLE sealed_docs (
-	tenant_id  TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
-	user_id    TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	tenant_id  TEXT NOT NULL,
+	user_id    TEXT NOT NULL,
 	doc        TEXT NOT NULL CHECK (doc IN ('names', 'workspace')),
 	revision   INTEGER NOT NULL CHECK (revision >= 1),
-	sealed     BLOB NOT NULL CHECK (length(sealed) BETWEEN 1 AND 131072),
+	sealed     BLOB NOT NULL CHECK (length(sealed) IN (4096, 8192, 16384, 32768)
+		OR doc = 'names' AND length(sealed) IN (65536, 131072)),
 	updated_at INTEGER NOT NULL,
-	PRIMARY KEY (tenant_id, user_id, doc)
+	PRIMARY KEY (tenant_id, user_id, doc),
+	FOREIGN KEY (tenant_id, user_id) REFERENCES sealed_keys (tenant_id, user_id) ON DELETE CASCADE
 ) STRICT;
--- The key a document is sealed under, wrapped once for each of the user's
--- machines. Kept with its document, not once per user: a browser that stops
--- between writing the two never leaves one whose key nobody holds.
+-- A row each, not the set as it came, so that a removed machine's goes with it.
 CREATE TABLE sealed_wraps (
 	tenant_id  TEXT NOT NULL,
 	user_id    TEXT NOT NULL,
-	doc        TEXT NOT NULL,
 	machine_id TEXT NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
 	wrap       BLOB NOT NULL CHECK (length(wrap) BETWEEN 1 AND 256),
-	PRIMARY KEY (tenant_id, user_id, doc, machine_id),
-	FOREIGN KEY (tenant_id, user_id, doc) REFERENCES sealed_docs (tenant_id, user_id, doc) ON DELETE CASCADE
+	PRIMARY KEY (tenant_id, user_id, machine_id),
+	FOREIGN KEY (tenant_id, user_id) REFERENCES sealed_keys (tenant_id, user_id) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX sealed_wraps_machine ON sealed_wraps (machine_id);
 -- What the owner calls the terminal or app towards the people they share it
@@ -654,7 +662,7 @@ CREATE TRIGGER shares_ended_name AFTER UPDATE OF state ON shares
 BEGIN
 	UPDATE shares SET shared_name = NULL WHERE id = NEW.id;
 END;
-`, "932694df86ccf01fc4203d567a9a5281aea3d9c7e96d3a6c192d0d4327d5260f"},
+`, "69eef86eb1d1c637b8bcec3b453e03530d283df8dbce212707dc7539ab23bf5d"},
 }
 
 func checksum(m migration) []byte {

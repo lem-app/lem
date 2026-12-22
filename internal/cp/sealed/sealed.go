@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// Package sealed keeps each user's two documents that their browsers encrypt: the names and the
-// layout. The control plane has no key to them. It checks who asks, sizes and machine IDs, and never
-// what a document holds: only a browser can tell that one is damaged or forged.
+// Package sealed keeps the two documents each user's browsers encrypt, the names and the layout,
+// and the wraps of the key they are under. The control plane has no key to them. It checks who asks,
+// sizes, which key and which machines, and never what a document holds: only a browser can tell that
+// one is damaged or forged.
 package sealed
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"time"
@@ -19,24 +21,23 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The wire contract's caps: the largest document with the most and largest wraps fits the body.
+// The largest names, the largest layout and the most wraps fit one body, so that a new key can
+// always replace all of it at once.
 const (
-	MaxBody   = 240 << 10
-	MaxSealed = 128 << 10
-	MaxWrap   = 256
-	MaxWraps  = 128
+	MaxBody      = 240 << 10
+	MaxNames     = 128 << 10
+	MaxWorkspace = 32 << 10
+	MaxWraps     = 200
+	minDoc       = 4 << 10
 )
 
-// Per document, so that a layout being dragged about never holds up a rename. Only stored writes
-// count to the first: the browser that lost the race merges and writes again.
 const (
+	// Stored writes of each document apart, so that a layout being dragged about never holds up a
+	// rename. A browser that lost the race merges and writes again, which costs it none.
 	WritesPerMinute   = 60
-	AttemptsPerMinute = 4 * WritesPerMinute
-	// Both documents together: one read can be 240 KiB.
-	ReadsPerMinute = 240
+	AttemptsPerMinute = 240
+	ReadsPerMinute    = 240
 )
-
-var docs = map[string]bool{"names": true, "workspace": true}
 
 type Service struct {
 	db       *store.DB
@@ -51,114 +52,142 @@ func New(db *store.DB, now func() time.Time) *Service {
 		attempts: ratelimit.New(AttemptsPerMinute, time.Minute), reads: ratelimit.New(ReadsPerMinute, time.Minute)}
 }
 
-// The session's own, always: no request names whose document it wants.
-func keyOf(r *http.Request, p auth.Principal) (store.SealedKey, bool) {
-	doc := r.PathValue("doc")
-	return store.SealedKey{TenantID: p.Tenant.ID, UserID: p.User.ID, Doc: doc}, docs[doc]
+// The session's own, always: no request names whose documents it wants.
+func ownerOf(p auth.Principal) store.SealedOwner {
+	return store.SealedOwner{TenantID: p.Tenant.ID, UserID: p.User.ID}
 }
 
 func (s *Service) Get(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	k, ok := keyOf(r, p)
-	if !ok {
-		httpx.NotFound(w)
-		return
-	}
 	if !s.reads.Allow(p.User.ID, s.now()) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
-	doc, err := s.db.SealedDoc(r.Context(), k)
+	cur, err := s.db.Sealed(r.Context(), ownerOf(p))
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
-	httpx.Reply(w, r, http.StatusOK, "sealed_doc.response", view(k, doc))
+	httpx.Reply(w, r, http.StatusOK, "sealed.response", view(p.User.ID, cur))
 }
 
 func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	k, ok := keyOf(r, p)
-	if !ok {
-		httpx.NotFound(w)
-		return
-	}
-	limit := k.UserID + "/" + k.Doc
-	if !s.attempts.Allow(limit, s.now()) {
+	if !s.attempts.Allow(p.User.ID, s.now()) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
-	v, ok := httpx.DecodeLimit(w, r, "sealed_doc.put.request", MaxBody)
+	v, ok := httpx.DecodeLimit(w, r, "sealed.put.request", MaxBody)
 	if !ok {
 		return
 	}
-	req := v.(*wire.SealedDocPutRequest)
-	// A page left open as another user never writes over this user's document, nor reads it from a 409.
+	req := v.(*wire.SealedPutRequest)
+	// A page left open as another user never writes over this user's documents, nor reads them from a 409.
 	if req.UserID != p.User.ID {
 		httpx.Problem(w, "user_mismatch")
 		return
 	}
-	next, ok := bytesOf(req)
+	next, ok := read(req)
 	if !ok {
 		httpx.Problem(w, "bad_request")
 		return
 	}
-	// A peek, then a charge once stored: writes at once may overshoot together, which attempts bounds.
-	if s.writes.Exceeded(limit, s.now()) {
-		httpx.Problem(w, "rate_limited")
-		return
+	var limits []string
+	if next.Names != nil {
+		limits = append(limits, p.User.ID+"/names")
 	}
-	// The contract bounds revision to 2^53-1, so it fits an int64.
-	cur, stored, err := s.db.PutSealedDoc(r.Context(), k, int64(req.Revision), next, s.now())
+	if next.Workspace != nil {
+		limits = append(limits, p.User.ID+"/workspace")
+	}
+	// A peek, then a charge once stored: writes at once may overshoot together, which attempts bounds.
+	for _, l := range limits {
+		if s.writes.Exceeded(l, s.now()) {
+			httpx.Problem(w, "rate_limited")
+			return
+		}
+	}
+	cur, stored, err := s.db.PutSealed(r.Context(), ownerOf(p), next, s.now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		httpx.NotFound(w)
 	case err != nil:
 		httpx.Internal(w, r, err)
 	case stored:
-		s.writes.Add(limit, s.now())
-		httpx.Reply(w, r, http.StatusOK, "sealed_doc.put.response", wire.SealedDocPutResponse{Revision: uint64(cur.Revision)})
-	default:
-		conflict(w, r, view(k, cur))
-	}
-}
-
-func bytesOf(req *wire.SealedDocPutRequest) (store.SealedDoc, bool) {
-	var doc store.SealedDoc
-	var err error
-	if doc.Sealed, err = protocol.DecodeBase64URL(req.Sealed); err != nil || !within(doc.Sealed, MaxSealed) ||
-		len(req.Wraps) > MaxWraps {
-		return store.SealedDoc{}, false
-	}
-	seen := make(map[string]bool, len(req.Wraps))
-	for _, x := range req.Wraps {
-		b, err := protocol.DecodeBase64URL(x.Wrap)
-		if err != nil || !within(b, MaxWrap) || seen[x.MachineID] {
-			return store.SealedDoc{}, false
+		for _, l := range limits {
+			s.writes.Add(l, s.now())
 		}
-		seen[x.MachineID] = true
-		doc.Wraps = append(doc.Wraps, store.SealedWrap{MachineID: x.MachineID, Wrap: b})
+		var out wire.SealedPutResponse
+		if next.Names != nil {
+			out.NamesRevision = uint64(cur.Names.Revision)
+		}
+		if next.Workspace != nil {
+			out.WorkspaceRevision = uint64(cur.Workspace.Revision)
+		}
+		httpx.Reply(w, r, http.StatusOK, "sealed.put.response", out)
+	default:
+		conflict(w, r, view(p.User.ID, cur))
 	}
-	return doc, true
 }
 
-func within(b []byte, most int) bool { return len(b) >= 1 && len(b) <= most }
+// The write, if it is one: at least one document, the wraps with the names and only with them, and
+// everything in it under one key.
+func read(req *wire.SealedPutRequest) (store.Sealed, bool) {
+	var next store.Sealed
+	if req.Names == nil && req.Workspace == nil || (req.Names != nil) != (req.Wraps != "") {
+		return next, false
+	}
+	var ok bool
+	if req.Names != nil {
+		b, err := protocol.DecodeBase64URL(req.Wraps)
+		if err != nil {
+			return next, false
+		}
+		if next.Key, next.Wraps, ok = parseWraps(b); !ok {
+			return next, false
+		}
+		if next.Names, ok = document(req.Names, MaxNames); !ok || !bytes.HasPrefix(next.Names.Blob, next.Key.ID[:]) {
+			return next, false
+		}
+	}
+	if req.Workspace != nil {
+		if next.Workspace, ok = document(req.Workspace, MaxWorkspace); !ok ||
+			next.Names != nil && !bytes.HasPrefix(next.Workspace.Blob, next.Key.ID[:]) {
+			return next, false
+		}
+	}
+	return next, true
+}
 
-func view(k store.SealedKey, doc store.SealedDoc) wire.SealedDocResponse {
-	out := wire.SealedDocResponse{UserID: k.UserID, Doc: k.Doc, Revision: uint64(doc.Revision),
-		Sealed: protocol.EncodeBase64URL(doc.Sealed), Wraps: make([]wire.SealedWrap, 0, len(doc.Wraps))}
-	for _, x := range doc.Wraps {
-		out.Wraps = append(out.Wraps, wire.SealedWrap{MachineID: x.MachineID, Wrap: protocol.EncodeBase64URL(x.Wrap)})
+// Only the sizes a browser pads to: another would say more of what is inside.
+func document(d *wire.SealedDoc, most int) (*store.SealedDoc, bool) {
+	b, err := protocol.DecodeBase64URL(d.Sealed)
+	if err != nil || len(b) < minDoc || len(b) > most || len(b)&(len(b)-1) != 0 {
+		return nil, false
+	}
+	// The contract bounds a revision to 2^53-1, so it fits an int64.
+	return &store.SealedDoc{Revision: int64(d.Revision), Blob: b}, true
+}
+
+func view(user string, cur store.Sealed) wire.SealedResponse {
+	doc := func(d *store.SealedDoc) *wire.SealedDoc {
+		if d == nil {
+			return nil
+		}
+		return &wire.SealedDoc{Revision: uint64(d.Revision), Sealed: protocol.EncodeBase64URL(d.Blob)}
+	}
+	out := wire.SealedResponse{UserID: user, Names: doc(cur.Names), Workspace: doc(cur.Workspace)}
+	if cur.Names != nil {
+		out.Wraps = protocol.EncodeBase64URL(encodeWraps(cur.Key, cur.Wraps))
 	}
 	return out
 }
 
-func conflict(w http.ResponseWriter, r *http.Request, cur wire.SealedDocResponse) {
+func conflict(w http.ResponseWriter, r *http.Request, cur wire.SealedResponse) {
 	pr, err := wire.NewProblem("conflict")
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
-	b, err := wire.Encode(wire.ChanHTTP, wire.SealedDocConflict{Type: pr.Type, Title: pr.Title, Status: pr.Status,
-		Code: pr.Code, UserID: cur.UserID, Doc: cur.Doc, Revision: cur.Revision, Sealed: cur.Sealed, Wraps: cur.Wraps})
+	b, err := wire.Encode(wire.ChanHTTP, wire.SealedConflict{Type: pr.Type, Title: pr.Title, Status: pr.Status,
+		Code: pr.Code, UserID: cur.UserID, Names: cur.Names, Workspace: cur.Workspace, Wraps: cur.Wraps})
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return

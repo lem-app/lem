@@ -149,9 +149,9 @@ func TestMigration20UnderTheVersionBefore(t *testing.T) {
 	defer end.Close()
 	db := open(t, path)
 	now := time.Unix(100, 0)
-	k := store.SealedKey{TenantID: "t_1", UserID: "u_1", Doc: "names"}
-	if _, stored, err := db.PutSealedDoc(ctx, k, 0, sealedDoc("names", "m_0", "m_1"), now); err != nil || !stored {
-		t.Fatalf("a sealed document: stored=%v %v", stored, err)
+	o := store.SealedOwner{TenantID: "t_1", UserID: "u_1"}
+	if _, stored, err := db.PutSealed(ctx, o, namesWrite(0, keyN(1), "names", "m_0", "m_1"), now); err != nil || !stored {
+		t.Fatalf("sealed names: stored=%v %v", stored, err)
 	}
 
 	for n, to := range map[int]string{1: "cancelled", 2: "declined", 3: "revoked", 4: "revoked", 8: "revoked"} {
@@ -198,8 +198,8 @@ func TestMigration20UnderTheVersionBefore(t *testing.T) {
 	if s, err := db.ShareByID(ctx, shareN(20)); err != nil || s.State != store.ShareInvited || s.SharedName != "" {
 		t.Fatalf("an invitation by the version before: %+v %v", s, err)
 	}
-	if d, err := db.SealedDoc(ctx, k); err != nil || len(d.Wraps) != 1 || d.Wraps[0].MachineID != "m_1" {
-		t.Fatalf("the wraps after the version before removed m_0: %+v %v", d, err)
+	if d, err := db.Sealed(ctx, o); err != nil || len(d.Wraps) != 1 || d.Wraps[0].MachineID != "m_1" {
+		t.Fatalf("the wraps after the version before removed m_0: %s %v", show(d), err)
 	}
 	// Started again, it refuses the newer database rather than work on part of it.
 	if err := store.Migrate(ctx, old, store.Migrations()[:19]); err != store.ErrNewerSchema {

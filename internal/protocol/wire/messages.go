@@ -920,41 +920,40 @@ type WorkspaceConflict struct {
 	State    WorkspaceState `json:"state"`
 }
 
-// Sealed and every wrap are base64url of bytes only the user's browsers and machines can open.
-type SealedWrap struct {
-	MachineID string `json:"machine_id"`
-	Wrap      string `json:"wrap"`
-}
-
-type SealedDocResponse struct {
-	UserID   string       `json:"user_id"`
-	Doc      string       `json:"doc"`
-	Revision uint64       `json:"revision"`
-	Sealed   string       `json:"sealed,omitempty"`
-	Wraps    []SealedWrap `json:"wraps"`
-}
-
-type SealedDocPutRequest struct {
-	UserID   string       `json:"user_id"`
-	Revision uint64       `json:"revision"`
-	Sealed   string       `json:"sealed"`
-	Wraps    []SealedWrap `json:"wraps"`
-}
-
-type SealedDocPutResponse struct {
+// Sealed is base64url of bytes only the user's browsers can open.
+type SealedDoc struct {
 	Revision uint64 `json:"revision"`
+	Sealed   string `json:"sealed"`
 }
 
-type SealedDocConflict struct {
-	Type     string       `json:"type"`
-	Title    string       `json:"title"`
-	Status   int          `json:"status"`
-	Code     string       `json:"code"`
-	UserID   string       `json:"user_id"`
-	Doc      string       `json:"doc"`
-	Revision uint64       `json:"revision"`
-	Sealed   string       `json:"sealed,omitempty"`
-	Wraps    []SealedWrap `json:"wraps"`
+type SealedResponse struct {
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+}
+
+type SealedPutRequest struct {
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+}
+
+type SealedPutResponse struct {
+	NamesRevision     uint64 `json:"names_revision,omitempty"`
+	WorkspaceRevision uint64 `json:"workspace_revision,omitempty"`
+}
+
+type SealedConflict struct {
+	Type      string     `json:"type"`
+	Title     string     `json:"title"`
+	Status    int        `json:"status"`
+	Code      string     `json:"code"`
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
 }
 
 type MachineNotice struct {

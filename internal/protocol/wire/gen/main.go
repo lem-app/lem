@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -15,6 +16,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -864,16 +866,29 @@ func toGuest(s wire.ShareView) wire.ShareView {
 	return s
 }
 
-// Any bytes do: nothing on the way opens them.
-var sealedWraps = []wire.SealedWrap{
-	{MachineID: machineID, Wrap: b64(bytesOf("sealed wrap 1", 60))},
-	{MachineID: wsMachine2, Wrap: b64(bytesOf("sealed wrap 2", 60))},
+// Any bytes do past the shape: nothing on the way opens them.
+var sealedKeyID = bytesOf("account key id", 16)
+
+func sealedDoc(rev uint64, what string) *wire.SealedDoc {
+	b := binary.BigEndian.AppendUint32(slices.Clone(sealedKeyID), uint32(rev)+1)
+	return &wire.SealedDoc{Revision: rev, Sealed: b64(append(b, bytesOf(what, 4096-len(b))...))}
 }
 
-func sealedConflict(doc string, rev uint64, sealed string, wraps []wire.SealedWrap) wire.SealedDocConflict {
+func sealedWraps(machines ...string) string {
+	b := append(binary.BigEndian.AppendUint32(nil, 1), sealedKeyID...)
+	b = binary.BigEndian.AppendUint16(b, uint16(len(machines)))
+	for _, m := range machines {
+		b = append(binary.BigEndian.AppendUint16(append(b, 1), uint16(len(m))), m...)
+		b = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(b, 1), 1)
+		b = append(b, bytesOf("sealed wrap "+m, 60)...)
+	}
+	return b64(b)
+}
+
+func sealedConflict(names, workspace *wire.SealedDoc, wraps string) wire.SealedConflict {
 	p := mustProblem("conflict")
-	return wire.SealedDocConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, UserID: userID, Doc: doc,
-		Revision: rev, Sealed: sealed, Wraps: wraps}
+	return wire.SealedConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, UserID: userID,
+		Names: names, Workspace: workspace, Wraps: wraps}
 }
 
 func workspaceConflict(rev uint64, st wire.WorkspaceState) wire.WorkspaceConflict {
@@ -1503,18 +1518,19 @@ func examples() map[string][]example {
 		},
 		"http/workspace.put.response": {ex("ok", wire.WorkspacePutResponse{Revision: 8})},
 		"http/workspace.conflict":     {ex("ok", workspaceConflict(9, splitWorkspace)), ex("v2", workspaceConflict(9, v2(wsBase())))},
-		"http/sealed_doc.response": {
-			ex("none", wire.SealedDocResponse{UserID: userID, Doc: "names", Wraps: []wire.SealedWrap{}}),
-			ex("names", wire.SealedDocResponse{UserID: userID, Doc: "names", Revision: 3, Sealed: b64(bytesOf("sealed names", 200)), Wraps: sealedWraps}),
-			ex("workspace-no-machine", wire.SealedDocResponse{UserID: userID, Doc: "workspace", Revision: 9, Sealed: b64(bytesOf("sealed layout", 300)), Wraps: []wire.SealedWrap{}}),
+		"http/sealed.response": {
+			ex("none", wire.SealedResponse{UserID: userID}),
+			ex("both", wire.SealedResponse{UserID: userID, Names: sealedDoc(3, "names"), Workspace: sealedDoc(9, "layout"), Wraps: sealedWraps(machineID, wsMachine2)}),
+			ex("every-machine-removed", wire.SealedResponse{UserID: userID, Names: sealedDoc(4, "names"), Wraps: sealedWraps()}),
 		},
-		"http/sealed_doc.put.request": {
-			ex("first", wire.SealedDocPutRequest{UserID: userID, Revision: 0, Sealed: b64(bytesOf("sealed names", 200)), Wraps: sealedWraps}),
-			ex("one-byte", wire.SealedDocPutRequest{UserID: userID, Revision: 7, Sealed: "AA", Wraps: []wire.SealedWrap{}}),
+		"http/sealed.put.request": {
+			ex("first", wire.SealedPutRequest{UserID: userID, Names: sealedDoc(0, "names"), Workspace: sealedDoc(0, "layout"), Wraps: sealedWraps(machineID)}),
+			ex("names", wire.SealedPutRequest{UserID: userID, Names: sealedDoc(3, "names"), Wraps: sealedWraps(machineID, wsMachine2)}),
+			ex("workspace", wire.SealedPutRequest{UserID: userID, Workspace: sealedDoc(9, "layout")}),
 		},
-		"http/sealed_doc.put.response": {ex("ok", wire.SealedDocPutResponse{Revision: 1})},
-		"http/sealed_doc.conflict": {ex("ok", sealedConflict("names", 4, b64(bytesOf("sealed names", 200)), sealedWraps)),
-			ex("none", sealedConflict("workspace", 0, "", []wire.SealedWrap{}))},
+		"http/sealed.put.response": {ex("both", wire.SealedPutResponse{NamesRevision: 1, WorkspaceRevision: 1}), ex("workspace", wire.SealedPutResponse{WorkspaceRevision: 10})},
+		"http/sealed.conflict": {ex("ok", sealedConflict(sealedDoc(4, "names"), sealedDoc(9, "layout"), sealedWraps(machineID))),
+			ex("none", sealedConflict(nil, nil, ""))},
 		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
 		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
 		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},

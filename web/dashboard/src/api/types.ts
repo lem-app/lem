@@ -461,34 +461,29 @@ export interface WorkspaceConflict {
   state: WorkspaceState;
 }
 
-export type SealedDocName = 'names' | 'workspace';
-
-export interface SealedWrap {
-  machine_id: string;
-  wrap: string;
-}
-
-/** Revision 0 has no `sealed`: nothing is stored. */
-export interface SealedDocResponse {
-  user_id: string;
-  doc: SealedDocName;
-  revision: number;
-  sealed?: string;
-  wraps: SealedWrap[];
-}
-
-export interface SealedDocPutRequest {
-  user_id: string;
+/** base64url of bytes only the user's browsers can open. */
+export interface SealedDocument {
   revision: number;
   sealed: string;
-  wraps: SealedWrap[];
 }
 
-export interface SealedDocPutResponse {
-  revision: number;
+/** A document is absent until it is first written, `wraps` until `names` is. */
+export interface SealedResponse {
+  user_id: string;
+  names?: SealedDocument;
+  workspace?: SealedDocument;
+  wraps?: string;
 }
 
-export interface SealedDocConflict extends SealedDocResponse {
+/** `wraps` goes with `names`, always and only. Stored whole or not at all. */
+export type SealedPutRequest = SealedResponse;
+
+export interface SealedPutResponse {
+  names_revision?: number;
+  workspace_revision?: number;
+}
+
+export interface SealedConflict extends SealedResponse {
   type: 'about:blank';
   title: string;
   status: 409;
@@ -568,9 +563,9 @@ export interface HttpBodies {
   'workspace.response': WorkspaceResponse;
   'workspace.put.response': WorkspacePutResponse;
   'workspace.conflict': WorkspaceConflict;
-  'sealed_doc.response': SealedDocResponse;
-  'sealed_doc.put.response': SealedDocPutResponse;
-  'sealed_doc.conflict': SealedDocConflict;
+  'sealed.response': SealedResponse;
+  'sealed.put.response': SealedPutResponse;
+  'sealed.conflict': SealedConflict;
   'share.create.response': ShareCreateResponse;
   'share.response': ShareResponse;
   'share.list.response': ShareListResponse;
