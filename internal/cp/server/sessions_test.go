@@ -8,6 +8,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -199,6 +201,49 @@ func TestLogoutOthersChecks(t *testing.T) {
 	}
 	if st, _, _ := a1.Me(); st != http.StatusOK {
 		t.Fatal("an ended session ended the one that ended it")
+	}
+}
+
+// The route spares whoever asks, so a copied cookie could end each of the owner's sign-ins as it is
+// made, and the owner would never get to end the thief's.
+func TestLogoutOthersNeedsARecentSignIn(t *testing.T) {
+	h := cptest.New(t)
+	const path = "/auth/logout-others"
+	laptop, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	thief := h.NewBrowser()
+	for k, v := range laptop.Jar {
+		thief.Jar[k] = v
+	}
+	h.Clock.Advance(24 * time.Hour)
+	owner, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	reauthRequired(t, "a copied cookie from a day ago", thief.Do(http.MethodPost, path, nil))
+	if st, _, _ := owner.Me(); st != http.StatusOK {
+		t.Fatalf("a copied cookie ended the owner's sign-in: %d", st)
+	}
+	if r := owner.Do(http.MethodPost, path, nil); r.Status != http.StatusNoContent {
+		t.Fatalf("the owner, just signed in: %d %s", r.Status, r.Body)
+	}
+	if st, _, _ := thief.Me(); st != http.StatusUnauthorized {
+		t.Fatalf("the copied cookie outlived the owner's sign-out of the others: %d", st)
+	}
+}
+
+// Its session was ended after the request had passed the cookie check.
+func TestLogoutOthersFromASessionEndedMeanwhile(t *testing.T) {
+	h := cptest.New(t)
+	late, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	p := late.Principal()
+	first, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	if r := first.Do(http.MethodPost, "/auth/logout-others", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("the first: %d %s", r.Status, r.Body)
+	}
+	w := httptest.NewRecorder()
+	h.Core.Auth.LogoutOthers(w, httptest.NewRequest(http.MethodPost, "/auth/logout-others", nil), p)
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"unauthenticated"`) {
+		t.Fatalf("from an ended session: %d %s", w.Code, w.Body)
+	}
+	if st, _, _ := first.Me(); st != http.StatusOK {
+		t.Fatalf("it ended the session that ended it: %d", st)
 	}
 }
 

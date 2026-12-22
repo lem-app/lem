@@ -31,8 +31,15 @@ func (s *Service) LogoutAll(w http.ResponseWriter, r *http.Request, p Principal)
 	s.endSessions(w, r, p, "sign_out_everywhere", s.db.RevokeUserSessions)
 }
 
-// LogoutOthers ends every session of the user but the one that asks.
+// LogoutOthers ends every session of the user but the one that asks. A copy of its cookie is that same
+// session, and lasts until the next step-up.
 func (s *Service) LogoutOthers(w http.ResponseWriter, r *http.Request, p Principal) {
+	// It spares whoever asks: a stolen cookie alone could keep ending the owner's sign-ins, the one that
+	// would end it included.
+	if !s.StepUpFresh(p.Session) {
+		httpx.Problem(w, "reauth_required")
+		return
+	}
 	s.endSessions(w, r, p, "sign_out_others",
 		func(ctx context.Context, userID string, now time.Time, e audit.Event) ([]store.Session, error) {
 			return s.db.RevokeOtherSessions(ctx, userID, p.Session.SID, now, e)

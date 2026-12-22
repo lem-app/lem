@@ -671,6 +671,9 @@ func (d *DB) RevokeUserSessions(ctx context.Context, userID string, now time.Tim
 	return out, err
 }
 
+// Set by tests only: runs between RevokeOtherSessions' check and its write.
+var othersRace func()
+
 // RevokeOtherSessions ends every live session of the user but keep, or none and ErrNotFound when keep
 // is not a live one of theirs: a request that was let in just before its own session was ended must
 // not end the session that ended it.
@@ -685,6 +688,9 @@ func (d *DB) RevokeOtherSessions(ctx context.Context, userID, keep string, now t
 		}
 		if live != 1 {
 			return ErrNotFound
+		}
+		if othersRace != nil {
+			othersRace()
 		}
 		out, err = revokeSessionsBut(ctx, tx, userID, keep, now, e)
 		return err
@@ -814,6 +820,9 @@ func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev aud
 			return err
 		}
 		changed = true
+		if err := dropWraps(ctx, tx, id, now); err != nil {
+			return err
+		}
 		ev.MachineID = id
 		return insertAudit(ctx, tx, now, ev)
 	})

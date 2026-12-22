@@ -125,6 +125,54 @@ func TestTabEndsOfManyShares(t *testing.T) {
 	}
 }
 
+// Two browsers each end the other's session at once. Were the check and the ending two transactions,
+// the second could fall between them, and nobody would be left signed in.
+func TestOthersAtOnceLeaveOne(t *testing.T) {
+	w := tabSetup(t)
+	ctx := context.Background()
+	w.session(t, "sid_a")
+	w.session(t, "sid_b")
+	revoked := audit.Event{Type: audit.SessionRevoked}
+	defer store.RaceOthers(func() {
+		// It cannot get the write lock while the first holds it.
+		soon, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		if ended, err := w.db.RevokeOtherSessions(soon, w.user, "sid_b", w.now, revoked); err == nil {
+			t.Errorf("the second got between the check and the write: %+v", ended)
+		}
+	})()
+	ended, err := w.db.RevokeOtherSessions(ctx, w.user, "sid_a", w.now, revoked)
+	if err != nil || len(ended) != 1 || ended[0].SID != "sid_b" {
+		t.Fatalf("the first: %+v %v", ended, err)
+	}
+	if ended, err := w.db.RevokeOtherSessions(ctx, w.user, "sid_b", w.now, revoked); !errors.Is(err, store.ErrNotFound) || len(ended) != 0 {
+		t.Fatalf("the second, when its turn came: %+v %v", ended, err)
+	}
+}
+
+// A session past either of its ends has no say, whether or not a sweep marked it yet.
+func TestOthersFromAnExpiredSession(t *testing.T) {
+	for column, name := range map[string]string{"idle_expires_at": "idle", "absolute_expires_at": "absolute"} {
+		t.Run(name, func(t *testing.T) {
+			w := tabSetup(t)
+			ctx := context.Background()
+			w.session(t, "sid_a")
+			w.session(t, "sid_b")
+			if _, err := w.db.SQL().Exec(`UPDATE sessions SET idle_expires_at = ?, absolute_expires_at = ? WHERE sid = 'sid_a'`,
+				w.now.Add(time.Hour).Unix(), w.now.Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.db.SQL().Exec(`UPDATE sessions SET `+column+` = ? WHERE sid = 'sid_a'`, w.now.Unix()); err != nil {
+				t.Fatal(err)
+			}
+			ended, err := w.db.RevokeOtherSessions(ctx, w.user, "sid_a", w.now, audit.Event{Type: audit.SessionRevoked})
+			if !errors.Is(err, store.ErrNotFound) || len(ended) != 0 {
+				t.Fatalf("ended %+v %v", ended, err)
+			}
+		})
+	}
+}
+
 // Written in the transaction that revokes the parent.
 func TestTabEndsWithParent(t *testing.T) {
 	w := tabSetup(t)

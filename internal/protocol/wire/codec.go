@@ -145,6 +145,8 @@ func init() {
 		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
 		{"workspace.response", WorkspaceResponse{}}, {"workspace.put.request", WorkspacePutRequest{}},
 		{"workspace.put.response", WorkspacePutResponse{}}, {"workspace.conflict", WorkspaceConflict{}},
+		{"sealed.response", SealedResponse{}}, {"sealed.put.request", SealedPutRequest{}},
+		{"sealed.put.response", SealedPutResponse{}}, {"sealed.conflict", SealedConflict{}},
 		{"share.create.request", ShareCreateRequest{}}, {"share.create.response", ShareCreateResponse{}},
 		{"share.response", ShareResponse{}}, {"share.list.response", ShareListResponse{}},
 		{"shared.list.response", SharedListResponse{}}, {"share.confirm.request", ShareConfirmRequest{}},
@@ -368,6 +370,10 @@ func (*WorkspaceResponse) UnmarshalJSON([]byte) error          { return ErrUseDe
 func (*WorkspacePutRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*WorkspacePutResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*WorkspaceConflict) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*SealedResponse) UnmarshalJSON([]byte) error             { return ErrUseDecode }
+func (*SealedPutRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*SealedPutResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*SealedConflict) UnmarshalJSON([]byte) error             { return ErrUseDecode }
 func (*SessionListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
