@@ -5,7 +5,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/hex"
 	"errors"
 	"io"
 	"time"
@@ -54,7 +53,7 @@ func runLockStatus(stdout, stderr io.Writer) int {
 			on = "on"
 		}
 		sayTo(stdout, "lock: %s\n  lock:           %s\n  state:          %s (number %d, epoch %d)\n", on,
-			short(st.Trust.LockID), short(st.Head), st.Trust.Seq, st.Trust.Epoch)
+			lock.ShortHash(st.Trust.LockID), lock.ShortHash(st.Head), st.Trust.Seq, st.Trust.Epoch)
 		sayTo(stdout, "  turned on:      %s by this machine's clock, with passkey %s\n", st.Since.Format("2006-01-02 15:04 MST"), st.By)
 		for _, p := range st.Trust.Passkeys {
 			sayTo(stdout, "  passkey:        %s\n", passkeyLine(p))
@@ -75,14 +74,12 @@ func runLockStatus(stdout, stderr io.Writer) int {
 	return code
 }
 
-func short(h [32]byte) string { return hex.EncodeToString(h[:6]) }
-
 func passkeyLine(p lock.Passkey) string {
 	where := "on one device"
 	if p.Syncable {
 		where = "can sync between devices"
 	}
-	return gate.PasskeyID(p.CredentialID) + ", added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
+	return p.Name() + ", added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
 }
 
 // Only a person at this machine takes Lock off without a passkey, and only by saying so in a

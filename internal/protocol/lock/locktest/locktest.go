@@ -48,6 +48,9 @@ type Passkey struct {
 
 func NewPasskey() *Passkey { return &Passkey{id: random(16), key: newKey()} }
 
+// Impostor is another key that goes by the same credential ID.
+func (p *Passkey) Impostor() *Passkey { return &Passkey{id: p.id, key: newKey()} }
+
 func (p *Passkey) Entry() lock.Passkey {
 	return lock.Passkey{CredentialID: p.id, Algorithm: lock.ES256, PublicKey: must(x509.MarshalPKIXPublicKey(&p.key.PublicKey)), AddedAt: 1790000000, Syncable: true}
 }
