@@ -26,6 +26,7 @@ import {
 } from '../lib/lem.ts';
 import { damageLock, lockOf, lockStatus, unlockAt } from '../lib/lock.ts';
 import { Device } from '../lib/passkeys.ts';
+import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
 
 const RP_ID = new URL(D).hostname;
@@ -269,6 +270,7 @@ test('a machine whose lock cannot be read lets no browser in, until lem unlock i
       .poll(since, { timeout: 60_000, message: 'the machine refused the browser' })
       .toMatch(/connection \S+: answer refused: lock: unreadable/);
     await expect(tab(p, t)).not.toHaveAttribute('data-status', /^(open|connecting)$/, { timeout: 60_000 });
+    await picture(p, 'machine-unreadable');
     expect(since(), 'the machine let a browser in').not.toMatch(/admission: .*: admitted$/m);
 
     const u = await unlockAt('b');

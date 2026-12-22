@@ -164,6 +164,16 @@ jobs:
         if: matrix.lanes == 'samesite:2/3 allowance'
         run: ./scripts/e2e-clean-test.sh
 
+      # For a person who judges the layout: a green run's too.
+      - name: Upload the pictures of Lock's screens
+        if: ${{ !cancelled() && matrix.lanes == 'lock' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lock-screens-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-out/lock/playwright-*/lock-screens/*.png
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Upload logs
         if: ${{ failure() && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

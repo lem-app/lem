@@ -42,6 +42,10 @@ touch, a synced copy on a second device, a lost one. [`tests/lib/lock.ts`](tests
 `lem lock status` and `lem unlock` at a machine, through `scripts/e2e.sh` and
 [`config/lock-cli.sh`](config/lock-cli.sh).
 
+Pictures of the screens a spec passes through, at 320 and 1280 px, are in
+`e2e/out/lock/playwright-browsers/lock-screens/`, and in a run on GitHub in the artifact
+`lock-screens-…`. They are for a person to judge the layout by; no test reads them.
+
 ### Machines
 
 What [`userd/`](userd/main.go), the stand-in for `systemd --user`, does

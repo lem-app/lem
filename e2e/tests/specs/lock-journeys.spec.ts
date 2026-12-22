@@ -39,6 +39,7 @@ import {
 } from '../lib/lem.ts';
 import { lockOf, lockStatus, unlockAt } from '../lib/lock.ts';
 import { Device } from '../lib/passkeys.ts';
+import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
 
 // The parts of the dashboard these journeys go through, each until it is there.
@@ -95,13 +96,25 @@ const lockRow = (page: Page, m: MachineName): Locator =>
 
 const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'Lock', exact: true });
 
-async function turnOn({ page, device }: Seat): Promise<void> {
+/** pictured: takes the pictures of the way there too. */
+async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promise<void> {
+  const shoot = (state: string) => (pictured ? picture(page, state) : undefined);
   await openSettings(page);
+  await expect(lockSection(page).getByRole('button', { name: 'Turn on Lock' })).toBeVisible();
+  await shoot('settings-off');
   await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
+  await expect(page.getByRole('region', { name: 'Machines to lock' })).toBeVisible({ timeout: 60_000 });
+  await shoot('turn-on-machines');
   // Two presses, a touch each: the passkey is made, then used once. Nothing is locked before that.
   await page.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('button', { name: 'Create passkey' }).click();
-  await page.getByRole('dialog', { name: 'Passkey created' }).getByRole('button', { name: 'Use passkey' }).click();
-  await page.getByRole('dialog', { name: /^Lock/ }).getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
+  const created = page.getByRole('dialog', { name: 'Passkey created' });
+  await expect(created).toBeVisible({ timeout: 30_000 });
+  await shoot('turn-on-second-touch');
+  await created.getByRole('button', { name: 'Use passkey' }).click();
+  const done = page.getByRole('dialog', { name: /^Lock/ }).getByRole('button', { name: 'Done' });
+  await expect(done).toBeVisible({ timeout: 60_000 });
+  await shoot('turn-on-done');
+  await done.click();
   await expect(lockSection(page).getByRole('button', { name: 'Turn off' })).toBeVisible({ timeout: 60_000 });
   expect(await device.passkeys(), 'one passkey made').toHaveLength(1);
 }
@@ -155,11 +168,12 @@ test.describe('the screens', () => {
     await expect
       .poll(async () => (await machines(me.page)).find((m) => m.machine_id === b)?.online, { timeout: 60_000 })
       .toBe(false);
-    await turnOn(me);
+    await turnOn(me, { pictured: true });
     await locks('a', 'on');
     await locks('c', 'on');
     for (const m of ['a', 'c'] as const) await expect(lockRow(me.page, m)).toContainText('Locked', { timeout: 60_000 });
     await expect(lockRow(me.page, 'b')).not.toContainText('Locked');
+    await picture(me.page, 'settings-on-one-machine-silent');
     const touches = me.device.signed;
     await ask('start b-engine');
     await expect(lockRow(me.page, 'b')).toContainText('Not locked', { timeout: 60_000 });
@@ -169,6 +183,7 @@ test.describe('the screens', () => {
       .click();
     await locks('b', 'on');
     await expect(lockRow(me.page, 'b')).toContainText('Locked', { timeout: 60_000 });
+    await picture(me.page, 'settings-on');
     for (const m of ['a', 'b'] as const)
       await marked(me.page, await createTerminal(me.page, await machineId(me.page, m)));
     expect(me.device.signed, 'a touch for a terminal, after the one that turned Lock on').toBe(touches);
@@ -187,12 +202,17 @@ test.describe('the screens', () => {
     await a.refused();
     a.letNobodyIn();
     await expect(tab(second.page, t)).not.toHaveAttribute('data-status', 'open');
+    await expect(unlockCard(second.page)).toBeVisible();
+    await picture(second.page, 'unlock-pane');
 
     await first.device.syncTo(second.device);
     // A touch the person thinks better of changes nothing, and can be made again.
     await second.device.refuse();
     await go(second.page, '/');
+    await expect(unlockCard(second.page)).toBeVisible();
+    await picture(second.page, 'unlock-home');
     await unlockFails(second.page);
+    await picture(second.page, 'unlock-home-failed');
     a.letNobodyIn();
     await second.device.grant();
     await unlock(second);
@@ -262,6 +282,8 @@ test.describe('the screens', () => {
     await openSettings(me.page);
     await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
     const dialog = me.page.getByRole('dialog', { name: 'Turn off Lock?' });
+    await expect(dialog).toBeVisible();
+    await picture(me.page, 'turn-off');
     await dialog.getByRole('button', { name: 'Turn off Lock' }).click();
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
     const other = await seat();
@@ -305,6 +327,7 @@ test.describe('a tab of its own', () => {
     await cold.device.ready(tabPage);
     await tabPage.goto(address);
     await expect(unlockButton(tabPage)).toBeVisible({ timeout: 45_000 });
+    await picture(tabPage, 'unlock-tab');
     a.letNobodyIn();
     await unlockButton(tabPage).click();
     await live(tabPage);
@@ -406,6 +429,7 @@ test.describe('a share', () => {
       .click({ timeout: 30_000 });
     const give = owner.page.getByRole('dialog', { name: 'Give access?' });
     await expect(give.getByTestId('guest-line')).toBeVisible();
+    await picture(owner.page, 'give-access');
     await give.getByTestId('give-access').click();
     await expect(owner.page.getByTestId('access-given')).toBeVisible({ timeout: 30_000 });
     await go(guest.page, '/shared');
@@ -452,6 +476,7 @@ test.describe('the passkeys', () => {
     await me.page.getByRole('dialog', { name: 'Add passkey' }).getByRole('button', { name: 'Create passkey' }).click();
     const made = me.page.getByRole('dialog', { name: 'Passkey made' });
     await expect(made).toBeVisible({ timeout: 30_000 });
+    await picture(me.page, 'passkey-made');
     await me.device.add([first]);
     await made.getByRole('button', { name: 'Use passkey' }).click();
     await me.page
@@ -459,16 +484,27 @@ test.describe('the passkeys', () => {
       .getByRole('button', { name: 'Done' })
       .click({ timeout: 60_000 });
     await expect(list.getByRole('listitem')).toHaveCount(2);
+    await picture(me.page, 'passkeys-two');
+    // A machine that is off when the passkey goes still takes it, until it is back and has the news.
+    await ask('stop b-engine');
     await list
       .getByRole('listitem')
       .first()
       .getByRole('button', { name: /^Remove / })
       .click();
+    await expect(me.page.getByTestId('passkey-code')).toBeVisible();
+    await picture(me.page, 'passkey-remove');
     await me.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
     await me.page
-      .getByRole('alertdialog', { name: 'Passkey removed' })
+      .getByRole('alertdialog', { name: /^(Passkey removed|Not removed yet)$/ })
       .getByRole('button', { name: 'Done' })
       .click({ timeout: 60_000 });
+    const stillOpens = list.getByText(/Removed, and still opens/);
+    await expect(stillOpens).toContainText(MACHINES.b, { timeout: 60_000 });
+    await picture(me.page, 'passkeys-removal-pending');
+    await ask('start b-engine');
+    await expect(stillOpens).toHaveCount(0, { timeout: 60_000 });
+    await picture(me.page, 'passkeys-removal-taken');
 
     await expect(tab(lost.page, t), "the lost device's session outlived its passkey").not.toHaveAttribute(
       'data-status',
@@ -515,6 +551,7 @@ test.describe('a machine this browser has no reason to believe', () => {
     await row.getByRole('button', { name: /^Verify / }).click();
     const dialog = second.page.getByRole('dialog', { name: /^Verify/ });
     await expect(dialog).toContainText('lem lock status');
+    await picture(second.page, 'verify');
     expect(await dialog.innerText(), 'the page shows the code it expects').not.toContain(code);
     // Another machine's code is not this one's.
     await dialog.getByLabel('Code', { exact: true }).fill(await codeOf('a'));
@@ -555,6 +592,7 @@ test.describe('every passkey lost', () => {
     await unlockFails(next.page);
     await wayBack.click();
     await expect(next.page.getByTestId('all-lost')).toContainText('lem unlock');
+    await picture(next.page, 'all-lost');
 
     expect((await unlockAt('a')).code).toBe(0);
     await open(next.page, t);
