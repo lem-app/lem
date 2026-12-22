@@ -210,6 +210,7 @@ async function atField(page: Page): ReturnType<typeof send> {
   const m = await send(page);
   await expect(m.f.locator('.lem-test-rows')).toContainText('$');
   await activateFrame(page, m.f);
+  await m.f.locator('.xterm').click();
   await expect.poll(() => m.f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea'))).toBe(true);
   await expect(strip(m.f)).toContainText('Starting Claude');
   return m;
