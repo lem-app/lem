@@ -6,6 +6,7 @@ package ptyholder
 import (
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -348,10 +349,72 @@ func TestAClearedScreenNeedsLittleRoom(t *testing.T) {
 	soonLive(t, h, id, h.come(id))
 }
 
-// aloneScreen is a stand-in that can describe its screen without the scrollback.
-type aloneScreen struct{ *standIn }
+// aloneScreen is a stand-in that can describe its screen without the scrollback, and counts how
+// often it was asked to.
+type aloneScreen struct {
+	*standIn
+	text string
+	made int
+}
 
-func (a aloneScreen) ComposedScreen() []byte { return []byte("a screen") }
+func (a *aloneScreen) ComposedScreen() []byte {
+	a.made++
+	return []byte(a.text)
+}
+
+// The size of a screen there was no room for is known while the screen is as it was: it is not
+// made again to be refused again. Once the terminal has another size it is.
+func TestAScreensSizeIsKnownWhileItStands(t *testing.T) {
+	tm, subs := lagTerm(Limits{Snapshots: 8000}, false)
+	s, scr := subs[0], &aloneScreen{standIn: newStandIn(80, 24), text: strings.Repeat("x", 5000)}
+	tm.scr, tm.cols, tm.rows = scr, 80, 24
+	tm.shots[owners].wholes, tm.srv.snapAll[owners] = 7000, 15000
+	s.stale = true
+	cut := func() bool {
+		tm.scrMu.Lock()
+		defer tm.scrMu.Unlock()
+		tm.nextCompose = [2]time.Time{}
+		return tm.cut(s, false)
+	}
+	for range 3 {
+		if cut() {
+			t.Fatal("a screen was given past the room there is")
+		}
+	}
+	if scr.made != 1 {
+		t.Errorf("a screen that stood still was made %d times to be refused", scr.made)
+	}
+	for _, size := range [][2]uint16{{40, 24}, {40, 12}} {
+		scr.text, tm.cols, tm.rows = "x", size[0], size[1]
+		if !cut() {
+			t.Fatalf("at %dx%d a small screen was asked room for at the size it had before", size[0], size[1])
+		}
+		tm.mu.Lock()
+		s.letGo()
+		s.stale, tm.last = true, nil
+		tm.screenSize = 5000
+		tm.mu.Unlock()
+	}
+}
+
+// Terminals that each have a first snapshot and an eighth of the bound in screens on their way
+// leave a newcomer its first until twice the bound is full of theirs, and not after.
+func TestTheEighthsOfManyTerminalsAddUp(t *testing.T) {
+	srv := &Server{lim: Limits{Snapshots: 800}.withDefaults()}
+	crowd := func() bool {
+		tm := &term{srv: srv}
+		return srv.admit(tm, owners, 20, false, false) && srv.admit(tm, owners, 100, false, true)
+	}
+	newcomer := func() bool { return srv.room(&term{srv: srv}, owners, 50) }
+	for n := range 12 {
+		if !crowd() || !newcomer() {
+			t.Fatalf("with %d terminals' firsts and screens on their way, %d in all, a newcomer has no room for its first", n+1, srv.snapAll[owners])
+		}
+	}
+	if !crowd() || newcomer() {
+		t.Errorf("13 terminals hold %d of twice 800, and there was room for 50 more", srv.snapAll[owners])
+	}
+}
 
 // What a snapshot took of its kind's room it gives back to that kind: when it is made, for the
 // guess it was let through at, and when its last subscriber has let go of it.
@@ -359,7 +422,7 @@ func TestASnapshotGivesBackWhatItTook(t *testing.T) {
 	for _, screen := range []bool{true, false} {
 		tm, subs := lagTerm(Limits{}, false)
 		s := subs[0]
-		tm.scr = aloneScreen{newStandIn(80, 24)}
+		tm.scr = &aloneScreen{standIn: newStandIn(80, 24), text: "a screen"}
 		s.stale, s.synced = true, screen
 		tm.scrMu.Lock()
 		given := tm.cut(s, false)

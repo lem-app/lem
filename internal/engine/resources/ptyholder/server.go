@@ -171,8 +171,10 @@ func (h *held) add(n int64, screen bool) {
 // snapshot, at its shell's exit, which is taken as its first.
 //
 // Beside that, a terminal's screens alone (screen) may pass the bound too, up to an eighth of
-// it a terminal: what is live waits for no history, and no crowd of one terminal's takes the
-// room of another's first. Within that eighth they leave the terminal its first whole one.
+// it a terminal, however many attachments it has: what is live waits for no history. That
+// eighth is taken from the room of other terminals' firsts, and several terminals' add up:
+// eight that each fill theirs take all there is past the bound, and a terminal that comes then
+// may wait. Within its eighth a terminal's screens leave it its first whole one.
 func (s *Server) admit(t *term, c class, n int64, last, screen bool) bool {
 	s.snapMu.Lock()
 	defer s.snapMu.Unlock()
