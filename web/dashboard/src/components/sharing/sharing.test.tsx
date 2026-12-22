@@ -804,17 +804,17 @@ describe('presence on a shared tab', () => {
     expect(screen.getByTestId('view-size').textContent).toMatch(/^· [A-Za-z' ]+: 2×1000$/);
   });
 
-  it("the guest's pane offers nothing of the owner's: no rename, details, share or stop sharing in its More", async () => {
+  it("the guest's pane offers nothing of the owner's: no rename, share or stop sharing in its menu", async () => {
     const api = fakeApi({ sharedPresence: presence({ online: true, attached_by: [] }) });
     await render(<TestPaneHeader tab={guestTab('terminal.typist')} />, api);
     await screen.findByTestId('shared-line');
     expect(screen.getByText('Can type')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'More: build' }));
-    const items = within(screen.getByRole('menu', { name: 'More: build' }))
+    fireEvent.click(screen.getByTestId('pane-name'));
+    const items = within(screen.getByRole('menu'))
       .getAllByRole('menuitem')
       .map((e) => e.textContent ?? '');
-    expect(items).toContain('Close pane');
-    for (const owners of ['Rename…', 'Details', 'Share…', 'Stop sharing'])
+    expect(items).toEqual(['Full screen', 'Move', 'Details']);
+    for (const owners of ['Rename…', 'Share…', 'Stop sharing'])
       expect(
         items.some((t) => t.startsWith(owners)),
         `${owners} on a guest's pane`,
@@ -847,7 +847,7 @@ describe('presence on a shared tab', () => {
   it('the tab menu stops sharing at once, with no confirmation and no undo', async () => {
     const api = fakeApi({ owned: [bob], machinePresence: presence({ online: true, attached_by: [] }) });
     await render(<TestPaneHeader tab={own} />, api);
-    fireEvent.click(await screen.findByRole('button', { name: 'More: build' }));
+    fireEvent.click(await screen.findByTestId('pane-name'));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop sharing' }));
     await waitFor(() => expect(api.revokeShare).toHaveBeenCalledWith(bob.id));
     expect(screen.queryByRole('dialog')).toBeNull();

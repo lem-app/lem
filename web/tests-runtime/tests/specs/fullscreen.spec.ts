@@ -3,7 +3,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, fullScreen, go, hostLog, open, paneHead, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { RES, contentFrame, fullScreen, go, hostLog, open, paneHead, resourceFrame, signIn, workspace, paneName } from '../lib/rt.ts';
 
 const SHOTS = './results/screens';
 const SIZES = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } } as const;
@@ -258,12 +258,12 @@ test('a frame cannot put the dashboard in or out of full screen', async ({ page 
 
   // Chromium sends a press by what it last drew, and the app's full screen stays drawn for a moment
   // after the page says it ended: a press on the bar then went to the app. The pointer is sent the
-  // same way, so once More has it, a press reaches More.
-  const more = paneHead(page, RES.a1).getByRole('button', { name: `More: ${RES.a1.label}`, exact: true });
+  // same way, so once the name has it, a press reaches the name.
+  const name = paneName(page, RES.a1);
   await expect
     .poll(async () => {
-      await more.hover();
-      return more.evaluate((b) => b.matches(':hover'));
+      await name.hover();
+      return name.evaluate((b) => b.matches(':hover'));
     })
     .toBe(true);
   await fullScreen(page, RES.a1);

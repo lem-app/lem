@@ -16,13 +16,15 @@ import {
   go,
   hostLog,
   open,
-  paneHead,
   resourceFrame,
   signIn,
   splitOpen,
   tab,
   workspace,
   type Res,
+  paneName,
+  closePane,
+  nameOn,
 } from '../lib/rt.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -231,8 +233,8 @@ test.describe('the keyboard stays where the user put it', () => {
 
   test('the keys on a dashboard button, an app pushes them into a hidden app: none arrive', async ({ page }) => {
     const w = await setup(page);
-    await workspace(page).getByRole('button', { name: `Connection: ${RES.a1.label}`, exact: true }).focus();
-    await expect.poll(() => holder(page)).toBe(`Connection: ${RES.a1.label}`);
+    await paneName(page, RES.a1).focus();
+    await expect.poll(() => holder(page)).toBe(nameOn(RES.a1));
     const i2 = await frameIndex(page, RES.a2);
     await w.a1.evaluate((i) => (top?.frames[i] as Window).focus(), i2);
     const keys = await type(w, TEXT);
@@ -442,8 +444,7 @@ test.describe('the keyboard stays where the user put it', () => {
 
   test('an app that takes the keys as the user closes the pane beside it is struck', async ({ page }) => {
     const w = await setup(page);
-    await paneHead(page, RES.termA).getByRole('button', { name: `More: ${RES.termA.label}` }).click();
-    await page.getByRole('menuitem', { name: 'Close pane', exact: true }).click();
+    await closePane(page, RES.termA);
     await expect(tab(page, RES.termA)).toHaveCount(0);
     await w.a1.evaluate(() => document.getElementById('grab')?.focus());
     await expect(notes(page).filter({ hasText: 'without a click from you' }).first()).toBeVisible();
@@ -695,14 +696,14 @@ test.describe('a terminal that reconnects', () => {
 
   test('while the keys are on a dashboard button: it takes nothing, and no note is drawn', async ({ page }) => {
     const f = await shell(page);
-    const button = workspace(page).getByRole('button', { name: `Connection: ${RES.termA.label}`, exact: true });
+    const button = paneName(page, RES.termA);
     await button.focus();
-    await expect.poll(() => holder(page)).toBe(`Connection: ${RES.termA.label}`);
+    await expect.poll(() => holder(page)).toBe(nameOn(RES.termA));
     const before = await f.evaluate(() => (window as unknown as { __tookKeys: number }).__tookKeys);
     await reconnected(page);
     const took = (await f.evaluate(() => (window as unknown as { __tookKeys: number }).__tookKeys)) - before;
     expect(took, 'the terminal took the keys at its reconnect').toBe(0);
-    expect(await holder(page), "the keys left the dashboard's button").toBe(`Connection: ${RES.termA.label}`);
+    expect(await holder(page), "the keys left the dashboard's button").toBe(nameOn(RES.termA));
     await expect(notes(page), 'a note no one caused').toHaveCount(0);
   });
 
@@ -723,9 +724,9 @@ test.describe('a terminal that reconnects', () => {
     await f.evaluate(() => {
       (window as unknown as { __noBlur: boolean }).__noBlur = true;
     });
-    const button = workspace(page).getByRole('button', { name: `Connection: ${RES.termA.label}`, exact: true });
+    const button = paneName(page, RES.termA);
     await button.focus();
-    await expect.poll(() => holder(page)).toBe(`Connection: ${RES.termA.label}`);
+    await expect.poll(() => holder(page)).toBe(nameOn(RES.termA));
     // A key event in the frame: refused by the gate, it says how to type
     // (its note, cleared first: a hidden note keeps its text).
     const said = () =>

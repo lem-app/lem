@@ -5,7 +5,7 @@
 
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountMenu, RES, open, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountMenu, RES, open, signIn, workspace, type Res, phoneShow, splitPane, paneName, choosePane, paneMenu, phoneMore } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -16,8 +16,7 @@ const head = (page: Page, r: Res) =>
   workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
 
 async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then: Res) {
-  await head(page, r).getByRole('button', { name: how }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, r, how);
   await open(page, then);
 }
 
@@ -37,25 +36,22 @@ test('the menus, open', async ({ page }) => {
   await split(page, RES.termA, 'Split right', RES.a1);
   await split(page, RES.termA, 'Split down', RES.termB);
   await split(page, RES.a1, 'Split down', RES.a2);
-  const more = (r: Res) => head(page, r).getByRole('button', { name: /^More:/ });
-  await shot(page, more(RES.a1), '1440-more-top-row');
-  await shot(page, more(RES.termB), '1440-more-bottom-row');
+  for (const [r, row] of [[RES.a1, 'top'], [RES.termB, 'bottom']] as const) {
+    await choosePane(page, r);
+    await shot(page, paneName(page, r), `1440-more-${row}-row`);
+  }
   await shot(page, page.getByRole('button', { name: /^Workspace menu: / }).first(), '1440-workspace-entry');
   await shot(page, accountMenu(page), '1440-account');
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByTestId('phone-bar')).toBeVisible();
-  const shown = workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ });
-  await shot(page, shown, '390-more-pane');
-  await shot(page, page.getByRole('button', { name: /^Workspace: / }), '390-workspace');
-  await shot(page, page.getByRole('button', { name: 'Navigation' }), '390-navigation');
-  // Wait out the menus' settle: a chip takes no tap before it.
+  await expect(page.getByTestId('phone-back')).toBeVisible();
+  await shot(page, phoneMore(page), '390-more-pane');
   await page.waitForTimeout(400);
-  await page.getByTestId('pane-chip').filter({ hasText: RES.a2.label }).click();
-  await shot(page, head(page, RES.a2).getByRole('button', { name: /^More:/ }), '390-more-bottom-row-pane');
+  await phoneShow(page, RES.a2);
+  await shot(page, paneName(page, RES.a2), '390-more-bottom-row-pane');
 });
 
-test('a pane’s More, and its Move', async ({ page }) => {
+test('the menu of a pane’s name, and its Move', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termB);
@@ -65,8 +61,8 @@ test('a pane’s More, and its Move', async ({ page }) => {
   for (const [width, height] of [[1280, 800], [320, 844]] as const) {
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(600);
-    const trigger = workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ }).first();
-    await trigger.click();
+    if (width > 767) await paneMenu(page, RES.termA);
+    else await phoneMore(page).click();
     await expect(page.getByRole('menu')).toBeVisible();
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${OUT}/pane-more-${width}.png` });
