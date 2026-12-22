@@ -92,6 +92,8 @@ ru_no() { # words, then rollup.sh's arguments
 }
 ru_heads() { /usr/bin/git -C "$RU/origin.git" for-each-ref --format='%(refname:short)' refs/heads/land/ | wc -l; }
 
+# The end of what other sections need of this one.
+[ -z "$HT_HELPERS" ] || return 0
 ru_world
 ru_landed() {
   ru "$(ru_at 1)" "$(ru_at 2)" "$(ru_at 6)" && ru_says '#90 carries #1, #2, #6' && [ "$(cat "$RU/queued")" = "--wait 90" ] &&

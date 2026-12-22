@@ -65,7 +65,8 @@ br_bare() {
 # Every script a workflow names, the library they build with and the workflows
 # themselves, but for a release's own: those build and verify as they always did.
 mapfile -t br_ci < <({
-  grep -ohE 'scripts/[a-z0-9-]+\.sh' .github/workflows/*.yml
+  # A script a message names is not one the workflow runs.
+  grep -hvE '^ +echo "' .github/workflows/*.yml | grep -oE 'scripts/[a-z0-9-]+\.sh'
   echo scripts/lib/build.sh
   ls .github/workflows/*.yml
 } | sort -u | grep -vE '/release-(build|publish)\.sh$|/release-(check|verify)\.yml$')

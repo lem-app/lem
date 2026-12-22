@@ -12,6 +12,7 @@
 #                                             # the same from the rest of a batch, which is closed
 #   scripts/rollup.sh --blame BATCH           # the failed jobs of a batch, and whose they likely are
 #   scripts/rollup.sh --check BATCH COMMIT    # its members are as they were merged (queue.sh asks)
+#   scripts/rollup.sh --is-batch COMMIT       # exit 0 for a commit this script would build, 1 for another (gate.yml's plan asks)
 #   --with-ci-paths                           # changes to CI and others in one batch
 #
 # COMMIT is the one the review read, all 40 digits: fewer could be made to
@@ -40,6 +41,16 @@ QUEUE_SH="${LEM_ROLLUP_QUEUE:-$REPO_ROOT/scripts/queue.sh}"
 
 usage() { sed -n 's/^#   scripts/usage: scripts/p' "$0" >&2; exit 2; }
 die() { echo "rollup: $*" >&2; exit 1; }
+
+# Read from the commit itself: a runner's checkout has no history behind it. A
+# commit that only looks like one is tested more, not less.
+if [ "${1:-}" = --is-batch ]; then
+  [ $# = 2 ] || usage
+  raw="$(git cat-file commit "$2")" || { echo "rollup: $2 could not be read" >&2; exit 2; }
+  [ "$(sed '/^$/q' <<<"$raw" | grep -c '^parent ')" = 2 ] || exit 1
+  grep -qE '^Merge #[0-9]+: ' <<<"$(sed '1,/^$/d' <<<"$raw" | head -n 1)" || exit 1
+  exit 0
+fi
 
 mode=build with_ci=""
 drop=() gone=() args=()
