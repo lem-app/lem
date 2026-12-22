@@ -58,7 +58,6 @@ export interface SessionsSnapshot {
 }
 
 export interface SessionsSource {
-  // The machines are asked only while there is a listener.
   subscribe: (fn: () => void) => () => void;
   // The same object until something changes.
   getSnapshot: () => SessionsSnapshot;
@@ -135,8 +134,6 @@ export function sessionsSnapshot(machines: SessionsSnapshot['machines']): Sessio
 // A machine that gave no list is not asked again for this long, unless its engine changes: it says
 // the same however often it is asked.
 export const REFUSED_MS = 10 * 60_000;
-// The pages come and go as the user moves about: the machines are not let go of between two.
-export const LINGER_MS = 30_000;
 
 interface Asked {
   stop: () => void;
@@ -147,46 +144,39 @@ interface Asked {
 
 const EMPTY = sessionsSnapshot([]);
 
+// Asks each machine for as long as the store is open, which is as long as the dashboard is: what
+// needs the user is worth knowing on every page of it.
 export class SessionsStore implements SessionsSource {
   private snap = EMPTY;
   private readonly listeners = new Set<() => void>();
   private readonly asked = new Map<string, Asked>();
   private readonly refused = new Map<string, { at: number; version: string | undefined }>();
-  private offInventory: (() => void) | null = null;
-  private lingering: ReturnType<typeof setTimeout> | null = null;
+  private readonly offInventory: () => void;
   private refusedTimer: ReturnType<typeof setTimeout> | null = null;
+  private closed = false;
 
   constructor(
     private readonly channels: Pick<MachineChannels, 'ask'>,
     private readonly inventory: Pick<InventoryStore, 'subscribe' | 'getSnapshot'>,
-  ) {}
+  ) {
+    this.offInventory = inventory.subscribe(() => this.update());
+    this.update();
+  }
 
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
-    if (this.lingering !== null) clearTimeout(this.lingering);
-    this.lingering = null;
-    if (this.offInventory === null) {
-      this.offInventory = this.inventory.subscribe(() => this.update());
-      this.update();
-    }
-    return () => {
-      if (this.listeners.delete(fn) && this.listeners.size === 0)
-        this.lingering ??= setTimeout(this.close, LINGER_MS);
-    };
+    return () => this.listeners.delete(fn);
   };
 
   getSnapshot = (): SessionsSnapshot => this.snap;
 
-  close = (): void => {
-    if (this.lingering !== null) clearTimeout(this.lingering);
-    this.lingering = null;
+  close(): void {
+    this.closed = true;
+    this.offInventory();
     if (this.refusedTimer !== null) clearTimeout(this.refusedTimer);
-    this.refusedTimer = null;
-    this.offInventory?.();
-    this.offInventory = null;
     for (const id of [...this.asked.keys()]) this.drop(id);
     this.snap = EMPTY;
-  };
+  }
 
   private drop(machineId: string): void {
     const a = this.asked.get(machineId);
@@ -254,7 +244,7 @@ export class SessionsStore implements SessionsSource {
   }
 
   private publish(): void {
-    if (this.offInventory === null) return;
+    if (this.closed) return;
     const inv = this.inventory.getSnapshot();
     this.snap = sessionsSnapshot(inv.active.map((machine) => ({ machine, is: this.stateOf(machine, inv) })));
     for (const fn of [...this.listeners]) fn();
