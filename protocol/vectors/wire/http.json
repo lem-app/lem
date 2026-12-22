@@ -753,6 +753,76 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "lock.create.request-ok",
+      "name": "lock.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"lockkey-1\",\"request\":\"BAJquhKK0bHhf2HWEmzCbPhMzBOBw87f7qZMmGzdeUiZPzDsDM_c8yBIjiLyLGu2fS13wcLFzLg0Bah4RnJvaqMAAAAA\"}",
+      "ok": true
+    },
+    {
+      "id": "lock.create.request-unknown-member",
+      "name": "lock.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"lockkey-1\",\"request\":\"BAJquhKK0bHhf2HWEmzCbPhMzBOBw87f7qZMmGzdeUiZPzDsDM_c8yBIjiLyLGu2fS13wcLFzLg0Bah4RnJvaqMAAAAA\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "lock.create.request-missing-machine_id",
+      "name": "lock.create.request",
+      "json": "{\"key\":\"lockkey-1\",\"request\":\"BAJquhKK0bHhf2HWEmzCbPhMzBOBw87f7qZMmGzdeUiZPzDsDM_c8yBIjiLyLGu2fS13wcLFzLg0Bah4RnJvaqMAAAAA\"}",
+      "ok": false
+    },
+    {
+      "id": "lock.create.request-missing-key",
+      "name": "lock.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"request\":\"BAJquhKK0bHhf2HWEmzCbPhMzBOBw87f7qZMmGzdeUiZPzDsDM_c8yBIjiLyLGu2fS13wcLFzLg0Bah4RnJvaqMAAAAA\"}",
+      "ok": false
+    },
+    {
+      "id": "lock.create.request-missing-request",
+      "name": "lock.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"lockkey-1\"}",
+      "ok": false
+    },
+    {
+      "id": "lock.create.request-case-folded-duplicate",
+      "name": "lock.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"lockkey-1\",\"request\":\"BAJquhKK0bHhf2HWEmzCbPhMzBOBw87f7qZMmGzdeUiZPzDsDM_c8yBIjiLyLGu2fS13wcLFzLg0Bah4RnJvaqMAAAAA\",\"Request\":\"BAJquhKK0bHhf2HWEmzCbPhMzBOBw87f7qZMmGzdeUiZPzDsDM_c8yBIjiLyLGu2fS13wcLFzLg0Bah4RnJvaqMAAAAA\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "lock.create.response-ok",
+      "name": "lock.create.response",
+      "json": "{\"key\":\"lockkey-1\",\"host_key\":{\"pub\":\"bfdD3yQM2MtetEQJEVV2IrwM6Aj4D_XwXPGgkPEYHfs\",\"key_version\":1}}",
+      "ok": true
+    },
+    {
+      "id": "lock.create.response-unknown-member",
+      "name": "lock.create.response",
+      "json": "{\"key\":\"lockkey-1\",\"host_key\":{\"pub\":\"bfdD3yQM2MtetEQJEVV2IrwM6Aj4D_XwXPGgkPEYHfs\",\"key_version\":1},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "lock.create.response-missing-key",
+      "name": "lock.create.response",
+      "json": "{\"host_key\":{\"pub\":\"bfdD3yQM2MtetEQJEVV2IrwM6Aj4D_XwXPGgkPEYHfs\",\"key_version\":1}}",
+      "ok": false
+    },
+    {
+      "id": "lock.create.response-missing-host_key",
+      "name": "lock.create.response",
+      "json": "{\"key\":\"lockkey-1\"}",
+      "ok": false
+    },
+    {
+      "id": "lock.create.response-case-folded-duplicate",
+      "name": "lock.create.response",
+      "json": "{\"key\":\"lockkey-1\",\"host_key\":{\"pub\":\"bfdD3yQM2MtetEQJEVV2IrwM6Aj4D_XwXPGgkPEYHfs\",\"key_version\":1},\"Host_key\":{\"pub\":\"bfdD3yQM2MtetEQJEVV2IrwM6Aj4D_XwXPGgkPEYHfs\",\"key_version\":1}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
       "id": "machine.list.response-ok",
       "name": "machine.list.response",
       "json": "{\"machines\":[{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"last_seen\":1795800010000},{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"status\":\"revoked\",\"online\":false,\"key_version\":2}]}",
