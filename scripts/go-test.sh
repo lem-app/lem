@@ -89,6 +89,9 @@ RACE_TIMEOUT=15m
 TEST_TIMEOUT=30m
 DARWIN="${LEM_GO_TEST_DARWIN:-1}"
 case "$DARWIN" in 0 | 1) ;; *) echo "LEM_GO_TEST_DARWIN is 0 or 1, not $DARWIN" >&2; exit 2 ;; esac
+# scripts/agents-test.sh's image has the coding agents too.
+DOCKERFILE="${LEM_GO_TEST_DOCKERFILE:-docker/go.Dockerfile}"
+case "$DOCKERFILE" in docker/go.Dockerfile | docker/agents.Dockerfile) ;; *) echo "LEM_GO_TEST_DOCKERFILE is docker/go.Dockerfile or docker/agents.Dockerfile, not $DOCKERFILE" >&2; exit 2 ;; esac
 IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}"
 NETWORK="lem-go-test-$$"
 CONTAINER="lem-go-test-$$"
@@ -182,11 +185,11 @@ PRELUDE='if [ -n "$CACHE_VOLUME" ]; then s="$(du -sm "$GOCACHE" | cut -f1)"
 IIDFILE="$(mktemp)"
 
 lem_builder
-mapfile -t DEPS < <(lem_deps_contexts docker/go.Dockerfile)
+mapfile -t DEPS < <(lem_deps_contexts "$DOCKERFILE")
 lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --iidfile "$IIDFILE" \
   "${DEPS[@]}" \
-  --file docker/go.Dockerfile --tag "$IMAGE" .
+  --file "$DOCKERFILE" --tag "$IMAGE" .
 IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"
 lem_after_build

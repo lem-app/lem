@@ -1,0 +1,14 @@
+{
+  "name": "lem-agents",
+  "private": true,
+  "description": "The coding agents scripts/agents-test.sh runs Lem's plugins in.",
+  "license": "AGPL-3.0-or-later",
+  "dependencies": {
+    "@opencode/cli": "2.6.7"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@opencode/cli"
+    ]
+  }
+}
