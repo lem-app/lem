@@ -100,9 +100,10 @@ function Row({ text, onLost, className }: Place & { text: string }) {
   return (
     <Alert icon={null} className="px-3 py-2">
       <div className="flex items-center justify-between gap-2">
-        <p className="whitespace-nowrap text-[13px]">{text}</p>
+        <p className="text-[13px]">{text}</p>
         <Button
           size="xs"
+          className="shrink-0"
           data-arm="unlock-again"
           aria-disabled={!armed}
           onClick={guard('unlock-again', unlock)}
