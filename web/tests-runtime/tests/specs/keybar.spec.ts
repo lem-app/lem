@@ -232,6 +232,8 @@ test.describe('key bar, touch', () => {
     await open(page, RES.termB);
     await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
     await page.setViewportSize(PHONE.viewport);
+    // Which pane is shown is known only once the page has the phone's layout.
+    await expect(workspace(page).getByTestId('pane-head')).toHaveCount(1);
     const fA = await resourceFrame(page, RES.termA);
     const fB = await resourceFrame(page, RES.termB);
     if ((await paneHead(page, RES.termB).count()) === 0) await phoneShow(page, RES.termB);

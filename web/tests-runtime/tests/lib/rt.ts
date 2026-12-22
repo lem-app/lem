@@ -432,6 +432,8 @@ export const phoneMore = (page: Page): Locator =>
 
 /** On a phone, shows another pane of the workspace as a user does. */
 export async function phoneShow(page: Page, r: Res): Promise<void> {
+  // A window made narrow keeps every pane's header until the browser tells the page of its width.
+  await expect(workspace(page).getByTestId('pane-head')).toHaveCount(1);
   // A header takes no press within the layout's settle.
   await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
   await pressName(page, phoneMore(page));
