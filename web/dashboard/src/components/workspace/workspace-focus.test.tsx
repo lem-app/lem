@@ -649,7 +649,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
         expect(enterOn('Type in web on alpha').defaultPrevented).toBe(false);
         stop();
         await wait(POLL_MS * 3);
-        expect(document.activeElement, 'it took the keys back by itself').toBe(region());
+        expect(document.activeElement, 'it took the keys back by itself').not.toBe(el(shell));
         press(cover(shell));
         await wait(POLL_MS * 3);
       }

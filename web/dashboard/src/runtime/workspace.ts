@@ -633,8 +633,8 @@ export class Workspaces {
           const now = this.view.tabs.find((x) => x.id === id);
           const was = away;
           away = now !== undefined && frameAway(now);
-          if (was === away) return;
-          if (away) this.auto();
+          if (was || !away) return;
+          this.auto();
           this.update({});
           this.autoDone();
         }),
