@@ -248,8 +248,15 @@ test('a yes asked for in the terminal alone is no part of the time either', asyn
   await expect(live(f)).toBeHidden();
   await agent.say(state('busy'));
   await expect(live(f)).toHaveText(/^Running npm publish\s*0:0\d$/);
-  // Of two under way nothing says which was asked about.
+  // Of two under way nothing says which was asked about: neither has a clock, however long it goes on.
   await agent.say(tool('c', 'Bash', { command: 'sleep 9' }), state('waiting', { waiting_for: 'permission' }), state('busy'));
+  await expect(live(f)).toHaveText(/^Running sleep 9/);
+  await f.evaluate(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + 60_000;
+  });
+  await agent.say(says('a', 'So.'));
+  await expect(units(f).last()).toHaveText('So.');
   await expect(live(f)).toHaveText('Running sleep 9');
   await agent.say(result('c', ''));
   await expect(live(f)).toHaveText('Running npm publish');
@@ -343,6 +350,7 @@ test('a path is told from the words around it', async ({ page }) => {
 test('of a turn too long to hold, no more is counted than is held, and its end says so', async ({ page }) => {
   test.setTimeout(120_000);
   const f = await opened(page, user('u', 'Go on'), ...edited('e', 'first.ts', ['+a']), ...ran('b', 'ls'), state('busy'));
+  await lines(f).first().click();
   for (let n = 0; n < 4600; n += 460) {
     await agent.say(...Array.from({ length: 460 }, (_, i) => edited(`e${n + i}`, `f${n + i}.ts`, ['+a'])).flat());
     await expect(f.locator('.lem-agent-run > .lem-agent-line')).toHaveText(new RegExp(`^Edited ${n < 4140 ? n + 461 : '\\d+'} files`), { timeout: 30_000 });
@@ -351,7 +359,42 @@ test('of a turn too long to hold, no more is counted than is held, and its end s
   await expect(ends(f)).toHaveText(/^At least 4\d\d\d files changed\+4\d\d\d$/);
   const said = Number(/(\d+) files/.exec((await ends(f).textContent())!)![1]);
   expect(said).toBeLessThanOrEqual(4500);
+  await lines(f).first().click();
   await expect(lines(f)).toHaveText([`Edited ${said} files`]);
+});
+
+test('calls that come at once write the foot once a frame', async ({ page }) => {
+  const f = await opened(page, user('u', 'Go on'), ...edited('e', 'a.ts', ['+a']), state('busy'), tool('b', 'Bash', { command: 'sleep 9' }));
+  await expect(live(f)).toHaveText(/^Running sleep 9/);
+  await f.evaluate(() => {
+    const w = window as Window & { rtFrames?: number; rtFoot?: number };
+    w.rtFrames = w.rtFoot = 0;
+    const count = () => { w.rtFrames!++; requestAnimationFrame(count); };
+    count();
+    new MutationObserver((all) => { w.rtFoot! += all.filter((m) => m.type === 'childList' && m.addedNodes.length === 2).length; })
+      .observe(document.querySelector('.lem-agent-live')!, { subtree: true, childList: true });
+  });
+  await agent.say(...Array.from({ length: 2000 }, (_, i) => ran(`x${i}`, `ls ${i}`)).flat(), tool('z', 'Bash', { command: 'sleep 8' }));
+  await expect(live(f)).toHaveText(/^Running sleep 8/);
+  const [foot, frames] = await f.evaluate(() => {
+    const w = window as Window & { rtFrames?: number; rtFoot?: number };
+    return [w.rtFoot!, w.rtFrames!];
+  });
+  expect(foot, 'the foot was written').toBeGreaterThan(0);
+  expect(foot, `${frames} frames`).toBeLessThanOrEqual(frames);
+  expect(foot, 'fewer than the calls').toBeLessThan(1000);
+});
+
+test('a subagent\'s call that runs is not said to be left with no result by the user\'s next message', async ({ page }) => {
+  const f = await opened(page, user('u', 'Go on'), tool('s', 'Agent', { description: 'look' }), { ...tool('s1', 'Bash', { command: 'ls' }), agent: 's' }, result('s', 'Started.'), tool('b', 'Bash', { command: 'sleep 9' }), state('busy'));
+  await units(f).filter({ hasText: 'Subagent' }).locator('.lem-agent-line').first().click();
+  await agent.say(user('u2', 'Next'));
+  await expect(lines(f)).toHaveText(['Subagent: look1 step', 'Running ls', 'sleep 9No result']);
+  await agent.say(state('idle'), says('a', 'Well.'));
+  await expect(units(f).last()).toHaveText('Well.');
+  await expect(lines(f)).toHaveText(['Subagent: look1 step', 'Running ls', 'sleep 9No result']);
+  await agent.say({ ...result('s1', 'one.txt'), agent: 's' });
+  await expect(lines(f)).toHaveText(['Subagent: look1 step', 'Ran ls', 'sleep 9No result']);
 });
 
 test('a long run that is open takes one more call without redrawing the others', async ({ page }) => {

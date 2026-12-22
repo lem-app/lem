@@ -302,6 +302,22 @@ test('the step now: the agent\'s thought, else the call it made last, never a su
     assert.equal(now(), null);
 });
 
+test('the user\'s message ends the calls of the conversation, a subagent\'s run on; idle ends those of one not in the background', () => {
+    const m = new AgentModel();
+    const call = (id, more = {}) => m.take({ kind: 'tool', id, name: 'Bash', input: {}, state: 'running', ...more });
+    call('front');
+    call('f1', { agent: 'front' });
+    call('back');
+    m.take({ kind: 'result', id: 'back', state: 'done', text: 'Started.' });
+    call('b1', { agent: 'back' });
+    call('own');
+    m.take({ kind: 'message', id: 'b2', role: 'assistant', text: '', done: false, agent: 'back' });
+    m.take({ kind: 'message', id: 'u', role: 'user', text: 'Go on' });
+    assert.deepEqual([[...m.running], [...m.writing]], [['f1', 'b1'], ['b2']]);
+    m.take({ kind: 'state', status: 'idle' });
+    assert.deepEqual([[...m.running], [...m.writing]], [['b1'], ['b2']]);
+});
+
 test('what hides or reorders text is seen', () => {
     assert.equal(shownText('rm \u202e fdp.\u200b\x1b[31m\r\nx\ty'), 'rm \ufffd fdp.\ufffd\ufffd[31m\nx\ty');
     // Joiners are spelling in words, and hide in a command.
