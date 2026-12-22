@@ -49,7 +49,7 @@ browsers asked in a minute. The lane is red unless every one of its tests ran an
 On GitHub it runs in two parts (`lock:1/2`, `lock:2/2`).
 
 Pictures of the screens a spec passes through, at 320 and 1280 px, are in
-`playwright-browsers/lock-screens/` under the lane's folder in `e2e/out/`, and in a run on GitHub in
+`playwright-browsers/lock-screens/` in the lane's output, and in a run on GitHub in
 the artifacts `lock-screens-…`. They are for a person to judge the layout by; no test reads them.
 
 ### Machines
