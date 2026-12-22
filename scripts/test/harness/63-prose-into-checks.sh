@@ -19,10 +19,19 @@ sed 's/^AGENT_BYTES=.*/AGENT_BYTES=9999/' scripts/check-docs.sh >/tmp/pc-docs.sh
 check "check-docs passes: the same tree without the limit" eval 'PC_SCRIPT=/tmp/pc-docs.sh pc_docs'
 pc_tree; pc_bytes AGENTS.md 2000; pc_bytes web/CLAUDE.md 2000
 check "check-docs refuses: the rest of it moved to a directory's own file" pc_over AGENTS.md 4000
-pc_tree; pc_bytes .cursor/rules/a.mdc 4000
-check "check-docs refuses: another tool's rules" pc_over .cursor/rules/a.mdc 4000
+pc_tree; pc_bytes AGENTS.md 2000; mkdir -p "$PC/.claude/skills/s"; pc_bytes .claude/skills/s/SKILL.md 9000
+mkdir -p "$PC/internal/x/testdata" && pc_bytes internal/x/testdata/CLAUDE.md 9000; pc_bytes .cursor/rules/a.mdc 9000
+check "check-docs passes: a skill, another tool's rules and a test's CLAUDE.md, which no session here is given" pc_docs
 pc_tree; pc_bytes AGENTS.md 2000; pc_bytes docs/guide.md 9000
 check "check-docs passes: a long document that no session is made to read" pc_docs
+
+pc_tree; pc_bytes AGENTS.md 2000; mkdir -p "$PC/web/dir"; ln -s dir "$PC/web/CLAUDE.md"
+pc_link() {
+  local git="env PATH=/usr/bin:/bin git -C $PC"
+  $git init -q && $git add -A && (cd "$PC" && PATH=/usr/bin:/bin bash /work/repo/scripts/check-docs.sh) >/tmp/pc.out 2>&1
+  ! grep -q 'Is a directory' /tmp/pc.out && grep -q '^check-docs: ' /tmp/pc.out
+}
+check "check-docs: a tracked link to a folder is no document" pc_link
 
 # ---- host-guard.sh: no bind mount of the checkout (/work/repo here) ----
 pc_table() {
@@ -49,7 +58,22 @@ allow docker run --rm -v /tmp/x:/x debian ls
 allow docker run --rm -v /dev/null:/dev/null debian ls
 allow docker run --rm -v web:/w debian ls
 allow tar -c web | docker run --rm -i debian tar -t
+allow cd /tmp/x && docker run --rm -v $PWD:/w debian ls
+allow cd /tmp/x && docker run --rm -v "$(pwd)":/w debian ls
+allow cd /tmp/x && docker run --rm -v .:/w debian ls
+allow cd "$(mktemp -d)" && docker run --rm -v $PWD:/w debian ls
+allow (cd /tmp/x; docker run --rm -v $PWD:/w debian ls)
+allow pushd /tmp/x && docker run --rm -v ./out:/w debian ls
+block cd /tmp/x && docker run --rm -v /work/repo:/w debian ls
+block cd /tmp/x && cd /work/repo/web && docker run --rm -v $PWD:/w debian ls
+block (cd /tmp/x && ls); docker run --rm -v $PWD:/w debian ls
+block pushd /tmp/x && popd && docker run --rm -v $PWD:/w debian ls
+block cd web && docker run --rm -v ..:/w debian ls
+block S=/work/repo; docker run --rm -v $S:/w debian ls
 EOF
+pc_from() { (cd /tmp && bash /work/repo/scripts/hooks/host-guard.sh --command "$1" >/dev/null 2>&1; echo $?); }
+check "host guard, from elsewhere: refuses after a cd into the checkout" test "$(pc_from 'cd /work/repo && docker run -v $PWD:/w debian')" = 2
+check "host guard, from elsewhere: allows its own directory" test "$(pc_from 'docker run -v $PWD/x:/w debian')" = 0
 rm -rf /tmp/pc-main && mkdir -p /tmp/pc-main/.worktrees/x/scripts && cp -r scripts/hooks /tmp/pc-main/.worktrees/x/scripts/
 pc_hook() { bash "/tmp/pc-main/.worktrees/x/scripts/hooks/$1" --command "docker run -v $2:/w debian" >/dev/null 2>&1; echo $?; }
 check "host guard, a worktree's own copy: refuses the main checkout" test "$(pc_hook host-guard.sh /tmp/pc-main/web)" = 2
@@ -67,14 +91,29 @@ pc_gate() { # FLAG PATH...: the review's line
 }
 PC_SAYS='==> an independent review reads this change before it merges:'
 for f in internal/cp/auth/auth.go internal/protocol/permit.go internal/engine/host/conn.go internal/control/web/app-frame.js \
-  web/dashboard/src/runtime/focus-guard.ts install.sh .github/workflows/gate.yml scripts/hooks/host-guard.sh; do
+  web/dashboard/src/runtime/focus-guard.ts web/dashboard/src/lock/chain.ts web/dashboard/src/api/wire.ts install.sh .github/workflows/gate.yml scripts/hooks/host-guard.sh; do
   check "gate --dry-run: an independent review for $f" test "$(pc_gate "" "$f" docs/x.md)" = "$PC_SAYS $f"
 done
 check "gate --quick: says it too" test "$(pc_gate --quick internal/cp/auth/auth.go)" = "$PC_SAYS internal/cp/auth/auth.go"
 check "gate --dry-run: names three and counts the rest" \
   test "$(pc_gate "" internal/cp/a.go internal/cp/b.go internal/cp/c.go internal/cp/d.go internal/cp/e.go)" = "$PC_SAYS internal/cp/a.go, internal/cp/b.go, internal/cp/c.go and 2 more"
+mkdir -p /tmp/pc-bin
+cat >/tmp/pc-bin/git <<'EOF'
+#!/bin/sh
+case "$1" in
+  rev-parse) echo /work/repo ;;
+  merge-base) echo base ;;
+  diff) echo internal/cp/auth/auth.go ;;
+  ls-files) echo install.sh ;;
+esac
+EOF
+chmod +x /tmp/pc-bin/git
+pc_own() { PATH="/tmp/pc-bin:$PATH" bash scripts/gate.sh --dry-run 2>/dev/null | grep '^==> an independent review'; }
+check "gate --dry-run, no list given: what the checkout changes, untracked included" \
+  test "$(pc_own)" = "$PC_SAYS internal/cp/auth/auth.go, install.sh"
+rm /tmp/pc-bin/git
 check "gate --dry-run: none for layout, copy and documents" \
-  test -z "$(pc_gate "" web/dashboard/src/components/AccountMenu.tsx README.md)"
+  test -z "$(pc_gate "" web/dashboard/src/components/AccountMenu.tsx web/dashboard/src/api/wired.ts README.md)"
 
 # ---- lib/build.sh: room on the disk before a build ----
 mkdir -p /tmp/pc-bin
@@ -87,7 +126,7 @@ pc_build() { # FREE-GB [VAR=value...]
   env -u LEM_DISK_MIN PATH="/tmp/pc-bin:$PATH" PC_FREE_KB="$((gb * 1048576))" "$@" \
     bash -c 'unset LEM_BUILDER; . scripts/lib/build.sh; lem_builder' >/dev/null 2>/tmp/pc.err
 }
-pc_full() { ! pc_build 9 && grep -q '^lem: 9 GB free on /' /tmp/pc.err && grep -q 'e2e-clean.sh --mine --yes' /tmp/pc.err && ! grep -q '^buildx create' "$FAKE/calls"; }
+pc_full() { ! pc_build 9 && grep -q '^lem: 9 GB free on /' /tmp/pc.err && grep -q 'e2e-clean.sh --mine --yes.*LEM_DISK_MIN=<GB>' /tmp/pc.err && ! grep -q '^buildx create' "$FAKE/calls"; }
 check "disk: 9 GB free: no builder is made, and what frees room is named" pc_full
 pc_room() { pc_build 10; ! grep -q 'GB free' /tmp/pc.err; }
 check "disk: 10 GB free is room" pc_room

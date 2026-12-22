@@ -30,27 +30,21 @@ GUARD_NAME=host-guard
 GO_HINT='Go builds, tests and formats only in containers: scripts/go-test.sh [go test arguments].'
 NODE_HINT='Node runs only in containers: scripts/dev.sh for the dashboard, scripts/go-test.sh <file> for a unit test of internal/control/web/test, scripts/rt-box.sh <spec> for the browser specs, scripts/e2e.sh for the end-to-end ones.'
 PRUNE_HINT='a global prune removes what is not Lem'"'"'s: scripts/e2e-clean.sh --mine|--stale prunes only what carries the org.lem.harness label and the lem builder.'
-MOUNT_HINT='what runs in the container would write to the real files, as another user: get files into a container through the build context or a tar stream.'
+MOUNT_HINT='it gives the container the real files, not a copy: get files into a container through the build context or a tar stream, or mount a scratch folder outside them.'
 
 REPO_DIR="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
 # A worktree's own copy of this hook guards the whole checkout too.
 REPO_DIR="${REPO_DIR%%/.worktrees/*}"
 
 bad_source() {
-  local s="$1" h p
-  case "$s" in
-    '~' | '~/'*) s="$HOME_DIR${s#\~}" ;;
-  esac
-  s="${s//\$\{HOME\}/$HOME_DIR}"
-  s="${s//\$HOME/$HOME_DIR}"
-  s="${s//\$\{PWD\}/$CWD}"
-  s="${s//\$PWD/$CWD}"
-  s="${s//\$(pwd)/$CWD}"
-  s="${s//\`pwd\`/$CWD}"
-  # Another variable: what it holds is not known here; let it pass.
-  [[ "$s" == *'$'* || "$s" == *'`'* ]] && return 1
+  local s="$1" h p REPLY
+  s="${s//\$(pwd)/\$PWD}"
+  s="${s//\`pwd\`/\$PWD}"
+  # What the line does not say (another variable, a cd to one): let it pass.
+  line_path "$s" || return 1
+  [[ "$REPLY" == /* ]] || [ -n "$LINE_DIR" ] || return 1
+  p="$(line_abs "$REPLY")"
   h="$(norm "$HOME_DIR")"
-  p="$(norm "$s")"
   [ "$p" = / ] && return 0
   # A project directory of / would make every path the checkout's.
   [ "$REPO_DIR" = / ] || [[ "$REPO_DIR/" != "$p/"* && "$p/" != "$REPO_DIR/"* ]] || return 0

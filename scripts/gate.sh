@@ -114,13 +114,18 @@ lib_users() {
 
 # What the change touches of what an independent review reads before it merges
 # (ci-paths.sh: its reviewed areas, and CI's own files), from paths on stdin.
+# REVIEW_TOO is read as well, though its changes need no more suites: the
+# dashboard's half of Lock, and of the wire format.
+REVIEW_TOO='^web/dashboard/src/(lock/|api/wire[.]ts$)'
 review_note() {
   local list
   list="$(mktemp)"
   cat >"$list"
-  scripts/ci-paths.sh --classify "$list" | sed -nE 's/^(reviewed|ci) //p' | awk '
-    NR <= 3 { s = s (NR > 1 ? ", " : "") $0 }
-    END { if (NR) print "==> an independent review reads this change before it merges: " s (NR > 3 ? " and " NR - 3 " more" : "") }'
+  scripts/ci-paths.sh --classify "$list" | awk -v too="$REVIEW_TOO" '
+    { class = $1; sub(/^[a-z]+ /, "") }
+    class != "reviewed" && class != "ci" && $0 !~ too { next }
+    ++n <= 3 { s = s (n > 1 ? ", " : "") $0 }
+    END { if (n) print "==> an independent review reads this change before it merges: " s (n > 3 ? " and " n - 3 " more" : "") }'
   rm -f "$list"
 }
 

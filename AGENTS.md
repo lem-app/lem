@@ -43,9 +43,9 @@ own. Changes from BitBang, which Lem is a fork of, come in by hand, each reviewe
 Everything runs in containers, through `scripts/`: the suites install, remove and rewrite Lem's own
 files and services, which on your machine are the real ones. The head of each script is its manual.
 
-- `scripts/gate.sh --quick` is the inner loop. `--dry-run` says what the change has to pass,
-  and whether an independent review reads it first.
-- `scripts/queue.sh` lands one pull request, `scripts/rollup.sh` a batch.
+- `scripts/gate.sh --quick` is the inner loop. `--dry-run` says what the change has to pass
+  and names the files an independent review reads first.
+- `scripts/queue.sh` lands a pull request, or names the `scripts/rollup.sh` command that will.
 - Each agent has a worktree and a scratch folder of its own. `scripts/e2e-clean.sh --mine --yes`
   in the worktree before it goes.
 

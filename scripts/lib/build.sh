@@ -1020,7 +1020,7 @@ lem_disk_room() {
   local free
   free="$(df -Pk / | awk 'NR == 2 {print int($4 / 1048576)}')"
   [ "${free:-0}" -lt "$LEM_DISK_MIN" ] || return 0
-  echo "lem: ${free:-an unknown number of} GB free on /, and a build needs about $LEM_DISK_MIN: scripts/e2e-clean.sh --mine --yes removes what this checkout keeps in Docker, --stale --yes what removed checkouts left" >&2
+  echo "lem: ${free:-an unknown number of} GB free on /, and a build may need $LEM_DISK_MIN: scripts/e2e-clean.sh --mine --yes removes what this checkout keeps in Docker, --stale --yes what removed checkouts left; LEM_DISK_MIN=<GB> before the command asks for less" >&2
   return 1
 }
 

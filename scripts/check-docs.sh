@@ -20,8 +20,8 @@
 #     repository exists, or is one the repository ignores (run output);
 #   - no command this repository cannot run (BANNED below) is given;
 #   - a minisign key or key ID is the one in lem-release.pub.
-# The files a coding agent reads at the start of every session (AGENTS.md and
-# its like, wherever they are) hold no more than AGENT_BYTES together. Their
+# AGENTS.md and CLAUDE.md, at the root and nested, which a coding agent here is
+# given without asking for them, hold no more than AGENT_BYTES together. Their
 # size alone is checked, never their wording.
 # And the tree has no npm or yarn lockfile: the JavaScript packages are
 # pnpm's (each image installs from pnpm-lock.yaml), and a second lockfile
@@ -47,7 +47,8 @@ EOF
 )"
 
 AGENT_BYTES=3072
-AGENT_FILES='(^|/)(AGENTS|CLAUDE|GEMINI)\.md$|(^|/)\.(cursorrules|windsurfrules|clinerules)$|^\.cursor/rules/|^\.github/(copilot-instructions\.md$|instructions/)|^\.claude/(rules|skills|agents|commands)/'
+AGENT_FILES='(^|/)(AGENTS|CLAUDE)\.md$'
+AGENT_NOT='(^|/)(testdata|fixtures?|tests?)/'
 
 DIR_MODE=0
 if [ $# -gt 0 ]; then
@@ -60,8 +61,10 @@ fi
 files() {
   if [ "$DIR_MODE" = 1 ]; then find . -type f | sed 's|^\./||'; else git ls-files; fi
 }
+# A tracked link to a folder is no document.
+no_folders() { while IFS= read -r p; do [ -d "$p" ] || echo "$p"; done; }
 # Records of the past name what was there then.
-docs() { files | grep -E '\.md$' | grep -vxE 'CHANGELOG\.md|THIRD_PARTY_NOTICES\.md' | sort; }
+docs() { files | grep -E '\.md$' | grep -vxE 'CHANGELOG\.md|THIRD_PARTY_NOTICES\.md' | no_folders | sort; }
 # There, or ignored: the path, or a directory above it (a pattern ending in
 # / matches only what git can tell is a directory).
 exists() {
@@ -441,11 +444,11 @@ while IFS= read -r f; do
   fail "$f" 1 "an npm or yarn lockfile: the JavaScript packages are pnpm's (pnpm-lock.yaml)"
 done < <(files | grep -E '(^|/)(package-lock\.json|yarn\.lock|npm-shrinkwrap\.json)$' || true)
 
-agent_files="$(files | grep -E "$AGENT_FILES" | sort || true)"
+agent_files="$(files | grep -E "$AGENT_FILES" | { grep -vE "$AGENT_NOT" || true; } | no_folders | sort || true)"
 if [ -n "$agent_files" ]; then
   bytes="$(tr '\n' '\0' <<<"$agent_files" | xargs -0 cat -- | wc -c)"
   [ "$bytes" -le "$AGENT_BYTES" ] ||
-    fail "$(head -1 <<<"$agent_files")" 1 "$bytes bytes of instructions to agents ($(paste -sd' ' <<<"$agent_files")), over the $AGENT_BYTES that every session is made to read: turn a rule into a check whose refusal says what to do (scripts/hooks/, scripts/check-*.sh, a lint, a test), or drop one that no longer changes what is done"
+    fail "$(head -1 <<<"$agent_files")" 1 "$bytes bytes of instructions to agents ($(paste -sd' ' <<<"$agent_files")), over the $AGENT_BYTES a session here is given: turn a rule into a check whose refusal says what to do (scripts/hooks/, scripts/check-*.sh, a lint, a test), or drop one that no longer changes what is done"
 fi
 
 [ "$n" = 0 ] || {
