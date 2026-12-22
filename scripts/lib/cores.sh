@@ -118,11 +118,12 @@ lem_cores_take() {
 }
 
 # lem_cores_next_look DIR: when to count again, in REPLY. A count serves
-# everyone and takes longer the more there are, so they take turns: as many
-# counts a minute for a hundred that wait as for a few.
+# everyone and takes longer the more there are, so those that wait take turns:
+# as many counts a minute for a hundred of them as for a few.
 lem_cores_next_look() {
-  local parts=("$1"/part.*)
-  REPLY=$((SECONDS + LEM_CORES_LOOK + RANDOM % (LEM_CORES_LOOK * ${#parts[@]} + 1)))
+  local waiting
+  mapfile -t waiting < <(grep -ls '^waiting|' "$1"/part.*)
+  REPLY=$((SECONDS + LEM_CORES_LOOK + RANDOM % (LEM_CORES_LOOK * ${#waiting[@]} + 1)))
 }
 
 lem_cores_give() { # [SHARE], which is empty for a part that went on uncounted
