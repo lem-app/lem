@@ -69,6 +69,7 @@ jobs:
       macos_installer: ${{ steps.paths.outputs.macos_installer }}
       full: ${{ steps.paths.outputs.full }}
       burn_in: ${{ steps.paths.outputs.burn_in }}
+      browsers_later: ${{ steps.paths.outputs.browsers_later }}
       tier: ${{ steps.paths.outputs.tier }}
       plan_ok: ${{ steps.paths.outputs.plan_ok }}
       tree: ${{ steps.tree.outputs.tree }}
@@ -99,6 +100,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+          ATTEMPT: ${{ github.run_attempt }}
         run: scripts/pr-now.sh | tee -a "$GITHUB_OUTPUT"
       # What this attempt planned, on the run's page and in the jobs API.
       - name: The full-ci label is on
@@ -111,12 +113,20 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           FULL_LABEL: ${{ github.event_name == 'pull_request' && steps.now.outputs.full_label == 'true' }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
           QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
           QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = pull_request ] && [ "$FULL_LABEL" != true ]; then
-            CI_TIER=fast scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+            # A batch by what its head commit is, or by its branch: either will do,
+            # and so does a commit that cannot be read, since a mistake here must
+            # run more. Any other one leaves the browser shards to its batch and
+            # the queue.
+            tier=fast rc=0
+            scripts/rollup.sh --is-batch HEAD^2 || rc=$?
+            if [ "$rc" = 1 ] && [[ "$HEAD_BRANCH" != land/rollup-* ]]; then tier=push; fi
+            CI_TIER="$tier" scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
           elif [ "$EVENT" = merge_group ]; then
             # The merge base with the base branch, not the event's base_sha
             # (the previous entry's head): every earlier entry included.
@@ -586,9 +596,11 @@ jobs:
           [ "$(result plan)" = success ] || no "plan: $(result plan)"
           [ "$(out plan_ok)" = true ] || no "plan: no plan_ok=true (an empty or cut-short plan)"
           [ "$(result license-headers)" = success ] || no "license-headers: $(result license-headers)"
-          for k in risky e2e_full full; do
+          for k in risky e2e_full full browsers_later; do
             case "$(out "$k")" in true | false) ;; *) no "plan output $k is '$(out "$k")', not true or false" ;; esac
           done
+          # Nothing comes after the queue to run them in its place.
+          [ "$EVENT" = pull_request ] || [ "$(out browsers_later)" = false ] || no "the browser shards were left out of a $EVENT run"
           # job:plan output
           for p in dashboard:dashboard go:go harness:harness go-race-cp:go_race_cp runtime:runtime e2e-smoke:e2e e2e:e2e_cp runtime-full:runtime_full \
             go-full:go_full bundle:bundle installer:installer macos:macos macos-installer:macos_installer burn-in:burn_in; do
@@ -619,5 +631,9 @@ jobs:
               esac
             done
           done
+          if [ "$(out browsers_later)" = true ]; then
+            { echo "### The browser shards did not run here"; echo
+              echo "This change needs them, and a green gate on this pull request does not cover them. They run on the batch that lands it and in the merge queue. On your machine, \`scripts/gate.sh --quick\` runs the runtime specs it reaches."; } >>"$GITHUB_STEP_SUMMARY"
+          fi
           [ "$fail" = 0 ] && echo "gate: green"
           exit "$fail"

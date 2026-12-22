@@ -149,11 +149,11 @@ echo more >>"$GQ/docs/a.md"
 gq add -A && gq commit -q -m 'second entry: a doc'
 GQ_HEAD="$(/usr/bin/git -C "$GQ" rev-parse HEAD)"
 # Not committed: the plan's own script, beside the history it reads.
-cp scripts/ci-paths.sh "$GQ/scripts/ci-paths.sh"
+cp scripts/ci-paths.sh scripts/rollup.sh "$GQ/scripts/"
 awk '/^        id: paths$/ {p = 1} p && /^        run: \|$/ {r = 1; next} r && /^$/ {exit} r {sub(/^          /, ""); print}' "$GY" >/tmp/gq-step.sh
 plan_step() { # EVENT FULL_LABEL QUEUE_BASE_REF QUEUE_HEAD: the true keys, sorted; fails as the step fails
   local o
-  o="$(cd "$GQ" && : >/tmp/gq-out && EVENT="$1" FULL_LABEL="$2" QUEUE_BASE_REF="$3" QUEUE_HEAD="$4" GITHUB_OUTPUT=/tmp/gq-out \
+  o="$(cd "$GQ" && : >/tmp/gq-out && EVENT="$1" FULL_LABEL="$2" HEAD_BRANCH=x QUEUE_BASE_REF="$3" QUEUE_HEAD="$4" GITHUB_OUTPUT=/tmp/gq-out \
     PATH=/usr/bin:/bin bash /tmp/gq-step.sh >/dev/null 2>&1 && sed -n 's/=true$//p' /tmp/gq-out | sort | tr '\n' ' ')" || return 1
   printf '%s' "$o"
 }
@@ -175,7 +175,7 @@ check "gate.yml plan step: workflow_dispatch: everything" bash -c '[[ " $1 " == 
 # The plan's tier, which the e2e call and the Go job read: fast only for a
 # pull request without the full-ci label.
 step_tier() { plan_step "$@" >/dev/null && sed -n 's/^tier=//p' /tmp/gq-out; }
-check "gate.yml plan step: a pull request's tier is fast" test "$(step_tier pull_request false '' '')" = fast
+check "gate.yml plan step: a pull request whose head cannot be told from a batch's: fast" test "$(step_tier pull_request false '' '')" = fast
 check "gate.yml plan step: the queue's tier is queue" test "$(step_tier merge_group false refs/heads/main "$GQ_HEAD")" = queue
 check "gate.yml plan step: the full-ci label's tier is queue" test "$(step_tier pull_request true '' '')" = queue
 check "gate.yml plan step: workflow_dispatch's tier is queue" test "$(step_tier workflow_dispatch false '' '')" = queue
