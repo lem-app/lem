@@ -187,8 +187,9 @@ export class Names {
         if (given || (await this.askedFor(machineId, shut))) this.tell(machineId);
       });
     } catch (e) {
-      this.rest(machineId, isLimited(e));
+      // Stopped by the lock: it waits for that, however soon it ends.
       if (!this.d.mayAsk()) this.waiting.add(machineId);
+      else this.rest(machineId, isLimited(e));
     } finally {
       this.asking.delete(machineId);
     }

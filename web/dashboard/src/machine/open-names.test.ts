@@ -323,6 +323,9 @@ describe('the names a machine sealed', () => {
     may = true;
     names.retry();
     expect(told).toEqual([id]);
+    await names.open(r);
+    await vi.waitFor(() => expect(told).toEqual([id, id]));
+    expect(labels(await names.open(r))).toEqual(['build']);
   });
 
   describe('what it costs of the allowance', () => {

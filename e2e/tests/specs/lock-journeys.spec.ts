@@ -918,7 +918,8 @@ test.describe('every passkey lost', () => {
 
     expect((await unlockAt('a')).code).toBe(0);
     expect(await lockOf('a')).toBe('off');
-    await open(next.page, t);
+    // The other two are still locked, and so is this browser.
+    await open(next.page, unnamed(t));
     expect(await lockOf('b')).toBe('on');
     expect(await lockOf('c')).toBe('on');
     for (const m of ['b', 'c'] as const) expect((await unlockAt(m)).code).toBe(0);
