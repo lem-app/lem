@@ -100,7 +100,7 @@ type Lock struct {
 
 func (l *Lock) Head() [32]byte { return must(l.State.Head()) }
 
-func (l *Lock) pass(b *Browser, epoch uint32, from, to time.Time) lock.Pass {
+func (l *Lock) pass(b *Browser, epoch [32]byte, from, to time.Time) lock.Pass {
 	return lock.Pass{LockID: l.ID, AccountID: l.Account, BrowserKey: must(b.key.PublicKey.Bytes()), IssuedAt: uint64(from.Unix()),
 		NotAfter: uint64(to.Unix()), Epoch: epoch}
 }
@@ -114,12 +114,12 @@ func New(account string, p *Passkey, b *Browser, now time.Time, life time.Durati
 	for _, o := range others {
 		set = append(set, o.Entry())
 	}
-	f := lock.First{LockID: l.ID, AccountID: account, RPID: RPID, Origins: []string{Origin}, Passkeys: set, Pass: l.pass(b, 1, now, now.Add(life))}
+	f := lock.First{LockID: l.ID, AccountID: account, RPID: RPID, Origins: []string{Origin}, Passkeys: set, Pass: l.pass(b, l.ID, now, now.Add(life))}
 	l.First = p.Sign(must(f.Encode()))
 	ch := lock.Challenge(l.First.Statement)
 	l.Genesis = append(pub, (&Browser{key: gk}).sign(append(append([]byte(lock.DomainGenesis), 0), ch[:]...))...)
 	b.Pass = l.First
-	t := lock.Trust{LockID: l.ID, AccountID: account, Seq: 1, Epoch: 1, Locked: true, RPID: RPID, Origins: []string{Origin}, Passkeys: set}
+	t := lock.Trust{LockID: l.ID, AccountID: account, Seq: 1, Epoch: l.ID, Locked: true, RPID: RPID, Origins: []string{Origin}, Passkeys: set}
 	// A State's encoding is a Change's under another tag.
 	enc := must(lock.Change{Trust: t}.Encode())
 	raw := append(append([]byte(lock.DomainState), 0), enc[len(lock.DomainChange)+1:]...)
@@ -163,19 +163,24 @@ func (l *Lock) Change(p *Passkey, bend func(*lock.Trust)) lock.Signed {
 	return s
 }
 
-func RaiseEpoch(t *lock.Trust) { t.Epoch++ }
-func TurnOff(t *lock.Trust)    { t.Locked = false }
+func NewEpoch(t *lock.Trust) { _, _ = rand.Read(t.Epoch[:]) }
+func TurnOff(t *lock.Trust)  { t.Locked = false }
 func Add(p *Passkey) func(*lock.Trust) {
 	return func(t *lock.Trust) { t.Passkeys = append(t.Passkeys, p.Entry()) }
 }
+
+// Remove takes the new epoch that a removal must have.
 func Remove(i int) func(*lock.Trust) {
-	return func(t *lock.Trust) { t.Passkeys = append(t.Passkeys[:i:i], t.Passkeys[i+1:]...) }
+	return func(t *lock.Trust) {
+		NewEpoch(t)
+		t.Passkeys = append(t.Passkeys[:i:i], t.Passkeys[i+1:]...)
+	}
 }
 
 func Text(s lock.Signed) string { return protocol.EncodeBase64URL(must(s.Encode())) }
 
 func Take(head [32]byte, changes ...lock.Signed) wire.LockTake {
-	t := wire.LockTake{Head: protocol.EncodeBase64URL(head[:])}
+	t := wire.LockTake{Head: protocol.EncodeBase64URL(head[:]), Changes: []string{}}
 	for _, c := range changes {
 		t.Changes = append(t.Changes, Text(c))
 	}
@@ -218,4 +223,47 @@ func (l *Lock) Secret(b *Browser, p lock.SecretProof) []byte {
 
 func (b *Browser) shown(head [32]byte, msg []byte) []byte {
 	return append(append(append([]byte{1}, head[:]...), b.sign(msg)...), must(b.Pass.Encode())...)
+}
+
+// Tab is a tab on a resource's own origin: a key, and what the pass's browser signed for it.
+type Tab struct {
+	b          *Browser
+	delegated  []byte
+	delegation []byte
+}
+
+// The machine's key stands where a proof has the head.
+func (l *Lock) vouch(domain string, b *Browser, m lock.MachineIdentity) []byte {
+	return l.message(domain, b, m.Machine, m.Key)
+}
+
+// Endorse is b's word that the machine has this key.
+func (l *Lock) Endorse(b *Browser, m lock.MachineIdentity) []byte {
+	sig := b.sign(l.vouch(lock.DomainEndorsement, b, m))
+	return lp(lp(append([]byte(lock.DomainEndorsed), 0), string(must(b.Pass.Encode()))), string(sig))
+}
+
+// Delegate lets a tab open one resource under b's pass.
+func (l *Lock) Delegate(b *Browser, m lock.MachineIdentity, resource, action string) *Tab {
+	t := &Tab{b: NewBrowser()}
+	pub := string(must(t.b.key.PublicKey.Bytes()))
+	t.delegated = lp(lp(lp(l.vouch(lock.DomainDelegation, b, m), resource), action), pub)
+	t.delegation = lp(append([]byte(lock.DomainDelegated), 0), string(must(b.Pass.Encode())))
+	t.delegation = lp(lp(t.delegation, pub), string(b.sign(t.delegated)))
+	return t
+}
+
+// Connection is what the tab shows, not yet sealed.
+func (t *Tab) Connection(p lock.ConnectionProof) []byte {
+	d := lock.Challenge(t.delegated)
+	m := lp(append(append([]byte(lock.DomainTab), 0), d[:]...), p.ConnectionID)
+	m = append(append(append(m, p.PermitHash[:]...), p.HostFingerprint[:]...), p.BrowserFingerprint[:]...)
+	return append(append([]byte{2}, t.b.sign(m)...), t.delegation...)
+}
+
+// JoinTake is a chain from its first statement, for a machine that has only its ID.
+func (l *Lock) JoinTake(head [32]byte, changes ...lock.Signed) wire.LockTake {
+	t := Take(head, changes...)
+	t.First, t.Genesis = Text(l.First), protocol.EncodeBase64URL(l.Genesis)
+	return t
 }

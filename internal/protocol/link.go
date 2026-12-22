@@ -292,19 +292,34 @@ type LinkEnrol struct {
 	KeyVersion uint32
 	Owner      string
 	Tenant     string
+	// Set when Lock is on: what the machine is to hold everybody to from its first moment. A
+	// browser names a lock only if it verified the chain itself. An engine from before Lock refuses
+	// the whole reply, for it would admit on the permit alone.
+	Lock *LinkLock
 }
+
+// LinkLock is a lock's ID and its head at the time.
+type LinkLock struct{ ID, Head [32]byte }
 
 func (e LinkEnrol) valid() bool {
 	return validStr16(e.MachineID) && e.KeyVersion >= 1 && validStr16(e.Owner) && validStr16(e.Tenant)
 }
 
 func (e LinkEnrol) MarshalJSON() ([]byte, error) {
+	var lock any
+	if e.Lock != nil {
+		lock = struct {
+			LockID string `json:"lock_id"`
+			Head   string `json:"head"`
+		}{EncodeBase64URL(e.Lock.ID[:]), EncodeBase64URL(e.Lock.Head[:])}
+	}
 	return json.Marshal(struct {
 		MachineID  string `json:"machine_id"`
 		KeyVersion uint32 `json:"key_version"`
 		Owner      string `json:"owner"`
 		Tenant     string `json:"tenant"`
-	}{e.MachineID, e.KeyVersion, e.Owner, e.Tenant})
+		Lock       any    `json:"lock,omitempty"`
+	}{e.MachineID, e.KeyVersion, e.Owner, e.Tenant, lock})
 }
 
 func (k LinkSecret) initiatorMAC(keys, sealed []byte) []byte {
@@ -366,6 +381,15 @@ func (k LinkSecret) OpenReply(keys []byte, r LinkReply) (LinkInitiator, error) {
 	ec := cs.object("enrol")
 	e := LinkEnrol{MachineID: ec.str("machine_id"), KeyVersion: uint32(ec.uint("key_version", 1, 0xffffffff)),
 		Owner: ec.str("owner"), Tenant: ec.str("tenant")}
+	if _, ok := ec.m["lock"]; ok {
+		lc := ec.object("lock")
+		id, err1 := DecodeBase64URL(lc.str("lock_id"))
+		head, err2 := DecodeBase64URL(lc.str("head"))
+		if lc.done() != nil || err1 != nil || err2 != nil || len(id) != 32 || len(head) != 32 {
+			return fail()
+		}
+		e.Lock = &LinkLock{ID: [32]byte(id), Head: [32]byte(head)}
+	}
 	if ec.done() != nil || cs.done() != nil || !e.valid() || !validLinkName(name) {
 		return fail()
 	}

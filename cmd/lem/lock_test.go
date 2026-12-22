@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -107,6 +108,15 @@ func TestLockStatus(t *testing.T) {
 	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on\n") || strings.Count(out, "passkey: ") != 1 ||
 		!strings.Contains(out, "turned on:      "+st.Since.Format("2006-01-02 15:04 MST")+" by this machine's clock, with passkey "+st.By+"\n") || !strings.Contains(out, "lem unlock") {
 		t.Errorf("on: exit %d\n%s", code, out)
+	} else if want := "(number 1, epoch " + hex.EncodeToString(st.Trust.Epoch[:8]) + ")\n"; !strings.Contains(out, want) {
+		t.Errorf("not %q in\n%s", want, out)
+	}
+	d = lockHome(t, false)
+	if err := gate.Join(d, [32]byte{1}, [32]byte{2}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on, and nobody is let in") || !strings.Contains(out, "lem unlock") {
+		t.Errorf("waiting for its lock: exit %d\n%s", code, out)
 	}
 	if err := d.WriteFile(gate.File, []byte("{")); err != nil {
 		t.Fatal(err)
@@ -117,6 +127,27 @@ func TestLockStatus(t *testing.T) {
 	}
 	if b, _ := d.ReadFile(gate.File, 64); string(b) != "{" {
 		t.Error("lem lock status changed the file")
+	}
+}
+
+func TestLockedHere(t *testing.T) {
+	if d := lockHome(t, false); lockedHere() {
+		t.Error("with Lock never on")
+	} else if err := gate.Join(d, [32]byte{1}, [32]byte{2}); err != nil || !lockedHere() {
+		t.Errorf("waiting for its lock: %v", err)
+	}
+	d := lockHome(t, true)
+	if !lockedHere() {
+		t.Error("with Lock on")
+	}
+	if err := gate.Forget(d); err != nil || lockedHere() {
+		t.Errorf("after lem unlock: %v", err)
+	}
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: off, taken off at this machine\n") || !strings.Contains(out, "add it again from a browser that has Lock") {
+		t.Errorf("after lem unlock: exit %d\n%s", code, out)
+	}
+	if err := d.WriteFile(gate.File, []byte("{")); err != nil || !lockedHere() {
+		t.Errorf("with a lock nobody can read: %v", err)
 	}
 }
 

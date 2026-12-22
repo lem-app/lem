@@ -46,6 +46,9 @@ type Installer struct {
 	// Lem's plugin for Claude Code, which an install adds where Claude Code is. Nil: none.
 	Plugin *agentsetup.Setup
 
+	// Whether this machine's state has Lock on, or a lock that cannot be read. Nil: it has none.
+	Locked func() bool
+
 	hook func(step string) error
 }
 

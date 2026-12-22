@@ -8,7 +8,7 @@ import { encodeDomain, isStrictPoint } from '@lem/runtime/lem-protocol.js';
 import { concat, LockError, prefixed, Reader, same } from './codec';
 import { decodeSigned } from './passkey';
 import { hash, id, machineMessage, signProof, verifyBrowser, type Machine } from './proof';
-import { checkPass, type Chain } from './chain';
+import { verifyPass, type State } from './state';
 import { challenge } from './statements';
 
 // A machine and the Ed25519 key it proves itself with.
@@ -41,7 +41,7 @@ export async function endorse(
 const MAX_ENDORSEMENT = 'lem-lock-endorsed-v1'.length + 1 + 2 + 23049 + 2 + 64;
 
 export async function verifyEndorsement(
-  c: Chain,
+  s: State,
   endorsement: Uint8Array,
   m: MachineIdentity,
   now: number,
@@ -55,21 +55,22 @@ export async function verifyEndorsement(
   decodeSigned(signedPass);
   let browserKey: Uint8Array;
   try {
-    ({ browserKey } = await checkPass(c, signedPass, now));
+    ({ browserKey } = await verifyPass(s, signedPass, now));
   } catch (e) {
     if (e instanceof LockError) throw new LockError('not-endorsed');
     throw e;
   }
   // The machine is of the lock's own account: a browser may well sign for a machine of another one.
-  if (m.accountId !== c.state.accountId) throw new LockError('not-endorsed');
+  if (m.accountId !== s.accountId) throw new LockError('not-endorsed');
   if (!(await verifyBrowser(browserKey, await endorsementMessage(m, signedPass), sig)))
     throw new LockError('not-endorsed');
 }
 
-// Whether this is the owner's machine, before anything is sent to it. A machine's own word and the
-// control plane's count for nothing. Hold the machine to this same key in the handshake. pin is the key this browser knew the machine by, if it did.
+// Whether this is the owner's machine, before anything is sent to it. Neither its own word nor the
+// control plane's counts. pin is the key this browser knew it by. The handshake must hold the machine
+// to the same key.
 export async function checkMachine(
-  c: Chain,
+  s: State,
   m: MachineIdentity,
   pin: Pick<MachineIdentity, 'machineKey' | 'keyVersion'> | null,
   endorsement: Uint8Array | null,
@@ -79,7 +80,7 @@ export async function checkMachine(
   // Another key is a new one only under a higher number; otherwise it is an old one, or a stranger's.
   if (pin !== null && m.keyVersion <= pin.keyVersion) throw new LockError('machine-key');
   if (endorsement === null) throw new LockError('not-endorsed');
-  await verifyEndorsement(c, endorsement, m, now);
+  await verifyEndorsement(s, endorsement, m, now);
 }
 
 // What a tab on its resource's own origin may do: open this resource, in this way, on this machine.

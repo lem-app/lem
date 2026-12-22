@@ -379,7 +379,9 @@ func readCapped(path string, n int64) ([]byte, error) {
 
 // Nothing is derived from the first dot of the Host.
 func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == HealthPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+	// A label host's paths are its app's, these two as any other.
+	label := c.labelHost(r.Host)
+	if !label && r.URL.Path == HealthPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte("ok\n"))
@@ -395,7 +397,7 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.Serve.Manifest(w, r)
 		return
 	}
-	if AdminPath(r.URL.Path) {
+	if !label && AdminPath(r.URL.Path) {
 		// The admin dashboard is served on its own socket only; here its paths are not
 		// found, before the dashboard's fallback could answer them with its page.
 		w.Header().Set("Cache-Control", "no-store")
@@ -418,7 +420,7 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.Serve.Dashboard(w, r)
-	case c.labelHost(r.Host):
+	case label:
 		// No label host has a Lem cookie: none is read there, whatever an edge passes.
 		r.Header.Del("Cookie")
 		if f := c.labelRequest.Load(); f != nil {

@@ -144,7 +144,7 @@ func New(cfg Config) (*Engine, error) {
 		cfg.EngineVersion = "lem-dev"
 	}
 	e := cfg.Enrollment
-	g, err := openGate(cfg.Dir, e, cfg.WallClock)
+	g, err := openGate(cfg.Dir, e, cfg.WallClock, cfg.Key.Public())
 	if err != nil {
 		return nil, err
 	}

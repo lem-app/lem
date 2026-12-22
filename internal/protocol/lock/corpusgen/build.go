@@ -45,7 +45,7 @@ type passFields struct {
 	BrowserKey string `json:"browser_key"`
 	IssuedAt   uint64 `json:"issued_at"`
 	NotAfter   uint64 `json:"not_after"`
-	Epoch      uint32 `json:"epoch"`
+	Epoch      string `json:"epoch"`
 }
 
 // Everything a Change and a State say: they differ in their tags alone.
@@ -53,7 +53,7 @@ type trust struct {
 	LockID    string    `json:"lock_id"`
 	AccountID string    `json:"account_id"`
 	Seq       uint32    `json:"seq"`
-	Epoch     uint32    `json:"epoch"`
+	Epoch     string    `json:"epoch"`
 	Prev      string    `json:"prev"`
 	Locked    bool      `json:"locked"`
 	RPID      string    `json:"rp_id"`
@@ -176,7 +176,7 @@ func lp(b []byte) []byte {
 func unb64(s string) []byte { return must(base64.RawURLEncoding.DecodeString(s)) }
 
 func (t trust) encode(domain string) []byte {
-	return cat(tag(domain), unb64(t.LockID), lp([]byte(t.AccountID)), u32(t.Seq), u32(t.Epoch), unb64(t.Prev), flagByte(t.Locked), t.set())
+	return cat(tag(domain), unb64(t.LockID), lp([]byte(t.AccountID)), u32(t.Seq), unb64(t.Epoch), unb64(t.Prev), flagByte(t.Locked), t.set())
 }
 
 func (t trust) set() []byte {
@@ -203,7 +203,8 @@ func changeWithPass(t trust, p passFields) []byte {
 	return cat(tag("lem-lock-change-with-pass-v1"), lp(t.change()), lp(p.encode()))
 }
 
-// The first state, which is always at sequence 1, epoch 1 and locked, and the pass signed with it.
+// The first state, always at sequence 1 and locked, with the lock ID for its epoch, and the pass signed
+// with it.
 func (t trust) first(p passFields) []byte {
 	return cat(tag("lem-lock-first-v1"), unb64(t.LockID), lp([]byte(t.AccountID)), t.set(), lp(p.encode()))
 }
@@ -225,7 +226,7 @@ func (t trust) next(bend func(*trust)) trust {
 }
 
 func (p passFields) encode() []byte {
-	return cat(tag("lem-lock-pass-v1"), unb64(p.LockID), lp([]byte(p.AccountID)), lp(unb64(p.BrowserKey)), u64(p.IssuedAt), u64(p.NotAfter), u32(p.Epoch))
+	return cat(tag("lem-lock-pass-v1"), unb64(p.LockID), lp([]byte(p.AccountID)), lp(unb64(p.BrowserKey)), u64(p.IssuedAt), u64(p.NotAfter), unb64(p.Epoch))
 }
 
 // One assertion, from the parts a case may bend.
@@ -300,6 +301,16 @@ var (
 	none        = b64(make([]byte, 32))
 )
 
+// An epoch some browser chose.
+func epoch(label string) string { return b64(stream("epoch "+label, 32)) }
+
+// The same but for the last bit.
+func almost(epoch string) string {
+	b := unb64(epoch)
+	b[31] ^= 1
+	return b64(b)
+}
+
 func rawSign(k *ecdsa.PrivateKey, msg []byte) ecdsaSig {
 	return parseDER(must(k.Sign(nil, hash(msg), crypto.SHA256))).half(false)
 }
@@ -313,7 +324,7 @@ func build() corpus {
 	phone, laptop, windows := es256("phone"), es256("laptop"), authenticator{id: stream("windows id", 32), alg: -257, key: rsaKey("windows", 2048)}
 	browser, otherBrowser := p256Key("browser"), p256Key("other browser")
 
-	base := trust{LockID: lockID, AccountID: account, Seq: 4, Epoch: 3, Prev: b64(stream("head at 3", 32)), Locked: true, RPID: rpID,
+	base := trust{LockID: lockID, AccountID: account, Seq: 4, Epoch: epoch("base"), Prev: b64(stream("head at 3", 32)), Locked: true, RPID: rpID,
 		Origins: []string{origin, "https://lem.example:8443"}, Passkeys: []passkey{phone.entry(), windows.entry()}}
 	unlocked := base
 	unlocked.Locked = false
@@ -324,7 +335,7 @@ func build() corpus {
 		States:  map[string]string{"base": b64(base.state()), "unlocked": b64(unlocked.state())},
 	}
 
-	pass := passFields{LockID: lockID, AccountID: account, BrowserKey: b64(point(browser)), IssuedAt: now - day, NotAfter: now + 29*day, Epoch: 3}
+	pass := passFields{LockID: lockID, AccountID: account, BrowserKey: b64(point(browser)), IssuedAt: now - day, NotAfter: now + 29*day, Epoch: base.Epoch}
 
 	statements(&c, pass, base)
 	passCases(&c, pass, base.next(nil), phone, laptop, windows)
@@ -365,7 +376,8 @@ func statements(c *corpus, pass passFields, base trust) {
 	p("pass-key-other-form", "browser-key", false, func(f *passFields) { f.BrowserKey = b64(cat([]byte{5}, key[1:])) })
 	p("pass-key-compressed", "browser-key", false, func(f *passFields) { f.BrowserKey = b64(cat([]byte{2 + key[64]&1}, key[1:33])) })
 	p("pass-key-off-curve", "browser-key", true, func(f *passFields) { f.BrowserKey = b64(cat(key[:64], []byte{key[64] ^ 1})) })
-	p("pass-epoch-zero", "number", false, func(f *passFields) { f.Epoch = 0 })
+	p("pass-epoch-zero", "epoch", false, func(f *passFields) { f.Epoch = none })
+	p("pass-epoch-zero-but-for-the-last-bit", "", false, func(f *passFields) { f.Epoch = almost(none) })
 	p("pass-issued-too-large", "number", false, func(f *passFields) { f.IssuedAt = maxSafe + 1 })
 	p("pass-not-after-too-large", "number", false, func(f *passFields) { f.NotAfter = maxSafe + 1 })
 
@@ -388,13 +400,12 @@ func statements(c *corpus, pass passFields, base trust) {
 	ch("change-credential-longest", "", false, func(f *trust) { f.Passkeys[0].ID = b64(stream("id", 1023)) })
 	ch("change-rsa-4096", "", false, func(f *trust) { f.Passkeys[1].Key = b64(rsaPublic("4096", 4096)) })
 	ch("change-lock-id-zero", "lock-id", false, func(f *trust) { f.LockID = none })
-	ch("change-epoch-above-sequence", "number", false, func(f *trust) { f.Epoch = 6 })
 	ch("change-previous-zero", "previous", false, func(f *trust) { f.Prev = none })
 	ch("change-account-empty", "account-id", false, func(f *trust) { f.AccountID = "" })
 	ch("change-sequence-zero", "number", false, func(f *trust) { f.Seq = 0 })
 	ch("change-sequence-last", "", false, func(f *trust) { f.Seq = lastSeq })
 	ch("change-sequence-past-the-last", "number", false, func(f *trust) { f.Seq = lastSeq + 1 })
-	ch("change-epoch-zero", "number", false, func(f *trust) { f.Epoch = 0 })
+	ch("change-epoch-zero", "epoch", false, func(f *trust) { f.Epoch = none })
 	ch("change-aaguid-unknown", "", false, func(f *trust) { f.Passkeys[0].AAGUID = noAAGUID })
 	ch("change-added-too-large", "number", false, func(f *trust) { f.Passkeys[0].AddedAt = maxSafe + 1 })
 	ch("change-rp-id-empty", "rp-id", false, func(f *trust) { f.RPID = "" })
@@ -483,11 +494,11 @@ func statements(c *corpus, pass passFields, base trust) {
 		trust
 		Pass passFields `json:"pass"`
 	}
-	epoch1 := pass
-	epoch1.Epoch = 1
+	ofFirst := pass
+	ofFirst.Epoch = lockID
 	first := func(id, want string, bend func(*both)) {
-		f := both{base, epoch1}
-		f.Seq, f.Epoch, f.Prev = 1, 1, none
+		f := both{base, ofFirst}
+		f.Seq, f.Epoch, f.Prev = 1, lockID, none
 		f.Passkeys = append([]passkey(nil), f.Passkeys...)
 		if bend != nil {
 			bend(&f)
@@ -499,7 +510,7 @@ func statements(c *corpus, pass passFields, base trust) {
 	first("first-account-empty", "account-id", func(f *both) { f.AccountID = "" })
 	first("first-no-origin", "origins", func(f *both) { f.Origins = []string{} })
 	first("first-rsa-1024", "public-key", func(f *both) { f.Passkeys[1].Key = b64(rsaPublic("1024", 1024)) })
-	first("first-pass-epoch-zero", "number", func(f *both) { f.Pass.Epoch = 0 })
+	first("first-pass-epoch-zero", "epoch", func(f *both) { f.Pass.Epoch = none })
 
 	withPass := func(id, want string, bend func(*both)) {
 		f := both{base.next(nil), pass}
@@ -509,7 +520,7 @@ func statements(c *corpus, pass passFields, base trust) {
 		add(id, "change-with-pass", want, false, f, changeWithPass(f.trust, f.Pass))
 	}
 	withPass("change-with-pass", "", nil)
-	withPass("change-with-pass-epoch-zero", "number", func(f *both) { f.Pass.Epoch = 0 })
+	withPass("change-with-pass-epoch-zero", "epoch", func(f *both) { f.Pass.Epoch = none })
 	withPass("change-with-pass-no-origin", "origins", func(f *both) { f.Origins = []string{} })
 
 	add("state", "state", "", false, base, base.state())
@@ -644,8 +655,9 @@ func passCases(c *corpus, pass passFields, next trust, phone, laptop, windows au
 	fields("issued-over-two-minutes-ahead", "issued-ahead", func(f *passFields) { f.IssuedAt, f.NotAfter = now+121, now+day })
 	fields("last-second", "", func(f *passFields) { f.NotAfter = now + 1 })
 	fields("expired-this-second", "expired", func(f *passFields) { f.NotAfter = now })
-	fields("epoch-stale", "epoch", func(f *passFields) { f.Epoch = 2 })
-	fields("epoch-ahead", "epoch", func(f *passFields) { f.Epoch = 4 })
+	fields("of-another-epoch", "epoch", func(f *passFields) { f.Epoch = epoch("another") })
+	fields("of-almost-the-epoch", "epoch", func(f *passFields) { f.Epoch = almost(f.Epoch) })
+	fields("of-the-first-epoch", "epoch", func(f *passFields) { f.Epoch = lockID })
 	fields("other-account", "other-account", func(f *passFields) { f.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC" })
 	fields("other-lock", "other-lock", func(f *passFields) { f.LockID = otherLockID })
 	fields("browser-key-off-curve", "browser-key", func(f *passFields) {
@@ -713,14 +725,29 @@ func changeCases(c *corpus, pass passFields, base trust, phone, laptop, windows 
 	change("nothing-but-the-number", "", phone, nil)
 	change("signed-with-rs256", "", windows, nil)
 	change("add-passkey", "", phone, func(f *trust) { f.Passkeys = append(f.Passkeys, laptop.entry()) })
-	change("remove-the-signer-and-every-pass", "", windows, func(f *trust) { f.Passkeys, f.Epoch = f.Passkeys[:1], 4 })
+	change("remove-the-signer-and-every-pass", "", windows, func(f *trust) { f.Passkeys, f.Epoch = f.Passkeys[:1], epoch("next") })
 	change("unlock", "", phone, func(f *trust) { f.Locked = false })
 	change("origins", "", phone, func(f *trust) { f.Origins = []string{"https://new.lem.example"} })
 	change("rp-id", "rp-id-changed", phone, func(f *trust) { f.RPID, f.Origins = "app.lem.example", []string{origin} })
 	change("sequence-gap", "sequence", phone, func(f *trust) { f.Seq = 6 })
 	change("sequence-repeated", "sequence", phone, func(f *trust) { f.Seq = 4 })
-	change("epoch-lower", "epoch", phone, func(f *trust) { f.Epoch = 2 })
-	change("epoch-two-higher", "epoch", phone, func(f *trust) { f.Epoch = 5 })
+	// A passkey leaves only with the epoch. So does its key, or its name for the same key.
+	change("remove-passkey-in-the-same-epoch", "epoch", phone, func(f *trust) { f.Passkeys = f.Passkeys[:1] })
+	otherKey := func(f *trust) { f.Passkeys[1].Alg, f.Passkeys[1].Key = -7, laptop.entry().Key }
+	change("other-key-under-the-same-credential-in-the-same-epoch", "epoch", phone, otherKey)
+	change("other-key-under-the-same-credential", "", phone, func(f *trust) { otherKey(f); f.Epoch = epoch("next") })
+	change("other-key-of-the-same-kind-under-the-same-credential-in-the-same-epoch", "epoch", windows, func(f *trust) { f.Passkeys[0].Key = laptop.entry().Key })
+	change("remove-passkey-and-almost-the-same-epoch", "", phone, func(f *trust) { f.Passkeys, f.Epoch = f.Passkeys[:1], almost(f.Epoch) })
+	change("other-credential-for-the-same-key-in-the-same-epoch", "epoch", phone, func(f *trust) { f.Passkeys[1].ID = b64(stream("another id", 32)) })
+	change("remove-passkey-and-add-another-in-the-same-epoch", "epoch", phone, func(f *trust) { f.Passkeys[1] = laptop.entry() })
+	change("remove-passkey-and-lock-off-in-the-same-epoch", "epoch", phone, func(f *trust) { f.Passkeys, f.Locked = f.Passkeys[:1], false })
+	change("labels-and-order-in-the-same-epoch", "", phone, func(f *trust) {
+		f.Passkeys[0], f.Passkeys[1] = f.Passkeys[1], f.Passkeys[0]
+		f.Passkeys[0].AddedAt++
+		f.Passkeys[0].AAGUID, f.Passkeys[0].Syncable = noAAGUID, !f.Passkeys[0].Syncable
+	})
+	change("another-epoch", "", phone, func(f *trust) { f.Epoch = epoch("next") })
+	change("no-epoch", "epoch", phone, func(f *trust) { f.Epoch = none })
 	change("other-account", "other-account", phone, func(f *trust) { f.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC" })
 	change("other-lock", "other-lock", phone, func(f *trust) { f.LockID = otherLockID })
 	change("signed-by-the-passkey-it-adds", "not-signed", laptop, func(f *trust) { f.Passkeys = append(f.Passkeys, laptop.entry()) })
@@ -749,15 +776,16 @@ func changeCases(c *corpus, pass passFields, base trust, phone, laptop, windows 
 	at("nearly-full", fullSeq-1)("anything", "", nil)
 	full := at("full", fullSeq)
 	full("nothing", "chain-full", nil)
-	full("remove-passkey", "", func(f *trust) { f.Passkeys = f.Passkeys[1:] })
-	full("raise-epoch", "", func(f *trust) { f.Epoch++ })
+	full("remove-passkey", "", func(f *trust) { f.Epoch, f.Passkeys = epoch("next"), f.Passkeys[1:] })
+	full("remove-passkey-in-the-same-epoch", "epoch", func(f *trust) { f.Passkeys = f.Passkeys[1:] })
+	full("almost-the-same-epoch", "", func(f *trust) { f.Epoch = almost(f.Epoch) })
+	full("raise-epoch", "", func(f *trust) { f.Epoch = epoch("next") })
 	full("lock-off", "", func(f *trust) { f.Locked = false })
-	full("replace-passkey", "chain-full", func(f *trust) { f.Passkeys = append(f.Passkeys[1:], es256("another").entry()) })
-	full("raise-epoch-and-replace-passkey", "chain-full", func(f *trust) { f.Epoch, f.Passkeys = f.Epoch+1, append(f.Passkeys[1:], es256("another").entry()) })
-	full("raise-epoch-and-add-origin", "chain-full", func(f *trust) { f.Epoch, f.Origins = f.Epoch+1, append(f.Origins, "https://new.lem.example") })
-	full("raise-epoch-and-drop-origin", "chain-full", func(f *trust) { f.Epoch, f.Origins = f.Epoch+1, f.Origins[:1] })
+	full("raise-epoch-and-replace-passkey", "chain-full", func(f *trust) { f.Epoch, f.Passkeys = epoch("next"), append(f.Passkeys[1:], es256("another").entry()) })
+	full("raise-epoch-and-add-origin", "chain-full", func(f *trust) { f.Epoch, f.Origins = epoch("next"), append(f.Origins, "https://new.lem.example") })
+	full("raise-epoch-and-drop-origin", "chain-full", func(f *trust) { f.Epoch, f.Origins = epoch("next"), f.Origins[:1] })
 	alter := func(id string, bend func(*passkey)) {
-		full("remove-passkey-and-alter-"+id, "chain-full", func(f *trust) { f.Passkeys = f.Passkeys[1:]; bend(&f.Passkeys[1]) })
+		full("remove-passkey-and-alter-"+id, "chain-full", func(f *trust) { f.Epoch, f.Passkeys = epoch("next"), f.Passkeys[1:]; bend(&f.Passkeys[1]) })
 	}
 	alter("credential", func(p *passkey) { p.ID = b64(stream("another id", 32)) })
 	alter("key", func(p *passkey) { p.Key = b64(rsaPublic("2048", 2048)) })
@@ -765,9 +793,9 @@ func changeCases(c *corpus, pass passFields, base trust, phone, laptop, windows 
 	alter("added", func(p *passkey) { p.AddedAt++ })
 	alter("aaguid", func(p *passkey) { p.AAGUID = noAAGUID })
 	alter("syncable", func(p *passkey) { p.Syncable = !p.Syncable })
-	at("last-but-one", lastSeq-2)("raise-epoch", "", func(f *trust) { f.Epoch++ })
+	at("last-but-one", lastSeq-2)("raise-epoch", "", func(f *trust) { f.Epoch = epoch("next") })
 	final := at("last", lastSeq-1)
-	final("raise-epoch", "chain-full", func(f *trust) { f.Epoch++ })
+	final("raise-epoch", "chain-full", func(f *trust) { f.Epoch = epoch("next") })
 	final("lock-off", "", func(f *trust) { f.Locked = false })
 
 	next := base.next(nil)
@@ -777,7 +805,7 @@ func changeCases(c *corpus, pass passFields, base trust, phone, laptop, windows 
 	e := next.change()
 	run("statement-trailing-byte", "encoding", "base", phone, cat(e, []byte{0}), nil)
 	bent := bytes.Clone(e)
-	bent[len(tag("lem-lock-change-v1"))+32+2+len(account)+4+4+32] = 2
+	bent[len(tag("lem-lock-change-v1"))+32+2+len(account)+4+32+32] = 2
 	run("locked-neither-0-nor-1", "encoding", "base", phone, bent, nil)
 
 	a := newAttempt(phone, e)
@@ -802,16 +830,16 @@ func history(c *corpus, pass passFields, base trust, phone, stolen, windows auth
 	// A passkey added, then removed and every pass cancelled. A machine that joins afterwards
 	// starts from the third state and must take nothing older.
 	one := base
-	one.Seq, one.Epoch, one.Prev = 1, 1, none
+	one.Seq, one.Epoch, one.Prev = 1, lockID, none
 	two := one.next(func(t *trust) { t.Passkeys = append(t.Passkeys, stolen.entry()) })
-	three := two.next(func(t *trust) { t.Passkeys, t.Epoch = t.Passkeys[:2], 2 })
+	three := two.next(func(t *trust) { t.Passkeys, t.Epoch = t.Passkeys[:2], epoch("two") })
 	off := one.next(func(t *trust) { t.Locked = false })
 	c.States["one"], c.States["two"], c.States["three"] = b64(one.state()), b64(two.state()), b64(three.state())
 	old := pass
-	old.Epoch = 1
+	old.Epoch = one.Epoch
 	signed := func(by authenticator, p passFields) string { return b64(newAttempt(by, p.encode()).signed()) }
 	try("cancelled-pass", "pass", "epoch", "three", signed(phone, old), nil)
-	old.Epoch = 2
+	old.Epoch = three.Epoch
 	try("pass-by-the-removed-passkey", "pass", "not-signed", "three", signed(stolen, old), nil)
 	try("pass-of-now", "pass", "", "three", signed(phone, old), nil)
 	try("replayed-addition", "change", "head", "three", change(phone, two), nil)
@@ -819,7 +847,7 @@ func history(c *corpus, pass passFields, base trust, phone, stolen, windows auth
 
 	// Two Changes signed for one state: each machine took one, and neither follows the other's.
 	left := base.next(func(t *trust) { t.Origins = t.Origins[:1] })
-	right := base.next(func(t *trust) { t.Epoch = 4 })
+	right := base.next(func(t *trust) { t.Epoch = epoch("next") })
 	c.States["left"], c.States["right"] = b64(left.state()), b64(right.state())
 	leftNext := left.next(nil)
 	try("next-on-its-own-branch", "change", "", "left", change(phone, leftNext), &leftNext)
@@ -844,7 +872,7 @@ func history(c *corpus, pass passFields, base trust, phone, stolen, windows auth
 	// Nor does a machine whose clock is far behind refuse it.
 	both("not-yet-begun", "", phone, three, func(p *passFields) { p.IssuedAt, p.NotAfter = now+365*day, now+390*day })
 	both("by-the-removed-passkey", "not-signed", stolen, three, nil)
-	both("of-the-old-epoch", "epoch", phone, three, func(p *passFields) { p.Epoch = 1 })
+	both("of-the-old-epoch", "epoch", phone, three, func(p *passFields) { p.Epoch = one.Epoch })
 	both("of-another-lock", "other-lock", phone, three, func(p *passFields) { p.LockID = otherLockID })
 	both("of-another-account", "other-account", phone, three, func(p *passFields) { p.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC" })
 	both("too-long", "lifetime", phone, three, func(p *passFields) { p.NotAfter = p.IssuedAt + 30*day + 1 })
@@ -874,8 +902,35 @@ func history(c *corpus, pass passFields, base trust, phone, stolen, windows auth
 		}
 		c.Runs = append(c.Runs, r)
 	}
-	four := three.next(func(t *trust) { t.Passkeys = t.Passkeys[1:] })
+	four := three.next(func(t *trust) { t.Passkeys, t.Epoch = t.Passkeys[1:], epoch("four") })
 	second, third, fourth := change(phone, two), change(stolen, three), change(windows, four)
+	// Two browsers sign the others out, each from the same state and in the same way. The control
+	// plane drops the laptop's Change, and the owner's is taken. Nothing the laptop holds may count.
+	laptops := two.next(func(t *trust) { t.Epoch = epoch("the laptop's") })
+	owners := two.next(func(t *trust) { t.Epoch = epoch("the owner's") })
+	c.States["raised"], c.States["raised-by-the-laptop"] = b64(owners.state()), b64(laptops.state())
+	under := func(t trust) passFields {
+		p := pass
+		p.LockID, p.Epoch = t.LockID, t.Epoch
+		return p
+	}
+	with := func(t trust) string { return b64(newAttempt(phone, changeWithPass(t, under(t))).signed()) }
+	for _, on := range []struct{ state, want, id string }{{"raised", "epoch", "dropped"}, {"raised-by-the-laptop", "", "taken"}} {
+		try("pass-signed-with-a-raise-"+on.id, "pass", on.want, on.state, with(laptops), nil)
+		try("pass-after-a-raise-"+on.id, "pass", on.want, on.state, signed(phone, under(laptops)), nil)
+	}
+	// A Change that signs nobody out promises nothing about passes: its own is like any other.
+	added := two.next(func(t *trust) { t.Origins = append(t.Origins, "https://new.lem.example") })
+	try("pass-signed-with-a-dropped-change-in-the-same-epoch", "pass", "", "two", with(added), nil)
+	try("that-pass-after-the-next-raise", "pass", "epoch", "raised", with(added), nil)
+	// Lock off, then on again with the same passkeys.
+	again := one
+	again.LockID, again.Epoch = otherLockID, otherLockID
+	c.States["on-again"] = b64(again.state())
+	try("pass-of-the-first-epoch-after-lock-off-and-on", "pass", "other-lock", "on-again", signed(phone, under(one)), nil)
+	try("pass-of-a-later-epoch-after-lock-off-and-on", "pass", "other-lock", "on-again", signed(phone, under(owners)), nil)
+	try("pass-after-lock-off-and-on", "pass", "", "on-again", signed(phone, under(again)), nil)
+
 	run("missed-three", "", "one", four, second, third, fourth)
 	run("missed-one-with-a-pass", "", "two", four, withPass, fourth)
 	// Off for more than thirty days: the pass in the first of two is over, and both are taken.
@@ -891,7 +946,7 @@ func history(c *corpus, pass passFields, base trust, phone, stolen, windows auth
 
 	// A machine takes the whole chain, however it got here: Lock turned on now, or added later.
 	p := pass
-	p.Epoch = 1
+	p.Epoch = one.Epoch
 	start := func(id, want string, by authenticator, first []byte, lock, head string, end *trust, changes ...string) {
 		f := fileCase{ID: "start-" + id, Do: "start", Input: b64(newAttempt(by, first).signed()), LockID: lock, Genesis: b64(genesis(genesisKey, first)), Changes: changes, Head: head, Want: want}
 		if want == "" {
@@ -924,7 +979,7 @@ func history(c *corpus, pass passFields, base trust, phone, stolen, windows auth
 	hybrid[0] = 6 | hybrid[64]&1
 	other, otherPass := one, p
 	other.LockID = b64(hash(cat(tag("lem-lock-id-v1"), hybrid)))
-	otherPass.LockID = other.LockID
+	other.Epoch, otherPass.LockID, otherPass.Epoch = other.LockID, other.LockID, other.LockID
 	born("with-a-genesis-key-of-another-form", phone, other.first(otherPass), cat(hybrid, genesis(genesisKey, other.first(otherPass))[65:]), other)
 	c.Files[len(c.Files)-1].LockID = other.LockID
 	start("up-to-lock-off", "", phone, good, lockID, off.head(), &off, change(phone, off))
@@ -944,7 +999,7 @@ func history(c *corpus, pass passFields, base trust, phone, stolen, windows auth
 	}
 	start("with-a-pass-of-another-lock", "other-lock", phone, bend(func(f *passFields) { f.LockID = otherLockID }), lockID, one.head(), nil)
 	start("with-a-pass-of-another-account", "other-account", phone, bend(func(f *passFields) { f.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC" }), lockID, one.head(), nil)
-	start("with-a-pass-of-another-epoch", "epoch", phone, bend(func(f *passFields) { f.Epoch = 2 }), lockID, one.head(), nil)
+	start("with-a-pass-of-another-epoch", "epoch", phone, bend(func(f *passFields) { f.Epoch = three.Epoch }), lockID, one.head(), nil)
 	start("with-a-pass-too-long", "lifetime", phone, bend(func(f *passFields) { f.NotAfter = f.IssuedAt + 30*day + 1 }), lockID, one.head(), nil)
 	unverified := newAttempt(phone, good)
 	unverified.flags &^= uv
@@ -965,6 +1020,11 @@ func fileCases(c *corpus, base trust) {
 	open := base
 	open.Locked = false
 	add("state-unlocked", "state", "", open.state(), open.state())
+	other := base
+	other.Seq, other.Prev = 1, none
+	add("state-first-with-another-epoch", "state", "epoch", other.state(), nil)
+	other.Epoch = almost(other.LockID)
+	add("state-first-with-almost-its-epoch", "state", "epoch", other.state(), nil)
 	add("state-empty-file", "state", "kind", nil, nil)
 	add("state-is-a-change", "state", "kind", base.change(), nil)
 	add("state-truncated", "state", "encoding", s[:len(s)-1], nil)
@@ -1101,9 +1161,8 @@ func proofCases(c *corpus, pass passFields, base trust, phone authenticator, bro
 			return func(p *proofCase) { p.State, p.Fields.Head = name, state.head() }
 		}
 		add("pass-over", "expired", func(p *proofCase) { p.Now = now + 29*day })
-		add("passes-cancelled", "epoch", at(base.next(func(t *trust) { t.Epoch = 4 }), "base-passes-cancelled"), resign)
+		add("passes-cancelled", "epoch", at(base.next(func(t *trust) { t.Epoch = epoch("next") }), "base-passes-cancelled"), resign)
 		add("passkey-removed", "not-signed", at(base.next(func(t *trust) { t.Passkeys = t.Passkeys[1:] }), "base-phone-removed"), resign)
-		add("other-passkey-removed", "", at(base.next(func(t *trust) { t.Passkeys = t.Passkeys[:1] }), "base-windows-removed"), resign)
 		add("lock-off", "not-locked", at(base.next(func(t *trust) { t.Locked = false }), "base-unlocked"), resign)
 	}
 }
@@ -1277,8 +1336,28 @@ func vouchCases(c *corpus, pass passFields, base trust, phone authenticator, bro
 		add("pass-over", over("expired"), func(m *made) { m.now = now + 29*day })
 		add("passes-cancelled", over("epoch"), func(m *made) { m.state = "base-passes-cancelled" })
 		add("passkey-removed", over("not-signed"), func(m *made) { m.state = "base-phone-removed" })
-		add("other-passkey-removed", "", func(m *made) { m.state = "base-windows-removed" })
 		add("lock-off", over("not-locked"), func(m *made) { m.state = "base-unlocked" })
+
+		// The browser that vouches has seen another state than the one that reads.
+		under := func(id, want, state string, statement []byte) {
+			add(id, want, func(m *made) {
+				m.state, m.statement, m.pass = state, statement, newAttempt(phone, statement).signed()
+			})
+		}
+		// Signed out others like the Change that was taken, from the same state.
+		dropped := base.next(func(t *trust) { t.Epoch = epoch("dropped") })
+		after := pass
+		after.Epoch = dropped.Epoch
+		under("pass-signed-with-a-raise-dropped", over("epoch"), "base-passes-cancelled", changeWithPass(dropped, after))
+		under("pass-after-a-raise-dropped", over("epoch"), "base-passes-cancelled", after.encode())
+		// A machine that was off has not seen the Change, and a tab cannot bring it.
+		renewed := pass
+		renewed.IssuedAt, renewed.NotAfter = now, now+30*day
+		more := base.next(func(t *trust) { t.Passkeys = append(t.Passkeys, es256("laptop").entry()) })
+		c.States["base-passkey-added"] = b64(more.state())
+		under("pass-signed-with-an-added-passkey", "", "base", changeWithPass(more, renewed))
+		under("pass-renewed-after-a-passkey-was-added", "", "base", renewed.encode())
+		under("pass-renewed-where-the-passkey-was-added", "", "base-passkey-added", renewed.encode())
 
 		if k.do != "tab" {
 			continue
@@ -1313,8 +1392,6 @@ func vouchCases(c *corpus, pass passFields, base trust, phone authenticator, bro
 		asked("connection-empty", func(f *vouchFields) { f.ConnectionID = "" })
 		asked("resource-empty", func(f *vouchFields) { f.Resource = "" })
 		asked("action-empty", func(f *vouchFields) { f.Action = "" })
-		both := changeWithPass(base.next(nil), pass)
-		add("pass-signed-with-a-change", "", func(m *made) { m.statement, m.pass = both, newAttempt(phone, both).signed() })
 	}
 
 	// A delegation is not a pass, and its tab cannot prove an operation or ask for the secret: under

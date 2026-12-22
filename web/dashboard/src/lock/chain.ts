@@ -5,10 +5,9 @@
 // their behalf, may show it.
 
 import { LockError, same } from './codec';
-import { decodeSigned } from './passkey';
 import { signProof } from './proof';
-import { apply, genesisMessage, lockIdOf, start, verifyPass, type State } from './state';
-import { head, isPass, type Pass } from './statements';
+import { apply, genesisMessage, lockIdOf, keepsAll, start, type State } from './state';
+import { head, type Trust } from './statements';
 
 export interface History {
   // Signed statements, as machines keep them.
@@ -22,6 +21,12 @@ export interface Chain extends History {
   // Of every state from the first to this one.
   heads: readonly Uint8Array[];
 }
+
+declare const own: unique symbol;
+// The owner's, as far as this browser can know: a touch showed it (join), or it comes from this
+// browser's own store (loadChain). A Chain alone is only sound: the control plane can make one, with
+// the owner's passkey in it. So whatever asks for a touch under a chain takes this type.
+export type OwnChain = Chain & { readonly [own]: true };
 
 // A new lock. The key signs the one first state its ID stands for and is kept nowhere: once this
 // object is gone nobody can make another. Sign only the statement the passkey is then asked for.
@@ -53,8 +58,12 @@ export async function openChain(lockId: Uint8Array, h: History): Promise<Chain> 
   return extend({ first, genesis, changes: [], state, heads: [await head(state)] }, h.changes);
 }
 
-// All of the changes, or none.
-export async function extend(c: Chain, changes: readonly Uint8Array[]): Promise<Chain> {
+// Only for what this browser stored itself, or for a lock it has just made.
+export const loadChain = async (lockId: Uint8Array, h: History): Promise<OwnChain> =>
+  (await openChain(lockId, h)) as OwnChain;
+
+// All of the changes, or none. The owner's chain stays the owner's.
+export async function extend<C extends Chain>(c: C, changes: readonly Uint8Array[]): Promise<C> {
   let state = c.state;
   const heads = [...c.heads];
   const own = changes.map((change) => new Uint8Array(change));
@@ -65,14 +74,32 @@ export async function extend(c: Chain, changes: readonly Uint8Array[]): Promise<
   return { ...c, changes: [...c.changes, ...own], state, heads };
 }
 
-// verifyPass, and a pass signed together with a Change counts only where that Change was taken. One
-// that was dropped names the epoch it would have made, and another Change may reach that epoch.
-export async function checkPass(c: Chain, pass: Uint8Array, now: number): Promise<Pass> {
-  const { statement } = decodeSigned(pass);
-  const p = await verifyPass(c.state, pass, now);
-  const taken = (b: Uint8Array) => same(decodeSigned(b).statement, statement);
-  if (!isPass(statement) && ![c.first, ...c.changes].some(taken)) throw new LockError('head');
-  return p;
+export interface Edit {
+  passkeys?: Trust['passkeys'];
+  origins?: Trust['origins'];
+  // Turns Lock off.
+  off?: boolean;
+  // Ends every pass there is, as an edit that removes a passkey does anyway. The epoch is made here
+  // and is nobody's to choose: two browsers that sign out the others from one state must not make the
+  // same one, for the control plane can drop one of the two and keep the pass that came with it.
+  signOut?: boolean;
+}
+
+// The Change that makes this edit, to be shown and signed.
+export async function edited(s: State, e: Edit): Promise<Trust> {
+  const passkeys = e.passkeys ?? s.passkeys;
+  const signOut = e.signOut || !keepsAll(s, passkeys);
+  return {
+    lockId: s.lockId,
+    accountId: s.accountId,
+    seq: s.seq + 1,
+    epoch: signOut ? crypto.getRandomValues(new Uint8Array(32)) : s.epoch,
+    prev: await head(s),
+    locked: !e.off,
+    rpId: s.rpId,
+    origins: e.origins ?? s.origins,
+    passkeys,
+  };
 }
 
 // Where theirs stands beside ours. Behind: they lack our changes from their heads.length - 1 on.
@@ -85,4 +112,32 @@ export function compare(ours: Chain, theirs: Chain): 'same' | 'behind' | 'ahead'
   if (x === undefined || y === undefined || !same(x, y)) return 'fork';
   if (a === b) return 'same';
   return b < a ? 'behind' : 'ahead';
+}
+
+// What a browser keeps while its own signed Change may not have arrived. The chain is without it, and
+// the pass from before stays in use: were the Change lost, a browser that had put it in its chain
+// would stand alone on a branch.
+export interface Held {
+  chain: OwnChain;
+  pending: Uint8Array | null;
+}
+
+export interface Settled extends Held {
+  // taken: machines have the Change, and the pass signed with it is this browser's now. send: this
+  // machine has not; give it the same signed Change again, for a new one would be a second branch.
+  // lost: another Change was made in its place. fork: this machine stands on a branch of its own.
+  what: 'taken' | 'send' | 'lost' | 'fork';
+}
+
+// theirs is a machine's chain, opened with our lock ID, and its head is one the machine itself signed
+// for: the control plane's word that a Change was taken is no reason to drop the old pass.
+export async function settle(ours: OwnChain, pending: Uint8Array, theirs: Chain): Promise<Settled> {
+  const stands = compare(ours, theirs);
+  if (stands === 'fork') return { what: 'fork', chain: ours, pending };
+  if (stands !== 'ahead') return { what: 'send', chain: ours, pending };
+  const made = (await extend(ours, [pending])).heads.at(-1);
+  const there = theirs.heads[ours.heads.length];
+  const taken = made !== undefined && there !== undefined && same(made, there);
+  const chain = await extend(ours, theirs.changes.slice(ours.changes.length));
+  return { what: taken ? 'taken' : 'lost', chain, pending: null };
 }
