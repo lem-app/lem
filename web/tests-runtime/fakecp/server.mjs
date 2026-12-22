@@ -78,6 +78,15 @@ function splice(text) {
         .replaceAll('__LEM_PROVIDERS__', '[{&quot;slug&quot;:&quot;fake&quot;,&quot;name&quot;:&quot;Fake CP&quot;}]');
 }
 
+// As serve.go's openPage: the page's one script by its hash.
+function openPage(res) {
+    const body = runtimeFile('label-open.html');
+    const hash = createHash('sha256').update(body.match(/<script>([\s\S]*?)<\/script>/)[1]).digest('base64');
+    return send(res, 200, body, { 'Content-Type': TYPES['.html'],
+        'Content-Security-Policy': `default-src 'none'; script-src 'sha256-${hash}'; frame-ancestors 'none'`,
+        'Origin-Agent-Cluster': '?1', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
+}
+
 function runtimeFile(name) {
     // A font as its bytes: only text is spliced.
     if (extname(name) === '.woff2') return readFileSync(join(RUNTIME, name));
@@ -88,8 +97,8 @@ function runtimeFile(name) {
 const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.js', 'lem-wire.js', 'lem-wire-frame.js', 'connection.js'];
 const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
 // The row stream's reader and renderer, as internal/cp/serve's list has them.
-const R_FILES = new Set([...COMMON, 'term.js', 'keybar.js', 'term.css', 'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js',
-    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'markdown.js', 'agent.css', 'agent-ask.js', 'agent-ask.css',
+const R_FILES = new Set([...COMMON, 'term.js', 'dictation.js', 'keybar.js', 'term.css', 'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js',
+    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'markdown.js', 'svg.js', 'agent.css', 'agent-ask.js', 'agent-ask.css',
     'fonts/InstrumentSans-Regular.woff2', 'fonts/InstrumentSans-SemiBold.woff2']);
 const R_VENDOR = ['vendor/xterm-6.0.0/', 'vendor/addon-fit-0.11.0/', 'vendor/addon-webgl-0.19.0/',
     'vendor/addon-search-0.16.0/', 'vendor/addon-web-links-0.12.0/', 'vendor/addon-unicode-graphemes-0.4.0/'];
@@ -103,7 +112,7 @@ const CSP = {
     d: D_CSP,
     start: `script-src 'self'; frame-src 'self'; frame-ancestors ${CP}`,
     term: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
-        + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
+        + `img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
     clear: `script-src 'self'; frame-ancestors ${CP}`,
     // With own tabs on, added to each label page's frame-ancestors.
     tab: 'https://t{core}',
@@ -181,7 +190,20 @@ const ownTab = () => globalHooks.has('own-tab');
 // the start page has `started`, then answers the next `claim` LATE_CLAIM_MS
 // late. Each edit must match label-sw.js exactly once, or the fake stops.
 const LATE_CLAIM_MS = 5000;
+// `sw-next-installing` and `sw-next-waiting` serve a new version of the worker that stays in that
+// state, where the real one passes through both at once.
+const SW_NEXT = {
+    'sw-next-installing': "self.addEventListener('install', (event) => event.waitUntil(new Promise(() => {})));",
+    'sw-next-waiting': '',
+};
+const swNext = () => Object.keys(SW_NEXT).find((h) => globalHooks.has(h));
 function workerAsHooked(body) {
+    const next = swNext();
+    if (next !== undefined) {
+        const install = "self.addEventListener('install', () => self.skipWaiting());";
+        if (body.split(install).length !== 2) throw new Error(`${next}: the install handler is not in label-sw.js once`);
+        body = body.replace(install, () => SW_NEXT[next]);
+    }
     if (!globalHooks.has('sw-late-claim')) return body;
     const edits = [
         ['    await self.clients.claim();\n', ''],
@@ -807,7 +829,7 @@ function serveLabel(req, res, url, host) {
         try { body = runtimeFile(name); } catch { return refuse(res); }
         if (name === 'label-sw.js') body = workerAsHooked(body);
         // The switch and the hook change the body, so they change the ETag.
-        const etag = `"${BUILD}${ownTab() ? '-t' : ''}${globalHooks.has('sw-late-claim') ? '-c' : ''}"`;
+        const etag = `"${BUILD}${ownTab() ? '-t' : ''}${globalHooks.has('sw-late-claim') ? '-c' : ''}${swNext() === undefined ? '' : `-${swNext()}`}"`;
         const headers = { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cross-Origin-Resource-Policy': 'same-origin',
             'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'no-cache', ETag: etag };
         if (name === 'label-sw.js') headers['Service-Worker-Allowed'] = '/';
@@ -833,6 +855,9 @@ function serveLabel(req, res, url, host) {
     if (kind === 'app' && p === '/__bb/clear' && globalHooks.has('clear-refuse')) return refuse(res);
     if (kind === 'app' && p === '/__bb/clear') return page('clear.html', CSP.clear, false);
     if (kind === 'terminal' && p === '/__bb/term') return page('term.html', CSP.term, false);
+    const topLevel = req.headers['sec-fetch-dest'] === 'document' && req.headers['sec-fetch-mode'] === 'navigate';
+    if (kind === 'app' && ownTab() && (p === '/__bb/open' || (!p.startsWith('/__bb/') && topLevel)))
+        return openPage(res);
     if (kind === 'app' && (!p.startsWith('/__bb/') || p === '/__bb/start')) return page('label-start.html', CSP.start, true);
     return refuse(res);
 }

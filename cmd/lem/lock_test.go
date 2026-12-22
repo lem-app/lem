@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/gate"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
+	"github.com/lem-app/lem/internal/protocol/lock/locktest"
+)
+
+// An enrolled machine in this test's own state directory, with Lock on if asked.
+func lockHome(t *testing.T, on bool) *devstate.Dir {
+	t.Helper()
+	stateHome(t)
+	d, err := openState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := devstate.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const origin, owner = "https://app.lem.test", "u_owner"
+	anchor := key.Public()
+	if err := d.SaveKey(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SaveEnrollment(&devstate.Enrollment{CPOrigin: origin, MachineID: "m_test", KeyVersion: 1,
+		Owner:           devstate.Owner{Iss: origin, Sub: owner, Ten: "t_owner"},
+		PermitAnchors:   []devstate.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor[:])}},
+		ContinuityToken: protocol.EncodeBase64URL(make([]byte, 32))}); err != nil {
+		t.Fatal(err)
+	}
+	if !on {
+		return d
+	}
+	m := lock.Machine{CPOrigin: origin, MachineID: "m_test", KeyVersion: 1}
+	g, err := gate.Open(gate.Config{Dir: d, Machine: m, Account: owner, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	km, epoch := g.Secret(nil)
+	k, err := km.LockKey(protocol.OpBinding{CPOrigin: origin, MachineID: "m_test", KeyVersion: 1, Epoch: epoch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := locktest.NewBrowser()
+	l := locktest.New(owner, locktest.NewPasskey(), b, time.Now(), time.Hour)
+	o := protocol.OpenedOperation{RequestHash: sha256.Sum256(nil), Key: "k", NotAfter: uint64(time.Now().Add(time.Minute).UnixMilli())}
+	shown, err := protocol.SealLockShown(protocol.SecretBinding{CPOrigin: origin, MachineID: "m_test", KeyVersion: 1}, k.PublicKey().Bytes(),
+		l.Operation(b, lock.OperationProof{Machine: m, Head: l.Head(), RequestHash: o.RequestHash, Key: o.Key, NotAfter: o.NotAfter}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Start(l.StartArgs(), o, protocol.EncodeBase64URL(shown)); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func lemRun(stdin io.Reader, stdout io.Writer, args ...string) (int, string) {
+	var errb bytes.Buffer
+	return run(args, stdin, stdout, &errb), errb.String()
+}
+
+func lockStatus(t *testing.T) (int, string) {
+	t.Helper()
+	var out bytes.Buffer
+	code, stderr := lemRun(strings.NewReader(""), &out, "lock", "status")
+	if stderr != "" {
+		t.Errorf("lem lock status: %s", stderr)
+	}
+	return code, out.String()
+}
+
+func TestLockStatus(t *testing.T) {
+	d := lockHome(t, false)
+	key, err := d.LoadKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := key.Public()
+	check, err := protocol.HumanFingerprint(pub[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: off\n") || !strings.Contains(out, check) {
+		t.Errorf("never on: exit %d\n%s", code, out)
+	}
+	d = lockHome(t, true)
+	st, err := gate.Inspect(d, "u_owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on\n") || strings.Count(out, "passkey: ") != 1 ||
+		!strings.Contains(out, "turned on:      "+st.Since.Format("2006-01-02 15:04 MST")+" by this machine's clock, with passkey "+st.By+"\n") || !strings.Contains(out, "lem unlock") {
+		t.Errorf("on: exit %d\n%s", code, out)
+	} else if want := "(number 1, epoch " + hex.EncodeToString(st.Trust.Epoch[:8]) + ")\n"; !strings.Contains(out, want) {
+		t.Errorf("not %q in\n%s", want, out)
+	}
+	d = lockHome(t, false)
+	if err := gate.Join(d, [32]byte{1}, [32]byte{2}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on, and nobody is let in") || !strings.Contains(out, "lem unlock") {
+		t.Errorf("waiting for its lock: exit %d\n%s", code, out)
+	}
+	if err := d.WriteFile(gate.File, []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	code, out := lockStatus(t)
+	if code != 1 || !strings.Contains(out, "nobody is let in") || !strings.Contains(out, "lem unlock") {
+		t.Errorf("damaged: exit %d\n%s", code, out)
+	}
+	if b, _ := d.ReadFile(gate.File, 64); string(b) != "{" {
+		t.Error("lem lock status changed the file")
+	}
+}
+
+func TestLockedHere(t *testing.T) {
+	if d := lockHome(t, false); lockedHere() {
+		t.Error("with Lock never on")
+	} else if err := gate.Join(d, [32]byte{1}, [32]byte{2}); err != nil || !lockedHere() {
+		t.Errorf("waiting for its lock: %v", err)
+	}
+	d := lockHome(t, true)
+	if !lockedHere() {
+		t.Error("with Lock on")
+	}
+	if err := gate.Forget(d); err != nil || lockedHere() {
+		t.Errorf("after lem unlock: %v", err)
+	}
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: off, taken off at this machine\n") || !strings.Contains(out, "add it again from a browser that has Lock. If you have lost all your passkeys, run lem unlock on every machine") {
+		t.Errorf("after lem unlock: exit %d\n%s", code, out)
+	}
+	if err := d.WriteFile(gate.File, []byte("{")); err != nil || !lockedHere() {
+		t.Errorf("with a lock nobody can read: %v", err)
+	}
+}
+
+func isLocked(t *testing.T, d *devstate.Dir) bool {
+	t.Helper()
+	st, err := gate.Inspect(d, "u_owner")
+	return err != nil || st.On
+}
+
+// No script takes Lock off: not with an answer piped in, and there is no flag that says yes.
+func TestUnlockNeedsAPersonAtATerminal(t *testing.T) {
+	d := lockHome(t, true)
+	r, w := pipeFiles(t)
+	if _, err := w.WriteString("y\ny\n"); err != nil {
+		t.Fatal(err)
+	}
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = null.Close() })
+	for what, in := range map[string]io.Reader{"a pipe": r, "</dev/null": null, "text": strings.NewReader("y\n")} {
+		if code, stderr := lemRun(in, null, "unlock"); code != 1 || !strings.Contains(stderr, "in a terminal") || !isLocked(t, d) {
+			t.Errorf("%s: exit %d, locked %v: %s", what, code, isLocked(t, d), stderr)
+		}
+	}
+	for _, flag := range []string{"--yes", "-y", "now"} {
+		if code, _ := lemRun(null, null, "unlock", flag); code != 2 || !isLocked(t, d) {
+			t.Errorf("lem unlock %s: exit %d", flag, code)
+		}
+	}
+	for _, c := range []struct {
+		answer string
+		code   int
+		locked bool
+	}{{"n\n", 1, true}, {"\n", 1, true}, {"y\n", 0, false}} {
+		master, tty := newPTY(t)
+		seen := screenOf(t, master)
+		done := make(chan int, 1)
+		go func() {
+			code, _ := lemRun(tty, tty, "unlock")
+			done <- code
+		}()
+		for !strings.Contains(seen(), "[y/N]") {
+			select {
+			case code := <-done:
+				t.Fatalf("answered nothing: exit %d\n%s", code, seen())
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		if _, err := master.WriteString(c.answer); err != nil {
+			t.Fatal(err)
+		}
+		if code := <-done; code != c.code || isLocked(t, d) != c.locked {
+			t.Errorf("answered %q: exit %d, locked %v", c.answer, code, isLocked(t, d))
+		}
+	}
+	if code, _ := lemRun(null, null, "unlock"); code != 0 {
+		t.Errorf("with Lock off: exit %d", code)
+	}
+	// What can start the old lock again stays known.
+	if b, err := os.ReadFile(filepath.Join(d.Path(), gate.File)); err != nil || !strings.Contains(string(b), `"ended":["`) {
+		t.Errorf("after lem unlock: %s %v", b, err)
+	}
+}

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
@@ -277,6 +278,12 @@ func TestAnEnrollmentGetsANewMachineSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Its lock too, which would shut the new account out.
+	for name, b := range map[string]string{gate.File: "{", "lock.exists": "1\n"} {
+		if err := d.WriteFile(name, []byte(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	token, rid, s := line(t)
 	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, aliceEnrol)
 	var out bytes.Buffer
@@ -285,6 +292,9 @@ func TestAnEnrollmentGetsANewMachineSecret(t *testing.T) {
 	}
 	if got, _, err := d.MachineSecret(); err != nil || got == old {
 		t.Fatalf("the secret of the enrollment before is still this machine's (%v)", err)
+	}
+	if st, err := gate.Inspect(d, "u_any"); err != nil || st.On {
+		t.Fatalf("the lock of the enrollment before is still this machine's (%v)", err)
 	}
 }
 
@@ -524,5 +534,36 @@ func TestUntrustedCPRefused(t *testing.T) {
 	t.Setenv(tlstrust.CAFileEnv, ca)
 	if _, err := Run(context.Background(), c); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// With Lock on, the browser that adds a machine names the lock, and there is no moment at which the
+// machine is enrolled without it.
+func TestAnEnrollmentWithALock(t *testing.T) {
+	enrol := aliceEnrol
+	enrol.Lock = &protocol.LinkLock{ID: [32]byte{1}, Head: [32]byte{2}}
+	run := func(d *devstate.Dir) error {
+		f := newFakeCP(t)
+		token, rid, s := line(t)
+		f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, enrol)
+		_, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token))
+		return err
+	}
+	d := testDir(t)
+	if err := run(d); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := gate.Inspect(d, "u_alice"); err != nil || !st.Joining || !st.On {
+		t.Errorf("the lock was not taken up: %+v %v", st, err)
+	}
+	d = testDir(t)
+	if err := os.Mkdir(filepath.Join(d.Path(), gate.File+".tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(d); err == nil {
+		t.Error("enrolled without the lock it was given")
+	}
+	if _, err := d.LoadEnrollment(); !errors.Is(err, devstate.ErrNotExist) {
+		t.Errorf("an enrollment without its lock is on disk: %v", err)
 	}
 }

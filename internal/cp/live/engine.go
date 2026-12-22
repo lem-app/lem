@@ -27,7 +27,7 @@ import (
 // sharing's messages and mounts none of its routes. 8 and 9 are retired: an engine that offers
 // only those is refused, and one that offers 7 too connects at 7 and is asked only to update.
 var SupportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
-	wire.VersionUpdate, wire.VersionAgentView, wire.VersionSealed}
+	wire.VersionUpdate, wire.VersionAgentView, wire.VersionSealed, wire.VersionLock}
 
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0
@@ -64,6 +64,14 @@ func (a *engineSession) sharing() bool { return a.proto >= wire.VersionSharing }
 
 // Below it the engine reads no sealed operation: it is sent machine.update alone, in the clear.
 func (a *engineSession) sealed() bool { return a.proto >= wire.VersionSealed }
+
+// What a browser shows for Lock, for an engine that reads it; the machine alone can open it.
+func (a *engineSession) lock(shown string) string {
+	if a.proto < wire.VersionLock {
+		return ""
+	}
+	return shown
+}
 
 // Engines at 2 and 3 accept an app's grant and guest permit without the controls sharing an app needs.
 func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }
@@ -420,6 +428,8 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		h.operationResult(ctx, a, m)
 	case *wire.SecretResult:
 		h.secretResult(ctx, a, m)
+	case *wire.LockResult:
+		h.lockResult(ctx, a, m)
 	case *wire.ConnectionOffer:
 		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.offers, MaxSDPPerCID) {
 			b.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
@@ -435,7 +445,7 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 			h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, ActorID: c.userID,
 				SessionSID: c.sid, Reason: m.Reason})
 			if b != nil {
-				b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: m.CID, Code: "rejected"})
+				b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: m.CID, Code: "rejected", Lock: c.lockCode(m.Lock)})
 			}
 		}
 	case *wire.ConnectionEstablished:
@@ -457,7 +467,7 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		if c, b := h.ownConn(a, m.CID); c != nil {
 			h.forget(c.cid)
 			if b != nil {
-				b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason})
+				b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason, Lock: c.lockCode(m.Lock)})
 			}
 		}
 	case *wire.ConnectionDisconnected:

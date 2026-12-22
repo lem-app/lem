@@ -6,7 +6,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import {
-  D, SUFFIX, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
+  D, OWN_TABS, SUFFIX, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
   signIn, storageOf, expectProbeSees, typeIn, type Res,
   pressChrome,
 } from '../lib/lem.ts';
@@ -149,16 +149,24 @@ test('whatever app script asks, the host admits only http/websocket for this app
   }
 });
 
-test('an app URL opened top-level gets the refusal page, and the app sees nothing', async ({ page, context }) => {
+test('an app URL opened top-level is never the app: its own tab asks first, or the refusal page where own tabs are off', async ({ page, context }) => {
   await signIn(page);
   const w = await world(page);
   await open(page, w.a1);
   const a1 = await contentFrame(page, w.a1);
   const o1 = await originOf(page, w.a1);
   const t0 = Date.now();
+  const refused = async (p: Page) => {
+    if (!OWN_TABS) return expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
+    // The question is on the dashboard's page. Playwright's WebKit throws when the page changes
+    // process under a locator, so the address is waited for first.
+    await p.waitForURL(`${D}/tab/**`, { timeout: 45_000 });
+    return expect(p.getByTestId('own-tab-confirm')).toBeVisible({ timeout: 30_000 });
+  };
   const top = await context.newPage();
-  await top.goto(`${o1}/whoami?o8-direct`);
-  await expect(top.locator('body')).toContainText('only works inside the Lem dashboard');
+  // The page goes on by itself, which may end the wait of the navigation that opened it.
+  await top.goto(`${o1}/whoami?o8-direct`, { waitUntil: 'commit' }).catch(() => undefined);
+  await refused(top);
   await open(page, w.a2);
   const a2 = await contentFrame(page, w.a2);
   const popup = context.waitForEvent('page');
@@ -167,7 +175,13 @@ test('an app URL opened top-level gets the refusal page, and the app sees nothin
     document.body.appendChild(i);
     i.contentWindow?.open(u);
   }, `${o1}/whoami?o8-popup`);
-  await expect((await popup).locator('body')).toContainText('only works inside the Lem dashboard');
+  const p = await popup;
+  if (OWN_TABS) {
+    // Playwright's WebKit loses count of a popup's processes as the tab goes on to the dashboard, and
+    // fails the test for it: seen as far as the tab, and closed there.
+    await p.waitForURL(new RegExp(`^${o1.replace('https://a', 'https://t').replaceAll('.', '\\.')}/`), { timeout: 45_000, waitUntil: 'commit' });
+    await p.close();
+  } else await refused(p);
   await page.waitForTimeout(1000);
   expect((await seen(a1, t0)).filter((s) => s.query.startsWith('o8')), 'the app served a top-level load').toEqual([]);
 });

@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mock, test } from 'node:test';
 import { ADAPT, FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, PROXY_MAX_STREAMS, ProxyRequests, StreamCredit, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel, startLabelWorker } from '../connection.js';
 
@@ -23,6 +24,15 @@ test('createFrame: the length field is the payload length, up to what it can hol
         const f = SwspChannel.createFrame(7, FLAG_DAT, new Uint8Array(n));
         assert.equal(f.byteLength, 8 + n);
         assert.equal(new DataView(f).getUint16(6, true), n);
+    }
+});
+
+test('parseFrame takes a message as a frame exactly when the engine does', () => {
+    const { frames } = JSON.parse(readFileSync(new URL('../../../../protocol/vectors/swsp-frame-v1.json', import.meta.url), 'utf8'));
+    assert.ok(frames.length > 0);
+    for (const { id, hex, zeros = 0, ok } of frames) {
+        const f = SwspChannel.parseFrame(new Uint8Array([...Buffer.from(hex, 'hex'), ...new Uint8Array(zeros)]).buffer);
+        assert.deepEqual(f && { stream_id: f.streamId, flags: f.flags, length: f.payload.byteLength }, ok ?? null, id);
     }
 });
 

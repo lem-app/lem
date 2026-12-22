@@ -975,3 +975,38 @@ func TestShareTransitionRace(t *testing.T) {
 		}
 	}
 }
+
+func TestShareNameLastsAsLongAsTheShare(t *testing.T) {
+	ctx := context.Background()
+	w := newShareWorld(t)
+	name := "Ana’s build"
+	s := w.share("m_0", term1, protocol.RoleTerminalViewer, bobMail)
+	s.SharedName = name
+	tok := token.Secret()
+	s, err := w.db.CreateInvitation(ctx, s, token.HashString(tok), store.NoInvitationLimits, store.From{})
+	if err != nil || s.SharedName != name {
+		t.Fatalf("invited %+v %v", s, err)
+	}
+	s, err = w.db.Accept(ctx, s.ID, token.HashString(tok), bob, bobMail, w.now, store.From{})
+	if err != nil || s.SharedName != name {
+		t.Fatalf("accepted %+v %v", s, err)
+	}
+	s, err = w.db.Activate(ctx, s.ID, owner, s.Terms(), w.now, w.now.Add(s.Lifetime), store.Unlimited, store.From{})
+	if err != nil || s.SharedName != name {
+		t.Fatalf("active %+v %v", s, err)
+	}
+	s, err = w.db.Revoke(ctx, s.ID, owner, w.now, store.From{})
+	if err != nil || s.SharedName != "" {
+		t.Fatalf("revoked %+v %v", s, err)
+	}
+	if _, left := dump(t, w.db.SQL(), `SELECT id FROM shares WHERE shared_name IS NOT NULL`); len(left) != 0 {
+		t.Fatalf("an ended share is still named: %v", left)
+	}
+	for _, bad := range []string{strings.Repeat("x", 65), "a#b", "a\nb", "a\u202eb"} {
+		s := w.share("m_0", term1, protocol.RoleTerminalViewer, "")
+		s.SharedName = bad
+		if _, err := w.db.CreateInvitation(ctx, s, token.HashString(token.Secret()), store.NoInvitationLimits, store.From{}); !errors.Is(err, store.ErrBadShare) || strings.Contains(err.Error(), bad) {
+			t.Fatalf("the name %q: %v", bad, err)
+		}
+	}
+}

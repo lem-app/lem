@@ -70,6 +70,7 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 		{http.MethodPost, "/v1/machines/" + m.ID + "/rename", map[string]string{"alias": "renamed by the page"}, http.StatusNoContent},
 		// Last: these end what the others need.
 		{http.MethodPost, "/v1/machines/" + m.ID + "/revoke", nil, http.StatusNoContent},
+		{http.MethodPost, "/auth/logout-others", nil, http.StatusNoContent},
 		{http.MethodPost, "/auth/logout-all", nil, http.StatusNoContent},
 	}
 	asAlice := *bob // Bob's cookie, a page built for Alice

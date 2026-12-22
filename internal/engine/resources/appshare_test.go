@@ -404,6 +404,41 @@ func (e *env) seq() uint64 { snap, _ := e.m.Snapshot(); return snap.Seq }
 
 // A resolve that cannot tell the program holds the grant (fail closed); with
 // nothing to pin at share.grant no share is kept, so no pin is taken later at a dial.
+// The owner's browser gave the share its end, and the control plane wrote down another. Continue takes
+// the one this machine holds and says it holds, and no other, so it never moves the end.
+func TestContinueNamesTheEndTheMachineHolds(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	web := newPortApp(t)
+	id := e.createApp(web.port)
+	progs := e.fakePrograms(progA)
+	const proven = 57*time.Minute + 123*time.Millisecond
+	if o := e.grantApp(shrA, id, proven, ""); o.State != resource.OpSucceeded {
+		t.Fatalf("share.grant: %+v %v", o, o.Error)
+	}
+	progs.set(progB)
+	web.restart()
+	if err := e.fetch(e.guestLease(guest, shrA, app(id), protocol.ActAppOpen), id, "/"); !resource.IsAppChanged(err) {
+		t.Fatalf("another program: %v", err)
+	}
+	for _, recorded := range []time.Duration{time.Hour, proven - time.Millisecond} {
+		if o := e.grantApp(shrA, id, recorded, `,"repin":true`); o.State != resource.OpFailed || e.held(shrA) == "" {
+			t.Fatalf("continued with an end it does not hold: %+v", o)
+		}
+	}
+	inv, ok := e.m.Snapshot()
+	if !ok || len(inv.Grants) != 1 {
+		t.Fatalf("%+v", inv.Grants)
+	}
+	held := time.UnixMilli(inv.Grants[0].NotAfter)
+	if o := e.grantApp(shrA, id, held.Sub(e.now()), `,"repin":true`); o.State != resource.OpSucceeded || e.held(shrA) != "" {
+		t.Fatalf("continued with the end it says it holds: %+v %v", o, o.Error)
+	}
+	if after := e.shareOf(shrA).NotAfter; !after.Equal(held) {
+		t.Errorf("continuing moved the end from %v to %v", held, after)
+	}
+}
+
 func TestAppSharePinFailsClosed(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)

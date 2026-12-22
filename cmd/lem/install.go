@@ -24,6 +24,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/enroll"
+	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/release"
@@ -229,6 +230,7 @@ func (d *installDeps) installer(stdout io.Writer) *install.Installer {
 		DefaultCP: enroll.DefaultCPOrigin,
 		HTTP:      d.http, Download: d.download,
 		Plugin: agentSetup(d.env),
+		Locked: lockedHere,
 	}
 }
 
@@ -410,6 +412,7 @@ func formats() []release.Format {
 	return []release.Format{
 		{Kind: "enrollment", Schema: devstate.EnrollmentSchema},
 		{Kind: "install", Schema: install.RecordSchema},
+		{Kind: "lock", Schema: gate.FileSchema},
 		{Kind: "state", Schema: state.ReleaseSchema},
 		{Kind: "state" + release.ReadsSuffix, Schema: state.SchemaVersion},
 	}

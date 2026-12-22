@@ -57,3 +57,30 @@ func TestSignOutEverywhere(t *testing.T) {
 		t.Fatalf("another user's signaling closed: %d", code)
 	}
 }
+
+// The asking browser's own signaling and connection go on, and the others' end.
+func TestSignOutOthers(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	sig := w.b.Signal()
+	jti := jti(t, establish(t, w, sig).Permit)
+
+	asks := w.h.NewBrowser() // Alice, in another browser
+	asks.Login("idp", cptest.Alice.Subject)
+	asksSig := asks.Signal()
+	if r := asks.Do(http.MethodPost, "/auth/logout-others", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("logout-others: %d %s", r.Status, r.Body)
+	}
+	if pr := cptest.Expect[wire.PolicyRevoke](t, w.ctl, wait); len(pr.PermitIDs) != 1 || pr.PermitIDs[0] != jti {
+		t.Fatalf("revoke %+v, want %s", pr, jti)
+	}
+	if code := sig.CloseCode(wait); code != wire.SignalingSessionEnded {
+		t.Fatalf("the other browser's signaling closed with %d, want 4001", code)
+	}
+	if code := asksSig.CloseCode(200 * time.Millisecond); code != 0 {
+		t.Fatalf("the asking browser's signaling closed: %d", code)
+	}
+	if st, _, _ := asks.Me(); st != http.StatusOK {
+		t.Fatalf("the asking browser was signed out: %d", st)
+	}
+}

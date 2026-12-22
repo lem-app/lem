@@ -18,7 +18,6 @@ const day = 86_400_000;
 export const APP_SHARE = {
   id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9V1',
   machine_id: APP.machine,
-  machine_alias: 'alpha',
   resource: APP.id,
   resource_label: APP.label,
   upstream: { port: 8080, family: 'v4' },

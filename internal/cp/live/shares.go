@@ -402,6 +402,20 @@ var (
 
 type grantRefused struct{ code string }
 
+// A machine with Lock on takes no share from the control plane, and nothing is wrong with what is
+// shared.
+const grantLocked = "locked"
+
+func refusedGrant(res *wire.OperationResult) error {
+	switch {
+	case res.Lock != "":
+		return &grantRefused{code: grantLocked}
+	case res.Error != nil:
+		return &grantRefused{code: res.Error.Code}
+	}
+	return &grantRefused{code: "internal"}
+}
+
 func (e *grantRefused) Error() string { return "live: share.grant refused: " + e.code }
 
 // The share is read again under the in-flight mark: s may predate another
@@ -444,12 +458,12 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		return store.Share{}, err
 	}
 	if res.State != "succeeded" {
-		h.release(s.ID)
-		code := "internal"
-		if res.Error != nil {
-			code = res.Error.Code
+		// Held for the owner's browser, which proves the share to the machine and confirms again: a
+		// snapshot in between would otherwise have the grant taken for a stray and revoked.
+		if res.Lock == "" {
+			h.release(s.ID)
 		}
-		return store.Share{}, &grantRefused{code: code}
+		return store.Share{}, refusedGrant(res)
 	}
 	// Runs whether or not the request is still there, so a page closed now does
 	// not leave a grant the control plane never recorded.
@@ -580,11 +594,7 @@ func (h *Hub) repinShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		return store.Share{}, err
 	}
 	if res.State != "succeeded" {
-		code := "internal"
-		if res.Error != nil {
-			code = res.Error.Code
-		}
-		return store.Share{}, &grantRefused{code: code}
+		return store.Share{}, refusedGrant(res)
 	}
 	// held is cleared unless a snapshot reported it held since the repin was
 	// sent (fail closed: the guests stay refused).

@@ -44,6 +44,10 @@
 #   scripts/go-test.sh -run Foo ./internal/cp/
 #                                   # the inner loop: builds and runs only that selection
 #                                   # (./... when no package is named; ./... alone is the full run)
+#   scripts/go-test.sh ./internal/control/web/test/label-sw.test.mjs
+#                                   # only the browser runtime's unit tests in that file, or in the
+#                                   # directory; --test-name-pattern=<re> and --test-skip-pattern=<re>
+#                                   # choose among them, and any other argument is refused, -v too
 #   LEM_GO_TEST_RACE=0 scripts/go-test.sh     # without the race pass
 #   LEM_GO_TEST_DARWIN=0 scripts/go-test.sh   # without the darwin cross-build
 #   LEM_GO_TEST_RACE=cp scripts/go-test.sh    # only the race pass over RACE_CP (=engine: RACE_ENGINE
@@ -119,17 +123,37 @@ HOST_NAME="$(hostname 2>/dev/null || uname -n)"
 SELECT=0
 PKGS=0
 GOFMT_WRITE=0
+NODE=()
 args=()
 for a in "$@"; do
   case "$a" in
     --gofmt) GOFMT_WRITE=1; continue ;;
     ./... | github.com/lem-app/lem/...) continue ;;
+    ./internal/control/web/test | ./internal/control/web/test/ | ./internal/control/web/test/... | \
+      internal/control/web/test | internal/control/web/test/ | internal/control/web/test/...)
+      NODE+=("internal/control/web/test/*.test.mjs"); continue ;;
+    ./internal/control/web/test/*.test.mjs | internal/control/web/test/*.test.mjs)
+      NODE+=("${a#./}"); continue ;;
     -run | -run=* | -test.run | -test.run=*) SELECT=1 ;;
     . | ./* | ../* | github.com/lem-app/lem | github.com/lem-app/lem/*) SELECT=1 PKGS=1 ;;
   esac
   args+=("$a")
 done
 set -- ${args[@]+"${args[@]}"}
+if [ "${#NODE[@]}" != 0 ] && { [ "$SELECT" = 1 ] || [ "$GOFMT_WRITE" = 1 ]; }; then
+  echo "go-test: name Go tests or the tests in internal/control/web/test, not both in one run" >&2
+  exit 2
+fi
+# node takes some arguments for its own and then runs no test, and ends well: -v prints its version,
+# and a --test-name-pattern with no = takes the file's name for the pattern.
+if [ "${#NODE[@]}" != 0 ]; then
+  for a in "$@"; do
+    case "$a" in
+      --test-name-pattern=?* | --test-skip-pattern=?*) ;;
+      *) echo "go-test: $a does not go with the tests in internal/control/web/test, which take --test-name-pattern=<re> and --test-skip-pattern=<re>; each test is listed as it is" >&2; exit 2 ;;
+    esac
+  done
+fi
 
 CACHE=()
 CACHE_VOLUME=
@@ -194,6 +218,15 @@ else
   memory_bound="$MEMORY"
 fi
 echo "==> bounds: $cpu_bound (LEM_GO_TEST_CPUS), memory $memory_bound (LEM_GO_TEST_MEMORY)"
+
+# They open no socket, so they need no network of this script's.
+if [ "${#NODE[@]}" != 0 ]; then
+  echo "==> node --test${*:+ $*} ${NODE[*]} (a selection: no Go build or test; run without one for all)"
+  docker run --rm --init --network none --label "$LEM_LABEL=go-test" \
+    --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --security-opt no-new-privileges \
+    "${SCRATCH[@]}" "${LIMITS[@]}" "$IMAGE_ID" node --test "$@" "${NODE[@]}"
+  exit 0
+fi
 
 # A run killed outright, or whose container was removed under it, leaves its
 # network, and enough of them use up the daemon's address pools. Only this
