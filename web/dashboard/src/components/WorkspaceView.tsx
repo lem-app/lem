@@ -11,7 +11,7 @@ import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useCreateResource } from '@/components/dialogs/create';
 import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
+import { Alert, AlertRow } from '@/components/ui/card';
 import { ExitFull, giveTab, type BesideAction } from '@/components/workspace/Panes';
 import { TabSignalKeeper } from '@/components/workspace/TabSignals';
 import { Tiling } from '@/components/workspace/Tiling';
@@ -128,17 +128,22 @@ function RefusedWrite() {
     <Alert
       variant="warning"
       data-testid="workspace-refused"
-      className="items-center py-2 max-md:m-2 max-md:w-auto"
+      className="py-2 max-md:m-2 max-md:w-auto lg:items-center"
     >
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="min-w-0 flex-1">Your layout could not be saved</span>
-        <Button size="sm" variant="ghost" onClick={() => sync.useSaved()}>
-          Use the saved layout
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => sync.tryAgain()}>
-          Try again
-        </Button>
-      </div>
+      <AlertRow
+        actions={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => sync.useSaved()}>
+              Use the saved layout
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => sync.tryAgain()}>
+              Try again
+            </Button>
+          </>
+        }
+      >
+        Your layout could not be saved
+      </AlertRow>
     </Alert>
   );
 }
@@ -421,14 +426,17 @@ export function WorkspaceView({
         <Alert
           variant="warning"
           data-testid="workspace-notice"
-          className="items-center py-2 max-md:m-2 max-md:w-auto"
+          className="py-2 max-md:m-2 max-md:w-auto lg:items-center"
         >
-          <div className="flex items-center gap-3">
-            <span className="min-w-0 flex-1">{view.notice}</span>
-            <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
-              Dismiss
-            </Button>
-          </div>
+          <AlertRow
+            actions={
+              <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
+                Dismiss
+              </Button>
+            }
+          >
+            {view.notice}
+          </AlertRow>
         </Alert>
       )}
       {!full && <RefusedWrite />}
