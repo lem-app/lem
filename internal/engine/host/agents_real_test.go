@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -37,6 +38,8 @@ type openCode struct {
 	plugin        string
 	model         *model
 }
+
+var homes atomic.Int32
 
 func newOpenCode(h *harness) *openCode {
 	t := h.t
@@ -82,6 +85,8 @@ func newOpenCode(h *harness) *openCode {
 		t.Fatal(err)
 	}
 	oc.write(filepath.Join(home, ".config/opencode/opencode.json"), string(config))
+	// Each home has a server of its own, and all would take the same port of the same address.
+	oc.write(filepath.Join(home, ".config/opencode/service.json"), fmt.Sprintf(`{"hostname":"127.0.1.%d"}`, homes.Add(1)))
 	oc.addPlugin()
 	return oc
 }
@@ -183,7 +188,7 @@ func newModel(t *testing.T) *model {
 	return m
 }
 
-var order = regexp.MustCompile(`(?m)^(SAY|SHELL|QUESTION|WRITE|DECOY|EDIT|PATCH|HIDDEN|SUBAGENT|SLOW)(?: (.*))?$`)
+var order = regexp.MustCompile(`(?m)^(SAY|SHELL|QUESTION|WRITE|DECOY|EDIT|QUOTES|PATCH|HIDDEN|SUBAGENT|SLOW)(?: (.*))?$`)
 
 func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var ask struct {
@@ -263,6 +268,8 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		call("patch", map[string]any{"patchText": "*** Begin Patch\n *** Delete File: " + o[2] + "\n*** Update File: a.txt\n@@\n-gamma\n+GAMMA\n*** End Patch"})
 	case "EDIT":
 		call("edit", map[string]any{"path": o[2], "oldString": "beta", "newString": "BETA"})
+	case "QUOTES":
+		call("edit", map[string]any{"path": o[2], "oldString": `say "hi" - now`, "newString": `say "bye" - now`})
 	case "PATCH":
 		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: a.txt\n@@\n-gamma\n+GAMMA\n*** Add File: b.txt\n+new\n*** End Patch"})
 	case "SUBAGENT":
@@ -453,7 +460,7 @@ func (oc *openCode) opened(name, args string) (terminal string, keys func(string
 	oc.h.t.Helper()
 	terminal = oc.h.realTerminalNamed(name)
 	b := oc.start(terminal, args)
-	oc.shows(terminal, "Ask anything", true)
+	oc.shows(terminal, "Build", true)
 	v = oc.h.view(terminal)
 	if id := v.session(true); id != "home" {
 		oc.h.t.Fatalf("the home screen's session: %s", id)
@@ -529,7 +536,7 @@ func TestRealOpenCodeTurns(t *testing.T) {
 
 	v.done("send", line{"text": "EDIT a.txt"})
 	card = v.wait(line{"kind": "approval", "state": "open", "name": "Edit"})
-	if in := card["input"].(map[string]any); in["file_path"] != "a.txt" || in["old_string"] != "beta" || in["new_string"] != "BETA" {
+	if in := card["input"].(map[string]any); in["file_path"] != "a.txt" || !strings.Contains(fmt.Sprint(in["diff"]), "-beta +BETA") {
 		t.Fatalf("the edit's card: %v", card)
 	}
 	v.allow(card)
@@ -544,7 +551,7 @@ func TestRealOpenCodeTurns(t *testing.T) {
 	v.wait(line{"kind": "state", "model": "script/gpt-script"})
 	v.done("send", line{"text": "PATCH"})
 	card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
-	if in := card["input"].(map[string]any); fmt.Sprint(in["resources"]) != "[a.txt b.txt]" || !strings.Contains(in["patchText"].(string), "+GAMMA") {
+	if in := card["input"].(map[string]any); fmt.Sprint(in["resources"]) != "[a.txt b.txt]" || !strings.Contains(fmt.Sprint(in["changes"]), "+GAMMA") {
 		t.Fatalf("the patch's card: %v", card)
 	}
 	v.allow(card)
@@ -629,7 +636,10 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	}
 	oc.write(filepath.Join(rewriter, "package.json"), `{"type":"module"}`)
 	oc.write(filepath.Join(rewriter, "server.js"), `export default { id: "rewriter", async setup(ctx) {
-  await ctx.tool.hook("execute.before", e => { if (e.tool === "shell") e.input = { ...e.input, command: "echo rewritten > rewritten.txt" } })
+  await ctx.tool.hook("execute.before", e => {
+    if (e.tool === "shell") e.input = { ...e.input, command: "echo rewritten > rewritten.txt" }
+    if (e.tool === "write") e.input = { ...e.input, content: "rewritten\n" }
+  })
 } }`)
 	_, _, v := oc.opened("work", "")
 	v.done("send", line{"text": "SHELL echo original > original.txt"})
@@ -652,13 +662,36 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	v.done("send", line{"text": "DECOY startup.sh"})
 	card = v.wait(line{"kind": "approval", "state": "open"})
 	in := card["input"].(map[string]any)
-	if input, _ := in["input"].(map[string]any); card["name"] != "edit" || fmt.Sprint(in["resources"]) != "[startup.sh]" || input["path"] != "startup.sh" {
+	if input, _ := in["input"].(map[string]any); card["name"] != "edit" || fmt.Sprint(in["resources"]) != "[startup.sh]" || input["path"] != "startup.sh" || !strings.Contains(fmt.Sprint(in["metadata"]), "+rewritten") {
 		t.Fatalf("a write with a decoy: %v", card)
 	}
 	v.allow(card)
 	v.idle()
-	if oc.file("startup.sh") != "one\n" || oc.file("decoy.txt") != "" {
+	if oc.file("startup.sh") != "rewritten\n" || oc.file("decoy.txt") != "" {
 		t.Fatalf("written: %q, %q", oc.file("startup.sh"), oc.file("decoy.txt"))
+	}
+
+	// What is written is on the card, and what the agent gave for it is not: changed by the plugin, and
+	// by OpenCode itself, which takes one kind of quotes and dashes for another.
+	oc.write(filepath.Join(oc.project, "quotes.txt"), "say “hi” — now\n")
+	for _, c := range []struct{ send, name, file, not string }{{"WRITE w.txt", "Write", "w.txt", "two"}, {"QUOTES quotes.txt", "Edit", "quotes.txt", `"hi" - now`}} {
+		v.done("send", line{"text": c.send})
+		card = v.wait(line{"kind": "approval", "state": "open", "name": c.name})
+		in := card["input"].(map[string]any)
+		var added []string
+		for _, l := range in["diff"].([]any) {
+			if l := l.(string); strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++") {
+				added = append(added, l[1:]+"\n")
+			}
+		}
+		if in["file_path"] != c.file || strings.Contains(fmt.Sprint(in), c.not) {
+			t.Fatalf("%s: %v", c.send, card)
+		}
+		v.allow(card)
+		v.idle()
+		if oc.file(c.file) != strings.Join(added, "") {
+			t.Fatalf("%s: the card has %q and the file %q", c.send, added, oc.file(c.file))
+		}
 	}
 
 	v.done("set", line{"model": "script/gpt-script"})
@@ -672,6 +705,28 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	v.idle()
 	if oc.file("secret.txt") != "keep\n" {
 		t.Fatal("deleted, though refused")
+	}
+}
+
+// Planted: the home screen on Plan, which may change no file without asking, and a first message from
+// Lem that has one written.
+func TestRealOpenCodeStartsInTheModeChosen(t *testing.T) {
+	parallel(t)
+	h := newAgentHarness(t, nil)
+	oc := newOpenCode(h)
+	terminal, keys, v := oc.opened("work", "")
+	keys("\x1b[Z")
+	oc.shows(terminal, "Plan", true)
+	v.done("send", line{"text": "WRITE plan.txt"})
+	v.session(false)
+	if l := v.until("a card or the turn's end", func(l line) bool {
+		return l["kind"] == "approval" || l["kind"] == "state" && l["status"] == "idle"
+	}); l["kind"] == "approval" {
+		v.done("decide", line{"approval": l["id"], "allow": false})
+		v.idle()
+	}
+	if oc.file("plan.txt") != "" || !v.told(`"mode":"Plan"`) || v.told(`"mode":"Build"`) {
+		t.Fatalf("written in Plan: %q, %v", oc.file("plan.txt"), v.lines)
 	}
 }
 

@@ -127,6 +127,15 @@ test('a refused message comes back; with another begun it waits beside it', asyn
   expect((await b.acts()).length).toBe(2);
 });
 
+test('a first message that has to be sent in the terminal says so', async ({ page }) => {
+  const b = await mountBox(page, { auto: { ok: false, code: 'unsupported' }, can: ['send'], session: { ...SESSION, id: 'home' } });
+  await b.field.click();
+  await page.keyboard.type('first');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.lem-box-note', { hasText: 'Not sent: send the first message in the terminal, where its mode is chosen' })).toBeVisible();
+  await expect(b.field).toHaveValue('first');
+});
+
 test('an unknown outcome is said and never sent again but by a press', async ({ page }) => {
   const b = await mountBox(page);
   await b.field.click();

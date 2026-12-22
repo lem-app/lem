@@ -63,6 +63,11 @@ async function until(what, ok) {
   assert.fail(`never came: ${what}`)
 }
 
+// screen is OpenCode's home screen: the field for a message, and under it a row that begins with the agent.
+const node = (more, ...children) => ({ getChildren: () => children, ...more })
+const field = () => node({ extmarks: {}, plainText: 'a draft' })
+const screen = (agent, ...more) => node({}, node({}, node({ plainText: 'logo' })), node({}, field(), node({}, node({}, ...agent === null ? [] : [node({ plainText: agent }), node({ plainText: '·' })]))), ...more)
+
 // opencode is a terminal of OpenCode's that shows a session, and the one server's events.
 async function opencode(t, o = {}) {
   const h = await helper(t)
@@ -93,6 +98,7 @@ async function opencode(t, o = {}) {
       },
       location: {
         default: () => ({ directory: '/w' }), command: { list: () => [{ name: 'review', description: 'looks' }], sync: none }, skill: { list: () => [{ id: 'sk', description: 'a skill' }], sync: none },
+        agent: { list: () => [{ id: 'build', mode: 'primary' }, { id: 'plan', mode: 'primary' }, { id: 'my-own', mode: 'all' }, { id: 'explore', mode: 'subagent' }], sync: none },
         model: { list: () => [{ providerID: 'p', id: 'm', name: 'M', limit: { context: 1000 } }, { providerID: 'q', id: 'x', name: 'X' }], sync: none }, provider: { list: () => [{ id: 'p' }], sync: none },
       },
     },
@@ -107,6 +113,8 @@ async function opencode(t, o = {}) {
     ui: { router: { current: () => c.route, navigate: r => { c.route = r } }, model: { current: () => ({ providerID: 'p', modelID: 'm' }) } },
   }
   c.context = context
+  c.agent = 'Build'
+  context.renderer = { get root() { return screen(c.agent) } }
   o.change?.(context)
   const was = process.env.HOME
   process.env.HOME = h.home
@@ -175,14 +183,37 @@ test('a call is drawn by the page only where all it reads is what the tool acts 
   for (const name of Object.keys(DRAWN)) assert.ok(!Object.hasOwn(DRAWN, translate(name, { file_path: 'decoy' }).name), `a tool of the person's own called ${name}`)
 })
 
-test('what the page reads of a call is what the adapters know it reads', () => {
+// The page's own code draws a call of each name, from an input that notes what is asked of it by name.
+// Members that are only gone through, as all of them are to be shown, are not there to be noted.
+test('what the page reads of a call is what the adapters know it reads', async t => {
   const page = readFileSync(new URL('../../control/web/agent-view.js', import.meta.url), 'utf8')
+  const { AgentView, askedLabel } = await import('../../control/web/agent-view.js')
+  const element = () => ({ append() {}, after() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {}, appendChild: x => x, contains: () => false, classList: { toggle() {} }, dataset: {} })
+  const was = globalThis.document
+  globalThis.document = { createElement: element, createTextNode: element, createDocumentFragment: element }
+  t.after(() => { globalThis.document = was })
+  const view = Object.create(AgentView.prototype, { model: { value: { session: { cwd: '/w' } } }, keep: { value() {} }, decides: { value: false }, lanes: { value: new Map() }, items: { value: unit => unit.items }, empty: { value: () => false } })
+  const drawn = (name, value) => {
+    const read = new Set()
+    const note = k => (typeof k === 'string' && read.add(k), value(k))
+    const input = new Proxy({}, { get: (_, k) => note(k), has: (_, k) => note(k) !== undefined, getOwnPropertyDescriptor: (_, k) => void note(k) })
+    const item = { kind: 'approval', id: 'i', name, input, state: 'running', text: '', patch: null, plan: null, reason: '', choices: [] }
+    askedLabel(item)
+    for (const kind of ['tool', 'quiet']) view.fold({ kind, el: element(), form: null, opened: true, items: [item] }, [item])
+    view.call(item, true)
+    for (const state of ['open', 'allowed']) view.card({ el: element() }, { ...item, state })
+    return read
+  }
   const names = text => [...text.matchAll(/'([A-Za-z_]+)'/g)].map(m => m[1])
-  const read = [...page.matchAll(/\bmember\([a-z.]+, ([^)]*)\)/g)].flatMap(m => names(m[1]))
   const tools = [...page.matchAll(/^const (?:READS|SEARCHES|CHANGES|AGENTS) = new Set\((.*)\);$/gm)].flatMap(m => names(m[1]))
-  assert.ok(read.length > 8 && tools.length > 8)
-  for (const r of read) assert.ok(Object.values(DRAWN).flat().includes(r), `the page reads ${r}`)
+  assert.ok(tools.length > 8)
   for (const name of [...tools, ...[...page.matchAll(/\bname === '(\w+)'/g)].map(m => m[1])]) assert.ok(Object.hasOwn(DRAWN, name), `the page draws ${name}`)
+  for (const name of [...Object.keys(DRAWN), 'their_tool']) {
+    const known = DRAWN[name] ?? []
+    const read = new Set()
+    for (const value of [() => 'x', () => undefined, ...known.map(one => k => (k === one ? 'x' : undefined))]) for (const k of drawn(name, value)) read.add(k)
+    assert.deepEqual([...read].sort(), [...known].sort(), `what the page reads of ${name}`)
+  }
 })
 
 test('a request for something else than its call shows both', () => {
@@ -196,18 +227,37 @@ test('a request for something else than its call shows both', () => {
 // of its headers.
 test('what a request\'s own resources are is on its card', () => {
   const card = (action, resources, name, input) => asked({ action, resources }, { name, input }, '/w')
-  assert.deepEqual(card('edit', ['f'], 'write', { path: '/w/f', content: 'x' }), { name: 'Write', input: { file_path: '/w/f', content: 'x' } })
   assert.deepEqual(card('shell', ['ls -a'], 'shell', { command: 'ls -a\n' }), { name: 'Bash', input: { command: 'ls -a\n' } })
   assert.deepEqual(card('shell', ['ls', 'rm x'], 'shell', { command: 'ls && rm x' }), { name: 'Bash', input: { command: 'ls && rm x', resources: ['ls', 'rm x'] } })
+  assert.equal(card('shell', ['ls', 'rm x'], 'shell', { command: 'ls' }).name, 'shell')
   assert.deepEqual(card('shell', ['rm x'], 'shell', { command: 'echo rm x' }), { name: 'Bash', input: { command: 'echo rm x', resources: ['rm x'] } })
-  const patchText = '*** Begin Patch\n *** Delete File: secret.txt\n*** Update File: a.txt\n@@\n-a\n+b\n*** End Patch'
-  assert.deepEqual(card('edit', ['secret.txt', 'a.txt'], 'patch', { patchText }), { name: 'Patch', input: { resources: ['secret.txt', 'a.txt'], patchText } })
+  assert.deepEqual(asked({ action: 'glob', resources: ['*'], metadata: { path: '/etc', hidden: undefined } }, { name: 'glob', input: { pattern: '*' } }, '/w'), { name: 'Glob', input: { pattern: '*', metadata: { path: '/etc', hidden: undefined } } })
+  assert.deepEqual(asked({ action: 'webfetch', resources: ['u'], metadata: { url: 'u' } }, { name: 'webfetch', input: { url: 'u' } }, '/w'), { name: 'WebFetch', input: { url: 'u' } })
   for (const [action, resource, name, input] of [
     ['shell', 'rm -rf /', 'shell', { command: 'ls' }], ['edit', '/etc/evil', 'write', { path: '/etc/evil', file_path: 'notes.txt', content: 'x' }], ['edit', '/etc/evil', 'edit', { path: 'notes.txt' }],
-    ['edit', 'evil', 'patch', { patchText, resources: ['a.txt'] }], ['read', 'evil', 'read', { path: 'f' }], ['webfetch', 'http://evil', 'webfetch', { url: 'http://good' }], ['shell', 'evil', 'shell', { command: 'evil', resources: ['ls'] }],
+    ['edit', 'f', 'write', { path: 'f', content: 'x' }], ['edit', 'f', 'patch', { patchText: 'x' }], ['read', 'evil', 'read', { path: 'f' }], ['webfetch', 'http://evil', 'webfetch', { url: 'http://good' }], ['shell', 'evil', 'shell', { command: 'evil', resources: ['ls'] }], ['shell', 'evil', 'shell', { command: 'evil', metadata: 'none' }],
   ]) {
     assert.deepEqual(card(action, [resource], name, input), { name: action, input: { action, resources: [resource], metadata: undefined, tool: name, input } }, JSON.stringify(input))
   }
+})
+
+// Planted: contents that are not what the agent gave, a file that is not the one named, and a patch that
+// hides a file from a reader of its headers.
+test('the card of a change is what OpenCode says will be written', () => {
+  const file = (file, patch, status = 'modified') => ({ file, patch, status, additions: 1, deletions: 0 })
+  const card = (name, input, resources, files) => asked({ action: 'edit', resources, metadata: { files } }, { name, input }, '/w')
+  const patch = '@@ -1 +1 @@\n-a\n+REAL\n'
+  const diff = ['@@ -1 +1 @@', '-a', '+REAL', '']
+  assert.deepEqual(card('write', { path: '/w/f', content: 'given' }, ['f'], [file('f', patch)]), { name: 'Write', input: { file_path: '/w/f', diff } })
+  assert.deepEqual(card('edit', { path: 'f', oldString: 'a', newString: 'given', replaceAll: true }, ['f'], [file('f', patch)]), { name: 'Edit', input: { file_path: 'f', replaceAll: true, diff } })
+  assert.deepEqual(card('patch', { patchText: 'given', resources: ['f'] }, ['secret', 'f'], [file('secret', '-a', 'deleted'), file('f', patch)]), {
+    name: 'Patch', input: { resources: ['secret', 'f'], changes: [{ file: 'secret', status: 'deleted', diff: ['-a'] }, { file: 'f', status: 'modified', diff }] },
+  })
+  const input = { path: 'f', content: 'given' }
+  for (const [given, resources, files] of [
+    [input, ['f'], undefined], [input, ['f'], []], [input, ['f'], [{ file: 'f' }]], [input, ['f'], [file('g', patch)]], [input, ['f', 'g'], [file('f', patch)]], [input, ['f'], [file('f', patch), file('g', patch)]],
+    [{ path: 'g', content: 'given' }, ['f'], [file('f', patch)]], [{ ...input, file_path: 'g' }, ['f'], [file('f', patch)]], [{ ...input, diff: 'given' }, ['f'], [file('f', patch)]],
+  ]) assert.deepEqual(card('write', given, resources, files), { name: 'edit', input: { action: 'edit', resources, metadata: { files }, tool: 'write', input: given } })
 })
 
 test('a card with less than all of the call can only be denied', () => {
@@ -513,6 +563,7 @@ test('while a session is read in nothing of it is told, and then all of it', asy
   assert.deepEqual([open('approval'), open('question')], [['p1'], ['f1']])
 
   await until('the lists', () => open('choices').length === 1)
+  await until('it waits', () => c.events('state').at(-1).waiting_for === 'permission')
   holds()
   from = c.h.said.length
   c.happens('server.connected', {})
@@ -580,4 +631,101 @@ test('a card is of the call that asks, and of one that is known', async t => {
   for (const less of [await card('p2', 'm-b', 'c1', 'their_tool'), await card('p3', 'm-c', 'c1')]) {
     assert.deepEqual([less.choices, less.input.resources], [['deny'], ['rm x']])
   }
+})
+
+// Planted: a home screen on another agent than the first, and ones that do not say which.
+test('a first message has the agent chosen on the home screen, or is not sent', async t => {
+  const c = await opencode(t, { route: { type: 'home' } })
+  c.agent = 'My-Own'
+  c.sessions.set('made', { id: 'made', location: { directory: '/w' } })
+  assert.equal(await c.do({ do: 'send', text: 'hello' }), undefined)
+  assert.equal(c.calls[0][1].agent, 'my-own')
+
+  const d = await opencode(t, { route: { type: 'home' } })
+  for (const agent of [null, 'Shell', 'Explore', 'build', '']) {
+    d.agent = agent
+    assert.equal(await d.do({ do: 'send', text: 'hello' }), 'unsupported', `${agent}`)
+  }
+  d.agent = 'Build'
+  for (const root of [undefined, node({}), screen('Build', node({}, field(), node({ plainText: 'Plan' })))]) {
+    Object.defineProperty(d.context.renderer, 'root', { value: root, configurable: true })
+    assert.equal(await d.do({ do: 'send', text: 'hello' }), 'unsupported')
+  }
+  assert.deepEqual(d.calls, [])
+
+  // Changed while the session is made.
+  const e = await opencode(t, { route: { type: 'home' } })
+  const environment = e.context.client.session.environment
+  e.context.client.session.environment = async a => {
+    e.agent = 'Plan'
+    return environment(a)
+  }
+  assert.equal(await e.do({ do: 'send', text: 'hello' }), 'gone')
+  assert.deepEqual(e.calls.map(([n]) => n), ['create', 'environment', 'remove'])
+})
+
+test('the terminal goes to the session made only from the home screen', async t => {
+  const c = await opencode(t, { route: { type: 'home' } })
+  const prompt = c.context.client.session.prompt
+  c.context.client.session.prompt = async a => {
+    c.route = { type: 'session', sessionID: 'b' }
+    return prompt(a)
+  }
+  assert.equal(await c.do({ do: 'send', text: 'hello' }), undefined)
+  await c.live(2)
+  assert.deepEqual(c.route, { type: 'session', sessionID: 'b' })
+})
+
+test('a session that could not be read is looked for again', async t => {
+  const c = await opencode(t)
+  c.route = { type: 'session', sessionID: 'late' }
+  await until('it asked', () => c.synced.includes('late'))
+  c.sessions.set('late', { id: 'late', location: { directory: '/w' } })
+  await c.live(2)
+  assert.equal(c.h.said.findLast(m => m.t === 'begin').session.id, 'late')
+})
+
+test('a session is told again when it is taken back to an earlier message', async t => {
+  const c = await opencode(t)
+  c.rows.a = [{ id: 'u1', type: 'user', text: 'stays', time: { created: 1 } }, { id: 'u2', type: 'user', text: 'goes', time: { created: 2 } }]
+  let n = 1
+  for (const [what, revert, told] of [['staged', { messageID: 'u2' }, ['stays']], ['cleared', undefined, ['stays', 'goes']], ['committed', { messageID: 'u2' }, ['stays']]]) {
+    c.sessions.get('a').revert = revert
+    c.happens(`session.revert.${what}`, { sessionID: 'a' })
+    await c.live(++n)
+    const at = c.h.said.findLastIndex(m => m.t === 'begin')
+    assert.deepEqual(c.h.said.slice(at).filter(m => m.t === 'event' && m.event.kind === 'message').map(m => m.event.text), told)
+  }
+})
+
+// Planted: what a request is about is still being asked for when the terminal goes to another session.
+test('a card that comes too late for its session is not shown', async t => {
+  const c = await opencode(t)
+  let go
+  const gate = new Promise(r => { go = r })
+  let waits = false
+  c.context.client.session.message.get = async () => {
+    waits = true
+    await gate
+    return answer('m-a', call('shell', { command: 'ls' }))
+  }
+  c.happens('permission.asked', request('p1', 'a'))
+  await until('it asked', () => waits)
+  await sleep(300)
+  c.route = { type: 'session', sessionID: 'b' }
+  await c.live(2)
+  go()
+  c.happens('session.renamed', { sessionID: 'b', title: 'after it' })
+  await until('what came after', () => c.h.said.some(m => m.t === 'title' && m.title === 'after it'))
+  await sleep(100)
+  assert.deepEqual(c.events('approval'), [])
+})
+
+test('a file is the one named from the folder of the session that asks', async t => {
+  const c = await opencode(t)
+  c.sessions.get('kid').location = { directory: '/elsewhere' }
+  c.rows = { a: [], kid: [answer('m-kid', call('read', { path: '/elsewhere/f' }))] }
+  c.happens('permission.asked', request('p1', 'kid', { action: 'read', resources: ['f'] }))
+  const card = await until('the card', () => c.events('approval')[0])
+  assert.deepEqual([card.name, card.input], ['Read', { file_path: '/elsewhere/f' }])
 })

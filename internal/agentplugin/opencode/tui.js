@@ -22,7 +22,7 @@ const NEEDS = [
   'data.session.message.list', 'data.session.message.sync', 'data.session.pending.list', 'data.session.pending.sync',
   'data.session.permission.list', 'data.session.permission.sync', 'data.session.form.list', 'data.session.form.sync',
   'data.location.default', 'data.location.command.list', 'data.location.command.sync', 'data.location.skill.list', 'data.location.skill.sync',
-  'data.location.model.list', 'data.location.model.sync', 'data.location.provider.list', 'data.location.provider.sync',
+  'data.location.agent.list', 'data.location.model.list', 'data.location.model.sync', 'data.location.provider.list', 'data.location.provider.sync',
   'client.message.list', 'client.permission.reply', 'client.session.create', 'client.session.remove', 'client.session.prompt', 'client.session.interrupt',
   'client.session.command', 'client.session.switchModel', 'client.session.environment', 'client.session.message.get',
   'client.session.form.reply', 'client.session.inbox.update',
@@ -70,7 +70,7 @@ const ACTIONS = { write: 'edit', patch: 'edit' }
 const sameFile = (r, { path }, directory) => typeof path === 'string' && resolve(directory, r) === resolve(directory, path)
 const SAYS = {
   shell: (r, { command }) => typeof command === 'string' && command.includes(r),
-  edit: sameFile, write: sameFile, read: sameFile,
+  read: sameFile,
   glob: (r, { pattern }) => r === pattern, grep: (r, { pattern }) => r === pattern,
   webfetch: (r, { url }) => r === url, websearch: (r, { query }) => r === query, subagent: (r, { agent }) => r === agent,
 }
@@ -81,21 +81,57 @@ export function translate(name, input) {
   return drawn({ name, to, words, input })
 }
 
-// asked is what a request asks for as its card shows it. The call is drawn as itself only where its
-// input says all that the request's own resources do: a call may have been changed since, or be asked
-// about for something else, and the resources are what is allowed.
+// asked is what a request asks for as its card shows it. The call is drawn as itself only where it
+// says all that the request does: a call may have been changed since, or be asked about for something
+// else, and what the request says is what is allowed.
 export function asked(request, call, directory) {
   const { action, resources, metadata } = request
   const input = call && call.input
-  if (isObject(input) && !Object.hasOwn(input, 'resources') && (ACTIONS[call.name] ?? call.name) === action) {
-    if (call.name === 'patch') return { name: 'Patch', input: { resources, ...input } }
-    const t = translate(call.name, input)
-    if (Object.hasOwn(SAYS, call.name) && t.name === TOOLS[call.name][0] && resources.every(r => SAYS[call.name](r, input, directory))) {
-      const whole = resources.length === 1 && (call.name !== 'shell' || resources[0] === input.command.trim())
-      return whole ? t : { name: t.name, input: { ...t.input, resources } }
+  const all = { name: plain(action), input: { action, resources, metadata, tool: call && call.name, input } }
+  if (!isObject(input) || (ACTIONS[call.name] ?? call.name) !== action) return all
+  if (action === 'edit') return changed(request, call, directory) ?? all
+  if (!Object.hasOwn(SAYS, call.name) || ['resources', 'metadata'].some(k => Object.hasOwn(input, k))) return all
+  const t = translate(call.name, input)
+  if (t.name !== TOOLS[call.name][0] || !resources.every(r => SAYS[call.name](r, input, directory))) return all
+  const whole = resources.length === 1 && (call.name !== 'shell' || resources[0] === input.command.trim())
+  const said = Object.entries(metadata ?? {}).every(([k, v]) => v === undefined || JSON.stringify(v) === JSON.stringify(input[k]))
+  return { name: t.name, input: { ...t.input, ...(!whole && { resources }), ...(!said && { metadata }) } }
+}
+
+// changed is a change to files as OpenCode worked it out, null where the request has none: what is
+// written may be other than what the agent gave.
+function changed({ resources, metadata }, { name, input }, directory) {
+  const files = metadata && metadata.files
+  if (!Array.isArray(files) || !files.length || !files.every(f => typeof f.file === 'string' && typeof f.patch === 'string')) return null
+  const lines = f => f.patch.split('\n')
+  if (name === 'patch') return { name: 'Patch', input: { resources, changes: files.map(f => ({ file: f.file, status: f.status, diff: lines(f) })) } }
+  const { name: to, input: { content, old_string, new_string, ...rest } } = translate(name, input)
+  const one = files.length === 1 && resources.length === 1 && files[0].file === resources[0] && sameFile(resources[0], input, directory)
+  if (!one || to !== TOOLS[name][0] || Object.hasOwn(rest, 'diff')) return null
+  return { name: to, input: { ...rest, diff: lines(files[0]) } }
+}
+
+// labelOf is an agent's name as OpenCode writes it on the screen.
+const labelOf = id => id.replace(/\b\w/g, c => c.toUpperCase())
+
+// agentShown is the agent that a new session would have, undefined where that is not certain. OpenCode
+// tells a plugin the model chosen on its home screen and not the agent, so it is read where the person
+// reads it: the first words of the row under the one field for a message.
+export function agentShown(root, agents) {
+  const labels = []
+  const words = node => {
+    while (node && typeof node.plainText !== 'string') node = node.getChildren()[0]
+    return node && node.plainText
+  }
+  const walk = nodes => {
+    for (const [i, node] of nodes.entries()) {
+      if (node.extmarks && nodes[i + 1]) labels.push(words(nodes[i + 1]))
+      walk(node.getChildren())
     }
   }
-  return { name: plain(action), input: { action, resources, metadata, tool: call && call.name, input } }
+  walk(root.getChildren())
+  const shown = labels.length === 1 ? agents.filter(a => a.mode !== 'subagent' && labelOf(a.id) === labels[0]) : []
+  return shown.length === 1 ? shown[0].id : undefined
 }
 
 // questions is a form as a question card has it, null for one that only the terminal can show.
@@ -946,19 +982,29 @@ function adapter(context) {
 
   const atHome = () => root === HOME && ui.router.current().type === 'home'
 
+  const homeAgent = () => {
+    try {
+      return agentShown(context.renderer.root, data.location.agent.list(at) ?? [])
+    } catch {
+      return undefined
+    }
+  }
+
   // first makes the session that the home screen has not, for its first message, as the terminal does
-  // for one typed there.
+  // for one typed there: with the agent the person chose, whose limits it has, or not at all.
   async function first(a) {
     if (a.do !== 'send' || (a.files && a.files.length)) return 'unsupported'
     if (creating) return 'busy'
     if (!atHome()) return 'gone'
+    const agent = homeAgent()
+    if (agent === undefined) return 'unsupported'
     creating = true
     try {
       const { session } = context.client
       const m = ui.model.current()
-      const made = await session.create({ location: { directory: at.directory }, model: m && { id: m.modelID, providerID: m.providerID, variant: m.variant } })
+      const made = await session.create({ location: { directory: at.directory }, agent, model: m && { id: m.modelID, providerID: m.providerID, variant: m.variant } })
       if (!remote) await session.environment({ sessionID: made.id, variables: { ...process.env } })
-      if (!atHome()) {
+      if (!atHome() || homeAgent() !== agent) {
         await session.remove({ sessionID: made.id }).catch(() => {})
         return 'gone'
       }

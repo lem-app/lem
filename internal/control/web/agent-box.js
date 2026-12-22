@@ -37,6 +37,8 @@ const WHY = Object.freeze({
     unsupported: 'Not sent: the session does not take this',
 });
 
+// Of a first message, which starts the session: what the terminal has chosen for that is not told.
+const FIRST = 'Not sent: send the first message in the terminal, where its mode is chosen';
 const UNKNOWN = 'May not have been sent';
 
 // A path as the session's plugin writes it after a message's words, one word as a shell reads it:
@@ -599,7 +601,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, files: up
                 entry.lost = true;
                 return;
             }
-            const why = o.code === 'unknown' ? UNKNOWN : WHY[o.code];
+            const why = o.code === 'unknown' ? UNKNOWN : o.code === 'unsupported' && session?.id === 'home' ? FIRST : WHY[o.code];
             if (o.ok || (o.code === 'unknown' && entry.came)) drop(entry, true);
             else if (o.code !== 'unknown' && field.value === '' && !composing && attached.length === 0 && !asked) {
                 drop(entry);

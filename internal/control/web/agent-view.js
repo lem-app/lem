@@ -50,10 +50,10 @@ const pathOf = (input) => member(input, 'file_path', 'notebook_path', 'path');
 
 // What a tool call did, in a line.
 export function toolLabel({ name, input }, cwd = '') {
-    const path = oneLine(shortPath(pathOf(input), cwd));
+    const path = () => oneLine(shortPath(pathOf(input), cwd)) || 'a file';
     if (name === 'Bash') return `Ran ${oneLine(member(input, 'command')) || 'a command'}`;
-    if (CHANGES.has(name)) return `${name === 'Write' ? 'Wrote' : 'Edited'} ${path || 'a file'}`;
-    if (READS.has(name)) return `Read ${path || 'a file'}`;
+    if (CHANGES.has(name)) return `${name === 'Write' ? 'Wrote' : 'Edited'} ${path()}`;
+    if (READS.has(name)) return `Read ${path()}`;
     if (name === 'WebFetch') return `Read ${oneLine(member(input, 'url')) || 'a page'}`;
     if (SEARCHES.has(name)) return `Searched for ${oneLine(member(input, 'pattern', 'query')) || 'something'}`;
     if (AGENTS.has(name)) return `Subagent: ${oneLine(member(input, 'description', 'prompt')) || 'working'}`;
