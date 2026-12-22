@@ -16,8 +16,16 @@ import { takeLook } from '@/runtime/look-fragment';
 import type { LookPrefs } from '@/runtime/term-look';
 
 export type Landing =
-  | { kind: 'start'; w: string | null }
-  | { kind: 'land'; i: string | null; c: string | null }
+  // lock: the dashboard asks for a key of this tab's own; r names the earlier open whose page is kept.
+  | { kind: 'start'; w: string | null; lock?: { r: string | null } }
+  // lock: the dashboard's answer to that key, as it came. off: that machine's lock
+  // is off. none: the dashboard knows of no lock.
+  | {
+      kind: 'land';
+      i: string | null;
+      c: string | null;
+      lock?: { n: string; d: string; word?: never } | { n: string; word: 'off' | 'none'; d?: never };
+    }
   | { kind: 'front' }
   // path: the app's path and query, then its fragment when it has one. restore: it is this tab's
   // own #at, opened again without asking.
@@ -69,8 +77,21 @@ function pageFits(path: string, hash: string | undefined): boolean {
   }
 }
 
-function members(hash: string, names: Record<string, string>): Record<string, string> | null {
-  if (!hash.startsWith('#') || hash.length > 512) return null;
+const MAX_MEMBERS = 512;
+// The largest handover, a pass signed together with the largest Change, is about 32,000 characters.
+const MAX_HANDOVER = 40_000;
+const OWN_TYPES: Record<string, RegExp> = {
+  one: /^1$/,
+  word: /^(?:off|none)$/,
+  handover: /^[A-Za-z0-9_-]+$/,
+};
+
+function members(
+  hash: string,
+  names: Record<string, string>,
+  max = MAX_MEMBERS,
+): Record<string, string> | null {
+  if (!hash.startsWith('#') || hash.length > max) return null;
   const out: Record<string, string> = {};
   for (const part of hash.slice(1).split('&')) {
     const eq = part.indexOf('=');
@@ -79,31 +100,53 @@ function members(hash: string, names: Record<string, string>): Record<string, st
     const v = part.slice(eq + 1);
     const type = Object.hasOwn(names, k) ? names[k] : undefined;
     if (type === undefined || Object.hasOwn(out, k)) return null;
-    try {
-      validateType(SCHEMA, type, v);
-    } catch {
-      return null;
-    }
+    if (!(OWN_TYPES[type]?.test(v) ?? fits(type, v))) return null;
     out[k] = v;
   }
   return Object.keys(out).length === Object.keys(names).length ? out : null;
 }
 
+function fits(type: string, v: string): boolean {
+  try {
+    validateType(SCHEMA, type, v);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readStart(hash: string): Landing {
+  const m =
+    members(hash, { w: 'id16' }) ??
+    members(hash, { w: 'id16', k: 'one' }) ??
+    members(hash, { w: 'id16', k: 'one', r: 'id16' });
+  const w = m?.w ?? null;
+  return m?.k === undefined ? { kind: 'start', w } : { kind: 'start', w, lock: { r: m.r ?? null } };
+}
+
+function readLand(hash: string): Landing {
+  const plain = { i: 'id16', c: 'b64_32' };
+  const m =
+    members(hash, plain) ??
+    members(hash, { ...plain, n: 'id16', o: 'word' }) ??
+    members(hash, { ...plain, n: 'id16', d: 'handover' }, MAX_MEMBERS + MAX_HANDOVER);
+  // A code found in a fragment not exactly the dashboard's is still burnt, so it is dead at once.
+  if (m === null) return { kind: 'land', i: null, c: loneCode(hash) };
+  const { i = null, c = null, n } = m;
+  if (n === undefined) return { kind: 'land', i, c };
+  const word = m.o === 'off' ? 'off' : 'none';
+  return { kind: 'land', i, c, lock: m.d === undefined ? { n, word } : { n, d: m.d } };
+}
+
+// Whatever its length: what makes a fragment too long must not save its code.
 function loneCode(hash: string): string | null {
-  if (!hash.startsWith('#') || hash.length > 512) return null;
   const cs = hash
     .slice(1)
     .split('&')
     .filter((part) => part.startsWith('c='))
     .map((part) => part.slice(2));
   const c = cs.length === 1 ? cs[0] : undefined;
-  if (c === undefined) return null;
-  try {
-    validateType(SCHEMA, 'b64_32', c);
-    return c;
-  } catch {
-    return null;
-  }
+  return c !== undefined && fits('b64_32', c) ? c : null;
 }
 
 // The keyboard diagnostic's ask is this page's own: never part of an app's path.
@@ -121,13 +164,8 @@ export function readAddress(
 ): Landing {
   const p = loc.pathname;
   const search = withoutReadout(loc.search);
-  if (p === START_PATH)
-    return { kind: 'start', w: members(takeLook(loc.hash).rest, { w: 'id16' })?.w ?? null };
-  if (p === LAND_PATH) {
-    const m = members(loc.hash, { i: 'id16', c: 'b64_32' });
-    // A code found in a fragment not exactly the CP's is still burnt, so it is dead at once.
-    return { kind: 'land', i: m?.i ?? null, c: m?.c ?? loneCode(loc.hash) };
-  }
+  if (p === START_PATH) return readStart(takeLook(loc.hash).rest);
+  if (p === LAND_PATH) return readLand(loc.hash);
   if (/^\/(?:__lem(?:\/|$)|__bb|__bitbang__(?:\/|$))/i.test(p)) return { kind: 'front' };
   if (p === '/' && search === '') {
     // Exactly one member: #at mixed with anything is wiped whole, as any fragment is.

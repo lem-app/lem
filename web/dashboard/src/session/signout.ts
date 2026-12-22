@@ -9,6 +9,7 @@
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import { forgetAccounts } from '@/machine/names-store';
+import { forgetPasses } from '@/lock/store';
 import { forgetNotifications } from '@/runtime/notify';
 import { forgetPush } from '@/runtime/push';
 import { forgetWorkspaces } from '@/runtime/persist';
@@ -166,6 +167,9 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   forgetNotifications();
   // While the frames are still there to tell the machines through.
   forgetPush();
+  // Counted before anything is awaited: from here on no page takes the pass for good, even should
+  // deleting it fail or never end.
+  forgetPasses().catch(() => {});
   const sent = attempt(deps, marker);
   deps.broadcast();
   deps.teardownLocal();
@@ -175,6 +179,7 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   forgetWorkspaces(deps.storage);
   await forgotten;
   await forgetAccounts();
+  forgetPasses().catch(() => {});
   return sent;
 }
 
@@ -374,6 +379,7 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
   if (signedOut) {
     forgetWorkspaces(deps.storage);
     forgetNotifications();
+    forgetPasses().catch(() => {});
     deps.broadcast();
     deps.teardownLocal();
     await forgetAccounts();

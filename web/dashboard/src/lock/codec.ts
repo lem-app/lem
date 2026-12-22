@@ -42,9 +42,7 @@ export type Refusal =
   | 'lifetime'
   | 'issued-ahead'
   | 'expired'
-  | 'not-endorsed'
   // The browser's own: this machine had another key when this browser last knew it.
-  | 'machine-key'
   // Also: the passkey touched is of another lock, such as one that was turned off.
   | 'other-passkey'
   // Also: the edit leaves none of the present passkeys, so nobody could sign it and stay.

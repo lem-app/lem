@@ -259,7 +259,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.Internal(w, r, err)
 		return
 	}
-	if !h.opsUser.Allow(p.User.ID, now) {
+	if !h.opsFor(req.Lock).Allow(p.User.ID, now) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}

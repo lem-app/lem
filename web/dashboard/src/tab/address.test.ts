@@ -100,6 +100,39 @@ describe('the tab address', () => {
       expect(readAddress(at(`/__lem/tab/land${h}`))).toMatchObject({ kind: 'land', i: null });
   });
 
+  it('reads under Lock what the dashboard asks for and answers', () => {
+    const start = (h: string) => readAddress(at(`/__lem/tab/start${h}`));
+    expect(start(`#w=${I}&k=1`)).toEqual({ kind: 'start', w: I, lock: { r: null } });
+    expect(start(`#w=${I}&k=1&r=${I}`)).toEqual({ kind: 'start', w: I, lock: { r: I } });
+    for (const h of ['#k=1', `#k=1&r=${I}`, `#w=${I}&r=${I}`, `#w=${I}&k=2`])
+      expect(start(h), h).toEqual({ kind: 'start', w: null });
+    const land = (h: string) => readAddress(at(`/__lem/tab/land#i=${I}&c=${C}${h}`));
+    expect(land(`&d=AQID&n=${I}`)).toEqual({ kind: 'land', i: I, c: C, lock: { n: I, d: 'AQID' } });
+    expect(land(`&o=off&n=${I}`)).toEqual({ kind: 'land', i: I, c: C, lock: { n: I, word: 'off' } });
+    expect(land(`&o=none&n=${I}`)).toMatchObject({ lock: { n: I, word: 'none' } });
+    const largest = 'A'.repeat(32_000);
+    expect(land(`&d=${largest}&n=${I}`)).toMatchObject({ i: I, lock: { d: largest } });
+  });
+
+  it('takes no answer in part, and burns the code of a broken one however long it is', () => {
+    for (const h of [
+      '&d=AQID',
+      `&n=${I}`,
+      `&d=&n=${I}`,
+      `&d=AQ*D&n=${I}`,
+      `&d=AQID&o=off&n=${I}`,
+      `&o=1&n=${I}`,
+      `&d=off&n=${I}&n=${I}`,
+      `&d=${'A'.repeat(60_000)}&n=${I}`,
+      `&d=${'<'.repeat(3_000)}&n=${I}`,
+    ])
+      expect(readAddress(at(`/__lem/tab/land#i=${I}&c=${C}${h}`)), h.slice(0, 30)).toEqual({
+        kind: 'land',
+        i: null,
+        c: C,
+      });
+  });
+
   it('still finds a lone well-formed code in a fragment it refuses, to burn it', () => {
     expect(readAddress(at(`/__lem/tab/land#i=short&c=${C}`))).toEqual({ kind: 'land', i: null, c: C });
     expect(readAddress(at(`/__lem/tab/land#c=${C}`))).toEqual({ kind: 'land', i: null, c: C });

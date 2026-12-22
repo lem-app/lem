@@ -9,7 +9,8 @@ import { CheckIcon, CircleNotchIcon, HardDrivesIcon, PlusIcon } from '@phosphor-
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
-import { useEnrolFlow, useSameName } from '@/components/dialogs/AddMachineDialog';
+import { NewLocked, useEnrolFlow, useSameName } from '@/components/dialogs/AddMachineDialog';
+import { UnlockCard } from '@/components/lock/UnlockCard';
 import { Button } from '@/components/ui/button';
 import { Alert, Card } from '@/components/ui/card';
 import { ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
@@ -90,6 +91,12 @@ function AddLink({
           </p>
         </Frame>
       );
+    case 'unlock':
+      return (
+        <Frame>
+          <UnlockCard bare onUnlocked={() => void flow?.resume()} />
+        </Frame>
+      );
     case 'confirm':
     case 'adding':
       return (
@@ -120,6 +127,7 @@ function AddLink({
           <h1 className="text-xl font-semibold tracking-tight break-words">
             Added <bdi className="font-mono">{state.hostname}</bdi>
           </h1>
+          <NewLocked machineId={state.machineId} />
           <Button size="lg" className="w-full" onClick={() => navigate(machinePath(state.machineId))}>
             Open machine
           </Button>

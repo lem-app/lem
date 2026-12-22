@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// @vitest-environment node
+
+import { describe, expect, it } from 'vitest';
+import { later, longer, putAway, replaced, type KeptChain, type KnownMachine } from './store';
+
+const bytes = (n: number) => new Uint8Array(32).fill(n);
+const chain = (lock: number, ...changes: number[]): KeptChain => ({
+  account: 'u_1',
+  lockId: bytes(lock),
+  first: bytes(1),
+  genesis: bytes(2),
+  changes: changes.map(bytes),
+});
+const machine = (key: number, keyVersion: number): KnownMachine => ({
+  account: 'u_1',
+  machineId: 'mch_1',
+  machineKey: bytes(key),
+  keyVersion,
+  lockKey: null,
+  state: 'off',
+  lockId: null,
+  head: null,
+  at: 0,
+});
+
+describe('what is kept of Lock', () => {
+  it('a history is only ever made longer', () => {
+    const kept = chain(1, 1, 2);
+    const next = chain(1, 1, 2, 3);
+    expect(longer(null, kept)).toBe(kept);
+    expect(longer(kept, next)).toBe(next);
+    for (const other of [chain(1, 1), chain(1), chain(1, 1, 3), chain(1, 1, 3, 4), chain(2, 1, 2, 3)])
+      expect(longer(kept, other)).toBe(kept);
+  });
+
+  it('another lock takes its place only over the one the page knew of', () => {
+    const kept = chain(1, 1);
+    const next = chain(2);
+    expect(replaced(null, next, null)).toBe(next);
+    expect(replaced(kept, next, bytes(1))).toBe(next);
+    for (const over of [null, bytes(2), bytes(3)]) expect(replaced(kept, next, over)).toBe(kept);
+    // The same lock again: as ever, only a longer history.
+    expect(replaced(kept, chain(1), bytes(1))).toBe(kept);
+  });
+
+  it("a machine's key only ever gives way to a later one", () => {
+    const kept = machine(1, 2);
+    for (const next of [machine(1, 2), machine(2, 3), machine(1, 3)]) expect(later(kept, next)).toBe(next);
+    for (const next of [machine(2, 2), machine(2, 1), machine(1, 1)]) expect(later(kept, next)).toBe(kept);
+  });
+
+  it('a lock that was put away is there once, and the oldest go first', () => {
+    let ended: KeptChain[] = [];
+    for (let i = 1; i <= 10; i++) ended = putAway(ended, chain(i));
+    ended = putAway(ended, chain(5, 1));
+    expect(ended.map((c) => c.lockId[0])).toEqual([3, 4, 6, 7, 8, 9, 10, 5]);
+    expect(ended.at(-1)?.changes).toHaveLength(1);
+  });
+});

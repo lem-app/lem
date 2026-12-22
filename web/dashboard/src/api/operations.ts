@@ -30,9 +30,20 @@ import {
   type SecretBinding,
 } from '@/machine/operate';
 import { opKey } from '@/lib/ids';
+import type { Lock } from '@/lock/keeper';
+import { LockStop } from '@/lock/stop';
+import { same } from '@/lock/codec';
 import { ProblemError, type Api } from './client';
 import type { Signaling, OperationResult, SecretResult } from './signaling';
-import type { HostKey, OpError, OperationCreateRequest, OperationDoc, OperationReply, Target } from './types';
+import type {
+  HostKey,
+  LockCode,
+  OpError,
+  OperationCreateRequest,
+  OperationDoc,
+  OperationReply,
+  Target,
+} from './types';
 import { encodeClearUpdate, encodeOperation, SCHEMA } from './wire';
 
 export type OperationOutcome =
@@ -66,6 +77,7 @@ export class MachineSecrets {
 export interface Operator {
   readonly secrets: MachineSecrets;
   readonly cpOrigin: string;
+  readonly lock?: Pick<Lock, 'machine' | 'operation' | 'secret' | 'heed'>;
 }
 
 // Fixed words: a person can act on each.
@@ -143,7 +155,7 @@ export interface Timers {
   clear(t: unknown): void;
 }
 
-const TIMERS: Timers = {
+export const TIMERS: Timers = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (t) => clearTimeout(t as ReturnType<typeof setTimeout> | undefined),
 };
@@ -220,7 +232,7 @@ export async function runOperation(
   { signal, timing = OPERATION_TIMING, now = Date.now, timers = TIMERS }: OperationOptions = {},
 ): Promise<OperationOutcome> {
   if (signal?.aborted) throw new Error('the operation was cancelled');
-  const { secrets } = operator;
+  const { secrets, lock } = operator;
   const start = now();
   return new Promise<OperationOutcome>((resolve, reject) => {
     // Set before anything is awaited: whatever holds the operation up, asking for the secret and
@@ -241,6 +253,12 @@ export async function runOperation(
     // The control plane said the engine is too old for a sealed machine.update: sent in the clear
     // next, as a first sending.
     let inClear = false;
+    // This machine is known to be under a lock, by this browser's own store.
+    let pinned = false;
+    // It refused for Lock once, and was asked again.
+    let heeded = false;
+    // Sealed to a secret this page kept from before, and nothing the machine sealed has come back.
+    let doubtful = false;
     const deadline = timers.set(() => {
       if (posted) {
         // Perhaps a secret the machine replaced: the next operation asks the machine again.
@@ -264,6 +282,10 @@ export async function runOperation(
       quiet = timers.set(() => {
         quietMs = Math.min(quietMs * 2, 2 * timing.resendMs);
         resend();
+        if (doubtful) {
+          doubtful = false;
+          freshen().catch(() => {});
+        }
       }, quietMs);
     }
     // The same body every time.
@@ -295,7 +317,13 @@ export async function runOperation(
     function refused(e: unknown, first: boolean): void {
       if (!(e instanceof ProblemError)) return;
       const code = e.problem.code;
-      if (first && code === 'engine_outdated' && doc.kind === 'machine.update' && prepared?.sealed) {
+      if (
+        first &&
+        !pinned &&
+        code === 'engine_outdated' &&
+        doc.kind === 'machine.update' &&
+        prepared?.sealed
+      ) {
         inClear = true;
         posted = false;
         return;
@@ -322,6 +350,20 @@ export async function runOperation(
         .catch((e: unknown) => refused(e, first))
         .finally(sent);
     }
+    // The machine did not take a request, as far as anybody can tell: its own report decides. True when
+    // asking once more is worth it. Its silence proves nothing, and the wait goes on.
+    async function heed(code: LockCode): Promise<boolean> {
+      if (lock === undefined || heeded || done) return false;
+      heeded = true;
+      try {
+        await lock.heed(machineId, code);
+      } catch (e) {
+        if (e instanceof LockStop && e.what === 'silent') heeded = false;
+        else fail(e instanceof LockStop && posted ? new LockStop(e.what, true) : e);
+        return false;
+      }
+      return !done;
+    }
     if (signal) {
       const abort = () => finish(() => reject(new Error('the operation was cancelled')));
       signal.addEventListener('abort', abort);
@@ -332,7 +374,8 @@ export async function runOperation(
     // answer comes; an answer counts only for one of them, signed by the machine key the control
     // plane named for that asking. Rejects with engine_outdated's refusal for an engine too old to
     // seal.
-    function askSecret(): Promise<HeldSecret> {
+    // once: beside an operation that is under way already, which goes on whatever becomes of it.
+    function askSecret(once = false): Promise<HeldSecret> {
       return new Promise<HeldSecret>((resolveSecret, rejectSecret) => {
         const key = opKey();
         const asked: { priv: CryptoKey; epk: Uint8Array; host: Promise<HostKey | null> }[] = [];
@@ -342,6 +385,14 @@ export async function runOperation(
         offs.push(
           signaling.onSecret(key, (m: SecretResult) => {
             if (m.machine_id !== machineId || done || got) return;
+            if (m.lock !== undefined) {
+              void heed(m.lock).then((again) => {
+                if (!again || got) return;
+                timers.clear(timer);
+                void ask(false);
+              });
+              return;
+            }
             answers = answers.then(async () => {
               for (const a of asked) {
                 const host = await a.host;
@@ -372,28 +423,43 @@ export async function runOperation(
         );
         async function ask(first: boolean): Promise<void> {
           if (done || got) return;
-          timer = timers.set(() => void ask(false), timing.resendMs);
+          if (!once) timer = timers.set(() => void ask(false), timing.resendMs);
           try {
             const { priv, epk } = await secretKeyPair();
+            const shown = await lock?.secret(machineId, epk);
             if (done || got) return;
             const sent = within(
-              api.createSecret({ machine_id: machineId, key, epk: encodeBase64Url(epk) }),
+              api.createSecret({
+                machine_id: machineId,
+                key,
+                epk: encodeBase64Url(epk),
+                ...(shown === undefined ? {} : { lock: shown }),
+              }),
               timing.resendMs,
               timers,
-            );
+            ).then(async (r) => {
+              // The key its answer is held to: under a lock this browser's own, whatever is named.
+              await lock?.machine(machineId, r.host_key);
+              return r;
+            });
             // An asking the control plane did not take names no key: nothing answers for it.
             asked.push({ priv, epk, host: sent.then((r) => r.host_key).catch(() => null) });
             await sent;
           } catch (e) {
+            if (e instanceof LockStop) {
+              timers.clear(timer);
+              rejectSecret(e);
+              return;
+            }
             if (first && e instanceof ProblemError && e.problem.code === 'engine_outdated') {
               timers.clear(timer);
               rejectSecret(e);
               return;
             }
-            refused(e, first);
+            if (!once) refused(e, first);
           }
         }
-        void ask(true);
+        void ask(!once);
       });
     }
 
@@ -405,15 +471,40 @@ export async function runOperation(
       };
     }
 
+    // The machine may have made a new secret that nobody told this page of. What it cannot open it cannot
+    // answer, so it is asked, once. With another secret the same operation goes out again under its own
+    // key, so that a machine which ran it after all runs it no second time.
+    async function freshen(): Promise<void> {
+      const was = prepared?.sealed;
+      if (was === null || was === undefined) return;
+      const s = await askSecret(true);
+      if (done || (s.epoch === was.b.epoch && s.keyVersion === was.b.keyVersion && same(s.pub, was.pub)))
+        return;
+      secrets.keep(machineId, s);
+      prepared = await prepare();
+      doubtful = false;
+      resend();
+    }
+
     async function prepare(): Promise<Prepared> {
+      const known = await lock?.machine(machineId, null);
+      pinned = known !== null && known !== undefined;
       let held = secrets.get(machineId);
+      if (
+        held !== null &&
+        known &&
+        !(held.keyVersion === known.keyVersion && same(held.pub, known.machineKey))
+      )
+        held = null;
+      doubtful = held !== null;
       if (held === null) {
         try {
           held = await askSecret();
         } catch (e) {
           // Only machine.update goes to an engine too old to seal, in the clear as it always did.
           if (!(e instanceof ProblemError)) throw e;
-          if (doc.kind !== 'machine.update') throw unsettled(e, false);
+          // A machine under a lock has a newer one, and whoever says otherwise is not that machine.
+          if (doc.kind !== 'machine.update' || pinned) throw unsettled(e, false);
           return clearUpdate();
         }
         if (done) throw new Error('ended');
@@ -426,14 +517,18 @@ export async function runOperation(
         epoch: held.epoch,
       };
       const keys = await opKeys(held.key, b);
-      const request = await sealRequest(
-        keys.args,
-        encodeOperation(doc, start + timing.timeoutMs + NOT_AFTER_SLACK_MS),
-      );
+      const notAfter = start + timing.timeoutMs + NOT_AFTER_SLACK_MS;
+      const request = await sealRequest(keys.args, encodeOperation(doc, notAfter));
       const rqh = await requestHash(request);
+      const shown = await lock?.operation(machineId, { requestHash: rqh, key: doc.key, notAfter });
       return {
         sealed: { b, pub: held.pub, reply: keys.reply, rqh },
-        body: { machine_id: machineId, key: doc.key, request: encodeBase64Url(request) },
+        body: {
+          machine_id: machineId,
+          key: doc.key,
+          request: encodeBase64Url(request),
+          ...(shown === undefined ? {} : { lock: shown }),
+        },
       };
     }
 
@@ -442,6 +537,22 @@ export async function runOperation(
       offs.push(
         signaling.onOperation(doc.key, (m) => {
           if (m.machine_id !== machineId || done) return;
+          if (m.lock !== undefined) {
+            // The same operation under its own key, so a machine that ran it after all runs it no second
+            // time. Its secret may be a new one.
+            void heed(m.lock).then(async (more) => {
+              if (!more) return;
+              secrets.drop(machineId);
+              try {
+                prepared = await prepare();
+              } catch (e) {
+                fail(e);
+                return;
+              }
+              resend();
+            });
+            return;
+          }
           // One at a time, in the order they came: opening takes a moment. Only an answer for the
           // request now being sent counts.
           answers = answers.then(async () => {
@@ -449,6 +560,7 @@ export async function runOperation(
             if (at === null) return;
             const r = await openAnswer(at, doc.key, m);
             if (r === null || done) return;
+            doubtful = false;
             onProgress?.(r.state);
             if (r.state === 'succeeded')
               finish(() =>
