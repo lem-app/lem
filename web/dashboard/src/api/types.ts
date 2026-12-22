@@ -865,4 +865,10 @@ export type OperationDoc =
       target: { kind: 'machine'; id: string };
       // X.Y.Z, without the v.
       args: { version: string };
+    }
+  | {
+      kind: 'lock.start';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      args: { lock_id: string; head: string; genesis: string };
     };

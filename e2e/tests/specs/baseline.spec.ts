@@ -60,6 +60,21 @@ for (const transport of ['direct', 'relay'] as const) {
   });
 }
 
+/** The end of what the terminal printed, scrollback included, a wrapped line in one piece. */
+function printed(f: import('@playwright/test').Frame): Promise<string> {
+  return f.evaluate(() => {
+    interface Line { isWrapped: boolean; translateToString(trimRight: boolean): string }
+    const { term } = (window as unknown as { __lemT: { term: { buffer: { active: { length: number; getLine(i: number): Line | undefined } } } } }).__lemT;
+    const b = term.buffer.active;
+    let text = '';
+    for (let i = Math.max(0, b.length - 500); i < b.length; i++) {
+      const line = b.getLine(i);
+      text += (line?.isWrapped ? '' : '\n') + (line?.translateToString(true) ?? '');
+    }
+    return text;
+  });
+}
+
 // A paste is one input event of any size, sent as many stream frames: here into a real shell's
 // PTY, which takes it no faster than cat reads, with the echo coming back the other way. Lines,
 // since a terminal in line mode holds no line over 4 KiB; cat's terminal has no bracketed paste.
@@ -94,7 +109,11 @@ for (const [name, bytes] of [['200 KiB', 200 * 1024], ['2 MiB', 2 * 1024 * 1024]
     }, text);
     const want = Buffer.from(text);
     const sum = createHash('sha256').update(want).digest('hex').slice(0, 16);
-    await expect(f.locator('.lem-test-rows'), 'the file is not what was pasted').toContainText(`sum-${sum}-${want.length}-end`, { timeout: 180_000 });
+    // Looked for in the scrollback too: where the machine falls behind its own terminal, the
+    // kernel prints the sum ahead of the echo it still holds, which then scrolls it off the screen.
+    await expect
+      .poll(() => printed(f), { message: 'the file is not what was pasted', timeout: 180_000 })
+      .toContain(`sum-${sum}-${want.length}-end`);
     await closeTab(page, t);
   });
 }

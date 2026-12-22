@@ -384,12 +384,12 @@ export class RowsView {
         // pointer, which is the rows' here, and would end the selection the pointer makes.
         this.typed = term.onKey(() => r.clearSelection());
         for (const t of ['paste', 'input', 'compositionend']) term.textarea?.addEventListener(t, () => r.clearSelection(), { signal: this.ac.signal });
-        const input = term.input;
+        this.typing = { input: term.input, paste: term.paste };
+        const { input, paste } = this.typing;
         term.input = (data, user = true) => {
             if (user) r.clearSelection();
             return input.call(term, data, user);
         };
-        const paste = term.paste;
         term.paste = (data) => {
             r.clearSelection();
             return paste.call(term, data);
@@ -438,8 +438,7 @@ export class RowsView {
             for (const k of Object.keys(this.saved)) delete term[k];
             delete term.select;
             delete term.buffer;
-            delete term.input;
-            delete term.paste;
+            Object.assign(term, this.typing);
             this.saved = null;
         }
         // Modes set for the rows' keys go: the next stream sets its own.

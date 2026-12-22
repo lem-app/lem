@@ -16,6 +16,8 @@ export interface Me {
   key: CryptoKey;
   browserKey: Uint8Array;
   pass: Uint8Array;
+  // How many sign-outs came before it. After the next one it counts for nothing, deleted or not.
+  outs: string;
 }
 
 export interface KeptChain extends History {
@@ -36,10 +38,10 @@ export interface KnownMachine {
   lockKey: Uint8Array | null;
   state: 'off' | 'on' | 'joining' | 'unreadable' | 'unwritable';
   endorsedUntil: number;
+  // The lock it has, or had when it was last seen with one.
+  lockId: Uint8Array | null;
   // The head it signed for, and so what it accepts. Null: it has no lock.
   head: Uint8Array | null;
-  // This browser has seen it with this lock.
-  wasLocked: boolean;
   // When that report came, in Unix seconds.
   at: number;
 }
@@ -60,6 +62,9 @@ export interface LockStore {
   // Another lock in place of the one kept, which joins the ended ones. Only for a lock that this
   // browser has just made, or that the person's passkey has just named.
   replaceChain(c: KeptChain): Promise<void>;
+  dropMachine(account: string, machineId: string): Promise<void>;
+  // Calls when another page of this browser has written here.
+  watch(fn: () => void): () => void;
   // These two give back what is kept now, which is not always what was asked for.
   keepChain(c: KeptChain): Promise<KeptChain>;
   keepMachine(m: KnownMachine): Promise<KnownMachine>;
@@ -105,7 +110,30 @@ function request<T>(r: IDBRequest<T>): Promise<T> {
   });
 }
 
+const CHANNEL = 'lem-lock';
+
 export class IdbLockStore implements LockStore {
+  // Made with the first watcher, and hears every page but this one.
+  private channel: BroadcastChannel | null = null;
+
+  watch(fn: () => void): () => void {
+    if (typeof BroadcastChannel === 'undefined') return () => {};
+    const c = (this.channel ??= new BroadcastChannel(CHANNEL));
+    c.addEventListener('message', fn);
+    return () => {
+      c.removeEventListener('message', fn);
+      c.close();
+      if (this.channel === c) this.channel = null;
+    };
+  }
+
+  private wrote(): void {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const c = this.channel ?? new BroadcastChannel(CHANNEL);
+    c.postMessage(null);
+    if (c !== this.channel) c.close();
+  }
+
   private open(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
       const r = indexedDB.open(DB, 1);
@@ -135,6 +163,7 @@ export class IdbLockStore implements LockStore {
         tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
       });
       const [out] = await Promise.all([fn(tx), done]);
+      if (mode === 'readwrite') this.wrote();
       return out;
     } finally {
       db.close();
@@ -160,6 +189,9 @@ export class IdbLockStore implements LockStore {
   keepChain = (c: KeptChain) => this.put<KeptChain>(CHAINS, c.account, (kept) => longer(kept, c));
   keepMachine = (m: KnownMachine) =>
     this.put<KnownMachine>(MACHINES, [m.account, m.machineId], (kept) => later(kept, m));
+
+  dropMachine = (account: string, id: string) =>
+    this.run(MACHINES, 'readwrite', async (s) => void (await request(s.delete([account, id]))));
 
   machines(account: string): Promise<KnownMachine[]> {
     return this.run(MACHINES, 'readonly', async (s) =>
@@ -203,31 +235,60 @@ export class IdbLockStore implements LockStore {
   }
 }
 
+// Beside the database, and readable at once: what is known of each account's lock.
 const FLAG = 'lem.lock.v1:';
+// It is in force; it is over and its chain is kept; or none, and the person said that this other account
+// is meant.
+export type Flag = 'on' | 'over' | 'accepted';
 
-// Whether this browser has known a lock of this account.
-export function knewLock(account: string): boolean {
+export function flagOf(account: string): Flag | null {
   try {
-    return localStorage.getItem(FLAG + account) !== null;
+    const v = localStorage.getItem(FLAG + account);
+    return v === null || v === 'over' || v === 'accepted' ? v : 'on';
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function knowsLock(account: string): void {
-  localStorage.setItem(FLAG + account, '1');
+export function setFlag(account: string, f: Flag | null): void {
+  if (f === null) localStorage.removeItem(FLAG + account);
+  else if (flagOf(account) !== f) localStorage.setItem(FLAG + account, f);
 }
 
+function flags(): [account: string, Flag | null][] {
+  try {
+    return Object.keys(localStorage)
+      .filter((k) => k.startsWith(FLAG))
+      .map((k) => k.slice(FLAG.length))
+      .map((account) => [account, flagOf(account)]);
+  } catch {
+    return [];
+  }
+}
+
+export const knewLock = (account: string): boolean => ['on', 'over'].includes(flagOf(account) ?? '');
 // Whether any account has, this one or not.
-export function knewAny(): boolean {
+export const knewAny = (): boolean => flags().some(([account]) => knewLock(account));
+// Whether a lock of another account is in force.
+export const knowsOther = (account: string): boolean => flags().some(([a, f]) => a !== account && f === 'on');
+
+const OUTS = 'lem.lock-outs.v1';
+
+// Counts the sign-outs here: a touch that was under way in another page must not put a pass back.
+export function signOuts(): string {
   try {
-    return Object.keys(localStorage).some((k) => k.startsWith(FLAG));
+    return localStorage.getItem(OUTS) ?? '0';
   } catch {
-    return false;
+    return '0';
   }
 }
 
-// Sign-out: this browser then needs a touch again.
-export async function forgetPasses(store: LockStore = new IdbLockStore()): Promise<void> {
-  if (knewAny()) await store.forgetMe();
+// Sign-out: this browser then needs a touch again. Counted first, for deleting may fail.
+export async function forgetPasses(store?: LockStore): Promise<void> {
+  try {
+    localStorage.setItem(OUTS, String((Number(signOuts()) || 0) + 1));
+  } catch {
+    // No storage, and so no pass in it either.
+  }
+  if (knewAny()) await (store ?? new IdbLockStore()).forgetMe();
 }

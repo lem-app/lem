@@ -737,6 +737,37 @@ was. Control
 characters but tab and newline are left out of a text. A line that is no action, or an id given
 before, resets `invalid_argument`.
 
+### Sessions stream
+
+Lists the machine's live agent sessions, those of all its terminals, for the owner's own permit to
+type in any one of them. The connection needs no terminal attached. Anyone else, a guest who may type
+included, and everyone while the account has no agent view, is reset `not_found`. No `mode`.
+
+SYN `{"type":"sessions","resource":<trm_ id>,"v":1}`, no other member. The engine answers `{"v":1}`; its
+DATs are then one run of bytes, JSON objects of at most 64 KiB each on a line of its own, and a DAT may
+end anywhere in one. Each is the whole list and takes the place of the one before: the first comes at
+once, another when it changed, at most two a second. The page sends nothing: a DAT resets
+`invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions.
+
+`{"sessions":[{"terminal","title","folder","state","since"}],"more"}`
+
+- `terminal` is the trm_ id of the terminal that shows the session, once in a list.
+- `title` is what the agent calls the session, at most 120 bytes; until it has one, or where that
+  cannot be told, the folder's own name.
+- `folder` is the folder the session began in, at most 512 bytes: a longer one is its end, after `…`.
+  It is to be shown, not opened: a control or format character in it is left out.
+- `state` is `idle`, `working` or `blocked`, which waits for a person; `since` is when that began, by
+  the machine's clock, or when the engine first heard of the session if that is later.
+- At most 64 rows: `blocked` first, then `working`, then `idle`, the newest of each first. `more` says
+  that there are others.
+
+An engine without this stream resets it `not_found` before any answer, so `{"v":1}` and an empty list
+is a machine with no sessions, and a reset in place of `{"v":1}` one that cannot say. Title and folder
+are untrusted text, and may tell what a conversation is about: they are in this stream alone, in no
+log or file of the engine's and nothing the control plane is sent. Nothing the agent asked or said is
+in it. The engine reads the titles, only while a page reads this stream, from a file that Claude Code
+has for each process of its own; it runs nothing for them.
+
 ### Agent setup stream
 
 Adds Lem's plugin to the user's Claude Code on this machine, or removes it: its files in Lem's own
