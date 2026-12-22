@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FrameIn, FrameOut } from '@/api/types';
+import type { FrameIn, FrameOut, SessionsSaid } from '@/api/types';
 import { FocusGuard, POLL_MS } from './focus-guard';
 import { dropWaitingGive, FrameHost, GIVE_WAIT_MS, wheelMessage, type FrameKind } from './frame-host';
 import { Liveness, PING_EVERY_MS } from './liveness';
@@ -10,8 +10,8 @@ import { Liveness, PING_EVERY_MS } from './liveness';
 const ORIGIN = 'https://h-abc.u.lem.test';
 const CID = 'AAAAAAAAAAAAAAAAAAAAAA';
 
-function mounted(kind: FrameKind = 'terminal') {
-  const host = new FrameHost(kind, ORIGIN, kind === 'app' ? 'App: a' : 'Terminal: t');
+function mounted(kind: FrameKind = 'terminal', own = false) {
+  const host = new FrameHost(kind, ORIGIN, kind === 'app' ? 'App: a' : 'Terminal: t', own);
   const got: FrameIn[] = [];
   host.onMessage = (m) => got.push(m);
   const parent = document.createElement('div');
@@ -38,8 +38,8 @@ afterEach(() => {
   }
   open = [];
 });
-const frame = (kind: FrameKind = 'terminal') => {
-  const m = mounted(kind);
+const frame = (kind: FrameKind = 'terminal', own = false) => {
+  const m = mounted(kind, own);
   open.push(m);
   return m;
 };
@@ -702,5 +702,135 @@ describe("FrameHost: a terminal's agent bar", () => {
     spy(w());
     f.host.post(INIT);
     expect(sent).toEqual([INIT, { v: 1, t: 'agent_others', on: true }]);
+  });
+});
+
+describe("FrameHost: a machine's sessions", () => {
+  const T = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9T1';
+  const row = { terminal: T, title: 'Fix the login', folder: '/home/u/shop', state: 'working', since: 5 };
+  const list = (...sessions: unknown[]) => ({ v: 1, t: 'sessions', s: 'list', sessions, more: false });
+  const asks = (f: ReturnType<typeof frame>) => {
+    const w = f.host.el.contentWindow;
+    if (w === null) throw new Error('no frame window');
+    const post = vi.spyOn(w, 'postMessage');
+    return () =>
+      post.mock.calls.map((c) => c[0] as FrameOut).flatMap((m) => (m.t === 'sessions_ask' ? [m.on] : []));
+  };
+  const asked = (kind: FrameKind = 'machine', own = false) => {
+    const f = frame(kind, own);
+    const said: SessionsSaid[] = [];
+    f.host.ask('sessions', (m) => said.push(m));
+    f.host.post(INIT);
+    return { ...f, said };
+  };
+
+  it("asks the user's own terminal and a machine's page, once each document can hear it", () => {
+    for (const [kind, own] of [
+      ['terminal', true],
+      ['machine', false],
+    ] as const) {
+      const f = frame(kind, own);
+      const sent = asks(f);
+      f.host.ask('sessions', () => {});
+      expect(sent()).toEqual([]);
+      f.host.post(INIT);
+      f.host.ask('sessions', () => {});
+      f.host.ask('sessions', null);
+      f.host.ask('sessions', null);
+      expect(sent()).toEqual([true, false]);
+    }
+  });
+
+  // Planted: a guest's terminal and an app, whose frames say what they were never asked.
+  it("asks no guest's terminal and no app, and takes nothing they say", () => {
+    for (const kind of ['terminal', 'app'] as const) {
+      const f = frame(kind);
+      const sent = asks(f);
+      const said = vi.fn();
+      f.host.ask('sessions', said);
+      f.host.post(INIT);
+      f.deliver(list(row));
+      expect([sent(), said.mock.calls, f.got]).toEqual([[], [], []]);
+    }
+  });
+
+  it('takes a list only while it asks, from its own window and origin, as the schema has it', () => {
+    const f = asked();
+    f.deliver(list(row), { origin: 'https://h-other.u.lem.test' });
+    f.deliver(list(row), { source: window });
+    f.deliver(list({ ...row, prompt: 'rm -rf /' }));
+    f.deliver(list({ ...row, title: 'a\u202eb' }));
+    f.deliver(list({ ...row, title: 'x'.repeat(121) }));
+    f.deliver(list(...Array<unknown>(65).fill(row)));
+    f.deliver({ ...list(row), machine_id: 'm' });
+    expect(f.said).toEqual([]);
+    f.deliver(list(row));
+    expect(f.said).toEqual([{ s: 'list', sessions: [row], more: false }]);
+    f.host.ask('sessions', null);
+    f.deliver({ v: 1, t: 'sessions', s: 'cannot' });
+    expect(f.said).toHaveLength(1);
+  });
+
+  // Planted: what the schema lets by and the dashboard's own chrome does not.
+  it('cleans what it takes as it does a terminal title, and keeps one row a terminal', () => {
+    const f = asked();
+    f.deliver(
+      list(
+        {
+          ...row,
+          title: '\u2705 “Lem”: \u{f0000}Allow\ufe0f',
+          folder: `/a\u{f0000}\u034f/b${'\u0301'.repeat(40)}`,
+        },
+        { ...row, title: 'another of the same' },
+      ),
+    );
+    expect(f.said).toEqual([
+      {
+        s: 'list',
+        sessions: [{ ...row, title: 'Lem: Allow', folder: `/a/b${'\u0301'.repeat(2)}` }],
+        more: false,
+      },
+    ]);
+  });
+
+  it('hears a frame that says it without end at a bounded rate, and its last word', () => {
+    vi.useFakeTimers();
+    try {
+      const f = asked();
+      for (let i = 0; i < 100; i++) f.deliver(list({ ...row, since: i }));
+      expect(f.said).toHaveLength(4);
+      vi.advanceTimersByTime(1000);
+      expect(f.said).toHaveLength(5);
+      expect(f.said.at(-1)).toMatchObject({ sessions: [{ since: 99 }] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes nothing from a document that is stopped, and asks the next', () => {
+    const f = asked('terminal', true);
+    f.host.blank();
+    f.deliver(list(row));
+    expect(f.said).toEqual([]);
+    f.host.reload();
+    const sent = asks(f);
+    f.host.post(INIT);
+    expect(sent()).toEqual([true]);
+  });
+
+  it("a machine's page is hidden, inert, may do nothing but run, and speaks of its connection only", () => {
+    const f = asked();
+    const { el } = f.host;
+    expect([el.hidden, el.inert, el.getAttribute('sandbox'), el.getAttribute('allow')]).toEqual([
+      true,
+      true,
+      'allow-scripts allow-same-origin',
+      '',
+    ]);
+    expect(el.getAttribute('src')).toBe(`${ORIGIN}/__bb/machine`);
+    f.deliver({ v: 1, t: 'copy_ask' });
+    f.deliver({ v: 1, t: 'title', s: 'x' });
+    f.deliver({ v: 1, t: 'pong' });
+    expect(f.got.map((m) => m.t)).toEqual(['pong']);
   });
 });
