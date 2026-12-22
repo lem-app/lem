@@ -918,7 +918,8 @@ test.describe('two at once', () => {
     const names = ['a', 'b', 'c'] as const;
     const before = await head('a');
 
-    // The page goes deaf at the touch: the machines take what it signed, and it never learns of it.
+    // The page goes deaf as it hands over what it signed: the machines take it, and it never learns of it.
+    // Not before that, for it asks them once more after the press, and signs nothing unless they answer.
     const page = await me.context.newPage();
     await me.device.ready(page);
     let deaf = false;
@@ -927,6 +928,10 @@ test.describe('two at once', () => {
       server.onMessage((m) => {
         if (!deaf) ws.send(m);
       });
+    });
+    await page.route('**/v1/locks', async (route) => {
+      deaf ||= (await pending(page)) > 0;
+      await route.continue();
     });
     await page.goto(`${D}/`);
     await allOnline(page);
@@ -940,11 +945,7 @@ test.describe('two at once', () => {
     await expect.poll(async () => (await me.device.passkeys()).length).toBe(1);
     await me.device.drop();
     await me.device.add([first]);
-    const touch = await holdTouch(page);
     await made.getByRole('button', { name: 'Use passkey' }).click();
-    await touch.asked();
-    deaf = true;
-    await touch.give();
     for (const m of names)
       await expect.poll(() => head(m), { timeout: 60_000, message: `the state of machine ${m}` }).not.toBe(before);
     expect(await pending(page), 'the page knows already that it was taken').toBe(1);
