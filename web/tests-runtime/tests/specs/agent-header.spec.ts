@@ -416,8 +416,9 @@ for (const [width, phone] of [[320, true], [390, true], [1280, false]] as const)
       expect(await cut(page), 'the name or the machine lost a character to the title').toEqual([]);
       const after = await boxes();
       for (const [i, b] of after.entries()) {
-        expect(Math.abs(b.x - before[i]!.x), 'the title moved something of the dashboard\'s').toBeLessThan(0.5);
-        expect(Math.abs(b.width - before[i]!.width), 'the title took room from something of the dashboard\'s').toBeLessThan(0.5);
+        const part = ['name', 'machine', 'state', 'view control'][i]!;
+        expect(Math.abs(b.x - before[i]!.x), `the title moved the ${part}`).toBeLessThan(0.5);
+        expect(Math.abs(b.width - before[i]!.width), `the title took room from the ${part}`).toBeLessThan(0.5);
       }
       const box = (await h.getByTestId('term-title-box').boundingBox())!;
       for (const b of after.slice(0, 3)) expect(b.x + b.width, 'the title before something of the dashboard\'s').toBeLessThanOrEqual(box.x + 0.5);
