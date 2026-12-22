@@ -18,6 +18,10 @@ on:
     - cron: "47 2 * * *"
   workflow_dispatch:
   workflow_call:
+    outputs:
+      verdict:
+        description: How the verdict job ended; gate.yml takes nothing but success
+        value: ${{ jobs.verdict.result }}
     inputs:
       tier:
         description: The plan's tier (scripts/ci-paths.sh); fast runs the Chromium shards alone
@@ -260,7 +264,9 @@ jobs:
   # on a push the lanes may be skipped only with the full-size tests green.
   verdict:
     name: e2e verdict
-    if: always()
+    # Not always(): in a run a newer push has replaced, that waits for a runner
+    # and holds the new run back. Skipped then, which no reader takes for green.
+    if: ${{ !cancelled() }}
     needs: [reuse, e2e, e2e-full]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

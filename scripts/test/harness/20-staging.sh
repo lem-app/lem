@@ -23,8 +23,9 @@ rm -rf "$LG"
 # its reuse job (push only, reuse.yml, its own suite) and every other job
 # exactly the reuse condition on `needs: reuse`, or, chained, exactly
 # success of one such job; a `-` one has no job condition at all. The
-# suite's verdict job alone runs always() (its needs: section 29). e2e.yml's
+# suite's verdict job alone runs whatever its needs did (section 29). e2e.yml's
 # full-size job is skipped only outside main's own runs.
+VERDICT_IF="\${{ !cancelled() }}"
 E2E_FULL_IF="\${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}"
 REUSE_IF="\${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}"
 wf_jobs() { # FILE: id, needs, number of if lines, if, uses (0x1f between: not whitespace, so an empty field stays), a job a line
@@ -44,7 +45,7 @@ skip_only_by_reuse() { # the workflows directory
     [ -f "$f" ] && [ -n "$(wf_jobs "$f")" ] || return 1
     if [ "$suite" = - ]; then
       while IFS=$'\037' read -r id nd n cond us; do
-        [ "$n" = 0 ] || { [ "$id" = verdict ] && [ "$n" = 1 ] && [ "$cond" = "always()" ]; } || return 1
+        [ "$n" = 0 ] || { [ "$id" = verdict ] && [ "$n" = 1 ] && [ "$cond" = "$VERDICT_IF" ]; } || return 1
       done < <(wf_jobs "$f")
       continue
     fi
@@ -56,7 +57,7 @@ skip_only_by_reuse() { # the workflows directory
     while IFS=$'\037' read -r id nd n cond us; do
       [ "$n" = 1 ] || return 1
       if [ "$id" = verdict ]; then
-        [ "$cond" = "always()" ] || return 1
+        [ "$cond" = "$VERDICT_IF" ] || return 1
       elif [ "$wf" = e2e.yml ] && [ "$id" = e2e-full ]; then
         [ "$nd" = reuse ] && [ "$cond" = "$E2E_FULL_IF" ] || return 1
       elif [ "$id" = reuse ]; then
@@ -97,9 +98,9 @@ check "skip guard: a job condition in dashboard.yml (suite -) fails" \
 check "skip guard: \`if: false\` on dashboard.yml's job (suite -) fails" \
   skip_plant dashboard.yml '/^    name: dashboard$/a\    if: false'
 check "skip guard: the verdict job in go.yml on another condition fails" \
-  skip_plant go.yml 's/^    if: always()$/    if: ${{ !cancelled() }}/'
+  skip_plant go.yml 's/^    if: ${{ !cancelled() }}$/    if: ${{ success() }}/'
 check "skip guard: the verdict job in e2e.yml on another condition fails" \
-  skip_plant e2e.yml 's/^    if: always()$/    if: false/'
+  skip_plant e2e.yml 's/^    if: ${{ !cancelled() }}$/    if: false/'
 check "skip guard: e2e.yml's full-size job skipped on main's push too fails" \
   skip_plant e2e.yml "s/^    if: \${{ !cancelled() \&\& github.event_name != 'pull_request' \&\& github.event_name != 'merge_group' }}\$/    if: \${{ !cancelled() \&\& github.event_name != 'push' }}/"
 check "skip guard: \`if: false\` on e2e.yml's lanes (reused) fails" \

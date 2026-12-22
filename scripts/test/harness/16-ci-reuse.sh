@@ -424,6 +424,27 @@ fg_base
 fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" '{"workflow_runs":[]}'
 check "full-green: no runs on main: refused" not green_full
 
+# A cancelled run skips its verdicts. For every suite with one, no reader
+# takes a verdict that ended other than green, whatever else did.
+eval "$(sed -n '/^jobs_of() {$/,/^}$/p' scripts/ci-reuse.sh)"
+CR_E2E="$CR_FULL;$(jobs_of e2e | paste -sd';')"
+candidate_proven() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-reuse.sh --candidate "$1" "$CR_SHA" 2>/dev/null | grep -x 'proven=true' >/dev/null; }
+for v in "runtime runtime-e2e.yml runtime-full" "go go.yml go-full" "bundle bundle.yml bundle" "installer installer.yml installer" \
+  "macos_installer macos-installer.yml macos-installer" "e2e e2e.yml e2e"; do
+  read -r s f c <<<"$v"
+  for r in skipped cancelled; do
+    cr_base
+    cr_jobs 101 "$CR_E2E" "$CR_E2E"
+    check "ci-reuse: $s reused with its verdict green, for a release candidate too" eval 'proven "$s" && candidate_proven "$s"'
+    cr_conclude "$c / ${f%.yml} verdict" "$r"
+    check "ci-reuse: ... and with it $r: runs" unproven "$s"
+    check "ci-reuse: ... for a release candidate too" not candidate_proven "$s"
+    fg_base
+    fg_suite "$f" success "$r"
+    check "full-green: $f's verdict $r, every shard green: refused, though proven" not green_full
+  done
+done
+
 # GitHub never expands a matrix skipped whole: it lists one job under the
 # unexpanded name. A main run whose runtime-e2e.yml was reused at every
 # attempt: its reuse job green, that one job skipped, its verdict green.
