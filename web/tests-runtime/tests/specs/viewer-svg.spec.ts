@@ -20,6 +20,8 @@ const picture = (f: Frame) => f.locator('.lem-viewer-picture');
 
 async function openSvg(f: Frame, path: string, text = '') {
   if (text !== '') await hostFile(path.slice(2), text);
+  // xterm looks for a link when the pointer comes to another cell, and it may rest on this one.
+  await f.page().mouse.move(640, 600);
   await print(f, `\r\n${path}\r\n`, path);
   await clickText(f, path, { mod: 'Control' });
   await expect(viewer(f)).toHaveAttribute('data-kind', 'text');
@@ -145,7 +147,7 @@ test('a hostile SVG cannot be opened by itself: its address is gone before the p
 
 test('ordinary files are drawn as they would be themselves', async ({ page }) => {
   const f = await shell(page);
-  for (const [name, text] of Object.entries(ORDINARY)) {
+  for (const [i, [name, text]] of Object.entries(ORDINARY).entries()) {
     const [refused, differ, inked] = await f.evaluate(async (file) => {
       const { judge } = (await import('/__bitbang__/svg.js' as string)) as Judge;
       const { text: copy, refused } = judge(file);
@@ -165,7 +167,7 @@ test('ordinary files are drawn as they would be themselves', async ({ page }) =>
     expect(refused, name).toBeUndefined();
     expect(differ, `${name}: pixels that differ from the file's own`).toBe(0);
     expect(inked, `${name}: nothing was drawn`).toBeGreaterThan(300);
-    await openSvg(f, './drawn.svg', text);
+    await openSvg(f, `./drawn-${i}.svg`, text);
     await expect(viewer(f), name).toHaveAttribute('data-view', 'rendered');
     await drawn(f);
     await page.keyboard.press('Escape');
@@ -175,10 +177,10 @@ test('ordinary files are drawn as they would be themselves', async ({ page }) =>
 
 test('ordinary files that need more than is drawn open as their source, which says so', async ({ page }) => {
   const f = await shell(page);
-  for (const [name, [text, why]] of Object.entries(REFUSED)) {
+  for (const [i, [name, [text, why]]] of Object.entries(REFUSED).entries()) {
     const refused = await f.evaluate(async (file) => ((await import('/__bitbang__/svg.js' as string)) as Judge).judge(file).refused, text);
     expect(refused, name).toMatch(why);
-    await openSvg(f, './not-drawn.svg', text);
+    await openSvg(f, `./not-drawn-${i}.svg`, text);
     await sourceOnly(f, name);
     await page.keyboard.press('Escape');
     await expect(viewer(f)).toBeHidden();
@@ -188,8 +190,8 @@ test('ordinary files that need more than is drawn open as their source, which sa
 test('files made to be costly open as their source, and the pane goes on', async ({ page }) => {
   test.slow();
   const f = await shell(page);
-  for (const [name, text] of Object.entries(ATTACKS)) {
-    await openSvg(f, './attack.svg', text);
+  for (const [i, [name, text]] of Object.entries(ATTACKS).entries()) {
+    await openSvg(f, `./attack-${i}.svg`, text);
     await sourceOnly(f, name);
     await page.keyboard.press('Escape');
     await expect(viewer(f), name).toBeHidden();
