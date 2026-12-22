@@ -333,8 +333,8 @@ case_terminal() {
   # has TEXT FILE: TEXT on the screen, the escape sequences taken out.
   has() { sed "s/${esc}\[[0-9;?]*[A-Za-z]//g" "$2" | grep -qF -- "$1"; }
   home_same() { [ "$(home_list)" = "$before" ]; }
-  run_tty() { # [ENV...]: install.sh at an 80 by 24 terminal, ENV after the terminal's
-    on_tty "stty cols ${COLS:-80} rows ${ROWS:-24}; env $tty_env $* sh $REL/install.sh${REDIR:-}"
+  run_tty() { # [ENV...]: install.sh (or SCRIPT) at an 80 by 24 terminal, ENV after the terminal's
+    on_tty "stty cols ${COLS:-80} rows ${ROWS:-24}; env $tty_env $* sh ${SCRIPT:-$REL/install.sh}${REDIR:-}"
   }
 
   plain() { # name, ENV...
@@ -467,6 +467,29 @@ lem install.sh: the verified release stays in $LIB/.staging-X until the next lem
     return 1
   }
   check "install.sh at a terminal, ... no pause left running" no_pause
+
+  # The step ending at the painter's worst moments, held open in a copy of
+  # install.sh: between its last look for a signal and its pause, and before
+  # it has set its traps. The first waits the 120 s out when the signal is
+  # lost, the second until on_tty's limit.
+  at_moment() { # name, sed program that holds the moment open
+    local held=/var/tmp/lemt-held.sh
+    sed "$2" "$REL/install.sh" >"$held"
+    chmod 0644 "$held"
+    check "install.sh at a terminal, a step that ends $1: held open in the copy" test "$(cat "$held")" != "$(cat "$REL/install.sh")"
+    t0=$SECONDS
+    SCRIPT="$held" run_tty PATH="$TOOLS/nofrac:/usr/local/bin:/usr/bin:/bin" LEM_DOWNLOAD_URL="$URL/v0.1.0"
+    s_without=$((SECONDS - t0))
+    cut_at '▸'
+    check "install.sh at a terminal, ... drawn the same" drawn
+    drawn || dump 12
+    check "install.sh at a terminal, ... no step waits for the painter (${s_without} s, under 120)" test "$s_without" -lt 120
+    check "install.sh at a terminal, ... no pause left running" no_pause
+    rm -f "$held"
+  }
+  # shellcheck disable=SC2016 # install.sh's own variable
+  at_moment "as the spinner's pause starts" 's|^\t*sleep 1 &$|while [ -z "$stop" ]; do /bin/sleep 0.05; done; &|'
+  at_moment "as its painter starts" 's|^\t*paint_pid=\$!$|&; ui_stop|; s|^\t*stop=.. child=..$|/bin/sleep 1; &|'
 
   # The script killed while a spinner turns (kill -9, or Ctrl-\, which has
   # no trap): the painter finds it gone and shows the cursor again. The
