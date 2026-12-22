@@ -193,7 +193,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_bar', 'agent_layout', 'agent_others', 'agent_push', 'agent_unpush', 'wheel', 'look', 'go']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_bar', 'agent_layout', 'agent_others', 'sessions_ask', 'agent_push', 'agent_unpush', 'wheel', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -220,6 +220,8 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onAgentAsk()            a terminal: D asks it to open its question about the
  *                           Claude Code plugin
  *   onAgentOthers(on)       a terminal: whether someone else may type in it
+ *   onSessionsAsk(on)       a terminal, or a machine's own connection: whether D wants the
+ *                           machine's live agent sessions told
  *   onAgentPush(sub)        a terminal: this browser's push subscription, for the machine
  *   onAgentUnpush(endpoint) a terminal: that subscription is over
  *   onGo(path, hash)        an app: the content frame goes to this page of the app, which D sends
@@ -350,6 +352,8 @@ export class ResourceFrame {
         else if (t === 'agent_bar' && this.kind === 'terminal') this.hooks.onAgentBar?.(msg.on);
         else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
         else if (t === 'agent_others' && this.kind === 'terminal') this.hooks.onAgentOthers?.(msg.on === true);
+        // Never an app's: its realm is app script's, which is told nothing of the machine's agents.
+        else if (t === 'sessions_ask' && this.kind === 'terminal') this.hooks.onSessionsAsk?.(msg.on === true);
         // A terminal's alone: an app's realm is app script's, which is never handed the browser's
         // subscription.
         else if (t === 'agent_push' && this.kind === 'terminal') this.hooks.onAgentPush?.({ endpoint: msg.endpoint, p256dh: msg.p256dh, auth: msg.auth, key: msg.key });

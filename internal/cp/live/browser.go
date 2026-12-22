@@ -176,7 +176,12 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 	case *wire.ConnectionAnswer:
 		if c := h.mine(b, m.CID); c != nil && h.take(&c.answers, MaxSDPPerCID) {
 			if a := h.engine(c.machineID); a != nil {
-				a.p.send(&wire.ConnectionAnswer{Envelope: env(), CID: m.CID, SDP: m.SDP})
+				if m.Lock != "" {
+					h.mu.Lock()
+					c.readsLock = true
+					h.mu.Unlock()
+				}
+				a.p.send(&wire.ConnectionAnswer{Envelope: env(), CID: m.CID, SDP: m.SDP, Lock: a.lock(m.Lock)})
 			}
 		}
 	case *wire.ConnectionICE:

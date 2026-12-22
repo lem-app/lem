@@ -14,6 +14,7 @@
 import { ResourceFrame, selectedPath } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
+import { isIos, mountDictation } from './dictation.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { appHashError, appPathError, sanitizeText } from './lem-wire.js';
 
@@ -2534,6 +2535,7 @@ export class EarlyHooks {
             onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
             // A setting: it may come right after init, before the terminal is built.
             onAgentOthers: hold('onAgentOthers'),
+            onSessionsAsk: hold('onSessionsAsk'),
             onAgentPush: hold('onAgentPush'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.
             onAgentUnpush: (...args) => {
@@ -3267,6 +3269,34 @@ function terminal(frame, trip, early) {
         held: () => document.activeElement === findInput,
     });
 
+    // Whether what is typed now is sent: not without a stream, nor where a key would only bring the
+    // live screen back.
+    const typingGoes = () => stream !== null && stream.opened && !viewMode && !holdsKeys() && !swallowing()
+        && (!stream.snapshot || parseWatch.ok) && !(hist?.state === 'open' && stale());
+    let dictated = false;
+    const dictation = !isIos(navigator) ? null : mountDictation({
+        term, el, takes: keyBarAllowed, ready: typingGoes, armed: keybar.armed,
+        type: ({ text, paste }) => {
+            dictated = true;
+            try {
+                if (paste) term.paste(text);
+                else term.input(text);
+            } finally {
+                dictated = false;
+            }
+        },
+        // The words show at the cursor, so on the live screen.
+        started: () => closeHistory(false),
+        cell: () => {
+            const grid = gridEl();
+            return { width: (grid?.clientWidth ?? 0) / term.cols, height: (grid?.clientHeight ?? 0) / term.rows };
+        },
+    });
+    // A session that ended takes no more: the next one here is another shell.
+    const dictationOver = () => {
+        if (dictation?.drop()) say('The session ended before the dictated words were typed.');
+    };
+
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     window.addEventListener('keydown', (e) => {
         if (searcher === null || !findKey(e, mac) || viewerOpen() || filesKeys() || agentKeys() || askKeys()) return;
@@ -3402,6 +3432,7 @@ function terminal(frame, trip, early) {
             // A frame is output: an open history view says so, or goes live at its bottom.
             output: () => {
                 if (hist !== null) newOutput();
+                dictation?.place();
             },
             title: (t) => tellTitle(titleText(t)),
             status: (st) => tellStatus(st === '' ? 'none' : programStatus(st) ?? 'none'),
@@ -3460,7 +3491,8 @@ function terminal(frame, trip, early) {
         if (viewMode) return;
         if (answer()) return;
         if (swallowed(data)) return;
-        data = keybar.typed(data);
+        // Ctrl or Alt on the bar is for the next key, not for words dictated before it.
+        if (!dictated) data = keybar.typed(data);
         closeHistory(false);
         live();
         send(TAG_STDIN, new TextEncoder().encode(data));
@@ -4470,6 +4502,31 @@ function terminal(frame, trip, early) {
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agentSetup === true) agentAsk.connect(stream.swsp);
         }).catch(() => { askLoading = false; });
+    }
+
+    // The machine's live agent sessions (agent-sessions.js), told to the dashboard over this
+    // terminal's connection while it asks, so that it needs none of its own to the machine.
+    let sessions = null;
+    let sessionsOn = null;
+    let sessionsWanted = false;
+    let sessionsLoading = false;
+    function askSessions(on) {
+        sessionsWanted = on;
+        if (sessions !== null) {
+            sessions.want(on);
+            return;
+        }
+        if (!on || sessionsLoading) return;
+        sessionsLoading = true;
+        import('./agent-sessions.js').then(({ SessionsStream }) => {
+            sessions = new SessionsStream({ resource: () => frame.resourceId, post: (m) => frame.post(m) });
+            // What was asked for, and connected, meanwhile.
+            sessions.want(sessionsWanted);
+            if (sessionsOn !== null) sessions.connect(sessionsOn);
+        }).catch(() => {
+            sessionsLoading = false;
+            frame.post({ v: 1, t: 'sessions', s: 'cannot' });
+        });
     }
 
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
@@ -6067,6 +6124,7 @@ function terminal(frame, trip, early) {
             snapshotEnd(false);
             stream = null;
             ended('\r\n[session ended]\r\n');
+            dictationOver();
         }
     };
     // A later connection may be offered the other mode, so each undoes the other.
@@ -6234,6 +6292,9 @@ function terminal(frame, trip, early) {
             if (agentPush?.endpoint === endpoint) agentPush = null;
             agentView?.unpush(endpoint);
         },
+        onSessionsAsk(on) {
+            askSessions(on);
+        },
         onTimings(reset) {
             if (reset) trip.reset();
             trip.use(tripRenderer());
@@ -6266,8 +6327,15 @@ function terminal(frame, trip, early) {
             followed = null;
             document.body.classList.remove('lem-follow');
             setView(sessionMode(session) === 'view');
-            if (viewMode) agentView?.close();
+            if (viewMode) {
+                agentView?.close();
+                dictation?.drop();
+            }
             const swsp = session.swsp;
+            // A view's permit is no owner's: nothing of the machine is asked for on it.
+            sessionsOn = viewMode ? null : swsp;
+            if (sessionsOn === null) sessions?.disconnect();
+            else sessions?.connect(sessionsOn);
             const id = swsp.newStreamId();
             // A stream replaced with a snapshot half drawn would leave the grid hidden, whatever
             // the stream said it was.
@@ -6325,6 +6393,10 @@ function terminal(frame, trip, early) {
             }
             if (agentAsk?.stream.owns(f.streamId)) {
                 agentAsk.stream.onFrame(f);
+                return;
+            }
+            if (sessions?.owns(f.streamId)) {
+                sessions.onFrame(f);
                 return;
             }
             if (stream === null || f.streamId !== stream.id) return;
@@ -6400,6 +6472,10 @@ function terminal(frame, trip, early) {
                 agentAsk.stream.onReset(id, code);
                 return;
             }
+            if (sessions?.owns(id)) {
+                sessions.onReset(id, code);
+                return;
+            }
             if (stream !== null && id === stream.id) {
                 dropSize();
                 closeHistory();
@@ -6407,6 +6483,7 @@ function terminal(frame, trip, early) {
                 snapshotEnd(false);
                 stream = null;
                 ended('\r\n[session ended]\r\n');
+                dictationOver();
             }
         },
         onSessionEnd() {
@@ -6415,6 +6492,8 @@ function terminal(frame, trip, early) {
             lister.endAll();
             agentView?.disconnect();
             agentAsk?.disconnect();
+            sessionsOn = null;
+            sessions?.disconnect();
             sessionWaits = null;
             dropSize();
             closeHistory();

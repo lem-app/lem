@@ -65,6 +65,11 @@ func (m *Manager) ApplyOperation(ctx context.Context, op protocol.VerifiedOperat
 	return m.applyOperation(ctx, op.Grant(), op.Request(), op.Document(), version, nil)
 }
 
+// Ran says whether the operation log has one of this principal's under this key.
+func (m *Manager) Ran(op protocol.VerifiedOperation) bool {
+	return op.Valid() && findByKey(m.cfg.Store.Snapshot(), resource.PrincipalString(op.Grant().Principal), op.Document().Key) != nil
+}
+
 func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request []byte, req protocol.OperationRequest, version int, accepted func(Outcome)) Outcome {
 	kind := resource.OpKind(req.Kind)
 	fail := func(e *resource.Error) Outcome { return Outcome{Key: req.Key, State: resource.OpFailed, Error: e} }

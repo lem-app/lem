@@ -448,7 +448,7 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "boolean"
             }
           },
-          "when": "a terminal's, or the page without a terminal that a machine's own connection is made in (/__bb/sessions): on true, the frame opens the machine's sessions stream on its connection, now or once there is one, and tells D what comes in sessions; on false it ends the stream and says no more. D sends it only into a frame of the user's own machine that the user opened as its owner, into one frame a machine, and only while the account has the agent view on and something in D shows the list. It grants nothing: the engine admits the stream by the permit the connection already has"
+          "when": "a terminal's, or the page without a terminal that a machine's own connection is made in (/__bb/machine): on true, the frame opens the machine's sessions stream on its connection, now or once there is one, and tells D what comes in sessions; on false it ends the stream and says no more. D sends it only into a frame of the user's own machine that the user opened as its owner, into one frame a machine, and only while the account has the agent view on and something in D shows the list. It grants nothing: the engine admits the stream by the permit the connection already has"
         },
         "state": {
           "dir": "frame→D",

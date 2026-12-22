@@ -228,7 +228,7 @@ func entries(dashboardDir string, runtime map[string][32]byte) ([]entry, error) 
 	sort.Strings(names)
 	// label-start.html is every a path outside /__bb/: checked at two.
 	pages := map[string][]string{"clear.html": {"a:/__bb/clear"}, "label-start.html": {"a:/", "a:/__bb/start", "a:/x"},
-		"term.html": {"r:/__bb/term"}}
+		"machine.html": {"r:/__bb/machine"}, "term.html": {"r:/__bb/term"}}
 	for _, n := range names {
 		spliced := path.Ext(n) == ".js" || path.Ext(n) == ".html"
 		add := func(where string) {
