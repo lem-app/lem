@@ -729,8 +729,8 @@ once, another when it changed, at most two a second. The page sends nothing: a D
 `{"sessions":[{"terminal","title","folder","state","since"}],"more"}`
 
 - `terminal` is the trm_ id of the terminal that shows the session, once in a list.
-- `title` is what the agent calls the session, at most 120 bytes; until that is known, or where it
-  cannot be, the folder's own name.
+- `title` is what the agent calls the session, at most 120 bytes; until it has one, or where that
+  cannot be told, the folder's own name.
 - `folder` is the folder the session began in, at most 512 bytes: a longer one is its end, after `…`.
   It is to be shown, not opened: a control or format character in it is left out.
 - `state` is `idle`, `working` or `blocked`, which waits for a person; `since` is when that began, by
@@ -742,7 +742,8 @@ An engine without this stream resets it `not_found` before any answer, so `{"v":
 is a machine with no sessions, and a reset in place of `{"v":1}` one that cannot say. Title and folder
 are untrusted text, and may tell what a conversation is about: they are in this stream alone, in no
 log or file of the engine's and nothing the control plane is sent. Nothing the agent asked or said is
-in it. The engine asks `claude agents --json` for the titles, only while a page reads this stream.
+in it. The engine reads the titles, only while a page reads this stream, from a file that Claude Code
+has for each process of its own; it runs nothing for them.
 
 ### Agent setup stream
 

@@ -51,8 +51,7 @@ func (h *harness) realResources(store *state.Store, opened state.Opened) Resourc
 		cfg.AgentView = func() bool { a := h.running.Load(); return a != nil && a.AgentView() }
 		cfg.AgentSocket = filepath.Join(filepath.Dir(hold.Client.Socket), "agents", "agent.sock")
 		if h.o.claude != "" {
-			dir := filepath.Dir(h.o.claude)
-			cfg.AgentSetup = &agentsetup.Setup{Home: dir, ConfigDir: filepath.Join(dir, ".claude"), Programs: []string{h.o.claude}}
+			cfg.AgentSetup = &agentsetup.Setup{ConfigDir: h.o.claude}
 		}
 	}
 	m, err := resources.New(context.Background(), cfg)

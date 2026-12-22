@@ -918,7 +918,7 @@ type harnessOpts struct {
 	faults []resources.Fault
 	// With real: the engine takes agents' links (agentSock), by the account's switch.
 	agents bool
-	// With agents: the machine's Claude Code, by its path; "" for none.
+	// With agents: the folder of the user's Claude Code; "" for none.
 	claude string
 }
 

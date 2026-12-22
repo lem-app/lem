@@ -181,8 +181,9 @@ type session struct {
 	turnFrom time.Time
 
 	// For the list of live sessions (Live).
-	name, does string
-	since      time.Time
+	pid   int
+	does  string
+	since time.Time
 }
 
 func (h *Hub) terminal(id string) *terminal {
@@ -270,6 +271,9 @@ func (h *Hub) begin(term string, l *link, m message) *session {
 	defer h.mu.Unlock()
 	s := &session{h: h, term: term, link: l, conv: m.Conv, can: []string{}, who: *m.Session, epoch: newEpoch(), cut: m.Cut, byID: map[string]*item{},
 		does: Idle, since: h.now()}
+	if l != nil {
+		s.pid = l.pid
+	}
 	for _, do := range takes {
 		if oneOf(do, m.Can...) {
 			s.can = append(s.can, do)

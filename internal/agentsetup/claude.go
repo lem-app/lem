@@ -75,11 +75,6 @@ func versionAt(program string) string {
 	if err != nil {
 		return ""
 	}
-	return versionOf(real)
-}
-
-// versionOf is versionAt of a program's own path, no link.
-func versionOf(real string) string {
 	if versionRE.MatchString(filepath.Base(real)) {
 		return filepath.Base(real)
 	}

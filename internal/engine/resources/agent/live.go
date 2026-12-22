@@ -16,10 +16,11 @@ const (
 type Live struct {
 	// A terminal's id, or a pane's key (Config.Pane).
 	Terminal string
-	// The agent's own id of the conversation, what it calls it (SetNames; "" while not known),
-	// and the folder it began in: the agent's words, not cleaned.
-	ID, Name, Cwd string
-	State         string
+	// The agent's own process, by the kernel's word.
+	PID int
+	// The agent's own id of the conversation, and the folder it began in: its words, not cleaned.
+	ID, Cwd string
+	State   string
 	// When State began, or when the hub first heard of the session if that is later.
 	Since time.Time
 }
@@ -31,7 +32,7 @@ func (h *Hub) Live() []Live {
 	var out []Live
 	for id, t := range h.terms {
 		if s := h.shownIn(t); s != nil {
-			out = append(out, Live{Terminal: id, ID: s.who.ID, Name: s.name, Cwd: s.who.Cwd, State: s.does, Since: s.since})
+			out = append(out, Live{Terminal: id, PID: s.pid, ID: s.who.ID, Cwd: s.who.Cwd, State: s.does, Since: s.since})
 		}
 	}
 	return out
@@ -61,22 +62,6 @@ func (h *Hub) changed() {
 	}
 }
 
-// SetNames gives the live sessions the names their agent has for them, by their ids. One that is
-// not in names keeps the name it had.
-func (h *Hub) SetNames(names map[string]string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, t := range h.terms {
-		for _, s := range t.sessions {
-			n, ok := names[s.who.ID]
-			if n, _ = cutText(n, maxField); ok && n != s.name {
-				s.name = n
-				h.changed()
-			}
-		}
-	}
-}
-
 // doing takes a session's state for the list. The caller holds the hub's lock.
 func (s *session) doing(status string) {
 	does := Idle
@@ -95,15 +80,12 @@ func (s *session) doing(status string) {
 	}
 }
 
-// followsOn carries over what the list says of the same conversation told anew, as after a link
-// that broke. The caller holds the hub's lock.
+// followsOn carries over since when the same conversation, told anew as after a link that broke,
+// has done what it does. The caller holds the hub's lock.
 func (s *session) followsOn(before []*session) {
 	for _, o := range before {
-		if o != s && o.live && o.who.ID == s.who.ID {
-			s.name = o.name
-			if o.does == s.does {
-				s.since = o.since
-			}
+		if o != s && o.live && o.who.ID == s.who.ID && o.does == s.does {
+			s.since = o.since
 		}
 	}
 }

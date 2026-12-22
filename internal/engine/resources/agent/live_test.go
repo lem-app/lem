@@ -5,13 +5,12 @@ package agent
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 )
 
 func (w *attn) named(term, id string) *session {
-	return w.h.begin(term, nil, message{Session: &Session{ID: id, Cwd: "/w"}})
+	return w.h.begin(term, &link{pid: 7}, message{Session: &Session{ID: id, Cwd: "/w"}})
 }
 
 func (w *attn) goLive(s *session) {
@@ -49,22 +48,16 @@ func TestLiveSaysWhatASessionDoes(t *testing.T) {
 	w.state(s, "busy")
 	expect("its history on the way", false)
 	w.goLive(s)
-	expect("live", true, Live{termA, "s1", "", "/w", Working, began})
+	expect("live", true, Live{termA, 7, "s1", "/w", Working, began})
 	w.pass(time.Minute)
 	w.state(s, "busy")
-	expect("still at it", false, Live{termA, "s1", "", "/w", Working, began})
+	expect("still at it", false, Live{termA, 7, "s1", "/w", Working, began})
 	w.state(s, "waiting")
-	expect("it waits", true, Live{termA, "s1", "", "/w", Blocked, began.Add(time.Minute)})
+	expect("it waits", true, Live{termA, 7, "s1", "/w", Blocked, began.Add(time.Minute)})
 	if err := s.event(Event{Kind: "message", ID: "m", Role: "user", Text: new(string), Done: new(bool)}); err != nil {
 		t.Fatal(err)
 	}
-	expect("something said", false, Live{termA, "s1", "", "/w", Blocked, began.Add(time.Minute)})
-	long := strings.Repeat("x", 2*maxField)
-	w.h.SetNames(map[string]string{"s1": long, "s2": "other"})
-	expect("named", true, Live{termA, "s1", long[:maxField], "/w", Blocked, began.Add(time.Minute)})
-	w.h.SetNames(map[string]string{"s1": "one"})
-	w.h.SetNames(nil)
-	expect("named again", true, Live{termA, "s1", "one", "/w", Blocked, began.Add(time.Minute)})
+	expect("something said", false, Live{termA, 7, "s1", "/w", Blocked, began.Add(time.Minute)})
 
 	// The same conversation told anew is the same; another in its place is not.
 	w.pass(time.Minute)
@@ -72,11 +65,11 @@ func TestLiveSaysWhatASessionDoes(t *testing.T) {
 	w.state(again, "waiting")
 	w.goLive(again)
 	s.end()
-	expect("told anew", true, Live{termA, "s1", "one", "/w", Blocked, began.Add(time.Minute)})
+	expect("told anew", true, Live{termA, 7, "s1", "/w", Blocked, began.Add(time.Minute)})
 	next := w.named(termA, "s2")
 	w.goLive(next)
 	again.end()
-	expect("another", true, Live{termA, "s2", "", "/w", Idle, began.Add(2 * time.Minute)})
+	expect("another", true, Live{termA, 7, "s2", "/w", Idle, began.Add(2 * time.Minute)})
 	next.end()
 	expect("none", true)
 	stop()

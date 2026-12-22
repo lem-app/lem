@@ -112,7 +112,6 @@ var ErrChanged = fail(CodeChanged, "this is no longer what would be changed", ni
 
 type Setup struct {
 	Lib       string   // Lem's own folder, the installer's
-	Home      string   // the user's
 	ConfigDir string   // Claude's: ~/.claude, or what CLAUDE_CONFIG_DIR names
 	Programs  []string // where claude may be (Programs)
 	Plugin    fs.FS    // the plugin this engine has, its marketplace.json's folder at the root

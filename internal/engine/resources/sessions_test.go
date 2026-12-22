@@ -164,18 +164,28 @@ func (p *SessionsPage) until(t *testing.T, what string, ok func(sessionList) boo
 	return sessionList{}
 }
 
-// A page is told of a session as it begins, changes and ends, by its folder's name until the agent
-// has one for it. Claude Code is asked while a page reads and at no other time.
+// claudeSays writes what Claude Code has of session id, for the process the engine takes the
+// agent to be: this test's parent, as the test links to the engine itself (agentHere).
+func (e *env) claudeSays(id, name string) (file string) {
+	e.t.Helper()
+	if e.m.cfg.AgentSetup == nil {
+		e.m.cfg.AgentSetup = &agentsetup.Setup{ConfigDir: e.t.TempDir()}
+	}
+	file = filepath.Join(e.m.cfg.AgentSetup.ConfigDir, "sessions", fmt.Sprintf("%d.json", os.Getppid()))
+	_ = os.MkdirAll(filepath.Dir(file), 0o700)
+	if err := os.WriteFile(file, []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"name":%q,"nameSource":"auto"}`, os.Getppid(), id, name)), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+	return file
+}
+
+// A page is told of a session as it begins, changes and ends, and of a title as Claude Code gives
+// it, though nothing tells the engine of that.
 func TestSessionsFollowed(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	e.m.cfg.AgentView = func() bool { return true }
-	home := t.TempDir()
-	program, asked := filepath.Join(home, "2.1.1000"), filepath.Join(home, "asked")
-	if err := os.WriteFile(program, []byte("#!/bin/sh\necho x >>\"$HOME/asked\"\necho '[{\"sessionId\":\"s1\",\"name\":\"Fix the login\"}]'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	e.m.cfg.AgentSetup = &agentsetup.Setup{Home: home, ConfigDir: filepath.Join(home, ".claude"), Programs: []string{program}}
+	e.claudeSays("another", "Not this one's")
 	id := e.createTerminal("one")
 	say := e.agentHere(id)
 	say(agentBegins("s1", "/home/u/shop")...)
@@ -183,9 +193,6 @@ func TestSessionsFollowed(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("no session")
 		}
-	}
-	if _, err := os.Stat(asked); err == nil {
-		t.Fatal("asked with no page there")
 	}
 	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
 	if err != nil {
@@ -196,13 +203,11 @@ func TestSessionsFollowed(t *testing.T) {
 		t.Fatalf("%+v, %v", l, err)
 	}
 	first := l.Sessions[0]
-	if first.Terminal != id || first.Folder != "/home/u/shop" || first.State != agent.Idle || first.Since == 0 ||
-		first.Title != "shop" && first.Title != "Fix the login" {
+	if first.Terminal != id || first.Folder != "/home/u/shop" || first.State != agent.Idle || first.Since == 0 || first.Title != "shop" {
 		t.Fatalf("%+v", first)
 	}
-	if first.Title == "shop" {
-		p.until(t, "its name", func(l sessionList) bool { return l.Sessions[0].Title == "Fix the login" })
-	}
+	e.claudeSays("s1", "Fix the login")
+	p.until(t, "its title", func(l sessionList) bool { return l.Sessions[0].Title == "Fix the login" })
 	say(agentState("busy"))
 	p.until(t, "it works", func(l sessionList) bool {
 		return l.Sessions[0].State == agent.Working && l.Sessions[0].Title == "Fix the login"
@@ -238,11 +243,59 @@ func TestSessionsFollowed(t *testing.T) {
 	if _, err := p.list(t); !errors.Is(err, agent.ErrClosed) {
 		t.Fatalf("closed: %v", err)
 	}
-	e.m.names.turn.Lock() // had once nobody asks any more
-	e.m.names.turn.Unlock()
-	if b, _ := os.ReadFile(asked); len(b) == 0 || len(b) > 2*3 {
-		t.Fatalf("asked %d times", len(b)/2)
+}
+
+// A title goes with the file that has it, and when that names another session. Over a file caught
+// half written it stays. Planted: one that is never whole again, which keeps it no longer than
+// titleKept.
+func TestATitleGoesWithItsFile(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.cfg.AgentView = func() bool { return true }
+	id := e.createTerminal("one")
+	file := e.claudeSays("s1", "Fix the login")
+	e.agentHere(id)(agentBegins("s1", "/home/u/shop")...)
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	if err != nil {
+		t.Fatal(err)
 	}
+	p.until(t, "the session", func(l sessionList) bool { return len(l.Sessions) == 1 })
+	p.Close() // made by hand from here on
+	for p.list(t); !errors.Is(err, agent.ErrClosed); _, err = p.list(t) {
+	}
+	is := func(what, want string) {
+		t.Helper()
+		var l sessionList
+		if err := json.Unmarshal(p.line(), &l); err != nil || len(l.Sessions) != 1 || l.Sessions[0].Title != want {
+			t.Fatalf("%s: %+v, %v", what, l, err)
+		}
+	}
+	tear := func() {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(`{"pid":1,"sess`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is("its own", "Fix the login")
+	tear()
+	is("torn", "Fix the login")
+	was := p.titles["s1"]
+	was.read = was.read.Add(-titleKept)
+	p.titles["s1"] = was
+	is("never whole again", "shop")
+	is("still torn", "shop")
+	e.claudeSays("s1", "Fix the login")
+	is("whole", "Fix the login")
+	e.claudeSays("s2", "Another")
+	is("another session's", "shop")
+	tear()
+	is("torn, and nothing to keep", "shop")
+	e.claudeSays("s1", "Fix the login")
+	is("whole", "Fix the login")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	is("gone", "shop")
 }
 
 // Planted: a session in a pane that no terminal shows. The list has it in no row: a pane's key is
@@ -279,6 +332,7 @@ func TestSessionsEndWithTheirPermit(t *testing.T) {
 	id, other := e.createTerminal("one"), e.createTerminal("other")
 	say := e.agentHere(other)
 	say(agentBegins("s1", "/w")...)
+	n := 0
 	for _, c := range []struct {
 		name string
 		stop func(l *fakeLease)
@@ -306,7 +360,9 @@ func TestSessionsEndWithTheirPermit(t *testing.T) {
 		}
 		p.until(t, c.name, func(l sessionList) bool { return len(l.Sessions) == 1 && l.Sessions[0].Terminal == other })
 		c.stop(l)
-		e.m.agents.SetNames(map[string]string{"s1": "after " + c.name})
+		// Something to tell, and what the switch leaves of the link: it may have ended it.
+		n++
+		say(agentState([]string{"busy", "waiting"}[n%2]))
 		if got, err := p.list(t); !errors.Is(err, c.want) {
 			t.Errorf("%s: %+v, %v", c.name, got, err)
 		}
@@ -342,7 +398,7 @@ func TestSessionTextIsCleaned(t *testing.T) {
 		{strings.Repeat("é", 4000), "/" + strings.Repeat("é", 2000) + "/end", strings.Repeat("é", wire.MaxSessionTitle/2),
 			"…" + strings.Repeat("é", (wire.MaxSessionFolder-3-4)/2) + "/end"},
 	} {
-		r := sessionRow(agent.Live{Name: c.name, Cwd: c.cwd})
+		r := sessionRow(agent.Live{Cwd: c.cwd}, c.name)
 		if r.Title != c.title || r.Folder != c.folder {
 			t.Errorf("%q in %q: %q in %q", c.name, c.cwd, r.Title, r.Folder)
 		}

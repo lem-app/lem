@@ -6,9 +6,7 @@ package resources
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
-	"log"
 	"path"
 	"slices"
 	"strings"
@@ -45,8 +43,14 @@ type sessionList struct {
 	More bool `json:"more"`
 }
 
-// The least time between two lists to one page.
-const sessionsFloor = 500 * time.Millisecond
+const (
+	// The least time between two lists to one page.
+	sessionsFloor = 500 * time.Millisecond
+	// How often a list is made anew with nothing told: a title changes without a word to the engine.
+	sessionsEvery = 3 * time.Second
+	// How long a title is kept over a file that is caught half written each time.
+	titleKept = 10 * time.Second
+)
 
 // SessionsPage is one page's reading of the list.
 type SessionsPage struct {
@@ -60,6 +64,13 @@ type SessionsPage struct {
 	// The last list sent, and when one was last made.
 	last []byte
 	at   time.Time
+	// The titles in it, by session.
+	titles map[string]title
+}
+
+type title struct {
+	text string
+	read time.Time
 }
 
 // OpenSessions opens the list for the owner's typing permit of any one terminal of the machine,
@@ -78,12 +89,10 @@ func (m *Manager) openSessions(l lease, ref protocol.Ref) (*SessionsPage, error)
 		return nil, err
 	}
 	changed, unwatch := m.agents.Watch()
-	unname := m.followNames()
 	p := &SessionsPage{m: m, l: l, ref: ref, changed: changed, done: make(chan struct{})}
 	p.close = sync.OnceFunc(func() {
 		close(p.done)
 		unwatch()
-		unname()
 	})
 	unregister, ok := m.register(ref.ID, p.close)
 	if !ok {
@@ -112,14 +121,17 @@ func (p *SessionsPage) Close() { p.close() }
 func (p *SessionsPage) Next() ([]byte, error) {
 	for {
 		if p.last != nil {
+			again := time.NewTimer(sessionsEvery)
 			select {
 			case <-p.done:
+			case <-again.C:
 			case <-p.changed:
 				select {
 				case <-p.done:
 				case <-time.After(sessionsFloor - time.Since(p.at)):
 				}
 			}
+			again.Stop()
 		}
 		select {
 		case <-p.done:
@@ -130,28 +142,47 @@ func (p *SessionsPage) Next() ([]byte, error) {
 			return nil, agent.ErrOff
 		}
 		p.at = time.Now()
-		if line := p.m.listSessions(); !bytes.Equal(line, p.last) {
+		if line := p.line(); !bytes.Equal(line, p.last) {
 			p.last = line
 			return line, nil
 		}
 	}
 }
 
-// listSessions is the list as it goes to a page. A pane of a terminal multiplexer is in it by the
+// line is the list as it goes to the page. A pane of a terminal multiplexer is in it by the
 // terminal that shows it, and in none while no terminal does.
-func (m *Manager) listSessions() []byte {
-	rows := []SessionRow{}
-	for _, s := range m.agents.Live() {
-		if !m.ResourceExists(protocol.Ref{Kind: protocol.KindTerminal, ID: s.Terminal}) {
+func (p *SessionsPage) line() []byte {
+	rows, titles := []SessionRow{}, map[string]title{}
+	for _, s := range p.m.agents.Live() {
+		if !p.m.ResourceExists(protocol.Ref{Kind: protocol.KindTerminal, ID: s.Terminal}) {
 			continue
 		}
-		rows = append(rows, sessionRow(s))
+		t := p.title(s)
+		titles[s.ID] = t
+		rows = append(rows, sessionRow(s, t.text))
 	}
+	p.titles = titles
 	return encodeSessions(rows)
 }
 
-func sessionRow(s agent.Live) SessionRow {
-	r := SessionRow{Terminal: s.Terminal, Title: listText(s.Name, wire.MaxSessionTitle), Folder: folderText(s.Cwd),
+// title is what the agent calls session s now, "" while it does not say.
+func (p *SessionsPage) title(s agent.Live) title {
+	setup := p.m.cfg.AgentSetup
+	if setup == nil {
+		return title{}
+	}
+	text, torn := setup.SessionTitle(s.PID, s.ID)
+	if !torn {
+		return title{text, time.Now()}
+	}
+	if was := p.titles[s.ID]; time.Since(was.read) < titleKept {
+		return was
+	}
+	return title{}
+}
+
+func sessionRow(s agent.Live, title string) SessionRow {
+	r := SessionRow{Terminal: s.Terminal, Title: listText(title, wire.MaxSessionTitle), Folder: folderText(s.Cwd),
 		State: s.State, Since: s.Since.UnixMilli()}
 	if r.Title == "" {
 		r.Title = listText(path.Base(s.Cwd), wire.MaxSessionTitle)
@@ -211,110 +242,4 @@ func folderText(s string) string {
 		end = end[1:]
 	}
 	return cut + end
-}
-
-// --- what the agent calls its sessions ---
-
-// How soon after a change Claude Code is asked for its sessions' names: a new one gets its name
-// moments after its first message, from a model. How long after one asking the next may come at the
-// soonest, a renaming nothing tells of is found at the latest, and one that failed is tried again.
-const (
-	namesSettle = 3 * time.Second
-	namesFloor  = 10 * time.Second
-	namesEvery  = time.Minute
-	namesRetry  = 5 * time.Minute
-)
-
-// sessionNames asks for the names while a page reads the list, and never otherwise.
-type sessionNames struct {
-	mu     sync.Mutex
-	pages  int
-	cancel context.CancelFunc
-
-	// One asking at a time, and none before this, whichever page it is for.
-	turn    sync.Mutex
-	soonest time.Time
-	failed  bool
-}
-
-func (m *Manager) followNames() (stop func()) {
-	if m.cfg.AgentSetup == nil {
-		return func() {}
-	}
-	n := &m.names
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.pages++; n.pages == 1 {
-		var ctx context.Context
-		ctx, n.cancel = context.WithCancel(context.Background())
-		go m.askNames(ctx)
-	}
-	return func() {
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		if n.pages--; n.pages == 0 {
-			n.cancel()
-		}
-	}
-}
-
-func (m *Manager) askNames(ctx context.Context) {
-	n := &m.names
-	n.turn.Lock()
-	defer n.turn.Unlock()
-	changed, unwatch := m.agents.Watch()
-	defer unwatch()
-	due := n.soonest
-	t := time.NewTimer(time.Until(due))
-	defer t.Stop()
-	was := ""
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-changed:
-			// Not for a change of the names themselves.
-			if now := m.sessionsNow(); now != was {
-				was = now
-				at := time.Now().Add(namesSettle)
-				if at.Before(n.soonest) {
-					at = n.soonest
-				}
-				if at.Before(due) {
-					due = at
-					t.Reset(time.Until(due))
-				}
-			}
-			continue
-		case <-t.C:
-		}
-		due = time.Now().Add(namesEvery)
-		if was = m.sessionsNow(); was != "" {
-			names, err := m.cfg.AgentSetup.Names(ctx)
-			if ctx.Err() != nil {
-				return
-			}
-			n.soonest = time.Now().Add(namesFloor)
-			if err != nil {
-				n.soonest = time.Now().Add(namesRetry)
-				due = n.soonest
-				if !n.failed {
-					log.Printf("agent: Claude Code does not name its sessions: %v", err)
-				}
-			}
-			n.failed = err != nil
-			m.agents.SetNames(names)
-		}
-		t.Reset(time.Until(due))
-	}
-}
-
-// sessionsNow tells one set of live sessions, and what each does, from another; "" for none.
-func (m *Manager) sessionsNow() string {
-	var all []string
-	for _, s := range m.agents.Live() {
-		all = append(all, s.ID+" "+s.State)
-	}
-	slices.Sort(all)
-	return strings.Join(all, "\n")
 }

@@ -100,6 +100,22 @@ func TestSessionsStreamRefusesOthers(t *testing.T) {
 	}
 }
 
+// titled writes the file that Claude Code would have for the agent of dir (agentIn).
+func titled(t *testing.T, claude, dir, title string) (file string) {
+	t.Helper()
+	pid, err := os.ReadFile(filepath.Join(dir, "pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	of := strings.TrimSpace(string(pid))
+	file = filepath.Join(claude, "sessions", of+".json")
+	_ = os.MkdirAll(filepath.Dir(file), 0o700)
+	if err := os.WriteFile(file, []byte(fmt.Sprintf(`{"pid":%s,"sessionId":"s","name":%q,"nameSource":"auto"}`, of, title)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
 // From helpers in two terminals' shells, over the socket and the engine, to one page that has
 // attached to neither, by the permit of one. What the list says is in the page's stream alone:
 // not in what the control plane was sent, not in a log, not in a file of the engine's.
@@ -109,18 +125,17 @@ func TestSessionsStreamEndToEnd(t *testing.T) {
 	// The resource side logs by the program's own logger. Only added to: other tests' lines too.
 	log.SetOutput(io.MultiWriter(os.Stderr, &std))
 	defer log.SetOutput(os.Stderr)
-	program := filepath.Join(t.TempDir(), "2.1.1000")
-	if err := os.WriteFile(program, []byte("#!/bin/sh\necho '[{\"sessionId\":\"s\",\"name\":\"SECRET-title\"}]'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h := newAgentHarnessOf(t, &own, program)
+	claude := t.TempDir()
+	h := newAgentHarnessOf(t, &own, claude)
 	a, b := h.realTerminal(), h.realTerminalNamed("other")
 	page := h.establish(browserOpts{res: a}).agentOpen(1, sessionsSYN(a))
 	if l, ended := page.next(); ended != "" || fmt.Sprint(l) != "map[more:false sessions:[]]" {
 		t.Fatalf("no sessions: %v, %q", l, ended)
 	}
-	say, _ := h.agentIn(a, "SECRET-a")
-	h.agentIn(b, "SECRET-b")
+	say, dirA := h.agentIn(a, "SECRET-a")
+	_, dirB := h.agentIn(b, "SECRET-b")
+	titled(t, claude, dirA, "SECRET-title")
+	titled(t, claude, dirB, "SECRET-title")
 	until := func(what string, ok func(rows map[string]map[string]any) bool) {
 		t.Helper()
 		for end := time.Now().Add(30 * time.Second); time.Now().Before(end); {
