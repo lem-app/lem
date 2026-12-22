@@ -84,6 +84,15 @@ describe('machines and Lock', () => {
     expect(actionOf(view, 'm_x', false)).toBe('forget');
   });
 
+  it('one that never answered here did not answer; while it is asked, or where nothing it said can be read, it is not checked', async () => {
+    const lock = await draw({ m_a: at('unknown', false) });
+    expect(row('alpha').textContent).toContain('Did not answer');
+    act(() => lock.show({ asking: true }));
+    expect(row('alpha').textContent).toContain('Not checked');
+    act(() => lock.show({ asking: false, ...known({ m_a: at('unknown') }) }));
+    expect(row('alpha').textContent).toContain('Not checked');
+  });
+
   it('one still under a lock that was turned off is locked anew, not said to take a passkey of this one', async () => {
     await draw({ m_a: { ...at('behind'), acceptsRemoved: true } });
     expect(row('alpha').textContent).toContain('Still under a lock you turned off.');
