@@ -45,7 +45,7 @@ touch, a synced copy on a second device, a lost one. [`tests/lib/lock.ts`](tests
 Each journey (`lock-journeys`) has an account of its own, with the three machines added to it anew, so
 none fails for what the one before it asked of the control plane; the log says how much one person's
 browsers asked in a minute. The lane is red unless every one of its tests ran and passed
-(`lock_lane_ok` in `scripts/e2e.sh`), and says in one line of the job summary what was skipped and why.
+(`lock_lane_ok` in `scripts/e2e.sh`).
 On GitHub it runs in two parts (`lock:1/2`, `lock:2/2`).
 
 Pictures of the screens a spec passes through, at 320 and 1280 px, are in

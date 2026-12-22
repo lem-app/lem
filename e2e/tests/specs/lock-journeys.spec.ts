@@ -45,16 +45,6 @@ import { Device, holdTouch, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
 
-// The parts of the dashboard these journeys go through, each until it is there.
-const THERE = { screens: false, tabs: false, shares: false, passkeys: false, lost: false };
-const WAITS = {
-  screens: "waits for Lock's screens: turning it on, unlocking a browser, turning it off",
-  tabs: 'waits for own tabs under Lock',
-  shares: 'waits for shares under Lock',
-  passkeys: 'waits for the list of passkeys',
-  lost: 'waits for the way back when every passkey is lost',
-};
-
 /** What the journey's own account asked of its machines, in all its browsers. */
 interface Asked {
   browsers: number;
@@ -269,8 +259,6 @@ const marked = async (page: Page, r: Res): Promise<string> => {
 };
 
 test.describe('the screens', () => {
-  test.skip(!THERE.screens, WAITS.screens);
-
   test('turned on with a machine off: the others lock at once, that one with one press once it is back, and the browser works on', async ({
     seat,
   }) => {
@@ -535,8 +523,6 @@ async function live(p: Page): Promise<void> {
 }
 
 test.describe('a tab of its own', () => {
-  test.skip(!THERE.tabs, WAITS.tabs);
-
   test('opened, reloaded, and opened cold in a browser that must unlock first', async ({ seat }) => {
     test.setTimeout(300_000);
     const me = await seat();
@@ -631,8 +617,6 @@ test.describe('a tab of its own', () => {
 });
 
 test.describe('a share', () => {
-  test.skip(!THERE.shares, WAITS.shares);
-
   test('given under Lock, the guest watches with no passkey, until the owner stops sharing', async ({
     seat,
     owner: who,
@@ -701,8 +685,6 @@ test.describe('a share', () => {
 });
 
 test.describe('the passkeys', () => {
-  test.skip(!THERE.passkeys, WAITS.passkeys);
-
   test('a second one added and the first removed: the first no longer unlocks, the second does', async ({ seat }) => {
     test.setTimeout(300_000);
     const me = await seat();
@@ -837,8 +819,6 @@ test.describe('the passkeys', () => {
 // What happens at the same time in two places. The passkey is a prompt that a person answers when they
 // like, so each of these holds one open while the other place goes on.
 test.describe('two at once', () => {
-  test.skip(!THERE.passkeys, WAITS.passkeys);
-
   test('two tabs of one browser turn Lock on: one lock, on every machine and in both tabs', async ({ seat }) => {
     test.setTimeout(400_000);
     const me = await seat();
@@ -886,8 +866,6 @@ test.describe('two at once', () => {
 });
 
 test.describe('the code of a machine', () => {
-  test.skip(!THERE.passkeys, WAITS.passkeys);
-
   test("for whoever compares it: the one lem lock status prints there is taken, another machine's is refused", async ({
     seat,
   }) => {
@@ -901,8 +879,6 @@ test.describe('the code of a machine', () => {
 });
 
 test.describe('every passkey lost', () => {
-  test.skip(!THERE.lost, WAITS.lost);
-
   test('lem unlock opens the machine it is run on and no other; with every machine unlocked, Lock is turned on anew', async ({
     seat,
   }) => {
