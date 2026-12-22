@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+/** The screens on the real keeper, with a control plane that lies: what a fake lock would answer says
+ * nothing of what the real one does. */
+
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ARM_MS } from '@/lib/arming';
+import { ASK_MS } from '@/lock/ask';
+import { createdPasskey } from '@/lock/passkey';
+import {
+  FakeAuthenticator,
+  FakeControlPlane,
+  LockedMachine,
+  lockPage,
+  memoryStorage,
+  MemoryLockStore,
+} from '@/test-lock';
+import { ALPHA, BETA, button } from '@/test-lock-screens';
+import { list, renderSignedIn } from '@/test-utils';
+import { LockMachines } from './LockMachines';
+import { PasskeyList } from './PasskeyList';
+
+const NOW = 1_800_000_000;
+const clock = () => NOW;
+const BOTH = [ALPHA, BETA];
+// A machine that does not answer is given up sooner; one that does has the time even on a busy machine.
+const timers = {
+  set: (fn: () => void, ms: number) => (ms === ASK_MS ? setTimeout(fn, 1000) : null),
+  clear: (t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>),
+} as never;
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+// Lock on for both machines, with two passkeys; then the page is loaded again.
+async function world() {
+  const [alpha, beta] = await Promise.all([LockedMachine.make('m_a'), LockedMachine.make('m_b')]);
+  const cp = new FakeControlPlane([alpha, beta], clock);
+  const store = new MemoryLockStore();
+  const phone = new FakeAuthenticator();
+  const before = lockPage(cp, { store, clock, timers });
+  expect(await before.turnOn(phone, 'Lem', BOTH, (again) => again())).toBe('done');
+  const other = new FakeAuthenticator();
+  const passkey = createdPasskey(await other.create(before.newPasskey('Lem')), NOW);
+  expect(await before.change({ add: passkey }, phone, BOTH)).toBe('done');
+  await Promise.all(BOTH.map((m) => before.taken(m.machine_id)));
+  before.close();
+  const lock = lockPage(cp, { store, clock, timers });
+  vi.stubGlobal('navigator', {
+    ...navigator,
+    credentials: { get: (o: { publicKey: PublicKeyCredentialRequestOptions }) => phone.touch(o.publicKey) },
+  });
+  return { cp, lock };
+}
+function draw(lock: ReturnType<typeof lockPage>) {
+  renderSignedIn(
+    <>
+      <PasskeyList />
+      <LockMachines />
+    </>,
+    {
+      api: { machines: async () => ({ machines: BOTH }), resources: async (id: string) => list(id, []) },
+      lem: { lock },
+    },
+  );
+}
+async function press(name: string): Promise<void> {
+  await waitFor(() => expect(button(name).getAttribute('aria-disabled')).toBe('false'), {
+    timeout: ARM_MS * 3,
+  });
+  await act(async () => {
+    fireEvent.pointerDown(button(name));
+    fireEvent.click(button(name), { detail: 1 });
+  });
+}
+
+it('a control plane that drops every answer: no passkey is made on a list nobody vouched for', async () => {
+  const { cp, lock } = await world();
+  cp.relay = () => [];
+  draw(lock);
+  await act(async () => (await screen.findByRole('button', { name: 'Add passkey' })).click());
+  expect(await screen.findByRole('button', { name: 'Try again' }, { timeout: 8000 })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Create passkey' })).toBeNull();
+}, 30_000);
+
+it('a control plane that answers for an absent machine under a key of its own hides nothing', async () => {
+  const { cp, lock } = await world();
+  const beta = cp.machines.get('m_b');
+  cp.machines.delete('m_b');
+  draw(lock);
+  const removes = await screen.findAllByRole('button', { name: /^Remove Passkey, added / });
+  await act(async () => removes[1]?.click());
+  await press('Remove passkey');
+  expect(
+    await screen.findByRole('heading', { name: 'Not removed everywhere yet' }, { timeout: 8000 }),
+  ).toBeTruthy();
+
+  const impostor = await LockedMachine.make('m_b');
+  cp.machines.set('m_b', impostor);
+  await act(async () => void (await lock.look(BOTH)));
+  await act(async () => void lock.taken('m_b').catch(() => {}));
+  await waitFor(() => expect(lock.view.machines.get('m_b')?.stands).toBe('key'));
+  expect(screen.getByRole('heading', { name: 'Not removed everywhere yet' })).toBeTruthy();
+  expect(screen.getByText(/^It may still open/).textContent).toBe('It may still open beta.');
+  await act(async () => button('Done').click());
+  expect(screen.getByText(/^Removed, and still opens/).textContent).toContain('beta');
+  expect(beta?.chain?.state.passkeys).toHaveLength(2);
+}, 30_000);
