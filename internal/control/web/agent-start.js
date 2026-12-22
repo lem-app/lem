@@ -18,12 +18,14 @@ const NEEDS_PLUGIN = new Set(['not_installed', 'broken']);
 export const atPrompt = ({ buffer, modes }, whole) => whole && buffer.active.type === 'normal' && modes.bracketedPasteMode;
 
 /**
- * again: a page before this one was told to start it, so that only a press does. touched: the user
+ * again: a page before this one was told to start it, and what it did may not be known. So nothing is
+ * done by itself: a press starts it, and the message is sent then, or else is written in the
+ * session's box for the user to send. touched: the user
  * has typed here already.
  * host: opened() the user's own typing stream is open; asks() that stream offers the plugin's
  * question; ask() what asks it, null while it loads; agent() that stream offers the agent's;
- * prompt() the shell's line editor waits on the normal screen; full() a program has the whole
- * screen; type(line); show(what) draws the strip, null for none; told(is) 'typed' as
+ * prompt() the shell's line editor waits on the normal screen; held() the user has
+ * words on their way there, composed or dictated; full() a program has the whole screen; type(line); show(what) draws the strip, null for none; told(is) 'typed' as
  * anything is typed, 'done' as nothing is held any more.
  * at: 'plugin' (is it there), 'asking' (its question is open), 'prompt', 'typed' or 'late'.
  */
@@ -39,6 +41,7 @@ export class AgentStart {
         this.asked = false;
         this.touched = false;
         this.over = false;
+        this.sends = !again;
         this.state = '';
         this.drawn = '';
         if (touched) this.typed();
@@ -64,7 +67,10 @@ export class AgentStart {
                     } else this.goOn();
                 });
             }
-        } else if (this.at === 'prompt' && host.prompt()) this.type();
+        } else if (this.at === 'prompt' && host.prompt()) {
+            if (host.held()) this.go('late');
+            else this.type();
+        }
     }
 
     find(then) {
@@ -109,6 +115,7 @@ export class AgentStart {
     // Once, whatever becomes of it: the same line typed twice could be an answer to a question.
     type() {
         if (this.at === 'typed' || !this.host.opened()) return;
+        this.sends = true;
         this.go('typed');
         // First: a page loaded after this one must never take the line for not typed.
         this.host.told('typed');
@@ -119,7 +126,7 @@ export class AgentStart {
         if (this.startable) this.type();
     }
 
-    get startable() { return this.at === 'late' && !this.touched && this.host.opened() && !this.host.full(); }
+    get startable() { return this.at === 'late' && !this.touched && this.host.opened() && !this.host.held() && !this.host.full(); }
 
     end() {
         this.cancel(this.timer);

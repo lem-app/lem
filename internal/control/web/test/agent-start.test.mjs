@@ -20,7 +20,7 @@ function setup({ what = 'start', text = 'hello', states = ['installed'], again, 
     };
     const host = {
         opened: () => now.opened, asks: () => now.asks, ask: () => (now.loading ? null : ask), agent: () => now.agent,
-        prompt: () => now.prompt, full: () => now.full, type: (l) => { typed.push(l); said.push(l); },
+        prompt: () => now.prompt, full: () => now.full, held: () => now.held === true, type: (l) => { typed.push(l); said.push(l); },
         show: (w) => { now.shown = w; }, told: (is) => said.push(is),
     };
     const s = new AgentStart({ host, what, text, again, touched, later: (fn, ms) => { timers.set(++n, { fn, ms }); return n; }, cancel: (t) => timers.delete(t) });
@@ -206,4 +206,30 @@ test('a prompt is on the normal screen, with the editor taking a paste, and draw
     assert.equal(atPrompt(term('normal', true), false), false);
     assert.equal(atPrompt(term('alternate', true), true), false);
     assert.equal(atPrompt(term('normal', false), true), false);
+});
+
+test('words on their way there count as typed: nothing is typed by itself, and Start waits for them', async () => {
+    const { s, typed, now } = setup({ prompt: false, held: true });
+    await settle();
+    now.prompt = true;
+    s.step();
+    assert.deepEqual(now.shown, { label: 'Claude was not started', text: 'hello', startable: false });
+    s.press();
+    assert.deepEqual(typed, []);
+    now.held = false;
+    s.step();
+    assert.equal(now.shown.startable, true, 'they came to nothing');
+    s.press();
+    assert.deepEqual(typed, ['claude\r']);
+});
+
+test('the message is sent by itself by the first page alone, and by another once it is pressed to start', async () => {
+    const first = setup();
+    await settle();
+    assert.equal(first.s.sends, true);
+    assert.equal(setup({ what: 'wait', again: true }).s.sends, false);
+    const { s } = setup({ again: true });
+    assert.equal(s.sends, false);
+    s.press();
+    assert.equal(s.sends, true);
 });

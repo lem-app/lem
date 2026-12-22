@@ -3167,7 +3167,10 @@ function terminal(frame, trip, early) {
             }
         },
         // The words show at the cursor, so on the live screen.
-        started: () => closeHistory(false),
+        started: () => {
+            closeHistory(false);
+            agentStart?.step();
+        },
         cell: () => {
             const grid = gridEl();
             return { width: (grid?.clientWidth ?? 0) / term.cols, height: (grid?.clientHeight ?? 0) / term.rows };
@@ -3336,8 +3339,9 @@ function terminal(frame, trip, early) {
     // What the terminal says of itself, which a program waits for and no person typed. Told by
     // where it is made, never by its bytes: xterm answers a query while it parses the output that
     // asked, and reports its focus inside that very event of its field.
-    const ownReport = () => parseWatch.parsing
-        || ((window.event?.type === 'focus' || window.event?.type === 'blur') && window.event.target === term.textarea);
+    // Words dictated are the person's even there: the field losing the focus is what sends them.
+    const ownReport = () => !dictated && (parseWatch.parsing
+        || ((window.event?.type === 'focus' || window.event?.type === 'blur') && window.event.target === term.textarea));
     // The one gate every DAT passes: whatever is typed, pasted, dropped, pressed on the key bar or
     // pointed at ends here, and none of it goes while the agent view holds the keys. A view sends history requests only, whatever asked, and a
     // snapshot stream neither those nor scrolls.
@@ -4327,9 +4331,22 @@ function terminal(frame, trip, early) {
     // A new session the dashboard asked for in this terminal (agent-start.js), null for none.
     let agentStart = null;
     let startShow = null;
+    // Words in an input method, and not in the terminal yet.
+    let composing = false;
+    term.textarea?.addEventListener('compositionstart', () => {
+        composing = true;
+        agentStart?.step();
+    });
+    // After xterm has sent them, which it does in a turn of its own.
+    const composed = () => setTimeout(() => {
+        composing = false;
+        agentStart?.step();
+    }, 0);
+    term.textarea?.addEventListener('compositionend', composed);
+    term.textarea?.addEventListener('blur', composed);
     function firstMessage() {
         if (agentStart === null) agentView?.begin(null);
-        else agentView?.begin({ text: agentStart.text, taken: () => agentStart?.end() });
+        else agentView?.begin({ text: agentStart.text, sends: () => agentStart?.sends === true, taken: () => agentStart?.end() });
     }
     function startAgent(what, text, again) {
         import('./agent-start.js').then((m) => {
@@ -4353,6 +4370,7 @@ function terminal(frame, trip, early) {
                 ask: () => agentAsk,
                 agent: () => stream?.agent === true,
                 prompt: () => m.atPrompt(term, drawing === null),
+                held: () => composing || dictation?.holding === true,
                 full: () => term.buffer.active.type !== 'normal',
                 type: (line) => send(TAG_STDIN, new TextEncoder().encode(line)),
                 show: startShow,

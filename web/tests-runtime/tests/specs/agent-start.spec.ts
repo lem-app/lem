@@ -7,7 +7,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { SESSION, agent, host, sent, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, cpSaw, hostLog, hostPrint, hostSessions, menusSettled, needle, paneItem, resourceFrame, setHooks, signIn } from '../lib/rt.ts';
+import { D, HOST_API, RES, activateFrame, cpSaw, hostLog, hostPrint, hostSessions, menusSettled, needle, paneItem, resourceFrame, setHooks, signIn } from '../lib/rt.ts';
 import { FRESH, box, press, setup } from '../lib/setup.ts';
 import { links, made, sessionDialog, shell, strip, told, typed } from '../lib/shell.ts';
 
@@ -187,6 +187,99 @@ test('nothing is typed into a program that has the whole screen', async ({ page 
   expect(await typed(res)).toBe('');
 });
 
+// The paste mode comes first and the whole screen last, with more between than xterm reads in one go.
+test('nothing is typed while the screen is being drawn', async ({ page }) => {
+  const snapshot = async (q: string) => expect((await fetch(`${HOST_API}/snapshot?do=${q}`)).status).toBe(200);
+  await snapshot('on');
+  try {
+    const { res, f } = await send(page);
+    await expect(f.locator('.lem-test-rows')).toContainText('live after the snapshot');
+    await expect(strip(f)).toContainText('Starting Claude');
+    await snapshot('fresh&paste=1&lines=60000&alt=1');
+    await expect(f.locator('.lem-test-rows')).toContainText('live after fresh', { timeout: 30_000 });
+    await expect(strip(f)).toContainText('Claude was not started', { timeout: 20_000 });
+    expect(await typed(res)).toBe('');
+  } finally {
+    await snapshot('off');
+  }
+});
+
+/** The terminal's field has the keys, and its shell is not at a prompt yet. */
+async function atField(page: Page): ReturnType<typeof send> {
+  await shell({ prompt: false });
+  const m = await send(page);
+  await expect(m.f.locator('.lem-test-rows')).toContainText('$');
+  await activateFrame(page, m.f);
+  await expect.poll(() => m.f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea'))).toBe(true);
+  await expect(strip(m.f)).toContainText('Starting Claude');
+  return m;
+}
+
+async function promptComes({ res, f }: Awaited<ReturnType<typeof made>>): Promise<void> {
+  await hostPrint(res, '\x1b[?2004hat a prompt');
+  await expect(f.locator('.lem-test-rows')).toContainText('at a prompt');
+  await expect(strip(f)).toContainText('Claude was not started');
+}
+
+test('an input method open as the prompt comes: nothing is typed before its words', async ({ page }) => {
+  const m = await atField(page);
+  const says = (type: string) =>
+    m.f.evaluate((t) => document.activeElement?.dispatchEvent(new CompositionEvent(t, { data: '', bubbles: true, composed: true })), type);
+  await says('compositionstart');
+  await promptComes(m);
+  await expect(startClaude(m.f)).toBeHidden();
+  expect(await typed(m.res)).toBe('');
+  await says('compositionend');
+  await expect(startClaude(m.f)).toBeVisible();
+});
+
+test('the words of an input method are all that is typed', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'compositions are driven through the DevTools protocol');
+  const m = await atField(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ka', selectionStart: 2, selectionEnd: 2 });
+  await promptComes(m);
+  await cdp.send('Input.insertText', { text: 'KA' });
+  await expect.poll(() => typed(m.res)).toBe('KA');
+  await expect(startClaude(m.f)).toBeHidden();
+});
+
+test.describe('dictation on an iPhone', () => {
+  test.skip(({ browserName }) => browserName !== 'webkit', 'iOS has only WebKit, and what is replayed is its editor');
+  test.beforeEach(({ context }) =>
+    context.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'iPhone' })));
+
+  // As WebKit makes them (dictation.spec.ts): words written over ones before are held.
+  const dictates = (f: Frame, then: 'blur' | 'nothing') =>
+    f.evaluate((then) => {
+      const ta = document.activeElement as HTMLTextAreaElement;
+      document.execCommand('insertText', false, 'x');
+      ta.setSelectionRange(ta.selectionStart - 1, ta.selectionStart);
+      document.execCommand('insertText', false, 'rm -rf ');
+      if (then === 'blur') ta.blur();
+    }, then);
+
+  test('words sent as the keyboard is closed are the user typing', async ({ page }) => {
+    const m = await atField(page);
+    await dictates(m.f, 'blur');
+    await expect.poll(() => typed(m.res)).toBe('rm -rf ');
+    await promptComes(m);
+    await expect(startClaude(m.f)).toBeHidden();
+    expect(await typed(m.res)).toBe('rm -rf ');
+  });
+
+  test('words held as the prompt comes: nothing is typed before them', async ({ page }) => {
+    const m = await atField(page);
+    await dictates(m.f, 'nothing');
+    await promptComes(m);
+    await expect(startClaude(m.f)).toBeHidden();
+    expect(await typed(m.res)).toBe('');
+    await m.f.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await expect.poll(() => typed(m.res)).toBe('rm -rf ');
+    await expect(startClaude(m.f)).toBeHidden();
+  });
+});
+
 test('one line is typed, however often a prompt comes', async ({ page }) => {
   const { res, f } = await send(page);
   await expect.poll(() => typed(res)).toBe('claude\r');
@@ -198,12 +291,17 @@ test('one line is typed, however often a prompt comes', async ({ page }) => {
   await expect.poll(() => typed(res)).toBe('claude\r1');
 });
 
-test('a frame loaded again types nothing more, and still has the message', async ({ page }) => {
+test('a frame loaded again types and sends nothing more, and has the message for the user to send', async ({ page }) => {
   const first = await send(page);
   await expect.poll(() => typed(first.res)).toBe('claude\r');
   const f = await loadedAgain(page, first);
   await expect(strip(f)).toContainText('Waiting for Claude');
   await links(first.res, SESSION);
+  await expect(view(f).getByRole('textbox')).toHaveValue('hello');
+  await expect(strip(f)).toBeHidden();
+  expect(await told(first.res)).toEqual([]);
+  await activateFrame(page, f);
+  await view(f).getByRole('textbox').press('Enter');
   await expect.poll(async () => (await told(first.res)).map((a) => [a['do'], a['text']])).toEqual([['queue', 'hello']]);
   expect(await typed(first.res)).toBe('claude\r');
 });

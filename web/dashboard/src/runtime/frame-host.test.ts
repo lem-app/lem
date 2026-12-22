@@ -260,7 +260,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     said(f, 'no');
     for (let i = 0; i < 2; i++) {
       f.host.reload();
-      expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'wait', text: 'hello' }]);
+      expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'wait', again: true, text: 'hello' }]);
     }
     // Sent or dismissed: nothing is held.
     said(f, 'done');

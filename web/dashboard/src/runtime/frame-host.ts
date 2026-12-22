@@ -318,7 +318,7 @@ export class FrameHost implements FrameHostLike {
         if (!this.inited || this.starting === null) return;
         const { is } = e.data as { is: unknown };
         if (is === 'done') this.starting = null;
-        else if (is === 'typed') this.starting = { ...this.starting, do: 'wait', again: false };
+        else if (is === 'typed') this.starting.do = 'wait';
         return;
       }
       // From terminal frames only; display only, in this page's own words. Not from a document that
@@ -407,7 +407,8 @@ export class FrameHost implements FrameHostLike {
   }
 
   // Starts Claude Code in this terminal, just made for it, once its frame has its init. Never a
-  // guest's: this types. A frame loaded again types nothing by itself, since the one before may have.
+  // guest's: this types. A frame loaded again types and sends nothing by itself: the one before may
+  // have, and its word of it is lost where it was still on its way.
   startAgent(how: 'start' | 'resume', text: string): void {
     if (!this.own) return;
     this.starting = { do: how, again: false, text };
@@ -417,7 +418,7 @@ export class FrameHost implements FrameHostLike {
   private tellStart(): void {
     if (this.starting === null) return;
     const { do: how, again, text } = this.starting;
-    this.starting.again = how !== 'wait';
+    this.starting.again = true;
     this.post({
       v: 1,
       t: 'agent_start',
