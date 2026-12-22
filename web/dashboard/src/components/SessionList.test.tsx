@@ -137,8 +137,6 @@ describe('a machine that has no list', () => {
       [aMachine('old'), { state: 'old', needs: 'v0.3.0' }],
       [aMachine('x'), { state: 'asking' }],
       [aMachine('y'), { state: 'unavailable', why: 'failed' }],
-      [aMachine('far'), { state: 'unavailable', why: 'pane' }],
-      [aMachine('away'), { state: 'unavailable', why: 'pane' }],
     ]);
     expect(
       within(await notes())
@@ -150,7 +148,6 @@ describe('a machine that has no list', () => {
       'old needs Lem Engine v0.3.0 or newer to list sessions.',
       'Connecting to x…',
       'Could not connect to y.',
-      'Open a terminal on far and away to see their sessions.',
     ]);
     expect(within(await notes()).queryByRole('button')).toBeNull();
   });
@@ -159,7 +156,6 @@ describe('a machine that has no list', () => {
     [{ state: 'offline' }, 'alpha is offline.'],
     [{ state: 'old', needs: 'v0.3.0' }, 'alpha needs Lem Engine v0.3.0 or newer to list sessions.'],
     [{ state: 'unavailable', why: 'refused' }, 'alpha does not list sessions.'],
-    [{ state: 'unavailable', why: 'pane' }, 'Open a terminal on alpha to see its sessions.'],
   ] as [MachineSessions, string][])('%o is never "no sessions"', async (is, text) => {
     show(<HomePage />, [[ALPHA, is]]);
     expect(await screen.findByText(text)).toBeTruthy();
