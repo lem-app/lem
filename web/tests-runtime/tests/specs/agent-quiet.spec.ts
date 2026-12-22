@@ -39,7 +39,8 @@ async function reloaded(page: Page, last: string): Promise<Frame> {
   await expect(f.locator('.lem-agent-units').first()).toContainText(last);
   return f;
 }
-/** What is in sight of the conversation, a unit each, and what stands at its foot. */
+/** What is in sight of the conversation, a unit each, and what stands at its foot. To be polled: a
+ *  unit just drawn rests before it is drawn again. */
 const drawn = (f: Frame) => f.evaluate(() => {
   const seen = (e: Element) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').replace(/ \d+:\d\d$/, '');
   return [...document.querySelectorAll('.lem-agent-list > .lem-agent-units > .lem-agent-unit:not(.lem-agent-empty)')].map(seen)
@@ -157,14 +158,34 @@ test('a turn that changed files ends with how much, once, after its last words',
 });
 
 test('scrolled up, a turn that ends and goes on moves nothing', async ({ page }) => {
+  // The next frame, which is when the page is told of a scroll and draws, comes when it is let.
+  await page.addInitScript(() => {
+    const w = window as Window & { rtFrame?: { hold(): void; let(): void } };
+    const frame = w.requestAnimationFrame.bind(w);
+    let held: FrameRequestCallback[] | null = null;
+    w.requestAnimationFrame = (fn) => (held === null ? frame(fn) : held.push(fn));
+    w.addEventListener('scroll', (e) => { if (held !== null) e.stopImmediatePropagation(); }, true);
+    w.rtFrame = {
+      hold: () => { held = []; },
+      let: () => {
+        const all = held ?? [];
+        held = null;
+        document.querySelector('.lem-agent-scroll')!.dispatchEvent(new Event('scroll'));
+        for (const fn of all) frame(fn);
+      },
+    };
+  });
   const f = await opened(page, user('u', 'Fix it'), ...edited('e', 'a.ts', ['+b']), ...Array.from({ length: 60 }, (_, i) => says(`m${i}`, `message ${i}`)), state('idle'));
   await expect(ends(f)).toBeVisible();
-  await f.locator('.lem-agent-scroll').evaluate((e) => { e.scrollTop = -300; });
-  await expect(f.locator('.lem-agent-down')).toHaveText('Latest');
   const top = () => units(f).filter({ hasText: 'message 40' }).evaluate((u) => u.getBoundingClientRect().top);
+  await f.evaluate(() => {
+    (window as Window & { rtFrame?: { hold(): void } }).rtFrame!.hold();
+    document.querySelector('.lem-agent-scroll')!.scrollTop = -300;
+  });
   const before = await top();
   await agent.say(state('busy'), says('n', 'more'));
   await expect(ends(f)).toHaveCount(0);
+  await f.evaluate(() => (window as Window & { rtFrame?: { let(): void } }).rtFrame!.let());
   await expect(f.locator('.lem-agent-down')).toHaveText('1 new');
   expect(Math.abs((await top()) - before), 'what was being read moved').toBeLessThanOrEqual(1);
   await agent.say(state('idle'));
@@ -273,11 +294,11 @@ test('a call left with no result is not said to run, live or loaded again', asyn
   await agent.say(user('u2', 'Next'), state('busy'), says('a', 'Well.'));
   await expect(units(f).last()).toHaveText('Well.');
   await expect(f.locator('.lem-agent-working')).toBeVisible();
-  const before = await drawn(f);
-  expect(before).toEqual(['Go on', expect.stringContaining('Subagent: look'), 'sleep 9 No result', 'Next', 'Well.', 'foot: ']);
+  const work = ['Go on', expect.stringContaining('Subagent: look'), 'sleep 9 No result', 'Next', 'Well.', 'foot: '];
+  await expect.poll(() => drawn(f)).toEqual(work);
   const g = await reloaded(page, 'Well.');
   await expect(g.locator('.lem-agent-working')).toBeVisible();
-  expect(await drawn(g)).toEqual(before);
+  await expect.poll(() => drawn(g)).toEqual(work);
 });
 
 test('a change is counted in the turn that made it, live or loaded again', async ({ page }) => {
@@ -289,9 +310,10 @@ test('a change is counted in the turn that made it, live or loaded again', async
   await expect(f.locator('.lem-agent-end:visible')).toHaveCount(0);
   await agent.say(done, says('a', 'Done.'), state('idle'));
   await expect(ends(f)).toHaveText(['1 file changed+2']);
-  const before = await drawn(f);
-  expect(before).toEqual(['First', 'Edited a.ts +2', '1 file changed +2 Review', 'Second', 'Done.']);
-  expect(await drawn(await reloaded(page, 'Done.'))).toEqual(before);
+  const turns = ['First', 'Edited a.ts +2', '1 file changed +2 Review', 'Second', 'Done.'];
+  await expect.poll(() => drawn(f)).toEqual(turns);
+  const g = await reloaded(page, 'Done.');
+  await expect.poll(() => drawn(g)).toEqual(turns);
 });
 
 test('a message being written parts two calls before it has a word', async ({ page }) => {

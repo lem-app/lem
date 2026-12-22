@@ -1135,7 +1135,8 @@ export class AgentView {
             this.a = Math.min(this.a, this.b);
             this.seen = Math.min(this.seen, units.length);
         };
-        if (last.el === null || this.stick || !this.visible) take();
+        // Not by stick: of a scroll the page is told a frame later, and this comes in between.
+        if (last.el === null || !this.visible || this.atEnd()) take();
         else this.hold(this.firstInSight(), take);
     }
 
