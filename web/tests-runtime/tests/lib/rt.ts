@@ -548,8 +548,8 @@ export async function contentFrame(page: Page, r: Res): Promise<Frame> {
 
 type Holds = { __rtHold: (on: boolean) => void };
 
-/** Before the page loads: lets held() stop the dashboard's performance.now(), the clock its
- * settles and hushes are timed by. */
+/** Before the page loads: lets held() stop the dashboard's performance.now() and its events' own
+ * times, the clock its settles and hushes are timed by. */
 export async function holdable(page: Page): Promise<void> {
   await page.addInitScript(() => {
     if (window !== window.top) return;
@@ -557,6 +557,14 @@ export async function holdable(page: Page): Promise<void> {
     let lost = 0;
     let at: number | null = null;
     Object.defineProperty(performance, 'now', { configurable: true, value: () => at ?? real() - lost });
+    const stamp = Object.getOwnPropertyDescriptor(Event.prototype, 'timeStamp')?.get;
+    Object.defineProperty(Event.prototype, 'timeStamp', {
+      configurable: true,
+      get(this: Event) {
+        const t = (stamp?.call(this) as number) - lost;
+        return at === null ? t : Math.min(t, at);
+      },
+    });
     (window as unknown as Holds).__rtHold = (on) => {
       if (on && at === null) at = real() - lost;
       else if (!on && at !== null) {

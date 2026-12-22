@@ -430,6 +430,22 @@ func (e *Event) questionsOK() bool {
 				return false
 			}
 		}
+		if q.Only && !q.answerable() {
+			return false
+		}
+	}
+	return true
+}
+
+// answerable says whether each option can be the answer, and no other's: a page's answer has no
+// character that typed leaves out, and is not blank.
+func (q *Question) answerable() bool {
+	seen := map[string]bool{}
+	for _, o := range q.Options {
+		if typed(o.Label) != o.Label || strings.TrimSpace(o.Label) == "" || seen[o.Label] {
+			return false
+		}
+		seen[o.Label] = true
 	}
 	return true
 }
@@ -460,14 +476,15 @@ func (e *Event) answersOK(answers map[string][]string) bool {
 
 // offers says whether each of answers is the label of an option of its own.
 func (q *Question) offers(answers []string) bool {
-	left := map[string]int{}
+	left := map[string]bool{}
 	for _, o := range q.Options {
-		left[o.Label]++
+		left[o.Label] = true
 	}
 	for _, s := range answers {
-		if left[s]--; left[s] < 0 {
+		if !left[s] {
 			return false
 		}
+		left[s] = false
 	}
 	return true
 }
