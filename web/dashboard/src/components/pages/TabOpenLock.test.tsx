@@ -304,6 +304,13 @@ describe('a pass that is over', () => {
     await screen.findByTestId('unlock-card');
   });
 
+  it('a machine with another lock: the card first, though this browser is open', async () => {
+    const other = { other: true } as never;
+    page(`#i=${I}&b=${B}`, fakeLock({ ...OPEN, machines: new Map([['m_a', other]]) }));
+    await screen.findByTestId('unlock-card');
+    expect(screen.queryByTestId('own-tab-confirm')).toBeNull();
+  });
+
   it('a machine known to be not locked needs no touch', async () => {
     const stands = { off: true } as never;
     page(`#i=${I}&b=${B}`, fakeLock({ ...LOCKED, machines: new Map([['m_a', stands]]) }));
