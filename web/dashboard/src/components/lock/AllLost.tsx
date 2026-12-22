@@ -118,9 +118,9 @@ function Machines() {
     <div className="flex flex-col gap-2">
       <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Your machines">
         {rows.map((r) => (
-          <li key={r.id} className="flex items-center justify-between gap-3 px-3 py-2">
-            <span className="min-w-0 truncate">{r.name}</span>
-            <span className="shrink-0 text-secondary-foreground">{standingText(r)}</span>
+          <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-3 px-3 py-2">
+            <span className="max-w-full truncate">{r.name}</span>
+            <span className="text-secondary-foreground">{standingText(r)}</span>
           </li>
         ))}
       </ul>
