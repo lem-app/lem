@@ -7,8 +7,11 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/enroll"
@@ -27,6 +30,32 @@ func TestUnknownAPIPathsGetTheProblemBody(t *testing.T) {
 		if r := b.Do(c.method, c.path, nil); r.Status != http.StatusNotFound || r.Error() != "not_found" {
 			t.Errorf("%s %s: %d %s", c.method, c.path, r.Status, r.Body)
 		}
+	}
+}
+
+func TestUnknownAPIPathUpgradesNothingAndAuditsNothing(t *testing.T) {
+	h := cptest.New(t)
+	audit := func() int {
+		var n int
+		if err := h.Core.DB.SQL().QueryRow(`SELECT count(*) FROM audit_events`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := audit()
+
+	u := "ws" + strings.TrimPrefix(h.CP.URL, "http") + "/v1/nope"
+	ws, resp, err := websocket.DefaultDialer.Dial(u, http.Header{"Host": {cptest.Host}, "X-Real-IP": {"192.0.2.181"}})
+	if err == nil {
+		_ = ws.Close()
+		t.Fatal("an unknown path upgraded")
+	}
+	if resp == nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("handshake: %v %+v", err, resp)
+	}
+	_ = resp.Body.Close()
+	if n := audit(); n != before {
+		t.Fatalf("audit rows %d, were %d", n, before)
 	}
 }
 
