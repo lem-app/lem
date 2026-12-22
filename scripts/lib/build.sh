@@ -815,8 +815,10 @@ lem_deps_publish() {
       --label org.opencontainers.image.source=https://github.com/lem-app/lem \
       --label "org.opencontainers.image.description=CI dependency layers of $f $stage; not a release" \
       --target "$stage" --file "$LEM_CHECKOUT/$f" --tag "$ref" "$LEM_CHECKOUT" || return 1
-    out="$(docker push "$ref")" || return 1
-    digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' <<<"$out" | tail -1)"
+    out="$(mktemp)"
+    lem_build_retry docker push "$ref" | tee "$out"
+    digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' "$out" | tail -1)"
+    rm -f "$out"
     [ -n "$digest" ] && [ "$(lem_deps_digest "$ref")" = "$digest" ] ||
       { echo "lem: deps: $ref does not name the digest its push gave (${digest:-none})" >&2; return 1; }
     "$COSIGN" sign --yes -a "lem-deps-hash=$h" "$LEM_DEPS_REPO@$digest" || return 1
