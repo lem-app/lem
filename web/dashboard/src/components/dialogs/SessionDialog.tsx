@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { ArrowUpIcon, CircleNotchIcon } from '@phosphor-icons/react';
-import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
@@ -29,6 +29,9 @@ const OTHER = 'other';
 
 const PICK = 'h-8 w-auto min-w-0 border-transparent bg-transparent pl-2 pr-6 shadow-none hover:bg-muted';
 
+// Safari ends a composition before the Enter that ended it, which then has the input method's code.
+const composes = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
+
 export function SessionDialog({ close }: DialogProps<'session'>) {
   const { workspace } = useLem();
   const create = useCreateResource();
@@ -42,6 +45,11 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
   const [other, setOther] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // The Agent view was switched off.
+  useEffect(() => {
+    if (view === null) close();
+  }, [view, close]);
 
   const machine = runOn.machine;
   const seen = machine === undefined ? [] : seenFolders(view, machine.machine_id);
@@ -72,7 +80,10 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
     if (!live.current) return;
     setBusy(false);
     if (out.kind !== 'created') {
-      setError(out.kind === 'error' ? out.message : 'Failed.');
+      // Of what was asked for, only the folder is the user's own words.
+      if (out.kind === 'error' && out.code === 'invalid_argument')
+        setError(`This folder can't be used. It has to be one of your own on ${machine.alias}.`);
+      else setError(out.kind === 'error' ? out.message : 'Failed.');
       return;
     }
     close();
@@ -86,7 +97,7 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
     if (message !== '') void start('start');
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.shiftKey || e.altKey || e.repeat) return;
+    if (e.key !== 'Enter' || composes(e) || e.shiftKey || e.altKey || e.repeat) return;
     if (coarseNow() && !e.metaKey && !e.ctrlKey) return;
     send(e);
   };

@@ -157,20 +157,25 @@ describe('New session', () => {
     expect(within(d.dialog).getByLabelText('Folder path').getAttribute('aria-invalid')).toBe('true');
   });
 
-  it('a session’s folder that no path can be is not offered', async () => {
+  it('a session’s folder that no path can be, or that may not be the whole path, is not offered', async () => {
     const d = await setup([
       aSession(ALPHA, 'a', { folder: '/srv/a;id' }),
       aSession(ALPHA, 'b', { folder: '/srv/a\nid' }),
       aSession(ALPHA, 'c', { folder: '-rf' }),
       aSession(ALPHA, 'd', { folder: '$(id)' }),
+      aSession(ALPHA, 'e', { folder: '/srv/a b' }),
     ]);
     expect([...d.folder.options].map((o) => o.value)).toEqual(['home', 'other']);
   });
 
-  it('Enter sends, Shift+Enter does not', async () => {
+  it('Enter sends; Shift+Enter, and one that ends a composition, do not', async () => {
     const d = await setup();
     d.write('hello');
     fireEvent.keyDown(d.message, { key: 'Enter', shiftKey: true });
+    expect(ran).not.toHaveBeenCalled();
+    // The Enter that ends a composition, as Chromium and Firefox say it, and Safari.
+    fireEvent.keyDown(d.message, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(d.message, { key: 'Enter', keyCode: 229 });
     expect(ran).not.toHaveBeenCalled();
     await act(async () => void fireEvent.keyDown(d.message, { key: 'Enter' }));
     expect(ran).toHaveBeenCalledTimes(1);
@@ -180,13 +185,16 @@ describe('New session', () => {
     const d = await setup();
     ran.mockResolvedValue({
       ok: false,
-      error: { code: 'invalid_argument', message: 'No such folder.', retryable: false },
+      error: { code: 'invalid_argument', message: "cwd is not owned by the engine's user", retryable: false },
     });
     d.pick('other');
     d.path('/nowhere');
     d.write('hello');
     await d.press('Send');
-    expect(await within(d.dialog).findByText('No such folder.')).toBeTruthy();
+    expect(
+      await within(d.dialog).findByText("This folder can't be used. It has to be one of your own on alpha."),
+    ).toBeTruthy();
+    expect(d.dialog.textContent).not.toContain('cwd');
     expect(d.message.value).toBe('hello');
     expect(d.startAgent).not.toHaveBeenCalled();
   });
@@ -204,5 +212,14 @@ describe('New session', () => {
     expect(old.button('Send').disabled).toBe(true);
     expect(within(old.dialog).getByText('old needs Lem Engine v0.3.0 or newer.')).toBeTruthy();
     expect(ran).not.toHaveBeenCalled();
+  });
+
+  it('is not there with the Agent view off', async () => {
+    await act(async () => {
+      renderSignedIn(<OpenDialog request={{ kind: 'session' }} />, {
+        api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
+      });
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

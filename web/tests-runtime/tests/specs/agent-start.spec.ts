@@ -4,14 +4,14 @@
 // New session: from its dialog to the session in the Agent view. What is typed in the terminal is
 // one fixed line, whatever the folder and the message are, and only at a shell's prompt.
 
-import type { Page } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
 import { SESSION, agent, host, sent, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, cpSaw, hostLog, hostPrint, hostSessions, menusSettled, needle, resourceFrame, setHooks, signIn } from '../lib/rt.ts';
+import { D, RES, activateFrame, cpSaw, hostLog, hostPrint, hostSessions, menusSettled, needle, paneItem, resourceFrame, setHooks, signIn } from '../lib/rt.ts';
 import { FRESH, box, press, setup } from '../lib/setup.ts';
 import { links, made, sessionDialog, shell, strip, told, typed } from '../lib/shell.ts';
 
-const FOLDER = '/home/rt/$(touch x) && `id` | -rf "it\'s';
+const FOLDER = '/home/rt/$(touch${IFS}x)&&`id`|-rf"it\'s';
 const TRUST = '\r\n Do you trust the files in this folder?\r\n\r\n > 1. Yes, proceed\r\n   2. No, exit\r\n';
 
 test.beforeEach(async () => {
@@ -36,6 +36,37 @@ async function dialog(page: Page): Promise<ReturnType<typeof sessionDialog>> {
   await menusSettled(page);
   return sessionDialog(page);
 }
+
+async function send(page: Page, text = 'hello'): ReturnType<typeof made> {
+  // Deaf, a frame answers no ping, and the dashboard loads it again.
+  await page.addInitScript(() => addEventListener('message', (e) => {
+    if (document.documentElement.dataset['deaf'] !== undefined) e.stopImmediatePropagation();
+  }));
+  const d = await dialog(page);
+  const t0 = Date.now();
+  await d.getByLabel('Message').fill(text);
+  await d.getByRole('button', { name: 'Send' }).click();
+  return made(page, t0);
+}
+
+async function loadedAgain(page: Page, { res, f }: Awaited<ReturnType<typeof made>>): Promise<Frame> {
+  await f.evaluate(() => { document.documentElement.dataset['deaf'] = ''; });
+  await expect.poll(async () => (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === res.id).length, { timeout: 60_000 }).toBe(2);
+  return resourceFrame(page, res);
+}
+
+/** Holds back what types, until the call it returns. */
+async function heldBack(page: Page): Promise<() => void> {
+  let release = () => {};
+  const held = new Promise<void>((done) => { release = done; });
+  await page.context().route(/\/agent-start\.js/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  return release;
+}
+
+const startClaude = (f: Frame) => strip(f).getByRole('button', { name: 'Start Claude' });
 
 test('a session starts in the folder of the last one, and its first message is there', async ({ page }) => {
   const d = await dialog(page);
@@ -93,9 +124,12 @@ test('with no prompt it types nothing until the user presses Start Claude', asyn
   await expect(strip(f)).toContainText('Starting Claude');
   await expect(strip(f)).toContainText('Claude was not started', { timeout: 20_000 });
   expect(await typed(res)).toBe('');
-  await strip(f).getByRole('button', { name: 'Start Claude' }).click();
+  // Pressed from the keyboard, so that the button has the focus.
+  await startClaude(f).press('Enter');
   await expect(strip(f)).toContainText('Waiting for Claude');
   await expect.poll(() => typed(res)).toBe('claude\r');
+  await page.keyboard.type('1');
+  await expect.poll(() => typed(res)).toBe('claude\r1');
 });
 
 test('once the user has typed, a prompt starts nothing after their words', async ({ page }) => {
@@ -116,24 +150,91 @@ test('once the user has typed, a prompt starts nothing after their words', async
   expect(await typed(res)).toBe('rm ');
 });
 
+// Planted: what types is still on its way when the user types at the prompt.
+test('what the user typed before the page could start Claude is not run', async ({ page }) => {
+  const release = await heldBack(page);
+  const { res, f } = await send(page);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await activateFrame(page, f);
+  await page.keyboard.type('rm -rf ');
+  await expect.poll(() => typed(res)).toBe('rm -rf ');
+  release();
+  await expect(strip(f)).toContainText('Claude was not started');
+  await expect(startClaude(f)).toBeHidden();
+  expect(await typed(res)).toBe('rm -rf ');
+});
+
+test('what the terminal answers a program is not the user typing', async ({ page }) => {
+  const release = await heldBack(page);
+  const { res, f } = await send(page);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await hostPrint(res, '\x1b[c');
+  await expect.poll(() => typed(res)).toContain('\x1b[?');
+  const answer = await typed(res);
+  release();
+  await expect.poll(() => typed(res)).toBe(`${answer}claude\r`);
+});
+
+test('nothing is typed into a program that has the whole screen', async ({ page }) => {
+  await shell({ prompt: false });
+  const { res, f } = await send(page);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await hostPrint(res, '\x1b[?1049h\x1b[?2004hin an editor');
+  await expect(strip(f)).toContainText('Claude was not started', { timeout: 20_000 });
+  await expect(startClaude(f)).toBeHidden();
+  await hostPrint(res, '\x1b[?1049l');
+  await expect(startClaude(f)).toBeVisible();
+  expect(await typed(res)).toBe('');
+});
+
+test('one line is typed, however often a prompt comes', async ({ page }) => {
+  const { res, f } = await send(page);
+  await expect.poll(() => typed(res)).toBe('claude\r');
+  for (let i = 0; i < 5; i++) await hostPrint(res, '\x1b[?2004l\r\n\x1b[?1049h\x1b[?1049l\x1b[?2004h$ ');
+  await hostPrint(res, 'the last');
+  await expect(f.locator('.lem-test-rows')).toContainText('the last');
+  await activateFrame(page, f);
+  await page.keyboard.type('1');
+  await expect.poll(() => typed(res)).toBe('claude\r1');
+});
+
 test('a frame loaded again types nothing more, and still has the message', async ({ page }) => {
-  // Deaf, it answers no ping, and the dashboard loads it again.
-  await page.addInitScript(() => addEventListener('message', (e) => {
-    if (document.documentElement.dataset['deaf'] !== undefined) e.stopImmediatePropagation();
-  }));
-  const d = await dialog(page);
-  const t0 = Date.now();
-  await d.getByLabel('Message').fill('hello');
-  await d.getByRole('button', { name: 'Send' }).click();
-  const first = await made(page, t0);
+  const first = await send(page);
   await expect.poll(() => typed(first.res)).toBe('claude\r');
-  await first.f.evaluate(() => { document.documentElement.dataset['deaf'] = ''; });
-  await expect.poll(async () => (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === first.res.id).length, { timeout: 60_000 }).toBe(2);
-  const f = await resourceFrame(page, first.res);
+  const f = await loadedAgain(page, first);
   await expect(strip(f)).toContainText('Waiting for Claude');
   await links(first.res, SESSION);
   await expect.poll(async () => (await told(first.res)).map((a) => [a['do'], a['text']])).toEqual([['queue', 'hello']]);
   expect(await typed(first.res)).toBe('claude\r');
+});
+
+test('a frame loaded again before anything was typed leaves the start to the user', async ({ page }) => {
+  await shell({ prompt: false });
+  const first = await send(page, 'left\u202eright');
+  await expect(strip(first.f)).toContainText('left right');
+  await shell({ prompt: true, says: { claude: TRUST } });
+  const f = await loadedAgain(page, first);
+  await hostPrint(first.res, '\x1b[?2004h$ at a prompt');
+  await expect(f.locator('.lem-test-rows')).toContainText('at a prompt');
+  await expect(strip(f)).toContainText('Claude was not started');
+  await expect(startClaude(f)).toBeVisible();
+  expect(await typed(first.res)).toBe('');
+  await activateFrame(page, f);
+  await startClaude(f).click();
+  await expect.poll(() => typed(first.res)).toBe('claude\r');
+});
+
+test('a message dismissed does not come back with a frame loaded again', async ({ page }) => {
+  const first = await send(page);
+  await expect.poll(() => typed(first.res)).toBe('claude\r');
+  await strip(first.f).getByRole('button', { name: 'Dismiss' }).click();
+  await expect(strip(first.f)).toBeHidden();
+  const f = await loadedAgain(page, first);
+  await links(first.res, SESSION);
+  await paneItem(page, first.res, 'Show both');
+  await view(f).getByRole('textbox').fill('another');
+  await view(f).getByRole('textbox').press('Enter');
+  await expect.poll(async () => (await told(first.res)).map((a) => a['text'])).toEqual(['another']);
 });
 
 test('without the plugin its question comes first, and Claude starts after it', async ({ page }) => {

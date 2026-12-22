@@ -22,12 +22,12 @@ export function folderError(path: string): string | null {
   return null;
 }
 
-// The folders of the sessions a machine lists, the latest first. A long one is listed as its end,
-// which is no path.
+// The folders of the sessions a machine lists, the latest first. They are listed to be shown: a long
+// one as its end, which is no path, and one with a space maybe with fewer than it has.
 export function seenFolders(view: SessionsSnapshot | null, machineId: string): string[] {
   const mine = (view?.sessions ?? []).filter((s) => s.machine.machine_id === machineId);
   const paths = [...mine].sort((a, b) => b.since - a.since).map((s) => s.folder.replace(/(?<=.)\/+$/, ''));
-  return [...new Set(paths)].filter((p) => folderError(p) === null).slice(0, FOLDERS_MAX);
+  return [...new Set(paths)].filter((p) => folderError(p) === null && !p.includes(' ')).slice(0, FOLDERS_MAX);
 }
 
 // As the engine would take it: without the control characters it takes out.

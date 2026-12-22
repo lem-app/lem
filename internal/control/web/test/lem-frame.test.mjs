@@ -499,9 +499,9 @@ test('agent_start: a terminal takes it after init, from its origin only; an app 
         await settle();
         assert.deepEqual(got, [], 'before init, another origin, another source, or not in the schema');
         s.send(start);
-        s.send({ v: 1, t: 'agent_start', do: 'resume' });
+        s.send({ v: 1, t: 'agent_start', do: 'resume', again: true });
         await settle();
-        assert.deepEqual(got, kind === 'terminal' ? [['start', 'a\nb'], ['resume', '']] : []);
+        assert.deepEqual(got, kind === 'terminal' ? [['start', 'a\nb', false], ['resume', '', true]] : []);
     }
 });
 

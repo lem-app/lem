@@ -227,14 +227,13 @@ export class FrameHost implements FrameHostLike {
   private agentBar: AgentBar | null = null;
   private others = false;
   private barShown = false;
-  // A new session asked for in this terminal, until its agent shows.
-  private starting: { do: AgentStart; text: string } | null = null;
+  // A new session asked for in this terminal, until its frame says it is done with it.
+  private starting: { do: AgentStart; again: boolean; text: string } | null = null;
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
     if (was === bar || (was?.state === bar?.state && was?.layout === bar?.layout)) return;
     this.agentBar = bar;
-    if (bar !== null) this.starting = null;
     for (const fn of [...this.agentWatchers]) fn();
   });
   private inited = false;
@@ -312,6 +311,14 @@ export class FrameHost implements FrameHostLike {
       // stopped or not begun, as with agent below.
       if (t === 'agent_setup') {
         if (this.kind === 'terminal' && this.inited) this.setAgentSetup((e.data as { on: boolean }).on);
+        return;
+      }
+      // From the terminal frame that was asked to start one.
+      if (t === 'agent_started') {
+        if (!this.inited || this.starting === null) return;
+        const { is } = e.data as { is: unknown };
+        if (is === 'done') this.starting = null;
+        else if (is === 'typed') this.starting = { ...this.starting, do: 'wait', again: false };
         return;
       }
       // From terminal frames only; display only, in this page's own words. Not from a document that
@@ -400,19 +407,24 @@ export class FrameHost implements FrameHostLike {
   }
 
   // Starts Claude Code in this terminal, just made for it, once its frame has its init. Never a
-  // guest's: this types. A frame loaded again is only told to hold the message, since the one
-  // before may have typed.
+  // guest's: this types. A frame loaded again types nothing by itself, since the one before may have.
   startAgent(how: 'start' | 'resume', text: string): void {
     if (!this.own) return;
-    this.starting = { do: how, text };
+    this.starting = { do: how, again: false, text };
     if (this.inited) this.tellStart();
   }
 
   private tellStart(): void {
     if (this.starting === null) return;
-    const { do: how, text } = this.starting;
-    this.starting = text === '' ? null : { do: 'wait', text };
-    this.post({ v: 1, t: 'agent_start', do: how, ...(text === '' ? {} : { text }) });
+    const { do: how, again, text } = this.starting;
+    this.starting.again = how !== 'wait';
+    this.post({
+      v: 1,
+      t: 'agent_start',
+      do: how,
+      ...(again ? { again } : {}),
+      ...(text === '' ? {} : { text }),
+    });
   }
 
   // An open app's content frame goes to a page the user chose in this page's own chrome.

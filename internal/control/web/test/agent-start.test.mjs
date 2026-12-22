@@ -3,14 +3,15 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AgentStart, START } from '../agent-start.js';
+import { AgentStart, START, atPrompt } from '../agent-start.js';
 
 const settle = () => new Promise((r) => setImmediate(r));
 
 // A terminal whose shell is at its prompt, on a machine with the plugin; over says what is not so.
-function setup({ what = 'start', text = 'hello', states = ['installed'], ...over } = {}) {
+function setup({ what = 'start', text = 'hello', states = ['installed'], again, touched, ...over } = {}) {
     const typed = [];
-    const now = { opened: true, asks: true, agent: true, prompt: true, full: false, shown: undefined, opens: 0, ended: 0, ...over };
+    const said = [];
+    const now = { opened: true, asks: true, agent: true, prompt: true, full: false, shown: undefined, opens: 0, ...over };
     const timers = new Map();
     let n = 0;
     const ask = {
@@ -19,12 +20,12 @@ function setup({ what = 'start', text = 'hello', states = ['installed'], ...over
     };
     const host = {
         opened: () => now.opened, asks: () => now.asks, ask: () => (now.loading ? null : ask), agent: () => now.agent,
-        prompt: () => now.prompt, full: () => now.full, type: (l) => typed.push(l),
-        show: (w) => { now.shown = w; }, ended: () => { now.ended++; },
+        prompt: () => now.prompt, full: () => now.full, type: (l) => { typed.push(l); said.push(l); },
+        show: (w) => { now.shown = w; }, told: (is) => said.push(is),
     };
-    const s = new AgentStart({ host, what, text, later: (fn, ms) => { timers.set(++n, { fn, ms }); return n; }, cancel: (t) => timers.delete(t) });
+    const s = new AgentStart({ host, what, text, again, touched, later: (fn, ms) => { timers.set(++n, { fn, ms }); return n; }, cancel: (t) => timers.delete(t) });
     const pass = (ms) => { for (const [k, t] of [...timers]) if (t.ms === ms && timers.delete(k)) t.fn(); };
-    return { s, typed, now, pass };
+    return { s, typed, said, now, pass };
 }
 
 test('types one fixed line, once, whatever the message is', async () => {
@@ -130,7 +131,7 @@ test('an answer that never comes, or is refused, holds nothing up', async () => 
 });
 
 test('let go of, it types nothing more', async () => {
-    const { s, typed, now, pass } = setup({ prompt: false });
+    const { s, typed, said, now, pass } = setup({ prompt: false });
     await settle();
     s.end();
     now.prompt = true;
@@ -139,5 +140,70 @@ test('let go of, it types nothing more', async () => {
     s.type();
     assert.deepEqual(typed, []);
     assert.equal(now.shown, null);
-    assert.equal(now.ended, 1);
+    assert.deepEqual(said, ['done']);
+});
+
+test('that the line is typed is told before it is', async () => {
+    const { said } = setup();
+    await settle();
+    assert.deepEqual(said, ['typed', 'claude\r']);
+});
+
+test('typed in before it was there: nothing is typed after that, and it is told once', async () => {
+    const { s, typed, said, now, pass } = setup({ touched: true });
+    await settle();
+    s.step();
+    pass(START.plugin);
+    pass(START.prompt);
+    s.press();
+    s.typed();
+    assert.deepEqual(typed, []);
+    assert.deepEqual(said, ['typed']);
+    assert.deepEqual(now.shown, { label: 'Claude was not started', text: 'hello', startable: false });
+});
+
+test('started again after another page it types only at a press, and only once', async () => {
+    for (const [what, line] of [['start', 'claude\r'], ['resume', 'claude --resume\r']]) {
+        const { s, typed, now, pass } = setup({ what, text: '', again: true });
+        await settle();
+        s.step();
+        pass(START.plugin);
+        pass(START.prompt);
+        assert.deepEqual(typed, []);
+        assert.deepEqual(now.shown, { label: 'Claude was not started', text: '', startable: true });
+        s.press();
+        s.press();
+        assert.deepEqual(typed, [line]);
+    }
+});
+
+test('Start is offered while it can be pressed, and a press at any other time types nothing', async () => {
+    const { s, typed, now } = setup({ again: true, opened: false });
+    const offered = (want, why) => {
+        s.step();
+        assert.equal(now.shown.startable, want, why);
+        if (!want) s.press();
+        assert.deepEqual(typed, [], why);
+    };
+    offered(false, 'no stream');
+    now.opened = now.full = true;
+    offered(false, 'a program has the screen');
+    now.full = false;
+    offered(true, 'a shell');
+});
+
+test('what is shown follows the stream as it opens', async () => {
+    const { s, now } = setup({ what: 'wait', opened: false, agent: false });
+    assert.equal(now.shown.label, 'Waiting for Claude');
+    now.opened = true;
+    s.step();
+    assert.equal(now.shown.label, 'Message not sent');
+});
+
+test('a prompt is on the normal screen, with the editor taking a paste, and drawn whole', () => {
+    const term = (type, bracketedPasteMode) => ({ buffer: { active: { type } }, modes: { bracketedPasteMode } });
+    assert.equal(atPrompt(term('normal', true), true), true);
+    assert.equal(atPrompt(term('normal', true), false), false);
+    assert.equal(atPrompt(term('alternate', true), true), false);
+    assert.equal(atPrompt(term('normal', false), true), false);
 });

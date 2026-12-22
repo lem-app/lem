@@ -246,12 +246,25 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
       f.host.post(INIT);
       return post.mock.calls.map(([m]) => m as FrameOut).filter((m) => m.t === 'agent_start');
     };
+    const said = (f: ReturnType<typeof frame>, is: unknown) =>
+      f.deliver({ v: 1, t: 'agent_started', is }, { source: f.host.el.contentWindow });
     const f = frame('terminal', true);
     f.host.startAgent('start', 'hello');
     expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'start', text: 'hello' }]);
-    f.host.reload();
-    expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'wait', text: 'hello' }]);
-    f.deliver({ v: 1, t: 'agent', state: 'idle', layout: 'agent' }, { source: f.host.el.contentWindow });
+    // Nothing was typed: the next may be told to start it, by a press alone.
+    for (let i = 0; i < 2; i++) {
+      f.host.reload();
+      expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'start', again: true, text: 'hello' }]);
+    }
+    said(f, 'typed');
+    said(f, 'no');
+    for (let i = 0; i < 2; i++) {
+      f.host.reload();
+      expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'wait', text: 'hello' }]);
+    }
+    // Sent or dismissed: nothing is held.
+    said(f, 'done');
+    said(f, 'typed');
     f.host.reload();
     expect(starts(f)).toEqual([]);
 
@@ -259,7 +272,11 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     resumed.host.startAgent('resume', '');
     expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume' }]);
     resumed.host.reload();
-    expect(starts(resumed)).toEqual([]);
+    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume', again: true }]);
+    // One on its way from a document that is gone.
+    resumed.host.reload();
+    said(resumed, 'done');
+    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume', again: true }]);
 
     for (const other of [frame('terminal'), frame('app', true)]) {
       other.host.startAgent('start', 'hello');

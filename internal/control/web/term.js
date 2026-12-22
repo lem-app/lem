@@ -3310,6 +3310,7 @@ function terminal(frame, trip, early) {
             },
         },
     }));
+    let personTyped = false;
     // What the terminal says of itself, which a program waits for and no person typed. Told by
     // where it is made, never by its bytes: xterm answers a query while it parses the output that
     // asked, and reports its focus inside that very event of its field.
@@ -3321,7 +3322,10 @@ function terminal(frame, trip, early) {
     const send = (tag, bytes) => {
         if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
         if (tag === TAG_STDIN && holdsKeys() && !ownReport()) return;
-        if (tag === TAG_STDIN && !ownReport()) agentStart?.typed();
+        if (tag === TAG_STDIN && !ownReport()) {
+            personTyped = true;
+            agentStart?.typed();
+        }
         const s = stream;
         s.swsp.queueOnStream(s, s.id, taggedFrames(tag, bytes)).then((sent) => {
             // Not sent though this stream and its channel are still there: the channel would not
@@ -4304,11 +4308,11 @@ function terminal(frame, trip, early) {
         if (agentStart === null) agentView?.begin(null);
         else agentView?.begin({ text: agentStart.text, taken: () => agentStart?.end() });
     }
-    function startAgent(what, text) {
+    function startAgent(what, text, again) {
         import('./agent-start.js').then((m) => {
             startShow ??= m.startStrip({
                 start: () => {
-                    agentStart?.type();
+                    agentStart?.press();
                     keysIn();
                 },
                 copy: () => {
@@ -4320,16 +4324,18 @@ function terminal(frame, trip, early) {
                     keysIn();
                 },
             });
-            agentStart = new m.AgentStart({ what, text, host: {
-                opened: () => stream !== null && stream.opened && !viewMode,
+            agentStart = new m.AgentStart({ what, text, again, touched: personTyped, host: {
+                opened: () => stream !== null && stream.opened,
                 asks: () => stream?.agentSetup === true,
                 ask: () => agentAsk,
                 agent: () => stream?.agent === true,
-                prompt: () => drawing === null && term.buffer.active.type === 'normal' && term.modes.bracketedPasteMode,
+                prompt: () => m.atPrompt(term, drawing === null),
                 full: () => term.buffer.active.type !== 'normal',
                 type: (line) => send(TAG_STDIN, new TextEncoder().encode(line)),
                 show: startShow,
-                ended: () => {
+                told: (is) => {
+                    frame.post({ v: 1, t: 'agent_started', is });
+                    if (is !== 'done') return;
                     agentStart = null;
                     firstMessage();
                 },
@@ -6121,7 +6127,7 @@ function terminal(frame, trip, early) {
             agentOthers = on;
             agentView?.othersType(on);
         },
-        onAgentStart(what, text) { startAgent(what, text); },
+        onAgentStart(what, text, again) { startAgent(what, text, again); },
         onAgentPush(sub) {
             agentPush = sub;
             agentView?.push(sub);

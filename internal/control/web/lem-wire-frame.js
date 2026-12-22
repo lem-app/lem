@@ -104,6 +104,9 @@ export const FRAME_CONTRACT = Object.freeze({
         "agent_start": {
           "dir": "D→frame",
           "fields": {
+            "again": {
+              "type": "boolean"
+            },
             "do": {
               "enum": [
                 "start",
@@ -119,9 +122,23 @@ export const FRAME_CONTRACT = Object.freeze({
             }
           },
           "optional": [
+            "again",
             "text"
           ],
-          "when": "a terminal's: the user sent New session in D, and this is the terminal just made for it. do is what the frame types there, one of its own fixed lines: start is claude, resume is claude --resume, and wait is nothing, for a frame loaded again after the first was told to type. It types once, and only while the shell's line editor waits in a terminal nobody has typed in; otherwise it says so and the user starts it. text is the user's first message: it is never typed, and goes to the session as the agent stream's own action once one is linked. D sends it only into a terminal frame of the user's own machine that the user opened as its owner. It grants nothing: whoever holds that stream can type"
+          "when": "a terminal's: the user sent New session in D, and this is the terminal just made for it. do is what the frame types there, one of its own fixed lines: start is claude, resume is claude --resume, and wait is nothing, for a frame loaded again after something was typed there (agent_started). again, with start or resume: a frame before this one was told to start it and nothing was typed, so that this one types only at the user's press. It types once, and only while the shell's line editor waits in a terminal nobody has typed in; otherwise it says so and the user starts it. text is the user's first message: it is never typed, and goes to the session as the agent stream's own action once one is linked. D sends it only into a terminal frame of the user's own machine that the user opened as its owner. It grants nothing: whoever holds that stream can type"
+        },
+        "agent_started": {
+          "dir": "frame→D",
+          "fields": {
+            "is": {
+              "enum": [
+                "typed",
+                "done"
+              ],
+              "type": "string"
+            }
+          },
+          "when": "a terminal's that was sent agent_start: is typed as the first thing is typed there, the frame's line or the user's own keys, and done once the message was given to the session or the user dismissed it. D then holds nothing of it any more. It carries no text, and D takes it only from a frame it sent agent_start"
         },
         "agent_unpush": {
           "dir": "D→frame",

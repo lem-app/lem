@@ -775,10 +775,10 @@ export interface TerminalTimings {
   opening?: Opening;
 }
 
-// What the pane's bar shows of the coding agent in its terminal.
 // What a terminal's frame is asked to start; it types one of its own two lines, or nothing.
 export type AgentStart = 'start' | 'resume' | 'wait';
 
+// What the pane's bar shows of the coding agent in its terminal.
 export type AgentLayout = 'agent' | 'terminal' | 'both';
 export interface AgentBar {
   state: 'none' | 'idle' | 'busy' | 'waiting' | 'ended' | 'reconnecting';
@@ -868,7 +868,7 @@ export type FrameOut =
   | { v: 1; t: 'timings_ask'; reset?: boolean }
   | { v: 1; t: 'files' }
   | { v: 1; t: 'agent_ask' }
-  | { v: 1; t: 'agent_start'; do: AgentStart; text?: string }
+  | { v: 1; t: 'agent_start'; do: AgentStart; again?: true; text?: string }
   | { v: 1; t: 'agent_bar'; on: boolean }
   | { v: 1; t: 'agent_others'; on: boolean }
   | { v: 1; t: 'sessions_ask'; on: boolean }

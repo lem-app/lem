@@ -1244,8 +1244,14 @@ type FrameAgentAsk struct{ FrameEnvelope }
 
 type FrameAgentStart struct {
 	FrameEnvelope
-	Do   string `json:"do"`
-	Text string `json:"text,omitempty"`
+	Do    string `json:"do"`
+	Again bool   `json:"again,omitempty"`
+	Text  string `json:"text,omitempty"`
+}
+
+type FrameAgentStarted struct {
+	FrameEnvelope
+	Is string `json:"is"`
 }
 
 type FrameAgentSetup struct {

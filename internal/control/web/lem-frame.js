@@ -46,6 +46,7 @@
  *           copy_ask a terminal: ask the user (no text; it grants nothing)
  *           agent_setup  a terminal: whether there is a plugin to ask about
  *                    (agent-ask.js), for the pane's menu
+ *           agent_started  a terminal: what became of agent_start (agent-start.js)
  *           copy_supported  a terminal: its engine carries program copies
  *                    (the SYN reply said so); D shows the machine's setting
  *           view_size  a view (term.js): the size it draws at, display only
@@ -351,7 +352,7 @@ export class ResourceFrame {
         else if (t === 'look' && this.kind === 'terminal') this.hooks.onLook?.(msg.look);
         else if (t === 'files' && this.kind === 'terminal') this.hooks.onFiles?.();
         else if (t === 'agent_ask' && this.kind === 'terminal') this.hooks.onAgentAsk?.();
-        else if (t === 'agent_start' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentStart?.(msg.do, msg.text ?? '');
+        else if (t === 'agent_start' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentStart?.(msg.do, msg.text ?? '', msg.again === true);
         else if (t === 'agent_bar' && this.kind === 'terminal') this.hooks.onAgentBar?.(msg.on);
         else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
         else if (t === 'agent_others' && this.kind === 'terminal') this.hooks.onAgentOthers?.(msg.on === true);
