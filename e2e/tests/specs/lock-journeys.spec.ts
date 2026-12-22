@@ -413,7 +413,9 @@ test.describe('the screens', () => {
     await signIn(me.page, owner);
     expect(await passes(me.page), 'passes kept after the next sign-in').toBe(0);
 
-    if (!told) {
+    if (told) {
+      console.log('its own tab: the person was told that it can stay unlocked, so it is not opened again');
+    } else {
       const a = door('a');
       await own.reload();
       await expect(unlockButton(own)).toBeVisible({ timeout: 45_000 });
