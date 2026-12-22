@@ -1878,6 +1878,102 @@
       "note": "one version per channel"
     },
     {
+      "id": "item-terminal-name-at-v11",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":11,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"Terminal\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHs\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
+      "ok": false,
+      "note": "a member of version 12 in a version 11 message",
+      "version": 11
+    },
+    {
+      "id": "item-terminal-name-clear",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"Terminal\",\"name\":\"build\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
+      "ok": false,
+      "note": "a name is sealed, never in the clear",
+      "version": 12
+    },
+    {
+      "id": "item-terminal-name-short",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"Terminal\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewH\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
+      "ok": false,
+      "note": "every sealed name is one size, which tells nothing of the name's",
+      "version": 12
+    },
+    {
+      "id": "item-terminal-name-long",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"Terminal\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHsA\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
+      "ok": false,
+      "note": "every sealed name is one size",
+      "version": 12
+    },
+    {
+      "id": "item-terminal-name-not-base64url",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"Terminal\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUf+WrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHs\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
+      "ok": false,
+      "note": "the right size, with a character base64url has not",
+      "version": 12
+    },
+    {
+      "id": "item-terminal-name-no-label",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHs\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
+      "ok": false,
+      "note": "the constant label stays",
+      "version": 12
+    },
+    {
+      "id": "item-app-name-at-v11",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":11,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"label\":\"App\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHs\",\"created_at\":1,\"updated_at\":1,\"upstream\":{\"kind\":\"loopback\",\"port\":80,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}]}",
+      "ok": false,
+      "note": "a member of version 12 in a version 11 message",
+      "version": 11
+    },
+    {
+      "id": "item-app-name-clear",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"label\":\"App\",\"name\":\"build\",\"created_at\":1,\"updated_at\":1,\"upstream\":{\"kind\":\"loopback\",\"port\":80,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}]}",
+      "ok": false,
+      "note": "a name is sealed, never in the clear",
+      "version": 12
+    },
+    {
+      "id": "item-app-name-short",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"label\":\"App\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewH\",\"created_at\":1,\"updated_at\":1,\"upstream\":{\"kind\":\"loopback\",\"port\":80,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}]}",
+      "ok": false,
+      "note": "every sealed name is one size, which tells nothing of the name's",
+      "version": 12
+    },
+    {
+      "id": "item-app-name-long",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"label\":\"App\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHsA\",\"created_at\":1,\"updated_at\":1,\"upstream\":{\"kind\":\"loopback\",\"port\":80,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}]}",
+      "ok": false,
+      "note": "every sealed name is one size",
+      "version": 12
+    },
+    {
+      "id": "item-app-name-not-base64url",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"label\":\"App\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUf+WrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHs\",\"created_at\":1,\"updated_at\":1,\"upstream\":{\"kind\":\"loopback\",\"port\":80,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}]}",
+      "ok": false,
+      "note": "the right size, with a character base64url has not",
+      "version": 12
+    },
+    {
+      "id": "item-app-name-no-label",
+      "name": "inventory.snapshot",
+      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHs\",\"created_at\":1,\"updated_at\":1,\"upstream\":{\"kind\":\"loopback\",\"port\":80,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}]}",
+      "ok": false,
+      "note": "the constant label stays",
+      "version": 12
+    },
+    {
       "id": "unknown-type",
       "name": "",
       "json": "{\"type\":\"auth.bypass\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\"}",
@@ -2149,46 +2245,6 @@
       "json": "{\"type\":\"inventory.snapshot\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"x\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0,\"published\":true}]}",
       "ok": false,
       "note": "a terminal item with an app member"
-    },
-    {
-      "id": "item-name-at-v11",
-      "name": "inventory.snapshot",
-      "json": "{\"type\":\"inventory.snapshot\",\"v\":11,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"Terminal\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHs\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
-      "ok": false,
-      "note": "a member of version 12 in a version 11 message",
-      "version": 11
-    },
-    {
-      "id": "item-name-clear",
-      "name": "inventory.snapshot",
-      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"Terminal\",\"name\":\"build\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
-      "ok": false,
-      "note": "a name is sealed, never in the clear",
-      "version": 12
-    },
-    {
-      "id": "item-name-short",
-      "name": "inventory.snapshot",
-      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"Terminal\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewH\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
-      "ok": false,
-      "note": "every sealed name is one size, which tells nothing of the name's",
-      "version": 12
-    },
-    {
-      "id": "item-name-long",
-      "name": "inventory.snapshot",
-      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"Terminal\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHsA\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
-      "ok": false,
-      "note": "every sealed name is one size",
-      "version": 12
-    },
-    {
-      "id": "item-name-no-label",
-      "name": "inventory.snapshot",
-      "json": "{\"type\":\"inventory.snapshot\",\"v\":12,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":1,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHs\",\"created_at\":1,\"updated_at\":1,\"state\":\"running\",\"attached\":0}]}",
-      "ok": false,
-      "note": "the constant label stays",
-      "version": 12
     },
     {
       "id": "item-label-hash",

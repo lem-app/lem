@@ -68,7 +68,7 @@ func everythingKept(t *testing.T, h *cptest.Harness, logs, user, machine string)
 // An engine that seals names and still puts one in the clear beside them, as one with a fault
 // would: the control plane keeps it nowhere.
 func TestReadableNameFromASealingEngineIsKeptNowhere(t *testing.T) {
-	const first, second = `canary-payroll-7731 "ü"`, "canary-renamed-90e2"
+	const first, second, app = `canary-payroll-7731 "ü"`, "canary-renamed-90e2", "canary-app-5f1c"
 	run := func(proto int) map[string][]byte {
 		t.Helper()
 		var logs syncBuffer
@@ -84,10 +84,12 @@ func TestReadableNameFromASealingEngineIsKeptNowhere(t *testing.T) {
 		if proto >= wire.VersionNames {
 			it.Name = protocol.EncodeBase64URL(bytes.Repeat([]byte{7}, protocol.SealedNameLen))
 		}
+		ap := cptest.App("app_01JDX5Q0Z8K3M4N5P6R7S8T9A1", 5173)
+		ap.Label, ap.Name = app, it.Name
 		var answers []byte
 		for i, label := range []string{first, second} {
 			it.Label = label
-			m.Snapshot(t, s, uint64(i+1), it)
+			m.Snapshot(t, s, uint64(i+1), it, ap)
 			answers = append(answers, a.Do(http.MethodGet, "/v1/machines/"+m.ID+"/resources?names=1", nil).Body...)
 		}
 		r := a.Do(http.MethodPost, "/v1/shares", map[string]any{"machine_id": m.ID, "resource": wsTerm, "role": "terminal.viewer"})
@@ -100,14 +102,14 @@ func TestReadableNameFromASealingEngineIsKeptNowhere(t *testing.T) {
 		return kept
 	}
 	kept := run(wire.VersionNames)
-	for _, c := range []string{first, second} {
+	for _, c := range []string{first, second, app} {
 		if in := canary.In(kept, c); len(in) != 0 {
 			t.Errorf("%q is in %v", c, in)
 		}
 	}
 	// The search itself: from an engine that does not seal, the same run leaves the names behind.
 	kept = run(wire.VersionLock)
-	for _, c := range []string{first, second} {
+	for _, c := range []string{first, second, app} {
 		if in := canary.In(kept, c); len(in) < 2 {
 			t.Errorf("the search found %q only in %v", c, in)
 		}

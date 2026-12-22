@@ -46,15 +46,14 @@ func TestSealedNamesOnlyForAPageThatAsks(t *testing.T) {
 		t.Fatalf("negotiated %d", w.m.Negotiated)
 	}
 	term, app := cptest.Terminal(trm), cptest.App(app1, 5173)
-	term.Label, term.Name = "Terminal", sealedName(1)
-	app.Label, app.Name = "App", sealedName(2)
+	// Their labels are readable, as an engine with a fault would send them.
+	term.Name, app.Name = sealedName(1), sealedName(2)
 	bare := cptest.Terminal(trm2)
-	bare.Label = "Terminal"
 	w.m.Snapshot(t, w.ctl, 2, term, app, bare)
 
 	asked, _ := w.resources(t, "?names=1")
 	if got := asked.Resources; len(got) != 3 || got[0].Name != term.Name || got[1].Name != app.Name || got[2].Name != "" ||
-		got[0].Label != "Terminal" || got[1].Label != "App" {
+		got[0].Label != "Terminal" || got[1].Label != "App" || got[2].Label != "Terminal" {
 		t.Fatalf("asked for the names: %+v", got)
 	}
 	for _, q := range []string{"", "?names=", "?names=0", "?name=1"} {
@@ -133,13 +132,16 @@ func TestSharesOfSealedNames(t *testing.T) {
 	sealsNames(w.m)
 	w.ctl.Close()
 	w.ctl = w.m.Connect(t, w.h)
+	named := true
 	send := func(grants ...wire.ShareItem) {
 		t.Helper()
 		w.seq++
 		var items []wire.InventoryItem
 		for i, id := range []string{trm, trm2} {
 			it := cptest.Terminal(id)
-			it.Label, it.Name = "Terminal", sealedName(byte(i+1))
+			if it.Label = "Terminal"; named {
+				it.Name = sealedName(byte(i + 1))
+			}
 			items = append(items, it)
 		}
 		w.m.SnapshotV2(t, w.ctl, w.seq, grants, nil, items...)
@@ -161,10 +163,19 @@ func TestSharesOfSealedNames(t *testing.T) {
 	}
 	act := cptest.Body[wire.ShareResponse](t, r, "share.response").Share
 	send(item(act))
-	own := cptest.Body[wire.ShareListResponse](t, w.alice.Do(http.MethodGet, "/v1/shares", nil), "share.list.response").Shares
-	if len(own) != 1 || own[0].ResourceLabel != "Demo" {
-		t.Fatalf("the owner's list %+v", own)
+	own := func(when, want string) {
+		t.Helper()
+		s := cptest.Body[wire.ShareListResponse](t, w.alice.Do(http.MethodGet, "/v1/shares", nil), "share.list.response").Shares
+		if i := slices.IndexFunc(s, func(s wire.ShareView) bool { return s.ID == c.Share.ID }); i < 0 || s[i].ResourceLabel != want {
+			t.Fatalf("the owner's list, %s: %+v, want %q", when, s, want)
+		}
 	}
+	own("the name sealed", "Demo")
+	named = false
+	send(item(act))
+	own("an item its machine sealed no name for", "Demo")
+	named = true
+	send(item(act))
 	// A dashboard that names none, as every one before sealed names: the constant, never the bytes.
 	r = w.inviteNamed(trm2, "terminal.viewer", nil)
 	if s := w.stored(cptest.Body[wire.ShareCreateResponse](t, r, "share.create.response").Share.ID); s.SharedName != "Terminal" {
@@ -182,4 +193,11 @@ func TestSharesOfSealedNames(t *testing.T) {
 			t.Errorf("%s: a guest is given a sealed name: %s", what, r.Body)
 		}
 	}
+
+	// Once it ended the share has no name, and the constant is not given as one: the page says what
+	// kind of thing it was.
+	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+c.Share.ID+"/revoke", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("revoke: %d %s", r.Status, r.Body)
+	}
+	own("the share ended", "")
 }
