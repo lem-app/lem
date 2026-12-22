@@ -20,22 +20,29 @@ class KeptChannel extends MessageChannel {
 }
 after(() => { for (const c of channels) c.port1.close(); });
 
-/** The clear page's answer to a clear, with an app's worker that answers a wipe or stays silent. */
-async function clear({ worker = null, leftover = [] } = {}) {
+/** The clear page's answer to a clear, with an app's worker that answers a wipe, stays silent or
+ * cannot be asked, and a browser that names its workers or is too slow to. */
+async function clear({ worker = null, leftover = [], slow = false } = {}) {
     const stored = new Set(['bitbang-cookies']);
     const listeners = {};
     let unregistered = false;
     const reg = worker && {
-        active: { postMessage(msg, [port]) { if (msg.type === 'wipe' && worker === 'answers') port.postMessage({ wiped: true }); } },
+        active: {
+            postMessage(msg, [port]) {
+                if (worker === 'throws') throw new Error('InvalidStateError');
+                if (msg.type === 'wipe' && worker === 'answers') port.postMessage({ wiped: true });
+            },
+        },
         unregister: async () => { unregistered = true; },
     };
     const store = { clear() {} };
+    const named = (v) => (slow ? new Promise(() => {}) : Promise.resolve(v));
     const answer = new Promise((resolve) => {
         const parent = { postMessage: (m) => resolve(m.t) };
         const window = { parent, top: parent, addEventListener: (t, fn) => { listeners[t] = fn; } };
         vm.runInContext(SRC, vm.createContext({
             window, location: {}, document: { cookie: '' }, localStorage: store, sessionStorage: store,
-            navigator: { serviceWorker: { getRegistration: async () => reg ?? undefined, getRegistrations: async () => (reg ? [reg] : []) } },
+            navigator: { serviceWorker: { getRegistration: () => named(reg ?? undefined), getRegistrations: () => named(reg ? [reg] : []) } },
             caches: { keys: async () => [...stored, ...leftover], delete: async (n) => stored.delete(n) },
             indexedDB: { databases: async () => [] },
             MessageChannel: KeptChannel, setTimeout: (fn) => setTimeout(fn, 20), console,
@@ -55,4 +62,12 @@ test('an origin is cleared once its worker has answered the wipe and it reads ba
 
 test('a worker that does not answer the wipe leaves the origin uncleared, though it reads back empty, and is unregistered', async () => {
     assert.deepEqual(await clear({ worker: 'silent' }), { answer: 'clear_failed', unregistered: true });
+});
+
+test('a worker the browser is too slow to name leaves the origin uncleared', async () => {
+    assert.deepEqual(await clear({ worker: 'silent', slow: true }), { answer: 'clear_failed', unregistered: false });
+});
+
+test('a worker that cannot be asked leaves the origin uncleared, and is unregistered', async () => {
+    assert.deepEqual(await clear({ worker: 'throws' }), { answer: 'clear_failed', unregistered: true });
 });

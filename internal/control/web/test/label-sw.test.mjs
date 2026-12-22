@@ -187,7 +187,7 @@ test("a frame's late answer, from before a page of its came, takes nothing from 
     assert.deepEqual([t1.carried, t2.carried], [['/d1b'], []]);
 });
 
-test('a word with no number replaces a numbered one, and a number no frame counts to is none', async () => {
+test('a word with no number replaces a numbered one, and a number that is no safe integer is none', async () => {
     const w = load();
     const [t1] = twoTabs(w);
     const say = (o) => w.listeners.message({ data: { type: 'documents', ...o }, source: { id: 'conn-1' } });
@@ -535,6 +535,32 @@ test('a wipe answers once a cookie being written has landed, and leaves nothing 
     await settle();
     assert.equal(answered(), true);
     assert.deepEqual([...w.store.keys()], []);
+});
+
+// The worker reads the jar as it starts, and a wipe can be what starts it.
+const JAR = '/__bitbang__/cookie-jar';
+const keptJar = () => new Map([['bitbang-cookies', new Map([[JAR, new Response(JSON.stringify({
+    device: [{ name: 'sid', value: 'old', path: '/', expires: null, httpOnly: true }],
+}))]])]]);
+
+test('a wipe that comes while the jar is read leaves no cookie in memory', async () => {
+    const read = load({ store: keptJar() });
+    await settle();
+    assert.equal(read.get('cookieJar.size'), 1, 'the jar was not read at all');
+    const w = load({ store: keptJar() });
+    wipe(w);
+    await settle();
+    assert.equal(w.get('cookieJar.size'), 0);
+});
+
+test('a request begun just before a wipe that comes while the jar is read carries no cookie after it', async () => {
+    const w = load({ store: keptJar() });
+    const asked = connectionFrame(w, { headers: {} });
+    const e = fetchEvent({ path: '/x', mode: 'cors', destination: '', clientId: 'p' });
+    w.listeners.fetch(e);
+    wipe(w);
+    await e.responded;
+    assert.deepEqual(asked.map((a) => a.headers.cookie), [undefined]);
 });
 
 test('every write to Cache Storage goes through the one place a wipe closes', () => {

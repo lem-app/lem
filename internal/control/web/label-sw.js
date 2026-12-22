@@ -69,7 +69,8 @@ function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v, m
             const resp = await caches.match(key, { cacheName });
             if (!resp) return;
             const data = await resp.json();
-            if (!data || typeof data !== 'object') return;
+            // A wipe empties the map, and what was still being read must not fill it again.
+            if (wiped || !data || typeof data !== 'object') return;
             for (const [k, v] of Object.entries(data).slice(0, max)) {
                 if (map.has(k)) continue;
                 const entry = revive(v);
@@ -87,8 +88,7 @@ function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v, m
     }
     let chain = ready;
     function save() {
-        chain = chain.then(() => store(cacheName, key, snapshot, { headers: { 'Content-Type': 'application/json' } }))
-            .catch(() => {});
+        chain = chain.then(() => store(cacheName, key, snapshot, { headers: { 'Content-Type': 'application/json' } }));
         return chain;
     }
     return { map, ready, save };
@@ -549,6 +549,8 @@ function noteDocuments(frameId, word) {
     const ids = word?.documents;
     if (typeof frameId !== 'string' || !Array.isArray(ids)) return;
     // An answer from before a page came would take that page's requests from its own tab.
+    // App script can still claim the highest number there is, and hold its frame's list until the
+    // worker starts again: that moves this app's own requests between this user's own tabs.
     const nth = Number.isSafeInteger(word.nth) ? word.nth : undefined;
     const last = documents.get(frameId);
     if (nth < last?.nth) return;

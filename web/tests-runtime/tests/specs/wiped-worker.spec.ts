@@ -42,7 +42,8 @@ test("an app's answer that sets cookies, on its way when the worker is wiped, le
     w.held = [];
     for (const f of go) f();
   });
-  expect(await answer).toEqual({ status: 200, body: '{"ok":true}', cookies: null });
+  // Soft: the late write below is a fault of its own, and is looked for all the same.
+  expect.soft(await answer).toEqual({ status: 200, body: '{"ok":true}', cookies: null });
   // A late write lands a moment after the answer: looked for over half a second.
   const seen = await app.evaluate(async () => {
     const names = new Set<string>();
