@@ -2,10 +2,10 @@
 // Copyright (c) 2025 Lem
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import {
-    FileReader, READ, TABLE, bareLocalLinks, downloadName, parseTable, pathLinks, readFailure, shownLines, synRead, viewOf,
-} from '../term.js';
+import { FileReader, bareLocalLinks, pathLinks, readFailure, synRead } from '../term.js';
+import { READ, TABLE, downloadName, parseTable, shownLines, viewOf } from '../viewer.js';
 import { FLAG_FIN, FLAG_SYN } from '../connection.js';
 
 const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
@@ -56,6 +56,15 @@ test('nothing in a file reorders, hides or acts in what is shown', () => {
     assert.deepEqual(shownLines('if (a\u202e) {\u2066x\u2069}\x1b[31m\tok').lines, ['if (a\ufffd) {\ufffdx\ufffd}\ufffd[31m\tok']);
     assert.equal(downloadName('/home/u/a\u202egpj.exe'), 'agpj.exe');
     assert.equal(downloadName('/'), 'file');
+});
+
+test('the viewer makes no markup from text, loads only what judges and draws, and asks nobody for anything', () => {
+    const code = readFileSync(new URL('../viewer.js', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    assert.doesNotMatch(code, /innerHTML|outerHTML|insertAdjacent|DOMParser|createContextualFragment|document\.write|srcset|\.href\b|window\.|location|fetch|WebSocket|XMLHttp|swsp/i);
+    assert.deepEqual(code.match(/\b(?:import\s*\(?|from)\s*['"`][^'"`]*/g), ["import('./svg.js", "import('./markdown.js"]);
+    // An address is only ever the picture's own bytes.
+    assert.deepEqual(code.match(/\.src\s*=[^;]*/g), ['.src = url']);
+    assert.deepEqual(code.match(/\burl = .*/g), ["url = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml;charset=utf-8' }));"]);
 });
 
 test('what the user is told when a file cannot be read', () => {
