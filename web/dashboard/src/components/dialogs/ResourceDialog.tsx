@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import {
+  ChatTextIcon,
   CircleNotchIcon,
   GaugeIcon,
   PencilSimpleIcon,
@@ -11,6 +12,7 @@ import {
   TrashIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { appDelete, terminalStop } from '@/api/operations';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
@@ -35,6 +37,7 @@ import { useAppSharing, useSharing } from '@/lib/share-store';
 import { granteeName } from '@/lib/sharing';
 import { OwnTabButton } from '@/components/own-tab/OwnTab';
 import { Text } from '@/components/sharing/bits';
+import { useAgentBar } from '@/components/workspace/agent-bar';
 import { useDialogs, type DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
@@ -113,13 +116,21 @@ function TouchScrollbackHint({ machine }: { machine: MachineSummary }) {
   );
 }
 
+const unwatched = () => () => {};
+const no = () => false;
+
 // There whatever the list says of the resource: a connection that is down is a reason to look.
-function PaneDetails({ tabId }: { tabId: string }) {
+function PaneDetails({ tabId, close }: { tabId: string; close: () => void }) {
   const { workspace } = useLem();
   const dialogs = useDialogs();
   const tab = useSyncExternalStore(workspace.subscribe, () =>
     workspace.snapshot.tabs.find((t) => t.id === tabId),
   );
+  const host = tab?.ref.kind === 'terminal' ? tab.host : null;
+  const asks = useSyncExternalStore(host?.onAgentSetup ?? unwatched, host?.hasAgentSetup ?? no);
+  // With a session the pane's menu has the views in place of this, and the plugin can still be
+  // updated or taken out.
+  const agent = useAgentBar(tab ?? null) !== null;
   if (tab === undefined || tab.elsewhere === true) return null;
   return (
     <div className="flex flex-wrap gap-2">
@@ -131,6 +142,20 @@ function PaneDetails({ tabId }: { tabId: string }) {
         <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'terminal-details', tabId })}>
           <GaugeIcon aria-hidden="true" />
           Terminal details
+        </Button>
+      )}
+      {host !== null && asks && agent && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            // Gone first: the frame can take no keys from under a dialog, and closing gives them back.
+            flushSync(close);
+            host.askAgent();
+          }}
+        >
+          <ChatTextIcon aria-hidden="true" />
+          Agent view
         </Button>
       )}
     </div>
@@ -268,7 +293,7 @@ export function ResourceDialog({ request, close }: DialogProps<'resource'>) {
       </DialogHeader>
       <DialogBody className={ready && !asking ? undefined : 'pb-5'}>
         {body}
-        {request.tabId !== undefined && !asking && <PaneDetails tabId={request.tabId} />}
+        {request.tabId !== undefined && !asking && <PaneDetails tabId={request.tabId} close={close} />}
         {error !== null && <Alert variant="destructive">{error}</Alert>}
         {ready && !asking && !up && (
           <p id={waitId} className="text-xs text-muted-foreground">

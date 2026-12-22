@@ -8,7 +8,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, choosePane, hostLog, paneHead, paneItem, phoneMore, pressChrome, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, choosePane, fullScreen, hostLog, paneHead, paneItem, phoneMore, pressChrome, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
 import { STORY, agent, state, terminal, view } from '../lib/agent.ts';
 import { live, shellAt, tabRt } from '../lib/tab-shell.ts';
 
@@ -288,9 +288,10 @@ test.describe('on a desktop', () => {
       return [...(await f.evaluate(read)), ...(await page.evaluate(read))];
     };
     const t0 = Date.now();
-    // Held, and Ctrl let go first: what then repeats is a plain `.
+    // Held, and Ctrl let go first: what then repeats is a plain `. An even number: one change for
+    // each would end where it began.
     await page.keyboard.down('Control');
-    for (let i = 0; i < 3; i++) await page.keyboard.down('Backquote');
+    for (let i = 0; i < 4; i++) await page.keyboard.down('Backquote');
     await page.keyboard.up('Control');
     for (let i = 0; i < 3; i++) await page.keyboard.down('Backquote');
     await page.keyboard.up('Backquote');
@@ -310,7 +311,7 @@ test.describe('on a desktop', () => {
     await expect(field).toHaveValue('to the agent');
   });
 
-  test('Ctrl+` while the dashboard has the keys does the same; under the Files panel it does nothing', async ({ page }) => {
+  test('Ctrl+` while the dashboard has the keys does the same; in the Files panel it does nothing', async ({ page }) => {
     await agent.session();
     await agent.say(...STORY);
     const f = await terminal(page);
@@ -325,11 +326,14 @@ test.describe('on a desktop', () => {
     await paneItem(page, RES.termA, 'Files');
     const close = f.getByRole('button', { name: 'Close files' });
     await expect(close).toBeVisible();
-    await close.focus();
+    // Chosen from the menu the panel has the keys, with nothing pressed in it: what is typed is its
+    // filter's.
+    const filter = f.locator('.lem-files input');
+    await expect(filter).toBeFocused();
+    await expect.poll(() => f.evaluate(() => document.hasFocus())).toBe(true);
     await page.keyboard.press('Control+Backquote');
-    // One that is taken comes after it: the view it is asked of was still the same.
-    await close.press('Enter');
-    await expect(close).toBeHidden();
+    await page.keyboard.type('zz');
+    await expect(filter).toHaveValue('zz');
     expect(await lit(page)).toEqual(['Agent']);
     expect(await typed(t0)).toBe('');
   });
@@ -425,6 +429,55 @@ for (const [width, phone] of [[320, true], [390, true], [1280, false]] as const)
     });
   });
 }
+
+test('Ctrl+` changes the view in a tab of its own too, and the program has none of it', async ({ page, context }) => {
+  await setGlobalHooks(['own-tab', 'lem-shell']);
+  await tabRt('reset');
+  await agent.session();
+  await agent.say(...STORY);
+  await signIn(page);
+  const own = await shellAt(context, RES.termA);
+  await live(own);
+  await own.setViewportSize({ width: 1280, height: 800 });
+  const f = own.locator('iframe').first().contentFrame();
+  const conversation = f.locator('.lem-agent');
+  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await f.locator('.xterm').click();
+  await expect(f.locator('.xterm-helper-textarea')).toBeFocused();
+  const t0 = Date.now();
+  await own.keyboard.press('Control+Backquote');
+  await expect(conversation).toBeVisible();
+  await own.keyboard.type('words');
+  await expect(f.locator('.lem-box-field')).toHaveValue('words');
+  await own.keyboard.press('Control+Backquote');
+  await expect(conversation).toBeHidden();
+  await own.keyboard.type('ls');
+  await expect.poll(() => typed(t0)).toBe('ls');
+});
+
+test('Ctrl+` changes the view in full screen too, where the frame has its own bar', async ({ page, browserName }) => {
+  // The page's own full screen where a headless browser has no other.
+  if (browserName !== 'chromium')
+    await page.addInitScript(() => Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false }));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await terminal(page);
+  await expect(views(page)).toBeVisible();
+  await fullScreen(page, RES.termA);
+  await expect(own(f)).toBeVisible();
+  await f.locator('.xterm').click();
+  await expect(f.locator('.xterm-helper-textarea')).toBeFocused();
+  const t0 = Date.now();
+  await page.keyboard.press('Control+Backquote');
+  await expect(view(f)).toBeVisible();
+  await page.keyboard.type('words');
+  await expect(f.locator('.lem-box-field')).toHaveValue('words');
+  await page.keyboard.press('Control+Backquote');
+  await expect(view(f)).toBeHidden();
+  await page.keyboard.type('ls');
+  await expect.poll(() => typed(t0)).toBe('ls');
+});
 
 test('a tab of its own keeps the bar in its frame, with every layout there is room for', async ({ page, context }) => {
   await setGlobalHooks(['own-tab', 'lem-shell']);

@@ -235,6 +235,14 @@ export function viewKey(e) {
     return e.key === '`' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
 }
 
+// What the frame does with a keydown: 'pass' leaves it to whoever has the keys, 'take' drops it and
+// 'flip' changes the view. With no Agent view there is nothing to change to, and the key is the
+// program's. What lies over both views (`covered`) has the keys, and keeps them.
+export function viewKeyStep(e, layout, covered) {
+    if (layout === null || !viewKey(e)) return 'pass';
+    return e.repeat || covered() ? 'take' : 'flip';
+}
+
 // Ctrl+F stays ^F, the shell's and the editors'.
 export function findKey(e, mac) {
     if (e.type !== 'keydown' || e.altKey || (e.key !== 'f' && e.key !== 'F' && e.keyCode !== 70)) return false;
@@ -2750,16 +2758,14 @@ function terminal(frame, trip, early) {
         e.stopImmediatePropagation();
         if (!e.repeat) tellFocusOut();
     }, true);
-    // With no Agent view there is nothing to change to, and the key is the program's.
     window.addEventListener('keydown', (e) => {
-        if (!viewKey(e) || agentView === null || agentView.layout === null) return;
+        const step = viewKeyStep(e, agentView?.layout ?? null, () => viewerOpen() || filesKeys() || askKeys());
+        if (step === 'pass') return;
         e.preventDefault();
         e.stopImmediatePropagation();
         // The rest of this press is no typing in the view it goes to, also once Ctrl is let go.
         carried.up(e);
-        // What lies over both has the keys, and keeps them.
-        if (e.repeat || viewerOpen() || filesKeys() || askKeys()) return;
-        agentView.flip();
+        if (step === 'flip') agentView.flip();
     }, true);
     for (const type of ['pointerdown', 'mousedown', 'touchstart']) {
         window.addEventListener(type, (e) => {

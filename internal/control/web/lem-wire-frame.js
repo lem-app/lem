@@ -48,7 +48,7 @@ export const FRAME_CONTRACT = Object.freeze({
         "agent_ask": {
           "dir": "D→frame",
           "fields": {},
-          "when": "a terminal's: the user chose Agent view in its pane's menu. The frame opens its question about the Claude Code plugin and takes the keys for it, but only on the owner's typing stream whose SYN reply offers it (agent_setup). It carries nothing and grants nothing: only a person's press on the frame's own question, with the digest of what it showed, makes the engine change anything"
+          "when": "a terminal's: the user chose Agent view in its pane's menu, or in its Details while a session is shown. The frame opens its question about the Claude Code plugin and takes the keys for it, but only on the owner's typing stream whose SYN reply offers it (agent_setup). It carries nothing and grants nothing: only a person's press on the frame's own question, with the digest of what it showed, makes the engine change anything"
         },
         "agent_bar": {
           "dir": "D→frame",

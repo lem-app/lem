@@ -274,6 +274,8 @@ test.describe('on a tablet', () => {
     test.skip(browserName !== 'chromium', 'only there can a finger be drawn over the page');
     const f = await opened(page);
     await showBoth(f);
+    // On a touch screen the menu's choice gives no keys, and the first tap gives them to the frame.
+    await activateFrame(page, f, { tap: true });
     await field(f).tap();
     await page.keyboard.type('words');
     const b = (await f.locator('.xterm').boundingBox())!;

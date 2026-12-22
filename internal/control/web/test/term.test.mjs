@@ -10,7 +10,7 @@ import {
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, pausedCopy, touchScroll, wordAt,
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
-    CarriedPress, GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord, viewKey,
+    CarriedPress, GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord, viewKey, viewKeyStep,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
     TRIP, Durations, TripTimes, EarlyHooks,
     LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, contrastOf, lookOf, panelColours,
@@ -1356,6 +1356,18 @@ test('viewKey: a trusted Ctrl+` going down, by its character, and nothing near i
         { shiftKey: true }, { altKey: true }, { metaKey: true }, { key: '~' }, { key: '^' }, { key: 'Dead' }, { key: ' ' }]) {
         assert.equal(viewKey({ ...e, ...not }), false, JSON.stringify(not));
     }
+});
+
+test('viewKeyStep: the program\'s with no Agent view, dropped while held or under what lies over both views', () => {
+    const e = { type: 'keydown', isTrusted: true, isComposing: false, key: '`', code: 'Backquote', ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, repeat: false };
+    const step = (over = {}, layout = 'terminal', covered = false) => viewKeyStep({ ...e, ...over }, layout, () => covered);
+    for (const layout of ['agent', 'terminal', 'both', 'asking']) assert.equal(step({}, layout), 'flip', layout);
+    assert.equal(step({}, null), 'pass');
+    assert.equal(step({ repeat: true }, null), 'pass');
+    assert.equal(step({ repeat: true }), 'take');
+    assert.equal(step({}, 'agent', true), 'take');
+    assert.equal(step({ ctrlKey: false }, 'agent', true), 'pass', 'a plain ` under a panel is typing');
+    assert.equal(step({ isTrusted: false }), 'pass');
 });
 
 test('linkMessage: only for a trusted event right after a trusted press', () => {

@@ -310,7 +310,10 @@ export async function openConnection(page: Page, r: Res) {
   if (await chip.isVisible()) await chip.click();
   else {
     await paneItem(page, r, 'Details');
-    await page.getByRole('dialog').getByRole('button', { name: 'Connection', exact: true }).click();
+    // A guest's Details are the connection's.
+    const more = page.getByRole('dialog').getByRole('button', { name: 'Connection', exact: true });
+    await expect(more.or(page.getByRole('dialog', { name: 'Connection' })).first()).toBeVisible();
+    if (await more.isVisible()) await more.click();
   }
   const dialog = page.getByRole('dialog', { name: 'Connection' });
   await expect(dialog).toBeVisible();
@@ -341,7 +344,11 @@ export const paneName = (page: Page, r: Res): Locator => paneHead(page, r).getBy
 
 /** Makes r's pane the one the user is in, by a press on its header: only that one has controls. */
 export async function choosePane(page: Page, r: Res): Promise<void> {
-  if ((await paneHead(page, r).getAttribute('data-on')) !== 'true') await paneName(page, r).click();
+  if ((await paneHead(page, r).getAttribute('data-on')) !== 'true') {
+    // The bar takes no press within a menu's settle.
+    await menusSettled(page);
+    await paneName(page, r).click();
+  }
   await expect(paneHead(page, r)).toHaveAttribute('data-on', 'true');
 }
 
@@ -358,7 +365,11 @@ export async function paneMenu(page: Page, r: Res): Promise<Locator> {
 }
 
 export async function paneItem(page: Page, r: Res, name: string): Promise<void> {
-  await (await paneMenu(page, r)).getByRole('menuitem', { name, exact: true }).click();
+  const item = (await paneMenu(page, r)).getByRole('menuitem', { name, exact: true });
+  const opens = (await item.getAttribute('aria-haspopup')) !== null;
+  await item.click();
+  // What is pressed next on the bar would be a press within the menu's settle.
+  if (!opens) await menusSettled(page);
 }
 
 export type Split = 'Split right' | 'Split down';

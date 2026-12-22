@@ -516,7 +516,11 @@ export function openButton(page: Page, r: Res) {
 export async function choosePane(page: Page, r: Res): Promise<void> {
   await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
   const head = paneHead(page, r);
-  if ((await head.getAttribute('data-on')) !== 'true') await head.getByTestId('pane-name').click();
+  if ((await head.getAttribute('data-on')) !== 'true') {
+    // The bar takes no press within a menu's settle.
+    await expect(page.locator('[data-menu-off]')).toHaveCount(0);
+    await head.getByTestId('pane-name').click();
+  }
   await expect(head).toHaveAttribute('data-on', 'true');
 }
 

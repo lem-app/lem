@@ -113,6 +113,7 @@ async function checkPanes(page: Page, panes: readonly Res[], where: string) {
 }
 
 async function check(page: Page, trigger: Locator, where: string) {
+  await menusSettled(page);
   await trigger.click();
   const menu = page.getByRole('menu');
   await expect(menu, where).toBeVisible();
@@ -224,6 +225,7 @@ test.describe('every menu is seen, on top and inside the window', () => {
     await expect(page.getByTestId('phone-back')).toBeVisible();
     await check(page, phoneMore(page), 'phone, the pane');
     // Move takes the menu's place; Back returns to its row.
+    await menusSettled(page);
     await phoneMore(page).click();
     const menu = page.getByRole('menu');
     await menu.getByRole('menuitem', { name: 'Workspaces', exact: true }).click();
@@ -307,6 +309,7 @@ test.describe('a menu over a hostile app', () => {
       // Even sizes: the panes are even already, so nothing moves and no
       // settle of the layout's follows; it lies over the app's frame.
       const evenSizes = async () => {
+        await menusSettled(page);
         await trigger.click();
         await expect(menu).toBeVisible();
         await expect(menu).toHaveAttribute('data-layer', layer);
@@ -422,6 +425,7 @@ test.describe('a menu over a hostile app', () => {
     await page.mouse.down();
     await expect(menu).toHaveCount(0);
     await page.mouse.up();
+    await menusSettled(page);
     await more(page, RES.a1).click();
     await expect(menu).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
