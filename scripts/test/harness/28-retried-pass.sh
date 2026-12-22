@@ -321,7 +321,7 @@ echo "[$(row 'specs/a.spec.ts › a' webkit)]" >"$RD/runs/202/retried-tests-e2e-
 bash scripts/retried-report.sh --title T --json "$RD/rows.json" "$RD/runs" >"$RD/md"
 check "retried-report: a retried test listed exits 1" test "$?" = 1
 check "retried-report: the rows, summed by test and engine, with their runs" \
-  test "$(jq -c '.' "$RD/rows.json")" = '[{"test":"specs/a.spec.ts › a","engine":"webkit","runs":2,"passed_on_retry":2,"failed":0,"failures":2,"run_ids":["101","202"]},{"test":"specs/x.spec.ts › x","engine":"chromium","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"run_ids":["101"]},{"test":"specs/b.spec.ts › g › b | c","engine":"webkit","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"run_ids":["101"]}]'
+  test "$(jq -c '.' "$RD/rows.json")" = '[{"test":"specs/a.spec.ts › a","engine":"webkit","runs":2,"passed_on_retry":2,"failed":0,"failures":2,"run_ids":["101","202"],"records":["101/retried-tests-runtime-webkit-1-1","202/retried-tests-e2e-smoke-1"]},{"test":"specs/x.spec.ts › x","engine":"chromium","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"run_ids":["101"],"records":["101/retried-tests-e2e-3-1"]},{"test":"specs/b.spec.ts › g › b | c","engine":"webkit","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"run_ids":["101"],"records":["101/retried-tests-runtime-webkit-1-1"]}]'
 check "retried-report: the table names each, with its runs" \
   bash -c 'grep -qxF "| specs/a.spec.ts › a | webkit | 2 | 101 202 |" "$1" && grep -qxF "| specs/b.spec.ts › g › b \\| c | webkit | 1 | 101 |" "$1"' _ "$RD/md"
 check "retried-report: no record exits 0" bash scripts/retried-report.sh "$RD/empty"
