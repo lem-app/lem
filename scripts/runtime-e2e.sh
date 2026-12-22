@@ -62,16 +62,17 @@ rt() {
   shift
   # A topology's own subnet is known to its own process alone; what the others
   # ask of it does not depend on it.
-  RT_NET="${NETS[$i]:-${NETS[1]}}" docker compose --file web/tests-runtime/compose.yaml --project-name "$(project_of "$i")" "$@"
+  # With a limit it is the program, for what needs no place on the network.
+  RT_NET="${NETS[$i]:-${NETS[1]}}" ${RT_LIMIT:+timeout -s KILL "$RT_LIMIT"} docker compose --file web/tests-runtime/compose.yaml --project-name "$(project_of "$i")" "$@"
 }
 
 STATE="$(mktemp -d)"
 # What a topology leaves is copied out, and the topology taken down.
 collect() { # TOPOLOGY RUNNER-EXIT-CODE
   local i="$1" copied=0
-  rt "$i" --profile run logs --no-color fakecp fakehost >"$(compose_log_of "$i")" 2>&1
-  docker logs "$(runner_of "$i")" >"$STATE/$i.log" 2>&1
-  docker cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?
+  RT_LIMIT=60 rt "$i" --profile run logs --no-color fakecp fakehost >"$(compose_log_of "$i")" 2>&1
+  lem_ended 60 logs "$(runner_of "$i")" >"$STATE/$i.log" 2>&1
+  lem_ended 120 cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?
   if [ "$2" = 0 ]; then lem_retried_record_ok "$copied" "$(results_of "$i")" "$STATE/$i.log" || : >"$STATE/failed"; fi
   lem_teardown_project "$(project_of "$i")" || true
   [ -z "${NETS[$i]:-}" ] || rm -f -- "$LEM_SUBNET_DIR/${NETS[$i]}"
@@ -83,6 +84,9 @@ pids=()
 cleanup() {
   local rc=$? i
   set +e
+  trap '' INT TERM HUP
+  # Side by side, so each in a place of its own, waited for at the same time.
+  LEM_HOST_WAIT="$LEM_HOST_LAST" LEM_CLEANING=1
   [ "${#pids[@]}" = 0 ] || { kill "${pids[@]}"; wait "${pids[@]}"; } 2>/dev/null
   if [ "${#pids[@]}" != 0 ]; then
     for i in $TOPOS; do [ -e "$STATE/$i.down" ] || collect "$i" none & done
@@ -125,7 +129,7 @@ pick_net() { # TOPOLOGY
 }
 pick_net 1 || exit 1
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 # Prints the record; what it says goes to stderr.
 build_record() {

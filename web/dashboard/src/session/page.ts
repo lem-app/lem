@@ -8,6 +8,7 @@
 import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
 import type { DashboardConfig } from '@/lib/config';
+import { AccountStore } from '@/machine/names-store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
 import { WorkspaceSync, type SyncHandle } from '@/runtime/workspace-sync';
@@ -16,6 +17,7 @@ export class PageSignIn {
   readonly userId: string;
   readonly api: HttpApi;
   readonly signaling: SignalingSocket;
+  readonly accounts: AccountStore;
   readonly workspace: Workspaces;
   readonly sync: SyncHandle;
   private over = false;
@@ -27,7 +29,12 @@ export class PageSignIn {
     onForeign: () => void,
     store?: Storage | null,
   ) {
-    const foreign = () => this.end(onForeign);
+    const foreign = () => {
+      // The other user's page empties the rest: only this one's own is this page's to remove.
+      void this.accounts.forget();
+      this.end(onForeign);
+    };
+    this.accounts = new AccountStore({ cpOrigin: cfg.cpOrigin, id: userId });
     this.userId = userId;
     this.api = meApi.forUser(userId, foreign);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
@@ -47,6 +54,7 @@ export class PageSignIn {
   end(then?: () => void): void {
     if (this.over) return;
     this.over = true;
+    this.accounts.end();
     this.api.close();
     this.sync.stop();
     this.workspace.closeAll();

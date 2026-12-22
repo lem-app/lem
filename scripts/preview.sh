@@ -39,10 +39,10 @@ echo "==> image $IMAGE $IMAGE_ID"
 
 cleanup() {
   local rc=$?
+  trap '' INT TERM HUP
   set +e
-  docker cp "$CONTAINER:/rt/tests/results/." "$OUT/playwright" >/dev/null 2>&1
-  docker rm -f "$CONTAINER" >/dev/null 2>&1
-  docker network rm "$NETWORK" >/dev/null 2>&1
+  lem_ended 60 cp "$CONTAINER:/rt/tests/results/." "$OUT/playwright" >/dev/null 2>&1
+  lem_clean "$CONTAINER" -- "$NETWORK"
   if [ -d "$OUT/playwright/screens" ]; then
     find "$OUT/playwright/screens" -name '*.png' -exec cp {} "$OUT/" \;
     echo "==> $(find "$OUT" -maxdepth 1 -name '*.png' | wc -l) images in $OUT"
@@ -50,7 +50,7 @@ cleanup() {
   exit "$rc"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 lem_cores_take preview
 docker network create --internal --label "$LEM_LABEL=runtime" \

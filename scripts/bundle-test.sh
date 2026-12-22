@@ -90,7 +90,7 @@ declare -A LANE_PID=()
 cleanup() {
   local code=$?
   set +e
-  trap '' INT TERM
+  trap '' INT TERM HUP
   for p in ${LANE_PID[@]+"${LANE_PID[@]}"}; do pkill -TERM -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done
   say "collecting logs into $OUT"
   for p in world cp turn; do
@@ -107,10 +107,10 @@ cleanup() {
     cat "$RESULTS"
     exit 1
   fi
-  docker rm -f "$CP-echo" "$CP-hang" "$WORLD-probe" "$WORLD-probe2" >/dev/null 2>&1
   say "tearing down $P-{world,cp,turn,peers}"
+  lem_clean "$CP-echo" "$CP-hang" "$WORLD-probe" "$WORLD-probe2"
   for p in "$P-peers" "$CP" "$TURN" "$WORLD"; do lem_teardown_project "$p" || code=1; done
-  for i in $(docker image ls -q --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do docker image rm -f "$i" >/dev/null 2>&1; done
+  for i in $(lem_ended 30 image ls -q --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do lem_ended 30 image rm -f "$i" >/dev/null 2>&1; done
   echo
   cat "$RESULTS"
   say "wall clock: $((SECONDS - started)) s"
@@ -123,7 +123,7 @@ start_reaper() {
     "$WORLD" "$CP" "$TURN" "$P-peers"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 lem_cores_take bundle
 # Kept, it belongs to no run: the next harness would sweep it once this ends.
 if [ -n "${BUNDLE_KEEP:-}" ]; then export LEM_OWNER=kept; else start_reaper; fi
@@ -805,6 +805,11 @@ query_in_log() { "${CPC[@]}" logs nginx 2>/dev/null | grep -c LEMQUERYMARK || tr
 callback_in_log() { "${CPC[@]}" logs nginx 2>/dev/null | grep -c '"path":"/auth/callback/idp"' || true; }
 if [ "$(query_in_log)" = 0 ] && [ "$(callback_in_log)" -gt 0 ]; then row "access log: no query string" "nginx log after a callback with ?code=" "-" "pass"
 else fail "nginx's access log shows a query string (or no callback at all)"; row "access log: no query string" "nginx log after a callback with ?code=" "-" "FAIL"; fi
+# Both streams: the error log is nginx's stderr.
+path_in_log() { "${CPC[@]}" logs nginx 2>&1 | grep -c LEMPATHMARK || true; }
+label_in_log() { "${CPC[@]}" logs nginx 2>/dev/null | grep '"status":413' | grep -vc '"path"' || true; }
+if [ "$(path_in_log)" = 0 ] && [ "$(label_in_log)" -gt 0 ]; then row "nginx logs: no app address" "nginx's logs after /LEMPATHMARK on label hosts" "-" "pass"
+else fail "nginx's logs show an app's address (or no request to a label host at all)"; row "nginx logs: no app address" "nginx's logs after /LEMPATHMARK on label hosts" "-" "FAIL"; fi
 if [ "$(cp_x deploy/bin/lem-admin list 2>/dev/null | grep -cw carol || true)" = 0 ]; then row "signup allowlist: no row" "lem-admin list after carol's refusal" "-" "pass"
 else fail "carol has a users row"; row "signup allowlist: no row" "lem-admin list after carol's refusal" "-" "FAIL"; fi
 probe healthz BUNDLE_HEALTHZ=200 LEM_E2E_HEALTHZ=200 -- -test.run '^TestBundleHealthz$' || fail "healthz 200"
@@ -940,6 +945,8 @@ p_xfo() { nginx_plant 's|^\(    add_header Strict-Transport-Security.*\)$|\1\n  
 p_redirect() { nginx_plant '0,/return 444;/s|return 444;|return 301 https://${LEM_APP_HOST}$request_uri;|' templates/lem.conf.template; }
 p_tls() { nginx_plant 's|ssl_protocols TLSv1.2 TLSv1.3;|ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3;\nssl_conf_command MinProtocol TLSv1;\nssl_ciphers DEFAULT:@SECLEVEL=0;|; /^ssl_ciphers ECDHE/d' templates/lem.conf.template; }
 p_log() { nginx_plant 's|"path":"$uri"|"path":"$request_uri"|' nginx.conf; }
+p_labellog() { nginx_plant '/access_log \/dev\/stdout lem_label;/d' templates/lem.conf.template; }
+p_labelerr() { nginx_plant '/error_log \/dev\/null crit;/d' templates/lem.conf.template; }
 p_healthz() { nginx_plant '/if (-f \/run\/lem\/warning)/,+2d' templates/lem.conf.template; }
 p_limit() { nginx_plant '/limit_req zone=/d' templates/lem.conf.template; }
 p_host() { nginx_plant 's|proxy_set_header Host $http_host;|proxy_set_header Host $host;|' lem-proxy.inc; }
@@ -959,6 +966,12 @@ c_log() {
   before="$(query_in_log)"
   probe logmark -- -test.run '^TestBundleHeaders$/^query-mark$' >/dev/null 2>&1 || true
   [ "$(query_in_log)" = "$before" ]
+}
+c_labellog() {
+  local before
+  before="$(path_in_log)"
+  probe pathmark -- -test.run '^TestBundleHeaders$/^path-mark$' >/dev/null 2>&1 || true
+  [ "$(path_in_log)" = "$before" ]
 }
 c_limit() { check_probe limit '^TestBundleRateLimit$' 'TestBundleRateLimit'; }
 
@@ -1436,6 +1449,8 @@ fi
 # Rate and connection limits: each restored run needs a freshly started nginx,
 # so these are not held.
 PLANT_NO_BEFORE=1 plant "access log without query" "nginx log after ?code=LEMQUERYMARK" "log_format path \$request_uri" p_log nginx_restore c_log
+PLANT_NO_BEFORE=1 plant "access log without app addresses" "nginx's logs after /LEMPATHMARK on label hosts" "a label host logged as the dashboard is" p_labellog nginx_restore c_labellog
+PLANT_NO_BEFORE=1 plant "error log without app addresses" "nginx's logs after /LEMPATHMARK on label hosts" "a label host's errors logged" p_labelerr nginx_restore c_labellog
 PLANT_NO_BEFORE=1 plant "limit_req on static paths" "TestBundleRateLimit" "limit_req lines removed" p_limit nginx_restore c_limit
 p_hdrto() { nginx_plant '/client_header_timeout 10s;/d' templates/lem.conf.template; }
 c_hdrto() { check_probe hdrto '^TestBundleHeaderTimeout$' TestBundleHeaderTimeout; }

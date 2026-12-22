@@ -219,6 +219,7 @@ type OperationRequestMsg struct {
 	Envelope
 	Request string `json:"request"`
 	Permit  string `json:"permit"`
+	Lock    string `json:"lock,omitempty"`
 }
 
 // Sealed and Sig answer a sealed request. The members in the clear answer a document that came in
@@ -235,6 +236,7 @@ type OperationResult struct {
 	Target    *Ref     `json:"target,omitempty"`
 	Error     *OpError `json:"error,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
+	Lock      string   `json:"lock,omitempty"`
 }
 
 // The plaintext of a sealed reply.
@@ -281,8 +283,9 @@ type ConnectionOffer struct {
 
 type ConnectionAnswer struct {
 	Envelope
-	CID string `json:"cid"`
-	SDP string `json:"sdp"`
+	CID  string `json:"cid"`
+	SDP  string `json:"sdp"`
+	Lock string `json:"lock,omitempty"`
 }
 
 type ConnectionICE struct {
@@ -296,6 +299,7 @@ type EngineConnectionError struct {
 	CID    string `json:"cid"`
 	Code   string `json:"code"`
 	Reason string `json:"reason"`
+	Lock   string `json:"lock,omitempty"`
 }
 
 type ConnectionEstablished struct {
@@ -307,6 +311,7 @@ type ConnectionClosed struct {
 	Envelope
 	CID    string `json:"cid"`
 	Reason string `json:"reason"`
+	Lock   string `json:"lock,omitempty"`
 }
 
 type Disconnect struct {
@@ -346,6 +351,7 @@ type BrowserConnectionError struct {
 	Envelope
 	CID  string `json:"cid"`
 	Code string `json:"code"`
+	Lock string `json:"lock,omitempty"`
 }
 
 type ConnectionClientError struct {
@@ -359,6 +365,7 @@ type SecretRequestMsg struct {
 	Envelope
 	EPK    string `json:"epk"`
 	Permit string `json:"permit"`
+	Lock   string `json:"lock,omitempty"`
 }
 
 // Sealed, Epoch and Sig answer a request the machine took; Reason alone, one it refused.
@@ -369,15 +376,66 @@ type SecretResult struct {
 	Epoch     uint32 `json:"epoch,omitempty"`
 	Sig       string `json:"sig,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	Lock      string `json:"lock,omitempty"`
 }
 
 type BrowserSecretResult struct {
 	Envelope
 	MachineID string `json:"machine_id"`
 	Key       string `json:"key"`
+	Sealed    string `json:"sealed,omitempty"`
+	Epoch     uint32 `json:"epoch,omitempty"`
+	Sig       string `json:"sig,omitempty"`
+	Lock      string `json:"lock,omitempty"`
+}
+
+// A browser's question about its machine's lock, or Changes for it, with the permit that binds it.
+type LockRequestMsg struct {
+	Envelope
+	Request string `json:"request"`
+	Permit  string `json:"permit"`
+}
+
+type LockResult struct {
+	Envelope
+	RequestID string `json:"request_id"`
+	Sealed    string `json:"sealed,omitempty"`
+	Sig       string `json:"sig,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type BrowserLockResult struct {
+	Envelope
+	MachineID string `json:"machine_id"`
+	Key       string `json:"key"`
 	Sealed    string `json:"sealed"`
-	Epoch     uint32 `json:"epoch"`
 	Sig       string `json:"sig"`
+}
+
+// The plaintext a browser seals to a machine's lock key.
+type LockTake struct {
+	Head        string   `json:"head"`
+	First       string   `json:"first,omitempty"`
+	Genesis     string   `json:"genesis,omitempty"`
+	Changes     []string `json:"changes"`
+	Endorsement string   `json:"endorsement,omitempty"`
+}
+
+// The plaintext of a lock.result.
+type LockReport struct {
+	State   string   `json:"state"`
+	Key     string   `json:"key"`
+	LockID  string   `json:"lock_id,omitempty"`
+	Head    string   `json:"head,omitempty"`
+	Seq     uint32   `json:"seq,omitempty"`
+	First   string   `json:"first,omitempty"`
+	Genesis string   `json:"genesis,omitempty"`
+	Changes []string `json:"changes,omitempty"`
+	More    bool     `json:"more,omitempty"`
+	Refused string   `json:"refused,omitempty"`
+	// Last, once every Change was given.
+	Endorsement string   `json:"endorsement,omitempty"`
+	SharesEnded []string `json:"shares_ended,omitempty"`
 }
 
 // Sealed and Sig answer a sealed request; the members in the clear answer a machine.update sent
@@ -392,6 +450,7 @@ type BrowserOperationResult struct {
 	State     string   `json:"state,omitempty"`
 	Target    *Ref     `json:"target,omitempty"`
 	Error     *OpError `json:"error,omitempty"`
+	Lock      string   `json:"lock,omitempty"`
 }
 
 type EnrollmentStartRequest struct {
@@ -530,6 +589,8 @@ type ShareCreateRequest struct {
 	Role      string `json:"role"`
 	Lifetime  int64  `json:"lifetime,omitempty"`
 	Email     string `json:"email,omitempty"`
+	// Unlike a sealed name, the control plane reads it: the guests must, and have no key.
+	SharedName string `json:"shared_name,omitempty"`
 }
 
 type ShareCreateResponse struct {
@@ -743,16 +804,29 @@ type OperationCreateRequest struct {
 	MachineID string `json:"machine_id"`
 	Key       string `json:"key"`
 	Request   string `json:"request"`
+	Lock      string `json:"lock,omitempty"`
 }
 
 type SecretCreateRequest struct {
 	MachineID string `json:"machine_id"`
 	Key       string `json:"key"`
 	EPK       string `json:"epk"`
+	Lock      string `json:"lock,omitempty"`
 }
 
 // The machine key the answer is signed with, as the CP has it.
 type SecretCreateResponse struct {
+	Key     string  `json:"key"`
+	HostKey HostKey `json:"host_key"`
+}
+
+type LockCreateRequest struct {
+	MachineID string `json:"machine_id"`
+	Key       string `json:"key"`
+	Request   string `json:"request"`
+}
+
+type LockCreateResponse struct {
 	Key     string  `json:"key"`
 	HostKey HostKey `json:"host_key"`
 }
@@ -789,6 +863,7 @@ type MeResponse struct {
 	LatestEngineVersion string          `json:"latest_engine_version,omitempty"`
 	Sharing             bool            `json:"sharing,omitempty"`
 	AppSharing          bool            `json:"app_sharing,omitempty"`
+	Lock                bool            `json:"lock,omitempty"`
 	OwnTab              bool            `json:"own_tab,omitempty"`
 	AgentView           bool            `json:"agent_view,omitempty"`
 	// Kept for a dashboard loaded before LEM_PANES was retired, which would otherwise
@@ -916,6 +991,44 @@ type WorkspaceConflict struct {
 	UserID   string         `json:"user_id"`
 	Revision uint64         `json:"revision"`
 	State    WorkspaceState `json:"state"`
+}
+
+// Sealed is base64url of bytes only the user's browsers can open.
+type SealedDoc struct {
+	Revision uint64 `json:"revision"`
+	Sealed   string `json:"sealed"`
+}
+
+type SealedResponse struct {
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+	Replaced  []uint32   `json:"replaced,omitempty"`
+}
+
+type SealedPutRequest struct {
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+}
+
+type SealedPutResponse struct {
+	NamesRevision     uint64 `json:"names_revision,omitempty"`
+	WorkspaceRevision uint64 `json:"workspace_revision,omitempty"`
+}
+
+type SealedConflict struct {
+	Type      string     `json:"type"`
+	Title     string     `json:"title"`
+	Status    int        `json:"status"`
+	Code      string     `json:"code"`
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+	Replaced  []uint32   `json:"replaced,omitempty"`
 }
 
 type MachineNotice struct {
@@ -1368,6 +1481,20 @@ type MachineUpdate struct {
 
 type MachineUpdateArgs struct {
 	Version string `json:"version"`
+}
+
+type LockStart struct {
+	Key      string        `json:"key"`
+	NotAfter uint64        `json:"not_after"`
+	Kind     string        `json:"kind"`
+	Target   Ref           `json:"target"`
+	Args     LockStartArgs `json:"args"`
+}
+
+type LockStartArgs struct {
+	LockID  string `json:"lock_id"`
+	Head    string `json:"head"`
+	Genesis string `json:"genesis"`
 }
 
 type ShareGrant struct {

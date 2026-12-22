@@ -323,7 +323,7 @@ hl_ends() { # ... and its own wait is no longer for it: no place is free for tha
 check "host limit: ... and still gives up after its longest wait, whatever there is to remove" hl_ends
 hl_downs() { # a whole teardown is one place
   hl_reset
-  hl_run a 'docker() { echo "$LEM_HOST_IN $1" >>"$HL_OUT.in"; }; xargs() { cat >/dev/null; }; lem_teardown_project p; echo "$LEM_HOST_IN" >>"$HL_OUT.in"'
+  hl_run a 'lem_ended() { echo "$LEM_HOST_IN $2" >>"$HL_OUT.in"; }; xargs() { cat >/dev/null; }; lem_teardown_project p; echo "$LEM_HOST_IN" >>"$HL_OUT.in"'
   hl_has a && [ "$(sort -u "$HD/a.in" | paste -sd' ')" = "0 1 compose 1 network 1 ps 1 volume" ]
 }
 check "host limit: a project is torn down in one place, given back" hl_downs
@@ -348,7 +348,7 @@ hl_plant "no longest wait" 's/^LEM_HOST_WAIT=1200$/LEM_HOST_WAIT=99999999/' hl_g
 hl_plant "someone else's directory written into" 's/ || \[ ! -O "\$d" \] || \[ ! -w "\$d" \]; then$/; then/' hl_owned
 hl_plant "going on uncounted without a word" 's/^        echo "lem: going on uncounted after .*$//' hl_never_down
 hl_plant "no ip taken for a quick one" 's/^  case "\$rc" in 126 | 127) .*$//' hl_noip
-hl_plant "a wait that sweeps nothing" 's/^      lem_sweep$//' hl_wakes
+hl_plant "a wait that sweeps nothing" 's/^      \[ "\$LEM_CLEANING" = 1 \] || lem_sweep$//' hl_wakes
 hl_plant "a sweep that waits for places" 's/^    \[ -n "\$left" \] \&\& lem_host_try "\$d" || exit 0$/    [ -n "$left" ] || exit 0/' hl_ends
 hl_plant "a place held for one that has ended" 's/^  while \[ -d "\$1" \] \&\& kill -0 "\$2"; do$/  while kill -0 "$2"; do/' hl_unheld
 hl_plant "a note that vanishes ending the telling" 's/ cat -- "\$f" 2>\/dev\/null || true$/ cat -- "$f" 2>\/dev\/null/' hl_vanishes

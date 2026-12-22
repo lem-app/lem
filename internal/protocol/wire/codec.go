@@ -45,7 +45,9 @@ const (
 	// signs. An engine at this version runs no operation in the clear but the control plane's own
 	// share.grant, so a session below it gets clear documents, and only machine.update.
 	VersionSealed = 10
-	MaxVersion    = VersionSealed
+	// What a browser shows a machine with Lock on, and the lock.* messages.
+	VersionLock = 11
+	MaxVersion  = VersionLock
 )
 
 const (
@@ -92,6 +94,7 @@ func init() {
 		{"heartbeat", Heartbeat{}}, {"inventory.snapshot", InventorySnapshot{}}, {"inventory.ack", InventoryAck{}},
 		{"operation.request", OperationRequestMsg{}}, {"operation.result", OperationResult{}},
 		{"secret.request", SecretRequestMsg{}}, {"secret.result", SecretResult{}},
+		{"lock.request", LockRequestMsg{}}, {"lock.result", LockResult{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
 		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
@@ -110,7 +113,7 @@ func init() {
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
 		{"connection.error", BrowserConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"connection.client_error", ConnectionClientError{}},
-		{"operation.result", BrowserOperationResult{}}, {"secret.result", BrowserSecretResult{}}, {"heartbeat", Heartbeat{}},
+		{"operation.result", BrowserOperationResult{}}, {"secret.result", BrowserSecretResult{}}, {"lock.result", BrowserLockResult{}}, {"heartbeat", Heartbeat{}},
 		{"tab.challenge", TabChallenge{}}, {"tab.auth", TabAuth{}}, {"tab.copy", TabCopy{}},
 		{"connection.restart", BrowserConnectionRestart{}}, {"connection.restarting", ConnectionRestarting{}},
 		{"connection.disconnected", ConnectionDisconnected{}},
@@ -131,6 +134,7 @@ func init() {
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
 		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
 		{"secret.create.request", SecretCreateRequest{}}, {"secret.create.response", SecretCreateResponse{}},
+		{"lock.create.request", LockCreateRequest{}}, {"lock.create.response", LockCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
 		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
@@ -140,6 +144,8 @@ func init() {
 		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
 		{"workspace.response", WorkspaceResponse{}}, {"workspace.put.request", WorkspacePutRequest{}},
 		{"workspace.put.response", WorkspacePutResponse{}}, {"workspace.conflict", WorkspaceConflict{}},
+		{"sealed.response", SealedResponse{}}, {"sealed.put.request", SealedPutRequest{}},
+		{"sealed.put.response", SealedPutResponse{}}, {"sealed.conflict", SealedConflict{}},
 		{"share.create.request", ShareCreateRequest{}}, {"share.create.response", ShareCreateResponse{}},
 		{"share.response", ShareResponse{}}, {"share.list.response", ShareListResponse{}},
 		{"shared.list.response", SharedListResponse{}}, {"share.confirm.request", ShareConfirmRequest{}},
@@ -177,7 +183,7 @@ func init() {
 		{"terminal.create", TerminalCreate{}}, {"terminal.stop", TerminalStop{}},
 		{"app.create", AppCreate{}}, {"app.delete", AppDelete{}}, {"app.discover", AppDiscover{}},
 		{"terminal.rename", TerminalRename{}}, {"app.rename", AppRename{}},
-		{"share.grant", ShareGrant{}}, {"machine.update", MachineUpdate{}},
+		{"share.grant", ShareGrant{}}, {"machine.update", MachineUpdate{}}, {"lock.start", LockStart{}},
 	} {
 		reg(ChanOperation, r.name, r.v)
 	}
@@ -348,6 +354,8 @@ func (*ConnectionCreateResponse) UnmarshalJSON([]byte) error   { return ErrUseDe
 func (*OperationCreateRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*OperationCreateResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
 func (*SecretCreateRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*LockCreateRequest) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*LockCreateResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*SecretCreateResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*MachineListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
@@ -360,6 +368,10 @@ func (*WorkspaceResponse) UnmarshalJSON([]byte) error          { return ErrUseDe
 func (*WorkspacePutRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*WorkspacePutResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*WorkspaceConflict) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*SealedResponse) UnmarshalJSON([]byte) error             { return ErrUseDecode }
+func (*SealedPutRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*SealedPutResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*SealedConflict) UnmarshalJSON([]byte) error             { return ErrUseDecode }
 func (*SessionListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
@@ -400,10 +412,15 @@ func (*AppRename) UnmarshalJSON([]byte) error                  { return ErrUseDe
 func (*ShareGrant) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 func (*AppDiscover) UnmarshalJSON([]byte) error                { return ErrUseDecode }
 func (*MachineUpdate) UnmarshalJSON([]byte) error              { return ErrUseDecode }
+func (*LockStart) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 
 const (
 	ICEMid        = "0"
 	ICEMLineIndex = 0
+	// MaxICEPerCID is how many candidates, the empty one that ends them included, each side sends
+	// for a connection, and again from each restart. The control plane passes on no more, so a
+	// sender decides what is left out.
+	MaxICEPerCID = 100
 )
 
 // A sender cannot emit what a receiver would refuse.
@@ -495,6 +512,7 @@ func (d *AppRename) setEnvelope(string)      { d.Kind = "app.rename" }
 func (d *ShareGrant) setEnvelope(string)     { d.Kind = "share.grant" }
 func (d *AppDiscover) setEnvelope(string)    { d.Kind = "app.discover" }
 func (d *MachineUpdate) setEnvelope(string)  { d.Kind = "machine.update" }
+func (d *LockStart) setEnvelope(string)      { d.Kind = "lock.start" }
 
 // Title and status are fixed by code, so an unknown resource and a forbidden one
 // get identical bytes.
@@ -534,6 +552,7 @@ func init() {
 		{"invitation_mismatch", "Invitation for someone else", 403},
 		{"limit_reached", "Limit reached", 429},
 		{"engine_outdated", "Engine update needed", 409},
+		{"machine_locked", "Lock is on", 409},
 		// Distinct from the uniform not_found so the shell clears its partition only for
 		// a key truly unknown.
 		{"unknown_key", "Unknown key", 404},

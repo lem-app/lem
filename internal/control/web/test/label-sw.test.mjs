@@ -22,21 +22,24 @@ class UnrefChannel extends MessageChannel {
 }
 after(() => { for (const c of channels) { c.port1.close(); c.port2.close(); } });
 
-function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = { setTimeout, clearTimeout } } = {}) {
+function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = { setTimeout, clearTimeout }, store = new Map() } = {}) {
     const listeners = {};
-    const store = new Map();
     const key = (k) => (typeof k === 'string' ? k : k.url);
+    // Set to a promise, it holds back every cache opened from then on, as a busy disk does.
+    const disk = { held: null };
     const caches = {
         open: async (n) => {
+            await disk.held;
             if (!store.has(n)) store.set(n, new Map());
             const m = store.get(n);
             return { match: async (k) => m.get(key(k))?.clone(), put: async (k, r) => { m.set(key(k), r); } };
         },
+        match: async (k, { cacheName }) => store.get(cacheName)?.get(key(k))?.clone(),
         keys: async () => [...store.keys()],
         delete: async (n) => store.delete(n),
     };
     const windows = [];
-    const calls = { unregister: 0, claim: 0 };
+    const calls = { unregister: 0, claim: 0, fetched: [] };
     const self = {
         addEventListener: (t, fn) => { listeners[t] = fn; },
         location: new URL(`${origin}/__bitbang__/label-sw.js`),
@@ -52,11 +55,11 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = {
         self, caches, importScripts() {}, console, URL, Response, Headers, Request, crypto, TextEncoder, TextDecoder,
         ReadableStream, DecompressionStream, MessageChannel: UnrefChannel, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, btoa,
         BroadcastChannel: class { postMessage() {} close() {} },
-        fetch: async () => new Response('from the network'),
+        fetch: async (...a) => { calls.fetched.push(a); return new Response('from the network'); },
     });
     vm.runInContext('const UPLOAD_CREDIT = 1 << 20;', ctx);
     vm.runInContext(ownTab === null ? SRC : SRC.replaceAll('__LEM_OWN_TAB__', ownTab).replaceAll('__LEM_ORIGIN_SUFFIX__', 'u.lem.test'), ctx);
-    return { listeners, windows, calls, store, get: (expr) => vm.runInContext(expr, ctx) };
+    return { listeners, windows, calls, store, disk, get: (expr) => vm.runInContext(expr, ctx) };
 }
 
 function fetchEvent({ path, mode = 'navigate', destination = 'iframe', method = 'GET', referrer = '', clientId = '' }) {
@@ -179,16 +182,87 @@ test("a frame's late answer, from before a page of its came, takes nothing from 
     t1.words++;
     t1.tell('doc-1b');
     late.port.postMessage({ connected: true, nth: late.nth, documents: late.documents });
-    await new Promise((r) => setTimeout(r, 20));
     t1.carried.length = 0;
     await ask(w, { path: '/d1b', clientId: 'doc-1b' });
     assert.deepEqual([t1.carried, t2.carried], [['/d1b'], []]);
+});
+
+test('a word with no number replaces a numbered one, and a number that is no safe integer is none', async () => {
+    const w = load();
+    const [t1] = twoTabs(w);
+    const say = (o) => w.listeners.message({ data: { type: 'documents', ...o }, source: { id: 'conn-1' } });
+    const kept = () => [...w.get(`documents.get('conn-1').ids`)];
+    say({ documents: ['from-before-an-update'] });
+    assert.deepEqual(kept(), ['from-before-an-update']);
+    for (const nth of [Infinity, Number.MAX_VALUE, 2 ** 53, 1.5, NaN, '9', null]) {
+        say({ nth, documents: ['odd'] });
+        t1.tell('doc-1b');
+        assert.deepEqual(kept(), ['doc-1b'], `a word numbered ${nth} outlasted the frame's next`);
+    }
 });
 
 test('a worker that started again learns the documents from the answers to its question', async () => {
     const w = load();
     const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
     t1.documents = ['doc-1'];
+    await ask(w, { path: '/d1', clientId: 'doc-1' });
+    assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
+});
+
+test('a worker that started again sends a busy tab its own requests, not the tab that answers', async () => {
+    const before = load();
+    const [t1, t2] = twoTabs(before);
+    await settle();
+    const w = load({ store: before.store });
+    w.windows.push(...before.windows);
+    t1.silent = true;
+    t1.focused = false;
+    await ask(w, { path: '/d1', clientId: 'doc-1' });
+    assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
+});
+
+const LIST = '/__bitbang__/documents';
+const listed = async (store) => JSON.parse(await store.get('bitbang-cookies')?.get(LIST)?.clone().text() ?? 'null');
+
+test('the kept list of documents drops a frame that is gone, before any tab is chosen by it', async () => {
+    const before = load();
+    const [t1, t2] = twoTabs(before);
+    await settle();
+    assert.deepEqual(await listed(before.store), { 'conn-1': ['doc-1', 'doc-1-nested'], 'conn-2': ['doc-2'] });
+    const w = load({ store: before.store });
+    const t3 = tabFrame(w, 'conn-3');
+    w.windows.push(t1);
+    t1.silent = true;
+    t3.documents = ['doc-2'];
+    await ask(w, { path: '/d2', clientId: 'doc-2' });
+    await settle();
+    assert.deepEqual([t1.carried, t2.carried, t3.carried], [[], [], ['/d2']]);
+    assert.deepEqual(await listed(before.store), { 'conn-1': ['doc-1', 'doc-1-nested'], 'conn-3': ['doc-2'] });
+    // No frame's own list changes here.
+    w.windows.splice(w.windows.indexOf(t3), 1);
+    await ask(w, { path: '/d1', clientId: 'doc-1' });
+    await settle();
+    assert.deepEqual(await listed(before.store), { 'conn-1': ['doc-1', 'doc-1-nested'] });
+});
+
+test('a kept list that is not one is none, and what is kept gives way to the frame', async () => {
+    const id = 'x'.repeat(101);
+    const crowd = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`gone-${i}`, []]));
+    for (const kept of ['', '[]', '7', 'null', '{', ...[
+        { 'conn-2': 'doc-1' }, { 'conn-2': { ids: ['doc-1'] } }, { 'conn-2': ['doc-1', 7] }, { 'conn-2': ['doc-1', id] },
+        { 'conn-2': ['doc-1', ...Array(500).fill('d')] }, { ...crowd, 'conn-2': ['doc-1'] },
+    ].map((o) => JSON.stringify(o))]) {
+        const w = load({ store: new Map([['bitbang-cookies', new Map([[LIST, new Response(kept)]])]]) });
+        await settle();
+        assert.equal(w.get(`documents.has('conn-2')`), false, kept.slice(0, 80));
+    }
+    // Well formed and false: the frame answers for itself.
+    const w = load({ store: new Map([['bitbang-cookies', new Map([[LIST, new Response('{"conn-2":["doc-1"]}')]])]]) });
+    const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
+    t1.documents = ['doc-1'];
+    t2.documents = ['doc-2'];
+    await settle();
+    assert.equal(w.get(`documents.has('conn-2')`), true);
     await ask(w, { path: '/d1', clientId: 'doc-1' });
     assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
 });
@@ -286,11 +360,26 @@ test('Lem pages and runtime are never answered by the worker, navigations includ
     for (const e of [
         fetchEvent({ path: '/__bb/start' }), fetchEvent({ path: '/__bb/clear' }),
         fetchEvent({ path: '/__bitbang__/app-frame.js', mode: 'cors', destination: 'script' }),
-        fetchEvent({ path: '/anything', destination: 'document' }),
+        fetchEvent({ path: '/__bb/start', destination: 'document' }),
     ]) {
         w.listeners.fetch(e);
         assert.equal(e.responded, null, e.request.url);
     }
+});
+
+test('an app address opened at top level is answered from one fixed path, and neither the network nor the app is told it', async () => {
+    const w = load();
+    const asked = connectionFrame(w, { headers: { 'content-type': 'text/html' } });
+    const e = fetchEvent({ path: '/canary-path?canary=query', destination: 'document' });
+    w.listeners.fetch(e);
+    assert.equal(await (await e.responded).text(), 'from the network');
+    const post = fetchEvent({ path: '/canary-path', destination: 'document', method: 'POST' });
+    w.listeners.fetch(post);
+    const refused = await post.responded;
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
+    assert.deepEqual(w.calls.fetched.map(([to, o]) => [to, o?.referrerPolicy]), [['/__bb/open', 'no-referrer']]);
+    assert.deepEqual(asked, []);
 });
 
 test('an unattributed navigation keeps none of the Set-Cookie it gets; an attributed one does', async () => {
@@ -427,12 +516,115 @@ test('a document served with CSP sandbox (no allow-same-origin) is never a refer
 test('wipe drops the jar and the worker stops answering', async () => {
     const w = load();
     w.get(`cookieJar.set(JAR_KEY, [{ name: 'sid', value: 'x', path: '/', expires: null, httpOnly: true }])`);
+    // Still waiting for the jar to be read when the wipe comes.
+    w.listeners.message({ data: { type: 'cookie_write', value: 'late=1; Path=/' }, waitUntil() {} });
     w.listeners.message({ data: { type: 'wipe' }, ports: [], waitUntil() {} });
     await settle();
     assert.equal(w.get('cookieJar.size'), 0);
     const e = fetchEvent({ path: '/x', mode: 'cors', destination: '' });
     w.listeners.fetch(e);
     assert.equal((await e.responded).status, 503, 'a wiped worker answered');
+});
+
+// A sign-out reads the origin back empty right after the wipe: a cookie written later would stay in
+// the browser unseen.
+const wipe = (w) => {
+    const ch = new UnrefChannel();
+    let answered = false;
+    ch.port1.onmessage = () => { answered = true; };
+    w.listeners.message({ data: { type: 'wipe' }, ports: [ch.port2], waitUntil() {} });
+    return () => answered;
+};
+
+test('a wipe answers once a cookie being written has landed, and leaves nothing of it', async () => {
+    const w = load();
+    await settle();
+    let land;
+    w.disk.held = new Promise((r) => { land = r; });
+    w.listeners.message({ data: { type: 'cookie_write', value: 'sid=1; Path=/' }, waitUntil() {} });
+    await settle();
+    const answered = wipe(w);
+    await settle();
+    assert.equal(answered(), false, 'the wipe answered with a write under way');
+    land();
+    await settle();
+    assert.equal(answered(), true);
+    assert.deepEqual([...w.store.keys()], []);
+});
+
+// The worker reads the jar as it starts, and a wipe can be what starts it.
+const JAR = '/__bitbang__/cookie-jar';
+const keptJar = () => new Map([['bitbang-cookies', new Map([[JAR, new Response(JSON.stringify({
+    device: [{ name: 'sid', value: 'old', path: '/', expires: null, httpOnly: true }],
+}))]])]]);
+
+test('a wipe that comes while the jar is read leaves no cookie in memory', async () => {
+    const read = load({ store: keptJar() });
+    await settle();
+    assert.equal(read.get('cookieJar.size'), 1, 'the jar was not read at all');
+    const w = load({ store: keptJar() });
+    wipe(w);
+    await settle();
+    assert.equal(w.get('cookieJar.size'), 0);
+});
+
+test('a request begun just before a wipe that comes while the jar is read carries no cookie after it', async () => {
+    const w = load({ store: keptJar() });
+    const asked = connectionFrame(w, { headers: {} });
+    const e = fetchEvent({ path: '/x', mode: 'cors', destination: '', clientId: 'p' });
+    w.listeners.fetch(e);
+    wipe(w);
+    await e.responded;
+    assert.deepEqual(asked.map((a) => a.headers.cookie), [undefined]);
+});
+
+test('every write to Cache Storage goes through the one place a wipe closes', () => {
+    assert.equal(SRC.split('caches.open(').length - 1, 1);
+    assert.equal(SRC.split('.put(').length - 1, 1);
+});
+
+test("a wipe leaves nothing of the kept list of documents, in what a sign-out reads back", async () => {
+    const w = load();
+    const [t1] = twoTabs(w);
+    await settle();
+    assert.ok(await listed(w.store), 'no list was kept');
+    let land;
+    w.disk.held = new Promise((r) => { land = r; });
+    t1.tell('doc-1b');
+    await settle();
+    const answered = wipe(w);
+    land();
+    await settle();
+    assert.equal(answered(), true);
+    t1.tell('doc-1c');
+    await settle();
+    assert.deepEqual([...w.store.keys()], []);
+});
+
+test("an app's answer that sets a cookie after the wipe writes nothing", async () => {
+    const w = load();
+    page(w, '/');
+    let port;
+    w.windows.push({
+        id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+        postMessage(msg, ports) {
+            if (msg.type === 'connection_state') ports[0].postMessage({ connected: true });
+            else if (msg.type === 'proxy_request') port = ports[0];
+        },
+    });
+    const e = fetchEvent({ path: '/login', mode: 'cors', destination: '', clientId: 'page-/' });
+    w.listeners.fetch(e);
+    await settle();
+    const answered = wipe(w);
+    await settle();
+    assert.equal(answered(), true);
+    port.postMessage({ type: 'proxy_headers', status: 200, upstream: 'http://127.0.0.1:8080', headers: { 'set-cookie': 'sid=1; Path=/' } });
+    port.postMessage({ type: 'proxy_end' });
+    const got = (await e.responded).headers;
+    await settle();
+    assert.deepEqual([...w.store.keys()], []);
+    assert.equal(w.get('cookieJar.size'), 0, 'the wiped worker keeps the cookie in memory');
+    assert.deepEqual([got.get('set-cookie'), got.get('x-bb-set-cookie')], [null, null], 'the page was given the cookie');
 });
 
 test('activation at any scope but / unregisters; claim claims', async () => {

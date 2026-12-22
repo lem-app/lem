@@ -14,6 +14,7 @@
 import { ResourceFrame, selectedPath } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
+import { isIos, mountDictation } from './dictation.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { appHashError, appPathError, sanitizeText } from './lem-wire.js';
 
@@ -802,7 +803,7 @@ export function byteSize(n) {
     return n < 1024 ? `${n} bytes` : sizeText(n);
 }
 
-// HTML and SVG are text here: no picture is drawn, so neither is anything else.
+// Pictures not drawn. HTML and SVG are text, and SVG is also drawn, as a picture alone.
 const PICTURE_EXT = /\.(?:png|jpe?g|gif|webp|bmp|ico|avif|heic|heif|tiff?)$/i;
 
 // What the viewer shows of a file: its lines around line, or a line that says what it is.
@@ -821,8 +822,10 @@ export function viewOf(path, size, bytes, line = 0) {
     return { kind: 'text', ...shownLines(text, line) };
 }
 
-// Files with a second view: Markdown drawn as a document, CSV and TSV as a table, JSON indented.
+// Files with a second view: Markdown drawn as a document, SVG as a picture, CSV and TSV as a
+// table, JSON indented.
 const MARKDOWN_EXT = /\.(?:md|markdown)$/i;
+const SVG_EXT = /\.svg$/i;
 const TABLE_EXT = /\.[ct]sv$/i;
 const JSON_EXT = /\.json$/i;
 
@@ -3267,6 +3270,34 @@ function terminal(frame, trip, early) {
         held: () => document.activeElement === findInput,
     });
 
+    // Whether what is typed now is sent: not without a stream, nor where a key would only bring the
+    // live screen back.
+    const typingGoes = () => stream !== null && stream.opened && !viewMode && !holdsKeys() && !swallowing()
+        && (!stream.snapshot || parseWatch.ok) && !(hist?.state === 'open' && stale());
+    let dictated = false;
+    const dictation = !isIos(navigator) ? null : mountDictation({
+        term, el, takes: keyBarAllowed, ready: typingGoes, armed: keybar.armed,
+        type: ({ text, paste }) => {
+            dictated = true;
+            try {
+                if (paste) term.paste(text);
+                else term.input(text);
+            } finally {
+                dictated = false;
+            }
+        },
+        // The words show at the cursor, so on the live screen.
+        started: () => closeHistory(false),
+        cell: () => {
+            const grid = gridEl();
+            return { width: (grid?.clientWidth ?? 0) / term.cols, height: (grid?.clientHeight ?? 0) / term.rows };
+        },
+    });
+    // A session that ended takes no more: the next one here is another shell.
+    const dictationOver = () => {
+        if (dictation?.drop()) say('The session ended before the dictated words were typed.');
+    };
+
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     window.addEventListener('keydown', (e) => {
         if (searcher === null || !findKey(e, mac) || viewerOpen() || filesKeys() || agentKeys() || askKeys()) return;
@@ -3402,6 +3433,7 @@ function terminal(frame, trip, early) {
             // A frame is output: an open history view says so, or goes live at its bottom.
             output: () => {
                 if (hist !== null) newOutput();
+                dictation?.place();
             },
             title: (t) => tellTitle(titleText(t)),
             status: (st) => tellStatus(st === '' ? 'none' : programStatus(st) ?? 'none'),
@@ -3460,7 +3492,8 @@ function terminal(frame, trip, early) {
         if (viewMode) return;
         if (answer()) return;
         if (swallowed(data)) return;
-        data = keybar.typed(data);
+        // Ctrl or Alt on the bar is for the next key, not for words dictated before it.
+        if (!dictated) data = keybar.typed(data);
         closeHistory(false);
         live();
         send(TAG_STDIN, new TextEncoder().encode(data));
@@ -3735,12 +3768,13 @@ function terminal(frame, trip, early) {
         viewerBody.replaceChildren(p);
     };
     const count = (n) => n.toLocaleString('en-US');
-    // What of the file is shown, under it, where that is not all.
-    const sayPart = (text) => {
+    // What of the file is shown, where that is not all: under it, or first.
+    const sayPart = (text, first = false) => {
         const part = document.createElement('p');
         part.className = 'lem-viewer-plain lem-viewer-part';
         part.textContent = text;
-        viewerBody.append(part);
+        if (first) viewerBody.prepend(part);
+        else viewerBody.append(part);
     };
     const showLines = ({ lines, first, total }, line) => {
         const code = document.createElement('div');
@@ -3817,6 +3851,26 @@ function terminal(frame, trip, early) {
         viewerBody.replaceChildren(md.el);
         if (md.cut) sayPart('Showing the start of the file');
     };
+    // Only ever an <img>, in which the browser runs no script, follows no link and fetches nothing
+    // the file names; as markup it would be part of this page. Opened as a page by the address of
+    // its bytes, it would run as one of this origin: the address ends before the picture is on the
+    // page, so there is never one to open.
+    const showSvg = (text, name) => {
+        plain('Opening\u2026');
+        const waiting = viewerBody.firstChild;
+        const img = document.createElement('img');
+        img.className = 'lem-viewer-picture';
+        img.alt = name;
+        // The encoding it was read in, whatever the file says its own is.
+        const url = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml;charset=utf-8' }));
+        const done = (show) => {
+            URL.revokeObjectURL(url);
+            if (waiting.isConnected) show();
+        };
+        img.addEventListener('load', () => done(() => viewerBody.replaceChildren(img)));
+        img.addEventListener('error', () => done(() => plain('This picture cannot be drawn')));
+        img.src = url;
+    };
     // The first row stays in view as the column names.
     const showTable = ({ rows, more, wide }) => {
         const table = document.createElement('table');
@@ -3864,6 +3918,7 @@ function terminal(frame, trip, early) {
         r.done.then(async (v) => {
             const bytes = v.body === null ? null : new Uint8Array(await v.body.arrayBuffer());
             // Asked for with the first document, not with every terminal. Without it, the source.
+            const svg = SVG_EXT.test(v.path) && bytes !== null ? await import('./svg.js').catch(() => null) : null;
             const md = MARKDOWN_EXT.test(v.path) && bytes !== null ? await import('./markdown.js').catch(() => null) : null;
             if (viewing !== r) return;
             viewing = null;
@@ -3877,12 +3932,16 @@ function terminal(frame, trip, early) {
             const text = new TextDecoder().decode(bytes);
             const pretty = JSON_EXT.test(v.path) ? prettyJson(text) : null;
             const table = TABLE_EXT.test(v.path) ? parseTable(text, /\.tsv$/i.test(v.path)) : null;
+            // The copy svg.js made of the file, never the file: what is drawn is what was judged.
+            const picture = svg?.judge(text).text ?? null;
             let rendered = null;
             if (md !== null) rendered = () => showMarkdown(md.markdown, text);
+            else if (picture !== null) rendered = () => showSvg(picture, downloadName(v.path));
             else if (table !== null) rendered = () => showTable(table);
             else if (pretty !== null) rendered = () => showLines(shownLines(pretty), 0);
             if (rendered === null) {
                 source();
+                if (svg !== null && !(link.line > 0)) sayPart('Not drawn: only simple SVG pictures are', true);
                 return;
             }
             viewerViews = { source, rendered };
@@ -6067,6 +6126,7 @@ function terminal(frame, trip, early) {
             snapshotEnd(false);
             stream = null;
             ended('\r\n[session ended]\r\n');
+            dictationOver();
         }
     };
     // A later connection may be offered the other mode, so each undoes the other.
@@ -6266,7 +6326,10 @@ function terminal(frame, trip, early) {
             followed = null;
             document.body.classList.remove('lem-follow');
             setView(sessionMode(session) === 'view');
-            if (viewMode) agentView?.close();
+            if (viewMode) {
+                agentView?.close();
+                dictation?.drop();
+            }
             const swsp = session.swsp;
             const id = swsp.newStreamId();
             // A stream replaced with a snapshot half drawn would leave the grid hidden, whatever
@@ -6407,6 +6470,7 @@ function terminal(frame, trip, early) {
                 snapshotEnd(false);
                 stream = null;
                 ended('\r\n[session ended]\r\n');
+                dictationOver();
             }
         },
         onSessionEnd() {

@@ -148,19 +148,21 @@ fi
 boxes=()
 cleanup() {
   local rc=$? i
+  trap '' INT TERM HUP
   set +e
   for i in "${!boxes[@]}"; do
-    docker cp "${boxes[$i]}:/rt/tests/results/." "$OUT/box-$((i + 1))" >/dev/null 2>&1
+    lem_ended 60 cp "${boxes[$i]}:/rt/tests/results/." "$OUT/box-$((i + 1))" >/dev/null 2>&1
+    # The others would not be answered either.
+    [ "$?" != 137 ] || break
   done
-  for i in "${!boxes[@]}"; do docker rm -f "${boxes[$i]}" >/dev/null 2>&1; done
-  # A run stopped before it made all its boxes.
-  docker ps -aq --filter "name=^$NAME-" | xargs -r docker rm -f >/dev/null 2>&1
-  docker network rm "$NAME" >/dev/null 2>&1
+  # By name too: one that was being made as the run was stopped.
+  # shellcheck disable=SC2046 # ids
+  lem_clean "${boxes[@]}" $(lem_ended 30 ps -aq --filter "name=^$NAME-") -- "$NAME"
   jobs -p | xargs -r kill 2>/dev/null
   exit "$rc"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 say "$total test(s) in $shards box(es), $project (output: $OUT)"
 # The first box's cores before the network, so that a run with nothing up
@@ -175,7 +177,7 @@ for i in $(seq 1 "$shards"); do
   boxes+=("$b")
   shard=()
   [ "$shards" -gt 1 ] && shard=(--fully-parallel "--shard=$i/$shards")
-  docker run --detach --name "$b" "${LABELS[@]}" --network "$NAME" --init --shm-size 1g \
+  docker run --detach --name "$b" "${LABELS[@]}" --network "$NAME" --init --shm-size 1g --ulimit core=0 \
     --security-opt no-new-privileges "${envs[@]}" "$IMAGE_ID" \
     sh /usr/local/bin/box-entry.sh "${pw[@]}" "${shard[@]}" >/dev/null
   docker logs --follow "$b" >"$OUT/box-$i.log" 2>&1 &

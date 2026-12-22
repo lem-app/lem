@@ -72,7 +72,6 @@ func TestEnrollingLinkVectors(t *testing.T) {
 	}
 	keys := unhex(t, v.Keys)
 	mk := MachineKeys{Pub: [32]byte(keys[:32])}
-	var want LinkEnrol
 	var e struct {
 		MachineID  string `json:"machine_id"`
 		KeyVersion uint32 `json:"key_version"`
@@ -82,7 +81,7 @@ func TestEnrollingLinkVectors(t *testing.T) {
 	if err := json.Unmarshal([]byte(v.Enrol), &e); err != nil {
 		t.Fatal(err)
 	}
-	want = LinkEnrol(e)
+	want := LinkEnrol{MachineID: e.MachineID, KeyVersion: e.KeyVersion, Owner: e.Owner, Tenant: e.Tenant}
 	for name, c := range map[string]struct {
 		k, other LinkSecret
 		v        linkCeremony
@@ -230,6 +229,37 @@ func TestLinkNamesRefuseFormatCharacters(t *testing.T) {
 	for _, name := range []string{"Büro-Rechner", "box", strings.Repeat("a", MaxLinkName)} {
 		if !validLinkName(name) {
 			t.Errorf("%q refused", name)
+		}
+	}
+}
+
+func TestLinkReplyNamesALock(t *testing.T) {
+	k, err := NewLinkSecret([16]byte{1}, [16]byte{2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := MachineKeys{Pub: [32]byte(ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey))}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := LinkLock{ID: [32]byte{3}, Head: [32]byte{4}}
+	r, err := k.EnrolReply(keys, "Firefox", LinkEnrol{MachineID: "m_1", KeyVersion: 1, Owner: "u_1", Tenant: "t_1", Lock: &want})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in, err := k.OpenReply(keys, r); err != nil || in.Enrol.Lock == nil || *in.Enrol.Lock != want {
+		t.Errorf("%+v %v", in, err)
+	}
+	id := EncodeBase64URL(want.ID[:])
+	for _, bad := range []string{`null`, `{}`, `{"lock_id":"` + id + `"}`, `{"lock_id":"` + id + `","head":"AA"}`,
+		`{"lock_id":"` + id + `","head":"` + id + `","off":true}`, `"` + id + `"`} {
+		pt := []byte(`{"name":"Firefox","enrol":{"machine_id":"m_1","key_version":1,"owner":"u_1","tenant":"t_1","lock":` + bad + `}}`)
+		sealed, err := k.seal(linkInitiator, make([]byte, linkNonceLen), pt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if in, err := k.OpenReply(keys, LinkReply{MAC: k.initiatorMAC(keys, sealed), Sealed: sealed}); err == nil {
+			t.Errorf("a lock of %s: %+v", bad, in.Enrol)
 		}
 	}
 }

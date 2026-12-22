@@ -44,6 +44,7 @@ func serving(t *testing.T) *cptest.Harness {
 		"label-sw.js":                     "// worker",
 		"app-frame.js":                    "// app frame",
 		"term.js":                         "// terminal",
+		"dictation.js":                    "// dictation",
 		"keybar.js":                       "// key bar",
 		"agent-box.js":                    "// message box",
 		"agent-decide.js":                 "// what the agent asks",
@@ -231,8 +232,19 @@ func TestHeadersPerRole(t *testing.T) {
 		t.Errorf("start page: %d %v", start.status, start.h)
 	}
 	tm := get(t, h, term, "/__bb/term", iframe)
-	if tm.status != 200 || tm.h.Get("Content-Security-Policy") != "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+cptest.Origin {
+	if tm.status != 200 || tm.h.Get("Content-Security-Policy") != "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors "+cptest.Origin {
 		t.Errorf("term page: %d %v", tm.status, tm.h)
+	}
+	// Pictures: only what the page makes itself. An address, or data:, would let what is in a file
+	// or a terminal load one.
+	var pictures []string
+	for _, d := range strings.Split(tm.h.Get("Content-Security-Policy"), ";") {
+		if f := strings.Fields(d); len(f) > 0 && f[0] == "img-src" {
+			pictures = append(pictures, strings.Join(f[1:], " "))
+		}
+	}
+	if len(pictures) != 1 || pictures[0] != "blob:" {
+		t.Errorf("the terminal page's img-src is %q, not blob: alone", pictures)
 	}
 	cl := get(t, h, app, "/__bb/clear", iframe)
 	if cl.status != 200 || cl.h.Get("Content-Security-Policy") != "script-src 'self'; frame-ancestors "+cptest.Origin {
@@ -325,7 +337,7 @@ func TestLabelHostRules(t *testing.T) {
 	refused("a runtime file on no role's list", get(t, h, app, "/__bitbang__/sw.js", nil))
 	refused("another runtime file as a worker", get(t, h, app, "/__bitbang__/connection.js", http.Header{"Service-Worker": {"script"}}))
 	for host, files := range map[string][]string{
-		term: {"term.js", "keybar.js", "agent-box.js", "connection.js", "lem-frame.js", "vendor/xterm-6.0.0/lib/xterm.js", "vendor/addon-webgl-0.19.0/lib/addon-webgl.js",
+		term: {"term.js", "dictation.js", "keybar.js", "agent-box.js", "connection.js", "lem-frame.js", "vendor/xterm-6.0.0/lib/xterm.js", "vendor/addon-webgl-0.19.0/lib/addon-webgl.js",
 			"vendor/addon-search-0.16.0/lib/addon-search.js", "vendor/addon-web-links-0.12.0/lib/addon-web-links.js",
 			"vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js"},
 		app: {"app-frame.js", "connection.js", "ws-shim.js", "device-shim.js", "runtime-common.js"},
@@ -391,7 +403,7 @@ func TestOwnTabFrameAncestors(t *testing.T) {
 		{"a", app, "/__bb/start", "script-src 'self'; frame-src 'self'; frame-ancestors "},
 		{"a", app, "/inbox", "script-src 'self'; frame-src 'self'; frame-ancestors "},
 		{"a", app, "/__bb/clear", "script-src 'self'; frame-ancestors "},
-		{"r", term, "/__bb/term", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "},
+		{"r", term, "/__bb/term", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors "},
 	}
 	serveAt := func(ownTab bool, port int) *serve.Server {
 		s, err := serve.New(serve.Options{PublicOrigin: cptest.Origin, Suffix: cptest.Suffix, Port: port, RuntimeDir: rt, OwnTab: ownTab})
@@ -575,6 +587,24 @@ func TestTheTerminalPageNamesEveryFileUnderItsHash(t *testing.T) {
 	for _, n := range names {
 		if !strings.HasPrefix(n[1], "/__bitbang__/b/__BB_FILES__/") {
 			t.Errorf("%s is named outside the hashed path", n[1])
+		}
+	}
+}
+
+// The policy of the page that hands on names one inline script; a page it does not cover whole is a
+// broken build, found at the start and not by the browser.
+func TestRefusesAnOpenPageOfAnotherShape(t *testing.T) {
+	for name, body := range map[string]string{
+		"no script":      "<p>x</p>",
+		"two scripts":    "<script>a()</script><script>b()</script>",
+		"a script's src": `<script>a()</script><script src="/x.js"></script>`,
+	} {
+		rt := t.TempDir()
+		if err := os.WriteFile(filepath.Join(rt, "label-open.html"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := serve.New(serve.Options{PublicOrigin: cptest.Origin, Suffix: cptest.Suffix, RuntimeDir: rt, OwnTab: true}); err == nil {
+			t.Errorf("%s: started", name)
 		}
 	}
 }

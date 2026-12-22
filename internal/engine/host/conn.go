@@ -21,8 +21,11 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/transport/v5"
+	"github.com/pion/transport/v5/stdnet"
 	"github.com/pion/webrtc/v4"
 
+	"github.com/lem-app/lem/internal/engine/gate"
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/protocol"
@@ -30,8 +33,12 @@ import (
 )
 
 const (
-	maxICEPerConn = 100
-	maxConns      = 64
+	maxICEPerConn = wire.MaxICEPerCID
+	// Host candidates come first, one for every address of the machine, which with many container
+	// networks is more than may be sent. They leave this many places, far more than the servers
+	// give, for the reflexive and relayed ones, which are what reaches the machine from elsewhere.
+	otherICEPlaces = 20
+	maxConns       = 64
 
 	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
 	// win. A direct pair that works is valid within a few round trips of the browser's
@@ -58,6 +65,8 @@ const (
 type closeReason struct {
 	wire  string
 	audit protocol.Reason
+	// Set when Lock ended it.
+	lock gate.Code
 }
 
 var (
@@ -109,6 +118,12 @@ type hostConn struct {
 	pcUse sync.Mutex
 
 	asGuest bool
+
+	// What the gate let the browser in on, once it did, and whether the browser reads a lock_code.
+	admission   gate.Admission
+	admitted    bool
+	readsLock   bool
+	stopRecheck func() bool
 
 	tier      int
 	relayWait chan bool
@@ -311,6 +326,15 @@ func (hc *hostConn) ended() error {
 func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.ICEServer) (*webrtc.PeerConnection, error) {
 	a := hc.a
 	se := webrtc.SettingEngine{}
+	// A relayed connection offers no address of this machine, so it does not wait for them.
+	var ifs []*transport.Interface
+	if !hc.relay {
+		var err error
+		if ifs, err = a.addresses.get(hc.lease.Done(), hc.done); err != nil {
+			return nil, err
+		}
+	}
+	se.SetNet(listedNet{Net: &stdnet.Net{}, ifs: ifs})
 	if hc.relay {
 		se.SetRelayAcceptanceMinWait(0)
 	} else {
@@ -508,6 +532,14 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 		hc.close(closeLease)
 		return
 	}
+	// A restart keeps both certificates, so it is the browser let in before.
+	if !restart {
+		if err := hc.judge(m.Lock); err != nil {
+			a.logf("connection %s: answer refused: %v", m.CID, err)
+			hc.close(lockClose(err))
+			return
+		}
+	}
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: m.SDP}); err != nil {
 		a.logf("connection %s: remote description: %v", m.CID, err)
 		hc.close(closeFailed)
@@ -675,8 +707,19 @@ func (hc *hostConn) onLocalCandidate(pc *webrtc.PeerConnection, c *webrtc.ICECan
 		}
 	}
 	hc.mu.Lock()
-	hc.iceOut++
-	over := hc.iceOut > maxICEPerConn
+	// The last place is for the end of the candidates.
+	places := maxICEPerConn
+	switch {
+	case c == nil:
+	case c.Typ == webrtc.ICECandidateTypeHost:
+		places -= otherICEPlaces
+	default:
+		places--
+	}
+	over := hc.iceOut >= places
+	if !over {
+		hc.iceOut++
+	}
 	hold := !hc.offerSent
 	if hold && !over {
 		hc.localICE = append(hc.localICE, cand)
@@ -709,6 +752,11 @@ func (hc *hostConn) checkCertificate() {
 		g, ok := hc.lease.Grant()
 		if !ok {
 			hc.close(closeLease)
+			return
+		}
+		// The lock may have changed during the handshake, and a connection nobody judged has
+		// nothing to hold on to.
+		if hc.recheck(); hc.ended() != nil {
 			return
 		}
 		hc.mu.Lock()
@@ -813,11 +861,18 @@ func (hc *hostConn) close(r closeReason) {
 	}
 	hc.closed = true
 	s, pc, est, res, gk := hc.sess, hc.pc, hc.established, hc.resourceID, hc.guestKeys
+	stopRecheck, code := hc.stopRecheck, ""
+	if hc.readsLock {
+		code = string(r.lock)
+	}
 	if hc.done != nil {
 		close(hc.done)
 	}
 	hc.mu.Unlock()
 	hc.closeRetired(nil)
+	if stopRecheck != nil {
+		stopRecheck()
+	}
 
 	hc.lease.Close()
 	if s != nil {
@@ -848,9 +903,9 @@ func (hc *hostConn) close(r closeReason) {
 	}
 	a.mu.Unlock()
 	if est {
-		a.sendClosed(&wire.ConnectionClosed{Envelope: env(), CID: hc.cid, Reason: r.wire})
+		a.sendClosed(&wire.ConnectionClosed{Envelope: env(), CID: hc.cid, Reason: r.wire, Lock: code})
 	} else {
-		a.sendConnError(hc.cid, r.audit)
+		a.send(&wire.EngineConnectionError{Envelope: env(), CID: hc.cid, Code: "rejected", Reason: string(r.audit), Lock: code})
 	}
 }
 

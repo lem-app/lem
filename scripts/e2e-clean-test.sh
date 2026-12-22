@@ -53,13 +53,15 @@ EOF
 chmod +x "$shim/docker"
 
 cleanup() {
-  docker rm -f "$fake-c" "$other-c" >/dev/null 2>&1
-  docker volume rm "$rtfake-v" >/dev/null 2>&1
+  trap '' INT TERM HUP
+  lem_clean "$fake-c" "$other-c"
+  lem_ended 30 volume rm "$rtfake-v" >/dev/null 2>&1
   [ -n "${build:-}" ] && kill "$build" 2>/dev/null
   # No recursive delete: the one file, then the empty directory.
   rm -f "$shim/docker" && rmdir "$shim"
 }
 trap cleanup EXIT
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 # 1. Another checkout's live topology.
 docker run -d --name "$fake-c" --label "com.docker.compose.project=$fake" --entrypoint sleep "$image" 300 >/dev/null

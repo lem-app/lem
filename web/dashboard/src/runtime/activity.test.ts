@@ -145,6 +145,15 @@ describe('ActivityStore', () => {
     expect(s.unseenCount).toBe(3);
   });
 
+  it("an invitation without the machine's name says whose it is", () => {
+    const { a } = store();
+    const invited = (n: number, owner_name: string) =>
+      shareN(n, { state: 'invited', owner_name, machine_alias: undefined, created_at: T0 - n });
+    const value = [invited(1, 'James'), invited(2, 'Unnamed account')];
+    a.setSharing(sharing({ shared: { state: 'ok', value } }));
+    expect(a.snapshot().needsYou.map((i) => i.detail)).toEqual(["James's machine", "The owner's machine"]);
+  });
+
   it("access given after the Shared with me count's seenAt (and this page's load) is new", () => {
     const { a, clock } = store();
     clock.t += 60_000;

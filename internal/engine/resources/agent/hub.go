@@ -40,6 +40,8 @@ type Hub struct {
 
 	mu    sync.Mutex
 	terms map[string]*terminal
+	// Who is told that the list of live sessions changed (Watch).
+	watchers map[chan struct{}]struct{}
 }
 
 // terminal is what the hub has of one terminal, or of one pane of a terminal multiplexer: an
@@ -61,7 +63,7 @@ var clock = time.Now
 
 // NewHub makes a hub that passes on nothing while on says no.
 func NewHub(on func() bool) *Hub {
-	return &Hub{on: on, terms: map[string]*terminal{}, now: time.Now, after: func(d time.Duration, f func()) func() {
+	return &Hub{on: on, terms: map[string]*terminal{}, watchers: map[chan struct{}]struct{}{}, now: time.Now, after: func(d time.Duration, f func()) func() {
 		t := time.AfterFunc(d, f)
 		return func() { t.Stop() }
 	}}
@@ -177,6 +179,11 @@ type session struct {
 	waitGen  uint64
 	stopWait func()
 	turnFrom time.Time
+
+	// For the list of live sessions (Live).
+	pid   int
+	does  string
+	since time.Time
 }
 
 func (h *Hub) terminal(id string) *terminal {
@@ -252,6 +259,7 @@ func (h *Hub) Follow(term, key string) {
 	was := h.shownIn(t)
 	t.follow = key
 	if now := h.shownIn(t); now != was {
+		h.changed()
 		t.moved = clock()
 		t.restart(now)
 	}
@@ -261,7 +269,11 @@ func (h *Hub) Follow(term, key string) {
 func (h *Hub) begin(term string, l *link, m message) *session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s := &session{h: h, term: term, link: l, conv: m.Conv, can: []string{}, who: *m.Session, epoch: newEpoch(), cut: m.Cut, byID: map[string]*item{}}
+	s := &session{h: h, term: term, link: l, conv: m.Conv, can: []string{}, who: *m.Session, epoch: newEpoch(), cut: m.Cut, byID: map[string]*item{},
+		does: Idle, since: h.now()}
+	if l != nil {
+		s.pid = l.pid
+	}
 	for _, do := range takes {
 		if oneOf(do, m.Can...) {
 			s.can = append(s.can, do)
@@ -291,6 +303,9 @@ func (s *session) end() {
 	}
 	h.reshow(was)
 	h.tidy(s.term)
+	if s.live {
+		h.changed()
+	}
 }
 
 func newEpoch() string {
@@ -307,8 +322,12 @@ func (s *session) goLive() error {
 		return errOrder
 	}
 	was := s.h.affected(s.term)
+	if t := s.h.terms[s.term]; t != nil {
+		s.followsOn(t.sessions)
+	}
 	s.live = true
 	s.h.reshow(was)
+	s.h.changed()
 	return nil
 }
 
@@ -382,6 +401,7 @@ func (s *session) event(e Event) error {
 	switch e.Kind {
 	case "state":
 		s.state = &e
+		s.doing(e.Status)
 		// Only what happens now: a history being read in tells of waits long over.
 		if s.live {
 			s.attend(&e)
@@ -656,6 +676,7 @@ func (sub *Sub) fail(err error) {
 // off ends every page's reading: the account may not have the agent view any more.
 func (h *Hub) off() {
 	h.mu.Lock()
+	h.changed()
 	var subs []*Sub
 	for _, t := range h.terms {
 		for sub := range t.subs {

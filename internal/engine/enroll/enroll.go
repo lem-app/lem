@@ -22,6 +22,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/display"
+	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/engine/qr"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
@@ -223,10 +224,21 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if _, err := state.Create(c.Dir.Path()); err != nil {
 		return nil, err
 	}
-	// A secret left from an earlier enrollment is known to that account's browsers: the engine
+	// A lock left from an earlier enrollment is that account's, and its passkeys may be another's.
+	if err := gate.Forget(c.Dir); err != nil {
+		return nil, err
+	}
+	// The secret is known to that account's browsers: the engine
 	// makes a new one when it starts.
 	if err := c.Dir.Remove(devstate.SecretFile); err != nil {
 		return nil, err
+	}
+	// Before the enrollment, without which the engine does not start: there is no moment at which
+	// this machine admits anybody without the lock.
+	if en.Lock != nil {
+		if err := gate.Join(c.Dir, en.Lock.ID, en.Lock.Head); err != nil {
+			return nil, err
+		}
 	}
 	if err := c.Dir.SaveEnrollment(e); err != nil {
 		return nil, err

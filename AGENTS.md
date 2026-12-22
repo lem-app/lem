@@ -35,12 +35,14 @@ host would be the developer's real ones. Files go into a container through the b
 scripts/gate.sh                     # what the PR gate runs for the paths you changed (--dry-run lists it)
 scripts/gate.sh --quick             # inner loop: dev.sh and the runtime specs the change reaches
 scripts/dev.sh [file ...]           # dashboard: tsc, eslint, prettier, related vitest
-scripts/go-test.sh [-run T ./pkg]   # Go; with -run or a package, only that selection
+scripts/go-test.sh [-run T ./pkg]   # Go; with -run or a package, only that selection (a file of
+                                    # internal/control/web/test: only those unit tests)
 scripts/rt-box.sh <spec>...         # browser-runtime specs in sealed boxes
 scripts/preview.sh [-g state]       # screenshots of the bars at 320-1280 px
 scripts/e2e.sh                      # the end-to-end lanes (E2E_LANES picks)
 scripts/cores.sh                    # who has this machine's cores, and who waits for them
 scripts/queue.sh --wait N [N...]    # merge pull requests: into the queue once each gate is green
+scripts/rollup.sh N@COMMIT [...]    # merge several reviewed ones as one batch, one Gate and one queue run
 scripts/e2e-clean.sh --mine --yes   # when you finish, and before removing a worktree
 ```
 
