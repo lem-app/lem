@@ -38,6 +38,7 @@ import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { useKeyboardLayout } from '@/lib/viewport';
+import { STOP_TEXT } from '@/lock/stop';
 import { guestText, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
 import { keysBack } from '@/runtime/focus-guard';
 import type { ProgramCopy } from '@/runtime/program-copy';
@@ -536,7 +537,7 @@ function Live({
         <Bar shell={shell} me={me} conn={conn} workspace={workspace} />
         <Detail conn={conn} />
         <div ref={area} className="relative min-h-0 flex-1" data-testid="tab-frame">
-          <Down conn={conn} me={me} />
+          <Down conn={conn} me={me} shell={shell} />
           {me.kind === 'app' && (
             <StillLoading conn={conn} label={resourceName(me)} className="absolute inset-x-0 top-0 z-10" />
           )}
@@ -589,7 +590,11 @@ function Bar({
     copy !== null && me.kind === 'terminal' ? !copy.off(me.machine_id) : false,
   );
   const source = presenceSource(me);
-  const title = snap.detail !== '' ? `${statusLabel(snap)}. ${snap.detail}` : statusLabel(snap);
+  // Why Lock stopped it is not this tab's to say.
+  const title =
+    snap.detail !== '' && snap.lock === undefined
+      ? `${statusLabel(snap)}. ${snap.detail}`
+      : statusLabel(snap);
   const path = snap.status === 'open' && !reconnecting(snap) ? pathWord(snap) : null;
   const shared = me.share_id !== undefined;
   const ownerName = plain(me.owner_name ?? '');
@@ -869,7 +874,35 @@ function Detail({ conn }: { conn: ResourceConnection }) {
   );
 }
 
-function Down({ conn, me }: { conn: ResourceConnection; me: TabMeResponse }) {
+// This tab has nothing a machine signed about its lock, so it gives no reason: only the dashboard can
+// find one.
+export const LOCK_TEXT = {
+  refused: 'This machine could not be opened.',
+  identity: STOP_TEXT.identity,
+} as const;
+
+function LockDown({ snap, shell }: { snap: ConnSnapshot; shell: Pick<TabShell, 'open'> }) {
+  return (
+    <>
+      <p className="font-medium" role="status" data-testid="tab-lock-down">
+        {snap.lock === 'identity' ? LOCK_TEXT.identity : LOCK_TEXT.refused}
+      </p>
+      <Button size="sm" onClick={() => void shell.open(null, null, { refused: true })}>
+        Open again
+      </Button>
+    </>
+  );
+}
+
+function Down({
+  conn,
+  me,
+  shell,
+}: {
+  conn: ResourceConnection;
+  me: TabMeResponse;
+  shell: Pick<TabShell, 'open'>;
+}) {
   const snap = useSyncExternalStore(
     (fn) => conn.subscribe(fn),
     () => conn.snapshot,
@@ -881,22 +914,28 @@ function Down({ conn, me }: { conn: ResourceConnection; me: TabMeResponse }) {
       data-testid="tab-down"
     >
       <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-6 text-center shadow-sm">
-        <div className="flex flex-col gap-1">
-          <p className="font-medium">{statusLabel(snap)}</p>
-          <p className="text-sm text-muted-foreground" role="status" data-testid="tab-down-text">
-            {downText(snap, me)}
-          </p>
-        </div>
-        {snap.status === 'stale' ? (
-          <Button size="sm" onClick={() => location.reload()}>
-            Reload page
-          </Button>
+        {snap.lock !== undefined ? (
+          <LockDown snap={snap} shell={shell} />
         ) : (
-          snap.status !== 'identity_failed' && (
-            <Button size="sm" onClick={() => void conn.reconnect()} disabled={snap.reconnectsLeft === 0}>
-              Reconnect
-            </Button>
-          )
+          <>
+            <div className="flex flex-col gap-1">
+              <p className="font-medium">{statusLabel(snap)}</p>
+              <p className="text-sm text-muted-foreground" role="status" data-testid="tab-down-text">
+                {downText(snap, me)}
+              </p>
+            </div>
+            {snap.status === 'stale' ? (
+              <Button size="sm" onClick={() => location.reload()}>
+                Reload page
+              </Button>
+            ) : (
+              snap.status !== 'identity_failed' && (
+                <Button size="sm" onClick={() => void conn.reconnect()} disabled={snap.reconnectsLeft === 0}>
+                  Reconnect
+                </Button>
+              )
+            )}
+          </>
         )}
       </div>
     </div>

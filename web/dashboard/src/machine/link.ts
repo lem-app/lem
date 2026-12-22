@@ -15,6 +15,7 @@ import {
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
 import type { LinkClaim, LinkHello } from '@/api/types';
+import { LockStop, type Lock } from '@/lock/keeper';
 import { ascii, concat, isNameText, sha256 } from './codec';
 
 export const LINK_MS = 600_000;
@@ -178,6 +179,9 @@ export interface LinkEnrol {
   key_version: number;
   owner: string;
   tenant: string;
+  // The lock this browser checked, for the machine to hold everybody to from its first moment. An
+  // engine from before Lock refuses the whole reply.
+  lock?: { lock_id: string; head: string };
 }
 
 // To the machine: this browser's name for itself, which its terminal shows, and the enrollment it
@@ -190,6 +194,7 @@ export function replyPlaintext(name: string, enrol: LinkEnrol): string {
       key_version: enrol.key_version,
       owner: enrol.owner,
       tenant: enrol.tenant,
+      ...(enrol.lock === undefined ? {} : { lock: { lock_id: enrol.lock.lock_id, head: enrol.lock.head } }),
     },
   });
 }
@@ -243,6 +248,8 @@ export type EnrolState =
   | { s: 'waiting'; command: string; token: string }
   // fingerprint: the machine key's, shown beside a name another machine has too.
   | { s: 'confirm'; hostname: string; fingerprint: string }
+  // This browser needs a touch before it may name the lock: resume() goes on.
+  | { s: 'unlock'; hostname: string; fingerprint: string }
   | { s: 'adding'; hostname: string; fingerprint: string }
   | { s: 'added'; hostname: string; fingerprint: string; machineId: string }
   // Another account added it first.
@@ -274,6 +281,8 @@ export function enrolCommand(installCommand: string | null, token: string): stri
     : `${installCommand} -s -- ${token}`;
 }
 
+export type EnrolLock = Pick<Lock, 'forNew' | 'added' | 'forget'>;
+
 interface Pending {
   k: LinkKeys;
   rid: Uint8Array;
@@ -297,6 +306,7 @@ export class EnrolFlow {
     // This browser's name for itself, which the machine's terminal shows.
     private readonly name: string,
     private readonly owner: { user: string; tenant: string },
+    private readonly lock: EnrolLock,
     private readonly random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n)),
   ) {}
 
@@ -414,6 +424,16 @@ export class EnrolFlow {
     await this.enrol();
   }
 
+  // This browser was unlocked.
+  async resume(): Promise<void> {
+    if (this.state.s !== 'unlock') return;
+    await this.enrol();
+  }
+
+  private unsay(machineId: string): void {
+    this.lock.forget(machineId).catch(() => {});
+  }
+
   private async enrol(): Promise<void> {
     const p = this.pending;
     if (p === null || this.stopped) return;
@@ -421,6 +441,16 @@ export class EnrolFlow {
     const { hostname } = p.hello;
     const { fingerprint } = p;
     this.set({ s: 'adding', hostname, fingerprint });
+    let known: ReturnType<Lock['forNew']>;
+    try {
+      known = this.lock.forNew();
+    } catch (e) {
+      if (e instanceof LockStop && e.what === 'unlock') {
+        this.pending = p;
+        this.set({ s: 'unlock', hostname, fingerprint });
+      } else this.end({ s: 'failed', text: e instanceof LockStop ? e.message : ENROL_TEXT.failed });
+      return;
+    }
     let claim: LinkClaim;
     try {
       claim = await this.api.claimLink(p.ridText, this.owner.tenant, aliasOf(hostname));
@@ -447,15 +477,31 @@ export class EnrolFlow {
       this.end({ s: 'bad' });
       return;
     }
+    // Before the machine is told: an ID this browser knows by another key is no new machine.
+    try {
+      await this.lock.added(claim.machine_id, p.hello.machine.pub, claim.key_version);
+    } catch (e) {
+      if (e instanceof LockStop && e.what !== 'identity') this.end({ s: 'failed', text: e.message });
+      else this.end({ s: 'bad' });
+      return;
+    }
+    if (this.stopped) {
+      this.unsay(claim.machine_id);
+      return;
+    }
     try {
       const reply = await buildReply(p.k, p.rid, p.hello.keys, this.name, {
         machine_id: claim.machine_id,
         key_version: claim.key_version,
         owner: this.owner.user,
         tenant: this.owner.tenant,
+        ...(known === null
+          ? {}
+          : { lock: { lock_id: encodeBase64Url(known.id), head: encodeBase64Url(known.head) } }),
       });
       await this.api.replyLink(p.ridText, encodeBase64Url(reply.mac), encodeBase64Url(reply.sealed));
     } catch {
+      this.unsay(claim.machine_id);
       this.end({ s: 'failed', text: ENROL_TEXT.replyFailed });
       return;
     }

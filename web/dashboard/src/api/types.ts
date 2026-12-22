@@ -76,6 +76,8 @@ export interface MeResponse {
   latest_engine_version?: string;
   sharing?: boolean;
   app_sharing?: boolean;
+  // This deployment offers Lock. It says nothing of whether a machine has it on.
+  lock?: boolean;
   own_tab?: boolean;
   agent_view?: boolean;
 }
@@ -215,6 +217,7 @@ export interface OperationCreateRequest {
   machine_id: string;
   key: string;
   request: string;
+  lock?: string;
 }
 
 // The plaintext of a sealed reply: the machine's one answer to one request.
@@ -236,12 +239,68 @@ export interface SecretCreateRequest {
   machine_id: string;
   key: string;
   epk: string;
+  lock?: string;
 }
 
 // host_key: what the machine's signed answer is checked against.
 export interface SecretCreateResponse {
   key: string;
   host_key: HostKey;
+}
+
+export interface LockCreateRequest {
+  machine_id: string;
+  key: string;
+  request: string;
+}
+
+export type LockCreateResponse = SecretCreateResponse;
+
+// Why a machine with Lock on refused. Signed by nobody: a hint of what to ask next.
+export type LockCode =
+  | 'pass_required'
+  | 'pass_ended'
+  | 'machine_behind'
+  | 'browser_behind'
+  | 'clock'
+  | 'ask_again'
+  | 'unreadable'
+  | 'unwritable';
+
+// What a machine holds of Lock, as it signed it.
+export interface LockReport {
+  state: 'off' | 'on' | 'joining' | 'unreadable' | 'unwritable';
+  key: string;
+  lock_id?: string;
+  head?: string;
+  seq?: number;
+  first?: string;
+  genesis?: string;
+  changes?: string[];
+  more?: true;
+  refused?: 'fork' | 'gap' | 'refused' | 'ended' | 'endorsement' | 'unreadable' | 'unwritable';
+  endorsement?: string;
+  shares?: LockShare[];
+  shares_cut?: true;
+}
+
+export interface LockShare {
+  id: string;
+  resource: string;
+  grantee: string;
+  role: ShareRole;
+  not_after: number;
+  held?: 'listener_changed';
+  ended?: true;
+}
+
+// Changes and an endorsement for a machine.
+export interface LockTake {
+  head: string;
+  first?: string;
+  genesis?: string;
+  changes: string[];
+  endorsement?: string;
 }
 
 export type ProblemCode =
@@ -561,6 +620,7 @@ export interface HttpBodies {
   'connection.create.response': ConnectionCreateResponse;
   'operation.create.response': OperationCreateResponse;
   'secret.create.response': SecretCreateResponse;
+  'lock.create.response': LockCreateResponse;
   'session.list.response': SessionListResponse;
   'relay.usage.response': RelayUsageResponse;
   'workspace.response': WorkspaceResponse;
@@ -591,9 +651,14 @@ export type SignalingIn = Envelope &
   (
     | { type: 'connection.offer'; cid: string; sdp: string; hp: string }
     | { type: 'connection.ice'; cid: string; candidate: string }
-    | { type: 'connection.error'; cid: string; code: 'rejected' }
+    | { type: 'connection.error'; cid: string; code: 'rejected'; lock?: LockCode }
     | { type: 'connection.established'; cid: string }
-    | { type: 'connection.closed'; cid: string; reason: 'lease' | 'revoked' | 'peer' | 'failed' }
+    | {
+        type: 'connection.closed';
+        cid: string;
+        reason: 'lease' | 'revoked' | 'peer' | 'failed';
+        lock?: LockCode;
+      }
     | { type: 'connection.restarting'; cid: string; ice_servers: IceServer[] }
     // A reason to ask for a restart, nothing more.
     | { type: 'connection.disconnected'; cid: string }
@@ -609,6 +674,8 @@ export type SignalingIn = Envelope &
         state?: OpState;
         target?: Target;
         error?: OpError;
+        // Alone: the machine did not take the request.
+        lock?: LockCode;
       }
     | {
         type: 'secret.result';
@@ -617,7 +684,10 @@ export type SignalingIn = Envelope &
         sealed: string;
         epoch: number;
         sig: string;
+        lock?: undefined;
       }
+    | { type: 'secret.result'; machine_id: string; key: string; lock: LockCode }
+    | { type: 'lock.result'; machine_id: string; key: string; sealed: string; sig: string }
     | { type: 'heartbeat'; ts: number }
     | { type: 'tab.challenge'; nonce: string }
     | { type: 'tab.copy'; copy: 'off' | 'ask' }
@@ -627,7 +697,7 @@ export type SignalingOut =
   | { type: 'tab.auth'; jkt: string; sig: string }
   | { type: 'connection.open'; cid: string }
   | { type: 'connection.restart'; cid: string }
-  | { type: 'connection.answer'; cid: string; sdp: string }
+  | { type: 'connection.answer'; cid: string; sdp: string; lock?: string }
   | { type: 'connection.ice'; cid: string; candidate: string }
   | {
       type: 'connection.client_error';
@@ -803,6 +873,12 @@ export type FrameOut =
       alt?: boolean;
     };
 
+export interface ShareGrantArgs {
+  grant_id: string;
+  grantee: { kind: 'user'; sub: string };
+  not_after: number;
+}
+
 export type OperationDoc =
   | {
       kind: 'terminal.create';
@@ -836,10 +912,29 @@ export type OperationDoc =
       args: { label: string };
     }
   | { kind: 'app.rename'; key: string; target: { kind: 'app'; id: string }; args: { label: string } }
+  // Only to a machine with Lock on, which takes a share from nobody but the owner's browser.
+  | {
+      kind: 'share.grant';
+      key: string;
+      target: { kind: 'terminal'; id: string };
+      args: ShareGrantArgs & { role: 'terminal.viewer' | 'terminal.typist'; display?: string };
+    }
+  | {
+      kind: 'share.grant';
+      key: string;
+      target: { kind: 'app'; id: string };
+      args: ShareGrantArgs & { role: 'app.user'; repin?: true };
+    }
   | {
       kind: 'machine.update';
       key: string;
       target: { kind: 'machine'; id: string };
       // X.Y.Z, without the v.
       args: { version: string };
+    }
+  | {
+      kind: 'lock.start';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      args: { lock_id: string; head: string; genesis: string };
     };

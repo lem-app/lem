@@ -4,8 +4,9 @@
 import { CheckIcon, CircleNotchIcon, KeyIcon } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
-import { useLem } from '@/app-context';
+import { useLem, useLock } from '@/app-context';
 import { CommandBox, Dot } from '@/components/brand';
+import { UnlockCard } from '@/components/lock/UnlockCard';
 import { Button } from '@/components/ui/button';
 import { Alert, Skeleton } from '@/components/ui/card';
 import {
@@ -20,6 +21,8 @@ import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
+import { untold } from '@/components/lock/standing';
+import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
 
 const noop = () => () => {};
@@ -39,7 +42,7 @@ export function useEnrolFlow(
   round: number,
   begin: (f: EnrolFlow) => Promise<void>,
 ): { flow: EnrolFlow | null; state: EnrolState } {
-  const { api, session } = useLem();
+  const { api, lock, session } = useLem();
   const [flow, setFlow] = useState<EnrolFlow | null>(null);
   const beginRef = useRef(begin);
   beginRef.current = begin;
@@ -47,11 +50,16 @@ export function useEnrolFlow(
   const tenant = session.tenant.id;
   const name = useMemo(() => browserName(navigator.userAgent), []);
   useEffect(() => {
-    const f = new EnrolFlow(api, name, { user, tenant });
+    const f = new EnrolFlow(api, name, { user, tenant }, lock);
     setFlow(f);
     void beginRef.current(f);
     return () => f.stop();
-  }, [api, name, round, user, tenant]);
+  }, [api, lock, name, round, user, tenant]);
+  // Unlocked elsewhere on the page, or in another tab.
+  const open = useLock().state === 'open';
+  useEffect(() => {
+    if (open) void flow?.resume();
+  }, [flow, open]);
   const state = useSyncExternalStore(flow === null ? noop : (fn) => flow.subscribe(fn), () =>
     flow === null ? OPENING : flow.snapshot,
   );
@@ -89,7 +97,7 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
   const { cfg } = useLem();
   const inv = useInventory();
   const [round, setRound] = useState(0);
-  const { state } = useEnrolFlow(round, (f) => f.start(cfg.installCommand));
+  const { flow, state } = useEnrolFlow(round, (f) => f.start(cfg.installCommand));
   const added = state.s === 'added';
   const sameName = useSameName(added ? state.hostname : null, added ? state.machineId : undefined);
   // The machine is in the account's list now.
@@ -113,7 +121,7 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
         </DialogDescription>
       </DialogHeader>
       <DialogBody className="gap-4">
-        <AddMachineBody state={state} sameName={sameName} />
+        <AddMachineBody state={state} sameName={sameName} onUnlocked={() => void flow?.resume()} />
       </DialogBody>
       <DialogFooter>
         {retryable && (
@@ -153,7 +161,15 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
   );
 }
 
-function AddMachineBody({ state, sameName }: { state: EnrolState; sameName: boolean }) {
+function AddMachineBody({
+  state,
+  sameName,
+  onUnlocked,
+}: {
+  state: EnrolState;
+  sameName: boolean;
+  onUnlocked: () => void;
+}) {
   switch (state.s) {
     case 'opening':
       return (
@@ -172,6 +188,8 @@ function AddMachineBody({ state, sameName }: { state: EnrolState; sameName: bool
           </p>
         </div>
       );
+    case 'unlock':
+      return <UnlockCard bare onUnlocked={onUnlocked} />;
     case 'confirm':
     case 'adding':
       return (
@@ -180,7 +198,12 @@ function AddMachineBody({ state, sameName }: { state: EnrolState; sameName: bool
         </Pending>
       );
     case 'added':
-      return <Added hostname={state.hostname} fingerprint={sameName ? state.fingerprint : null} />;
+      return (
+        <>
+          <Added hostname={state.hostname} fingerprint={sameName ? state.fingerprint : null} />
+          <NewLocked machineId={state.machineId} />
+        </>
+      );
     case 'reauth':
       return (
         <Alert icon={KeyIcon} role="status">
@@ -200,6 +223,39 @@ function AddMachineBody({ state, sameName }: { state: EnrolState; sameName: bool
     case 'failed':
       return <Alert variant="destructive">{state.text}</Alert>;
   }
+}
+
+export const ASK_AGAIN_MS = 4_000;
+export const SLOW_MS = 20_000;
+export const NEW_TEXT = 'Waiting for the machine to answer';
+
+// Under Lock, where the new machine stands, by its own signed word.
+export function NewLocked({ machineId }: { machineId: string }) {
+  const { lock } = useLem();
+  const view = useLock();
+  const [slow, setSlow] = useState(false);
+  const on = view.state !== 'off' && !untold(view);
+  const stands = view.machines.get(machineId)?.stands ?? 'offline';
+  const answered = stands !== 'offline';
+  useEffect(() => {
+    if (!on || answered) return;
+    // It has yet to start and connect: one question now would find nobody, and no other would follow.
+    // A call does not end while it is silent, so the next one does not wait for it.
+    const ask = () => void lock.taken(machineId).catch(() => {});
+    ask();
+    const again = setInterval(ask, ASK_AGAIN_MS);
+    const late = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => {
+      clearInterval(again);
+      clearTimeout(late);
+    };
+  }, [lock, machineId, on, answered]);
+  if (!on) return null;
+  return (
+    <p role="status" data-testid="new-locked" className="text-sm text-muted-foreground">
+      {answered || slow ? STANDING_TEXT[stands] : NEW_TEXT}
+    </p>
+  );
 }
 
 export function Added({ hostname, fingerprint }: { hostname: string; fingerprint: string | null }) {
