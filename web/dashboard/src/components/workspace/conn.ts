@@ -192,7 +192,7 @@ export function statusLabel(s: TabSnapshot): string {
   if (inQueue(s)) return WAIT_TEXT.title;
   if (connecting(s)) return 'Connecting…';
   if (s.reauth === true) return 'Sign-in needed';
-  if (s.lock === 'unlock') return 'Unlock needed';
+  if (s.lock === 'unlock') return 'Passkey needed';
   if (s.status === 'failed') return "Couldn't connect";
   if (s.status === 'closed') return 'Disconnected';
   if (s.status === 'identity_failed') return 'Host identity check failed';

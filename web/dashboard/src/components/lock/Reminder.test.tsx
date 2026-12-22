@@ -58,7 +58,7 @@ async function show(
   return { ...r, lock };
 }
 
-const row = () => screen.queryByText(/^Unlock again by/)?.textContent ?? null;
+const row = () => screen.queryByText(/^Passkey needed again by/)?.textContent ?? null;
 const button = () => {
   const b = document.querySelector<HTMLElement>('[data-arm="unlock-again"]');
   if (b === null) throw new Error('no Unlock');
@@ -80,10 +80,10 @@ describe('when it shows', () => {
     const day = new Date(NOW).toLocaleDateString(undefined, { weekday: 'short' });
     const time = new Date(NOW).toLocaleTimeString(undefined, { timeStyle: 'short' });
     expect(text(REMIND + 1)).toBeNull();
-    expect(text(REMIND)).toBe(`Unlock again by ${day}`);
-    expect(text(DAY)).toBe(`Unlock again by ${day}`);
-    expect(text(DAY - 1)).toBe(`Unlock again by ${time}`);
-    expect(text(1)).toBe(`Unlock again by ${time}`);
+    expect(text(REMIND)).toBe(`Passkey needed again by ${day}`);
+    expect(text(DAY)).toBe(`Passkey needed again by ${day}`);
+    expect(text(DAY - 1)).toBe(`Passkey needed again by ${time}`);
+    expect(text(1)).toBe(`Passkey needed again by ${time}`);
     expect(text(0)).toBeNull();
     expect(reminderText(null, NOW)).toBeNull();
   });
@@ -268,7 +268,7 @@ describe('Unlock', () => {
 
   it.each([
     ['declined', 'No passkey was used.'],
-    ['other-passkey', 'That passkey belongs to another lock.'],
+    ['other-passkey', 'That passkey is for a different lock.'],
   ] as const)('gives its place to the card when the try ends with %s', async (why, words) => {
     const { lock } = await show(pass(HOUR));
     lock.answer('unlock', async () => why);

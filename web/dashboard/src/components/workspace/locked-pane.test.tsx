@@ -103,7 +103,7 @@ describe('A pane that Lock kept from connecting', () => {
     act(() => lock.show(known({ [ALPHA.machine_id]: at('locked', { other: true }) })));
     stop(tabs[0], 'unlock');
     act(() => vi.advanceTimersByTime(ARM_MS));
-    const b = screen.getByRole('button', { name: 'Unlock' });
+    const b = screen.getByRole('button', { name: 'Use passkey' });
     fireEvent.pointerDown(b);
     fireEvent.click(b, { detail: 1 });
     expect(lock.calls.find((c) => c.what === 'unlock')?.args[1]).toBe(ALPHA.machine_id);
@@ -139,6 +139,6 @@ it("a guest's pane never has the card, whatever stop it is given", async () => {
     lem: { lock: fakeLock({ state: 'locked' }) },
   });
   await waitFor(() => expect(screen.getByText("Couldn't connect")).toBeTruthy());
-  expect(screen.queryByText('Unlock needed')).toBeNull();
+  expect(screen.queryByText('Passkey needed')).toBeNull();
   expect(screen.queryByTestId('unlock-card')).toBeNull();
 });

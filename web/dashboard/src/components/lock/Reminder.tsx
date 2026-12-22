@@ -34,7 +34,7 @@ export function reminderText(until: number | null, now: number): string | null {
     left >= DAY
       ? new Date(end).toLocaleDateString(undefined, { weekday: 'short' })
       : new Date(end).toLocaleTimeString(undefined, { timeStyle: 'short' });
-  return `Unlock again by ${by}`;
+  return `Passkey needed again by ${by}`;
 }
 
 // Until the text may change. At most an hour: a timer stands still while a computer sleeps, and a
@@ -107,7 +107,7 @@ function Row({ text, onLost, className }: Place & { text: string }) {
           aria-disabled={!armed}
           onClick={guard('unlock-again', unlock)}
         >
-          {say('unlock-again', 'Unlock')}
+          {say('unlock-again', 'Use passkey')}
         </Button>
       </div>
     </Alert>
