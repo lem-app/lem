@@ -168,6 +168,34 @@ func TestAChainIsNotOnOfferForEver(t *testing.T) {
 	r.stillOff("after it")
 }
 
+// A part that brings no Changes goes with the offer only if it names its head.
+func TestAPartForAnotherHeadIsNotTheOffers(t *testing.T) {
+	r := newLateRig(t)
+	r.offer()
+	if got := r.g.Take(locktest.Take(r.before.Head())); got != refusedGap {
+		t.Errorf("a part for another head: %q", got)
+	}
+	if got := r.g.Take(locktest.Take(r.l.Head())); got != "" {
+		t.Errorf("a part for the offer's: %q", got)
+	}
+}
+
+// Else a machine whose lock was turned off again would judge what comes next by the old offer.
+func TestAnOfferIsGoneOnceStarted(t *testing.T) {
+	r := newLateRig(t)
+	r.offer()
+	if err := r.startAt(r.l, r.second); err != nil {
+		t.Fatal(err)
+	}
+	branch := *r.l
+	branch.Changes = branch.Changes[:len(branch.Changes):len(branch.Changes)]
+	r.take(r.l, "", r.l.Change(r.passkey, locktest.TurnOff))
+	if !r.g.Off() {
+		t.Fatal("Lock is on")
+	}
+	r.take(&branch, refusedFork, branch.Change(r.passkey, locktest.NewEpoch))
+}
+
 func TestALateStartNeedsAPassGoodAtTheHead(t *testing.T) {
 	r := newLateRig(t)
 	r.offer()

@@ -143,7 +143,7 @@ func TestLockedHere(t *testing.T) {
 	if err := gate.Forget(d); err != nil || lockedHere() {
 		t.Errorf("after lem unlock: %v", err)
 	}
-	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: off, taken off at this machine\n") || !strings.Contains(out, "add it again from a browser that has Lock") {
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: off, taken off at this machine\n") || !strings.Contains(out, "add it again from a browser that has Lock. If you have lost all your passkeys, run lem unlock on every machine") {
 		t.Errorf("after lem unlock: exit %d\n%s", code, out)
 	}
 	if err := d.WriteFile(gate.File, []byte("{")); err != nil || !lockedHere() {

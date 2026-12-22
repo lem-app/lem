@@ -5,7 +5,8 @@ The passkey is a certificate authority and a pass its certificate for one browse
 checks both against the passkeys in its own file, and the control plane's word admits nobody.
 
 `internal/protocol/lock` is the machine's side and `web/dashboard/src/lock` the browser's, and
-`protocol/lock-corpus-v1.json` holds both to these rules. `internal/engine/gate` decides with it who
+`protocol/lock-corpus-v1.json` holds both to these rules. `protocol/lock-messages-v1.json` does so for
+the reports and the parts of a chain that go between the two. `internal/engine/gate` decides with it who
 comes in to a machine. No page uses it yet.
 
 ## Encodings
@@ -380,14 +381,18 @@ a passkey brings, end every one, live sessions included. An added passkey ends n
 one nor brings one back. A guest is refused without a code.
 
 While Lock is on, a share also ends at the time the owner proved, by the machine's own clock, which is
-looked at once a minute. The control plane's clock can end it sooner, and never later.
+looked at once a minute. The control plane's clock can end it sooner, and never later. That end is the
+one in the report. Given again with an earlier end, a share is shortened there before the machine's list
+of shares changes, and with a later one after it, so that if a write fails between the two the earlier
+end holds.
 
 A guest carries no pass. For its term a share admits whoever the control plane names as its guest.
 
 The owner's browser gives a share by a `share.grant` of its own, sealed and proven as every operation
 is. The machine takes it so only while Lock is on. With Lock off a share comes from the control plane,
 which asks for a fresh sign-in first. `shares` in the report lists every share the machine holds, with
-Lock on or off, and `ended` marks those it lets nobody in on. The owner looks through them, and proves
+Lock on or off, and `ended` marks those it lets nobody in on. The control plane's own record decides
+nothing here: a share it shows as an invitation, or not at all, may be letting its guest in. The owner looks through them, and proves
 again each they keep: the same `share.grant`, with the share's own ID, grantee, resource, role and end.
 
 The grantee there is a user ID; whose it is, the control plane says. The end is the one the machine
@@ -427,7 +432,12 @@ it were taken all the same.
 
 The endorsement and the shares come once the browser has the whole chain. A part that brings some of
 the chain may leave them to the next; one that brings none never says `more`. What does not fit there
-is cut from the shares, `shares_cut` says so, and the shares that let somebody in come first.
+is cut from the shares, `shares_cut` says so, and the shares that let somebody in come first. A part
+with `more` therefore says nothing of the shares; only in the last does a missing `shares` mean that the
+machine could not read them.
+
+Nothing in the report is secret from the control plane, which can ask with a permit and a key of its own.
+What the report is worth is that the control plane cannot make one.
 
 ### A machine that was off when Lock was turned on
 

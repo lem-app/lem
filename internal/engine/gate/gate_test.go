@@ -547,6 +547,21 @@ func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
 	if err := r.start(&same); !errors.Is(err, ErrEnded) || !r.g.Off() {
 		t.Fatalf("the lock that lem unlock took off meanwhile, started again: %v", err)
 	}
+	end := r.now.Add(time.Hour).UnixMilli()
+	for what, write := range map[string]func() error{
+		"given":     func() error { return r.g.Shared(share, end, r.g.epoch) },
+		"shortened": func() error { return r.g.Shorten(share, end-1) },
+	} {
+		r.turnOn()
+		if err := r.g.Shared(share, end, r.g.epoch); err != nil {
+			t.Fatal(err)
+		}
+		r.g.beforeTurn = unlock
+		_ = write()
+		if r.open(); !r.g.Off() {
+			t.Fatalf("a share %s meanwhile turned Lock on again", what)
+		}
+	}
 }
 
 // A disk that is full for a while: nobody is let in, nobody is sent to lem unlock, and it goes on

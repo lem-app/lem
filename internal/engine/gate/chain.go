@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -398,7 +399,7 @@ func (g *Gate) Shared(id string, notAfter int64, epoch uint32) error {
 	if g.broken == nil && !g.seen.there {
 		return nil
 	}
-	return guarded(g.cfg.Dir, func() error {
+	return g.change(func() error {
 		if err := g.shut(); err != nil {
 			return err
 		}
@@ -414,6 +415,24 @@ func (g *Gate) Shared(id string, notAfter int64, epoch uint32) error {
 				c.Shares[k] = end
 			}
 		}
+		return g.commit(c)
+	})
+}
+
+// Shorten brings the end of a proven share forward, before the list of shares does; a later end comes
+// with Shared, after the list has it. So wherever a write fails or the engine stops, the end here is
+// the earlier of the two. The list's own end would not do: the control plane sets the clock for it.
+func (g *Gate) Shorten(id string, notAfter int64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	return g.change(func() error {
+		if end, ok := g.content.Shares[id]; !g.on || !ok || end <= notAfter {
+			return nil
+		}
+		c := g.content
+		c.Shares = maps.Clone(c.Shares)
+		c.Shares[id] = notAfter
 		return g.commit(c)
 	})
 }
@@ -499,6 +518,10 @@ func (g *Gate) lastPart(r *wire.LockReport, size int, shares []wire.LockShare) e
 		if s.Ended = g.shut() != nil || !g.shareGood(s.ID); s.Ended {
 			ended = append(ended, s)
 		} else {
+			// The list has an end of its own, on the control plane's clock.
+			if g.on {
+				s.NotAfter = g.content.Shares[s.ID]
+			}
 			in = append(in, s)
 		}
 	}

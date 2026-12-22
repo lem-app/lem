@@ -465,6 +465,61 @@ func TestTheReportCarriesEveryShare(t *testing.T) {
 	}
 }
 
+// The end a report gives a share that lets somebody in is the one the gate goes by, whatever the list
+// of shares has.
+func TestTheReportGivesTheGatesEnd(t *testing.T) {
+	r := newRig(t)
+	listed := manyShares(28)[:2]
+	if got := r.everything(listed).Shares; got[0] != listed[0] || got[1] != listed[1] {
+		t.Errorf("with Lock never on: %+v", got)
+	}
+	r.turnOn()
+	proven := r.now.Add(48 * time.Hour).UnixMilli()
+	if err := r.g.Shared(listed[0].ID, proven, r.g.epoch); err != nil {
+		t.Fatal(err)
+	}
+	got := r.everything(listed).Shares
+	if got[0].NotAfter != proven || got[0].Ended {
+		t.Errorf("proven until %d, and reported as %+v", proven, got[0])
+	}
+	if got[1].NotAfter != listed[1].NotAfter || !got[1].Ended {
+		t.Errorf("one nobody proved: %+v", got[1])
+	}
+}
+
+// Shorten only ever brings an end forward, and gives nobody a share.
+func TestShorten(t *testing.T) {
+	r := newRig(t)
+	at := func(d time.Duration) int64 { return r.now.Add(d).UnixMilli() }
+	shorten := func(end int64) {
+		t.Helper()
+		if err := r.g.Shorten(share, end); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.turnOn()
+	shorten(at(time.Hour))
+	if r.g.ShareGood(share) {
+		t.Fatal("a share nobody proved was made")
+	}
+	if err := r.g.Shared(share, at(48*time.Hour), r.g.epoch); err != nil {
+		t.Fatal(err)
+	}
+	shorten(at(72 * time.Hour))
+	if s := r.report(1, share).Shares[0]; s.NotAfter != at(48*time.Hour) {
+		t.Errorf("a later end was taken: %+v", s)
+	}
+	shorten(at(time.Hour))
+	if s := r.report(1, share).Shares[0]; s.NotAfter != at(time.Hour) || s.Ended {
+		t.Errorf("the earlier end was not: %+v", s)
+	}
+	r.open()
+	r.now = r.now.Add(time.Hour)
+	if r.g.ShareGood(share) {
+		t.Error("after a restart its guest comes in past the earlier end")
+	}
+}
+
 // What does not fit is left out and said to be, and whoever can come in is not among it.
 func TestTheReportEndsAndCutsTheEndedSharesFirst(t *testing.T) {
 	r := newRig(t)

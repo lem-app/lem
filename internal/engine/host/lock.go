@@ -209,6 +209,19 @@ func (a *Engine) shared(op protocol.VerifiedOperation, epoch uint32) error {
 	return err
 }
 
+// shorten has the gate end a share sooner before the list of shares hears of it. A repin moves no end.
+func (a *Engine) shorten(op protocol.VerifiedOperation) error {
+	var args wire.ShareGrantArgs
+	if err := json.Unmarshal(op.Document().Args, &args); err != nil || args.Repin {
+		return err
+	}
+	err := a.gate.Shorten(args.GrantID, args.NotAfter)
+	if err != nil {
+		a.logf("lock: share %s: %v", args.GrantID, err)
+	}
+	return err
+}
+
 // The shares this machine holds, or nil when it cannot say.
 func (a *Engine) lockShares() []wire.LockShare {
 	inv, ok := a.cfg.Resources.Snapshot()
