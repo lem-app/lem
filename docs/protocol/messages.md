@@ -366,8 +366,8 @@ Self-hosted engines upgrade apart from the CP, so this is the one hop that negot
 - `auth.challenge`, `auth.response`, `auth.ok`, `hello`, `hello_ack`
   are **frozen at v1 forever** on `/v1/engine/control`: every release of either end sends and
   accepts them exactly as defined here. They carry the negotiation, so a change to them moves the
-  channel to a new endpoint; a retired endpoint answers the upgrade 410 Gone, and the engine
-  retries on its normal backoff, never reset.
+  channel to a new endpoint; a retired endpoint answers the upgrade 410 Gone while a supported
+  release still dials it, and the engine retries on its normal backoff, never reset.
 - `hello.proto` lists every version the engine speaks; `hello_ack.proto` is the one the CP chose.
   From then on both ends send only that version's messages and members, with `v` equal to it.
   No common version: the CP closes 4003 instead of `hello_ack`, and an engine given a version it did

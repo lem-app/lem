@@ -347,20 +347,9 @@ func (c *Core) routes() {
 	c.HandleCookie("GET /v1/links/{rid}", c.Link.HelloFor)
 	c.HandleCookie("POST /v1/links/{rid}/reply", c.Link.Reply)
 
-	// An engine still on v0.1.3 is told this endpoint is gone, not that nothing is there.
-	c.mux.HandleFunc(retiredEnginePath, retiredEngine)
-
 	for _, prefix := range []string{"/auth/", "/v1/", "/__lem/"} {
 		c.mux.HandleFunc(prefix, func(w http.ResponseWriter, _ *http.Request) { httpx.NotFound(w) })
 	}
-}
-
-const retiredEnginePath = "/v1/agent/control"
-
-func retiredEngine(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusGone)
-	_, _ = w.Write([]byte("Lem Engine's control endpoint is /v1/engine/control since v0.1.4: run the Lem installer on this machine to upgrade it\n"))
 }
 
 const HealthPath = "/healthz"
