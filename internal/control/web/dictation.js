@@ -19,6 +19,8 @@ export const DICTATION = Object.freeze({
     rewrite: 300,
     // How long after the last words iOS may still come back to them, past an Enter.
     late: 30_000,
+    // A phrase cut off by the end of its session is over when nothing has come for this long.
+    over: 3000,
 });
 
 export function isIos({ platform, maxTouchPoints }) {
@@ -166,9 +168,10 @@ export class Held {
 }
 
 // A newline dictated is not an Enter pressed: only a program that takes pastes as pastes gets one.
+// French dictation puts no-break spaces before its marks, which a shell takes for part of a word.
 export function outgoing(text, bracketed) {
     // eslint-disable-next-line no-control-regex
-    const clean = text.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
+    const clean = text.replace(/\r\n?/g, '\n').replace(/[\t\u00a0\u202f]/g, ' ').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
     if (!clean.includes('\n')) return { text: clean, paste: false };
     return bracketed ? { text: clean, paste: true } : { text: clean.replace(/ *\n+ */g, ' '), paste: false };
 }
@@ -185,6 +188,7 @@ export function mountDictation({ term, el, takes, ready, armed, type, started, c
     let keyed = false;          // the edits now are a key's, and xterm.js reads them
     let ours = false;           // a composition read here, not by xterm.js
     let over = false;           // the session the words were for ended: the rest of them go nowhere
+    let overAt = 0;             // the last of that rest
     let typing = false;
     let timer = 0;
     let lastAt = -Infinity;
@@ -242,6 +246,10 @@ export function mountDictation({ term, el, takes, ready, armed, type, started, c
         clearTimeout(timer);
         if (!ours && (!held.rewritten || held.all === '')) timer = setTimeout(flush, DICTATION.quiet);
     };
+    const isOver = () => {
+        if (over && performance.now() - overAt > DICTATION.over) over = false;
+        return over;
+    };
     // Words iOS may still come back to, or that are held: it looks them up in the field, and so does
     // what is held here.
     const wanted = () => held.text !== null || performance.now() - lastAt <= DICTATION.late;
@@ -279,7 +287,7 @@ export function mountDictation({ term, el, takes, ready, armed, type, started, c
     });
     on('keyup', () => { keyed = false; });
     on('beforeinput', (e) => {
-        if (over || (!ours && (keyed || e.isComposing || !takes()))) return;
+        if (isOver() || (!ours && (keyed || e.isComposing || !takes()))) return;
         if (!held.holding && armed() && [...(e.data ?? '')].length === 1) return;
         held.before(field.value, field.selectionStart, field.selectionEnd);
     });
@@ -287,6 +295,7 @@ export function mountDictation({ term, el, takes, ready, armed, type, started, c
         if (over) {
             e.stopPropagation();
             held.done = field.value.length;
+            overAt = performance.now();
             return;
         }
         if (keyed && !ours) return;
@@ -297,7 +306,7 @@ export function mountDictation({ term, el, takes, ready, armed, type, started, c
         changed();
     });
     on('compositionstart', (e) => {
-        ours = over || (!keyed && held.composes(field.value, performance.now()));
+        ours = isOver() || (!keyed && held.composes(field.value, performance.now()));
         if (ours) e.stopPropagation();
         else flush();
     });
@@ -336,7 +345,10 @@ export function mountDictation({ term, el, takes, ready, armed, type, started, c
     for (const name of ['input', 'paste']) {
         const own = term[name];
         term[name] = (data, user = true) => {
-            if (user && !typing) flush();
+            if (user && !typing) {
+                over = false;
+                flush();
+            }
             const { value } = field;
             own.call(term, data, user);
             if (value === '' || field.value !== '') return;
@@ -355,6 +367,7 @@ export function mountDictation({ term, el, takes, ready, armed, type, started, c
         drop() {
             const any = held.all !== '';
             over = any || ours || wanted();
+            overAt = performance.now();
             clearTimeout(timer);
             held.take(field.value.length);
             show();

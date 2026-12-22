@@ -213,5 +213,6 @@ test('no control goes out, and a new line only inside a paste', () => {
     assert.deepEqual(outgoing('a\x1b[31mb\x7f\x03', true), { text: 'a[31mb', paste: false });
     assert.deepEqual(outgoing('a\r\nb', true), { text: 'a\nb', paste: true });
     assert.deepEqual(outgoing('a\tb', true), { text: 'a b', paste: false });
+    assert.deepEqual(outgoing('bonjour\u00a0! \u00ab\u202fls\u202f\u00bb', true), { text: 'bonjour ! \u00ab ls \u00bb', paste: false });
     assert.deepEqual(outgoing('a \n\n b', false), { text: 'a b', paste: false });
 });

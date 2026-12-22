@@ -80,12 +80,14 @@ interface Key {
   press?: boolean;
   /** What the key does to the field, unless it was taken: old words out, then new ones in. */
   edits?: { old: string; text: string };
+  /** The keyboard makes its edits whether or not the page took the key. */
+  always?: boolean;
 }
 
 /** A soft key as WebKit gives it for a letter outside ASCII, which no Playwright key is. */
-const softKey = (f: Frame, key: string, keyCode: number, { press = false, edits }: Key = {}) =>
+const softKey = (f: Frame, key: string, keyCode: number, { press = false, edits, always = false }: Key = {}) =>
   f.evaluate(
-    ({ key, keyCode, press, edits }) => {
+    ({ key, keyCode, press, edits, always }) => {
       const ta = document.activeElement as HTMLTextAreaElement;
       const send = (type: string, charCode = 0) => {
         const e = new KeyboardEvent(type, { key, bubbles: true, cancelable: true, composed: true });
@@ -94,7 +96,7 @@ const softKey = (f: Frame, key: string, keyCode: number, { press = false, edits 
       };
       let goes = send('keydown');
       if (goes && press) goes = send('keypress', key.codePointAt(0));
-      if (goes && edits) {
+      if ((goes || always) && edits) {
         if (edits.old !== '') {
           ta.setSelectionRange(ta.value.length - edits.old.length, ta.value.length);
           document.execCommand('delete');
@@ -103,7 +105,7 @@ const softKey = (f: Frame, key: string, keyCode: number, { press = false, edits 
       }
       send('keyup');
     },
-    { key, keyCode, press, edits },
+    { key, keyCode, press, edits, always },
   );
 
 /** Dictation in the builds of iOS that rewrite by composing, in the middle of a phrase. */
@@ -396,19 +398,44 @@ test.describe('dictation on iOS', () => {
     await sent(t0, 'git |', 'a space at the end of the words');
   });
 
-  test('a key that makes two edits is one key\'s: the Korean keyboard is read as it was without dictation', async ({ page }) => {
-    const f = await shell(page);
-    const syllable = async () => {
-      await softKey(f, 'ㅇ', 229, { edits: { old: '', text: 'ㅇ' } });
-      await softKey(f, 'ㅏ', 229, { edits: { old: 'ㅇ', text: '아' } });
-      await softKey(f, 'ㄴ', 229, { edits: { old: '아', text: '안' } });
+  // Korean is garbled here without dictation too: it is to be no worse for it.
+  for (const [how, keyCode, press, want] of [
+    ['with the code of an input method', 229, false, 'ㅇ아안\r'],
+    ['with no code, and a keypress', 0, true, 'ㅇㅏㄴ\r'],
+  ] as const) {
+    test(`a Korean key's two edits, ${how}, are read as they were without dictation`, async ({ page }) => {
+      const f = await shell(page);
+      const t0 = Date.now();
+      for (const [key, old, text] of [['ㅇ', '', 'ㅇ'], ['ㅏ', 'ㅇ', '아'], ['ㄴ', '아', '안']] as const) {
+        await softKey(f, key, keyCode, { press, edits: { old, text }, always: true });
+      }
       await expect(shown(f)).toHaveCount(0);
       await page.keyboard.press('Enter');
-    };
+      await sent(t0, want, 'one syllable');
+    });
+  }
+
+  for (const [name, act] of [
+    ['a character of the bar', (f: Frame) => f.evaluate(() => (document.querySelector('.lem-keybar [data-key="slash"]') as HTMLElement).click())],
+    ['a few seconds', () => passes(4000)],
+  ] as const) {
+    test(`a session ended by what was dictated, then ${name}: the next words are new, and are shown`, async ({ page }) => {
+      const f = await shell(page);
+      await puts(f, 'exit');
+      await page.keyboard.press('Enter');
+      await expect(f.locator('.lem-test-rows')).toContainText('[session ended]');
+      await act(f);
+      await says(f, ' hello');
+      await expect(shown(f)).toHaveText('hello');
+    });
+  }
+
+  test('the no-break spaces French dictation writes are typed as spaces', async ({ page }) => {
+    const f = await shell(page);
     const t0 = Date.now();
-    await syllable();
-    // xterm.js's own reading of it, each version of the syllable once: nothing of it is held and typed again.
-    await sent(t0, 'ㅇ아안\r', 'one syllable');
+    await puts(f, 'bonjour\u00a0!');
+    await page.keyboard.press('Enter');
+    await sent(t0, 'bonjour !\r', 'a mark after a no-break space');
   });
 
   test('a paste of the page in the middle of composed dictation, then a word: each once', async ({ page }) => {
@@ -483,21 +510,20 @@ test.describe('dictation on iOS', () => {
         if (how === 'held') await puts(f, 'secret');
         else await composed(f, 'secret');
         await expect(shown(f)).toHaveText('secret');
-        await host('end');
-        await expect(f.locator('body')).toContainText('The session ended before the dictated words were typed.');
-        await expect(shown(f)).toHaveCount(0);
-        await reconnect(page, RES.termA);
-        await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
-        // iOS goes on with the phrase it was in.
-        await f.evaluate((how) => {
-          const ta = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement;
-          if (document.activeElement !== ta) return;
-          if (how === 'composed') {
-            ta.dispatchEvent(new CompositionEvent('compositionend', { data: '', bubbles: true, composed: true }));
-          }
+        // iOS goes on with the phrase it was in, as soon as the session is over.
+        const rest = f.evaluate(async (how) => {
+          const ta = document.activeElement as HTMLTextAreaElement;
+          while (!document.body.textContent.includes('The session ended before the dictated words were typed.')) await new Promise(requestAnimationFrame);
+          if (document.activeElement !== ta) throw new Error('the field lost the focus');
+          if (how === 'composed') ta.dispatchEvent(new CompositionEvent('compositionend', { data: '', bubbles: true, composed: true }));
           ta.setSelectionRange(Math.max(0, ta.value.length - 'secret'.length), ta.value.length);
           document.execCommand('insertText', false, 'Secret words.');
         }, how);
+        await host('end');
+        await rest;
+        await expect(shown(f)).toHaveCount(0);
+        await reconnect(page, RES.termA);
+        await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
         await passes(QUIET);
         await activateFrame(page, f, { tap: true });
         await f.locator('.xterm').tap();
