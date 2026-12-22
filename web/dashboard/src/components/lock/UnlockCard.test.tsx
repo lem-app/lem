@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LockStop, type Outcome } from '@/lock/keeper';
 import { dismissed, fakeLock } from '@/test-lock';
@@ -105,14 +106,30 @@ describe('The unlock card', () => {
     expect(signal?.aborted).toBe(true);
   });
 
-  it('names what the same press opens, cleaned, and a changed name takes the press back', async () => {
+  it('names what the same press opens, cleaned, each name in a row of its own', async () => {
     const lock = fakeLock({ state: 'locked' });
     const opens = { name: 'sh\u202eell', machine: 'alpha', note: <p>It costs one connection.</p> };
     showLocked(<UnlockCard opens={opens} />, lock);
-    expect(screen.getByText(/^Then/).textContent).toBe('Then shell on alpha opens.');
+    expect(screen.getAllByRole('definition').map((d) => d.textContent)).toEqual(['shell', 'alpha']);
     expect(screen.getByText('It costs one connection.')).toBeTruthy();
     await press('Unlock and open');
     expect(count(lock, 'unlock')).toBe(1);
+  });
+
+  it('takes no press that began under another name', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    let rename: (n: string) => void = () => {};
+    function Renamed() {
+      const [name, setName] = useState('shell');
+      rename = setName;
+      return <UnlockCard opens={{ name, machine: 'alpha' }} />;
+    }
+    showLocked(<Renamed />, lock);
+    await wait();
+    fireEvent.pointerDown(button('Unlock and open'));
+    act(() => rename('other'));
+    fireEvent.click(button('Unlock and open'), { detail: 1 });
+    expect(count(lock, 'unlock')).toBe(0);
   });
 
   it("asks for the passkey of the machine's own lock where that is another", async () => {
@@ -127,9 +144,8 @@ describe('The card for another account', () => {
   it('names who is signed in and goes on only at a press on it', async () => {
     const lock = fakeLock();
     showLocked(<AccountCard />, lock);
-    expect(screen.getByRole('region', { name: 'Did you change accounts?' }).textContent).toContain(
-      'You are signed in as Ada.',
-    );
+    expect(screen.getByRole('region', { name: 'Did you change accounts?' })).toBeTruthy();
+    expect(screen.getByRole('definition').textContent).toBe('Ada');
     fireEvent.pointerDown(button('I changed accounts'));
     fireEvent.click(button('I changed accounts'), { detail: 1 });
     expect(count(lock, 'accept')).toBe(0);
