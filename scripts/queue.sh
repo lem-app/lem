@@ -329,8 +329,6 @@ watch() { # N...
   return "$rc"
 }
 
-# Queues pull request N once its gate is green and nothing of the other kind is
-# in the queue; returns 1, having said why, when it does not.
 # Whether the green run of #n was the whole of its pull request's tier, by what
 # that run's own plan says: planned anew here, the two could disagree. A run
 # that does not say has not shown it.
@@ -348,11 +346,16 @@ whole_gate() {
   return 1
 }
 
+# Queues pull request N once its gate is green and nothing of the other kind is
+# in the queue; returns 1, having said why, when it does not.
 enqueue() { # N
-  local branch pos
+  local branch="" pos
   n="$1"
   while :; do
     wait_gate || return "$?"
+    # Before any wait for the queue: a refusal is not worth one.
+    [ -n "$branch" ] || branch="$(api gh pr view "$n" --json headRefName -q .headRefName)" || return 1
+    [[ "$branch" == land/rollup-* ]] || whole_gate || return 1
     [ -z "$with_ci" ] || break
     others_in_queue "$n" "${kind[$n]}"
     [ -n "$OTHERS" ] || break
@@ -372,11 +375,8 @@ enqueue() { # N
   # A batch (scripts/rollup.sh) lands only as that script built it, and while
   # every member is as it was merged into it: one closed or pushed to since may
   # have been withdrawn.
-  branch="$(api gh pr view "$n" --json headRefName -q .headRefName)" || return 1
   if [[ "$branch" == land/rollup-* ]]; then
     bash "$REPO_ROOT/scripts/rollup.sh" --check "$n" "$head" || return 1
-  else
-    whole_gate || return 1
   fi
   # The head the verdict was read for: a push since then is refused.
   pos="$(gh api graphql -f id="$id" -f oid="$head" -q .data.enqueuePullRequest.mergeQueueEntry.position \

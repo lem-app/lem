@@ -31,14 +31,14 @@ case "$*" in
   "pr view"*mergeable*) v="$(next mergeable MERGEABLE)" || exit 1; echo "$n $v" >>"$QG/log"; echo "$v" ;;
   "pr view"*"--json headRefName"*) next branch feat/x ;;
   "pr view"*) v="$(next head "OPEN $QG_A")" || exit 1; echo "$v $n" ;;
-  "pr checks"*) echo "$(next gate pass) 1" ;;
-  "run list"*"--event pull_request"*) echo "1 completed success" ;;
+  "pr checks"*) printf '%b\n' "$(next checks "$(next gate pass) 1")" ;;
+  "run list"*"--event pull_request"*) n=7; printf '%b\n' "$(next gates "1 completed success")" ;;
   "run list"*createdAt*) n=7; v="$(next runs '[]')" || exit 1; jq -r "$q" <<<"$v" ;;
   "api graphql"*timelineItems*) v="$(next timeline "$QG_INVALID")" || exit 1; jq -r "$q" <<<"$v" ;;
   "api graphql"*'mergeQueue(branch'*) n=main; next queue "" ;;
   "api graphql"*mergeQueueEntry\{state*) next states "MERGED none" ;;
   "api graphql"*enqueuePullRequest*) next enqueue 1 >"$QG/x" || exit 1; echo "$n queued ${oid:0:1}" >>"$QG/log"; cat "$QG/x" ;;
-  "api repos/"*/actions/runs/1/jobs*) n=7; v="$(next plan "$QG_WHOLE")" || exit 1; jq -r "$q" <<<"$v" ;;
+  "api repos/"*/actions/runs/*/jobs*) n="${2#*/actions/runs/}"; n="${n%%/*}"; v="$(next plan "$QG_WHOLE")" || exit 1; jq -r "$q" <<<"$v" ;;
   "api repos/"*) case "$2" in */99/files) echo .github/x.yml ;; *) echo docs/a.md ;; esac ;;
 esac
 EOF

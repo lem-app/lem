@@ -10,7 +10,7 @@
 
 # A pull request whose Gate left the browser shards to a batch goes into the
 # queue as one: queue.sh refuses it alone, by what that very run says of
-# itself. (60's made-up GitHub, whose run answers from $QG/plan.7.)
+# itself. (60's made-up GitHub, whose run answers from $QG/plan.1.)
 bo_plan() { # how the marker's step ended, or none: the run's jobs
   jq -nc --arg c "$1" --arg s "$(sed -nE 's/^      - name: (The browser shards are left to a batch)$/\1/p' "$GY")" \
     '{jobs: [{name: "license-headers", steps: [{name: $s, conclusion: "skipped"}]},
@@ -19,7 +19,7 @@ bo_plan() { # how the marker's step ended, or none: the run's jobs
 bo_world() { # the marker's step
   qg_world
   qg_set states.7 "MERGED none"
-  bo_plan "$1" >"$QG/plan.7"
+  bo_plan "$1" >"$QG/plan.1"
 }
 bo_refused() { # what it says
   ! qg && [ ! -f "$QG/log" ] && qg_says "$1"
@@ -30,10 +30,25 @@ bo_world skipped
 check "batch only: one with none to come is queued" qg_ok "7 queued a"
 bo_world none
 check "batch only: a run that does not say is refused" bo_refused "does not say"
-bo_world skipped; qg_set plan.7 "ERR HTTP 401: Bad credentials"
+bo_world skipped; qg_set plan.1 "ERR HTTP 401: Bad credentials"
 check "batch only: a run that cannot be read is refused" bo_refused "Bad credentials"
-bo_world skipped; qg_set plan.7 '{"jobs": []}'
+bo_world skipped; qg_set plan.1 '{"jobs": []}'
 check "batch only: a run without its plan is refused" bo_refused "does not say"
+
+# The run read is the one whose green is used: beside a newer one that was
+# cancelled, which says the other thing.
+bo_two() { # the green run's step, the cancelled one's
+  bo_world none
+  qg_set gates.7 '3 completed cancelled\n2 completed success'; qg_set checks.7 'cancel 3\npass 2'
+  bo_plan "$1" >"$QG/plan.2"; bo_plan "$2" >"$QG/plan.3"
+}
+bo_two success skipped
+check "batch only: the green run left them to a batch, a newer cancelled one did not: refused" bo_refused "scripts/rollup.sh 7@$QG_A"
+bo_two skipped success
+check "batch only: ... and the other way round: queued" qg_ok "7 queued a"
+# Refused at once, not after the wait for the other kind to leave the queue.
+bo_world success; qg_set queue.main 99
+check "batch only: a refusal does not wait for the queue first" eval 'QG_MAX=3 bo_refused "this change needs the browser shards" && ! qg_says "the queue holds"'
 
 # A batch of one is the way in, and its Gate runs the shards: the plan's own
 # step on it, and the marker, which asks for nothing else.
