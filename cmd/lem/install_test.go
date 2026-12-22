@@ -220,7 +220,7 @@ func TestVersion(t *testing.T) {
 	}
 	m, err := release.ParseManifest([]byte("lem-release v2\nversion 0.1.0\ncommit " + strings.Repeat("a", 40) + "\ndate 2026-11-28\n" + formats +
 		"file " + strings.Repeat("0", 64) + " 1 lem_0.1.0_linux_amd64.tar.gz\n"))
-	if err != nil || len(m.Formats) != 4 {
+	if err != nil || len(m.Formats) != 5 {
 		t.Fatalf("the format lines do not parse: %v", err)
 	}
 	if n, _ := m.Schema("state"); n != 1 {
