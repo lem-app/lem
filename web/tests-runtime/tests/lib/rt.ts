@@ -342,12 +342,21 @@ export const nameOn = (r: Res): string => `${r.label} on ${r.machine === RES.ter
 
 export const paneName = (page: Page, r: Res): Locator => paneHead(page, r).getByTestId('pane-name');
 
+/**
+ * A press on a pane's name, which acts on the press itself and not on the click after it. On a touch
+ * page it is a finger's: Firefox sends no pointer events there for a mouse, only the click.
+ */
+async function pressName(page: Page, name: Locator): Promise<void> {
+  if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) await name.tap();
+  else await name.click();
+}
+
 /** Makes r's pane the one the user is in, by a press on its header: only that one has controls. */
 export async function choosePane(page: Page, r: Res): Promise<void> {
   if ((await paneHead(page, r).getAttribute('data-on')) !== 'true') {
     // The bar takes no press within a menu's settle.
     await menusSettled(page);
-    await paneName(page, r).click();
+    await pressName(page, paneName(page, r));
   }
   await expect(paneHead(page, r)).toHaveAttribute('data-on', 'true');
 }
@@ -358,7 +367,7 @@ export async function paneMenu(page: Page, r: Res): Promise<Locator> {
   // A header takes no press within a menu's settle or the layout's.
   await menusSettled(page);
   await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
-  await paneName(page, r).click();
+  await pressName(page, paneName(page, r));
   const menu = page.getByRole('menu').first();
   await expect(menu).toBeVisible();
   return menu;
@@ -396,7 +405,7 @@ export const phoneMore = (page: Page): Locator =>
 export async function phoneShow(page: Page, r: Res): Promise<void> {
   // A header takes no press within the layout's settle.
   await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
-  await phoneMore(page).click();
+  await pressName(page, phoneMore(page));
   await page.getByRole('menuitem', { name: new RegExp(`^${nameOn(r)}`) }).click();
   await expect(paneHead(page, r)).toBeVisible();
 }

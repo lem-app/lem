@@ -180,7 +180,7 @@ test.describe('on a phone', () => {
       await page.setViewportSize({ width: 390, height: 720 });
       await expect.poll(bars).toEqual([1, 0]);
       // Full screen has no pane's bar.
-      await phoneMore(page).click();
+      await phoneMore(page).tap();
       await page.getByRole('menuitem', { name: 'Full screen', exact: true }).click();
       await expect.poll(bars).toEqual([0, 1]);
       await page.evaluate(() => void document.exitFullscreen?.().catch(() => {}));
