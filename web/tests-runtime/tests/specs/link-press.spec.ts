@@ -93,6 +93,21 @@ for (const rows of ROWS_ON ? [true] : [false, true]) {
       expect(await opened(f)).toEqual([]);
     });
 
+    test('a second button pressed after Ctrl is let go is the terminal’s too, until every button is up', async ({ page }) => {
+      const f = await program(page, rows);
+      const link = await cell(page, f, 'https://');
+      const t0 = Date.now();
+      await page.mouse.move(link.x, link.y, { steps: 2 });
+      await page.keyboard.down('Control');
+      await page.mouse.down();
+      await page.keyboard.up('Control');
+      await page.mouse.down({ button: 'right' });
+      await page.mouse.up({ button: 'right' });
+      await page.mouse.up();
+      expect(await sent(page, f, t0)).toBe('');
+      expect(await opened(f)).toEqual([]);
+    });
+
     test('a Ctrl+click off a link, a plain click on one, and a Ctrl+drag that ends on one are the program’s', async ({ page }) => {
       const f = await program(page, rows);
       const link = await cell(page, f, 'https://');
