@@ -25,7 +25,8 @@ cat >"$CO/bin/sleep" <<'EOS'
 echo >>"$CO_OUT.tries"
 exec /bin/sleep 0.02
 EOS
-chmod +x "$CO/bin/docker" "$CO/bin/ip" "$CO/bin/sleep"
+printf '#!/bin/sh\necho >>"$CO_OUT.flock"\nexec %s "$@"\n' "$(command -v flock)" >"$CO/bin/flock"
+chmod +x "$CO/bin/docker" "$CO/bin/ip" "$CO/bin/sleep" "$CO/bin/flock"
 
 co_reset() { # a machine of its own, 8 cores to hand out
   local p
@@ -202,6 +203,19 @@ co_many() {
   [ "$(grep -c . "$CD/sums")" = 12 ] && ! awk '$1 > 8 {f = 1} END {exit !f}' "$CD/sums" && [ -z "$(cat "$CD"/m*.err)" ]
 }
 check "cores: twelve runs asking at once never hold more than the machine hands out" co_many
+co_asked() { [ -e "$CD/$1.flock" ] || [ -s "$CD/$1" ]; }
+co_locked() { # while another has the lock a run writes nothing down
+  local fd rc=0
+  co_reset
+  exec {fd}>>"$CD/dir/cores.lock"
+  flock "$fd"
+  co_run a 'lem_cores_take topology'
+  { co_until co_asked a && [ -e "$CD/a.flock" ] && [ ! -s "$CD/a" ] && ! compgen -G "$CD/dir/part.*" >/dev/null; } || rc=1
+  flock -u "$fd"
+  exec {fd}>&-
+  co_has a && return "$rc"
+}
+check "cores: the count and what is written wait for the lock" co_locked
 co_closed() { # what a run starts afterwards does not have the lock
   co_reset
   co_run a 'lem_cores_take topology; /bin/sleep 120 & echo "$!" >"$CO_OUT.child"'
@@ -339,8 +353,7 @@ co_plant "workers whatever it got" cores.sh 's/ --env VITEST_MAX_WORKERS=.*" "\$
 co_plant "passing the one in front" cores.sh "s/^      \[ \"\\\$total\" = 0 \] || break\$/      [ \"\$total\" = 0 ] || { unset 'line[\$f]'; continue; }/" co_fair
 co_plant "none kept for a first part" cores.sh 's/^    \[ "\${best:0:1}" = 0 \] || limit=.*//' co_kept
 co_plant "first come, whoever holds what" cores.sh 's/"\${held\[\$run\]:-0}" "\$ticket"/0 "$ticket"/' co_first
-# The gap between the count and the writing is what the lock closes.
-co_plant "counting without the lock" cores.sh 's/^  flock --timeout 10 8 ||.*//; s/^  while \[ "\${#line\[@\]}" -gt 0 \]; do$/  \/bin\/sleep 0.1\n&/' co_many
+co_plant "counting without the lock" cores.sh 's/^  flock --timeout 10 8 ||.*//' co_locked
 co_plant "the lock left open" cores.sh 's/^  exec 8>&-$//' co_closed
 co_plant "cores held while there is no room" build.sh 's/^      lem_cores_give$//' co_room
 co_plant "not taken again" build.sh 's/^      LEM_CORES_TICKET=.*lem_cores_take.*//' co_room
