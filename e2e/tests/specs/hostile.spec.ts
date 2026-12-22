@@ -157,8 +157,11 @@ test('an app URL opened top-level is never the app: its own tab asks first, or t
   const o1 = await originOf(page, w.a1);
   const t0 = Date.now();
   const refused = async (p: Page) => {
-    if (OWN_TABS) await expect(p.getByTestId('own-tab-confirm')).toBeVisible({ timeout: 30_000 });
-    else await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
+    if (!OWN_TABS) return expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
+    // The question is on the dashboard's page. Playwright's WebKit throws when the page changes
+    // process under a locator, so the address is waited for first.
+    await p.waitForURL(`${D}/tab/**`, { timeout: 45_000 });
+    await expect(p.getByTestId('own-tab-confirm')).toBeVisible({ timeout: 30_000 });
   };
   const top = await context.newPage();
   // The page goes on by itself, which may end the wait of the navigation that opened it.
