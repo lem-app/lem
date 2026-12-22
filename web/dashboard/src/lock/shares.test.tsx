@@ -4,7 +4,7 @@
 // Shares under Lock, against a control plane that lies. The grant is read where it is handed to be
 // proven: what is in it is what the machine is asked to take.
 
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as render_, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
@@ -14,6 +14,7 @@ import { KeepShares, useKeepShares } from '@/components/lock/KeepShares';
 import { ContinueSharing } from '@/components/sharing/OwnerShares';
 import { SharingSection } from '@/components/sharing/OwnerSharing';
 import { useStopSharing } from '@/components/sharing/actions';
+import { AppShell } from '@/components/shell/AppShell';
 import { SharingStore, type SharingEvent } from '@/lib/share-store';
 import { dateText } from '@/lib/sharing';
 import { ToastStore } from '@/lib/toasts';
@@ -27,6 +28,9 @@ vi.mock('@/api/operations', async (original) => ({
   ...(await original<typeof import('@/api/operations')>()),
   runOperation: vi.fn(),
 }));
+
+// Frames need a browser, and nothing here is about them.
+vi.mock('@/components/WorkspaceView', () => ({ WorkspaceView: () => null, useChromeAway: () => false }));
 
 const DAY = 86400_000;
 const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
@@ -224,7 +228,7 @@ describe('Give access under Lock', () => {
     const api = fakeApi([accepted]);
     const { d } = await confirmDialog(api, lock);
     expect((within(d).getByTestId('give-access') as HTMLButtonElement).disabled).toBe(true);
-    expect(within(d).getByTestId('must-unlock').textContent).toContain('Unlock this browser first.');
+    expect(within(d).getByRole('button', { name: 'Unlock' })).toBeTruthy();
     give(d);
     expect(api.confirmShare).not.toHaveBeenCalled();
     expect(proven).not.toHaveBeenCalled();
@@ -294,9 +298,35 @@ describe("the owner's list under Lock", () => {
     expect(grants()[0]?.doc.args.not_after).toBe(s.not_after);
   });
 
+  it.each([
+    ['said nothing of', false],
+    ['signed for', true],
+  ])('the page and a guest whom the machine has %s', async (_, said) => {
+    // Any page: the notices are the shell's.
+    history.replaceState(null, '', '/none');
+    const joined = active();
+    const answers = [[{ ...joined, state: 'invited' as const }], [joined]];
+    const shares = vi.fn(async () => ({ shares: answers.length > 1 ? answers.shift() : answers[0] }));
+    const relayUsage = () => new Promise(() => {});
+    const api = { ...fakeApi([]), shares, relayUsage } as unknown as Partial<Api>;
+    const { lem } = renderSignedIn(null, { api, lem: { lock: locked(said ? [onMachine(joined)] : []) } });
+    cleanup();
+    const setEngines = () => {};
+    const workspace = {
+      ...lem.workspace,
+      setEngines,
+      snapshot: { waiting: 0, tabs: [], full: null, tiles: null },
+    };
+    const here = { ...lem, workspace, session: { ...lem.session, sharing: true } };
+    render_(<AppShell lem={here as unknown as typeof lem} />);
+    await waitFor(() => expect(shares.mock.calls.length).toBeGreaterThan(1));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByText(/now has access/) !== null).toBe(said);
+  });
+
   it('nobody is announced as having access on the control plane’s word', async () => {
     const lock = locked([]);
-    const owned = [accepted];
+    const owned = [{ ...accepted, state: 'invited' as ShareItem['state'] }];
     const api = fakeApi(owned);
     const store = new SharingStore(api as unknown as Api, { on: true, access: (s) => hasAccess(s, lock) });
     const events: SharingEvent[] = [];

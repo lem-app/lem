@@ -22,6 +22,7 @@ import { stepUpUrl } from '@/api/client';
 import type { MachineSummary, ShareItem } from '@/api/types';
 import { useLem, useLock } from '@/app-context';
 import { CommandBox } from '@/components/brand';
+import { UnlockCard } from '@/components/lock/UnlockCard';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useLive } from '@/components/dialogs/use-live';
 import { Button } from '@/components/ui/button';
@@ -31,7 +32,6 @@ import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { engineHas, engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { useSharing, useSharingStore } from '@/lib/share-store';
-import { STOP_TEXT } from '@/lock/keeper';
 import {
   continueShare,
   giveShare,
@@ -623,7 +623,7 @@ export function ConfirmPanel({
               <Text value={alias} /> is offline. You can give access when it is back.
             </p>
           )}
-          {mustUnlock && <Alert data-testid="must-unlock">{STOP_TEXT.unlock}</Alert>}
+          {mustUnlock && <UnlockCard bare />}
           {fail !== null && (
             <ConfirmFailure
               fail={fail}
