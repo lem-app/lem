@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package live_test
+
+import (
+	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// A lock.create.request with a run of Changes of n bytes.
+func lockBody(t *testing.T, machineID, key string, n int) map[string]any {
+	t.Helper()
+	k, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{"machine_id": machineID, "key": key,
+		"request": protocol.EncodeBase64URL(protocol.LockRequest{EPK: k.PublicKey().Bytes(), Take: make([]byte, n)}.Encode())}
+}
+
+// A browser's question about a machine's lock goes as it came under a permit for its bytes, and the
+// answer to the session that asked. The control plane reads neither.
+func TestLockRelay(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	sig := w.b.Signal()
+	body := lockBody(t, w.m.ID, "l-1", 60000)
+	resp := w.b.Do(http.MethodPost, "/v1/locks", body)
+	if resp.Status != http.StatusAccepted {
+		t.Fatalf("locks: %d %s", resp.Status, resp.Body)
+	}
+	if k := cptest.Body[wire.LockCreateResponse](t, resp, "lock.create.response"); k.Key != "l-1" ||
+		k.HostKey != (wire.HostKey{Pub: protocol.EncodeBase64URL(w.m.A.Pub), KeyVersion: w.m.KeyVersion}) {
+		t.Fatalf("created %+v", k)
+	}
+	req := cptest.Expect[wire.LockRequestMsg](t, w.ctl, wait)
+	raw, _ := protocol.DecodeBase64URL(req.Request)
+	payload, _ := protocol.DecodeBase64URL(strings.Split(req.Permit, ".")[1])
+	rqh := protocol.LockRequestHash(raw)
+	if req.Request != body["request"] || !bytes.Contains(payload, []byte(protocol.EncodeBase64URL(rqh[:]))) ||
+		!bytes.Contains(payload, []byte(`"act":"machine.operate"`)) {
+		t.Fatalf("relayed under %s", payload)
+	}
+	// Another kind of answer under its id reaches nobody, and does not use it up.
+	w.ctl.Send(cptest.SealedReply(req.ID))
+	w.ctl.Send(&wire.SecretResult{Envelope: cptest.Env(), RequestID: req.ID, Sealed: cptest.RandomB64(protocol.SecretSealedLen), Epoch: 2, Sig: cptest.RandomB64(64)})
+	sig.Quiet(300 * time.Millisecond)
+	elsewhere := w.h.NewBrowser()
+	elsewhere.Login("idp", cptest.Alice.Subject)
+	esig := elsewhere.Signal()
+	// As large as the contract lets a report be.
+	ans := &wire.LockResult{Envelope: cptest.Env(), RequestID: req.ID, Sealed: cptest.RandomB64(68999), Sig: cptest.RandomB64(64)}
+	w.ctl.Send(ans)
+	if got := cptest.Expect[wire.BrowserLockResult](t, sig, wait); got.Key != "l-1" || got.MachineID != w.m.ID || got.Sealed != ans.Sealed || got.Sig != ans.Sig {
+		t.Fatalf("the answer to %s for %s", got.Key, got.MachineID)
+	}
+	esig.Quiet(300 * time.Millisecond)
+
+	w.b.Do(http.MethodPost, "/v1/locks", lockBody(t, w.m.ID, "l-2", 0))
+	req2 := cptest.Expect[wire.LockRequestMsg](t, w.ctl, wait)
+	w.ctl.Send(&wire.LockResult{Envelope: cptest.Env(), RequestID: req2.ID, Reason: "principal"})
+	sig.Quiet(300 * time.Millisecond)
+	if audits(t, w, audit.PermitRejectedByHost) != 1 {
+		t.Fatal("the refusal not audited")
+	}
+
+	bad := lockBody(t, w.m.ID, "l-3", 0)
+	bad["request"] = cptest.RandomB64(80)
+	if r := w.b.Do(http.MethodPost, "/v1/locks", bad); r.Status != http.StatusBadRequest {
+		t.Fatalf("no request: %d %s", r.Status, r.Body)
+	}
+	bob := w.h.NewBrowser()
+	bob.Login("idp", cptest.Bob.Subject)
+	if r := bob.Do(http.MethodPost, "/v1/locks", lockBody(t, w.m.ID, "l-4", 0)); r.Status != http.StatusNotFound {
+		t.Fatalf("somebody else's machine: %d %s", r.Status, r.Body)
+	}
+	old := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.13"))
+	old.Proto = []int{wire.Version, wire.VersionSealed}
+	old.Connect(t, w.h)
+	if r := w.b.Do(http.MethodPost, "/v1/locks", lockBody(t, old.ID, "l-5", 0)); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
+		t.Fatalf("an engine from before Lock: %d %s", r.Status, r.Body)
+	}
+	w.ctl.Quiet(200 * time.Millisecond)
+}
+
+// What a browser shows goes to the machine as it came, and a machine's code comes back to a
+// browser that showed something. One that did not would not know the member, and gets what it got
+// before Lock.
+func TestLockCodesReachWhoReadsThem(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	sig := w.b.Signal()
+	for _, shown := range []string{"", "AA"} {
+		code := ""
+		if shown != "" {
+			code = "pass_required"
+		}
+		open := func() string {
+			t.Helper()
+			cr, _ := connect(t, w, sig)
+			cid := cr.CID
+			w.ctl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cid, SDP: "v=0\r\n", HP: protocol.EncodeBase64URL(make([]byte, 64))})
+			cptest.Expect[wire.ConnectionOffer](t, sig, wait)
+			a := cptest.Answer(cid)
+			a.Lock = shown
+			sig.Send(a)
+			if got := cptest.Expect[wire.ConnectionAnswer](t, w.ctl, wait); got.Lock != shown {
+				t.Fatalf("shown %q, relayed %q", shown, got.Lock)
+			}
+			return cid
+		}
+		cid := open()
+		w.ctl.Send(&wire.EngineConnectionError{Envelope: cptest.Env(), CID: cid, Code: "rejected", Reason: "principal", Lock: "pass_required"})
+		if e := cptest.Expect[wire.BrowserConnectionError](t, sig, wait); e.CID != cid || e.Lock != code {
+			t.Errorf("shown %q: %+v", shown, e)
+		}
+		cid = open()
+		w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
+		cptest.Expect[wire.ConnectionEstablished](t, sig, wait)
+		w.ctl.Send(&wire.ConnectionClosed{Envelope: cptest.Env(), CID: cid, Reason: "revoked", Lock: "pass_required"})
+		if e := cptest.Expect[wire.ConnectionClosed](t, sig, wait); e.CID != cid || e.Lock != code {
+			t.Errorf("shown %q: %+v", shown, e)
+		}
+
+		body := cptest.OpBody(w.m.ID, "op-"+shown)
+		if shown != "" {
+			body["lock"] = shown
+		}
+		w.b.Do(http.MethodPost, "/v1/operations", body)
+		op := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
+		w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: op.ID, State: "failed",
+			Error: &wire.OpError{Code: "not_found", Message: "not found"}, Reason: "principal", Lock: "pass_required"})
+		body = cptest.SecretBody(w.m.ID, "s-"+shown)
+		if shown != "" {
+			body["lock"] = shown
+		}
+		if shown == "" {
+			sig.Quiet(300 * time.Millisecond)
+		} else if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); op.Lock != shown || r.Lock != code || r.Key != "op-AA" || r.State != "" {
+			t.Errorf("shown %q: sent %q, answered %+v", shown, op.Lock, r)
+		}
+		w.b.Do(http.MethodPost, "/v1/secrets", body)
+		s := cptest.Expect[wire.SecretRequestMsg](t, w.ctl, wait)
+		w.ctl.Send(&wire.SecretResult{Envelope: cptest.Env(), RequestID: s.ID, Reason: "principal", Lock: "pass_required"})
+		if shown == "" {
+			sig.Quiet(300 * time.Millisecond)
+		} else if r := cptest.Expect[wire.BrowserSecretResult](t, sig, wait); s.Lock != shown || r.Lock != code || r.Key != "s-AA" || r.Sealed != "" {
+			t.Errorf("shown %q: sent %q, answered %+v", shown, s.Lock, r)
+		}
+	}
+}

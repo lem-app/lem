@@ -11,9 +11,15 @@ import (
 
 // Read only and lenient: a file in a newer format is peeked at, never rewritten.
 
-var stateKinds = []struct{ kind, file string }{
-	{"enrollment", "enrollment.json"},
-	{"state", "state.json"},
+var stateKinds = []struct {
+	kind, file string
+	// Not written by every enrolled engine: it counts only once it is there.
+	optional bool
+}{
+	{"enrollment", "enrollment.json", false},
+	{"state", "state.json", false},
+	// An engine that does not read it would admit anybody to a machine with Lock on.
+	{"lock", "lock.json", true},
 }
 
 const recordKind = "install"

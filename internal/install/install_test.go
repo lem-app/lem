@@ -840,6 +840,39 @@ func TestRollbackFloorReadsASharedState(t *testing.T) {
 	}
 }
 
+// The first release with Lock asks nothing more of a machine that updates to it. Once a machine has
+// a lock, no way goes back to an engine that would not know of it and would admit anybody.
+func TestNoWayBackPastALock(t *testing.T) {
+	locking := func(v string) releasetest.Spec {
+		return releasetest.Spec{Version: v, Formats: []release.Format{
+			{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1}, {Kind: "lock", Schema: 1}, {Kind: "state", Schema: 1},
+		}}
+	}
+	m := installed(t, "0.1.0")
+	m.StateSchema(1)
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(locking("0.2.0"))}); err != nil {
+		t.Fatalf("the update to a release with Lock: %v", err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); err != nil {
+		t.Fatalf("back, with Lock never on: %v", err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(locking("0.2.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.L.StateDir(), "lock.json"), []byte(`{"schema":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); !errors.Is(err, install.ErrRollbackFloor) || link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatalf("back to an engine without Lock: %v", err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(locking("0.3.0"))}); err != nil {
+		t.Fatalf("on to the next: %v", err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); err != nil || link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatalf("between two that read it: %v", err)
+	}
+}
+
 func TestCrashRollbackReadsASharedState(t *testing.T) {
 	crash := func(bad string) func(string) installtest.Engine {
 		return func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == bad} }

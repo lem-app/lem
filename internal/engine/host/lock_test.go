@@ -1,0 +1,536 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package host
+
+import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/gate"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
+	"github.com/lem-app/lem/internal/protocol/lock/locktest"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// A machine, its owner's browser and passkeys, and the machine's wall clock, moved by hand.
+type lockRig struct {
+	*harness
+	ahead          atomic.Int64
+	lock           *locktest.Lock
+	passkey, other *locktest.Passkey
+	browser        *locktest.Browser
+}
+
+func newLockRig(t *testing.T, o harnessOpts) *lockRig {
+	t.Helper()
+	r := &lockRig{passkey: locktest.NewPasskey(), other: locktest.NewPasskey(), browser: locktest.NewBrowser()}
+	o.wall, o.fakeClock = r.now, true
+	r.harness = newHarness(t, o)
+	return r
+}
+
+func (r *lockRig) now() time.Time { return time.Now().Add(time.Duration(r.ahead.Load())) }
+
+func (r *lockRig) machine() lock.Machine {
+	return lock.Machine{CPOrigin: r.cp.origin, MachineID: testMachine, KeyVersion: 1}
+}
+
+func (r *lockRig) box() protocol.SecretBinding {
+	return protocol.SecretBinding{CPOrigin: r.cp.origin, MachineID: testMachine, KeyVersion: 1}
+}
+
+func (r *lockRig) lockKey() []byte {
+	r.t.Helper()
+	k, err := r.secret().LockKey(r.binding())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return k.PublicKey().Bytes()
+}
+
+func (r *lockRig) shown(b []byte) string {
+	r.t.Helper()
+	s, err := protocol.SealLockShown(r.box(), r.lockKey(), b)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return protocol.EncodeBase64URL(s)
+}
+
+// What b shows for one connection, bent by bend before it is signed.
+func (r *lockRig) proves(lb *locktest.Browser, bend func(*lock.ConnectionProof)) func(*browser, string) string {
+	return func(b *browser, offer string) string {
+		host, err := protocol.ParseSDPFingerprint(offer)
+		if err != nil {
+			r.t.Error(err)
+		}
+		p := lock.ConnectionProof{Machine: r.machine(), Head: r.lock.Head(), ConnectionID: b.cid, PermitHash: sha256.Sum256([]byte(b.permit)),
+			Resource: b.o.res, Action: string(protocol.ActTerminalAttach), HostFingerprint: host, BrowserFingerprint: b.fp}
+		if bend != nil {
+			bend(&p)
+		}
+		return r.shown(r.lock.Connection(lb, p))
+	}
+}
+
+func (r *lockRig) enter(lb *locktest.Browser) *browser {
+	r.t.Helper()
+	return r.establish(browserOpts{res: trmA, lock: r.proves(lb, nil)})
+}
+
+func (r *lockRig) refused(what string, o browserOpts, code string) {
+	r.t.Helper()
+	srds := r.srds.Load()
+	o.res = trmA
+	b := r.newBrowser(o)
+	e := r.expectConnError(b.cid)
+	if e.Code != "rejected" || e.Reason != string(protocol.ReasonPrincipal) || e.Lock != code {
+		r.t.Errorf("%s: %+v, want lock %q", what, e, code)
+	}
+	if r.srds.Load() != srds || slices.Contains(r.sent(b.cid), "established") {
+		r.t.Errorf("%s: it got past the answer", what)
+	}
+}
+
+func knows(*browser, string) string { return "AA" }
+
+type lockOp struct {
+	key, doc string
+	end      uint64
+	request  []byte
+}
+
+func (r *lockRig) op(key, kind, args string) lockOp {
+	r.t.Helper()
+	end := uint64(r.now().Add(time.Minute).UnixMilli())
+	target := fmt.Sprintf(`{"kind":"machine","id":"%s"}`, testMachine)
+	if kind == "terminal.stop" {
+		target = `{"kind":"terminal","id":"` + trmA + `"}`
+	}
+	doc := fmt.Sprintf(`{"key":"%s","not_after":%d,"kind":"%s","target":%s,"args":%s}`, key, end, kind, target, args)
+	return lockOp{key: key, doc: doc, end: end, request: r.seal(doc)}
+}
+
+func (r *lockRig) opProof(b *locktest.Browser, o lockOp) string {
+	return r.shown(r.lock.Operation(b, lock.OperationProof{Machine: r.machine(), Head: r.lock.Head(),
+		RequestHash: protocol.RequestHash(o.request), Key: o.key, NotAfter: o.end}))
+}
+
+func (r *lockRig) operate(o lockOp, shown string) (*wire.OperationRequestMsg, *wire.OperationResult) {
+	r.t.Helper()
+	m := r.opMsg(o.request, o.key)
+	m.Lock = shown
+	r.sendOp(m)
+	return m, r.result(m.ID)
+}
+
+// Lock.start as the owner's browser sends it. The reply comes under the secret from before.
+func (r *lockRig) start(l *locktest.Lock) *wire.OperationResult {
+	r.t.Helper()
+	r.lock = l
+	args, err := json.Marshal(l.StartArgs())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	o := r.op("lock-start", "lock.start", string(args))
+	km, b := r.secret(), r.binding()
+	_, res := r.operate(o, r.opProof(r.browser, o))
+	if res.Sealed == "" {
+		r.t.Fatalf("lock.start: %+v", res)
+	}
+	sealed, _ := protocol.DecodeBase64URL(res.Sealed)
+	pt, err := km.OpenReply(b, o.request, sealed)
+	var reply wire.OperationReply
+	if err != nil || json.Unmarshal(pt, &reply) != nil || reply.State != "succeeded" {
+		r.t.Fatalf("lock.start: %s %v", pt, err)
+	}
+	return res
+}
+
+func (r *lockRig) turnOn() {
+	r.t.Helper()
+	r.start(locktest.New(r.cp.owner.Subject, r.passkey, r.browser, r.now(), time.Hour, r.other))
+}
+
+func (r *lockRig) ran() (n int) {
+	r.res.mu.Lock()
+	defer r.res.mu.Unlock()
+	return len(r.res.ops)
+}
+
+// ask is one lock.request and the machine's signed answer, opened.
+func (r *lockRig) ask(from uint32, take *wire.LockTake) wire.LockReport {
+	r.t.Helper()
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	q := protocol.LockRequest{EPK: priv.PublicKey().Bytes(), From: from}
+	if take != nil {
+		b, _ := json.Marshal(take)
+		if q.Take, err = protocol.SealLockTake(r.box(), r.lockKey(), b); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	raw := q.Encode()
+	res := r.askRaw(raw, func(c *protocol.OperationClaims) {
+		h := protocol.LockRequestHash(raw)
+		c.RequestHash = protocol.EncodeBase64URL(h[:])
+	})
+	sealed, _ := protocol.DecodeBase64URL(res.Sealed)
+	sig, _ := protocol.DecodeBase64URL(res.Sig)
+	pub := r.key.Public()
+	if !protocol.VerifyLockReport(pub[:], r.box(), raw, sealed, sig) {
+		r.t.Fatalf("the report is not the machine's: %+v", res)
+	}
+	b, err := protocol.OpenLockReport(r.box(), priv, sealed)
+	var rep wire.LockReport
+	if err != nil || json.Unmarshal(b, &rep) != nil {
+		r.t.Fatalf("the report: %s %v", b, err)
+	}
+	return rep
+}
+
+func (r *lockRig) askRaw(raw []byte, mut func(*protocol.OperationClaims)) *wire.LockResult {
+	r.t.Helper()
+	m := &wire.LockRequestMsg{Envelope: env(), Request: protocol.EncodeBase64URL(raw), Permit: r.cp.opPermit(r.t, nil, "l", mut)}
+	r.session().send(m)
+	return r.expect(func(v any) bool {
+		a, ok := v.(*wire.LockResult)
+		return ok && a.RequestID == m.ID
+	}, "lock.result").(*wire.LockResult)
+}
+
+func (r *lockRig) change(p *locktest.Passkey, bend func(*lock.Trust)) {
+	r.t.Helper()
+	c := r.lock.Change(p, bend)
+	t := locktest.Take(r.lock.Head(), c)
+	if rep := r.ask(1, &t); rep.Refused != "" || rep.Head != t.Head {
+		r.t.Fatalf("a change: %+v", rep)
+	}
+}
+
+func (r *lockRig) closedFor(b *browser, code string) {
+	r.t.Helper()
+	if c := r.expectClosed(b.cid); c.Reason != "revoked" || c.Lock != code {
+		r.t.Errorf("the session ended with %+v, want lock %q", c, code)
+	}
+}
+
+// With Lock off nothing is asked of a browser, whether or not it knows of Lock.
+func TestLockOffAsksNothing(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.establish(browserOpts{res: trmA})
+	r.establish(browserOpts{res: trmA, lock: knows})
+	for _, shown := range []string{"", "AA"} {
+		o := r.op("k"+shown, "terminal.create", `{"label":"work","cols":80,"rows":24}`)
+		m, res := r.operate(o, shown)
+		if reply := r.opened(m, res); reply.State != "succeeded" {
+			t.Errorf("an operation: %+v", reply)
+		}
+		s, _ := r.secretRequest(nil)
+		s.Lock = shown
+		r.session().send(s)
+		if a := r.secretResult(s.ID); a.Sealed == "" || a.Epoch != 1 || a.Lock != "" {
+			t.Errorf("the secret: %+v", a)
+		}
+	}
+	if rep := r.ask(0, nil); rep.State != "off" || rep.LockID != "" {
+		t.Errorf("reported %+v", rep)
+	}
+}
+
+func TestLockedMachineTakesNoPermitAlone(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	old, knowing := r.establish(browserOpts{res: trmA}), r.establish(browserOpts{res: trmA, lock: knows})
+	km := r.secret()
+	r.turnOn()
+	r.closedFor(old, "")
+	r.closedFor(knowing, "pass_required")
+	if r.secret() == km {
+		t.Fatal("the operation secret a browser had before Lock is still the machine's")
+	}
+	r.enter(r.browser)
+
+	r.refused("a permit from the control plane alone", browserOpts{}, "")
+	r.refused("a browser with no pass", browserOpts{lock: knows}, "pass_required")
+	thief := locktest.NewBrowser()
+	thief.Pass = r.browser.Pass
+	r.refused("the pass, without its key", browserOpts{lock: r.proves(thief, nil)}, "pass_required")
+	var seen string
+	b := r.establish(browserOpts{res: trmA, lock: func(b *browser, offer string) string {
+		seen = r.proves(r.browser, nil)(b, offer)
+		return seen
+	}})
+	b.waitOpen()
+	r.refused("a proof seen before", browserOpts{lock: func(*browser, string) string { return seen }}, "pass_required")
+	for what, bend := range map[string]func(*lock.ConnectionProof){
+		"machine":             func(p *lock.ConnectionProof) { p.Machine.MachineID = "m_other" },
+		"connection":          func(p *lock.ConnectionProof) { p.ConnectionID = b.cid },
+		"permit":              func(p *lock.ConnectionProof) { p.PermitHash = sha256.Sum256([]byte(b.permit)) },
+		"resource":            func(p *lock.ConnectionProof) { p.Resource = trmB },
+		"action":              func(p *lock.ConnectionProof) { p.Action = string(protocol.ActTerminalView) },
+		"machine certificate": func(p *lock.ConnectionProof) { p.HostFingerprint[0]++ },
+		"browser certificate": func(p *lock.ConnectionProof) { p.BrowserFingerprint = b.fp },
+	} {
+		r.refused("a proof for another "+what, browserOpts{lock: r.proves(r.browser, bend)}, "pass_required")
+	}
+}
+
+// A guest's terminal ends when Lock goes on, and no guest comes in after.
+func TestLockedMachineTakesNoGuest(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{cp: sharingCP})
+	r.barrier()
+	r.share(protocol.RoleTerminalViewer, time.Hour)
+	guest := browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)}
+	g := r.establish(guest)
+	r.turnOn()
+	r.closedFor(g, "")
+	r.refused("a guest", guest, "")
+	guest.lock = r.proves(r.browser, func(p *lock.ConnectionProof) { p.Action = string(protocol.ActTerminalView) })
+	r.refused("a guest with the owner's own proof", guest, "")
+
+	doc := fmt.Sprintf(`{"key":"key-g","kind":"share.grant","target":{"kind":"terminal","id":"%s"},"not_after":%d,"args":{}}`,
+		trmA, r.now().Add(time.Minute).UnixMilli())
+	before := r.ran()
+	m := &wire.OperationRequestMsg{Request: protocol.EncodeBase64URL([]byte(doc)), Permit: r.cp.opPermit(t, []byte(doc), "key-g",
+		func(c *protocol.OperationClaims) { c.Action, c.Resource = protocol.ActShareGrant, trmA })}
+	r.sendOp(m)
+	if res := r.result(m.ID); !r.refusedClear(res) || res.Lock != "" || r.ran() != before {
+		t.Errorf("the control plane's own share.grant: %+v", res)
+	}
+}
+
+func TestLockedMachineRunsOnlyProvenOperations(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.turnOn()
+	const args = `{"label":"work","cols":80,"rows":24}`
+	refused := func(what string, o lockOp, shown, code string) {
+		t.Helper()
+		before := r.ran()
+		if _, res := r.operate(o, shown); !r.refusedClear(res) || res.Lock != code {
+			t.Errorf("%s: %+v, want lock %q", what, res, code)
+		}
+		if r.ran() != before {
+			t.Errorf("%s: it ran", what)
+		}
+	}
+	o, p := r.op("key-1", "terminal.create", args), r.op("key-2", "terminal.create", args)
+	refused("no proof, from a browser that knows nothing of Lock", o, "", "")
+	refused("no proof", o, "AA", "pass_required")
+	refused("another request's proof", o, r.opProof(r.browser, p), "pass_required")
+
+	// None of those was remembered: the same request with its proof runs.
+	m, res := r.operate(o, r.opProof(r.browser, o))
+	if reply := r.opened(m, res); reply.State != "succeeded" {
+		t.Fatalf("with its proof: %+v", reply)
+	}
+	// Sent again, its answer is for whoever proves it, and it does not run twice.
+	refused("one that ran, without a proof", o, "AA", "pass_required")
+	if _, again := r.operate(o, r.opProof(r.browser, o)); again.Sealed != res.Sealed || r.ran() != 1 {
+		t.Errorf("sent again: %+v, ran %d times", again, r.ran())
+	}
+
+	s, _ := r.secretRequest(nil)
+	s.Lock = "AA"
+	r.session().send(s)
+	if a := r.secretResult(s.ID); a.Sealed != "" || a.Lock != "pass_required" {
+		t.Errorf("the secret on a permit alone: %+v", a)
+	}
+	s, priv := r.secretRequest(nil)
+	s.Lock = r.shown(r.lock.Secret(r.browser, lock.SecretProof{Machine: r.machine(), Head: r.lock.Head(),
+		RequestHash: protocol.SecretRequestHash(priv.PublicKey().Bytes())}))
+	r.session().send(s)
+	a := r.secretResult(s.ID)
+	sealed, _ := protocol.DecodeBase64URL(a.Sealed)
+	if km, err := protocol.OpenSecret(priv, r.box(), a.Epoch, sealed); err != nil || km != r.secret() || a.Epoch != 2 {
+		t.Errorf("the secret for its proof: %+v %v", a, err)
+	}
+}
+
+// The control plane keeps a request that ran, with its proof, and brings it again after a restart,
+// when the machine's memory of its answers is gone.
+func TestLockedMachineRunsAnOperationOnceOverARestart(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.turnOn()
+	logged := r.op("key-1", "terminal.create", `{"label":"work","cols":80,"rows":24}`)
+	unlogged := r.op("key-2", "machine.update", `{"version":"9.9.9"}`)
+	proofs := map[string]string{logged.key: r.opProof(r.browser, logged), unlogged.key: r.opProof(r.browser, unlogged)}
+	for _, o := range []lockOp{logged, unlogged} {
+		m, res := r.operate(o, proofs[o.key])
+		if reply := r.opened(m, res); reply.State != "succeeded" {
+			t.Fatalf("%s: %+v", o.key, reply)
+		}
+	}
+	r.restart()
+	r.res.mu.Lock()
+	r.res.noLog = true
+	r.res.mu.Unlock()
+	m, res := r.operate(unlogged, proofs[unlogged.key])
+	if reply := r.opened(m, res); reply.State != "failed" || reply.Error == nil || reply.Error.Code != "interrupted" {
+		t.Errorf("an update brought again: %+v", reply)
+	}
+	if n := r.ran(); n != 2 {
+		t.Errorf("%d operations ran, want 2", n)
+	}
+	// One the operation log has is answered from there.
+	r.res.mu.Lock()
+	r.res.noLog = false
+	r.res.mu.Unlock()
+	m, res = r.operate(logged, proofs[logged.key])
+	if reply := r.opened(m, res); reply.State != "succeeded" {
+		t.Errorf("a create brought again: %+v", reply)
+	}
+}
+
+func TestLockEndsSessions(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.turnOn()
+	second := locktest.NewBrowser()
+	r.lock.Grant(r.other, second, r.now(), 10*time.Minute)
+	mine, theirs := r.enter(r.browser), r.enter(second)
+
+	r.change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.barrier()
+	for _, b := range []*browser{mine, theirs} {
+		if got := r.sent(b.cid); got[len(got)-1] != "established" && got[len(got)-1] != "ice" {
+			t.Fatalf("a passkey added ended a session: %v", got)
+		}
+	}
+
+	r.ahead.Store(int64(10 * time.Minute))
+	r.clock.Advance(time.Minute)
+	r.closedFor(theirs, "pass_ended")
+	r.refused("a pass that is over", browserOpts{lock: r.proves(second, nil)}, "pass_ended")
+
+	r.lock.Grant(r.other, second, r.now(), 10*time.Minute)
+	theirs = r.enter(second)
+	km := r.secret()
+	r.change(r.passkey, locktest.Remove(1))
+	r.closedFor(theirs, "pass_required")
+	r.closedFor(mine, "browser_behind")
+	if r.secret() == km {
+		t.Error("a removed passkey's browser still has the operation secret")
+	}
+
+	mine, km = r.enter(r.browser), r.secret()
+	r.change(r.passkey, locktest.RaiseEpoch)
+	r.closedFor(mine, "pass_required")
+	if r.secret() == km {
+		t.Error("the operation secret outlived its epoch")
+	}
+	r.refused("a pass of the epoch before", browserOpts{lock: r.proves(r.browser, nil)}, "pass_required")
+
+	r.lock.Grant(r.passkey, r.browser, r.now(), time.Hour)
+	mine = r.enter(r.browser)
+	r.change(r.passkey, locktest.TurnOff)
+	r.establish(browserOpts{res: trmA})
+	if got := r.sent(mine.cid); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "closed:") }) {
+		t.Errorf("Lock off ended a session: %v", got)
+	}
+}
+
+// Lock goes on while a browser let in before is still shaking hands.
+func TestLockTurnedOnDuringAHandshake(t *testing.T) {
+	parallel(t)
+	at, on := make(chan struct{}), make(chan struct{})
+	var once atomic.Bool
+	r := newLockRig(t, harnessOpts{hooks: hooks{beforeCertCheck: func() {
+		if once.CompareAndSwap(false, true) {
+			close(at)
+			<-on
+		}
+	}}})
+	b := r.newBrowser(browserOpts{res: trmA, lock: knows})
+	<-at
+	r.turnOn()
+	close(on)
+	if e := r.expectConnError(b.cid); e.Lock != "pass_required" || slices.Contains(r.sent(b.cid), "established") {
+		t.Fatalf("%+v %v", e, r.sent(b.cid))
+	}
+}
+
+func TestLockReport(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.turnOn()
+	rep := r.ask(0, nil)
+	if rep.State != "on" || rep.LockID != protocol.EncodeBase64URL(r.lock.ID[:]) || rep.First != locktest.Text(r.lock.First) || rep.Seq != 1 {
+		t.Fatalf("%+v", rep)
+	}
+	fork := *r.lock
+	other := fork.Change(r.passkey, locktest.RaiseEpoch)
+	r.change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	take := locktest.Take(fork.Head(), other)
+	if rep := r.ask(2, &take); rep.Refused != "fork" || rep.Seq != 2 {
+		t.Errorf("another branch: %+v", rep)
+	}
+	raw := make([]byte, 80)
+	if a := r.askRaw(raw, nil); a.Sealed != "" || a.Reason == "" {
+		t.Errorf("no request: %+v", a)
+	}
+	priv, _ := ecdh.P256().GenerateKey(rand.Reader)
+	raw = protocol.LockRequest{EPK: priv.PublicKey().Bytes()}.Encode()
+	bound := func(c *protocol.OperationClaims) {
+		h := protocol.LockRequestHash(raw)
+		c.RequestHash = protocol.EncodeBase64URL(h[:])
+	}
+	if a := r.askRaw(raw, func(c *protocol.OperationClaims) { bound(c); c.Subject = guestSub }); a.Sealed != "" || a.Reason == "" {
+		t.Errorf("a guest asks: %+v", a)
+	}
+	if a := r.askRaw(raw, nil); a.Sealed != "" || a.Reason == "" {
+		t.Errorf("under another request's permit: %+v", a)
+	}
+}
+
+// The person at the machine, while the engine runs.
+func TestUnlockBesideTheEngine(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.turnOn()
+	if err := r.dir.WriteFile(gate.File, []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	r.refused("a damaged file", browserOpts{lock: knows}, "unreadable")
+	if rep := r.ask(0, nil); rep.State != "unreadable" {
+		t.Errorf("reported %+v", rep)
+	}
+	if err := gate.Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	r.establish(browserOpts{res: trmA})
+	o := r.op("key-1", "terminal.create", `{"label":"work","cols":80,"rows":24}`)
+	m, res := r.operate(o, "")
+	if reply := r.opened(m, res); reply.State != "succeeded" {
+		t.Errorf("an operation under the secret from after: %+v", reply)
+	}
+}
+
+// A control plane from before Lock is told nothing it does not know: the fake one here checks each
+// message against its version's contract.
+func TestLockBelowItsVersion(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.turnOn()
+	r.cp.mu.Lock()
+	r.cp.helloAckProto = wire.VersionSealed
+	r.cp.mu.Unlock()
+	r.restart()
+	r.refused("a permit alone", browserOpts{}, "")
+}

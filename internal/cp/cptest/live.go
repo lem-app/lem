@@ -344,7 +344,7 @@ func (m *Machine) Hello() *wire.Hello {
 	proto := m.Proto
 	if proto == nil {
 		// As today's engine lists them: only the versions it serves.
-		proto = []int{wire.Version, wire.VersionSealed}
+		proto = []int{wire.Version, wire.VersionSealed, wire.VersionLock}
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}

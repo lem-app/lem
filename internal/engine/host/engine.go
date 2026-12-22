@@ -17,6 +17,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/display"
+	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -78,6 +79,7 @@ type Engine struct {
 	cfg      Config
 	log      *log.Logger
 	verifier *protocol.PermitVerifier
+	gate     *gate.Gate
 	// The answers given, for a browser that asks again.
 	replies *replyLog
 
@@ -137,10 +139,15 @@ func New(cfg Config) (*Engine, error) {
 		cfg.EngineVersion = "lem-dev"
 	}
 	e := cfg.Enrollment
-	secret, epoch, err := cfg.Dir.MachineSecret()
+	g, err := openGate(cfg.Dir, e, cfg.WallClock)
 	if err != nil {
 		return nil, err
 	}
+	if err := g.Problem(); err != nil {
+		cfg.Logger.Printf("engine: %s cannot be read: %v; nobody is let in until lem unlock is run on this machine", gate.File, err)
+	}
+	var v *protocol.PermitVerifier
+	secret, epoch := g.Secret(func(s protocol.MachineSecret, epoch uint32) { v.SetSecret(s, epoch) })
 	// The list of browsers an earlier release kept: nothing reads it now.
 	for _, name := range []string{"trust.json", "trust.json.lock"} {
 		if err := cfg.Dir.Remove(name); err != nil {
@@ -148,7 +155,7 @@ func New(cfg Config) (*Engine, error) {
 		}
 	}
 	replies := newReplyLog()
-	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
+	v, err = protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin:    e.CPOrigin,
 		MachineID:   e.MachineID,
 		KeyVersion:  e.KeyVersion,
@@ -177,6 +184,7 @@ func New(cfg Config) (*Engine, error) {
 		replies:   replies,
 		log:       cfg.Logger,
 		verifier:  v,
+		gate:      g,
 		enr:       *e,
 		conns:     map[string]*hostConn{},
 		streams:   engineBudget(cfg),
