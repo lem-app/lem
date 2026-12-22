@@ -221,6 +221,8 @@ export type ShareTrouble =
   | 'unconfirmed'
   // It holds it with something other than what was shown.
   | 'changed'
+  // The lock became known only after the press.
+  | 'look'
   // The control plane speaks of a lock, and there is none on the machine.
   | 'no-lock';
 
@@ -301,6 +303,10 @@ async function prove(deps: ShareDeps, t: Terms, repin = false): Promise<void> {
 const isLockedProblem = (e: unknown): boolean =>
   e instanceof ProblemError && e.problem.code === 'machine_locked';
 
+// A browser that has held a lock may not have read it from its store yet, or may hold one that is over:
+// the machine is asked before the control plane is believed.
+const unsettled = (v: LockView): boolean => v.known && v.state === 'off';
+
 export interface Offer {
   share: ShareItem & { grantee_id: string };
   // The end on the screen when the button was pressed; used only under Lock.
@@ -318,19 +324,25 @@ export async function giveShare(deps: ShareDeps, { share, end }: Offer): Promise
       role: share.role,
       lifetime: share.lifetime,
     });
+  const shownLocked = underLock(lock.view, at);
+  if (unsettled(lock.view)) await report(lock, at);
+  const known = underLock(lock.view, at);
+  // What the panel showed was for a machine without Lock: another end, and no word of what Lem decides.
+  if (known && !shownLocked) throw new ShareError('look');
   // Before anything is sent: a touch takes longer than the control plane waits.
-  if (underLock(lock.view, at) && lock.view.state !== 'open') throw new LockStop('unlock');
+  if (known && lock.view.state !== 'open') throw new LockStop('unlock');
   let recorded = false;
   try {
     const done = await ask();
     // Read again: the lock may have become known while the control plane was answering.
     if (!underLock(lock.view, at)) return done;
+    if (!known) throw new ShareError('look');
     recorded = true;
   } catch (e) {
     if (!isLockedProblem(e)) throw e;
-    if (!underLock(lock.view, at)) {
+    if (!known) {
       await lock.heed(at, 'pass_required');
-      if (!underLock(lock.view, at)) throw new ShareError('no-lock');
+      throw new ShareError(underLock(lock.view, at) ? 'look' : 'no-lock');
     }
     if (lock.view.state !== 'open') throw new LockStop('unlock');
   }
@@ -357,6 +369,7 @@ export async function giveShare(deps: ShareDeps, { share, end }: Offer): Promise
 // Lets guests back in on an app whose program changed.
 export async function continueShare(deps: ShareDeps, s: ShareItem): Promise<void> {
   const { api, lock } = deps;
+  if (unsettled(lock.view)) await report(lock, s.machine_id);
   if (!underLock(lock.view, s.machine_id)) {
     try {
       await api.repinShare(s.id);
@@ -464,6 +477,8 @@ export function shareTrouble(e: unknown, alias: string, app: boolean): string {
         return `${machine} hasn't confirmed this share.`;
       case 'changed':
         return `${machine} holds this share with other details. Nothing was given.`;
+      case 'look':
+        return `${machine} is locked. Look at the end shown now, then give access.`;
       case 'no-lock':
         return "Couldn't finish. Try again.";
     }

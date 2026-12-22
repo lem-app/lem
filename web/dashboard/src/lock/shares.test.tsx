@@ -16,12 +16,12 @@ import { SharingSection } from '@/components/sharing/OwnerSharing';
 import { useStopSharing } from '@/components/sharing/actions';
 import { AppShell } from '@/components/shell/AppShell';
 import { SharingStore, type SharingEvent } from '@/lib/share-store';
-import { dateText } from '@/lib/sharing';
+import { dateText, SHARE_POLL_MS } from '@/lib/sharing';
 import { ToastStore } from '@/lib/toasts';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { HOSTILE, share, shareN, TRM } from '@/test-sharing';
 import { app, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
-import type { MachineShare, MachineView } from './keeper';
+import { LockStop, STOP_TEXT, type MachineShare, type MachineView } from './keeper';
 import { END_MARGIN_MS, GUEST_LINE, hasAccess, keptEnd, shareEnd } from './shares';
 
 vi.mock('@/api/operations', async (original) => ({
@@ -222,6 +222,34 @@ describe('Give access under Lock', () => {
     expect(proven).not.toHaveBeenCalled();
   });
 
+  it('a lock that becomes known after the press: shown again under it before anything is proven', async () => {
+    const lock = fakeLock();
+    lock.answer('heed', async () => {
+      lock.show({ state: 'open', machines: new Map([['m_1', view([])]]) });
+    });
+    const api = fakeApi([accepted], {
+      confirmShare: vi.fn<Api['confirmShare']>().mockRejectedValue(refused(409, 'machine_locked')),
+    });
+    const { d } = await confirmDialog(api, lock);
+    give(d);
+    expect(await within(d).findByText(/laptop is locked. Look at the end shown now/)).toBeTruthy();
+    expect(within(d).getByTestId('guest-line')).toBeTruthy();
+    expect(proven).not.toHaveBeenCalled();
+  });
+
+  it('a browser that has held a lock asks the machine before it believes the control plane', async () => {
+    const lock = fakeLock({ known: true });
+    lock.answer('taken', async () => {
+      lock.show({ state: 'locked', machines: new Map([['m_1', view([])]]) });
+    });
+    const api = fakeApi([accepted]);
+    const { d } = await confirmDialog(api, lock);
+    give(d);
+    expect(await within(d).findByRole('button', { name: 'Unlock' })).toBeTruthy();
+    expect(api.confirmShare).not.toHaveBeenCalled();
+    expect(proven).not.toHaveBeenCalled();
+  });
+
   it('a browser without a pass sends nothing at all', async () => {
     const lock = locked([]);
     lock.show({ state: 'locked' });
@@ -304,6 +332,7 @@ describe("the owner's list under Lock", () => {
   ])('the page and a guest whom the machine has %s', async (_, said) => {
     // Any page: the notices are the shell's.
     history.replaceState(null, '', '/none');
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const joined = active();
     const answers = [[{ ...joined, state: 'invited' as const }], [joined]];
     const shares = vi.fn(async () => ({ shares: answers.length > 1 ? answers.shift() : answers[0] }));
@@ -319,8 +348,11 @@ describe("the owner's list under Lock", () => {
     };
     const here = { ...lem, workspace, session: { ...lem.session, sharing: true } };
     render_(<AppShell lem={here as unknown as typeof lem} />);
-    await waitFor(() => expect(shares.mock.calls.length).toBeGreaterThan(1));
-    await act(() => new Promise((r) => setTimeout(r, 50)));
+    const soon = () => act(() => new Promise((r) => setTimeout(r, 50)));
+    await soon();
+    vi.advanceTimersByTime(SHARE_POLL_MS);
+    await soon();
+    expect(shares).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(/now has access/) !== null).toBe(said);
   });
 
@@ -485,6 +517,19 @@ describe('KeepShares', () => {
     afterwards(lock, [onMachine(bob, { ended: true, ...over })]);
     fireEvent.click(screen.getByRole('button', { name: 'run' }));
     expect(await screen.findByText(/holds this share with other details/)).toBeTruthy();
+    expect(proven).not.toHaveBeenCalled();
+  });
+
+  it('a machine that signed that it stands elsewhere is proven nothing', async () => {
+    const lock = fakeLock();
+    await render(<Mounted />, fakeApi([bob]), lock);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Bob Smith/ }));
+    lock.answer('taken', async () => {
+      lock.show({ state: 'open', machines: new Map([['m_1', view([onMachine(bob, { ended: true })])]]) });
+      throw new LockStop('fork');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'run' }));
+    expect(await screen.findByText(STOP_TEXT.fork)).toBeTruthy();
     expect(proven).not.toHaveBeenCalled();
   });
 
