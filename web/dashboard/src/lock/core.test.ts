@@ -511,6 +511,82 @@ describe('a Change', () => {
     }
   });
 
+  it('that another one overtook during the touch is lost, and does not stop the next', async () => {
+    const { b, cp, m, phone, all } = await locked();
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    // This page hears of the other's Change before its own is signed.
+    const touch: FakeAuthenticator['touch'] = async (o) => {
+      b.here();
+      expect(await b.lock.change({ signOut: true }, phone, all)).toBe('done');
+      c.here();
+      await c.lock.look(all);
+      return phone.touch(o);
+    };
+    expect(await c.lock.change({ signOut: true }, { touch }, all)).toBe('lost');
+    expect(c.lock.view).toMatchObject({ pending: null, lost: 'signOut' });
+    expect(await c.store.pending('u_1')).toBeNull();
+    expect(await c.lock.change({ signOut: true }, phone, all)).toBe('done');
+    expect(m.chain?.changes).toHaveLength(2);
+    expect(c.lock.view.machines.get('mch_1')?.stands).toBe('locked');
+  });
+
+  it('that was taken, in a page that ended before it had dropped it, does not stop the next', async () => {
+    const { b, phone, all } = await locked();
+    const drop = b.store.dropPending;
+    b.store.dropPending = () => Promise.reject(new Error('gone'));
+    await b.lock.change({ signOut: true }, phone, all).catch(() => {});
+    expect((await b.store.chain('u_1'))?.changes).toHaveLength(1);
+    expect(await b.store.pending('u_1')).not.toBeNull();
+    b.lock.close();
+    b.store.dropPending = drop;
+    const next = b.page();
+    await vi.waitFor(() => expect(next.view.kept).toBe('known'));
+    expect(next.view).toMatchObject({ pending: null, lost: null });
+    expect(await b.store.pending('u_1')).toBeNull();
+    expect(await next.change({ signOut: true }, phone, all)).toBe('done');
+  });
+
+  it('that another one overtook in the store is lost there too', async () => {
+    const { b, cp, phone, all } = await locked();
+    cp.drop = handed;
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    const mine = await b.store.pending('u_1');
+    if (mine === null) throw new Error('nothing kept');
+    b.lock.close();
+    await b.store.dropPending('u_1', mine);
+    cp.drop = () => false;
+    const other = b.page();
+    expect(await other.change({ signOut: true }, phone, all)).toBe('done');
+    other.close();
+    await b.store.keepPending('u_1', mine);
+    const next = b.page();
+    await vi.waitFor(() => expect(next.view.kept).toBe('known'));
+    expect(next.view).toMatchObject({ pending: null, lost: 'off' });
+    expect(await next.change({ signOut: true }, phone, all)).toBe('done');
+  });
+
+  it('that another tab signs while this one reads the store is not taken for one that is over', async () => {
+    const { b, cp, phone, all } = await locked();
+    const read = b.store.chain;
+    const page = b.page();
+    await page.look(all);
+    // This tab has read the history when the other goes on, and reads the rest after that.
+    b.store.chain = async (a) => {
+      const c = await read(a);
+      b.store.chain = read;
+      expect(await page.change({ signOut: true }, phone, all)).toBe('done');
+      cp.drop = handed;
+      expect(await page.change({ signOut: true }, phone, all)).toBe('done');
+      return c;
+    };
+    const late = b.page();
+    await vi.waitFor(() => expect(late.view.kept).toBe('known'));
+    expect(await b.store.pending('u_1')).not.toBeNull();
+    expect(late.view.lost).toBeNull();
+  });
+
   it('that another browser was faster than is not called done', async () => {
     const { b, cp, m, all, phone } = await locked();
     const c = new Browser(cp);
@@ -748,6 +824,57 @@ describe('two locks are never made where there is one', () => {
       expect((await c.store.chain('u_1'))?.lockId).toEqual(stands);
       expect(await c.store.ended('u_1')).toEqual([]);
     }
+  });
+
+  it('though another tab makes it during the second touch, and this one has heard of it', async () => {
+    const { cp } = await world();
+    const c = new Browser(cp);
+    const other = c.page();
+    const all = listed('mch_1');
+    const phone = new FakeAuthenticator();
+    let theirs: Uint8Array | undefined;
+    const touch: FakeAuthenticator['touch'] = async (o) => {
+      expect(await other.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toHaveProperty('locked');
+      theirs = (await c.store.chain('u_1'))?.lockId;
+      c.store.wrote();
+      await vi.waitFor(() => expect(c.lock.view.kept).toBe('known'));
+      return phone.touch(o);
+    };
+    const k = { create: (o: PublicKeyCredentialCreationOptions) => phone.create(o), touch };
+    expect(await c.lock.turnOn(k, 'Lem', all, go)).toBe('locked');
+    expect(theirs).toBeDefined();
+    expect((await c.store.chain('u_1'))?.lockId).toEqual(theirs);
+    expect(await c.store.ended('u_1')).toEqual([]);
+  });
+
+  it('though the one kept here is over and a machine has another since, silent or not', async () => {
+    const { b, cp, phone, all } = await locked();
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    expect(b.lock.forNew()).toBeNull();
+    const c = new Browser(cp);
+    expect(await c.lock.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toHaveProperty('locked');
+    b.here();
+    expect(await b.lock.look(all)).toBe('locked');
+    cp.machines.delete('mch_1');
+    await b.lock.look(all);
+    for (const page of [b.lock, b.page()]) {
+      await vi.waitFor(() => expect(page.view).toMatchObject({ kept: 'known', state: 'off' }));
+      // A machine added now would be added without the lock.
+      expect(() => page.forNew()).toThrow(LockStop);
+    }
+  });
+
+  it('though the machine that has it came online after the first look', async () => {
+    const { cp, machines } = await world('mch_1', 'mch_2');
+    const late = machines[1];
+    if (late === undefined) throw new Error('no machine');
+    const b = new Browser(cp);
+    expect(await b.lock.look(listed('mch_1'))).toBe('none');
+    const theirs = await makeLock({ now });
+    await late.lock(theirs.lockId, theirs.history);
+    const phone = new FakeAuthenticator();
+    expect(await b.lock.turnOn(phone, 'Lem', listed('mch_1', 'mch_2'), go)).toBe('locked');
+    expect(phone.touches).toBe(0);
   });
 
   it('though this browser lost what it knew, and is told "off" under a key nobody vouches for', async () => {

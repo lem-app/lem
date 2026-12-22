@@ -13,7 +13,7 @@ import { secretRequestHash } from '@/machine/operate';
 import { askLock, type Hand } from './ask';
 import { sealBox } from './box';
 import { compare, extend, loadChain, newLock, openChain, settle, type Chain, type OwnChain } from './chain';
-import { attempt, editOf, hasPass, kindOf, passkeysAt, passkeyViews } from './changes';
+import { attempt, editOf, hasPass, kindOf, madeOn, passkeysAt, passkeyViews } from './changes';
 import { concat, LockError, same } from './codec';
 import {
   LockStop,
@@ -199,15 +199,25 @@ export class LockKeeper implements Lock {
     const { store, accountId } = this.d;
     if (!knewLock(accountId)) return;
     try {
+      // The pending Change before the history: what a history read later has gone past is over for sure,
+      // and never one that another tab made a moment ago.
+      const waiting = await store.pending(accountId);
       const kept = await store.chain(accountId);
-      const [me, pending, ended, machines] = await Promise.all([
+      const [me, ended, machines] = await Promise.all([
         store.me(accountId),
-        store.pending(accountId),
         store.ended(accountId),
         store.machines(accountId),
       ]);
       const chain = kept && (await loadChain(kept.lockId, kept));
       const old = await Promise.all(ended.map((c) => loadChain(c.lockId, c)));
+      let pending = waiting;
+      if (chain !== null && waiting !== null && !same(madeOn(waiting), headOf(chain))) {
+        // The page that was to drop it ended first, or another Change took its place. It can go to no
+        // machine any more, and kept it would stop every later one.
+        if (!chain.changes.some((c) => same(c, waiting))) this.lost = kindOf(chain, waiting);
+        await store.dropPending(accountId, waiting);
+        pending = null;
+      }
       if (this.over) return;
       this.chain = chain;
       this.me = me?.outs === this.outs ? me : null;
@@ -236,8 +246,19 @@ export class LockKeeper implements Lock {
   private get kept(): Kept {
     if (this.unread || (this.hasRead && this.mislaid)) return 'unreadable';
     if (!this.hasRead) return 'loading';
-    if (this.on || (this.chain === null && this.shown.length > 0)) return 'known';
+    if (this.on || this.newer || (this.chain === null && this.shown.length > 0)) return 'known';
     return knewLock(this.d.accountId) ? 'over' : 'none';
+  }
+
+  // The lock kept here is over, and a machine this browser knows has signed for another since. By what is
+  // stored, so that its silence does not undo it.
+  private get newer(): boolean {
+    const { chain } = this;
+    if (chain === null || this.on) return false;
+    const ours = (m: KnownMachine) => m.lockId !== null && same(m.lockId, chain.state.lockId);
+    return [...this.known.values()].some(
+      (m) => m.at > 0 && m.state !== 'off' && !ours(m) && this.old(m) === null,
+    );
   }
 
   // Another account's lock is known here, and none of this one's.
@@ -511,25 +532,26 @@ export class LockKeeper implements Lock {
     const { store, accountId } = this.d;
     const { pending } = this;
     let next: OwnChain;
-    if (this.pending !== null) {
-      const s = await settle(ours, this.pending, theirs);
+    if (pending !== null) {
+      const s = await settle(ours, pending, theirs);
       if (s.what === 'send' || s.what === 'fork') return;
       next = s.chain;
       if (s.what === 'taken') {
         for (const p of ours.state.passkeys)
           if (keepsNot(next.state.passkeys, p) && next.state.locked) this.d.gone?.(p.credentialId);
-        if (this.me !== null && hasPass(this.pending) && this.isIn)
-          await this.keepMe({ ...this.me, pass: this.pending });
+        if (this.me !== null && hasPass(pending) && this.isIn)
+          await this.keepMe({ ...this.me, pass: pending });
       }
-      if (s.what === 'lost') this.lost = kindOf(ours, this.pending);
-      this.pending = null;
+      if (s.what === 'lost') this.lost = kindOf(ours, pending);
     } else if (compare(ours, theirs) === 'ahead') {
       next = await extend(ours, theirs.changes.slice(ours.changes.length));
     } else return;
-    this.chain = next;
-    // The chain first: a Change still pending that is in it already is only settled again.
+    // Kept before this page goes by it, so that no Change is ever made on a state that is not in the
+    // store. The history first: a Change still pending that it holds is dropped by the next page.
     const { first, genesis, changes, state } = next;
     await store.keepChain({ account: accountId, lockId: state.lockId, first, genesis, changes });
+    this.chain = next;
+    this.pending = null;
     if (pending !== null) await store.dropPending(accountId, pending);
     if (!state.locked) setFlag(accountId, 'over');
   }
@@ -841,13 +863,14 @@ export class LockKeeper implements Lock {
     const { chain } = this;
     const target = other ?? (chain === null ? this.shown[0] : undefined);
     if (target === undefined && !this.on) return 'no-machine';
+    const over = chain?.state.lockId ?? null;
     const mine = await this.holder();
     const who = { accountId: this.d.accountId, browserKey: mine.browserKey };
     const from = this.now() - BACK_S;
     const outcome = await attempt(async () => {
       if (target !== undefined) {
         const joined = await join(target, who, from, k.touch);
-        await this.turn(() => this.adopt(joined.chain, { ...mine, pass: joined.pass }));
+        await this.turn(() => this.adopt(joined.chain, { ...mine, pass: joined.pass }, over));
       } else if (chain !== null) {
         const pass = await newPass(chain, who, from, k.touch);
         await this.turn(() => this.keepLive({ ...mine, pass }));
@@ -890,7 +913,9 @@ export class LockKeeper implements Lock {
 
   // Only for a chain that a touch has just shown to be the owner's, or that was just made. Pins stay. False
   // where another tab was first with another lock, which then stands.
-  private async adopt(chain: OwnChain, me: Omit<Me, 'outs'>): Promise<boolean> {
+  // over: the lock kept here when the person was asked. Another tab may have made or joined one during the
+  // touch, and this page may know of it by now.
+  private async adopt(chain: OwnChain, me: Omit<Me, 'outs'>, over: Uint8Array | null): Promise<boolean> {
     this.stillIn();
     const { store, accountId } = this.d;
     const { first, genesis, changes, state } = chain;
@@ -900,7 +925,7 @@ export class LockKeeper implements Lock {
     const next: KeptChain = { account: accountId, lockId: state.lockId, first, genesis, changes };
     let kept: KeptChain;
     try {
-      kept = await store.replaceChain(next, this.chain?.state.lockId ?? null);
+      kept = await store.replaceChain(next, over);
     } catch (e) {
       setFlag(accountId, was);
       throw e;
@@ -968,13 +993,14 @@ export class LockKeeper implements Lock {
     if (begun === null) return 'no-machine';
     // Once more before anything is signed: a second lock beside a first would shut one of them out. Those
     // that said nothing a moment ago are not waited for again.
-    const heard = there.filter((id) => this.answers.get(id) === true);
+    const heard = there.filter((id) => this.answers.get(id) !== false);
     const now = await this.lookAt(heard.length > 0 && !this.on ? heard : there);
     if (now !== 'none') return this.locked ? 'locked' : 'no-machine';
     const mine = await this.holder();
     await new Promise<void>((resolve) => created(resolve));
     // Another tab may have been first meanwhile.
     if (this.locked) return 'locked';
+    const over = this.chain?.state.lockId ?? null;
     const { lock, passkey } = begun;
     const { lockId } = lock;
     const from = this.now() - BACK_S;
@@ -1003,7 +1029,7 @@ export class LockKeeper implements Lock {
       const chain = await loadChain(lockId, { first: signed, genesis, changes: [] });
       await verifyPass(chain.state, signed, this.now());
       await this.turn(async () => {
-        first = await this.adopt(chain, { ...mine, pass: signed });
+        first = await this.adopt(chain, { ...mine, pass: signed }, over);
         if (!first) return;
         // The keys of the listed machines that answered are taken at the control plane's word, this once
         // and where there is no pin: until this moment this browser had nothing to know them by.
@@ -1076,10 +1102,14 @@ export class LockKeeper implements Lock {
     this.lost = null;
     let made = NONE;
     let first = true;
+    let late = false;
     const outcome = await attempt(async () => {
       made = await newChange(chain, editOf(chain.state, c), who, this.now() - BACK_S, k.touch);
       await this.turn(async () => {
         this.stillIn();
+        // Another Change arrived during the touch. No machine can take this one any more.
+        late = this.chain === null || !same(headOf(this.chain), headOf(chain));
+        if (late) return;
         // Before it goes anywhere: after a reload the same bytes have to be sent again.
         first = await this.d.store.keepPending(this.d.accountId, made);
         if (!first) return this.load();
@@ -1090,9 +1120,9 @@ export class LockKeeper implements Lock {
     });
     if (outcome !== 'done') return outcome;
     if (!first) return 'pending';
-    await this.send(there);
+    if (!late) await this.send(there);
     // Another tab may have settled it, so the history says what became of it.
-    if (this.pending !== null || this.chain?.changes.some((x) => same(x, made))) return 'done';
+    if ((!late && this.pending !== null) || this.chain?.changes.some((x) => same(x, made))) return 'done';
     this.lost = kindOf(chain, made);
     this.draw();
     return 'lost';
@@ -1278,7 +1308,7 @@ export class LockKeeper implements Lock {
 
   forNew(): { id: Uint8Array; head: Uint8Array } | null {
     if (this.on && this.chain !== null) return { id: this.chain.state.lockId, head: headOf(this.chain) };
-    if (this.mislaid || this.unread || this.shown.length > 0) throw new LockStop('unlock');
+    if (this.mislaid || this.unread || this.newer || this.shown.length > 0) throw new LockStop('unlock');
     return null;
   }
 

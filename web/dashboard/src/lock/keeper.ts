@@ -137,7 +137,8 @@ export type Kept =
   | 'unreadable'
   // No lock of this account was ever known here.
   | 'none'
-  // One is in force, or a machine has shown one that the person has not made sure of yet.
+  // One is in force, or a machine has shown one that the person has not made sure of yet. With state 'off'
+  // it is another than the one kept here, which is over: each machine's stands tells which has it.
   | 'known'
   // It was turned off, by a passkey of its own. A machine this browser never knew then is one like any other,
   // and stands 'never'; one that has not signed for the end stands 'behind'.
