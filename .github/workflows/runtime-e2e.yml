@@ -154,7 +154,7 @@ jobs:
   verdict:
     name: runtime-e2e verdict
     # For main's own runs. Not always(): in a cancelled run it would only wait
-    # for a runner. Skipped is not green to any reader.
+    # for a runner. Neither skipped nor cancelled is green to any reader.
     if: ${{ !cancelled() && !inputs.called }}
     needs: [reuse, runtime-e2e]
     runs-on: ubuntu-24.04

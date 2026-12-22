@@ -171,7 +171,7 @@ jobs:
   verdict:
     name: go verdict
     # For main's own runs. Not always(): in a cancelled run it would only wait
-    # for a runner. Skipped is not green to any reader.
+    # for a runner. Neither skipped nor cancelled is green to any reader.
     if: ${{ !cancelled() && !inputs.called }}
     needs: [reuse, go, go-race-cp, go-race-engine, go-race-holder, go-harness]
     runs-on: ubuntu-24.04
