@@ -236,6 +236,16 @@ const lockId = (m: MachineName) => said(m, 'lock');
 const head = (m: MachineName) => said(m, 'state');
 
 /**
+ * The machines are asked before one can be made, and that waits its turn: of what may be asked in a minute,
+ * turning Lock on has just used a good part.
+ */
+const createPasskey = (page: Page) =>
+  page
+    .getByRole('dialog', { name: 'Add passkey' })
+    .getByRole('button', { name: 'Create passkey' })
+    .click({ timeout: 70_000 });
+
+/**
  * Adds a passkey in Settings with `by`, one the lock has already, and gives the new one back: a device
  * holds one passkey of a lock, so the new one is some other device's. This one is left with `by`.
  */
@@ -244,7 +254,7 @@ async function addPasskey({ page, device }: Seat, by: Credential): Promise<Crede
   await page.getByRole('button', { name: 'Add passkey', exact: true }).click();
   // One that holds a passkey of the lock makes no other.
   await device.drop();
-  await page.getByRole('dialog', { name: 'Add passkey' }).getByRole('button', { name: 'Create passkey' }).click();
+  await createPasskey(page);
   const made = page.getByRole('dialog', { name: 'Passkey made' });
   await expect(made).toBeVisible({ timeout: 30_000 });
   await picture(page, 'passkey-made');
@@ -860,10 +870,7 @@ test.describe('two at once', () => {
       await openSettings(me.page);
       await me.page.getByRole('button', { name: 'Add passkey', exact: true }).click();
       await me.device.drop();
-      await me.page
-        .getByRole('dialog', { name: 'Add passkey' })
-        .getByRole('button', { name: 'Create passkey' })
-        .click();
+      await createPasskey(me.page);
       const made = me.page.getByRole('dialog', { name: 'Passkey made' });
       await expect(made).toBeVisible({ timeout: 30_000 });
       await expect.poll(async () => (await me.device.passkeys()).length).toBe(1);
@@ -927,7 +934,7 @@ test.describe('two at once', () => {
     await openSettings(page);
     await page.getByRole('button', { name: 'Add passkey', exact: true }).click();
     await me.device.drop();
-    await page.getByRole('dialog', { name: 'Add passkey' }).getByRole('button', { name: 'Create passkey' }).click();
+    await createPasskey(page);
     const made = page.getByRole('dialog', { name: 'Passkey made' });
     await expect(made).toBeVisible({ timeout: 30_000 });
     await expect.poll(async () => (await me.device.passkeys()).length).toBe(1);
