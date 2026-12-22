@@ -6,6 +6,7 @@ import type { TerminalItem } from '@/api/types';
 import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { AddFirstMachine, MachinesSection } from '@/components/MachineList';
+import { HomeSessions } from '@/components/SessionList';
 import { Button } from '@/components/ui/button';
 import { useInventory, type InventoryEntry } from '@/lib/inventory';
 import { machineUp, stopped } from '@/lib/resource-status';
@@ -59,6 +60,7 @@ export function HomePage() {
       ) : (
         <>
           <Unreadable />
+          <HomeSessions />
           <Section title="Continue working" action={<SeeAll to="/workspace">Open workspace</SeeAll>}>
             <ResourceList
               label="Terminals"
