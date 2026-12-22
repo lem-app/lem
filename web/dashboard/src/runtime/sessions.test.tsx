@@ -207,6 +207,20 @@ describe('SessionsStore', () => {
     expect(x.made).toHaveLength(n + 2);
   });
 
+  it('goes back to each machine that gave no list in its own time', async () => {
+    const x = await asking([
+      [A, [aTerminal('1')]],
+      [B, [aTerminal('2')]],
+    ]);
+    x.link(A).say({ s: 'cannot' });
+    await later(REFUSED_MS / 2);
+    x.link(B).say({ s: 'cannot' });
+    await later(REFUSED_MS / 2);
+    expect(x.live().map((l) => l.machineId)).toEqual(['m_a']);
+    await later(REFUSED_MS / 2);
+    expect(x.live().map((l) => l.machineId)).toEqual(['m_a', 'm_b']);
+  });
+
   it('a lost connection takes its list along, and never leaves an empty one', async () => {
     const x = await asking([[A, [aTerminal('1')]]]);
     x.link(A).say({ s: 'list', sessions: [row('1')], more: false });
