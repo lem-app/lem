@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -138,5 +139,26 @@ func TestSessionTitleOfAnUnsafeFile(t *testing.T) {
 	// To another user it is someone else's.
 	if title, torn := sessionTitle(b.ConfigDir, 31, "s1", os.Geteuid()+1); title != "" || torn {
 		t.Fatalf("another user's: %q, %v", title, torn)
+	}
+}
+
+// Planted: a file far past the size of any session's, all of it holes, so that it costs whoever
+// wrote it nothing. It is no title, and no more of it is read than says so.
+func TestSessionTitleReadsNoMoreThanItsLimit(t *testing.T) {
+	const size = 256 << 20
+	b := newBox(t)
+	file := b.claudeSession(titled)
+	if err := os.Truncate(file, size); err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	title, torn := b.SessionTitle(31, "s1")
+	runtime.ReadMemStats(&after)
+	if title != "" || torn {
+		t.Fatalf("%q, %v", title, torn)
+	}
+	if took := after.TotalAlloc - before.TotalAlloc; took > size/16 {
+		t.Fatalf("%d bytes taken to read it", took)
 	}
 }

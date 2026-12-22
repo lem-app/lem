@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { awaitInventory, runOperation } from '@/api/operations';
 import type { InventoryItem, MachineSummary, OperationDoc } from '@/api/types';
-import { list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
+import { fakeWorkspace, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
 import type { DialogRequest } from './controller';
 
 // Only the round trip to the machine is replaced; the documents are real.
@@ -49,6 +49,42 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('a terminal', () => {
+  it('Agent view is here while a session has its place in the pane’s menu, and asks once the dialog is gone', async () => {
+    const never = () => () => {};
+    let bar: object | null = { state: 'idle', layout: 'agent' };
+    const askAgent = vi.fn(() => expect(screen.queryByRole('dialog'), 'asked from under it').toBeNull());
+    const host = {
+      hasAgentSetup: () => true,
+      onAgentSetup: never,
+      agent: () => bar,
+      onAgent: never,
+      askAgent,
+    };
+    const tab = {
+      id: 'tab-1',
+      ref: SHELL.ref,
+      label: 'shell',
+      machineId: 'm_1',
+      machineAlias: 'alpha',
+      host,
+    };
+    const workspace = fakeWorkspace();
+    const snapshot = { ...workspace.snapshot, tabs: [tab] };
+    const show = () =>
+      renderSignedIn(<OpenDialog request={{ ...shellRequest, tabId: 'tab-1' }} />, {
+        api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id) => list(id, [SHELL]) },
+        lem: { workspace: { ...workspace, snapshot } as never },
+      });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Agent view' }));
+    expect(askAgent).toHaveBeenCalledTimes(1);
+    cleanup();
+    bar = null;
+    show();
+    expect(await screen.findByRole('button', { name: 'Terminal details' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Agent view' }), 'the menu has it').toBeNull();
+  });
+
   it('Stop terminal only asks; the question names it and has Cancel focused', async () => {
     setup(shellRequest, [SHELL]);
     const dialog = await screen.findByRole('dialog', { name: 'shell' });

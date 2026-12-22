@@ -16,7 +16,8 @@ import { TurnOff } from './TurnOff';
 import { TurnOn } from './TurnOn';
 import { AccountCard } from './UnlockCard';
 
-const WHAT = "Your machines open only with your passkey. People you share with don't need one.";
+const WHAT =
+  "Require your passkey to open your machines: your fingerprint, face or screen lock. People you share with don't need one.";
 
 // Lock in Settings. Where the control plane does not offer it, it is still there in a browser that knows a
 // lock: leaving out the offer must not take away the way to unlock, or to turn it off.

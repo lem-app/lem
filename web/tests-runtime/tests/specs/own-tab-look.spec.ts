@@ -7,7 +7,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { ROWS_ON } from '../lib/screen.ts';
-import { RES, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
+import { RES, open, resourceFrame, setGlobalHooks, signIn, setTheme, paneHead } from '../lib/rt.ts';
 import { live, tabOf, tabRt } from '../lib/tab-shell.ts';
 
 test.skip(ROWS_ON, "the colours read here are xterm.js's");
@@ -43,17 +43,10 @@ test('a terminal opened in its own tab draws the theme chosen in the dashboard, 
   await signIn(page);
   await open(page, RES.termA);
   await expect((await resourceFrame(page, RES.termA)).locator('.lem-test-rows')).toContainText('$');
-  const more = workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true });
-  await more.click();
-  await page.getByRole('menuitem', { name: 'Appearance' }).click();
-  const panel = page.getByRole('dialog', { name: 'Appearance' });
-  await panel.getByLabel('Theme', { exact: true }).selectOption({ label: 'Solarized Light' });
-  await panel.getByRole('button', { name: 'Save' }).click();
-  await expect(panel).toBeHidden();
+  await setTheme(page, 'Solarized Light');
 
-  await more.click();
   const popup = context.waitForEvent('page');
-  await page.getByRole('menuitem', { name: 'Open in its own tab' }).click();
+  await paneHead(page, RES.termA).getByRole('button', { name: 'Open in its own tab' }).click();
   const p = await popup;
   await live(p);
   // The fragment is gone from the address before anything else of the shell ran.

@@ -468,7 +468,7 @@ test.describe('with the switch in the pane\'s own bar', () => {
     const f = await terminal(page);
     await activateFrame(page, f, { tap: true });
     await expect(view(f)).toBeVisible();
-    const group = paneHead(page, RES.termA).getByRole('group', { name: 'Layout' });
+    const group = paneHead(page, RES.termA).getByRole('group', { name: 'View' });
     const t0 = Date.now();
     return {
       f,
@@ -530,7 +530,7 @@ test.describe('with the switch in the pane\'s own bar', () => {
     await openAsk(page, f);
     await settled(page, f, 'Add');
     await layout('Terminal').tap();
-    await expect(layout('Terminal')).toHaveAttribute('aria-pressed', 'true');
+    await expect(layout('Agent')).toBeVisible();
     await agent.say(state('waiting', { waiting_for: 'permission' }));
     await expect(paneHead(page, RES.termA).getByTestId('agent-state')).toHaveText('Needs you');
     await page.keyboard.type('1');

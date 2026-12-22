@@ -27,7 +27,7 @@ for (const asked of [false, true]) {
       await expect(mine).toHaveCount(0);
       return;
     }
-    await expect(mine).toContainText(/page inner 664 scroll 0\nvv h 664 top 0 scale 1\.00\nshell end 664 chrome here\npanes end 656\nframe \d+ to 655\nfocus/, { timeout: 15_000 });
+    await expect(mine).toContainText(/page inner 664 scroll 0\nvv h 664 top 0 scale 1\.00\nshell end 664 chrome here\npanes end 664\nframe 45 to 664\nfocus/, { timeout: 15_000 });
     // What a number was a moment ago stays to be read for a while.
     await page.setViewportSize({ width: 390, height: 500 });
     await expect(mine).toContainText('page inner 500 (500..664)');

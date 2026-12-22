@@ -3,13 +3,14 @@
 
 import { useEffect, useId, useRef } from 'react';
 import { ArrowLeftIcon } from '@phosphor-icons/react';
-import { useLem, useLock } from '@/app-context';
+import { useLock } from '@/app-context';
 import { CommandBox } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
 import { STANDING_TEXT } from '@/lock/keeper';
+import { useAskAgain } from './ask-again';
 import { isOff, lockRows, untold } from './standing';
 
 const AGAIN_MS = 15_000;
@@ -49,12 +50,13 @@ export function AllLost({
           Every passkey lost
         </h2>
         <p className="text-secondary-foreground">
-          There is no reset: only your passkey unlocks. Lock comes off at each machine.
+          There is no reset: only your passkey opens your machines. Without one, turn off Lock at each
+          machine.
         </p>
       </div>
       <ol className="flex list-decimal flex-col gap-3 pl-5">
         <li>
-          <p className="pb-1.5">In a terminal on the machine, see which passkeys it takes.</p>
+          <p className="pb-1.5">In a terminal on the machine, see which passkeys open it.</p>
           <CommandBox command="lem lock status" copyLabel="Copy lem lock status" />
           <p className="pt-1.5 text-secondary-foreground">
             If one of them still works, stop here: unlock with it, add a new passkey in Settings, then remove
@@ -63,7 +65,7 @@ export function AllLost({
         </li>
         <li>
           <p className="pb-1.5">
-            On every machine, take Lock off. Until it is on again, any browser signed in to your account gets
+            On every machine, turn off Lock. Until it is on again, any browser signed in to your account gets
             in.
           </p>
           <CommandBox command="lem unlock" copyLabel="Copy lem unlock" />
@@ -83,34 +85,10 @@ export function AllLost({
 // Which machines still need the command, by their own signed reports. The names are the control plane's.
 // Before one has answered here every row would be a guess.
 function Machines() {
-  const { lock } = useLem();
   const view = useLock();
   const { active } = useInventory();
-  // The list is made anew with every answer about a machine's resources: only other machines are news.
-  const listed = useRef(active);
-  useEffect(() => void (listed.current = active), [active]);
-  const ids = active.map((m) => m.machine_id).join(' ');
-  // Again and again while it is in front: the person runs the command elsewhere, and a state that stays
-  // reads as a command that failed.
-  useEffect(() => {
-    if (ids === '') return;
-    let asking = false;
-    const ask = () => {
-      if (asking || document.visibilityState !== 'visible') return;
-      asking = true;
-      const done = () => void (asking = false);
-      lock.look(listed.current).then(done, done);
-    };
-    ask();
-    const timer = window.setInterval(ask, AGAIN_MS);
-    window.addEventListener('focus', ask);
-    document.addEventListener('visibilitychange', ask);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('focus', ask);
-      document.removeEventListener('visibilitychange', ask);
-    };
-  }, [lock, ids]);
+  // A state that stays reads as a command that failed.
+  useAskAgain(true, AGAIN_MS);
   if (untold(view) || !view.checked) return null;
   const rows = lockRows(view, active);
   return (
