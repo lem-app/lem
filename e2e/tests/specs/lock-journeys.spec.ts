@@ -724,6 +724,7 @@ test.describe('the passkeys', () => {
   });
 
   test('the other browsers signed out: their terminal and its own tab end, and they need the passkey again', async ({
+    owner,
     seat,
   }) => {
     test.setTimeout(400_000);
@@ -744,9 +745,19 @@ test.describe('the passkeys', () => {
 
     const a = door('a');
     await openSettings(me.page);
-    await me.page.getByRole('button', { name: 'Sign out other browsers', exact: true }).click();
+    const press = me.page.getByRole('button', { name: 'Sign out other browsers', exact: true });
+    await press.click();
     const ask = me.page.getByRole('alertdialog', { name: 'Sign out other browsers?' });
-    await expect(ask).toBeVisible();
+    // This control plane calls a sign-in recent for a minute, and this one is older or about to be.
+    const stale = me.page.getByRole('alertdialog', { name: 'Sign in again first' });
+    const answered = ask.locator('button[data-arm="sign-out"]:enabled');
+    await expect(answered.or(stale)).toBeVisible();
+    if (await stale.isVisible()) {
+      await stale.getByRole('button', { name: 'Sign in again' }).click();
+      await me.page.locator(`button[data-sub="${owner}"]`).click();
+      await press.click();
+      await expect(answered).toBeVisible();
+    }
     await picture(me.page, 'sign-out-others');
     await ask.getByRole('button', { name: 'Sign out others' }).click();
     const over = me.page.getByRole('dialog', { name: 'Other browsers locked out' });
@@ -762,7 +773,7 @@ test.describe('the passkeys', () => {
     // Its terminal is in the other tab, so nothing in this one is connected and could tell it.
     await other.page.reload();
     await expect(other.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
-    await signIn(other.page);
+    await signIn(other.page, owner);
     await openFromMachine(other.page, t);
     await expect(unlockCard(other.page)).toBeVisible({ timeout: 60_000 });
     await expect(tab(other.page, t)).not.toHaveAttribute('data-status', 'open');
