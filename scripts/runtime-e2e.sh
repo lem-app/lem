@@ -5,9 +5,18 @@
 # The browser runtime harness (web/tests-runtime/README.md): the real frame
 # runtime and dashboard against a fake control plane and host, in Docker.
 #
-#   scripts/runtime-e2e.sh                          # every spec, every engine
+#   scripts/runtime-e2e.sh                   # every spec on Chromium, the subsets in
+#                                            # tests/playwright.config.ts on Firefox and WebKit
+#   RT_ALL_ENGINES=1 scripts/runtime-e2e.sh  # every spec on every engine
 #   scripts/runtime-e2e.sh --project=chromium hostile-app
 #   RT_PROJECT=<engine> RT_SHARD=<i>/<n> RT_SPLIT=<k> scripts/runtime-e2e.sh
+#   RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens
+#                                            # pictures of every page and dialog: out/playwright/screens/
+#   RT_TERM_RENDERER=dom|webgl scripts/runtime-e2e.sh --project=chromium
+#                                            # xterm's DOM renderer throughout, or WebGL with the
+#                                            # software GL passed off as a GPU
+#   RT_CPUS=1 scripts/runtime-e2e.sh -g flick --repeat-each=10
+#                                            # the browsers on one CPU: a loaded CI runner
 #
 # RT_SPLIT splits the run between k runners on one machine, each on a topology
 # of its own: within a runner the specs stay serial, as they read their fakes'
@@ -22,6 +31,9 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args passed "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
@@ -60,16 +72,17 @@ rt() {
   shift
   # A topology's own subnet is known to its own process alone; what the others
   # ask of it does not depend on it.
-  RT_NET="${NETS[$i]:-${NETS[1]}}" docker compose --file web/tests-runtime/compose.yaml --project-name "$(project_of "$i")" "$@"
+  # With a limit it is the program, for what needs no place on the network.
+  RT_NET="${NETS[$i]:-${NETS[1]}}" ${RT_LIMIT:+timeout -s KILL "$RT_LIMIT"} docker compose --file web/tests-runtime/compose.yaml --project-name "$(project_of "$i")" "$@"
 }
 
 STATE="$(mktemp -d)"
 # What a topology leaves is copied out, and the topology taken down.
 collect() { # TOPOLOGY RUNNER-EXIT-CODE
   local i="$1" copied=0
-  rt "$i" --profile run logs --no-color fakecp fakehost >"$(compose_log_of "$i")" 2>&1
-  docker logs "$(runner_of "$i")" >"$STATE/$i.log" 2>&1
-  docker cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?
+  RT_LIMIT=60 rt "$i" --profile run logs --no-color fakecp fakehost >"$(compose_log_of "$i")" 2>&1
+  lem_ended 60 logs "$(runner_of "$i")" >"$STATE/$i.log" 2>&1
+  lem_ended 120 cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?
   if [ "$2" = 0 ]; then lem_retried_record_ok "$copied" "$(results_of "$i")" "$STATE/$i.log" || : >"$STATE/failed"; fi
   lem_teardown_project "$(project_of "$i")" || true
   [ -z "${NETS[$i]:-}" ] || rm -f -- "$LEM_SUBNET_DIR/${NETS[$i]}"
@@ -81,6 +94,9 @@ pids=()
 cleanup() {
   local rc=$? i
   set +e
+  trap '' INT TERM HUP
+  # Side by side, so each in a place of its own, waited for at the same time.
+  LEM_HOST_WAIT="$LEM_HOST_LAST" LEM_CLEANING=1
   [ "${#pids[@]}" = 0 ] || { kill "${pids[@]}"; wait "${pids[@]}"; } 2>/dev/null
   if [ "${#pids[@]}" != 0 ]; then
     for i in $TOPOS; do [ -e "$STATE/$i.down" ] || collect "$i" none & done
@@ -123,7 +139,7 @@ pick_net() { # TOPOLOGY
 }
 pick_net 1 || exit 1
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 # Prints the record; what it says goes to stderr.
 build_record() {
