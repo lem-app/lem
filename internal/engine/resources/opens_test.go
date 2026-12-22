@@ -15,6 +15,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 const (
@@ -104,11 +105,24 @@ func newOpensEnv(t *testing.T) (*env, *atomic.Int64) {
 	return e, &after
 }
 
-// ask is a program's helper, with less patience.
+// ask is a program's helper.
 func (e *env) ask(id, address string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), wire.OpenWaitSecs*time.Second)
 	defer cancel()
 	return e.m.askOpen(ctx, id, address)
+}
+
+// over waits until terminal id has no question open: what a page says after "shown" comes once the
+// helper has its answer.
+func (e *env) over(id string) {
+	e.t.Helper()
+	if !eventually(10*time.Second, func() bool {
+		e.m.opens.mu.Lock()
+		defer e.m.opens.mu.Unlock()
+		return e.m.opens.asks[id] == nil
+	}) {
+		e.t.Fatal("the question is never over")
+	}
 }
 
 // The person is at the page they typed in last, and no other is asked, whether or not that one
@@ -129,6 +143,7 @@ func TestOpenAsksThePageTypedInLast(t *testing.T) {
 	if !e.ask(id, pageA) {
 		t.Fatal("not shown")
 	}
+	e.over(id)
 	a.types()
 	// What the terminal's program asked of the page is not the person's.
 	if _, err := b.ts.Write([]byte("\x1b[24;80R")); err != nil {
@@ -191,14 +206,7 @@ func TestOpenIsShownOnlyWhenThePageSaysSo(t *testing.T) {
 			if name == "shown" {
 				return
 			}
-			// What the page says after "shown" comes once the helper has its answer.
-			if !eventually(10*time.Second, func() bool {
-				e.m.opens.mu.Lock()
-				defer e.m.opens.mu.Unlock()
-				return len(e.m.opens.asks) == 0
-			}) {
-				t.Fatal("the question is never over")
-			}
+			e.over(id)
 			e.ask(id, pageB)
 			asked, ids := p.got()
 			if len(asked) != 2 {
@@ -333,6 +341,7 @@ func TestOpenIsTheOwnersAlone(t *testing.T) {
 	if !e.ask(id, pageA) {
 		t.Fatal("a guest who only watches keeps the owner from being asked")
 	}
+	e.over(id)
 	typing := guestTypes(e, shrB, id)
 	for name, l := range map[string]*fakeLease{
 		"a guest who watches":  e.guestLease(watcher, shrA, trm(id), protocol.ActTerminalView),
