@@ -307,6 +307,9 @@ export class MachineChannels {
     const pane = mine ?? open[0];
     if (pane !== undefined) {
       if (mine === undefined) this.take(line, { host: pane.host, conn: pane.conn, terminal: null });
+      // Lock let the pane through.
+      this.held.get(line.machineId)?.();
+      this.held.delete(line.machineId);
       line.retryAt = 0;
       line.retryMs = RETRY_MS;
       line.failed = false;

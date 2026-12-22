@@ -252,6 +252,18 @@ describe('MachineChannels', () => {
     },
   );
 
+  it('goes back to a machine Lock stopped it for once a pane of it has opened', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    await later(START_MS);
+    x.made[0]?.set('failed', { lock: 'clock' });
+    x.setPanes([x.pane(new FakeLink(A.machine_id, 'trm_1', 'open'))]);
+    expect(x.made[0]?.stopped).toBeNull();
+    x.setPanes([]);
+    await later(0);
+    expect(x.live()).toHaveLength(1);
+  });
+
   it('tries again by itself where Lock had no answer from the machine', async () => {
     const x = channels([[A, [aTerminal('1')]]]);
     x.c.ask(A.machine_id, 'sessions', asker().a);
