@@ -325,12 +325,12 @@ export async function activateFrame(page: Page, f: Frame, { tap = false } = {}):
   await expect.poll(() => top.evaluate(() => document.hasFocus()), { timeout: 5000 }).toBe(true);
 }
 
-/** A press in the Workspaces view's margin, where nothing is focusable, takes
- * the keys off every frame. */
+/** A press on the sidebar's edge, where nothing is focusable, takes the keys off every frame. */
 export async function pressChrome(page: Page): Promise<void> {
   // A phone's one pane goes to the edges: the Workspace takes the keys itself.
-  if (await page.getByTestId('phone-back').isVisible()) return workspace(page).focus();
-  await page.locator('main').click({ position: { x: 2, y: 2 } });
+  if (await page.getByTestId('phone-back').isVisible()) await workspace(page).focus();
+  else await page.locator('aside:visible').click({ position: { x: 4, y: 4 } });
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName), { message: 'a frame kept the keys' }).not.toBe('IFRAME');
 }
 
 export async function openConnection(page: Page, r: Res) {
