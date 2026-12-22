@@ -49,6 +49,17 @@ const middle = async (l: Locator) => {
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 };
 
+/** The sizes as they are now have been drawn, and told to every observer of one. A size changed and
+ * changed back with no drawing between is told to none: an observer hears of what was drawn, not of
+ * what was set. One made here is always told at the next drawing, after those made before it. */
+const sized = (at: Page | Frame) => at.evaluate(() => new Promise<void>((done) => {
+  const o = new ResizeObserver(() => {
+    o.disconnect();
+    done();
+  });
+  o.observe(document.documentElement);
+}));
+
 async function opened(page: Page, can = ['send', 'queue', 'interrupt', 'decide']): Promise<Frame> {
   await agent.can(...can);
   await agent.session();
@@ -405,7 +416,9 @@ test('the panel moved by the box takes a press only after a moment, however soon
   expect(await acts()).toEqual([]);
   await pass(1000);
   await expect(deny).toBeEnabled();
-  // With no press at all it waits from when it moved, not from the next press on.
+  // With no press at all it waits from when it moved, not from the next press on. The lower box is
+  // drawn first, or the panel is not told that it grew again.
+  await sized(page);
   await page.evaluate(() => { document.getElementById('box')!.style.height = '100px'; });
   await expect(deny).toBeDisabled();
   await pass(1000);
@@ -441,6 +454,8 @@ test('a card that came out of sight is read and waited for from when it is in si
   await expect(press(f, 'Allow')).toBeEnabled();
   await layoutButton(f, 'Terminal').click();
   await expect(panel(f)).toBeHidden();
+  // Drawn without the card, however slow the machine: else it was never out of sight.
+  await sized(f);
   await page.waitForTimeout(1200);
   await layoutButton(f, 'Agent').click();
   await expect(panel(f)).toBeVisible();
