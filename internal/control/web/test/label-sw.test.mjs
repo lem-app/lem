@@ -221,6 +221,52 @@ test('a worker that started again sends a busy tab its own requests, not the tab
     assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
 });
 
+const LIST = '/__bitbang__/documents';
+const listed = async (store) => JSON.parse(await store.get('bitbang-cookies')?.get(LIST)?.clone().text() ?? 'null');
+
+test('the kept list of documents drops a frame that is gone, before any tab is chosen by it', async () => {
+    const before = load();
+    const [t1, t2] = twoTabs(before);
+    await settle();
+    assert.deepEqual(await listed(before.store), { 'conn-1': ['doc-1', 'doc-1-nested'], 'conn-2': ['doc-2'] });
+    const w = load({ store: before.store });
+    const t3 = tabFrame(w, 'conn-3');
+    w.windows.push(t1);
+    t1.silent = true;
+    t3.documents = ['doc-2'];
+    await ask(w, { path: '/d2', clientId: 'doc-2' });
+    await settle();
+    assert.deepEqual([t1.carried, t2.carried, t3.carried], [[], [], ['/d2']]);
+    assert.deepEqual(await listed(before.store), { 'conn-1': ['doc-1', 'doc-1-nested'], 'conn-3': ['doc-2'] });
+    // No frame's own list changes here.
+    w.windows.splice(w.windows.indexOf(t3), 1);
+    await ask(w, { path: '/d1', clientId: 'doc-1' });
+    await settle();
+    assert.deepEqual(await listed(before.store), { 'conn-1': ['doc-1', 'doc-1-nested'] });
+});
+
+test('a kept list that is not one is none, and what is kept gives way to the frame', async () => {
+    const id = 'x'.repeat(101);
+    const crowd = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`gone-${i}`, []]));
+    for (const kept of ['', '[]', '7', 'null', '{', ...[
+        { 'conn-2': 'doc-1' }, { 'conn-2': { ids: ['doc-1'] } }, { 'conn-2': ['doc-1', 7] }, { 'conn-2': ['doc-1', id] },
+        { 'conn-2': ['doc-1', ...Array(500).fill('d')] }, { ...crowd, 'conn-2': ['doc-1'] },
+    ].map((o) => JSON.stringify(o))]) {
+        const w = load({ store: new Map([['bitbang-cookies', new Map([[LIST, new Response(kept)]])]]) });
+        await settle();
+        assert.equal(w.get(`documents.has('conn-2')`), false, kept.slice(0, 80));
+    }
+    // Well formed and false: the frame answers for itself.
+    const w = load({ store: new Map([['bitbang-cookies', new Map([[LIST, new Response('{"conn-2":["doc-1"]}')]])]]) });
+    const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
+    t1.documents = ['doc-1'];
+    t2.documents = ['doc-2'];
+    await settle();
+    assert.equal(w.get(`documents.has('conn-2')`), true);
+    await ask(w, { path: '/d1', clientId: 'doc-1' });
+    assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
+});
+
 test('a document that takes the ID of one in another tab takes none of its requests: the focus decides, as for one with no ID', async () => {
     const w = load();
     const [t1, t2] = twoTabs(w);
@@ -486,6 +532,24 @@ test('a wipe answers once a cookie being written has landed, and leaves nothing 
     land();
     await settle();
     assert.equal(answered(), true);
+    assert.deepEqual([...w.store.keys()], []);
+});
+
+test("a wipe leaves nothing of the kept list of documents, in what a sign-out reads back", async () => {
+    const w = load();
+    const [t1] = twoTabs(w);
+    await settle();
+    assert.ok(await listed(w.store), 'no list was kept');
+    let land;
+    w.disk.held = new Promise((r) => { land = r; });
+    t1.tell('doc-1b');
+    await settle();
+    const answered = wipe(w);
+    land();
+    await settle();
+    assert.equal(answered(), true);
+    t1.tell('doc-1c');
+    await settle();
     assert.deepEqual([...w.store.keys()], []);
 });
 
