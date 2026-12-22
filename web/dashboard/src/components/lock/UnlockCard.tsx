@@ -9,6 +9,7 @@ import { Card } from '@/components/ui/card';
 import { useArming } from '@/lib/arming';
 import { plain } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
+import { passkeys, type Outcome } from '@/lock/keeper';
 import { AllLost } from './AllLost';
 import { failure, useAttempt, type Ended } from './attempt';
 import { Names } from './Names';

@@ -28,7 +28,9 @@ it('the end is the one this browser’s own pass names, whatever the control pla
   const cp = new FakeControlPlane([m], () => now + 365 * 86400);
   const lock = lockPage(cp, { store: new MemoryLockStore(), clock: () => now });
   const all = [{ machine_id: 'mch_1', online: true } as unknown as MachineSummary];
-  expect(await lock.turnOn(new FakeAuthenticator(), 'Lem', all, (again) => again())).toMatchObject({ locked: ['mch_1'] });
+  expect(await lock.turnOn(new FakeAuthenticator(), 'Lem', all, (again) => again())).toMatchObject({
+    locked: ['mch_1'],
+  });
   const until = lock.view.until;
   if (until === null) throw new Error('no pass');
   expect(until - now).toBeGreaterThan(MAX_LIFE - 3600);
@@ -57,7 +59,9 @@ it('its Unlock spends no touch where no machine of the owner’s has answered on
   const phone = new FakeAuthenticator();
   const all = [{ machine_id: 'mch_1', online: true } as unknown as MachineSummary];
   const first = lockPage(cp, { store, clock: () => now });
-  expect(await first.turnOn(phone, 'Lem', all, (again) => again())).toMatchObject({ locked: ['mch_1'] });
+  expect(await first.turnOn(phone, 'Lem', all, (again) => again())).toMatchObject({
+    locked: ['mch_1'],
+  });
   const touches = phone.touches;
   now += MAX_LIFE - 86400;
   cp.machines.clear();

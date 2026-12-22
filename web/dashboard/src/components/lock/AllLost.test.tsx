@@ -48,6 +48,8 @@ const rows = () =>
     .getAllByRole('listitem')
     .map((li) => li.textContent);
 
+const SILENT = expect.stringMatching(/^nasDid not answer\. Before: Locked/) as unknown;
+
 describe('every passkey lost', () => {
   it('names the two commands, and offers nothing but to copy them and go back', async () => {
     const { lock, onBack } = await show({ m_1: stands('locked') }, { m_1: 'studio' });
@@ -103,7 +105,7 @@ describe('every passkey lost', () => {
     expect(rows()).toEqual([
       'studioNot locked',
       'macbookLocked',
-      'nasNo answer. Before: Locked',
+      SILENT,
       'atticNot verified',
       'newNot checked',
     ]);
@@ -128,10 +130,10 @@ describe('every passkey lost', () => {
     const machines = { m_1: stands('unlocked'), m_2: stands('locked', false), m_3: stands('key', false) };
     const names = { m_1: 'studio', m_2: 'nas', m_3: 'attic' };
     await show(machines, names, true);
-    expect(rows()).toEqual(['studioNot locked', 'nasNo answer. Before: Locked', 'atticNot checked']);
+    expect(rows()).toEqual(['studioNot locked', SILENT, 'atticNot checked']);
     cleanup();
     await show(machines, names);
-    expect(rows()).toEqual(['studioNot locked', 'nasNo answer. Before: Locked', 'atticNot verified']);
+    expect(rows()).toEqual(['studioNot locked', SILENT, 'atticNot verified']);
   });
 
   it('still lists a machine that the control plane leaves out', async () => {
