@@ -66,7 +66,7 @@ var DefaultTiming = Timing{
 }
 
 const (
-	MaxICEPerCID = 100 // counted again from each restart
+	MaxICEPerCID = wire.MaxICEPerCID // counted again from each restart
 	// One offer and one answer per connection, and per ICE restart round.
 	MaxSDPPerCID    = 1
 	RestartEvery    = 5 * time.Second

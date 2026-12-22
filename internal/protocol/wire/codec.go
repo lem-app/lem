@@ -404,6 +404,10 @@ func (*MachineUpdate) UnmarshalJSON([]byte) error              { return ErrUseDe
 const (
 	ICEMid        = "0"
 	ICEMLineIndex = 0
+	// MaxICEPerCID is how many candidates, the empty one that ends them included, each side sends
+	// for a connection, and again from each restart. The control plane passes on no more, so a
+	// sender decides what is left out.
+	MaxICEPerCID = 100
 )
 
 // A sender cannot emit what a receiver would refuse.
