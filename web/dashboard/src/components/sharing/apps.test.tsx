@@ -295,6 +295,15 @@ describe('The guest: an app shared with the user', () => {
       ).toBe(false);
   });
 
+  it.each([
+    ["James's machine", "James's machine is offline. grafana connects once it is back."],
+    ["the owner's machine", "The owner's machine is offline. grafana connects once it is back."],
+  ])('offline: the sentence starts with whose machine it is (%s)', async (machineAlias, words) => {
+    const tab = guestTab({ idle: 'offline', machineAlias });
+    await render(<PaneState tab={tab} place="" />, fakeApi({ mine: [active] }));
+    expect((await screen.findByTestId('app-guest-state')).textContent).toContain(words);
+  });
+
   it('full screen keeps the guest line', async () => {
     await render(<ExitFull tab={guestTab()} onExit={() => {}} />, fakeApi({ mine: [active] }));
     const bar = await screen.findByTestId('guest-bar');

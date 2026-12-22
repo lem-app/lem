@@ -342,6 +342,8 @@ export interface ShareCreateRequest {
   role: ShareRole;
   lifetime?: number;
   email?: string;
+  /** What the guests see it as. Not sealed: the control plane reads it, as they do. */
+  shared_name?: string;
 }
 
 export interface ShareConfirmRequest {
@@ -460,6 +462,37 @@ export interface WorkspaceConflict {
   state: WorkspaceState;
 }
 
+/** base64url of bytes only the user's browsers can open. */
+export interface SealedDocument {
+  revision: number;
+  sealed: string;
+}
+
+/** A document is absent until it is first written, `wraps` until `names` is. */
+export interface SealedResponse {
+  user_id: string;
+  names?: SealedDocument;
+  workspace?: SealedDocument;
+  wraps?: string;
+  /** Generations of the replaced keys still kept: `/v1/sealed/replaced/{generation}`. */
+  replaced?: number[];
+}
+
+/** `wraps` goes with `names`, always and only. Stored whole or not at all. */
+export type SealedPutRequest = Omit<SealedResponse, 'replaced'>;
+
+export interface SealedPutResponse {
+  names_revision?: number;
+  workspace_revision?: number;
+}
+
+export interface SealedConflict extends SealedResponse {
+  type: 'about:blank';
+  title: string;
+  status: 409;
+  code: 'conflict';
+}
+
 export interface TabNonceResponse {
   nonce: string;
 }
@@ -533,6 +566,9 @@ export interface HttpBodies {
   'workspace.response': WorkspaceResponse;
   'workspace.put.response': WorkspacePutResponse;
   'workspace.conflict': WorkspaceConflict;
+  'sealed.response': SealedResponse;
+  'sealed.put.response': SealedPutResponse;
+  'sealed.conflict': SealedConflict;
   'share.create.response': ShareCreateResponse;
   'share.response': ShareResponse;
   'share.list.response': ShareListResponse;

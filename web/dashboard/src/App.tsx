@@ -27,6 +27,7 @@ import { navigate } from '@/lib/router';
 import { ADD_PATH } from '@/lib/add-link';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
+import { AccountStore, forgetAccounts } from '@/machine/names-store';
 import { dropPush, pusherFor } from '@/runtime/push';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
@@ -337,6 +338,8 @@ export function App({
       }
       // The labels and every signature use this origin; the CP must agree.
       assertOwnOrigin(session, cfg.cpOrigin);
+      // What this browser kept of another user's names goes before anything here waits.
+      void new AccountStore({ cpOrigin: cfg.cpOrigin, id: session.user.id }).load();
       // Another user's app origins in this profile are cleared before this user's inventory
       // renders.
       if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {
@@ -412,11 +415,16 @@ export function App({
     };
   }, [api, cfg, deps, invitationCaptured, addCaptured]);
 
-  // Signed out, however it came about: this browser keeps no push subscription for Lem.
+  // Signed out, however it came about: this browser keeps no push subscription for Lem, and no
+  // account keys. The browser being another user's, what it keeps may be theirs: this page's sign-in
+  // has removed its own.
   const out = boot.state === 'signed-out';
+  const theirs = boot.state === 'signed-out' && boot.notice === ANOTHER_USER;
   useEffect(() => {
-    if (out) void dropPush();
-  }, [out]);
+    if (!out) return;
+    void dropPush();
+    if (!theirs) void forgetAccounts();
+  }, [out, theirs]);
 
   if (boot.state === 'loading')
     return (

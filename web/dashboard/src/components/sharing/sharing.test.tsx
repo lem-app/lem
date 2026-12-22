@@ -497,6 +497,25 @@ describe('the invitation page', () => {
     );
   });
 
+  it.each([
+    ['James', "Terminal build on James's machine", 'act as James on their machine.'],
+    ['Unnamed account', "Terminal build on the owner's machine", 'act as Unnamed account on their machine.'],
+  ])("without the machine's name, whose it is (owner %j)", async (owner_name, what, act) => {
+    sessionStorage.setItem('lem-invitation', TOKEN);
+    const api = fakeApi({
+      lookupInvitation: vi.fn(async () => ({
+        ...invite,
+        owner_name,
+        role: 'terminal.typist' as const,
+        machine_alias: undefined,
+      })),
+    });
+    await render(<InvitationPage />, api);
+    await screen.findByRole('button', { name: 'Accept' });
+    expect(screen.getByText('What').nextElementSibling?.textContent).toBe(what);
+    expect(document.body.textContent).toContain(act);
+  });
+
   it('Accept: what happens next, and the link is forgotten', async () => {
     sessionStorage.setItem('lem-invitation', TOKEN);
     const api = fakeApi({
@@ -606,6 +625,18 @@ describe('Shared with me', () => {
     const { sharing: store } = await render(<SharedPage />, api);
     await screen.findByRole('list', { name: 'Shared with you' });
     expect(sharedBadge(store.getSnapshot())).toBe(0);
+  });
+
+  it("without the machine's name, a row says whose it is", async () => {
+    const mine = [
+      shareN(1, { state: 'active', owner_name: 'James', machine_alias: undefined }),
+      shareN(2, { state: 'active', owner_name: 'Unnamed account', machine_alias: undefined }),
+    ];
+    await render(<SharedPage />, fakeApi({ mine }));
+    await screen.findByRole('list', { name: 'Shared with you' });
+    const row = (n: number) => screen.getByTestId(`shared-${shareN(n).id}`).textContent;
+    expect(row(1)).toContain("buildJames's machine");
+    expect(row(2)).toContain("buildthe owner's machine");
   });
 
   it('hostile owner and terminal names are text', async () => {

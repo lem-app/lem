@@ -145,7 +145,7 @@ func TestMigration16KeepsEveryShare(t *testing.T) {
 		}
 	}
 	const indexes = `SELECT type, name, tbl_name, coalesce(sql, '') FROM sqlite_schema
-		WHERE tbl_name = 'shares' AND type <> 'table' ORDER BY name`
+		WHERE tbl_name = 'shares' AND type = 'index' ORDER BY name`
 	_, before := dump(t, old, `SELECT `+shareColsV15+` FROM shares ORDER BY id`)
 	_, idxBefore := dump(t, old, indexes)
 	if len(before) != len(rows) || len(idxBefore) != 12 {

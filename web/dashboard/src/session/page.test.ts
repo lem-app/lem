@@ -4,6 +4,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpApi, type Fetch } from '@/api/client';
 import type { DashboardConfig } from '@/lib/config';
+import type { HeldAccount } from '@/machine/names';
+import { NAMES_DB } from '@/machine/names-store';
+import { FakeIdb } from '@/test-idb';
 import { machine, terminal } from '@/test-layout';
 import { PageSignIn, pageTeardown } from './page';
 import { LOGOUT_KEY, resumeSignOut, signOut, type SignOutDeps } from './signout';
@@ -209,5 +212,23 @@ describe('PageSignIn: the Workspaces view is the tiling, whatever the deployment
     expect(page.workspace.snapshot.tiles?.workspaces).toHaveLength(1);
     expect(page.workspace.snapshot.tabs.map((t) => t.id)).toEqual(['tab_aaaaaaaa']);
     page.end();
+  });
+});
+
+describe('PageSignIn: the account keys', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('are kept by a page signed in, and by none whose sign-in ended', async () => {
+    const idb = new FakeIdb();
+    vi.stubGlobal('indexedDB', idb.asFactory());
+    const page = new PageSignIn(CFG, new HttpApi(foreignCP([])), 'u_1', () => {}, null);
+    const held = { account: { cpOrigin: CFG.cpOrigin, id: 'u_1' }, generation: 1 } as HeldAccount;
+    const kept = () => idb.value(NAMES_DB, 'accounts', 'u_1');
+    await page.accounts.keep(held);
+    expect(kept()).toBe(held);
+    idb.dbs.clear();
+    page.end();
+    await page.accounts.keep(held);
+    expect(kept()).toBeUndefined();
   });
 });

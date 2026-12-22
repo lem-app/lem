@@ -977,27 +977,25 @@ func (h *Hub) tabMe(w http.ResponseWriter, r *http.Request) {
 		out.Kind = "app"
 	}
 	out.AccountName, _, _, _ = vs.person(st.UserID)
-	m := vs.machine(st.MachineID)
-	if m != nil {
-		out.MachineAlias = m.Alias
-	}
 	it, listed := vs.item(st.MachineID, st.ResourceID)
 	if listed {
-		out.ResourceLabel = it.Label
 		if out.Kind == "app" && it.Upstream != nil {
 			out.Upstream = &wire.FrameUpstream{Port: it.Upstream.Port, Family: it.Upstream.Family}
 		}
 	}
 	if st.ShareID == "" {
-		if m != nil {
-			out.EngineVersion = m.EngineVersion
+		if m := vs.machine(st.MachineID); m != nil {
+			out.MachineAlias, out.EngineVersion = m.Alias, m.EngineVersion
 		}
+		out.ResourceLabel = it.Label
 	} else {
 		s, err := h.db.ShareByID(r.Context(), st.ShareID)
 		if err != nil {
 			httpx.Internal(w, r, err)
 			return
 		}
+		// As in the guest's list: the share's own name, and none for the machine.
+		out.ResourceLabel = s.SharedName
 		out.Role = string(s.Role)
 		out.OwnerID = s.OwnerUserID
 		out.OwnerName, _, _, _ = vs.person(s.OwnerUserID)
