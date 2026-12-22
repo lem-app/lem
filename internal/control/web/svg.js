@@ -17,7 +17,7 @@ const FILE_XLINK_NS = 'x-http://www.w3.org/1999/xlink';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 const words = (text) => new Set(text.trim().split(/\s+/));
 
-// text: characters in the file. cost: of everything drawn. An element is 1, about a millisecond of
+// text: characters in the file. cost: of everything drawn. An element is 1, a millisecond or two of
 // a software renderer where it fills the picture, and what takes one as long is counted the same:
 // `chars` characters of a path, `dashes` dashes, a tenth of a layer (what is masked or see-through
 // as a whole is painted apart, then put on the rest). deep: elements inside one another. links: a
