@@ -19,6 +19,7 @@ import type {
 } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import { forMachine, type Lock } from '@/lock/keeper';
+import type { ConnectionLock } from '@/lock/tab';
 import { MachineSecrets } from '@/api/operations';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
@@ -185,6 +186,8 @@ export interface FramedTab extends TabBase {
 export interface MachineConnection {
   conn: ResourceConnection;
   host: FrameHost;
+  // What this browser holds the machine to under Lock, where it can.
+  readonly lock?: ConnectionLock;
 }
 
 export type Idle = 'unchecked' | 'ready' | 'offline' | 'unknown' | 'ended' | 'pending';
@@ -1248,6 +1251,7 @@ export class Workspaces {
     const origin = await resourceOrigin(ids, this.cfg.originSuffix, this.cfg.originPort);
     if (this.signal.aborted) return null;
     const host = new FrameHost('machine', origin, FrameHost.title('machine', ''));
+    const lock = this.lock === undefined ? {} : { lock: forMachine(this.lock, machineId) };
     const conn = new ResourceConnection({
       cpOrigin: this.cfg.cpOrigin,
       build: this.cfg.build,
@@ -1261,10 +1265,11 @@ export class Workspaces {
       limiter: this.machineLimiter,
       transport: 'auto',
       queue: this.queue,
+      ...lock,
       shown: () => false,
       revive,
     });
-    return { conn, host };
+    return { conn, host, ...lock };
   }
 
   wantsKeys(now: number = performance.now()): string | null {

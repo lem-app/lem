@@ -6,6 +6,7 @@
 import { vi } from 'vitest';
 import type { InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
 import type { InventorySnapshot } from '@/lib/inventory';
+import type { Stop } from '@/lock/stop';
 import type { ConnSnapshot, ConnStatus } from '@/runtime/connection';
 import type { MachineKind, MachineSaid } from '@/runtime/frame-host';
 import { MachineChannels, type MachineChannelsDeps } from '@/runtime/machine-channel';
@@ -22,7 +23,17 @@ class Watched {
 }
 
 export class FakeLink extends Watched {
-  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'needsRelay'>;
+  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'needsRelay' | 'lock'>;
+  // What Lock stopped it for, and what is called once that is put right.
+  stopped: { was: Stop; righted: () => void } | null = null;
+  lock = {
+    changed: (was: Stop, righted: () => void) => {
+      this.stopped = { was, righted };
+      return () => {
+        this.stopped = null;
+      };
+    },
+  };
   asked = new Map<MachineKind, (m: never) => void>();
   close = vi.fn<(why?: string) => void>(() => this.set('closed'));
   start = vi.fn(async () => {});
@@ -42,7 +53,7 @@ export class FakeLink extends Watched {
     this.snapshot = { status };
   }
 
-  set(status: ConnStatus, more: Pick<ConnSnapshot, 'needsRelay'> = {}): void {
+  set(status: ConnStatus, more: Pick<ConnSnapshot, 'needsRelay' | 'lock'> = {}): void {
     this.snapshot = { status, ...more };
     this.tell();
   }
@@ -92,7 +103,7 @@ export function channels(machines: [MachineSummary, InventoryItem[]][]) {
     machineConnection: vi.fn(async (machineId: string, t: TerminalItem) => {
       const link = new FakeLink(machineId, t.ref.id);
       made.push(link);
-      return { conn: link, host: link.host };
+      return { conn: link, host: link.host, lock: link.lock };
     }),
   };
   const inv = { subscribe: inventory.subscribe, getSnapshot: () => snap };

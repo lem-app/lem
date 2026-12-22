@@ -12,6 +12,8 @@
 
 import type { TerminalItem } from '@/api/types';
 import type { InventoryStore } from '@/lib/inventory';
+import type { Stop } from '@/lock/stop';
+import type { ConnectionLock } from '@/lock/tab';
 import type { FrameHost, MachineKind, MachineSaid } from './frame-host';
 import type { ConnStatus, ResourceConnection } from './connection';
 import type { MachineConnection, Workspaces } from './workspace';
@@ -48,6 +50,7 @@ interface Carrier {
   readonly conn: Pick<ResourceConnection, 'snapshot' | 'subscribe' | 'close' | 'start'>;
   // The terminal of a connection made here; null for a pane's.
   readonly terminal: string | null;
+  readonly lock?: Pick<ConnectionLock, 'changed'>;
   readonly off: () => void;
   openAt: number | null;
 }
@@ -70,6 +73,9 @@ const WAITS: ReadonlySet<ConnStatus> = new Set<ConnStatus>(['loading', 'connecti
 // Asking again would only be answered the same until the page is loaded again.
 const NEVER_AGAIN: ReadonlySet<ConnStatus> = new Set<ConnStatus>(['identity_failed', 'stale']);
 
+// Lock's stops that time may cure. After any other, a machine waits for what a pane stopped so waits for.
+const PASSING: ReadonlySet<Stop> = new Set<Stop>(['silent', 'busy']);
+
 export interface MachineChannelsDeps {
   workspace: Pick<Workspaces, 'snapshot' | 'subscribe' | 'signal'> & {
     machineConnection: (
@@ -88,6 +94,8 @@ export class MachineChannels {
   // The machines not gone back to, for as long as the page lives: a line is gone with its last
   // asker, and a machine that goes away and comes back is asked for anew.
   private readonly never = new Set<string>();
+  // The machines Lock keeps this from, each with what ends the wait for that to be put right.
+  private readonly held = new Map<string, () => void>();
   private readonly paneOffs = new Map<ResourceConnection, () => void>();
   private readonly offs: (() => void)[] = [];
   private readonly startAt = Date.now() + START_MS;
@@ -160,6 +168,8 @@ export class MachineChannels {
     this.paneOffs.clear();
     if (this.timer !== null) clearTimeout(this.timer);
     if (this.hideTimer !== null) clearTimeout(this.hideTimer);
+    for (const off of this.held.values()) off();
+    this.held.clear();
     for (const line of this.lines.values()) this.drop(line, 'signout');
     this.lines.clear();
   };
@@ -328,7 +338,7 @@ export class MachineChannels {
   }
 
   private settleOwn(line: Line, c: Carrier, paneComing: boolean): void {
-    const { status } = c.conn.snapshot;
+    const { status, lock } = c.conn.snapshot;
     if (status === 'open') {
       if (c.openAt === null) {
         c.openAt = Date.now();
@@ -347,11 +357,27 @@ export class MachineChannels {
       return;
     }
     if (NEVER_AGAIN.has(status)) this.never.add(line.machineId);
+    if (lock !== undefined && !PASSING.has(lock)) this.hold(line.machineId, lock, c);
     line.retryAt = Date.now() + line.retryMs;
     line.retryMs = Math.min(line.retryMs * 2, RETRY_MAX_MS);
     line.failed = true;
     this.drop(line);
     this.is(line, 'failed');
+  }
+
+  private hold(machineId: string, was: Stop, c: Carrier): void {
+    this.held.get(machineId)?.();
+    const off = c.lock?.changed?.(was, () => {
+      this.held.delete(machineId);
+      const line = this.lines.get(machineId);
+      if (line !== undefined) {
+        line.retryAt = 0;
+        line.retryMs = RETRY_MS;
+        line.failed = false;
+      }
+      this.settle();
+    });
+    this.held.set(machineId, off ?? (() => undefined));
   }
 
   private make(line: Line, paneComing: boolean, now: number): ChannelState {
@@ -364,7 +390,7 @@ export class MachineChannels {
       return 'waiting';
     }
     if (paneComing) return 'waiting';
-    if (this.never.has(line.machineId)) return 'failed';
+    if (this.never.has(line.machineId) || this.held.has(line.machineId)) return 'failed';
     const notYet = line.failed ? 'failed' : 'waiting';
     if (line.making || now < this.startAt || now < line.retryAt) return notYet;
     const terminal = this.terminalOf(line);
@@ -383,7 +409,7 @@ export class MachineChannels {
         } else if (this.over || this.asleep || line.askers.size === 0 || line.carrier !== null) {
           made.conn.close();
         } else {
-          this.take(line, { host: made.host, conn: made.conn, terminal: terminal.ref.id });
+          this.take(line, { ...made, terminal: terminal.ref.id });
           void made.conn.start(document.body);
         }
         this.settle();

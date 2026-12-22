@@ -214,6 +214,63 @@ describe('MachineChannels', () => {
     expect(a.states.at(-1)).toBe('failed');
   });
 
+  // Planted: another key named for a machine this browser knows, and a browser not unlocked.
+  it.each(['identity', 'unlock'] as const)(
+    'stopped by Lock for %s, goes back to a machine once that is put right and no sooner',
+    async (lock) => {
+      const all = Array.from({ length: MOST + 1 }, (_, i) => aMachine(`m${i}`));
+      const id = all[0]?.machine_id ?? '';
+      const list = (online: boolean) =>
+        x.setMachines(all.map((m) => [{ ...m, online: online || m.machine_id !== id }, [aTerminal('1')]]));
+      const x = channels([]);
+      list(true);
+      const stop = x.c.ask(id, 'sessions', asker().a);
+      for (const m of all.slice(1)) x.c.ask(m.machine_id, 'sessions', asker().a);
+      await later(START_MS);
+      const [own] = x.made as [FakeLink];
+      own.set('failed', { lock });
+      expect(own.close).toHaveBeenCalledTimes(1);
+      expect(own.stopped?.was).toBe(lock);
+      // The place it held is another machine's.
+      list(true);
+      await later(0);
+      expect(x.live().map((l) => l.machineId)).toEqual(all.slice(1).map((m) => m.machine_id));
+      // Neither time nor the machine's going away and coming back is what it waits for.
+      stop();
+      list(false);
+      const again = asker();
+      x.c.ask(id, 'sessions', again.a);
+      list(true);
+      await later(RETRY_MAX_MS * 4);
+      expect(x.made).toHaveLength(MOST + 1);
+      expect(again.states.at(-1)).toBe('failed');
+      x.live()[0]?.set('failed');
+      own.stopped?.righted();
+      await later(0);
+      expect(x.live().filter((l) => l.machineId === id)).toHaveLength(1);
+      expect(again.states.at(-1)).toBe('waiting');
+    },
+  );
+
+  it('tries again by itself where Lock had no answer from the machine', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    await later(START_MS);
+    x.made[0]?.set('failed', { lock: 'silent' });
+    await later(RETRY_MS);
+    expect(x.made).toHaveLength(2);
+  });
+
+  it('waits for nothing of Lock after the sign-in ended', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    await later(START_MS);
+    x.made[0]?.set('failed', { lock: 'unlock' });
+    expect(x.made[0]?.stopped).not.toBeNull();
+    x.signOut();
+    expect(x.made[0]?.stopped).toBeNull();
+  });
+
   it('says that a machine could not be reached until a try comes to something else', async () => {
     const x = channels([[A, [aTerminal('1')]]]);
     const a = asker();
