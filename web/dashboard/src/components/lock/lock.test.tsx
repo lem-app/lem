@@ -232,6 +232,29 @@ describe('Turning Lock on', () => {
     );
   });
 
+  it.each([true, false])(
+    'says of a machine with a key it does not believe that it was not checked',
+    async (r) => {
+      const lock = answered();
+      lock.show({ mayRetire: true, ...known({ m_a: at('unlocked'), m_b: at('key', r) }) });
+      await open(lock);
+      expect(screen.getByRole('region', { name: 'Machines to lock' }).textContent).toContain(
+        'betaCould not be checked: may still have the old lock',
+      );
+    },
+  );
+
+  it('does not say Locked of a machine that is silent now', async () => {
+    const lock = answered();
+    await open(lock);
+    lock.show(known({ m_a: at('locked'), m_b: at('locked', false) }));
+    await press('Create passkey');
+    const d = screen.getByRole('dialog', { name: 'Locked on 1 of 2 machines' });
+    expect(within(d).getByRole('list', { name: 'Machines' }).textContent).toBe(
+      'alphaLockedbetaNo answer. Before: Locked',
+    );
+  });
+
   it('says on only of what each machine signed, and tries a machine again', async () => {
     const lock = answered();
     await open(lock);

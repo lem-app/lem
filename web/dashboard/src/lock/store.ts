@@ -60,8 +60,9 @@ export interface LockStore {
   // Change, and none of them is ever put back.
   ended(account: string): Promise<KeptChain[]>;
   // Another lock in place of the one kept, which joins the ended ones. Only for a lock that this
-  // browser has just made, or that the person's passkey has just named.
-  replaceChain(c: KeptChain): Promise<void>;
+  // browser has just made, or that the person's passkey has just named, and only over the lock the page
+  // knew of: another tab may have made or joined one meanwhile. Gives back what is kept now.
+  replaceChain(c: KeptChain, over: Uint8Array | null): Promise<KeptChain>;
   dropMachine(account: string, machineId: string): Promise<void>;
   // Calls when another page of this browser has written here.
   watch(fn: () => void): () => void;
@@ -84,6 +85,12 @@ export function longer(kept: KeptChain | null, next: KeptChain): KeptChain {
     next.changes.length > kept.changes.length &&
     kept.changes.every((c, i) => same(c, next.changes[i] ?? new Uint8Array()));
   return follows ? next : kept;
+}
+
+export function replaced(kept: KeptChain | null, next: KeptChain, over: Uint8Array | null): KeptChain {
+  if (kept === null) return next;
+  if (same(kept.lockId, next.lockId)) return longer(kept, next);
+  return over !== null && same(kept.lockId, over) ? next : kept;
 }
 
 export function later(kept: KnownMachine | null, next: KnownMachine): KnownMachine {
@@ -207,15 +214,18 @@ export class IdbLockStore implements LockStore {
 
   ended = async (account: string) => (await this.get<KeptChain[]>(ENDED, account)) ?? [];
 
-  async replaceChain(c: KeptChain): Promise<void> {
-    await this.runAll([CHAINS, ENDED, PENDING], 'readwrite', async (tx) => {
-      const old = (await request(tx.objectStore(CHAINS).get(c.account))) as KeptChain | undefined;
+  replaceChain(next: KeptChain, over: Uint8Array | null): Promise<KeptChain> {
+    return this.runAll([CHAINS, ENDED, PENDING], 'readwrite', async (tx) => {
+      const old = (await request(tx.objectStore(CHAINS).get(next.account))) as KeptChain | undefined;
+      const c = replaced(old ?? null, next, over);
+      if (c === old) return c;
       if (old !== undefined && !same(old.lockId, c.lockId)) {
         const ended = (await request(tx.objectStore(ENDED).get(c.account))) as KeptChain[] | undefined;
         await request(tx.objectStore(ENDED).put(putAway(ended ?? [], old), c.account));
       }
       await request(tx.objectStore(PENDING).delete(c.account));
       await request(tx.objectStore(CHAINS).put(c, c.account));
+      return c;
     });
   }
 

@@ -228,10 +228,12 @@ export interface Lock {
   // What a tab of its own is given so that it opens one resource exactly when a pane here would. It lets
   // the tab's key, uncompressed P-256, in where the machine is locked, and says only which key to hold
   // the machine to where it is not. 'off': the lock is over, and this machine has signed that it is off:
-  // the tab forgets its pin. null: no lock was ever known here. Only for an opening the person started or
-  // confirmed. Throws a LockStop.
+  // the tab forgets its pin. null: this browser has nothing to say of the machine, for it knows no lock or
+  // met the machine only after one was over; that is never "off", and a tab keeps the pin it has. Also for
+  // a share, which guest says it is; one of the owner's own machines offered as that throws. Only for an
+  // opening the person started or confirmed. Throws a LockStop.
   delegate(
-    at: { machineId: string; resource: string },
+    at: { machineId: string; resource: string; guest?: boolean },
     tabKey: Uint8Array,
   ): Promise<{ handover: Uint8Array } | 'off' | null>;
 

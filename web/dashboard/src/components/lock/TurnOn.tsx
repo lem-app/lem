@@ -19,11 +19,11 @@ import {
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
-import { LockStop, passkeys, STANDING_TEXT } from '@/lock/keeper';
+import { LockStop, passkeys } from '@/lock/keeper';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { passkeyName } from './passkey-name';
-import { lockRows, lockTitle, rowName, type LockRow } from './standing';
+import { isOn, lockRows, lockTitle, rowName, standingText, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
 
 export function TurnOn() {
@@ -42,7 +42,7 @@ type Step =
   | { s: 'stopped'; why: string }
   | { s: 'locked' }
   // The very machines that were asked and are shown: one listed later is not locked unseen.
-  | { s: 'ready'; machines: MachineSummary[]; silent: ReadonlySet<string> }
+  | { s: 'ready'; machines: MachineSummary[]; silent: ReadonlyMap<string, string> }
   | { s: 'creating' }
   | { s: 'created'; again: () => void }
   | { s: 'using' }
@@ -82,9 +82,15 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
       (found) => {
         if (found === 'locked') return show({ s: 'locked' });
         if (found === 'silent') return show({ s: 'stopped', why: SILENT });
-        const quiet = machines.filter((m) => lock.view.machines.get(m.machine_id)?.reached !== true);
-        if (live) setEnds(machines.filter((m) => !quiet.includes(m)).map((m) => m.machine_id));
-        show({ s: 'ready', machines, silent: new Set(quiet.map((m) => m.machine_id)) });
+        // What the browser could not learn of a machine, and so says before the first touch.
+        const silent = new Map<string, string>();
+        for (const m of machines) {
+          const at = lock.view.machines.get(m.machine_id);
+          if (at?.stands === 'key') silent.set(m.machine_id, 'Could not be checked');
+          else if (at?.reached !== true) silent.set(m.machine_id, 'No answer');
+        }
+        if (live) setEnds(machines.map((m) => m.machine_id).filter((id) => !silent.has(id)));
+        show({ s: 'ready', machines, silent });
       },
       (e: unknown) => show({ s: 'stopped', why: e instanceof LockStop ? e.message : SILENT }),
     );
@@ -123,7 +129,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   };
 
   const ready = step.s === 'ready' ? step : null;
-  const names = ready?.machines.map((m) => `${rowName(m)} ${ready.silent.has(m.machine_id)}`).join('\n');
+  const names = ready?.machines.map((m) => `${rowName(m)} ${ready.silent.get(m.machine_id)}`).join('\n');
   const { armed, guard, say } = useArming(
     `${step.s}\n${names ?? ''}`,
     step.s !== 'ready' && step.s !== 'created',
@@ -135,7 +141,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
       case 'over':
         return [
           lockTitle(rows),
-          rows.every((r) => r.stands === 'locked')
+          rows.every(isOn)
             ? 'Your machines open only with your passkey, except for what you share.'
             : 'A machine that is not locked still opens for any browser signed in to your account.',
         ];
@@ -286,7 +292,7 @@ function Machines({
   again,
 }: {
   machines: MachineSummary[];
-  silent: ReadonlySet<string>;
+  silent: ReadonlyMap<string, string>;
   // In the place of a lock that is lost: one that does not answer may still have it, and then opens for
   // nobody until it is unlocked there.
   again: boolean;
@@ -303,7 +309,7 @@ function Machines({
             <Text wrap value={rowName(m)} className="min-w-0 font-medium" />
             {silent.has(m.machine_id) && (
               <span className="text-xs text-muted-foreground">
-                {again ? 'No answer: may still have the old lock' : 'No answer: nothing changes there'}
+                {silent.get(m.machine_id)}: {again ? 'may still have the old lock' : 'nothing changes there'}
               </span>
             )}
           </li>
@@ -329,15 +335,15 @@ function Row({ row }: { row: LockRow }) {
     <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 py-2.5 text-sm">
       <Text value={row.name} className="min-w-0 font-medium" />
       <span className="flex items-center gap-2 text-xs text-muted-foreground">
-        {row.stands === 'locked' && <LockIcon className="size-3.5" aria-hidden="true" />}
-        {STANDING_TEXT[row.stands]}
+        {isOn(row) && <LockIcon className="size-3.5" aria-hidden="true" />}
+        {standingText(row)}
         {(row.stands === 'never' || row.stands === 'unknown') && (
           <Button size="xs" variant="outline" disabled={busy} onClick={again} aria-label={`Lock ${row.name}`}>
             Lock
           </Button>
         )}
       </span>
-      {failed !== null && row.stands !== 'locked' && (
+      {failed !== null && !isOn(row) && (
         <p role="alert" className="w-full text-xs text-red-700">
           {failed}
         </p>
