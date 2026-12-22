@@ -402,6 +402,7 @@ test.describe('the screens', () => {
   });
 
   test('signing out leaves nothing of the pass: signed in again, only the passkey opens a machine', async ({
+    owner,
     seat,
   }) => {
     test.setTimeout(300_000);
@@ -418,7 +419,7 @@ test.describe('the screens', () => {
     // Either the tab's own leave ends too, or the person is told that it does not.
     const told = await me.page.getByText(/in their own tab can stay unlocked in this browser until/).isVisible();
     await expect.poll(() => passes(me.page), { message: 'passes kept after the sign-out' }).toBe(0);
-    await signIn(me.page);
+    await signIn(me.page, owner);
     expect(await passes(me.page), 'passes kept after the next sign-in').toBe(0);
 
     if (!told) {
