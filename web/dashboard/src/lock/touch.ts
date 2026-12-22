@@ -101,14 +101,10 @@ export async function newChange(
   const { passkeys } = c.state;
   const stay = passkeys.filter((p) => !next.locked || keepsAll({ passkeys: [p] }, next.passkeys));
   if (stay.length === 0) throw new LockError('no-passkey-stays');
+  // Always by name: any other of this lock would be offered too, such as one that was removed or that
+  // this Change adds, and no machine takes it.
   const statement = next.locked ? encodeChangeWithPass(next, passFor(next, who, from)) : encodeChange(next);
-  const signed = await ask(
-    next.lockId,
-    next.rpId,
-    statement,
-    touch,
-    stay.length < passkeys.length ? stay : [],
-  );
+  const signed = await ask(next.lockId, next.rpId, statement, touch, stay);
   await extend(c, [signed]);
   return signed;
 }

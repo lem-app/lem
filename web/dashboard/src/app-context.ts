@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Api } from '@/api/client';
 import type { Signaling } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import type { NoticesStore } from '@/lib/notices';
+import type { Lock, LockView } from '@/lock/keeper';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
 
@@ -18,6 +19,7 @@ export interface Lem {
   workspace: Workspaces;
   workspaceSync?: SyncHandle;
   machineNotices: NoticesStore;
+  lock: Lock;
   signOut: () => void;
   signOutTo: (path: string) => void;
   signOutEverywhere: () => Promise<void>;
@@ -29,6 +31,11 @@ export function useLem(): Lem {
   const v = useContext(LemContext);
   if (v === null) throw new Error('useLem outside the signed-in app');
   return v;
+}
+
+export function useLock(): LockView {
+  const { lock } = useLem();
+  return useSyncExternalStore(lock.subscribe, () => lock.view);
 }
 
 // The one place the dashboard asks. It only decides what to show: the engine is told on its own.

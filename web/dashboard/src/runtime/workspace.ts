@@ -17,6 +17,7 @@ import type {
   Transport,
 } from '@/api/types';
 import type { Loaded } from '@/app-context';
+import { forMachine, type Lock } from '@/lock/keeper';
 import { MachineSecrets } from '@/api/operations';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
@@ -321,6 +322,7 @@ export class Workspaces {
   readonly copy: ProgramCopy;
   // The machines' secrets this page asked for, in its memory only.
   readonly secrets = new MachineSecrets();
+  readonly lock: Lock | undefined;
 
   // The control plane every sealed operation is bound to.
   get cpOrigin(): string {
@@ -362,8 +364,9 @@ export class Workspaces {
     signaling: Signaling,
     userId: string,
     store: Storage | null = pageStorage(),
-    opts: { panes?: boolean; afterCrash?: boolean } = {},
+    opts: { panes?: boolean; afterCrash?: boolean; lock?: Lock } = {},
   ) {
+    this.lock = opts.lock;
     this.afterCrash = opts.afterCrash ?? stoppedUnexpectedly();
     this.cfg = cfg;
     this.api = api;
@@ -1203,6 +1206,7 @@ export class Workspaces {
         transport,
         liveness: true,
         queue: this.queue,
+        ...(this.lock === undefined ? {} : { lock: forMachine(this.lock, machineId, guest !== undefined) }),
         shown: () => this.shown && this.onScreen().includes(tabId),
         revive: () => this.revive(tabId),
         // A guest's terminal never gets program copies.
