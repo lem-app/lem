@@ -623,10 +623,11 @@ export class AgentView {
         this.giveKeys();
     }
 
-    // The key that changes view, pressed in this frame: to the one the user is not in. Whoever
-    // presses it has a keyboard, so the view has the keys on a touch screen too.
+    // The key that changes view, pressed in this frame: to the one the user is not in. While the
+    // agent asks in the terminal that is the terminal, with the keys to answer. Whoever presses it
+    // has a keyboard, so the view has the keys on a touch screen too.
     flip() {
-        const agent = !this.front && !(this.layout === 'both' && this.keys);
+        const agent = this.layout === 'terminal' || (this.layout === 'both' && !this.keys);
         this.choose(agent ? 'agent' : 'terminal');
         if (!agent) this.host.focusTerminal();
         else if (!this.boxEl.contains(document.activeElement)) this.box.focus();

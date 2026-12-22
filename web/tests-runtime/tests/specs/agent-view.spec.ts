@@ -6,10 +6,10 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, paneItem } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { SESSION, STORY, agent, agentBar, delta, layoutButton, result, says, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
+import { SESSION, STORY, agent, agentBar, delta, layoutButton, result, says, state, terminal, tool, units, user, view, type Event, showBoth } from '../lib/agent.ts';
 
 test.beforeEach(() => agent.on());
 test.afterEach(() => agent.off());
@@ -70,7 +70,7 @@ test('the switch is there with a session only, one press each way, and the termi
 
   // Beside each other the terminal has half the width, and the keys are where the press was.
   await page.setViewportSize({ width: 1600, height: 900 });
-  await layoutButton(f, 'Both').click();
+  await showBoth(f);
   await expect(view(f)).toBeVisible();
   await expect(f.locator('.xterm')).toBeVisible();
   await expect.poll(async () => (await termStats(f)).cols).toBeGreaterThan(40);
@@ -450,7 +450,7 @@ test('beside a terminal scrolled back, keys in the conversation stay there', asy
   await agent.session();
   await agent.say(...STORY);
   const f = await opened(page);
-  await layoutButton(f, 'Both').click();
+  await showBoth(f);
   // The terminal's history opens over a shell on tmux's alternate screen.
   await f.locator('.xterm').click();
   await page.keyboard.type('alt\r');
@@ -484,7 +484,7 @@ test('beside the terminal, a copy is of what was selected in the conversation', 
   await agent.session();
   await agent.say(says('w', 'conversation'));
   const f = await opened(page);
-  await layoutButton(f, 'Both').click();
+  await showBoth(f);
   await f.locator('.xterm').dblclick({ position: { x: 20, y: 8 } });
   await units(f).last().locator('.lem-md').dblclick({ position: { x: 20, y: 10 } });
   await f.evaluate(() => {
@@ -629,7 +629,7 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
     await closeConnections(page);
     await expect.poll(() => layout(f), { timeout: 60_000 }).toBe('agent');
     await asking(f);
-    await paneHead(page, RES.termA).click({ position: { x: 60, y: 8 } });
+    await paneHead(page, RES.termA).click({ position: { x: 600, y: 8 } });
     await page.waitForTimeout(300);
     return f;
   },
@@ -637,7 +637,7 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
   'both, opened by a press': async (page) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     const f = await opened(page);
-    await layoutButton(f, 'Both').click();
+    await showBoth(f);
     return f;
   },
   'both, with a field of the conversation in use': async (page) => {
@@ -645,7 +645,7 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
     await agent.can('send');
     await agent.session();
     const f = await opened(page);
-    await layoutButton(f, 'Both').click();
+    await showBoth(f);
     await f.locator('.xterm').click();
     await f.locator('.lem-box-field').click();
     return f;
@@ -694,8 +694,7 @@ test('behind the conversation, Insert path types nothing and says so; an Enter h
   await agent.session();
   await agent.say(...STORY);
   const f = await opened(page);
-  await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Files' }).click();
+  await paneItem(page, RES.termA, 'Files');
   await menusSettled(page);
   const t0 = Date.now();
   await f.getByRole('button', { name: 'More: README.md', exact: true }).click();

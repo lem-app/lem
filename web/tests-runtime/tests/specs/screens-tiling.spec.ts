@@ -5,7 +5,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res, phoneMore } from '../lib/rt.ts';
+import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res, phoneMore, splitPane, choosePane } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -36,8 +36,7 @@ async function view(page: Page, item: string) {
 }
 
 async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then: Res) {
-  await head(page, r).getByRole('button', { name: how }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, r, how);
   await open(page, then);
 }
 
@@ -73,7 +72,7 @@ test('the tiling, state by state', async ({ page }) => {
   }
   await view(page, 'Compact');
 
-  await head(page, RES.termB).getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termB);
   await shot(page, 'empty-pane');
   await workspace(page).getByTestId('empty-pane').getByRole('button', { name: /^Close/ }).first().click().catch(() => undefined);
 
@@ -132,6 +131,7 @@ test('the tiling, state by state', async ({ page }) => {
   await shot(page, 'sidebar-hidden');
   await page.getByRole('button', { name: 'Show sidebar' }).click();
 
+  await choosePane(page, RES.a1);
   await head(page, RES.a1).getByRole('button', { name: 'Zoom' }).click();
   await shot(page, 'zoom');
   await head(page, RES.a1).getByRole('button', { name: 'Unzoom' }).click();

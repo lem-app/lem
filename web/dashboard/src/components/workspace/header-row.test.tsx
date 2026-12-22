@@ -139,8 +139,6 @@ describe('The header row', () => {
     expect(screen.queryByRole('group', { name: 'View' }), 'a plain terminal has no views').toBeNull();
     t.say({ state: 'idle', layout: 'agent' });
     expect(halves()).toEqual(['Agent true', 'Terminal false']);
-    fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
-    expect(t.host.agentLayout, 'a press on the view it is in').not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
     expect(t.host.agentLayout).toHaveBeenCalledWith('terminal');
     expect(onEnter).toHaveBeenCalledTimes(1);

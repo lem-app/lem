@@ -143,13 +143,18 @@ describe('A pane waiting for its turn to connect', () => {
   });
 });
 
-it('a pane with nowhere to move has no Move in the menu under its name', async () => {
+it('a pane with nowhere to move can still be split, from the menu under its name', async () => {
   keep([{ item: SHELL }]);
   setup([SHELL]);
   await waitFor(() => expect(status('trm_1')).toBe('open'));
   fireEvent.click(screen.getByRole('button', { name: 'shell on alpha' }));
   expect(screen.getByRole('menuitem', { name: 'Details' })).toBeTruthy();
-  expect(screen.queryByRole('menuitem', { name: 'Move' })).toBeNull();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Move' }));
+  expect(
+    within(screen.getByRole('menu', { name: 'Move' }))
+      .getAllByRole('menuitem')
+      .map((e) => e.textContent),
+  ).toEqual(['Split right', 'Split down']);
 });
 
 describe("A pane's New terminal", () => {

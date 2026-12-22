@@ -3,7 +3,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow } from '../lib/rt.ts';
+import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn } from '../lib/rt.ts';
 
 const SETTLE_MS = 300;
 
@@ -51,8 +51,7 @@ async function setup(page: Page, size = { width: 1440, height: 900 }) {
   await signIn(page, 'u1', '/workspaces');
   await expect(page).toHaveURL(/\/workspaces\/[\w-]+(\/[\w-]+)?$/);
   await open(page, RES.termA);
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, RES.termA);
   await open(page, RES.a1);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   const term = await resourceFrame(page, RES.termA);
@@ -346,8 +345,9 @@ test.describe('frames and sizes', () => {
       const b = await boxOf(page, l);
       return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
     };
-    await head(page, RES.a1).getByRole('button', { name: 'Split down' }).click();
+    await splitPane(page, RES.a1, 'Split down');
     await check('split');
+    await choosePane(page, RES.termA);
     await head(page, RES.termA).getByRole('button', { name: 'Zoom' }).click();
     await head(page, RES.termA).getByRole('button', { name: 'Unzoom' }).click();
     await check('zoom');
@@ -449,16 +449,18 @@ test.describe('the fit rule, the drops, the keyboard', () => {
   test('a split the box cannot fit is disabled: no action flips tiled panes to one at a time', async ({ page }) => {
     // About 750 px of panes: two side by side fit, a third beside them would not.
     await setup(page, { width: 1000, height: 700 });
-    const right = head(page, RES.termA).getByRole('button', { name: 'Split right' });
-    const down = head(page, RES.termA).getByRole('button', { name: 'Split down' });
-    await expect(right).toBeDisabled();
+    const right = page.getByRole('menuitem', { name: 'Split right' });
+    const down = page.getByRole('menuitem', { name: 'Split down' });
+    await paneItem(page, RES.termA, 'Move');
     await expect(right).toHaveAttribute('aria-disabled', 'true');
-    await expect(down).toBeEnabled();
+    await expect(down).not.toHaveAttribute('aria-disabled', 'true');
     await right.click({ force: true });
     await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
     await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-cramped', 'true');
     await page.setViewportSize({ width: 1440, height: 900 });
-    await expect(right).toBeEnabled();
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await paneItem(page, RES.termA, 'Move');
+    await expect(right).not.toHaveAttribute('aria-disabled', 'true');
   });
 
   test('the five zones and the outer edges: each outline mid-drag, each drop where it said', async ({ page }) => {
@@ -500,13 +502,13 @@ test.describe('the fit rule, the drops, the keyboard', () => {
     await page.keyboard.press('ArrowLeft');
     await expect(sep).toHaveAttribute('aria-valuenow', '45');
     await page.waitForTimeout(400);
-    await head(page, RES.termA).getByRole('button', { name: /^More:/ }).click();
-    await page.getByRole('menuitem', { name: 'Move', exact: true }).click();
+    await paneItem(page, RES.termA, 'Move');
     await page.getByRole('menuitem', { name: 'Move right' }).click();
     await expect.poll(async () => (await boxOf(page, slot(page, RES.termA))).x).toBeGreaterThan((await boxOf(page, slot(page, RES.a1))).x);
-    await head(page, RES.termA).getByTestId('pane-name').focus();
+    // Enter on a name opens its menu, the pane chosen or not.
+    await head(page, RES.a1).getByTestId('pane-name').focus();
     await page.keyboard.press('Enter');
-    await expect(slot(page, RES.termA)).toHaveAttribute('data-keys', 'true');
+    await expect(page.getByRole('menu', { name: nameOn(RES.a1) })).toBeVisible();
   });
 
   test('a phone: one pane at a time, the others and the workspaces in its menu, and the way Home', async ({ page }) => {

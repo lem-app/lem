@@ -305,12 +305,12 @@ export async function pressChrome(page: Page): Promise<void> {
 }
 
 export async function openConnection(page: Page, r: Res) {
-  // Left out of the header where there is nothing wrong with it to say: then it is in the menu.
+  // Left out of the header where there is nothing wrong with it to say: then it is in Details.
   const chip = workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true });
   if (await chip.isVisible()) await chip.click();
   else {
-    await paneHead(page, r).getByRole('button', { name: /^More:/ }).click();
-    await page.getByRole('menuitem', { name: 'Connection', exact: true }).click();
+    await paneItem(page, r, 'Details');
+    await page.getByRole('dialog').getByRole('button', { name: 'Connection', exact: true }).click();
   }
   const dialog = page.getByRole('dialog', { name: 'Connection' });
   await expect(dialog).toBeVisible();
@@ -337,9 +337,49 @@ export function paneHead(page: Page, r: Res): Locator {
 /** A resource as a list names it: two machines may each have a "shell". */
 export const nameOn = (r: Res): string => `${r.label} on ${r.machine === RES.termA.machine ? 'alpha' : 'beta'}`;
 
-/** On a phone, the menu of the one pane shown: its other panes and the workspaces are in it. */
+export const paneName = (page: Page, r: Res): Locator => paneHead(page, r).getByTestId('pane-name');
+
+/** Makes r's pane the one the user is in, by a press on its header: only that one has controls. */
+export async function choosePane(page: Page, r: Res): Promise<void> {
+  if ((await paneHead(page, r).getAttribute('data-on')) !== 'true') await paneName(page, r).click();
+  await expect(paneHead(page, r)).toHaveAttribute('data-on', 'true');
+}
+
+/** The menu under a pane's name, open. */
+export async function paneMenu(page: Page, r: Res): Promise<Locator> {
+  await choosePane(page, r);
+  // A header takes no press within a menu's settle or the layout's.
+  await menusSettled(page);
+  await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+  await paneName(page, r).click();
+  const menu = page.getByRole('menu').first();
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+export async function paneItem(page: Page, r: Res, name: string): Promise<void> {
+  await (await paneMenu(page, r)).getByRole('menuitem', { name, exact: true }).click();
+}
+
+export type Split = 'Split right' | 'Split down';
+
+/** Leaves an empty pane beside r's. */
+export async function splitPane(page: Page, r: Res, how: Split = 'Split right'): Promise<void> {
+  await paneItem(page, r, 'Move');
+  await page.getByRole('menuitem', { name: how, exact: true }).click();
+  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await menusSettled(page);
+}
+
+export async function closePane(page: Page, r: Res): Promise<void> {
+  await choosePane(page, r);
+  await menusSettled(page);
+  await paneHead(page, r).getByRole('button', { name: 'Close pane' }).click();
+}
+
+/** On a phone, the name of the one pane shown: its other panes and the workspaces are in its menu. */
 export const phoneMore = (page: Page): Locator =>
-  workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ });
+  workspace(page).getByTestId('pane-head').getByTestId('pane-name');
 
 /** On a phone, shows another pane of the workspace as a user does. */
 export async function phoneShow(page: Page, r: Res): Promise<void> {
@@ -354,17 +394,15 @@ export async function splitOpen(
   page: Page,
   r: Res,
   then: Res,
-  { how = 'Split right', expectOpen = true }: { how?: 'Split right' | 'Split down'; expectOpen?: boolean } = {},
+  { how = 'Split right', expectOpen = true }: { how?: Split; expectOpen?: boolean } = {},
 ): Promise<void> {
-  await paneHead(page, r).getByRole('button', { name: how }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, r, how);
   await open(page, then, { expectOpen });
   await expect(paneHead(page, then)).toHaveCount(1);
 }
 
 export async function fullScreen(page: Page, r: Res): Promise<void> {
-  await paneHead(page, r).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Full screen', exact: true }).click();
+  await paneItem(page, r, 'Full screen');
 }
 
 /** In-app navigation: a page load would drop the open frames. */
@@ -378,6 +416,14 @@ export async function go(page: Page, path: string): Promise<void> {
     dispatchEvent(new PopStateEvent('popstate'));
   }, path);
   await drawn(page);
+}
+
+/** The terminals' theme, chosen in Settings with the workspace kept behind it; then back to it. */
+export async function setTheme(page: Page, label: string): Promise<void> {
+  await go(page, '/settings');
+  // The Agent view's section, after it, has a Theme too.
+  await page.getByLabel('Theme', { exact: true }).first().selectOption({ label });
+  await go(page, '/workspaces');
 }
 
 /** Chromium routes a press into an out-of-process frame by the regions it last

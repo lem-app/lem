@@ -547,13 +547,12 @@ export function Tiling({
       splitOk && (one || fits(placed(model, null, { beside: key, side }), all, gap));
     return {
       canSplit: canSplitTo,
-      // Split and Zoom take no press within a menu's settle: a double
-      // click's second on an item lying over this header (no layout action
-      // is bound to a double click).
       split: (side) => {
-        if (tab !== null && menusSettled() && canSplitTo(side)) workspace.splitPane(tab.id, side);
+        if (tab !== null && canSplitTo(side)) workspace.splitPane(tab.id, side);
       },
       zoomed: tiles.zoom === key,
+      // No press within a menu's settle: a double click's second on an item lying over this header
+      // (no layout action is bound to a double click).
       zoom:
         tab === null || (!multi && tiles.zoom === null)
           ? null

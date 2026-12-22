@@ -5,7 +5,7 @@
 
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, resourceFrame, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, resourceFrame, workspace, phoneMore } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 const T = RES.termA;
@@ -109,9 +109,9 @@ async function fullScreen(page: Page): Promise<Locator> {
     Element.prototype.requestFullscreen = () => Promise.reject(new Error('no fullscreen on this phone'));
   });
   const ws = workspace(page);
-  const more = ws.getByRole('button', { name: `More: ${T.label}`, exact: true });
-  await settled(page, more);
-  await more.click();
+  const name = phoneMore(page);
+  await settled(page, name);
+  await name.click();
   await page.getByRole('menuitem', { name: 'Full screen', exact: true }).click();
   await expect(ws).toHaveAttribute('data-full', 'page');
   const bar = ws.getByTestId('guest-bar');
@@ -167,7 +167,7 @@ test.describe('a guest on a phone', () => {
     await keyboardUp(page);
     await expect(keyBar(f)).toBeVisible();
     await expect(ws).toHaveAttribute('data-typing', 'true');
-    await expect(ws.getByRole('button', { name: `More: ${T.label}`, exact: true })).toBeVisible();
+    await expect(phoneMore(page)).toBeVisible();
     await expect(keyBar(f)).toBeVisible();
     await shot(page, browserName, 'type-keyboard');
     await markedAndTall(page, line, 'a typist, the keyboard up');

@@ -6,7 +6,7 @@
 
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect } from './fixtures.ts';
-import { D, HOST_API, RES, hostLog, open, paneHead, resourceFrame, signIn } from './rt.ts';
+import { D, HOST_API, RES, hostLog, open, paneHead, resourceFrame, signIn, paneItem, menusSettled } from './rt.ts';
 
 export type Event = Record<string, unknown> & { kind: string };
 
@@ -86,9 +86,16 @@ export const units = (f: Frame) => f.locator('.lem-agent-scroll > .lem-agent-lis
 // out; in a tab of its own the frame has the only one.
 const inPane = (f: Frame) => new URL(f.page().url()).origin === D;
 export const agentBar = (f: Frame): Locator =>
-  inPane(f) ? paneHead(f.page(), RES.termA).getByRole('group', { name: 'Layout' }) : f.locator('.lem-agent-bar');
-export const layoutButton = (f: Frame, name: 'Agent' | 'Terminal' | 'Both') =>
+  inPane(f) ? paneHead(f.page(), RES.termA).getByRole('group', { name: 'View' }) : f.locator('.lem-agent-bar');
+export const layoutButton = (f: Frame, name: 'Agent' | 'Terminal') =>
   (inPane(f) ? agentBar(f) : f.locator('.lem-agent-switch')).getByRole('button', { name, exact: true });
+
+/** Both views: in a pane its menu offers them. */
+export async function showBoth(f: Frame): Promise<void> {
+  if (!inPane(f)) return f.locator('.lem-agent-switch').getByRole('button', { name: 'Both', exact: true }).click();
+  await paneItem(f.page(), RES.termA, 'Show both');
+  await menusSettled(f.page());
+}
 
 /** termA open with its shell up; the keys are wherever the dashboard put them. */
 export async function terminal(page: Page): Promise<Frame> {

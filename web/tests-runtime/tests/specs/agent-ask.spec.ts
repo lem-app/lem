@@ -468,7 +468,7 @@ test.describe('with the switch in the pane\'s own bar', () => {
     const f = await terminal(page);
     await activateFrame(page, f, { tap: true });
     await expect(view(f)).toBeVisible();
-    const group = paneHead(page, RES.termA).getByRole('group', { name: 'Layout' });
+    const group = paneHead(page, RES.termA).getByRole('group', { name: 'View' });
     const t0 = Date.now();
     return {
       f,
@@ -495,7 +495,7 @@ test.describe('with the switch in the pane\'s own bar', () => {
       await openAsk(page, f);
       await settled(page, f, 'Add');
       await layout(to).tap();
-      await expect(layout(from)).toBeVisible();
+      await expect(layout(to)).toHaveAttribute('aria-pressed', 'true');
       await expect(box(f)).toBeVisible();
       expect(await bars()).toEqual([1, 0]);
       await page.keyboard.type('x');

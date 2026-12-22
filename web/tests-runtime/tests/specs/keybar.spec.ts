@@ -10,7 +10,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, fullScreen, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine, paneHead, phoneShow } from '../lib/rt.ts';
+import { RES, activateFrame, fullScreen, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine, paneHead, phoneShow, paneName, splitPane, nameOn } from '../lib/rt.ts';
 import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
@@ -228,8 +228,7 @@ test.describe('key bar, touch', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
-    await workspace(page).getByRole('button', { name: 'Split right' }).click();
-    await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+    await splitPane(page, RES.termA);
     await open(page, RES.termB);
     await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
     await page.setViewportSize(PHONE.viewport);
@@ -288,8 +287,8 @@ test.describe('key bar, touch', () => {
     await keyboardUp(page, PHONE);
     await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
     // The menu takes the focus from the terminal: it stays open all the same.
-    await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).tap();
-    const menu = page.getByRole('menu', { name: `More: ${RES.termA.label}` });
+    await paneName(page, RES.termA).tap();
+    const menu = page.getByRole('menu', { name: nameOn(RES.termA) });
     await expect(menu).toBeVisible();
     await page.waitForTimeout(1000);
     await expect(menu).toBeVisible();

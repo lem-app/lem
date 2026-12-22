@@ -267,9 +267,8 @@ function ViewSwitch({
             )}
             // The keys stay in the frame that has them, as a press on its own bar would leave them.
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              if (layout !== view) showLayout(host, view, onKeys);
-            }}
+            // The lit one too: it leads back from the terminal shown while the agent asks there.
+            onClick={() => showLayout(host, view, onKeys)}
             data-view={view}
           >
             <I aria-hidden="true" />
@@ -357,14 +356,21 @@ function PopOut({ tab }: { tab: Tab }) {
   );
 }
 
-function moveItems(a: PaneActions): MenuItem[] {
+function moveItems(a: PaneActions, phone: boolean): MenuItem[] {
   const nudges: [Side, string][] = [
     ['left', 'Move left'],
     ['right', 'Move right'],
     ['top', 'Move up'],
     ['bottom', 'Move down'],
   ];
+  const splits: [Side, string][] = [
+    ['right', 'Split right'],
+    ['bottom', 'Split down'],
+  ];
   return [
+    ...splits.flatMap(([side, label]) =>
+      phone ? [] : [{ label, disabled: !a.canSplit(side), onSelect: () => a.split(side) }],
+    ),
     ...(a.even === null ? [] : [{ label: 'Even sizes', onSelect: a.even }]),
     ...nudges.flatMap(([side, label]) => {
       const run = a.nudge[side];
@@ -395,7 +401,7 @@ function useTabItems(
   const { files, setup, about } = usePaneMenu(tab);
   const { ownTab } = useOwnTab(tab);
   const { host } = tab;
-  const move = moveItems(a);
+  const move = moveItems(a, phone);
   // Never both: with a session there is nothing to set up, and without one nothing to show beside.
   const view: MenuItem[] =
     agent === null || host === null
@@ -620,6 +626,7 @@ export function PaneHeader({
       data-pane={tab?.id ?? ''}
       data-keys={keyed ? 'true' : undefined}
       data-tone={tone}
+      data-on={on ? 'true' : undefined}
       data-tried={tried ? 'true' : undefined}
     >
       <div

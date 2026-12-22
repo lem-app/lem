@@ -3,7 +3,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace, nameOn, phoneMore } from '../lib/rt.ts';
+import { D, HOST_API, RES, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace, nameOn, phoneMore, splitPane } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 type Term = typeof RES.termA | typeof RES.termB;
@@ -176,8 +176,7 @@ test('a terminal in another workspace that rings marks that workspace in the lis
 test('a shown pane without the keys rings: a dot on its header until it has them', async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, RES.termA);
   await open(page, RES.termB);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   const fa = await resourceFrame(page, RES.termA);
@@ -207,8 +206,7 @@ test('a bell while the user is on another page of the dashboard is not lost: the
 test("on a phone, a pane not shown whose terminal rings is counted beside the way back, and marked in the menu that leads to it", async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, RES.termA);
   await open(page, RES.termB);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -271,8 +269,7 @@ test("a notification's click leaves the keys on the named pane's name in its hea
   await statusPage(page);
   await panes(page);
   await open(page, RES.termA);
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, RES.termA);
   await open(page, RES.termB);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   await notificationsOn(page);

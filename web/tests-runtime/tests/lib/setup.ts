@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect } from './fixtures.ts';
-import { HOST_API, RES, drawn, hostLog, menusSettled, workspace } from './rt.ts';
+import { HOST_API, RES, drawn, hostLog, menusSettled, paneMenu } from './rt.ts';
 
 export const FOLDER = '/home/rt/.local/lib/lem/agent/claude';
 export const SETTINGS = '/home/rt/.claude/settings.json';
@@ -56,7 +56,7 @@ export const box = (f: Frame) => f.locator('.lem-ask');
 export const press = (f: Frame, name: string) => box(f).getByRole('button', { name, exact: true });
 
 export async function menu(page: Page) {
-  await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+  await paneMenu(page, RES.termA);
   return page.getByRole('menuitem', { name: 'Agent view' });
 }
 

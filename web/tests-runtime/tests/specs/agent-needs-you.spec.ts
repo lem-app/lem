@@ -8,7 +8,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, notificationsOn, open, resourceFrame, tab, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, notificationsOn, open, resourceFrame, tab, workspace, closePane } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 import { agent, state, terminal, type Event } from '../lib/agent.ts';
 
@@ -150,8 +150,7 @@ test('a question answered elsewhere no longer counts, and a closed terminal take
   await agent.say({ ...approval, id: 'p2' }, waiting);
   await expect.poll(() => page.title()).toBe('(1) Lem');
   await setHidden(page, false);
-  await head(page, RES.termA).getByRole('button', { name: /^More/ }).click();
-  await page.getByRole('menuitem', { name: 'Close pane', exact: true }).click();
+  await closePane(page, RES.termA);
   await expect(tab(page, RES.termA)).toHaveCount(0);
   await expect.poll(() => page.title()).toBe('Lem');
 });

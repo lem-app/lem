@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The pane's own bar shows the coding agent's state and the switch, and the frame leaves its bar
-// out: always one of the two. On a phone the switch gives the terminal no keys.
+// The pane's own bar shows the coding agent's state and the control for its two views, and the frame
+// leaves its bar out: always one of the two. On a phone the control gives the terminal no keys. The
+// key that changes view reaches neither the page nor the program, and what is typed next goes to
+// the view it changed to.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, hostLog, paneHead, phoneMore, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, hostLog, paneHead, paneItem, phoneMore, pressChrome, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
 import { STORY, agent, state, terminal, view } from '../lib/agent.ts';
 import { live, shellAt, tabRt } from '../lib/tab-shell.ts';
 
@@ -20,7 +22,7 @@ test.afterEach(async () => {
 });
 
 const head = (page: Page) => paneHead(page, RES.termA);
-const layouts = (page: Page) => head(page).getByRole('group', { name: 'Layout' });
+const views = (page: Page) => head(page).getByRole('group', { name: 'View' });
 const word = (page: Page) => head(page).getByTestId('agent-state');
 const own = (f: Frame) => f.locator('.lem-agent-bar');
 const typed = async (t0: number) => (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l['data'])).join('');
@@ -34,16 +36,19 @@ async function opened(page: Page): Promise<Frame> {
   return f;
 }
 
-const switchTo = (page: Page, name: 'Agent' | 'Terminal' | 'Both') => layouts(page).getByRole('button', { name, exact: true });
+const switchTo = (page: Page, name: 'Agent' | 'Terminal') => views(page).getByRole('button', { name, exact: true });
+/** Which halves of the control are lit. */
+const lit = (page: Page) =>
+  views(page).getByRole('button').evaluateAll((l) => l.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('aria-label')));
 
 test.describe('on a phone', () => {
   for (const width of [320, 390]) {
     test.describe(`${width} px`, () => {
       test.use({ viewport: { width, height: 720 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
 
-      test(`at ${width} px one row has the way back, the title, the state, the switch and the menu`, async ({ page }) => {
+      test(`at ${width} px one row has the way back, the title, the state and the two views`, async ({ page }) => {
         const f = await opened(page);
-        await expect(layouts(page)).toBeVisible();
+        await expect(views(page)).toBeVisible();
         await expect(own(f)).toBeHidden();
         const name = head(page).getByTestId('pane-name');
         await expect(name).toHaveAccessibleName(`${RES.termA.label} on alpha`);
@@ -54,12 +59,14 @@ test.describe('on a phone', () => {
         for (const [said, text] of [['idle', 'Ready'], ['busy', 'Working'], ['waiting', 'Needs you']] as const) {
           await agent.say(state(said, said === 'waiting' ? { waiting_for: 'dialog' } : {}));
           await expect(word(page)).toHaveText(text);
-          await expect(word(page).locator('svg')).toBeVisible();
-          await expect(layouts(page).getByRole('button')).toHaveText(['Terminal']);
-          expect(await word(page).evaluate((e) => e.closest('button, a, [role="group"][aria-label="Layout"]') === null)).toBe(true);
+          // Said always, and drawn when there is something in it for the user.
+          await expect(word(page).locator('svg')).toHaveCount(said === 'idle' ? 0 : 1);
+          expect(await lit(page)).toEqual(['Agent']);
+          expect(await word(page).evaluate((e) => e.closest('button, a, [role="group"][aria-label="View"]') === null)).toBe(true);
           const boxes = await Promise.all([
-            page.getByTestId('phone-back'), name, word(page), switchTo(page, 'Terminal'), phoneMore(page),
+            page.getByTestId('phone-back'), name, ...(said === 'idle' ? [] : [word(page)]), switchTo(page, 'Agent'), switchTo(page, 'Terminal'),
           ].map(async (l) => (await l.boundingBox())!));
+          for (const b of boxes.slice(-2)) expect(b.width, 'a half too small for a finger').toBeGreaterThanOrEqual(44);
           for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.x, `${text}: two of the row overlap`).toBeGreaterThanOrEqual(boxes[i - 1]!.x + boxes[i - 1]!.width - 0.5);
           expect(boxes.at(-1)!.x + boxes.at(-1)!.width).toBeLessThanOrEqual(width);
           expect(boxes[1]!.width, 'the title cut to nothing').toBeGreaterThanOrEqual(80);
@@ -79,12 +86,12 @@ test.describe('on a phone', () => {
 
     test('Terminal in the pane\'s bar, while the agent asks, gives no keys: only a press on the grid does', async ({ page }) => {
       const f = await opened(page);
-      await expect(layouts(page)).toBeVisible();
+      await expect(views(page)).toBeVisible();
       await agent.say(state('waiting', { waiting_for: 'dialog' }));
       await expect(f.getByText('Claude is asking something in the terminal')).toBeVisible();
       const t0 = Date.now();
       await switchTo(page, 'Terminal').tap();
-      await expect(switchTo(page, 'Agent')).toBeVisible();
+      await expect.poll(() => lit(page)).toEqual(['Terminal']);
       await expect(view(f)).toBeHidden();
       await page.keyboard.type('y\r');
       // As a browser may put it there by itself.
@@ -101,7 +108,7 @@ test.describe('on a phone', () => {
       await page.keyboard.type('k');
       await expect.poll(() => typed(t0)).toBe('k');
       // And back, with what is typed then again for no program.
-      await layouts(page).getByRole('button', { name: 'Agent' }).tap();
+      await views(page).getByRole('button', { name: 'Agent' }).tap();
       await expect(view(f)).toBeVisible();
       await page.keyboard.type('n');
       await page.waitForTimeout(200);
@@ -110,9 +117,9 @@ test.describe('on a phone', () => {
 
     test('a session that starts under the hands of who types in the shell leaves them the keys', async ({ page }) => {
       const f = await opened(page);
-      await layouts(page).getByRole('button', { name: 'Terminal' }).tap();
+      await views(page).getByRole('button', { name: 'Terminal' }).tap();
       await agent.session(null);
-      await expect(layouts(page)).toHaveCount(0, { timeout: 15_000 });
+      await expect(views(page)).toHaveCount(0, { timeout: 15_000 });
       // A press on the grid would give them anyway: these are a keyboard's of its own.
       await f.evaluate(() => {
         window.focus();
@@ -123,7 +130,7 @@ test.describe('on a phone', () => {
       await expect.poll(() => typed(t0)).toBe('claude');
       await agent.session();
       await agent.say(...STORY);
-      await expect(layouts(page)).toBeVisible();
+      await expect(views(page)).toBeVisible();
       await page.keyboard.type('more');
       await expect.poll(() => typed(t0)).toBe('claudemore');
     });
@@ -147,13 +154,13 @@ test.describe('on a phone', () => {
         await agent.say(state('busy'));
         await expect(f.locator('.lem-agent-status')).toHaveText('Working');
         await expect(own(f)).toBeVisible();
-        await expect(layouts(page)).toHaveCount(0);
+        await expect(views(page)).toHaveCount(0);
       });
     });
 
     test('turned on its side and back there is always one bar, and it goes with the session', async ({ page }) => {
       const f = await opened(page);
-      const bars = async () => [await layouts(page).count(), (await own(f).isVisible()) ? 1 : 0];
+      const bars = async () => [await views(page).count(), (await own(f).isVisible()) ? 1 : 0];
       await expect.poll(bars).toEqual([1, 0]);
       await page.setViewportSize({ width: 700, height: 390 });
       await expect.poll(bars).toEqual([1, 0]);
@@ -188,7 +195,7 @@ test.describe('on a tablet', () => {
     for (let w = 840; w <= 1060; w += 20) {
       await page.setViewportSize({ width: w, height: 820 });
       await expect.poll(width).toBe(w / 2 - 132);
-      await expect(layouts(page)).toBeVisible();
+      await expect(views(page)).toBeVisible();
       for (const [sent, text] of [['waiting', 'Needs you'], ['reconnecting', 'Reconnecting']] as const) {
         await f.evaluate((s) => window.parent.postMessage({ v: 1, t: 'agent', state: s, layout: 'agent' }, '*'), sent);
         await expect(word(page)).toHaveText(text);
@@ -211,14 +218,15 @@ test.describe('on a tablet', () => {
 test.describe('on a desktop', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test('the pane has the one bar, with the three layouts; pressed, what is typed goes where it is shown', async ({ page }) => {
+  test('the pane has the one bar, with the two views; pressed, what is typed goes where it is shown', async ({ page }) => {
     await agent.session();
     await agent.say(...STORY);
     const f = await terminal(page);
-    await expect(layouts(page).getByRole('button')).toHaveText(['Agent', 'Terminal', 'Both']);
+    await expect(views(page).getByRole('button')).toHaveCount(2);
+    expect(await lit(page)).toEqual(['Terminal']);
     await expect(own(f)).toBeHidden();
     await expect(word(page)).toHaveText('Ready');
-    await expect(head(page).getByTestId('pane-name')).toContainText(`${RES.termA.label} on alpha`);
+    await expect(head(page).getByTestId('pane-machine')).toHaveText('alpha');
     await switchTo(page, 'Agent').click();
     await expect(view(f)).toBeVisible();
     const t0 = Date.now();
@@ -230,8 +238,8 @@ test.describe('on a desktop', () => {
     await switchTo(page, 'Terminal').click();
     await page.keyboard.type('cd');
     await expect.poll(() => typed(t0)).toBe('abcd');
-    await switchTo(page, 'Both').click();
-    await expect(switchTo(page, 'Both')).toHaveAttribute('aria-pressed', 'true');
+    await paneItem(page, RES.termA, 'Show both');
+    await expect.poll(() => lit(page)).toEqual(['Agent', 'Terminal']);
     await expect(view(f)).toBeVisible();
     await expect(f.locator('.xterm')).toBeVisible();
     await switchTo(page, 'Agent').click();
@@ -242,6 +250,101 @@ test.describe('on a desktop', () => {
     await expect(view(f)).toBeHidden();
     await page.keyboard.type('e');
     await expect.poll(() => typed(t0)).toBe('abcde');
+  });
+
+  test('Ctrl+` goes to the other view, with the keys; neither the page nor the program has it, nor what is left of a held one', async ({ page }) => {
+    await agent.session();
+    await agent.say(...STORY);
+    const f = await terminal(page);
+    await activateFrame(page, f);
+    await expect(views(page)).toBeVisible();
+    await expect.poll(() => f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true)).toBe(true);
+    // Every key that gets as far as what has the focus, in the frame or in the page round it.
+    const watch = () => {
+      const w = window as unknown as { __keys: string[] };
+      w.__keys = [];
+      for (const t of ['keydown', 'keypress'])
+        document.addEventListener(t, (e) => w.__keys.push((e as KeyboardEvent).key));
+    };
+    await f.evaluate(watch);
+    await page.evaluate(watch);
+    const reached = async () => {
+      const read = () => (window as unknown as { __keys: string[] }).__keys.filter((k) => k !== 'Control');
+      return [...(await f.evaluate(read)), ...(await page.evaluate(read))];
+    };
+    const t0 = Date.now();
+    // Held, and Ctrl let go first: what then repeats is a plain `.
+    await page.keyboard.down('Control');
+    for (let i = 0; i < 3; i++) await page.keyboard.down('Backquote');
+    await page.keyboard.up('Control');
+    for (let i = 0; i < 3; i++) await page.keyboard.down('Backquote');
+    await page.keyboard.up('Backquote');
+    await expect.poll(() => lit(page), { message: 'a held key changes the view once' }).toEqual(['Agent']);
+    await expect(view(f)).toBeVisible();
+    expect(await reached()).toEqual([]);
+    const field = f.locator('.lem-box-field');
+    await page.keyboard.type('to the agent');
+    await expect(field).toHaveValue('to the agent');
+    expect(await typed(t0)).toBe('');
+
+    await page.keyboard.press('Control+Backquote');
+    await expect.poll(() => lit(page)).toEqual(['Terminal']);
+    await expect(view(f)).toBeHidden();
+    await page.keyboard.type('ls');
+    await expect.poll(() => typed(t0), { message: 'the terminal has the keys, and no `' }).toBe('ls');
+    await expect(field).toHaveValue('to the agent');
+  });
+
+  test('Ctrl+` while the dashboard has the keys does the same; under the Files panel it does nothing', async ({ page }) => {
+    await agent.session();
+    await agent.say(...STORY);
+    const f = await terminal(page);
+    await expect(views(page)).toBeVisible();
+    await activateFrame(page, f);
+    await pressChrome(page);
+    await page.keyboard.press('Control+Backquote');
+    await expect.poll(() => lit(page)).toEqual(['Agent']);
+    await page.keyboard.type('words');
+    await expect(f.locator('.lem-box-field')).toHaveValue('words');
+    const t0 = Date.now();
+    await paneItem(page, RES.termA, 'Files');
+    const close = f.getByRole('button', { name: 'Close files' });
+    await expect(close).toBeVisible();
+    await close.focus();
+    await page.keyboard.press('Control+Backquote');
+    // One that is taken comes after it: the view it is asked of was still the same.
+    await close.press('Enter');
+    await expect(close).toBeHidden();
+    expect(await lit(page)).toEqual(['Agent']);
+    expect(await typed(t0)).toBe('');
+  });
+
+  test('Ctrl+` is the program\'s in a terminal with no Agent view, and again once its session is over', async ({ page }) => {
+    const f = await terminal(page);
+    await activateFrame(page, f);
+    // Whether the terminal's own listener has the key, not taken before it.
+    await f.evaluate(() => {
+      const w = window as unknown as { __had: boolean[] };
+      w.__had = [];
+      document.querySelector('.xterm-helper-textarea')!.addEventListener('keydown', (e) => {
+        if ((e as KeyboardEvent).key === '`') w.__had.push(e.defaultPrevented);
+      }, true);
+    });
+    const had = () => f.evaluate(() => (window as unknown as { __had: boolean[] }).__had.length);
+    await page.keyboard.press('Control+Backquote');
+    await expect.poll(had, { message: 'a plain terminal lost the key' }).toBe(1);
+    await agent.session();
+    await agent.say(...STORY);
+    await expect(views(page)).toBeVisible();
+    await page.keyboard.press('Control+Backquote');
+    await expect(view(f)).toBeVisible();
+    await page.keyboard.press('Control+Backquote');
+    await expect(view(f)).toBeHidden();
+    expect(await had()).toBe(1);
+    await agent.session(null);
+    await expect(views(page)).toHaveCount(0, { timeout: 15_000 });
+    await page.keyboard.press('Control+Backquote');
+    await expect.poll(had).toBe(2);
   });
 
   test('a frame that lies can say a state and a layout, and nothing in its own words', async ({ page }) => {
