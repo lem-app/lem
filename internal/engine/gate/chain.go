@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -23,6 +24,8 @@ var (
 	ErrNotGood = errors.New("lock: not a lock this machine can start")
 
 	errWrite = errors.New("lock: the machine could not write it")
+
+	errNoChain = refuse(MachineBehind, "the chain up to this head was not handed over")
 )
 
 // commit writes the lock, and only then acts on it: what is in memory is read back from what is on
@@ -42,12 +45,103 @@ func (g *Gate) commit(c content) error {
 	return nil
 }
 
-// Start turns Lock on. The pass shown is the signed First itself, with this browser's proof over
-// the operation that asks, judged against the state it makes: a machine locked by a pass that does
-// not work, or that nobody holds the key of, would be out of its owner's reach.
+// A chain waits this long for its next part or its lock.start.
+const offerLife = 10 * time.Minute
+
+// offer is the chain of a lock this machine does not have, verified and kept in memory alone. The
+// machine is as it was until a browser with a pass starts it at this very head, so whoever holds a
+// part of the chain back holds the start back and gets no machine on an earlier state.
+type offer struct {
+	chain       *chain
+	built       built
+	endorsement string
+	at          time.Time
+}
+
+// goesOn is whether t is the next part of this offer.
+func (o *offer) goesOn(t wire.LockTake) bool {
+	if o == nil {
+		return false
+	}
+	if len(t.Changes) == 0 {
+		return t.Head == o.chain.Head
+	}
+	signed, err := signedOf(t.Changes[0])
+	if err != nil {
+		return false
+	}
+	c, err := changed(signed)
+	return err == nil && slices.Contains(o.built.heads, c.Prev)
+}
+
+// check builds a chain that came from elsewhere, which must be this account's.
+func (g *Gate) check(c *chain) (built, error) {
+	b, err := c.build()
+	if err != nil {
+		return built{}, err
+	}
+	if b.state.Trust().AccountID != g.cfg.Account {
+		return built{}, lock.ErrOtherAccount
+	}
+	return b, nil
+}
+
+func (g *Gate) chainFrom(id [32]byte, t wire.LockTake) (*chain, built, error) {
+	c := &chain{LockID: protocol.EncodeBase64URL(id[:]), Genesis: t.Genesis, First: t.First, Changes: append([]string{}, t.Changes...),
+		Head: t.Head, Since: g.cfg.Now().Unix()}
+	b, err := g.check(c)
+	return c, b, err
+}
+
+func (g *Gate) takeOffer(t wire.LockTake, refused *string) error {
+	if t.First != "" {
+		signed, err := signedOf(t.First)
+		if err != nil {
+			return err
+		}
+		first, err := lock.DecodeFirst(signed.Statement)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(g.content.Ended, protocol.EncodeBase64URL(first.LockID[:])) {
+			*refused = refusedEnded
+			return nil
+		}
+		c, b, err := g.chainFrom(first.LockID, t)
+		if err != nil {
+			return err
+		}
+		g.offer = &offer{chain: c, built: b}
+	} else {
+		next, b, err := g.offer.chain.extend(g.offer.built, t, refused)
+		if err != nil || *refused != "" {
+			return err
+		}
+		if next != nil {
+			g.offer.chain, g.offer.built = next, b
+		}
+	}
+	g.offer.at = g.cfg.Now()
+	if t.Endorsement == "" {
+		return nil
+	}
+	if g.endorsedUntil(g.offer.built.state, t.Endorsement) == 0 {
+		*refused = refusedEndorsement
+		return nil
+	}
+	g.offer.endorsement = t.Endorsement
+	return nil
+}
+
+// Start turns Lock on, at the head the browser signed for and no other: with the chain on offer, or,
+// for the browser that has just made the lock, with the signed First it shows as its pass. The pass
+// must be good at that head now, with this browser's proof over the operation that asks: a machine
+// locked by a pass that does not work, or that nobody holds the key of, would be out of its owner's
+// reach.
 func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.sync()
 	return g.change(func() error {
 		switch {
 		case g.broken != nil:
@@ -61,18 +155,28 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 		if err != nil {
 			return err
 		}
-		first, err := s.pass.Encode()
-		if err != nil {
-			return refuse(PassRequired, err.Error())
+		c, endorsement := &chain{LockID: a.LockID, Genesis: a.Genesis, Changes: []string{}, Head: a.Head, Since: g.cfg.Now().Unix()}, ""
+		if kept := g.offer; kept != nil && kept.chain.LockID == a.LockID && kept.chain.Head == a.Head {
+			c.First, c.Changes, endorsement = kept.chain.First, kept.chain.Changes, kept.endorsement
+		} else if _, err := lock.DecodeFirst(s.pass.Statement); err == nil {
+			first, err := s.pass.Encode()
+			if err != nil {
+				return refuse(PassRequired, err.Error())
+			}
+			c.First = protocol.EncodeBase64URL(first)
+		} else {
+			return errNoChain
 		}
-		c := &chain{LockID: a.LockID, Genesis: a.Genesis, First: protocol.EncodeBase64URL(first), Changes: []string{}, Head: a.Head,
-			Since: g.cfg.Now().Unix()}
-		b, err := c.build()
+		b, err := g.check(c)
+		if errors.Is(err, lock.ErrHead) {
+			// The First alone, and the browser holds more.
+			return errNoChain
+		}
 		if err != nil {
 			return errors.Join(ErrNotGood, err)
 		}
-		if b.state.Trust().AccountID != g.cfg.Account {
-			return errors.Join(ErrNotGood, lock.ErrOtherAccount)
+		if !b.state.Locked() {
+			return errors.Join(ErrNotGood, lock.ErrNotLocked)
 		}
 		err = lock.VerifyOperationProof(b.state, s.pass, lock.OperationProof{Machine: g.cfg.Machine, Head: s.head,
 			RequestHash: o.RequestHash, Key: o.Key, NotAfter: o.NotAfter}, s.sig, g.cfg.Now())
@@ -85,7 +189,15 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 		}
 		next := content{Ended: g.content.Ended, SecretEpoch: g.epoch + 1, Chain: c}
 		next.endShares()
-		return g.commit(next)
+		// It may have been good when it was offered and be over now, which is no reason not to start.
+		if g.endorsedUntil(b.state, endorsement) != 0 {
+			next.Endorsement = endorsement
+		}
+		if err := g.commit(next); err != nil {
+			return err
+		}
+		g.offer = nil
+		return nil
 	})
 }
 
@@ -94,6 +206,8 @@ const (
 	refusedFork = "fork"
 	refusedGap  = "gap"
 	refusedBad  = "refused"
+	// This lock was turned off here, or taken off at the machine, and does not start again.
+	refusedEnded = "ended"
 	// The Changes were taken, if any came with it.
 	refusedEndorsement = "endorsement"
 )
@@ -104,13 +218,18 @@ const (
 func (g *Gate) Take(t wire.LockTake) (refused string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.sync()
 	err := g.change(func() error {
 		switch {
 		case g.broken != nil:
 			refused = string(g.broken.Code)
 			return nil
+		// A machine with Lock off may still keep the chain of a lock that was turned off, so what a
+		// part goes on from says which chain it is for.
+		case !g.on && (t.First != "" || g.offer.goesOn(t)):
+			return g.takeOffer(t, &refused)
 		case g.content.Chain == nil && g.content.Joining == nil:
-			refused = refusedBad
+			refused = refusedGap
 			return nil
 		}
 		if err := g.takeChanges(t, &refused); err != nil || refused != "" {
@@ -133,16 +252,16 @@ func (g *Gate) join(t wire.LockTake, refused *string) error {
 		*refused = refusedGap
 		return nil
 	}
-	c := g.content
-	c.Chain = &chain{LockID: c.Joining.LockID, Genesis: t.Genesis, First: t.First, Changes: append([]string{}, t.Changes...),
-		Head: t.Head, Since: g.cfg.Now().Unix()}
-	b, err := c.Chain.build()
+	id, err := hash32(g.content.Joining.LockID)
 	if err != nil {
 		return err
 	}
-	if b.state.Trust().AccountID != g.cfg.Account {
-		return lock.ErrOtherAccount
+	c := g.content
+	next, b, err := g.chainFrom(id, t)
+	if err != nil {
+		return err
 	}
+	c.Chain = next
 	c.Ended = slices.Clone(c.Ended)
 	c.arrived(b.heads)
 	if !b.state.Locked() {
@@ -161,62 +280,70 @@ func (c *content) arrived(heads [][32]byte) {
 	}
 }
 
+// extend is the chain with the Changes in t after it, or nil when it has them all.
+func (c *chain) extend(b built, t wire.LockTake, refused *string) (*chain, built, error) {
+	head, err := hash32(t.Head)
+	if err != nil {
+		return nil, built{}, err
+	}
+	next := *c
+	next.Changes, next.Head = slices.Clone(c.Changes), t.Head
+	var run []lock.Signed
+	after := built{heads: slices.Clone(b.heads[:len(b.heads)-1])}
+	for _, s := range t.Changes {
+		signed, err := signedOf(s)
+		if err != nil {
+			return nil, built{}, err
+		}
+		change, err := changed(signed)
+		if err != nil {
+			return nil, built{}, err
+		}
+		if len(run) == 0 && change.Prev != b.head() {
+			i := slices.Index(b.heads, change.Prev)
+			if i < 0 {
+				*refused = refusedGap
+				return nil, built{}, nil
+			}
+			if mine, err := signedOf(c.Changes[i]); err != nil || !bytes.Equal(mine.Statement, signed.Statement) {
+				*refused = refusedFork
+				return nil, built{}, nil
+			}
+			continue // taken before
+		}
+		run, next.Changes, after.heads = append(run, signed), append(next.Changes, s), append(after.heads, change.Prev)
+	}
+	if len(run) == 0 {
+		return nil, built{}, nil
+	}
+	after.heads = append(after.heads, head)
+	if after.state, err = b.state.ApplyRun(run, head); err != nil {
+		return nil, built{}, err
+	}
+	return &next, after, nil
+}
+
 func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
 	if g.content.Chain == nil {
 		return g.join(t, refused)
 	}
-	head, err := hash32(t.Head)
-	if err != nil {
+	next, after, err := g.content.Chain.extend(g.built, t, refused)
+	if err != nil || next == nil {
 		return err
-	}
-	held := g.content.Chain
-	next := *held
-	next.Changes, next.Head = slices.Clone(held.Changes), t.Head
-	var run []lock.Signed
-	heads := [][32]byte{head}
-	for _, s := range t.Changes {
-		signed, err := signedOf(s)
-		if err != nil {
-			return err
-		}
-		change, err := changed(signed)
-		if err != nil {
-			return err
-		}
-		if len(run) == 0 && change.Prev != g.built.head() {
-			i := slices.Index(g.built.heads, change.Prev)
-			if i < 0 {
-				*refused = refusedGap
-				return nil
-			}
-			if mine, err := signedOf(held.Changes[i]); err != nil || !bytes.Equal(mine.Statement, signed.Statement) {
-				*refused = refusedFork
-				return nil
-			}
-			continue // taken before
-		}
-		run, next.Changes, heads = append(run, signed), append(next.Changes, s), append(heads, change.Prev)
-	}
-	if len(run) == 0 {
-		return nil
 	}
 	was := g.built.state.Trust().Epoch
-	after, err := g.built.state.ApplyRun(run, head)
-	if err != nil {
-		return err
-	}
 	c := g.content
-	c.Ended, c.Chain = slices.Clone(c.Ended), &next
+	c.Ended, c.Chain = slices.Clone(c.Ended), next
 	// Off makes a new secret too: whoever can ask for it without a pass from now on gets one that
 	// opens nothing recorded while Lock was on.
-	if !after.Locked() {
+	if !after.state.Locked() {
 		c.end(next.LockID)
 		c.SecretEpoch = g.epoch + 1
-	} else if after.Trust().Epoch != was {
+	} else if after.state.Trust().Epoch != was {
 		c.SecretEpoch, c.Endorsement = g.epoch+1, ""
 		c.endShares()
 	}
-	c.arrived(heads)
+	c.arrived(after.heads)
 	return g.commit(c)
 }
 
@@ -231,12 +358,12 @@ func (g *Gate) endorse(e string, refused *string) error {
 		*refused = refusedEndorsement
 		return nil
 	}
-	end := g.endorsedUntil(e)
+	end := g.endorsedUntil(g.built.state, e)
 	if end == 0 {
 		*refused = refusedEndorsement
 		return nil
 	}
-	if end <= g.endorsedUntil(g.content.Endorsement) {
+	if end <= g.endorsedUntil(g.built.state, g.content.Endorsement) {
 		return nil
 	}
 	c := g.content
@@ -245,16 +372,16 @@ func (g *Gate) endorse(e string, refused *string) error {
 }
 
 // endorsedUntil is when the pass above an endorsement ends, or 0 if it does not hold now.
-func (g *Gate) endorsedUntil(e string) uint64 {
+func (g *Gate) endorsedUntil(s lock.State, e string) uint64 {
 	b, err := protocol.DecodeBase64URL(e)
 	if err != nil {
 		return 0
 	}
-	signed, err := lock.VerifyEndorsement(g.built.state, b, g.identity(), g.cfg.Now())
+	signed, err := lock.VerifyEndorsement(s, b, g.identity(), g.cfg.Now())
 	if err != nil {
 		return 0
 	}
-	pass, err := g.built.state.VerifyPass(signed, g.cfg.Now())
+	pass, err := s.VerifyPass(signed, g.cfg.Now())
 	if err != nil {
 		return 0
 	}
@@ -272,7 +399,7 @@ func (g *Gate) Shared(id string, notAfter int64, epoch uint32) error {
 	if g.broken == nil && !g.seen.there {
 		return nil
 	}
-	return guarded(g.cfg.Dir, func() error {
+	return g.change(func() error {
 		if err := g.shut(); err != nil {
 			return err
 		}
@@ -288,6 +415,27 @@ func (g *Gate) Shared(id string, notAfter int64, epoch uint32) error {
 				c.Shares[k] = end
 			}
 		}
+		return g.commit(c)
+	})
+}
+
+// Shorten brings the end of a proven share forward, before the list of shares does; a later end comes
+// with Shared, after the list has it. So wherever a write fails or the engine stops, the end here is
+// the earlier of the two. The list's own end would not do: the control plane sets the clock for it.
+func (g *Gate) Shorten(id string, notAfter int64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	return g.change(func() error {
+		if g.broken != nil {
+			return g.broken
+		}
+		if end, ok := g.content.Shares[id]; !g.on || !ok || end <= notAfter {
+			return nil
+		}
+		c := g.content
+		c.Shares = maps.Clone(c.Shares)
+		c.Shares[id] = notAfter
 		return g.commit(c)
 	})
 }
@@ -313,9 +461,9 @@ func (g *Gate) ShareGood(id string) bool {
 // What fits a lock.result with its seal, in base64url twice.
 const maxReport = 66 << 10
 
-// Report is what the machine holds, from the Change after sequence number from. Of the shares, those
-// it ended are named, for the owner to look through and prove again or stop.
-func (g *Gate) Report(from uint32, refused string, shares []string) ([]byte, error) {
+// Report is what the machine holds, from the Change after sequence number from, and who its shares let
+// in: nil shares are ones it could not read, which is not to have none.
+func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare) ([]byte, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sync()
@@ -347,22 +495,9 @@ func (g *Gate) Report(from uint32, refused string, shares []string) ([]byte, err
 			r.Changes = append(r.Changes, c.Changes[i])
 		}
 	}
-	// Last, and in a part of their own when they do not fit this one.
-	if g.shut() == nil && !r.More {
-		var ended []string
-		for _, id := range shares {
-			if !g.shareGood(id) {
-				ended = append(ended, id)
-			}
-		}
-		e := g.content.Endorsement
-		if e != "" && g.endorsedUntil(e) == 0 {
-			e = ""
-		}
-		if size+len(e)+40*len(ended) > maxReport {
-			r.More = true
-		} else {
-			r.Endorsement, r.SharesEnded = e, ended
+	if !r.More {
+		if err := g.lastPart(&r, size, shares); err != nil {
+			return nil, err
 		}
 	}
 	b, err := json.Marshal(r)
@@ -370,6 +505,49 @@ func (g *Gate) Report(from uint32, refused string, shares []string) ([]byte, err
 		return nil, err
 	}
 	return b, wire.ValidateType("lock_report", b)
+}
+
+// lastPart adds what comes once the browser has the whole chain. A part that brings some of the chain
+// may leave it to the next. One that brings none has no next, or the browser would ask for ever: there
+// the shares are cut and the report says so, the ones that let somebody in first.
+func (g *Gate) lastPart(r *wire.LockReport, size int, shares []wire.LockShare) error {
+	e := g.content.Endorsement
+	if g.shut() != nil || e != "" && g.endorsedUntil(g.built.state, e) == 0 {
+		e = ""
+	}
+	size += len(e)
+	var in, ended []wire.LockShare
+	for _, s := range shares {
+		if s.Ended = g.shut() != nil || !g.shareGood(s.ID); s.Ended {
+			ended = append(ended, s)
+		} else {
+			// The list has an end of its own, on the control plane's clock.
+			if g.on {
+				s.NotAfter = g.content.Shares[s.ID]
+			}
+			in = append(in, s)
+		}
+	}
+	fit := make([]wire.LockShare, 0, len(shares))
+	for _, s := range append(in, ended...) {
+		b, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+		if size += len(b) + 1; size > maxReport {
+			break
+		}
+		fit = append(fit, s)
+	}
+	if size > maxReport && (r.First != "" || len(r.Changes) > 0) {
+		r.More = true
+		return nil
+	}
+	r.Endorsement = e
+	if shares != nil {
+		r.Shares, r.SharesCut = fit, len(fit) < len(shares)
+	}
+	return nil
 }
 
 // OpenTake opens Changes sealed to the machine's lock key.
@@ -444,7 +622,12 @@ func (g *Gate) Status() Status {
 // start it here again, and the operation secret is replaced.
 func Forget(d *devstate.Dir) error {
 	return guarded(d, func() error {
-		raw, err := d.ReadFile(File, maxFile)
+		raw, err := readLock(d)
+		// The file may be good, and what is in it that must outlast this, the locks that ended, is not
+		// to be written over unread.
+		if passing(err) {
+			return err
+		}
 		if errors.Is(err, devstate.ErrNotExist) {
 			if _, merr := d.ReadFile(markerFile, 64); errors.Is(merr, devstate.ErrNotExist) {
 				return nil
