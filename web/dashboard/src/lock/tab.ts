@@ -148,8 +148,9 @@ export const tabLock = (h: Handover | null, key: CryptoKey | null): ConnectionLo
     const plain = concat(Uint8Array.of(2), await signProof(key, message), h.delegation);
     return encodeBase64Url(await sealBox('lem-lock-shown-v1', h, h.lockKey, plain));
   },
-  // It can ask no machine what is so, and says only that this did not open.
-  refused: async (code) => {
-    throw new LockStop(code === 'pass_required' ? 'unlock' : 'refused');
+  // It can ask no machine what is so, and the control plane chose the code: it says only that this did
+  // not open.
+  refused: async () => {
+    throw new LockStop('refused');
   },
 });

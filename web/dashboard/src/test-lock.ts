@@ -26,6 +26,7 @@ import {
   later,
   longer,
   putAway,
+  replaced,
   type KeptChain,
   type KnownMachine,
   type LockStore,
@@ -204,6 +205,13 @@ export class LockedMachine {
 
   get lockKey(): Uint8Array {
     return this.box.pub;
+  }
+
+  /** The same machine after it made its lock key anew. */
+  async withLockKey(): Promise<LockedMachine> {
+    const { id, cpOrigin, accountId, keyVersion, signer, machineKey } = this;
+    const m = new LockedMachine(id, cpOrigin, accountId, keyVersion, signer, machineKey, await onceKey());
+    return Object.assign(m, { state: this.state, chain: this.chain, endorsement: this.endorsement });
   }
 
   get hostKey(): HostKey {
@@ -485,12 +493,15 @@ export class MemoryLockStore implements LockStore {
   machines = async (a: string) => [...this.known.values()].filter((m) => m.account === a);
   anyones = async (id: string) => [...this.known.values()].filter((m) => m.machineId === id);
   ended = async (a: string) => this.over.get(a) ?? [];
-  replaceChain = async (c: KeptChain) => {
-    const old = this.chains.get(c.account);
+  replaceChain = async (next: KeptChain, over: Uint8Array | null) => {
+    const old = this.chains.get(next.account);
+    const c = replaced(old ?? null, next, over);
+    if (c === old) return c;
     if (old !== undefined && !same(old.lockId, c.lockId))
       this.over.set(c.account, putAway(this.over.get(c.account) ?? [], old));
     this.chains.set(c.account, c);
     this.pendings.delete(c.account);
+    return c;
   };
   keepChain = async (c: KeptChain) => {
     const next = longer(this.chains.get(c.account) ?? null, c);
