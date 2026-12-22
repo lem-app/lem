@@ -107,7 +107,8 @@ LEM_HOST_NET=/sys/class/net
 lem_host_ok() { # fails with the reason in REPLY: 1, there is no room; 2, that cannot be told
   local n s rc=0
   n=("$LEM_HOST_NET"/*)
-  [ -e "${n[0]}" ] || { REPLY="the network interfaces of this machine cannot be counted: $LEM_HOST_NET shows none"; return 2; }
+  # Of several, the first may have gone since they were listed.
+  [ "${#n[@]}" -gt 1 ] || [ -e "${n[0]}" ] || { REPLY="the network interfaces of this machine cannot be counted: $LEM_HOST_NET shows none"; return 2; }
   if [ "${#n[@]}" -ge "$LEM_HOST_IFACES" ]; then
     REPLY="${#n[@]} network interfaces are up on this machine, and the limit is $LEM_HOST_IFACES"
     return 1
@@ -140,9 +141,9 @@ lem_host_who() {
 }
 
 # A wait noted for lem_waits, and the note taken back.
-lem_wait_note() { # SECONDS WHY
+lem_wait_note() { # SECONDS WHY WHAT-FOR
   [ -n "${LEM_WAITS:-}" ] || return 0
-  printf '%s|%s|%s\n' "$((EPOCHSECONDS - $1))" "${0##*/}${E2E_LANE:+ $E2E_LANE}" "$2" >"$LEM_WAITS/$BASHPID" 2>/dev/null || true
+  printf '%s|%s|%s|%s\n' "$((EPOCHSECONDS - $1))" "${0##*/}${E2E_LANE:+ $E2E_LANE}" "$2" "$3" >"$LEM_WAITS/$BASHPID" 2>/dev/null || true
 }
 lem_wait_over() { [ -z "${LEM_WAITS:-}" ] || rm -f -- "${LEM_WAITS:?}/${BASHPID:?}"; }
 
@@ -174,7 +175,7 @@ lem_host_try() {
 # paced goes on without a place, saying so: a teardown held back would leave
 # the machine full.
 lem_host_enter() {
-  local d who why pace="${1:-}" asked=$SECONDS say=20 waited rc=0
+  local d who why pace="${1:-}" asked=$SECONDS say=20 waited rc=0 gave="" t
   [ "$LEM_HOST_IN" = 0 ] || return 0
   [ "$LEM_HOST_UP" = 0 ] || pace=--pace
   d="$(lem_machine_dir)" || rc=$?
@@ -194,10 +195,23 @@ lem_host_enter() {
     if [ "$rc" = 0 ] && [ -z "$pace" ]; then
       lem_host_ok || { rc=$? who=room why="$REPLY"; lem_host_leave; }
     fi
+    if [ "$rc" = 0 ] && [ -n "$gave" ]; then
+      # Its place is let go first: no other start waits for these cores.
+      lem_host_leave
+      t=$SECONDS gave=""
+      LEM_CORES_TICKET="$LEM_CORES_ASKED_AT" lem_cores_take "${LEM_CORES_ASKED[@]}" || return 1
+      asked=$((asked + SECONDS - t))
+      continue
+    fi
     if [ "$rc" = 0 ]; then
       [ -n "$pace" ] || LEM_HOST_UP=1
       lem_wait_over
       return 0
+    fi
+    # Room comes as other runs end, and those may be waiting for these cores.
+    if [ "$who" = room ] && [ -n "${LEM_CORES_SHARE:-}" ]; then
+      lem_cores_give
+      gave=1
     fi
     waited=$((SECONDS - asked))
     if [ "$rc" = 2 ] || [ "$waited" -ge "$LEM_HOST_WAIT" ]; then
@@ -215,7 +229,7 @@ lem_host_enter() {
       lem_host_who "$who"
       why="$why ($REPLY)"
       echo "==> waiting for the network, for $waited s: $why" >&2
-      lem_wait_note "$waited" "$why"
+      lem_wait_note "$waited" "$why" "the network"
       say=$((say + 60))
       # What runs that are gone left up would hold everyone back for good. Not
       # a clean-up's to remove, which has a limit.
@@ -240,15 +254,22 @@ lem_waits() {
           # One killed while it waited took no note back.
           # One taken back in the meantime is no reason to stop telling.
           ! kill -0 "${f##*/}" 2>/dev/null || cat -- "$f" 2>/dev/null || true
-        done | sort -t'|' -k1,1n | awk -F'|' -v now="$EPOCHSECONDS" '
-          {if (!($2 in n)) {o[++k] = $2; t[$2] = now - $1} n[$2]++; if (why == "") why = $3}
-          END {for (i = 1; i <= k; i++) printf "%s%s (%d, for %d s)", (i > 1 ? ", " : ""), o[i], n[o[i]], t[o[i]]; if (k) print ": " why}'
+        done | sort -t'|' -k4,4 -k1,1n | awk -F'|' -v now="$EPOCHSECONDS" '
+          function tell(i) {
+            printf "==> waiting for %s: ", kind
+            for (i = 1; i <= k; i++) printf "%s%s (%d, for %d s)", (i > 1 ? ", " : ""), o[i], n[o[i]], t[o[i]]
+            print ": " why
+            delete n; k = 0
+          }
+          k && $4 != kind {tell()}
+          {if (!k) {kind = $4; why = $3} if (!($2 in n)) {o[++k] = $2; t[$2] = now - $1} n[$2]++}
+          END {if (k) tell()}'
       )"
       if [ -n "$out" ]; then
-        [ "$waiting" = 1 ] && [ $((SECONDS - said)) -lt 60 ] || { echo "==> waiting for the network: $out"; said=$SECONDS; }
+        [ "$waiting" = 1 ] && [ $((SECONDS - said)) -lt 60 ] || { echo "$out"; said=$SECONDS; }
         waiting=1
       elif [ "$waiting" = 1 ]; then
-        echo "==> nothing waits for the network now"
+        echo "==> nothing waits now"
         waiting=0
       fi
       sleep 5 >/dev/null 2>&1
@@ -815,6 +836,8 @@ lem_runners() {
   n=$((n / 4))
   [ "$n" -ge 1 ] || n=1
   [ "$n" -le 32 ] || n=32
+  # Where the machine's cores cannot be counted (lib/cores.sh), few.
+  [ "${LEM_CORES_OFF:-}" != 1 ] || [ "$n" -le 4 ] || n=4
   echo "$n"
 }
 

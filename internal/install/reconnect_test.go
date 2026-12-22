@@ -82,34 +82,25 @@ type removedCase struct {
 }
 
 func removedCases() []removedCase {
-	linux := func(old, v string, legacy bool) func(t *testing.T) (*installtest.Machine, *install.Installer, string, string) {
+	linux := func(old, v string) func(t *testing.T) (*installtest.Machine, *install.Installer, string, string) {
 		return func(t *testing.T) (*installtest.Machine, *install.Installer, string, string) {
 			m := installed(t, old)
-			if legacy {
-				legacify(t, m, old)
-			}
 			removedBy(t, m)
 			return m, m.Installer(), m.Release(spec(v)), v
 		}
 	}
-	mac := func(old, v string, legacy bool) func(t *testing.T) (*installtest.Machine, *install.Installer, string, string) {
+	mac := func(old, v string) func(t *testing.T) (*installtest.Machine, *install.Installer, string, string) {
 		return func(t *testing.T) (*installtest.Machine, *install.Installer, string, string) {
 			m, in := macInstalled(t, old)
-			if legacy {
-				tmuxify(t, m, old)
-				legacify(t, m, old)
-			}
 			removedBy(t, m)
 			return m, in, macRelease(m, v), v
 		}
 	}
 	return []removedCase{
-		{"linux_same", linux("0.1.0", "0.1.0", false), "lem-engine.service"},
-		{"linux_newer", linux("0.1.0", "0.2.0", false), "lem-engine.service"},
-		{"linux_legacy", linux("0.1.0", "0.2.0", true), legacyUnit},
-		{"mac_same", mac("0.2.0", "0.2.0", false), enginePlist},
-		{"mac_newer", mac("0.2.0", "0.3.0", false), enginePlist},
-		{"mac_legacy", mac("0.2.0", "0.3.0", true), legacyPlist},
+		{"linux_same", linux("0.1.0", "0.1.0"), "lem-engine.service"},
+		{"linux_newer", linux("0.1.0", "0.2.0"), "lem-engine.service"},
+		{"mac_same", mac("0.2.0", "0.2.0"), enginePlist},
+		{"mac_newer", mac("0.2.0", "0.3.0"), enginePlist},
 	}
 }
 
@@ -127,6 +118,28 @@ func recorded(t *testing.T, m *installtest.Machine, unit string) {
 	}
 	m.Sys.Calls, m.Enroll.Origins = nil, nil
 	m.Out.Reset()
+}
+
+func oneEngine(t *testing.T, m *installtest.Machine, want, what string) {
+	t.Helper()
+	name := engineName(m)
+	u, err := m.Sys.Show(ctx, name)
+	if err != nil || u.UnitFileState != "enabled" || u.ActiveState != "active" || m.Sys.Running() != want {
+		t.Fatalf("%s: %s %+v %v, running %q, want %s\n%v\n%s", what, name, u, err, m.Sys.Running(), want, m.Sys.Calls, m.Lines())
+	}
+	if _, err := os.Lstat(filepath.Join(m.L.UnitDir(), name)); err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+}
+
+func killAfter(n int, seen *[]string) func(string) error {
+	return func(step string) error {
+		*seen = append(*seen, step)
+		if len(*seen) == n {
+			return fmt.Errorf("killed after %q", step)
+		}
+		return nil
+	}
 }
 
 func connectedAgain(t *testing.T, m *installtest.Machine, want, what string) {
@@ -191,7 +204,7 @@ func TestReconnectInOneRun(t *testing.T) {
 				if asked(m) != 1 || len(m.Enroll.Origins) != 1 {
 					t.Fatalf("asked %q, enrolled to %q", m.Prompt.Asked, m.Enroll.Origins)
 				}
-				if c.name != "mac_legacy" && !slices.Contains(m.Prompt.Asked, askAgain) {
+				if !slices.Contains(m.Prompt.Asked, askAgain) {
 					t.Fatalf("asked %q", m.Prompt.Asked)
 				}
 			})
@@ -539,34 +552,6 @@ func TestMacReconnectPlist(t *testing.T) {
 	connectedAgain(t, m, "0.2.0", "a changed plist")
 	if m.Read("Library/LaunchAgents/"+enginePlist) != changed {
 		t.Fatal("the changed plist was replaced")
-	}
-}
-
-// The removal is on disk and the engine from before v0.1.4 is still loaded: killed anywhere, the next
-// run does not take the new engine for one turned off in Login Items.
-func TestMacReconnectLegacyStillLoaded(t *testing.T) {
-	for k := 1; ; k++ {
-		m, in := macInstalled(t, "0.2.0")
-		legacify(t, m, "0.2.0")
-		removedBy(t, m)
-		plant(t, filepath.Join(m.L.StateDir(), "revoked"), "revoked by the control plane (4010)\n")
-		m.Prompt.Tty, m.Enroll.Origins = true, nil
-		from := macRelease(m, "0.3.0")
-		var seen []string
-		install.SetHook(in, killAfter(k, &seen))
-		err := in.Install(ctx, install.InstallOptions{From: from})
-		if len(seen) < k {
-			if err != nil {
-				t.Fatalf("uninterrupted: %v\n%s", err, m.Lines())
-			}
-			return
-		}
-		what := fmt.Sprintf("k=%d, killed after %q", k, seen[k-1])
-		install.SetHook(in, nil)
-		if err := in.Install(ctx, install.InstallOptions{From: from}); err != nil {
-			t.Fatalf("%s: the next run: %v\n%s", what, err, m.Lines())
-		}
-		connectedAgain(t, m, "0.3.0", what)
 	}
 }
 

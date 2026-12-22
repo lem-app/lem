@@ -88,9 +88,6 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 }
 
 func (s *session) finishFromDir(rel *release.Release, opt UpdateOptions, f *facts) error {
-	if err := s.legacyCheck(); err != nil {
-		return err
-	}
 	if err := s.cleanStaging(opt.From); err != nil {
 		return err
 	}
@@ -183,9 +180,6 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 		if in.revokedOnDisk() {
 			in.say("%s %s", removedWhat, ReconnectHow(v, "", ""))
 		}
-		if err := s.clearSettledLegacyResult(); err != nil {
-			return err
-		}
 		return s.retireTmux(v, false)
 	case c == 0:
 		return refuse(ErrSameVersion, fmt.Sprintf("version %s is installed, and this release %s has different contents", cur, v),
@@ -236,15 +230,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 		return err
 	}
 	oldConnected, engineOff := in.connected(engine), s.engineOff(engine)
-	if s.legacyPresent() {
-		// The running engine is the old unit: its connection is the one the new engine must match.
-		old, err := in.Systemd.Show(s.ctx, in.Layout.legacyEngineUnit())
-		if err != nil {
-			return err
-		}
-		oldConnected, engineOff = in.connected(old), s.legacyOff(old)
-	}
-	if downgrade && !s.legacyPresent() && engine.ActiveState == "active" {
+	if downgrade && engine.ActiveState == "active" {
 		// The running engine may have written a share since the check: stop it so nothing writes,
 		// and read the disk again.
 		unit := in.Layout.engineUnit()
@@ -318,26 +304,12 @@ func (s *session) finishUpdate(f *facts, force bool) error {
 	if err := in.step("placed"); err != nil {
 		return err
 	}
-	// A run killed after stopping the old unit left a record in Lib that retireLegacy reads.
-	legacyOn, _, err := s.retireLegacy()
-	if err != nil {
-		return err
-	}
-	// Placed and not started, it would read as turned off in Login Items.
-	if legacyOn && in.Layout.darwin() && !s.reconnect {
-		if _, err := s.placeEnginePlist(p.To); err != nil {
-			return err
-		}
-		if err := in.step("legacy engine plist placed"); err != nil {
-			return err
-		}
-	}
 	engineUnit := in.Layout.engineUnit()
 	u, err := in.Systemd.Show(s.ctx, engineUnit)
 	if err != nil {
 		return err
 	}
-	enabled := u.UnitFileState == "enabled" || u.ActiveState == "active" || u.ActiveState == "failed" || u.ActiveState == "activating" || legacyOn
+	enabled := u.UnitFileState == "enabled" || u.ActiveState == "active" || u.ActiveState == "failed" || u.ActiveState == "activating"
 	if in.Layout.darwin() {
 		// An engine turned off in Login Items (read before this run touched the job) is left off,
 		// with the plist updated.
@@ -354,15 +326,9 @@ func (s *session) finishUpdate(f *facts, force bool) error {
 		// restart onto the fix fail.
 		_ = in.Systemd.ResetFailed(s.ctx, engineUnit)
 		s.engineStarting()
-		start := in.Systemd.Restart
-		if legacyOn && !in.Layout.darwin() {
-			// Enable it too, so it also starts at the next boot.
-			start = in.Systemd.EnableNow
-		}
-		if err := start(s.ctx, engineUnit); err != nil {
+		if err := in.Systemd.Restart(s.ctx, engineUnit); err != nil {
 			return s.rollback(f, "restarting "+engineUnit+" failed: "+err.Error(), false)
 		}
-		s.forgetLegacyOn()
 		p.Step = stepRestarted
 		if err := s.save(); err != nil {
 			return err
@@ -381,7 +347,6 @@ func (s *session) finishUpdate(f *facts, force bool) error {
 		}
 		healthy = true
 	}
-	s.forgetLegacyOn()
 	if p.PrevBefore != "" && p.PrevBefore != p.From && p.PrevBefore != p.To && !s.rec.failed(p.PrevBefore) {
 		if err := s.removeVersion(p.PrevBefore); err != nil {
 			return err
@@ -501,24 +466,10 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		return err
 	}
 	if err := s.floor(target); err != nil {
-		what := ""
 		fix := fmt.Sprintf("the data is safe and %s stays current. If it cannot connect and this machine is reachable only through Lem, someone with local or SSH access must install a fixed release", failed)
 		s.rec.Result = fmt.Sprintf("update to %s failed (%s); cannot roll back across a format change; the fix is a newer release", failed, reason)
 		if errors.Is(err, ErrTmux) {
 			s.rec.Result = fmt.Sprintf("update to %s failed (%s); version %s needs tmux to run, and it is not installed", failed, reason, target)
-		}
-		if s.legacyVersion(target) {
-			// Still an error: the installer cannot tell a control plane without /v1/engine/control from a
-			// release that cannot connect, and 0 would tell a script the machine is healthy.
-			s.rec.Result = fmt.Sprintf("update to %s failed (%s); cannot roll back across the rename to Lem Engine (v0.1.4); the fix is a newer release", failed, reason)
-			what = s.rec.Result
-			if strings.Contains(reason, reasonNotConnected) {
-				s.rec.Result = fmt.Sprintf("update to %s: %s; there is no rollback across the rename to Lem Engine (v0.1.4). "+
-					legacyLikelyCause+"; the engine is installed and will connect when it is. Otherwise the fix is a newer release", failed, reason)
-				what = s.rec.Result
-				fix = fmt.Sprintf("the data is safe, %s stays current, and its engine is enabled and keeps trying: expected when a machine is upgraded before its control plane (Machines on v0.1.x or v0.2.0-rc.1, docs/operations/upgrade.md). "+
-					"If the control plane is already on v0.1.4 and this machine is reachable only through Lem, someone with local or SSH access must install a fixed release", failed)
-			}
 		}
 		s.rec.Pending = nil
 		if err := s.save(); err != nil {
@@ -530,12 +481,7 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 			s.engineStarting()
 			startErr = in.Systemd.Start(s.ctx, engineUnit)
 		}
-		if startErr == nil {
-			s.forgetLegacyOn()
-		}
-		if what == "" {
-			what = s.rec.Result + " (" + reasonOf(err) + ")"
-		}
+		what := s.rec.Result + " (" + reasonOf(err) + ")"
 		if startErr != nil {
 			what += "; starting it again failed: " + startErr.Error()
 		}
@@ -629,9 +575,6 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 
 // A persisted file that exists but cannot be read is refused (fail closed).
 func (s *session) floor(target string) error {
-	if s.legacyVersion(target) {
-		return legacyNoRollback(ErrRollbackFloor, target)
-	}
 	m, _, err := s.storedRelease(target)
 	if err != nil {
 		return err
@@ -689,9 +632,6 @@ func (in *Installer) rollbackCmd(ctx context.Context) error {
 	}
 	if prev == "" || prev == cur || s.rec.failed(prev) {
 		return refuse(ErrNoRollbackTarget, "there is no previous version to roll back to", "install the version you want with lem install --from DIR --allow-downgrade")
-	}
-	if s.legacyVersion(prev) {
-		return legacyNoRollback(ErrNoRollbackTarget, prev)
 	}
 	if err := s.checkVersion(prev); err != nil {
 		return err

@@ -20,6 +20,8 @@ cd "$REPO_ROOT"
 lem_args passed "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 
 IMAGE="lem-rt-box:local-$LEM_CHECKOUT_ID"
 CONTAINER="lem-rt-preview-$LEM_CHECKOUT_ID-$$"
@@ -53,6 +55,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
+lem_cores_take preview
 docker network create --internal --label "$LEM_LABEL=runtime" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$NETWORK" >/dev/null
 docker run --name "$CONTAINER" --label "$LEM_LABEL=runtime" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \

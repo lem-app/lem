@@ -173,7 +173,7 @@ services:
          {"sub":"bob","email":"bob@lem.test","email_verified":true,"name":"Bob"},
          {"sub":"carol","email":"carol@lem.test","email_verified":true,"name":"Carol"},
          {"sub":"dave","email":"dave@lem.test","email_verified":true,"name":"Dave"},
-         {"sub":"erin","email":"bob@lem.test","email_verified":false,"name":"Erin"}]
+         {"sub":"erin","email":"bob@lem.test","email_verified":false,"name":"Erin"}${E2E_MORE_USERS:-}]
     networks: { e2e: { ipv4_address: "${E2E_NET}.14" } }
 
   # alice-gh's primary address is Alice's, verified: it signs in to nothing

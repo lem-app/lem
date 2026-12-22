@@ -5,7 +5,7 @@ package install_test
 
 // A machine on a release from before lem-release v3 (v0.1.11 and the candidates before the tmux unit
 // left) runs lem-tmux.service (macOS: gg.lem.tmux) beside the engine, whose unit names tmux. tmuxify
-// turns an installed version into that shape over the fakes, as legacify does for the older rename.
+// turns an installed version into that shape over the fakes.
 
 import (
 	"crypto/sha256"
@@ -111,6 +111,19 @@ func tmuxify(t *testing.T, m *installtest.Machine, v string) {
 	}
 	m.Sys.Calls = nil
 	m.Out.Reset()
+}
+
+func before(calls []string, a, b string) bool {
+	i, j := -1, -1
+	for k, c := range calls {
+		if c == a && i < 0 {
+			i = k
+		}
+		if c == b {
+			j = k
+		}
+	}
+	return i >= 0 && j > i
 }
 
 func renderOK(b []byte, err error) []byte {

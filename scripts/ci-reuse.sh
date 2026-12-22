@@ -48,7 +48,7 @@ jobs_of() {
     # them.
     e2e)
       printf 'e2e / e2e (%s)\n' 'chromium:1/6' 'chromium:2/6' 'chromium:3/6' 'chromium:4/6' 'chromium:5/6' 'chromium:6/6' \
-        'probe:1/4' 'probe:2/4' 'probe:3/4 probe:4/4' 'samesite:1/3' 'samesite:2/3 allowance' 'samesite:3/3' 'cut'
+        'probe:1/4' 'probe:2/4' 'probe:3/4 probe:4/4' 'lock:1/2' 'lock:2/2' 'samesite:1/3' 'samesite:2/3 allowance' 'samesite:3/3' 'cut'
       [ "${CANDIDATE:-0}" = 1 ] ||
         printf 'e2e / e2e (%s)\n' 'firefox:1/3 webkit:1/3' 'firefox:2/3 webkit:2/3' 'firefox:3/3 webkit:3/3' ;;
     # Never reused on main: only a release candidate takes the queue's run.
