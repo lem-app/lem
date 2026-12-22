@@ -50,6 +50,7 @@ const (
 	EnvTURNSecret        = "LEM_TURN_SECRET"
 	EnvSharingEnabled    = "LEM_SHARING_ENABLED"
 	EnvOwnTabs           = "LEM_OWN_TABS"
+	EnvLock              = "LEM_LOCK"
 	EnvPanes             = "LEM_PANES"
 )
 
@@ -57,6 +58,7 @@ var scalarEnv = []string{
 	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvOriginSuffixOwned, EnvDatabasePath,
 	EnvPermitKeyFile, EnvSessionIdle, EnvSessionAbsolute, EnvTrustProxyHeaders,
 	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret, EnvSharingEnabled, EnvOwnTabs,
+	EnvLock,
 }
 
 // Accepted and ignored, so a deployment that still sets one starts.
@@ -88,6 +90,7 @@ type Config struct {
 	Plans          map[string]map[string]string
 	Sharing        Sharing
 	OwnTabsEnabled bool
+	LockEnabled    bool
 	AbuseContact   string
 	Staging        *Staging
 	// The engine release, vX.Y.Z, the dashboard offers machines to update to. Empty: the
@@ -276,9 +279,18 @@ func (c *Config) AppSharing() bool {
 	return c != nil && c.Sharing.Enabled && c.FramesCrossSite()
 }
 
-// Whether the dashboard may use Lock. A passkey made for the dashboard's host works on every host
-// below it, so where frames are served there an app could ask for a touch of its own.
+// Whether the dashboard offers Lock to a browser that knows none. Off never means that a lock is
+// over: a browser that has one keeps its checks, and what it asks of its machines is still relayed
+// (LockRelay).
 func (c *Config) Lock() bool {
+	return c != nil && c.LockEnabled && c.LockRelay()
+}
+
+// Whether what a browser and its machines say to each other of Lock is relayed, offered here or not:
+// a locked browser has no other way to reach its machines, or to turn Lock off. A passkey made for the
+// dashboard's host works on every host below it, so where frames are served there an app could ask for
+// a touch of its own.
+func (c *Config) LockRelay() bool {
 	if c == nil {
 		return false
 	}
@@ -413,6 +425,9 @@ type fileConfig struct {
 	OwnTabs *struct {
 		Enabled *bool `json:"enabled"`
 	} `json:"own_tabs"`
+	Lock *struct {
+		Enabled *bool `json:"enabled"`
+	} `json:"lock"`
 	// Retired: accepted so a file that has it loads, and ignored.
 	Panes *struct {
 		Enabled *bool `json:"enabled"`
@@ -549,6 +564,17 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			errs = append(errs, fmt.Errorf("config: own tabs enabled %q is not a boolean", s))
 		}
 		c.OwnTabsEnabled = b
+	}
+	var lockFile *bool
+	if f.Lock != nil {
+		lockFile = f.Lock.Enabled
+	}
+	if s := pick(EnvLock, boolPtrString(lockFile)); s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: lock enabled %q is not a boolean", s))
+		}
+		c.LockEnabled = b
 	}
 	var idleFile, absFile *string
 	if f.Session != nil {

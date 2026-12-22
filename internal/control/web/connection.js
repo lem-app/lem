@@ -398,12 +398,16 @@ export class SwspChannel {
         return buffer;
     }
 
+    // null for a message that is no frame, which the reader drops whole, as the engine's does: a
+    // length field that is not the payload's length says nothing of which of the two is right.
     static parseFrame(buffer) {
+        if (buffer.byteLength < FRAME_HEADER) return null;
         const view = new DataView(buffer);
         const streamId = view.getUint32(0, true);
         const flags = view.getUint16(4, true);
         const length = view.getUint16(6, true);
-        const payload = buffer.slice(8, 8 + length);
+        if (buffer.byteLength !== FRAME_HEADER + length) return null;
+        const payload = buffer.slice(FRAME_HEADER);
         return { streamId, flags, payload };
     }
 

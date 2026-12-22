@@ -1,0 +1,15 @@
+{
+  "$comment": "Data channel frames, whole messages in hex: u32 stream id, u16 flags, u16 payload length, little-endian, then the payload. A message is a frame only when the length field is exactly the payload's length; any other is dropped whole. zeros appends that many zero bytes. Checked by internal/engine/protocol/swsp_test.go (Go) and internal/control/web/test/connection.test.mjs (JavaScript).",
+  "frames": [
+    { "id": "payload", "hex": "0100000000000200", "zeros": 2, "ok": { "stream_id": 1, "flags": 0, "length": 2 } },
+    { "id": "empty-fin", "hex": "2a00000004000000", "ok": { "stream_id": 42, "flags": 4, "length": 0 } },
+    { "id": "longest-field", "hex": "010000000000ffff", "zeros": 65535, "ok": { "stream_id": 1, "flags": 0, "length": 65535 }, "note": "no sender makes one this long; a reader does not refuse it for its length" },
+    { "id": "no-bytes", "hex": "" },
+    { "id": "short-header", "hex": "01000000000000" },
+    { "id": "one-byte-missing", "hex": "0100000000000200", "zeros": 1 },
+    { "id": "all-bytes-missing", "hex": "0100000000000200" },
+    { "id": "one-byte-over", "hex": "0100000000000200", "zeros": 3 },
+    { "id": "zero-length-with-payload", "hex": "0100000000000000", "zeros": 1 },
+    { "id": "wrapped-length", "hex": "0100000000000000", "zeros": 65536, "note": "a payload of 65536 bytes whose length wrote as 0" }
+  ]
+}
