@@ -50,6 +50,8 @@ func serving(t *testing.T) *cptest.Harness {
 		"agent-box.js":                    "// message box",
 		"agent-decide.js":                 "// what the agent asks",
 		"clear.js":                        "// clear",
+		"machine.js":                      "// machine",
+		"agent-sessions.js":               "// sessions",
 		"vendor/xterm-6.0.0/lib/xterm.js": "// xterm",
 		"vendor/addon-webgl-0.19.0/lib/addon-webgl.js":                        "// webgl",
 		"vendor/addon-search-0.16.0/lib/addon-search.js":                      "// search",

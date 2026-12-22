@@ -60,8 +60,6 @@ export class SessionsStream {
         this.on = false;
         this.swsp = null;
         this.s = null;
-        // Said once on a connection, and not asked again there until the dashboard asks anew.
-        this.over = false;
         this.retryMs = SESSIONS.retry;
         this.retryTimer = 0;
         this.next = null;
@@ -96,7 +94,6 @@ export class SessionsStream {
         this.cancel(this.retryTimer);
         this.retryTimer = 0;
         this.retryMs = SESSIONS.retry;
-        this.over = false;
         const s = this.drop();
         if (s !== null) s.swsp.resetStream(s.id, 'cancelled', 'no longer asked for');
     }
@@ -114,7 +111,7 @@ export class SessionsStream {
 
     open() {
         this.retryTimer = 0;
-        if (!this.on || this.swsp === null || this.s !== null || this.over) return;
+        if (!this.on || this.swsp === null || this.s !== null) return;
         const swsp = this.swsp;
         const id = swsp.newStreamId();
         this.s = { id, swsp, text: new TextDecoder(), line: '' };
@@ -123,10 +120,10 @@ export class SessionsStream {
         if (!swsp.send(id, FLAG_SYN, JSON.stringify({ type: 'sessions', resource: this.resource(), v: 1 }))) this.drop();
     }
 
-    // cannot: no list on this connection. ended: not through this terminal any more.
+    // cannot: no list on this connection. ended: not through this terminal any more. Nothing asks
+    // again after either until there is another connection or the dashboard asks anew.
     finish(why) {
         this.drop();
-        this.over = true;
         this.post({ v: 1, t: 'sessions', s: why });
     }
 

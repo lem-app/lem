@@ -4,7 +4,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn, FrameOut, SessionsSaid } from '@/api/types';
 import { FocusGuard, POLL_MS } from './focus-guard';
-import { dropWaitingGive, FrameHost, GIVE_WAIT_MS, wheelMessage, type FrameKind } from './frame-host';
+import {
+  dropWaitingGive,
+  FrameHost,
+  GIVE_WAIT_MS,
+  takeSessions,
+  wheelMessage,
+  type FrameKind,
+} from './frame-host';
 import { Liveness, PING_EVERY_MS } from './liveness';
 
 const ORIGIN = 'https://h-abc.u.lem.test';
@@ -793,6 +800,17 @@ describe("FrameHost: a machine's sessions", () => {
     ]);
   });
 
+  it('takes no more rows and no other state than there are, whatever the schema let by', () => {
+    const many = Array.from({ length: 80 }, (_, i) => ({ ...row, terminal: `${T}${i}` }));
+    expect(takeSessions(list(...many))).toMatchObject({ sessions: { length: 64 } });
+    expect(takeSessions(list({ ...row, state: 'Allow?' }, { ...row, html: '<b>' }))).toEqual({
+      s: 'list',
+      sessions: [row],
+      more: false,
+    });
+    for (const m of [{ s: 'not_found' }, { s: 'list', sessions: {} }]) expect(takeSessions(m)).toBeNull();
+  });
+
   it('hears a frame that says it without end at a bounded rate, and its last word', () => {
     vi.useFakeTimers();
     try {
@@ -810,7 +828,8 @@ describe("FrameHost: a machine's sessions", () => {
   it('takes nothing from a document that is stopped, and asks the next', () => {
     const f = asked('terminal', true);
     f.host.blank();
-    f.deliver(list(row));
+    // In a browser the stopped document's window is still this one; here it is another.
+    f.deliver(list(row), { source: f.host.el.contentWindow });
     expect(f.said).toEqual([]);
     f.host.reload();
     const sent = asks(f);

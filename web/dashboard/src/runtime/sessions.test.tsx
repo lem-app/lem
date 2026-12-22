@@ -187,6 +187,11 @@ describe('SessionsStore', () => {
     expect(x.store.getSnapshot().sessions.map((s) => s.key)).toEqual(['m_b/trm_2']);
     expect(x.live().map((l) => l.machineId)).toEqual(['m_b']);
     const n = x.made.length;
+    // The inventory is read again and again meanwhile.
+    x.setMachines([
+      [A, [aTerminal('1')]],
+      [B, [aTerminal('2')]],
+    ]);
     await later(REFUSED_MS - 1);
     expect(x.made).toHaveLength(n);
     await later(1);
@@ -208,6 +213,9 @@ describe('SessionsStore', () => {
     // Lost sight of by the control plane, and still connected here.
     x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
     expect(x.is(A)).toMatchObject({ state: 'listed' });
+    x.link(A).set('connecting');
+    x.link(A).set('open');
+    expect(x.is(A), 'the list of before the loss').not.toMatchObject({ state: 'listed' });
     x.link(A).set('connecting');
     x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
     expect(x.is(A)).toEqual({ state: 'offline' });

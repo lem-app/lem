@@ -7,7 +7,8 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, cpSaw, cpState, cpWire, hostLog, hostSessions, hostSessionsOpen, needle, open, setHooks, signIn, signOut, tab, type HostSession } from '../lib/rt.ts';
+import { D, RES, cpSaw, cpState, cpWire, hostLog, hostSessions, hostSessionsOpen, needle, open, originOf, setHooks, signIn, signOut, tab, type HostSession } from '../lib/rt.ts';
+import { openAsViewer } from '../lib/viewer.ts';
 
 const row = (over: Partial<HostSession> = {}): HostSession => ({ terminal: RES.termA.id, title: 'Fix the login', folder: '/home/u/shop', state: 'working', since: 1_700_000_000_000, ...over });
 
@@ -140,6 +141,20 @@ test('a machine that sends what is no list is let go of, and the page goes on', 
   await expect.poll(async () => (await asked(0)).length, { timeout: 30_000 }).toBeGreaterThan(1);
   await expect.poll(() => hidden(page)).toBe(1);
   await open(page, RES.termB);
+});
+
+// Planted: the question put to a viewer's frame all the same, past the dashboard's own rule.
+test("a viewer's frame asks its machine nothing", async ({ page }) => {
+  await hostSessions(RES.termA, [row()]);
+  const t0 = Date.now();
+  await openAsViewer(page);
+  const origin = await originOf(RES.termA);
+  await page.evaluate((to) => {
+    for (const f of document.querySelectorAll('iframe')) f.contentWindow?.postMessage({ v: 1, t: 'sessions_ask', on: true }, to);
+  }, origin);
+  await page.waitForTimeout(3_000);
+  expect((await hostLog('syn')).filter((l) => l.at >= t0 && l['type'] === 'terminal').length, 'precondition: the viewer has the terminal').toBeGreaterThan(0);
+  expect(await asked(t0)).toEqual([]);
 });
 
 test('sign-out takes every connection down', async ({ page }) => {
