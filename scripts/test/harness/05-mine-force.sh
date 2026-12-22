@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
+# needs: 03-
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 fake_reset

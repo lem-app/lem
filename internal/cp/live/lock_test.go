@@ -197,7 +197,10 @@ func TestALockedMachineLeavesTheShareAccepted(t *testing.T) {
 // Where an app's page could use a passkey made for the dashboard, there is no Lock.
 func TestNoLockWhereFramesAreBelowTheDashboard(t *testing.T) {
 	parallel(t)
-	w := setup(t, func(s *cptest.Setup) { s.Config.OriginSuffix = "u.app.lem.test" })
+	w := setup(t, func(s *cptest.Setup) {
+		s.Config.LockEnabled = true
+		s.Config.OriginSuffix = "u.app.lem.test"
+	})
 	if r := w.b.Do(http.MethodPost, "/v1/locks", lockBody(t, w.m.ID, "l-1", 0)); r.Status != http.StatusNotFound || r.Error() != "not_found" {
 		t.Errorf("%d %s", r.Status, r.Body)
 	}

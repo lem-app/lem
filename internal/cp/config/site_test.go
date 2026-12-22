@@ -139,7 +139,12 @@ func TestLockNeedsFramesOutsideTheDashboard(t *testing.T) {
 		{"https://app.lem.gg", "u.app.lem.gg", false},
 		{"https://app.lem.gg:8443", "U.App.Lem.gg.", false},
 	} {
-		if got := (&config.Config{PublicOrigin: c.origin, OriginSuffix: c.suffix}).Lock(); got != c.want {
+		cfg := &config.Config{PublicOrigin: c.origin, OriginSuffix: c.suffix}
+		if cfg.Lock() || cfg.LockRelay() != c.want {
+			t.Errorf("dashboard %s, frames %s, not turned on: offered %v, relayed %v, want %v", c.origin, c.suffix, cfg.Lock(), cfg.LockRelay(), c.want)
+		}
+		cfg.LockEnabled = true
+		if got := cfg.Lock(); got != c.want {
 			t.Errorf("dashboard %s, frames %s: %v, want %v", c.origin, c.suffix, got, c.want)
 		}
 	}

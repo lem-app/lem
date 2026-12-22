@@ -8,7 +8,11 @@
 # all jobs" keeps the first event but runs the plan again, and this reads
 # GitHub then. (A re-run of failed jobs keeps a green plan as it was.)
 #
-#   GH_TOKEN=... REPO=<owner/name> PR=<number> EVENT_BASE=<the event's base branch> scripts/pr-now.sh
+# The label asks for the full tier on one commit: it counts in a run started
+# again (ATTEMPT above 1), never in a push's own. Left on, it would otherwise
+# spend the tier on every push, most of them soon replaced.
+#
+#   GH_TOKEN=... REPO=<owner/name> PR=<number> EVENT_BASE=<the event's base branch> ATTEMPT=<the run's attempt> scripts/pr-now.sh
 #
 # A base changed since the event fails the run: its merge commit is on the
 # old base. GitHub can create a run after a retarget with the old base still
@@ -21,6 +25,7 @@ set -euo pipefail
 
 [[ "${REPO:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "pr-now: REPO is '${REPO:-}'" >&2; exit 2; }
 [[ "${PR:-}" =~ ^[0-9]+$ ]] || { echo "pr-now: PR is '${PR:-}'" >&2; exit 2; }
+[[ "${ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]] || { echo "pr-now: ATTEMPT is '${ATTEMPT:-}'" >&2; exit 2; }
 [ -n "${EVENT_BASE:-}" ] || { echo "pr-now: no EVENT_BASE" >&2; exit 2; }
 
 # shellcheck source=lib/gh-retry.sh
@@ -36,5 +41,10 @@ if [ "$base" != "$EVENT_BASE" ]; then
   echo "pr-now: the base changed since this run began: it tests the merge into $EVENT_BASE, and the base is now $base. Push, or close and reopen the pull request, for a run on $base." >&2
   [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error title=The base changed since this run began::it tests the merge into $EVENT_BASE; push, or close and reopen the pull request, for a run on $base" >&2
   exit 1
+fi
+if [ "$full" = true ] && [ "$ATTEMPT" = 1 ]; then
+  full=false
+  echo "pr-now: full-ci is on: \"Re-run all jobs\" runs the full tier on this commit" >&2
+  [ -z "${GITHUB_ACTIONS:-}" ] || echo "::notice title=full-ci is on::\"Re-run all jobs\" runs the full tier on this commit" >&2
 fi
 echo "full_label=$full"

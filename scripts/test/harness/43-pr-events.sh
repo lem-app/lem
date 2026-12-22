@@ -48,9 +48,12 @@ chmod +x "$GABIN/gh" "$GABIN/sleep"
 ga_state() { rm -rf "$GA" && mkdir -p "$GA" && echo main >"$GA/base" && echo "$1" >"$GA/full" && echo "engine: a fix" >"$GA/title"; }
 
 # pr-now.sh (gate.yml's plan): the label and the base as they are now.
-pn() { GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE="$1" bash scripts/pr-now.sh 2>/dev/null; }
+pn() { GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE="$1" ATTEMPT="${2:-2}" bash scripts/pr-now.sh 2>/dev/null; }
 ga_state true
-check "pr-now: full-ci on: full_label=true" test "$(pn main)" = full_label=true
+check "pr-now: full-ci on, run again: full_label=true" test "$(pn main 2)" = full_label=true
+check "pr-now: full-ci on, a push's own run: full_label=false" test "$(pn main 1)" = full_label=false
+check "pr-now: ... and it says what runs the full tier" eval 'GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 bash scripts/pr-now.sh 2>&1 >/dev/null | grep -qF "full-ci is on: \"Re-run all jobs\" runs the full tier"'
+check "pr-now: no attempt named: fails, no plan" not pn main 0
 echo false >"$GA/full"
 check "pr-now: full-ci off: full_label=false" test "$(pn main)" = full_label=false
 check "pr-now: the base changed since the event: fails, no plan" not pn release
@@ -61,7 +64,7 @@ check "pr-now: read again after full-ci was added: full_label=true" test "$(pn m
 echo false >"$GA/full"
 # On a runner the warning goes to stderr: stdout is the step's $GITHUB_OUTPUT.
 check "pr-now: on a runner, a changed base fails with an error annotation, off stdout" bash -c '
-  o="$(GITHUB_ACTIONS=true GA="$1" PATH="$2:$PATH" REPO=o/r PR=7 EVENT_BASE=release bash scripts/pr-now.sh 2>/tmp/ga-err)" && exit 1
+  o="$(GITHUB_ACTIONS=true GA="$1" PATH="$2:$PATH" REPO=o/r PR=7 EVENT_BASE=release ATTEMPT=1 bash scripts/pr-now.sh 2>/tmp/ga-err)" && exit 1
   [ -z "$o" ] && grep -q "^::error title=The base changed since this run began::" /tmp/ga-err' _ "$GA" "$GABIN"
 echo 2 >"$GA/fail"
 check "pr-now: GitHub fails twice, then answers: read on the third try" test "$(pn main)" = full_label=false
@@ -79,7 +82,7 @@ plan_step() { # the title file's text
   run="$(awk '/^        id: now$/ {p = 1} p && /^        run: / {sub(/^        run: /, ""); print; exit}' "$GY")"
   awk '/^        id: now$/ {p = 1} p {print} p && /^        run: / {exit}' "$GY" | grep -qxF '        shell: bash' || return 2
   echo "$1" >"$GA/title"
-  (export GA PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main GITHUB_OUTPUT=/tmp/ga-out; : >/tmp/ga-out
+  (export GA PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 GITHUB_OUTPUT=/tmp/ga-out; : >/tmp/ga-out
     bash --noprofile --norc -eo pipefail -c "$run" >/dev/null 2>&1)
 }
 plan_fails() { plan_step "$1"; [ $? = 1 ]; }
@@ -89,11 +92,12 @@ check "gate.yml: no step reads the title from the event (a re-run would keep it)
 SLEEPBIN=/tmp/ga-nosleep
 mkdir -p "$SLEEPBIN"
 printf '#!/bin/sh\nexit 1\n' >"$SLEEPBIN/gh"; printf '#!/bin/sh\nexit 0\n' >"$SLEEPBIN/sleep"; chmod +x "$SLEEPBIN/gh" "$SLEEPBIN/sleep"
-check "pr-now: GitHub unreadable: fails after its tries, no plan" not bash -c 'PATH="$1:$PATH" REPO=o/r PR=7 EVENT_BASE=main bash scripts/pr-now.sh >/dev/null 2>&1' _ "$SLEEPBIN"
+check "pr-now: GitHub unreadable: fails after its tries, no plan" not bash -c 'PATH="$1:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 bash scripts/pr-now.sh >/dev/null 2>&1' _ "$SLEEPBIN"
 pr_now_step() {
   awk '/^        id: now$/ {p = 1} p {print} p && /^        run: / {exit}' "$1" >/tmp/ga-step
   grep -qxF "        if: github.event_name == 'pull_request'" /tmp/ga-step &&
     grep -qxF '          EVENT_BASE: ${{ github.event.pull_request.base.ref }}' /tmp/ga-step &&
+    grep -qxF '          ATTEMPT: ${{ github.run_attempt }}' /tmp/ga-step &&
     grep -qxF '        run: scripts/pr-now.sh | tee -a "$GITHUB_OUTPUT"' /tmp/ga-step &&
     grep -qxF "          FULL_LABEL: \${{ github.event_name == 'pull_request' && steps.now.outputs.full_label == 'true' }}" "$1" &&
     grep -qxF "        if: steps.now.outputs.full_label == 'true'" "$1" &&

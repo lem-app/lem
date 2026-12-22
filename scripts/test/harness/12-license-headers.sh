@@ -3,7 +3,6 @@
 # Copyright (c) 2025 Lem
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
-not() { ! "$@"; }
 H=/tmp/ht/headers
 rm -rf "$H"
 up=internal/engine/auth/pin.go

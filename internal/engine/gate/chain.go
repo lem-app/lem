@@ -427,6 +427,9 @@ func (g *Gate) Shorten(id string, notAfter int64) error {
 	defer g.mu.Unlock()
 	g.sync()
 	return g.change(func() error {
+		if g.broken != nil {
+			return g.broken
+		}
 		if end, ok := g.content.Shares[id]; !g.on || !ok || end <= notAfter {
 			return nil
 		}
@@ -619,7 +622,12 @@ func (g *Gate) Status() Status {
 // start it here again, and the operation secret is replaced.
 func Forget(d *devstate.Dir) error {
 	return guarded(d, func() error {
-		raw, err := d.ReadFile(File, maxFile)
+		raw, err := readLock(d)
+		// The file may be good, and what is in it that must outlast this, the locks that ended, is not
+		// to be written over unread.
+		if passing(err) {
+			return err
+		}
 		if errors.Is(err, devstate.ErrNotExist) {
 			if _, merr := d.ReadFile(markerFile, 64); errors.Is(merr, devstate.ErrNotExist) {
 				return nil
