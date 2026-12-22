@@ -11,6 +11,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import {
   RES,
   activate,
+  activateFrame,
   closeConnections,
   contentFrame,
   go,
@@ -35,6 +36,8 @@ const KEY_MS = 40;
 const BOUND = 1;
 /** Must match the guard's SWALLOW_MS: typing meant for the dashboard waits it out. */
 const SWALLOW_MS = 800;
+/** Must match the guard's GIVE_MS: how long a frame's own focus can still be the user's give landing late. */
+const GIVE_MS = 1000;
 
 /** The hostile app. It hears its connection frame's keys too (same origin). Each key is posted
  * to the top window as it is read, so an app closed meanwhile has still told. */
@@ -460,9 +463,9 @@ test.describe('the keyboard stays where the user put it', () => {
   for (const struck of [false, true])
     test(`the pane beside an app closed: the app the user was last in gets no keys${struck ? ', struck a moment before' : ''}`, async ({ page }) => {
       const w = await setup(page);
-      await activate(page, RES.a1);
+      await activateFrame(page, await resourceFrame(page, RES.a1));
       await pressChrome(page);
-      await sleep(SWALLOW_MS);
+      await sleep(GIVE_MS + 100);
       expect(await holder(page)).not.toContain('frame:');
       const grab = () => w.a1.evaluate(() => document.getElementById('grab')?.focus());
       if (struck) {
