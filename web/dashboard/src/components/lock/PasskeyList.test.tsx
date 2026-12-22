@@ -224,7 +224,9 @@ describe('adding one', () => {
     expect(lock.calls.at(-1)?.args[0]).toMatchObject({ add: { credentialId: phone.credentialId } });
     // Signed is not taken.
     expect(screen.getByRole('heading', { name: 'Passkey not added yet' })).toBeTruthy();
-    expect(screen.getByText(/^Still to be taken by/).textContent).toBe('Still to be taken by alpha.');
+    expect(screen.getByText(/^Still to be taken by/).textContent).toBe(
+      'Still to be taken by alpha and beta.',
+    );
     act(() => lock.show({ pending: null, passkeys: [key(1), key(2, { credentialId: phone.credentialId })] }));
     expect(screen.getByRole('heading', { name: 'Passkey added' })).toBeTruthy();
     cleanup();

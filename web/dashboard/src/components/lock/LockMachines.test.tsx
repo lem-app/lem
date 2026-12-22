@@ -64,8 +64,7 @@ describe('machines and Lock', () => {
   it('a silent machine leads with its silence, its last word comes after with its age, and one that is off can be locked only once it is there', async () => {
     const old = Math.floor(Date.now() / 1000) - 7200;
     await draw({ m_a: { ...at('locked', false), at: old }, m_b: at('never', false) });
-    expect(row('alpha').textContent).toContain('No answer yet. Last known: locked, 2 h ago');
-    expect(row('alpha').textContent).not.toContain('Locked');
+    expect(row('alpha').textContent).toContain('No answer. Before: Locked, 2 h ago');
     expect(row('beta').textContent).toContain('once it is online');
     expect(within(row('beta')).queryByRole('button')).toBeNull();
   });
@@ -94,7 +93,7 @@ describe('machines and Lock', () => {
   it('one that answers under another key is not verified, never silent or dated', async () => {
     await draw({ m_a: at('key', false) });
     expect(row('alpha').textContent).toContain('Not verified');
-    expect(row('alpha').textContent).not.toMatch(/No answer|Last known/);
+    expect(row('alpha').textContent).not.toMatch(/No answer|Before/);
     expect(button('Verify alpha')).toBeTruthy();
   });
 

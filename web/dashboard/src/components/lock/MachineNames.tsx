@@ -45,14 +45,16 @@ const NOT_TAKEN: ReadonlySet<Standing> = new Set([
 const NOT_LOCKED: ReadonlySet<Standing> = new Set(['never', 'unlocked']);
 
 export function useNotTaken(orNotLocked = false): string[] {
-  const { machines, pending } = useLock();
+  const { pending } = useLock();
   return useLockRows()
     .filter(
       (r) =>
         NOT_TAKEN.has(r.stands) ||
         (orNotLocked && NOT_LOCKED.has(r.stands)) ||
+        // Another browser may have locked it since it said so.
+        (r.stands === 'never' && !r.reached) ||
         // While a Change is pending no machine has shown that it took it.
-        (r.stands === 'locked' && (pending !== null || machines.get(r.id)?.reached !== true)),
+        (r.stands === 'locked' && (pending !== null || !r.reached)),
     )
     .map((r) => r.id);
 }
