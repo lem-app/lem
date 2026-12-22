@@ -84,8 +84,9 @@ const (
 	connectsPerUserPerMin = 30
 	connectsPerMachine    = 60 // per minute
 	opsPerUserPerMin      = 60
-	// Turning Lock on is six requests a machine, its secret and the operation included. This is that
-	// for twenty machines, twice over, and as much beside it as everything else is allowed.
+	// Turning Lock on is at most five requests a machine, its secret and the operation included. This
+	// has room for that on twenty machines, twice over, and for as much beside it as everything else is
+	// allowed.
 	locksPerUserPerMin = 300
 	// machine.update per machine: a resend or two of one request, never a loop of restarts.
 	UpdatesPerMachine  = 3
