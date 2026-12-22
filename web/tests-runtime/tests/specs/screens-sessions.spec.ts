@@ -7,7 +7,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, hostSessions, setHooks, signIn, type HostSession } from '../lib/rt.ts';
+import { D, RES, drawn, hostSessions, setHooks, signIn, type HostSession } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 180_000 });
@@ -79,7 +79,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: width < 640 ? 844 : 800 });
-    await page.waitForTimeout(350);
+    await drawn(page);
     await page.screenshot({ path: `${OUT}/sessions-${name}-${width}.png` });
   }
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -100,7 +100,7 @@ test('several machines, and search', async ({ page }) => {
     await page.setViewportSize({ width, height: width < 640 ? 844 : 800 });
     await page.getByRole('button', { name: 'Search' }).click();
     await expect(page.getByRole('option').first()).toContainText('Move uploads to a queue');
-    await page.waitForTimeout(300);
+    await drawn(page);
     await page.screenshot({ path: `${OUT}/sessions-search-${width}.png` });
     await page.keyboard.press('Escape');
   }
