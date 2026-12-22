@@ -572,7 +572,7 @@ export function shareTrouble(e: unknown, app: boolean): string {
   if (e instanceof ShareError)
     switch (e.what) {
       case 'unrecorded':
-        return "The machine took it, and the guest may have access. Lem hasn't recorded it yet: try again.";
+        return "The machine has this share, and the guest may have access. Lem hasn't recorded it yet: try again.";
       case 'unconfirmed':
         return UNCONFIRMED;
       case 'changed':

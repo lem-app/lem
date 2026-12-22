@@ -99,7 +99,7 @@ function Meta({ passkey: p }: { passkey: PasskeyView }) {
       return (
         <>
           <span>{p.state === 'adding' ? 'Not added yet' : 'Not removed yet'}</span>
-          <MachineNames label="Not taken by" ids={notTaken} />
+          <MachineNames label="Waiting for" ids={notTaken} />
         </>
       );
     case 'removed':

@@ -52,7 +52,7 @@ describe('Lock in Settings', () => {
     const lock = await show({ offered: true });
     expect(title()).toBe('Lock');
     expect(has('Turn on Lock')).toBe(true);
-    expect(screen.getByText(/^Your machines open only with your passkey/)).toBeTruthy();
+    expect(screen.getByText(/^Require your passkey to open your machines/)).toBeTruthy();
     expect(has('Turn off')).toBe(false);
     expect(count(lock, 'look')).toBe(0);
   });
@@ -65,7 +65,7 @@ describe('Lock in Settings', () => {
     act(() => lock.show({ state: 'open', checked: true }));
     expect(title()).toBe('Locked on 1 of 2 machines');
     // Not so on the one that is not locked.
-    expect(screen.queryByText(/^Your machines open only with your passkey/)).toBeNull();
+    expect(screen.queryByText(/^Require your passkey to open your machines/)).toBeNull();
     expect(has('Turn off')).toBe(true);
     expect(screen.queryByTestId('unlock-card')).toBeNull();
     expect(screen.getByRole('list', { name: 'Machines and Lock' })).toBeTruthy();
