@@ -294,7 +294,7 @@ serve_requests() {
           say "asked: $action"
           if "${COMPOSE[@]}" exec -T b-engine sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
             "${COMPOSE[@]}" restart b-engine >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
-        "lock-status "[abc] | "unlock "[abc] | "damage-lock "[abc])
+        "lock-status "[abc] | "lock-off "[abc] | "damage-lock "[abc])
           # The lock lane only: a machine under Lock, or with a damaged one,
           # refuses the browsers of every other spec.
           say "asked: $action"

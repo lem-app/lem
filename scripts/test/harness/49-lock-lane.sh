@@ -88,9 +88,9 @@ ll_asked() { # e2e.sh, lane, action: what the harness answers, its docker compos
   cat "$LL/answer"
 }
 ll_says() { local want="$1"; shift; [ "$(ll_asked scripts/e2e.sh "$@")" = "$want" ]; }
-check "lock lane: lem unlock asked for there runs in that machine's engine container" ll_says ok lock "unlock b"
-check "... as lem's own command" grep -qx 'exec -T b-engine lock-cli.sh unlock' "$LL/ran"
-check "lock lane: asked for in another lane, it is refused" ll_says failed chromium "unlock b"
+check "lock lane: lem lock off asked for there runs in that machine's engine container" ll_says ok lock "lock-off b"
+check "... as lem's own command" grep -qx 'exec -T b-engine lock-cli.sh lock-off' "$LL/ran"
+check "lock lane: asked for in another lane, it is refused" ll_says failed chromium "lock-off b"
 check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: the machines are handed to another account there" ll_says ok lock "reenrol all"
 check "... each emptied, then started again" bash -c '[ "$(grep -c "^exec -T [abc]-engine sh -c rm -rf " "$1")" = 3 ] && [ "$(tail -n 1 "$1")" = "restart a-engine b-engine c-engine" ]' _ "$LL/ran"
@@ -100,7 +100,7 @@ check "lock lane: Lock is no longer offered once a test asks for that" ll_says o
 check "... by a control plane that read its config anew, and listens" bash -c '[ "$(sed -n 2p "$1")" = "restart control" ] && sed -n 3p "$1" | grep -q "^exec -T control .*/proc/net/tcp /proc/net/tcp6"' _ "$LL/ran"
 check "lock lane: in another lane what is offered stays" ll_says failed chromium "offer-lock false"
 check "... and nothing ran" test ! -e "$LL/ran"
-check "lock lane: a machine there is not is refused" ll_says "refused: not on the list" lock "unlock d"
+check "lock lane: a machine there is not is refused" ll_says "refused: not on the list" lock "lock-off d"
 
 # The lane is green only when every one of its tests ran and passed.
 eval "$(sed -n '/^LOCK_TESTS=/p; /^lock_lane_ok() {$/,/^}$/p' scripts/e2e.sh)"

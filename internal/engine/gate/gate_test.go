@@ -516,11 +516,11 @@ func TestACrashAfterTheWrite(t *testing.T) {
 	}
 	r.open()
 	if !r.g.Off() || r.g.secret == old {
-		t.Fatal("lem unlock cut short left the secret from before it in use")
+		t.Fatal("lem lock off cut short left the secret from before it in use")
 	}
 }
 
-// lem unlock has its turn while the engine waits for its own: what the engine held in memory until
+// lem lock off has its turn while the engine waits for its own: what the engine held in memory until
 // then is not what is on disk.
 func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
 	r := newRig(t)
@@ -545,7 +545,7 @@ func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
 	same := *r.lock
 	r.g.beforeTurn = unlock
 	if err := r.start(&same); !errors.Is(err, ErrEnded) || !r.g.Off() {
-		t.Fatalf("the lock that lem unlock took off meanwhile, started again: %v", err)
+		t.Fatalf("the lock that lem lock off took off meanwhile, started again: %v", err)
 	}
 	end := r.now.Add(time.Hour).UnixMilli()
 	for what, write := range map[string]func() error{
@@ -564,7 +564,7 @@ func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
 	}
 }
 
-// A disk that is full for a while: nobody is let in, nobody is sent to lem unlock, and it goes on
+// A disk that is full for a while: nobody is let in, nobody is sent to lem lock off, and it goes on
 // by itself.
 func TestAWriteThatFailsForAWhile(t *testing.T) {
 	for _, file := range []string{markerFile, devstate.SecretFile} {
@@ -776,9 +776,9 @@ func TestATurnedOffLockStaysOff(t *testing.T) {
 	second := *r.lock
 	firstPass = r.browser.Pass
 	r.open()
-	again("after another lock and lem unlock")
+	again("after another lock and lem lock off")
 	first = second
-	again("the lock lem unlock took off")
+	again("the lock lem lock off took off")
 }
 
 func (r *rig) mustEnterAt(l locktest.Lock) Admission {
@@ -882,7 +882,7 @@ func TestForgetIsSeenByARunningEngine(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !r.g.Off() || r.g.Holds(a) != nil || r.g.secret == old {
-			t.Fatalf("lem unlock (damaged %v): off %v, the old secret %v", spoil, r.g.Off(), r.g.secret == old)
+			t.Fatalf("lem lock off (damaged %v): off %v, the old secret %v", spoil, r.g.Off(), r.g.secret == old)
 		}
 		old = r.g.secret
 	}

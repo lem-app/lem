@@ -195,8 +195,8 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
           <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm">
             <li>Every share ends, and what is open now closes.</li>
             <li>
-              If you lose every passkey, the only way back is <code className="font-mono">lem unlock</code> in
-              a terminal on each machine.
+              If you lose every passkey, the only way back is <code className="font-mono">lem lock off</code>{' '}
+              in a terminal on each machine.
             </li>
           </ul>
         )}

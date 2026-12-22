@@ -68,7 +68,7 @@ export function AllLost({
             On every machine, turn off Lock. Until it is on again, any browser signed in to your account gets
             in.
           </p>
-          <CommandBox command="lem unlock" copyLabel="Copy lem unlock" />
+          <CommandBox command="lem lock off" copyLabel="Copy lem lock off" />
         </li>
         <li>In Settings, turn on Lock again.</li>
       </ol>
@@ -105,7 +105,7 @@ function Machines() {
         // No name in it: a name is the control plane's word, and could go on in Lem's.
         <p data-testid="may-turn-on">
           You can turn on Lock again now.
-          {!rows.every(isOff) && ' Every machine that is not off yet still needs lem unlock.'}
+          {!rows.every(isOff) && ' Every machine that is not off yet still needs lem lock off.'}
         </p>
       )}
     </div>

@@ -158,7 +158,7 @@ func TestJoiningAtOnce(t *testing.T) {
 	}
 	r.waits("another account's lock")
 	if err := Forget(r.dir); err != nil || !r.g.Off() {
-		t.Errorf("lem unlock of a machine that waits: %v, off %v", err, r.g.Off())
+		t.Errorf("lem lock off of a machine that waits: %v, off %v", err, r.g.Off())
 	}
 }
 
@@ -281,7 +281,7 @@ func TestSharesBelongToTheLockAndItsEpoch(t *testing.T) {
 		t.Error("Lock off brought back a share it had ended")
 	}
 	if err := Forget(r.dir); err != nil || r.guest() != nil {
-		t.Errorf("lem unlock ended a share: %v", err)
+		t.Errorf("lem lock off ended a share: %v", err)
 	}
 	r.shared()
 	r.now = r.now.Add(48 * time.Hour)
@@ -639,7 +639,7 @@ func TestAProvenShareEndsOnThisClock(t *testing.T) {
 func TestNoNextLookWithLockOff(t *testing.T) {
 	for what, off := range map[string]func(*rig){
 		"a Change": func(r *rig) { r.take(r.lock, "", r.lock.Change(r.passkey, locktest.TurnOff)) },
-		"lem unlock": func(r *rig) {
+		"lem lock off": func(r *rig) {
 			if err := Forget(r.dir); err != nil {
 				t.Fatal(err)
 			}

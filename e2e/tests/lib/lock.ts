@@ -23,8 +23,8 @@ async function at(m: MachineName, action: string): Promise<Said> {
 
 export const lockStatus = (m: MachineName): Promise<Said> => at(m, 'lock-status');
 
-/** lem unlock on a terminal at the machine, its question answered yes. */
-export const unlockAt = (m: MachineName): Promise<Said> => at(m, 'unlock');
+/** lem lock off on a terminal at the machine, its question answered yes. */
+export const lockOffAt = (m: MachineName): Promise<Said> => at(m, 'lock-off');
 
 export const damageLock = (m: MachineName): Promise<Said> => at(m, 'damage-lock');
 
