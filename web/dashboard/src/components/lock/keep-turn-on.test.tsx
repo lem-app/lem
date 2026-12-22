@@ -10,7 +10,7 @@ import { runOperation, type OperationOutcome } from '@/api/operations';
 import { SharingStore } from '@/lib/share-store';
 import type { Outcome } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
-import { ALPHA, armedPage, at, BETA, button, flush, known, press } from '@/test-lock-screens';
+import { ALPHA, armedPage, at, BETA, button, count, flush, known, press } from '@/test-lock-screens';
 import { share, shareN } from '@/test-sharing';
 import { list, renderSignedIn } from '@/test-utils';
 import { TurnOn } from './TurnOn';
@@ -61,7 +61,7 @@ async function open(outcome: Outcome) {
   await flush();
   fireEvent.click(button('Turn on Lock'));
   await flush();
-  return { answer: () => act(async () => waiting.forEach((r) => r())) };
+  return { lock, answer: () => act(async () => waiting.forEach((r) => r())) };
 }
 
 it('names the shares that end where a machine answered, and gives again what was ticked once Lock is on', async () => {
@@ -80,11 +80,15 @@ it('names the shares that end where a machine answered, and gives again what was
 });
 
 it('nothing is given where Lock did not come on', async () => {
-  await open('declined');
+  const { lock, answer } = await open('declined');
   fireEvent.click(screen.getByRole('checkbox', { name: /Bob/ }));
   await press('Create passkey');
   await flush();
+  // Every machine that was asked says yes: what holds the grant back is the outcome alone.
+  await answer();
+  await flush();
   expect(screen.getByRole('dialog', { name: 'Lock is not on' })).toBeTruthy();
+  expect(count(lock, 'taken')).toBe(0);
   expect(proven).not.toHaveBeenCalled();
   expect(screen.queryByRole('checkbox')).toBeNull();
 });
