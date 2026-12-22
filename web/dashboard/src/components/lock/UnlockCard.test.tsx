@@ -179,6 +179,7 @@ describe('The unlock card', () => {
       { kept: 'over' },
       { machines: known({ m_a: at('key') }).machines },
       { machines: known({ m_b: at('other') }).machines },
+      { machines: known({ m_a: { ...at('other'), at: null } }).machines },
     ] as const) {
       act(() => lock.show({ ...twoLocks, ...v }));
       expect(offered(), JSON.stringify(v)).toBe(false);

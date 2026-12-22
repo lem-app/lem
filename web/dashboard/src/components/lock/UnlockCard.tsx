@@ -79,12 +79,11 @@ export function UnlockCard({ opens, machineId, machine, onUnlocked, bare, classN
   const view = useLock();
   const { busy, failed, run } = useAttempt();
   // The lock kept here is over and this machine has another. No machine is added until the person has said
-  // which lock is theirs, so one that is gone for good must have a way out besides its passkey.
+  // which lock is theirs, so one that is gone for good must have a way out besides its passkey. One never
+  // known here (no time of a report) holds nothing up, and forgetting it would do nothing that lasts.
+  const known = machineId === undefined ? undefined : view.machines.get(machineId);
   const forgettable =
-    machineId !== undefined &&
-    view.kept === 'known' &&
-    view.state === 'off' &&
-    view.machines.get(machineId)?.stands === 'other';
+    view.kept === 'known' && view.state === 'off' && known?.stands === 'other' && known.at !== null;
   const names: [string, string][] =
     opens !== undefined
       ? [
