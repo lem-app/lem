@@ -319,8 +319,14 @@ describe('a Change that may be lost', () => {
     expect(await by(saying(null))).toBe('');
     expect(await by(saying(new ArrayBuffer(0)))).toBe('');
     expect(await by(saying(new ArrayBuffer(32)))).toBe('other-passkey');
+    // Signing others out asks by name as well.
+    expect(await refusal(() => newChange(two, {}, who, now, phone.touch))).toBe('');
+    expect(phone.asked.at(-1)).toEqual([phone, laptop].map((p) => encodeBase64Url(p.entry.credentialId)));
+    // One that adds and removes: only the one that stays.
+    const swap = { passkeys: [phone.entry, (await authenticator(lock.lockId)).entry] };
+    expect(await refusal(() => newChange(two, swap, who, now, phone.touch))).toBe('');
+    expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
     // One that was not asked for by name has to say it.
-    expect(await refusal(() => newChange(two, {}, who, now, saying(null)))).toBe('lock-id');
     for (const silence of [null, new ArrayBuffer(0)])
       expect(await refusal(() => sign(lock.lockId, rpId, encodeChange(two.state), saying(silence)))).toBe(
         'lock-id',
@@ -332,7 +338,7 @@ describe('a Change that may be lost', () => {
     expect(phone.touches()).toBe(before);
     // Turning Lock off takes no pass along, so whoever signs need not stay.
     expect(await refusal(() => newChange(two, { ...stranger, off: true }, who, now, phone.touch))).toBe('');
-    expect(phone.asked.at(-1)).toEqual([]);
+    expect(phone.asked.at(-1)).toEqual([phone, laptop].map((p) => encodeBase64Url(p.entry.credentialId)));
   });
 
   it('ends every pass when Lock is turned off and on', async () => {
