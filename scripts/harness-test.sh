@@ -43,16 +43,22 @@ PARTS="${LEM_HARNESS_PARTS:-4}"
 LOGS="$(mktemp -d)"
 shown=0
 finish() {
-  local i
+  local i left=()
   # A second signal must not end this half way, with containers left running.
   trap '' INT TERM HUP
+  for ((i = shown + 1; i <= PARTS; i++)); do left+=("$NAME-$i"); done
+  # Its end is bounded, since no signal ends it: one that does not answer is
+  # killed, as it inherits their being ignored. `timeout` starts the program and
+  # not lib/build.sh's function: these have no network to wait for a place on.
+  [ "${#left[@]}" = 0 ] || timeout -s KILL 30 docker rm -f "${left[@]}" >/dev/null 2>&1 || true
   for ((i = shown + 1; i <= PARTS; i++)); do
-    docker rm -f "$NAME-$i" >/dev/null 2>&1 || true
     [ ! -s "$LOGS/$i" ] || { echo "== part $i of $PARTS, not finished"; cat "$LOGS/$i"; }
   done
   rm -rf "$LOGS"
 }
 trap finish EXIT
+# Without this, the same signal twice at once ends bash before its EXIT trap: a
+# signal to the group and `timeout`'s own do that.
 trap 'exit 143' INT TERM HUP
 pids=() rc=0 began=$SECONDS
 for ((i = 1; i <= PARTS; i++)); do

@@ -81,6 +81,13 @@ check "harness parts: outside its container nothing runs" eval 'LEM_HARNESS_TEST
 mkdir -p "$HP/bin"
 cat >"$HP/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+if [ "$1" = rm ]; then
+  /work/bin/docker "$@"
+  # As long as the test wants it to take, whatever signal it gets.
+  while [ -e /tmp/hp/hold ]; do sleep 0.05; done
+  echo "removed $*" >>/tmp/hp/runs
+  exit
+fi
 [ "$1" = run ] || exec /work/bin/docker "$@"
 echo "$*" >>/tmp/hp/runs
 part="${*: -1}"
@@ -88,7 +95,14 @@ bash /work/repo/scripts/test/harness-test.sh --parts "${part#*/}" | sed -n "s/^$
 sleep "${HP_SLEEP:-0}"
 [ "$part" != "${HP_RED:-}" ]
 EOF
-chmod +x "$HP/bin/docker"
+# The limit is a second where the test says so, and told.
+cat >"$HP/bin/timeout" <<'EOF'
+#!/usr/bin/env bash
+[ "$4" = docker ] || exec /usr/bin/timeout "$@"
+echo "limit $1 $2 $3" >>/tmp/hp/runs
+exec /usr/bin/timeout "$1" "$2" "${HP_LIMIT:-$3}" "${@:4}"
+EOF
+chmod +x "$HP/bin/docker" "$HP/bin/timeout"
 hp_run() { # VAR=value...: the whole run
   fake_reset
   echo 'Driver: docker' >"$FAKE/driver"
@@ -112,20 +126,27 @@ hp_named() { # the script with a section's name: that run's own end
   env -u LEM_BUILDER GITHUB_ACTIONS=true HP_RED="$1" PATH="$HP/bin:$PATH" bash scripts/harness-test.sh 12- >/dev/null 2>&1
 }
 check "harness parts: a run of one section is one container, and ends as it does" eval 'hp_named x && [ "$(wc -l <"$HP/runs")" = 1 ] && ! hp_named 12-'
-hp_stopped() { # stopped half way, it takes its containers with it
-  local p rc=0 i
-  fake_reset; echo 'Driver: docker' >"$FAKE/driver"; : >"$HP/runs"
-  env -u LEM_BUILDER GITHUB_ACTIONS=true HP_SLEEP=30 PATH="$HP/bin:$PATH" bash scripts/harness-test.sh >/dev/null 2>&1 &
+hp_until() { local i; for ((i = 0; i < 1000; i++)); do "$@" && return; /bin/sleep 0.02; done; return 1; }
+hp_up() { [ "$(grep -c -- '--part [1-4]/4$' "$HP/runs")" = 4 ]; }
+hp_stopped() { # signal, let: stopped half way by one signal, and by another in its clean-up; let: which then goes on
+  local p rc=0
+  fake_reset; echo 'Driver: docker' >"$FAKE/driver"; : >"$HP/runs"; : >"$HP/hold"
+  env -u LEM_BUILDER GITHUB_ACTIONS=true HP_SLEEP=30 HP_LIMIT="$([ -n "$2" ] || echo 1)" PATH="$HP/bin:$PATH" \
+    /usr/bin/timeout -s KILL 25 bash scripts/harness-test.sh >/dev/null 2>&1 &
+  # `timeout` passes a signal on twice: to the script, and to its group.
   p=$!
-  for ((i = 0; i < 1000; i++)); do [ "$(wc -l <"$HP/runs")" -lt 4 ] || break; /bin/sleep 0.02; done
-  # Twice, the second while it cleans up.
-  kill -TERM "$p"
-  for ((i = 0; i < 1000; i++)); do ! grep -q '^REMOVAL: rm -f ' "$FAKE/calls" || break; /bin/sleep 0.01; done
-  kill -TERM "$p" 2>/dev/null
+  hp_until hp_up || { kill -KILL "$p"; rm -f "$HP/hold"; return 1; }
+  kill "-$1" "$p"
+  hp_until grep -q '^REMOVAL: rm -f ' "$FAKE/calls" && kill "-$1" "$p"
+  [ -z "$2" ] || { /bin/sleep 0.2; rm -f "$HP/hold"; }
   wait "$p" || rc=$?
-  [ "$rc" = 143 ] && [ "$(grep -cE '^REMOVAL: rm -f lem-harness-test-[^ ]*-[1-4]$' "$FAKE/calls")" = 4 ]
+  rm -f "$HP/hold"
+  [ "$rc" = 143 ] && [ "$(sed -n 's/^limit //p' "$HP/runs")" = "-s KILL 30" ] &&
+    [ "$(sed -n 's/^REMOVAL: rm -f //p' "$FAKE/calls" | tr ' ' '\n' | grep -oE '^lem-harness-test-.*-[1-4]$' | sort -u | wc -l)" = 4 ]
 }
-check "harness parts: a run that is stopped removes its containers" hp_stopped
+hp_removed() { [ "$(grep -c '^removed ' "$HP/runs")" = 1 ]; }
+for s in TERM HUP; do check "harness parts: a run stopped by $s removes its containers, whatever signal follows" eval "hp_stopped $s let && hp_removed"; done
+check "harness parts: ... and ends when a removal never answers" hp_stopped TERM ""
 # The budget is under the job's limit, and the merge queue has none.
 hp_budget() { # gate.yml
   local j b t
