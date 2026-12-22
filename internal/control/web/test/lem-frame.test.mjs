@@ -190,7 +190,8 @@ test('a second init is ignored', async () => {
     const s = setup();
     s.send(initFor('terminal'));
     await settle();
-    s.send(initFor('other-user'));
+    // Another terminal's, so that the schema takes it and only the frame itself can refuse it.
+    s.send(initFor('terminal-same-ulid'));
     await settle();
     assert.equal(s.frame.state, 'ready');
     assert.equal(s.frame.resourceId, byId('terminal').resource_id);
@@ -514,6 +515,7 @@ test('relayUrlTier and relayTiers split as wire.RelayTiers does', () => {
     assert.equal(relayUrlTier('TURN:a:3478?transport=UDP'), 1);
     assert.equal(relayUrlTier('turn:a:3478?transport=tcp'), 2);
     assert.equal(relayUrlTier('turns:a:443?transport=tcp'), 2);
+    assert.equal(relayUrlTier('turns:a:443'), 2, 'TLS is never UDP, whatever the URL leaves out');
     const [first, fallback] = relayTiers(PRODUCTION_ICE);
     assert.deepEqual(first, [PRODUCTION_ICE[0], { ...PRODUCTION_ICE[1], urls: ['turn:turn.lem.test:3478?transport=udp'] }]);
     assert.deepEqual(fallback, [PRODUCTION_ICE[0], { ...PRODUCTION_ICE[1], urls: ['turns:turn.lem.test:443?transport=tcp'] }]);
@@ -557,6 +559,7 @@ test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and
     assert.ok(!udp.closed, 'the UDP tier\'s PC stays open for its grace: a late allocation is released, not orphaned');
     t.mock.timers.tick(150);
     assert.ok(udp.closed, 'the UDP tier\'s PC is closed after its grace');
+    assert.equal(s.frame.retired.size, 0, 'and no longer held');
     assert.deepEqual(turnUrls(tls), ['turns:turn.lem.test:443?transport=tcp']);
     assert.equal(tls.cfg.iceTransportPolicy, 'relay');
     assert.equal(tls.cert, s.frame.cert, 'the same certificate: the permit binds it');
@@ -658,6 +661,9 @@ test('the first stream-0 frame must be session.hello for this cid', async () => 
     const a = await withChannel();
     a.dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
     assert.equal(a.s.posted.at(-1).msg.s, 'failed');
+    const d = await withChannel();
+    d.dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4, cid: CID }) });
+    assert.equal(d.s.posted.at(-1).msg.s, 'failed', 'the right cid under another type');
     const b = await withChannel();
     b.dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: encodeBase64Url(new Uint8Array(16)) }) });
     assert.equal(b.s.posted.at(-1).msg.s, 'failed');
@@ -1180,7 +1186,7 @@ test('no pong before a restart was answered, and none for a malformed n', async 
     assert.equal(pongs(sent).length, 0, 'no restart: no pong');
     s.send(restartMsg());
     await settle();
-    for (const n of ['', 'x'.repeat(23), 'a+b/'.repeat(5) + 'ab', 7]) {
+    for (const n of ['', 'x'.repeat(23), 'a+b/'.repeat(5) + 'ab', 7, [N]]) {
         dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.ping', n }) });
     }
     assert.equal(pongs(sent).length, 0);
@@ -1343,4 +1349,408 @@ test('agent_push: only a terminal takes the browser\'s subscription, whole and f
         await settle();
         assert.deepEqual(got, kind === 'terminal' ? [sub, sub.endpoint] : [], kind);
     }
+});
+
+// What the frame refuses. Each of these holds a refusal nothing else would notice missing.
+
+const cidOf = (n) => encodeBase64Url(new Uint8Array(16).fill(n));
+const HOST = (i) => `candidate:${i} 1 udp 1 10.0.0.1 ${1000 + i} typ host`;
+/** The host's data channel on pc: say sends the frame a stream-0 message, sent is what it sends. */
+function channelOn(pc) {
+    const sent = [];
+    const dc = { readyState: 'open', send: (b) => sent.push(SwspChannel.parseFrame(b)), close() { this.readyState = 'closed'; } };
+    pc.ondatachannel({ channel: dc });
+    return { dc, sent, say: (msg) => dc.onmessage({ data: frameBuf(0, FLAG_SYN, msg) }) };
+}
+function handshake(ch, cid = CID) {
+    ch.say({ type: 'session.hello', cid });
+    ch.say({ type: 'ready', negotiated_version: 4 });
+}
+/** The next connection of a frame that has had one: its PeerConnection. */
+async function connectAgain(s, over = {}) {
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    s.send(offer({ cid: cidOf(9), ...over }));
+    await settle();
+    return FakePC.instances.at(-1);
+}
+/** Holds pc's next call of a step until let go, as a browser that is slow at it. */
+function hold(pc, step) {
+    const real = pc[step];
+    let letGo;
+    const gate = new Promise((r) => { letGo = r; });
+    pc[step] = async function held(...args) {
+        pc[step] = real;
+        await gate;
+        return real.apply(this, args);
+    };
+    return letGo;
+}
+
+test('nothing is said to the parent but ready until its init is accepted', async () => {
+    const s = setup();
+    s.frame.post({ v: 1, t: 'keys', has: true });
+    assert.deepEqual(s.types(), ['ready'], 'before any init');
+    s.send(initFor('other-machine', 'app'));
+    await settle();
+    s.frame.post({ v: 1, t: 'keys', has: true });
+    assert.deepEqual(s.types(), ['ready'], 'after an init that was refused');
+});
+
+test('an init is taken once: not again with other settings, nor from the other admitted origin right behind the first', async () => {
+    const inits = [];
+    const s = setup({ hooks: { onInit: (m) => { inits.push(m); } } });
+    s.send(initFor('terminal'));
+    await settle();
+    s.send({ ...initFor('terminal'), copy: true });
+    await settle();
+    assert.deepEqual(inits, [initFor('terminal')]);
+    assert.equal(s.frame.init.copy, undefined, 'a replay turns nothing on');
+
+    // Both arrive before the first one's host is computed, while either origin is still admitted.
+    const tab = tabOf('terminal');
+    const two = setup({ config: TAB_CONFIG });
+    two.send(initFor('terminal'));
+    two.send(initFor('terminal'), { origin: tab });
+    await settle();
+    assert.equal(two.frame.parentOrigin, CP);
+    two.send({ v: 1, t: 'prepare' }, { origin: tab });
+    await settle();
+    assert.ok(!two.types().includes('fp'), 'the second origin is not heard');
+});
+
+test('a message from the other admitted origin, sent before the init from the first is checked, is not acted on', async () => {
+    const s = setup({ config: TAB_CONFIG });
+    s.send(initFor('terminal'));
+    s.send({ v: 1, t: 'prepare' }, { origin: tabOf('terminal') });
+    await settle();
+    assert.equal(s.frame.state, 'ready');
+    assert.ok(!s.types().includes('fp'));
+});
+
+test('a prepare overtaken by a later one reports no fingerprint and leaves no certificate', async (t) => {
+    const s = setup();
+    s.send(initFor('terminal'));
+    await settle();
+    const make = FakePC.generateCertificate;
+    let slow;
+    t.mock.method(FakePC, 'generateCertificate', () => new Promise((r) => { slow = r; }), { times: 1 });
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    const cert = s.frame.cert;
+    assert.ok(cert);
+    slow(await make());
+    await settle();
+    assert.equal(s.frame.cert, cert, 'the certificate the permit is asked for stays');
+    assert.deepEqual(s.posted.filter((p) => p.msg.t === 'fp').map((p) => p.msg.fp_b), [encodeBase64Url(cert.fp)]);
+});
+
+test('a candidate for another connection is not applied, and takes none of this one\'s hundred', async () => {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    const pc = FakePC.instances[1];
+    for (let i = 0; i < MAX_ICE_PER_CID; i++) s.send({ v: 1, t: 'ice', cid: cidOf(9), candidate: HOST(i) });
+    await settle();
+    assert.equal(pc.added.length, 0);
+    s.send({ v: 1, t: 'ice', cid: CID, candidate: HOST(200) });
+    await settle();
+    assert.deepEqual(pc.added.map((c) => c.candidate), [HOST(200)]);
+});
+
+test('a close for another connection ends nothing: neither the open one nor the one being prepared', async () => {
+    const { s, pc } = await withChannel();
+    s.send({ v: 1, t: 'close', cid: cidOf(9), reason: 'user' });
+    await settle();
+    assert.equal(pc.closed, false);
+    assert.equal(s.frame.pc, pc);
+    // The last connection's close, come late: the certificate just reported is still good.
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    s.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
+    s.send(offer({ cid: cidOf(9) }));
+    await settle();
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer' && p.msg.cid === cidOf(9)).length, 1);
+});
+
+test('frames on a replaced connection\'s channel reach nothing of the new session', async () => {
+    const got = [];
+    const s = await ready({ hooks: { onStreamFrame: (f) => got.push(f.streamId), onStreamReset: (id) => got.push(id) } });
+    s.send(offer());
+    await settle();
+    const old = channelOn(FakePC.instances[1]);
+    handshake(old);
+    await settle();
+    const late = old.dc.onmessage;
+    const pc = await connectAgain(s);
+    const ch = channelOn(pc);
+    handshake(ch, cidOf(9));
+    await settle();
+    late({ data: frameBuf(1, 0, { from: 'the old host' }) });
+    late({ data: frameBuf(0, FLAG_SYN, { type: 'stream_reset', stream_id: 1 }) });
+    late({ data: 'text' });
+    await settle();
+    assert.deepEqual(got, []);
+    assert.equal(s.frame.pc, pc, 'nor do they end it');
+    ch.dc.onmessage({ data: frameBuf(1, 0, {}) });
+    assert.deepEqual(got, [1], 'its own frames do arrive');
+});
+
+test('a second channel, or one of a replaced connection, is closed and never heard', async () => {
+    const { s, pc: old, dc } = await openSession();
+    const second = channelOn(old).dc;
+    assert.equal(second.readyState, 'closed');
+    assert.equal(second.onmessage, undefined);
+    assert.equal(s.frame.swsp.dc, dc, 'the first one stays');
+    const pc = await connectAgain(s);
+    const late = channelOn(old).dc;
+    assert.equal(late.readyState, 'closed');
+    assert.equal(s.frame.swsp.dc, null);
+    handshake(channelOn(pc), cidOf(9));
+    await settle();
+    assert.equal(s.sessions.length, 2, 'the next connection still takes its own');
+});
+
+test('a channel message that is no frame ends the connection, before the handshake and after it', async () => {
+    for (const open of [false, true]) {
+        for (const data of ['{"type":"session.hello"}', new ArrayBuffer(0), new ArrayBuffer(7), new Uint8Array(16), null]) {
+            const { s, pc, dc } = await withChannel();
+            if (open) {
+                dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+                dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+                await settle();
+            }
+            assert.doesNotThrow(() => dc.onmessage({ data }));
+            assert.ok(pc.closed, `${open ? 'open' : 'handshake'}: ${String(data)}`);
+            assert.equal(s.posted.at(-1).msg.s, 'failed');
+        }
+    }
+});
+
+test('a stream-0 frame that holds no object ends the handshake; in the session it is passed over', async () => {
+    const te = new TextEncoder();
+    const bad = [
+        ['not JSON', FLAG_SYN, te.encode('{')],
+        ['null', FLAG_SYN, te.encode('null')],
+        ['a number', FLAG_SYN, te.encode('7')],
+        ['no SYN', 0, te.encode(JSON.stringify({ type: 'session.hello', cid: CID }))],
+    ];
+    for (const [what, flags, payload] of bad) {
+        const data = SwspChannel.createFrame(0, flags, payload);
+        for (const hello of [false, true]) {
+            const { s, pc, dc } = await withChannel();
+            if (hello) dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+            assert.doesNotThrow(() => dc.onmessage({ data }), what);
+            assert.ok(pc.closed, `${what}, ${hello ? 'for ready' : 'for session.hello'}`);
+            assert.equal(s.posted.at(-1).msg.s, 'failed');
+        }
+        const { s, pc, dc } = await openSession();
+        assert.doesNotThrow(() => dc.onmessage({ data }), what);
+        assert.equal(pc.closed, false, `${what}, in the session`);
+        assert.notEqual(s.frame.session, null);
+    }
+});
+
+test('after session.hello only ready, with a version this frame speaks, opens the session', async () => {
+    for (const msg of [
+        { type: 'window_update', negotiated_version: 4 },
+        { type: 'session.hello', cid: CID, negotiated_version: 4 },
+        { negotiated_version: 4 },
+        ...[undefined, null, 0, 1, 5, -4, 2.5, '4'].map((v) => ({ type: 'ready', negotiated_version: v })),
+    ]) {
+        const { s, pc, dc } = await withChannel();
+        dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+        dc.onmessage({ data: frameBuf(0, FLAG_SYN, msg) });
+        await settle();
+        assert.ok(pc.closed, JSON.stringify(msg));
+        assert.deepEqual(s.sessions, [], JSON.stringify(msg));
+        assert.equal(s.posted.at(-1).msg.s, 'failed');
+    }
+});
+
+test('a connection gone while its path is looked up opens no session, not even in the next one\'s name', async () => {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    const letGo = hold(FakePC.instances[1], 'getStats');
+    handshake(channelOn(FakePC.instances[1]));
+    await settle();
+    const pc = await connectAgain(s);
+    letGo();
+    await settle();
+    // The next connection's host has proved nothing yet.
+    assert.deepEqual(s.sessions, []);
+    assert.equal(s.frame.session, null);
+    assert.ok(!states(s).includes('open'));
+    handshake(channelOn(pc), cidOf(9));
+    await settle();
+    assert.deepEqual(s.sessions.map((x) => x.cid), [cidOf(9)]);
+});
+
+test('a local candidate that is not one line of candidate text does not leave the frame', async () => {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    const pc = FakePC.instances[1];
+    for (const candidate of [`a=${HOST(1)}`, `${HOST(1)}\r\na=fingerprint:sha-256 00`, `${HOST(1)} \u00e9`, `${HOST(1)} ${'x'.repeat(2048)}`]) {
+        pc.onicecandidate({ candidate: { candidate } });
+    }
+    pc.onicecandidate({ candidate: { candidate: HOST(2) } });
+    assert.deepEqual(s.posted.filter((p) => p.msg.t === 'ice').map((p) => p.msg.candidate), [HOST(2)]);
+});
+
+test('a connection closed at any step of its answer, or of a restart\'s, posts no answer', async () => {
+    for (const step of ['setRemoteDescription', 'setLocalDescription']) {
+        const make = FakePC.prototype[step];
+        const s = await ready();
+        let letGo;
+        FakePC.prototype[step] = async function held(d) {
+            await new Promise((r) => { letGo = r; });
+            return make.call(this, d);
+        };
+        try {
+            s.send(offer());
+            await settle();
+        } finally {
+            FakePC.prototype[step] = make;
+        }
+        s.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
+        await settle();
+        letGo();
+        await settle();
+        assert.ok(!s.types().includes('answer'), step);
+
+        const r = await openSession();
+        const go = hold(r.pc, step);
+        r.s.send(restartMsg());
+        await settle();
+        r.s.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
+        await settle();
+        go();
+        await settle();
+        assert.equal(r.s.posted.filter((p) => p.msg.t === 'answer').length, 1, `${step} of a restart`);
+    }
+    const f = await ready({ relayFallbackMs: 10_000, retireGraceMs: 0 });
+    f.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    let open;
+    FakePC.sldGate = new Promise((r) => { open = r; });
+    FakePC.instances[1].onicecandidate({ candidate: null });
+    await settle();
+    assert.equal(FakePC.instances.length, 3, 'the other tier, its answer being made');
+    f.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
+    await settle();
+    open();
+    await settle();
+    assert.ok(!f.types().includes('answer'), 'the other tier');
+    const w = await relaySession({ relayFallbackMs: 10_000 });
+    w.s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
+    await settle();
+    w.s.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
+    await settle();
+    assert.equal(w.s.posted.filter((p) => p.msg.t === 'answer').length, 1, 'the wait for a relay candidate');
+});
+
+// What a connection already replaced leaves unfinished must not disturb the one after it.
+
+test('an answer or a restart left unfinished does not take the next connection\'s wait for its relay candidate', async () => {
+    const relay = { transport: 'relay', ice_servers: PRODUCTION_ICE };
+    for (const restarted of [false, true]) {
+        const r = restarted ? await relaySession({ relayFallbackMs: 10_000 }) : null;
+        const s = r?.s ?? await ready({ relayFallbackMs: 10_000 });
+        let open;
+        FakePC.sldGate = new Promise((done) => { open = done; });
+        s.send(restarted ? restartMsg({ ice_servers: PRODUCTION_ICE }) : offer(relay));
+        await settle();
+        FakePC.sldGate = null;
+        const pc = await connectAgain(s, relay);
+        open();
+        await settle();
+        pc.onicecandidate({ candidate: { candidate: RELAY } });
+        await settle();
+        assert.equal(s.posted.filter((p) => p.msg.t === 'answer' && p.msg.cid === cidOf(9)).length, 1, restarted ? 'a restart' : 'an answer');
+    }
+});
+
+test('a restart left unfinished does not keep the next connection from restarting', async () => {
+    const { s, pc: old } = await openSession();
+    const letGo = hold(old, 'setRemoteDescription');
+    s.send(restartMsg());
+    await settle();
+    const pc = await connectAgain(s);
+    handshake(channelOn(pc), cidOf(9));
+    await settle();
+    letGo();
+    await settle();
+    s.send(restartMsg({ cid: cidOf(9) }));
+    await settle();
+    assert.equal(pc.srd.length, 2);
+});
+
+test('a path looked up for a connection that is gone is not said of the next one', async () => {
+    const { s, pc: old } = await openSession();
+    old.iceConnectionState = 'disconnected';
+    old.oniceconnectionstatechange();
+    const letGo = hold(old, 'getStats');
+    old.iceConnectionState = 'connected';
+    old.oniceconnectionstatechange();
+    await connectAgain(s);
+    letGo();
+    await settle();
+    assert.deepEqual(states(s), ['open', 'disconnected', 'closed']);
+});
+
+test('a PeerConnection of a tier given up on that fails does not end the one that took over', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const s = await ready({ relayFallbackMs: 20, retireGraceMs: 10_000 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    t.mock.timers.tick(20);
+    await settle();
+    const [, udp, tls] = FakePC.instances;
+    udp.connectionState = 'failed';
+    udp.onconnectionstatechange();
+    assert.equal(s.frame.pc, tls);
+    assert.equal(tls.closed, false);
+    tls.connectionState = 'failed';
+    tls.onconnectionstatechange();
+    assert.equal(s.frame.pc, null, 'its own failure does');
+});
+
+test('relay only: what was gathered before the wait began is not waited for', async () => {
+    for (const [gathered, pcs] of [[{ candidate: RELAY }, 2], [null, 3]]) {
+        const s = await ready({ relayFallbackMs: 10_000, retireGraceMs: 0 });
+        let open;
+        FakePC.sldGate = new Promise((r) => { open = r; });
+        s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+        await settle();
+        FakePC.instances[1].onicecandidate({ candidate: gathered });
+        open();
+        await settle();
+        assert.ok(s.types().includes('answer'), gathered ? 'a relay candidate' : 'the end of the candidates');
+        assert.equal(FakePC.instances.length, pcs, 'the other tier only when this one gave none');
+        s.frame.teardown('closed');
+    }
+});
+
+test('the end of the candidates is said once, and the host\'s is not applied as one', async () => {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    const pc = FakePC.instances[1];
+    pc.onicecandidate({ candidate: null });
+    pc.onicecandidate({ candidate: { candidate: '' } });
+    assert.deepEqual(s.posted.filter((p) => p.msg.t === 'ice').map((p) => p.msg.candidate), ['']);
+    s.send({ v: 1, t: 'ice', cid: CID, candidate: '' });
+    await settle();
+    assert.deepEqual(pc.added, []);
+});
+
+test('a terminal has no upstream origin; a path the stats do not name is not called direct', async () => {
+    const s = await ready();
+    assert.equal(s.frame.upstreamOrigin, null);
+    const pair = new Map([['p', { type: 'candidate-pair', selected: true, localCandidateId: 'l', remoteCandidateId: 'r' }]]);
+    assert.equal(await selectedPath({ getStats: async () => pair }), null);
 });
