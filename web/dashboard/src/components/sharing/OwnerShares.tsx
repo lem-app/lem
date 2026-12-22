@@ -17,11 +17,12 @@ import {
   WarningIcon,
   XIcon,
 } from '@phosphor-icons/react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import type { MachineSummary, ShareItem } from '@/api/types';
-import { useLem } from '@/app-context';
+import { useLem, useLock } from '@/app-context';
 import { CommandBox } from '@/components/brand';
+import { UnlockCard } from '@/components/lock/UnlockCard';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useLive } from '@/components/dialogs/use-live';
 import { Button } from '@/components/ui/button';
@@ -31,6 +32,26 @@ import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { engineHas, engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { useSharing, useSharingStore } from '@/lib/share-store';
+import { useToast } from '@/lib/toasts';
+import {
+  continueShare,
+  giveShare,
+  GUEST_LINE,
+  keepable,
+  keepShare,
+  machineEnded,
+  machineWord,
+  needsTouch,
+  NOT_ENDED,
+  OFFLINE,
+  seen,
+  shareEnd,
+  shareTrouble,
+  UNCONFIRMED,
+  underLock,
+  type KeptShare,
+  type OnMachine,
+} from '@/lock/shares';
 import {
   dateText,
   durationText,
@@ -71,13 +92,16 @@ export function appsOutdatedText(alias: string, engineVersion: string | undefine
 export function ContinueSharing({
   shares,
   alias,
+  again,
   className,
 }: {
   shares: readonly ShareItem[];
   alias: string;
+  // One that ended when Lock changed, with the end the row shows: proven again instead.
+  again?: KeptShare;
   className?: string;
 }) {
-  const { api } = useLem();
+  const lem = useLem();
   const store = useSharingStore();
   const inv = useInventory();
   const live = useLive();
@@ -91,7 +115,8 @@ export function ContinueSharing({
     try {
       for (const s of shares) {
         at = s;
-        await api.repinShare(s.id);
+        if (again !== undefined) await keepShare(lem, again);
+        else await continueShare(lem, s);
       }
       await store?.refresh('owned');
     } catch (e) {
@@ -116,7 +141,7 @@ export function ContinueSharing({
           setFail(`${plain(alias)} is offline, or the app isn't running. Start the app and try again.`);
           break;
         default:
-          setFail(failText(e));
+          setFail(shareTrouble(e, at !== undefined && isAppShare(at)));
       }
     } finally {
       if (live.current) setBusy(false);
@@ -130,7 +155,7 @@ export function ContinueSharing({
         ) : (
           <PlayIcon aria-hidden="true" />
         )}
-        Continue sharing
+        {again === undefined ? 'Continue sharing' : 'Share again'}
       </Button>
       {fail !== null && (
         <p role="alert" className="text-xs text-red-700" data-testid="repin-failed">
@@ -161,33 +186,66 @@ function rowDetail(s: ShareItem, word: string): string | null {
   return full === word ? null : full;
 }
 
+// What the machine's own word adds, in place of what the control plane says of the time left.
+function lockDetail(s: ShareItem, on: OnMachine, there: boolean): string | null {
+  switch (on) {
+    case 'ended': {
+      const k = keepable(s);
+      if (k === 'over') return 'Access expired';
+      if (k === 'late') return 'Its end is too far off to share it again. Invite them again.';
+      return `Would end ${dateText(k.end)}`;
+    }
+    case 'unconfirmed':
+      return there ? '' : OFFLINE;
+    case 'maybe':
+      return `The guest may have access until ${dateText(s.not_after ?? 0)}`;
+    case 'lingers':
+      return `Still open on the machine, until ${dateText(s.not_after ?? 0)}`;
+    default:
+      return null;
+  }
+}
+
 export function OwnerShareRow({
   share,
   showTerminal = false,
   alias,
   port,
+  on = 'told',
+  waits,
   onReview,
   onNewLink,
 }: {
   share: ShareItem;
   showTerminal?: boolean;
+  // What the machine has signed of it, where Lock is on.
+  on?: OnMachine;
+  // The control plane still waits for the owner to give access.
+  waits?: ShareItem;
   alias?: string;
   port?: number;
   onReview: (s: ShareItem) => void;
   onNewLink?: (s: ShareItem) => void;
 }) {
-  const { api } = useLem();
+  const { api, lock } = useLem();
   const store = useSharingStore();
   const dialogs = useDialogs();
   const live = useLive();
+  const toast = useToast();
+  const review = waits ?? (share.state === 'accepted' ? share : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const verb = endVerb(share);
   const who = granteeName(share);
   const over = isOver(share);
+  const held = isHeld(share) && (on === 'told' || on === 'open');
   const why = endText(share, 'owner');
-  const word = stateWord(share);
-  const detail = rowDetail(share, word);
+  const machine = alias ?? machineName(share);
+  const vague = on === 'unconfirmed' || on === 'maybe';
+  const word = on === 'ended' ? 'Ended' : vague ? 'Not confirmed' : stateWord(share);
+  const there = lock.view.machines.get(share.machine_id)?.stands !== 'offline';
+  const detail = lockDetail(share, on, there) ?? rowDetail(share, word);
+  const again = on === 'ended' ? keepable(share) : null;
 
   const end = async () => {
     setBusy(true);
@@ -195,6 +253,12 @@ export function OwnerShareRow({
     try {
       await api.revokeShare(share.id);
       await store?.refresh('owned');
+      if (underLock(lock.view, share.machine_id)) {
+        if (await machineEnded(lock, share.machine_id, share.id)) return;
+        // The control plane may have dropped the row meanwhile.
+        if (live.current) setError(NOT_ENDED);
+        else toast({ text: NOT_ENDED, tone: 'warning' });
+      }
     } catch (e) {
       if (live.current) setError(failText(e));
     } finally {
@@ -239,11 +303,11 @@ export function OwnerShareRow({
         </p>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <RoleBadge role={share.role} />
-          <Badge variant={stateVariant(share)}>{word}</Badge>
-          {detail !== null && <span>{detail}</span>}
+          <Badge variant={on === 'ended' || vague ? 'muted' : stateVariant(share)}>{word}</Badge>
+          {detail !== null && detail !== '' && <span>{detail}</span>}
         </p>
         {why !== null && <p className="text-xs text-muted-foreground">{why}</p>}
-        {isHeld(share) && (
+        {held && (
           <p className="text-xs font-medium text-amber-800" data-testid="share-held">
             {heldOwnerText(share, port)}
           </p>
@@ -253,14 +317,15 @@ export function OwnerShareRow({
             {error}
           </p>
         )}
-        {isHeld(share) && (
-          <ContinueSharing shares={[share]} alias={alias ?? machineName(share)} className="mt-1" />
+        {held && <ContinueSharing shares={[share]} alias={machine} className="mt-1" />}
+        {again !== null && typeof again !== 'string' && (
+          <ContinueSharing shares={[share]} alias={machine} again={again} className="mt-1" />
         )}
       </div>
-      {(share.state === 'accepted' || items.length > 0) && (
+      {(review !== null || items.length > 0) && (
         <div className="flex shrink-0 items-center gap-1.5">
-          {share.state === 'accepted' && (
-            <Button size="sm" className="max-md:h-11" onClick={() => onReview(share)}>
+          {review !== null && (
+            <Button size="sm" className="max-md:h-11" onClick={() => onReview(review)}>
               <UserCheckIcon aria-hidden="true" />
               Review
             </Button>
@@ -296,6 +361,19 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
       <dd className="min-w-0">{children}</dd>
     </>
   );
+}
+
+const termsKey = (s: ShareItem): string =>
+  JSON.stringify([s.id, s.machine_id, s.resource, s.grantee_id, s.role, s.lifetime]);
+
+// The time, as often as the date on the screen changes: what is signed is the end shown.
+function useMinute(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
 }
 
 type ConfirmFail =
@@ -339,35 +417,64 @@ function riskFacts(s: ShareItem, now: number): string {
   return age === null ? unknown : `This account ${age}.`;
 }
 
+// An invitation that waits no more. That nothing was shared is the control plane's word, and under Lock
+// the machine may say otherwise.
+export function Gone({ machineId, shareId }: { machineId: string; shareId: string }) {
+  const { lock } = useLem();
+  const view = useLock();
+  const why = 'This invitation was cancelled, declined or has expired.';
+  if (!underLock(view, machineId)) return `${why} Nothing was shared.`;
+  const w = machineWord(lock, machineId, shareId);
+  return w !== null && w.sure && w.open
+    ? `${why} The machine still lets this guest in: stop it in your sharing list.`
+    : `${why} The machine hasn't confirmed that nothing was shared.`;
+}
+
 export function ConfirmPanel({
   share,
-  machine,
   signedIn = false,
   onDone,
   onBack,
   onClose,
 }: {
   share: ShareItem;
-  machine: MachineSummary | undefined;
   signedIn?: boolean;
   onDone: (s: ShareItem) => void;
   onBack?: () => void;
   onClose: () => void;
 }) {
-  const { api, cfg } = useLem();
+  const lem = useLem();
+  const { api, cfg, lock } = lem;
+  const view = useLock();
   const store = useSharingStore();
   const { owned } = useSharing();
+  const inv = useInventory();
+  // By the share itself: what is named is what is signed for.
+  const machine = inv.machine(share.machine_id);
   const live = useLive();
   const [busy, setBusy] = useState<'confirm' | 'decline' | null>(null);
+  const toast = useToast();
   const [fail, setFail] = useState<ConfirmFail | null>(null);
   const offline = machine !== undefined && !machine.online;
   const alias = machine?.alias ?? machineName(share);
   const granteeId = share.grantee_id;
-  const now = Date.now();
+  const now = useMinute();
+  const locked = underLock(view, share.machine_id);
+  // Under a lock that is over, or not read, no touch helps: the press asks, and says what stopped it.
+  const mustUnlock = locked && needsTouch(view, share.machine_id);
+  const until = shareEnd(share.role, share.lifetime, now);
+  // Under Lock the machine takes what this page signs, so a share swapped behind the panel is shown again
+  // before it counts. With Lock off the control plane's own check does this.
+  const shown = useRef(termsKey(share));
   const risky = riskyAcceptance(share, now);
   const app = isAppShare(share);
   const who = granteeName(share);
   const reconnect = app && engineHas('appSharing', machine?.engine_version);
+  // On a phone the end of the dialog is out of sight, and with it why nothing happened.
+  const failed = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (fail !== null) failed.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [fail]);
   const blocked =
     (fail?.kind === 'outdated' && !reconnect) || fail?.kind === 'limit' || fail?.kind === 'gone';
   const signInHint = !signedIn && fail?.kind !== 'gone';
@@ -375,14 +482,15 @@ export function ConfirmPanel({
   const confirm = async () => {
     // One confirm at a time: the CP refuses a second (conflict).
     if (granteeId === undefined || busy !== null) return;
+    if (locked && shown.current !== termsKey(share)) {
+      shown.current = termsKey(share);
+      setFail({ kind: 'changed' });
+      return;
+    }
     setBusy('confirm');
     setFail(null);
     try {
-      const done = await api.confirmShare(share.id, {
-        grantee_id: granteeId,
-        role: share.role,
-        lifetime: share.lifetime,
-      });
+      const done = await giveShare(lem, { share: { ...share, grantee_id: granteeId }, end: until });
       void store?.refresh('owned');
       if (live.current) onDone(done);
     } catch (e) {
@@ -422,7 +530,7 @@ export function ConfirmPanel({
           break;
         }
         default:
-          setFail({ kind: 'text', text: failText(e) });
+          setFail({ kind: 'text', text: shareTrouble(e, app) });
       }
     } finally {
       if (live.current) setBusy(null);
@@ -434,6 +542,12 @@ export function ConfirmPanel({
     setFail(null);
     try {
       await api.revokeShare(share.id);
+      if (underLock(lock.view, share.machine_id) && !(await machineEnded(lock, share.machine_id, share.id))) {
+        toast({ text: `Declined. ${NOT_ENDED}`, tone: 'warning' });
+        void store?.refresh('owned');
+        if (live.current) (onBack ?? onClose)();
+        return;
+      }
       await store?.refresh('owned');
       if (live.current) (onBack ?? onClose)();
     } catch (e) {
@@ -443,14 +557,19 @@ export function ConfirmPanel({
     }
   };
 
-  if (share.state !== 'accepted' || granteeId === undefined)
+  if (share.state !== 'accepted' || granteeId === undefined) {
+    const { on } = seen(share, lock);
     return (
       <>
         <DialogBody className="pb-5">
           <Alert>
-            {share.state === 'active'
-              ? 'Access is given.'
-              : 'This invitation was cancelled, declined or has expired. Nothing was shared.'}
+            {on === 'unconfirmed' || on === 'ended' || on === 'maybe' ? (
+              UNCONFIRMED
+            ) : share.state === 'active' ? (
+              'Access is given.'
+            ) : (
+              <Gone machineId={share.machine_id} shareId={share.id} />
+            )}
           </Alert>
         </DialogBody>
         <DialogFooter>
@@ -465,11 +584,14 @@ export function ConfirmPanel({
         </DialogFooter>
       </>
     );
+  }
 
   return (
     <>
-      <DialogBody>
+      {/* On a low screen the dialog scrolls as a whole: beside the buttons nothing is left of the body. */}
+      <DialogBody className="[@media(max-height:480px)]:shrink-0">
         <div className="flex flex-col gap-4" role="group" aria-label="Give access">
+          {mustUnlock && <UnlockCard bare machineId={share.machine_id} />}
           <p className="text-sm text-secondary-foreground" role="status">
             {share.email === undefined ? (
               'Anyone with the link could have accepted it. Give access only if this is the person you sent it to.'
@@ -524,9 +646,16 @@ export function ConfirmPanel({
               <Text value={alias} />
             </Fact>
             <Fact term="Until">
-              {dateText(now + share.lifetime * 1000)} ({durationText(share.lifetime)})
+              {locked
+                ? dateText(until)
+                : `${dateText(now + share.lifetime * 1000)} (${durationText(share.lifetime)})`}
             </Fact>
           </dl>
+          {locked && (
+            <p className="text-sm text-muted-foreground" data-testid="guest-line">
+              {GUEST_LINE}
+            </p>
+          )}
           {risky && (
             <Alert variant="warning" icon={WarningIcon} data-testid="confirm-risk">
               <p className="font-medium">Lem can&apos;t tell you who this is.</p>
@@ -541,19 +670,22 @@ export function ConfirmPanel({
               <Text value={alias} /> is offline. You can give access when it is back.
             </p>
           )}
-          {fail !== null && (
-            <ConfirmFailure
-              fail={fail}
-              machine={machine}
-              alias={alias}
-              cfg={cfg}
-              app={app}
-              onSettings={() => {
-                onClose();
-                openSharingSettings();
-              }}
-            />
-          )}
+          <div ref={failed} className="empty:hidden">
+            {fail !== null && (
+              <ConfirmFailure
+                fail={fail}
+                share={share}
+                machine={machine}
+                alias={alias}
+                cfg={cfg}
+                app={app}
+                onSettings={() => {
+                  onClose();
+                  openSharingSettings();
+                }}
+              />
+            )}
+          </div>
         </div>
       </DialogBody>
       {signInHint && (
@@ -590,7 +722,7 @@ export function ConfirmPanel({
             </Button>
             <Button
               variant={risky ? 'outline' : 'default'}
-              disabled={busy !== null || offline || blocked}
+              disabled={busy !== null || offline || blocked || mustUnlock}
               aria-describedby={
                 offline ? `offline-${share.id}` : signInHint ? `signin-${share.id}` : undefined
               }
@@ -615,6 +747,7 @@ export function ConfirmPanel({
 
 function ConfirmFailure({
   fail,
+  share,
   machine,
   alias,
   cfg,
@@ -622,6 +755,7 @@ function ConfirmFailure({
   onSettings,
 }: {
   fail: ConfirmFail;
+  share: ShareItem;
   machine: MachineSummary | undefined;
   alias: string;
   cfg: { installCommand: string | null };
@@ -632,7 +766,7 @@ function ConfirmFailure({
     case 'gone':
       return (
         <Alert variant="destructive">
-          This invitation was cancelled, declined or has expired. Nothing was shared.
+          <Gone machineId={share.machine_id} shareId={share.id} />
         </Alert>
       );
     case 'changed':

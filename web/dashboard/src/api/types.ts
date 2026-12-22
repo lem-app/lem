@@ -873,6 +873,12 @@ export type FrameOut =
       alt?: boolean;
     };
 
+export interface ShareGrantArgs {
+  grant_id: string;
+  grantee: { kind: 'user'; sub: string };
+  not_after: number;
+}
+
 export type OperationDoc =
   | {
       kind: 'terminal.create';
@@ -906,6 +912,19 @@ export type OperationDoc =
       args: { label: string };
     }
   | { kind: 'app.rename'; key: string; target: { kind: 'app'; id: string }; args: { label: string } }
+  // Only to a machine with Lock on, which takes a share from nobody but the owner's browser.
+  | {
+      kind: 'share.grant';
+      key: string;
+      target: { kind: 'terminal'; id: string };
+      args: ShareGrantArgs & { role: 'terminal.viewer' | 'terminal.typist'; display?: string };
+    }
+  | {
+      kind: 'share.grant';
+      key: string;
+      target: { kind: 'app'; id: string };
+      args: ShareGrantArgs & { role: 'app.user'; repin?: true };
+    }
   | {
       kind: 'machine.update';
       key: string;

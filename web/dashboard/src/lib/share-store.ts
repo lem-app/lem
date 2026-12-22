@@ -97,6 +97,8 @@ export class SharingStore {
       apps?: boolean;
       storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
       key?: string;
+      // Whether the owner may be told that someone has access. Without it, the control plane's word is taken.
+      access?: (s: ShareItem) => boolean;
     },
   ) {
     let seenAt = 0;
@@ -168,7 +170,14 @@ export class SharingStore {
           const before = this.snap[kind];
           // Where apps are not shared, an app share a control plane still lists gives no access:
           // not shown.
-          const shares = this.snap.apps ? r.shares : r.shares.filter((s) => !isAppShare(s));
+          const listed = this.snap.apps ? r.shares : r.shares.filter((s) => !isAppShare(s));
+          const access = this.seen.access ?? (() => true);
+          const shares =
+            kind === 'owned'
+              ? listed.map((s) =>
+                  s.joined_notice === true && !access(s) ? { ...s, joined_notice: false } : s,
+                )
+              : listed;
           this.set({
             state: 'on',
             [kind]: { state: 'ok', value: shares },
@@ -177,7 +186,8 @@ export class SharingStore {
               : { ownedFailed: false }),
           });
           if (before.state === 'ok')
-            for (const ev of sharingEvents(kind, before.value, shares)) for (const fn of this.events) fn(ev);
+            for (const ev of sharingEvents(kind, before.value, shares))
+              if (ev.kind !== 'joined' || access(ev.share)) for (const fn of this.events) fn(ev);
           return undefined;
         },
         (e: unknown): unknown => {

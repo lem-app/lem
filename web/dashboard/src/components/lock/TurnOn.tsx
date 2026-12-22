@@ -21,6 +21,7 @@ import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView } from '@/lock/keeper';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
+import { KeepShares, useKeepShares } from './KeepShares';
 import { Names } from './Names';
 import { passkeyName } from './passkey-name';
 import { isOn, lockRows, lockTitle, rowName, untold, UNTOLD, type LockRow } from './standing';
@@ -60,6 +61,9 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const view = useLock();
   const [step, setStep] = useState<Step>({ s: 'checking' });
   const { failed, run, stop } = useAttempt();
+  const keep = useKeepShares();
+  // Where shares end: nothing changes on a machine that did not answer.
+  const [ends, setEnds] = useState<readonly string[]>([]);
   const name = useRef(passkeyName(session.user));
   // A passkey is in the person's password manager, whatever came of it.
   const made = useRef(false);
@@ -87,6 +91,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         const ids = machines.map((m) => m.machine_id);
         const stands = (id: string) => lock.view.machines.get(id)?.stands ?? 'offline';
         const offline = new Set(ids.filter((id) => stands(id) === 'offline'));
+        if (live) setEnds(ids.filter((id) => !offline.has(id)));
         show({ s: 'ready', machines, offline });
       },
       (e: unknown) => show({ s: 'stopped', why: e instanceof LockStop ? e.message : SILENT }),
@@ -110,7 +115,10 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         signal.aborted ? again() : setStep({ s: 'created', again }),
       );
     }).then((out) => {
-      if ((typeof out === 'object' && out !== null) || signed(lock.view)) return setStep({ s: 'over' });
+      if ((typeof out === 'object' && out !== null) || signed(lock.view)) {
+        void keep.run(typeof out === 'object' && out !== null ? out.locked : []);
+        return setStep({ s: 'over' });
+      }
       if (out === 'locked') return setStep({ s: 'locked', made: made.current });
       setStep({ s: 'not-on', why: out === null ? null : OUTCOME_TEXT[out], made: made.current });
     });
@@ -119,6 +127,8 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   // How it ended is for the press to say and not for the closing: the touch may have been given already,
   // and a passkey that Lock now hangs on must not be called useless.
   const leave = () => {
+    // What became of the shares is said here and nowhere else.
+    if (keep.running) return;
     if (step.s !== 'created' && step.s !== 'using' && !(step.s === 'creating' && made.current))
       return close();
     stop();
@@ -195,6 +205,13 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         {step.s === 'using' && <Busy>Turning on Lock…</Busy>}
         {step.s === 'stopped' && <Alert variant="warning">{step.why}</Alert>}
         {ready !== null && <Machines machines={ready.machines} offline={ready.offline} />}
+        <fieldset
+          className="min-w-0"
+          disabled={step.s !== 'ready'}
+          hidden={step.s !== 'ready' && step.s !== 'creating' && step.s !== 'over'}
+        >
+          <KeepShares machineIds={ends} {...keep.props} />
+        </fieldset>
         {step.s === 'not-on' && step.made && <Made name={name.current} />}
         {(over || handing) && !untold(view) && (
           <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Machines">
@@ -206,7 +223,9 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
       </DialogBody>
       <DialogFooter>
         {over ? (
-          <Button onClick={close}>Done</Button>
+          <Button disabled={keep.running} onClick={close}>
+            Done
+          </Button>
         ) : handing ? null : (
           <Button variant="outline" onClick={leave}>
             {step.s === 'not-on' ? 'Close' : 'Cancel'}
