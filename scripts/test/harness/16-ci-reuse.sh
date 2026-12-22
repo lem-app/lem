@@ -151,6 +151,10 @@ secure "a push that changes scripts/" not-ci script_change
 # names the old path in previous_filename only.
 moved_out() { fx "repos/$CR_REPO/compare/$CR_B...$CR_SHA" '{"status":"ahead","files":[{"filename":"tools/x.sh","previous_filename":"scripts/x.sh","status":"renamed"}]}'; }
 secure "a push that moves a file out of scripts/" not-ci moved_out
+# 200 KB of paths after it: more than a pipe and one read of it hold, so a
+# reader that stops at the first match always breaks a pipe still being filled.
+long_list() { cr_files ahead .github/workflows/go.yml $(seq -f "web/$(printf 'x%.0s' $(seq 700))/%g.ts" 1 298); }
+secure "a push that changes .github/ and 298 files with long names" not-ci long_list
 # A group of two: the first pull request changed scripts/, the last (whose
 # merge is the commit) did not. The diff against the commit's first parent
 # would miss it; the push's diff from B holds it.
