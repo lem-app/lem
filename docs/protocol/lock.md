@@ -445,7 +445,8 @@ Any browser with a live pass starts the lock there, in two steps:
 1. It hands the chain over in a `lock_take` with `first` and `genesis`, and more of them for a long
    chain. The machine has Lock off, verifies what it is given from the lock ID up, and keeps it in
    memory, for 10 minutes from the last part. That is an offer and decides nothing: the machine reports
-   `off` and lets in whom it did. `refused` is `ended` for a lock that was turned off or taken off there.
+   `off` and lets in whom it did. `refused` is `ended` for a lock that was turned off there, by a
+   Change or by `lem lock off`.
 2. It sends `lock.start`, whose proof names the head of that chain. The machine checks the chain, then
    the pass and the proof against the state at that head with its clock, and writes all of it at once.
 

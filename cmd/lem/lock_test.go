@@ -217,7 +217,7 @@ func TestLockOffNeedsAPersonAtATerminal(t *testing.T) {
 func TestLockSaysWhatThereIs(t *testing.T) {
 	d := lockHome(t, true)
 	for _, args := range [][]string{{"lock"}, {"lock", "on"}, {"lock", "status", "now"}, {"lock", "off", "--yes"}} {
-		code, stderr := lemRun(nil, nil, args...)
+		code, stderr := lemRun(nil, io.Discard, args...)
 		if code != 2 || !strings.Contains(stderr, "lem lock status ") || !strings.Contains(stderr, "lem lock off ") {
 			t.Errorf("lem %s: exit %d\n%s", strings.Join(args, " "), code, stderr)
 		}

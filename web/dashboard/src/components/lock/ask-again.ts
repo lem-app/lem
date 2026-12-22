@@ -6,7 +6,7 @@ import { useLem } from '@/app-context';
 import { useInventory } from '@/lib/inventory';
 
 // Asks the machines when the page comes to the front, and every so many milliseconds while it is there:
-// the person runs lem unlock elsewhere, and nothing tells this page.
+// the person runs lem lock off elsewhere, and nothing tells this page.
 export function useAskAgain(on: boolean, every?: number): void {
   const { lock } = useLem();
   const { active } = useInventory();
