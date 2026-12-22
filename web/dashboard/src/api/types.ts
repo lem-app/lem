@@ -701,8 +701,8 @@ export interface TerminalTimings {
   opening?: Opening;
 }
 
-// What a phone's pane bar shows of the coding agent in its terminal.
-export type AgentLayout = 'agent' | 'terminal';
+// What the pane's bar shows of the coding agent in its terminal.
+export type AgentLayout = 'agent' | 'terminal' | 'both';
 export interface AgentBar {
   state: 'none' | 'idle' | 'busy' | 'waiting' | 'ended' | 'reconnecting';
   layout: AgentLayout;

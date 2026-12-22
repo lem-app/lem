@@ -6,10 +6,10 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, paneItem } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { SESSION, STORY, agent, delta, layoutButton, result, says, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
+import { SESSION, STORY, agent, agentBar, delta, layoutButton, result, says, state, terminal, tool, units, user, view, type Event, showBoth } from '../lib/agent.ts';
 
 test.beforeEach(() => agent.on());
 test.afterEach(() => agent.off());
@@ -19,6 +19,15 @@ const typed = async (t0: number) => (await hostLog('stdin')).filter((l) => l.at 
 const resizes = async (t0: number) => (await hostLog('resize')).filter((l) => l.at >= t0 && l['terminal'] === RES.termA.id);
 const FIND_KEY = process.platform === 'darwin' ? 'Meta+F' : 'Control+Shift+F';
 const scroller = (f: Frame) => f.locator('.lem-agent-scroll');
+
+// The frame with a bar of its own, as where there is no pane's: a press on it is one in the frame
+// and on neither the grid nor the conversation.
+const ownBar = (page: Page) =>
+  page.addInitScript(() => {
+    window.addEventListener('message', (e) => {
+      if ((e.data as { t?: string } | null)?.t === 'agent_bar') e.stopImmediatePropagation();
+    }, true);
+  });
 
 async function opened(page: Page): Promise<Frame> {
   const f = await terminal(page);
@@ -32,13 +41,14 @@ test('the switch is there with a session only, one press each way, and the termi
   const f = await terminal(page);
   await activateFrame(page, f);
   await expect.poll(async () => (await agent.opens(0)).length).toBeGreaterThan(0);
-  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(agentBar(f)).toBeHidden();
   const tb = Date.now();
   await agent.session();
   await agent.say(...STORY);
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
-  // The one row of the bar itself.
-  await expect.poll(async () => (await resizes(tb)).length).toBe(1);
+  await expect(agentBar(f)).toBeVisible();
+  // The pane's bar has the row it had: the terminal keeps its size.
+  await page.waitForTimeout(500); // wait-ok: no event marks a resize that was never sent
+  expect(await resizes(tb), 'a session that starts resized the terminal').toEqual([]);
   expect(await layout(f), 'the view was forced on the user').toBe('terminal');
   const syns = async () => (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === RES.termA.id).length;
   const before = await syns();
@@ -60,7 +70,7 @@ test('the switch is there with a session only, one press each way, and the termi
 
   // Beside each other the terminal has half the width, and the keys are where the press was.
   await page.setViewportSize({ width: 1600, height: 900 });
-  await layoutButton(f, 'Both').click();
+  await showBoth(f);
   await expect(view(f)).toBeVisible();
   await expect(f.locator('.xterm')).toBeVisible();
   await expect.poll(async () => (await termStats(f)).cols).toBeGreaterThan(40);
@@ -201,7 +211,7 @@ test('long messages are drawn a few at a time, as the view opens and as it is sc
   await agent.say(...Array.from({ length: 60 }, (_, i) => says(`m${i}`, `message ${i}\n\n${long}`)));
   const f = await terminal(page);
   await activateFrame(page, f);
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await expect(agentBar(f)).toBeVisible();
   // All that is ever drawn: what is too far is taken away again before a frame shows it.
   await f.evaluate(() => {
     const w = window as unknown as { drawn: number };
@@ -233,7 +243,7 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
   await agent.say(...story);
   const f = await terminal(page);
   await activateFrame(page, f);
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await expect(agentBar(f)).toBeVisible();
   const cdp = info.project.name === 'chromium' ? await page.context().newCDPSession(page) : null;
   // The frame is a process of its own: what slows it is asked of it.
   const own = cdp === null ? null : await page.context().newCDPSession(f).catch(() => cdp);
@@ -336,7 +346,7 @@ test('a stream lost goes on from where it was; a new epoch is taken whole', asyn
   // Switched off: nothing of it stays, and it is not asked for again.
   t0 = Date.now();
   await agent.break('not_found');
-  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(agentBar(f)).toBeHidden();
   await expect(f.locator('.xterm')).toBeVisible();
   expect(await f.locator('body').textContent()).not.toContain('five');
   expect(await agent.opens(t0)).toEqual([]);
@@ -351,7 +361,7 @@ test('switched off while the connection was away, nothing of the conversation st
   const t0 = Date.now();
   await agent.off();
   back();
-  await expect(f.locator('.lem-agent-bar')).toBeHidden({ timeout: 60_000 });
+  await expect(agentBar(f)).toBeHidden({ timeout: 60_000 });
   await expect(f.locator('.xterm')).toBeVisible();
   await expect(units(f)).toHaveCount(0);
   expect(await agent.opens(t0)).toEqual([]);
@@ -365,12 +375,12 @@ test('a session that ends is still there to read, and goes with the press to the
   await expect(f.locator('.lem-agent-status')).toHaveText('Ended');
   await expect(units(f).last()).toContainText('The login test passes');
   await layoutButton(f, 'Terminal').click();
-  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(agentBar(f)).toBeHidden();
   // Beneath the terminal the switch comes and goes with it.
   await agent.session();
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await expect(agentBar(f)).toBeVisible();
   await agent.session(null);
-  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(agentBar(f)).toBeHidden();
 });
 
 test('what only the terminal shows is answered there, and no key typed meanwhile lands in it', async ({ page }) => {
@@ -440,7 +450,7 @@ test('beside a terminal scrolled back, keys in the conversation stay there', asy
   await agent.session();
   await agent.say(...STORY);
   const f = await opened(page);
-  await layoutButton(f, 'Both').click();
+  await showBoth(f);
   // The terminal's history opens over a shell on tmux's alternate screen.
   await f.locator('.xterm').click();
   await page.keyboard.type('alt\r');
@@ -474,7 +484,7 @@ test('beside the terminal, a copy is of what was selected in the conversation', 
   await agent.session();
   await agent.say(says('w', 'conversation'));
   const f = await opened(page);
-  await layoutButton(f, 'Both').click();
+  await showBoth(f);
   await f.locator('.xterm').dblclick({ position: { x: 20, y: 8 } });
   await units(f).last().locator('.lem-md').dblclick({ position: { x: 20, y: 10 } });
   await f.evaluate(() => {
@@ -594,6 +604,7 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
     return f;
   },
   'asking, with the history scrolled back and pressed': async (page) => {
+    await ownBar(page);
     const f = await terminal(page);
     await activateFrame(page, f);
     await f.locator('.xterm').click();
@@ -618,7 +629,7 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
     await closeConnections(page);
     await expect.poll(() => layout(f), { timeout: 60_000 }).toBe('agent');
     await asking(f);
-    await paneHead(page, RES.termA).click({ position: { x: 60, y: 8 } });
+    await paneHead(page, RES.termA).click({ position: { x: 600, y: 8 } });
     await page.waitForTimeout(300);
     return f;
   },
@@ -626,7 +637,7 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
   'both, opened by a press': async (page) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     const f = await opened(page);
-    await layoutButton(f, 'Both').click();
+    await showBoth(f);
     return f;
   },
   'both, with a field of the conversation in use': async (page) => {
@@ -634,7 +645,7 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
     await agent.can('send');
     await agent.session();
     const f = await opened(page);
-    await layoutButton(f, 'Both').click();
+    await showBoth(f);
     await f.locator('.xterm').click();
     await f.locator('.lem-box-field').click();
     return f;
@@ -683,8 +694,7 @@ test('behind the conversation, Insert path types nothing and says so; an Enter h
   await agent.session();
   await agent.say(...STORY);
   const f = await opened(page);
-  await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Files' }).click();
+  await paneItem(page, RES.termA, 'Files');
   await menusSettled(page);
   const t0 = Date.now();
   await f.getByRole('button', { name: 'More: README.md', exact: true }).click();
@@ -702,6 +712,7 @@ test('behind the conversation, Insert path types nothing and says so; an Enter h
 });
 
 test('a program is told that the terminal lost the focus, though the keys are held by then', async ({ page }) => {
+  await ownBar(page);
   await agent.session();
   await agent.say(...STORY);
   const f = await opened(page);

@@ -44,7 +44,7 @@ export interface PaneModeEnv {
 // Past the focus guard's last re-take (RETAKE_AT, 160 ms).
 export const KEYS_CHECK_MS = 200;
 
-const dialogOpen = (): boolean => document.querySelector('dialog[open], [aria-modal="true"]') !== null;
+export const dialogOpen = (): boolean => document.querySelector('dialog[open], [aria-modal="true"]') !== null;
 
 export function usePaneMode(env: PaneModeEnv): PaneMode | null {
   const [mode, setMode] = useState<PaneMode | null>(null);
