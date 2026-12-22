@@ -799,17 +799,16 @@ test.describe('the passkeys', () => {
 
     await expect(button).toBeVisible({ timeout: 60_000 });
     const keys = other.page.keyboard;
+    // No Tab among them: it takes the focus out of the terminal's frame, so the button would get ready even
+    // on a page that leaves the keys there.
     await keys.type('cd fo');
     await keys.press('Enter');
     await keys.type('l');
     await keys.press('Enter');
     await keys.press('Space');
-    // Last: it may move the focus to the pane's name, which Enter would press.
-    await keys.press('Tab');
     await nothingPressed();
 
     await expect(button, 'ready with nothing pressed before').not.toHaveAttribute('aria-disabled', 'true');
-    await other.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await keys.press('Enter');
     await keys.press('Space');
     await nothingPressed();
