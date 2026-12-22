@@ -17,14 +17,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
-import { passkeys, type Standing } from '@/lock/keeper';
+import { passkeys } from '@/lock/keeper';
 import { Busy } from './AddPasskey';
 import { useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
-import { MachineNames, useActive, useLockRows } from './MachineNames';
+import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { ENDS_TEXT } from './RemovePasskey';
-
-const LETS_IN: ReadonlySet<Standing> = new Set(['behind', 'joining', 'fork', 'key', 'unknown']);
 
 type Accounts = 'ending' | 'ended' | 'failed';
 
@@ -57,11 +55,7 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
     await end();
   };
 
-  // Whatever has not signed that it took it may still let them in, and one that is silent has only said
-  // where it stood before.
-  const behind = useLockRows()
-    .filter((r) => LETS_IN.has(r.stands) || (r.stands === 'locked' && !view.machines.get(r.id)?.reached))
-    .map((r) => r.id);
+  const open = useNotTaken(true);
   const [title, text] = !signed
     ? [
         'Sign out other browsers?',
@@ -70,10 +64,18 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
     : view.lost === 'signOut'
       ? ['Other browsers not locked out', 'Another browser changed your passkeys first. Try again.']
       : view.pending === 'signOut'
-        ? ['Waiting for a machine', 'Other browsers can open your machines until each has taken the change.']
-        : behind.length > 0
-          ? ['Not everywhere yet', 'Some machines have not taken the change.']
-          : ['Other browsers locked out', 'They need a sign-in and a passkey from now on.'];
+        ? [
+            'Not taken by any machine yet',
+            'Other browsers can open each machine until it has taken the change.',
+          ]
+        : open.length > 0
+          ? ['Not everywhere yet', 'Some machines are not locked, or have not taken the change.']
+          : [
+              'Other browsers locked out',
+              accounts === 'ended'
+                ? 'They need a sign-in and a passkey from now on.'
+                : 'They need a passkey from now on.',
+            ];
   return (
     <Dialog open role={signed ? 'dialog' : 'alertdialog'} onOpenChange={(o) => !o && close()}>
       <DialogHeader>
@@ -81,9 +83,9 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
         <DialogDescription role="status">{text}</DialogDescription>
       </DialogHeader>
       <DialogBody className="gap-4">
-        {signed && view.lost !== 'signOut' && view.pending === null && behind.length > 0 && (
+        {signed && view.lost !== 'signOut' && open.length > 0 && (
           <p className="text-sm">
-            They may still open <MachineNames ids={behind} />.
+            They may still open <MachineNames ids={open} />.
           </p>
         )}
         <KeepShares machineIds={ids} {...keep.props} />

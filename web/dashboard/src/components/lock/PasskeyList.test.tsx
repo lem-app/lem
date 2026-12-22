@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Create, LockView, PasskeyView } from '@/lock/keeper';
 import { dismissed, FakeAuthenticator, fakeLock, type FakeLock } from '@/test-lock';
@@ -22,6 +22,15 @@ const key = (n: number, over: Partial<PasskeyView> = {}): PasskeyView => ({
   ...over,
 });
 const OPEN: Partial<LockView> = { state: 'open', checked: true, ...known({ m_a: at('locked') }) };
+
+// Pressed as it comes on screen.
+async function early(name: string): Promise<void> {
+  await act(async () => {
+    fireEvent.pointerDown(button(name));
+    fireEvent.click(button(name), { detail: 1 });
+  });
+  await flush();
+}
 
 beforeEach(armedPage);
 afterEach(() => {
@@ -72,9 +81,17 @@ describe('the passkeys of the lock', () => {
   });
 
   it('removed only by a machine that says so, and still named where one would let it in', async () => {
-    const lock = await draw({ passkeys: [key(1), key(2, { state: 'removing' })] });
-    expect(rows()[1]?.textContent).toContain('Not removed yet');
-    act(() => lock.show({ passkeys: [key(1), key(2, { state: 'removed', acceptedBy: ['m_b'] })] }));
+    const both = known({ m_a: at('locked'), m_b: at('locked') });
+    const lock = await draw({
+      ...both,
+      pending: 'remove',
+      passkeys: [key(1), key(2, { state: 'removing' })],
+    });
+    // Online and not asked yet, or away: named, and nothing is said to be waited for.
+    expect(rows()[1]?.textContent).toContain('Not removed yet: still to be taken by alpha and beta');
+    act(() =>
+      lock.show({ pending: null, passkeys: [key(1), key(2, { state: 'removed', acceptedBy: ['m_b'] })] }),
+    );
     expect(rows()[1]?.textContent).toContain('Removed, and still opens beta');
   });
 
@@ -119,8 +136,29 @@ describe('removing one', () => {
     act(() =>
       lock.show({ pending: null, passkeys: [key(1, { state: 'removed', acceptedBy: ['m_b'] }), key(2)] }),
     );
-    expect(screen.getByRole('heading', { name: 'Passkey removed' })).toBeTruthy();
-    expect(screen.getByText(/^It still opens/).textContent).toBe('It still opens beta.');
+    expect(screen.getByRole('heading', { name: 'Not removed everywhere yet' })).toBeTruthy();
+    expect(screen.getByText(/^It may still open/).textContent).toBe('It may still open beta.');
+  });
+
+  it.each(['key', 'unknown', 'fork', 'joining', 'other', 'behind'] as const)(
+    'a machine that is %s may still take it: named, and not called removed',
+    async (stands) => {
+      const lock = await draw({ ...two, ...known({ m_a: at('locked'), m_b: at('locked') }) });
+      await openRemove();
+      await press('Remove passkey');
+      act(() => lock.show({ passkeys: [key(2)], ...known({ m_a: at('locked'), m_b: at(stands) }) }));
+      expect(screen.getByRole('heading', { name: 'Not removed everywhere yet' })).toBeTruthy();
+      expect(screen.getByText(/^It may still open/).textContent).toBe('It may still open beta.');
+      act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked') })));
+      expect(screen.getByRole('heading', { name: 'Passkey removed' })).toBeTruthy();
+    },
+  );
+
+  it('a press before the button is armed signs nothing', async () => {
+    const lock = await draw(two);
+    await openRemove();
+    await early('Remove passkey');
+    expect(count(lock, 'change')).toBe(0);
   });
 
   it('a Change that another browser overtook is not called removed', async () => {
@@ -164,7 +202,7 @@ describe('adding one', () => {
     });
   });
 
-  async function openAdd(view: Partial<LockView> = {}, answer: 'locked' | 'silent' = 'locked') {
+  async function openAdd(view: Partial<LockView> = {}, answer: 'locked' | 'silent' | 'none' = 'locked') {
     const lock = fakeLock();
     lock.newPasskey = () => options;
     lock.answer('look', async () => answer);
@@ -185,7 +223,8 @@ describe('adding one', () => {
     await flush();
     expect(lock.calls.at(-1)?.args[0]).toMatchObject({ add: { credentialId: phone.credentialId } });
     // Signed is not taken.
-    expect(screen.getByRole('heading', { name: 'Waiting for a machine' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Passkey not added yet' })).toBeTruthy();
+    expect(screen.getByText(/^Still to be taken by/).textContent).toBe('Still to be taken by alpha.');
     act(() => lock.show({ pending: null, passkeys: [key(1), key(2, { credentialId: phone.credentialId })] }));
     expect(screen.getByRole('heading', { name: 'Passkey added' })).toBeTruthy();
     cleanup();
@@ -226,6 +265,14 @@ describe('adding one', () => {
     expect(signals).not.toHaveBeenCalled();
   });
 
+  it('a press before the button is armed makes nothing', async () => {
+    const made = vi.fn(phone.create);
+    create = made;
+    await openAdd();
+    await early('Create passkey');
+    expect(made).not.toHaveBeenCalled();
+  });
+
   it('the dialog closed at the first touch: nothing is signed', async () => {
     const lock = await openAdd();
     create = async () => {
@@ -247,10 +294,16 @@ describe('adding one', () => {
     expect(screen.getByRole('alert').textContent).toBe(ADD_TEXT.here);
   });
 
-  it('no machine answers, or there are eight: no passkey is offered', async () => {
-    await openAdd({}, 'silent');
-    expect(screen.queryByRole('button', { name: 'Create passkey' })).toBeNull();
-    cleanup();
+  it.each(['silent', 'none'] as const)(
+    'no machine vouches for the list (%s): no passkey is offered',
+    async (found) => {
+      await openAdd({}, found);
+      expect(screen.queryByRole('button', { name: 'Create passkey' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    },
+  );
+
+  it('there are eight: no passkey is offered', async () => {
     await openAdd({ passkeys: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => key(n)) });
     expect(screen.getByText(ADD_TEXT.full)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Create passkey' })).toBeNull();

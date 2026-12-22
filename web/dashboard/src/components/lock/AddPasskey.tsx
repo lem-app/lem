@@ -22,7 +22,7 @@ import { passkeys } from '@/lock/keeper';
 import { createdPasskey } from '@/lock/passkey';
 import type { Passkey } from '@/lock/statements';
 import { OUTCOME_TEXT, useAttempt } from './attempt';
-import { useActive } from './MachineNames';
+import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { passkeyName } from './passkey-name';
 
 const MOST = 8;
@@ -81,7 +81,8 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
     if (lock.view.pending !== null) return show({ s: 'stopped', why: OUTCOME_TEXT.pending });
     lock.look(machines.current).then(
       (found) => {
-        if (found === 'silent') return show({ s: 'stopped', why: OUTCOME_TEXT['no-machine'] });
+        // Only a machine that answered just now says that the list is not old.
+        if (found !== 'locked') return show({ s: 'stopped', why: OUTCOME_TEXT['no-machine'] });
         const n = lock.view.passkeys.filter((p) => p.state === 'in').length;
         show(n >= MOST ? { s: 'stopped', why: ADD_TEXT.full } : { s: 'ready' });
       },
@@ -211,18 +212,26 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
 
 const SIGNED = {
   in: ['Passkey added', 'It opens your machines from now on.'],
-  waiting: ['Waiting for a machine', 'The new passkey counts once one of your machines has taken it.'],
+  waiting: ['Passkey not added yet', 'It counts once one of your machines has taken it.'],
   lost: ['Passkey not added', ADD_TEXT.lost],
 } as const;
 
 function Signed({ is, close }: { is: keyof typeof SIGNED; close: () => void }) {
   const [title, text] = SIGNED[is];
+  const notTaken = useNotTaken();
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription role="status">{text}</DialogDescription>
       </DialogHeader>
+      {is === 'waiting' && notTaken.length > 0 && (
+        <DialogBody>
+          <p className="text-sm">
+            Still to be taken by <MachineNames ids={notTaken} />.
+          </p>
+        </DialogBody>
+      )}
       <DialogFooter>
         <Button onClick={close}>Done</Button>
       </DialogFooter>

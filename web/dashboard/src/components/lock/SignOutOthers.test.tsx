@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LockView, Outcome } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
 import { ALPHA, armedPage, at, BETA, button, flush, known, press } from '@/test-lock-screens';
 import { list, renderSignedIn } from '@/test-utils';
 import { SignOutOthersDialog } from './SignOutOthers';
+
+// Pressed as it comes on screen.
+async function early(name: string): Promise<void> {
+  await act(async () => {
+    fireEvent.pointerDown(button(name));
+    fireEvent.click(button(name), { detail: 1 });
+  });
+  await flush();
+}
 
 beforeEach(armedPage);
 afterEach(() => {
@@ -61,7 +70,8 @@ it('a machine that has not taken it is named, not called locked out', async () =
   const { lock } = await open('done', { pending: 'signOut' });
   await press('Sign out others');
   await flush();
-  expect(title()).toBe('Waiting for a machine');
+  expect(title()).toBe('Not taken by any machine yet');
+  expect(screen.getByText(/^They may still open/).textContent).toBe('They may still open alpha and beta.');
   act(() => lock.show({ pending: null, ...known({ m_a: at('locked'), m_b: at('behind') }) }));
   expect(title()).toBe('Not everywhere yet');
   expect(screen.getByText(/^They may still open/).textContent).toBe('They may still open beta.');
@@ -70,6 +80,24 @@ it('a machine that has not taken it is named, not called locked out', async () =
   expect(title()).toBe('Not everywhere yet');
   act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked') })));
   expect(title()).toBe('Other browsers locked out');
+});
+
+it.each(['never', 'unlocked', 'other', 'fork', 'joining', 'key', 'unknown', 'unwritable'] as const)(
+  'a machine that is %s: the others are not locked out of it',
+  async (stands) => {
+    const { lock } = await open('done');
+    await press('Sign out others');
+    await flush();
+    act(() => lock.show(known({ m_a: at('locked'), m_b: at(stands) })));
+    expect(title()).toBe('Not everywhere yet');
+    expect(screen.getByText(/^They may still open/).textContent).toBe('They may still open beta.');
+  },
+);
+
+it('a press before the button is armed signs nothing', async () => {
+  const { order } = await open('done');
+  await early('Sign out others');
+  expect(order).toEqual([]);
 });
 
 it('overtaken by another browser: it says nobody was locked out', async () => {
@@ -87,6 +115,8 @@ it('the control plane fails its part: said, and tried again without another touc
   await press('Sign out others');
   await flush();
   expect(screen.getByRole('alert').textContent).toMatch(/still signed in/);
+  expect(document.body.textContent).toContain('They need a passkey from now on.');
+  expect(document.body.textContent).not.toMatch(/need a sign-in/);
   fail = false;
   await act(async () => button('Try again').click());
   await flush();

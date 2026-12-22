@@ -9,6 +9,7 @@ import {
   STOP_TEXT,
   type LockView,
   type MachineView,
+  type PasskeyView,
   type Standing,
 } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
@@ -34,6 +35,16 @@ const row = (name: string) => {
   return li;
 };
 
+const takenBy = (...acceptedBy: string[]): PasskeyView => ({
+  credentialId: new Uint8Array(16),
+  algorithm: -7,
+  publicKey: new Uint8Array(91),
+  addedAt: 1,
+  aaguid: new Uint8Array(16),
+  syncable: true,
+  state: 'removed',
+  acceptedBy,
+});
 const ALL = Object.keys(STANDING_TEXT) as Standing[];
 
 describe('machines and Lock', () => {
@@ -50,25 +61,41 @@ describe('machines and Lock', () => {
     expect(within(li).queryAllByRole('button').length).toBeLessThanOrEqual(1);
   });
 
-  it('an old word is dated, and one that is off can be locked only once it is there', async () => {
+  it('a silent machine leads with its silence, its last word comes after with its age, and one that is off can be locked only once it is there', async () => {
     const old = Math.floor(Date.now() / 1000) - 7200;
     await draw({ m_a: { ...at('locked', false), at: old }, m_b: at('never', false) });
-    expect(row('alpha').textContent).toContain('Locked, checked 2 h ago');
+    expect(row('alpha').textContent).toContain('No answer yet. Last known: locked, 2 h ago');
+    expect(row('alpha').textContent).not.toContain('Locked');
     expect(row('beta').textContent).toContain('once it is online');
     expect(within(row('beta')).queryByRole('button')).toBeNull();
   });
 
   it('left off the list by the control plane, or called removed, a machine stays in sight', async () => {
     const behind = { ...at('behind'), acceptsRemoved: true };
-    await draw({ m_a: at('locked'), m_b: behind, m_hidden: behind }, {}, [
-      machine('m_a', 'alpha'),
-      machine('m_b', 'beta', { status: 'revoked' }),
-    ]);
+    await draw(
+      { m_a: at('locked'), m_b: behind, m_hidden: behind },
+      { passkeys: [takenBy('m_b', 'm_hidden')] },
+      [machine('m_a', 'alpha'), machine('m_b', 'beta', { status: 'revoked' })],
+    );
     for (const name of ['beta', 'Not in your list (hidden)']) {
       expect(row(name).textContent).toContain('Still takes a passkey you removed.');
       expect(within(row(name)).queryByRole('button')).toBeNull();
     }
-    expect(actionOf(fakeLock({ state: 'open' }).view, at('locked'), false)).toBe('forget');
+    const { view } = fakeLock({ state: 'open', ...known({ m_x: at('locked') }) });
+    expect(actionOf(view, 'm_x', false)).toBe('forget');
+  });
+
+  it('one still under a lock that was turned off is locked anew, not said to take a passkey of this one', async () => {
+    await draw({ m_a: { ...at('behind'), acceptsRemoved: true } });
+    expect(row('alpha').textContent).toContain('Still under a lock you turned off.');
+    expect(button('Lock alpha')).toBeTruthy();
+  });
+
+  it('one that answers under another key is not verified, never silent or dated', async () => {
+    await draw({ m_a: at('key', false) });
+    expect(row('alpha').textContent).toContain('Not verified');
+    expect(row('alpha').textContent).not.toMatch(/No answer|Last known/);
+    expect(button('Verify alpha')).toBeTruthy();
   });
 
   it('Lock locks it; a refusal is said in the row', async () => {
@@ -93,8 +120,8 @@ describe('verifying a machine', () => {
     const lock = await draw({ m_a: at('key') });
     lock.answer('trust', answer);
     await act(async () => button('Verify alpha').click());
-    fireEvent.change(screen.getByLabelText('Code'), { target: { value: ' abcd efgh ' } });
-    await act(async () => void fireEvent.submit(screen.getByLabelText('Code')));
+    fireEvent.change(screen.getByLabelText('Machine key'), { target: { value: ' abcd efgh ' } });
+    await act(async () => void fireEvent.submit(screen.getByLabelText('Machine key')));
     await flush();
     return lock;
   }

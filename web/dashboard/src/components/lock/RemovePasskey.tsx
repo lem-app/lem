@@ -20,7 +20,7 @@ import { passkeyCode } from '@/lock/name';
 import { Busy } from './AddPasskey';
 import { useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
-import { MachineNames, useActive } from './MachineNames';
+import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { addedOn, keeperName } from './passkey-kind';
 
 // What a Change that cuts others off does besides, in every dialog that makes one.
@@ -56,14 +56,18 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
   };
 
   const now = view.passkeys.find((p) => same(p.credentialId, passkey.credentialId));
-  const still = now?.state === 'removed' ? now.acceptedBy : [];
+  const notTaken = useNotTaken();
+  const still = [...new Set([...(now?.acceptedBy ?? []), ...notTaken])];
+  const gone = now === undefined || now.state === 'removed';
   const [title, text] = !signed
     ? [`Remove ${keeperName(passkey)}?`, `It no longer opens your machines. ${ENDS_TEXT}`]
     : view.lost === 'remove'
       ? ['Passkey not removed', 'Another browser changed your passkeys first. Try again.']
-      : now === undefined || now.state === 'removed'
-        ? ['Passkey removed', 'You can now delete it from your password manager.']
-        : ['Not removed yet', 'It still opens your machines until one of them has taken the change.'];
+      : gone
+        ? still.length > 0
+          ? ['Not removed everywhere yet', 'Some machines have not taken the change.']
+          : ['Passkey removed', 'You can now delete it from your password manager.']
+        : ['Not removed yet', 'It still opens each machine until that machine has taken the change.'];
   return (
     <Dialog open role={signed ? 'dialog' : 'alertdialog'} onOpenChange={(o) => !o && close()}>
       <DialogHeader>
@@ -85,9 +89,9 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
             </div>
           </dl>
         )}
-        {still.length > 0 && (
+        {signed && view.lost !== 'remove' && still.length > 0 && (
           <p className="text-sm">
-            It still opens <MachineNames ids={still} />.
+            It may still open <MachineNames ids={still} />.
           </p>
         )}
         <KeepShares machineIds={ids} {...keep.props} />

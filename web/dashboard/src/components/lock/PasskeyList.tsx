@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import type { PasskeyView } from '@/lock/keeper';
 import { AddPasskeyDialog } from './AddPasskey';
-import { MachineNames } from './MachineNames';
+import { MachineNames, useNotTaken } from './MachineNames';
 import { addedOn, keeperName } from './passkey-kind';
 import { RemovePasskeyDialog } from './RemovePasskey';
 
@@ -89,14 +89,23 @@ function Row({ passkey: p, onRemove }: { passkey: PasskeyView; onRemove: (() => 
 }
 
 function Meta({ passkey: p }: { passkey: PasskeyView }) {
+  const notTaken = useNotTaken();
   switch (p.state) {
     case 'in':
       // Whether it did sync is nothing the browser tells.
       return `${p.syncable ? 'Can sync' : 'On one device'} · added ${addedOn(p)}`;
     case 'adding':
-      return 'Not added yet: waiting for one of your machines';
     case 'removing':
-      return 'Not removed yet: waiting for one of your machines';
+      return (
+        <>
+          {p.state === 'adding' ? 'Not added yet' : 'Not removed yet'}
+          {notTaken.length > 0 && (
+            <>
+              : still to be taken by <MachineNames ids={notTaken} />
+            </>
+          )}
+        </>
+      );
     case 'removed':
       return p.acceptedBy.length === 0 ? (
         'Removed'

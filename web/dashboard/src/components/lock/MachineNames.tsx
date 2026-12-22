@@ -6,6 +6,7 @@ import type { MachineSummary } from '@/api/types';
 import { useLock } from '@/app-context';
 import { Text } from '@/components/sharing/bits';
 import { useInventory } from '@/lib/inventory';
+import type { Standing } from '@/lock/keeper';
 import { lockRows, type LockRow } from './standing';
 
 const NONE: readonly MachineSummary[] = [];
@@ -26,6 +27,34 @@ export function useLockRows(): LockRow[] {
   const view = useLock();
   const listed = useListed();
   return useMemo(() => lockRows(view, listed), [view, listed]);
+}
+
+// Machines that may go on as if a Change that cuts others off had not been made: whatever has not signed
+// that it took it. One that is silent has only said where it stood before, and one that answers under
+// another key has said nothing.
+const NOT_TAKEN: ReadonlySet<Standing> = new Set([
+  'behind',
+  'joining',
+  'fork',
+  'other',
+  'unwritable',
+  'key',
+  'unknown',
+]);
+// These ask for no passkey at all: a Change is nothing to them.
+const NOT_LOCKED: ReadonlySet<Standing> = new Set(['never', 'unlocked']);
+
+export function useNotTaken(orNotLocked = false): string[] {
+  const { machines, pending } = useLock();
+  return useLockRows()
+    .filter(
+      (r) =>
+        NOT_TAKEN.has(r.stands) ||
+        (orNotLocked && NOT_LOCKED.has(r.stands)) ||
+        // While a Change is pending no machine has shown that it took it.
+        (r.stands === 'locked' && (pending !== null || machines.get(r.id)?.reached !== true)),
+    )
+    .map((r) => r.id);
 }
 
 export function MachineNames({ ids }: { ids: readonly string[] }) {

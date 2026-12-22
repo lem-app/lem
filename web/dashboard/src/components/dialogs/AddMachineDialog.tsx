@@ -245,7 +245,8 @@ export function NewLocked({ machineId }: { machineId: string }) {
   const [slow, setSlow] = useState(false);
   const on = view.state !== 'off';
   const m = view.machines.get(machineId);
-  const answered = m?.reached === true && m.stands !== 'unknown';
+  // One that answers under another key counts as not reached.
+  const answered = m !== undefined && (m.stands === 'key' || (m.reached && m.stands !== 'unknown'));
   useEffect(() => {
     if (!on || answered) return;
     // It has yet to start and connect: one question now would find nobody, and no other would follow.

@@ -26,15 +26,34 @@ import { useListed, useLockRows } from './MachineNames';
 import type { LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
 
+// What it signed earlier is no word on now, so it never comes first. One that answers under another key
+// did answer.
+function statusOf(m: MachineView | undefined): string {
+  if (m === undefined) return STANDING_TEXT.unknown;
+  const words = STANDING_TEXT[m.stands];
+  if (m.reached || m.stands === 'key' || m.at === null) return words;
+  return `No answer yet. Last known: ${words.charAt(0).toLowerCase()}${words.slice(1)}, ${since(m.at * 1000)}`;
+}
+
 type Act = 'lock' | 'verify' | 'unlock' | 'forget';
 const LABEL: Record<Act, string> = { lock: 'Lock', verify: 'Verify', unlock: 'Unlock', forget: 'Forget' };
 
+// It was away while a lock was turned off, and has the present one not yet: what it would still take is
+// no passkey of this one.
+const inOldLock = (view: LockView, id: string): boolean =>
+  view.machines.get(id)?.acceptsRemoved === true &&
+  view.pending === null &&
+  !view.passkeys.some((p) => p.acceptedBy.includes(id));
+
 // At most one, and none that could not work now.
-export function actionOf(view: LockView, m: MachineView | undefined, listed: boolean): Act | null {
+export function actionOf(view: LockView, id: string, listed: boolean): Act | null {
+  const m = view.machines.get(id);
   // Gone from the account, or left off the list by a control plane that lies: while it would still take
   // a removed passkey it stays in sight.
   if (!listed) return m?.acceptsRemoved === true ? null : 'forget';
   switch (m?.stands) {
+    case 'behind':
+      return view.state === 'open' && m.reached && inOldLock(view, id) ? 'lock' : null;
     case 'never':
       return view.state === 'open' && m.reached ? 'lock' : null;
     case 'key':
@@ -47,7 +66,9 @@ export function actionOf(view: LockView, m: MachineView | undefined, listed: boo
 }
 
 // What the person can do away from this row. Only where it applies.
-export function noteOf(view: LockView, m: MachineView | undefined): string | null {
+export function noteOf(view: LockView, id: string): string | null {
+  const m = view.machines.get(id);
+  if (inOldLock(view, id)) return 'Still under a lock you turned off.';
   if (m?.acceptsRemoved === true) return 'Still takes a passkey you removed.';
   switch (m?.stands) {
     case 'never':
@@ -118,10 +139,8 @@ function Row({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const m = view.machines.get(row.id);
-  const act = actionOf(view, m, listed);
-  const note = noteOf(view, m);
-  // What it signed earlier is no word on now.
-  const stale = m !== undefined && !m.reached && m.at !== null ? `, checked ${since(m.at * 1000)}` : '';
+  const act = actionOf(view, row.id, listed);
+  const note = noteOf(view, row.id);
   const go = () => {
     if (act === 'verify' || act === 'unlock') return open({ act, row });
     setBusy(true);
@@ -140,10 +159,7 @@ function Row({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Text value={row.name} className="font-medium" />
-        <span className="text-xs text-muted-foreground">
-          {STANDING_TEXT[row.stands]}
-          {stale}
-        </span>
+        <span className="text-xs text-muted-foreground">{statusOf(m)}</span>
         {note !== null && <span className="text-xs text-muted-foreground">{note}</span>}
         {failed !== null && (
           <span role="alert" className="text-xs text-red-700">
@@ -206,12 +222,12 @@ function VerifyDialog({ row, close }: { row: LockRow; close: () => void }) {
           <DialogTitle>
             Verify <Text value={row.name} />
           </DialogTitle>
-          <DialogDescription>Run this on the machine, then enter the code it prints.</DialogDescription>
+          <DialogDescription>Run this on the machine, then enter its machine key.</DialogDescription>
         </DialogHeader>
         <DialogBody className="gap-4">
           <CommandBox command="lem lock status" />
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor={id}>Code</Label>
+            <Label htmlFor={id}>Machine key</Label>
             <Input
               id={id}
               value={code}
