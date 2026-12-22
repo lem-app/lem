@@ -13,8 +13,6 @@ export interface LockRow {
   // The control plane's word, cleaned: a text node only.
   name: string;
   stands: Standing;
-  // It signed that Lock is off, now or before it went offline.
-  off: boolean;
 }
 
 export const rowName = (m: Pick<MachineSummary, 'alias'>): string => plain(m.alias, 64) || 'Unnamed machine';
@@ -22,7 +20,7 @@ export const rowName = (m: Pick<MachineSummary, 'alias'>): string => plain(m.ali
 export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly MachineSummary[]): LockRow[] {
   const row = (id: string, name: string): LockRow => {
     const m = view.machines.get(id);
-    return { id, name, stands: m?.stands ?? 'offline', off: m?.off ?? false };
+    return { id, name, stands: m?.stands ?? 'offline' };
   };
   const listed = machines.filter((m) => m.status === 'active' || view.machines.has(m.machine_id));
   const ids = new Set(listed.map((m) => m.machine_id));
@@ -39,8 +37,9 @@ export const untold = (v: Pick<LockView, 'kept'>): boolean => v.kept === 'loadin
 export const UNTOLD = 'Lock could not be checked';
 
 export const isOn = (r: LockRow) => r.stands === 'locked';
-// One too old for Lock has signed nothing, and has no lock to turn off.
-export const isOff = (r: LockRow) => r.off || r.stands === 'unlocked';
+// An "off" from before a machine went offline does not count: another browser may have locked it since,
+// and the passkeys that open it would then be called ones to delete.
+export const isOff = (r: LockRow) => r.stands === 'unlocked';
 
 function counted(rows: readonly LockRow[], is: (r: LockRow) => boolean, all: string, some: string): string {
   const n = rows.filter(is).length;
