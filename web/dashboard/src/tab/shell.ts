@@ -12,6 +12,8 @@ import { SCHEMA } from '@/api/wire';
 import { marksOthers, typistFact, type TypistFact } from '@/lib/agent-others';
 import { PresenceStore } from '@/lib/presence-store';
 import { guestMachine, plain } from '@/lib/sharing';
+import { STOP_TEXT } from '@/lock/stop';
+import { tabLock } from '@/lock/tab';
 import { ResourceConnection } from '@/runtime/connection';
 import { FrameHost } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
@@ -26,7 +28,7 @@ import { clearApp, clearOwed, clearPaid, endClears } from './clear';
 import type { TabConfig } from './config';
 import { land, startOpen } from './open';
 import { TabSession, type End, type Locks } from './session';
-import type { TabStore } from './store';
+import type { Held, TabStore } from './store';
 
 export type Kind = 'terminal' | 'app';
 
@@ -68,6 +70,7 @@ export const FAILED_TEXT = {
   unavailable: "This tab isn't available right now. It tries again by itself.",
   stillUnavailable: "This tab still isn't available. It keeps trying, or you can open it again.",
   stuck: 'Lem could not open this in its own tab.',
+  storage: STOP_TEXT.storage,
 } as const;
 
 export const RECOVER_MS = 5_000;
@@ -145,6 +148,10 @@ export async function frameOriginFor(
   }
   if (core !== cfg.core || prefix !== (me.kind === 'app' ? 'a' : 'r')) return null;
   return labelOrigin(prefix, core, cfg.suffix, cfg.port);
+}
+
+function namesSame({ handover: h }: Held, me: TabMeResponse): boolean {
+  return h.machineId === me.machine_id && h.resource === me.resource && h.accountId === me.user_id;
 }
 
 // A guest's tab takes none, whatever an answer holds.
@@ -307,11 +314,12 @@ export class TabShell {
     try {
       await this.payClear();
       const l = this.d.landing;
-      if (l.kind === 'start') return await this.open(null, l.w);
+      if (l.kind === 'start') return await this.open(null, l.w, l.lock === undefined ? {} : { lock: l.lock });
       if (l.kind === 'land') {
         const r = await land(
           {
             origin: this.d.cfg.origin,
+            core: this.d.cfg.core,
             api: this.d.api,
             store: this.d.store,
             locks: this.d.locks,
@@ -320,6 +328,7 @@ export class TabShell {
           },
           l.i,
           l.c,
+          l.lock,
         );
         if (r.state !== 'live') return this.set({ s: 'used' });
         this.path = r.path;
@@ -343,7 +352,12 @@ export class TabShell {
     }
   }
 
-  async open(path: string | null = null, w: string | null = null): Promise<void> {
+  // refused: the machine turned this tab away for a lock.
+  async open(
+    path: string | null = null,
+    w: string | null = null,
+    more: { lock?: { r: string | null }; refused?: true } = {},
+  ): Promise<void> {
     if (this.recoverTimer !== null) clearTimeout(this.recoverTimer);
     this.recoverTimer = null;
     this.set({ s: 'busy' });
@@ -353,6 +367,7 @@ export class TabShell {
       path,
       w,
       now: this.now(),
+      ...more,
     });
     const stuck = () => this.set({ s: 'failed', text: FAILED_TEXT.stuck, openAgain: true });
     if (this.d.bounce === undefined) this.d.go(url);
@@ -370,6 +385,14 @@ export class TabShell {
     const me = await this.session.me();
     const origin = await frameOriginFor(this.d.cfg, me);
     if (origin === null) return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });
+    let held: Held | null;
+    try {
+      held = await this.d.store.held();
+    } catch {
+      // It may hold a key that the machine named here does not have.
+      return this.set({ s: 'failed', text: FAILED_TEXT.storage });
+    }
+    if (held !== null && !namesSame(held, me)) return this.set({ s: 'failed', text: FAILED_TEXT.mismatch });
     // The kind only once this host is me's: a kind that disagrees with the host would be carried to
     // every later key.
     const cur = await this.d.store.current();
@@ -394,7 +417,7 @@ export class TabShell {
     this.path = null;
     this.restore = false;
     if (this.session.ended !== null) return;
-    this.mount(me, origin, path);
+    this.mount(me, origin, path, held);
   }
 
   choose(open: boolean): void {
@@ -404,7 +427,7 @@ export class TabShell {
     fn?.(open ? path : undefined);
   }
 
-  private mount(me: TabMeResponse, origin: string, path: string | undefined): void {
+  private mount(me: TabMeResponse, origin: string, path: string | undefined, held: Held | null): void {
     const guest = me.share_id !== undefined;
     this.socket = new SignalingSocket({
       url: `${this.d.cfg.origin.replace(/^https:/, 'wss:')}/__lem/tab/signaling`,
@@ -465,6 +488,13 @@ export class TabShell {
       signaling: this.socket,
       host,
       limiter: new ReconnectLimiter(),
+      // What is held applies whatever me says: that this is somebody else's share is the control
+      // plane's word, and must not free the machine from its key.
+      ...(held !== null
+        ? { lock: tabLock(held.handover, held.key) }
+        : guest
+          ? {}
+          : { lock: tabLock(null, null) }),
       ...(guest ? { guest: { shareId: me.share_id ?? '' } } : this.copy === null ? {} : { copy: this.copy }),
       ...(first === undefined ? {} : { path: first.path }),
       ...(first?.hash === undefined ? {} : { hash: first.hash }),
@@ -573,6 +603,9 @@ export class TabShell {
     // Ended, removed or signed out: the page it names is no one's to open again here.
     this.clearAt();
     try {
+      // Never the machine's key: these ends are the control plane's word, and it must not be able to
+      // make this tab forget which machine is the right one.
+      if (e.state === 'signed_out' || e.state === 'unknown') await this.d.store.letGo();
       const cur = await this.d.store.current();
       if (e.state === 'unknown' && cur !== null) await this.d.store.dropCurrent(cur.jkt);
       // The kind is noted before any frame mounts: for unknown, nothing was ever framed here,
