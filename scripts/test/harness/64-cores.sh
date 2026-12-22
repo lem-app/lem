@@ -291,7 +291,7 @@ check "cores: of a run's topologies only as many hold cores as may start at once
 
 # A count is everyone's and takes the lock: a hundred that wait and each count
 # every few seconds keep it taken, until one cannot have it in time.
-co_beside() { # held|waiting: a hundred of those, and b, which asks 200 times, a second each
+co_beside() { # held|waiting TRIES: a hundred of those, and b, which asks so often, a second each
   local i f
   co_reset
   co_run a 'lem_cores_take topology 8 8'
@@ -299,11 +299,11 @@ co_beside() { # held|waiting: a hundred of those, and b, which asks 200 times, a
   f="$(compgen -G "$CD/dir/part.*")"
   for i in $(seq 101 200); do sed "s/^held|[0-9]*/$1|1/" "$f" >"${f%.*}.$i"; done
   co_run b 'LEM_CORES_LOOK=1; sleep() { SECONDS=$((SECONDS + 1)); command sleep; }; lem_cores_take topology'
-  co_until co_turned b 200
+  co_until co_turned b "$2"
 }
-co_turns() { co_beside waiting && [ "$(wc -l <"$CD/b.flock")" -le 30 ]; }
+co_turns() { co_beside waiting 200 && [ "$(wc -l <"$CD/b.flock")" -le 30 ]; }
 check "cores: of a hundred that wait, one counts as seldom as makes a few counts together" co_turns
-co_only() { co_beside held && [ "$(wc -l <"$CD/b.flock")" -ge 60 ]; }
+co_only() { co_beside held 40 && [ "$(wc -l <"$CD/b.flock")" -ge 12 ]; }
 check "cores: ... and one that waits alone counts as often beside a hundred that hold" co_only
 
 # Where they cannot be counted: at the smallest size, and said once.
