@@ -54,10 +54,17 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
       key: 'seckey-1',
       epk: 'B' + 'A'.repeat(86),
     }),
+  createLock: (a) =>
+    a.createLock({
+      machine_id: 'm_1',
+      key: 'lockkey-1',
+      request: 'A'.repeat(92),
+    }),
   revokeMachine: (a) => a.revokeMachine('m_1'),
   renameMachine: (a) => a.renameMachine('m_1', 'workstation'),
   sessions: (a) => a.sessions(),
   logoutAll: (a) => a.logoutAll(),
+  logoutOthers: (a) => a.logoutOthers(),
   disconnectIdentity: (a) => a.disconnectIdentity('github'),
   ackNotices: (a) => a.ackNotices(1),
   relayUsage: (a) => a.relayUsage(),

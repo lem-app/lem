@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { encodeBase64Url, humanFingerprint } from '@lem/runtime/lem-protocol.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
 import { ENROL_TEXT } from '@/machine/link';
+import { LockStop } from '@/lock/keeper';
+import { fakeLock, type FakeLock } from '@/test-lock';
+import { at, known } from '@/test-lock-screens';
 import { fromHex, must, sealedVectors } from '@/test-machine';
 import { fakeWorkspace, machine, renderSignedIn } from '@/test-utils';
+import { ASK_AGAIN_MS, NEW_TEXT, NewLocked, SLOW_MS } from '@/components/dialogs/AddMachineDialog';
 import { AddPage, ADD_TEXT } from './AddPage';
 
 const L = sealedVectors.link;
@@ -38,6 +42,7 @@ function page(
     reply?: Error;
     machines?: ReturnType<typeof machine>[];
     stored?: boolean;
+    lock?: FakeLock;
   } = {},
 ) {
   if (opts.stored !== false) sessionStorage.setItem('lem.add', VALUE);
@@ -58,6 +63,7 @@ function page(
   renderSignedIn(<AddPage />, {
     api,
     lem: {
+      lock: opts.lock ?? fakeLock(),
       workspace: fakeWorkspace(),
       session: {
         user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada', email: 'ada@lem.test' },
@@ -90,6 +96,60 @@ describe('AddPage', () => {
     expect(screen.queryByTestId('add-fingerprint')).toBeNull();
     // Used: the tab keeps no secret.
     await waitFor(() => expect(sessionStorage.getItem('lem.add')).toBeNull());
+  });
+
+  it('under Lock: sent is not locked, until the machine itself says so', async () => {
+    const lock = fakeLock({ state: 'open' });
+    lock.forNew = () => ({ id: new Uint8Array(32), head: new Uint8Array(32) });
+    page({ lock });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    expect(await screen.findByText(NEW_TEXT)).toBeTruthy();
+    expect(screen.queryByText('Locked')).toBeNull();
+    act(() => lock.show(known({ [NEW]: at('locked') })));
+    expect(screen.getByText('Locked')).toBeTruthy();
+  });
+
+  it('under Lock: a machine that is slow to start is asked again until it answers, then no more', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      const lock = fakeLock({ state: 'open' });
+      const asks = () => lock.calls.filter((c) => c.what === 'taken').length;
+      renderSignedIn(<NewLocked machineId={NEW} />, {
+        api: { machines: async () => ({ machines: [] }) },
+        lem: { lock },
+      });
+      expect(asks()).toBe(1);
+      await act(async () => void vi.advanceTimersByTime(ASK_AGAIN_MS));
+      expect(asks()).toBe(2);
+      act(() => lock.show(known({ [NEW]: at('locked') })));
+      await act(async () => void vi.advanceTimersByTime(SLOW_MS));
+      expect(asks()).toBe(2);
+      expect(screen.getByRole('status').textContent).toBe('Locked');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('under Lock, not unlocked: asks for the passkey before it adds, and goes on by itself', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    lock.forNew = () => {
+      throw new LockStop('unlock');
+    };
+    const p = page({ lock });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    expect(await screen.findByTestId('unlock-card')).toBeTruthy();
+    expect(p.claimLink).not.toHaveBeenCalled();
+    lock.forNew = () => ({ id: new Uint8Array(32), head: new Uint8Array(32) });
+    act(() => lock.show({ state: 'open' }));
+    expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
+    expect(p.replyLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('with Lock off nothing is said of it', async () => {
+    page();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/lock/i);
   });
 
   it('a machine another account added first: said so, without saying who', async () => {
