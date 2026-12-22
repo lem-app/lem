@@ -127,6 +127,27 @@ func TestLockStatus(t *testing.T) {
 	}
 }
 
+func TestLockedHere(t *testing.T) {
+	if d := lockHome(t, false); lockedHere() {
+		t.Error("with Lock never on")
+	} else if err := gate.Join(d, [32]byte{1}, [32]byte{2}); err != nil || !lockedHere() {
+		t.Errorf("waiting for its lock: %v", err)
+	}
+	d := lockHome(t, true)
+	if !lockedHere() {
+		t.Error("with Lock on")
+	}
+	if err := gate.Forget(d); err != nil || lockedHere() {
+		t.Errorf("after lem unlock: %v", err)
+	}
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: off, taken off at this machine\n") || !strings.Contains(out, "add it again from a browser that has Lock") {
+		t.Errorf("after lem unlock: exit %d\n%s", code, out)
+	}
+	if err := d.WriteFile(gate.File, []byte("{")); err != nil || !lockedHere() {
+		t.Errorf("with a lock nobody can read: %v", err)
+	}
+}
+
 func isLocked(t *testing.T, d *devstate.Dir) bool {
 	t.Helper()
 	st, err := gate.Inspect(d, "u_owner")

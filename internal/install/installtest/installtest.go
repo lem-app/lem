@@ -575,6 +575,8 @@ type Machine struct {
 	Key    *releasetest.Key
 	Out    *bytes.Buffer
 	Tmux   string
+	// The machine's own state has Lock on.
+	Locked bool
 }
 
 func NewMachine(t testing.TB) *Machine {
@@ -643,6 +645,7 @@ func (m *Machine) Installer() *install.Installer {
 		Layout: m.L, Env: m.Env, EUID: os.Geteuid(), Arch: "amd64", Self: filepath.Join(m.L.Lib(), "current", "lem"),
 		Keys:    releasetest.KeySet(m.Key),
 		Systemd: m.Sys, Runner: m.Runner, Host: m.Host, Prompt: m.Prompt, Clock: m.Clock, Enroll: m.Enroll, Out: m.Out,
+		Locked: func() bool { return m.Locked },
 	}
 }
 

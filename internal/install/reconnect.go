@@ -90,7 +90,14 @@ func (s *session) offerReconnect(err error, opt InstallOptions, m *release.Manif
 	if s.terminalsOpen() {
 		q += " Any terminals still open in Lem on it may close."
 	}
-	yes, err := in.Prompt.ConfirmDefaultYes(q + " Connect it again as a new machine?")
+	confirm := in.Prompt.ConfirmDefaultYes
+	if in.Locked != nil && in.Locked() {
+		// The control plane alone says that a machine was removed, so this could be its way past the
+		// lock: the lock goes only at the word of somebody who read that it does.
+		q += " Lock is on here. It will be off once this machine is connected again, unless you add it from a browser that has Lock."
+		confirm = in.Prompt.Confirm
+	}
+	yes, err := confirm(q + " Connect it again as a new machine?")
 	if err != nil {
 		return err
 	}

@@ -48,6 +48,8 @@ func runLockStatus(stdout, stderr io.Writer) int {
 		code = 1
 	case st.Joining:
 		sayTo(stdout, "lock: on, and nobody is let in until a browser of yours with a passkey opens this machine once\n  To take Lock off this machine, run: lem unlock\n")
+	case st.Trust == nil && st.Ended:
+		sayTo(stdout, "lock: off, taken off at this machine\n  %s\n", backUnderLock)
 	case st.Trust == nil:
 		sayTo(stdout, "lock: off\n")
 	default:
@@ -87,6 +89,23 @@ func passkeyLine(p lock.Passkey) string {
 	return gate.PasskeyID(p.CredentialID) + ", added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
 }
 
+const backUnderLock = "To get this machine back under Lock, remove it from your account and add it again from a browser that has Lock."
+
+// lockedHere is for the installer, which is about to set this machine's lock aside: a lock it cannot
+// read counts as one.
+func lockedHere() bool {
+	dir, err := openState()
+	if err != nil {
+		return true
+	}
+	account := ""
+	if enr, err := dir.LoadEnrollment(); err == nil {
+		account = enr.Owner.Sub
+	}
+	st, err := gate.Inspect(dir, account)
+	return err != nil || st.On || st.Joining
+}
+
 // Only a person at this machine takes Lock off without a passkey, and only by saying so in a
 // terminal: a script, a pipe or a page has no way to.
 func runUnlock(stdin io.Reader, stdout, stderr io.Writer) int {
@@ -107,7 +126,7 @@ func runUnlock(stdin io.Reader, stdout, stderr io.Writer) int {
 	if broken != nil {
 		sayTo(con.out, "This machine's lock cannot be read (%v), so nobody is let in.\n", broken)
 	}
-	sayTo(con.out, "Taking Lock off lets in any browser signed in to your account, with no passkey. Your other machines keep Lock on.\n")
+	sayTo(con.out, "Taking Lock off lets in any browser signed in to your account, with no passkey. Your other machines keep Lock on.\n%s\n", backUnderLock)
 	p := &termPrompter{in: bufio.NewReader(con.in), out: con.out, interactive: true, flush: con.flush}
 	yes, err := p.Confirm("Take Lock off this machine?")
 	if err != nil || !yes {
@@ -118,6 +137,6 @@ func runUnlock(stdin io.Reader, stdout, stderr io.Writer) int {
 		sayTo(stderr, "lem unlock: %v\n", err)
 		return 1
 	}
-	sayTo(stdout, "Lock is off for this machine. To turn it on again, use Lock in the dashboard.\n")
+	sayTo(stdout, "Lock is off for this machine.\n")
 	return 0
 }

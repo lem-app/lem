@@ -261,21 +261,26 @@ func TestEndorsement(t *testing.T) {
 	if rep := r.report(0); rep.Endorsement != "" {
 		t.Fatal("one that was refused is shown")
 	}
-	first := r.lock.Endorse(r.browser, id)
-	put(first, "", "the owner's")
 	b := locktest.NewBrowser()
 	r.lock.Grant(r.passkey, b, r.now, time.Hour)
 	short := r.lock.Endorse(b, id)
-	put(short, "", "a newer one")
+	put(short, "", "one for an hour")
+	first := r.lock.Endorse(r.browser, id)
+	put(first, "", "one that holds longer")
+	put(short, "", "the control plane brings the first back")
 	r.open()
-	if got := r.report(1).Endorsement; got != protocol.EncodeBase64URL(short) {
-		t.Fatal("it does not show the newest it was given")
+	if got := r.report(1).Endorsement; got != protocol.EncodeBase64URL(first) {
+		t.Fatal("an older one that ends sooner took the place of the one it had")
 	}
 	r.now = r.now.Add(2 * time.Hour)
+	put(short, refusedEndorsement, "one that is over, again")
+	r.now = r.now.Add(30 * 24 * time.Hour)
 	if r.report(1).Endorsement != "" {
 		t.Error("one that is over is shown")
 	}
-	put(short, refusedEndorsement, "one that is over, again")
+	r.lock.Grant(r.passkey, r.browser, r.now, time.Hour)
+	first = r.lock.Endorse(r.browser, id)
+	put(first, "", "one after it")
 
 	// Changes that come with a bad one count all the same.
 	c := r.lock.Change(r.passkey, locktest.RaiseEpoch)

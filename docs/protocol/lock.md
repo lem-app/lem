@@ -322,8 +322,9 @@ Change for the same state, `gap` when one before is missing, `refused` when it d
 `unreadable`.
 
 A `lock_take` may also hold an endorsement: a browser with a pass signs one when the report has none, or
-one that is soon over. The machine keeps the last it was given that holds, and shows it for as long as it
-does. `refused` is `endorsement` when it did not hold; the Changes beside it were taken all the same.
+one that is soon over. Of those that
+hold the machine keeps the one whose pass ends last, for they have no date and an old one can be brought
+back, and shows it for as long as it holds. `refused` is `endorsement` when it did not hold; the Changes beside it were taken all the same.
 
 ### A machine added while Lock is on
 

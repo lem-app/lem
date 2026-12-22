@@ -275,6 +275,14 @@ func TestAPassWithAChangeNobodyTook(t *testing.T) {
 	r.want(err, PassRequired, "a pass from a Change that was dropped")
 	o := r.opened("k")
 	r.want(r.g.Operation(o, r.operation(stolen, o)), PassRequired, "an operation on it")
+	p := conn()
+	_, err = r.g.Connection(p, "", r.seal(r.lock.Delegate(stolen, identity(), p.Resource, p.Action).Connection(p)))
+	r.want(err, PassRequired, "a tab on it")
+	take := locktest.Take(r.lock.Head())
+	take.Endorsement = protocol.EncodeBase64URL(r.lock.Endorse(stolen, identity()))
+	if got := r.g.Take(take); got != refusedEndorsement {
+		t.Errorf("an endorsement on it: %q", got)
+	}
 	r.mustEnter(mine)
 	r.open()
 	r.mustEnter(mine)

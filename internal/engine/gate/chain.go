@@ -6,6 +6,7 @@ package gate
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -207,16 +208,23 @@ func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
 	return g.commit(c)
 }
 
-// endorse keeps the newest word of a browser with a pass that this machine has this key.
+// endorse keeps the word of a browser with a pass that this machine has this key: of several, the one
+// that holds the longest. They have no date, so the control plane can bring back an older one that
+// is still good, which must not cut the present one short.
 func (g *Gate) endorse(e string, refused *string) error {
 	if e == "" {
 		return nil
 	}
-	if !g.on || g.shut() != nil || !g.endorsed(e) {
+	if !g.on || g.shut() != nil {
 		*refused = refusedEndorsement
 		return nil
 	}
-	if e == g.content.Endorsement {
+	end := g.endorsedUntil(e)
+	if end == 0 {
+		*refused = refusedEndorsement
+		return nil
+	}
+	if end <= g.endorsedUntil(g.content.Endorsement) {
 		return nil
 	}
 	c := g.content
@@ -224,9 +232,23 @@ func (g *Gate) endorse(e string, refused *string) error {
 	return g.commit(c)
 }
 
-func (g *Gate) endorsed(e string) bool {
+// endorsedUntil is when the pass above an endorsement ends, or 0 if it does not hold now.
+func (g *Gate) endorsedUntil(e string) uint64 {
 	b, err := protocol.DecodeBase64URL(e)
-	return err == nil && lock.VerifyEndorsement(g.built.state, b, g.identity(), g.cfg.Now()) == nil
+	if err != nil || lock.VerifyEndorsement(g.built.state, b, g.identity(), g.cfg.Now()) != nil {
+		return 0
+	}
+	// It verified, so it is this tag, and then the pass after its length.
+	b = b[len(lock.DomainEndorsed)+1:]
+	signed, err := lock.DecodeSigned(b[2 : 2+int(binary.BigEndian.Uint16(b))])
+	if err != nil || g.built.taken(signed) != nil {
+		return 0
+	}
+	pass, err := g.built.state.VerifyPass(signed, g.cfg.Now())
+	if err != nil {
+		return 0
+	}
+	return pass.NotAfter
 }
 
 // Shared records that a share is good from now on: proven under the secret of that epoch, or, with
@@ -339,7 +361,7 @@ func (g *Gate) Report(from uint32, refused string, shares []string) ([]byte, err
 			}
 		}
 		e := g.content.Endorsement
-		if e != "" && !g.endorsed(e) {
+		if e != "" && g.endorsedUntil(e) == 0 {
 			e = ""
 		}
 		if size+len(e)+40*len(ended) > maxReport {
@@ -378,7 +400,9 @@ type Status struct {
 	On    bool
 	// Added with a lock whose chain has not come yet: nobody is let in.
 	Joining bool
-	Head    [32]byte
+	// It has no lock now and had one, which was taken off at the machine.
+	Ended bool
+	Head  [32]byte
 	// When this machine took the lock, by its own clock, and the passkey that turned it on.
 	Since time.Time
 	By    string
@@ -388,7 +412,7 @@ type Status struct {
 func Inspect(d *devstate.Dir, account string) (Status, error) {
 	c, b, _, err := read(d, account)
 	if err != nil || c.Chain == nil {
-		return Status{On: c.Joining != nil, Joining: c.Joining != nil}, err
+		return Status{On: c.Joining != nil, Joining: c.Joining != nil, Ended: len(c.Ended) > 0}, err
 	}
 	return status(c, b), nil
 }
