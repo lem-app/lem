@@ -46,11 +46,20 @@ export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly Ma
   ];
 }
 
+// Why a machine has said nothing that counts now, in the same words wherever it is named; null where it
+// has. One that answered under a key this browser does not believe is not silent, only unchecked.
+export function unheard(r: Pick<LockRow, 'stands' | 'reached'>): string | null {
+  if (r.stands === 'key') return 'Not checked';
+  return r.reached ? null : 'Did not answer';
+}
+
 // The words for a row. A silent machine is never plainly Locked: it may have been unlocked since.
-export const standingText = (r: LockRow): string =>
-  r.reached || r.stands === 'unknown' || r.stands === 'key'
-    ? STANDING_TEXT[r.stands]
-    : `Did not answer. Before: ${STANDING_TEXT[r.stands]}${r.at === null ? '' : `, ${since(r.at * 1000)}`}`;
+export function standingText(r: LockRow): string {
+  const why = unheard(r);
+  if (why === null) return STANDING_TEXT[r.stands];
+  if (r.stands === 'key' || r.stands === 'unknown') return why;
+  return `${why}. Before: ${STANDING_TEXT[r.stands]}${r.at === null ? '' : `, ${since(r.at * 1000)}`}`;
+}
 
 // This browser's own store has not told, so nothing may be stated of Lock, on or off.
 export const untold = (v: Pick<LockView, 'kept'>): boolean => v.kept === 'loading' || v.kept === 'unreadable';

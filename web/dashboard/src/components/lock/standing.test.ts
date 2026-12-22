@@ -36,8 +36,8 @@ describe('The heading', () => {
       'Locked',
       expect.stringMatching(/^Did not answer\. Before: Locked, .+/),
     ]);
-    expect(rows(known({ m_a: at('unknown', false) }), [ALPHA]).map(standingText)).toEqual(['Not checked']);
-    expect(rows(known({ m_a: at('key', false) }), [ALPHA]).map(standingText)).toEqual(['Not verified']);
+    expect(rows(known({ m_a: at('unknown', false) }), [ALPHA]).map(standingText)).toEqual(['Did not answer']);
+    expect(rows(known({ m_a: at('key', false) }), [ALPHA]).map(standingText)).toEqual(['Not checked']);
     expect(offTitle(rows(known({ m_a: at('unlocked', false), m_b: at('never', false) })))).toBe(
       'Lock is off on 1 of 2 machines',
     );
@@ -57,7 +57,17 @@ describe('The heading', () => {
 
   it('is "Lock is off" only if every machine signed that it has none', () => {
     expect(offTitle(rows(known({ m_a: at('unlocked'), m_b: at('never') })))).toBe('Lock is off');
-    for (const s of ['locked', 'behind', 'unknown', 'key', 'unreadable'] as const)
+    for (const s of [
+      'locked',
+      'behind',
+      'joining',
+      'fork',
+      'other',
+      'unknown',
+      'key',
+      'unreadable',
+      'unwritable',
+    ] as const)
       expect(offTitle(rows(known({ m_a: at('unlocked'), m_b: at(s) }))), s).toBe(
         'Lock is off on 1 of 2 machines',
       );

@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LemContext, useLem } from '@/app-context';
 import { LockStop, type Outcome } from '@/lock/keeper';
 import { dismissed, fakeLock } from '@/test-lock';
 import { armedPage, button, count, flush, press, showLocked, wait } from '@/test-lock-screens';
@@ -151,6 +152,28 @@ describe('The unlock card', () => {
 });
 
 describe('The card for another account', () => {
+  it('takes no press that began under another name', async () => {
+    const lock = fakeLock();
+    let rename: (n: string) => void = () => {};
+    function Renamed() {
+      const lem = useLem();
+      const [name, setName] = useState('Ada');
+      rename = setName;
+      const session = { ...lem.session, user: { ...lem.session.user, email: undefined, name } };
+      return (
+        <LemContext.Provider value={{ ...lem, session }}>
+          <AccountCard />
+        </LemContext.Provider>
+      );
+    }
+    showLocked(<Renamed />, lock);
+    await wait();
+    fireEvent.pointerDown(button('I changed accounts'));
+    act(() => rename('Eve'));
+    fireEvent.click(button('I changed accounts'), { detail: 1 });
+    expect(count(lock, 'accept')).toBe(0);
+  });
+
   it('names who is signed in and goes on only at a press on it', async () => {
     const lock = fakeLock();
     showLocked(<AccountCard />, lock);
