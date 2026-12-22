@@ -1242,6 +1242,12 @@ type FrameFiles struct{ FrameEnvelope }
 
 type FrameAgentAsk struct{ FrameEnvelope }
 
+type FrameAgentStart struct {
+	FrameEnvelope
+	Do   string `json:"do"`
+	Text string `json:"text,omitempty"`
+}
+
 type FrameAgentSetup struct {
 	FrameEnvelope
 	On bool `json:"on"`

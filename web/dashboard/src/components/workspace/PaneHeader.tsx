@@ -42,6 +42,7 @@ import { isAppShare, ownersMachine, plain, resourceName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { leaves } from '@/runtime/layout/model';
 import { keyOf, type Side } from '@/runtime/layout/ops';
+import { useSessions } from '@/runtime/sessions';
 import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
 import {
   AGENT_BOTH_MIN,
@@ -800,6 +801,21 @@ function SharedRows({ shares, openIds }: { shares: ShareItem[]; openIds: Readonl
   );
 }
 
+function NewHere({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={onClick}
+      >
+        <PlusIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+        {label}
+      </button>
+    </li>
+  );
+}
+
 export function EmptyPane({
   style,
   compact,
@@ -812,6 +828,7 @@ export function EmptyPane({
   const dialogs = useDialogs();
   const openIds = useOpenIds();
   const open = useOpenHere();
+  const sessions = useSessions() !== null;
   const [query, setQuery] = useState('');
   const listing = useResourceGroups(query);
   const shares = useSharedHere(query);
@@ -840,6 +857,7 @@ export function EmptyPane({
           />
         </label>
         <ul className="flex flex-col" aria-label="Terminals and apps">
+          {sessions && <NewHere label="New session" onClick={() => dialogs.open({ kind: 'session' })} />}
           {flat.length === 0 && (
             <li className="px-2 py-1.5 text-sm text-muted-foreground">
               {listing.loading ? 'Loading…' : emptyText(listing, query)}
@@ -874,16 +892,7 @@ export function EmptyPane({
               </li>
             );
           })}
-          <li>
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => dialogs.open({ kind: 'terminal' })}
-            >
-              <PlusIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-              New terminal
-            </button>
-          </li>
+          <NewHere label="New terminal" onClick={() => dialogs.open({ kind: 'terminal' })} />
         </ul>
         {shares.length > 0 && <SharedRows shares={shares} openIds={openIds} />}
       </div>

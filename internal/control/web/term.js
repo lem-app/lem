@@ -2555,6 +2555,7 @@ export class EarlyHooks {
             onAgentOthers: hold('onAgentOthers'),
             onSessionsAsk: hold('onSessionsAsk'),
             onAgentPush: hold('onAgentPush'),
+            onAgentStart: hold('onAgentStart'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.
             onAgentUnpush: (...args) => {
                 if (this.real !== null) return this.real.onAgentUnpush?.(...args);
@@ -3490,6 +3491,7 @@ function terminal(frame, trip, early) {
     const send = (tag, bytes) => {
         if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
         if (tag === TAG_STDIN && holdsKeys() && !ownReport()) return;
+        if (tag === TAG_STDIN && !ownReport()) agentStart?.typed();
         const s = stream;
         s.swsp.queueOnStream(s, s.id, taggedFrames(tag, bytes)).then((sent) => {
             // Not sent though this stream and its channel are still there: the channel would not
@@ -4473,7 +4475,10 @@ function terminal(frame, trip, early) {
         }
     });
 
-    term.onWriteParsed(() => agentView?.place());
+    term.onWriteParsed(() => {
+        agentView?.place();
+        agentStart?.step();
+    });
 
     // The conversation of a coding agent in this terminal (agent-view.js), and what it needs of
     // this page. Loaded the first time an engine offers its stream, never otherwise.
@@ -4529,6 +4534,7 @@ function terminal(frame, trip, early) {
             agentView.othersType(agentOthers);
             agentView.barThere(agentBarThere);
             if (agentPush !== null) agentView.push(agentPush);
+            firstMessage();
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agent === true) agentView.connect(stream.swsp);
         }).catch(() => {
@@ -4553,11 +4559,54 @@ function terminal(frame, trip, early) {
                 resource: () => frame.resourceId,
                 offer: (on) => frame.post({ v: 1, t: 'agent_setup', on }),
                 closed: () => keysIn(),
+                gone: () => agentStart?.answered(),
             } });
             agentAsk.look(look.theme);
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agentSetup === true) agentAsk.connect(stream.swsp);
+            agentStart?.step();
         }).catch(() => { askLoading = false; });
+    }
+
+    // A new session the dashboard asked for in this terminal (agent-start.js), null for none.
+    let agentStart = null;
+    let startShow = null;
+    function firstMessage() {
+        if (agentStart === null) agentView?.begin(null);
+        else agentView?.begin({ text: agentStart.text, taken: () => agentStart?.end() });
+    }
+    function startAgent(what, text) {
+        import('./agent-start.js').then((m) => {
+            startShow ??= m.startStrip({
+                start: () => {
+                    agentStart?.type();
+                    keysIn();
+                },
+                copy: () => {
+                    if (agentStart !== null) writeNow(agentStart.text);
+                    keysIn();
+                },
+                dismiss: () => {
+                    agentStart?.end();
+                    keysIn();
+                },
+            });
+            agentStart = new m.AgentStart({ what, text, host: {
+                opened: () => stream !== null && stream.opened && !viewMode,
+                asks: () => stream?.agentSetup === true,
+                ask: () => agentAsk,
+                agent: () => stream?.agent === true,
+                prompt: () => drawing === null && term.buffer.active.type === 'normal' && term.modes.bracketedPasteMode,
+                full: () => term.buffer.active.type !== 'normal',
+                type: (line) => send(TAG_STDIN, new TextEncoder().encode(line)),
+                show: startShow,
+                ended: () => {
+                    agentStart = null;
+                    firstMessage();
+                },
+            } });
+            firstMessage();
+        }).catch(() => {});
     }
 
     // The machine's live agent sessions (agent-sessions.js), told to the dashboard over this
@@ -6343,6 +6392,7 @@ function terminal(frame, trip, early) {
             agentOthers = on;
             agentView?.othersType(on);
         },
+        onAgentStart(what, text) { startAgent(what, text); },
         onAgentPush(sub) {
             agentPush = sub;
             agentView?.push(sub);
@@ -6491,6 +6541,7 @@ function terminal(frame, trip, early) {
                     else agentAsk?.stop();
                 }
                 stream.opened = true;
+                agentStart?.step();
                 canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
                 canHistory = stream.frames || (!stream.snapshot && synHistory(f.payload, viewMode));
                 if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });

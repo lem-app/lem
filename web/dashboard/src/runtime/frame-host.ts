@@ -10,6 +10,7 @@ import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import type {
   AgentBar,
   AgentLayout,
+  AgentStart,
   AppPage,
   FrameIn,
   FrameLink,
@@ -226,11 +227,14 @@ export class FrameHost implements FrameHostLike {
   private agentBar: AgentBar | null = null;
   private others = false;
   private barShown = false;
+  // A new session asked for in this terminal, until its agent shows.
+  private starting: { do: AgentStart; text: string } | null = null;
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
     if (was === bar || (was?.state === bar?.state && was?.layout === bar?.layout)) return;
     this.agentBar = bar;
+    if (bar !== null) this.starting = null;
     for (const fn of [...this.agentWatchers]) fn();
   });
   private inited = false;
@@ -395,6 +399,22 @@ export class FrameHost implements FrameHostLike {
     (this.asked.get(kind) as ((m: MachineSaid[K]) => void) | undefined)?.(m);
   }
 
+  // Starts Claude Code in this terminal, just made for it, once its frame has its init. Never a
+  // guest's: this types. A frame loaded again is only told to hold the message, since the one
+  // before may have typed.
+  startAgent(how: 'start' | 'resume', text: string): void {
+    if (!this.own) return;
+    this.starting = { do: how, text };
+    if (this.inited) this.tellStart();
+  }
+
+  private tellStart(): void {
+    if (this.starting === null) return;
+    const { do: how, text } = this.starting;
+    this.starting = text === '' ? null : { do: 'wait', text };
+    this.post({ v: 1, t: 'agent_start', do: how, ...(text === '' ? {} : { text }) });
+  }
+
   // An open app's content frame goes to a page the user chose in this page's own chrome.
   go(page: AppPage): void {
     if (this.kind === 'app' && this.inited) this.post({ v: 1, t: 'go', ...page });
@@ -450,6 +470,7 @@ export class FrameHost implements FrameHostLike {
     if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });
     if (pushNow !== null) this.push(pushNow);
     for (const kind of this.asked.keys()) this.post(MACHINE_ASK[kind](true));
+    this.tellStart();
     if (waiting?.host !== this) return;
     const ok = performance.now() - waiting.at < GIVE_WAIT_MS;
     waiting = null;

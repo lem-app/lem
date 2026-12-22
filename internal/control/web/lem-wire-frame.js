@@ -101,6 +101,28 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "a terminal's: whether its engine answers about the Claude Code plugin and Claude Code is on that machine; D then shows Agent view in the pane's menu, or no longer. Sent when it changes. It grants nothing and says nothing else"
         },
+        "agent_start": {
+          "dir": "D→frame",
+          "fields": {
+            "do": {
+              "enum": [
+                "start",
+                "resume",
+                "wait"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "max_len": 32768,
+              "min_len": 1,
+              "type": "string"
+            }
+          },
+          "optional": [
+            "text"
+          ],
+          "when": "a terminal's: the user sent New session in D, and this is the terminal just made for it. do is what the frame types there, one of its own fixed lines: start is claude, resume is claude --resume, and wait is nothing, for a frame loaded again after the first was told to type. It types once, and only while the shell's line editor waits in a terminal nobody has typed in; otherwise it says so and the user starts it. text is the user's first message: it is never typed, and goes to the session as the agent stream's own action once one is linked. D sends it only into a terminal frame of the user's own machine that the user opened as its owner. It grants nothing: whoever holds that stream can type"
+        },
         "agent_unpush": {
           "dir": "D→frame",
           "fields": {

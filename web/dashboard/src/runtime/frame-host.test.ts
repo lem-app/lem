@@ -238,6 +238,35 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(apost).not.toHaveBeenCalled();
   });
 
+  it('startAgent() goes into the user’s own terminal alone, after its init, and types once', () => {
+    const starts = (f: ReturnType<typeof frame>) => {
+      const w = f.host.el.contentWindow;
+      if (w === null) throw new Error('no frame window');
+      const post = vi.spyOn(w, 'postMessage');
+      f.host.post(INIT);
+      return post.mock.calls.map(([m]) => m as FrameOut).filter((m) => m.t === 'agent_start');
+    };
+    const f = frame('terminal', true);
+    f.host.startAgent('start', 'hello');
+    expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'start', text: 'hello' }]);
+    f.host.reload();
+    expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'wait', text: 'hello' }]);
+    f.deliver({ v: 1, t: 'agent', state: 'idle', layout: 'agent' }, { source: f.host.el.contentWindow });
+    f.host.reload();
+    expect(starts(f)).toEqual([]);
+
+    const resumed = frame('terminal', true);
+    resumed.host.startAgent('resume', '');
+    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume' }]);
+    resumed.host.reload();
+    expect(starts(resumed)).toEqual([]);
+
+    for (const other of [frame('terminal'), frame('app', true)]) {
+      other.host.startAgent('start', 'hello');
+      expect(starts(other)).toEqual([]);
+    }
+  });
+
   it('agent_setup shows the menu entry for a terminal only, until its document goes; askAgent() asks as files() does', () => {
     const f = frame();
     const seen: boolean[] = [];

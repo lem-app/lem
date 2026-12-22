@@ -59,7 +59,7 @@ export interface CpState {
   /** machine.update requests that reached the machine. */
   updates: { machine: string; version: string }[];
   /** Every operation the fake machine opened. */
-  operations: { machine: string; doc: { key: string; kind: string } }[];
+  operations: { at: number; machine: string; doc: { key: string; kind: string; args: Record<string, unknown> } }[];
   /** Requests for a machine's secret. */
   secrets: { machine: string }[];
   /** Machines a browser added with the link ceremony (POST /v1/links/{rid}/claim). */

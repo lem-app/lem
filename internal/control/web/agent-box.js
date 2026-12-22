@@ -1104,6 +1104,11 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, files: up
             return raw;
         },
         put(raw) { setField(field.value === '' ? raw : `${raw}\n\n${field.value}`); },
+        // A message written outside goes as one written here: what is not taken stays in the field.
+        say(text) {
+            setField(field.value === '' ? text : `${text}\n\n${field.value}`);
+            submit();
+        },
         came,
         focus,
         attach,
