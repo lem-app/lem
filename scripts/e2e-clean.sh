@@ -43,7 +43,7 @@ done
 harness='^(lem-e2e-[a-z0-9-]+|lem-rt|lem-rt-[a-z0-9-]+)$'
 # Images go by these exact tags, never by ID, so a Lem image someone also
 # tagged with a name of their own keeps that tag and the image.
-lem_tag='^(lem-e2e/[a-z]+:[A-Za-z0-9_.-]+|lem-e2e-[a-z0-9-]+:local|lem-rt-[a-z]+:[A-Za-z0-9_.-]+|lem-go-test:[A-Za-z0-9_.-]+|lem-harness-test:[A-Za-z0-9_.-]+|lem-installer-test:[A-Za-z0-9_.-]+|lem-release-test:[A-Za-z0-9_.-]+|lem-dashboard:[A-Za-z0-9_.-]+|lem-vt-(record|bench):[A-Za-z0-9_.-]+)$'
+lem_tag='^(lem-e2e/[a-z]+:[A-Za-z0-9_.-]+|lem-e2e-[a-z0-9-]+:local|lem-rt-[a-z]+:[A-Za-z0-9_.-]+|lem-go-test:[A-Za-z0-9_.-]+|lem-agents-test:[A-Za-z0-9_.-]+|lem-draw-box:[A-Za-z0-9_.-]+|lem-harness-test:[A-Za-z0-9_.-]+|lem-installer-test:[A-Za-z0-9_.-]+|lem-release-test:[A-Za-z0-9_.-]+|lem-dashboard:[A-Za-z0-9_.-]+|lem-vt-(record|bench):[A-Za-z0-9_.-]+)$'
 
 # A failed listing must never read as "nothing there": it would hide a live
 # run.
