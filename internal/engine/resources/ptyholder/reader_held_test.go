@@ -67,8 +67,10 @@ func TestAReaderKeptWaitingIsNotAProgramThatStopped(t *testing.T) {
 	<-scr.making
 	write(second)
 	waitFor(t, "the reader to have the output", tm.feeding.Load)
+	tm.mu.Lock()
+	tm.lastFeed = time.Now().Add(-5 * dryWait)
+	tm.mu.Unlock()
 	behind := join(func(s *sub) { s.synced, s.lastSnap = true, time.Now() })
-	time.Sleep(5 * dryWait)
 	close(scr.letGo)
 
 	waitFor(t, "the new subscriber's snapshot", func() bool { return fresh.snapshots() == 1 })
