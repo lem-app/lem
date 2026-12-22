@@ -45,6 +45,8 @@ const (
 	ErrNotLocked    Refusal = "not-locked"
 	ErrOtherAccount Refusal = "other-account"
 	ErrOtherLock    Refusal = "other-lock"
+	// The first state is not the one its lock ID was made for.
+	ErrGenesis Refusal = "genesis"
 	// Another state than the one named: a Change made for it, a run that ends elsewhere, or a
 	// browser that sees a different one.
 	ErrHead Refusal = "head"
@@ -62,4 +64,8 @@ const (
 	ErrProofTime Refusal = "proof-time"
 	ErrHighS     Refusal = "high-s"
 	ErrProof     Refusal = "proof"
+	// No browser whose pass is good now vouches for this machine's key.
+	ErrNotEndorsed Refusal = "not-endorsed"
+	// The pass's browser did not let this tab open this.
+	ErrDelegation Refusal = "delegation"
 )
