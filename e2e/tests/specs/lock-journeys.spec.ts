@@ -119,9 +119,10 @@ const LOCKED = /^(?!.*(No answer|Did not answer)).*Locked/s;
 const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'Lock', exact: true });
 
 /**
- * The person comes back to this window, from the machine they have just started. The dashboard reads
- * its list of machines again then, and not while it stays in front; Playwright's pages never lose the
- * focus, so the event is given to them.
+ * TEMPORARY: the person comes back to this window, from the machine they have just started. Without it
+ * the page never learns that the machine is there, for it reads its list again only on focus, and
+ * Playwright's pages never lose that. It goes once the page reads the list by itself while it waits for
+ * a machine: then these journeys must pass with nobody coming back.
  */
 const comeBack = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
 
