@@ -448,6 +448,28 @@ describe('Turning Lock off', () => {
     expect(screen.getByRole('dialog', { name: 'Turn off Lock?' })).toBeTruthy();
   });
 
+  it('offers no way back once one machine took it, while the others are still being asked', async () => {
+    const lock = on();
+    lock.answer('change', () => new Promise(() => {}));
+    await open(lock);
+    await press('Turn off Lock');
+    act(() => lock.show({ pending: 'off' }));
+    act(() => lock.show({ pending: null, state: 'off', kept: 'over', ...known({ m_a: at('unlocked') }) }));
+    expect(screen.getByRole('dialog', { name: 'Lock is off on 1 of 2 machines' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  });
+
+  it('shows how it stands where it was turned off elsewhere meanwhile', async () => {
+    const lock = on();
+    lock.answer('change', async () => {
+      lock.show({ state: 'off', kept: 'over', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) });
+      return 'no-machine';
+    });
+    await open(lock);
+    await press('Turn off Lock');
+    expect(screen.getByRole('dialog', { name: 'Lock is off' }).textContent).not.toContain('Nothing was');
+  });
+
   it('says so when another Change took its place, and asks anew', async () => {
     const lock = on();
     await open(lock);
