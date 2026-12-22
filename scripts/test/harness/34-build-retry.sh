@@ -85,7 +85,7 @@ br_harness() { # how many builds fail; prints the status, the builds and the run
   fake_reset
   echo 'Driver: docker' >"$FAKE/driver"
   echo "$1" >"$FAKE/build_fails"
-  env -u LEM_BUILDER -u LEM_BUILD_ATTEMPTS GITHUB_ACTIONS=true LEM_BUILD_BACKOFF=0 bash scripts/harness-test.sh >/dev/null 2>"$FAKE/err"
+  env -u LEM_BUILDER -u LEM_BUILD_ATTEMPTS GITHUB_ACTIONS=true LEM_BUILD_BACKOFF=0 bash scripts/harness-test.sh 12- >/dev/null 2>"$FAKE/err"
   echo "$? $(grep -c '^buildx build ' "$FAKE/calls") $(grep -c '^run ' "$FAKE/calls")"
 }
 check "build retry: harness-test.sh survives a first build that fails on a runner" test "$(br_harness 1)" = "0 2 1"

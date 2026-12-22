@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
+# needs: 31-
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 # queue.sh's pipeline rules, over 31-queue.sh's fake gh, which this one

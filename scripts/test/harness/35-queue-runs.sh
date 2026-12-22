@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
+# needs: 31-
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 # The verdict is the gate's of the newest run of the head that was not
