@@ -10,14 +10,17 @@
 CU="$(mktemp -d /tmp/ht-cu.XXXXXX)"
 CU_LIB="$REPO/scripts/lib/build.sh"
 mkdir "$CU/bin"
-# A docker whose removals never answer, a timeout that takes a tenth of a
-# second whatever it is told, and says what it was told.
+# A docker whose removals never answer. Under a timeout, whatever its length,
+# they are killed a tenth of a second after they were noted.
 cat >"$CU/bin/docker" <<'EOS'
 #!/bin/bash
 echo "$*" >>"$CD/log"
 case " $* " in
   # Nor does the listing a wait looks for left things in.
-  " ps -a "* | " rm "* | " network rm "* | " volume rm "* | *" down "* | " cp "*) exec /bin/sleep 1000 ;;
+  " ps -a "* | " rm "* | " network rm "* | " volume rm "* | *" down "* | " cp "*)
+    [ -z "${CU_LIMITED:-}" ] || { /bin/sleep 0.1; kill -KILL $$; }
+    exec /bin/sleep 1000
+    ;;
   " ps "* | " image ls "* | " network ls "*) echo left ;;
 esac
 EOS
@@ -25,7 +28,7 @@ cat >"$CU/bin/timeout" <<'EOS'
 #!/bin/bash
 [ "$1" != -s ] || shift 2
 shift
-exec /usr/bin/timeout -s KILL 0.1 "$@"
+CU_LIMITED=1 exec "$@"
 EOS
 chmod +x "$CU/bin/docker" "$CU/bin/timeout"
 
