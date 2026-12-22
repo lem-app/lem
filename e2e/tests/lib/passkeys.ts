@@ -152,3 +152,34 @@ export class Device {
     await this.each(({ cdp, id }) => cdp.send('WebAuthn.setUserVerified', { authenticatorId: id, isUserVerified: ok }));
   }
 }
+
+/** The touch a page's next prompt waits for: asked() once the page has asked, give() to touch. */
+export interface HeldTouch {
+  asked: () => Promise<void>;
+  give: () => Promise<void>;
+}
+
+/**
+ * A person who is asked for their passkey on this page and takes their time. Chromium never takes up
+ * again a prompt its authenticator left waiting, so the page's call is held back here, and the real
+ * one goes out at give(). Lasts until the page is loaded again.
+ */
+export async function holdTouch(page: Page): Promise<HeldTouch> {
+  const held = await page.evaluateHandle(() => {
+    const real = navigator.credentials.get.bind(navigator.credentials);
+    let ask = () => {};
+    let give = () => {};
+    const asked = new Promise<void>((r) => (ask = r));
+    const given = new Promise<void>((r) => (give = r));
+    navigator.credentials.get = async (options) => {
+      ask();
+      await given;
+      return real(options);
+    };
+    return { asked, give: () => give() };
+  });
+  return {
+    asked: () => held.evaluate((h) => h.asked),
+    give: () => held.evaluate((h) => h.give()),
+  };
+}
