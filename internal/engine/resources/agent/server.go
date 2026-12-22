@@ -5,6 +5,7 @@ package agent
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -87,6 +88,9 @@ type message struct {
 	Session *Session        `json:"session,omitempty"`
 	Cut     bool            `json:"cut,omitempty"`
 	Event   json.RawMessage `json:"event,omitempty"`
+	// What the agent calls the conversation begun last, "" for nothing. For the list of live
+	// sessions alone (Live): no page's reading of the session carries it.
+	Title *string `json:"title,omitempty"`
 	// Of begin: what the plugin calls this conversation, repeated with each action, so that none
 	// asked for in one conversation is done in the next; and the actions it takes.
 	Conv uint64   `json:"conv,omitempty"`
@@ -405,7 +409,7 @@ func (s *server) read(c net.Conn, in *bufio.Scanner, term string, pid int, same 
 			return err
 		}
 		if m.V != 0 || m.Do != nil || m.T != "begin" && (m.N != 0 || m.Session != nil || m.Cut || m.Conv != 0 || m.Can != nil) ||
-			m.T != "outcome" && (m.Code != "" || m.Re != "" || m.OK != nil) || m.T != "event" && m.Event != nil {
+			m.T != "outcome" && (m.Code != "" || m.Re != "" || m.OK != nil) || m.T != "event" && m.Event != nil || m.T != "title" && m.Title != nil {
 			return errEvent
 		}
 		switch m.T {
@@ -437,16 +441,22 @@ func (s *server) read(c net.Conn, in *bufio.Scanner, term string, pid int, same 
 			if err := e.check(); err != nil {
 				return err
 			}
-			to := next
-			if to == nil {
-				to = cur
-			}
+			to := cmp.Or(next, cur)
 			if to == nil {
 				return errOrder
 			}
 			if err := to.event(e); err != nil {
 				return err
 			}
+		case "title":
+			if m.Title == nil || len(*m.Title) > maxField {
+				return errEvent
+			}
+			to := cmp.Or(next, cur)
+			if to == nil {
+				return errOrder
+			}
+			to.called(*m.Title)
 		case "outcome":
 			if !validID(m.Re) || m.OK == nil || *m.OK != (m.Code == "") || !*m.OK && !oneOf(m.Code, refusals...) {
 				return errEvent

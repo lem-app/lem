@@ -748,7 +748,7 @@ JSON objects of at most 1024 KiB each on a line of its own, and a DAT may end an
 | delta | seq, id, text | more of message id |
 | tool | seq, id, at, name, input?, state, agent?, cut? | a tool's call: state `writing`, `running`, `done`, `failed`, `refused` or `stopped` |
 | result | seq, id, state, text, patch?, cut? | of tool id, with its new state; patch is a list of `{oldStart,oldLines,newStart,newLines,lines}` |
-| question | seq, id, at, tool, state, questions, answers?, by? | what the agent asks the person about its call of tool id: questions is a list of `{question,header,multi,options}`, each option `{label,description}`; state `open`, `answered` or `gone`; answers, once answered, the labels or words given to each question, by its words; by `terminal` or `lem` |
+| question | seq, id, at, tool, state, questions, answers?, by? | what the agent asks the person about its call of tool id: questions is a list of `{question,header,multi,only?,options}`, each option `{label,description}`; only, that nothing but its options answers it: a page offers no words of one's own, and no two labels are the same, none is blank and none has a control character but tab and newline; state `open`, `answered` or `gone`; answers, once answered, the labels or words given to each question, by its words; by `terminal` or `lem` |
 | approval | seq, id, at, tool, name, input?, reason, state, choices, plan?, by?, cut? | whether the agent may make its call of tool id, as name and input: state `open`, `allowed`, `denied` or `gone`; choices of `allow` and `deny`; plan, Markdown, when it is a plan. One that cannot be shown whole, its input past 64 KiB (a plan's included) or nested deeper than 32, is cut, without the input, and offers `deny` alone; its plan is kept up to 128 KiB. An open one sent again under its id asks the same, or the link ends |
 | state | seq, status, waiting_for?, model?, mode?, context?, queue? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog`; mode is the permission mode by the agent's name for it; context is `{used,max}`, the tokens of the last request and of the window, used possibly above max; queue is what waits for the turn's end, `{id,text}` by the action that brought it, its text's beginning alone |
 | commands | seq, commands | the last one counts: the slash commands the session has, each `{name,description}`, at most 1000 |
@@ -777,7 +777,7 @@ acted.
 | queue | id, epoch, text, files? | a message that waits for the end of the turn that runs, and has no outcome until then |
 | interrupt | id, epoch | stops the turn that runs |
 | decide | id, epoch, approval, allow, comment? | answers an open approval, with words for the agent when it is not allowed |
-| decide | id, epoch, question, answers | answers an open question: answers has each of its questions, by its words, with one label or the person's own words, or for a question with multi as many as it has |
+| decide | id, epoch, question, answers | answers an open question: answers has each of its questions, by its words, with one label or the person's own words, or for a question with multi as many as it has; for one with only, nothing but its labels, byte for byte and each once, else `invalid` |
 | set | id, epoch, model or mode | changes the session's model to one of those its last choices named; mode is a member of the form, and no mode is offered (below) |
 | command | id, epoch, name, args? | runs one of the slash commands its last commands named, without the slash; args, at most 16 KiB, is handed to the agent's own command runner as data: Lem types nothing and runs no shell, and a command does with its args what it does when typed |
 | push | id, endpoint, p256dh, auth, key | gives the machine a browser of the owner's to tell, by a push notification, that an agent waits or has finished: the browser's own push subscription |
@@ -856,8 +856,9 @@ An engine without this stream resets it `not_found` before any answer, so `{"v":
 is a machine with no sessions, and a reset in place of `{"v":1}` one that cannot say. Title and folder
 are untrusted text, and may tell what a conversation is about: they are in this stream alone, in no
 log or file of the engine's and nothing the control plane is sent. Nothing the agent asked or said is
-in it. The engine reads the titles, only while a page reads this stream, from a file that Claude Code
-has for each process of its own; it runs nothing for them.
+in it. A title is the one the agent's plugin last sent, kept in memory only. Where Claude Code's sent
+none the engine reads it, only while a page reads this stream, from a file that Claude Code has for
+each process of its own; it runs nothing for them.
 
 ### Agent setup stream
 

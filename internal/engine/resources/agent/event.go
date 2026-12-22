@@ -119,10 +119,12 @@ type Choice struct {
 
 // Question is one of the questions an agent asks, with the choices it offers.
 type Question struct {
-	Question string   `json:"question"`
-	Header   string   `json:"header"`
-	Multi    bool     `json:"multi"`
-	Options  []Option `json:"options"`
+	Question string `json:"question"`
+	Header   string `json:"header"`
+	Multi    bool   `json:"multi"`
+	// Its options alone answer it, not the person's own words.
+	Only    bool     `json:"only,omitempty"`
+	Options []Option `json:"options"`
 }
 
 type Option struct {
@@ -181,6 +183,9 @@ type start struct {
 	Can     []string `json:"can"`
 	Session *Session `json:"session"`
 }
+
+// ClaudeCode is the Agent of a session of Claude Code's.
+const ClaudeCode = "claude-code"
 
 var errEvent = errors.New("malformed event")
 
@@ -425,12 +430,29 @@ func (e *Event) questionsOK() bool {
 				return false
 			}
 		}
+		if q.Only && !q.answerable() {
+			return false
+		}
+	}
+	return true
+}
+
+// answerable says whether each option can be the answer, and no other's: a page's answer has no
+// character that typed leaves out, and is not blank.
+func (q *Question) answerable() bool {
+	seen := map[string]bool{}
+	for _, o := range q.Options {
+		if typed(o.Label) != o.Label || strings.TrimSpace(o.Label) == "" || seen[o.Label] {
+			return false
+		}
+		seen[o.Label] = true
 	}
 	return true
 }
 
 // answersOK says whether answers answer each of e's questions, and only those: one choice, or the
-// person's own words, for a question of one; as many as it has for one of many.
+// person's own words, for a question of one; as many as it has for one of many. Where only its options
+// answer a question, each answer is the label of one of its own, byte for byte.
 func (e *Event) answersOK(answers map[string][]string) bool {
 	if len(answers) != len(e.Questions) {
 		return false
@@ -445,6 +467,24 @@ func (e *Event) answersOK(answers map[string][]string) bool {
 				return false
 			}
 		}
+		if q.Only && !q.offers(a) {
+			return false
+		}
+	}
+	return true
+}
+
+// offers says whether each of answers is the label of an option of its own.
+func (q *Question) offers(answers []string) bool {
+	left := map[string]bool{}
+	for _, o := range q.Options {
+		left[o.Label] = true
+	}
+	for _, s := range answers {
+		if !left[s] {
+			return false
+		}
+		left[s] = false
 	}
 	return true
 }

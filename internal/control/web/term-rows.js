@@ -203,7 +203,7 @@ function findOnScreen(cells, needle) {
 export class RowsView {
     // term: the xterm.js Terminal; el: its element; send(tag, bytes): the
     // stream's gate; hooks: title(s), status(s), links {hover, leave,
-    // activate}, sized(cols, rows) for a view, say(text), drawn(hidden)
+    // activate, takes(event)}, sized(cols, rows) for a view, say(text), drawn(hidden)
     // after a frame is drawn, while term.js times one.
     constructor({ term, el, send, hooks }) {
         this.term = term;
@@ -212,6 +212,7 @@ export class RowsView {
         this.hooks = hooks;
         this.asm = new FrameAssembler();
         this.r = null;
+        this.linkPressed = false;
         this.modes = -1;
         this.mouseMode = 0;
         this.title = null;
@@ -876,11 +877,16 @@ export class RowsView {
         if (e.pointerType === 'touch' && !r.root.contains(e.target)) return;
         // Its links still show and open, as xterm.js's do over such a program: the rows' own
         // handlers see none of these events.
-        if (kind === 'down') r.linkPress(e);
-        else if (kind === 'up') r.linkRelease(e);
+        if (kind === 'down') {
+            r.linkPress(e);
+            this.linkPressed = r.linkDown !== null && this.hooks.links?.takes?.(e) === true;
+        } else if (kind === 'up') r.linkRelease(e);
         else r.linkHover(e);
+        // Pressed on a link with the link's modifier, the mouse is the terminal's until it is let go.
+        const own = this.linkPressed;
+        if (e.buttons === 0) this.linkPressed = false;
         const { x, y } = r.cellAt(e.clientX, e.clientY);
-        const b = mouseReport(r.view.mouse, kind, e.button, e.buttons, x, y, e);
+        const b = own ? null : mouseReport(r.view.mouse, kind, e.button, e.buttons, x, y, e);
         e.stopPropagation();
         if (kind === 'down') {
             e.preventDefault();

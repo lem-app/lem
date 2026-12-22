@@ -43,11 +43,15 @@ export function safeLink(uri) {
     }
 }
 
+export function linkModifier(e, mac) {
+    return mac ? e.metaKey : e.ctrlKey;
+}
+
 // With a mouse only Ctrl+click (Cmd+click on a Mac) acts, so the click that focuses the grid opens
 // nothing.
 export function linkAction(e, { mac, touch, view }) {
     if (touch) return 'ask';
-    if (!(mac ? e.metaKey : e.ctrlKey)) return null;
+    if (!linkModifier(e, mac)) return null;
     return view ? 'ask' : 'open';
 }
 
@@ -2638,6 +2642,8 @@ function terminal(frame, trip, early) {
     let tapping = false;
     // The touchend of the tap being looked up, the user's act a link to the machine is sent for.
     let tapEvent = null;
+    // The mouse is over a link of xterm.js's, whatever it leads to.
+    let overLink = false;
     function tapLink(x, y, event) {
         if (rowsView?.on) {
             // The rows find their own links: a tap on one asks.
@@ -2663,6 +2669,7 @@ function terminal(frame, trip, early) {
         }
     }
     function linkHover(uri) {
+        overLink = true;
         const local = localLink(uri);
         const href = local === null ? safeLink(uri) : local.href;
         if (href === null) return;
@@ -2673,6 +2680,7 @@ function terminal(frame, trip, early) {
         else if (act === 'open') window.open(href, '_blank', 'noopener,noreferrer');
     }
     function linkLeave() {
+        overLink = false;
         el.removeAttribute('title');
     }
     // Never the addon's own handler, which would open any match itself.
@@ -2734,6 +2742,19 @@ function terminal(frame, trip, early) {
     });
     const gpu = new RendererChoice();
     const screenEl = term.element.querySelector('.xterm-screen');
+    // A press on a link with the link's modifier is the terminal's. xterm.js finds its links on the
+    // screen and reports the mouse from the element around it, where it also starts listening for
+    // the drag and the release: a press stopped in between opens its link and tells the program
+    // nothing. Every button pressed before all are up goes where the first one went.
+    let linkPressed = false;
+    screenEl?.addEventListener('mousedown', (e) => {
+        const first = (e.buttons & (e.buttons - 1)) === 0;
+        if (first) linkPressed = overLink && linkModifier(e, mac) && term.modes.mouseTrackingMode !== 'none' && !(mac ? e.altKey : e.shiftKey);
+        if (!linkPressed) return;
+        e.preventDefault();
+        e.stopPropagation();
+        term.focus();
+    });
     let webgl = null;
     el.dataset.renderer = 'dom';
     const dropWebgl = () => {
@@ -3298,6 +3319,7 @@ function terminal(frame, trip, early) {
             status: (st) => tellStatus(st === '' ? 'none' : programStatus(st) ?? 'none'),
             say: (t) => say(t),
             links: {
+                takes: (e) => linkModifier(e, mac),
                 activate: (e, uri) => {
                     // A tap is tapLink's, as on xterm.js's links.
                     if (e.pointerType === 'touch') return true;
@@ -3822,6 +3844,7 @@ function terminal(frame, trip, early) {
         openFile(link, { fromText: true });
     }
     function pathHover(link) {
+        overLink = true;
         el.title = linkTitle(link.path, { mac, touch: coarse() });
         if (tapping && tapEvent?.isTrusted === true && readOn()) openFile(link, { fromText: true });
     }

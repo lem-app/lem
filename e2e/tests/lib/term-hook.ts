@@ -111,8 +111,11 @@ export function termHook(renderer: Renderer = RENDERER): string {
     term.onRender(soon);
     term.onScroll(soon);
     term.onResize(soon);
-    // The rows say nothing to xterm.js's events: their text is read a few times a second.
-    if (${JSON.stringify(ROWS)}) setInterval(soon, 100);
+    // The rows say nothing to xterm.js's events, and the page may turn them on by itself: wherever
+    // they are drawn, their text is read a few times a second.
+    setInterval(() => {
+      if (document.querySelector('.lem-rows') !== null) soon();
+    }, 100);
     draw();
   };
   let Base;
