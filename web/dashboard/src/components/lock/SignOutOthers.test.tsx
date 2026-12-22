@@ -64,7 +64,12 @@ it('a machine that has not taken it is named, not called locked out', async () =
   expect(title()).toBe('Waiting for a machine');
   act(() => lock.show({ pending: null, ...known({ m_a: at('locked'), m_b: at('behind') }) }));
   expect(title()).toBe('Not everywhere yet');
-  expect(screen.getByText(/^They can still open/).textContent).toBe('They can still open beta.');
+  expect(screen.getByText(/^They may still open/).textContent).toBe('They may still open beta.');
+  // Silent: its last word is from before.
+  act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked', false) })));
+  expect(title()).toBe('Not everywhere yet');
+  act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked') })));
+  expect(title()).toBe('Other browsers locked out');
 });
 
 it('overtaken by another browser: it says nobody was locked out', async () => {

@@ -17,12 +17,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
-import { passkeys } from '@/lock/keeper';
+import { passkeys, type Standing } from '@/lock/keeper';
 import { Busy } from './AddPasskey';
 import { useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { MachineNames, useActive, useLockRows } from './MachineNames';
 import { ENDS_TEXT } from './RemovePasskey';
+
+const LETS_IN: ReadonlySet<Standing> = new Set(['behind', 'joining', 'fork', 'key', 'unknown']);
 
 type Accounts = 'ending' | 'ended' | 'failed';
 
@@ -55,9 +57,10 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
     await end();
   };
 
-  // Whatever has not signed that it took it still lets them in.
+  // Whatever has not signed that it took it may still let them in, and one that is silent has only said
+  // where it stood before.
   const behind = useLockRows()
-    .filter((r) => r.stands === 'behind' || r.stands === 'unknown')
+    .filter((r) => LETS_IN.has(r.stands) || (r.stands === 'locked' && !view.machines.get(r.id)?.reached))
     .map((r) => r.id);
   const [title, text] = !signed
     ? [
@@ -80,7 +83,7 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
       <DialogBody className="gap-4">
         {signed && view.lost !== 'signOut' && view.pending === null && behind.length > 0 && (
           <p className="text-sm">
-            They can still open <MachineNames ids={behind} />.
+            They may still open <MachineNames ids={behind} />.
           </p>
         )}
         <KeepShares machineIds={ids} {...keep.props} />
