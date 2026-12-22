@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createClient, type Fetch } from '../api/client';
 import type { Paged, UserRow } from '../api/types';
 import { ApiContext } from '../lib/resource';
@@ -45,7 +45,10 @@ function fake(seen: string[]): Fetch {
 }
 
 describe('Users page', () => {
-  afterEach(() => history.replaceState(null, '', '/'));
+  afterEach(() => {
+    vi.useRealTimers();
+    history.replaceState(null, '', '/');
+  });
 
   it('shows each user’s email beside the id, and searches by email without putting it in the URL', async () => {
     history.replaceState(null, '', '/admin/users');
@@ -63,7 +66,15 @@ describe('Users page', () => {
     expect(within(table).getByText('user@example.org')).toBeTruthy();
     expect(within(table).getAllByRole('row')).toHaveLength(3);
 
+    // The search waits for a pause in the typing, on this test's clock: on the machine's own, a
+    // busy one can use up the wait below before the search has begun.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     fireEvent.change(screen.getByLabelText('Search by email'), { target: { value: 'example.org' } });
+    act(() => vi.advanceTimersByTime(299));
+    expect(seen).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1));
+    expect(seen).toHaveLength(2);
+    vi.useRealTimers();
     await waitFor(() =>
       expect(within(screen.getByRole('table', { name: 'Users' })).getAllByRole('row')).toHaveLength(2),
     );
