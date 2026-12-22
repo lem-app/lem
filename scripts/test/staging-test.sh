@@ -116,15 +116,20 @@ while [ $# -gt 0 ]; do
   shift
 done
 echo "$url${inm:+ [If-None-Match]}" >>"$FX/curl.log"
-f="$FX/http/$(printf '%s' "$url" | sed 's/[^A-Za-z0-9]/_/g')"
+LC_ALL=C
+f="$FX/http/${url//[^A-Za-z0-9]/_}"
 code=404
 [ -f "$f" ] && code=200
-[ -f "$f.code" ] && code="$(cat "$f.code")"
+[ -f "$f.code" ] && code="$(<"$f.code")"
 headers="x-ratelimit-remaining: 50"
-[ -f "$f.etag" ] && headers="$headers"$'\n'"etag: $(cat "$f.etag")"
-[ -f "$f.headers" ] && headers="$headers"$'\n'"$(cat "$f.headers")"
-[ -n "$inm" ] && [ -f "$f.etag" ] && [ "$inm" = "$(cat "$f.etag")" ] && [ "$code" = 200 ] && code=304
-[ -z "$hdr" ] || printf 'HTTP/1.1 %s\r\n%s\r\n\r\n' "$code" "$headers" | sed 's/$/\r/' >"$hdr"
+[ -f "$f.etag" ] && headers="$headers"$'\n'"etag: $(<"$f.etag")"
+[ -f "$f.headers" ] && headers="$headers"$'\n'"$(<"$f.headers")"
+[ -n "$inm" ] && [ -f "$f.etag" ] && [ "$inm" = "$(<"$f.etag")" ] && [ "$code" = 200 ] && code=304
+if [ -n "$hdr" ]; then
+  h="$(printf 'HTTP/1.1 %s\r\n%s\r\n\r\n.' "$code" "$headers")"
+  h="${h%.}"
+  printf '%s' "${h//$'\n'/$'\r\n'}" >"$hdr"
+fi
 if [ "$code" != 304 ] && [ -f "$f" ] && [ "$head" = 0 ]; then
   if [ -n "$out" ]; then cat "$f" >"$out"; else cat "$f"; fi
 elif [ -n "$out" ] && [ "$out" != /dev/null ]; then
@@ -216,7 +221,9 @@ NOW=1796800000
 # shellcheck source=../../deploy/bin/lem-green
 . "$REPO/deploy/bin/lem-green"
 
-fxurl() { echo "$FX/http/$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/_/g')"; }
+# Nearly every check below makes a world and its answers: what runs for each
+# job or run of one is the shell's own, and one jq writes a whole list.
+fxurl() { local LC_ALL=C; echo "$FX/http/${1//[^A-Za-z0-9]/_}"; }
 RUNS_URL="https://api.test/repos/lem-app/lem/actions/runs?branch=main&per_page=100"
 checks_url() { echo "https://api.test/repos/lem-app/lem/commits/$1/check-runs?per_page=100&filter=all"; }
 jobs_url() { echo "https://api.test/repos/lem-app/lem/actions/runs/$1/jobs?filter=all&per_page=100"; }
@@ -335,9 +342,7 @@ api() {
     esac
   fi
   cp "$checks" "$T/jobs.$sha.tsv"
-  for j in $(cut -f1 "$checks" | sort -u); do
-    awk -F'\t' -v k="$j" '$1 == k' "$checks" | jobs_json >"$(fxurl "$(jobs_url "$j")")"
-  done
+  while IFS=$'\t' read -r j c; do echo "$c" >"$(fxurl "$(jobs_url "$j")")"; done < <(jobs_json <"$checks")
   # A run that has no jobs yet answers an empty list.
   for j in $(awk -F'\t' -v s="$sha" '$7 == s {print $2}' "$T/runs.tsv"); do
     [ -f "$(fxurl "$(jobs_url "$j")")" ] || echo '{"jobs":[]}' >"$(fxurl "$(jobs_url "$j")")"
@@ -346,9 +351,9 @@ api() {
   echo '"etag-runs"' >"$(fxurl "$RUNS_URL").etag"
   grep -F "$sha" "$T/runs.tsv" | runs_json - >"$(fxurl "https://api.test/repos/lem-app/lem/actions/runs?head_sha=$sha&per_page=100")"
 }
-jobs_json() {
-  jq -R -s '{jobs: [split("\n")[] | select(. != "") | split("\t")
-    | {name: .[1], conclusion: (if .[2] == "" then null else .[2] end), id: (.[3] | tonumber)}]}'
+jobs_json() { # each run's id, and the answer to a request for its jobs
+  jq -R -s -r '[split("\n")[] | select(. != "") | split("\t")] | group_by(.[0])[]
+    | .[0][0] + "\t" + ({jobs: map({name: .[1], conclusion: (if .[2] == "" then null else .[2] end), id: (.[3] | tonumber)})} | tojson)'
 }
 checks_json() {
   jq -R -s '{check_runs: [split("\n")[] | select(. != "") | split("\t")

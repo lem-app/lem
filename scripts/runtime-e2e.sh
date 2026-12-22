@@ -164,7 +164,7 @@ check_images() { # TOPOLOGY BEFORE-WHAT
 # One topology and its part of the suite, from its start to its teardown.
 # Fails if its runner was not seen through to its end.
 topology() { # TOPOLOGY PLAYWRIGHT-ARGS...
-  local i="$1" part=()
+  local i="$1" run=(pnpm exec playwright test)
   shift
   # A command in the foreground, such as `up`, is finished first.
   trap 'exit 143' TERM
@@ -186,17 +186,16 @@ topology() { # TOPOLOGY PLAYWRIGHT-ARGS...
   exec 9>&-
   check_containment "$i" || return 1
   check_images "$i" "the suite" || return 1
-  # Split k ways, a part may hold no test (--pass-with-no-tests); the run
-  # fails below unless the runners ran one.
-  if [ "$RT_SPLIT" = 1 ]; then
-    [ "$shard_n" -gt 1 ] && part=("--shard=$shard_i/$shard_n")
-  else
-    part=("--shard=$((RT_SPLIT * (shard_i - 1) + i))/$((RT_SPLIT * shard_n))" --pass-with-no-tests)
+  # Dealt by seconds (lib/deal.mjs), but where one runner takes everything.
+  # Split k ways, a part may hold no test; the run fails below unless the
+  # runners ran one.
+  if [ "$((RT_SPLIT * shard_n))" -gt 1 ]; then
+    run=(node lib/deal.mjs "$((RT_SPLIT * (shard_i - 1) + i))/$((RT_SPLIT * shard_n))")
   fi
   # Detached, so the runner is checked against the image record before its
   # output is followed.
   rt "$i" --profile run run --detach --no-deps --name "$(runner_of "$i")" playwright \
-    pnpm exec playwright test "${pw[@]}" "${part[@]}" "$@" >/dev/null || return 1
+    "${run[@]}" "${pw[@]}" "$@" >/dev/null || return 1
   check_images "$i" "the suite (its runner)" || return 1
   if [ "$i" = 1 ]; then
     docker logs --follow "$(runner_of 1)" 2>&1 &
@@ -221,7 +220,7 @@ for p in "${pids[@]}"; do wait "$p" || lost=1; done
 [ "$lost" = 0 ] || { echo "runtime-e2e: a topology did not start, or its runner was lost" >&2; exit 1; }
 codes=()
 for i in $TOPOS; do codes+=("$(cat "$STATE/$i.code")"); done
-[ "$RT_SPLIT" = 1 ] && exit "${codes[0]}"
+[ "$((RT_SPLIT * shard_n))" = 1 ] && exit "${codes[0]}"
 ran="$(for i in $TOPOS; do cat "$STATE/$i.log"; done |
   sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' | awk '{ n += $1 } END { print n + 0 }')"
 say "tests run by the $RT_SPLIT runners: $ran"

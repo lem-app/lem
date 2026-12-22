@@ -70,7 +70,7 @@ COPY web/tests-runtime/tests/lib ./lib
 COPY web/tests-runtime/tests/meta ./meta
 RUN sh meta/run.sh
 COPY web/tests-runtime/tests ./
-RUN pnpm exec tsc --noEmit -p .
+RUN pnpm exec tsc --noEmit -p . && node --test meta/deal.test.mjs
 ENTRYPOINT ["playwright-entry.sh"]
 CMD ["pnpm", "exec", "playwright", "test"]
 
