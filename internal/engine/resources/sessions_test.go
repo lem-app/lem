@@ -348,6 +348,48 @@ func TestSessionsOfAPaneNotShown(t *testing.T) {
 	}
 }
 
+// A terminal that shows a pane's session has that session's title in its row, or its folder's name,
+// and never the title of the session of the terminal's own, which is there all the while.
+func TestAFollowedPanesRowHasItsOwnTitle(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.cfg.AgentView = func() bool { return true }
+	id := e.createTerminal("one")
+	const pane = "herdr:1.2/p"
+	e.agentHere(id)(append([]string{agentBegins("own", "/own")[0], `{"t":"title","title":"The terminal's own"}`}, `{"t":"live"}`)...)
+	say := e.agentHere(pane)
+	say(agentBegins("paned", "/barn")...)
+	for end := time.Now().Add(10 * time.Second); len(e.m.agents.Live()) != 2; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no sessions")
+		}
+	}
+	// A pane is followed for a terminal that a page reads.
+	sub := e.m.agents.Subscribe(id, "", 0, true)
+	defer sub.Close()
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	is := func(what, folder, title string) {
+		t.Helper()
+		l := p.until(t, what, func(l sessionList) bool { return len(l.Sessions) == 1 && l.Sessions[0].Folder == folder })
+		for l.Sessions[0].Title != title && l.Sessions[0].Title != "The terminal's own" {
+			l = p.until(t, what, func(sessionList) bool { return true })
+		}
+		if l.Sessions[0].Title != title {
+			t.Fatalf("%s: %+v", what, l)
+		}
+	}
+	is("its own", "/own", "The terminal's own")
+	e.m.agents.Follow(id, pane)
+	is("the pane's, with no title", "/barn", "barn")
+	say(`{"t":"title","title":"The pane's"}`)
+	is("the pane's", "/barn", "The pane's")
+	e.m.agents.Follow(id, "")
+	is("its own again", "/own", "The terminal's own")
+}
+
 // Planted: the permit, the terminal or the switch goes with the list still read. It ends, and
 // nothing more of the machine is told.
 func TestSessionsEndWithTheirPermit(t *testing.T) {
