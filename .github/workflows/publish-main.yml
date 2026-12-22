@@ -99,9 +99,9 @@ jobs:
         if: steps.exists.outputs.skip == 'false'
         run: |
           set -euo pipefail
-          out="$(docker push "$IMAGE:main-$SHA")"
-          printf '%s\n' "$out"
-          digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' <<<"$out" | tail -1)"
+          . scripts/lib/build.sh
+          lem_build_retry docker push "$IMAGE:main-$SHA" | tee "$RUNNER_TEMP/push.out"
+          digest="$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' "$RUNNER_TEMP/push.out" | tail -1)"
           # The registry names the same digest for the tag.
           [ "$(docker buildx imagetools inspect "$IMAGE:main-$SHA" --format '{{json .Manifest}}' | jq -r .digest)" = "$digest" ]
           echo "digest=$digest" >>"$GITHUB_OUTPUT"
