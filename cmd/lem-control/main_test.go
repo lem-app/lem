@@ -4,7 +4,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,5 +78,33 @@ func TestServesTheCoreOnly(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An app's address opened at top level is in the request line; the log of requests keeps none of it,
+// at any level, by whatever name the app's host was asked for.
+func TestTheRequestLogNamesNoPathOfAnAppsHost(t *testing.T) {
+	const canary = "LEMCANARY"
+	var logged bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	h := logRequests(http.NotFoundHandler(), "app.example.org")
+	ask := func(host, path string) {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = host
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	label := "a" + strings.Repeat("a", 20) + ".u.example.org"
+	for _, host := range []string{label, strings.ToUpper(label), label + ":443", label + ".", "x.u.example.org"} {
+		ask(host, "/"+canary+"?token="+canary)
+	}
+	if n := strings.Count(logged.String(), "msg=http"); n != 5 || strings.Contains(logged.String(), canary) {
+		t.Errorf("%d requests logged, want 5, none with its path:\n%s", n, logged.String())
+	}
+	logged.Reset()
+	ask("app.example.org", "/v1/machines?token="+canary)
+	if s := logged.String(); !strings.Contains(s, "path=/v1/machines") || strings.Contains(s, canary) {
+		t.Errorf("the dashboard's own request: %s", s)
 	}
 }

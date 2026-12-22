@@ -45,3 +45,12 @@ const (
 	// What may follow a slash command's name: as much as a line typed after it.
 	MaxAgentArgs = 16 << 10
 )
+
+// The "sessions" stream's bounds (catalogue.go): the rows of one list, the bytes of a row's title,
+// as a terminal's title has, and of its folder, and of the whole line.
+const (
+	MaxSessions      = 64
+	MaxSessionTitle  = 120
+	MaxSessionFolder = 512
+	MaxSessionsLine  = 64 << 10
+)

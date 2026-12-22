@@ -60,6 +60,7 @@ echo '{"t":"event","event":{"kind":"message","id":"m","at":1,"role":"assistant",
 echo '{"t":"live"}' >&3
 mkfifo in2; exec 4<>in2
 %s=%s setsid %s <in2 >out2 &
+echo $$ >pid
 touch began
 tail -f more >&3
 `, dir, agentLinkEnv, h.real.agentSock, self, text, text, agentLinkEnv, h.real.agentSock, self)
@@ -144,8 +145,11 @@ func (p *agentPage) whole() (lines []map[string]any) {
 
 // newAgentHarness is an engine whose owner's account has the agent view, by the control plane's
 // word.
-func newAgentHarness(t *testing.T, log io.Writer) *harness {
-	h := newHarness(t, harnessOpts{real: true, agents: true, logTo: log,
+func newAgentHarness(t *testing.T, log io.Writer) *harness { return newAgentHarnessOf(t, log, "") }
+
+// newAgentHarnessOf has claude, unless it is "", as the folder of the user's Claude Code.
+func newAgentHarnessOf(t *testing.T, log io.Writer, claude string) *harness {
+	h := newHarness(t, harnessOpts{real: true, agents: true, logTo: log, claude: claude,
 		cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }})
 	h.agentView(true)
 	return h
