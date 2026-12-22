@@ -131,11 +131,20 @@ check "publish main: with Sigstore not answering the job fails, and the signed i
 check "publish main: ... so it does where cosign takes a signature it could not read for none" pb_left "$PB_SIGNER" signature-unread
 check "publish main: ... and where the registry cannot say whether there is one" pb_left "$PB_SIGNER" signature-unread tags-down
 check "publish main: ... or has one under cosign's older name" pb_left - old-style
+pb_other() { pb_left "$(awk -v n="$1" '{$n = "x" $n} {print}' <<<"$PB_SIGNER")"; } # N: the Nth thing the signature says is another
+PB_SAYS="identity oidc-issuer github-workflow-repository github-workflow-ref github-workflow-sha github-workflow-trigger"
+n=0
+for what in $PB_SAYS; do
+  n=$((n + 1))
+  check "publish main: an image signed with another $what fails the job, and is left as it is" pb_other "$n"
+done
 pb_red() { # WHAT-IT-DID FAULT: with no image yet, the job is red
   pb_registry - - "$2"
   ! pb_run "${PB_FROM:-$PB_WF}" && pb_did "$1"
 }
 check "publish main: a registry that does not answer fails the job, and nothing is built" pb_red "" down
+check "publish main: a tag that names another digest than the one pushed fails the job, and nothing is signed" pb_red "build push" moved
+check "publish main: a signature that is not there after signing fails the job" pb_red "$pb_made" sign-lost
 
 # Without each of these its case turns.
 pb_plant() { # NAME SED TEST...
@@ -148,3 +157,10 @@ pb_plant "any image taken as published" 's/^          "$COSIGN" verify .* || rc=
 pb_plant "any answer but yes taken for unsigned" 's/^          elif \[ "$rc" = 10 \] .*; then$/          elif true; then/' pb_left "$PB_SIGNER" sigstore-down
 pb_plant "cosign's word alone for unsigned" 's/^\(          elif \[ "$rc" = 10 \]\) .*; then$/\1; then/' pb_left "$PB_SIGNER" signature-unread
 pb_plant "the older name not asked for" 's/ && absent "$IMAGE:${digest\/:\/-}.sig"//' pb_left - old-style
+n=0
+for what in $PB_SAYS; do
+  n=$((n + 1))
+  pb_plant "a signature not held to its $what" "/^        --certificate-$what /d" pb_other "$n"
+done
+pb_plant "the pushed digest not compared with the registry's" '/^          \[ "$(docker buildx imagetools inspect .* = "$digest" \]$/d' pb_red "build push" moved
+pb_plant "no verification at the end" 's/^          "$COSIGN" verify $SIGNED_BY_THIS "$IMAGE@$DIGEST" .*/          true/' pb_red "$pb_made" sign-lost
