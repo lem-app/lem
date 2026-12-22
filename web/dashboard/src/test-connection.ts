@@ -12,6 +12,7 @@ import { vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
 import type { AppItem, FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalItem } from '@/api/types';
+import type { ConnectionLock } from '@/lock/tab';
 import { ResourceConnection } from '@/runtime/connection';
 import type { FrameHostLike } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
@@ -86,6 +87,7 @@ export function setup(
     mode,
     kind = 'terminal',
     liveness = false,
+    lock,
   }: {
     /** What is connected to: a terminal, or an app. */
     kind?: 'terminal' | 'app';
@@ -103,6 +105,8 @@ export function setup(
     mode?: 'control' | 'view';
     /** The connection pings its frame, as a pane's does. */
     liveness?: boolean;
+    /** What this page knows of Lock; without it, nothing. */
+    lock?: ConnectionLock;
   } = {},
 ) {
   const posted: FrameOut[] = [];
@@ -231,6 +235,7 @@ export function setup(
     ...(rows !== undefined ? { rows } : {}),
     ...(guest !== undefined ? { guest: { shareId: guest } } : {}),
     ...(liveness ? { liveness: true as const } : {}),
+    ...(lock !== undefined ? { lock } : {}),
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -275,6 +280,7 @@ export async function connected(
     mode?: 'control' | 'view';
     kind?: 'terminal' | 'app';
     liveness?: boolean;
+    lock?: ConnectionLock;
   } = {},
 ) {
   const s = setup(v, opts);
