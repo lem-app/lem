@@ -29,16 +29,16 @@ exec /usr/bin/timeout -s KILL 0.1 "$@"
 EOS
 chmod +x "$CU/bin/docker" "$CU/bin/timeout"
 
-CU_TRIES=1000
+CU_ENDS_IN=1000
 export CU_ENDS=
-cu_until() { local i; for i in $(seq 1 "$CU_TRIES"); do "$@" && return 0; /bin/sleep 0.02; done; return 1; }
+cu_until() { local i; for i in $(seq 1 1000); do "$@" && return 0; /bin/sleep 0.02; done; return 1; }
 # cu_stopped SCRIPT SETUP: its cleanup(), in a run with the variables SETUP
 # gives and its own trap, while others hold every place and will not let go.
 cu_stopped() {
   local p i held=() rc=0
   export CD="$CU/run"
   rm -rf -- "${CU:?}/run"; mkdir -p "$CD/out" "$CD/state" && mkdir -m 700 "$CD/dir"
-  for i in 1 2 3; do flock "$CD/dir/start.$i" /bin/sleep 100 & held+=("$!"); done
+  for i in 1 2 3; do flock --no-fork "$CD/dir/start.$i" /bin/sleep 100 & held+=("$!"); done
   for i in 1 2 3; do cu_until eval '! flock -n "$CD/dir/start.'"$i"'" true'; done
   LEM_MACHINE_DIR="$CD/dir" PATH="$CU/bin:$PATH" bash -c '. "$1" || exit 1
     # A clock that runs with the tries.
@@ -59,10 +59,10 @@ cu_stopped() {
   [ -n "$CU_ENDS" ] || kill -TERM "$p"
   cu_until eval '[ -s "$CD/log" ] || grep -q "waiting for the network" "$CD/said" || ! kill -0 '"$p"' 2>/dev/null'
   kill -TERM "$p" 2>/dev/null
-  cu_until eval "! kill -0 $p 2>/dev/null" || { echo "$1: it does not end" >&2; rc=1; }
+  timeout "$((CU_ENDS_IN / 50))" tail --pid="$p" -s 0.05 -f /dev/null || { echo "$1: it does not end" >&2; rc=1; }
   # Its docker programs may outlive it only where nothing limits them.
   kill -KILL "$p" 2>/dev/null; wait "$p" 2>/dev/null
-  pkill -P "$(paste -sd, <<<"$(printf '%s\n' "${held[@]}")")" 2>/dev/null; kill "${held[@]}" 2>/dev/null; wait "${held[@]}" 2>/dev/null
+  kill "${held[@]}" 2>/dev/null; wait "${held[@]}" 2>/dev/null
   return "$rc"
 }
 cu_waited() { grep -c '^lem: going on uncounted after ' "$CD/said"; }
@@ -112,8 +112,8 @@ printf 'cleanup() {\n  docker rm -f x\n}\n' >"$CU/new.sh"
 check "clean-ups guard: one that is not is found" test "$(cu_missing "$CU")" = new.sh
 
 # Without its rule each fails. Those that would not end are given less time:
-# with it they take under two seconds.
-CU_TRIES=300
+# with it they take under one second.
+CU_ENDS_IN=100
 cu_line() { grep "^$1|" <<<"$CU_ALL"; }
 cu_plant() { # NAME SED SCRIPT: planted in the library
   sed "$2" scripts/lib/build.sh >"$CU/build.sh"
