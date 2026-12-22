@@ -2724,6 +2724,70 @@
       "want": ""
     },
     {
+      "id": "pass-passkey-signature-other-tag",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBHMUUCIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7gIgaKO5p04bucc44wCJAYk-4Y3mUMegR43Toh3qJ9srOIg",
+      "want": "not-signed"
+    },
+    {
+      "id": "pass-passkey-signature-length-off-by-one",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBHMEYCIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7gIgaKO5p04bucc44wCJAYk-4Y3mUMegR43Toh3qJ9srOIg",
+      "want": "not-signed"
+    },
+    {
+      "id": "pass-passkey-signature-integer-other-tag",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBHMEUDIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7gIgaKO5p04bucc44wCJAYk-4Y3mUMegR43Toh3qJ9srOIg",
+      "want": "not-signed"
+    },
+    {
+      "id": "pass-passkey-signature-integer-padded",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBIMEYCIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7gIhAGijuadOG7nHOOMAiQGJPuGN5lDHoEeN06Id6ifbKziI",
+      "want": "not-signed"
+    },
+    {
+      "id": "pass-passkey-signature-integer-negative",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBHMEUCIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7gIgl1xGV7HkRjnHHP92_nbBHi8AqeYG0BCxUZvgmyE37Mk",
+      "want": "not-signed"
+    },
+    {
+      "id": "pass-passkey-signature-integer-too-long",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBHMEUCIQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIgaKO5p04bucc44wCJAYk-4Y3mUMegR43Toh3qJ9srOIg",
+      "want": "not-signed"
+    },
+    {
+      "id": "pass-passkey-signature-integer-more",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBKMEgCIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7gIgaKO5p04bucc44wCJAYk-4Y3mUMegR43Toh3qJ9srOIgCAQE",
+      "want": "not-signed"
+    },
+    {
+      "id": "pass-passkey-signature-integer-missing",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQAlMCMCIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7g",
+      "want": "not-signed"
+    },
+    {
       "id": "pass-synced-passkey",
       "do": "pass",
       "state": "base",
@@ -2937,6 +3001,54 @@
       "state": "base",
       "now": 1795800010,
       "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAAB8eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwieCI6Iv8ifQBHMEUCIQCYoNWKPMm3m3vaoU_5PBoWPDzl4uYLxJa-FhZ764q54QIgc3fKGZR8gonkUui6_lg6JRWPoxQo89uE7YLsrMErNyU",
+      "want": "client-data"
+    },
+    {
+      "id": "pass-client-data-a-list",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAAACW10ARjBEAiAvEfuCK6s5gmTejL0zPd0gb82eWEP8clO-2uLHCL4u4AIgH4whikWUWwByPKwpm_3n0L-1eDxUZosD9jdzM6kKPaA",
+      "want": "client-data"
+    },
+    {
+      "id": "pass-client-data-null",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAAAEbnVsbABHMEUCIQCG2Ijuqh7_GfthpskKXsOZRbi_u7Vek9kvFokbHYgsnQIgIg5IiepYWRaClabvnsECPEjvM75B8r3iLvhZhB2dY7M",
+      "want": "client-data"
+    },
+    {
+      "id": "pass-client-data-a-number",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAAABMQBHMEUCIQD6g86o1RFTr_LvUKIZxTacWn2AJrYjwhiL4R2l1h9IzQIgRr_bMtfETgZVyzkiDpb7zDeZZ8TIdXjbDJ7QNlb3AsU",
+      "want": "client-data"
+    },
+    {
+      "id": "pass-member-nested-deepest",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACAeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwieCI6W1tbMV1dXX0ARjBEAiBXDhvnBmJVGVTH_oGxV5T6uiCQTMqFcAkNx2Yzy47-8AIgDECrwqJrZxZFbSTLC-VCai3V0ByvLpnKE1Xmrq39gHM",
+      "want": ""
+    },
+    {
+      "id": "pass-member-nested-too-deep",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACCeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwieCI6W1tbWzFdXV1dfQBGMEQCIEHqp-bXWkbDJBsnOli9YSYWqs7MVN62Pi28sihZ6SryAiBQR-E7lAwIUSZRlFMwsgWOQqiuCqV_dtr2U44IIZWoDQ",
+      "want": "client-data"
+    },
+    {
+      "id": "pass-duplicate-member-nested",
+      "do": "pass",
+      "state": "base",
+      "now": 1795800010,
+      "signed": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACGeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwieCI6eyJhIjoxLCJBIjoyfX0ARjBEAiBDcQtM0CLEYORfY-Z78ELkWH8q9HwNxtSn2SkDDlEtOwIgElMyGcLYuQazBQGpVUg3QK0jc8laGujTopb0q553jfI",
       "want": "client-data"
     },
     {
@@ -3528,6 +3640,13 @@
       "do": "change",
       "state": "full",
       "signed": "A3RsZW0tbG9jay1jaGFuZ2UtdjEAEXmMVT3RnNBg9sxCD8GiaYA5wXS4C1kT3wVFpR2Cw1MAHHVfMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5QUIAAAQCAAAABKfpH_GtwRzibDfpY7YUiXD280p23t6Z_uVga1YxK3u0AQALbGVtLmV4YW1wbGUDABdodHRwczovL2FwcC5sZW0uZXhhbXBsZQAYaHR0cHM6Ly9sZW0uZXhhbXBsZTo4NDQzABdodHRwczovL25ldy5sZW0uZXhhbXBsZQMAIC3aK4F-5vKI9pytkqyo7Krkoyyj9UAdLWwvg_z24knx____-QBbMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtItiTvkKPvYeFVzj3guJDPHxVSNyQOsi0VKLyCflbGgxspCmSRADzBSFNJJFOB5xcpDAXurMFris8qVZbjQuVQAAAABrCGpKCepmn_-ceGP8yQpLIls8kgEAII5AKuDGhkFv_KbJOOYbBgmrxjZXWK0Ur29NzzzXOqG1____-QBbMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqAAAAABrCGpKCepmn_-ceGP8yQpLIls8kgEAIK6Y-RFIqoZjlMdJcgmoteNpPvsVfTqQRFT61ixA9bSV___-_wEmMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwhBWpPFSQaI_CzBRKnnUsrhdWViNBgs9p26H4YwCgqZ7QWVvpLfJEmEyT1IEqoQXRsq4c_oFCxlxw2AqpvWM5Y7EPr6Qh9EXUQmIlQqkwbG8KyAcN_7BdJb3cp0bKqRFf0EHHCTCKTVL1oEHBmOVS_c6C6Wr9dEKLQGB8226pv5jcbbLKSRCoEFSQTLnt5WycLnFPXmbRm773L4yShr_udyxDHlO6GLuCxy538sbfxead0fxbpmL6Y3I7dCZGu-ACYTk-CNEp_zeMBmve15SdsUQs_1QXrTSNVYCWi8-VafGjLpSyGbU1ZJWWHFo42NlOkO6JyJQ-NVEZN9Og7qSBwIDAQABAAAAAGsIakoJ6maf_5x4Y_zJCksiWzySAAAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IlVGVF81WGMwZ2VlOVlhSFlveHlSWDJnVG1YcnQ3VnBIaWFjUmlOOGxObFkiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARzBFAiEAx0_Sn0A1t76ReclhcwXR_I6JAcwbDPpv_dNwARnoA1sCIFxtuqILp0xkapRnTZC-p7lDmXn81w8Ulm04Au21OS3P",
+      "want": "chain-full"
+    },
+    {
+      "id": "change-full-raise-epoch-and-drop-origin",
+      "do": "change",
+      "state": "full",
+      "signed": "A0FsZW0tbG9jay1jaGFuZ2UtdjEAEXmMVT3RnNBg9sxCD8GiaYA5wXS4C1kT3wVFpR2Cw1MAHHVfMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5QUIAAAQCAAAABKfpH_GtwRzibDfpY7YUiXD280p23t6Z_uVga1YxK3u0AQALbGVtLmV4YW1wbGUBABdodHRwczovL2FwcC5sZW0uZXhhbXBsZQMAIC3aK4F-5vKI9pytkqyo7Krkoyyj9UAdLWwvg_z24knx____-QBbMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtItiTvkKPvYeFVzj3guJDPHxVSNyQOsi0VKLyCflbGgxspCmSRADzBSFNJJFOB5xcpDAXurMFris8qVZbjQuVQAAAABrCGpKCepmn_-ceGP8yQpLIls8kgEAII5AKuDGhkFv_KbJOOYbBgmrxjZXWK0Ur29NzzzXOqG1____-QBbMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqAAAAABrCGpKCepmn_-ceGP8yQpLIls8kgEAIK6Y-RFIqoZjlMdJcgmoteNpPvsVfTqQRFT61ixA9bSV___-_wEmMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwhBWpPFSQaI_CzBRKnnUsrhdWViNBgs9p26H4YwCgqZ7QWVvpLfJEmEyT1IEqoQXRsq4c_oFCxlxw2AqpvWM5Y7EPr6Qh9EXUQmIlQqkwbG8KyAcN_7BdJb3cp0bKqRFf0EHHCTCKTVL1oEHBmOVS_c6C6Wr9dEKLQGB8226pv5jcbbLKSRCoEFSQTLnt5WycLnFPXmbRm773L4yShr_udyxDHlO6GLuCxy538sbfxead0fxbpmL6Y3I7dCZGu-ACYTk-CNEp_zeMBmve15SdsUQs_1QXrTSNVYCWi8-VafGjLpSyGbU1ZJWWHFo42NlOkO6JyJQ-NVEZN9Og7qSBwIDAQABAAAAAGsIakoJ6maf_5x4Y_zJCksiWzySAAAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IlZLX21GYVVTay1jbnJzLVhCbHJaS0xWTVRLSF9DYUU5RmkyLTZTVWVLREEiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBtJyjJsHAIUEQ8CxXAu-FvEwlqdNqg6ZT5CsYAzY0elAIgBxjsJmnkZ6lmK4e3xXLZyYmbrZ-O9wHvKwBJEidQWFQ",
       "want": "chain-full"
     },
     {
@@ -4439,6 +4558,23 @@
       "want": "not-endorsed"
     },
     {
+      "id": "endorsement-of-another-account",
+      "do": "endorsement",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBHMEUCIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7gIgaKO5p04bucc44wCJAYk-4Y3mUMegR43Toh3qJ9srOIg",
+      "fields": {
+        "cp_origin": "https://app.lem.example",
+        "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+        "key_version": 2,
+        "machine_key": "xN0KkMwwPnIWMjVCTRkY5-dpF0CDc3qrYvAclieu61c",
+        "account_id": "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC"
+      },
+      "vouch": "bGVtLWxvY2stZW5kb3JzZW1lbnQtdjEAABdodHRwczovL2FwcC5sZW0uZXhhbXBsZQAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQwAcbV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlNQwAAAALE3QqQzDA-chYyNUJNGRjn52kXQINzeqti8ByWJ67rV8Ul1BS9Hyc--O5ClgJwLgDPRlcJvNLb8DLZzZL4FeaS",
+      "blob": "bGVtLWxvY2stZW5kb3JzZWQtdjEAAcQApmxlbS1sb2NrLXBhc3MtdjEAEXmMVT3RnNBg9sxCD8GiaYA5wXS4C1kT3wVFpR2Cw1MAHHVfMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5QUIAQQT6wpgOvgYowDsxUO4AT0Bs2SiE7drsuIUuXAEp_0hj4r612Rb7vmJASRRm9hyMaqvy35lzGXofYEiYO504IxcbAAAAAGsIakoAAAAAay_3SgAAAAMAII5AKuDGhkFv_KbJOOYbBgmrxjZXWK0Ur29NzzzXOqG1ACXOr8DcwRm_iXjkco0URGCjOarVqoEaieUI0f23UOS02gUAAAAAAIh7InR5cGUiOiJ3ZWJhdXRobi5nZXQiLCJjaGFsbGVuZ2UiOiJ4U1hVRkwwZkp6NzQ3a0tXQW5BdUFNOUdWd204MHR2d010bk5rdmdWNXBJIiwib3JpZ2luIjoiaHR0cHM6Ly9hcHAubGVtLmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2V9AEcwRQIhALzQZR2na3LJfu9WS0RizByjKsWD4mgOBB-jIhBqV2PuAiBoo7mnThu5xzjjAIkBiT7hjeZQx6BHjdOiHeon2ys4iABAWQfq_oGpQTQk2iRxMNE9flNhG6X_pYcFMJic3MEQUqkl1TBKBrreChoQsY4xb7riZLU9IJYd-MOD6RjGS-oc4A",
+      "want": "not-endorsed"
+    },
+    {
       "id": "endorsement-made-under-another-pass",
       "do": "endorsement",
       "state": "base",
@@ -4451,7 +4587,7 @@
         "machine_key": "xN0KkMwwPnIWMjVCTRkY5-dpF0CDc3qrYvAclieu61c",
         "account_id": "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB"
       },
-      "vouch": "bGVtLWxvY2stZW5kb3JzZW1lbnQtdjEAABdodHRwczovL2FwcC5sZW0uZXhhbXBsZQAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgAcbV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlNQwAAAALE3QqQzDA-chYyNUJNGRjn52kXQINzeqti8ByWJ67rV8QCOWBIHSLe-3XEgviuaCMlHulVNmnSUBgtQe87eg4k",
+      "vouch": "bGVtLWxvY2stZW5kb3JzZW1lbnQtdjEAABdodHRwczovL2FwcC5sZW0uZXhhbXBsZQAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgAcbV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlNQwAAAALE3QqQzDA-chYyNUJNGRjn52kXQINzeqti8ByWJ67rV8Ul1BS9Hyc--O5ClgJwLgDPRlcJvNLb8DLZzZL4FeaS",
       "blob": "bGVtLWxvY2stZW5kb3JzZWQtdjEAAcQApmxlbS1sb2NrLXBhc3MtdjEAEXmMVT3RnNBg9sxCD8GiaYA5wXS4C1kT3wVFpR2Cw1MAHHVfMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5QUIAQQT6wpgOvgYowDsxUO4AT0Bs2SiE7drsuIUuXAEp_0hj4r612Rb7vmJASRRm9hyMaqvy35lzGXofYEiYO504IxcbAAAAAGsIakoAAAAAay_3SgAAAAMAII5AKuDGhkFv_KbJOOYbBgmrxjZXWK0Ur29NzzzXOqG1ACXOr8DcwRm_iXjkco0URGCjOarVqoEaieUI0f23UOS02gUAAAAAAIh7InR5cGUiOiJ3ZWJhdXRobi5nZXQiLCJjaGFsbGVuZ2UiOiJ4U1hVRkwwZkp6NzQ3a0tXQW5BdUFNOUdWd204MHR2d010bk5rdmdWNXBJIiwib3JpZ2luIjoiaHR0cHM6Ly9hcHAubGVtLmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6ZmFsc2V9AEcwRQIhALzQZR2na3LJfu9WS0RizByjKsWD4mgOBB-jIhBqV2PuAiBoo7mnThu5xzjjAIkBiT7hjeZQx6BHjdOiHeon2ys4iABABP-hrK1DO8ixg3WUI1GWpDnarQGGA-c1EebueUOw0hBt2IqYru1aS0ljZEgdy8MGoQm9auINFV3EK8Z0ujIKZw",
       "want": "not-endorsed"
     },
@@ -4938,6 +5074,32 @@
       "want": "delegation"
     },
     {
+      "id": "tab-of-another-account",
+      "do": "tab",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBHMEUCIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7gIgaKO5p04bucc44wCJAYk-4Y3mUMegR43Toh3qJ9srOIg",
+      "fields": {
+        "cp_origin": "https://app.lem.example",
+        "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+        "key_version": 2,
+        "machine_key": "xN0KkMwwPnIWMjVCTRkY5-dpF0CDc3qrYvAclieu61c",
+        "account_id": "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC",
+        "resource": "app_01JDX5Q0Z8K3M4N5P6R7S8T9VW",
+        "action": "app.open",
+        "tab_key": "BNmZ4zrZcVY1307dR7xQtZUT1JA3MdJPzN3Zf6adD02L4JdRq7NXcKtrqWcMB7KOhhE9KhDZs_LY6RfnIqOcikU",
+        "connection_id": "BI5P7ZDaCz41Y5bRLZ2hgA",
+        "permit_hash": "VvXUPJ86g46Il_fDRdlC-SlTKL9Av2m5HQw_ZVI__bg",
+        "host_fingerprint": "wcV3VZt8bDvQKqnGdydUZ2TK0YppFWA8n03j0NWaePo",
+        "browser_fingerprint": "GFaJvfer5BW3Vag-AtjuZcAFcbGToRj9K2Gq0tDjJWo"
+      },
+      "vouch": "bGVtLWxvY2stZGVsZWdhdGlvbi12MQAAF2h0dHBzOi8vYXBwLmxlbS5leGFtcGxlABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFDABxtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOU1DAAAAAsTdCpDMMD5yFjI1Qk0ZGOfnaRdAg3N6q2LwHJYnrutXxSXUFL0fJz747kKWAnAuAM9GVwm80tvwMtnNkvgV5pIAHmFwcF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlWVwAIYXBwLm9wZW4AQQTZmeM62XFWNd9O3Ue8ULWVE9SQNzHST8zd2X-mnQ9Ni-CXUauzV3Cra6lnDAeyjoYRPSoQ2bPy2OkX5yKjnIpF",
+      "blob": "bGVtLWxvY2stZGVsZWdhdGVkLXYxAAHEAKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBHMEUCIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7gIgaKO5p04bucc44wCJAYk-4Y3mUMegR43Toh3qJ9srOIgAQQTZmeM62XFWNd9O3Ue8ULWVE9SQNzHST8zd2X-mnQ9Ni-CXUauzV3Cra6lnDAeyjoYRPSoQ2bPy2OkX5yKjnIpFAEDU8kHc1pm1AeBYP-0ACeT8ZMUk6Sf0J7JZlnYNCGx0oXLaKd0CuTC3j5J9dx4dNszjZ5oCd8vEVCkjXasmvAgH",
+      "message": "bGVtLWxvY2stdGFiLXYxAKiNtueniO8J-155CMTNj0jYvqw3ksmrVDgAgjsw9ZI8ABZCSTVQN1pEYUN6NDFZNWJSTFoyaGdBVvXUPJ86g46Il_fDRdlC-SlTKL9Av2m5HQw_ZVI__bjBxXdVm3xsO9AqqcZ3J1RnZMrRimkVYDyfTePQ1Zp4-hhWib33q-QVt1WoPgLY7mXABXGxk6EY_SthqtLQ4yVq",
+      "sig": "IcVdwUnxQKPB_kXKlR3EOW8YnWOk3dLUnzuRBMOwrYdDJCDPLq6duW_oLuCRDXfqH_BfwzDVNdfM7aJ06BXjJQ",
+      "want": "delegation"
+    },
+    {
       "id": "tab-made-under-another-pass",
       "do": "tab",
       "state": "base",
@@ -4957,10 +5119,10 @@
         "host_fingerprint": "wcV3VZt8bDvQKqnGdydUZ2TK0YppFWA8n03j0NWaePo",
         "browser_fingerprint": "GFaJvfer5BW3Vag-AtjuZcAFcbGToRj9K2Gq0tDjJWo"
       },
-      "vouch": "bGVtLWxvY2stZGVsZWdhdGlvbi12MQAAF2h0dHBzOi8vYXBwLmxlbS5leGFtcGxlABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCABxtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOU1DAAAAAsTdCpDMMD5yFjI1Qk0ZGOfnaRdAg3N6q2LwHJYnrutXxAI5YEgdIt77dcSC-K5oIyUe6VU2adJQGC1B7zt6DiQAHmFwcF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlWVwAIYXBwLm9wZW4AQQTZmeM62XFWNd9O3Ue8ULWVE9SQNzHST8zd2X-mnQ9Ni-CXUauzV3Cra6lnDAeyjoYRPSoQ2bPy2OkX5yKjnIpF",
+      "vouch": "bGVtLWxvY2stZGVsZWdhdGlvbi12MQAAF2h0dHBzOi8vYXBwLmxlbS5leGFtcGxlABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCABxtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOU1DAAAAAsTdCpDMMD5yFjI1Qk0ZGOfnaRdAg3N6q2LwHJYnrutXxSXUFL0fJz747kKWAnAuAM9GVwm80tvwMtnNkvgV5pIAHmFwcF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlWVwAIYXBwLm9wZW4AQQTZmeM62XFWNd9O3Ue8ULWVE9SQNzHST8zd2X-mnQ9Ni-CXUauzV3Cra6lnDAeyjoYRPSoQ2bPy2OkX5yKjnIpF",
       "blob": "bGVtLWxvY2stZGVsZWdhdGVkLXYxAAHEAKZsZW0tbG9jay1wYXNzLXYxABF5jFU90ZzQYPbMQg_BommAOcF0uAtZE98FRaUdgsNTABx1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCAEEE-sKYDr4GKMA7MVDuAE9AbNkohO3a7LiFLlwBKf9IY-K-tdkW-75iQEkUZvYcjGqr8t-Zcxl6H2BImDudOCMXGwAAAABrCGpKAAAAAGsv90oAAAADACCOQCrgxoZBb_ymyTjmGwYJq8Y2V1itFK9vTc881zqhtQAlzq_A3MEZv4l45HKNFERgozmq1aqBGonlCNH9t1DktNoFAAAAAACIeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieFNYVUZMMGZKejc0N2tLV0FuQXVBTTlHVndtODB0dndNdG5Oa3ZnVjVwSSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmxlbS5leGFtcGxlIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQBHMEUCIQC80GUdp2tyyX7vVktEYswcoyrFg-JoDgQfoyIQaldj7gIgaKO5p04bucc44wCJAYk-4Y3mUMegR43Toh3qJ9srOIgAQQTZmeM62XFWNd9O3Ue8ULWVE9SQNzHST8zd2X-mnQ9Ni-CXUauzV3Cra6lnDAeyjoYRPSoQ2bPy2OkX5yKjnIpFAEC1B23CinNnThNvfuIHR2mgtK1ENYHb_aGOCtWFQJzhZFAQoXXGhkxiM3PqZF2hr1fAcHWcjZvfU2-VvMzCiDMX",
-      "message": "bGVtLWxvY2stdGFiLXYxAIK5ZXRvs1IgvQG3JMMwUflK5rkNmVskgmbd1dwCCmylABZCSTVQN1pEYUN6NDFZNWJSTFoyaGdBVvXUPJ86g46Il_fDRdlC-SlTKL9Av2m5HQw_ZVI__bjBxXdVm3xsO9AqqcZ3J1RnZMrRimkVYDyfTePQ1Zp4-hhWib33q-QVt1WoPgLY7mXABXGxk6EY_SthqtLQ4yVq",
-      "sig": "v96GjfuAlPZnLSEi2pXKQCO6a6MI36o8ymvWedWE0YwSybhNChc3IasHUQK9cntmo2FomAQ8wj59e4oPWVP_zg",
+      "message": "bGVtLWxvY2stdGFiLXYxADqQFt6Jnc_k95NSzeuODWVdO139tYPb2SBUxHoTngKmABZCSTVQN1pEYUN6NDFZNWJSTFoyaGdBVvXUPJ86g46Il_fDRdlC-SlTKL9Av2m5HQw_ZVI__bjBxXdVm3xsO9AqqcZ3J1RnZMrRimkVYDyfTePQ1Zp4-hhWib33q-QVt1WoPgLY7mXABXGxk6EY_SthqtLQ4yVq",
+      "sig": "1KawDd_x-PEpmqlqfM4uY2jjAERXtPda-pWRZ-A9xVwroZFgwk6ZXeh-xb0ggxzGPQadTGVFFoojjL86sB_Wnw",
       "want": "delegation"
     },
     {

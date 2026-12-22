@@ -519,6 +519,30 @@ func passCases(c *corpus, pass passFields, next trust, phone, laptop, windows au
 	c.Packaging = packaging{Statement: b64(p[0]), CredentialID: b64(p[1]), AuthenticatorData: b64(p[2]), ClientDataJSON: b64(p[3]), Signature: b64(p[4]), Signed: b64(newAttempt(phone, enc).signed())}
 	try("rs256", "", windows, nil)
 	try("passkey-signature-high-s", "", phone, func(a *attempt) { a.sig = func(b []byte) []byte { return parseDER(b).half(true).der() } })
+	// One signature has one encoding. Each of these is the true one written another way.
+	der := func(id string, bend func(ecdsaSig) []byte) {
+		try("passkey-signature-"+id, "not-signed", phone, func(a *attempt) { a.sig = func(b []byte) []byte { return bend(parseDER(b).half(false)) } })
+	}
+	integer := func(b []byte) []byte { return cat([]byte{2, byte(len(b))}, b) }
+	sequence := func(b ...[]byte) []byte { c := cat(b...); return cat([]byte{0x30, byte(len(c))}, c) }
+	plain := func(s ecdsaSig) (r, l []byte) {
+		b := s.der()
+		return b[2 : 4+b[3]], b[4+b[3]:]
+	}
+	der("other-tag", func(s ecdsaSig) []byte { b := s.der(); b[0] = 0x31; return b })
+	der("length-off-by-one", func(s ecdsaSig) []byte { b := s.der(); b[1]++; return b })
+	der("integer-other-tag", func(s ecdsaSig) []byte { b := s.der(); b[2] = 0x03; return b })
+	der("integer-padded", func(s ecdsaSig) []byte {
+		r, _ := plain(s)
+		return sequence(r, integer(cat([]byte{0}, s.S.FillBytes(make([]byte, 32)))))
+	})
+	der("integer-negative", func(s ecdsaSig) []byte { r, _ := plain(s); return sequence(r, integer(s.half(true).S.Bytes())) })
+	der("integer-too-long", func(s ecdsaSig) []byte {
+		_, l := plain(s)
+		return sequence(integer(cat([]byte{1}, make([]byte, 32))), l)
+	})
+	der("integer-more", func(s ecdsaSig) []byte { r, l := plain(s); return sequence(r, l, integer([]byte{1})) })
+	der("integer-missing", func(s ecdsaSig) []byte { r, _ := plain(s); return sequence(r) })
 	try("synced-passkey", "", phone, func(a *attempt) { a.flags |= be | bs })
 	try("counter", "", phone, func(a *attempt) { a.count = 41 })
 	client("cross-origin-absent", "", clientData("webauthn.get", good, origin, ""))
@@ -550,6 +574,12 @@ func passCases(c *corpus, pass passFields, next trust, phone, laptop, windows au
 	client("client-data-trailing", "client-data", cat(clientData("webauthn.get", good, origin, ""), []byte("{}")))
 	client("client-data-byte-order-mark", "client-data", cat([]byte("\xef\xbb\xbf"), clientData("webauthn.get", good, origin, "")))
 	client("client-data-not-utf8", "client-data", clientData("webauthn.get", good, origin, ",\"x\":\"\xff\""))
+	client("client-data-a-list", "client-data", []byte("[]"))
+	client("client-data-null", "client-data", []byte("null"))
+	client("client-data-a-number", "client-data", []byte("1"))
+	client("member-nested-deepest", "", clientData("webauthn.get", good, origin, `,"x":[[[1]]]`))
+	client("member-nested-too-deep", "client-data", clientData("webauthn.get", good, origin, `,"x":[[[[1]]]]`))
+	client("duplicate-member-nested", "client-data", clientData("webauthn.get", good, origin, `,"x":{"a":1,"A":2}`))
 	client("client-data-not-json", "client-data", []byte("webauthn.get"))
 	client("client-data-too-long", "size", clientData("webauthn.get", good, origin, `,"x":"`+strings.Repeat("a", 4097-base)+`"`))
 
@@ -701,6 +731,7 @@ func changeCases(c *corpus, pass passFields, base trust, phone, laptop, windows 
 	full("replace-passkey", "chain-full", func(f *trust) { f.Passkeys = append(f.Passkeys[1:], es256("another").entry()) })
 	full("raise-epoch-and-replace-passkey", "chain-full", func(f *trust) { f.Epoch, f.Passkeys = f.Epoch+1, append(f.Passkeys[1:], es256("another").entry()) })
 	full("raise-epoch-and-add-origin", "chain-full", func(f *trust) { f.Epoch, f.Origins = f.Epoch+1, append(f.Origins, "https://new.lem.example") })
+	full("raise-epoch-and-drop-origin", "chain-full", func(f *trust) { f.Epoch, f.Origins = f.Epoch+1, f.Origins[:1] })
 	alter := func(id string, bend func(*passkey)) {
 		full("remove-passkey-and-alter-"+id, "chain-full", func(f *trust) { f.Passkeys = f.Passkeys[1:]; bend(&f.Passkeys[1]) })
 	}
@@ -1182,11 +1213,15 @@ func vouchCases(c *corpus, pass passFields, base trust, phone authenticator, bro
 		other("key-version", func(f *vouchFields) { f.KeyVersion = 3 })
 		other("machine-key", func(f *vouchFields) { f.MachineKey = edKey("another machine") })
 		add("made-for-another-account", k.not, func(m *made) { m.vouched.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC" })
+		// Signed and asked alike: the pass's browser is signed in to another account too.
+		add("of-another-account", k.not, func(m *made) {
+			m.asked.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC"
+			m.vouched, m.tab = m.asked, m.asked
+		})
 		longer := pass
 		longer.NotAfter--
 		add("made-under-another-pass", k.not, func(m *made) {
-			m.statement = longer.encode()
-			m.blob = func(b []byte) []byte {
+			m.blob = func([]byte) []byte {
 				return k.fields.blob(k.do, signedPass, rawSign(browser, k.fields.vouch(k.do, longer.encode())).raw())
 			}
 		})

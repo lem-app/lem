@@ -3,16 +3,18 @@
 
 // What Lock asks of navigator.credentials, and what it takes from the answers.
 
-import { encodeDomain } from '@lem/runtime/lem-protocol.js';
-import { concat, LockError, prefixed, sha256, text } from './codec';
+import { concat, LockError, prefixed, Reader } from './codec';
 import { checkPasskey, ES256, RS256, type Passkey } from './statements';
 
 export interface NewPasskey {
   rpId: string;
-  accountId: string;
+  // Every passkey of a lock carries its ID, so a touch on a new browser says which lock it is, and
+  // the control plane need not be asked.
+  lockId: Uint8Array;
   // What the person sees beside the passkey in their password manager.
   name: string;
-  // Those already in the set: an authenticator holding one makes no second.
+  // Those already in the set. An authenticator holding one makes no second, which with the same
+  // user ID would take its place.
   existing: readonly Pick<Passkey, 'credentialId'>[];
 }
 
@@ -21,12 +23,11 @@ const descriptors = (set: readonly Pick<Passkey, 'credentialId'>[]): PublicKeyCr
 
 // For navigator.credentials.create({ publicKey }). Nothing is read back from the challenge: a new
 // passkey proves nothing until one already trusted, or the machine's owner, puts it in the set.
-export async function createOptions(p: NewPasskey): Promise<PublicKeyCredentialCreationOptions> {
-  // One handle for each account, which does not give the account away to the authenticator.
-  const handle = await sha256(concat(encodeDomain('lem-lock-user-v1'), text(p.accountId)));
+export function createOptions(p: NewPasskey): PublicKeyCredentialCreationOptions {
+  if (p.lockId.length !== 32) throw new LockError('lock-id');
   return {
     rp: { id: p.rpId, name: 'Lem' },
-    user: { id: new Uint8Array(handle), name: p.name, displayName: p.name },
+    user: { id: new Uint8Array(p.lockId), name: p.name, displayName: p.name },
     challenge: crypto.getRandomValues(new Uint8Array(32)),
     pubKeyCredParams: [
       { type: 'public-key', alg: ES256 },
@@ -96,6 +97,14 @@ export function createdPasskey(c: Created, addedAt: number): Passkey {
   return p;
 }
 
+// Which lock the passkey just used belongs to. Its answer is not under the signature: it comes from
+// this browser's own authenticator, and tells the browser alone what to believe.
+export function lockOf(a: { response: Pick<AuthenticatorAssertionResponse, 'userHandle'> }): Uint8Array {
+  const id = a.response.userHandle;
+  if (id?.byteLength !== 32) throw new LockError('lock-id');
+  return new Uint8Array(id);
+}
+
 export interface Asserted {
   rawId: ArrayBuffer;
   response: Pick<AuthenticatorAssertionResponse, 'authenticatorData' | 'clientDataJSON' | 'signature'>;
@@ -124,4 +133,27 @@ export function signedStatement(statement: Uint8Array, a: Asserted): Uint8Array 
     part(a.response.clientDataJSON, LIMITS.clientData),
     part(a.response.signature, LIMITS.signature),
   );
+}
+
+export interface Signed {
+  statement: Uint8Array;
+  credentialId: Uint8Array;
+  authenticatorData: Uint8Array;
+  clientData: Uint8Array;
+  signature: Uint8Array;
+}
+
+export function decodeSigned(b: Uint8Array): Signed {
+  const r = new Reader(b);
+  const s = {
+    statement: r.bytes(),
+    credentialId: r.bytes(),
+    authenticatorData: r.bytes(),
+    clientData: r.bytes(),
+    signature: r.bytes(),
+  };
+  r.done();
+  for (const [k, limit] of Object.entries(LIMITS))
+    if (s[k as keyof typeof LIMITS].length > limit) throw new LockError('size');
+  return s;
 }

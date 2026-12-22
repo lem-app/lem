@@ -1,13 +1,12 @@
 # Lock
 
-With Lock on, a machine admits only browsers holding a pass that one of the owner's passkeys
-signed. The passkey is a certificate authority and a pass its certificate for one browser's key. A
-machine checks both against the passkeys in its own file, and the control plane's word admits
-nobody.
+With Lock on, a machine admits only browsers holding a pass that one of the owner's passkeys signed.
+The passkey is a certificate authority and a pass its certificate for one browser's key. A machine
+checks both against the passkeys in its own file, and the control plane's word admits nobody.
 
-`internal/protocol/lock` verifies, `web/dashboard/src/lock` makes the same encodings in the
-browser, and `protocol/lock-corpus-v1.json` holds both to these rules. `internal/engine/gate`
-decides with it who comes in to a machine. No page uses it yet.
+`internal/protocol/lock` is the machine's side and `web/dashboard/src/lock` the browser's, and
+`protocol/lock-corpus-v1.json` holds both to these rules. `internal/engine/gate` decides with it who
+comes in to a machine. No page uses it yet.
 
 ## Encodings
 
@@ -35,7 +34,8 @@ The trusted set is `text` RP ID; `u8` count and that many `text` origins; `u8` c
 passkeys. A passkey is `bytes` credential ID, `i32` COSE algorithm, `bytes` public key, `u64` added
 at, 16 bytes AAGUID and `u8` can be synced (0 or 1).
 
-- A lock ID is 32 random bytes, not all zero, made each time Lock is turned on.
+- A lock ID is 32 bytes, not all zero, and new each time Lock is turned on.
+  [The lock ID](#the-lock-id) says what it is the hash of.
 - An account ID is 1 to 255 printable ASCII characters without spaces.
 - The browser key is an uncompressed P-256 point, 65 bytes.
 - Epochs and sequence numbers start at 1. The epoch is never above the sequence number, which is at
@@ -44,15 +44,31 @@ at, 16 bytes AAGUID and `u8` can be synced (0 or 1).
 - There are 1 to 8 origins, all different: `https`, on the RP ID's host or below it.
 - There are 1 to 8 passkeys, no two with the same credential ID or the same key. A credential ID is
   16 to 1023 bytes.
-- The algorithm is ES256 (−7) with a P-256 key or RS256 (−257) with an RSA key of 2048 to 4096
-  bits, an odd modulus and the exponent 65537. The key is a DER `SubjectPublicKeyInfo`, as the browser's `getPublicKey()` returns it, in
-  its one canonical form.
+- The algorithm is ES256 (−7) with a P-256 key or RS256 (−257) with an RSA key of 2048 to 4096 bits,
+  an odd modulus and the exponent 65537. The key is a DER `SubjectPublicKeyInfo`, as the browser's
+  `getPublicKey()` returns it, in its one canonical form.
 
 A signed statement is five `bytes`: the statement (at most 16 KiB), the credential ID (1023 bytes),
 the authenticator data (1 KiB), the client data JSON (4 KiB) and the signature (512 bytes).
 
 Added at, AAGUID and can be synced are labels, for the owner to tell passkeys apart. The browser
 reports them, nothing proves them, and nothing is decided on them.
+
+## The lock ID
+
+The browser that turns Lock on makes a P-256 key. The lock ID is the SHA-256 of `lem-lock-id-v1`, a
+zero byte and the public key, uncompressed. The key signs `lem-lock-genesis-v1`, a zero byte and the
+challenge of the First, once, and is forgotten. The genesis is the public key and that signature, 65
+and 64 bytes, and stands beside the First wherever it is kept or shown. A First is refused without
+the genesis that fits both it and its lock ID.
+
+The control plane sees lock IDs. Without the genesis it could write a First of its own for a known
+ID, put its passkey beside the owner's real one, and sign that.
+
+Every passkey of a lock is made with the lock ID as its user ID, and hands it back at each touch. So
+a new browser learns which lock is the owner's from the passkey, and with the lock ID alone can tell
+the owner's chain from any other. Turning Lock on again takes new passkeys, since the old ones name
+the old lock.
 
 ## A passkey's assertion
 
@@ -87,6 +103,11 @@ First or a Change, and:
 - it was issued at most 2 minutes ahead of the machine's clock, and
 - the machine's clock is before its end.
 
+A pass signed with a First or a Change stands alone. It is good on any state of its lock and epoch
+whose set holds its passkey, whether or not that Change was taken there. The 30 days run from the
+date its signer wrote, so a machine whose clock is right admits a pass for at most 30 days and 2
+minutes.
+
 With Lock off every pass is refused, as not locked. The refusal does not mean that a browser may not
 come in: with Lock off, passes decide nothing.
 
@@ -96,10 +117,11 @@ First is the state every machine starts from: sequence 1, epoch 1, Lock on. A pa
 signs it, with a pass that must be good for it, so one touch both confirms that the passkey works
 and admits the browser.
 
-A machine starts from the signed First and every Change since, up to a head. It takes the lock ID
-and that head from the owner's browser, and refuses any other. A machine that is added or reset
-later does the same as the machine Lock is turned on at, and needs no touch. The clock has no part
-in it: a First signed long ago still starts a machine, and the pass in it is then over.
+A machine starts from the signed First, its genesis and every Change since, up to a head. It takes
+the lock ID and that head from the owner's browser, and refuses any other. A machine that is added
+or reset later does the same as the machine Lock is turned on at, and needs no touch. The clock has
+no part in it: a First signed long ago still starts a machine, and the pass in it is then over. The
+chain may end with Lock off, so that a machine can load what it stored.
 
 The signature on a First shows that the passkey works, not whose it is. Which lock a machine starts
 from is trust at first use: whoever chooses the lock ID and the head at that moment chooses the
@@ -156,10 +178,51 @@ it.
 What stops a proof from serving twice differs by kind:
 
 - A connection's names both certificates of one handshake, which only their holders can complete.
-- An operation's names the document's key, which the machine runs once, and its end, which is at most
-  10 minutes ahead and 30 seconds past by the machine's clock.
+- An operation's names the document's key, which the machine runs once, and its end, which is at
+  most 10 minutes ahead and 30 seconds past by the machine's clock.
 - A secret request's can be sent again. The answer is sealed to the same one-time key, so only the
   browser that made it can open it.
+
+## Machines a browser may trust
+
+A browser with Lock on opens a machine only by a key it has reason to believe: its own pin for that
+machine, or an endorsement by another browser of the same owner. What the control plane and the
+machine say of the key is no reason. A pinned machine shows another key only under a higher key
+version, and then with an endorsement.
+
+An endorsement is `lem-lock-endorsed-v1`, a zero byte, `bytes` the signed pass and `bytes` a
+signature by the pass's browser key over:
+
+`lem-lock-endorsement-v1`, a zero byte, `text` control plane origin, `text` account ID, `text`
+machine ID, `u32` key version, 32 bytes the machine's Ed25519 key, `hash` the pass's challenge.
+
+It holds while its pass would admit a browser, by the reader's clock and state, and no longer. A
+browser that has a pass and knows the machine by its own pin, or by an endorsement it has checked,
+signs a new one when it connects. The machine keeps the newest and shows it. An endorsement that no
+longer holds has one refusal, `not-endorsed`, whatever the reason.
+
+## Tabs
+
+A resource in its own tab runs on its own origin and cannot reach the pass. It makes a P-256 key,
+and the browser that holds the pass lets that key open one resource. The delegation is
+`lem-lock-delegated-v1`, a zero byte, `bytes` the signed pass, `bytes` the tab's public key and
+`bytes` a signature by the pass's browser key over:
+
+`lem-lock-delegation-v1`, a zero byte, the same fields as an endorsement, `text` resource, `text`
+action, `bytes` the tab's public key.
+
+The browser delegates only for an opening the person started or confirms. Any page can send a
+browser to the dashboard with a key of its own, and that alone earns nothing.
+
+For each connection the tab signs, with its own key: `lem-lock-tab-v1`, a zero byte, `hash` the
+SHA-256 of all that, `text` connection ID, `hash` permit, `hash` the machine's certificate, `hash`
+the browser's certificate.
+
+The machine checks the pass, the delegation and the tab's signature each time. A delegation has no
+end of its own: it ends with the pass, a higher epoch or the removal of the pass's passkey. It
+outlives Changes that do none of these, such as a new passkey. It opens nothing but its resource, in
+the one way it names, and there is no such proof for an operation or for the operation secret. The
+tab holds the machine to the key in its delegation, as it cannot see the browser's pins.
 
 ## What the machine must still do
 
@@ -168,12 +231,16 @@ The library reads no file, keeps no memory and closes nothing. The machine:
 - treats only a missing state file, or a state with Lock off, as having no lock. A file it cannot
   read or decode is an error, and admits nobody.
 - never starts again from a lock ID that was turned off.
-- keeps the signed First and every signed Change with the state, for machines that were off or join
-  later.
+- keeps the signed First, its genesis and every signed Change with the state, for machines that were
+  off or join later.
 - writes the state and the chain atomically, with `fsync`, before it acts on them.
+- builds its state again from that chain when it loads it, and compares. The state file alone
+  carries no signature, and one flipped bit in it reads as Lock off.
 - asks whether Lock is on before it asks for a pass.
 - requires a pass that admits its browser now, checked with the clock, before it turns Lock on.
 - ends live sessions whose pass no longer holds, after every Change and when a pass ends.
+- checks an endorsement before it keeps it, and shows its own to any browser that asks.
+- prints the fingerprint of its key on its own screen, for a person to compare with a browser's.
 - uses each connection ID and permit once, and runs each operation's key once.
 - takes the lock ID and the head from the owner's browser, over a channel the control plane cannot
   alter.
@@ -273,3 +340,16 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - A signed Change does not expire. It stays good for as long as the state it was made for is the
   machine's.
 - It does not protect a machine that has not started yet from a wrong lock ID.
+- A browser that has never seen a lock cannot tell an old part of its chain from all of it. Shown a
+  chain that stops before a passkey was removed, it still believes that passkey. This takes the
+  control plane and whoever holds the removed passkey together.
+- Keys a browser pinned before Lock was on came from the control plane. An endorsement passes a
+  wrong pin on to other browsers.
+- The old key of a machine that was removed, or given a new key, stays endorsed until the pass above
+  the endorsement ends or the epoch rises. Browsers that know the newer key version refuse it.
+- A machine that no browser with a pass has opened for 30 days has no endorsement that holds. A
+  browser that never knew it cannot open it, until one that does has opened it once, or a person has
+  compared its key's fingerprint at the machine. The fingerprint is 100 bits: all of it must match.
+- Whoever takes a tab's key can open that one resource until the pass ends or the epoch rises.
+- A browser with a pass can open every terminal and app on every machine of the lock. There is no
+  way to cancel one browser's pass alone: a higher epoch cancels them all.

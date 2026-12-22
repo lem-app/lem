@@ -5,7 +5,7 @@
 // itself. And what nothing signs: the state a machine holds, and the first it is given.
 
 import { encodeDomain, validateOrigin } from '@lem/runtime/lem-protocol.js';
-import { concat, isId, LockError, prefixed, same, sha256, text, u32, u64 } from './codec';
+import { concat, isId, LockError, prefixed, Reader, same, sha256, text, u32, u64 } from './codec';
 
 export const ES256 = -7;
 export const RS256 = -257;
@@ -36,7 +36,7 @@ export interface Pass {
 
 // Everything a machine holds about Lock at one moment: a change and a state each say a whole one.
 export interface Trust {
-  // 32 random bytes, made each time Lock is turned on.
+  // The hash of a key made for this alone, each time Lock is turned on.
   lockId: Uint8Array;
   accountId: string;
   seq: number;
@@ -222,7 +222,7 @@ export const encodeFirst = (f: First): Uint8Array =>
   );
 
 // The state it makes.
-export const firstState = ({ lockId, accountId, rpId, origins, passkeys }: First): Trust => ({
+export const firstState = ({ lockId, accountId, rpId, origins, passkeys }: Omit<First, 'pass'>): Trust => ({
   lockId,
   accountId,
   seq: 1,
@@ -243,12 +243,97 @@ export const encodeChange = (c: Trust): Uint8Array => encode('lem-lock-change-v1
 export const encodeChangeWithPass = (c: Trust, p: Pass): Uint8Array =>
   concat(encodeDomain('lem-lock-change-with-pass-v1'), prefixed(encodeChange(c)), prefixed(encodePass(p)));
 
+const MAX_STATEMENT = 16 * 1024;
+
+function reader(b: Uint8Array): Reader {
+  if (b.length > MAX_STATEMENT) throw new LockError('size');
+  return new Reader(b);
+}
+
+function readSet(r: Reader): Set {
+  const rpId = r.text();
+  const origins = Array.from({ length: r.u8() }, () => r.text());
+  const passkeys = Array.from({ length: r.u8() }, () => ({
+    credentialId: r.bytes(),
+    algorithm: r.u32() | 0,
+    publicKey: r.bytes(),
+    addedAt: r.u64(),
+    aaguid: r.take(16),
+    syncable: r.flag(),
+  }));
+  return { rpId, origins, passkeys };
+}
+
+// Each decoder refuses what the encoder would, by encoding what it read.
+export function decodePass(b: Uint8Array): Pass {
+  const r = reader(b);
+  r.tag(encodeDomain('lem-lock-pass-v1'));
+  const p: Pass = {
+    lockId: r.take(32),
+    accountId: r.text(),
+    browserKey: r.bytes(),
+    issuedAt: r.u64(),
+    notAfter: r.u64(),
+    epoch: r.u32(),
+  };
+  r.done();
+  encodePass(p);
+  return p;
+}
+
+function decodeTrust(tag: string, b: Uint8Array): Trust {
+  const r = reader(b);
+  r.tag(encodeDomain(tag));
+  const t: Trust = {
+    lockId: r.take(32),
+    accountId: r.text(),
+    seq: r.u32(),
+    epoch: r.u32(),
+    prev: r.take(32),
+    locked: r.flag(),
+    ...readSet(r),
+  };
+  r.done();
+  encode(tag, t);
+  return t;
+}
+
+export const decodeChange = (b: Uint8Array): Trust => decodeTrust('lem-lock-change-v1', b);
+export const decodeTrustState = (b: Uint8Array): Trust => decodeTrust('lem-lock-state-v1', b);
+
+export function decodeFirst(b: Uint8Array): First {
+  const r = reader(b);
+  r.tag(encodeDomain('lem-lock-first-v1'));
+  const state = { lockId: r.take(32), accountId: r.text(), ...readSet(r) };
+  const pass = r.bytes();
+  r.done();
+  encode('lem-lock-state-v1', firstState(state));
+  return { ...state, pass: decodePass(pass) };
+}
+
+export function decodeChangeWithPass(b: Uint8Array): { change: Trust; pass: Pass } {
+  const r = reader(b);
+  r.tag(encodeDomain('lem-lock-change-with-pass-v1'));
+  const change = r.bytes();
+  const pass = r.bytes();
+  r.done();
+  return { change: decodeChange(change), pass: decodePass(pass) };
+}
+
+export const isChangeWithPass = (b: Uint8Array): boolean =>
+  new Reader(b).isTag(encodeDomain('lem-lock-change-with-pass-v1'));
+
+// The pass a statement is or carries.
+export function passIn(b: Uint8Array): Pass {
+  if (isChangeWithPass(b)) return decodeChangeWithPass(b).pass;
+  if (new Reader(b).isTag(encodeDomain('lem-lock-first-v1'))) return decodeFirst(b).pass;
+  return decodePass(b);
+}
+
 // Names a state and every one before it.
 export async function head(s: Trust): Promise<Uint8Array> {
   return sha256(concat(encodeDomain('lem-lock-head-v1'), encodeState(s)));
 }
-
-export const newLockId = (): Uint8Array => crypto.getRandomValues(new Uint8Array(32));
 
 // What the passkey signs for an encoded pass or change.
 export const challenge = (statement: Uint8Array): Promise<Uint8Array> => sha256(statement);
