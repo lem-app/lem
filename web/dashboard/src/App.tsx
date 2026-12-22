@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { ArrowClockwiseIcon, CircleNotchIcon, SignInIcon } from '@phosphor-icons/react';
+import { ArrowClockwiseIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HttpApi, signInUrl, type Api } from '@/api/client';
 import type { SignalingSocket } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
 import { LemLogo } from '@/components/brand';
+import { ProviderButtons } from '@/components/ProviderButtons';
 import { AppShell } from '@/components/shell/AppShell';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,6 +27,7 @@ import { navigate } from '@/lib/router';
 import { ADD_PATH } from '@/lib/add-link';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
+import { AccountStore, forgetAccounts } from '@/machine/names-store';
 import { dropPush, pusherFor } from '@/runtime/push';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
@@ -91,7 +93,6 @@ export function SignedOut({
 }) {
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
   const [left, setLeft] = useState(() => pendingClears(localStorage).length);
-  const [busy, setBusy] = useState(false);
   const [opened] = useState(() => hasOpened(localStorageOrNull()));
   useEffect(() => {
     const loop = retryClears(setLeft);
@@ -126,7 +127,7 @@ export function SignedOut({
           </Badge>
         )}
         <Card>
-          <CardHeader className="items-center gap-2 p-7 pb-2 text-center">
+          <CardHeader className="items-center gap-2 px-5 pb-2 pt-7 text-balance text-center sm:px-7">
             <CardTitle className="text-xl">
               {enrolling
                 ? 'Sign in to add your machine'
@@ -148,45 +149,29 @@ export function SignedOut({
             )}
             <CardDescription data-testid="new-account">
               {invited
-                ? 'New to Lem? It gives you your terminals and apps from any browser. Signing in for the first time creates your account.'
-                : 'New to Lem? Signing in for the first time creates your account.'}
+                ? 'New to Lem? It gives you your terminals and apps from any browser. Signing in creates your account.'
+                : 'New to Lem? Signing in creates your account.'}
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-col gap-3 p-7 pt-4">
+          <CardContent className="flex flex-col gap-3 px-5 pb-7 pt-4 sm:px-7">
             <SignedOutNotices notice={notice} pending={pending} left={left} />
             {opened && (
               <p className="text-sm text-muted-foreground" data-testid="own-tab-signout-line">
                 {SIGN_OUT_LINE}
               </p>
             )}
-            {providers.map((p) => {
-              const href = signInUrl(signInReturn(location.pathname), p.slug);
-              return (
-                <Button asChild key={p.slug} size="lg" className="w-full">
-                  <a
-                    href={href}
-                    aria-disabled={busy}
-                    onClick={(e) => {
-                      if (!hasPendingLogout(localStorage)) return;
-                      e.preventDefault();
-                      setBusy(true);
-                      void retryLogout().then((o) => {
-                        setBusy(false);
-                        setPending(o.kind === 'pending');
-                        if (o.kind !== 'pending') location.assign(href);
-                      });
-                    }}
-                  >
-                    {busy ? (
-                      <CircleNotchIcon className="animate-spin" aria-hidden="true" />
-                    ) : (
-                      <SignInIcon aria-hidden="true" />
-                    )}
-                    Sign in with {p.name}
-                  </a>
-                </Button>
-              );
-            })}
+            <ProviderButtons
+              providers={providers}
+              hrefFor={(p) => signInUrl(signInReturn(location.pathname), p.slug)}
+              beforeLeave={() =>
+                hasPendingLogout(localStorage)
+                  ? retryLogout().then((o) => {
+                      setPending(o.kind === 'pending');
+                      return o.kind !== 'pending';
+                    })
+                  : null
+              }
+            />
           </CardContent>
         </Card>
         {site !== null && (
@@ -353,6 +338,8 @@ export function App({
       }
       // The labels and every signature use this origin; the CP must agree.
       assertOwnOrigin(session, cfg.cpOrigin);
+      // What this browser kept of another user's names goes before anything here waits.
+      void new AccountStore({ cpOrigin: cfg.cpOrigin, id: session.user.id }).load();
       // Another user's app origins in this profile are cleared before this user's inventory
       // renders.
       if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {
@@ -428,11 +415,16 @@ export function App({
     };
   }, [api, cfg, deps, invitationCaptured, addCaptured]);
 
-  // Signed out, however it came about: this browser keeps no push subscription for Lem.
+  // Signed out, however it came about: this browser keeps no push subscription for Lem, and no
+  // account keys. The browser being another user's, what it keeps may be theirs: this page's sign-in
+  // has removed its own.
   const out = boot.state === 'signed-out';
+  const theirs = boot.state === 'signed-out' && boot.notice === ANOTHER_USER;
   useEffect(() => {
-    if (out) void dropPush();
-  }, [out]);
+    if (!out) return;
+    void dropPush();
+    if (!theirs) void forgetAccounts();
+  }, [out, theirs]);
 
   if (boot.state === 'loading')
     return (

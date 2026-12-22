@@ -6,7 +6,6 @@ package auth
 import (
 	"context"
 	"errors"
-	"html"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -47,13 +46,13 @@ func (s *Service) finishLink(w http.ResponseWriter, r *http.Request, p Principal
 	switch {
 	case errors.Is(err, store.ErrIdentityTaken):
 		s.recordLinkRefused(ctx, p, "identity_taken."+slugReason(iss.Slug), ip)
-		linkRefused(w, "That "+iss.DisplayName+" account already signs in to another Lem account, "+
-			"so it cannot be connected to this one. Accounts are never merged.")
+		s.linkRefused(w, "Can’t connect this "+iss.DisplayName+" account",
+			"It already signs in to another Lem account, and accounts are never merged. Nothing was connected.")
 		return
 	case errors.Is(err, store.ErrIssuerLinked):
 		s.recordLinkRefused(ctx, p, "issuer_linked."+slugReason(iss.Slug), ip)
-		linkRefused(w, "This Lem account already has a "+iss.DisplayName+" account connected. "+
-			"Disconnect it in Settings first.")
+		s.linkRefused(w, iss.DisplayName+" is already connected",
+			"This Lem account already has a "+iss.DisplayName+" account connected. To use another, disconnect it first.")
 		return
 	case err != nil:
 		fail(audit.IdentityLinkFailed, "store", p.User.ID, p.Session.SID)
@@ -127,28 +126,4 @@ func (s *Service) connected(ctx context.Context, userID string) ([]string, error
 		}
 	}
 	return out, nil
-}
-
-// Says no more than the person proved: that the address they verified at this provider is
-// already verified on a Lem account. Neither that account nor its provider is named.
-func accountExists(w http.ResponseWriter, provider string) {
-	p := html.EscapeString(provider)
-	page(w, http.StatusConflict, "You already have a Lem account",
-		"Your "+p+" account's email address already belongs to a Lem account that signs in another way. "+
-			"Nothing was created. Sign in the way you did before, then connect "+p+" in Settings.")
-}
-
-func linkRefused(w http.ResponseWriter, body string) {
-	page(w, http.StatusConflict, "Not connected", html.EscapeString(body))
-}
-
-// No script, style or other origin, and nothing of the provider's answer.
-func page(w http.ResponseWriter, status int, title, body string) {
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; form-action 'none'")
-	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
-		`<title>` + title + `</title><h1>` + title + `</h1><p>` + body + `</p>` +
-		`<p><a href="/">Back to Lem</a></p>` + "\n"))
 }
