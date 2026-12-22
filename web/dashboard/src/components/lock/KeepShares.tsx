@@ -13,7 +13,18 @@ import { Alert } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { usePoll, useSharing } from '@/lib/share-store';
 import { dateText, granteeName, isAppShare, machineName, resourceName } from '@/lib/sharing';
-import { GUEST_LINE, keepable, keepShares, shareTrouble, type KeptShare } from '@/lock/shares';
+import {
+  GUEST_LINE,
+  isSilent,
+  keepable,
+  keepShares,
+  OFFLINE,
+  report,
+  shareTrouble,
+  TAKEN_MS,
+  underLock,
+  type KeptShare,
+} from '@/lock/shares';
 
 export interface KeepState {
   // By share ID, each as it was shown when it was ticked.
@@ -21,13 +32,16 @@ export interface KeepState {
   onChosen: (next: ReadonlyMap<string, KeptShare>) => void;
   // How each went, once run() was called: null for kept.
   results: ReadonlyMap<string, unknown> | null;
+  // Resolves once this machine signed that it took the Change. One question a machine, whoever asks.
+  took: (machineId: string) => Promise<void>;
 }
 
 export interface Keeping {
   props: KeepState;
   running: boolean;
-  // After the Change was signed. Needs no touch, and never rejects.
-  run: () => Promise<void>;
+  // After the Change was signed. Needs no touch, and never rejects. locked: machines that have signed
+  // since that they took it, which are not asked again.
+  run: (locked?: readonly string[]) => Promise<void>;
 }
 
 export function useKeepShares(): Keeping {
@@ -36,23 +50,55 @@ export function useKeepShares(): Keeping {
   const [results, setResults] = useState<ReadonlyMap<string, unknown> | null>(null);
   const [running, setRunning] = useState(false);
   const started = useRef(false);
-  const run = useCallback(async () => {
-    if (started.current) return;
-    started.current = true;
-    setRunning(true);
-    // As it was ticked when the caller's button was pressed: the list has moved on with the Change.
-    onChosen(chosen);
-    setResults(new Map());
-    await keepShares(lem, [...chosen.values()], (id, why) =>
-      setResults((r) => new Map(r ?? []).set(id, why)),
-    );
-    setRunning(false);
-  }, [lem, chosen]);
+  const asks = useRef(new Map<string, Promise<void>>());
+  const { lock } = lem;
+  const took = useCallback(
+    (id: string): Promise<void> => {
+      const p = asks.current.get(id) ?? report(lock, id, TAKEN_MS);
+      asks.current.set(id, p);
+      return p;
+    },
+    [lock],
+  );
+  const run = useCallback(
+    async (locked: readonly string[] = []) => {
+      if (started.current) return;
+      started.current = true;
+      setRunning(true);
+      for (const id of locked)
+        // Only where what it told of its shares is from after the Change, which ended each of them.
+        if (lem.lock.view.machines.get(id)?.shares?.every((s) => s.ended) === true)
+          asks.current.set(id, Promise.resolve());
+      // As it was ticked when the caller's button was pressed: the list has moved on with the Change.
+      onChosen(chosen);
+      setResults(new Map());
+      await keepShares(
+        lem,
+        [...chosen.values()],
+        (id, why) => setResults((r) => new Map(r ?? []).set(id, why)),
+        took,
+      );
+      setRunning(false);
+    },
+    [lem, chosen, took],
+  );
   return useMemo(
-    () => ({ props: { chosen, onChosen, results }, running, run }),
-    [chosen, results, running, run],
+    () => ({ props: { chosen, onChosen, results, took }, running, run }),
+    [chosen, results, took, running, run],
   );
 }
+
+// All that a row says of a share.
+const shownOf = (k: KeptShare): string =>
+  JSON.stringify([k.machineId, k.resource, k.grantee, k.role, k.was, k.end, k.name, k.item.grantee_email]);
+
+type Ended = 'asking' | 'yes' | 'offline' | 'no';
+const ENDED_TEXT: Record<Ended, string> = {
+  asking: 'Asking the machine…',
+  yes: 'Ended',
+  offline: OFFLINE,
+  no: 'Not confirmed',
+};
 
 interface Row {
   share: ShareItem;
@@ -64,13 +110,13 @@ export function KeepShares({
   chosen,
   onChosen,
   results,
+  took,
 }: KeepState & { machineIds: readonly string[] }) {
   const { state } = useSharing();
   const owned = useOwnedSeen();
   const inv = useInventory();
   const { lock } = useLem();
   usePoll('owned');
-  useReports(machineIds);
   const [now] = useState(() => Date.now());
   const rows = useMemo<Row[]>(() => {
     if (owned.state !== 'ok') return [];
@@ -87,13 +133,34 @@ export function KeepShares({
     if (results !== null) setFrozen((f) => f ?? rows);
   }, [results, rows]);
   const shown = frozen ?? rows;
+  const withRows = [...new Set(shown.map((r) => r.share.machine_id))].sort().join(' ');
+  // What a machine under Lock holds is asked before the Change. One that the Change itself locks has
+  // nothing to add then.
+  const [before] = useState(() => lock.view);
+  useReports(withRows.split(' ').filter((id) => id !== '' && underLock(before, id)));
+  // Each machine says for itself that the shares on it ended, by signing that it took the Change.
+  const running = results !== null;
+  const [ended, setEnded] = useState<ReadonlyMap<string, Ended>>(new Map());
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!running) return;
+    for (const id of withRows.split(' ')) {
+      if (id === '' || asked.current.has(id)) continue;
+      asked.current.add(id);
+      const say = (e: Ended) => setEnded((m) => new Map(m).set(id, e));
+      took(id).then(
+        () => say('yes'),
+        (e: unknown) => say(isSilent(e) ? 'offline' : 'no'),
+      );
+    }
+  }, [running, withRows, took]);
   const cut = machineIds.some((id) => lock.view.machines.get(id)?.sharesCut === true);
 
   // A share that no longer is what was ticked is not kept on that tick.
   useEffect(() => {
     if (results !== null || owned.state !== 'ok') return;
     const still = [...chosen].filter(([id, k]) =>
-      rows.some((r) => r.share.id === id && JSON.stringify(r.kept) === JSON.stringify(k)),
+      rows.some((r) => r.share.id === id && r.kept !== 'late' && shownOf(r.kept) === shownOf(k)),
     );
     if (still.length !== chosen.size) onChosen(new Map(still));
   }, [rows, owned.state, chosen, onChosen, results]);
@@ -112,13 +179,15 @@ export function KeepShares({
   return (
     <fieldset className="flex min-w-0 flex-col gap-1 text-left" data-testid="keep-shares">
       <legend className="mb-1 text-sm font-semibold">
-        {results === null ? 'These shares end. Tick any to give again.' : 'These shares ended'}
+        {running ? 'Your shares on these machines' : 'These shares end. Tick any to give again.'}
       </legend>
       <ul className="flex flex-col divide-y divide-border">
         {shown.map((r) => (
           <KeepRow
             key={r.share.id}
-            row={r}
+            // Once under way, the terms that were ticked: the list may say something else by now.
+            row={results === null ? r : { ...r, kept: chosen.get(r.share.id) ?? r.kept }}
+            ended={running ? (ended.get(r.share.machine_id) ?? 'asking') : null}
             alias={inv.machine(r.share.machine_id)?.alias ?? machineName(r.share)}
             ticked={chosen.has(r.share.id)}
             result={
@@ -129,7 +198,7 @@ export function KeepShares({
           />
         ))}
       </ul>
-      {cut && <p className="text-xs text-muted-foreground">There are more, and they end too.</p>}
+      {cut && <p className="text-xs text-muted-foreground">There are more than are shown here.</p>}
       <p className="text-xs text-muted-foreground">{GUEST_LINE}</p>
     </fieldset>
   );
@@ -141,6 +210,7 @@ function KeepRow({
   ticked,
   result,
   kept: done,
+  ended,
   onTick,
 }: {
   row: Row;
@@ -149,6 +219,8 @@ function KeepRow({
   // undefined: not chosen, or nothing has run yet. 'wait': no answer yet.
   result: unknown;
   kept: boolean;
+  // null: the Change is still to come.
+  ended: Ended | null;
   onTick: ((on: boolean) => void) | null;
 }) {
   const late = kept === 'late';
@@ -170,20 +242,26 @@ function KeepRow({
             {share.grantee_email !== undefined && (
               <Text value={share.grantee_email} className="text-muted-foreground" />
             )}
-            <RoleBadge role={share.role} />
+            <RoleBadge role={late ? share.role : kept.role} />
           </span>
           <span className="min-w-0 text-xs text-muted-foreground">
-            <Text value={resourceName(share)} /> on <Text value={alias} />
-            {', '}
-            {late ? 'with an end too far off to keep' : `until ${dateText(kept.end)}`}
+            <Text value={resourceName(share)} /> <span aria-hidden="true">·</span> <Text value={alias} />
           </span>
-          {result !== undefined && (
+          {/* An end is true of what is yet to end, and of what was given again. */}
+          {(ended === null || done) && (
+            <span className="text-xs text-muted-foreground">
+              {late ? 'Its end is too far off to keep' : `Until ${dateText(kept.end)}`}
+            </span>
+          )}
+          {ended !== null && (
             <span role="status" className={done ? 'text-xs text-green-800' : 'text-xs text-amber-900'}>
-              {done
-                ? 'Shared again'
-                : result === 'wait'
-                  ? 'Sharing again…'
-                  : shareTrouble(result, alias, isAppShare(share))}
+              {result === undefined
+                ? ENDED_TEXT[ended]
+                : done
+                  ? 'Shared again'
+                  : result === 'wait'
+                    ? 'Sharing again…'
+                    : `${ended === 'yes' ? 'Ended. ' : ''}${shareTrouble(result, isAppShare(share))}`}
             </span>
           )}
         </span>
