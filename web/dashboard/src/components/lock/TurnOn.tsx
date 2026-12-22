@@ -21,6 +21,7 @@ import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { LockStop, passkeys, STANDING_TEXT } from '@/lock/keeper';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
+import { KeepShares, useKeepShares } from './KeepShares';
 import { passkeyName } from './passkey-name';
 import { lockRows, lockTitle, rowName, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
@@ -59,6 +60,9 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const view = useLock();
   const [step, setStep] = useState<Step>({ s: 'checking' });
   const { failed, run, stop } = useAttempt();
+  const keep = useKeepShares();
+  // Where shares end: nothing changes on a machine that did not answer.
+  const [ends, setEnds] = useState<readonly string[]>([]);
   const listed = inv.machines;
   const list = useRef(listed);
   list.current = listed;
@@ -79,6 +83,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         if (found === 'locked') return show({ s: 'locked' });
         if (found === 'silent') return show({ s: 'stopped', why: SILENT });
         const quiet = machines.filter((m) => lock.view.machines.get(m.machine_id)?.reached !== true);
+        if (live) setEnds(machines.filter((m) => !quiet.includes(m)).map((m) => m.machine_id));
         show({ s: 'ready', machines, silent: new Set(quiet.map((m) => m.machine_id)) });
       },
       (e: unknown) => show({ s: 'stopped', why: e instanceof LockStop ? e.message : SILENT }),
@@ -98,7 +103,10 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         if (!signal.aborted) setStep({ s: 'created', again });
       }),
     ).then((out) => {
-      if (out === 'done') return setStep({ s: 'over' });
+      if (out === 'done') {
+        void keep.run();
+        return setStep({ s: 'over' });
+      }
       if (out === 'locked') return setStep({ s: 'locked' });
       setStep({ s: 'not-on', why: out === null ? null : OUTCOME_TEXT[out], made: made.current });
     });
@@ -107,6 +115,8 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   // A passkey that was made is in the person's password manager and good for nothing yet: closing says
   // so first.
   const leave = () => {
+    // What became of the shares is said here and nowhere else.
+    if (keep.running) return;
     if (step.s !== 'created' && step.s !== 'using') return close();
     stop();
     setStep({ s: 'not-on', why: OUTCOME_TEXT.declined, made: true });
@@ -163,7 +173,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
       <DialogBody>
         {asking && (
           <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm">
-            <li>Every share ends, and what is open now closes.</li>
+            <li>What is open now closes.</li>
             <li>
               If you lose every passkey, the only way back is <code className="font-mono">lem unlock</code> in
               a terminal on each machine.
@@ -177,6 +187,13 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         {ready !== null && (
           <Machines machines={ready.machines} silent={ready.silent} again={view.mayRetire} />
         )}
+        <fieldset
+          className="min-w-0"
+          disabled={step.s !== 'ready'}
+          hidden={step.s !== 'ready' && step.s !== 'creating' && step.s !== 'over'}
+        >
+          <KeepShares machineIds={ends} {...keep.props} />
+        </fieldset>
         {step.s === 'not-on' && step.made && (
           <p className="text-sm">
             The passkey <Text wrap value={name.current} className="font-medium" /> was made. If you stop here,
@@ -193,7 +210,9 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
       </DialogBody>
       <DialogFooter>
         {step.s === 'over' ? (
-          <Button onClick={close}>Done</Button>
+          <Button disabled={keep.running} onClick={close}>
+            Done
+          </Button>
         ) : (
           <Button variant="outline" onClick={leave}>
             {step.s === 'not-on' ? 'Close' : 'Cancel'}
