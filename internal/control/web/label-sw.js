@@ -527,8 +527,9 @@ function noteDocuments(frameId, word) {
     const ids = word?.documents;
     if (typeof frameId !== 'string' || !Array.isArray(ids)) return;
     // An answer from before a page came would take that page's requests from its own tab.
-    if (word.nth < documents.get(frameId)?.nth) return;
-    documents.set(frameId, { nth: word.nth, ids: new Set(ids) });
+    const nth = Number.isSafeInteger(word.nth) ? word.nth : undefined;
+    if (nth < documents.get(frameId)?.nth) return;
+    documents.set(frameId, { nth, ids: new Set(ids) });
     for (const id of ids) {
         unclaimed.get(id)?.resolve();
         unclaimed.delete(id);

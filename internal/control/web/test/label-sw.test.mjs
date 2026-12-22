@@ -179,10 +179,23 @@ test("a frame's late answer, from before a page of its came, takes nothing from 
     t1.words++;
     t1.tell('doc-1b');
     late.port.postMessage({ connected: true, nth: late.nth, documents: late.documents });
-    await new Promise((r) => setTimeout(r, 20));
     t1.carried.length = 0;
     await ask(w, { path: '/d1b', clientId: 'doc-1b' });
     assert.deepEqual([t1.carried, t2.carried], [['/d1b'], []]);
+});
+
+test('a word with no number replaces a numbered one, and a number no frame counts to is none', async () => {
+    const w = load();
+    const [t1] = twoTabs(w);
+    const say = (o) => w.listeners.message({ data: { type: 'documents', ...o }, source: { id: 'conn-1' } });
+    const kept = () => [...w.get(`documents.get('conn-1').ids`)];
+    say({ documents: ['from-before-an-update'] });
+    assert.deepEqual(kept(), ['from-before-an-update']);
+    for (const nth of [Infinity, Number.MAX_VALUE, 2 ** 53, 1.5, NaN, '9', null]) {
+        say({ nth, documents: ['odd'] });
+        t1.tell('doc-1b');
+        assert.deepEqual(kept(), ['doc-1b'], `a word numbered ${nth} outlasted the frame's next`);
+    }
 });
 
 test('a worker that started again learns the documents from the answers to its question', async () => {
