@@ -23,7 +23,11 @@ func (a *Engine) onSecretRequest(m *wire.SecretRequestMsg) {
 		} else {
 			a.logf("secret request %s: refused: %v", m.ID, err)
 		}
-		a.send(&wire.SecretResult{Envelope: env(), RequestID: m.ID, Reason: string(reason)})
+		code := ""
+		if isLocked(err) {
+			reason, code = protocol.ReasonPrincipal, a.lockCode(err, m.Lock)
+		}
+		a.send(&wire.SecretResult{Envelope: env(), RequestID: m.ID, Reason: string(reason), Lock: code})
 	}
 	epk, err := protocol.DecodeBase64URL(m.EPK)
 	if err != nil {
@@ -34,7 +38,14 @@ func (a *Engine) onSecretRequest(m *wire.SecretRequestMsg) {
 		refuse(err)
 		return
 	}
+	// The secret first and the judgement after it, so that one made when Lock goes on in between
+	// never goes to a browser judged before.
+	a.gate.Off()
 	sl := a.verifier.Sealing()
+	if err := a.gate.SecretRequest(protocol.SecretRequestHash(epk), m.Lock); err != nil {
+		refuse(err)
+		return
+	}
 	b := a.verifier.SecretBinding()
 	sealed, err := sl.Secret.SealTo(nil, b, sl.Binding.Epoch, epk)
 	if err != nil {

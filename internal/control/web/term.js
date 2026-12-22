@@ -14,6 +14,7 @@
 import { ResourceFrame, selectedPath } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
+import { isIos, mountDictation } from './dictation.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { appHashError, appPathError, sanitizeText } from './lem-wire.js';
 
@@ -3294,6 +3295,34 @@ function terminal(frame, trip, early) {
         held: () => document.activeElement === findInput,
     });
 
+    // Whether what is typed now is sent: not without a stream, nor where a key would only bring the
+    // live screen back.
+    const typingGoes = () => stream !== null && stream.opened && !viewMode && !holdsKeys() && !swallowing()
+        && (!stream.snapshot || parseWatch.ok) && !(hist?.state === 'open' && stale());
+    let dictated = false;
+    const dictation = !isIos(navigator) ? null : mountDictation({
+        term, el, takes: keyBarAllowed, ready: typingGoes, armed: keybar.armed,
+        type: ({ text, paste }) => {
+            dictated = true;
+            try {
+                if (paste) term.paste(text);
+                else term.input(text);
+            } finally {
+                dictated = false;
+            }
+        },
+        // The words show at the cursor, so on the live screen.
+        started: () => closeHistory(false),
+        cell: () => {
+            const grid = gridEl();
+            return { width: (grid?.clientWidth ?? 0) / term.cols, height: (grid?.clientHeight ?? 0) / term.rows };
+        },
+    });
+    // A session that ended takes no more: the next one here is another shell.
+    const dictationOver = () => {
+        if (dictation?.drop()) say('The session ended before the dictated words were typed.');
+    };
+
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     window.addEventListener('keydown', (e) => {
         if (searcher === null || !findKey(e, mac) || viewerOpen() || filesKeys() || agentKeys() || askKeys()) return;
@@ -3429,6 +3458,7 @@ function terminal(frame, trip, early) {
             // A frame is output: an open history view says so, or goes live at its bottom.
             output: () => {
                 if (hist !== null) newOutput();
+                dictation?.place();
             },
             title: (t) => tellTitle(titleText(t)),
             status: (st) => tellStatus(st === '' ? 'none' : programStatus(st) ?? 'none'),
@@ -3487,7 +3517,8 @@ function terminal(frame, trip, early) {
         if (viewMode) return;
         if (answer()) return;
         if (swallowed(data)) return;
-        data = keybar.typed(data);
+        // Ctrl or Alt on the bar is for the next key, not for words dictated before it.
+        if (!dictated) data = keybar.typed(data);
         closeHistory(false);
         live();
         send(TAG_STDIN, new TextEncoder().encode(data));
@@ -6095,6 +6126,7 @@ function terminal(frame, trip, early) {
             snapshotEnd(false);
             stream = null;
             ended('\r\n[session ended]\r\n');
+            dictationOver();
         }
     };
     // A later connection may be offered the other mode, so each undoes the other.
@@ -6297,7 +6329,10 @@ function terminal(frame, trip, early) {
             followed = null;
             document.body.classList.remove('lem-follow');
             setView(sessionMode(session) === 'view');
-            if (viewMode) agentView?.close();
+            if (viewMode) {
+                agentView?.close();
+                dictation?.drop();
+            }
             const swsp = session.swsp;
             const id = swsp.newStreamId();
             // A stream replaced with a snapshot half drawn would leave the grid hidden, whatever
@@ -6438,6 +6473,7 @@ function terminal(frame, trip, early) {
                 snapshotEnd(false);
                 stream = null;
                 ended('\r\n[session ended]\r\n');
+                dictationOver();
             }
         },
         onSessionEnd() {

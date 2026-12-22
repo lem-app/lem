@@ -86,13 +86,13 @@ func DecodePass(b []byte) (Pass, error) {
 // Trust is everything a machine holds about Lock at one moment. A Change and a State are each a whole
 // one, so neither is read in the light of another.
 type Trust struct {
-	// Made at random each time Lock is turned on. Another Lock of the same account, with the same
+	// The hash of a key made for this alone each time Lock is turned on. Another Lock of the same account, with the same
 	// passkeys even, shares nothing with this one.
 	LockID    [32]byte
 	AccountID string
 	// One more with each Change.
 	Seq uint32
-	// Raised by one, it cancels every pass.
+	// Raised by one, it ends every pass made for the epoch before.
 	Epoch uint32
 	// The head of the state before this one; zeros for the first.
 	Prev     [32]byte
