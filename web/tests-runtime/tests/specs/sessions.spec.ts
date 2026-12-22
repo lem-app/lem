@@ -7,7 +7,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, cpSaw, cpState, cpWire, hostLog, hostSessions, hostSessionsOpen, needle, open, setHooks, signIn, tab, type HostSession } from '../lib/rt.ts';
+import { D, RES, cpSaw, cpState, cpWire, hostLog, hostSessions, hostSessionsOpen, needle, open, setHooks, signIn, signOut, tab, type HostSession } from '../lib/rt.ts';
 
 const row = (over: Partial<HostSession> = {}): HostSession => ({ terminal: RES.termA.id, title: 'Fix the login', folder: '/home/u/shop', state: 'working', since: 1_700_000_000_000, ...over });
 
@@ -62,7 +62,7 @@ test('with it on, each machine is asked once, over a pane where one is open and 
   await expect.poll(async () => (await hostSessionsOpen()).sort()).toEqual(both);
   await page.waitForTimeout(SETTLED);
   expect(await made(t0)).toEqual([RES.termA.id, RES.termA.id, RES.termB.id].sort());
-  // Back over a hidden one once the pane is closed: never none, and never two.
+  // A page that restores the pane lets it go first, and makes none of its own to that machine.
   const t1 = Date.now();
   await page.reload();
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
@@ -76,6 +76,11 @@ test('with it on, each machine is asked once, over a pane where one is open and 
 // all the time.
 test('nothing of a session, nor that one changed, reaches the control plane or stays in the browser', async ({ page }) => {
   const words = [needle(), needle(), needle()];
+  await page.addInitScript(() => {
+    const w = window as Window & { rtSaid?: string[] };
+    w.rtSaid = [];
+    if (window === window.top) window.addEventListener('message', (e) => w.rtSaid?.push(JSON.stringify(e.data)));
+  });
   const t0 = await home(page, true);
   await hostSessions(RES.termA, [row({ title: words[0] ?? '', folder: `/${words[1]}` })]);
   await page.goto(D);
@@ -91,6 +96,8 @@ test('nothing of a session, nor that one changed, reaches the control plane or s
   }
   const busy = (await cpWire(t1)).filter((w) => w.at < t1 + 6_000);
   expect(busy.map((w) => `${w.kind} ${w.text}`), 'a session that changes makes the page speak to the control plane').toEqual(still.map((w) => `${w.kind} ${w.text}`));
+  const said = await page.evaluate(() => (window as Window & { rtSaid?: string[] }).rtSaid?.join('\n') ?? '');
+  for (const w of words) expect(said, 'precondition: the dashboard was told of it').toContain(w);
   expect(await cpSaw(t0, words)).toEqual([]);
   const kept = await page.evaluate(async () => {
     const all = [location.href, document.title, JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), JSON.stringify(history.state)];
@@ -139,8 +146,7 @@ test('sign-out takes every connection down', async ({ page }) => {
   for (const r of [RES.termA, RES.termB]) await hostSessions(r, [row({ terminal: r.id })]);
   await home(page, true);
   await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(both);
-  await page.getByRole('button', { name: /account/i }).first().click();
-  await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
+  await signOut(page);
   await expect.poll(() => hidden(page)).toBe(0);
   await expect.poll(hostSessionsOpen, { timeout: 30_000 }).toEqual([]);
 });
