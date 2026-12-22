@@ -75,6 +75,24 @@ describe('A pane that Lock kept from connecting', () => {
     expect(frameBox('trm_1')?.className.split(/\s+/)).not.toContain('hidden');
   });
 
+  it('asks the machines again each time the page comes to the front, and only while the card is there', async () => {
+    const { tabs, lock } = await setup('locked');
+    const looks = () => lock.calls.filter((c) => c.what === 'look').length;
+    const front = () => act(async () => void window.dispatchEvent(new Event('focus')));
+    const before = looks();
+    await front();
+    expect(looks()).toBe(before);
+    stop(tabs[0], 'unlock');
+    await front();
+    const first = looks();
+    expect(first).toBeGreaterThan(before);
+    await front();
+    expect(looks()).toBe(first + 1);
+    act(() => fake(tabs[0]).set({ status: 'open', lock: undefined }));
+    await front();
+    expect(looks()).toBe(first + 1);
+  });
+
   it('has no card while this browser knows no lock to unlock', async () => {
     const { tabs } = await setup('off');
     stop(tabs[0], 'unlock');

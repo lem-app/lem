@@ -3,13 +3,14 @@
 
 import { useEffect, useId, useRef } from 'react';
 import { ArrowLeftIcon } from '@phosphor-icons/react';
-import { useLem, useLock } from '@/app-context';
+import { useLock } from '@/app-context';
 import { CommandBox } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
 import { STANDING_TEXT } from '@/lock/keeper';
+import { useAskAgain } from './ask-again';
 import { isOff, lockRows, untold } from './standing';
 
 const AGAIN_MS = 15_000;
@@ -84,34 +85,10 @@ export function AllLost({
 // Which machines still need the command, by their own signed reports. The names are the control plane's.
 // Before one has answered here every row would be a guess.
 function Machines() {
-  const { lock } = useLem();
   const view = useLock();
   const { active } = useInventory();
-  // The list is made anew with every answer about a machine's resources: only other machines are news.
-  const listed = useRef(active);
-  useEffect(() => void (listed.current = active), [active]);
-  const ids = active.map((m) => m.machine_id).join(' ');
-  // Again and again while it is in front: the person runs the command elsewhere, and a state that stays
-  // reads as a command that failed.
-  useEffect(() => {
-    if (ids === '') return;
-    let asking = false;
-    const ask = () => {
-      if (asking || document.visibilityState !== 'visible') return;
-      asking = true;
-      const done = () => void (asking = false);
-      lock.look(listed.current).then(done, done);
-    };
-    ask();
-    const timer = window.setInterval(ask, AGAIN_MS);
-    window.addEventListener('focus', ask);
-    document.addEventListener('visibilitychange', ask);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('focus', ask);
-      document.removeEventListener('visibilitychange', ask);
-    };
-  }, [lock, ids]);
+  // A state that stays reads as a command that failed.
+  useAskAgain(true, AGAIN_MS);
   if (untold(view) || !view.checked) return null;
   const rows = lockRows(view, active);
   return (
