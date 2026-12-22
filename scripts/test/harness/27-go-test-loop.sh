@@ -15,7 +15,7 @@ not_called() { ! grep -qF -- "$1" "$FAKE/calls"; }
 gorun
 check "go-test: no arguments: the full run (vet, darwin, node, race, test keys)" \
   bash -c 'for s in "go vet ./..." "go test -c -o" "node --test" "go test -race -count=1" \
-    "-tags lem_testkeys ./internal/release" "go test -count=1 -timeout \"\$TEST_TIMEOUT\" \"\$@\" ./..."; do grep -qF -- "$s" "$1" || exit 1; done' _ "$FAKE/calls"
+    "-tags lem_testkeys ./internal/release" "go test -count=1 -timeout \"\$TEST_TIMEOUT\" \"\$@\" \$SLOW_PKGS ./..."; do grep -qF -- "$s" "$1" || exit 1; done' _ "$FAKE/calls"
 check "go-test: no arguments: no inner loop" not_called "inner loop"
 gorun -v
 check "go-test: flags without a selection: still the full run" called "go vet ./..."
@@ -115,9 +115,9 @@ gofull() { # environment assignments for the run
   env PATH="$GB:$PATH" LEM_GO_TEST_RACE=0 "$@" bash scripts/go-test.sh >/tmp/gorun.out 2>&1
 }
 gofull
-check "go-test: the full run's darwin links, all passing: the run goes on to the tests" \
+check "go-test: the full run's darwin links, all passing: the run goes on to the tests, the slowest packages first" \
   bash -c '[ "$(grep -c "^go test -c -o" /tmp/gocalls)" = 2 ] && grep -q "test binaries linked: 2 packages" /tmp/gorun.out &&
-    grep -qx "go test -count=1 -timeout 30m ./..." /tmp/gocalls'
+    grep -qx "go test -count=1 -timeout 30m ./internal/engine/resources/ptyholder ./internal/engine/resources/screen ./..." /tmp/gocalls'
 check "go-test: each darwin test binary is deleted once linked" \
   bash -c '[ -s /tmp/golinked ] && while read -r f; do [ ! -e "$f" ] || exit 1; done </tmp/golinked'
 rc=0

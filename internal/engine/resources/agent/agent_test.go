@@ -84,6 +84,10 @@ func newRig(t *testing.T, mod func(*Config)) *rig {
 		}
 	})
 	r.until("the socket", func() bool {
+		// It takes a dial from the moment it is made, before its mode is set and it is served.
+		if fi, err := os.Stat(r.sock); err != nil || fi.Mode().Perm() != 0o600 {
+			return false
+		}
 		c, err := net.Dial("unix", r.sock)
 		return err == nil && c.Close() == nil
 	})
