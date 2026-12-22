@@ -11,7 +11,7 @@ import type { InventoryItem, PresenceResponse, TabMeResponse, TabShare } from '@
 import { SCHEMA } from '@/api/wire';
 import { marksOthers, typistFact, type TypistFact } from '@/lib/agent-others';
 import { PresenceStore } from '@/lib/presence-store';
-import { plain } from '@/lib/sharing';
+import { guestMachine, plain } from '@/lib/sharing';
 import { ResourceConnection } from '@/runtime/connection';
 import { FrameHost } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
@@ -611,12 +611,13 @@ export function resourceName(me: TabMeResponse): string {
 }
 
 export function machineAlias(me: TabMeResponse): string {
+  if (me.share_id !== undefined) return guestMachine(me.machine_alias, me.owner_name);
   return plain(me.machine_alias ?? '') || 'a machine';
 }
 
 export function machineName(me: TabMeResponse): string {
   const alias = machineAlias(me);
-  if (me.share_id === undefined) return alias;
+  if (me.share_id === undefined || plain(me.machine_alias ?? '') === '') return alias;
   return `${plain(me.owner_name ?? '') || 'Someone'}'s ${alias}`;
 }
 
