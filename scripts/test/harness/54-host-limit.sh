@@ -464,6 +464,13 @@ printf 'timeout 5 docker run --rm x\n' >"$HL/by/a.sh"; printf 'docker run --rm x
 printf '. "$R/scripts/lib/build.sh"\ndocker run --rm x\nexec docker run --network none x\n' >"$HL/by/c.sh"
 check "host limit guard: one that goes round it is found" test "$(hl_bypass "$HL/by" | sed 's#.*/##' | sort -u | paste -sd' ')" = "a.sh b.sh"
 
+# Where docker is that function, `command -v` names it and no program: a
+# stand-in on the PATH that hands on to it by that name runs itself for good.
+hl_named() { grep -rlE '(command -v|type -p|which) docker\)' "$1" --include='*.sh' | xargs -r grep -lE '^ *\. .*lib/build\.sh"$' | grep -v '/test/' || true; }
+check "host limit: no script takes docker's function for its program [$(hl_named scripts | paste -sd' ')]" test -z "$(hl_named scripts)"
+printf '. "$R/scripts/lib/build.sh"\nd="$(command -v docker)"\n' >"$HL/by/d.sh"
+check "host limit guard: one that does is found" test "$(hl_named "$HL/by" | sed 's#.*/##')" = d.sh
+
 check "host limit: go-test.sh, which reads what docker says of its network, takes its place where a wait is seen" \
   test "$(grep -A2 -x lem_host_enter scripts/go-test.sh | paste -sd' ')" = "lem_host_enter create_network lem_host_leave"
 
