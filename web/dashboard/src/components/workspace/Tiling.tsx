@@ -43,7 +43,7 @@ import {
   type Tile,
   type Zone,
 } from '@/runtime/layout/tile';
-import { WorkspaceFull, accessEnded, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
+import { WorkspaceFull, frameAway, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
 import { useCardPane } from './conn';
 import { FrameSlot, PaneState, giveTab, type BesideAction } from './Panes';
 import { useViewKey } from './tiling/view-key';
@@ -255,7 +255,7 @@ export function Tiling({
     if (paneMode === null) return null;
     const t = chosen === '' ? null : (slots.find((x) => x.id === chosen) ?? undefined);
     return {
-      text: paneStatus(t, t != null && t.idle === null && !accessEnded(t)),
+      text: paneStatus(t, t != null && t.idle === null && !frameAway(t)),
       name: paneName(t),
       guest: t != null && t.guest !== undefined,
       level: paneMode.entry === 'd' ? ('full' as const) : ('limited' as const),
@@ -379,7 +379,7 @@ export function Tiling({
     const back = mayGiveBack({
       had: had.tab,
       shown: workspace.shownPanes(),
-      ended: accessEnded(tab),
+      ended: frameAway(tab),
       markThen: had.mark,
       markNow: workspace.autoMark,
     });

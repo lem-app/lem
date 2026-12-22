@@ -44,6 +44,17 @@ function isReserved(pathname) {
 
 let wiped = false;
 
+function forget() {
+    wiped = true;
+    cookieJar.clear();
+    sandboxed.clear();
+}
+
+// The clear page's word to the workers it cannot name. Listened for before anything kept is read:
+// a worker that comes too late for it finds the cookies gone. Nothing is deleted on it, as it can be
+// heard late, when the user has signed in again.
+new BroadcastChannel('lem-wipe').onmessage = forget;
+
 // Every write to Cache Storage goes through here. None begins after a wipe, and the wipe waits for
 // those begun before it: opening a cache makes it anew, and the app's cookies would stay in the
 // browser after a sign-out.
@@ -124,9 +135,7 @@ self.addEventListener('message', async (event) => {
     }
     if (type === 'wipe') {
         // Any page of this origin can send it, which only signs this app out of itself.
-        wiped = true;
-        cookieJar.clear();
-        sandboxed.clear();
+        forget();
         keepAlive(event, (async () => {
             await Promise.all(writing);
             for (const name of await caches.keys()) await caches.delete(name);
