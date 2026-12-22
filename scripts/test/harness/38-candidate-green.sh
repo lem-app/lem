@@ -180,6 +180,10 @@ refused "the commit came to main outside the queue" queue-push e2e outside
 ci_change() { cgx "repos/$CG_R/compare/$CG_B...$CG_S" '{"status":"ahead","files":[{"filename":".github/workflows/gate.yml"}]}'; }
 refused "the queue's push changed CI itself (its gate.yml judged its own change)" not-ci e2e ci_change
 cg_base
+ci_change
+for i in 1 2 3; do cg_set "e2e / e2e (firefox:$i/3 webkit:$i/3)" success; done
+check "candidate: ... and the release check refuses it, every suite and browser green in the queue (staging alone takes it)" not cand
+cg_base
 cg_push merge_queue_merge "$CG_O"
 check "candidate: no queue push of this commit to main (main never pointed at it): not proven" not proof e2e
 cg_base

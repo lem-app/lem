@@ -937,7 +937,6 @@ test.describe('two at once', () => {
     // With Lock or without, a tab learns of a terminal made in another only once a person comes back to it
     // or loads it again, and in this test nobody ever leaves either.
     await page.reload();
-    await openFromMachine(page, t);
     await open(page, t);
   });
 });

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { MD, markdown } from '../markdown.js';
-import { localLink, prettyJson, safeLink } from '../term.js';
+import { localLink, safeLink } from '../term.js';
+import { prettyJson } from '../viewer.js';
 
 // As much of a document as the module may use: anything else throws, as innerHTML would here.
 class El {

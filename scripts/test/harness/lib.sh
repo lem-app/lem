@@ -86,7 +86,10 @@ case "$key" in
     case "$all" in
       *dangling*) ;;
       *"label=org.lem.checkout="*) ;;
-      *"label=org.lem.harness"*) out image_ids ;;
+      *"label=org.lem.harness"*)
+        # As Docker 29 does, the untagged ones only where all are asked for.
+        case "$all" in *" -a "*) cat "$F/untagged_ids" 2>/dev/null ;; esac
+        out image_ids ;;
       *) out tags ;;
     esac ;;
   image_inspect)
