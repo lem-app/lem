@@ -3270,12 +3270,11 @@ function terminal(frame, trip, early) {
 
     // Whether what is typed now is sent: not without a stream, nor where a key would only bring the
     // live screen back.
-    const typingGoes = () => stream !== null && stream.opened && !stream.snapshot && !viewMode && !holdsKeys()
-        && !swallowing() && !(hist?.state === 'open' && stale());
+    const typingGoes = () => stream !== null && stream.opened && !viewMode && !holdsKeys() && !swallowing()
+        && (!stream.snapshot || parseWatch.ok) && !(hist?.state === 'open' && stale());
     let dictated = false;
-    const dictation = mountDictation({
-        term, el, ios: isIos(navigator), takes: keyBarAllowed, ready: typingGoes,
-        offline: () => stream === null || !stream.opened, armed: keybar.armed,
+    const dictation = !isIos(navigator) ? null : mountDictation({
+        term, el, takes: keyBarAllowed, ready: typingGoes, armed: keybar.armed,
         type: ({ text, paste }) => {
             dictated = true;
             try {
@@ -3294,7 +3293,7 @@ function terminal(frame, trip, early) {
     });
     // A session that ended takes no more: the next one here is another shell.
     const dictationOver = () => {
-        if (dictation.drop()) say('The session ended before the dictated words were typed.');
+        if (dictation?.drop()) say('The session ended before the dictated words were typed.');
     };
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
@@ -3432,7 +3431,7 @@ function terminal(frame, trip, early) {
             // A frame is output: an open history view says so, or goes live at its bottom.
             output: () => {
                 if (hist !== null) newOutput();
-                dictation.place();
+                dictation?.place();
             },
             title: (t) => tellTitle(titleText(t)),
             status: (st) => tellStatus(st === '' ? 'none' : programStatus(st) ?? 'none'),
@@ -6301,7 +6300,7 @@ function terminal(frame, trip, early) {
             setView(sessionMode(session) === 'view');
             if (viewMode) {
                 agentView?.close();
-                dictation.drop();
+                dictation?.drop();
             }
             const swsp = session.swsp;
             const id = swsp.newStreamId();

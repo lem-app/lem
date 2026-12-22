@@ -9,9 +9,7 @@
 // shell and something else to many programs. So such text is held here, shown at the cursor, and
 // typed once: when the person does the next thing, or, never having been rewritten, after a moment.
 //
-// Android's keyboard, and a desktop, dictate through compositions, which xterm.js reads. Only what is
-// sent in the middle of one is ordered here: xterm.js sent a key of the bar before the words it was
-// pressed after, and lost the words when the field lost the focus.
+// iOS only: Android's keyboard, and a desktop, dictate through compositions, which xterm.js reads.
 
 export const DICTATION = Object.freeze({
     // A word swiped or picked comes the same way as the first words dictated: it is sent when nothing
@@ -34,7 +32,8 @@ const words = (text) => (segmenter !== null
     : [...text.matchAll(/\S+/g)].map((m) => ({ end: m.index + m[0].length, word: true })));
 
 // What next says beyond old, which has been typed already. The words may have been corrected since,
-// which can no longer reach the program: they are counted, not compared.
+// which can no longer reach the program: they are counted, not compared, so a correction that
+// changes how many there are ("twenty five" to "25") can drop or repeat a word after it.
 export function beyond(old, next) {
     if (next.startsWith(old)) return next.slice(old.length);
     let n = words(old).filter((w) => w.word).length;
@@ -81,8 +80,8 @@ export class Held {
         return this.kept + (this.text ?? '');
     }
 
-    before(value, start) {
-        this.was = { value, start };
+    before(value, start, end = start) {
+        this.was = { value, start, end };
     }
 
     // A composition over words just taken out is their next version.
@@ -96,7 +95,7 @@ export class Held {
     edit(type, value, now) {
         const { cut } = this;
         // Text with a new line in it is one edit announced and several made.
-        const was = this.was ?? (this.text === null ? null : { value: this.last, start: Infinity });
+        const was = this.was ?? (this.text === null ? null : { value: this.last, start: Infinity, end: Infinity });
         this.was = null;
         this.cut = null;
         if (was === null) return false;
@@ -104,7 +103,15 @@ export class Held {
         // xterm.js empties the field at an Enter.
         this.done = Math.min(this.done, was.value.length);
         this.line = Math.min(this.line, was.value.length);
-        const inserts = type === 'insertText' || type === '';
+        const inserts = type === 'insertText' || type === 'insertReplacementText' || type === '';
+        if (inserts && was.start === was.end && was.start < this.done && value.length > was.value.length) {
+            // The caret was moved back into words already typed, and nothing was replaced: the
+            // program's cursor did not move, so these come after everything else.
+            this.kept = this.all + value.slice(was.start, was.start + value.length - was.value.length);
+            this.text = '';
+            this.done = value.length;
+            return true;
+        }
         let at = Math.min(was.start, common(was.value, value));
         if (this.text === null) {
             this.rewritten = false;
@@ -161,25 +168,23 @@ export class Held {
 // A newline dictated is not an Enter pressed: only a program that takes pastes as pastes gets one.
 export function outgoing(text, bracketed) {
     // eslint-disable-next-line no-control-regex
-    const clean = text.replace(/\r\n?/g, '\n').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
+    const clean = text.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
     if (!clean.includes('\n')) return { text: clean, paste: false };
     return bracketed ? { text: clean, paste: true } : { text: clean.replace(/ *\n+ */g, ' '), paste: false };
 }
 
-// ios: whether text without a key is held. takes: whether this terminal is typed into at all. ready:
-// whether what is typed now reaches it. offline: whether that is for want of a connection. armed: a
-// key of the bar waits for the next character. type: types the text. started: the first words of some
-// came. cell: a cell's size.
-export function mountDictation({ term, el, ios, takes, ready, offline, armed, type, started, cell }) {
+// takes: whether this terminal is typed into at all. ready: whether what is typed now reaches it.
+// armed: a key of the bar waits for the next character. type: types the text. started: the first words
+// of some came. cell: a cell's size.
+export function mountDictation({ term, el, takes, ready, armed, type, started, cell }) {
     const field = term.textarea;
     const held = new Held();
     const view = el.querySelector('.composition-view');
-    let keyed = false;
+    // xterm.css says nowrap, under which WebKit makes a space at the end a no-break one, or drops it.
+    field.style.whiteSpace = 'pre';
+    let keyed = false;          // the edits now are a key's, and xterm.js reads them
     let ours = false;           // a composition read here, not by xterm.js
-    let theirs = false;         // one xterm.js reads
-    let theirsAt = 0;           // where in the field it began
-    let theirsWent = false;     // with a connection to send it on
-    let theirsEnds = false;     // one that ended, whose text xterm.js sends a turn later
+    let over = false;           // the session the words were for ended: the rest of them go nowhere
     let typing = false;
     let timer = 0;
     let lastAt = -Infinity;
@@ -231,36 +236,19 @@ export function mountDictation({ term, el, ios, takes, ready, offline, armed, ty
         }
         return true;
     };
-    // What is about to be sent comes after the words of a composition too. xterm.js, asked as a key
-    // asks it, sends them now; but it would send them again at the composition's end, which on a
-    // phone comes later, so the rest of it is read here.
-    const settle = () => {
-        if (!theirs && !theirsEnds) return flush();
-        if (!ready() || !flush()) return false;
-        const helper = term._core?._compositionHelper;
-        // Learned a turn late, and the words can be longer than when it last looked.
-        if (helper?._compositionPosition) helper._compositionPosition.end = field.value.length;
-        helper?.keydown({ keyCode: 0 });
-        ours = theirs;
-        theirs = false;
-        theirsEnds = false;
-        held.done = field.value.length;
-        if (ours) held.text = '';
-        return true;
-    };
-    // The connection went while they were composed, and xterm.js sends them to nobody.
-    const keepTheirs = () => {
-        if (!theirsWent || !offline()) return;
-        held.kept = held.all + field.value.slice(theirsAt);
-        held.text = null;
-        held.done = field.value.length;
-        show();
-    };
     const changed = () => {
         lastAt = performance.now();
         show();
         clearTimeout(timer);
         if (!ours && (!held.rewritten || held.all === '')) timer = setTimeout(flush, DICTATION.quiet);
+    };
+    // Words iOS may still come back to, or that are held: it looks them up in the field, and so does
+    // what is held here.
+    const wanted = () => held.text !== null || performance.now() - lastAt <= DICTATION.late;
+    // xterm.js empties the field at an Enter, a ^C and a paste. Without its words iOS would write all
+    // of them once more.
+    const refill = (value) => {
+        if (field.value === '' && document.activeElement === field) field.value = value;
     };
 
     // On the terminal's element, so after the page's gate on the window and before xterm.js, whose
@@ -269,9 +257,9 @@ export function mountDictation({ term, el, ios, takes, ready, offline, armed, ty
         if (e.target === field) fn(e);
     }, true);
     on('keydown', (e) => {
-        if (!ios && !theirs && !theirsEnds && !held.holding) return;
         if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key) || e.metaKey) return;
-        if (e.keyCode === 229 || e.keyCode === 0 || e.isComposing) {
+        over = false;
+        if (e.keyCode === 229 || e.isComposing) {
             // An IME's key: its text comes as an edit, and xterm.js would send the difference.
             if (held.text !== null) e.stopPropagation();
             else {
@@ -280,29 +268,28 @@ export function mountDictation({ term, el, ios, takes, ready, offline, armed, ty
             }
             return;
         }
-        keyed = true;
-        // A key pressed in a composition is xterm.js's to order; one of the bar's is not known to the
-        // keyboard, which goes on composing.
-        if (!(e.isTrusted ? flush() : settle()) || !ios) return;
-        if (performance.now() - lastAt > DICTATION.late) return;
-        // xterm.js empties the field at an Enter or a ^C. iOS, still to write the words' last version,
-        // would not find them, and would write all of them once more.
+        // One key can make several edits, until it is let go. An Enter makes none here, and the last
+        // version of the words can come before it is let go.
+        keyed = e.keyCode !== 13;
+        const sent = flush();
+        if (!wanted()) return;
         const { value } = field;
-        if (e.keyCode === 13) held.entered(value.length);
-        setTimeout(() => {
-            if (field.value === '' && document.activeElement === field) field.value = value;
-        }, 0);
+        if (sent && e.keyCode === 13) held.entered(value.length);
+        setTimeout(refill, 0, value);
     });
     on('keyup', () => { keyed = false; });
     on('beforeinput', (e) => {
-        if (!ours && (!ios || keyed || theirsEnds || e.isComposing || !takes())) return;
+        if (over || (!ours && (keyed || e.isComposing || !takes()))) return;
         if (!held.holding && armed() && [...(e.data ?? '')].length === 1) return;
-        held.before(field.value, field.selectionStart);
+        held.before(field.value, field.selectionStart, field.selectionEnd);
     });
     on('input', (e) => {
-        const by = keyed;
-        keyed = false;
-        if (!ours && (by || !ios)) return;
+        if (over) {
+            e.stopPropagation();
+            held.done = field.value.length;
+            return;
+        }
+        if (keyed && !ours) return;
         const first = held.all === '';
         if (!held.edit(e.inputType, field.value, performance.now())) return;
         e.stopPropagation();
@@ -310,69 +297,53 @@ export function mountDictation({ term, el, ios, takes, ready, offline, armed, ty
         changed();
     });
     on('compositionstart', (e) => {
-        if (ios && !keyed && held.composes(field.value, performance.now())) {
-            ours = true;
-            e.stopPropagation();
-            return;
-        }
-        flush();
-        theirs = true;
-        theirsAt = field.value.length;
-        theirsWent = ready();
+        ours = over || (!keyed && held.composes(field.value, performance.now()));
+        if (ours) e.stopPropagation();
+        else flush();
     });
     on('compositionupdate', (e) => {
         if (ours) e.stopPropagation();
     });
     on('compositionend', (e) => {
-        if (ours) {
-            e.stopPropagation();
-            if (ios) {
-                ours = false;
-                changed();
-                return;
-            }
-            // Its last edit may come after its end.
-            setTimeout(() => {
-                ours = false;
-                flush();
-            }, 0);
-            return;
-        }
-        theirs = false;
-        theirsEnds = true;
-        setTimeout(() => {
-            if (theirsEnds) keepTheirs();
-            theirsEnds = false;
-        }, 0);
+        if (!ours) return;
+        e.stopPropagation();
+        ours = false;
+        if (!over) changed();
     });
-    // Before xterm.js empties the field, and with it a composition it was still to send. The words go
-    // to this terminal, whatever has the keys next.
+    // Before xterm.js empties the field. The words go to this terminal, whatever has the keys next.
     on('blur', () => {
-        if (!settle()) {
-            if (theirs || theirsEnds) keepTheirs();
+        if (!flush()) {
             held.left();
             show();
         }
         keyed = false;
         ours = false;
-        theirs = false;
-        theirsEnds = false;
+        over = false;
         held.text = null;
         held.fresh();
     });
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') settle();
+        if (document.visibilityState === 'hidden') flush();
     });
-    // A tap may be a program's to act on, and comes after the words.
-    el.addEventListener('mousedown', () => {
-        if (held.holding) flush();
+    // A press may be a program's to act on, and comes after the words. The rows report a mouse's as
+    // the pointer goes down; a finger's may still be a scroll.
+    el.addEventListener('pointerdown', (e) => {
+        over = false;
+        if (e.pointerType !== 'touch') flush();
     }, true);
+    el.addEventListener('mousedown', () => { flush(); }, true);
     // The key bar's characters, a paste, a file's path.
     for (const name of ['input', 'paste']) {
         const own = term[name];
         term[name] = (data, user = true) => {
-            if (user && !typing) settle();
-            return own.call(term, data, user);
+            if (user && !typing) flush();
+            const { value } = field;
+            own.call(term, data, user);
+            if (value === '' || field.value !== '') return;
+            // The field emptied ends a composition, and the browser may not say so.
+            ours = false;
+            if (held.text === '') held.text = null;
+            if (wanted()) refill(value);
         };
     }
     term.onRender(place);
@@ -380,9 +351,10 @@ export function mountDictation({ term, el, ios, takes, ready, offline, armed, ty
 
     return {
         place,
-        // The terminal it was meant for is over. Whether there was any.
+        // The session the words were for is over. Whether there were any.
         drop() {
             const any = held.all !== '';
+            over = any || ours || wanted();
             clearTimeout(timer);
             held.take(field.value.length);
             show();

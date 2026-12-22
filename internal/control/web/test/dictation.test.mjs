@@ -12,7 +12,7 @@ function field() {
         h, value: '', sent: '', now: 0,
         put(start, end, text, type = text === '' ? 'deleteContentBackward' : 'insertText') {
             f.now += 10;
-            h.before(f.value, start);
+            h.before(f.value, start, end);
             f.value = f.value.slice(0, start) + text + f.value.slice(end);
             return h.edit(type, f.value, f.now);
         },
@@ -160,6 +160,26 @@ test('words with no way out wait for the next flush, before what came after them
     assert.equal(f.h.all, '.');
 });
 
+test('words put in at a caret moved back come after all the others', () => {
+    const f = field();
+    f.says('hello world');
+    f.flush();
+    f.put(6, 6, 'big ');
+    assert.equal(f.h.all, 'big ');
+    f.says(' too');
+    assert.equal(f.h.all, 'big  too');
+    f.flush();
+    assert.equal(f.sent, 'hello worldbig  too');
+});
+
+test('a correction that comes as a replacement counts like any other', () => {
+    const f = field();
+    f.says('helo');
+    f.flush();
+    f.put(0, 4, 'hello there', 'insertReplacementText');
+    assert.equal(f.h.all, ' there');
+});
+
 test('an edit announced once and made in parts is held whole', () => {
     const { h } = field();
     h.before('', 0);
@@ -192,5 +212,6 @@ test('a composition is dictation\'s only over held words or ones just taken out'
 test('no control goes out, and a new line only inside a paste', () => {
     assert.deepEqual(outgoing('a\x1b[31mb\x7f\x03', true), { text: 'a[31mb', paste: false });
     assert.deepEqual(outgoing('a\r\nb', true), { text: 'a\nb', paste: true });
+    assert.deepEqual(outgoing('a\tb', true), { text: 'a b', paste: false });
     assert.deepEqual(outgoing('a \n\n b', false), { text: 'a b', paste: false });
 });

@@ -9,7 +9,12 @@
 
 import type { CDPSession, Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, closeConnections, hostLog, hostPrint, open, pressChrome, resourceFrame, setGlobalHooks, signIn, splitOpen, tab, type Res } from '../lib/rt.ts';
+import {
+  HOST_API, RES, activateFrame, closeConnections, hostLog, hostPrint, open, pressChrome, reconnect, resourceFrame,
+  setGlobalHooks, signIn, splitOpen, tab, type Res,
+} from '../lib/rt.ts';
+import { ROWS_ON } from '../lib/screen.ts';
+import { RENDERER_KEY, asStaging } from '../lib/staging.ts';
 
 const typedSince = async (t0: number, r: Res = RES.termA) =>
   (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === r.id).map((l) => String(l.data)).join('');
@@ -26,9 +31,11 @@ async function sent(t0: number, want: string, what: string): Promise<void> {
   expect(JSON.stringify(await typedSince(t0)), what).toBe(JSON.stringify(want));
 }
 
-async function shell(page: Page, platform = 'iPhone'): Promise<Frame> {
+async function shell(page: Page, platform = 'iPhone', rows = false): Promise<Frame> {
+  if (rows) await asStaging(page);
   await page.context().addInitScript((p) => Object.defineProperty(Navigator.prototype, 'platform', { get: () => p }), platform);
   await signIn(page);
+  if (rows) await page.evaluate((k) => localStorage.setItem(k, 'rows'), RENDERER_KEY);
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
@@ -68,6 +75,60 @@ async function finishes(f: Frame, old: string, text: string): Promise<void> {
   );
 }
 
+interface Key {
+  /** The character a keypress brings, for a key that has one. */
+  press?: boolean;
+  /** What the key does to the field, unless it was taken: old words out, then new ones in. */
+  edits?: { old: string; text: string };
+}
+
+/** A soft key as WebKit gives it for a letter outside ASCII, which no Playwright key is. */
+const softKey = (f: Frame, key: string, keyCode: number, { press = false, edits }: Key = {}) =>
+  f.evaluate(
+    ({ key, keyCode, press, edits }) => {
+      const ta = document.activeElement as HTMLTextAreaElement;
+      const send = (type: string, charCode = 0) => {
+        const e = new KeyboardEvent(type, { key, bubbles: true, cancelable: true, composed: true });
+        for (const [n, v] of Object.entries({ keyCode: charCode || keyCode, which: charCode || keyCode, charCode })) Object.defineProperty(e, n, { get: () => v });
+        return ta.dispatchEvent(e);
+      };
+      let goes = send('keydown');
+      if (goes && press) goes = send('keypress', key.codePointAt(0));
+      if (goes && edits) {
+        if (edits.old !== '') {
+          ta.setSelectionRange(ta.value.length - edits.old.length, ta.value.length);
+          document.execCommand('delete');
+        }
+        document.execCommand('insertText', false, edits.text);
+      }
+      send('keyup');
+    },
+    { key, keyCode, press, edits },
+  );
+
+/** Dictation in the builds of iOS that rewrite by composing, in the middle of a phrase. */
+const composed = (f: Frame, text: string) =>
+  f.evaluate((text) => {
+    const ta = document.activeElement as HTMLTextAreaElement;
+    document.execCommand('insertText', false, 'x');
+    ta.setSelectionRange(ta.value.length - 1, ta.value.length);
+    document.execCommand('delete');
+    const at = ta.value.length;
+    ta.dispatchEvent(new CompositionEvent('compositionstart', { data: '', bubbles: true, composed: true, cancelable: true }));
+    ta.dispatchEvent(new CompositionEvent('compositionupdate', { data: text, bubbles: true, composed: true }));
+    const edit = { inputType: 'insertCompositionText', data: text, isComposing: true, bubbles: true, composed: true };
+    ta.dispatchEvent(new InputEvent('beforeinput', edit));
+    ta.setRangeText(text, at, ta.value.length, 'end');
+    ta.dispatchEvent(new InputEvent('input', edit));
+  }, text);
+
+/** Words dictated and rewritten, so held until something else is done. */
+async function puts(f: Frame, text: string): Promise<void> {
+  await says(f, 'x');
+  await rewrites(f, 'x', text);
+  await expect(shown(f)).toHaveText(text);
+}
+
 /** The words held and not typed yet, as the terminal shows them. */
 const shown = (f: Frame) => f.locator('.composition-view.lem-dictated');
 
@@ -88,18 +149,87 @@ test.describe('dictation on iOS', () => {
   test.skip(({ browserName }) => browserName !== 'webkit', 'iOS has only WebKit, and what is replayed is its editor');
   test.use(phone);
 
-  test('words rewritten as they are heard are shown, and reach the shell once, as they ended, before Enter', async ({ page }) => {
-    const f = await shell(page);
-    const t0 = Date.now();
-    await says(f, 'Get');
-    await rewrites(f, 'Get', 'Get stat');
-    await rewrites(f, 'Get stat', 'git status');
-    await finishes(f, 'git status', 'git status --short');
-    await holds(f, t0, 'git status --short');
-    await page.keyboard.press('Enter');
-    await sent(t0, 'git status --short\r', 'a dictated command');
-    await expect(shown(f)).toHaveCount(0);
-  });
+  for (const rows of ROWS_ON ? [true] : [false, true]) {
+    const by = rows ? ', the rows drawing it' : '';
+    test(`words rewritten as they are heard are shown, and reach the shell once, as they ended, before Enter${by}`, async ({ page }) => {
+      const f = await shell(page, 'iPhone', rows);
+      const t0 = Date.now();
+      await says(f, 'Get');
+      await rewrites(f, 'Get', 'Get stat');
+      await rewrites(f, 'Get stat', 'git status');
+      await finishes(f, 'git status', 'git status --short');
+      await holds(f, t0, 'git status --short');
+      await expect(f.locator('.lem-rows')).toHaveCount(rows ? 1 : 0);
+      // Over the grid, whoever draws it, not under it.
+      const over = await f.evaluate(() => {
+        const span = document.querySelector('.lem-dictated > span') as HTMLElement;
+        const view = span.parentElement as HTMLElement;
+        view.style.pointerEvents = 'auto';
+        const { left, top, width, height } = span.getClientRects()[0] as DOMRect;
+        const at = document.elementsFromPoint(left + width / 2, top + height / 2);
+        view.style.pointerEvents = '';
+        return { span: at.indexOf(span), grid: at.findIndex((e) => e.closest('.lem-rows, .xterm-screen') !== null && !view.contains(e)) };
+      });
+      expect(over.span, 'the words are not on the screen').toBeGreaterThanOrEqual(0);
+      expect(over.grid === -1 || over.span < over.grid, 'the words are under the grid').toBe(true);
+      await page.keyboard.press('Enter');
+      await sent(t0, 'git status --short\r', 'a dictated command');
+      await expect(shown(f)).toHaveCount(0);
+    });
+
+    test(`a key, a key of the bar and a paste come after the words held${by}`, async ({ page }) => {
+      const f = await shell(page, 'iPhone', rows);
+      const put = (text: string) => puts(f, text);
+      let t0 = Date.now();
+      await put('one');
+      await page.keyboard.press('b');
+      await sent(t0, 'oneb', 'a letter');
+      t0 = Date.now();
+      await put('two');
+      await page.keyboard.press('Backspace');
+      await sent(t0, 'two\x7f', 'Backspace');
+      t0 = Date.now();
+      await put('three');
+      // As the bar's keys arrive: a key at the field, and a character put in by the page.
+      await f.evaluate(() => {
+        const bar = document.querySelector('.lem-keybar') as HTMLElement;
+        (bar.querySelector('[data-key="tab"]') as HTMLElement).click();
+      });
+      await sent(t0, 'three\t', 'the bar\'s tab');
+      t0 = Date.now();
+      await put('four');
+      await f.evaluate(() => (document.querySelector('.lem-keybar [data-key="slash"]') as HTMLElement).click());
+      await sent(t0, 'four/', 'the bar\'s slash');
+      t0 = Date.now();
+      await put('I');
+      await f.evaluate(() => (document.querySelector('.lem-keybar [data-key="ctrl"]') as HTMLElement).click());
+      await expect(shown(f)).toHaveText('I');
+      await page.keyboard.press('b');
+      await sent(t0, 'I\x02', 'ctrl armed after the words, then b');
+      t0 = Date.now();
+      await put('five');
+      await f.evaluate(() => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', 'six');
+        document.activeElement?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      });
+      // eslint-disable-next-line no-control-regex
+      await expect.poll(async () => (await typedSince(t0)).replace(/\x1b\[20[01]~/g, ''), { message: 'a paste' }).toBe('fivesix');
+    });
+
+    test(`a click a program takes comes after the words held${by}`, async ({ page }) => {
+      const f = await shell(page, 'iPad', rows);
+      await page.keyboard.type('mouse\r');
+      await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
+      const t0 = Date.now();
+      await puts(f, 'words');
+      const at = await (await f.frameElement()).boundingBox();
+      if (at === null) throw new Error('no frame box');
+      await page.mouse.click(at.x + 60, at.y + 90);
+      await expect.poll(() => typedSince(t0), { message: 'the click never reached the program' }).toContain('\x1b[<0;');
+      expect(await typedSince(t0)).toMatch(/^words\x1b\[<0;/);
+    });
+  }
 
   test('phrase after phrase, words taken back, and words with several readings', async ({ page }) => {
     const f = await shell(page);
@@ -153,50 +283,6 @@ test.describe('dictation on iOS', () => {
     await sent(t0, 'git status\r', 'a full stop after the Enter');
     await says(f, ' ls');
     await sent(t0, 'git status\r ls', 'the next words');
-  });
-
-  test('a key, a key of the bar and a paste come after the words held', async ({ page }) => {
-    const f = await shell(page);
-    const put = async (text: string) => {
-      await says(f, 'x');
-      await rewrites(f, 'x', text);
-      await expect(shown(f)).toHaveText(text);
-    };
-    let t0 = Date.now();
-    await put('one');
-    await page.keyboard.press('b');
-    await sent(t0, 'oneb', 'a letter');
-    t0 = Date.now();
-    await put('two');
-    await page.keyboard.press('Backspace');
-    await sent(t0, 'two\x7f', 'Backspace');
-    t0 = Date.now();
-    await put('three');
-    // As the bar's keys arrive: a key at the field, and a character put in by the page.
-    await f.evaluate(() => {
-      const bar = document.querySelector('.lem-keybar') as HTMLElement;
-      (bar.querySelector('[data-key="tab"]') as HTMLElement).click();
-    });
-    await sent(t0, 'three\t', 'the bar\'s tab');
-    t0 = Date.now();
-    await put('four');
-    await f.evaluate(() => (document.querySelector('.lem-keybar [data-key="slash"]') as HTMLElement).click());
-    await sent(t0, 'four/', 'the bar\'s slash');
-    t0 = Date.now();
-    await put('I');
-    await f.evaluate(() => (document.querySelector('.lem-keybar [data-key="ctrl"]') as HTMLElement).click());
-    await expect(shown(f)).toHaveText('I');
-    await page.keyboard.press('b');
-    await sent(t0, 'I\x02', 'ctrl armed after the words, then b');
-    t0 = Date.now();
-    await put('five');
-    await f.evaluate(() => {
-      const dt = new DataTransfer();
-      dt.setData('text/plain', 'six');
-      document.activeElement?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-    });
-    // eslint-disable-next-line no-control-regex
-    await expect.poll(async () => (await typedSince(t0)).replace(/\x1b\[20[01]~/g, ''), { message: 'a paste' }).toBe('fivesix');
   });
 
   test('a new line dictated is no Enter', async ({ page }) => {
@@ -292,6 +378,134 @@ test.describe('dictation on iOS', () => {
     await expect.poll(top).not.toBe(was);
     await expect(shown(f)).toHaveText('waiting');
   });
+
+  test('a letter outside ASCII, an IME\'s key or not, comes after the words held', async ({ page }) => {
+    const f = await shell(page);
+    let t0 = Date.now();
+    await puts(f, 'привет мир');
+    await softKey(f, 'ф', 0, { press: true });
+    await page.keyboard.press('Enter');
+    await sent(t0, 'привет мирф\r', 'a Cyrillic letter');
+    t0 = Date.now();
+    await says(f, 'word');
+    await softKey(f, '€', 0, { press: true });
+    await sent(t0, 'word€', 'a sign after a word swiped');
+    t0 = Date.now();
+    await puts(f, 'git ');
+    await page.keyboard.press('|');
+    await sent(t0, 'git |', 'a space at the end of the words');
+  });
+
+  test('a key that makes two edits is one key\'s: the Korean keyboard is read as it was without dictation', async ({ page }) => {
+    const f = await shell(page);
+    const syllable = async () => {
+      await softKey(f, 'ㅇ', 229, { edits: { old: '', text: 'ㅇ' } });
+      await softKey(f, 'ㅏ', 229, { edits: { old: 'ㅇ', text: '아' } });
+      await softKey(f, 'ㄴ', 229, { edits: { old: '아', text: '안' } });
+      await expect(shown(f)).toHaveCount(0);
+      await page.keyboard.press('Enter');
+    };
+    const t0 = Date.now();
+    await syllable();
+    // xterm.js's own reading of it, each version of the syllable once: nothing of it is held and typed again.
+    await sent(t0, 'ㅇ아안\r', 'one syllable');
+  });
+
+  test('a paste of the page in the middle of composed dictation, then a word: each once', async ({ page }) => {
+    const f = await shell(page);
+    const t0 = Date.now();
+    await composed(f, 'Test ');
+    await expect(shown(f)).toHaveText('Test');
+    // As a file's path, once its upload ends.
+    await f.evaluate(() => (window as unknown as { __lemT: { term: { paste(d: string): void } } }).__lemT.term.paste('/tmp/x '));
+    await says(f, 'word');
+    await page.keyboard.press('Enter');
+    // eslint-disable-next-line no-control-regex
+    await expect.poll(async () => (await typedSince(t0)).replace(/\x1b\[20[01]~/g, '')).toBe('Test /tmp/x word\r');
+  });
+
+  test('Enter with no connection, then more words: all of them stay, and are typed once', async ({ page }) => {
+    const f = await shell(page);
+    const syns = async () => (await hostLog('syn')).filter((l) => l.resource === RES.termA.id).length;
+    const t0 = Date.now();
+    await puts(f, 'echo one');
+    const before = await syns();
+    await setGlobalHooks(['signal-5000']);
+    try {
+      await closeConnections(page);
+      await expect(tab(page, RES.termA)).not.toHaveAttribute('data-status', 'open');
+      await page.keyboard.press('Enter');
+      await expect(shown(f)).toHaveText('echo one');
+      await says(f, ' two');
+      await expect(shown(f)).toHaveText('echo one two');
+      expect(await syns(), 'connected again too soon for this test').toBe(before);
+    } finally {
+      await setGlobalHooks([]);
+    }
+    await expect.poll(syns, { timeout: 30_000 }).toBeGreaterThan(before);
+    await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
+    await activateFrame(page, f, { tap: true });
+    await f.evaluate(() => (document.querySelector('.xterm-helper-textarea') as HTMLElement).focus());
+    await page.keyboard.press('b');
+    await sent(t0, 'echo one twob', 'after the reconnect');
+  });
+
+  test('the page hidden: the words are typed, with no Enter', async ({ page }) => {
+    const f = await shell(page);
+    const t0 = Date.now();
+    await puts(f, 'echo one');
+    await f.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await sent(t0, 'echo one', 'the page hidden');
+    await expect(shown(f)).toHaveCount(0);
+  });
+
+  // The engine's own screen: a terminal of this kind takes what is typed like any other.
+  test.describe('a stream of snapshots', () => {
+    const host = async (what: string) => expect((await fetch(`${HOST_API}/snapshot?do=${what}`)).status).toBe(200);
+    test.beforeEach(() => host('on'));
+    test.afterEach(() => host('off'));
+
+    test('the words are typed', async ({ page }) => {
+      const f = await shell(page);
+      const t0 = Date.now();
+      await puts(f, 'echo one');
+      await page.keyboard.press('Enter');
+      await sent(t0, 'echo one\r', 'on a snapshot stream');
+    });
+
+    for (const how of ['held', 'composed'] as const) {
+      test(`the session ends with words ${how}: a note says they were not typed, and the next session gets none of them`, async ({ page }) => {
+        const f = await shell(page);
+        const t0 = Date.now();
+        if (how === 'held') await puts(f, 'secret');
+        else await composed(f, 'secret');
+        await expect(shown(f)).toHaveText('secret');
+        await host('end');
+        await expect(f.locator('body')).toContainText('The session ended before the dictated words were typed.');
+        await expect(shown(f)).toHaveCount(0);
+        await reconnect(page, RES.termA);
+        await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
+        // iOS goes on with the phrase it was in.
+        await f.evaluate((how) => {
+          const ta = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement;
+          if (document.activeElement !== ta) return;
+          if (how === 'composed') {
+            ta.dispatchEvent(new CompositionEvent('compositionend', { data: '', bubbles: true, composed: true }));
+          }
+          ta.setSelectionRange(Math.max(0, ta.value.length - 'secret'.length), ta.value.length);
+          document.execCommand('insertText', false, 'Secret words.');
+        }, how);
+        await passes(QUIET);
+        await activateFrame(page, f, { tap: true });
+        await f.locator('.xterm').tap();
+        await page.keyboard.press('b');
+        await sent(t0, 'b', 'the next session');
+      });
+    }
+  });
 });
 
 test.describe('an iPhone', () => {
@@ -339,91 +553,5 @@ test.describe('an iPhone', () => {
     await cdp.send('Input.imeSetComposition', { text: 'か', selectionStart: 1, selectionEnd: 1 });
     await cdp.send('Input.insertText', { text: '漢' });
     await sent(t0, '漢', 'a composition');
-  });
-});
-
-// Android's keyboard dictates through one composition a phrase, the 229 keys around it.
-test.describe('dictation on Android', () => {
-  test.skip(({ browserName }) => browserName !== 'chromium', 'compositions are driven through the DevTools protocol');
-  test.use(phone);
-
-  const start = async (page: Page) => {
-    const f = await shell(page, 'Linux armv8l');
-    const cdp = await page.context().newCDPSession(page);
-    const composes = async (...texts: string[]) => {
-      for (const text of texts) await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
-    };
-    const commits = (text: string) => cdp.send('Input.insertText', { text });
-    return { f, composes, commits };
-  };
-
-  test('words rewritten as they are heard, phrase after phrase: once, as they ended', async ({ page }) => {
-    const { composes, commits } = await start(page);
-    const t0 = Date.now();
-    await composes('get', 'get stat', 'git status');
-    await commits('git status');
-    await composes(' dash', ' dash short');
-    await commits(' --short');
-    await page.keyboard.press('Enter');
-    await sent(t0, 'git status --short\r', 'two phrases');
-  });
-
-  test('Enter right after a phrase', async ({ page }) => {
-    const { composes, commits } = await start(page);
-    const t0 = Date.now();
-    await composes('git', 'git status');
-    await commits('git status');
-    await page.keyboard.press('Enter');
-    await sent(t0, 'git status\r', 'Enter');
-  });
-
-  for (const [name, bytes] of [['tab', '\t'], ['slash', '/']] as const) {
-    test(`the bar's ${name} in the middle of a phrase: after its words, and the rest of them after it, once`, async ({ page }) => {
-      const { f, composes, commits } = await start(page);
-      const t0 = Date.now();
-      await composes('git', 'git status');
-      await f.evaluate((k) => (document.querySelector(`.lem-keybar [data-key="${k}"]`) as HTMLElement).click(), name);
-      await expect.poll(() => typedSince(t0)).toBe(`git status${bytes}`);
-      await composes('get status', 'git status now');
-      await commits('git status now');
-      await sent(t0, `git status${bytes} now`, name);
-      await composes(' and');
-      await commits(' and then');
-      await sent(t0, `git status${bytes} now and then`, 'the next phrase');
-    });
-  }
-
-  test('the keys going elsewhere in the middle of a phrase', async ({ page }) => {
-    const { composes } = await start(page);
-    const t0 = Date.now();
-    await composes('git', 'git status');
-    await pressChrome(page);
-    await sent(t0, 'git status', 'a press outside');
-  });
-
-  test('a connection that drops in the middle of a phrase: its words are shown, and typed once by the next key', async ({ page }) => {
-    const { f, composes, commits } = await start(page);
-    const t0 = Date.now();
-    await composes('git', 'git status');
-    const syns = async () => (await hostLog('syn')).filter((l) => l.resource === RES.termA.id).length;
-    const before = await syns();
-    // The next connection takes a while.
-    await setGlobalHooks(['signal-5000']);
-    try {
-      await closeConnections(page);
-      await expect(tab(page, RES.termA)).not.toHaveAttribute('data-status', 'open');
-      await commits('git status');
-      await expect(shown(f)).toHaveText('git status');
-      expect(await syns(), 'connected again too soon for this test').toBe(before);
-    } finally {
-      await setGlobalHooks([]);
-    }
-    await expect.poll(syns, { timeout: 30_000 }).toBeGreaterThan(before);
-    await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
-    expect(await typedSince(t0), 'typed by the reconnect').toBe('');
-    await activateFrame(page, f, { tap: true });
-    await f.evaluate(() => (document.querySelector('.xterm-helper-textarea') as HTMLElement).focus());
-    await page.keyboard.press('b');
-    await sent(t0, 'git statusb', 'after the reconnect');
   });
 });
