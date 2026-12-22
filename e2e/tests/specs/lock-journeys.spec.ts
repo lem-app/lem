@@ -90,7 +90,7 @@ function door(m: MachineName) {
   const from = log(`${m}-engine.log`).length;
   const since = () => log(`${m}-engine.log`).slice(from);
   return {
-    refused: () => expect.poll(since, { timeout: 60_000, message: `machine ${m} refused the browser` }).toMatch(/(answer|operation \S+): refused: |answer refused: /),
+    refused: () => expect.poll(since, { timeout: 60_000, message: `machine ${m} refused the browser` }).toMatch(/answer refused: lock: |operation \S+: refused: /),
     letNobodyIn: () => expect(since(), `machine ${m} let a browser in`).not.toMatch(/admission: .*: admitted$/m),
   };
 }

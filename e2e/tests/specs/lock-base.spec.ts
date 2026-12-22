@@ -156,9 +156,10 @@ test("an app's page cannot ask for the dashboard's passkey, framed or in a tab o
   const alone = await probeTopLevel(context, await originOf(page, app));
   await device.ready(alone.page());
   await expect.poll(async () => (await device.passkeys()).length).toBe(1);
-  for (const [where, at] of [['framed', framed], ['in a tab of its own', alone]] as const) {
-    expect(await touch(at), `an app's page, ${where}, asked for a touch`).toMatch(/^(NotAllowedError|SecurityError)$/);
-    expect(await make(at, 4), `an app's page, ${where}, made a passkey of the dashboard's`).toMatch(/^(NotAllowedError|SecurityError)$/);
+  // Framed, the browser lets no page ask at all; in its own tab, not for another host's.
+  for (const [where, at, refusal] of [['framed', framed, 'NotAllowedError'], ['in a tab of its own', alone, 'SecurityError']] as const) {
+    expect(await touch(at), `an app's page, ${where}, asked for a touch`).toBe(refusal);
+    expect(await make(at, 4), `an app's page, ${where}, made a passkey of the dashboard's`).toBe(refusal);
   }
   expect(await touch(dash), 'the control: the same passkey, asked for by the dashboard').toMatchObject({ user: user(3) });
   await expect.poll(() => device.signed, { message: 'touches that signed' }).toBe(1);
@@ -197,7 +198,7 @@ test('a machine whose lock cannot be read lets no browser in, until lem unlock i
     const from = log('b-engine.log').length;
     const since = () => log('b-engine.log').slice(from);
     await open(p, t, { expectOpen: false });
-    await expect.poll(since, { timeout: 60_000, message: 'the machine refused the browser' }).toMatch(/connection \S+: answer refused: /);
+    await expect.poll(since, { timeout: 60_000, message: 'the machine refused the browser' }).toMatch(/connection \S+: answer refused: lock: unreadable/);
     await expect(tab(p, t)).not.toHaveAttribute('data-status', /^(open|connecting)$/, { timeout: 60_000 });
     expect(since(), 'the machine let a browser in').not.toMatch(/admission: .*: admitted$/m);
 
