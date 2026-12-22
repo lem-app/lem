@@ -49,7 +49,7 @@ export function AllLost({
           Every passkey lost
         </h2>
         <p className="text-secondary-foreground">
-          Nobody can unlock for you, Lem included. Lock comes off at each machine.
+          There is no reset: only your passkey unlocks. Lock comes off at each machine.
         </p>
       </div>
       <ol className="flex list-decimal flex-col gap-3 pl-5">

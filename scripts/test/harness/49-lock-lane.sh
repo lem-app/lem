@@ -97,7 +97,7 @@ check "... each emptied, then started again" bash -c '[ "$(grep -c "^exec -T [ab
 check "lock lane: in another lane nobody takes the machines" ll_says failed chromium "reenrol all"
 check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: Lock is no longer offered once a test asks for that" ll_says ok lock "offer-lock false"
-check "... by a control plane that read its config anew, and listens" bash -c '[ "$(sed -n 2p "$1")" = "restart control" ] && sed -n 3p "$1" | grep -q "^exec -T control .*/proc/net/tcp"' _ "$LL/ran"
+check "... by a control plane that read its config anew, and listens" bash -c '[ "$(sed -n 2p "$1")" = "restart control" ] && sed -n 3p "$1" | grep -q "^exec -T control .*/proc/net/tcp /proc/net/tcp6"' _ "$LL/ran"
 check "lock lane: in another lane what is offered stays" ll_says failed chromium "offer-lock false"
 check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: a machine there is not is refused" ll_says "refused: not on the list" lock "unlock d"

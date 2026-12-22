@@ -43,6 +43,7 @@ import {
 import { navigate } from '@/lib/router';
 import { useSharing, useSharingStore } from '@/lib/share-store';
 import { guestMachine, tabStorage } from '@/lib/sharing';
+import type { Lock } from '@/lock/keeper';
 import { LockStop, STOP_TEXT, type Stop } from '@/lock/stop';
 import { readHandover } from '@/lock/tab';
 import { pageStorage } from '@/runtime/persist';
@@ -70,7 +71,7 @@ type Step =
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : 'Failed.');
 
-const STRANGER = 'Lem named this as shared by somebody else, and it was opened as your own.';
+const STRANGER = 'This is listed as shared by somebody else, but it was opened as your own.';
 const NOT_KEPT = 'This browser keeps nothing for Lem, so the tab could not be let in.';
 
 // For a tab that sent a key, and only after its own w was good: asks for the handover first, so that
@@ -89,6 +90,8 @@ async function letIn(
   try {
     const { machineId, resource } = target;
     const got = await lem.lock.delegate({ machineId, resource }, decodeBase64Url(key.k));
+    // Its answer is in by now. What was signed under the wrong lock goes nowhere.
+    if (lem.lock.view.machines.get(machineId)?.other === true) throw new LockStop('unlock');
     // Not off: that a tab may forget its machine's key is said only where the lock is known to be over.
     word = got === null ? 'none' : got === 'off' ? 'off' : got.handover;
   } catch (e) {
@@ -132,12 +135,27 @@ function again(
   return { s: 'opening' };
 }
 
+// Until what this browser keeps of its lock has been read, the view says neither locked nor open.
+function stored(lock: Lock): Promise<void> {
+  return new Promise((resolve) => {
+    let off = () => {};
+    const look = () => {
+      if (lock.view.kept === 'loading') return;
+      off();
+      resolve();
+    };
+    off = lock.subscribe(look);
+    look();
+  });
+}
+
 // Whether this browser's lock has a say in an opening, or why there is none to be. The lock is asked as a
 // pane asks it: a machine it knows is refused where the control plane calls it somebody else's, or the
 // person another account's.
 async function lockSays(lem: Lem, rec: TabOpenRecord, target: Target): Promise<Step | boolean> {
   const { lock } = lem;
   const guest = target.shareId !== undefined;
+  await stored(lock);
   if (lock.view.kept !== 'none' && !guest) return true;
   try {
     await lock.machine(target.machineId, null, guest);
@@ -157,10 +175,11 @@ async function lockSays(lem: Lem, rec: TabOpenRecord, target: Target): Promise<S
 }
 
 // Whether the next step is a touch: there is a lock, this browser has no pass, and the machine is not
-// known to stand open.
+// known to stand open. Or the machine has another lock than the one this browser is open under.
 function needsTouch(lem: Lem, target: Target): boolean {
   const { state, machines } = lem.lock.view;
-  return state === 'locked' && machines.get(target.machineId)?.off !== true;
+  const m = machines.get(target.machineId);
+  return m?.other === true || (state === 'locked' && m?.off !== true);
 }
 
 // Once per page load (rec.used): a double click, a second render or a remount asks no more.
@@ -450,7 +469,8 @@ function Unlock({
   onUnlocked: () => void;
   onOpened: () => void;
 }) {
-  const open = useLock().state === 'open';
+  const view = useLock();
+  const open = view.state === 'open' && view.machines.get(target.machineId)?.other !== true;
   const { name, machine } = useOwnNames(target);
   const app = target.resource.startsWith('app_');
   const opened = useRef(onOpened);
@@ -469,7 +489,7 @@ function Unlock({
   return (
     <UnlockCard
       className="mx-auto max-w-md"
-
+      machineId={target.machineId}
       opens={{
         name: name ?? (app ? 'this app' : 'this terminal'),
         machine: machine ?? 'its machine',

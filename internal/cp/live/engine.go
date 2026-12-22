@@ -27,7 +27,8 @@ import (
 // sharing's messages and mounts none of its routes. 8 and 9 are retired: an engine that offers
 // only those is refused, and one that offers 7 too connects at 7 and is asked only to update.
 var SupportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
-	wire.VersionUpdate, wire.VersionAgentView, wire.VersionSealed, wire.VersionLock}
+	wire.VersionUpdate, wire.VersionAgentView, wire.VersionSealed, wire.VersionLock,
+	wire.VersionNames}
 
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0
@@ -75,6 +76,9 @@ func (a *engineSession) lock(shown string) string {
 
 // Engines at 2 and 3 accept an app's grant and guest permit without the controls sharing an app needs.
 func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }
+
+// An engine from here on seals what the user calls things; what it sends as a label names nothing.
+func (a *engineSession) sealsNames() bool { return a.proto >= wire.VersionNames }
 
 func (a *engineSession) agentView() bool { return a.proto >= wire.VersionAgentView }
 

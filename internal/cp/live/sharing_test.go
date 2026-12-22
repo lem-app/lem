@@ -314,7 +314,7 @@ func TestSharingOffIsNotFound(t *testing.T) {
 func TestShareFlow(t *testing.T) {
 	parallel(t)
 	w := sharingSetup(t, false)
-	if w.m.Negotiated != wire.MaxVersion {
+	if w.m.Negotiated != cptest.EngineVersion {
 		t.Fatalf("negotiated %d", w.m.Negotiated)
 	}
 	sv, tok := w.invite(trm, "terminal.viewer", "")
