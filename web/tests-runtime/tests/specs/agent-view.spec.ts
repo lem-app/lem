@@ -47,7 +47,7 @@ test('the switch is there with a session only, one press each way, and the termi
   await agent.say(...STORY);
   await expect(agentBar(f)).toBeVisible();
   // The pane's bar has the row it had: the terminal keeps its size.
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: no event marks a resize that was never sent
   expect(await resizes(tb), 'a session that starts resized the terminal').toEqual([]);
   expect(await layout(f), 'the view was forced on the user').toBe('terminal');
   const syns = async () => (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === RES.termA.id).length;

@@ -237,8 +237,11 @@ test.describe('on a desktop', () => {
     await switchTo(page, 'Agent').click();
     await expect(view(f)).toBeVisible();
     await page.keyboard.type('zz');
-    await page.waitForTimeout(300);
-    expect(await typed(t0)).toBe('abcd');
+    // What follows arrives after it: had the view let it through, it would stand between.
+    await switchTo(page, 'Terminal').click();
+    await expect(view(f)).toBeHidden();
+    await page.keyboard.type('e');
+    await expect.poll(() => typed(t0)).toBe('abcde');
   });
 
   test('a frame that lies can say a state and a layout, and nothing in its own words', async ({ page }) => {
@@ -255,7 +258,7 @@ test.describe('on a desktop', () => {
       ];
       for (const m of bad) {
         window.parent.postMessage(m, d);
-        // Under the rate at which the dashboard stops listening.
+        // wait-ok: paces the messages under the rate at which the dashboard stops listening
         await new Promise((r) => setTimeout(r, 300));
       }
     }, [D, LIE] as const);

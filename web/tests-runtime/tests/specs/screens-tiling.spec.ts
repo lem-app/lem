@@ -139,7 +139,7 @@ test('the tiling, state by state', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await shot(page, 'phone');
   await phoneMore(page).click();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: screenshots only
   await page.screenshot({ path: `${OUT}/tiling-phone-menu.png` });
   await page.getByRole('menuitem', { name: 'Workspaces' }).click();
   await page.waitForTimeout(300);

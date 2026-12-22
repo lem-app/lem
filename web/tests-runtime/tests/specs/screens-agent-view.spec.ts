@@ -93,23 +93,23 @@ test.describe('the header row without an agent', () => {
       await agent.say(state('waiting', { waiting_for: 'permission' }));
       await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'title', s: 'Fix the flaky login test' }, d), D);
       await page.setViewportSize({ width: w, height: phone ? 720 : 800 });
-      await page.waitForTimeout(600);
+      await page.waitForTimeout(600); // wait-ok: screenshots only
       if (!phone) return void (await shot('panes'));
       await shot('app');
       await phoneMore(page).click();
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(300); // wait-ok: screenshots only
       await shot('menu');
       await page.getByRole('menuitem', { name: 'Workspaces' }).click();
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(300); // wait-ok: screenshots only
       await shot('menu-workspaces');
       await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(500); // wait-ok: screenshots only
       for (const [r, name] of [[RES.termB, 'terminal'], [RES.termA, 'agent']] as const) {
         await phoneMore(page).click();
         await page.getByRole('menuitem', { name: new RegExp(`^${nameOn(r)}`) }).click();
         await expect(paneHead(page, r)).toBeVisible();
-        await page.waitForTimeout(600);
+        await page.waitForTimeout(600); // wait-ok: screenshots only
         await shot(name);
       }
     });
