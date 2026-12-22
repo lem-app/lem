@@ -6,6 +6,7 @@
 
 import type { MachineSummary } from '@/api/types';
 import { plain } from '@/lib/sharing';
+import { since } from '@/lib/utils';
 import { STANDING_TEXT, type LockView, type Standing } from '@/lock/keeper';
 
 export interface LockRow {
@@ -16,6 +17,8 @@ export interface LockRow {
   // It answered when it was last asked, since this page opened. Without that, stands is what it signed
   // in an earlier session at best.
   reached: boolean;
+  // When it signed that, in Unix seconds.
+  at: number | null;
 }
 
 export const rowName = (m: Pick<MachineSummary, 'alias'>): string => plain(m.alias, 64) || 'Unnamed machine';
@@ -29,6 +32,7 @@ export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly Ma
       name: rowName(m),
       stands: view.machines.get(m.machine_id)?.stands ?? ('unknown' as const),
       reached: view.machines.get(m.machine_id)?.reached ?? false,
+      at: view.machines.get(m.machine_id)?.at ?? null,
     })),
     ...[...view.machines]
       .filter(([id]) => !ids.has(id))
@@ -37,6 +41,7 @@ export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly Ma
         name: `Not in your list (${id.slice(-6)})`,
         stands: m.stands,
         reached: m.reached,
+        at: m.at,
       })),
   ];
 }
@@ -45,7 +50,7 @@ export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly Ma
 export const standingText = (r: LockRow): string =>
   r.reached || r.stands === 'unknown' || r.stands === 'key'
     ? STANDING_TEXT[r.stands]
-    : `No answer. Before: ${STANDING_TEXT[r.stands]}`;
+    : `Did not answer. Before: ${STANDING_TEXT[r.stands]}${r.at === null ? '' : `, ${since(r.at * 1000)}`}`;
 
 export const isOn = (r: LockRow) => r.stands === 'locked' && r.reached;
 // Not locked by its own signed word. Silence is not that, and another browser may have locked one that

@@ -21,6 +21,7 @@ import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { LockStop, passkeys } from '@/lock/keeper';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
+import { Names } from './Names';
 import { passkeyName } from './passkey-name';
 import { isOn, lockRows, lockTitle, rowName, standingText, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
@@ -82,8 +83,8 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         const silent = new Map<string, string>();
         for (const m of machines) {
           const at = lock.view.machines.get(m.machine_id);
-          if (at?.stands === 'key') silent.set(m.machine_id, 'Could not be checked');
-          else if (at?.reached !== true) silent.set(m.machine_id, 'No answer');
+          if (at?.stands === 'key') silent.set(m.machine_id, 'Not checked');
+          else if (at?.reached !== true) silent.set(m.machine_id, 'Did not answer');
         }
         show({ s: 'ready', machines, silent });
       },
@@ -184,10 +185,10 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
           <Machines machines={ready.machines} silent={ready.silent} again={view.mayRetire} />
         )}
         {step.s === 'not-on' && step.made && (
-          <p className="text-sm">
-            The passkey <Text wrap value={name.current} className="font-medium" /> was made. If you stop here,
-            you can delete it from your password manager.
-          </p>
+          <>
+            <Names rows={[['Passkey made', name.current]]} />
+            <p className="text-sm">If you stop here, you can delete it from your password manager.</p>
+          </>
         )}
         {step.s === 'over' && (
           <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Machines">
