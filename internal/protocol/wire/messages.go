@@ -414,8 +414,11 @@ type BrowserLockResult struct {
 
 // The plaintext a browser seals to a machine's lock key.
 type LockTake struct {
-	Head    string   `json:"head"`
-	Changes []string `json:"changes"`
+	Head        string   `json:"head"`
+	First       string   `json:"first,omitempty"`
+	Genesis     string   `json:"genesis,omitempty"`
+	Changes     []string `json:"changes"`
+	Endorsement string   `json:"endorsement,omitempty"`
 }
 
 // The plaintext of a lock.result.
@@ -430,6 +433,9 @@ type LockReport struct {
 	Changes []string `json:"changes,omitempty"`
 	More    bool     `json:"more,omitempty"`
 	Refused string   `json:"refused,omitempty"`
+	// Last, once every Change was given.
+	Endorsement string   `json:"endorsement,omitempty"`
+	SharesEnded []string `json:"shares_ended,omitempty"`
 }
 
 // Sealed and Sig answer a sealed request; the members in the clear answer a machine.update sent
@@ -855,6 +861,7 @@ type MeResponse struct {
 	LatestEngineVersion string          `json:"latest_engine_version,omitempty"`
 	Sharing             bool            `json:"sharing,omitempty"`
 	AppSharing          bool            `json:"app_sharing,omitempty"`
+	Lock                bool            `json:"lock,omitempty"`
 	OwnTab              bool            `json:"own_tab,omitempty"`
 	AgentView           bool            `json:"agent_view,omitempty"`
 	// Kept for a dashboard loaded before LEM_PANES was retired, which would otherwise

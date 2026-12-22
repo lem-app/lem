@@ -198,7 +198,7 @@ func TestServedManifestIsWhatIsServed(t *testing.T) {
 			t.Errorf("%s is listed, and never served", l.file)
 		}
 	}
-	for _, w := range []string{"d:/", "d:/workspaces/x", "t:/", "a:/", "a:/x", "a:/__bitbang__/lem-config.js",
+	for _, w := range []string{"d:/", "d:/workspaces/x", "t:/", "a:/", "a:/x", "a:/__bb/open", "a:/__bitbang__/lem-config.js",
 		"a:/__bitbang__/label-sw.js", "r:/__bb/term", "r:/__bb/machine"} {
 		if !listed[w] {
 			t.Errorf("%s is not listed as spliced", w)

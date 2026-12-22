@@ -88,7 +88,8 @@ in front of it, must:
 - accept 1 MB of request headers, over HTTP/1.1 and HTTP/2: `large_client_header_buffers 2 1m;`
   (an app can set large cookies on the shared domain; `lem-control` itself accepts 1 MB);
 - upgrade WebSockets (`/v1/signaling`, `/v1/engine/control`) with a read timeout well over 90 s;
-- add only HSTS to responses, and log no query strings.
+- add only HSTS to responses, and log no query strings. For the app hosts log no path either: access
+  lines without the request, and no error lines, which hold all of it.
 
 Anything that terminates TLS in front of the control plane can act as it: see the
 [security model](../../SECURITY.md#the-control-plane).

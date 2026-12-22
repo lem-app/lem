@@ -761,6 +761,7 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		Sharing:             s.cfg.Sharing.Enabled,
 		AppSharing:          s.cfg.AppSharing(),
 		OwnTab:              s.cfg.OwnTabs(),
+		Lock:                s.cfg.Lock(),
 		AgentView:           s.agentView != nil && s.agentView(r.Context(), p.User.ID),
 		// Always true: a dashboard loaded before panes became the only view would refuse a stored version 2 without it.
 		Panes: true,

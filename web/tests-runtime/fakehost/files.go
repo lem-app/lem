@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -104,6 +105,9 @@ const (
 	fakeJSON = "{\"id\":12345678901234567890,\"id\":2,\"list\":[1,{\"a\":[]}],\"s\":\"{,}\\u202e\"}"
 )
 
+// Files a spec gave (/file), by their whole path.
+var givenFiles sync.Map
+
 // The engine's "read" stream, as the page sees it: a few fixed files, by the path the page
 // asks for, relative to fakeFolder or under ~/ as the engine reads them. The engine's own rules
 // for reading are tested in internal/engine/resources.
@@ -115,6 +119,9 @@ func fakeRead(path string) (abs string, body []byte, size int, code string) {
 		abs = fakeHome + path[1:]
 	default:
 		abs = fakeFolder + "/" + strings.TrimPrefix(path, "./")
+	}
+	if b, ok := givenFiles.Load(abs); ok {
+		return abs, b.([]byte), len(b.([]byte)), ""
 	}
 	switch abs {
 	case fakeFolder + "/src/app.ts":

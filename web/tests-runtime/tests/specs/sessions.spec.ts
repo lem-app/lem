@@ -7,7 +7,8 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, cpSaw, cpState, cpWire, hostLog, hostSessions, hostSessionsOpen, needle, open, setHooks, signIn, signOut, tab, type HostSession } from '../lib/rt.ts';
+import { D, RES, cpSaw, cpState, cpWire, hostLog, hostSessions, hostSessionsOpen, needle, open, originOf, setHooks, signIn, signOut, tab, type HostSession } from '../lib/rt.ts';
+import { openAsViewer } from '../lib/viewer.ts';
 
 const row = (over: Partial<HostSession> = {}): HostSession => ({ terminal: RES.termA.id, title: 'Fix the login', folder: '/home/u/shop', state: 'working', since: 1_700_000_000_000, ...over });
 
@@ -30,18 +31,20 @@ async function home(page: Page, on: boolean): Promise<number> {
 }
 
 // Long enough for what a page does by itself after its start, and for a second round of it.
-const SETTLED = 8_000;
+async function settled(page: Page): Promise<void> {
+  await page.waitForTimeout(8_000); // wait-ok: that nothing more is made or asked has no event to wait for
+}
 
 test('with the Agent view off a page makes the connections of its panes and no other', async ({ page }) => {
   for (const r of [RES.termA, RES.termB]) await hostSessions(r, [row({ terminal: r.id })]);
   const t0 = await home(page, false);
-  await page.waitForTimeout(SETTLED);
+  await settled(page);
   expect(await made(t0)).toEqual([]);
   await open(page, RES.termA);
   const t1 = Date.now();
   await page.reload();
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  await page.waitForTimeout(SETTLED);
+  await settled(page);
   expect(await made(t1)).toEqual([RES.termA.id]);
   expect(hidden(page)).toBe(0);
   expect(await asked(t0)).toEqual([]);
@@ -51,7 +54,7 @@ test('with it on, each machine is asked once, over a pane where one is open and 
   for (const r of [RES.termA, RES.termB]) await hostSessions(r, [row({ terminal: r.id })]);
   const t0 = await home(page, true);
   await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(both);
-  await page.waitForTimeout(SETTLED);
+  await settled(page);
   expect(await made(t0)).toEqual([RES.termA.id, RES.termB.id].sort());
   expect(hidden(page)).toBe(2);
   // No terminal is attached to, and nothing else is opened.
@@ -60,14 +63,14 @@ test('with it on, each machine is asked once, over a pane where one is open and 
   await open(page, RES.termA);
   await expect.poll(() => hidden(page)).toBe(1);
   await expect.poll(async () => (await hostSessionsOpen()).sort()).toEqual(both);
-  await page.waitForTimeout(SETTLED);
+  await settled(page);
   expect(await made(t0)).toEqual([RES.termA.id, RES.termA.id, RES.termB.id].sort());
   // A page that restores the pane lets it go first, and makes none of its own to that machine.
   const t1 = Date.now();
   await page.reload();
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(both);
-  await page.waitForTimeout(SETTLED);
+  await settled(page);
   expect(await made(t1)).toEqual([RES.termA.id, RES.termB.id].sort());
   expect(hidden(page)).toBe(1);
 });
@@ -85,8 +88,9 @@ test('nothing of a session, nor that one changed, reaches the control plane or s
   await hostSessions(RES.termA, [row({ title: words[0] ?? '', folder: `/${words[1]}` })]);
   await page.goto(D);
   await expect.poll(async () => (await hostSessionsOpen()).length, { timeout: 30_000 }).toBeGreaterThan(0);
-  await page.waitForTimeout(SETTLED);
+  await settled(page);
   const quiet = Date.now();
+  // wait-ok: what the page says by itself in a while in which nothing happens
   await page.waitForTimeout(6_000);
   const still = await cpWire(quiet);
   const t1 = Date.now();
@@ -127,7 +131,7 @@ test('a machine that gives no list, or stops, is let go of alone', async ({ page
   await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(both);
   await hostSessions(RES.termA, 'refuse');
   await expect.poll(() => hidden(page)).toBe(1);
-  await page.waitForTimeout(SETTLED);
+  await settled(page);
   expect(await hostSessionsOpen()).toEqual([RES.termB.machine]);
   expect(await asked(t0), 'a machine that refused was asked again').toEqual(both);
 });
@@ -140,6 +144,20 @@ test('a machine that sends what is no list is let go of, and the page goes on', 
   await expect.poll(async () => (await asked(0)).length, { timeout: 30_000 }).toBeGreaterThan(1);
   await expect.poll(() => hidden(page)).toBe(1);
   await open(page, RES.termB);
+});
+
+// Planted: the question put to a viewer's frame all the same, past the dashboard's own rule.
+test("a viewer's frame asks its machine nothing", async ({ page }) => {
+  await hostSessions(RES.termA, [row()]);
+  const t0 = Date.now();
+  await openAsViewer(page);
+  const origin = await originOf(RES.termA);
+  await page.evaluate((to) => {
+    for (const f of document.querySelectorAll('iframe')) f.contentWindow?.postMessage({ v: 1, t: 'sessions_ask', on: true }, to);
+  }, origin);
+  await settled(page);
+  expect((await hostLog('syn')).filter((l) => l.at >= t0 && l['type'] === 'terminal').length, 'precondition: the viewer has the terminal').toBeGreaterThan(0);
+  expect(await asked(t0)).toEqual([]);
 });
 
 test('sign-out takes every connection down', async ({ page }) => {

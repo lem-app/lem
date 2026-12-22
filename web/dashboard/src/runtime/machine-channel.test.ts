@@ -67,6 +67,16 @@ describe('MachineChannels', () => {
     expect(link.asked.size).toBe(0);
   });
 
+  it('makes one while the first is still being made', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    await later(START_MS);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    x.setMachines([[A, [aTerminal('1')]]]);
+    await later(0);
+    expect(x.made).toHaveLength(1);
+  });
+
   it('lets the panes of a loading page go first', async () => {
     const x = channels([[A, [aTerminal('1')]]]);
     x.c.ask(A.machine_id, 'sessions', asker().a);

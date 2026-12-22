@@ -28,6 +28,8 @@ type Config struct {
 	Machine lock.Machine
 	// The owner's account: a lock made for another is not this machine's.
 	Account string
+	// The machine's own public key, which an endorsement and a tab's proof name.
+	Key [32]byte
 	// The machine's own wall clock, which the control plane does not set.
 	Now func() time.Time
 }
@@ -140,7 +142,7 @@ func (g *Gate) loadGuarded() error {
 	}
 	g.seen, g.content, g.built = at, c, b
 	g.broken, g.again = nil, false
-	g.on = err == nil && c.Chain != nil && b.state.Locked()
+	g.on = err == nil && c.on(b)
 	switch {
 	case err != nil:
 		g.broken = &Refusal{Code: Unreadable, Detail: err.Error()}
@@ -260,26 +262,39 @@ func (g *Gate) problem() error {
 	return g.broken
 }
 
+// shut is why nobody at all comes in now, or nil.
+func (g *Gate) shut() error {
+	switch {
+	case g.broken != nil:
+		return g.broken
+	case g.content.Joining != nil:
+		return refuse(MachineBehind, "this machine has not seen the lock it was added with")
+	}
+	return nil
+}
+
 // Admission is what a session was let in on. The zero value is the permit alone.
 type Admission struct {
 	pass *lock.Signed
+	// A guest's: the share.
+	share string
 	// The secret's epoch: a later one ends every session from before it.
 	epoch uint32
 }
 
 // admit runs verify if what was shown is for the state this machine is in.
 func (g *Gate) admit(sealed string, verify func(shown, time.Time) error) (Admission, error) {
-	if g.broken != nil {
-		return Admission{}, g.broken
+	if err := g.shut(); err != nil {
+		return Admission{}, err
 	}
 	s, err := g.open(sealed)
 	if err != nil {
 		return Admission{}, err
 	}
-	if err := g.atHead(s.head); err != nil {
-		return Admission{}, err
+	if s.delegation != nil {
+		return Admission{}, refuse(PassRequired, "a tab may only connect")
 	}
-	if err := g.built.taken(s.pass); err != nil {
+	if err := g.atHead(s.head); err != nil {
 		return Admission{}, err
 	}
 	if err := refusalOf(verify(s, g.cfg.Now())); err != nil {
@@ -300,14 +315,22 @@ func (g *Gate) atHead(head [32]byte) error {
 
 // Connection judges the browser at the other end of one connection. p says which, from the
 // permit and the certificates this machine checked; its machine and head are filled in here.
-func (g *Gate) Connection(p lock.ConnectionProof, guest bool, sealed string) (Admission, error) {
+// share is the guest's, or "" for the owner.
+func (g *Gate) Connection(p lock.ConnectionProof, share, sealed string) (Admission, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.off() {
+	off := g.off()
+	if share != "" {
+		if g.shut() != nil || !g.shareGood(share) {
+			return Admission{}, errShare
+		}
+		return Admission{share: share, epoch: g.epoch}, nil
+	}
+	if off {
 		return Admission{}, nil
 	}
-	if guest {
-		return Admission{}, &Refusal{Detail: "a share nobody proved, on a machine with Lock on"}
+	if d, ok := g.openTab(sealed); ok {
+		return g.admitTab(d, p)
 	}
 	return g.admit(sealed, func(s shown, now time.Time) error {
 		p.Machine, p.Head = g.cfg.Machine, s.head
@@ -338,8 +361,8 @@ func (g *Gate) Use(key string, notAfter uint64) (before bool, err error) {
 	if g.off() {
 		return false, nil
 	}
-	if g.broken != nil {
-		return false, g.broken
+	if err := g.shut(); err != nil {
+		return false, err
 	}
 	next, before, err := g.used.take(g.cfg.Account+" "+key, notAfter, g.cfg.Now())
 	if err != nil || before {
@@ -371,13 +394,21 @@ func (g *Gate) SecretRequest(request [32]byte, sealed string) error {
 func (g *Gate) Holds(a Admission) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.off() {
+	off := g.off()
+	if a.share != "" {
+		// A share proven again does not bring back the sessions its owner ended.
+		if g.shut() != nil || !g.shareGood(a.share) || a.epoch < g.content.SharesFrom {
+			return errShare
+		}
 		return nil
 	}
-	switch {
-	case g.broken != nil:
-		return g.broken
-	case a.pass == nil:
+	if off {
+		return nil
+	}
+	if err := g.shut(); err != nil {
+		return err
+	}
+	if a.pass == nil {
 		return refuse(PassRequired, "let in before Lock was on")
 	}
 	if _, err := g.built.state.VerifyPass(*a.pass, g.cfg.Now()); err != nil {
@@ -389,15 +420,18 @@ func (g *Gate) Holds(a Admission) error {
 	return nil
 }
 
-// Until is how long a session may go without being asked again: to the end of its pass, by the
-// machine's clock as it stands.
+// Until is how long a session may go without being asked again: to the end of its pass or its
+// share, by the machine's clock as it stands. With Lock off neither ends it.
 func (g *Gate) Until(a Admission) (time.Duration, bool) {
-	if a.pass == nil {
-		return 0, false
-	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.off() || a.pass == nil && a.share == "" {
+		return 0, false
+	}
 	now := g.cfg.Now()
+	if a.share != "" {
+		return time.UnixMilli(g.content.Shares[a.share]).Sub(now), true
+	}
 	p, err := g.built.state.VerifyPass(*a.pass, now)
 	if err != nil {
 		return 0, true
