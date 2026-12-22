@@ -289,10 +289,10 @@ const NOT_MINE = 'Not sent from this page';
 // This page's sends still looked for: a few at most, the oldest let go first.
 const SENDING_MAX = 8;
 
-// The items in the order they are shown, some of them together: `units`, each one element on the
-// page. A lane is the conversation itself, or one subagent's part of it.
 const newTurn = () => ({ edits: new Map(), cut: false, end: null });
 
+// The items in the order they are shown, some of them together: `units`, each one element on the
+// page. A lane is the conversation itself, or one subagent's part of it.
 class Lane {
     constructor() {
         this.units = [];
@@ -324,6 +324,7 @@ export class AgentView {
         this.at = new Map();       // an item's id to its unit
         this.dirty = new Set();
         this.frame = 0;
+        this.footFrame = 0;
         // The units on the page: [a, b) of main.units.
         this.a = 0;
         this.b = 0;
@@ -522,7 +523,7 @@ export class AgentView {
                         // Taken by an idle session that has said nothing since: its turn begins.
                         if (this.turns === turns && this.model.state?.status === 'idle' && !this.ended) {
                             this.expecting = true;
-                            this.shows();
+                            this.showsSoon();
                         }
                     }
                     else if (rec !== null && o.code !== 'unknown') this.forgetSent(rec);
@@ -829,11 +830,20 @@ export class AgentView {
 
     // The state alone, for the mark on the terminal's tab: nothing the session said goes with it.
     mark() {
-        this.shows();
+        this.showsSoon();
         const said = this.turnMark.next({ model: this.model, whole: this.stream.live, ended: this.ended });
         if (said === this.marked) return;
         this.marked = said;
         this.host.mark?.(said);
+    }
+
+    // Once a frame, however many calls begin and end in it: each writing of the foot is a layout.
+    showsSoon() {
+        if (this.footFrame !== 0) return;
+        this.footFrame = requestAnimationFrame(() => {
+            this.footFrame = 0;
+            this.shows();
+        });
     }
 
     // At the foot of the conversation while the agent works and writes no words: its step, or a mark
