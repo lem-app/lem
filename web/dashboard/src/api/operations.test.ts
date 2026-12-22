@@ -4,6 +4,9 @@
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cryptoRunning } from '@/test-crypto';
+import { LockStop, type Stop } from '@/lock/stop';
+import type { KnownMachine } from '@/lock/store';
+import { requestHash } from '@/machine/operate';
 import { FakeMachine } from '@/test-machine';
 import { ProblemError, type Api } from './client';
 import {
@@ -154,7 +157,7 @@ async function harness(
   } = {},
 ) {
   const clock = new Clock();
-  const machine = await FakeMachine.make('m_1', undefined, opts.epoch);
+  let machine = await FakeMachine.make('m_1', undefined, opts.epoch);
   const secretsHeld = new MachineSecrets();
   const op: Operator = { secrets: secretsHeld, cpOrigin: machine.b.cpOrigin };
   const handlers = new Map<string, (m: OperationResult) => void>();
@@ -184,6 +187,7 @@ async function harness(
       handlers.set(key, fn);
       return () => handlers.delete(key);
     },
+    onLock: () => () => {},
     onSecret: (key, fn) => {
       secretHandlers.set(key, fn);
       return () => secretHandlers.delete(key);
@@ -237,7 +241,9 @@ async function harness(
       times.push(clock.now());
       const refused = opts.refuse?.(n) ?? null;
       if (refused !== null) throw refused;
-      const doc = await machine.open(req.request);
+      const doc = await machine.open(req.request).catch(() => null);
+      // Sealed to another secret than it has: it cannot tell for whom, and nobody answers.
+      if (doc === null) return { key: req.key };
       sent.push(doc);
       later(async () => {
         for (const a of results(doc, n)) {
@@ -279,6 +285,8 @@ async function harness(
     op,
     secretsHeld,
     machine,
+    /** The machine makes a new secret, and tells nobody. */
+    renew: () => void (machine = machine.renewed()),
     sent,
     requests,
     bodies,
@@ -755,6 +763,54 @@ describe('runOperation: the secret', () => {
     expect(h.bodies).toHaveLength(0);
   });
 
+  describe('replaced on the machine, which nobody told this page of', () => {
+    const run = (h: Awaited<ReturnType<typeof harness>>, o: OperationOptions = fast) =>
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(o));
+
+    it('makes an operation slow, not a failure, and the same one goes out again under its own key', async () => {
+      const h = await harness(() => ['succeeded']);
+      await run(h);
+      h.renew();
+      const n = h.requests.length;
+      expect(await run(h)).toMatchObject({ ok: true });
+      expect(h.secrets).toHaveLength(2);
+      expect(h.sent).toHaveLength(2);
+      const keys = new Set(h.bodies.slice(n).map((b) => b.key));
+      expect([...keys]).toEqual([h.sent[1]?.key]);
+      expect(must(h.times.at(-1)) - must(h.times[n])).toBeLessThan(4 * fast.timing.resendMs);
+      // And the next has the new one from the start.
+      expect(await run(h)).toMatchObject({ ok: true });
+      expect(h.secrets).toHaveLength(2);
+    });
+
+    it('is asked for once, and a machine that says nothing with the same secret gets the same bytes', async () => {
+      const h = await harness((_, n) => (n === 0 ? ['succeeded'] : []));
+      await run(h);
+      await expect(run(h)).rejects.toThrow(OPERATION_TEXT.noAnswer);
+      expect(h.secrets).toHaveLength(2);
+      expect(h.requests.length).toBeGreaterThan(3);
+      expect(new Set(h.requests.slice(1)).size).toBe(1);
+    });
+
+    it('is not asked for once the machine has opened the operation, nor by one that just got it', async () => {
+      const h = await harness((_, n) => (n === 1 ? ['running'] : n === 0 || n > 3 ? ['succeeded'] : []));
+      await run(h);
+      expect(await run(h)).toMatchObject({ ok: true });
+      expect(h.secrets).toHaveLength(1);
+      const quiet = await harness(() => []);
+      await expect(run(quiet)).rejects.toThrow(OPERATION_TEXT.noAnswer);
+      expect(quiet.secrets).toHaveLength(1);
+    });
+
+    it('ends no operation where the control plane refuses to ask for it', async () => {
+      const refuseSecret = (n: number) => (n === 1 ? problem(401, 'unauthenticated') : null);
+      const h = await harness((_, n) => (n === 0 || n > 3 ? ['succeeded'] : []), undefined, { refuseSecret });
+      await run(h);
+      expect(await run(h)).toMatchObject({ ok: true });
+      expect(h.secrets).toHaveLength(2);
+    });
+  });
+
   it('held in page memory only: a new page asks the machine again', async () => {
     const h = await harness(() => ['succeeded']);
     await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast));
@@ -1059,6 +1115,185 @@ describe('runOperation: an engine too old to seal', () => {
         where,
       ).rejects.toThrow(text);
       expect(bodies, where).toHaveLength(0);
+    }
+  });
+});
+
+// What stands behind an operation under Lock: the key this browser holds the machine to, and what it is
+// shown. The test says what heed finds.
+describe('runOperation under Lock', () => {
+  const locked = async (
+    results: Parameters<typeof harness>[0],
+    opts: Parameters<typeof harness>[2] = {},
+    heed: () => Promise<void> = async () => {},
+  ) => {
+    const h = await harness(results, undefined, opts);
+    const codes: string[] = [];
+    const proofs: { key: string; rqh: Uint8Array; notAfter: number }[] = [];
+    const pinned: KnownMachine = {
+      account: 'u_1',
+      machineId: 'm_1',
+      machineKey: decodeBase64Url(h.machine.hostKey.pub),
+      keyVersion: h.machine.hostKey.key_version,
+      lockKey: null,
+      state: 'on',
+      lockId: null,
+      head: null,
+      at: 0,
+    };
+    const op: Operator = {
+      ...h.op,
+      lock: {
+        machine: async (_id, named) => {
+          if (
+            named !== null &&
+            (named.pub !== h.machine.hostKey.pub || named.key_version !== pinned.keyVersion)
+          )
+            throw new LockStop('identity');
+          return pinned;
+        },
+        operation: async (_id, a) => {
+          proofs.push({ key: a.key, rqh: a.requestHash, notAfter: a.notAfter });
+          return `proof-${proofs.length}`;
+        },
+        secret: async (_id, epk) => `for-${encodeBase64Url(epk)}`,
+        heed: async (_id, code) => {
+          codes.push(code);
+          await heed();
+        },
+      },
+    };
+    const run = (doc: OperationDoc, o: OperationOptions = fast) =>
+      runOperation(h.api, h.signaling, op, 'm_1', doc, undefined, h.on(o));
+    /** The control plane passes on a refusal: a code, and nothing the machine signed. */
+    const refuse = (key: string, lock: 'pass_required' | 'pass_ended') =>
+      h.handlers.get(key)?.({
+        v: 1,
+        id: '01JDX5Q0Z8K3M4N5P6R7S8T9AB',
+        type: 'operation.result',
+        machine_id: 'm_1',
+        key,
+        lock,
+      });
+    return { h, op, run, codes, proofs, refuse };
+  };
+  const stopped = async (p: Promise<unknown>): Promise<Stop | null> => {
+    const e: unknown = await p.then(
+      () => null,
+      (x: unknown) => x,
+    );
+    return e instanceof LockStop ? e.what : null;
+  };
+
+  it('shows the machine what goes with this very request, and with the asking for its secret', async () => {
+    const { h, run, proofs } = await locked(() => ['succeeded']);
+    expect((await run(terminalCreate('m_1', 'x'))).ok).toBe(true);
+    const body = must(h.bodies[0]);
+    const asked = must(h.secrets[0]);
+    expect(asked.lock).toBe(`for-${asked.epk}`);
+    expect(body.lock).toBe('proof-1');
+    expect(proofs).toEqual([
+      {
+        key: body.key,
+        rqh: await requestHash(decodeBase64Url(body.request)),
+        notAfter: h.sent[0]?.not_after,
+      },
+    ]);
+  });
+
+  it('sends nothing more than before where there is nothing to show', async () => {
+    const h = await harness(() => ['succeeded']);
+    await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast));
+    expect(Object.keys(must(h.bodies[0])).sort()).toEqual(['key', 'machine_id', 'request']);
+    expect(Object.keys(must(h.secrets[0])).sort()).toEqual(['epk', 'key', 'machine_id']);
+  });
+
+  it('takes no secret from a machine under another key than its own', async () => {
+    const other = await FakeMachine.make('m_1');
+    const { h, run } = await locked(() => ['succeeded'], {
+      hostKey: () => other.hostKey,
+      secret: () => [(_m, r) => other.answerSecret(r)],
+    });
+    expect(await stopped(run(terminalCreate('m_1', 'x')))).toBe('identity');
+    expect(h.bodies).toEqual([]);
+  });
+
+  it('uses no secret that was held for the machine under another key', async () => {
+    const { h, op, run } = await locked(() => ['succeeded']);
+    const other = await FakeMachine.make('m_1');
+    op.secrets.keep('m_1', await other.held());
+    expect((await run(terminalCreate('m_1', 'x'))).ok).toBe(true);
+    expect(h.secrets).toHaveLength(1);
+    // Nothing went out sealed to it, for whoever holds it to read.
+    expect(h.requests).toHaveLength(1);
+  });
+
+  it('sends no update in the clear because the control plane calls the machine too old', async () => {
+    const outdated = new ProblemError({
+      type: 'about:blank',
+      title: 'Refused',
+      status: 409,
+      code: 'engine_outdated',
+    });
+    for (const opts of [{ refuseSecret: () => outdated }, { refuse: () => outdated }]) {
+      const { h, run } = await locked(() => ['succeeded'], opts);
+      await expect(run(machineUpdate('m_1', '0.3.0'), short)).rejects.toThrow();
+      for (const b of h.bodies) expect(b.lock).toBeDefined();
+      expect(h.sent.every((d) => 'not_after' in d)).toBe(true);
+    }
+  });
+
+  it('a code alone settles nothing: the machine is asked, and the same operation goes once more', async () => {
+    const { h, run, codes, proofs, refuse } = await locked((_doc, n) => (n === 0 ? [] : ['succeeded']));
+    h.clock.hold();
+    const doc = terminalCreate('m_1', 'x');
+    const out = run(doc);
+    await until(() => expect(h.bodies).toHaveLength(1));
+    refuse(doc.key, 'pass_required');
+    await until(() => expect(h.bodies).toHaveLength(2));
+    h.clock.release();
+    expect((await out).ok).toBe(true);
+    expect(codes).toEqual(['pass_required']);
+    expect(h.sent.map((d) => d.key)).toEqual([doc.key, doc.key]);
+    // Its secret too is asked for anew: what turned the machine away may have changed it.
+    expect(h.secrets).toHaveLength(2);
+    expect(proofs).toHaveLength(2);
+  });
+
+  it('a code again and again asks once, and an answer that is signed still counts', async () => {
+    const { h, run, codes, refuse } = await locked((_doc, n) => (n === 0 ? [] : ['succeeded']));
+    h.clock.hold();
+    const doc = terminalCreate('m_1', 'x');
+    const out = run(doc);
+    await until(() => expect(h.bodies).toHaveLength(1));
+    for (let i = 0; i < 5; i++) refuse(doc.key, 'pass_ended');
+    await until(() => expect(h.bodies).toHaveLength(2));
+    h.clock.release();
+    expect((await out).ok).toBe(true);
+    expect(codes).toHaveLength(1);
+  });
+
+  it('ends with what the machine says it needs, and a silent machine ends nothing', async () => {
+    for (const what of ['unlock', 'silent'] as const) {
+      const { h, run, refuse } = await locked(
+        () => [],
+        {},
+        () => Promise.reject(new LockStop(what)),
+      );
+      h.clock.hold();
+      const doc = terminalCreate('m_1', 'x');
+      const out = run(doc, short);
+      const end = stopped(out);
+      const words = out.then(
+        () => '',
+        (e: unknown) => (e instanceof Error ? e.message : ''),
+      );
+      await until(() => expect(h.bodies).toHaveLength(1));
+      refuse(doc.key, 'pass_required');
+      h.clock.release();
+      expect(await end).toBe(what === 'unlock' ? 'unlock' : null);
+      // Either way it had gone out, and nobody has signed that it was not done.
+      expect(await words).toContain('It may or may not have done this');
     }
   });
 });

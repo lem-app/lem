@@ -756,6 +756,37 @@ func bytesOf(label string, n int) []byte {
 	return out[:n]
 }
 
+var sealedName = b64(bytesOf("terminal name", protocol.SealedNameLen))
+
+// A terminal's item and an app's are two forms in the schema, so each says it of its own name.
+func sealedNameRejects() []Case {
+	var out []Case
+	for _, k := range []struct{ id, ref, label, rest string }{
+		{"terminal", termID, "Terminal", `"state":"running","attached":0`},
+		{"app", appID, "App", `"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"`},
+	} {
+		label := `"label":"` + k.label + `",`
+		for _, c := range []struct {
+			id      string
+			version int
+			names   string
+			note    string
+		}{
+			{"at-v11", wire.VersionLock, label + `"name":"` + sealedName + `"`, "a member of version 12 in a version 11 message"},
+			{"clear", wire.VersionNames, label + `"name":"build"`, "a name is sealed, never in the clear"},
+			{"short", wire.VersionNames, label + `"name":"` + sealedName[:122] + `"`, "every sealed name is one size, which tells nothing of the name's"},
+			{"long", wire.VersionNames, label + `"name":"` + sealedName + `A"`, "every sealed name is one size"},
+			{"not-base64url", wire.VersionNames, label + `"name":"` + sealedName[:60] + "+" + sealedName[61:] + `"`, "the right size, with a character base64url has not"},
+			{"no-label", wire.VersionNames, `"name":"` + sealedName + `"`, "the constant label stays"},
+		} {
+			out = append(out, rjV(c.version, "item-"+k.id+"-name-"+c.id, "inventory.snapshot", fmt.Sprintf(
+				`{"type":"inventory.snapshot","v":%d,"id":"%s","state_id":"%s","seq":1,"resources":[{"ref":{"kind":"%s","id":"%s"},%s,"created_at":1,"updated_at":1,%s}]}`,
+				c.version, msgID, id16("state"), k.id, k.ref, c.names, k.rest), c.note))
+		}
+	}
+	return out
+}
+
 func id16(label string) string { return b64(bytesOf(label, 16)) }
 func b32(label string) string  { return b64(bytesOf(label, 32)) }
 
@@ -1262,6 +1293,14 @@ func examples() map[string][]example {
 		Ref: wire.Ref{Kind: "app", ID: appID}, Label: "vite dev ☃", CreatedAt: now - 60000, UpdatedAt: now,
 		Upstream: &wire.Upstream{Kind: "loopback", Port: 5173, Family: "v4"}, Published: ptr(true), Reachability: "reachable",
 	}
+	named := func(it wire.InventoryItem, what string) wire.InventoryItem {
+		it.Label = wire.ConstantLabel(it.Ref.Kind)
+		if what != "" {
+			it.Name = b64(bytesOf(what, protocol.SealedNameLen))
+		}
+		return it
+	}
+	sealedTerm, sealedApp, unnamed := named(termItem, "terminal name"), named(appItem, "app name"), named(exited, "")
 	platform := wire.Platform{OS: "linux", EngineVersion: "0.1.0"}
 	return map[string][]example{
 		"control/auth.challenge": {ex("ok", wire.AuthChallenge{Envelope: env(), Challenge: b32("challenge")})},
@@ -1300,7 +1339,9 @@ func examples() map[string][]example {
 					Grants: []wire.ShareItem{{ID: shareID, Resource: termID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000},
 						{ID: appShare, Resource: appID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000, Held: wire.HeldListenerChanged}},
 					AttachedBy: []wire.Attachment{{Resource: termID, Sub: userID, Mode: "control"}, {Resource: appID, Sub: userID, Mode: wire.ModeUse},
-						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}}},
+						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}},
+			{id: "names-v12", version: wire.VersionNames, note: "each name sealed, beside a label that is a constant; an item without one is one the machine could not seal or fit",
+				v: wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 13, Resources: []wire.InventoryItem{sealedTerm, sealedApp, unnamed}}}},
 		"control/inventory.ack": {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
 		"control/operation.request": {exV(wire.VersionSealed, "ok", wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit}),
 			{id: "share-grant", note: "the CP's own share.grant, in the clear under act share.grant, at every version from 2", version: wire.VersionSharing,
@@ -1481,7 +1522,9 @@ func examples() map[string][]example {
 				LastSeen: ptr(int64(now - 86400000)), EngineVersion: "lem-dev"},
 		}})},
 		"http/resource.list.response": {ex("ok", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 8,
-			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}})},
+			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}}),
+			ex("names", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 13,
+				Resources: []wire.InventoryItem{sealedTerm, sealedApp, unnamed}, Unknown: []wire.Ref{}})},
 		"http/me.response": {
 			ex("ok", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Email: "ada@example.com", Name: "Ada Lovelace"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin}),
@@ -1552,11 +1595,12 @@ func examples() map[string][]example {
 		"http/sealed.put.response": {ex("both", wire.SealedPutResponse{NamesRevision: 1, WorkspaceRevision: 1}), ex("workspace", wire.SealedPutResponse{WorkspaceRevision: 10})},
 		"http/sealed.conflict": {ex("ok", sealedConflict(sealedDoc(4, "names"), sealedDoc(9, "layout"), sealedWraps(machineID))),
 			ex("none", sealedConflict(nil, nil, ""))},
-		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
-		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
-		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},
-		"http/machine.rename.request":  {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
-		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("limit-named", limitProblem("invitations_pending")), ex("engine-outdated", mustProblem("engine_outdated")), ex("rate-limited-network", networkProblem()), ex("unknown-key", mustProblem("unknown_key"))},
+		"http/auth.logout_all.request":    {ex("ok", wire.LogoutAllRequest{})},
+		"http/auth.logout_others.request": {ex("ok", wire.LogoutOthersRequest{})},
+		"http/auth.logout.request":        {ex("ok", wire.LogoutRequest{})},
+		"http/machine.revoke.request":     {ex("ok", wire.MachineRevokeRequest{})},
+		"http/machine.rename.request":     {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
+		"http/problem":                    {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("limit-named", limitProblem("invitations_pending")), ex("engine-outdated", mustProblem("engine_outdated")), ex("rate-limited-network", networkProblem()), ex("unknown-key", mustProblem("unknown_key"))},
 
 		"frame/init": {
 			ex("terminal", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID}),
@@ -1713,7 +1757,7 @@ func handRejects(channel string) []Case {
 	switch channel {
 	case wire.ChanControl:
 		big := `{"type":"heartbeat",` + e + `,"ts":1,"pad":"` + strings.Repeat("x", 262144) + `"}`
-		return []Case{
+		return append(sealedNameRejects(),
 			rj("unknown-type", "", `{"type":"auth.bypass",`+e+`}`, "unknown message types are refused"),
 			rj("no-type", "", `{`+e+`,"ts":1}`, ""),
 			rj("type-case", "", `{"type":"Heartbeat",`+e+`,"ts":1}`, "names are exact"),
@@ -1784,7 +1828,7 @@ func handRejects(channel string) []Case {
 			rj("restart-at-v4", "connection.restart", `{"type":"connection.restart","v":4,"id":"`+msgID+`","cid":"`+cid+`","ice_servers":[]}`, "connection.restart is version 5"),
 			rj("disconnected-at-v4", "connection.disconnected", `{"type":"connection.disconnected","v":4,"id":"`+msgID+`","cid":"`+cid+`"}`, "connection.disconnected is version 5"),
 			rj("restart-nine-servers", "connection.restart", `{"type":"connection.restart","v":5,"id":"`+msgID+`","cid":"`+cid+`","ice_servers":[`+strings.TrimSuffix(strings.Repeat(`{"urls":["stun:turn.lem.example:3478"]},`, 9), ",")+`]}`, "at most 8 ICE servers"),
-		}
+		)
 	case wire.ChanSignaling:
 		return []Case{
 			rj("unknown-type", "", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"`+permit+`","ice_servers":[]}`, "a control-channel message on the browser channel"),
@@ -1825,6 +1869,7 @@ func handRejects(channel string) []Case {
 			rj("relay-usage-pool-negative", "relay.usage.response", `{"own":{"used":-1,"allowance":2},"resets_at":1796083200000}`, "bytes are not negative"),
 			rj("logout-with-body", "auth.logout.request", `{}`, "the logout body is empty"),
 			rj("logout-all-with-body", "auth.logout_all.request", `{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW"}`, "sign out everywhere names no session; the body is empty"),
+			rj("logout-others-with-body", "auth.logout_others.request", `{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW"}`, "it spares the session that asks and no other; the body is empty"),
 			rj("sessions-with-sid", "session.list.response", `{"provider":"G","sessions":[{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW","signed_in_at":1,"current":true,"sid":"AAAAAAAAAAAAAAAAAAAAAA"}]}`, "the list never carries the sid permits carry"),
 			rj("connected-bad-slug", "session.list.response", `{"provider":"G","sessions":[],"connected":["Google"]}`, "a provider is named by its slug"),
 			rj("session-raw-id", "session.list.response", `{"provider":"G","sessions":[{"session_id":"AAAAAAAAAAAAAAAAAAAAAA","signed_in_at":1,"current":true}]}`, "a session is named by its sd_ discriminator only"),

@@ -347,6 +347,9 @@ func (m *Machine) AuthResponse(t testing.TB, ch *wire.AuthChallenge, key ed25519
 		Sig: protocol.EncodeBase64URL(ed25519.Sign(key, msg))}
 }
 
+// The newest version today's engine speaks: the control plane may know a later one.
+const EngineVersion = wire.VersionLock
+
 func (m *Machine) Hello() *wire.Hello {
 	v := m.EngineVersion
 	if v == "" {
@@ -355,7 +358,7 @@ func (m *Machine) Hello() *wire.Hello {
 	proto := m.Proto
 	if proto == nil {
 		// As today's engine lists them: only the versions it serves.
-		proto = []int{wire.Version, wire.VersionSealed, wire.VersionLock}
+		proto = []int{wire.Version, wire.VersionSealed, EngineVersion}
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}

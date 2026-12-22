@@ -21,6 +21,10 @@ export type DialogRequest =
   | { kind: 'appearance' }
   | { kind: 'search' }
   | { kind: 'activity' }
+  // Here and not where their buttons are: turning Lock on or off changes what that place shows, and
+  // they have to outlive it.
+  | { kind: 'lock-on' }
+  | { kind: 'lock-off' }
   | {
       kind: 'share';
       machineId: string;

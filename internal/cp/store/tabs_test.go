@@ -125,6 +125,54 @@ func TestTabEndsOfManyShares(t *testing.T) {
 	}
 }
 
+// Two browsers each end the other's session at once. Were the check and the ending two transactions,
+// the second could fall between them, and nobody would be left signed in.
+func TestOthersAtOnceLeaveOne(t *testing.T) {
+	w := tabSetup(t)
+	ctx := context.Background()
+	w.session(t, "sid_a")
+	w.session(t, "sid_b")
+	revoked := audit.Event{Type: audit.SessionRevoked}
+	defer store.RaceOthers(func() {
+		// It cannot get the write lock while the first holds it.
+		soon, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		if ended, err := w.db.RevokeOtherSessions(soon, w.user, "sid_b", w.now, revoked); err == nil {
+			t.Errorf("the second got between the check and the write: %+v", ended)
+		}
+	})()
+	ended, err := w.db.RevokeOtherSessions(ctx, w.user, "sid_a", w.now, revoked)
+	if err != nil || len(ended) != 1 || ended[0].SID != "sid_b" {
+		t.Fatalf("the first: %+v %v", ended, err)
+	}
+	if ended, err := w.db.RevokeOtherSessions(ctx, w.user, "sid_b", w.now, revoked); !errors.Is(err, store.ErrNotFound) || len(ended) != 0 {
+		t.Fatalf("the second, when its turn came: %+v %v", ended, err)
+	}
+}
+
+// A session past either of its ends has no say, whether or not a sweep marked it yet.
+func TestOthersFromAnExpiredSession(t *testing.T) {
+	for column, name := range map[string]string{"idle_expires_at": "idle", "absolute_expires_at": "absolute"} {
+		t.Run(name, func(t *testing.T) {
+			w := tabSetup(t)
+			ctx := context.Background()
+			w.session(t, "sid_a")
+			w.session(t, "sid_b")
+			if _, err := w.db.SQL().Exec(`UPDATE sessions SET idle_expires_at = ?, absolute_expires_at = ? WHERE sid = 'sid_a'`,
+				w.now.Add(time.Hour).Unix(), w.now.Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.db.SQL().Exec(`UPDATE sessions SET `+column+` = ? WHERE sid = 'sid_a'`, w.now.Unix()); err != nil {
+				t.Fatal(err)
+			}
+			ended, err := w.db.RevokeOtherSessions(ctx, w.user, "sid_a", w.now, audit.Event{Type: audit.SessionRevoked})
+			if !errors.Is(err, store.ErrNotFound) || len(ended) != 0 {
+				t.Fatalf("ended %+v %v", ended, err)
+			}
+		})
+	}
+}
+
 // Written in the transaction that revokes the parent.
 func TestTabEndsWithParent(t *testing.T) {
 	w := tabSetup(t)
@@ -159,6 +207,34 @@ func TestTabEndsWithParent(t *testing.T) {
 	}
 	if st, _ := w.db.TabByID(ctx, "tab_d"); st.EndReason != store.TabSignedOut {
 		t.Fatalf("revoke user: %+v", st)
+	}
+	for _, sid := range []string{"sid_mine", "sid_other"} {
+		w.session(t, sid)
+		if _, _, _, err := w.open(t, "tab_"+sid, sid, sid+".h", "k"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ended, err := w.db.RevokeOtherSessions(ctx, w.user, "sid_mine", w.now, audit.Event{Type: audit.SessionRevoked})
+	if err != nil || len(ended) != 1 || ended[0].SID != "sid_other" {
+		t.Fatalf("others: %+v %v", ended, err)
+	}
+	if st, _ := w.db.TabByID(ctx, "tab_sid_other"); st.EndReason != store.TabSignedOut {
+		t.Fatalf("another session's tab: %+v", st)
+	}
+	if st, _ := w.db.TabByID(ctx, "tab_sid_mine"); st.EndReason != "" {
+		t.Fatalf("a tab of the session that asked ended: %+v", st)
+	}
+	// The ended session's own request was already past the cookie check, or is over, or is nobody's.
+	for _, keep := range []string{"sid_other", "sid_none", ""} {
+		if ended, err := w.db.RevokeOtherSessions(ctx, w.user, keep, w.now, audit.Event{Type: audit.SessionRevoked}); !errors.Is(err, store.ErrNotFound) || len(ended) != 0 {
+			t.Fatalf("asked by %q: %+v %v", keep, ended, err)
+		}
+	}
+	if ended, err := w.db.RevokeOtherSessions(ctx, "u_nobody", "sid_mine", w.now, audit.Event{Type: audit.SessionRevoked}); !errors.Is(err, store.ErrNotFound) || len(ended) != 0 {
+		t.Fatalf("another user's session: %+v %v", ended, err)
+	}
+	if ended, err := w.db.RevokeOtherSessions(ctx, w.user, "sid_mine", w.now, audit.Event{Type: audit.SessionRevoked}); err != nil || len(ended) != 0 {
+		t.Fatalf("the session that asked did not outlive the refusals: %+v %v", ended, err)
 	}
 	w.session(t, "sid_e")
 	if _, _, _, err := w.open(t, "tab_e", "sid_e", "te.h", "k"); err != nil {

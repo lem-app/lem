@@ -13,6 +13,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/httpx"
+	"github.com/lem-app/lem/internal/cp/ratelimit"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -22,9 +23,10 @@ import (
 const maxLockBody = 128 << 10
 
 // The owner's browser asks a machine about its lock, or hands it Changes it missed. The control
-// plane relays the bytes and keeps nothing of them or of the answer.
+// plane relays the bytes and keeps nothing of them or of the answer. So it cannot tell who has a lock,
+// and serves this where Lock is not offered too.
 func (h *Hub) createLock(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	if !h.cfg.Lock() {
+	if !h.cfg.LockRelay() {
 		httpx.NotFound(w)
 		return
 	}
@@ -51,7 +53,7 @@ func (h *Hub) createLock(w http.ResponseWriter, r *http.Request, p auth.Principa
 		httpx.Internal(w, r, err)
 		return
 	}
-	if !h.opsUser.Allow(p.User.ID, now) {
+	if !h.locksUser.Allow(p.User.ID, now) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
@@ -112,6 +114,16 @@ func (h *Hub) lockResult(ctx context.Context, a *engineSession, m *wire.LockResu
 	for _, b := range socks {
 		b.p.send(out)
 	}
+}
+
+// Which allowance an operation or a request for the secret comes out of. The control plane cannot see
+// which are Lock's, but for lock: the machine turns Lock on, or lets a locked browser in, by nothing
+// else. Anybody can send it, and gets no more than both allowances.
+func (h *Hub) opsFor(shown string) *ratelimit.Window {
+	if shown != "" {
+		return h.locksUser
+	}
+	return h.opsUser
 }
 
 // What a machine with Lock on said the browser can do, for a browser that sent lock and so knows

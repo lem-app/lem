@@ -135,8 +135,8 @@ export function ownTabs(x) {
             account_name: user.display_name, copy: row.copy };
         if (t.kind === 'app') body.upstream = { port: r.upstream.port, family: r.upstream.family };
         if (r) body.resource_label = r.label;
+        // A guest is not told what the owner calls the machine.
         if (t.share) {
-            body.machine_alias = m.alias;
             body.share_id = t.share.share_id;
             body.role = t.share.role;
             body.owner_name = USERS[m.owner].display_name;

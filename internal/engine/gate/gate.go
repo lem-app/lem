@@ -45,6 +45,8 @@ type Gate struct {
 	on      bool
 	// Set, the machine admits nobody.
 	broken *Refusal
+	// A chain somebody handed over for a lock.start to come. It decides nothing.
+	offer *offer
 	// What broke may pass, a full disk say, so the next look tries again.
 	again bool
 	used  used
@@ -223,6 +225,9 @@ func (g *Gate) Secret(f func(protocol.MachineSecret, uint32)) (protocol.MachineS
 
 // sync sees a file that lem unlock, or anybody else, changed under the engine.
 func (g *Gate) sync() {
+	if g.offer != nil && g.cfg.Now().Sub(g.offer.at) > offerLife {
+		g.offer = nil
+	}
 	if g.fresh() {
 		return
 	}

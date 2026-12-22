@@ -533,7 +533,7 @@ func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
 	}
 	raise := r.lock.Change(r.passkey, locktest.NewEpoch)
 	r.g.beforeTurn = unlock
-	r.take(r.lock, refusedBad, raise)
+	r.take(r.lock, refusedGap, raise)
 	if !r.g.Off() {
 		t.Fatal("a Change that waited turned Lock on again")
 	}
@@ -546,6 +546,21 @@ func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
 	r.g.beforeTurn = unlock
 	if err := r.start(&same); !errors.Is(err, ErrEnded) || !r.g.Off() {
 		t.Fatalf("the lock that lem unlock took off meanwhile, started again: %v", err)
+	}
+	end := r.now.Add(time.Hour).UnixMilli()
+	for what, write := range map[string]func() error{
+		"given":     func() error { return r.g.Shared(share, end, r.g.epoch) },
+		"shortened": func() error { return r.g.Shorten(share, end-1) },
+	} {
+		r.turnOn()
+		if err := r.g.Shared(share, end, r.g.epoch); err != nil {
+			t.Fatal(err)
+		}
+		r.g.beforeTurn = unlock
+		_ = write()
+		if r.open(); !r.g.Off() {
+			t.Fatalf("a share %s meanwhile turned Lock on again", what)
+		}
 	}
 }
 

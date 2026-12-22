@@ -47,8 +47,19 @@ const (
 	VersionSealed = 10
 	// What a browser shows a machine with Lock on, and the lock.* messages.
 	VersionLock = 11
-	MaxVersion  = VersionLock
+	// Names sealed by the machine: an inventory item's name, beside a label that says only what it is.
+	VersionNames = 12
+	MaxVersion   = VersionNames
 )
+
+// What a sealed name's item has as its label. A dashboard loaded before there were sealed names
+// takes no item without one, and the schema has a first version for a member but no last.
+func ConstantLabel(kind string) string {
+	if kind == "app" {
+		return "App"
+	}
+	return "Terminal"
+}
 
 const (
 	HeldListenerChanged = "listener_changed"
@@ -139,7 +150,8 @@ func init() {
 		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
 		{"machine.rename.request", MachineRenameRequest{}},
-		{"auth.logout_all.request", LogoutAllRequest{}}, {"session.list.response", SessionListResponse{}},
+		{"auth.logout_all.request", LogoutAllRequest{}}, {"auth.logout_others.request", LogoutOthersRequest{}},
+		{"session.list.response", SessionListResponse{}},
 		{"identity.disconnect.request", IdentityDisconnectRequest{}},
 		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
 		{"workspace.response", WorkspaceResponse{}}, {"workspace.put.request", WorkspacePutRequest{}},
@@ -362,6 +374,7 @@ func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDe
 func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LogoutAllRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*LogoutOthersRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*IdentityDisconnectRequest) UnmarshalJSON([]byte) error  { return ErrUseDecode }
 func (*NoticeAckRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*WorkspaceResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
