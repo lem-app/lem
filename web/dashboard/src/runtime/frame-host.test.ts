@@ -654,6 +654,14 @@ describe("FrameHost: a terminal's agent bar", () => {
     expect(f.host.agent()).toBeNull();
   });
 
+  it('says each of the three layouts', () => {
+    const f = inited();
+    for (const layout of ['agent', 'terminal', 'both']) {
+      f.deliver({ ...WAITING, layout });
+      expect(f.host.agent()).toEqual({ state: 'waiting', layout });
+    }
+  });
+
   it('is dropped where either field is not one of its words', () => {
     const f = inited();
     for (const m of [
@@ -661,8 +669,12 @@ describe("FrameHost: a terminal's agent bar", () => {
       { state: 'toString' },
       { state: ['idle'] },
       { state: undefined },
-      { layout: 'both' },
+      { state: 'rm -rf build' },
+      { layout: 'asking' },
+      { layout: 'Shall I run it?' },
+      { layout: ['both'] },
       { layout: 1 },
+      { text: 'Shall I run it?' },
       { title: 'Claude' },
       { v: 2 },
     ])
@@ -685,6 +697,27 @@ describe("FrameHost: a terminal's agent bar", () => {
       { v: 1, t: 'agent_layout', layout: 'terminal' },
     ]);
     expect(focus).not.toHaveBeenCalled();
+  });
+
+  it('tells whether the pane’s bar shows it: after init, on a change only, and again after a reload', () => {
+    const f = frame();
+    const w = () => f.host.el.contentWindow as Window;
+    const sent: unknown[] = [];
+    const spy = (win: Window) =>
+      vi.spyOn(win, 'postMessage').mockImplementation((m: unknown) => void sent.push(m));
+    spy(w());
+    f.host.agentShown(true);
+    expect(sent).toEqual([]);
+    f.host.post(INIT);
+    f.host.agentShown(true);
+    f.host.agentShown(false);
+    f.host.agentShown(true);
+    expect(sent.slice(1)).toEqual([true, false, true].map((on) => ({ v: 1, t: 'agent_bar', on })));
+    f.host.reload();
+    sent.length = 0;
+    spy(w());
+    f.host.post(INIT);
+    expect(sent).toEqual([INIT, { v: 1, t: 'agent_bar', on: true }]);
   });
 
   it('tells whether others may type: after init, on a change only, and again after a reload', () => {

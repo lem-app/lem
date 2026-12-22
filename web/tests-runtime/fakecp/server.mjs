@@ -44,11 +44,6 @@ const D_HOST = 'app.lem.test';
 // labels on another site, as production does.
 const SUFFIX = process.env.RT_LABEL_SUFFIX || 'u.lem.test';
 const TURN = process.env.TURN_URL ?? 'turn:172.30.232.20:3478?transport=udp';
-const RELAY = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
-// What a connection that never uses the relay is given.
-const NO_RELAY = [{ urls: [TURN.replace(/^turn:/, 'stun:').replace(/\?.*$/, '')] }];
-// The relay-anyway hook plays a control plane that gives a page its relay whatever it asked for.
-const iceFor = (direct, s) => (!direct ? RELAY : s.hooks.has('relay-anyway') ? [...NO_RELAY, ...RELAY] : NO_RELAY);
 const HOST_API = process.env.HOST_API ?? 'http://fakehost:8091';
 
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',
@@ -196,7 +191,20 @@ const ownTab = () => globalHooks.has('own-tab');
 // the start page has `started`, then answers the next `claim` LATE_CLAIM_MS
 // late. Each edit must match label-sw.js exactly once, or the fake stops.
 const LATE_CLAIM_MS = 5000;
+// `sw-next-installing` and `sw-next-waiting` serve a new version of the worker that stays in that
+// state, where the real one passes through both at once.
+const SW_NEXT = {
+    'sw-next-installing': "self.addEventListener('install', (event) => event.waitUntil(new Promise(() => {})));",
+    'sw-next-waiting': '',
+};
+const swNext = () => Object.keys(SW_NEXT).find((h) => globalHooks.has(h));
 function workerAsHooked(body) {
+    const next = swNext();
+    if (next !== undefined) {
+        const install = "self.addEventListener('install', () => self.skipWaiting());";
+        if (body.split(install).length !== 2) throw new Error(`${next}: the install handler is not in label-sw.js once`);
+        body = body.replace(install, () => SW_NEXT[next]);
+    }
     if (!globalHooks.has('sw-late-claim')) return body;
     const edits = [
         ['    await self.clients.claim();\n', ''],
@@ -571,7 +579,6 @@ function createConnection(res, s, text, via = 'dashboard') {
         log.connection_refusals.push({ at: now(), user: s.user, named: body.user_id, machine: body.machine_id, resource: body.resource });
         return problem(res, 403, 'user_mismatch', 'Not this user');
     }
-    if (body.direct && body.transport === 'relay') return problem(res, 400, 'bad_request', 'Bad request');
     const m = ownMachine(s, body.machine_id);
     const r = m?.resources.find((x) => x.ref.id === body.resource);
     if (!m || !r) return problem(res, 404, 'not_found', 'Not found');
@@ -583,10 +590,9 @@ function createConnection(res, s, text, via = 'dashboard') {
         act: r.ref.kind === 'app' ? 'app.open' : 'terminal.attach', cnf: { 'x5t#S256': body.fp_b }, pv: 1 };
     const enc = (o) => encodeBase64Url(new TextEncoder().encode(JSON.stringify(o)));
     const permit = `${enc({ alg: 'EdDSA', typ: 'lem-conn+jwt', kid: 'rt' })}.${enc(claims)}.${encodeBase64Url(new Uint8Array(64))}`;
-    const direct = body.direct === true;
-    const ice_servers = iceFor(direct, s);
-    conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, direct, ice_servers: direct ? NO_RELAY : ice_servers, socket: null });
-    log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport, direct, via, replaces: body.replaces ?? null });
+    const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
+    conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, ice_servers, socket: null });
+    log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport, via, replaces: body.replaces ?? null });
     return json(res, 201, 'connection.create.response', { cid, permit, host_key: { pub: hostKeys[body.machine_id], key_version: 1 }, ice_servers });
 }
 
@@ -749,10 +755,10 @@ function restartConnection(s, ws, cid) {
     if (!hosts[c.machine] || !(hostProto[c.machine] ?? [1]).includes(5)) return refuse('engine below version 5');
     c.restartAt = now();
     c.socket = ws;
-    const ice_servers = iceFor(c.direct, s);
+    const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
     log.restarts.push({ at: now(), cid, user: s.user, outcome: 'restarting' });
     toBrowser(ws, { type: 'connection.restarting', cid, ice_servers });
-    toHost(c.machine, { v: 5, type: 'connection.restart', cid, ice_servers: c.direct ? NO_RELAY : ice_servers });
+    toHost(c.machine, { v: 5, type: 'connection.restart', cid, ice_servers });
     return undefined;
 }
 
@@ -824,7 +830,7 @@ function serveLabel(req, res, url, host) {
         try { body = runtimeFile(name); } catch { return refuse(res); }
         if (name === 'label-sw.js') body = workerAsHooked(body);
         // The switch and the hook change the body, so they change the ETag.
-        const etag = `"${BUILD}${ownTab() ? '-t' : ''}${globalHooks.has('sw-late-claim') ? '-c' : ''}"`;
+        const etag = `"${BUILD}${ownTab() ? '-t' : ''}${globalHooks.has('sw-late-claim') ? '-c' : ''}${swNext() === undefined ? '' : `-${swNext()}`}"`;
         const headers = { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cross-Origin-Resource-Policy': 'same-origin',
             'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'no-cache', ETag: etag };
         if (name === 'label-sw.js') headers['Service-Worker-Allowed'] = '/';

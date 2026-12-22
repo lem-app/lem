@@ -4,7 +4,7 @@
 // A frame's origin is its resource's ID, never its name, so a rename must not reconnect.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, cpState, go, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, cpState, go, open, resourceFrame, signIn, tab, workspace, paneName, paneItem, splitPane } from '../lib/rt.ts';
 
 test('a terminal renamed from its pane: the pane, the workspace list and the frame say the new name; nothing reconnects', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -15,9 +15,7 @@ test('a terminal renamed from its pane: the pane, the workspace list and the fra
   const before = await made();
   const wb = workspace(page);
 
-  const more = wb.getByRole('button', { name: `More: ${RES.termA.label}`, exact: true });
-  await more.click();
-  await page.getByRole('menu', { name: `More: ${RES.termA.label}` }).getByRole('menuitem', { name: 'Rename…' }).click();
+  await paneItem(page, RES.termA, 'Rename…');
   const dialog = page.getByRole('dialog', { name: 'Rename terminal' });
   const name = dialog.getByRole('textbox', { name: 'Name' });
   await expect(name).toHaveValue(RES.termA.label);
@@ -28,11 +26,10 @@ test('a terminal renamed from its pane: the pane, the workspace list and the fra
   await expect(name).toHaveValue('build logs');
   await page.keyboard.press('Enter');
   await expect(dialog).toBeHidden();
-  await expect(more.or(wb.getByRole('button', { name: 'More: build logs', exact: true }))).toBeFocused();
+  await expect(paneName(page, RES.termA)).toBeFocused();
 
   await expect(wb.getByRole('button', { name: 'build logs on alpha', exact: true })).toBeVisible();
   await expect(wb.getByRole('group', { name: 'Terminal: build logs on alpha' })).toBeVisible();
-  await expect(wb.getByRole('button', { name: 'More: build logs', exact: true })).toBeVisible();
   await expect(wb.locator('iframe[title="Terminal: build logs"]')).toHaveCount(1);
   await expect(page.locator('[data-ws-entry]')).toContainText(['build logs']);
   expect((await cpState()).renames.at(-1)).toMatchObject({ machine: RES.termA.machine, resource: RES.termA.id, from: 'shell', to: 'build logs' });
@@ -86,8 +83,8 @@ test('a machine renamed from its page: the page, its panes and the empty pane’
   const wb = workspace(page);
   await expect(wb.getByRole('button', { name: `${RES.termA.label} on workstation`, exact: true })).toBeVisible();
   await expect(wb.getByTestId('pane-head')).not.toContainText('alpha');
-  await expect(wb.getByText('on workstation').first()).toBeVisible();
-  await wb.getByRole('button', { name: 'Split right' }).click();
+  await expect(wb.getByTestId('pane-machine')).toHaveText('workstation');
+  await splitPane(page, RES.termA);
   const list = wb.getByTestId('empty-pane').getByRole('list', { name: 'Terminals and apps' });
   await expect(list.locator(`[data-resource="${RES.termA.id}"]`)).toContainText('workstation');
   await expect(list.locator(`[data-resource="${RES.a1.id}"]`)).toContainText('workstation');

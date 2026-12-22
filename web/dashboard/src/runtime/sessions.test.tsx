@@ -230,18 +230,6 @@ describe('SessionsStore', () => {
     expect(x.is(A)).toEqual({ state: 'unavailable', why: 'failed' });
   });
 
-  it('a machine with no direct path is listed only while a terminal of it is open', async () => {
-    const x = await asking([[A, [aTerminal('1')]]]);
-    x.link(A).set('failed', { noPath: true });
-    expect(x.is(A)).toEqual({ state: 'unavailable', why: 'pane' });
-    const pane = new FakeLink(A.machine_id, 'trm_1', 'connecting');
-    x.setPanes([x.pane(pane)]);
-    expect(x.is(A)).toEqual({ state: 'asking' });
-    pane.set('open', { path: 'relay' });
-    pane.say({ s: 'list', sessions: [row('1')], more: false });
-    expect(x.is(A)).toMatchObject({ state: 'listed' });
-  });
-
   // Planted: a host that is not who it says it is, on a machine that goes away and comes back. The
   // list asks for such a machine anew each time.
   it('never goes back by itself to a machine whose identity check failed', async () => {

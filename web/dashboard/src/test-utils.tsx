@@ -6,7 +6,7 @@ import { PresenceContext, type PresenceStore } from '@/lib/presence-store';
 import { ToastContext, type ToastStore } from '@/lib/toasts';
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, type ComponentProps, type ReactNode } from 'react';
 import type { Api } from '@/api/client';
 import type { AppItem, InventoryItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
 import { LemContext, type Lem } from '@/app-context';
@@ -144,19 +144,40 @@ export function OpenDialog({ request }: { request: DialogRequest }) {
 }
 
 /** `beside` is what the tiling would give the pane (none for a guest's). */
-export function TestPaneHeader({ tab, beside = null }: { tab: Tab; beside?: BesideAction | null }) {
+export function TestPaneHeader({
+  tab,
+  beside = null,
+  narrow = false,
+  width = 900,
+  on = true,
+  onEnter = () => {},
+  onPress = () => {},
+  zoom = () => {},
+  close = () => {},
+}: {
+  tab: Tab | null;
+  beside?: BesideAction | null;
+  narrow?: boolean;
+  width?: number;
+  on?: boolean;
+  onEnter?: () => void;
+  onPress?: ComponentProps<typeof PaneHeader>['onPress'];
+  zoom?: () => void;
+  close?: () => void;
+}) {
   const a: PaneActions = {
     canSplit: () => true,
     split: () => {},
     zoomed: false,
-    zoom: () => {},
-    close: () => {},
+    zoom,
+    close,
     even: null,
     nudge: {},
     moveTo: [],
     moveNew: () => {},
     full: () => {},
     beside,
+    longSide: 'right',
   };
   return (
     <PaneHeader
@@ -164,14 +185,16 @@ export function TestPaneHeader({ tab, beside = null }: { tab: Tab; beside?: Besi
       a={a}
       style={{}}
       compact={false}
-      narrow={false}
+      narrow={narrow}
       keyed={false}
       tone="plain"
+      on={on}
       tried={false}
       shown
-      width={900}
-      onPress={() => {}}
-      onEnter={() => {}}
+      width={width}
+      frameWidth={width}
+      onPress={onPress}
+      onEnter={onEnter}
       onHeight={() => {}}
       exitFocus={null}
     />

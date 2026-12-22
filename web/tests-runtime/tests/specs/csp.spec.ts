@@ -3,7 +3,7 @@
 
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, accountItem, contentFrame, go, open, openConnection, resourceFrame, signIn, watchCsp, workspace } from '../lib/rt.ts';
+import { RES, accountItem, contentFrame, go, open, openConnection, resourceFrame, signIn, watchCsp, paneMenu, paneItem } from '../lib/rt.ts';
 
 test('no CSP violation, no external request; injected inline script does not run', async ({ page, context }) => {
   const violations = await watchCsp(context);
@@ -85,15 +85,17 @@ test('every dialog opens with no CSP violation and no style element in the dashb
   );
   await go(page, '/workspaces');
   await escape(await check('Connection', async () => void (await openConnection(page, RES.termA))));
-  const more = workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true });
-  await more.click();
-  await expect(page.getByRole('menu', { name: `More: ${RES.termA.label}` })).toBeVisible();
+  await paneMenu(page, RES.termA);
   expect(await styleElements(page), "a style element with the pane's menu open").toEqual([]);
   await escape(await check('Rename terminal', () => page.getByRole('menuitem', { name: 'Rename…' }).click()));
-  await more.click();
-  await escape(await check('Terminal details', () => page.getByRole('menuitem', { name: 'Terminal details' }).click()));
-  await more.click();
-  const resource = await check(RES.termA.label, () => page.getByRole('menuitem', { name: 'Details', exact: true }).click());
+  const details = () => paneItem(page, RES.termA, 'Details');
+  await escape(
+    await check('Terminal details', async () => {
+      await details();
+      await page.getByRole('dialog').getByRole('button', { name: 'Terminal details' }).click();
+    }),
+  );
+  const resource = await check(RES.termA.label, details);
   // Its confirm step, cancelled: nothing is stopped.
   await resource.getByRole('button', { name: 'Stop terminal' }).click();
   await expect(resource.getByRole('alertdialog', { name: `Stop ${RES.termA.label}` })).toBeVisible();

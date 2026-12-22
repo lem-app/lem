@@ -48,8 +48,6 @@ const (
 	OK State = iota
 	Exhausted
 	Unavailable
-	// The connection is never to use the relay, whatever the ledger would say.
-	Unused
 )
 
 type Options struct {

@@ -17,6 +17,7 @@ import {
   signIn,
   workspace,
   type Res,
+  splitPane,
 } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
@@ -78,8 +79,7 @@ async function twoTerminals(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, RES.termA);
   await open(page, RES.termB);
   await expect(heads(page)).toHaveCount(2);
   const a = await resourceFrame(page, RES.termA);
@@ -360,7 +360,7 @@ test("an app frame's focus_out never enters pane mode, and what is typed next re
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termA);
   await open(page, RES.a1);
   const term = await resourceFrame(page, RES.termA);
   await expect(term.locator('.lem-test-rows')).toContainText('$');
@@ -402,7 +402,7 @@ test('a terminal without the keys cannot enter pane mode: its focus_out is dropp
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termA);
   await open(page, RES.a1);
   const term = await resourceFrame(page, RES.termA);
   await expect(term.locator('.lem-test-rows')).toContainText('$');

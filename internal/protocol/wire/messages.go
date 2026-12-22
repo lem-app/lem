@@ -434,8 +434,21 @@ type LockReport struct {
 	More    bool     `json:"more,omitempty"`
 	Refused string   `json:"refused,omitempty"`
 	// Last, once every Change was given.
-	Endorsement string   `json:"endorsement,omitempty"`
-	SharesEnded []string `json:"shares_ended,omitempty"`
+	Endorsement string `json:"endorsement,omitempty"`
+	// Absent, the machine could not read them; empty, it has none.
+	Shares    []LockShare `json:"shares,omitzero"`
+	SharesCut bool        `json:"shares_cut,omitempty"`
+}
+
+// A share as the machine holds it. Ended, it lets nobody in until the owner proves it again.
+type LockShare struct {
+	ID       string `json:"id"`
+	Resource string `json:"resource"`
+	Grantee  string `json:"grantee"`
+	Role     string `json:"role"`
+	NotAfter int64  `json:"not_after"`
+	Held     string `json:"held,omitempty"`
+	Ended    bool   `json:"ended,omitempty"`
 }
 
 // Sealed and Sig answer a sealed request; the members in the clear answer a machine.update sent
@@ -500,7 +513,6 @@ type ConnectionCreateRequest struct {
 	Resource  string `json:"resource"`
 	FPB       string `json:"fp_b"`
 	Transport string `json:"transport"`
-	Direct    bool   `json:"direct,omitempty"`
 	ShareID   string `json:"share_id,omitempty"`
 	Replaces  string `json:"replaces,omitempty"`
 }
@@ -1061,6 +1073,8 @@ type SessionInfo struct {
 }
 
 type LogoutAllRequest struct{}
+
+type LogoutOthersRequest struct{}
 
 type IdentityDisconnectRequest struct{}
 

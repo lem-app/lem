@@ -11,7 +11,7 @@ import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useCreateResource } from '@/components/dialogs/create';
 import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
+import { Alert, AlertRow } from '@/components/ui/card';
 import { ExitFull, giveTab, type BesideAction } from '@/components/workspace/Panes';
 import { TabSignalKeeper } from '@/components/workspace/TabSignals';
 import { Tiling } from '@/components/workspace/Tiling';
@@ -58,23 +58,23 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
     (e instanceof DOMException && e.name === 'AbortError') || e instanceof WorkspaceFull;
   const up = (machineId: string) => inv.active.some((m) => m.machine_id === machineId && m.online);
   const again = (tab: Tab): BesideAction => ({
-    label: `Open ${tab.label} in another tab`,
-    title: `Open ${tab.label} again in a new tab, next to this one`,
+    label: 'Duplicate',
     disabled: tab.item === null || tab.idle === 'offline' || !up(tab.machineId),
-    run: () => {
+    run: (side) => {
       if (tab.item === null) return;
-      workspace.beside(tab.id, tab.machineId, tab.machineAlias, tab.item).catch((e: unknown) => {
-        if (!aborted(e)) throw e;
-      });
+      workspace
+        .beside(tab.id, tab.machineId, tab.machineAlias, tab.item, undefined, side)
+        .catch((e: unknown) => {
+          if (!aborted(e)) throw e;
+        });
     },
   });
   // The engine refuses a name the list did not show taken with name_taken: the list is read again
   // and the next free name tried once, under a new key.
   const fresh = (tab: Tab): BesideAction => ({
-    label: `New terminal on ${tab.machineAlias}`,
-    title: `A new terminal on ${tab.machineAlias}, opened next to this one`,
+    label: 'New terminal',
     disabled: tab.idle === 'offline' || !up(tab.machineId) || making.has(tab.id),
-    run: () => {
+    run: (side) => {
       const { id, machineId, machineAlias } = tab;
       setMaking((m) => new Set(m).add(id));
       said(`Making a terminal on ${machineAlias}…`);
@@ -96,7 +96,7 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
             dialogs.open({ kind: 'terminal', machineId });
             return;
           }
-          await workspace.beside(id, machineId, machineAlias, out.item);
+          await workspace.beside(id, machineId, machineAlias, out.item, undefined, side);
         })
         .catch((e: unknown) => {
           if (!aborted(e)) throw e;
@@ -125,16 +125,25 @@ function RefusedWrite() {
   const refused = useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.refused ?? false);
   if (sync === undefined || !refused) return null;
   return (
-    <Alert variant="warning" data-testid="workspace-refused" className="items-center py-2">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="min-w-0 flex-1">Your layout could not be saved</span>
-        <Button size="sm" variant="ghost" onClick={() => sync.useSaved()}>
-          Use the saved layout
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => sync.tryAgain()}>
-          Try again
-        </Button>
-      </div>
+    <Alert
+      variant="warning"
+      data-testid="workspace-refused"
+      className="py-2 max-md:m-2 max-md:w-auto lg:items-center"
+    >
+      <AlertRow
+        actions={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => sync.useSaved()}>
+              Use the saved layout
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => sync.tryAgain()}>
+              Try again
+            </Button>
+          </>
+        }
+      >
+        Your layout could not be saved
+      </AlertRow>
     </Alert>
   );
 }
@@ -397,7 +406,7 @@ export function WorkspaceView({
               kb === null && 'pb-[env(safe-area-inset-bottom)]',
               fullTab.ref.kind === 'terminal' ? 'bg-black' : 'bg-background',
             )
-          : 'gap-1.5',
+          : 'md:gap-1.5',
         visible ? '' : 'hidden',
       )}
       style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
@@ -414,19 +423,26 @@ export function WorkspaceView({
       </p>
       {LIST_MOUNT === 'toolbar' && !full && !prefs.focus && !narrow && <WorkspaceList mount="toolbar" />}
       {view.notice !== null && !full && (
-        <Alert variant="warning" data-testid="workspace-notice" className="items-center py-2">
-          <div className="flex items-center gap-3">
-            <span className="min-w-0 flex-1">{view.notice}</span>
-            <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
-              Dismiss
-            </Button>
-          </div>
+        <Alert
+          variant="warning"
+          data-testid="workspace-notice"
+          className="py-2 max-md:m-2 max-md:w-auto lg:items-center"
+        >
+          <AlertRow
+            actions={
+              <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
+                Dismiss
+              </Button>
+            }
+          >
+            {view.notice}
+          </AlertRow>
         </Alert>
       )}
       {!full && <RefusedWrite />}
       {status === 'unsaved' && !full && (
         <p
-          className="flex shrink-0 items-center gap-1 self-end px-1 text-xs text-muted-foreground"
+          className="flex shrink-0 items-center gap-1 self-end px-1 text-xs text-muted-foreground max-md:p-1"
           data-testid="workspace-unsaved"
         >
           <CloudSlashIcon className="size-3.5" aria-hidden="true" />

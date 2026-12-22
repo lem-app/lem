@@ -408,8 +408,8 @@ export function AppearanceSettings() {
   );
 }
 
-// Over the live terminals, which draw it as it changes; Cancel puts back what was kept. Not modal:
-// the terminal stays in view, on a phone above it.
+// In a tab of its own, over the terminal, which draws it as it changes; Cancel puts back what was
+// kept. Not modal: the terminal stays in view, on a phone above it.
 export function AppearancePanel({ close }: { close: () => void }) {
   const [draft, setDraft] = useState(savedPrefs);
   const titleId = useId();
