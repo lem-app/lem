@@ -15,7 +15,6 @@ import { TerminalDetailsDialog } from './TerminalDetails';
 import { TerminalDialog } from './TerminalDialog';
 import { TurnOffDialog } from '@/components/lock/TurnOff';
 import { TurnOnDialog } from '@/components/lock/TurnOn';
-import { AppearancePanel } from '@/components/TerminalAppearance';
 import { InvitationDialog } from '@/components/sharing/Invitation';
 import { ReportDialog } from '@/components/sharing/ReportDialog';
 import { ShareDialog } from '@/components/sharing/ShareDialog';
@@ -40,8 +39,6 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
       return <ConnectionDialog request={request} close={close} />;
     case 'terminal-details':
       return <TerminalDetailsDialog request={request} close={close} />;
-    case 'appearance':
-      return <AppearancePanel close={close} />;
     case 'search':
       return <SearchDialog request={request} close={close} />;
     case 'activity':

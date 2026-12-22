@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, ShareItem, TerminalItem } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import type { StartQueue } from './pacing';
+import { RECONNECT_LIMIT, resourceKey, type ReconnectLimiter } from './reconnect';
 import { Workspaces, type Tab } from './workspace';
 
 vi.mock('./connection', () => ({
@@ -98,6 +99,25 @@ describe('Sign-out and the panes waiting for their turn to connect', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('A connection to a machine that nobody asked for', () => {
+  type Deps = { limiter: ReconnectLimiter };
+  const depsOf = (c: unknown) => (c as { d: Deps }).d;
+
+  it("spends none of a pane's reconnects, nor a pane any of its", async () => {
+    const { ws, a } = await three();
+    const made = await ws.machineConnection('m_1', term('trm_a'), () => true);
+    const own = depsOf(made?.conn);
+    const pane = depsOf(conn(ws.snapshot.tabs.find((t) => t.id === a)));
+    const key = resourceKey('m_1', 'trm_a');
+    while (own.limiter.take(key));
+    expect([own.limiter.left(key), pane.limiter.left(key)]).toEqual([0, RECONNECT_LIMIT]);
+    pane.limiter.take(key);
+    // Counted for the page, not anew for each connection made.
+    const next = depsOf((await ws.machineConnection('m_1', term('trm_a'), () => true))?.conn);
+    expect(next.limiter.left(key)).toBe(0);
   });
 });
 

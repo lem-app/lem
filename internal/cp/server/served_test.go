@@ -199,7 +199,7 @@ func TestServedManifestIsWhatIsServed(t *testing.T) {
 		}
 	}
 	for _, w := range []string{"d:/", "d:/workspaces/x", "t:/", "a:/", "a:/x", "a:/__bb/open", "a:/__bitbang__/lem-config.js",
-		"a:/__bitbang__/label-sw.js", "r:/__bb/term"} {
+		"a:/__bitbang__/label-sw.js", "r:/__bb/term", "r:/__bb/machine"} {
 		if !listed[w] {
 			t.Errorf("%s is not listed as spliced", w)
 		}

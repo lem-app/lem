@@ -669,6 +669,7 @@ test('output queued from a snapshot stream is not answered into the stream that 
   await page.waitForTimeout(1000);
   expect((await sent('stdin', t0)).map((l) => l.data), 'an answer to the old stream\'s query was typed into the new one').toEqual([]);
   // The new stream is tmux's, and what is typed goes.
+  await activateFrame(page, f);
   await f.locator('.xterm').click();
   await page.keyboard.type('ok');
   await expect.poll(async () => (await sent('stdin', t0)).map((l) => l.data).join('')).toBe('ok');

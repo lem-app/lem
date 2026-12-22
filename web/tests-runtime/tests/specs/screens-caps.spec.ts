@@ -6,7 +6,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { addTerminals, resetTerminals, showWorkspace, storeWorkspaces, suspendedEntries } from '../lib/panes.ts';
-import { D, RES, open, signIn, workspace, type Res } from '../lib/rt.ts';
+import { D, RES, open, signIn, workspace, type Res, phoneMore } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 300_000 });
@@ -44,7 +44,11 @@ test('past the cap: the workspace list and the phone switcher say which workspac
   }
   await expect.poll(() => suspendedEntries(page)).toEqual([0]);
   await shots(page, 'list', async () => {
-    await page.getByRole('button', { name: /^Workspace: / }).first().click();
+    const phone = page.getByTestId('phone-back');
+    if (await phone.isVisible()) {
+      await phoneMore(page).click();
+      await page.getByRole('menuitem', { name: 'Workspaces' }).click();
+    } else await page.getByRole('button', { name: /^Workspace: / }).first().click();
     await expect(page.getByRole('menuitem', { name: /Suspended/ }).first()).toBeVisible();
   });
 });

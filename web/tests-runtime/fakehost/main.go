@@ -562,7 +562,7 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 	switch st.kind {
 	case "http", "websocket":
 		ok = ok && strings.HasPrefix(res, "app_") && s.claims.Act == "app.open"
-	case "terminal", "file", "folder", "read", "list", "agent", "agent-setup":
+	case "terminal", "file", "folder", "read", "list", "agent", "agent-setup", "sessions":
 		ok = ok && strings.HasPrefix(res, "trm_") && s.claims.Act == "terminal.attach"
 	default:
 		ok = false
@@ -582,6 +582,8 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		s.openAgent(id, st)
 	case "agent-setup":
 		s.openSetup(id, st)
+	case "sessions":
+		s.openSessions(id, st)
 	case "http":
 		if !s.admitApp(id) {
 			return

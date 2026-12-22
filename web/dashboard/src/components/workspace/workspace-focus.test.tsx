@@ -445,6 +445,8 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
 
   it('the Connection dialog opened from the pane with the keys gives them back as it closes; not from the keyboard, nor out of a field the user is in', async () => {
     const { shell } = await typing();
+    // The header leads to it while something is wrong.
+    act(() => fake(shell).set({ unresponsive: true }));
     const chip = () => screen.getByRole('button', { name: 'Connection: shell' });
     const closeDialog = () => {
       const d = screen.getByRole('dialog', { name: 'Connection' });
@@ -496,6 +498,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
 
   it('the Connection dialog gives the keys back only to a frame that had them by the dashboard’s give: one merely holding them at the press gets nothing', async () => {
     const { web } = await typing();
+    act(() => fake(web).set({ unresponsive: true }));
     const chip = screen.getByRole('button', { name: 'Connection: web' });
     // All in one act, so the press lands before the guard's next read.
     act(() => {
@@ -519,6 +522,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     press(cover(web));
     await wait(POLL_MS * 3);
     expect(document.activeElement).toBe(el(web));
+    act(() => fake(web).set({ unresponsive: true }));
     const chip = screen.getByRole('button', { name: 'Connection: web' });
     act(() => {
       fireEvent.pointerDown(chip);

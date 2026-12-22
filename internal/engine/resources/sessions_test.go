@@ -280,9 +280,17 @@ func TestATitleGoesWithItsFile(t *testing.T) {
 	is("its own", "Fix the login")
 	tear()
 	is("torn", "Fix the login")
-	was := p.titles["s1"]
+	// Planted: the session was taken up again by another process, whose own file is not whole yet.
+	// What the first one called it is not this one's.
+	run := agentRun{os.Getppid(), "s1"}
+	kept := p.titles[run]
+	p.titles = map[agentRun]title{{run.pid + 1, run.id}: kept}
+	is("another process's", "shop")
+	p.titles = map[agentRun]title{run: kept}
+	is("torn, its own again", "Fix the login")
+	was := p.titles[run]
 	was.read = was.read.Add(-titleKept)
-	p.titles["s1"] = was
+	p.titles[run] = was
 	is("never whole again", "shop")
 	is("still torn", "shop")
 	e.claudeSays("s1", "Fix the login")

@@ -7,7 +7,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, closeConnections, hostLog, hostPrint, open, watchCsp } from '../lib/rt.ts';
-import { SESSION, STORY, agent, delta, layoutButton, says, sent, state, terminal, units, user, type Event } from '../lib/agent.ts';
+import { SESSION, STORY, agent, agentBar, delta, layoutButton, says, sent, state, terminal, units, user, type Event, showBoth } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -206,13 +206,13 @@ test('a queued message refused after the connection was lost stays, whatever els
 test('a queued message stays when the stream is refused and offered again, and the history has the same words', async ({ page }) => {
   const { f } = await queuedThenBack(page);
   await agent.break('not_found');
-  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(agentBar(f)).toBeHidden();
   await agent.session();
   await agent.say(sent('old', 'then this'), state('idle'));
   const t0 = Date.now();
   await closeConnections(page);
   await expect.poll(async () => (await agent.opens(t0)).length, { timeout: 60_000 }).toBeGreaterThan(0);
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await expect(agentBar(f)).toBeVisible();
   await layoutButton(f, 'Agent').click();
   await expect(rows(f)).toContainText(['then thisMay not have been sent']);
 });
@@ -273,7 +273,9 @@ test.describe('on a tablet', () => {
   test('the grid scrolled by a finger leaves find and copy to the box that has the keys', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'only there can a finger be drawn over the page');
     const f = await opened(page);
-    await layoutButton(f, 'Both').tap();
+    await showBoth(f);
+    // On a touch screen the menu's choice gives no keys, and the first tap gives them to the frame.
+    await activateFrame(page, f, { tap: true });
     await field(f).tap();
     await page.keyboard.type('words');
     const b = (await f.locator('.xterm').boundingBox())!;
@@ -318,7 +320,7 @@ test('a message that waited as the conversation was cleared is back in the box',
 test('copy, paste, find and keys in the box are the box\'s, with the terminal scrolled back beside it', async ({ page, browserName }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const f = await opened(page);
-  await layoutButton(f, 'Both').click();
+  await showBoth(f);
   await f.locator('.xterm').click();
   await page.keyboard.type('alt\r');
   await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
@@ -360,7 +362,7 @@ test('a copy in the box is of the box, with something selected in the terminal',
   await page.setViewportSize({ width: 1600, height: 900 });
   const f = await opened(page);
   await hostPrint(RES.termA, `\x1b[2J\x1b[H${'terminalword '.repeat(400)}`);
-  await layoutButton(f, 'Both').click();
+  await showBoth(f);
   await f.locator('.xterm').dblclick({ position: { x: 60, y: 60 } });
   const copied = () => f.evaluate(() => {
     const d = new DataTransfer();
@@ -379,7 +381,9 @@ test('the draft stays through every layout and the end of the session', async ({
   const f = await opened(page);
   await field(f).fill('half a thou');
   await field(f).evaluate((t) => { (window as unknown as { __field: Element }).__field = t; });
-  for (const l of ['Terminal', 'Both', 'Agent'] as const) await layoutButton(f, l).click();
+  await layoutButton(f, 'Terminal').click();
+  await showBoth(f);
+  await layoutButton(f, 'Agent').click();
   await agent.say(state('waiting', { waiting_for: 'permission' }));
   await expect(f.getByText('Claude is asking something in the terminal')).toBeVisible();
   await agent.say(state('idle'));

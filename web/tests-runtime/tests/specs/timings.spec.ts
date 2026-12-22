@@ -8,7 +8,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { ROWS_ON } from '../lib/screen.ts';
-import { RES, activateFrame, hostLog, open, originOf, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, hostLog, open, originOf, resourceFrame, signIn, paneItem } from '../lib/rt.ts';
 
 interface Timing {
   n: number;
@@ -146,9 +146,8 @@ test('Terminal details shows the figures, at 320 px', async ({ page }) => {
   await terminal(page);
   await typeAtRest(page, 'ab');
   await page.setViewportSize({ width: 320, height: 640 });
-  const more = workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true });
-  await more.click();
-  await page.getByRole('menuitem', { name: 'Terminal details' }).click();
+  await paneItem(page, RES.termA, 'Details');
+  await page.getByRole('dialog').getByRole('button', { name: 'Terminal details' }).click();
   const d = page.getByRole('dialog', { name: 'Terminal details' });
   await expect(d).toBeVisible();
   await expect(d.getByTestId('timings-renderer')).toHaveText(ROWS_ON ? 'New terminal renderer' : 'xterm.js');

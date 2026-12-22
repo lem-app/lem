@@ -7,9 +7,11 @@ import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { UnlockHere } from '@/components/lock/Reminder';
 import { AddFirstMachine, MachinesSection } from '@/components/MachineList';
+import { HomeSessions } from '@/components/SessionList';
 import { Button } from '@/components/ui/button';
 import { useInventory, type InventoryEntry } from '@/lib/inventory';
 import { machineUp, stopped } from '@/lib/resource-status';
+import { useSessions } from '@/runtime/sessions';
 import { ResourceList } from './ResourceList';
 import { Section, SeeAll } from './Section';
 import { Unreadable } from './Unreadable';
@@ -33,6 +35,14 @@ export function recentTerminals(
 export function HomePage() {
   const inv = useInventory();
   const dialogs = useDialogs();
+  const sessions = useSessions()?.sessions ?? [];
+  const up = inv.terminals.filter((e) => machineUp(e.machine));
+  // One shown as a session above is not shown again as its terminal.
+  const others = up.filter(
+    ({ machine, item }) =>
+      !sessions.some((s) => s.machine.machine_id === machine.machine_id && s.terminal.ref.id === item.ref.id),
+  );
+  const allAbove = up.length > 0 && others.length === 0;
   const none = inv.machines.state === 'ok' && inv.machines.value.length === 0;
   const failed = inv.machines.state === 'error';
   const machinesSection = (
@@ -61,22 +71,25 @@ export function HomePage() {
       ) : (
         <>
           <Unreadable />
-          <Section title="Continue working" action={<SeeAll to="/workspace">Open workspace</SeeAll>}>
-            <ResourceList
-              label="Terminals"
-              entries={recentTerminals(inv.terminals.filter((e) => machineUp(e.machine)))}
-              loading={inv.loading}
-              empty={
-                inv.terminals.length > 0 ? 'No terminals on a machine that is online.' : 'No terminals yet.'
-              }
-              emptyAction={
-                <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'terminal' })}>
-                  <PlusIcon aria-hidden="true" />
-                  New terminal
-                </Button>
-              }
-            />
-          </Section>
+          <HomeSessions />
+          {!allAbove && (
+            <Section title="Continue working" action={<SeeAll to="/workspace">Open workspace</SeeAll>}>
+              <ResourceList
+                label="Terminals"
+                entries={recentTerminals(others)}
+                loading={inv.loading}
+                empty={
+                  inv.terminals.length > 0 ? 'No terminals on a machine that is online.' : 'No terminals yet.'
+                }
+                emptyAction={
+                  <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'terminal' })}>
+                    <PlusIcon aria-hidden="true" />
+                    New terminal
+                  </Button>
+                }
+              />
+            </Section>
+          )}
           <Section title="Your apps" action={<SeeAll to="/apps">View all</SeeAll>}>
             <ResourceList
               label="Apps"

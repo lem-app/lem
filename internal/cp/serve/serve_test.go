@@ -40,6 +40,7 @@ func serving(t *testing.T) *cptest.Harness {
 		"label-start.html":                "<!-- start __BB_BUILD__ -->start",
 		"term.html":                       "<!-- term __BB_BUILD__ -->term",
 		"clear.html":                      "clear",
+		"machine.html":                    "machine",
 		"lem-config.js":                   "export const BUILD='__BB_BUILD__'; export const CP_ORIGIN='__LEM_PUBLIC_ORIGIN__'; export const ORIGIN_SUFFIX='__LEM_ORIGIN_SUFFIX__'; export const ORIGIN_PORT='__LEM_ORIGIN_PORT__';",
 		"label-sw.js":                     "// worker",
 		"app-frame.js":                    "// app frame",
@@ -49,6 +50,8 @@ func serving(t *testing.T) *cptest.Harness {
 		"agent-box.js":                    "// message box",
 		"agent-decide.js":                 "// what the agent asks",
 		"clear.js":                        "// clear",
+		"machine.js":                      "// machine",
+		"agent-sessions.js":               "// sessions",
 		"vendor/xterm-6.0.0/lib/xterm.js": "// xterm",
 		"vendor/addon-webgl-0.19.0/lib/addon-webgl.js":                        "// webgl",
 		"vendor/addon-search-0.16.0/lib/addon-search.js":                      "// search",
@@ -235,6 +238,11 @@ func TestHeadersPerRole(t *testing.T) {
 	if tm.status != 200 || tm.h.Get("Content-Security-Policy") != "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors "+cptest.Origin {
 		t.Errorf("term page: %d %v", tm.status, tm.h)
 	}
+	mc := get(t, h, term, "/__bb/machine", iframe)
+	if mc.status != 200 || mc.h.Get("Content-Security-Policy") != "default-src 'none'; script-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+cptest.Origin ||
+		mc.h.Get("Origin-Agent-Cluster") != "?1" {
+		t.Errorf("machine page: %d %v", mc.status, mc.h)
+	}
 	// Pictures: only what the page makes itself. An address, or data:, would let what is in a file
 	// or a terminal load one.
 	var pictures []string
@@ -313,13 +321,17 @@ func TestLabelHostRules(t *testing.T) {
 	refused("start page without Fetch Metadata", get(t, h, app, "/__bb/start", nil))
 	// A worker's re-fetch is not a frame navigation: entry pages stay
 	// iframe-only.
-	for _, pg := range []struct{ host, path string }{{app, "/__bb/start"}, {app, "/__bb/clear"}, {term, "/__bb/term"}} {
+	for _, pg := range []struct{ host, path string }{{app, "/__bb/start"}, {app, "/__bb/clear"}, {term, "/__bb/term"}, {term, "/__bb/machine"}} {
 		refused("entry page as an empty fetch "+pg.path, get(t, h, pg.host, pg.path, http.Header{"Sec-Fetch-Dest": {"empty"}}))
 	}
 	refused("top-level app path", get(t, h, app, "/inbox", document))
 	refused("top-level term page", get(t, h, term, "/__bb/term", document))
 	refused("worker on a terminal host", get(t, h, term, "/__bitbang__/label-sw.js", nil))
 	refused("term page on an app host", get(t, h, app, "/__bb/term", iframe))
+	refused("top-level machine page", get(t, h, term, "/__bb/machine", document))
+	refused("machine page on an app host", get(t, h, app, "/__bb/machine", iframe))
+	refused("machine page's code on an app host", get(t, h, app, "/__bitbang__/machine.js", nil))
+	refused("the sessions stream's code on an app host", get(t, h, app, "/__bitbang__/agent-sessions.js", nil))
 	refused("start page on a terminal host", get(t, h, term, "/__bb/start", iframe))
 	refused("terminal code on an app host", get(t, h, app, "/__bitbang__/term.js", nil))
 	refused("the key bar on an app host", get(t, h, app, "/__bitbang__/keybar.js", nil))
@@ -397,6 +409,7 @@ func TestOwnTabFrameAncestors(t *testing.T) {
 		"label-start.html": "start",
 		"term.html":        "term",
 		"clear.html":       "clear",
+		"machine.html":     "machine",
 		"lem-config.js":    "export const OWN_TAB='__LEM_OWN_TAB__';",
 	})
 	pages := []struct{ prefix, host, path, csp string }{
@@ -435,6 +448,14 @@ func TestOwnTabFrameAncestors(t *testing.T) {
 	}
 	if got := config(off); got != "export const OWN_TAB='';" {
 		t.Errorf("own tabs off, lem-config.js %q", got)
+	}
+	// Planted: with own tabs on, a tab's shell frames this page, which would tell it of every
+	// session on the machine.
+	const machine = "default-src 'none'; script-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors " + cptest.Origin
+	for _, own := range []bool{false, true} {
+		if got := label(serveAt(own, 0), "r", term, "/__bb/machine").Header().Get("Content-Security-Policy"); got != machine {
+			t.Errorf("own tabs %v, the machine page: CSP %q", own, got)
+		}
 	}
 
 	on := serveAt(true, 0)
@@ -493,6 +514,7 @@ func TestTerminalFilesAreImmutableUnderTheirHash(t *testing.T) {
 		"label-start.html": "<script src=\"/__bitbang__/app-frame.js\"></script>",
 		"term.html":        "<!-- term __BB_BUILD__ --><script type=\"module\" src=\"/__bitbang__/b/__BB_FILES__/term.js\"></script>",
 		"clear.html":       "clear",
+		"machine.html":     "machine",
 		"term.js":          "import './lem-config.js';",
 		"lem-config.js":    "export const BUILD='__BB_BUILD__'; export const OWN_TAB='__LEM_OWN_TAB__';",
 		"app-frame.js":     "// app frame",
