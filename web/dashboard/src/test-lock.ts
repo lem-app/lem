@@ -13,12 +13,13 @@ import type { LockResult } from '@/api/signaling';
 import type { HostKey, LockCreateRequest, LockReport, LockTake } from '@/api/types';
 import type { AskDeps } from '@/lock/ask';
 import { onceKey, openBox, reportMessage, sealBox } from '@/lock/box';
-import { compare, extend, newLock, openChain, type Chain, type History } from '@/lock/chain';
+import { extend, newLock, openChain, type Chain, type History } from '@/lock/chain';
+import { changeIn } from '@/lock/changes';
 import { concat, same, sha256, text } from '@/lock/codec';
 import { OFF, type Lock, type LockView, type Passkeys } from '@/lock/keeper';
-import { createdPasskey } from '@/lock/passkey';
+import { createdPasskey, decodeSigned } from '@/lock/passkey';
 import { signProof } from '@/lock/proof';
-import { encodeFirst, ES256, type Passkey } from '@/lock/statements';
+import { decodeFirst, encodeFirst, ES256, type Passkey } from '@/lock/statements';
 import {
   later,
   longer,
@@ -168,6 +169,12 @@ export class LockedMachine {
   chain: Chain | null = null;
   endorsement: Uint8Array | null = null;
   sharesEnded: string[] = [];
+  /** Added with a lock, whose chain it still waits for. */
+  waits: { lockId: Uint8Array; head: Uint8Array } | null = null;
+  /** lem unlock was run on it: it takes no lock again. */
+  unlocked = false;
+  /** A chain handed to it while it has no lock: nothing yet. */
+  private offered: Chain | null = null;
   /** At most this many Changes in one report. */
   part = 8;
 
@@ -227,10 +234,23 @@ export class LockedMachine {
   shown = (lock: string): Promise<Uint8Array | null> =>
     openBox('lem-lock-shown-v1', this.binding, this.box.priv, this.box.pub, decodeBase64Url(lock));
 
+  /** What lem unlock does. */
+  unlock(): void {
+    this.state = 'off';
+    this.chain = null;
+    this.unlocked = true;
+  }
+
   report(from: number): LockReport {
     const key = encodeBase64Url(this.lockKey);
-    if (this.chain === null || this.state === 'off' || this.state === 'unreadable')
-      return { state: this.state, key };
+    if (this.state === 'joining' && this.chain === null && this.waits !== null)
+      return {
+        state: 'joining',
+        key,
+        lock_id: encodeBase64Url(this.waits.lockId),
+        head: encodeBase64Url(this.waits.head),
+      };
+    if (this.chain === null || this.state === 'unreadable') return { state: this.state, key };
     const { state, heads, first, genesis, changes } = this.chain;
     // A First is number 1, so the Change after number n is the nth.
     const at = Math.max(from, 1) - 1;
@@ -250,27 +270,46 @@ export class LockedMachine {
     };
   }
 
-  /** now: this machine's clock, in Unix seconds. */
+  /** As the engine does: the head is the one the Changes end at, and those it has are passed over. */
   async take(t: LockTake, now: number): Promise<LockReport['refused']> {
-    if (this.chain === null) return 'refused';
     try {
-      const theirs = decodeBase64Url(t.head);
-      const at = this.chain.heads.findIndex((h) => same(h, theirs));
-      if (at < 0) return 'fork';
       const changes = t.changes.map(decodeBase64Url);
-      const ours = await openChain(this.chain.state.lockId, {
-        ...this.chain,
-        changes: this.chain.changes.slice(0, at),
-      });
-      const next = await extend(ours, changes);
-      const stands = compare(this.chain, next);
-      if (stands === 'fork') return 'fork';
-      if (stands === 'ahead') this.chain = next;
-      if (!this.chain.state.locked) this.state = 'off';
+      const held = this.chain ?? (this.state === 'off' ? this.offered : null);
+      let next: Chain;
+      if (t.first !== undefined && t.genesis !== undefined && this.chain === null) {
+        const h = { first: decodeBase64Url(t.first), genesis: decodeBase64Url(t.genesis), changes };
+        const id = this.waits?.lockId ?? decodeFirst(decodeSigned(h.first).statement).lockId;
+        next = await openChain(id, h);
+      } else if (held === null) return this.waits === null ? 'refused' : 'gap';
+      else {
+        const old = changes.filter((c) => held.changes.some((x) => same(x, c))).length;
+        next = held;
+        for (const c of changes.slice(old)) {
+          const { prev } = changeIn(c);
+          if (!held.heads.some((h) => same(h, prev)) && next === held) return 'gap';
+          if (next === held && !same(held.heads.at(-1) ?? new Uint8Array(), prev)) return 'fork';
+          next = await extend(next, [c]);
+        }
+      }
+      if (t.changes.length > 0 || t.first !== undefined)
+        if (!next.heads.some((h) => same(h, decodeBase64Url(t.head)))) return 'refused';
+      if (this.state === 'off' && this.chain === null) {
+        if (this.unlocked) return 'refused';
+        this.offered = next;
+        return undefined;
+      }
+      if (this.chain !== null && !same(next.state.epoch, this.chain.state.epoch)) this.endorsement = null;
+      this.chain = next;
+      const { waits } = this;
+      if (waits !== null && next.heads.some((h) => same(h, waits.head))) {
+        this.waits = null;
+        this.state = 'on';
+      }
+      if (!next.state.locked) this.state = 'off';
     } catch {
       return 'refused';
     }
-    if (t.endorsement === undefined) return undefined;
+    if (t.endorsement === undefined || this.chain === null) return undefined;
     try {
       const e = decodeBase64Url(t.endorsement);
       await verifyEndorsement(this.chain.state, e, this.identity, now);
@@ -279,6 +318,21 @@ export class LockedMachine {
     } catch {
       return 'endorsement';
     }
+  }
+
+  /** lock.start, with the pass and the head that came with it. */
+  async start(args: { lock_id: string; head: string; genesis: string }, shown: Uint8Array): Promise<boolean> {
+    if (this.unlocked || this.chain !== null) return false;
+    const id = decodeBase64Url(args.lock_id);
+    const first = shown.slice(97);
+    const chain =
+      this.offered ??
+      (await openChain(id, { first, genesis: decodeBase64Url(args.genesis), changes: [] }).catch(() => null));
+    if (chain === null || !same(chain.heads.at(-1) ?? new Uint8Array(), decodeBase64Url(args.head)))
+      return false;
+    this.chain = chain;
+    this.state = 'on';
+    return true;
   }
 
   async answer(request: Uint8Array, now: number): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
@@ -372,6 +426,7 @@ export class MemoryLockStore implements LockStore {
   private readonly known = new Map<string, KnownMachine>();
   private readonly over = new Map<string, KeptChain[]>();
   private readonly at = (account: string, id: string) => `${account} ${id}`;
+  private readonly watchers = new Set<() => void>();
 
   chain = async (a: string) => this.chains.get(a) ?? null;
   pending = async (a: string) => this.pendings.get(a) ?? null;
@@ -402,6 +457,13 @@ export class MemoryLockStore implements LockStore {
     else this.pendings.set(a, change);
   };
   keepMe = async (a: string, me: Me) => void this.mes.set(a, me);
+  dropMachine = async (a: string, id: string) => void this.known.delete(this.at(a, id));
+  watch = (fn: () => void) => {
+    this.watchers.add(fn);
+    return () => this.watchers.delete(fn);
+  };
+  /** Another page wrote. */
+  wrote = () => this.watchers.forEach((fn) => fn());
   forgetMe = async () => this.mes.clear();
 }
 
