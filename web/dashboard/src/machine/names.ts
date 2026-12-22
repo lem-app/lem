@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The names of an account's machines, terminals, apps and workspaces, kept where the control plane
-// cannot read them. A machine seals its own names under a key made from its secret. The browsers
+// The names of an account's machines, terminals, apps and workspaces, which the control plane is
+// given sealed. A machine seals its own names under a key made from its secret. The browsers
 // seal two documents under the account key: `names` (what each machine is called, and the key that
 // opens its names) and `workspace` (the layout). The control plane stores the account key wrapped
 // once per machine, so any one machine that answers gives a new browser everything. Each byte
