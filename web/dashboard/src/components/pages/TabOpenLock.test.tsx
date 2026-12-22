@@ -21,6 +21,7 @@ import {
   fakeLock,
   LockedMachine,
   lockPage,
+  makeLock,
   MemoryLockStore,
 } from '@/test-lock';
 import { share } from '@/test-sharing';
@@ -294,6 +295,15 @@ describe('a pass that is over', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it('is not taken for no lock while the stored one is still being read', async () => {
+    const lock = fakeLock({ kept: 'loading' });
+    page(`#i=${I}&b=${B}`, lock);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.queryByTestId('own-tab-confirm')).toBeNull();
+    act(() => lock.show(LOCKED));
+    await screen.findByTestId('unlock-card');
+  });
+
   it('a machine known to be not locked needs no touch', async () => {
     const stands = { off: true } as never;
     page(`#i=${I}&b=${B}`, fakeLock({ ...LOCKED, machines: new Map([['m_a', stands]]) }));
@@ -445,6 +455,26 @@ describe('with the real lock and a machine that is locked', () => {
     const h = readHandover(decodeBase64Url(answer().get('d') ?? ''));
     expect(h).toMatchObject({ machineId: 'm_b', delegation: null });
     expect(h?.machineKey).toEqual(late.machineKey);
+  });
+
+  it('a machine with another lock: the card for that lock, though this browser is open, and nothing minted', async () => {
+    const { cp, tab, lock } = await locked();
+    const m = await LockedMachine.make('m_b');
+    const theirs = await makeLock({ now: 1_800_000_000 });
+    await m.lock(theirs.lockId, theirs.history);
+    cp.machines.set(m.id, m);
+    const get = (o: { publicKey: Parameters<FakeAuthenticator['touch']>[0] }) =>
+      theirs.phone.touch(o.publicKey);
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { credentials: { get } }));
+    const p = page(keyed(mine(), encodeBase64Url(tab.pub)), lock, { machine_id: 'm_b', resource: TRM });
+    await until(() => screen.queryByTestId('unlock-card') !== null);
+    await act(() => vi.advanceTimersByTimeAsync(OWN_TOUCH_MS + 100));
+    expect(screen.queryByTestId('own-tab-confirm')).toBeNull();
+    expect(p.createTab).not.toHaveBeenCalled();
+    await press('unlock');
+    await until(left);
+    expect(went()[0]).toMatch(RESTART);
+    vi.unstubAllGlobals();
   });
 
   it('called a share by the control plane: nothing is minted', async () => {
