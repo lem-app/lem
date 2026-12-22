@@ -8,8 +8,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
-	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -119,7 +117,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	}
 	providers := make([]serve.Provider, 0, len(cfg.Issuers))
 	for _, iss := range cfg.Issuers {
-		providers = append(providers, serve.Provider{Slug: iss.Slug, Name: iss.DisplayName})
+		providers = append(providers, serve.Provider{Slug: iss.Slug, Name: iss.DisplayName, Mark: iss.Mark()})
 	}
 	srv, err := serve.New(serve.Options{PublicOrigin: cfg.PublicOrigin, Suffix: cfg.OriginSuffix, Port: cfg.OriginPort,
 		DashboardDir: cfg.DashboardDir, RuntimeDir: cfg.RuntimeDir, Providers: providers,
@@ -176,7 +174,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	}
 	a = auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
-		LatestEngineVersion: EngineRelease(cfg, o.Version), AgentView: ents.AgentView,
+		LatestEngineVersion: EngineRelease(cfg, o.Version), AgentView: ents.AgentView, Fonts: srv.Fonts(),
 	})
 	links := link.New(now, cfg.TrustProxyHeaders, func(p auth.Principal) bool { return a.StepUpFresh(p.Session) })
 	c := &Core{
@@ -284,7 +282,7 @@ func (c *Core) routes() {
 		if !c.ownNavigation(w, r) {
 			return
 		}
-		if p, ok := c.session(w, r); ok {
+		if p, ok := c.pageSession(w, r); ok {
 			c.Auth.StepUp(w, r, p)
 		}
 	})
@@ -294,7 +292,7 @@ func (c *Core) routes() {
 		if !c.ownNavigation(w, r) {
 			return
 		}
-		if p, ok := c.session(w, r); ok {
+		if p, ok := c.pageSession(w, r); ok {
 			c.Auth.Link(w, r, p)
 		}
 	})
@@ -600,28 +598,38 @@ func (c *Core) ownNavigation(w http.ResponseWriter, r *http.Request) bool {
 			q.Set("issuer", iss)
 		}
 	}
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-	w.WriteHeader(http.StatusForbidden)
+	tooOld := "If this page keeps coming back, your browser is too old for Lem: it does not send Fetch Metadata."
 	// No link that continues: connecting a provider starts only from Settings.
 	if r.URL.Path == "/auth/link" {
-		fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><title>Connect a sign-in provider</title>`+
-			`<p>Another site sent you here to connect a sign-in provider. Nothing was connected. `+
-			`To connect one, open <a href="/settings">Settings</a>.</p>`+
-			`<p>If this page comes back from Settings, your browser is too old for Lem: it does not send Fetch Metadata.</p>`+"\n")
+		c.Auth.WritePage(w, auth.Page{Status: http.StatusForbidden, Title: "Nothing was connected",
+			Body:    []string{"Another site sent you here to connect a sign-in provider. To connect one, open Settings.", tooOld},
+			Primary: auth.Action{Label: "Open Settings", Href: "/settings"}})
 		return false
 	}
-	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Sign in</title>`+
-		`<p>Another site sent you here. <a href="%s">Continue to sign in</a></p>`+
-		`<p>If this page comes back, your browser is too old for Lem: it does not send Fetch Metadata.</p>`+"\n",
-		html.EscapeString(r.URL.Path+"?"+q.Encode()))
+	c.Auth.WritePage(w, auth.Page{Status: http.StatusForbidden, Title: "Continue to Lem?",
+		Body:    []string{"Another site sent you here to sign in. Continue only if you meant to.", tooOld},
+		Primary: auth.Action{Label: "Continue to sign in", Href: r.URL.Path + "?" + q.Encode()}})
 	return false
 }
 
 func (c *Core) OriginAllowed(r *http.Request) bool {
 	o := r.Header.Values("Origin")
 	return len(o) == 1 && o[0] == c.Config.PublicOrigin
+}
+
+// A session for a route a person navigates to: without one, a page that leads to sign-in.
+func (c *Core) pageSession(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	p, err := c.Auth.Authenticate(r)
+	if errors.Is(err, auth.ErrUnauthenticated) {
+		c.Auth.ProblemOr(w, r, "unauthenticated", auth.Page{Title: "You’re signed out",
+			Body: []string{"Sign in again to go on."}, Primary: auth.Action{Label: "Sign in", Href: "/"}})
+		return auth.Principal{}, false
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return auth.Principal{}, false
+	}
+	return p, true
 }
 
 func (c *Core) session(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {

@@ -200,7 +200,7 @@ func TestSessionOrderIsTheHandshakes(t *testing.T) {
 				}
 			})
 			w.m.EngineVersion = "lem-0.1.3"
-			earlier := w.m.Connect(t, w.h)
+			earlier := w.m.Greet(t, w.h)
 			select {
 			case <-entered:
 			case <-time.After(wait):
