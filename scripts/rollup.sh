@@ -17,10 +17,12 @@
 #
 # COMMIT is the one the review read, all 40 digits: fewer could be made to
 # match another. That a pull request was reviewed is for whoever runs this to
-# know. Refused: a member
-# that is not open, is a draft, has another head than COMMIT, or stands on a
-# branch no earlier member brings; and changes to CI beside others, as in
-# scripts/queue.sh. Merges are made without a checkout; a conflict stops it.
+# know. Refused: a member that is not open, is a draft, or has another head
+# than COMMIT; and changes to CI beside others, as in scripts/queue.sh.
+# A stack is named from the bottom up, each at its own commit. Refused: one that
+# stands on a branch no earlier member brings, or that does not hold the very
+# commit given for that member, which was then changed after it was built on.
+# Merges are made without a checkout; a conflict stops it.
 # Once the batch is open, the members' own Gates of those commits are cancelled.
 #
 # The branch is the record of its members: each commit on it is the merge of
@@ -136,7 +138,7 @@ check_batch() { # BATCH COMMIT
 # its own, and beside each the members that likely broke it: those whose own
 # files the failure names, else those whose paths make the job run.
 blame() { # BATCH
-  local batch="$1" head list run id url tier jobs job n c own reach known key
+  local batch="$1" head list run id url tier jobs job n c below own reach known key
   pr "$batch"
   head="$P_HEAD"
   fetch "refs/pull/$batch/head"
@@ -157,6 +159,11 @@ blame() { # BATCH
   gh run view "$id" --log-failed >"$SCRATCH/log" 2>/dev/null || : >"$SCRATCH/log"
   while read -r n c; do
     files_of "$c" >"$SCRATCH/files.$n"
+    # In a stack, what a member adds to the one below it.
+    while read -r _ below; do
+      [ "$below" != "$c" ] || break
+      ! git merge-base --is-ancestor "$below" "$c" || git diff --name-only --no-renames "$below" "$c" >"$SCRATCH/files.$n"
+    done <<<"$list"
     CI_TIER="$tier" bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$n" >"$SCRATCH/plan.$n" 2>/dev/null || : >"$SCRATCH/plan.$n"
   done <<<"$list"
   while IFS= read -r job; do
@@ -192,7 +199,7 @@ names_own() { # FILES: one of $SCRATCH/named is a file of them, or the package o
 # then merged.
 MN=() MC=() MT=() MB=()
 validate() { # N@COMMIT...
-  local a n c i bad=0 refs=() kinds="" k ci="" other="" branches=" main "
+  local a n c i on bad=0 refs=() k ci="" other=""
   for a in "$@"; do refs+=("refs/pull/${a%%@*}/head"); done
   fetch "${refs[@]}"
   say() { echo "rollup: $*" >&2; bad=1; }
@@ -200,12 +207,17 @@ validate() { # N@COMMIT...
     n="${a%%@*}" c="${a#*@}"
     [[ " ${MN[*]-} " != *" $n "* ]] || { say "#$n is named twice"; continue; }
     pr "$n"
+    on=""
+    for i in "${!MN[@]}"; do [ "${MB[$i]}" != "$P_BASE" ] || on="$i"; done
     if [ "$P_STATE" != OPEN ]; then say "#$n is $P_STATE"
     elif [ "$P_DRAFT" = true ]; then say "#$n is a draft"
     elif [ "$P_HEAD" != "$c" ]; then say "#$n's head is $P_HEAD, not the $c given for it"
-    elif [[ "$branches" != *" $P_BASE "* ]]; then say "#$n stands on $P_BASE, not on main: name that branch's pull request before it"
+    elif [ "$P_BASE" != main ] && [ -z "$on" ]; then say "#$n stands on $P_BASE, not on main: name that branch's pull request before it"
     elif ! git cat-file -e "$P_HEAD^{commit}" 2>/dev/null; then say "#$n's commit ${P_HEAD:0:8} could not be fetched"
     elif git merge-base --is-ancestor "$P_HEAD" "$MAIN"; then say "#$n is on main already"
+    # What the lower one took back would come in again with the one above it.
+    elif [ "$P_BASE" != main ] && ! git merge-base --is-ancestor "${MC[$on]}" "$P_HEAD"; then
+      say "#$n stands on #${MN[$on]} and does not hold its ${MC[$on]:0:8}: #${MN[$on]} was changed since. Bring #$n up to it, and have that read"
     # Its title is a commit's message here too, where [skip ci] starts no Gate.
     elif ! bash "$REPO_ROOT/scripts/check-pr-title.sh" "$P_TITLE" >/dev/null; then bad=1
     else
@@ -215,7 +227,6 @@ validate() { # N@COMMIT...
       files_of "$P_HEAD" >"$SCRATCH/f"
       k="$(bash "$REPO_ROOT/scripts/ci-paths.sh" --classify "$SCRATCH/f")" || die "scripts/ci-paths.sh --classify failed"
       if grep -q '^ci ' <<<"$k"; then ci+=" #$n"; else other+=" #$n"; fi
-      branches+="$P_BRANCH "
       MN+=("$n") MC+=("$P_HEAD") MT+=("$P_TITLE") MB+=("$P_BRANCH")
     fi
   done
@@ -310,7 +321,7 @@ cancel_gates() {
 }
 
 # GitHub marks a pull request merged once its head is on its base branch,
-# within moments. One that stands on another branch it leaves open.
+# within moments. One that stands on another member's branch it leaves open.
 settle() {
   local i try left=0
   for i in "${!MN[@]}"; do

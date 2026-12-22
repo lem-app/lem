@@ -145,6 +145,29 @@ check "rollup: changes to CI alone are one batch" eval 'RU_MARKS=4 ru "$(ru_at 4
 ru_world
 check "rollup: a stacked one goes in after its base; left open by GitHub, it is closed" eval '
   RU_MARKS=2 ru "$(ru_at 2)" "$(ru_at 5)" && ru_says "#5 is on main and GitHub had left it open: closed" && [ "$(cat "$RU/closed")" = 5 ]'
+# A stack of three, each member read at its own commit.
+ru_stack() { ru_world; ru_pr 8 stacked top docs/top.md top; }
+ru_stacked() {
+  local g="/usr/bin/git -C $RU/origin.git"
+  RU_MARKS=2 ru "$(ru_at 2)" "$(ru_at 5)" "$(ru_at 8)" && ru_says "#90 carries #2, #5, #8" && [ "$(paste -sd' ' "$RU/closed")" = "5 8" ] &&
+    [ "$($g log --first-parent --format=%s -3 refs/pull/90/head | cut -d: -f1 | paste -sd' ')" = "Merge #8 Merge #5 Merge #2" ] &&
+    [ "$($g rev-parse "refs/pull/90/head^{tree}")" = "$($g rev-parse "refs/pull/8/head^{tree}")" ]
+}
+ru_stack
+check "rollup: a stack goes in member by member, as its top has it, and those GitHub leaves open are closed" ru_stacked
+ru_stack
+check "rollup: a stack not named from the bottom up is refused" ru_no "#8 stands on stacked, not on main" "$(ru_at 2)" "$(ru_at 8)" "$(ru_at 5)"
+ru_stack
+check "rollup: ... and one with a member left out" ru_no "#8 stands on stacked, not on main" "$(ru_at 2)" "$(ru_at 8)"
+# The lower one is pushed again, read again, and given at its new commit.
+ru_lower() { # how it changes
+  (cd "$RU/work" && rg checkout -q -B engine "$1" && echo again >docs/again.md && rg add -A && rg commit -q -m again && rg push -q origin +HEAD:refs/heads/engine +HEAD:refs/pull/2/head && rg rev-parse HEAD >"$RU/x2"; rg checkout -q main)
+  ru_set 2 ".headRefOid = \"$(cat "$RU/x2")\""
+}
+ru_stack; ru_lower engine
+check "rollup: a member that lacks what the one below it was given since is refused" ru_no "#5 stands on #2 and does not hold its" "$(ru_at 2)" "$(ru_at 5)" "$(ru_at 8)"
+ru_stack; ru_lower main
+check "rollup: ... and one that would bring back what the one below took out" ru_no "#5 stands on #2 and does not hold its" "$(ru_at 2)" "$(ru_at 5)" "$(ru_at 8)"
 
 ru_world
 ru_gates() { # id, commit, event, status, [branch]: a Gate run
@@ -241,6 +264,14 @@ ru_red() { # job, a line of its log
 check "rollup --blame: a failing package is the member's that changed it" eval 'ru_red "go-full / go" "FAIL\tgithub.com/x/y/internal/engine\t4.1s" && ru_says "go-full / go: likely #2 (the failure names its files)"'
 check "rollup --blame: else those whose paths make the job run, and no other" eval 'ru_red "bundle / bundle (part 1)" "it broke" && ru_says "bundle / bundle (part 1): of #2 (whose paths make it run)" && ru_red dashboard "it broke" && ru_says "dashboard: of #2 #6 (whose paths make it run)"'
 check "rollup --blame: a job every change runs is not to be told apart" eval 'ru_red "license-headers" "it broke" && ru_says "license-headers: cannot tell whose"'
+ru_red_stack() {
+  ru_stack; RU_RED=1 ru "$(ru_at 2)" "$(ru_at 5)" "$(ru_at 8)"
+  jq -n '[{databaseId: 7, headBranch: "gh-readonly-queue/main/pr-90-x", headSha: "x", event: "merge_group", status: "completed", conclusion: "failure", url: "https://x/7"}]' >"$RU/runs"
+  jq -n '{jobs: [{name: "go-full / go", conclusion: "failure"}]}' >"$RU/jobs"
+  printf 'go-full / go\tstep\t2026-12-22T00:00:00Z FAIL\tgithub.com/x/y/internal/engine\t4.1s\n' >"$RU/log"
+  ru --blame 90 && ru_says "go-full / go: likely #2 #5 (the failure names its files)"
+}
+check "rollup --blame: in a stack a member answers for what it adds, not for those below" ru_red_stack
 check "rollup: a batch the queue put out says whose it is and fails" eval '
   ru_world; ! RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)" && ru_says "#90 has no finished Gate run"'
 ru_dropped() {
