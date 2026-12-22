@@ -19,13 +19,13 @@ if (asked !== 'auto' && asked !== 'dom' && asked !== 'webgl') throw new Error(`R
 export const RENDERER: Renderer = asked;
 // RT_TERM_ROWS=on: term.js's developers' switch on, so a terminal draws the row stream where
 // the engine offers it; the mirror then reads the rows' own text.
-export const ROWS = (process.env.RT_TERM_ROWS || process.env.E2E_TERM_ROWS || '') === 'on';
+const ROWS = (process.env.RT_TERM_ROWS || process.env.E2E_TERM_ROWS || '') === 'on';
 
 /** Runs in every frame of the context and acts only in a terminal frame. */
-export function termHook(renderer: Renderer = RENDERER, rows = ROWS): string {
+export function termHook(renderer: Renderer = RENDERER): string {
   return `(() => {
   if (location.pathname !== '/__bb/term') return;
-  if (${JSON.stringify(rows)}) {
+  if (${JSON.stringify(ROWS)}) {
     try { localStorage.setItem('lem.term.rows.v1', 'on'); } catch (e) {}
   }
   if (${JSON.stringify(renderer)} === 'dom') {
@@ -111,8 +111,11 @@ export function termHook(renderer: Renderer = RENDERER, rows = ROWS): string {
     term.onRender(soon);
     term.onScroll(soon);
     term.onResize(soon);
-    // The rows say nothing to xterm.js's events: their text is read a few times a second.
-    if (${JSON.stringify(rows)}) setInterval(soon, 100);
+    // The rows say nothing to xterm.js's events, and the page may turn them on by itself: wherever
+    // they are drawn, their text is read a few times a second.
+    setInterval(() => {
+      if (document.querySelector('.lem-rows') !== null) soon();
+    }, 100);
     draw();
   };
   let Base;
@@ -148,8 +151,8 @@ export function termHook(renderer: Renderer = RENDERER, rows = ROWS): string {
 })();`;
 }
 
-export async function hookContext(context: BrowserContext, renderer: Renderer = RENDERER, rows = ROWS): Promise<void> {
-  await context.addInitScript({ content: termHook(renderer, rows) });
+export async function hookContext(context: BrowserContext, renderer: Renderer = RENDERER): Promise<void> {
+  await context.addInitScript({ content: termHook(renderer) });
 }
 
 export interface TermStats {
