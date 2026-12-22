@@ -168,6 +168,10 @@ describe('with Lock off', () => {
     expect(await stop(c.lock.heed('mch_1', 'pass_required'))).toBe('unlock');
     expect(await c.lock.unlock(phone)).toBe('done');
     expect(c.lock.view.state).toBe('open');
+    // Once it is over a machine can still tell this browser from one that knows nothing of Lock.
+    expect(await page.change({ off: true }, phone, all)).toBe('done');
+    const over = b.here().page({ offered: false });
+    expect(await over.connection('mch_1', ask())).toBe('AA');
   });
 
   it('a refusal the control plane made up shows no card', async () => {
@@ -433,6 +437,19 @@ describe('the key a machine is held to', () => {
       expect(await stop(b.lock.machine('mch_1', liar.hostKey))).toBe('identity');
       b.cp.machines.set('mch_1', m);
     }
+  });
+
+  it('is not one that the control plane names beside another that signs, at first sight either', async () => {
+    const { b, cp } = await locked();
+    const [two, three, liar] = await Promise.all(
+      ['mch_2', 'mch_3', 'mch_3'].map((id) => LockedMachine.make(id)),
+    );
+    if (two === undefined || three === undefined || liar === undefined) throw new Error('no machines');
+    cp.machines.set('mch_2', two).set('mch_3', liar);
+    expect(await stop(b.lock.machine('mch_2', three.hostKey))).toBe('identity');
+    // It was added with its key, and another answers before it was ever heard.
+    await b.lock.added('mch_3', three.machineKey, 1);
+    expect(await stop(b.lock.machine('mch_3', three.hostKey))).toBe('identity');
   });
 
   it('holds for a machine offered as a share, or under another account', async () => {
@@ -1042,6 +1059,11 @@ describe('a lock nobody can open any more', () => {
     await b.lock.look(all);
     expect(b.lock.view.mayRetire).toBe(true);
     expect(where(b.lock, 'mch_2')).toBe('offline');
+    // With nobody there it is not known whether the other still has it.
+    b.lock.online([]);
+    await vi.waitFor(() => expect(b.lock.view.mayRetire).toBe(false));
+    await b.lock.look(all);
+    expect(b.lock.view.mayRetire).toBe(true);
     const pins = await b.store.machines('u_1');
     if (one !== undefined) one.unlocked = false;
     expect(await b.lock.turnOn(phone, 'Lem', all, (again) => again())).toHaveProperty('locked');
@@ -1064,6 +1086,17 @@ describe('a lock nobody can open any more', () => {
 });
 
 describe('two locks are never made where there is one', () => {
+  it('though a machine that never had it is off, and the one that has it does not answer', async () => {
+    const { b, cp } = await locked();
+    cp.machines.delete('mch_1');
+    cp.machines.set('mch_2', await LockedMachine.make('mch_2'));
+    const all = listed('mch_1', 'mch_2');
+    await b.lock.look(all);
+    await vi.waitFor(() => expect(where(b.lock, 'mch_2')).toBe('unlocked'));
+    expect(b.lock.view).toMatchObject({ state: 'open', mayRetire: false });
+    expect(await b.lock.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toBe('locked');
+  });
+
   it('though this browser knows an older one that is over', async () => {
     const { b, cp, m, all, phone } = await locked();
     expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
@@ -1489,6 +1522,7 @@ describe('unlocking', () => {
     expect(phone.touches).toBe(before);
     const once = cp.requests.length;
     expect(once).toBeGreaterThan(asked);
+    expect(page.view.awaits).toBe(false);
     now += 60;
     page.online(all);
     await new Promise((r) => setTimeout(r, 20));
@@ -1885,6 +1919,15 @@ describe('a machine nobody has asked on this visit', () => {
     expect(where(page, 'mch_1')).toBe('locked');
   });
 
+  it('was off when it was last heard, also after a reload', async () => {
+    const { b, all } = await locked('mch_1', 'mch_2').then((w) => (w.machines[1]?.unlock(), w));
+    await b.lock.look(all);
+    await vi.waitFor(() => expect(where(b.lock, 'mch_2')).toBe('unlocked'));
+    const page = b.page();
+    await vi.waitFor(() => expect(page.view.kept).toBe('known'));
+    expect(page.view.machines.get('mch_2')).toMatchObject({ stands: 'unlocked', off: true });
+  });
+
   it('is not off by the word of another key than it was added with', async () => {
     const { b, cp, all } = await locked();
     await b.lock.added('mch_2', (await LockedMachine.make('mch_2')).machineKey, 1);
@@ -2039,29 +2082,31 @@ describe('a machine that gets the lock late', () => {
     const m = await LockedMachine.make('mch_2');
     cp.machines.set('mch_2', m);
     await b.lock.look(listed('mch_1', 'mch_2'));
-    return { b, m };
+    return { b, cp, m };
   }
 
   it('and forgets half of it on the way is given it once more, and not for ever', async () => {
-    const { b, m } = await late(50);
-    const take = m.take.bind(m);
-    let [parts, lose] = [0, 1];
-    m.take = (t) => {
-      parts++;
-      if (t.first === undefined && lose > 0) {
-        lose--;
-        m.offered = null;
-      }
-      return take(t);
+    const { b, cp, m } = await late(50);
+    let parts = 0;
+    const forgets = (x: LockedMachine, times: number) => {
+      const take = x.take.bind(x);
+      x.take = (t) => {
+        parts++;
+        if (parts > 100) throw new Error('for ever');
+        if (t.first === undefined && times-- > 0) x.offered = null;
+        return take(t);
+      };
     };
+    forgets(m, 1);
     await b.lock.lockMachine('mch_2');
     expect(where(b.lock, 'mch_2')).toBe('locked');
     const whole = parts;
-    m.unlock();
-    m.unlocked = false;
-    now += 60;
-    [parts, lose] = [0, 1000];
-    await expect(b.lock.lockMachine('mch_2')).rejects.toThrow(LockStop);
+    const next = await LockedMachine.make('mch_3');
+    cp.machines.set('mch_3', next);
+    forgets(next, Infinity);
+    parts = 0;
+    expect(await stop(b.lock.lockMachine('mch_3'))).not.toBe('none');
+    expect(parts).toBeGreaterThan(1);
     expect(parts).toBeLessThanOrEqual(whole);
   }, 60_000);
 
