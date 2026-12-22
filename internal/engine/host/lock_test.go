@@ -854,24 +854,27 @@ func TestAGuestIsLookedAtAgain(t *testing.T) {
 			}
 		},
 	} {
-		r := newLockRig(t, harnessOpts{cp: sharingCP})
-		r.barrier()
-		r.turnOn()
-		r.share(protocol.RoleTerminalViewer, 2*time.Hour)
-		o := r.op("key-1", "share.grant", r.grantArgs("terminal.viewer", guestSub))
-		m, res := r.operate(o, r.opProof(r.browser, o))
-		if reply := r.opened(m, res); reply.State != "succeeded" {
-			t.Fatalf("%s: share.grant: %+v", what, reply)
-		}
-		g := r.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
-		r.clock.Advance(time.Minute)
-		r.barrier()
-		if got := r.sent(g.cid); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "closed:") }) {
-			t.Fatalf("%s: ended before it: %v", what, got)
-		}
-		end(r)
-		r.clock.Advance(time.Minute)
-		r.closedFor(g, "")
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			r := newLockRig(t, harnessOpts{cp: sharingCP})
+			r.barrier()
+			r.turnOn()
+			r.share(protocol.RoleTerminalViewer, 2*time.Hour)
+			o := r.op("key-1", "share.grant", r.grantArgs("terminal.viewer", guestSub))
+			m, res := r.operate(o, r.opProof(r.browser, o))
+			if reply := r.opened(m, res); reply.State != "succeeded" {
+				t.Fatalf("share.grant: %+v", reply)
+			}
+			g := r.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+			r.clock.Advance(time.Minute)
+			r.barrier()
+			if got := r.sent(g.cid); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "closed:") }) {
+				t.Fatalf("ended before it: %v", got)
+			}
+			end(r)
+			r.clock.Advance(time.Minute)
+			r.closedFor(g, "")
+		})
 	}
 }
 
