@@ -42,7 +42,7 @@ phases=(bootstrap lifecycle)
 # itself and uninstalls, so neither needs what the other left.
 declare -A PARTS=(
   [lifecycle]="lifecycle"
-  [upgrades]="legacy tmuxera rc prod"
+  [upgrades]="tmuxera rc prod"
 )
 SHIPPED=""
 case "${1:-}" in

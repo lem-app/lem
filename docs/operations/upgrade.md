@@ -125,16 +125,17 @@ it on the machine, outside a Lem terminal:
 curl -fsSL https://lem.gg/install.sh | sh
 ```
 
-Self-hosted: the same line you installed with. The machine stays enrolled. A machine on v0.1.3 or
-older is offline until then, so it needs another way in (SSH, a console). If the installer there says
-the control plane has not been upgraded to v0.1.4, upgrade lem-control: the engine is installed and
-connects by itself then.
+Self-hosted: the same line you installed with. The machine stays enrolled.
+
+The installer refuses a machine on v0.1.3 or older and leaves its installation as it was. Such a
+machine is offline, so it needs another way in (SSH, a console). Install v0.2.3 on it first
+(`--version v0.2.3` on the install line), then update from there.
 
 **The install ends the shells still open in Lem there.** Once the new engine passes its health
 check, the old terminal server (the `lem-tmux` service; on macOS the `gg.lem.tmux` job) is stopped
 and its files removed. If the health check fails, the old version comes back with its terminal
 server untouched. `lem update --rollback` to such a version needs tmux 3.2 or later installed, and
-is refused before anything changes without it. `lem update --rollback` to v0.1.3 or older is refused.
+is refused before anything changes without it.
 
 ## The monthly image bumps (pins.env)
 

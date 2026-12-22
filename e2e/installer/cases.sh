@@ -29,13 +29,6 @@
 #               and leaves its token nowhere; the bare line at a terminal
 #               shows a link and QR code there only; without one it stops
 #               with exit 3 and the command that finishes it
-#   legacy      a machine installed by v0.1.3 (its engine unit still
-#               lem-agent.service): its lem update refuses this
-#               tree's release and changes nothing; install.sh of this
-#               tree's release moves it to lem-engine.service, keeping the
-#               enrollment and the device key, and retires its terminal
-#               server; no rollback to it; uninstall (removes the pre-v0.1.4
-#               names; delete after v0.2)
 #   tmuxera     a machine installed by v0.1.11, the last release that kept
 #               its terminals in tmux (built from its own source): its lem
 #               update refuses this tree's release (lem-release v3) and
@@ -1022,95 +1015,6 @@ case_onecommand() {
   rm -f /var/tmp/lemt-browser /var/tmp/lemt-link
 }
 
-# ==== legacy: from v0.1.3, the engine still called the agent ======================================
-# Removes the pre-v0.1.4 names; delete after v0.2.
-case_legacy() {
-echo "==> legacy: a machine installed by v0.1.3 (lem-agent.service), upgraded by install.sh"
-local L="$REL/legacy-0.0.3"
-if [ ! -d "$L" ]; then
-  bad "legacy: no legacy release in $REL (make-releases.sh got no LEGACY_SRC)"
-  return
-fi
-# A login session that stays open (lifecycle stopped its own), so that the
-# user manager and the terminal server run between the commands below.
-systemd-run --quiet --unit="lemt-session-legacy" su -l "$U" -c 'exec sleep infinity'
-for _ in $(seq 1 100); do [ -S "$RUN/systemd/private" ] && break; sleep 0.2; done
-as_user lem-installer-fixture enroll || { bad "legacy: the enrollment fixture"; dump; }
-local home0 sd="$H/.local/state/lem"
-home0="$(home_list)"
-if as_user env LEM_DOWNLOAD_URL="$URL/legacy-0.0.3" sh "$L/install.sh"; then
-  ok "legacy: v0.1.3's install.sh installed it (as 0.0.3)"
-else
-  bad "legacy: v0.1.3's install.sh installed it"
-  dump 30
-fi
-check "legacy: lem-agent.service active, running $LIB/0.0.3/lem" bash -c \
-  "test \"\$(su -l $U -c 'systemctl --user show lem-agent.service -p ActiveState --value' </dev/null)\" = active &&
-   grep -qx 'ExecStart=\"$LIB/current/lem\" agent run' $UNITS/lem-agent.service"
-local SOCK="$RUN/lem-tmux/tmux.sock" lshell keys0 state0
-su -l "$U" -c "tmux -S $SOCK new-session -d -s lemtl 'sleep 1000000'" </dev/null
-lshell="$(su -l "$U" -c "tmux -S $SOCK display-message -p -t lemtl '#{pane_pid}'" </dev/null)"
-check "legacy: a shell in Lem's terminal server" test "${lshell:-0}" -gt 0
-keys0="$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)"
-state0="$(tree_sum)"
-local apid
-apid="$(show lem-agent.service MainPID)"
-
-# v0.1.3's own lem update against this tree's release: refused at the
-# manifest (grammar v2), before anything is changed.
-if as_user env LEM_DOWNLOAD_URL="$URL/v0.1.0" "$H/.local/bin/lem" update; then
-  bad "legacy: v0.1.3's lem update refuses this tree's release"
-  dump 20
-else
-  ok "legacy: v0.1.3's lem update refuses this tree's release"
-fi
-check "legacy: ... saying it is a newer manifest format, to be installed by hand" said "newer manifest format than this lem can read"
-check "legacy: ... and nothing changed: the installation, the engine's PID, the version" bash -c \
-  "test '$(tree_sum)' = '$state0' && test \"\$(su -l $U -c 'systemctl --user show lem-agent.service -p MainPID --value' </dev/null)\" = '$apid' && test \"\$(readlink $LIB/current)\" = 0.0.3"
-check "legacy: ... and its staging directory is gone" bash -c "! ls -d $LIB/.staging-* 2>/dev/null"
-
-# The supported way up: install.sh of the new release.
-if as_user env LEM_DOWNLOAD_URL="$URL/v0.1.0" sh "$REL/install.sh"; then
-  ok "legacy: install.sh of this tree's 0.1.0 over v0.1.3"
-else
-  bad "legacy: install.sh of this tree's 0.1.0 over v0.1.3"
-  dump 40
-fi
-check "legacy: ... says lem-agent.service is retired" said "called the agent before v0.1.4"
-check "legacy: ... and that the old terminal server is retired once the new engine is healthy, before it is" bash -c \
-  "n=\$(grep -nF 'which ends the shells still open in it' $OUT | head -n 1 | cut -d: -f1); r=\$(grep -nF 'Retiring lem-tmux.service' $OUT | head -n 1 | cut -d: -f1);
-   test -n \"\$n\" && test -n \"\$r\" && test \"\$n\" -lt \"\$r\""
-check "legacy: lem-agent.service is gone: not loaded, no unit file" bash -c \
-  "test \"\$(su -l $U -c 'systemctl --user show lem-agent.service -p LoadState --value' </dev/null)\" = not-found && test ! -e $UNITS/lem-agent.service"
-check "legacy: lem-engine.service active on 0.1.0, current 0.1.0, previous 0.0.3" bash -c \
-  "test \"\$(readlink $LIB/current)\" = 0.1.0 -a \"\$(readlink $LIB/previous)\" = 0.0.3" && check "legacy: ... running 0.1.0" engine_on 0.1.0
-check "legacy: exactly one engine process" test "$(pgrep -c -u "$UIDN" -f ' (agent|engine) run$')" = 1
-check "legacy: the enrollment and the device key are unchanged" test "$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)" = "$keys0"
-check "legacy: lem-tmux.service is retired: not loaded, no unit file, no tmux.conf, and its shell ended with it" bash -c \
-  "test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p LoadState --value' </dev/null)\" = not-found && test ! -e $UNITS/lem-tmux.service &&
-   test ! -e $H/.config/lem/tmux.conf && ! kill -0 $lshell 2>/dev/null"
-if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then ok "legacy: lem install of the same release again"; else bad "legacy: lem install of the same release again"; dump 20; fi
-check "legacy: ... says nothing of a terminal server this time" bash -c "! grep -qF 'lem-tmux.service' $OUT"
-check "legacy: install.json no longer names $UNITS/lem-agent.service (0.0.3's own template stays with it)" bash -c "! grep -qF '\"$UNITS/lem-agent.service\"' $LIB/install.json"
-check "legacy: the old marker name is not left" test ! -e "$LIB/agent-stopped-itself"
-
-# Not a rollback target: its units carry the old names.
-local s1
-s1="$(tree_sum)"
-if as_user "$H/.local/bin/lem" update --rollback; then bad "legacy: --rollback to 0.0.3 is refused"; dump 20; else ok "legacy: --rollback to 0.0.3 is refused"; fi
-check "legacy: ... saying why, and nothing changed" bash -c "grep -q 'before v0.1.4' $OUT && test '$(tree_sum)' = '$s1'"
-
-if as_user "$LIB/0.1.0/lem" uninstall --yes; then ok "legacy: lem uninstall --yes"; else bad "legacy: lem uninstall"; dump 30; fi
-check "legacy: no Lem unit is left in the user manager" bash -c \
-  "for u in lem-engine.service lem-agent.service lem-tmux.service; do test \"\$(su -l $U -c \"systemctl --user show \$u -p LoadState --value\" </dev/null)\" = not-found || exit 1; done"
-check "legacy: no lem process is left" bash -c "! pgrep -u $UIDN -f '$LIB|lem-tmux/tmux.sock' >/dev/null"
-local left
-left="$(comm -13 <(echo "$home0") <(home_list) | grep -v '^\.local/state/lem/' || true)"
-check "legacy: nothing of Lem is left in HOME (only the engine's state)" test -z "$left"
-[ -z "$left" ] || note "left: $(tr '\n' ' ' <<<"$left")"
-systemctl stop lemt-session-legacy >/dev/null 2>&1 || true
-}
-
 # ==== tmuxera: from v0.1.11, the last release that kept its terminals in tmux =====================
 case_tmuxera() {
 echo "==> tmuxera: a machine installed by v0.1.11 (lem-tmux.service), its own updater, then install.sh"
@@ -1362,7 +1266,6 @@ for s in "${sections[@]}"; do
     bootstrap) case_bootstrap ;;
     shipped) case_shipped ;;
     lifecycle) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the lifecycle cases need systemd"; continue; }; case_lifecycle ;;
-    legacy) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the legacy cases need systemd"; continue; }; case_legacy ;;
     tmuxera) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the tmuxera cases need systemd"; continue; }; case_tmuxera ;;
     rc) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the rc cases need systemd"; continue; }; case_rc ;;
     prod) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the prod cases need systemd"; continue; }; case_prod ;;

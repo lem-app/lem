@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -75,7 +74,7 @@ func TestRealMinisignVectors(t *testing.T) {
 			t.Errorf("%s: parsed %+v", c.sig, r.Manifest)
 		}
 	}
-	// So a v0.1.4 lem never installs a version whose units carry the old names.
+	// So lem never installs a version whose units carry names it does not place.
 	if _, err := release.Verify(a, read(t, "v1-manifest.txt"), read(t, "v1-ok.minisig")); !errors.Is(err, release.ErrManifestOld) {
 		t.Errorf("v1 release: got %v, want ErrManifestOld", err)
 	}
@@ -102,14 +101,13 @@ func TestRealMinisignVectors(t *testing.T) {
 	}
 }
 
-// Stored manifests of versions installed before v0.1.4 are read for their format
-// lines (delete after v0.2), and those of versions from before v3 for a rollback to them.
-func TestManifestGrammarV1AndV2StillParse(t *testing.T) {
-	for _, g := range []int{1, 2} {
-		m, err := release.ParseManifest([]byte(strings.Replace(goodManifest, "lem-release v3", fmt.Sprintf("lem-release v%d", g), 1)))
-		if err != nil || m.Grammar != g || m.Version.String() != "0.1.0" {
-			t.Fatalf("v%d: %+v, %v", g, m, err)
-		}
+// Stored manifests of versions from before v3 are read for a rollback to them; those of v1 are not.
+func TestManifestGrammarV2StillParses(t *testing.T) {
+	if m, err := release.ParseManifest([]byte(strings.Replace(goodManifest, "lem-release v3", "lem-release v2", 1))); err != nil || m.Grammar != 2 || m.Version.String() != "0.1.0" {
+		t.Fatalf("v2: %+v, %v", m, err)
+	}
+	if _, err := release.ParseManifest([]byte(strings.Replace(goodManifest, "lem-release v3", "lem-release v1", 1))); !errors.Is(err, release.ErrManifestOld) {
+		t.Fatalf("v1: %v", err)
 	}
 	if m, err := release.ParseManifest([]byte(goodManifest)); err != nil || m.Grammar != release.ManifestGrammar || release.ManifestGrammar != 3 {
 		t.Fatalf("v3: %+v, %v", m, err)
