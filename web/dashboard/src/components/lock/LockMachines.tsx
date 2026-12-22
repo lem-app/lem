@@ -20,13 +20,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { since } from '@/lib/utils';
-import { LockStop, STANDING_TEXT, type LockView, type MachineView } from '@/lock/keeper';
-import { FAILED } from './attempt';
+import { STANDING_TEXT, type LockView, type MachineView } from '@/lock/keeper';
+import { failure } from './attempt';
 import { useListed, useLockRows } from './MachineNames';
 import type { LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
-
-const said = (e: unknown): string => (e instanceof LockStop ? e.message : FAILED);
 
 type Act = 'lock' | 'verify' | 'unlock' | 'forget';
 const LABEL: Record<Act, string> = { lock: 'Lock', verify: 'Verify', unlock: 'Unlock', forget: 'Forget' };
@@ -129,7 +127,7 @@ function Row({
     setBusy(true);
     setFailed(null);
     (act === 'lock' ? lock.lockMachine(row.id) : lock.forget(row.id))
-      .catch((e: unknown) => setFailed(said(e)))
+      .catch((e: unknown) => setFailed(failure(e)))
       .finally(() => setBusy(false));
   };
   return (
@@ -194,7 +192,7 @@ function VerifyDialog({ row, close }: { row: LockRow; close: () => void }) {
     try {
       why = (await lock.trust(row.id, code)) ? null : WRONG_CODE;
     } catch (x) {
-      why = said(x);
+      why = failure(x);
     }
     if (!live.current) return;
     if (why === null) return close();
