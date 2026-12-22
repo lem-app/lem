@@ -234,6 +234,40 @@ test('a clear that could not delete everything reports failure, and stays pendin
   await expect(told).toBeHidden();
 });
 
+// A worker that takes long to start, or never ends its install, withholds the word that the
+// origin is cleared, and not the sign-out.
+for (const next of ['starting', 'installing'] as const) {
+  test(`sign-out completes while an app's next worker is ${next}, and says what is left`, async ({ page }) => {
+    await signIn(page);
+    await open(page, RES.a1);
+    const app = await contentFrame(page, RES.a1);
+    const hook = `sw-next-${next}`;
+    await setGlobalHooks([hook]);
+    try {
+      await app.evaluate(async (n) => {
+        const reg = await navigator.serviceWorker.getRegistration('/');
+        const starting = new Promise((resolve) => (new BroadcastChannel('rt-next').onmessage = resolve));
+        const installing = new Promise((resolve) => reg?.addEventListener('updatefound', resolve));
+        void reg?.update().catch(() => {});
+        await (n === 'starting' ? starting : installing);
+      }, next);
+      const logouts = (await cpState()).logouts.length;
+      await signOut(page);
+      await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+      expect((await cpState()).logouts.length, 'the session was not ended').toBeGreaterThan(logouts);
+      expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1'))).toBeNull();
+      const told = page.getByText('is still in this browser');
+      await expect(told, 'an origin not cleared was not told').toBeVisible({ timeout: 10_000 });
+      expect(await page.evaluate(() => localStorage.getItem('lem.clear-pending.v1'))).not.toBeNull();
+      if (next === 'installing') return;
+      await expect(told, 'no later try cleared the origin').toBeHidden({ timeout: 40_000 });
+      expect(await page.evaluate(() => localStorage.getItem('lem.clear-pending.v1'))).toBeNull();
+    } finally {
+      await setGlobalHooks([]);
+    }
+  });
+}
+
 // Retries wait while any tab has frames: the same user may be using an origin again.
 test('a signed-out page does not clear while another tab has frames open', async ({ page, context }) => {
   await signIn(page);

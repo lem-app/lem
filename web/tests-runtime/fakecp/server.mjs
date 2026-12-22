@@ -191,11 +191,14 @@ const ownTab = () => globalHooks.has('own-tab');
 // late. Each edit must match label-sw.js exactly once, or the fake stops.
 const LATE_CLAIM_MS = 5000;
 // `sw-next-installing` and `sw-next-waiting` serve a new version of the worker that stays in that
-// state, where the real one passes through both at once.
+// state, where the real one passes through both at once; `sw-next-starting` one that says on a
+// channel that it has begun to read the cookies, and does nothing else for 8 s, still starting.
 const SW_NEXT = {
     'sw-next-installing': "self.addEventListener('install', (event) => event.waitUntil(new Promise(() => {})));",
     'sw-next-waiting': '',
+    'sw-next-starting': "self.addEventListener('install', () => self.skipWaiting());",
 };
+const SW_STARTING = "\nnew BroadcastChannel('rt-next').postMessage('starting');\nfor (const until = Date.now() + 8000; Date.now() < until;);\n";
 const swNext = () => Object.keys(SW_NEXT).find((h) => globalHooks.has(h));
 function workerAsHooked(body) {
     const next = swNext();
@@ -203,6 +206,11 @@ function workerAsHooked(body) {
         const install = "self.addEventListener('install', () => self.skipWaiting());";
         if (body.split(install).length !== 2) throw new Error(`${next}: the install handler is not in label-sw.js once`);
         body = body.replace(install, () => SW_NEXT[next]);
+        if (next === 'sw-next-starting') {
+            const read = 'const MAX_JAR_COOKIES = 500;\n';
+            if (body.split(read).length !== 2) throw new Error(`${next}: the line after the read of the jar is not in label-sw.js once`);
+            body = body.replace(read, () => read + SW_STARTING);
+        }
     }
     if (!globalHooks.has('sw-late-claim')) return body;
     const edits = [
