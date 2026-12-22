@@ -16,7 +16,11 @@ export interface DashboardConfig {
 export interface Provider {
   slug: string;
   name: string;
+  // The platform's own mark, sent only for that platform's issuer.
+  mark?: ProviderMark;
 }
+
+export type ProviderMark = 'google' | 'github';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const NAME_RE = /^[\x20-\x7e]{1,64}$/;
@@ -31,11 +35,14 @@ export function parseProviders(raw: string): Provider[] {
   if (!Array.isArray(v) || v.length === 0 || v.length > 16) throw new Error('lem-providers is invalid');
   return v.map((p: unknown) => {
     if (typeof p !== 'object' || p === null) throw new Error('lem-providers is invalid');
-    const { slug, name } = p as Record<string, unknown>;
-    if (Object.keys(p).length !== 2 || typeof slug !== 'string' || !SLUG_RE.test(slug))
+    const { slug, name, mark } = p as Record<string, unknown>;
+    const keys = Object.keys(p).length;
+    if (keys !== (mark === undefined ? 2 : 3) || typeof slug !== 'string' || !SLUG_RE.test(slug))
       throw new Error('lem-providers is invalid');
     if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error('lem-providers is invalid');
-    return { slug, name };
+    if (mark === undefined) return { slug, name };
+    if (mark !== 'google' && mark !== 'github') throw new Error('lem-providers is invalid');
+    return { slug, name, mark };
   });
 }
 
