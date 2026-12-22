@@ -314,12 +314,18 @@ co_uncounted() {
   co_has a && co_is a 4 && [ "$(cat "$CD/a.runners")" = 4 ] && [ "$(grep -cx 'lem: going on uncounted, with as few cores as it can' "$CD/a.err")" = 1 ]
 }
 check "cores: where they cannot be counted a run goes on at its smallest, and says so" co_uncounted
+co_unlocked() { # the lock is not to be had in time
+  co_reset
+  co_run a "flock() { return 1; }; lem_cores_take go-test; $(co_got)"
+  co_has a && co_is a 4 && [ "$(grep -cx 'lem: going on uncounted, with as few cores as it can' "$CD/a.err")" = 1 ] && ! compgen -G "$CD/dir/part.*" >/dev/null
+}
+check "cores: ... so it does where the lock is not to be had in time" co_unlocked
 co_gone_place() { # its place in line removed under it
   co_full || return 1
   rm "$CD/dir"/part.*."${CO_PID[b]}".*
   co_has b && grep -q '^lem: topology: going on uncounted, with 2 cores: its place in line is gone' "$CD/b.err"
 }
-check "cores: ... so does one whose place in line is gone" co_gone_place
+check "cores: ... and so does one whose place in line is gone" co_gone_place
 co_nothing() { # one without a share gives no other part's back
   co_reset
   co_run a 'lem_cores_take lane; lem_cores_give ""'
@@ -415,6 +421,7 @@ co_plant "each of a hundred counting as if it were alone" cores.sh 's/ \* \${#wa
 co_plant "nobody waiting taken for a failure" cores.sh 's/^  mapfile -t waiting < <(\(.*\))$/  waiting="$(\1 | wc -l)"/' co_strict
 co_plant "those that hold given a turn too" cores.sh "s/ -ls '^waiting|' / -ls '' /" co_only
 co_plant "a count that fails unnoticed" cores.sh 's/LEM_CORES_GOT="\$least"; return 0/return 0/' co_uncounted
+co_plant "going on without the lock" cores.sh 's/^  flock --timeout 10 8 ||.*/  flock --timeout 10 8 || true/' co_unlocked
 co_plant "waiting for good" cores.sh 's/^    if \[ "\$waited" -ge "\$LEM_HOST_WAIT" \].*//' co_never
 co_plant "a CI runner counting too" build.sh 's/ && \[ "\${GITHUB_ACTIONS:-}" != true \] || return 1/ || return 1/' co_ci
 co_plant "less handed out than a gate asks" cores.sh 's/limit="\$LEM_CORES_ALL"/limit=112/' co_gate
