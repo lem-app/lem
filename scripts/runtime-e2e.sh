@@ -13,8 +13,10 @@
 # of its own: within a runner the specs stay serial, as they read their fakes'
 # logs and set hooks that hold for the whole fake. The subnets are given, not
 # drawn from Docker's address pools, so k topologies do not exhaust the pools
-# other harnesses use. A run killed outright leaves its projects:
-# scripts/e2e-clean.sh --mine.
+# other harnesses use. Each topology starts as the machine has room for it
+# (lib/build.sh, lem_host_enter) and is taken down as its runner ends, so that
+# a run holds no more of the machine than it is using. A run killed outright
+# leaves its projects to the next run of any harness.
 
 set -euo pipefail
 
@@ -56,24 +58,33 @@ compose_log_of() { if [ "$1" = 1 ]; then echo "$OUT/compose.log"; else echo "$OU
 rt() {
   local i="$1"
   shift
-  RT_NET="${NETS[$i]}" docker compose --file web/tests-runtime/compose.yaml --project-name "$(project_of "$i")" "$@"
+  # A topology's own subnet is known to its own process alone; what the others
+  # ask of it does not depend on it.
+  RT_NET="${NETS[$i]:-${NETS[1]}}" docker compose --file web/tests-runtime/compose.yaml --project-name "$(project_of "$i")" "$@"
 }
 
-started_up=0
-# The teardown waits for the background `up`s, or a topology finishing its
-# `up` after its teardown would be left running.
+STATE="$(mktemp -d)"
+# What a topology leaves is copied out, and the topology taken down.
+collect() { # TOPOLOGY RUNNER-EXIT-CODE
+  local i="$1" copied=0
+  rt "$i" --profile run logs --no-color fakecp fakehost >"$(compose_log_of "$i")" 2>&1
+  docker logs "$(runner_of "$i")" >"$STATE/$i.log" 2>&1
+  docker cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?
+  if [ "$2" = 0 ]; then lem_retried_record_ok "$copied" "$(results_of "$i")" "$STATE/$i.log" || : >"$STATE/failed"; fi
+  lem_teardown_project "$(project_of "$i")" || true
+  [ -z "${NETS[$i]:-}" ] || rm -f -- "$LEM_SUBNET_DIR/${NETS[$i]}"
+  : >"$STATE/$i.down"
+}
+# The topologies are stopped and waited for first, or one finishing its `up`
+# after its teardown would be left running.
 pids=()
 cleanup() {
-  local rc=$? i copied
+  local rc=$? i
   set +e
-  [ "${#pids[@]}" = 0 ] || wait "${pids[@]}" 2>/dev/null
-  if [ "$started_up" = 1 ]; then
-    for i in $TOPOS; do
-      rt "$i" --profile run logs --no-color fakecp fakehost >"$(compose_log_of "$i")" 2>&1
-      copied=0
-      docker cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?
-      if [ "$rc" = 0 ]; then lem_retried_record_ok "$copied" "$(results_of "$i")" <(docker logs "$(runner_of "$i")" 2>&1) || rc=1; fi
-    done
+  [ "${#pids[@]}" = 0 ] || { kill "${pids[@]}"; wait "${pids[@]}"; } 2>/dev/null
+  if [ "${#pids[@]}" != 0 ]; then
+    for i in $TOPOS; do [ -e "$STATE/$i.down" ] || collect "$i" none & done
+    wait
     # One list of retried tests for the run: the CI job summary reads it.
     for i in $TOPOS; do
       [ "$i" != 1 ] && [ -s "$OUT/playwright-$i/retried.txt" ] || continue
@@ -81,8 +92,8 @@ cleanup() {
       cat "$OUT/playwright-$i/retried.txt" >>"$OUT/playwright/retried.txt"
     done
   fi
-  for i in $TOPOS; do lem_teardown_project "$(project_of "$i")" & done
-  wait
+  [ "$rc" != 0 ] || [ ! -e "$STATE/failed" ] || rc=1
+  rm -rf -- "$STATE"
   lem_checkout_footprint
   exit "$rc"
 }
@@ -97,19 +108,20 @@ check_containment() {
   for id in $ids; do
     docker inspect --format '{{.Name}} {{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} {{range .Mounts}}{{.Type}} {{end}}' "$id" | {
       read -r name privileged mode ports mounts || true
-      case "$mode" in "$net" | none) ;; *) echo "containment: $name uses $mode" >&2; exit 1 ;; esac
+      case "$mode" in "$net" | none | container:*) ;; *) echo "containment: $name uses $mode" >&2; exit 1 ;; esac
       [ "$privileged" = "false" ] && [ "$ports" = "0" ] || { echo "containment: $name is privileged or publishes ports" >&2; exit 1; }
       for m in $mounts; do [ "$m" = "volume" ] || { echo "containment: $name has a $m mount" >&2; exit 1; }; done
-    }
+    } || return 1
   done
 }
 
 OUT="$(lem_fresh_out "$OUT" "$REPO_ROOT/web/tests-runtime/out")" || exit 1
 
-for i in $TOPOS; do
-  NETS[i]="$(lem_pick_subnet runtime-e2e "${NETS[@]}")" ||
-    { echo "runtime-e2e: no /24 under 172.30.0.0/16 for topology $i of $RT_SPLIT. Runs killed outright leave their topologies holding theirs: run scripts/e2e-clean.sh --mine (and --stale) to free them, or lower RT_SPLIT" >&2; exit 1; }
-done
+pick_net() { # TOPOLOGY
+  NETS[$1]="$(lem_pick_subnet runtime-e2e "${NETS[@]}")" ||
+    { echo "runtime-e2e: no /24 under 172.30.0.0/16 for topology $1 of $RT_SPLIT. Runs killed outright leave their topologies holding theirs: run scripts/e2e-clean.sh --mine (and --stale) to free them, or lower RT_SPLIT" >&2; return 1; }
+}
+pick_net 1 || exit 1
 trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 
@@ -136,58 +148,65 @@ printf '%s\n' "$RT_IMAGES" | sed 's/^/==> image /'
 
 # Another build of this checkout moves the tags; abort rather than run code
 # this run did not build.
-check_images() {
-  local i
-  for i in $TOPOS; do
-    if ! lem_check_images "$RT_IMAGES" "$(project_of "$i")"; then
-      echo "runtime-e2e: ABORTING before $1: the images changed under this run (another build moved lem-rt-*:$RT_TAG?)" >&2
-      exit 1
-    fi
-  done
+check_images() { # TOPOLOGY BEFORE-WHAT
+  if ! lem_check_images "$RT_IMAGES" "$(project_of "$1")"; then
+    echo "runtime-e2e: ABORTING before $2: the images changed under this run (another build moved lem-rt-*:$RT_TAG?)" >&2
+    return 1
+  fi
 }
 
-say "starting $PROJECT (shard: $shard_i/$shard_n; runners: $RT_SPLIT; subnets: ${NETS[*]/%/.0/24})"
-[ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
-check_images up
-started_up=1
-for i in $TOPOS; do
-  rt "$i" up --detach --quiet-pull fakecp fakehost &
-  pids+=("$!")
-done
-up_failed=0
-for p in "${pids[@]}"; do wait "$p" || up_failed=1; done
-pids=()
-[ "$up_failed" = 0 ] || { echo "runtime-e2e: a topology did not start" >&2; exit 1; }
-for i in $TOPOS; do check_containment "$i"; done
-
-say "running the suite"
-check_images "the suite"
-# Detached, so each runner is checked against the image record before its
-# output is followed. Split k ways, a part may hold no test
-# (--pass-with-no-tests); the run fails below unless the runners ran one.
-for i in $TOPOS; do
-  part=()
+# One topology and its part of the suite, from its start to its teardown.
+# Fails if its runner was not seen through to its end.
+topology() { # TOPOLOGY PLAYWRIGHT-ARGS...
+  local i="$1" part=()
+  shift
+  # A command in the foreground, such as `up`, is finished first.
+  trap 'exit 143' TERM
+  lem_host_enter || return 1
+  # One that did not start fails the run: no more are started.
+  [ ! -e "$STATE/failed" ] || return 1
+  [ "$i" = 1 ] || pick_net "$i" || return 1
+  check_images "$i" up || return 1
+  rt "$i" up --detach --quiet-pull dns fakecp fakehost || { echo "runtime-e2e: topology $i did not start" >&2; return 1; }
+  lem_host_leave
+  check_containment "$i" || return 1
+  check_images "$i" "the suite" || return 1
+  # Split k ways, a part may hold no test (--pass-with-no-tests); the run
+  # fails below unless the runners ran one.
   if [ "$RT_SPLIT" = 1 ]; then
     [ "$shard_n" -gt 1 ] && part=("--shard=$shard_i/$shard_n")
   else
     part=("--shard=$((RT_SPLIT * (shard_i - 1) + i))/$((RT_SPLIT * shard_n))" --pass-with-no-tests)
   fi
+  # Detached, so the runner is checked against the image record before its
+  # output is followed.
   rt "$i" --profile run run --detach --no-deps --name "$(runner_of "$i")" playwright \
-    pnpm exec playwright test "${pw[@]}" "${part[@]}" "$@" >/dev/null
-done
-check_images "the suite (its runners)"
-for i in $TOPOS; do
+    pnpm exec playwright test "${pw[@]}" "${part[@]}" "$@" >/dev/null || return 1
+  check_images "$i" "the suite (its runner)" || return 1
   if [ "$i" = 1 ]; then
     docker logs --follow "$(runner_of 1)" 2>&1 &
   else
     docker logs --follow "$(runner_of "$i")" 2>&1 | sed -u "s/^/[$i] /" &
   fi
+  docker wait "$(runner_of "$i")" >"$STATE/$i.code" &
+  wait "$!" || return 1
+  wait
+  collect "$i" "$(cat "$STATE/$i.code")"
+}
+
+say "starting $PROJECT (shard: $shard_i/$shard_n; runners: $RT_SPLIT)"
+[ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
+for i in $TOPOS; do
+  { topology "$i" "$@" || { : >"$STATE/failed"; exit 1; }; } &
+  pids+=("$!")
 done
-wait || true
+lost=0
+for p in "${pids[@]}"; do wait "$p" || lost=1; done
+[ "$lost" = 0 ] || { echo "runtime-e2e: a topology did not start, or its runner was lost" >&2; exit 1; }
 codes=()
-for i in $TOPOS; do codes+=("$(docker wait "$(runner_of "$i")")"); done
+for i in $TOPOS; do codes+=("$(cat "$STATE/$i.code")"); done
 [ "$RT_SPLIT" = 1 ] && exit "${codes[0]}"
-ran="$(for i in $TOPOS; do docker logs "$(runner_of "$i")" 2>&1; done |
+ran="$(for i in $TOPOS; do cat "$STATE/$i.log"; done |
   sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' | awk '{ n += $1 } END { print n + 0 }')"
 say "tests run by the $RT_SPLIT runners: $ran"
 if [ "$ran" = 0 ]; then
