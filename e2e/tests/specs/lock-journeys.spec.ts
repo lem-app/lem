@@ -770,9 +770,15 @@ test.describe('the passkeys', () => {
     await openFromMachine(other.page, t);
     await expect(unlockCard(other.page)).toBeVisible({ timeout: 60_000 });
     await expect(tab(other.page, t)).not.toHaveAttribute('data-status', 'open');
+    // Nor does the sign-in alone bring the tab back: it has lost its own leave.
+    await own.goto(`${(await originOf(other.page, t)).replace(/^https:\/\/[ar]/, 'https://t')}/`);
+    await expect(unlockButton(own)).toBeVisible({ timeout: 45_000 });
     a.letNobodyIn();
-    await unlock(other);
+    const touches = other.device.signed;
+    await unlockButton(own).click();
+    await live(own);
     await open(other.page, t);
+    await expect.poll(() => other.device.signed - touches, { message: 'one touch for the tab and the pane' }).toBe(1);
   });
 });
 
