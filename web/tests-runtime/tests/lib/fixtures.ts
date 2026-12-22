@@ -6,13 +6,15 @@
 // serves only logs it, where a development build throws.
 
 import { test as base, expect, type BrowserContext } from '@playwright/test';
-import { RENDERER, hookContext, type Renderer } from './term-hook.ts';
+import { RENDERER, ROWS, hookContext, type Renderer } from './term-hook.ts';
 
 export const NOT_SETTLED = 'NotSettled';
 
-// A spec of one renderer's paths sets termRenderer with test.use.
-export const test = base.extend<{ termRenderer: Renderer; settled: (c: BrowserContext) => void }>({
+// A spec of one renderer's paths sets termRenderer with test.use, and termRows to have the row
+// stream drawn.
+export const test = base.extend<{ termRenderer: Renderer; termRows: boolean; settled: (c: BrowserContext) => void }>({
   termRenderer: [RENDERER, { option: true }],
+  termRows: [ROWS, { option: true }],
   settled: [
     async ({ browser }, use) => {
       const seen: string[] = [];
@@ -35,8 +37,8 @@ export const test = base.extend<{ termRenderer: Renderer; settled: (c: BrowserCo
     },
     { auto: true },
   ],
-  context: async ({ context, termRenderer, settled }, use) => {
-    await hookContext(context, termRenderer);
+  context: async ({ context, termRenderer, termRows, settled }, use) => {
+    await hookContext(context, termRenderer, termRows);
     settled(context);
     await use(context);
   },

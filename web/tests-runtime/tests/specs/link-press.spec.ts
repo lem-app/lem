@@ -16,11 +16,6 @@ const ADDRESS = 'https://evil.test/landing';
 const PROGRAM = `\x1b[?1049h\x1b[2J\x1b[H\x1b[?1002h\x1b[?1006h${ADDRESS}\r\n\x1b]8;;${ADDRESS}?named\x07a named link\x1b]8;;\x07\r\nsrc/app.ts:42\r\nplain text`;
 
 async function program(page: Page, rows: boolean): Promise<Frame> {
-  if (rows) {
-    await page.context().addInitScript(() => {
-      if (location.pathname === '/__bb/term') localStorage.setItem('lem.term.rows.v1', 'on');
-    });
-  }
   const f = await shell(page);
   await hostPrint(RES.termA, PROGRAM);
   await expect.poll(async () => (await shown(f)).lines.join('\n')).toContain('plain text');
@@ -75,6 +70,8 @@ async function sent(page: Page, f: Frame, t0: number): Promise<string> {
 
 for (const rows of ROWS_ON ? [true] : [false, true]) {
   test.describe(rows ? 'drawn from rows' : 'drawn by xterm.js', () => {
+    test.use({ termRows: rows });
+
     test('a Ctrl+click on a link opens it once, and the program is sent nothing', async ({ page }) => {
       const f = await program(page, rows);
       for (const [text, address] of [['https://', ADDRESS], ['a named link', `${ADDRESS}?named`]] as const) {
