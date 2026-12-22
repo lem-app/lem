@@ -481,7 +481,7 @@ export class EnrolFlow {
     try {
       await this.lock.added(claim.machine_id, p.hello.machine.pub, claim.key_version);
     } catch (e) {
-      if (e instanceof LockStop && e.what !== 'key') this.end({ s: 'failed', text: e.message });
+      if (e instanceof LockStop && e.what !== 'identity') this.end({ s: 'failed', text: e.message });
       else this.end({ s: 'bad' });
       return;
     }

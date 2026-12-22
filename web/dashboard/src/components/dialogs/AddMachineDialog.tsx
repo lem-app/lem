@@ -21,7 +21,8 @@ import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
-import { untold, wordOf } from '@/components/lock/standing';
+import { untold } from '@/components/lock/standing';
+import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
 
 const noop = () => () => {};
@@ -234,8 +235,8 @@ export function NewLocked({ machineId }: { machineId: string }) {
   const view = useLock();
   const [slow, setSlow] = useState(false);
   const on = view.state !== 'off' && !untold(view);
-  const word = wordOf(view.machines.get(machineId));
-  const answered = word !== 'Offline';
+  const stands = view.machines.get(machineId)?.stands ?? 'offline';
+  const answered = stands !== 'offline';
   useEffect(() => {
     if (!on || answered) return;
     // It has yet to start and connect: one question now would find nobody, and no other would follow.
@@ -252,7 +253,7 @@ export function NewLocked({ machineId }: { machineId: string }) {
   if (!on) return null;
   return (
     <p role="status" data-testid="new-locked" className="text-sm text-muted-foreground">
-      {answered || slow ? word : NEW_TEXT}
+      {answered || slow ? STANDING_TEXT[stands] : NEW_TEXT}
     </p>
   );
 }

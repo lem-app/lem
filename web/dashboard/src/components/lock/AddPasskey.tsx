@@ -21,7 +21,7 @@ import { same } from '@/lock/codec';
 import { passkeys } from '@/lock/keeper';
 import { createdPasskey } from '@/lock/passkey';
 import type { Passkey } from '@/lock/statements';
-import { OUTCOME_TEXT, useAttempt } from './attempt';
+import { failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { passkeyName } from './passkey-name';
 
@@ -86,7 +86,7 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
         const n = lock.view.passkeys.filter((p) => p.state === 'in').length;
         show(n >= MOST ? { s: 'stopped', why: ADD_TEXT.full } : { s: 'ready' });
       },
-      () => show({ s: 'stopped', why: OUTCOME_TEXT['no-machine'] }),
+      (e: unknown) => show({ s: 'stopped', why: failure(e) }),
     );
     return () => {
       live = false;

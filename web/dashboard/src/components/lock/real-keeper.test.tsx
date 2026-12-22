@@ -123,7 +123,7 @@ it('a control plane that answers for an absent machine under a key of its own hi
   cp.machines.set('m_b', impostor);
   await act(async () => void (await lock.look(BOTH)));
   await act(async () => void lock.taken('m_b').catch(() => {}));
-  await waitFor(() => expect(lock.view.machines.get('m_b')?.stands).toBe('key'));
+  await waitFor(() => expect(lock.view.machines.get('m_b')?.stands).toBe('offline'));
   expect(screen.getByRole('heading', { name: 'Not removed everywhere yet' })).toBeTruthy();
   expect(names('May still open')).toEqual(['beta']);
   await act(async () => button('Done').click());

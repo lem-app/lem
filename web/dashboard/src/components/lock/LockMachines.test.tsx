@@ -34,39 +34,39 @@ const more = async (name: string) => {
 
 describe('machines and Lock', () => {
   it('with Lock off there is nothing', async () => {
-    await draw({ m_a: at('never') }, { state: 'off' });
+    await draw({ m_a: at('unlocked', { off: true }) }, { state: 'off' });
     expect(screen.queryByRole('list')).toBeNull();
   });
 
   it('a row is a name, one of three words, and Lock where the machine has none', async () => {
-    await draw({ m_a: at('locked'), m_b: at('never') });
+    await draw({ m_a: at('locked'), m_b: at('unlocked', { off: true }) });
     expect(row('alpha').textContent).toBe('alphaLocked');
     expect(row('beta').textContent).toBe('betaNot lockedLock');
   });
 
   it('a machine that does not answer is Offline, whatever it said before, and offers nothing', async () => {
-    await draw({ m_a: at('locked', false), m_b: at('never', false) });
+    await draw({ m_a: at('offline'), m_b: at('offline', { off: true }) });
     expect(row('alpha').textContent).toBe('alphaOffline');
     expect(row('beta').textContent).toBe('betaOffline');
     expect(screen.queryAllByRole('button')).toHaveLength(0);
   });
 
   it('a browser that is not unlocked can lock nothing', async () => {
-    await draw({ m_b: at('never') }, { state: 'locked' });
+    await draw({ m_b: at('unlocked', { off: true }) }, { state: 'locked' });
     expect(screen.queryByRole('button', { name: 'Lock beta' })).toBeNull();
   });
 
   it('Verify is in the menu; Forget only for a machine that is off the list', async () => {
-    const lock = await draw({ m_a: at('locked'), m_gone: at('locked', false) });
+    const lock = await draw({ m_a: at('locked'), m_gone: at('offline') });
     expect(await more('alpha')).toEqual(['Verify']);
     cleanup();
-    await draw({ m_gone: at('locked', false) });
+    await draw({ m_gone: at('offline') });
     expect(await more('Not in your list (m_gone)')).toEqual(['Forget']);
     expect(count(lock, 'forget')).toBe(0);
   });
 
   it('Lock locks it; a refusal is said in the row', async () => {
-    const lock = await draw({ m_a: at('never') });
+    const lock = await draw({ m_a: at('unlocked', { off: true }) });
     lock.answer('lockMachine', async () => {
       throw new LockStop('silent');
     });

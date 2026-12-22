@@ -370,7 +370,7 @@ describe('EnrolFlow', () => {
     const lock = fakeLock();
     lock.forNew = () => LOCK;
     lock.answer('added', async () => {
-      throw new LockStop('key');
+      throw new LockStop('identity');
     });
     const h = await asked({ lock });
     await h.flow.add();

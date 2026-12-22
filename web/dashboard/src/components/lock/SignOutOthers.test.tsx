@@ -87,27 +87,26 @@ it('a machine that has not taken it is named, not called locked out', async () =
   await flush();
   expect(title()).toBe('Not taken by any machine yet');
   expect(names()).toEqual(['alpha', 'beta']);
-  act(() => lock.show({ pending: null, ...known({ m_a: at('locked'), m_b: at('behind') }) }));
+  act(() =>
+    lock.show({ pending: null, ...known({ m_a: at('locked'), m_b: at('locked', { behind: true }) }) }),
+  );
   expect(title()).toBe('Not everywhere yet');
   expect(names()).toEqual(['beta']);
   // Silent: its last word is from before.
-  act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked', false) })));
+  act(() => lock.show(known({ m_a: at('locked'), m_b: at('offline', { behind: true }) })));
   expect(title()).toBe('Not everywhere yet');
   act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked') })));
   expect(title()).toBe('Other browsers locked out');
 });
 
-it.each(['never', 'behind', 'other'] as const)(
-  'a machine that is %s: the others are not locked out of it',
-  async (stands) => {
-    const { lock } = await open('done');
-    await press('Sign out others');
-    await flush();
-    act(() => lock.show(known({ m_a: at('locked'), m_b: at(stands) })));
-    expect(title()).toBe('Not everywhere yet');
-    expect(names()).toEqual(['beta']);
-  },
-);
+it('a machine that is not locked: the others are not locked out of it', async () => {
+  const { lock } = await open('done');
+  await press('Sign out others');
+  await flush();
+  act(() => lock.show(known({ m_a: at('locked'), m_b: at('unlocked', { off: true }) })));
+  expect(title()).toBe('Not everywhere yet');
+  expect(names()).toEqual(['beta']);
+});
 
 it('what this browser keeps can no longer be read: nobody is called locked out', async () => {
   const { lock } = await open('done');

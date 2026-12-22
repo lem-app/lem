@@ -28,14 +28,15 @@ export function useLockRows(): LockRow[] {
   return useMemo(() => lockRows(view, listed), [view, listed]);
 }
 
-// Machines that have not shown that they took the last Change, so it may not hold there yet. One that is
-// not locked asks for no passkey, whatever is signed: orNotLocked names those too.
+// Machines where the last Change may not hold yet. One that is not locked asks for no passkey, whatever
+// is signed: orNotLocked names those too.
 export function useNotTaken(orNotLocked = false): string[] {
   const { machines, pending } = useLock();
-  const taken = (r: LockRow) =>
-    pending === null && r.word === 'Locked' && machines.get(r.id)?.stands === 'locked';
   return useLockRows()
-    .filter((r) => (r.off ? orNotLocked : !taken(r)))
+    .filter((r) => {
+      if (r.off || r.stands === 'unlocked') return orNotLocked;
+      return pending !== null || machines.get(r.id)?.behind === true;
+    })
     .map((r) => r.id);
 }
 

@@ -104,7 +104,7 @@ describe('the passkeys of the lock', () => {
 
   it('a machine left off the control plane list is named all the same', async () => {
     await draw({
-      ...known({ m_a: at('locked'), m_hidden: at('behind') }),
+      ...known({ m_a: at('locked'), m_hidden: at('locked', { behind: true }) }),
       passkeys: [key(1), key(2, { state: 'removed', acceptedBy: ['m_hidden'] })],
     });
     expect(names('Still opens')).toEqual(['Not in your list (hidden)']);
@@ -155,13 +155,15 @@ describe('removing one', () => {
     expect(names('May still open')).toEqual(['beta']);
   });
 
-  it.each(['behind', 'fork', 'other'] as const)(
-    'a machine that is %s may still take it: named, and not called removed',
+  it.each(['locked', 'offline'] as const)(
+    'a machine that is behind and %s may still take it: named, and not called removed',
     async (stands) => {
       const lock = await draw({ ...two, ...known({ m_a: at('locked'), m_b: at('locked') }) });
       await openRemove();
       await press('Remove passkey');
-      act(() => lock.show({ passkeys: [key(2)], ...known({ m_a: at('locked'), m_b: at(stands) }) }));
+      act(() =>
+        lock.show({ passkeys: [key(2)], ...known({ m_a: at('locked'), m_b: at(stands, { behind: true }) }) }),
+      );
       expect(screen.getByRole('heading', { name: 'Not removed everywhere yet' })).toBeTruthy();
       expect(names('May still open')).toEqual(['beta']);
       act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked') })));
