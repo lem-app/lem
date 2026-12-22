@@ -22,6 +22,7 @@ import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { closeMenus, menusSettled } from '@/components/ui/menu';
 import { cn } from '@/lib/utils';
+import { coarseNow } from '@/lib/viewport';
 import { canSplit, keyOf, parentOf, type Side } from '@/runtime/layout/ops';
 import { leaves } from '@/runtime/layout/model';
 import {
@@ -578,6 +579,13 @@ export function Tiling({
     });
     focusPicker();
   };
+  // The pane then selected has the keys, as it is drawn; not in pane mode, whose keys go on. On a
+  // touch screen they would raise the keyboard, which only a press in the frame may.
+  const closePane = (key: string) => {
+    if (workspace.closeLeaf(key) !== null || paneMode !== null || coarseNow()) return;
+    const next = workspace.snapshot.tiles?.selected ?? '';
+    if (next !== '') workspace.show(next);
+  };
   const addRefusal = (canFit: boolean): string | null =>
     keysHere.includes('') ? null : refusal !== null ? REFUSED[refusal] : canFit ? null : NO_ROOM;
   const actionsOf = (key: string, tab: Tab | null): PaneActions => {
@@ -602,7 +610,7 @@ export function Tiling({
         tab === null || (!multi && tiles.zoom === null)
           ? null
           : () => workspace.zoom(tiles.zoom === key ? null : key),
-      close: () => void workspace.closeLeaf(key),
+      close: () => closePane(key),
       even: !narrow && parentOf(model, key) !== null ? () => void workspace.evenSizes(key) : null,
       nudge,
       moveTo:
@@ -675,7 +683,7 @@ export function Tiling({
                 keyed={tab !== null && tab.id === keys}
                 tone={toneOf(t.key)}
                 on={shownTiles.length === 1 || t.key === tiles.selected}
-                over={t.key === over && dragNow === null}
+                over={t.key === over && dragNow !== 'move'}
                 paneStatus={t.key === chosen ? status : null}
                 tried={tab !== null && tab.id === tried}
                 shown={visible}

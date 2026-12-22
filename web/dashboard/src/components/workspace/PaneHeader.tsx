@@ -22,6 +22,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
@@ -80,6 +81,7 @@ import {
   useShownSignals,
 } from './TabSignals';
 import { captureMarks, startsGesture } from './tiling/drag';
+import { useUnseenPress } from './tiling/unseen-press';
 
 export type PaneTone = 'active' | 'dim' | 'plain' | 'selected';
 
@@ -589,11 +591,17 @@ export function PaneHeader({
   const opener = useRef<(() => void) | null>(null);
   const dim = tone === 'dim';
   const live = paneStatus === null;
+  const bar = useRef<HTMLSpanElement>(null);
+  const seen = on || over;
+  const unseen = useUnseenPress(seen, bar);
   const controls = {
-    className: cn('flex items-center gap-0.5', !on && !over && AT_REST),
+    className: cn('flex items-center gap-0.5', !seen && AT_REST),
     'data-no-drag': '',
+    onClickCapture: (e: ReactMouseEvent) => {
+      // The keyboard's click has no press.
+      if (unseen.current && e.detail !== 0) e.stopPropagation();
+    },
   };
-  const unseen = useRef(false);
   return (
     <div
       ref={ref}
@@ -689,16 +697,9 @@ export function PaneHeader({
           </span>
         ) : (
           <span
+            ref={bar}
             className="group/bar ml-auto flex shrink-0 items-center gap-0.5"
             data-testid="pane-controls"
-            // A tap where they are at rest makes this pane the one, which shows them before the tap's
-            // click comes: it is not for the control then under it.
-            onPointerDown={(e) => {
-              unseen.current = e.target === e.currentTarget;
-            }}
-            onClickCapture={(e) => {
-              if (unseen.current && e.detail !== 0) e.stopPropagation();
-            }}
           >
             <span {...controls}>
               {agent !== null && tab?.host != null && (
