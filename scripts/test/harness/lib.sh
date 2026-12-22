@@ -7,8 +7,8 @@
 REPO=/work/repo
 cd "$REPO"
 fails=0
-ok() { echo "ok   $1"; }
-bad() { echo "FAIL $1" >&2; fails=$((fails + 1)); }
+ok() { echo "ok   $1"; HT_ASKED=$((${HT_ASKED:-0} + 1)); }
+bad() { echo "FAIL $1" >&2; HT_ASKED=$((${HT_ASKED:-0} + 1)) fails=$((fails + 1)); }
 check() { # name, then a command that must succeed
   local name="$1"
   shift

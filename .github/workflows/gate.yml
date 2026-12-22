@@ -343,9 +343,10 @@ jobs:
           persist-credentials: false
       - name: Harness script tests (scripts/harness-test.sh)
         env:
-          # Half this job's limit, on a pull request alone: a slow runner must
-          # not put a queue out.
-          LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '300' || '' }}
+          # Well under this job's limit, on a pull request alone: a slow runner
+          # must not put a queue out. The slowest runners take a third more
+          # than most, so this is that much and a half over what they take.
+          LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '360' || '' }}
         run: ./scripts/harness-test.sh
 
   go-race-cp:
