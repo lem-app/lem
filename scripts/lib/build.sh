@@ -310,7 +310,7 @@ docker() {
   local -a args=("$@")
   case "${1:-} ${2:-}" in
     "run "* | "create "*)
-      args=("$1" ${LEM_CGROUP:+--cgroup-parent "$LEM_CGROUP"} --label "$LEM_RUN_LABEL=${LEM_OWNER-$LEM_RUN}" "${@:2}")
+      args=("$1" ${LEM_CGROUP:+--cgroup-parent "$LEM_CGROUP"} --label "$LEM_RUN_LABEL=${LEM_OWNER-$LEM_RUN}" --ulimit core=0 "${@:2}")
       # A network it names is one its run has up.
       case "$1 $* " in
         "create "* | *" --network none "* | *" --network=none "*) ;;

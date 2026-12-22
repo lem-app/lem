@@ -29,6 +29,7 @@ x-common: &common
   dns_search: ["."]
   security_opt: ["no-new-privileges:true"]
   cgroup_parent: "${LEM_CGROUP:-}"
+  ulimits: { core: 0 }
 
 services:
   certs:
@@ -36,12 +37,14 @@ services:
     image: lem-rt-certs:${RT_TAG:?}
     network_mode: none
     cgroup_parent: "${LEM_CGROUP:-}"
+    ulimits: { core: 0 }
     volumes: ["certs:/certs"]
 
   # At fakecp's address: each interface of its own slows the start of every
   # container on a machine that runs many topologies.
   dns:
     cgroup_parent: "${LEM_CGROUP:-}"
+    ulimits: { core: 0 }
     security_opt: ["no-new-privileges:true"]
     network_mode: service:fakecp
     build: { <<: *image, target: dns }
@@ -83,7 +86,6 @@ services:
     profiles: ["run"]
     init: true
     shm_size: 1gb
-    ulimits: { core: 0 }
     cpus: ${RT_CPUS:-0}
     environment:
       CI: ${CI:-}

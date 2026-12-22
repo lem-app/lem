@@ -7,6 +7,8 @@
 !web/tests-runtime/tests/playwright.config.ts
 !web/tests-runtime/tests/lib/retry-reporter.ts
 !e2e/compose.yaml
+!deploy/test/world.yaml
+!deploy/test/peers.yaml
 !e2e/tests/playwright.config.ts
 !e2e/tests/lib/retry-reporter.ts
 !e2e/tests/specs/
