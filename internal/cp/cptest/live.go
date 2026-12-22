@@ -4,7 +4,6 @@
 package cptest
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
@@ -51,7 +50,11 @@ type Socket struct {
 	pings      atomic.Int32
 	otherPongs atomic.Bool
 	version    atomic.Int32
+	registered chan struct{}
 }
+
+// The payload of the ping whose answer closes registered.
+const registeredPing = "registered"
 
 func (h *Harness) dial(path string, hdr http.Header, channel string, read bool) (*Socket, *http.Response, error) {
 	return h.dialHost(Host, path, hdr, channel, read)
@@ -72,7 +75,14 @@ func (h *Harness) dialHost(host, path string, hdr http.Header, channel string, r
 		return nil, resp, err
 	}
 	s := &Socket{t: h.T, ws: ws, channel: channel, in: make(chan any, 1024), paused: make(chan struct{}),
-		closed: make(chan struct{})}
+		closed: make(chan struct{}), registered: make(chan struct{})}
+	var once sync.Once
+	ws.SetPongHandler(func(data string) error {
+		if data == registeredPing {
+			once.Do(func() { close(s.registered) })
+		}
+		return nil
+	})
 	ws.SetPingHandler(func(data string) error {
 		s.pings.Add(1)
 		if s.frozen.Load() {
@@ -222,12 +232,9 @@ func (s *Socket) Drain() {
 
 func (s *Socket) Close() { _ = s.ws.Close() }
 
-// A page's answer with a device proof's members: the control plane carries them and checks
-// only their shape, so any bytes of the right lengths do.
-func Answer(cid string) *wire.BrowserConnectionAnswer {
-	return &wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: "v=0\r\n",
-		DK: protocol.EncodeBase64URL(bytes.Repeat([]byte{1}, 32)), DP: protocol.EncodeBase64URL(bytes.Repeat([]byte{2}, 64)),
-		RS: 0, RH: protocol.EncodeBase64URL(bytes.Repeat([]byte{3}, 32))}
+// A page's answer.
+func Answer(cid string) *wire.ConnectionAnswer {
+	return &wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: "v=0\r\n"}
 }
 
 func env() wire.Envelope { return wire.Envelope{ID: token.ULID(time.Now())} }
@@ -274,12 +281,6 @@ func (m *Machine) Restart() *Machine {
 func (m *Machine) Update() *Machine {
 	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
 		wire.VersionUpdate}
-	return m
-}
-
-// An engine of the device proof, before operations carried one.
-func (m *Machine) DeviceProof() *Machine {
-	m.Proto = []int{wire.Version, wire.VersionDeviceProof}
 	return m
 }
 
@@ -354,13 +355,31 @@ func (m *Machine) Hello() *wire.Hello {
 	proto := m.Proto
 	if proto == nil {
 		// As today's engine lists them: only the versions it serves.
-		proto = []int{wire.Version, wire.VersionDeviceProof, wire.MaxVersion}
+		proto = []int{wire.Version, wire.VersionSealed}
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}
 }
 
+// Connect returns once the control plane has registered the session, or closed it. hello_ack
+// goes out before that, and until then the machine is offline to a request.
 func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
+	t.Helper()
+	s := m.Greet(t, h)
+	// After hello the control plane reads this socket again, and so answers a ping, only once
+	// the session is registered.
+	_ = s.ws.WriteControl(websocket.PingMessage, []byte(registeredPing), time.Now().Add(time.Second))
+	select {
+	case <-s.registered:
+	case <-s.closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the control plane never registered the session")
+	}
+	return s
+}
+
+// Greet returns at hello_ack, for a test that holds the registration.
+func (m *Machine) Greet(t testing.TB, h *Harness) *Socket {
 	t.Helper()
 	s := h.DialControl(m.A.IP, true)
 	ch := Expect[wire.AuthChallenge](t, s, 2*time.Second)
@@ -494,20 +513,18 @@ func randomB64(n int) string {
 	return protocol.EncodeBase64URL(b)
 }
 
-// A browser's operation as the control plane receives it: bytes sealed for the machine and a
-// proof only the machine checks. Neither says what the operation is.
+// A browser's operation as the control plane receives it: bytes sealed for the machine, which
+// say nothing of what the operation is.
 func OpBody(machineID, key string) map[string]any {
-	return map[string]any{"machine_id": machineID, "key": key, "request": randomB64(protocol.OpRequestLen),
-		"dk": randomB64(32), "dp": randomB64(64), "rs": 0, "rh": randomB64(32), "ctr": 1}
+	return map[string]any{"machine_id": machineID, "key": key, "request": randomB64(protocol.OpRequestLen)}
 }
 
 func RandomB64(n int) string { return randomB64(n) }
 
-// A browser's request for the machine's secret: its one-time key and its proof.
+// A browser's request for the machine's secret: its one-time key.
 func SecretBody(machineID, key string) map[string]any {
 	epk := append([]byte{4}, token.Random(64)...)
-	return map[string]any{"machine_id": machineID, "key": key, "epk": protocol.EncodeBase64URL(epk),
-		"dk": randomB64(32), "dp": randomB64(64), "rs": 0, "rh": randomB64(32), "ctr": 1}
+	return map[string]any{"machine_id": machineID, "key": key, "epk": protocol.EncodeBase64URL(epk)}
 }
 
 // The engine's one answer to request: sealed for the browser, signed by the machine.

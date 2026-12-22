@@ -53,7 +53,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -445,8 +444,7 @@ func enrollCP(w http.ResponseWriter, r *http.Request, l *log.Logger) {
 			return
 		}
 		l.Printf("enroll hello from %s", hostname)
-		d := devicetest.New()
-		rep, err := k.EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, protocol.LinkEnrol{
+		rep, err := k.EnrolReply(keys, "Firefox on Linux", protocol.LinkEnrol{
 			MachineID: "m-installer-test-enrolled", KeyVersion: 1, Owner: "u-installer-test", Tenant: "t-installer-test"})
 		if err != nil {
 			l.Printf("enroll reply: %v", err)

@@ -31,7 +31,7 @@
         "pub_hex": "159023b61db715168fb2ba0c79bf9138753dade463441a778aa4f7a6405761a6"
       }
     ],
-    "note": "CP time is cp_now at the moment of verification (session anchored at monotonic 0, clock at 0); a replay step's advance_s moves the monotonic clock forward before that step. A connection grant is read after the full handshake (answer with cnf, then the certificate whose SHA-256 is cnf); its not_after is cp_now + 300 (the lease). An operation grant's is exp + 30; an operation permit binds the sealed request by its hash, and what the request asks is checked only once a browser's proof admits it."
+    "note": "CP time is cp_now at the moment of verification (session anchored at monotonic 0, clock at 0); a replay step's advance_s moves the monotonic clock forward before that step. A connection grant is read after the full handshake (answer with cnf, then the certificate whose SHA-256 is cnf); its not_after is cp_now + 300 (the lease). An operation grant's is exp + 30; an operation permit binds the sealed request by its hash, and what the request asks is read only once it is opened."
   },
   "keys": {
     "anchor": {
@@ -2077,7 +2077,8 @@
       "request_hash_hex": "69b5532a4505adc182bcf6b6d9c04ec54249c0e0f0c91712b6a84cbee81b228f",
       "ok": false,
       "reason": "scope",
-      "permit_hash_hex": "a2b2f54dfcce8a5cd1f805130f0394518fa6995a46ca49ccba3a6c127caf94d7"
+      "permit_hash_hex": "a2b2f54dfcce8a5cd1f805130f0394518fa6995a46ca49ccba3a6c127caf94d7",
+      "note": "the control plane mints it in the clear for an engine below the sealed version only; this one takes none"
     },
     {
       "id": "op-sub-not-owner",

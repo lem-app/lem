@@ -13,9 +13,6 @@
 #   ENROLL=unattended   lem enroll runs with a line's token and no terminal, as
 #                       CI runs it: the harness writes the token of a line the
 #                       dashboard made into the FIFO /logs/<M>-enroll.line
-#
-# Either way the machine is pinned to the browser that added it as it
-# enrols: no lem approve follows.
 set -euo pipefail
 : "${MACHINE:?}" "${ENROLL:?}" "${CP:?}"
 log=/logs/${MACHINE}-enroll.log
@@ -65,10 +62,16 @@ fi
 # checkout's engine offering versions 1 to 3, e2e/images/Dockerfile), as an
 # engine from before sharing apps (v0.1.8) would. The suite sets the flag
 # and restarts this container, then removes it and restarts it again.
+# Likewise the flag -engine-v023 runs v0.2.3's engine (built from its
+# published source, e2e/images/Dockerfile), the release machines ran before
+# operations were sealed, on the same state directory.
 if [ -e "/logs/${MACHINE}-engine-proto3" ]; then
   echo "machine-engine.sh: $(date -u +%FT%TZ): lem-proto3 (control versions 1 to 3)" >>"/logs/${MACHINE}-engine.log"
   export LEM_BIN=/usr/local/bin/lem-proto3
+elif [ -e "/logs/${MACHINE}-engine-v023" ]; then
+  echo "machine-engine.sh: $(date -u +%FT%TZ): lem v0.2.3 (control versions 1 to 7)" >>"/logs/${MACHINE}-engine.log"
+  export LEM_BIN=/usr/local/bin/lem-v0.2.3
 else
-  echo "machine-engine.sh: $(date -u +%FT%TZ): lem (control versions 1 to 4)" >>"/logs/${MACHINE}-engine.log"
+  echo "machine-engine.sh: $(date -u +%FT%TZ): lem (this checkout's engine)" >>"/logs/${MACHINE}-engine.log"
 fi
 exec lem-e2e-userd lem-engine.service >>"/logs/${MACHINE}-engine.log" 2>&1

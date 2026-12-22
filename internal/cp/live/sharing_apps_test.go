@@ -185,7 +185,7 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 			t.Fatalf("apps off %v: me %+v", off, me)
 		}
 	}
-	if !slices.Equal(live.SupportedProto, []int{1, 2, 3, 4, 5, 6, 7, 8, 9}) {
+	if !slices.Equal(live.SupportedProto, []int{1, 2, 3, 4, 5, 6, 7, 10}) {
 		t.Fatalf("offered %v", live.SupportedProto)
 	}
 }
@@ -368,7 +368,7 @@ func TestReconcileBelowV4EndsAppShares(t *testing.T) {
 
 func TestAppGuestConnection(t *testing.T) {
 	parallel(t)
-	w := appSetup(t, wire.VersionAppSharing, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
+	w := appSetup(t, wire.VersionAppSharing, false, slowGrace, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
 	s := w.give(w.bob, app1, use)
 	ts := w.give(w.bob, trm, "terminal.viewer")
 	w.snap(item(s), item(ts))

@@ -84,11 +84,14 @@ const (
 	connectsPerUserPerMin = 30
 	connectsPerMachine    = 60 // per minute
 	opsPerUserPerMin      = 60
-	AuthsPerNetPerMin     = 30  // per IPv4 address or IPv6 /64
-	AuthsPerWidePerMin    = 120 // per IPv4 /24 or IPv6 /48
-	MaxHandshakes         = 256 // control sockets not yet at hello_ack
-	MessagesPerMinute     = 1200
-	SocketsPerSession     = 8
+	// machine.update per machine: a resend or two of one request, never a loop of restarts.
+	UpdatesPerMachine  = 3
+	UpdateWindow       = 10 * time.Minute
+	AuthsPerNetPerMin  = 30  // per IPv4 address or IPv6 /64
+	AuthsPerWidePerMin = 120 // per IPv4 /24 or IPv6 /48
+	MaxHandshakes      = 256 // control sockets not yet at hello_ack
+	MessagesPerMinute  = 1200
+	SocketsPerSession  = 8
 	// Some routes never get a final result. Past the cap a route goes; a page still waiting
 	// resends and is answered from the engine's operation log.
 	OpsPerSession = 32
@@ -115,6 +118,10 @@ type Options struct {
 	Reports          *reports.Intake
 	StepUpFresh      func(store.Session) bool
 	SessionPrincipal func(ctx context.Context, sid, user string) (auth.Principal, error)
+	// The release this control plane offers, X.Y.Z (engine_release, else its own release
+	// version): the one engine version it asks a machine below the sealed version to update to.
+	// Empty: it asks for none.
+	EngineRelease string
 }
 
 type Hub struct {
@@ -138,6 +145,9 @@ type Hub struct {
 	connectsResource *ratelimit.Window
 	restartsConn     *ratelimit.Window
 	opsUser          *ratelimit.Window
+	updatesMachine   *ratelimit.Window
+	updateSend       sync.Mutex // the check of updatesMachine, the send and the count, as one
+	engineRelease    string
 	authsNet         *ratelimit.Window
 	authsWide        *ratelimit.Window
 	handshakes       atomic.Int32
@@ -230,6 +240,9 @@ type op struct {
 	wait chan *wire.OperationResult
 	// A request for the machine's secret, answered by secret.result alone.
 	secret bool
+	// A machine.update in the clear to an engine below the sealed version, answered in the clear
+	// with progress before its end.
+	clear bool
 }
 
 func (o *op) routeKey() string { return o.machineID + "/" + o.requestID }
@@ -269,6 +282,8 @@ func New(o Options) *Hub {
 		connectsResource: ratelimit.New(ConnectsPerResource, ReconnectWindow),
 		restartsConn:     ratelimit.New(RestartsPerConn, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
+		updatesMachine:   ratelimit.New(UpdatesPerMachine, UpdateWindow),
+		engineRelease:    o.EngineRelease,
 		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),
 		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),
 		engines:          map[string]*engineSession{},

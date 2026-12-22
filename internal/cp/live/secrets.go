@@ -18,9 +18,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// A browser on the machine's roster asks the machine for its secret. The control plane relays a
-// public key and a proof one way and a sealed answer the other: it can neither open the answer
-// nor have the machine seal it to a key of its own, as the browser's proof covers the key.
+// The owner's browser asks the machine for its secret. The control plane relays a public key one
+// way and a sealed answer the other: it cannot open the answer. The permit it mints binds the
+// key the machine seals to, so the control plane decides which key that is.
 func (h *Hub) createSecret(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	v, ok := httpx.DecodeLimit(w, r, "secret.create.request", maxOperationBody)
 	if !ok {
@@ -51,7 +51,7 @@ func (h *Hub) createSecret(w http.ResponseWriter, r *http.Request, p auth.Princi
 		httpx.Problem(w, "unavailable")
 		return
 	}
-	if !a.operates() {
+	if !a.sealed() {
 		httpx.Problem(w, "engine_outdated")
 		return
 	}
@@ -74,14 +74,14 @@ func (h *Hub) createSecret(w http.ResponseWriter, r *http.Request, p auth.Princi
 		httpx.Problem(w, "unauthenticated")
 		return
 	}
-	if !a.p.send(&wire.SecretRequestMsg{Envelope: wire.Envelope{ID: requestID}, EPK: req.EPK, Permit: issued.Permit,
-		DK: req.DK, DP: req.DP, RS: req.RS, RH: req.RH, Ctr: req.Ctr, RC: req.RC}) {
+	if !a.p.send(&wire.SecretRequestMsg{Envelope: wire.Envelope{ID: requestID}, EPK: req.EPK, Permit: issued.Permit}) {
 		h.dropOp(o)
 		httpx.Problem(w, "unavailable")
 		return
 	}
 	h.capOps(o)
-	httpx.Reply(w, r, http.StatusAccepted, "secret.create.response", wire.SecretCreateResponse{Key: req.Key})
+	httpx.Reply(w, r, http.StatusAccepted, "secret.create.response", wire.SecretCreateResponse{Key: req.Key,
+		HostKey: wire.HostKey{Pub: protocol.EncodeBase64URL(t.Machine.PublicKey), KeyVersion: t.Machine.KeyVersion}})
 }
 
 // Relayed as it came to the session that asked; a refusal only to the audit.
@@ -105,7 +105,7 @@ func (h *Hub) secretResult(ctx context.Context, a *engineSession, m *wire.Secret
 		h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, SessionSID: o.sid, Reason: m.Reason})
 		return
 	}
-	out := &wire.BrowserSecretResult{Envelope: env(), MachineID: a.machineID, Key: o.key, Sealed: m.Sealed, Epoch: m.Epoch, CtrMax: m.CtrMax, Sig: m.Sig}
+	out := &wire.BrowserSecretResult{Envelope: env(), MachineID: a.machineID, Key: o.key, Sealed: m.Sealed, Epoch: m.Epoch, Sig: m.Sig}
 	for _, b := range socks {
 		b.p.send(out)
 	}

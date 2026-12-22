@@ -10,7 +10,7 @@
 # test key A (internal/release/testdata/minisign). Nothing here is a
 # production key or a real release.
 #
-#   make-releases.sh SRC OUT [LEGACY_SRC [TMUX_SRC [RC_SRC]]]
+#   make-releases.sh SRC OUT [LEGACY_SRC [TMUX_SRC [RC_SRC [PROD_SRC]]]]
 #
 # OUT/<name>/ for:
 #   v0.1.0, v0.2.0          ordinary releases
@@ -43,6 +43,9 @@
 #   rc-0.0.12               v0.2.0-rc.1's source (RC_SRC) built as 0.0.12:
 #                           terminals in the holder, the tmux unit still
 #                           shipped, a grammar v2 manifest
+#   prod-0.0.13             v0.2.3's source (PROD_SRC) built as 0.0.13: the
+#                           last engine before operations were sealed, which
+#                           takes machine.update in the clear
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -155,6 +158,17 @@ if [ -n "${5:-}" ]; then
   rm -rf "$OUT/rc-0.0.12/SHA256SUMS" "$OUT/rc-0.0.12/lem-0.0.12-src.tar.gz" "$OUT/rc-0.0.12/unreleased"
   head -n 1 "$OUT/rc-0.0.12/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the rc release is not grammar v2" >&2; exit 1; }
   sign "$OUT/rc-0.0.12" 0.0.12
+fi
+
+# ---- the last release before operations were sealed --------------------------------------
+if [ -n "${6:-}" ]; then
+  mkdir "$W/prod" "$OUT/prod-0.0.13"
+  tar -xzf "$6" -C "$W/prod"
+  psrc="$(find "$W/prod" -mindepth 1 -maxdepth 1 -type d)"
+  bash "$psrc/scripts/release/package.sh" "$psrc" "$OUT/prod-0.0.13" 0.0.13 "$(printf '%040x' 13)" "$DATE" "$EPOCH" \
+    >"$W/prod.log" 2>&1 || { cat "$W/prod.log" >&2; exit 1; }
+  rm -rf "$OUT/prod-0.0.13/SHA256SUMS" "$OUT/prod-0.0.13/lem-0.0.13-src.tar.gz" "$OUT/prod-0.0.13/unreleased"
+  sign "$OUT/prod-0.0.13" 0.0.13
 fi
 
 # ---- hostile downloads for install.sh ------------------------------------------------

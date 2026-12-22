@@ -46,14 +46,15 @@ sees only encrypted bytes.
 The control plane signs you in (through Google, GitHub or another OpenID Connect provider),
 introduces your browser to your machines, and signs a short-lived **permit** for every connection
 and every operation. It never holds a machine's private key and never sees terminal or app
-content. It does see metadata: who connects to which machine and resource, when, and from which
-IP addresses. It stores the names you give your terminals and apps (the last inventory each
+content. Creating, renaming, stopping and updating go to a machine sealed under a secret that
+machine makes, so what the control plane relays and stores does not say which it was. It does see
+metadata: who connects to which machine and resource, when, and from which IP addresses. It stores the names you give your terminals and apps (the last inventory each
 machine reported), and never terminal titles or screen contents.
 
 The control plane is trusted with your authority. Anyone who controls it, or who can read and
 rewrite its traffic, can do whatever you can do on every enrolled machine: open terminals, run
-operations, keep connections alive, enrol machines, and hand your browser a false machine key to
-sit in the middle of a live connection. That includes **a TLS-terminating proxy or load balancer
+operations, obtain the secret that seals them, keep connections alive, enrol machines, and hand
+your browser a false machine key to sit in the middle of a live connection. That includes **a TLS-terminating proxy or load balancer
 in front of it**: treat such a proxy as part of the control plane. What it cannot do: extract a
 machine's private key, or decrypt connections it recorded but did not tamper with. A stolen
 permit-signing key alone mints permits but cannot deliver them to a machine.
@@ -92,17 +93,16 @@ screen. A frame never receives your session cookie or a permit.
 
 ### Sessions and step-up
 
-A session ends after 7 days without use and after 30 days at most. Approving or replacing a
-machine needs a sign-in within the last 10 minutes; removing one needs only a live session. The
-sign-ins page lists your sessions and has **Sign out everywhere**. Your account is only as safe as
+A session ends after 7 days without use and after 30 days at most. Adding a machine needs a
+sign-in within the last 10 minutes; removing one needs only a live session. The sign-ins page lists your sessions and has **Sign out everywhere**. Your account is only as safe as
 your sign-in provider's: turn on two-factor authentication there.
 
 ### A lost or copied machine key
 
 There is no key rotation. If a machine's key is lost, the machine is reinstalled, or you think its
-state was copied, remove the machine in the dashboard, or enrol it again and choose to replace the
-old machine when you approve the code. The control plane records an alert in its audit log when a
-copy and the original both connect; while the original is offline, a copy goes unnoticed.
+state was copied, remove the machine in the dashboard, run `lem uninstall --purge-state` on it if
+you still can, and add it again as a new machine. The control plane records an alert in its audit
+log when a copy and the original both connect; while the original is offline, a copy goes unnoticed.
 
 ### Accepted risks
 

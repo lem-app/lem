@@ -94,10 +94,6 @@ type HostProof struct {
 	KeyVersion      uint32
 	PermitHash      [32]byte
 	HostFingerprint Fingerprint // fp_H, the host's DTLS certificate
-	// The roster head the machine holds as it sends the offer: the chain the offer carries ends
-	// here, so the relay cannot put another chain in its place.
-	RosterSeq  uint32
-	RosterHash [32]byte
 }
 
 func (m HostProof) Encode() ([]byte, error) {
@@ -120,9 +116,7 @@ func (m HostProof) Encode() ([]byte, error) {
 	}
 	b = appendU32(b, m.KeyVersion)
 	b = append(b, m.PermitHash[:]...)
-	b = appendFP(b, m.HostFingerprint)
-	b = appendU32(b, m.RosterSeq)
-	return append(b, m.RosterHash[:]...), nil
+	return appendFP(b, m.HostFingerprint), nil
 }
 
 // Over the compact JWS exactly as received.

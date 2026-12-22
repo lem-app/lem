@@ -82,8 +82,7 @@ func (h *harness) sendOperation(kind protocol.Action, target protocol.Ref, args 
 	key := rand16()
 	doc := fmt.Sprintf(`{"key":%q,"kind":%q,"target":{"kind":%q,"id":%q},"args":%s}`, key, kind, target.Kind, target.ID, args)
 	req := h.seal(doc)
-	m := h.opProof(h.dev, req, h.ctr.Add(1))
-	m.Permit = h.cp.opPermit(h.t, req, key, mut)
+	m := &wire.OperationRequestMsg{Request: protocol.EncodeBase64URL(req), Permit: h.cp.opPermit(h.t, req, key, mut)}
 	h.sendOp(m)
 	return m
 }
@@ -103,7 +102,14 @@ func (h *harness) realShare(id string, role protocol.Role) {
 	h.t.Helper()
 	args := fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":%q},"role":%q,"not_after":%d}`,
 		shareID, guestSub, role, h.cp.cpNow().Add(time.Hour).UnixMilli())
-	if r := h.operate(protocol.ActShareGrant, protocol.Ref{Kind: protocol.KindTerminal, ID: id}, args, nil); r.State != "succeeded" {
+	// The control plane's own grant, in the clear, as it builds it.
+	key := rand16()
+	doc := []byte(fmt.Sprintf(`{"key":%q,"kind":"share.grant","target":{"kind":"terminal","id":%q},"not_after":%d,"args":%s}`,
+		key, id, time.Now().Add(time.Minute).UnixMilli(), args))
+	m := &wire.OperationRequestMsg{Request: protocol.EncodeBase64URL(doc), Permit: h.cp.opPermit(h.t, doc, key,
+		func(c *protocol.OperationClaims) { c.Action, c.Resource = protocol.ActShareGrant, id })}
+	h.sendOp(m)
+	if r := h.result(m.ID); r.State != "succeeded" {
 		h.t.Fatalf("share.grant: %+v %+v", r, r.Error)
 	}
 }

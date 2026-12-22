@@ -5,20 +5,14 @@
 // anything (main.tsx). The machine is named from its own sealed message, and added only when the
 // person says so; nothing is done on load.
 
-import {
-  CheckIcon,
-  CircleNotchIcon,
-  HardDrivesIcon,
-  PlusIcon,
-  ShieldWarningIcon,
-} from '@phosphor-icons/react';
+import { CheckIcon, CircleNotchIcon, HardDrivesIcon, PlusIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { useEnrolFlow, useSameName } from '@/components/dialogs/AddMachineDialog';
 import { Button } from '@/components/ui/button';
 import { Alert, Card } from '@/components/ui/card';
-import { ENROL_TEXT, LINK_TEXT, type EnrolFlow, type EnrolState } from '@/device/link';
+import { ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
 import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
@@ -31,31 +25,16 @@ export const ADD_TEXT = {
 } as const;
 
 // Where the link is done with, added or not: it opens nothing more, so the tab keeps no secret.
-const DONE: ReadonlySet<EnrolState['s']> = new Set([
-  'added',
-  'claimed',
-  'expired',
-  'bad',
-  'refused',
-  'failed',
-  'unlinked',
-]);
+const DONE: ReadonlySet<EnrolState['s']> = new Set(['added', 'claimed', 'expired', 'bad', 'failed']);
 
 export function AddPage() {
-  const { workspace, session } = useLem();
-  const device = workspace.device ?? null;
+  const { session } = useLem();
   const [link] = useState(() => addLink(tabStorage()));
   const account = session.user.email ?? session.user.name;
   if (link === null)
     return (
       <Frame>
         <Alert role="status">{ADD_TEXT.none}</Alert>
-      </Frame>
-    );
-  if (device === null)
-    return (
-      <Frame>
-        <Alert variant="destructive">This page can&apos;t add machines.</Alert>
       </Frame>
     );
   return <AddLink link={link} account={account} fresh={session.step_up_fresh} />;
@@ -70,16 +49,13 @@ function AddLink({
   account: string;
   fresh: boolean;
 }) {
-  const { workspace } = useLem();
   const inv = useInventory();
-  const { flow, state } = useEnrolFlow(workspace.device ?? null, 0, (f: EnrolFlow) =>
-    f.open(link.rid, link.secret),
-  );
+  const { flow, state } = useEnrolFlow(0, (f: EnrolFlow) => f.open(link.rid, link.secret));
   const reload = useRef(inv.reload);
   reload.current = inv.reload;
   const s = state.s;
   const asked = state.s === 'confirm' || state.s === 'adding';
-  const sameName = useSameName(workspace.device ?? null, asked ? state.hostname : null);
+  const sameName = useSameName(asked ? state.hostname : null);
   useEffect(() => {
     if (DONE.has(s)) forgetAddLink(tabStorage());
     if (s === 'added') void reload.current();
@@ -149,15 +125,6 @@ function AddLink({
           </Button>
         </Frame>
       );
-    case 'unlinked':
-      return (
-        <Frame>
-          <Alert variant="warning" icon={ShieldWarningIcon} role="status">
-            <p className="font-medium">{ENROL_TEXT.unlinked}</p>
-            <p>Open the link in a browser you use with Lem.</p>
-          </Alert>
-        </Frame>
-      );
     case 'claimed':
       return (
         <Frame>
@@ -176,17 +143,6 @@ function AddLink({
       return (
         <Frame>
           <Alert variant="destructive">{ADD_TEXT.bad}</Alert>
-        </Frame>
-      );
-    case 'refused':
-      return (
-        <Frame>
-          <Alert variant="destructive">
-            <p>{LINK_TEXT.taken}</p>
-            <p>
-              <bdi>{state.hostname}</bdi>: <span className="font-mono">{state.fingerprint}</span>
-            </p>
-          </Alert>
         </Frame>
       );
     case 'failed':

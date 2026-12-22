@@ -40,9 +40,6 @@ var (
 		aliceID   string
 		machines  map[string]string
 		enrollErr string
-		linkErr   string
-		// Pinned as setup enrolled them.
-		enrolled []PinRow
 	}
 )
 
@@ -70,12 +67,11 @@ func setup(t *testing.T) {
 			return
 		}
 		b.StepUp()
-		// a by the link its terminal shows, the others by a line run with no terminal; each
-		// pinned to alice's browser of the run as it enrols.
+		// a by the link its terminal shows, the others by a line run with no terminal.
 		for _, name := range machineNames() {
 			alias := "machine-" + name
 			var (
-				row PinRow
+				row Added
 				err error
 			)
 			if name == "a" {
@@ -92,11 +88,10 @@ func setup(t *testing.T) {
 				world.enrollErr = fmt.Sprintf("machine %s: its hello names %q, the machine is %q", name, row.Hostname, host)
 				return
 			}
-			world.enrolled = append(world.enrolled, row)
 		}
 		for _, name := range machineNames() {
 			Eventually(t, time.Minute, "machine "+name+" to say who added it", func() bool {
-				return strings.Contains(top.Log(name+"-enroll.log"), "Added to Lem by Lem probe (")
+				return strings.Contains(top.Log(name+"-enroll.log"), "Added to Lem by Lem probe, ")
 			})
 		}
 		Eventually(t, 2*time.Minute, "the machines enrolled and online", func() bool {
@@ -124,44 +119,6 @@ func setup(t *testing.T) {
 	if world.alice == nil || len(world.machines) != len(machineNames()) {
 		t.Fatal("setup did not complete")
 	}
-	linkOnce.Do(func() { world.linkErr = linkMachines(t) })
-	if world.linkErr != "" {
-		t.Fatal(world.linkErr)
-	}
-}
-
-var linkOnce sync.Once
-
-// A machine admits only the browsers on the roster it was pinned to: the machines the enroll
-// phase added with alice's browser of the run are in its pins file; any other is linked here, as
-// in a lane without that phase (the bundle's world among them: its harness runs lem approve).
-func linkMachines(t *testing.T) string {
-	rows, err := top.LoadPins()
-	if err != nil {
-		return err.Error()
-	}
-	b := aliceFor(t)
-	rows = append(rows, world.enrolled...)
-	linked := len(world.enrolled) > 0
-	for _, name := range machineNames() {
-		if Pinned(world.machines[name]) {
-			continue
-		}
-		row, err := b.LinkMachine(name)
-		if err != nil {
-			return fmt.Sprintf("linking machine %s: %v", name, err)
-		}
-		rows, linked = append(rows, row), true
-	}
-	// Written only when this process enrolled or linked one: the enroll phase's file belongs to
-	// the browser suite's user, which the sticky log volume keeps this one from replacing.
-	if !linked {
-		return ""
-	}
-	if err := top.SavePins(rows); err != nil {
-		return err.Error()
-	}
-	return ""
 }
 
 // The bundle's world (deploy/test/world.yaml) has no machine c.

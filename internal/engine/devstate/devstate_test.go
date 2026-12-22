@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 )
 
 func openTemp(t *testing.T) *Dir {
@@ -331,20 +330,16 @@ func TestMachineSecretIsMadeOnceAndKept(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("secret file: %v %v", fi, err)
 	}
+	// The secret is all the machine keeps for sealed operations: no browser list, no counters.
+	if ents, err := os.ReadDir(d.Path()); err != nil || len(ents) != 1 || ents[0].Name() != SecretFile {
+		t.Fatalf("the directory holds %v %v", ents, err)
+	}
 	again, err := Open(d.Path())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s2, e2, err := again.MachineSecret(); err != nil || s2 != s || e2 != 1 {
 		t.Fatal("a second read made another secret")
-	}
-	// Replaced: another secret, the next epoch, kept from then on.
-	if e, err := d.ReplaceMachineSecret(); err != nil || e != 2 {
-		t.Fatalf("replace: %d %v", e, err)
-	}
-	s3, e3, err := again.MachineSecret()
-	if err != nil || s3 == s || e3 != 2 {
-		t.Fatalf("after replace: %d, same %v, %v", e3, s3 == s, err)
 	}
 	for _, bad := range []string{"AAAA", `{"epoch":0,"km":"` + protocol.EncodeBase64URL(s[:]) + `"}`, `{"epoch":3,"km":"AAAA"}`,
 		`{"epoch":3,"km":"` + protocol.EncodeBase64URL(make([]byte, 32)) + `"}`} {
@@ -354,44 +349,5 @@ func TestMachineSecretIsMadeOnceAndKept(t *testing.T) {
 		if _, _, err := d.MachineSecret(); err == nil {
 			t.Fatalf("%s was taken", bad)
 		}
-	}
-}
-
-// A counter is taken on disk, so an engine that restarts refuses it as the one that took it did.
-func TestCounterSurvivesRestart(t *testing.T) {
-	d := openTemp(t)
-	dev := devicetest.New()
-	const m = "m_01J0000000000000000000000Z"
-	if err := d.SaveTrust(NewTrust(m, dev.Chain, nil)); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := d.TakeCounter(m, dev.ID, 5); !ok || err != nil {
-		t.Fatalf("first take: %v %v", ok, err)
-	}
-	restarted, err := Open(d.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := restarted.TakeCounter(m, dev.ID, 5); ok || err != nil {
-		t.Fatalf("counter 5 taken again after a restart: %v %v", ok, err)
-	}
-	if ok, err := restarted.TakeCounter(m, dev.ID, 4); !ok || err != nil {
-		t.Fatalf("counter 4, inside the window: %v %v", ok, err)
-	}
-	if ok, err := restarted.TakeCounter("m_01J0000000000000000000000Y", dev.ID, 9); ok || err == nil {
-		t.Fatal("a counter taken for another enrollment")
-	}
-	// A roster made anew keeps the counters of the browsers it had.
-	tr, err := restarted.LoadTrust()
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := NewTrust(m, devicetest.New().Chain, nil)
-	next.Replaces(tr, 1)
-	if err := restarted.SaveTrust(next); err != nil {
-		t.Fatal(err)
-	}
-	if ok, _ := restarted.TakeCounter(m, dev.ID, 5); ok {
-		t.Fatal("counter 5 taken again after the roster was replaced")
 	}
 }

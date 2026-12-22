@@ -14,71 +14,47 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// An operation runs only once a browser on this machine's roster signed for the exact sealed
-// bytes with a counter this machine never took, and only then are the bytes opened. From there on
-// every answer is sealed under the machine's secret and signed with the machine key over the
-// request and the proof that sent it, so the control plane can neither read an answer nor make
-// one, and every answer is one size. Anything refused before the counter is taken is answered in
-// the clear, one body for every cause and signed by nobody, which a browser does not take for an
-// answer: the control plane could have written it, and it keeps waiting. A refusal after it is
-// sealed and says nothing in the clear, so the audit learns only what the control plane already
-// saw. A browser that sends the same request again, because an answer did not reach it, gets the
-// answer this machine gave it, and the operation runs once.
+// An operation runs only on the owner's permit for this machine, bound to the exact sealed bytes,
+// and only then are the bytes opened. From there on every answer is sealed under the machine's
+// secret and signed with the machine key over the request it answers, so the control plane can
+// neither read an answer nor make one, and every answer is one size. Anything refused before the
+// request is opened is answered in the clear, one body for every cause and signed by nobody,
+// which a browser does not take for an answer: the control plane could have written it, and it
+// keeps waiting. A refusal after it is sealed and says nothing in the clear, so the audit learns
+// only what the control plane already saw. A browser that sends the same request again, because
+// an answer did not reach it, gets the answer this machine gave it, and the operation runs once.
+// The control plane's own share.grant comes in the clear and is answered in the clear.
 func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	raw := requestBytes(m)
-	ev, err := opEvidence(m)
-	if errors.Is(err, errNoProof) {
-		a.logf("operation %s: refused: no operation proof", m.ID)
-		a.refuseClear(m, protocol.ReasonDevice)
-		return
-	}
-	if err != nil {
-		a.refuseClear(m, a.refusal(m, err))
-		return
-	}
-	a.rosterChanged()
 	sl := a.verifier.Sealing()
-	to := protocol.ReplyTo{Device: ev.Device, Counter: ev.Counter}
-	key := replyKey{to: to, rh: protocol.RequestHash(raw)}
-	op, err := a.verifier.VerifyOperationRequest([]byte(m.Permit), raw, ev)
+	rh := protocol.RequestHash(raw)
+	op, err := a.verifier.VerifyOperationRequest([]byte(m.Permit), raw)
 	if errors.Is(err, protocol.ErrRepeat) {
-		if res, ok := a.replies.get(key); ok {
-			a.logf("operation %s: a request answered before, answered again", m.ID)
-			res.Envelope, res.RequestID = env(), m.ID
-			a.send(&res)
-			return
-		}
-		a.logf("operation %s: refused: a request taken before whose answer is no longer kept", m.ID)
-		a.refuseClear(m, protocol.ReasonReplay)
-		return
-	}
-	// Signed, so only the machine can say it; bound to this request and proof like every answer;
-	// kept nowhere, since nothing was taken or run.
-	var behind *protocol.CounterBehind
-	if errors.As(err, &behind) {
-		a.logf("operation %s: the counter of %s is behind this machine's (%d): told so", m.ID, ev.Device.Fingerprint(), behind.Max)
-		res, err := sealReply(sl, a.cfg.Key.Sign, raw, to, wire.OperationReply{State: string(resource.OpFailed),
-			Error: &wire.OpError{Code: "counter_behind", Message: "this browser's operation counter is behind this machine's"}, CtrMax: behind.Max})
-		if err != nil {
-			a.logf("operation %s: the reply could not be sealed: %v", m.ID, err)
-			return
-		}
-		res.RequestID = m.ID
-		a.send(res)
+		a.answerAgain(m, rh)
 		return
 	}
 	var re *protocol.RejectError
 	if errors.As(err, &re) && re.Opened {
+		if !a.replies.begin(rh) {
+			a.answerAgain(m, rh)
+			return
+		}
 		a.refusal(m, err)
 		e := resource.NotFound().Wire()
 		if re.Reason == protocol.ReasonTime {
 			e = &wire.OpError{Code: "expired", Message: "the request arrived after its end, or this machine's clock is off"}
 		}
-		a.answerSealed(m, sl, raw, key, wire.OperationReply{State: string(resource.OpFailed), Error: e})
+		a.answerSealed(m, sl, raw, wire.OperationReply{State: string(resource.OpFailed), Error: e})
 		return
 	}
 	if err != nil {
 		a.refuseClear(m, a.refusal(m, err))
+		return
+	}
+	grant := op.Document().Kind == protocol.ActShareGrant
+	// Two copies can pass the verifier at once; one of them runs.
+	if !grant && !a.replies.begin(rh) {
+		a.answerAgain(m, rh)
 		return
 	}
 	if h := a.cfg.hooks.beforeOpPolicyCheck; h != nil {
@@ -88,7 +64,28 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	a.answerSealed(m, sl, raw, key, a.cfg.Resources.ApplyOperation(ctx, op, version))
+	r := a.cfg.Resources.ApplyOperation(ctx, op, version)
+	if grant {
+		a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, Key: r.Key, OpID: r.OpID, State: r.State,
+			Target: r.Target, Error: r.Error})
+		return
+	}
+	a.answerSealed(m, sl, raw, r)
+}
+
+// A request this machine took before: the answer it gave, or, while the operation still runs, the
+// refusal signed by nobody. The browser does not take that for an answer and asks again, so what
+// it gets in the end is how the operation ended.
+func (a *Engine) answerAgain(m *wire.OperationRequestMsg, rh [32]byte) {
+	res, ok := a.replies.get(rh)
+	if !ok {
+		a.logf("operation %s: sent again, and still running", m.ID)
+		a.refuseClear(m, protocol.ReasonReplay)
+		return
+	}
+	a.logf("operation %s: a request answered before, answered again", m.ID)
+	res.Envelope, res.RequestID = env(), m.ID
+	a.send(&res)
 }
 
 // Logs a refusal and gives its audit reason.
@@ -102,8 +99,8 @@ func (a *Engine) refusal(m *wire.OperationRequestMsg, err error) protocol.Reason
 	return protocol.ReasonMalformed
 }
 
-// The one body every refusal before the counter gets, and its audit reason, which says nothing
-// the control plane did not send or could not see.
+// The one body every refusal before the request is opened gets, and its audit reason, which says
+// nothing the control plane did not send or could not see.
 func (a *Engine) refuseClear(m *wire.OperationRequestMsg, reason protocol.Reason) {
 	a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, State: string(resource.OpFailed),
 		Error: resource.NotFound().Wire(), Reason: string(reason)})
@@ -118,44 +115,27 @@ func requestBytes(m *wire.OperationRequestMsg) []byte {
 	return raw
 }
 
-func (a *Engine) answerSealed(m *wire.OperationRequestMsg, sl protocol.Sealing, raw []byte, k replyKey, r wire.OperationReply) {
-	res, err := sealReply(sl, a.cfg.Key.Sign, raw, k.to, r)
+// Only the operation's end is kept to answer the request again with. One the operation log still
+// has running, from before a restart, is looked up afresh each time.
+func (a *Engine) answerSealed(m *wire.OperationRequestMsg, sl protocol.Sealing, raw []byte, r wire.OperationReply) {
+	rh := protocol.RequestHash(raw)
+	res, err := sealReply(sl, a.cfg.Key.Sign, raw, r)
 	if err != nil {
+		a.replies.forget(rh)
 		a.logf("operation %s: the reply could not be sealed: %v", m.ID, err)
 		return
 	}
-	a.replies.put(k, *res)
+	if r.State == string(resource.OpRunning) {
+		a.replies.forget(rh)
+	} else {
+		a.replies.put(rh, *res)
+	}
 	res.RequestID = m.ID
 	a.send(res)
 }
 
-var errNoProof = errors.New("no operation proof")
-
-// Strict: all five or a refusal, never an operation without its proof.
-func opEvidence(m *wire.OperationRequestMsg) (protocol.OpEvidence, error) {
-	if m.DK == "" && m.DP == "" && m.RS == nil && m.RH == "" && m.Ctr == 0 && len(m.RC) == 0 {
-		return protocol.OpEvidence{}, errNoProof
-	}
-	if m.DK == "" || m.DP == "" || m.RS == nil || m.RH == "" || m.Ctr == 0 {
-		return protocol.OpEvidence{}, &protocol.RejectError{Reason: protocol.ReasonDevice, Detail: "an incomplete operation proof"}
-	}
-	ev, err := protocol.ParseDeviceEvidence(m.DK, m.DP, uint64(*m.RS), m.RH)
-	if err == nil && len(m.RC) > 0 {
-		raws := make([]json.RawMessage, len(m.RC))
-		for i, e := range m.RC {
-			raws[i] = json.RawMessage(e)
-		}
-		ev.Roster, err = protocol.ParseRoster(raws)
-	}
-	if err != nil {
-		return protocol.OpEvidence{}, &protocol.RejectError{Reason: protocol.ReasonDevice, Detail: err.Error()}
-	}
-	return protocol.OpEvidence{DeviceEvidence: ev, Counter: m.Ctr}, nil
-}
-
-// The reply, sealed for the request it answers and signed with the machine key over both and the
-// proof that sent it.
-func sealReply(sl protocol.Sealing, sign func([]byte) []byte, request []byte, to protocol.ReplyTo, r wire.OperationReply) (*wire.OperationResult, error) {
+// The reply, sealed for the request it answers and signed with the machine key over both.
+func sealReply(sl protocol.Sealing, sign func([]byte) []byte, request []byte, r wire.OperationReply) (*wire.OperationResult, error) {
 	pt, err := json.Marshal(r)
 	if err != nil {
 		return nil, err
@@ -167,7 +147,7 @@ func sealReply(sl protocol.Sealing, sign func([]byte) []byte, request []byte, to
 	if err != nil {
 		return nil, err
 	}
-	msg, err := protocol.SealedReplyMessage(sl.Binding, request, to, sealed)
+	msg, err := protocol.SealedReplyMessage(sl.Binding, request, sealed)
 	if err != nil {
 		return nil, err
 	}
@@ -175,44 +155,66 @@ func sealReply(sl protocol.Sealing, sign func([]byte) []byte, request []byte, to
 		Sig: protocol.EncodeBase64URL(sign(msg))}, nil
 }
 
-type replyKey struct {
-	to protocol.ReplyTo
-	rh [32]byte
-}
-
-// The answers this machine gave, so a browser that sends a request again gets the same one. Kept
-// in memory only: after a restart the counter refuses the request, and the browser hears nothing
-// it could mistake for an answer.
+// The answers this machine gave, by the request hash, so a browser that sends a request again gets
+// the same one, and the requests now running, which run no second time. Kept in memory only: after
+// a restart a request sent again runs no second time past its end, and before it the operation log
+// answers it by its key.
 type replyLog struct {
-	mu    sync.Mutex
-	m     map[replyKey]wire.OperationResult
-	order []replyKey
+	mu      sync.Mutex
+	running map[[32]byte]struct{}
+	m       map[[32]byte]wire.OperationResult
+	order   [][32]byte
 }
 
 // A browser sends a request again for as long as it waits, a few minutes; this covers many more
 // operations than run in that time.
 const replyLogSize = 256
 
-func newReplyLog() *replyLog { return &replyLog{m: map[replyKey]wire.OperationResult{}} }
-
-func (l *replyLog) Took(d protocol.DeviceID, c uint64, rh [32]byte) bool {
-	_, ok := l.get(replyKey{to: protocol.ReplyTo{Device: d, Counter: c}, rh: rh})
-	return ok
+func newReplyLog() *replyLog {
+	return &replyLog{running: map[[32]byte]struct{}{}, m: map[[32]byte]wire.OperationResult{}}
 }
 
-func (l *replyLog) get(k replyKey) (wire.OperationResult, bool) {
+func (l *replyLog) Took(rh [32]byte) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.took(rh)
+}
+
+func (l *replyLog) took(k [32]byte) bool {
+	_, running := l.running[k]
+	_, answered := l.m[k]
+	return running || answered
+}
+
+// Marks a request as running; false if it was taken before.
+func (l *replyLog) begin(k [32]byte) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.took(k) {
+		return false
+	}
+	l.running[k] = struct{}{}
+	return true
+}
+
+// The request ended with no answer to keep: sent again, it is a new one.
+func (l *replyLog) forget(k [32]byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.running, k)
+}
+
+func (l *replyLog) get(k [32]byte) (wire.OperationResult, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	r, ok := l.m[k]
 	return r, ok
 }
 
-func (l *replyLog) put(k replyKey, r wire.OperationResult) {
+func (l *replyLog) put(k [32]byte, r wire.OperationResult) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.m[k]; ok {
-		return
-	}
+	delete(l.running, k)
 	if len(l.order) >= replyLogSize {
 		delete(l.m, l.order[0])
 		l.order = l.order[1:]

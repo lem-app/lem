@@ -68,20 +68,8 @@ type shareWorld struct {
 
 func as(t *testing.T, b *Browser) *Browser { c := *b; c.T = t; return &c }
 
-// Guests hold no browser key, so a machine refuses share.grant and a guest's permit: a share is
-// never active and no guest connects. These steps need that; TestGuestIsRefused shows the refusal.
-const guestsRefused = "guests are refused until sharing works with browser keys"
-
-var parkedSteps = map[string]bool{
-	"expiry-start": true, "accept-confirm": true, "email-access": true, "view": true, "viewer-alone": true,
-	"reach": true, "typist": true, "caps-revoke": true, "offline-revoke": true, "expiry-end": true,
-}
-
 func (w *shareWorld) run(t *testing.T, name string, f func(t *testing.T)) {
 	t.Run(name, func(t *testing.T) {
-		if parkedSteps[name] {
-			t.Skip(guestsRefused)
-		}
 		w.ran[name] = true
 		f(t)
 		w.done[name] = true
@@ -1277,37 +1265,5 @@ func (w *shareWorld) reauth(t *testing.T) {
 	}
 	if w.view.ID != "" {
 		_, _ = as(t, w.owner).EndShare(w.view.ID, "revoke")
-	}
-}
-
-// What sharing does while guests hold no browser key: the owner's invitation is made and taken
-// as before, but the machine refuses to grant it, so the share ends at once and the guest's
-// connection is refused before any permit exists.
-func TestGuestIsRefused(t *testing.T) {
-	if os.Getenv("LEM_E2E_BUNDLE") != "" {
-		t.Skip("the bundle's world runs with sharing off")
-	}
-	setup(t)
-	owner := NewBrowser(t, top)
-	owner.Login(alice)
-	guest := NewBrowser(t, top)
-	guest.Login(bob)
-	m := world.machines["a"]
-	id := createTerminal(t, owner.Signal(), m, "refused-"+mark())
-	st, code, created := owner.Invite(wire.ShareCreateRequest{MachineID: m, Resource: id, Role: RoleViewer, Email: "bob@lem.test", Lifetime: expiryLifetime})
-	if st != http.StatusCreated {
-		t.Fatalf("invite: %d %s", st, code)
-	}
-	st, code, s := guest.Invitation("accept", wire.InvitationRequest{Token: created.Token})
-	if st != http.StatusOK || s.State != "ended" || s.EndReason != "resource_gone" || s.NotAfter != nil {
-		t.Fatalf("accept: %d %s %+v, want the share ended (resource_gone) for want of the machine's grant", st, code, s)
-	}
-	_, err := guest.Signal().Connect(m, id, ConnOpts{ShareID: s.ID})
-	var refused *CreateError
-	if !errors.As(err, &refused) || refused.Status != http.StatusNotFound || refused.Code != "not_found" {
-		t.Fatalf("the guest's connection: %v, want POST /v1/connections refused 404 not_found", err)
-	}
-	if got, ok := Find(owner.Shares(), s.ID); ok && got.State != "ended" {
-		t.Fatalf("the owner's list shows the share %s", got.State)
 	}
 }

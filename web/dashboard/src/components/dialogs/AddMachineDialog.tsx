@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { CheckIcon, KeyIcon, ShieldWarningIcon } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { CheckIcon, CircleNotchIcon, KeyIcon } from '@phosphor-icons/react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { CommandBox, Dot } from '@/components/brand';
@@ -16,19 +16,26 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { Device } from '@/device/device';
-import { ENROL_TEXT, EnrolFlow, LINK_TEXT, type EnrolState } from '@/device/link';
+import { browserName } from '@/machine/codec';
+import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { useDialogs, type DialogProps } from './controller';
-import { Pending } from './LinkMachineDialog';
 
 const noop = () => () => {};
 const OPENING: EnrolState = { s: 'opening' };
 
+export function Pending({ children }: { children: ReactNode }) {
+  return (
+    <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+      <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />
+      {children}
+    </p>
+  );
+}
+
 // One flow per round: a new round is a new line or link, the old one stopped.
 export function useEnrolFlow(
-  device: Device | null,
   round: number,
   begin: (f: EnrolFlow) => Promise<void>,
 ): { flow: EnrolFlow | null; state: EnrolState } {
@@ -38,13 +45,13 @@ export function useEnrolFlow(
   beginRef.current = begin;
   const user = session.user.id;
   const tenant = session.tenant.id;
+  const name = useMemo(() => browserName(navigator.userAgent), []);
   useEffect(() => {
-    if (device === null) return;
-    const f = new EnrolFlow(api, device, { user, tenant });
+    const f = new EnrolFlow(api, name, { user, tenant });
     setFlow(f);
     void beginRef.current(f);
     return () => f.stop();
-  }, [api, device, round, user, tenant]);
+  }, [api, name, round, user, tenant]);
   const state = useSyncExternalStore(flow === null ? noop : (fn) => flow.subscribe(fn), () =>
     flow === null ? OPENING : flow.snapshot,
   );
@@ -54,36 +61,18 @@ export function useEnrolFlow(
 // Back from a step-up the dialog asked for: it opens again, with a new line.
 export const ADD_MACHINE_RESUME = 'add=machine';
 
-// True when another machine this account lists, or this browser has pinned, goes by the same name
-// (case aside): the two then read the same, and the new one is told apart by its key. self: the new
-// machine's id once it is added, so it does not match itself.
-export function useSameName(device: Device | null, hostname: string | null, self?: string): boolean {
+// True when another machine this account lists goes by the same name (case aside): the two then
+// read the same, and the new one is told apart by its key. self: the new machine's id once it is
+// added, so it does not match itself.
+export function useSameName(hostname: string | null, self?: string): boolean {
   const inv = useInventory();
-  const [pinned, setPinned] = useState<string[]>([]);
-  useEffect(() => {
-    if (device === null) return;
-    let live = true;
-    const read = () =>
-      void device
-        .allPins()
-        .then((pins) => {
-          if (live) setPinned([...pins].filter(([id]) => id !== self).map(([, p]) => p.hostname));
-        })
-        .catch(() => {});
-    read();
-    const off = device.subscribe(read);
-    return () => {
-      live = false;
-      off();
-    };
-  }, [device, self]);
   if (hostname === null) return false;
   const name = hostname.toLowerCase();
   const listed =
     inv.machines.state === 'ok'
       ? inv.machines.value.filter((m) => m.machine_id !== self).map((m) => m.alias)
       : [];
-  return [...listed, ...pinned].some((n) => n.toLowerCase() === name);
+  return listed.some((n) => n.toLowerCase() === name);
 }
 
 export function AddMachineResume() {
@@ -97,13 +86,12 @@ export function AddMachineResume() {
 }
 
 export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
-  const { cfg, workspace } = useLem();
+  const { cfg } = useLem();
   const inv = useInventory();
-  const device = workspace.device ?? null;
   const [round, setRound] = useState(0);
-  const { state } = useEnrolFlow(device, round, (f) => f.start(cfg.installCommand));
+  const { state } = useEnrolFlow(round, (f) => f.start(cfg.installCommand));
   const added = state.s === 'added';
-  const sameName = useSameName(device, added ? state.hostname : null, added ? state.machineId : undefined);
+  const sameName = useSameName(added ? state.hostname : null, added ? state.machineId : undefined);
   // The machine is in the account's list now.
   const reload = useRef(inv.reload);
   reload.current = inv.reload;
@@ -112,11 +100,7 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
   }, [added]);
   const again = () => setRound((n) => n + 1);
   const retryable =
-    state.s === 'expired' ||
-    state.s === 'bad' ||
-    state.s === 'failed' ||
-    state.s === 'claimed' ||
-    state.s === 'refused';
+    state.s === 'expired' || state.s === 'bad' || state.s === 'failed' || state.s === 'claimed';
 
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
@@ -129,11 +113,7 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
         </DialogDescription>
       </DialogHeader>
       <DialogBody className="gap-4">
-        {device === null ? (
-          <Alert variant="destructive">This page can&apos;t add machines.</Alert>
-        ) : (
-          <AddMachineBody state={state} sameName={sameName} />
-        )}
+        <AddMachineBody state={state} sameName={sameName} />
       </DialogBody>
       <DialogFooter>
         {retryable && (
@@ -207,26 +187,10 @@ function AddMachineBody({ state, sameName }: { state: EnrolState; sameName: bool
           Adding a machine needs a recent sign-in.
         </Alert>
       );
-    case 'unlinked':
-      return (
-        <Alert variant="warning" icon={ShieldWarningIcon} role="status">
-          <p className="font-medium">{ENROL_TEXT.unlinked}</p>
-          <p>Add the machine from a browser you use with Lem.</p>
-        </Alert>
-      );
     case 'claimed':
       return (
         <Alert variant="destructive">
           <bdi>{state.hostname}</bdi> was already added to Lem.
-        </Alert>
-      );
-    case 'refused':
-      return (
-        <Alert variant="destructive" data-testid="link-refused">
-          <p>{LINK_TEXT.taken}</p>
-          <p>
-            <bdi>{state.hostname}</bdi>: <span className="font-mono">{state.fingerprint}</span>
-          </p>
         </Alert>
       );
     case 'expired':
