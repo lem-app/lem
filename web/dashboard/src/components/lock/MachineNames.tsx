@@ -29,14 +29,15 @@ export function useLockRows(): LockRow[] {
 }
 
 // Machines where the last Change may not hold yet. One that is not locked asks for no passkey, whatever
-// is signed: orNotLocked names those too.
+// is signed: orNotLocked names those too, and one that was off when last heard. Another browser may have
+// locked that one since, so it can also be waiting for the Change.
 export function useNotTaken(orNotLocked = false): string[] {
   const { machines, pending } = useLock();
   return useLockRows()
     .filter((r) => {
       const m = machines.get(r.id);
-      if (m?.off === true || r.stands === 'unlocked') return orNotLocked;
-      return pending !== null || m?.behind === true;
+      if (r.stands === 'unlocked') return orNotLocked;
+      return pending !== null || m?.behind === true || (orNotLocked && m?.off === true);
     })
     .map((r) => r.id);
 }
