@@ -65,7 +65,8 @@ END {
 EOF
 
 # Prints one simple command per line, its words separated by \037 (a newline
-# inside a word is \036); $(...) and backquotes give commands of their own.
+# inside a word is \036); $(...) and backquotes give commands of their own. A
+# line of \034( or \034) is where a subshell starts or ends.
 # S is the input, C its characters, E the end of the part being read.
 read -r -d '' TOK_AWK <<'EOF'
 BEGIN { RS = "\001"; n = split("\\ ' \" $ ` # < > ; & | ( )", sp, " "); for (k = 1; k <= n; k++) SP[sp[k]] = 1; SP[" "] = SP["\t"] = SP["\r"] = SP["\n"] = 1 }
@@ -144,6 +145,7 @@ function flush(d,    k) {
   for (k = 1; k <= SN[d]; k++) { printf "%s%s", (k > 1 ? "\037" : ""), SW[d, k]; delete SW[d, k] }
   printf "\n"; SN[d] = 0
 }
+function sub1(a, b) { print "\034("; tok(a, b); print "\034)" }
 # Reads S from a to b as a command line of its own.
 function tok(a, b,    oldE, i, c, k, w, hw, d, j) {
   oldE = E; E = b
@@ -165,14 +167,14 @@ function tok(a, b,    oldE, i, c, k, w, hw, d, j) {
         c = C[i]
         if (c == "\"") { i++; break }
         if (c == "\\") { k = C[i + 1]; if (k ~ /[$`"\\]/) w = w k; else if (k != "\n") w = w c k; i += 2; continue }
-        if (c == "$" && C[i + 1] == "(") { j = findclose(i + 2); tok(i + 2, j - 1); w = w substr(S, i, j - i + 1); i = j + 1; continue }
-        if (c == "`") { j = btend(i + 1); tok(i + 1, j - 1); w = w substr(S, i, j - i + 1); i = j + 1; continue }
+        if (c == "$" && C[i + 1] == "(") { j = findclose(i + 2); sub1(i + 2, j - 1); w = w substr(S, i, j - i + 1); i = j + 1; continue }
+        if (c == "`") { j = btend(i + 1); sub1(i + 1, j - 1); w = w substr(S, i, j - i + 1); i = j + 1; continue }
         w = w c; i++
       }
       continue
     }
-    if (c == "$" && C[i + 1] == "(") { j = findclose(i + 2); tok(i + 2, j - 1); w = w substr(S, i, j - i + 1); hw = 1; i = j + 1; continue }
-    if (c == "`") { j = btend(i + 1); tok(i + 1, j - 1); w = w substr(S, i, j - i + 1); hw = 1; i = j + 1; continue }
+    if (c == "$" && C[i + 1] == "(") { j = findclose(i + 2); sub1(i + 2, j - 1); w = w substr(S, i, j - i + 1); hw = 1; i = j + 1; continue }
+    if (c == "`") { j = btend(i + 1); sub1(i + 1, j - 1); w = w substr(S, i, j - i + 1); hw = 1; i = j + 1; continue }
     if (c == "#" && !hw) { while (i <= E && C[i] != "\n") i++; continue }
     if (c == "<" && C[i + 1] == "<" && C[i + 2] != "<") {
       if (hw) { addw(d, w); w = ""; hw = 0 }
@@ -183,6 +185,7 @@ function tok(a, b,    oldE, i, c, k, w, hw, d, j) {
     if (c == "\n" || c == ";" || c == "&" || c == "|" || c == "(" || c == ")") {
       if (hw) { addw(d, w); w = ""; hw = 0 }
       flush(d); i++
+      if (c == "(" || c == ")") print "\034" c
       if (c == "\n" && hdn[LV]) i = skiphd(i)
       continue
     }
@@ -206,6 +209,8 @@ HOME_DIR="${HOME:-/nonexistent}"
 # The whole command line, for a rule that reads beyond one command.
 GUARD_LINE=""
 GUARD_ASSIGN=()
+# Those that hold for the rest of the line.
+GUARD_VARS=()
 
 refuse() { # reason, the command it is in
   local seg="${2//$'\n'/ }"
@@ -227,6 +232,10 @@ norm() {
   printf '/%s' "${out[*]}"
 }
 
+# A shell of its own starts, or ends, on the line: for a hook that defines
+# guard_scope, as a cd in it does not outlive it.
+guard_shell() { ! declare -F guard_scope >/dev/null || guard_scope "$1"; }
+
 # The reader failed (awk missing, or killed): exit 1, neither allowed (0) nor
 # refused (2), so that the hook's onFailure decides, and says so.
 guard_broken() {
@@ -243,6 +252,7 @@ check_command() { # COMMAND-LINE DEPTH
   out="${out%$'\035'}"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
+    case "$line" in $'\034('*) guard_shell open; continue ;; $'\034)'*) guard_shell close; continue ;; esac
     local -a words=()
     IFS=$'\037' read -r -a words <<<"$line"
     local k
@@ -268,7 +278,7 @@ check_words() { # DEPTH SEGMENT WORDS...
       *) break ;;
     esac
   done
-  [ $# -gt 0 ] || return 0
+  [ $# -gt 0 ] || { GUARD_VARS+=("${GUARD_ASSIGN[@]}"); return 0; }
   # GUARD_WORD: the program as typed, its path with it.
   local prog="${1##*/}"
   GUARD_WORD="$1"
@@ -344,7 +354,7 @@ check_words() { # DEPTH SEGMENT WORDS...
           # A script's path: the script is the command, for a hook that sets
           # GUARD_SCRIPTS (host-guard.sh lets it pass, as it always has).
           *)
-            if [ "$c" = 1 ]; then check_command "$1" $((depth + 1))
+            if [ "$c" = 1 ]; then guard_shell open; check_command "$1" $((depth + 1)); guard_shell close
             elif [ "${GUARD_SCRIPTS:-0}" = 1 ]; then check_words "$depth" "$seg" "$@"
             fi
             return 0 ;;

@@ -12,11 +12,17 @@ HL_LIB="$REPO/scripts/lib/build.sh"
 HL_N=0
 HL_PIDS=()
 mkdir -p "$HL/bin"
-# A docker that takes $HD/hold seconds and records when it starts and ends,
-# and an ip that takes $HD/slow seconds.
+# A docker that takes $HD/hold seconds and records when it starts and ends; its
+# containers are in state $HD/state (running), and ps prints $HD/ps. And an ip
+# that takes $HD/slow seconds.
 cat >"$HL/bin/docker" <<'EOS'
 #!/bin/bash
+case "$1" in
+  inspect) cat "$HD/state" 2>/dev/null || echo running; exit ;;
+  ps) cat "$HD/ps" 2>/dev/null; exit ;;
+esac
 echo "start $*" >>"$HD/log"
+[ "$1 $2" != "run --cidfile" ] || echo c1 >"$3"
 [ ! -s "$HD/hold" ] || sleep "$(cat "$HD/hold")"
 echo "end $*" >>"$HD/log"
 EOS
@@ -50,8 +56,8 @@ hl_waits() { sleep 2.5; [ ! -e "$HD/$1" ] && kill -0 "${HL_PIDS[-1]}" 2>/dev/nul
 
 # What needs room on the machine waits on a full one; what does not, does not.
 HL_STARTS=("docker network create --internal n" "docker compose --file f --project-name p up --detach" "docker compose -p p --profile run up"
-  "docker run --detach --network n img" "docker run --rm img true")
-HL_GOES=("docker run --rm --network none img" "docker run --rm --network=none img" "docker ps -a" "docker network rm n"
+  "docker run --rm img true")
+HL_GOES=("docker run --detach --network n img" "docker run --rm --net=container:c img" "docker run --rm --network none img" "docker run --rm --network=none img" "docker ps -a" "docker network rm n"
   "docker compose --project-name p down --volumes" "docker compose -p p --profile run run --detach playwright" "docker compose -p p --profile up logs" "docker rm -f c")
 hl_full() { # every start waits, and goes once there is room
   local c
@@ -79,9 +85,69 @@ check "host limit: a start waits while listing the machine's addresses is slow" 
 hl_says() { # after twenty seconds, here made to pass at once
   hl_reset; hl_ifaces 230
   hl_run a 'sleep() { SECONDS=$((SECONDS + 10)); command sleep 0.05; }; docker network create n'
-  hl_until grep -q '^==> waiting to start on the network, for [0-9]* s: 230 network interfaces are up on this machine, and the limit is 200$' "$HD/a.err"
+  hl_until grep -q '^==> waiting to start on the network, for [0-9]* s: 230 network interfaces are up on this machine, and the limit is 200 (harness containers up: 0 of this checkout)$' "$HD/a.err"
 }
 check "host limit: one that waits says why" hl_says
+
+HL_FAST='sleep() { SECONDS=$((SECONDS + 10)); command sleep 0.02; };'
+hl_whose() { # whose they are: containers on a network, by checkout
+  hl_reset; hl_ifaces 230
+  printf '%s\n' "n|$LEM_CHECKOUT" "m|/else" "m|/else" "none|/else" >"$HD/ps"
+  hl_run a "$HL_FAST docker network create n"
+  hl_until grep -qF "(harness containers up: 1 of this checkout, 2 of /else)" "$HD/a.err"
+}
+check "host limit: ... and whose containers are up" hl_whose
+hl_first() { # another checkout's runs have every place
+  local i
+  hl_reset
+  for i in 1 2 3; do hl_run "h$i" 'LEM_CHECKOUT=/else; lem_host_enter; echo in >"$HL_OUT.in"; exec sleep 60'; done
+  for i in 1 2 3; do hl_until test -e "$HD/h$i.in" || return 1; done
+  hl_run a "$HL_FAST docker network create n"
+  hl_until grep -q "are going on already (held by 0 of this checkout, 3 of /else. Another checkout's run is first: scripts/gate.sh --quick " "$HD/a.err"
+}
+check "host limit: ... and that another checkout's run is first, with what to run instead" hl_first
+hl_gives_up() {
+  hl_reset; hl_ifaces 230
+  hl_run a "$HL_FAST docker network create n || echo \"code \$?\" >\"\$HL_OUT.code\""
+  hl_has a && grep -qx "code 1" "$HD/a.code" && ! grep -q "network create" "$HD/log" &&
+    grep -q '^lem: gave up after waiting 12[0-9]* s to start on the network: 230 network interfaces are up' "$HD/a.err"
+}
+check "host limit: a start gives up after its longest wait, with the reason, and makes nothing" hl_gives_up
+hl_never_down() { # a teardown never gives up its work
+  local i
+  hl_reset
+  for i in 1 2 3; do hl_run "h$i" 'lem_host_enter; echo in >"$HL_OUT.in"; exec sleep 60'; done
+  for i in 1 2 3; do hl_until test -e "$HD/h$i.in" || return 1; done
+  hl_run a "$HL_FAST docker compose -p p down"
+  hl_has a && grep -q "^end compose -p p down" "$HD/log"
+}
+check "host limit: ... and a teardown then goes on without a place" hl_never_down
+hl_once() { # a run with something up is not asked for room again
+  hl_reset
+  hl_run a 'docker network create n; until [ -e "$HD/full" ]; do sleep 0.05; done; docker compose -p p up; docker run --rm img'
+  hl_until grep -qs "^end network create" "$HD/log" || return 1
+  hl_ifaces 230; : >"$HD/full"; hl_has a
+}
+check "host limit: a run asks for room once, not again with something up" hl_once
+hl_bridge() { # ... but one container that came and went is nothing up
+  hl_reset
+  hl_run a 'docker run --rm img; echo x >"$HL_OUT.one"; until [ -e "$HD/full" ]; do sleep 0.05; done; docker run --rm img'
+  hl_until test -e "$HD/a.one" || return 1
+  hl_ifaces 230; : >"$HD/full"; hl_waits a
+}
+check "host limit: ... and a container by itself, once ended, counts for nothing" hl_bridge
+
+# What cannot be counted is not let through without a word.
+hl_refused() { # COMMANDS PATTERN: the start fails with the reason; a teardown goes on
+  hl_run a "$1 docker network create n; echo \"code \$?\" >\"\$HL_OUT.code\"; docker compose -p p down"
+  hl_has a && grep -qx "code 1" "$HD/a.code" && grep -q "$2" "$HD/a.err" && ! grep -q "network create" "$HD/log" && grep -q "^end compose" "$HD/log"
+}
+hl_linked() { hl_reset; mv "$HD/dir" "$HD/real"; ln -s real "$HD/dir"; hl_refused "" "dir is not a directory of this user's own"; }
+check "host limit: a link in place of the machine's directory fails a start with the reason" hl_linked
+hl_owned() { hl_reset; chown 65534 "$HD/dir"; hl_refused "" "dir is not a directory of this user's own"; }
+if [ "$(id -u)" = 0 ]; then check "host limit: ... and so does someone else's" hl_owned; fi
+hl_noflock() { hl_reset; hl_refused 'command() { [ "$*" != "-v flock" ] || return 1; builtin command "$@"; };' "flock is missing"; }
+check "host limit: ... and a machine without flock" hl_noflock
 
 hl_most() { # the most starts and teardowns that were going on at once
   awk '$1 == "start" {n++; if (n > m) m = n} $1 == "end" {n--} END {print m + 0}' "$HD/log"
@@ -113,15 +179,66 @@ hl_free() { # those that wait for room leave the places to a teardown
 check "host limit: starts that wait for room keep no teardown waiting" hl_free
 hl_long() { # a container in the foreground holds its place for its start, not its life
   local i
-  hl_reset; echo 30 >"$HD/hold"
+  hl_reset; echo 30 >"$HD/hold"; echo created >"$HD/state"
   for i in 1 2 3; do hl_run "r$i" "docker run --rm --network n img"; done
   hl_until eval '[ "$(grep -c ^start "$HD/log")" = 3 ]' || return 1
-  : >"$HD/hold"; hl_run a "docker network create n"; hl_has a
+  : >"$HD/hold"; hl_run a "docker network create n"
+  hl_waits a || { echo "its place was given up before it had started" >&2; return 1; }
+  echo running >"$HD/state"; hl_has a
 }
-check "host limit: a long run holds a place only while it starts" hl_long
+check "host limit: a run holds its place until its container is started, however long, and no longer" hl_long
+hl_unheld() { # neither one that ended before anybody looked, nor one killed, keeps it
+  local i
+  hl_reset; echo created >"$HD/state"
+  for i in 1 2 3 4; do hl_run "q$i" "docker run --rm --network n img"; hl_has "q$i" || return 1; done
+  echo 30 >"$HD/hold"
+  for i in 1 2 3; do hl_run "r$i" "docker run --rm --network n img"; done
+  hl_until eval '[ "$(grep -c ^start "$HD/log")" = 7 ]' || return 1
+  : >"$HD/hold"
+  for i in 1 2 3; do kill -9 "${HL_PIDS[-$i]}"; wait "${HL_PIDS[-$i]}" 2>/dev/null; done
+  hl_run a "docker network create n"; hl_has a && hl_until eval '[ -z "$(ls -d "$HD"/dir/run.* 2>/dev/null)" ]'
+}
+check "host limit: ... nor does one that has ended or was killed, and it leaves nothing behind" hl_unheld
+
+# A gate's checks and e2e's lanes write to logs of their own: their waits are
+# told where the person looks.
+hl_told() {
+  local i
+  hl_reset; hl_ifaces 230
+  hl_run gate 'exec 2>&1 >"$HD/gate.out"; lem_waits "$HD/waits"; until [ -e "$HD/stop" ]; do sleep 0.1; done; kill "$LEM_WAITS_PID"'
+  hl_until test -d "$HD/waits" || return 1
+  export LEM_WAITS="$HD/waits"
+  for i in 1 2; do hl_run "w$i" 'sleep() { [ "$SECONDS" -gt 60 ] || SECONDS=$((SECONDS + 10)); command sleep 0.05; }; E2E_LANE=smoke; docker network create n'; done
+  unset LEM_WAITS
+  hl_until eval '[ "$(ls "$HD/waits" | wc -l)" = 2 ]' || return 1
+  hl_until grep -qE '^==> waiting to start on the network: .* \(2, for [0-9]+ s\): 230 network interfaces are up' "$HD/gate.out" || return 1
+  hl_ifaces 40
+  hl_has w1 && hl_has w2 && hl_until grep -qx "==> nothing waits for the network now" "$HD/gate.out" && [ -z "$(ls -A "$HD/waits")" ] && : >"$HD/stop" && hl_has gate
+}
+check "host limit: waits in logs of their own are told by the script that runs them, and their end" hl_told
+check "host limit: gate.sh and e2e.sh do so" test "$(grep -c '^lem_waits "\$LOGS/waits"$' scripts/gate.sh)$(grep -c '^  \[ -n "\${LEM_WAITS:-}" \] || lem_waits "\$OUT/waits"$' scripts/e2e.sh)" = 11
+hl_reaps() { # killed outright, what is to go goes, in its turn
+  local i
+  hl_reset; mkdir "$HD/gone"
+  hl_run a 'LEM_CHECKOUT_LABEL=x; lem_reaper "docker compose -p \"\$1\" down; echo reaped >\"\$2\"" "p q" "$HD/reaped"; echo in >"$HL_OUT.in"; exec sleep 60'
+  hl_until test -e "$HD/a.in" || return 1
+  for i in 1 2 3; do hl_run "h$i" 'lem_host_enter; echo in >"$HL_OUT.in"; exec sleep 60'; done
+  for i in 1 2 3; do hl_until test -e "$HD/h$i.in" || return 1; done
+  kill -9 "${HL_PIDS[0]}"; sleep 3
+  [ ! -e "$HD/reaped" ] || { echo "it did not wait for its turn" >&2; return 1; }
+  kill -9 "${HL_PIDS[1]}"; wait "${HL_PIDS[1]}" 2>/dev/null
+  hl_until test -e "$HD/reaped" && grep -qx "end compose -p p q down" "$HD/log"
+}
+check "host limit: the teardown of a script killed outright takes its turn too" hl_reaps
+hl_downs() { # a whole teardown is one place
+  hl_reset
+  hl_run a 'docker() { echo "$LEM_HOST_IN $1" >>"$HL_OUT.in"; }; xargs() { cat >/dev/null; }; lem_teardown_project p; echo "$LEM_HOST_IN" >>"$HL_OUT.in"'
+  hl_has a && [ "$(sort -u "$HD/a.in" | paste -sd' ')" = "0 1 compose 1 network 1 ps 1 volume" ]
+}
+check "host limit: a project is torn down in one place, given back" hl_downs
 hl_ci() { hl_reset; hl_ifaces 500; hl_run a 'export GITHUB_ACTIONS=true; docker network create n; docker compose -p p up'; hl_has a && [ -z "$(ls -A "$HD/dir")" ]; }
 check "host limit: on a CI runner nothing waits and nothing is written" hl_ci
-hl_status() { hl_reset; hl_run a 'command() { return 7; }; docker network create n; [ $? = 7 ] || exit; docker run --network none i; [ $? = 7 ] || exit'; hl_has a; }
+hl_status() { hl_reset; hl_run a 'command() { [ "$1" != docker ] || return 7; builtin command "$@"; }; docker network create n; [ $? = 7 ] || exit; docker run --network none i; [ $? = 7 ] || exit'; hl_has a; }
 check "host limit: docker's own exit code comes back" hl_status
 
 hl_plant() { # NAME SED TEST
@@ -133,14 +250,23 @@ hl_plant() { # NAME SED TEST
 }
 hl_plant "no limit on interfaces" 's/^  if \[ "\${#n\[@\]}" -ge "\$LEM_HOST_IFACES" \]; then$/  if false; then/' hl_full
 hl_plant "compose up not held" 's/up) how=start ;;/up) how=pace ;;/' hl_full
-hl_plant "a run on a network not held" 's/|| how=run ;; esac$/|| how= ;; esac/' hl_full
+hl_plant "a container by itself not held" 's/^        \*) how=start hold=1 ;;$/        *) ;;/' hl_full
+hl_plant "a run on its own network held for room" 's/how=pace hold=1 ;;$/how=start hold=1 ;;/' hl_goes
+hl_plant "room asked for again" 's/^  \[ "\$LEM_HOST_UP" = 0 \] || pace=--pace$//' hl_once
+hl_plant "no longest wait" 's/^LEM_HOST_WAIT=1200$/LEM_HOST_WAIT=99999999/' hl_gives_up
+hl_plant "a link written into" 's/^  if \[ -L "\$d" \] || \[ ! -d "\$d" \] .*$/  if [ ! -d "$d" ]; then/' hl_linked
+hl_plant "no flock and no word" 's/^    return 2$/    return 1/' hl_noflock
+hl_plant "a place given back before the start" 's/^      \[ "\$state" != created \] && return 0$/      return 0/' hl_long
+hl_plant "waits told to nobody" 's/^      lem_wait_note .*$//' hl_told
+hl_plant "a reaper out of turn" 's/^  carry="\$(declare -f docker /  carry="$(declare -f /' hl_reaps
 hl_plant "a teardown held for room" 's/run | down) how=pace/run | down) how=start/' hl_goes
 hl_plant "no limit on the listing" 's/^  \[ "\$s" -lt "\$LEM_HOST_LIST_MS" \] ||.*$/  true/' hl_slow
 hl_plant "more places" 's/^LEM_HOST_STARTS=3$/LEM_HOST_STARTS=8/' hl_paced
 hl_plant "teardowns without a place" 's/run | down) how=pace/run) how=pace/' hl_paced
 hl_plant "a place kept while waiting for room" 's/^        exec 7>&-$/        sleep 30/' hl_free
 hl_plant "a place kept for a run's whole life" 's/^    lem_host_leave$/    true/' hl_long
-hl_plant "a CI runner held too" 's/ && \[ "\${GITHUB_ACTIONS:-}" != true \]//' hl_ci
+hl_plant "a teardown in no place" 's/^  lem_host_enter --pace$//' hl_downs
+hl_plant "a CI runner held too" 's/ && \[ "\${GITHUB_ACTIONS:-}" != true \] || return 1$/ || return 1/' hl_ci
 
 # What a gone run left up, which would hold every start back. The fake docker
 # lists four runs' containers and networks: one gone, one alive (this
@@ -162,6 +288,7 @@ hl_sweeps() { # LIBRARY: it removes what the gone run left, and that alone
     echo "$HL_OTHER_NS|container|c-ns|"
     echo "$HL_OTHER_BOOT|container|c-boot|"
     echo "|container|c-none|"
+    echo "kept|container|c-kept|"
   } >"$FAKE/ps_ids"
   {
     echo "$HL_GONE_RUN|network|n-gone|"
@@ -195,6 +322,8 @@ check "sweep: every harness that builds sweeps first" bash -c 'sed -n "/^lem_bui
 hl_reset
 hl_labelled() {
   hl_run a 'LEM_CGROUP=lem-tests.slice; docker run --rm --network none img; docker create img; docker network create n'
+  hl_run k 'LEM_OWNER=kept; docker run --rm --network none keep; docker network create keep'
+  hl_has k && [ "$(grep -cE '^start .*--label org\.lem\.run=kept (--rm --network none )?keep$' "$HD/log")" = 2 ] || return 1
   hl_has a && [ "$(grep -cE '^start (run|create) --cgroup-parent lem-tests\.slice --label org\.lem\.run=[^ ]+/[0-9]+ ' "$HD/log")" = 2 ] &&
     grep -qE '^start network create --label org\.lem\.run=[^ ]+/[0-9]+ n$' "$HD/log"
 }
@@ -244,7 +373,7 @@ hl_topology() { # SCRIPT
   sed -n '/^topology() {/,/^}$/p' "$1" >"$HL/topology"
   sed -n '/^collect() {/,/^}$/p' "$1" >"$HL/collect"
   grep -qxF '  collect "$i" "$(cat "$STATE/$i.code")"' "$HL/topology" && grep -qF 'lem_teardown_project "$(project_of "$i")"' "$HL/collect" &&
-    awk '/^  lem_host_enter$/ {e = NR} /up --detach/ {u = NR} /^  lem_host_leave$/ {l = NR} END {exit !(e && e < u && u < l)}' "$HL/topology" &&
+    awk '/^  lem_host_enter \|\| return 1$/ {e = NR} /up --detach/ {u = NR} /^  lem_host_leave$/ {l = NR} END {exit !(e && e < u && u < l)}' "$HL/topology" &&
     grep -qxF '  check_containment "$i" || return 1' "$HL/topology"
 }
 check "host limit: a runtime topology starts in its place and goes as its runner ends" hl_topology scripts/runtime-e2e.sh
@@ -277,7 +406,7 @@ mkdir -p "$HG/new/scripts/lib" "$HG/new/.worktrees/old/scripts/lib" "$HG/else"
 cp scripts/lib/build.sh "$HG/new/scripts/lib/build.sh"
 sed 's/^lem_host_enter() {/lem_host_other() {/' scripts/lib/build.sh >"$HG/new/.worktrees/old/scripts/lib/build.sh"
 hl_guard() { # DIR COMMAND: the guard's exit code
-  (cd "$1" && PATH=/usr/bin:/bin bash "${HG_SCRIPT:-$REPO/scripts/hooks/pipeline-guard.sh}" --command "$2") 2>"$HL/guard.err"
+  (cd "$1" && HOME="$HG/new" PATH=/usr/bin:/bin bash "${HG_SCRIPT:-$REPO/scripts/hooks/pipeline-guard.sh}" --command "$2") 2>"$HL/guard.err"
 }
 hl_guard_refuses() { hl_guard "$@"; [ $? = 2 ] && grep -q "git fetch origin && git merge origin/main" "$HL/guard.err"; }
 OLD="$HG/new/.worktrees/old"
@@ -301,6 +430,18 @@ $OLD|E2E_LANES=smoke timeout 600 scripts/e2e.sh >x.log 2>&1
 $OLD|(scripts/rt-box.sh own-tab)
 $OLD|out="\$(scripts/rt-box.sh own-tab)"
 $OLD|nohup setsid scripts/gate.sh --quick &
+$OLD|echo own-tab | xargs scripts/rt-box.sh
+$OLD|echo own-tab | xargs -n 1 -P2 bash scripts/rt-box.sh
+$OLD|scripts/e2e.sh -h
+$OLD|scripts/rt-box.sh own-tab --plan
+$OLD|(cd $HG/new && git status); scripts/rt-box.sh own-tab
+$OLD|bash -c 'cd $HG/new'; scripts/rt-box.sh own-tab
+$OLD|x="\$(cd $HG/new && pwd)"; scripts/rt-box.sh own-tab
+$HG/new|W=$OLD; cd "\$W" && scripts/e2e.sh
+$HG/new|W=$OLD && cd "\${W}/web" && ../scripts/e2e.sh
+$HG/new|export R=$HG/new; cd -- \$R/.worktrees/old && scripts/e2e.sh
+$HG/new|W=$OLD; bash "\$W/scripts/e2e.sh"
+$HG/new|cd ~/.worktrees/old && scripts/e2e.sh
 $OLD|git status; true && scripts/rt-box.sh own-tab | tail -3
 $OLD/web/src|../../scripts/rt-box.sh own-tab
 $OLD/scripts|./rt-box.sh own-tab
@@ -323,6 +464,11 @@ $OLD|scripts/harness-test.sh
 $OLD|scripts/e2e-clean.sh --mine --yes
 $OLD|scripts/gate.sh --dry-run
 $OLD|scripts/burn-in.sh --plan
+$OLD|scripts/rt-box.sh --help
+$HG/new|(cd $OLD && git status); scripts/rt-box.sh own-tab
+$HG/new|(cd $OLD; (cd web); pwd) && cd web/.. && scripts/rt-box.sh own-tab
+$OLD|W=$HG/new; cd "\$W" && scripts/e2e.sh
+$OLD|cd "\$SOMEWHERE" && scripts/e2e.sh
 $OLD|git merge origin/main
 $OLD|grep -n x scripts/rt-box.sh
 $HG/else|scripts/rt-box.sh own-tab

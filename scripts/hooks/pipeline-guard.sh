@@ -231,13 +231,49 @@ check_gate() { # SEGMENT WORDS... (after scripts/gate.sh)
 
 # The machine is shared with the person whose it is: a checkout older than the
 # limit on networks would start every one of its at once and could take the
-# machine's own connections down. SUITE_DIR follows a cd earlier on the line.
-SUITE_DIR=
+# machine's own connections down. SUITE_DIR follows a cd earlier on the line,
+# and is empty where that leads somewhere the line does not say.
+SUITE_DIR=.
+SUITE_DIRS=()
+guard_scope() {
+  if [ "$1" = open ]; then SUITE_DIRS+=("$SUITE_DIR")
+  elif [ ${#SUITE_DIRS[@]} -gt 0 ]; then SUITE_DIR="${SUITE_DIRS[-1]}"; unset 'SUITE_DIRS[-1]'
+  fi
+}
+# A path in REPLY with ~ and the variables set on the line, or in this hook's
+# environment, put in; fails for one that holds more than that.
+suite_path() {
+  local re='^(.*)\$(\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(.*)$' n v a i
+  REPLY="$1"
+  case "$REPLY" in "~" | "~/"*) REPLY="$HOME_DIR${REPLY#\~}" ;; esac
+  for ((i = 0; i < 9; i++)); do
+    [[ "$REPLY" =~ $re ]] || break
+    n="${BASH_REMATCH[3]}${BASH_REMATCH[4]}" v=""
+    [ -z "${!n+x}" ] || [[ "$n" != [A-Z]* ]] || v="${!n}"
+    for a in "${GUARD_VARS[@]}"; do [[ "$a" != "$n="* ]] || v="${a#*=}"; done
+    [ -n "$v" ] || return 1
+    REPLY="${BASH_REMATCH[1]}$v${BASH_REMATCH[5]}"
+  done
+  [[ "$REPLY" != *[\$\`]* ]]
+}
+suite_abs() { if [ "$SUITE_DIR" = . ]; then norm "$1"; else abs "$1" "$SUITE_DIR"; fi; }
+suite_cd() {
+  if ! suite_path "$1"; then SUITE_DIR=
+  elif [[ "$REPLY" == /* ]]; then SUITE_DIR="$(abs "$REPLY" /)"
+  elif [ -n "$SUITE_DIR" ]; then SUITE_DIR="$(suite_abs "$REPLY")"
+  fi
+}
 check_suite() { # SEGMENT SCRIPT-AS-TYPED ARGS...
-  local seg="$1" script="$2" root lib w
+  local seg="$1" script="$2" root lib
   shift 2
-  for w in "$@"; do case "$w" in --dry-run | --plan | --code-changed | -h | --help) return 0 ;; esac; done
-  root="$(abs "$script" "${SUITE_DIR:-$CWD}")"
+  # Those that only print something: the word where the script reads it.
+  case "${script##*/} ${1:-}" in
+    "burn-in.sh --plan" | "burn-in.sh --code-changed" | "rt-box.sh -h" | "rt-box.sh --help") return 0 ;;
+    "gate.sh "*) case " $* " in *" --dry-run "*) return 0 ;; esac ;;
+  esac
+  suite_path "$script" || return 0
+  [[ "$REPLY" == /* ]] || [ -n "$SUITE_DIR" ] || return 0
+  root="$(suite_abs "$REPLY")"
   root="${root%/scripts/*}"
   lib="$root/scripts/lib/build.sh"
   [ -f "$lib" ] || return 0
@@ -251,7 +287,10 @@ guard_check() { # DEPTH SEGMENT PROGRAM ARGS...
   case "$prog" in
     gh) check_gh "$seg" "$@" ;;
     git) check_git "$seg" "$@" ;;
-    cd | pushd) [ $# = 0 ] || [[ "$1" == -* ]] || SUITE_DIR="$(abs "$1" "${SUITE_DIR:-$CWD}")" ;;
+    export | declare | readonly) GUARD_VARS+=("$@") ;;
+    cd | pushd)
+      [ "${1:-}" != -- ] || shift
+      [ $# = 0 ] || [[ "$1" == -* ]] || suite_cd "$1" ;;
     gate.sh | runtime-e2e.sh | e2e.sh | rt-box.sh | burn-in.sh | bundle-test.sh | preview.sh | term-bench.sh)
       check_suite "$seg" "$GUARD_WORD" "$@" ;;
   esac

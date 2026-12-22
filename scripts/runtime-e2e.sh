@@ -162,7 +162,7 @@ topology() { # TOPOLOGY PLAYWRIGHT-ARGS...
   shift
   # A command in the foreground, such as `up`, is finished first.
   trap 'exit 143' TERM
-  lem_host_enter
+  lem_host_enter || return 1
   # One that did not start fails the run: no more are started.
   [ ! -e "$STATE/failed" ] || return 1
   [ "$i" = 1 ] || pick_net "$i" || return 1
