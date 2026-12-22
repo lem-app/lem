@@ -30,7 +30,7 @@ fi
 
 suites="$(bash "$FULL_GREEN" --candidate-suites | cut -d'|' -f2 | sort -u)" || suites=""
 proven=true
-[ -n "$suites" ] || { proven=false; echo "reason=ci-full-green.sh named no suites"; }
+[ -n "$suites" ] || { proven=false; echo "reason=ci-full-green.sh did not name every suite"; }
 for s in $suites; do
   out="$(REPO="$REPO" bash "$REUSE" --staging "$s" "$SHA" 2>&1)" || out="proven=false"
   echo "reason=$s: $(sed -n 's/^reason=//p' <<<"$out" | head -1)"

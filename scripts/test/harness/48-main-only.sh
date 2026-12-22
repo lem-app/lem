@@ -140,6 +140,14 @@ for s in $(bash scripts/ci-full-green.sh --candidate-suites | cut -d'|' -f2 | so
 done
 mo_qp_fgbad() { REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" FULL_GREEN=/bin/false bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -qx proven=false; }
 check "queue proof: no suites named: proven=false" mo_qp_fgbad
+sed "s/^ci.yml|-|license-headers\$/&\nnew.yml|-|new/" scripts/ci-full-green.sh >"$MO/fg-new.sh"
+mo_qp_new() { # a workflow main must run that no suite of the queue's stands for
+  local o
+  bash "$MO/fg-new.sh" --want | grep -x 'new.yml|-|new' >/dev/null || return 1
+  o="$(REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" FULL_GREEN="$MO/fg-new.sh" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null)"
+  [ "$o" = $'reason=ci-full-green.sh did not name every suite\nproven=false' ]
+}
+check "queue proof: a workflow added to ci-full-green.sh's table without its suite: proven=false" mo_qp_new
 printf '#!/usr/bin/env bash\nexit 1\n' >"$MO/reuse-err.sh"
 mo_qp_err() { REPO=lem-app/lem REUSE="$MO/reuse-err.sh" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -qx proven=false; }
 check "queue proof: ci-reuse.sh failing: proven=false" mo_qp_err
