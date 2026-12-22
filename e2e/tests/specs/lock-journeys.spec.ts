@@ -736,6 +736,8 @@ test.describe('the passkeys', () => {
     const me = await seat();
     await turnOn(me);
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    // Its own pane would connect again at once, with its new pass, and be taken for somebody let in.
+    await me.page.goto(`${D}/`);
     const other = await seat();
     await me.device.syncTo(other.device);
     await unlockAnew(other, t);
@@ -758,7 +760,11 @@ test.describe('the passkeys', () => {
     await picture(me.page, 'others-signed-out');
     await over.getByRole('button', { name: 'Done' }).click();
 
-    await expect(own.getByText('This machine could not be opened.')).toBeVisible({ timeout: 60_000 });
+    // The machine's refusal and the end of the sign-in race each other to it.
+    await expect(own.getByText(/^(This machine could not be opened\.|Signed out of Lem)$/)).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(own.locator('[data-testid="tab-status"][data-status="open"]')).toHaveCount(0);
     await expect(other.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
     await signIn(other.page);
     await openFromMachine(other.page, t);
