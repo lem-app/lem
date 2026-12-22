@@ -222,6 +222,8 @@ func TestMalformedCardEndsTheLink(t *testing.T) {
 		strings.Replace(asked, `"open"`, `"open","answers":{"Which?":["Red"],"And?":["A"]}`, 1),
 		strings.Replace(asked, `"open"`, `"answered","answers":{"Which?":["Red"]}`, 1),
 		strings.Replace(asked, `"multi":false`, `"multi":false,"x":1`, 1),
+		strings.Replace(asked, `"multi":false`, `"multi":false,"only":"yes"`, 1),
+		strings.Replace(strings.Replace(asked, `"multi":false`, `"multi":false,"only":true`, 1), `"open"`, `"answered","answers":{"Which?":["Green"],"And?":["A"]}`, 1),
 		`{"kind":"question","id":"q","at":1,"tool":"t","state":"open","questions":[]}`,
 	} {
 		t.Run(card, func(t *testing.T) {
@@ -249,6 +251,7 @@ func TestOpenCardDoesNotChangeWhatItAsks(t *testing.T) {
 		strings.Replace(bash, `"choices":["allow","deny"]`, `"choices":["deny"]`, 1),
 		strings.Replace(bash, `"input":{"command":"rm -rf build"},`, `"input":{"command":"rm -rf build"},"plan":"# Other",`, 1),
 		strings.Replace(asked, `"label":"Red"`, `"label":"Green"`, 1),
+		strings.Replace(asked, `"multi":false`, `"multi":false,"only":true`, 1),
 	} {
 		t.Run(card, func(t *testing.T) {
 			r := newRig(t, nil)
@@ -293,5 +296,64 @@ func TestDecideIsReadExactly(t *testing.T) {
 	p.do(decideAs("last", epoch, `"approval":"ap1","allow":false`))
 	if got := c.hears(); !strings.Contains(got, `"last"`) {
 		t.Fatalf("the plugin was told %s", got)
+	}
+}
+
+// A question that only its options answer, and one beside it that takes any words. Planted: the
+// person's own words, as a page older than the rule still offers them, and labels that only look
+// like one: other in a space, in case, in how Unicode writes them, or in a character that does not
+// show. Each is refused, the card stays open, and an option then answers it.
+func TestOnlyItsOptionsAnswerAQuestion(t *testing.T) {
+	r := newRig(t, nil)
+	card := `{"kind":"question","id":"q1","at":1,"tool":"t","state":"open","questions":[` +
+		`{"question":"Go on?","header":"","multi":false,"only":true,"options":[{"label":"Café","description":"no"},{"label":"Yes","description":""},{"label":"a\u001bb","description":""}]},` +
+		`{"question":"Parts?","header":"","multi":true,"only":true,"options":[{"label":"A","description":""},{"label":"B","description":""}]},` +
+		`{"question":"Why?","header":"","multi":false,"options":[{"label":"So","description":""}]}]}`
+	c, p, epoch := r.deciding(card)
+	if got := r.whole()[1]["questions"].([]any); got[0].(map[string]any)["only"] != true || got[1].(map[string]any)["only"] != true {
+		t.Fatalf("the page is sent %v", got)
+	}
+	for i, answers := range []string{
+		`"Go on?":["my own words"],"Parts?":["A"],"Why?":["So"]`,
+		`"Go on?":["Yes "],"Parts?":["A"],"Why?":["So"]`,
+		`"Go on?":["yes"],"Parts?":["A"],"Why?":["So"]`,
+		`"Go on?":["Yes\u200b"],"Parts?":["A"],"Why?":["So"]`,
+		`"Go on?":["Cafe\u0301"],"Parts?":["A"],"Why?":["So"]`,
+		`"Go on?":["no"],"Parts?":["A"],"Why?":["So"]`,
+		`"Go on?":["A"],"Parts?":["A"],"Why?":["So"]`,
+		// Its control character is left out of what any page answers, so this option has no answer.
+		`"Go on?":["a\u001bb"],"Parts?":["A"],"Why?":["So"]`,
+		`"Go on?":["Yes","Café"],"Parts?":["A"],"Why?":["So"]`,
+		`"Go on?":["Yes"],"Parts?":["A","my own words"],"Why?":["So"]`,
+		`"Go on?":["Yes"],"Parts?":["A","A"],"Why?":["So"]`,
+		`"Go on?":["Yes"],"Parts?":["A","B","A"],"Why?":["So"]`,
+	} {
+		id := fmt.Sprint("r", i)
+		p.do(decideAs(id, epoch, `"question":"q1","answers":{`+answers+`}`))
+		p.answered(id, false, "invalid")
+	}
+	p.do(decideAs("last", epoch, `"question":"q1","answers":{"Go on?":["Café"],"Parts?":["B","A"],"Why?":["my own words"]}`))
+	var m message
+	if err := json.Unmarshal([]byte(c.hears()), &m); err != nil || m.Do.ID != "last" || fmt.Sprint(m.Do.Answers) != "map[Go on?:[Café] Parts?:[B A] Why?:[my own words]]" {
+		t.Fatalf("the plugin was told %+v, %v", m.Do, err)
+	}
+}
+
+// A plugin older than the rule, or one that says false, asks as before: the page is sent no member
+// it may not know, and any words answer.
+func TestAQuestionTakesAnyWordsUnlessItSaysOnly(t *testing.T) {
+	for _, card := range []string{asked, strings.ReplaceAll(asked, `"multi"`, `"only":false,"multi"`)} {
+		r := newRig(t, nil)
+		c, p, epoch := r.deciding(card)
+		sub := r.hub.Subscribe(termA, "", 0, true)
+		defer sub.Close()
+		_, _ = sub.Next()
+		if got, err := sub.Next(); err != nil || !strings.HasSuffix(string(got), asked[strings.Index(asked, `"questions"`):]+"\n") {
+			t.Fatalf("the page is sent %s, %v", got, err)
+		}
+		p.do(decideAs("d", epoch, `"question":"q1","answers":{"Which?":["my own"],"And?":["A","B","more"]}`))
+		if got := c.hears(); !strings.Contains(got, `"my own"`) {
+			t.Fatalf("the plugin was told %s", got)
+		}
 	}
 }

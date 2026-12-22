@@ -694,6 +694,28 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
         expect(el(t).parentElement?.parentElement).toBe(screen.getByTestId(`slot-${t.ref.id}`));
     });
 
+    it.each([
+      ['a workspace that is there', { workspace: wid(9) }],
+      ['a new one', { newWorkspace: true }],
+    ] as const)('a pane moved to %s: shown there with the keys, its frame untouched', async (_, to) => {
+      const { ws, shell, web, build, toasts } = await panesOn();
+      act(() => ws.adoptLayout(twoWorkspaces(ws, shell, web, build)));
+      await wait(POLL_MS * 3);
+      const from = ws.currentWorkspace;
+      const held = ws.snapshot.tabs.map((t) => [t.conn, t.host?.el]);
+      const gone = watchFrames();
+      // Not the pane with the keys, so they are seen to come to it.
+      act(() => expect(ws.movePane(web.id, to)).toBeNull());
+      await wait(POLL_MS * 3);
+      expect(ws.currentWorkspace).not.toBe(from);
+      expect(ws.snapshot.tiles?.selected).toBe(web.id);
+      expect(classes(slotOf(web))).not.toContain('hidden');
+      expect(document.activeElement, 'the pane moved has no keys').toBe(el(web));
+      expect(gone(), 'a frame left the DOM').toEqual([]);
+      expect(ws.snapshot.tabs.map((t) => [t.conn, t.host?.el])).toEqual(held);
+      expect(toasts.getSnapshot()).toEqual([]);
+    });
+
     it('a share ending with the keys in its pane: the keys to the Workspace, said, and Enter held back', async () => {
       const { ws, toasts } = await panesOn();
       let id = '';

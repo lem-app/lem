@@ -182,6 +182,7 @@ type session struct {
 
 	// For the list of live sessions (Live).
 	pid   int
+	title string
 	does  string
 	since time.Time
 }

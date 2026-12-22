@@ -446,11 +446,12 @@ test.describe('frames and sizes', () => {
     await drag(page, await centreOf(head(page, RES.a1).getByTestId('pane-name')), [
       await centreOf(page.locator('[data-ws-entry]').nth(1)),
     ]);
-    await expect(slot(page, RES.a1)).toBeHidden();
-    await check('a drop on another workspace');
-    await page.getByRole('button', { name: /workspace 2 of 2/ }).click();
+    await expect(page.getByRole('button', { name: /workspace 2 of 2/ }), 'the pane was not followed').toHaveAttribute('aria-current', 'true');
     await expect(slot(page, RES.a1)).toBeVisible();
+    await expect(slot(page, RES.a1), 'the pane moved has no keys').toHaveAttribute('data-keys', 'true');
+    await check('a drop on another workspace');
     await page.getByRole('button', { name: /workspace 1 of 2/ }).click();
+    await expect(slot(page, RES.a1)).toBeHidden();
     await check('a workspace switch');
     const first = await boxOf(page, page.locator('[data-ws-entry]').nth(0));
     await drag(page, await centreOf(page.locator('[data-ws-entry]').nth(1)), [{ x: first.x + first.width / 2, y: first.y + 2 }]);
@@ -458,6 +459,30 @@ test.describe('frames and sizes', () => {
     await check('a reorder');
     for (const f of [app, conn, term])
       expect(await f.evaluate(() => (window as unknown as { __alive?: number }).__alive), 'a frame reloaded').toBe(1);
+  });
+
+  test('a terminal moved to another workspace from its menu: shown there with the keys, on the connection it had', async ({ page }) => {
+    const { app } = await setup(page);
+    const term = await resourceFrame(page, RES.termA);
+    await term.evaluate(() => ((window as unknown as { __alive: number }).__alive = 1));
+    await page.getByRole('button', { name: 'New workspace' }).first().click();
+    await page.getByRole('button', { name: /workspace 1 of 2/ }).click();
+    await expect(slot(page, RES.termA)).toBeVisible();
+    const t0 = Date.now();
+    await paneItem(page, RES.termA, 'Move');
+    await page.getByRole('menuitem', { name: 'Move to New workspace', exact: true }).click();
+    await expect(page.getByRole('button', { name: /workspace 2 of 2/ })).toHaveAttribute('aria-current', 'true');
+    await expect(slot(page, RES.termA)).toBeVisible();
+    await expect(slot(page, RES.a1)).toBeHidden();
+    await expect(slot(page, RES.termA)).toHaveAttribute('data-keys', 'true');
+    await expect.poll(() => term.evaluate(() => document.hasFocus())).toBe(true);
+    await page.keyboard.type('whoami');
+    const typed = async () =>
+      (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
+    await expect.poll(typed).toBe('whoami');
+    expect((await hostLog('syn')).filter((l) => l.at >= t0), 'the move connected anew').toEqual([]);
+    expect(await term.evaluate(() => (window as unknown as { __alive?: number }).__alive), 'the terminal reloaded').toBe(1);
+    expect(await seen(app), 'the app left behind saw the press').toEqual([]);
   });
 
   test('a divider stepped from the keyboard: the terminal’s engine is told once, after the last step', async ({ page }) => {

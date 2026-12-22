@@ -92,6 +92,17 @@ describe('the address of the Workspaces view', () => {
     expect(at()).toEqual([wid(0), pid(1)]);
   });
 
+  it('a pane moved to a workspace that is there is followed there too, and Back returns', async () => {
+    const { ws, at } = page(workspacePath(wid(0), pid(1)));
+    const before = history.length;
+    act(() => expect(ws.movePane(pid(2), { workspace: wid(1) })).toBeNull());
+    expect(at()).toEqual([wid(1), pid(2)]);
+    expect(location.pathname).toBe(workspacePath(wid(1), pid(2)));
+    expect(history.length).toBe(before + 1);
+    await back(workspacePath(wid(0), pid(1)));
+    expect(at()).toEqual([wid(0), pid(1)]);
+  });
+
   it('from another page, a chosen workspace is one entry', () => {
     const { ws } = page('/apps');
     const before = history.length;

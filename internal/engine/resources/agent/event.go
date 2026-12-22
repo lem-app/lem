@@ -119,10 +119,12 @@ type Choice struct {
 
 // Question is one of the questions an agent asks, with the choices it offers.
 type Question struct {
-	Question string   `json:"question"`
-	Header   string   `json:"header"`
-	Multi    bool     `json:"multi"`
-	Options  []Option `json:"options"`
+	Question string `json:"question"`
+	Header   string `json:"header"`
+	Multi    bool   `json:"multi"`
+	// Its options alone answer it, not the person's own words.
+	Only    bool     `json:"only,omitempty"`
+	Options []Option `json:"options"`
 }
 
 type Option struct {
@@ -181,6 +183,9 @@ type start struct {
 	Can     []string `json:"can"`
 	Session *Session `json:"session"`
 }
+
+// ClaudeCode is the Agent of a session of Claude Code's.
+const ClaudeCode = "claude-code"
 
 var errEvent = errors.New("malformed event")
 
@@ -430,7 +435,8 @@ func (e *Event) questionsOK() bool {
 }
 
 // answersOK says whether answers answer each of e's questions, and only those: one choice, or the
-// person's own words, for a question of one; as many as it has for one of many.
+// person's own words, for a question of one; as many as it has for one of many. Where only its options
+// answer a question, each answer is the label of one of its own, byte for byte.
 func (e *Event) answersOK(answers map[string][]string) bool {
 	if len(answers) != len(e.Questions) {
 		return false
@@ -444,6 +450,23 @@ func (e *Event) answersOK(answers map[string][]string) bool {
 			if strings.TrimSpace(s) == "" || len(s) > maxField {
 				return false
 			}
+		}
+		if q.Only && !q.offers(a) {
+			return false
+		}
+	}
+	return true
+}
+
+// offers says whether each of answers is the label of an option of its own.
+func (q *Question) offers(answers []string) bool {
+	left := map[string]int{}
+	for _, o := range q.Options {
+		left[o.Label]++
+	}
+	for _, s := range answers {
+		if left[s]--; left[s] < 0 {
+			return false
 		}
 	}
 	return true
