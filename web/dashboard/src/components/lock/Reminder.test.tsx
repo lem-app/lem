@@ -175,7 +175,7 @@ describe('every passkey lost, from the reminder', () => {
 
   it('is not offered where withheld reports kept the passkey from being asked for', async () => {
     const lock = fakeLock(pass(HOUR, { checked: false }));
-    lock.answer('look', async () => 'silent');
+    lock.answer('unlock', async () => 'no-machine');
     await show({}, {}, lock);
     await armed();
     await press();
@@ -204,35 +204,43 @@ describe('Unlock', () => {
     expect(card()).toBeNull();
   });
 
-  it('takes no press until a machine has been asked for its report', async () => {
-    const lock = fakeLock(pass(HOUR, { checked: false }));
-    let told: (v: 'locked') => void = () => {};
-    lock.answer('look', () => new Promise((r) => (told = r)));
-    await show({}, {}, lock);
+  it('takes no press while the machines are being asked', async () => {
+    const { lock } = await show(pass(HOUR, { checked: false, asking: true }));
     await armed();
     expect(calls(lock, 'look')).toHaveLength(1);
     expect(calls(lock, 'look')[0]?.args[0]).toMatchObject([{ machine_id: 'm_1' }]);
     await press();
     expect(calls(lock, 'unlock')).toHaveLength(0);
-    expect(row()).not.toBeNull();
-    await act(async () => {
-      lock.show({ checked: true });
-      told('locked');
-    });
+    act(() => lock.show({ checked: true }));
     await armed();
     await press();
     expect(calls(lock, 'unlock')).toHaveLength(1);
     expect(calls(lock, 'look')).toHaveLength(1);
   });
 
-  it('spends no touch where no machine answered: the card says so', async () => {
+  it('asks again with every reading of the list until one has answered', async () => {
+    const { lock, store } = await show(pass(HOUR, { checked: false }));
+    expect(calls(lock, 'look')).toHaveLength(1);
+    await act(async () => void (await store.reload()));
+    expect(calls(lock, 'look')).toHaveLength(2);
+    act(() => lock.show({ checked: true }));
+    await act(async () => void (await store.reload()));
+    expect(calls(lock, 'look')).toHaveLength(2);
+  });
+
+  it('asks nobody where the list could not be read', async () => {
     const lock = fakeLock(pass(HOUR, { checked: false }));
-    lock.answer('look', async () => 'silent');
-    await show({}, {}, lock);
+    renderSignedIn(<UnlockHere />, {
+      api: {
+        machines: async () => {
+          throw new Error('down');
+        },
+      } as never,
+      lem: { lock },
+    });
     await armed();
-    await press();
-    expect(calls(lock, 'unlock')).toHaveLength(0);
-    expect(card()?.textContent).toContain('None of your machines answered.');
+    expect(row()).not.toBeNull();
+    expect(calls(lock, 'look')).toHaveLength(0);
   });
 
   it('asks no machine while there is nothing to remind of', async () => {

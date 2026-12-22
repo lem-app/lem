@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLem, useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
@@ -82,30 +82,20 @@ function Reminder({ onLost, className }: Place) {
 
 function Row({ text, onLost, className }: Place & { text: string }) {
   const { lock } = useLem();
-  const { checked } = useLock();
-  const { active, machines } = useInventory();
-  const listed = machines.state !== 'loading';
-  const [asked, setAsked] = useState(false);
+  const { checked, asking } = useLock();
+  const { machines } = useInventory();
   const { busy, failed, outcome, run } = useAttempt();
-  const looking = useRef(false);
-  // Passkeys may have been removed since: a machine is asked before the press, so that the touch is
-  // not spent on a pass that none would take, and the press need not wait for the network.
+  // A machine is asked before the press, so that the press need not wait for the network. Again with
+  // every reading of the list, which comes when the person comes back: a machine may be awake by then.
   useEffect(() => {
-    if (checked || !listed || looking.current) return;
-    looking.current = true;
-    lock.look(active).then(
-      () => setAsked(true),
-      () => setAsked(true),
-    );
-  }, [lock, checked, listed, active]);
-  const ready = checked || asked;
-  const { armed, guard, say } = useArming(text, !ready || busy);
+    if (checked || machines.state !== 'ok') return;
+    lock.look(machines.value.filter((m) => m.status === 'active')).catch(() => {});
+  }, [lock, checked, machines]);
+  const { armed, guard, say } = useArming(text, (asking && !checked) || busy);
 
   if (failed !== null) return <UnlockCard last={{ failed, outcome }} onLost={onLost} className={className} />;
 
-  // Where no machine answered, the card says so and no touch is spent.
-  const unlock = () =>
-    void run((signal) => (checked ? lock.unlock(passkeys(signal)) : Promise.resolve('no-machine' as const)));
+  const unlock = () => void run((signal) => lock.unlock(passkeys(signal)));
   return (
     <Alert icon={null} className="px-3 py-2">
       <div className="flex items-center justify-between gap-2">
