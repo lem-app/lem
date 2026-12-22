@@ -20,7 +20,7 @@ import {
   showLocked,
   wait,
 } from '@/test-lock-screens';
-import { machine, OpenDialog } from '@/test-utils';
+import { machine, OpenDialog, renderSignedIn } from '@/test-utils';
 import { TurnOff } from './TurnOff';
 import { TurnOn } from './TurnOn';
 
@@ -228,6 +228,33 @@ describe('Turning Lock on', () => {
     await press('Create passkey');
     await press('Use passkey');
     expect(dialog().textContent).not.toMatch(/not on|delete/);
+  });
+
+  it('does not take the pass of a lost lock for the new one', async () => {
+    const lock = answered();
+    lock.show({ state: 'open', known: true, mayRetire: true });
+    makes(lock, async () => 'declined');
+    await open(lock);
+    await press('Create passkey');
+    await press('Use passkey');
+    expect(screen.getByRole('dialog', { name: 'Lock is not on' })).toBeTruthy();
+  });
+
+  it('states nothing at the end either, once what is kept here cannot be read', async () => {
+    const lock = answered();
+    await open(lock);
+    await press('Create passkey');
+    act(() => lock.show({ kept: 'unreadable', ...known({ m_a: at('locked'), m_b: at('locked') }) }));
+    expect(screen.getByRole('dialog', { name: 'Lock could not be checked' })).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Machines' })).toBeNull();
+  });
+
+  it('offers to lock only a machine that it has heard from', async () => {
+    const lock = answered();
+    await open(lock);
+    lock.show(known({ m_a: at('locked'), m_b: at('unknown', false) }));
+    await press('Create passkey');
+    expect(screen.getByRole('list', { name: 'Machines' }).textContent).toBe('alphaLockedbetaDid not answer');
   });
 
   it('can be tried again after it was left between the two touches', async () => {
@@ -457,6 +484,24 @@ describe('Turning Lock off', () => {
     act(() => lock.show({ pending: null, state: 'off', kept: 'over', ...known({ m_a: at('unlocked') }) }));
     expect(screen.getByRole('dialog', { name: 'Lock is off on 1 of 2 machines' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  });
+
+  it('says that passkeys can be deleted only with the list of machines read', async () => {
+    const lock = on();
+    lock.show({ kept: 'over', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) });
+    renderSignedIn(<TurnOff />, {
+      api: {
+        machines: async () => {
+          throw new Error('offline');
+        },
+      },
+      lem: { lock },
+    });
+    await flush();
+    fireEvent.click(button('Turn off'));
+    await flush();
+    expect(screen.getByRole('dialog').textContent).toContain('Keep your passkey');
+    expect(screen.getByRole('dialog').textContent).not.toContain('delete');
   });
 
   it('shows how it stands where it was turned off elsewhere meanwhile', async () => {

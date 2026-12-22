@@ -47,9 +47,9 @@ export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly Ma
 }
 
 // Why a machine has said nothing that counts now, in the same words wherever it is named; null where it
-// has. One that answered under a key this browser does not believe is not silent, only unchecked.
+// has. One that answered under a key this browser does not believe is not silent.
 export function unheard(r: Pick<LockRow, 'stands' | 'reached'>): string | null {
-  if (r.stands === 'key') return 'Not checked';
+  if (r.stands === 'key') return STANDING_TEXT.key;
   return r.reached ? null : 'Did not answer';
 }
 

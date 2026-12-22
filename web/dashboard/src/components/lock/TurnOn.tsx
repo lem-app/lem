@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
-import { LockStop, passkeys, STOP_TEXT, type LockView } from '@/lock/keeper';
+import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView } from '@/lock/keeper';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { Names } from './Names';
 import { passkeyName } from './passkey-name';
@@ -216,7 +216,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
           <Machines machines={ready.machines} silent={ready.silent} again={view.mayRetire} />
         )}
         {step.s === 'not-on' && step.made && <Made name={name.current} />}
-        {(over || handing) && (
+        {(over || handing) && !untold(view) && (
           <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Machines">
             {rows.map((r) => (
               <Row key={r.id} row={r} asked={handing} />
@@ -330,7 +330,11 @@ function Machines({
             <Text wrap value={rowName(m)} className="min-w-0 font-medium" />
             {silent.has(m.machine_id) && (
               <span className="text-xs text-muted-foreground">
-                {silent.get(m.machine_id)}: {again ? 'may still have the old lock' : 'may not be locked'}
+                {/* Its "on" is one that nobody vouches for, and it does not keep the lost lock in place. */}
+                {again && silent.get(m.machine_id) === STANDING_TEXT.key
+                  ? 'Not checked'
+                  : silent.get(m.machine_id)}
+                : {again ? 'may still have the old lock' : 'may not be locked'}
               </span>
             )}
           </li>
@@ -359,7 +363,8 @@ function Row({ row, asked }: { row: LockRow; asked: boolean }) {
       <span className="flex items-center gap-2 text-xs text-muted-foreground">
         {isOn(row) && <LockIcon className="size-3.5" aria-hidden="true" />}
         {asked && !isOn(row) ? 'Waiting for its answer' : standingText(row)}
-        {!asked && (row.stands === 'never' || row.stands === 'unknown') && (
+        {/* One never heard from has no key here yet, and is locked only once its code was compared. */}
+        {!asked && row.stands === 'never' && (
           <Button size="xs" variant="outline" disabled={busy} onClick={again} aria-label={`Lock ${row.name}`}>
             Lock
           </Button>
