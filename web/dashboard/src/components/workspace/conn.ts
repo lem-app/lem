@@ -7,7 +7,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { grantMark } from '@/runtime/focus-guard';
 import type { ShareItem } from '@/api/types';
 import { endText, isOver, plain, stateText, toastName } from '@/lib/sharing';
-import type { Stop } from '@/lock/keeper';
+import { cardStop } from '@/lock/keeper';
 import { GUEST_TEXT, VIEW_TEXT, type ConnSnapshot, type ConnStatus } from '@/runtime/connection';
 import type { Idle, Tab } from '@/runtime/workspace';
 
@@ -123,13 +123,6 @@ export const fine = (s: TabSnapshot): boolean => s.status === 'open' && !reconne
 
 export const HELD_TEXT = 'The dashboard stopped unexpectedly; shared apps were not restarted';
 
-// The stops that a press in a card of the dashboard's own can end.
-export type CardStop = Extract<Stop, 'unlock' | 'account'>;
-
-export function cardStop(s: TabSnapshot): CardStop | null {
-  return s.lock === 'unlock' || s.lock === 'account' ? s.lock : null;
-}
-
 // Which pane has the card: the chosen one, else the first that needs it. One at a time, as one press
 // ends the stop in every pane.
 export function useCardPane(tabs: readonly Tab[], selected: string): string | null {
@@ -195,7 +188,7 @@ export function statusLabel(s: TabSnapshot): string {
   if (inQueue(s)) return WAIT_TEXT.title;
   if (connecting(s)) return 'Connecting…';
   if (s.reauth === true) return 'Sign-in needed';
-  if (s.lock === 'unlock') return 'Unlock needed';
+  if (s.lock === 'unlock') return 'Passkey needed';
   if (s.status === 'failed') return "Couldn't connect";
   if (s.status === 'closed') return 'Disconnected';
   if (s.status === 'identity_failed') return 'Host identity check failed';

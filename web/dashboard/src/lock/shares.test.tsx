@@ -291,7 +291,7 @@ describe('Give access under Lock', () => {
     const api = fakeApi([accepted]);
     const { d } = await confirmDialog(api, lock);
     give(d);
-    expect(await within(d).findByRole('button', { name: 'Unlock' })).toBeTruthy();
+    expect(await within(d).findByRole('button', { name: 'Use passkey' })).toBeTruthy();
     expect(api.confirmShare).not.toHaveBeenCalled();
     expect(proven).not.toHaveBeenCalled();
   });
@@ -328,7 +328,7 @@ describe('Give access under Lock', () => {
     const { d } = await confirmDialog(api, lock);
     expect((within(d).getByTestId('give-access') as HTMLButtonElement).disabled).toBe(true);
     // Before the terms: on a phone the end of the dialog is out of sight.
-    const unlock = within(d).getByRole('button', { name: 'Unlock' });
+    const unlock = within(d).getByRole('button', { name: 'Use passkey' });
     const access = within(d).getByTestId('guest-line');
     expect(unlock.compareDocumentPosition(access) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     give(d);

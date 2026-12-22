@@ -19,12 +19,20 @@ afterEach(() => {
 });
 
 describe('The unlock card', () => {
+  it('says that the machines are locked, and how long the passkey is good for here', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    showLocked(<UnlockCard />, lock);
+    const card = screen.getByRole('region', { name: 'Unlock your machines' });
+    expect(card.textContent).toMatch(/open your machines from this browser/);
+    expect(card.textContent).toMatch(/won't be asked here again for 30 days/);
+  });
+
   it('asks for one touch after a press made on it, and tells who opened it', async () => {
     const lock = fakeLock({ state: 'locked' });
     const done = vi.fn();
     showLocked(<UnlockCard onUnlocked={done} />, lock);
-    expect(screen.getByRole('region', { name: 'Unlock this browser' })).toBeTruthy();
-    await press('Unlock');
+    expect(screen.getByRole('region', { name: 'Unlock your machines' })).toBeTruthy();
+    await press('Use passkey');
     expect(lock.calls.map((c) => [c.what, c.args[1]])).toEqual([['unlock', undefined]]);
     expect(done).toHaveBeenCalledTimes(1);
   });
@@ -32,8 +40,8 @@ describe('The unlock card', () => {
   it('takes no press begun before it was on screen', async () => {
     const lock = fakeLock({ state: 'locked' });
     showLocked(<UnlockCard />, lock);
-    fireEvent.pointerDown(button('Unlock'));
-    fireEvent.click(button('Unlock'), { detail: 1 });
+    fireEvent.pointerDown(button('Use passkey'));
+    fireEvent.click(button('Use passkey'), { detail: 1 });
     await flush();
     expect(count(lock, 'unlock'), 'a press meant for something else raised the passkey dialog').toBe(0);
   });
@@ -46,15 +54,15 @@ describe('The unlock card', () => {
     await wait();
     await wait();
     expect(count(lock, 'unlock')).toBe(0);
-    await press('Unlock');
-    await press('Unlock');
+    await press('Use passkey');
+    await press('Use passkey');
     expect(count(lock, 'unlock')).toBe(1);
     await act(async () => end('done'));
   });
 
   it.each([
     ['declined', 'No passkey was used.'],
-    ['other-passkey', 'That passkey belongs to another lock. Choose a different one.'],
+    ['other-passkey', 'That passkey is for a different lock. Choose a different one.'],
     ['removed', 'That passkey was removed from Lock. Choose a different one.'],
     ['unsupported', 'This browser cannot use passkeys. Open Lem in another browser.'],
     ['no-machine', 'Your machines are offline. One of them has to be online.'],
@@ -63,10 +71,10 @@ describe('The unlock card', () => {
     lock.answer('unlock', async () => out);
     const done = vi.fn();
     showLocked(<UnlockCard onUnlocked={done} />, lock);
-    await press('Unlock');
+    await press('Use passkey');
     expect(screen.getByRole('alert').textContent).toBe(words);
     expect(done).not.toHaveBeenCalled();
-    await press('Unlock');
+    await press('Use passkey');
     expect(count(lock, 'unlock')).toBe(2);
   });
 
@@ -76,12 +84,12 @@ describe('The unlock card', () => {
       throw new LockStop('clock');
     });
     showLocked(<UnlockCard />, lock);
-    await press('Unlock');
+    await press('Use passkey');
     expect(screen.getByRole('alert').textContent).toContain('clock');
     lock.answer('unlock', async () => {
       throw new Error('from the control plane');
     });
-    await press('Unlock');
+    await press('Use passkey');
     expect(screen.getByRole('alert').textContent).toBe('That did not work. Try again.');
   });
 
@@ -101,7 +109,7 @@ describe('The unlock card', () => {
       return 'declined';
     });
     const { unmount } = showLocked(<UnlockCard />, lock);
-    await press('Unlock');
+    await press('Use passkey');
     expect(signal?.aborted).toBe(false);
     unmount();
     expect(signal?.aborted).toBe(true);
@@ -113,7 +121,7 @@ describe('The unlock card', () => {
     showLocked(<UnlockCard opens={opens} />, lock);
     expect(screen.getAllByRole('definition').map((d) => d.textContent)).toEqual(['shell', 'alpha']);
     expect(screen.getByText('It costs one connection.')).toBeTruthy();
-    await press('Unlock and open');
+    await press('Use passkey');
     expect(count(lock, 'unlock')).toBe(1);
   });
 
@@ -121,10 +129,10 @@ describe('The unlock card', () => {
     const lock = fakeLock({ state: 'locked' });
     lock.answer('unlock', () => new Promise(() => {}));
     showLocked(<UnlockCard />, lock);
-    await press('Unlock');
-    expect(screen.queryByText('Asking your machines…')).toBeNull();
+    await press('Use passkey');
+    expect(screen.queryByText('Checking your machines…')).toBeNull();
     act(() => lock.show({ asking: true }));
-    expect(screen.getByText('Asking your machines…')).toBeTruthy();
+    expect(screen.getByText('Checking your machines…')).toBeTruthy();
   });
 
   it('takes no press that began under another name', async () => {
@@ -137,28 +145,28 @@ describe('The unlock card', () => {
     }
     showLocked(<Renamed />, lock);
     await wait();
-    fireEvent.pointerDown(button('Unlock and open'));
+    fireEvent.pointerDown(button('Use passkey'));
     act(() => rename('other'));
-    fireEvent.click(button('Unlock and open'), { detail: 1 });
+    fireEvent.click(button('Use passkey'), { detail: 1 });
     expect(count(lock, 'unlock')).toBe(0);
   });
 
   it("asks for the passkey of the machine's own lock where that is another", async () => {
     const lock = fakeLock({ state: 'open' });
     showLocked(<UnlockCard machineId="m_a" />, lock);
-    expect(screen.queryByText(/has another lock/)).toBeNull();
+    expect(screen.queryByText(/has a different lock/)).toBeNull();
     act(() => lock.show(known({ m_a: at('locked', { other: true }) })));
-    expect(screen.getByText(/has another lock/)).toBeTruthy();
-    await press('Unlock');
+    expect(screen.getByText(/has a different lock/)).toBeTruthy();
+    await press('Use passkey');
     expect(lock.calls[0]?.args[1]).toBe('m_a');
   });
 
   it('speaks of no other lock in a browser that is locked itself: it may never have had one', async () => {
     const lock = fakeLock({ state: 'locked', ...known({ m_a: at('locked', { other: true }) }) });
     showLocked(<UnlockCard machineId="m_a" />, lock);
-    expect(screen.queryByText(/has another lock/)).toBeNull();
-    expect(screen.getByText('Your passkey lets it open your machines for 30 days.')).toBeTruthy();
-    await press('Unlock');
+    expect(screen.queryByText(/has a different lock/)).toBeNull();
+    expect(screen.getByText(/^Lock is on\. Use your passkey/)).toBeTruthy();
+    await press('Use passkey');
     expect(lock.calls[0]?.args[1]).toBe('m_a');
   });
 });
@@ -173,11 +181,11 @@ describe('Help on the unlock card', () => {
     expect(lostLink()).toBeNull();
     expect(screen.queryByTestId('phone-help')).toBeNull();
     lock.answer('unlock', async () => 'other-passkey');
-    await press('Unlock');
+    await press('Use passkey');
     expect(lostLink()).not.toBeNull();
     expect(screen.queryByTestId('phone-help')).toBeNull();
     lock.answer('unlock', async () => 'declined');
-    await press('Unlock');
+    await press('Use passkey');
     expect(screen.getByTestId('phone-help')).toBeTruthy();
   });
 
@@ -190,7 +198,7 @@ describe('Help on the unlock card', () => {
         return how;
       });
       showLocked(<UnlockCard />, lock);
-      await press('Unlock');
+      await press('Use passkey');
       expect(screen.getByRole('alert')).toBeTruthy();
       expect(lostLink()).toBeNull();
     },
@@ -202,7 +210,7 @@ describe('Help on the unlock card', () => {
       const lock = fakeLock({ state: 'locked' });
       lock.answer('unlock', async () => how);
       showLocked(<UnlockCard />, lock);
-      await press('Unlock');
+      await press('Use passkey');
       expect(lostLink()).not.toBeNull();
     },
   );
@@ -211,7 +219,7 @@ describe('Help on the unlock card', () => {
     const lock = fakeLock({ state: 'locked' });
     lock.answer('unlock', async () => 'declined');
     showLocked(<UnlockCard />, lock);
-    await press('Unlock');
+    await press('Use passkey');
     await press('I lost my passkeys');
     expect(screen.getByRole('region', { name: 'Every passkey lost' })).toBe(screen.getByTestId('all-lost'));
     expect(screen.queryByTestId('unlock-card')).toBeNull();

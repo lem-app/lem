@@ -12,6 +12,8 @@ import { Workspaces, type InventoryState } from './workspace';
 const { made, closed } = vi.hoisted(() => ({ made: [] as string[], closed: [] as string[] }));
 vi.mock('./connection', () => ({
   ResourceConnection: class {
+    snapshot = {};
+    subscribe = () => () => {};
     private readonly id: string;
     constructor(d: { resource: { ref: { id: string } } }) {
       this.id = d.resource.ref.id;

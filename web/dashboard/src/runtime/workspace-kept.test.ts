@@ -13,6 +13,8 @@ import { EMPTY_DOC, MAX_TABS, type WorkspaceDoc } from './workspace-doc';
 const { made } = vi.hoisted(() => ({ made: [] as string[] }));
 vi.mock('./connection', () => ({
   ResourceConnection: class {
+    snapshot = {};
+    subscribe = () => () => {};
     close = vi.fn();
     constructor(d: { resource: { ref: { id: string } } }) {
       made.push(d.resource.ref.id);

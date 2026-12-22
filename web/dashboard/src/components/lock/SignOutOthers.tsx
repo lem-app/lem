@@ -91,24 +91,27 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
     : !signed
       ? [
           'Sign out other browsers?',
-          `It ends your other sign-ins, and every other browser needs a passkey again. ${ENDS_TEXT}`,
+          `This ends your other sign-ins, and every other browser needs your passkey again. ${ENDS_TEXT} Confirm with your passkey.`,
         ]
       : view.lost === 'signOut'
-        ? ['Other browsers not locked out', 'Another browser changed your passkeys first. Try again.']
+        ? [
+            'Other browsers do not need your passkey yet',
+            'Another browser changed your passkeys first. Try again.',
+          ]
         : untold(view)
-          ? [UNTOLD, 'Reload the page to see which machines have taken the change.']
+          ? [UNTOLD, 'Reload the page to see which machines have the change.']
           : view.pending === 'signOut'
             ? [
-                'Not taken by any machine yet',
-                'Other browsers can open each machine until it has taken the change.',
+                'Waiting for your machines',
+                'Other browsers can still open each machine until it has the change.',
               ]
             : open.length > 0
-              ? ['Not everywhere yet', 'Some machines are not locked, or have not taken the change.']
+              ? ['Not everywhere yet', 'Some machines are not locked, or are still waiting for the change.']
               : [
-                  'Other browsers locked out',
+                  'Other browsers need your passkey again',
                   accounts === 'ended'
-                    ? 'Your other sign-ins have ended, and those browsers need a passkey from now on.'
-                    : 'They need a passkey from now on.',
+                    ? 'Your other sign-ins have ended, and those browsers cannot open your machines without it.'
+                    : 'They cannot open your machines without it.',
                 ];
   return (
     <Dialog open role={signed ? 'dialog' : 'alertdialog'} onOpenChange={(o) => !o && close()}>
