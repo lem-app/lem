@@ -9,26 +9,27 @@ import {
   ArrowSquareInIcon,
   ArrowSquareOutIcon,
   ArrowsInSimpleIcon,
-  ChatTextIcon,
   CircleNotchIcon,
   EyeSlashIcon,
-  FolderOpenIcon,
-  GaugeIcon,
   HourglassIcon,
-  InfoIcon,
   KeyIcon,
-  PaletteIcon,
-  PencilSimpleIcon,
   PlugsIcon,
   ProhibitIcon,
-  ShareNetworkIcon,
   ShieldWarningIcon,
   SignInIcon,
   TerminalWindowIcon,
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem, useLock } from '@/app-context';
 import { AccountCard, UnlockCard } from '@/components/lock/UnlockCard';
@@ -46,6 +47,7 @@ import { atStart, granteeName, isOver, markPendingOpen, plain, stateText, tabSto
 import { cn } from '@/lib/utils';
 import { STOP_TEXT } from '@/lock/keeper';
 import { RESTARTED_TEXT } from '@/runtime/connection';
+import type { Side } from '@/runtime/layout/ops';
 import type { FramedTab, Tab } from '@/runtime/workspace';
 import {
   ELSEWHERE_TEXT,
@@ -75,20 +77,42 @@ export const kindIcon = (tab: Tab): Icon =>
 
 export interface BesideAction {
   label: string;
-  title: string;
   disabled: boolean;
-  run: () => void;
+  run: (side: Side) => void;
 }
 
 const never = () => () => {};
 const no = () => false;
 
-export function usePaneMenu(tab: Tab): {
-  more: MenuItem[];
-  ownTab: { name: string; icon: ReactNode; disabled: boolean; run: () => void } | null;
-  sharing: boolean;
-  moved: () => void;
-} {
+export interface OwnTab {
+  name: string;
+  icon: Icon;
+  // Its name is to be read: the pane is elsewhere, and this brings it back.
+  back: boolean;
+  run: () => void;
+}
+
+/** The pane in a browser tab of its own, or back from there; null where there is no such thing. */
+export function useOwnTab(tab: Tab): { ownTab: OwnTab | null; moved: () => void } {
+  const { session, workspace } = useLem();
+  const moved = () => workspace.elsewhere(tab.id);
+  const openOwn = useOpenOwnTab(tab.machineId, tab.ref.id, moved);
+  if (tab.elsewhere === true)
+    return {
+      moved,
+      ownTab: { name: USE_HERE, icon: ArrowSquareInIcon, back: true, run: () => workspace.useHere(tab.id) },
+    };
+  return {
+    moved,
+    ownTab:
+      session.own_tab !== true || openOwn === null
+        ? null
+        : { name: OWN_TAB, icon: ArrowSquareOutIcon, back: false, run: openOwn },
+  };
+}
+
+/** What the pane's menu has of its resource. `setup` offers the Agent view where there is none. */
+export function usePaneMenu(tab: Tab): { files: MenuItem[]; setup: MenuItem[]; about: MenuItem[] } {
   const dialogs = useDialogs();
   const inv = useInventory();
   const sharing = useSharing().state === 'on';
@@ -96,104 +120,59 @@ export function usePaneMenu(tab: Tab): {
   const mine = useSharedByMe(tab);
   const shares = useActiveShares(tab.machineId, tab.ref.id, mine);
   const stop = useStopSharing();
-  const guest = tab.guest !== undefined;
-  const stops: MenuItem[] = shares.map((sh) => ({
-    label: shares.length === 1 ? 'Stop sharing' : `Stop sharing with ${granteeName(sh)}`,
-    icon: <ProhibitIcon aria-hidden="true" />,
-    onSelect: () => void stop(sh),
-  }));
   const engine = inv.machine(tab.machineId)?.engine_version;
   const app = tab.ref.kind === 'app';
   const tooOld = newerEngineNeeded(app ? 'appSharing' : 'sharing', engine) !== null;
   const shareable = app ? appsOn : sharing && tab.ref.kind === 'terminal';
-  const { session, workspace } = useLem();
-  const moved = () => workspace.elsewhere(tab.id);
-  const openOwn = useOpenOwnTab(tab.machineId, tab.ref.id, moved);
-  const ownTab: { name: string; icon: ReactNode; disabled: boolean; run: () => void } | null =
-    tab.elsewhere === true
-      ? {
-          name: USE_HERE,
-          icon: <ArrowSquareInIcon aria-hidden="true" />,
-          disabled: false,
-          run: () => workspace.useHere(tab.id),
-        }
-      : session.own_tab === true
-        ? {
-            name: OWN_TAB,
-            icon: <ArrowSquareOutIcon aria-hidden="true" />,
-            disabled: openOwn === null,
-            run: () => openOwn?.(),
-          }
-        : null;
-  // A guest's too: a shared terminal is drawn in the viewer's own appearance.
-  const look: MenuItem[] =
-    tab.ref.kind === 'terminal'
-      ? [
-          {
-            label: 'Appearance',
-            icon: <PaletteIcon aria-hidden="true" />,
-            onSelect: () => dialogs.open({ kind: 'appearance' }),
-          },
-        ]
-      : [];
   // The owner's own terminal only: a guest's frame lists nothing.
   const host = tab.ref.kind === 'terminal' ? tab.host : null;
   const asks = useSyncExternalStore(host?.onAgentSetup ?? never, host?.hasAgentSetup ?? no);
-  const files: MenuItem[] =
-    host === null
-      ? []
-      : [{ label: 'Files', icon: <FolderOpenIcon aria-hidden="true" />, onSelect: () => host.files() }];
-  if (host !== null && asks)
-    files.push({
-      label: 'Agent view',
-      icon: <ChatTextIcon aria-hidden="true" />,
-      onSelect: () => host.askAgent(),
-    });
-  const more: MenuItem[] = guest
-    ? look
-    : [
-        ...files,
+  if (tab.guest !== undefined)
+    return {
+      files: [],
+      setup: [],
+      // The rest of a resource's details are its owner's: a guest has the connection.
+      about:
+        tab.elsewhere === true
+          ? []
+          : [{ label: 'Details', onSelect: () => dialogs.open({ kind: 'connection', tabId: tab.id }) }],
+    };
+  const share: MenuItem[] = shareable
+    ? [
         {
-          label: 'Rename…',
-          icon: <PencilSimpleIcon aria-hidden="true" />,
-          onSelect: () => dialogs.open({ kind: 'rename', machineId: tab.machineId, ref: tab.ref }),
+          label: 'Share…',
+          onSelect: () => dialogs.open({ kind: 'share', machineId: tab.machineId, resourceId: tab.ref.id }),
+          ...(tooOld
+            ? {
+                disabled: true,
+                description: app
+                  ? `Update Lem Engine on ${plain(tab.machineAlias)} to share apps.`
+                  : `${plain(tab.machineAlias)} needs a newer Lem Engine to share terminals.`,
+              }
+            : {}),
         },
-        {
-          label: 'Details',
-          icon: <InfoIcon aria-hidden="true" />,
-          onSelect: () => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref }),
-        },
-        ...(tab.ref.kind === 'terminal' && tab.host !== null
-          ? [
-              {
-                label: 'Terminal details',
-                icon: <GaugeIcon aria-hidden="true" />,
-                onSelect: () => dialogs.open({ kind: 'terminal-details', tabId: tab.id }),
-              },
-            ]
-          : []),
-        ...(shareable
-          ? [
-              {
-                label: 'Share…',
-                icon: <ShareNetworkIcon aria-hidden="true" />,
-                onSelect: () =>
-                  dialogs.open({ kind: 'share', machineId: tab.machineId, resourceId: tab.ref.id }),
-                ...(tooOld
-                  ? {
-                      disabled: true,
-                      description: app
-                        ? `Update Lem Engine on ${plain(tab.machineAlias)} to share apps.`
-                        : `${plain(tab.machineAlias)} needs a newer Lem Engine to share terminals.`,
-                    }
-                  : {}),
-              },
-              ...stops,
-            ]
-          : []),
-        ...look,
-      ];
-  return { more, ownTab, sharing, moved };
+        ...shares.map((sh) => ({
+          label: shares.length === 1 ? 'Stop sharing' : `Stop sharing with ${granteeName(sh)}`,
+          onSelect: () => void stop(sh),
+        })),
+      ]
+    : [];
+  return {
+    files: host === null ? [] : [{ label: 'Files', onSelect: () => host.files() }],
+    setup: host === null || !asks ? [] : [{ label: 'Agent view', onSelect: () => host.askAgent() }],
+    about: [
+      {
+        label: 'Rename…',
+        onSelect: () => dialogs.open({ kind: 'rename', machineId: tab.machineId, ref: tab.ref }),
+      },
+      ...share,
+      {
+        label: 'Details',
+        onSelect: () =>
+          dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref, tabId: tab.id }),
+      },
+    ],
+  };
 }
 
 // Frames are out of the Tab order, so this is the keyboard's way in. It also keeps Tab out of one
@@ -752,6 +731,12 @@ export function FrameSlot({
     const el = ref.current;
     if (el !== null && tab.idle === null && tab.host.el.parentElement === null) void tab.conn.start(el);
   }, [tab]);
+  // In full screen there is no pane's bar over it.
+  useLayoutEffect(() => {
+    const host = tab.host;
+    host?.agentShown(!bare);
+    return () => host?.agentShown(false);
+  }, [tab.host, bare]);
   const [held, press] = usePress();
   const cover = covered || held;
   const locked = cardStop(useConn(tab)) !== null;

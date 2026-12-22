@@ -41,6 +41,9 @@ import {
   workspace,
   workspaceDoc,
   type Res,
+  paneHead,
+  choosePane,
+  openPaneMenu,
 } from '../lib/lem.ts';
 
 const OFF = 'own tabs are off on this lane (the samesite lane: frames same-site with the dashboard)';
@@ -56,7 +59,8 @@ async function tabOriginOf(page: Page, r: Res): Promise<string> {
 
 async function ownTabItem(page: Page, r: Res): Promise<Locator> {
   await showPane(page, r);
-  return paneMenuItem(page, r, 'Open in its own tab');
+  await choosePane(page, r);
+  return paneHead(page, r).getByRole('button', { name: 'Open in its own tab' });
 }
 
 async function live(p: Page): Promise<void> {
@@ -169,7 +173,7 @@ async function openShared(grantee: Page, r: Res): Promise<void> {
 
 async function stopSharing(owner: Page, r: Res): Promise<void> {
   await showPane(owner, r);
-  // Stop sharing is in More only once the owner's page has read the share as active.
+  // Stop sharing is in the menu only once the owner's page has read the share as active.
   await expect(workspace(owner).getByRole('button', { name: `Shared: who has ${r.label}` })).toBeVisible({ timeout: 30_000 });
   await (await paneMenuItem(owner, r, 'Stop sharing')).click();
 }
@@ -491,10 +495,8 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const p = await ownTab(owner, r);
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 15_000 });
     await expect(workspace(owner).getByRole('button', { name: `Connection: ${r.label}` }), 'a connection chip on a pane with no connection').toHaveCount(0);
-    await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-    await expect(owner.getByRole('menuitem', { name: 'Use here', exact: true })).toBeVisible();
-    await expect(owner.getByRole('menuitem', { name: 'Open in its own tab', exact: true })).toHaveCount(0);
-    await owner.keyboard.press('Escape');
+    await expect(paneHead(owner, r).getByRole('button', { name: 'Use here' })).toBeVisible();
+    await expect(paneHead(owner, r).getByRole('button', { name: 'Open in its own tab' })).toHaveCount(0);
     const placeholder = workspace(owner).getByTestId('pane-elsewhere');
     await expect(placeholder).toHaveText('In its own tabUse here');
     expect(await framed(owner, r), "the pane kept its frame").toBe(false);
@@ -743,8 +745,7 @@ test.describe('own tabs off (the samesite lane)', () => {
     const me = await owner.request.get(`${D}/v1/me`, { headers: await asPage(owner) });
     expect(((await me.json()) as { own_tab?: boolean }).own_tab, 'me.response offers own tabs where they are off').not.toBe(true);
     await showPane(owner, r);
-    await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-    await expect(owner.getByRole('menu')).toBeVisible();
+    await openPaneMenu(owner, r);
     await expect(owner.getByRole('menuitem', { name: /^Open in its own tab/ }), 'the Workspace offers an own tab where they are off').toHaveCount(0);
     await expect(workspace(owner).getByRole('button', { name: /^Open in its own tab/ }), 'the Workspace offers an own tab where they are off').toHaveCount(0);
     await owner.keyboard.press('Escape');

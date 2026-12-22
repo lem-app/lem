@@ -125,8 +125,10 @@ export function AttentionDot({ className }: { className?: string }) {
 
 export const NEEDS_YOU = ', needs you';
 
-export function TabMarks({ signals: s }: { signals: Signals }) {
+// calm: a program that is idle or done is not drawn, only said.
+export function TabMarks({ signals: s, calm = false }: { signals: Signals; calm?: boolean }) {
   const state = s.state === null ? null : STATE_ICON[s.state];
+  const drawn = !calm || (s.state !== 'idle' && s.state !== 'done');
   return (
     <>
       {state !== null && s.state !== null && (
@@ -136,7 +138,9 @@ export function TabMarks({ signals: s }: { signals: Signals }) {
           data-state={s.state}
           title={STATE_WORD[s.state]}
         >
-          <state.icon aria-hidden="true" weight="bold" className={cn('size-3.5', state.className)} />
+          {drawn && (
+            <state.icon aria-hidden="true" weight="bold" className={cn('size-3.5', state.className)} />
+          )}
           <span className="sr-only">, {STATE_WORD[s.state]}</span>
         </span>
       )}

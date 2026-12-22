@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (c) 2025 Lem
+-->
+<!--
+    https://r<core>.<suffix>/__bb/machine: the dashboard's own connection to a machine that has no
+    terminal open, never shown. It is made at a terminal's origin, on the permit that opens that
+    terminal, and attaches to none. Lem's own code only, nothing stored. See machine.js.
+
+    Served with: Content-Security-Policy: default-src 'none'; script-src 'self'; frame-src 'none';
+    worker-src 'none'; frame-ancestors <dashboard origin>; Origin-Agent-Cluster: ?1;
+    Cache-Control: no-cache. Its files are the terminal's, named and served as those are.
+-->
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Lem</title>
+    <script type="module" async src="/__bitbang__/b/__BB_FILES__/machine.js"></script>
+</head>
+<body></body>
+</html>

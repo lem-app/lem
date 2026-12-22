@@ -143,18 +143,23 @@ describe('A pane waiting for its turn to connect', () => {
   });
 });
 
-it('a pane with nowhere to move has no Move in its More', async () => {
+it('a pane with nowhere to move can still be split, from the menu under its name', async () => {
   keep([{ item: SHELL }]);
   setup([SHELL]);
   await waitFor(() => expect(status('trm_1')).toBe('open'));
-  fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
-  expect(screen.getByRole('menuitem', { name: 'Close pane' })).toBeTruthy();
-  expect(screen.queryByRole('menuitem', { name: 'Move' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'shell on alpha' }));
+  expect(screen.getByRole('menuitem', { name: 'Details' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Move' }));
+  expect(
+    within(screen.getByRole('menu', { name: 'Move' }))
+      .getAllByRole('menuitem')
+      .map((e) => e.textContent),
+  ).toEqual(['Split right', 'Split down']);
 });
 
-describe("A pane's another-one-beside button", () => {
+describe("A pane's New terminal", () => {
   function besideItem(label: string, name: string): HTMLElement | null {
-    fireEvent.click(screen.getByRole('button', { name: `More: ${label}` }));
+    fireEvent.click(screen.getByRole('button', { name: `${label} on alpha` }));
     const item = screen.queryByRole('menuitem', { name });
     if (item === null) fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     return item;
@@ -182,7 +187,7 @@ describe("A pane's another-one-beside button", () => {
     );
     await open(ws, THREE);
     await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
-    await plus('Shell 3', 'New terminal on alpha');
+    await plus('Shell 3', 'New terminal');
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0]?.[1]).toMatchObject({ args: { label: 'Shell 4' } });
   });
@@ -204,7 +209,7 @@ describe("A pane's another-one-beside button", () => {
     await open(ws, SHELL);
     await waitFor(() => expect(store.getSnapshot().loading).toBe(false));
     lists[ALPHA.machine_id] = [SHELL, term('trm_9', 'shell 2')];
-    await plus('shell', 'New terminal on alpha');
+    await plus('shell', 'New terminal');
     await waitFor(() => expect(ws.snapshot.tabs.map((t) => t.ref.id)).toEqual(['trm_1', 'trm_8']));
     expect(create).toHaveBeenCalledTimes(2);
     expect([labelOf(0), labelOf(1)]).toEqual(['shell 2', 'shell 3']);
@@ -217,7 +222,7 @@ describe("A pane's another-one-beside button", () => {
     create.mockResolvedValueOnce(taken('shell 2')).mockResolvedValueOnce(taken('shell 3'));
     const { ws } = setup();
     await open(ws, SHELL);
-    await plus('shell', 'New terminal on alpha');
+    await plus('shell', 'New terminal');
     await waitFor(() => expect(current()).toEqual({ kind: 'terminal', machineId: ALPHA.machine_id }));
     expect(create).toHaveBeenCalledTimes(2);
     expect(ws.snapshot.tabs).toHaveLength(1);
@@ -227,7 +232,7 @@ describe("A pane's another-one-beside button", () => {
     create.mockResolvedValue({ kind: 'error', code: 'unavailable', message: 'engine is reconciling' });
     const { ws } = setup();
     await open(ws, SHELL);
-    await plus('shell', 'New terminal on alpha');
+    await plus('shell', 'New terminal');
     await waitFor(() => expect(current()).toEqual({ kind: 'terminal', machineId: ALPHA.machine_id }));
     expect(create).toHaveBeenCalledTimes(1);
   });
@@ -376,15 +381,15 @@ describe("A guest's pane beside the user's own", () => {
     return { ws, own: head(own.id), guest: head(id) };
   }
   const more = (h: HTMLElement, label: string) => {
-    fireEvent.click(within(h).getByRole('button', { name: `More: ${label}` }));
-    const items = within(screen.getByRole('menu', { name: `More: ${label}` }))
+    fireEvent.click(within(h).getByTestId('pane-name'));
+    const items = within(screen.getByRole('menu', { name: new RegExp(`^${label} on `) }))
       .getAllByRole('menuitem')
       .map((e) => e.textContent ?? '');
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     return items;
   };
 
-  it("a guest's pane's More offers nothing of the owner's: no files, another one beside, rename, details or share", async () => {
+  it("the menu of a guest's pane offers nothing of the owner's: no files, another one beside, rename or share", async () => {
     const { ws, own, guest } = await both();
     // Even where a guest's frame claims there is something to ask about.
     act(() => {
@@ -393,20 +398,13 @@ describe("A guest's pane beside the user's own", () => {
     });
     const mine = more(own, 'shell');
     expect(mine).toEqual(
-      expect.arrayContaining(['Files', 'Agent view', 'New terminal on alpha', 'Rename…', 'Details']),
+      expect.arrayContaining(['Files', 'Agent view', 'New terminal', 'Rename…', 'Details']),
     );
     expect(mine.filter((t) => /^Move|^Even sizes/.test(t))).toEqual(['Move']);
     const theirs = more(guest, 'theirs');
-    expect(theirs).toContain('Close pane');
-    for (const owners of [
-      'Files',
-      'Agent view',
-      'New terminal on',
-      'Rename…',
-      'Details',
-      'Share…',
-      'Stop sharing',
-    ])
+    // The connection alone: the rest of the details are the owner's.
+    expect(theirs).toContain('Details');
+    for (const owners of ['Files', 'Agent view', 'New terminal', 'Rename…', 'Share…', 'Stop sharing'])
       expect(
         theirs.some((t) => t.startsWith(owners)),
         `${owners} on a guest's pane`,
