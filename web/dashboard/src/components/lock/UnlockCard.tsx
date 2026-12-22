@@ -106,8 +106,13 @@ export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: Un
         aria-disabled={!armed || busy}
         onClick={guard('unlock', unlock)}
       >
-        <FingerprintIcon aria-hidden="true" />
-        {say('unlock', opens === undefined ? 'Unlock' : 'Unlock and open')}
+        {say(
+          'unlock',
+          <span className="flex items-center gap-2">
+            <FingerprintIcon aria-hidden="true" />
+            {opens === undefined ? 'Unlock' : 'Unlock and open'}
+          </span>,
+        )}
       </Button>
     </Frame>
   );
