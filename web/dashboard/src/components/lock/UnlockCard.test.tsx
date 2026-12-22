@@ -116,6 +116,16 @@ describe('The unlock card', () => {
     expect(count(lock, 'unlock')).toBe(1);
   });
 
+  it('says that it asks the machines first, where it does', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    lock.answer('unlock', () => new Promise(() => {}));
+    showLocked(<UnlockCard />, lock);
+    await press('Unlock');
+    expect(screen.queryByText('Asking your machines…')).toBeNull();
+    act(() => lock.show({ asking: true }));
+    expect(screen.getByText('Asking your machines…')).toBeTruthy();
+  });
+
   it('takes no press that began under another name', async () => {
     const lock = fakeLock({ state: 'locked' });
     let rename: (n: string) => void = () => {};

@@ -3,7 +3,7 @@
 
 import { FingerprintIcon, LockIcon } from '@phosphor-icons/react';
 import { useId, useState, type ReactNode } from 'react';
-import { useLem } from '@/app-context';
+import { useLem, useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useArming } from '@/lib/arming';
@@ -84,6 +84,7 @@ const PASSKEY_FAILED: readonly (Outcome | null)[] = ['declined', 'other-passkey'
 
 export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, className }: UnlockCardProps) {
   const { lock } = useLem();
+  const view = useLock();
   const { busy, failed, outcome, run } = useAttempt(last);
   const [lost, setLost] = useState(false);
   const shown = [machineId, opens?.name, opens?.machine].map((s) => plain(s ?? '')).join('\n');
@@ -115,6 +116,11 @@ export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, c
         {opens?.note}
       </div>
       <Failed text={failed} />
+      {busy && view.asking && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Asking your machines…
+        </p>
+      )}
       {outcome === 'declined' && <PhoneHelp />}
       <Button
         size="lg"

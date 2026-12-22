@@ -30,7 +30,8 @@ export interface Attempt {
   // How the last one ended, for a screen that has more to offer than the words. Null for one that threw.
   outcome: Outcome | null;
   // Null when it threw, or when one is under way: a second dialog would close the first.
-  run: (ask: (signal: AbortSignal) => Promise<Outcome>) => Promise<Outcome | null>;
+  // A press that ends with more to tell than 'done' gives that instead.
+  run: <T extends Outcome | object>(ask: (signal: AbortSignal) => Promise<T>) => Promise<T | null>;
   stop: () => void;
 }
 
@@ -45,7 +46,7 @@ export function useAttempt(last: Ended = { failed: null, outcome: null }): Attem
   const stop = useCallback(() => now.current?.abort(), []);
   // The browser's dialog must not outlive the words that say what it is for.
   useEffect(() => stop, [stop]);
-  const run = useCallback<Attempt['run']>(async (ask) => {
+  const run = useCallback(async <T extends Outcome | object>(ask: (signal: AbortSignal) => Promise<T>) => {
     if (now.current !== null) return null;
     const c = new AbortController();
     now.current = c;
@@ -55,8 +56,10 @@ export function useAttempt(last: Ended = { failed: null, outcome: null }): Attem
     try {
       // Called before anything is awaited: a browser takes the dialog only from the press itself.
       const out = await ask(c.signal);
-      setOutcome(out);
-      if (out !== 'done') setFailed(OUTCOME_TEXT[out]);
+      const ended: Outcome | object = out;
+      const how = typeof ended === 'object' ? 'done' : ended;
+      setOutcome(how);
+      if (how !== 'done') setFailed(OUTCOME_TEXT[how]);
       return out;
     } catch (e) {
       setFailed(failure(e));

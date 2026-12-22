@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { HomePage } from '@/components/pages/HomePage';
-import { LockStop, OFF, STOP_TEXT, type Outcome } from '@/lock/keeper';
+import { LockStop, OFF, STOP_TEXT, type Outcome, type TurnedOn } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import {
   ALPHA,
@@ -131,7 +131,7 @@ describe('Turning Lock on', () => {
   it('takes a second press for the second touch, and says until then that nothing is locked', async () => {
     const lock = answered();
     const again = vi.fn();
-    let end: (o: Outcome) => void = () => {};
+    let end: (o: Exclude<Outcome, 'done'> | TurnedOn) => void = () => {};
     lock.answer('turnOn', (_k, _name, _machines, created) => {
       created(again);
       return new Promise((r) => (end = r));
@@ -147,7 +147,7 @@ describe('Turning Lock on', () => {
     expect(again).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog', { name: 'Lock is on' })).toBeNull();
     lock.show({ state: 'open', ...known({ m_a: at('locked'), m_b: at('locked') }) });
-    await act(async () => end('done'));
+    await act(async () => end({ locked: ['m_a'], notLocked: ['m_b'] }));
     expect(screen.getByRole('dialog', { name: 'Lock is on' })).toBeTruthy();
   });
 
@@ -156,7 +156,7 @@ describe('Turning Lock on', () => {
     async (how) => {
       const lock = answered();
       let signal: AbortSignal | undefined;
-      let end: (o: Outcome) => void = () => {};
+      let end: (o: Exclude<Outcome, 'done'> | TurnedOn) => void = () => {};
       vi.stubGlobal('navigator', {
         ...navigator,
         userAgent: '',
@@ -244,6 +244,17 @@ describe('Turning Lock on', () => {
     },
   );
 
+  it.each(['loading', 'unreadable'] as const)(
+    'states nothing while what is kept here is %s',
+    async (kept) => {
+      const lock = answered();
+      lock.show({ kept });
+      await open(lock);
+      expect(dialog().textContent).toContain(STOP_TEXT.storage);
+      expect(screen.queryByRole('button', { name: 'Create passkey' })).toBeNull();
+    },
+  );
+
   it('does not say Locked of a machine that is silent now', async () => {
     const lock = answered();
     await open(lock);
@@ -319,6 +330,15 @@ describe('Turning Lock off', () => {
     expect(d.textContent).not.toContain('delete');
     act(() => lock.show({ state: 'off', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) }));
     expect(screen.getByRole('dialog', { name: 'Lock is off' }).textContent).toContain('You can delete');
+  });
+
+  it('does not say off while what is kept here cannot be read', async () => {
+    const lock = on();
+    await open(lock);
+    await press('Turn off Lock');
+    act(() => lock.show({ kept: 'unreadable', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) }));
+    expect(screen.getByRole('dialog', { name: 'Lock could not be checked' })).toBeTruthy();
+    expect(screen.queryByText(/You can delete/)).toBeNull();
   });
 
   it('shows where it stands when it was signed before', async () => {

@@ -177,6 +177,16 @@ describe('every passkey lost', () => {
     expect(looks()).toBe(asked);
   });
 
+  it('lists nothing while this browser’s own store has not told', async () => {
+    const { lock } = await show({ m_1: stands('locked') }, { m_1: 'studio' });
+    for (const kept of ['loading', 'unreadable'] as const) {
+      act(() => lock.show({ kept }));
+      expect(screen.queryByRole('list', { name: 'Your machines' })).toBeNull();
+    }
+    act(() => lock.show({ kept: 'known' }));
+    expect(rows()).toEqual(['studioLocked']);
+  });
+
   it('lists nothing where no machine has given a report to go by', async () => {
     await show({ m_1: stands('unlocked', false), m_2: stands('key') }, { m_1: 'studio', m_2: 'nas' });
     expect(screen.queryByRole('list', { name: 'Your machines' })).toBeNull();

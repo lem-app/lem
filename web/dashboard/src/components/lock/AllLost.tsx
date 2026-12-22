@@ -10,7 +10,7 @@ import { Card } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
 import { STANDING_TEXT } from '@/lock/keeper';
-import { isOff, lockRows, standingText, type LockRow } from './standing';
+import { isOff, lockRows, standingText, untold, type LockRow } from './standing';
 
 const AGAIN_MS = 5000;
 
@@ -111,6 +111,7 @@ function Machines() {
       document.removeEventListener('visibilitychange', ask);
     };
   }, [lock, ids]);
+  if (untold(view)) return null;
   const rows = lockRows(view, active);
   if (!rows.some((r) => r.reached && r.stands !== 'key' && r.stands !== 'unknown')) return null;
   // Where Lock can be turned on without it, a machine that is not believed is one nobody has checked.
