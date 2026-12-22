@@ -47,7 +47,7 @@ test('a session starts in the folder of the last one, and its first message is t
   await d.getByLabel('Message').press('Enter');
   const { args, res, f } = await made(page, t0);
   await expect(d).toHaveCount(0);
-  expect(args).toEqual({ label: expect.stringMatching(/^claude( \d+)?$/), cols: 80, rows: 24, cwd: FOLDER });
+  expect(args).toEqual({ label: expect.stringMatching(/^shell \d+$/), cols: 80, rows: 24, cwd: FOLDER });
 
   // Claude asks first whether to trust the folder: the terminal shows it, and the message waits.
   await expect(f.locator('.lem-test-rows')).toContainText('Do you trust the files in this folder?');

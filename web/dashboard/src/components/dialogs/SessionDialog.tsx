@@ -10,7 +10,7 @@ import { Alert, FieldError, Input, Select, Textarea } from '@/components/ui/card
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
-import { namesOn, nextName } from '@/lib/names';
+import { TERMINAL_NAME, namesOn, nextName } from '@/lib/names';
 import { firstMessage, folderError, messageTooLong, seenFolders } from '@/lib/new-session';
 import { useToast } from '@/lib/toasts';
 import { cn } from '@/lib/utils';
@@ -23,7 +23,6 @@ import { useCreateResource } from './create';
 import { RunOnUnavailable, useRunOn } from './run-on';
 import { useLive } from './use-live';
 
-const NAME = 'claude';
 // No folder's own values: each starts with /.
 const HOME = 'home';
 const OTHER = 'other';
@@ -68,7 +67,7 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
     setChosen(folder);
     setBusy(true);
     setError(null);
-    const label = nextName(NAME, namesOn(inv, machine.machine_id, 'terminal'));
+    const label = nextName(TERMINAL_NAME, namesOn(inv, machine.machine_id, 'terminal'));
     const out = await create(machine.machine_id, terminalCreate(machine.machine_id, label, 80, 24, cwd));
     if (!live.current) return;
     setBusy(false);

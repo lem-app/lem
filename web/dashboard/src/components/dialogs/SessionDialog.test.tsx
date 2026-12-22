@@ -21,7 +21,7 @@ const docs = () => ran.mock.calls.map((c) => c[4] as Extract<OperationDoc, { kin
 
 const ALPHA = aMachine('alpha');
 const STUDIO = aMachine('studio');
-const NEW = aTerminal('new', { label: 'claude' });
+const NEW = aTerminal('new', { label: 'shell' });
 
 async function setup(
   sessions: AgentSession[] = [],
@@ -47,7 +47,7 @@ async function setup(
   renderSignedIn(<OpenDialog request={{ kind: 'session' }} />, {
     api: {
       machines: async () => ({ machines }),
-      resources: async (id: string) => list(id, made ? [NEW] : [aTerminal('old', { label: 'claude' })]),
+      resources: async (id: string) => list(id, made ? [NEW] : [aTerminal('old', { label: 'shell' })]),
     },
     lem: { workspace } as never,
     sessions: new FakeSessions(machines.map((m) => [m, listed(...sessions.filter((s) => s.machine === m))])),
@@ -77,7 +77,7 @@ describe('New session', () => {
     d.write('  Fix the login\r\n$(touch /tmp/x)\u0007 ');
     await d.press('Send');
     expect(docs()).toHaveLength(1);
-    expect(docs()[0]?.args).toEqual({ label: 'claude 2', cols: 80, rows: 24, cwd: '/home/u/web' });
+    expect(docs()[0]?.args).toEqual({ label: 'shell 2', cols: 80, rows: 24, cwd: '/home/u/web' });
     expect(d.workspace.open).toHaveBeenCalledWith(ALPHA.machine_id, 'alpha', NEW);
     await waitFor(() =>
       expect(d.startAgent.mock.calls).toEqual([['start', 'Fix the login\n$(touch /tmp/x)']]),
@@ -127,7 +127,7 @@ describe('New session', () => {
       d.path(folder);
       d.write('hello');
       await d.press('Send');
-      expect(docs()[0]?.args).toEqual({ label: 'claude 2', cols: 80, rows: 24, cwd: folder });
+      expect(docs()[0]?.args).toEqual({ label: 'shell 2', cols: 80, rows: 24, cwd: folder });
       const doc = docs()[0];
       if (doc === undefined) throw new Error('nothing was sent');
       expect(() => encodeOperation(doc, Date.now())).not.toThrow();
