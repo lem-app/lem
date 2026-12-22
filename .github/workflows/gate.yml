@@ -599,5 +599,12 @@ jobs:
               *) no "plan output $k is '$want', not true or false" ;;
             esac
           done
+          # In a cancelled run a suite's own verdict is skipped, and what is left
+          # of the suite may still be called a success: its verdict counts.
+          for j in e2e runtime-full go-full bundle installer macos-installer; do
+            [ "$(result "$j")" = skipped ] && continue
+            v="$(jq -r --arg j "$j" '.[$j].outputs.verdict // "missing"' <<<"$NEEDS")"
+            [ "$v" = success ] || no "$j: its verdict is $v"
+          done
           [ "$fail" = 0 ] && echo "gate: green"
           exit "$fail"
