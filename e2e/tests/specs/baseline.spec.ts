@@ -127,8 +127,8 @@ test('a final operation result lost to a signaling reconnect: the page resends a
   expect(dropped, 'the final result was withheld once').toBe(1);
   expect(sockets, 'signaling reopened').toBeGreaterThanOrEqual(2);
   expect(posts.length, 'the document was sent again').toBeGreaterThanOrEqual(2);
-  // One proof per operation: the machine answers the repeat from what it ran.
-  expect(new Set(posts).size, 'a resend is the same request, proof and counter').toBe(1);
+  // The machine answers the repeat from what it ran, so the page sends the same sealed bytes.
+  expect(new Set(posts).size, 'a resend is the same bytes').toBe(1);
   await expect(tab(page, t)).toHaveAttribute('data-status', 'open');
   const r = await page.request.get(`${D}/v1/machines/${t.machine}/resources`, { headers: await asPage(page) });
   const same = ((await r.json()) as { resources: { label: string }[] }).resources.filter((x) => x.label === t.label);

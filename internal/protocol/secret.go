@@ -11,22 +11,20 @@ import (
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/binary"
 	"io"
 )
 
 // K_m reaches a browser from the machine alone. The browser makes a P-256 key pair for the one
-// request, signs its public key with its roster key and a counter, and the machine, once that
-// proof verifies under its roster, seals K_m to that key with one of its own made for the answer
-// and signs the answer with its machine key. The relay sees two public keys and a ciphertext:
-// it cannot open K_m, cannot send it to a key of its own choosing, and cannot answer for the
-// machine. Browsers never hand K_m to each other.
+// request; the owner's permit binds its public key, and the machine seals K_m to that key with one
+// of its own made for the answer and signs the answer with its machine key. A relay that only
+// carries the request cannot open K_m or answer for the machine; the control plane, which mints
+// the permit, decides which key that is.
 
 const (
 	DomainSecretRequest = "lem-secret-request-v1"
-	DomainSecretReply   = "lem-secret-reply-v1"
-	DomainSecretBehind  = "lem-secret-behind-v1"
-	secretInfo          = "lem-secret-v1"
+	// v2: bound to the one-time key alone, with no browser key or counter.
+	DomainSecretReply = "lem-secret-reply-v2"
+	secretInfo        = "lem-secret-v1"
 
 	// The uncompressed P-256 public key the browser asks with.
 	SecretKeyLen = 65
@@ -65,29 +63,6 @@ func SecretRequestHash(epk []byte) [32]byte {
 	h.Write(appendDomain(nil, DomainSecretRequest))
 	h.Write(epk)
 	return [32]byte(h.Sum(nil))
-}
-
-// What a browser signs to ask for K_m: its one-time key, where the answer goes, under which
-// roster head, and a counter the machine takes once.
-type SecretProof struct {
-	SecretBinding
-	Key        [SecretKeyLen]byte
-	Device     DeviceID
-	RosterSeq  uint32
-	RosterHead [32]byte
-	Counter    uint64
-}
-
-func (m SecretProof) Encode() ([]byte, error) {
-	b, err := m.SecretBinding.encode(appendDomain(make([]byte, 0, 256), DomainSecretRequest))
-	if err != nil {
-		return nil, err
-	}
-	b = append(b, m.Key[:]...)
-	b = append(b, m.Device[:]...)
-	b = appendU32(b, m.RosterSeq)
-	b = append(b, m.RosterHead[:]...)
-	return binary.BigEndian.AppendUint64(b, m.Counter), nil
 }
 
 func secretAEAD(shared []byte, b SecretBinding, epk, mepk []byte) (cipher.AEAD, error) {
@@ -171,15 +146,12 @@ func OpenSecret(priv *ecdh.PrivateKey, b SecretBinding, epoch uint32, sealed []b
 	return MachineSecret(p), nil
 }
 
-// What the machine signs over its answer: the request it answers, the proof that sent it, the
-// epoch and the sealed bytes.
+// What the machine signs over its answer: the key it answers, the epoch and the sealed bytes.
 type SecretReply struct {
 	SecretBinding
-	Epoch   uint32
-	Key     [SecretKeyLen]byte
-	Device  DeviceID
-	Counter uint64
-	Sealed  []byte
+	Epoch  uint32
+	Key    [SecretKeyLen]byte
+	Sealed []byte
 }
 
 func (m SecretReply) Encode() ([]byte, error) {
@@ -189,43 +161,11 @@ func (m SecretReply) Encode() ([]byte, error) {
 	}
 	b = appendU32(b, m.Epoch)
 	b = append(b, m.Key[:]...)
-	b = append(b, m.Device[:]...)
-	b = binary.BigEndian.AppendUint64(b, m.Counter)
 	sh := sha256.Sum256(m.Sealed)
 	return append(b, sh[:]...), nil
 }
 
 func (m SecretReply) Verify(machineKey, sig []byte) bool {
-	if len(machineKey) != ed25519.PublicKeySize || len(sig) != ed25519.SignatureSize {
-		return false
-	}
-	msg, err := m.Encode()
-	return err == nil && ed25519.Verify(machineKey, msg, sig)
-}
-
-// What the machine signs when a request for its secret came with a counter below its window: the
-// request it answers, the proof that sent it, and the machine's count for that browser, past
-// which the browser counts from then on. Nothing sealed: there is nothing to read.
-type SecretBehind struct {
-	SecretBinding
-	Key     [SecretKeyLen]byte
-	Device  DeviceID
-	Counter uint64
-	Max     uint64
-}
-
-func (m SecretBehind) Encode() ([]byte, error) {
-	b, err := m.SecretBinding.encode(appendDomain(make([]byte, 0, 256), DomainSecretBehind))
-	if err != nil {
-		return nil, err
-	}
-	b = append(b, m.Key[:]...)
-	b = append(b, m.Device[:]...)
-	b = binary.BigEndian.AppendUint64(b, m.Counter)
-	return binary.BigEndian.AppendUint64(b, m.Max), nil
-}
-
-func (m SecretBehind) Verify(machineKey, sig []byte) bool {
 	if len(machineKey) != ed25519.PublicKeySize || len(sig) != ed25519.SignatureSize {
 		return false
 	}

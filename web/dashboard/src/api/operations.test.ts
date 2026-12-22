@@ -3,27 +3,28 @@
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MachinePin } from '@/device/store';
 import { cryptoRunning } from '@/test-crypto';
-import { FakeMachine, vectorDevice } from '@/test-device';
+import { FakeMachine } from '@/test-machine';
 import { ProblemError, type Api } from './client';
 import {
   appCreate,
   appDelete,
   awaitInventory,
+  MachineSecrets,
+  machineUpdate,
   listenerApproval,
   NOT_AFTER_SLACK_MS,
   OPERATION_TEXT,
   runOperation,
   terminalCreate,
   terminalStop,
-  type OperationDevice,
   type OperationOptions,
   type Operator,
   type Timers,
 } from './operations';
 import type { OperationResult, SecretResult, Signaling } from './signaling';
 import type {
+  HostKey,
   OperationCreateRequest,
   OperationDoc,
   OperationReply,
@@ -42,7 +43,7 @@ type Answer =
 type SecretAnswer = (
   m: FakeMachine,
   req: SecretCreateRequest,
-) => Promise<{ sealed: string; epoch: number; sig: string } | { ctr_max: number; sig: string } | null>;
+) => Promise<{ sealed: string; epoch: number; sig: string } | null>;
 
 // The operation's own clock and timers, moved by hand: a timer fires only once nothing real is left
 // to do (no WebCrypto running, nothing the fake control plane or machine has yet to deliver), so a
@@ -144,7 +145,8 @@ async function harness(
     refuse?: (n: number) => Error | null;
     /** null: the resource list read fails. */
     listed?: string[] | null;
-    pin?: (p: MachinePin) => MachinePin | null;
+    /** The machine key the control plane names for a secret asking. */
+    hostKey?: (m: FakeMachine) => HostKey;
     /** What the machine answers the n-th secret request; by default the secret, as the engine does. */
     secret?: (n: number) => SecretAnswer[];
     refuseSecret?: (n: number) => Error | null;
@@ -153,10 +155,8 @@ async function harness(
 ) {
   const clock = new Clock();
   const machine = await FakeMachine.make('m_1', undefined, opts.epoch);
-  const { device, store } = await vectorDevice();
-  const pin = opts.pin === undefined ? machine.pin : opts.pin(machine.pin);
-  if (pin !== null) await device.setPin('m_1', pin);
-  const op: Operator = { device, cpOrigin: machine.b.cpOrigin };
+  const secretsHeld = new MachineSecrets();
+  const op: Operator = { secrets: secretsHeld, cpOrigin: machine.b.cpOrigin };
   const handlers = new Map<string, (m: OperationResult) => void>();
   const secretHandlers = new Map<string, (m: SecretResult) => void>();
   const opens = new Set<() => void>();
@@ -228,7 +228,7 @@ async function harness(
             });
         }
       });
-      return { key: req.key };
+      return { key: req.key, host_key: opts.hostKey?.(machine) ?? machine.hostKey };
     },
     createOperation: async (req: OperationCreateRequest) => {
       const n = requests.length;
@@ -267,7 +267,7 @@ async function harness(
     },
   } as unknown as Api & {
     createOperation: (r: OperationCreateRequest) => Promise<{ key: string }>;
-    createSecret: (r: SecretCreateRequest) => Promise<{ key: string }>;
+    createSecret: (r: SecretCreateRequest) => Promise<{ key: string; host_key: HostKey }>;
   };
   /** The operation's options, on this harness's clock. */
   const on = (o: OperationOptions): OperationOptions => ({ ...o, now: clock.now, timers: clock.timers });
@@ -277,8 +277,7 @@ async function harness(
     api,
     signaling,
     op,
-    device,
-    store,
+    secretsHeld,
     machine,
     sent,
     requests,
@@ -292,10 +291,8 @@ async function harness(
   };
 }
 
-const problem = (
-  status: number,
-  code: 'not_found' | 'unavailable' | 'unauthenticated' | 'engine_outdated' | 'page_outdated',
-) => new ProblemError({ type: 'about:blank', title: code, status, code });
+const problem = (status: number, code: 'not_found' | 'unavailable' | 'unauthenticated' | 'engine_outdated') =>
+  new ProblemError({ type: 'about:blank', title: code, status, code });
 const notFound = problem(404, 'not_found');
 const offline = problem(503, 'unavailable');
 const fast = { timing: { timeoutMs: 2_000, resendMs: 30, minGapMs: 0 } };
@@ -394,37 +391,15 @@ describe('runOperation', () => {
 // The CP keeps no result, so a lost one is recovered by sending the very same body again under the
 // same key; the engine answers it from its log of answers.
 describe('runOperation: a lost result', () => {
-  it('a step that never ends (the pin, the secret, sealing, proving): the person hears within the deadline, and nothing is sent', async () => {
+  it('a step that never ends (the secret): the person hears within the deadline, and nothing is sent', async () => {
     const h = await harness(() => ['succeeded']);
     const never = new Promise<never>(() => {});
-    const d = h.op.device;
-    if (d === null) throw new Error('no device');
-    const stuck = (o: Partial<OperationDevice>): Operator => ({
-      cpOrigin: h.op.cpOrigin,
-      device: {
-        pin: (id) => d.pin(id),
-        proveOperation: (b, r) => d.proveOperation(b, r),
-        proveSecret: (b, e) => d.proveSecret(b, e),
-        secret: (id) => d.secret(id),
-        keepSecret: (id, s) => d.keepSecret(id, s),
-        dropSecret: (id) => d.dropSecret(id),
-        countPast: (id, n) => d.countPast(id, n),
-        ...o,
-      },
-    });
-    for (const op of [
-      stuck({ pin: () => never }),
-      stuck({ secret: () => never }),
-      stuck({ proveSecret: () => never }),
-      stuck({ keepSecret: () => never }),
-      stuck({ proveOperation: () => never }),
-    ]) {
-      const t0 = Date.now();
-      await expect(
-        runOperation(h.api, h.signaling, op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
-      ).rejects.toThrow(OPERATION_TEXT.notSent);
-      expect(Date.now() - t0).toBeLessThan(2_000);
-    }
+    const api = { ...h.api, createSecret: () => never } as unknown as Api;
+    const t0 = Date.now();
+    await expect(
+      runOperation(api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
+    ).rejects.toThrow(OPERATION_TEXT.notSent);
+    expect(Date.now() - t0).toBeLessThan(2_000);
     expect(h.bodies).toHaveLength(0);
   });
 
@@ -464,7 +439,7 @@ describe('runOperation: a lost result', () => {
     h.clock.release();
     expect((await out).ok).toBe(true);
     expect(h.requests).toHaveLength(2);
-    expect(h.bodies[1], 'a resend is the same body: bytes, proof and counter').toEqual(h.bodies[0]);
+    expect(h.bodies[1], 'a resend is the same body: the same sealed bytes').toEqual(h.bodies[0]);
     expect(seen).toEqual(['running', 'succeeded']);
   });
 
@@ -568,10 +543,10 @@ describe('runOperation: a lost result', () => {
     await expect(
       runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
     ).rejects.toThrow(OPERATION_TEXT.noAnswer);
-    expect(await h.device.secret('m_1')).toBeNull();
+    expect(h.secretsHeld.get('m_1')).toBeNull();
     const g = await harness(() => ['succeeded']);
     await runOperation(g.api, g.signaling, g.op, 'm_1', terminalCreate('m_1', 'x'), undefined, g.on(fast));
-    expect(await g.device.secret('m_1'), 'an answered operation keeps it').not.toBeNull();
+    expect(g.secretsHeld.get('m_1'), 'an answered operation keeps it').not.toBeNull();
   });
 
   it('a resend answered unauthenticated (signed out) ends the operation, which may or may not have run: nothing more is sent', async () => {
@@ -616,7 +591,7 @@ describe('runOperation: a lost result', () => {
     expect(g.requests).toHaveLength(0);
   });
 
-  it('one proof for the operation: every sending carries the same counter and proof over the same sealed bytes', async () => {
+  it('one seal for the operation: every sending carries the same sealed bytes', async () => {
     const h = await harness((_doc, n) => (n < 2 ? [] : ['succeeded']));
     expect(
       (await runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, h.on(fast))).ok,
@@ -661,7 +636,7 @@ describe('runOperation: a lost result', () => {
 describe('runOperation: the secret', () => {
   it('asked of the machine before the first operation, once, and kept as a key nothing can export', async () => {
     const h = await harness(() => ['succeeded']);
-    expect(await h.device.secret('m_1')).toBeNull();
+    expect(h.secretsHeld.get('m_1')).toBeNull();
     for (let i = 0; i < 2; i++)
       expect(
         (
@@ -677,15 +652,14 @@ describe('runOperation: the secret', () => {
         ).ok,
       ).toBe(true);
     expect(h.secrets, 'asked once').toHaveLength(1);
-    const held = await h.device.secret('m_1');
+    const held = h.secretsHeld.get('m_1');
     expect(held?.epoch).toBe(1);
     expect(held?.key.extractable).toBe(false);
     if (held) await expect(crypto.subtle.exportKey('raw', held.key)).rejects.toThrow();
-    // The asking and the operations count on one counter.
     const s = h.secrets[0];
-    expect(s?.ctr).toBe(1);
-    expect(h.bodies.map((b) => b.ctr)).toEqual([2, 3]);
+    expect(Object.keys(s ?? {}).sort()).toEqual(['epk', 'key', 'machine_id']);
     expect(s?.epk).toHaveLength(87);
+    for (const b of h.bodies) expect(Object.keys(b).sort()).toEqual(['key', 'machine_id', 'request']);
   });
 
   it('a later epoch is the one the operation is sealed under', async () => {
@@ -694,10 +668,10 @@ describe('runOperation: the secret', () => {
       (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)))
         .ok,
     ).toBe(true);
-    expect((await h.device.secret('m_1'))?.epoch).toBe(4);
+    expect(h.secretsHeld.get('m_1')?.epoch).toBe(4);
   });
 
-  it('takes no answer the machine did not sign for this asking: forged, rolled back, for another key or proof', async () => {
+  it('takes no answer the machine did not sign for this asking: forged, rolled back, for another key', async () => {
     const forger = await FakeMachine.make('m_1');
     const cases: [string, SecretAnswer][] = [
       ['another machine key', (m, r) => m.answerSecret(r, { by: forger })],
@@ -709,7 +683,6 @@ describe('runOperation: the secret', () => {
         },
       ],
       ['an older epoch sealed under the signed one', (m, r) => m.answerSecret(r, { sealEpoch: 1 })],
-      ['another counter', (m, r) => m.answerSecret(r, { to: { dk: decodeBase64Url(r.dk), ctr: r.ctr + 1 } })],
       [
         'another key asked with',
         async (m, r) => {
@@ -735,7 +708,7 @@ describe('runOperation: the secret', () => {
         what,
       ).rejects.toThrow(OPERATION_TEXT.notSent);
       expect(h.bodies, what).toHaveLength(0);
-      expect(await h.device.secret('m_1'), what).toBeNull();
+      expect(h.secretsHeld.get('m_1'), what).toBeNull();
       expect(h.secrets.length, `${what}: asked again while waiting`).toBeGreaterThan(1);
     }
   });
@@ -753,7 +726,6 @@ describe('runOperation: the secret', () => {
   it('the control plane refuses the asking: nothing was sent, and the words say so and what to do', async () => {
     for (const [code, text] of [
       ['engine_outdated', OPERATION_TEXT.outdated],
-      ['page_outdated', OPERATION_TEXT.page],
       ['unauthenticated', OPERATION_TEXT.signedOut],
       ['unavailable', OPERATION_TEXT.notSent],
     ] as const) {
@@ -773,12 +745,23 @@ describe('runOperation: the secret', () => {
     }
   });
 
-  it('a link of the machine drops the secret held for it', async () => {
+  it('signed by a key other than the one the control plane named for the asking: not taken', async () => {
+    const other = await FakeMachine.make('m_1');
+    const h = await harness(() => ['succeeded'], undefined, { hostKey: () => other.hostKey });
+    await expect(
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
+    ).rejects.toThrow(OPERATION_TEXT.notSent);
+    expect(h.secretsHeld.get('m_1')).toBeNull();
+    expect(h.bodies).toHaveLength(0);
+  });
+
+  it('held in page memory only: a new page asks the machine again', async () => {
     const h = await harness(() => ['succeeded']);
     await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast));
-    expect(await h.device.secret('m_1')).not.toBeNull();
-    await h.device.pinMachine('m_1', h.machine.pin);
-    expect(await h.device.secret('m_1')).toBeNull();
+    expect(h.secretsHeld.get('m_1')).not.toBeNull();
+    const fresh: Operator = { secrets: new MachineSecrets(), cpOrigin: h.op.cpOrigin };
+    await runOperation(h.api, h.signaling, fresh, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast));
+    expect(h.secrets).toHaveLength(2);
   });
 });
 
@@ -898,7 +881,7 @@ describe('runOperation: the relay', () => {
     }
   });
 
-  it('takes no answer the pinned machine did not sign for this request and this proof', async () => {
+  it('takes no answer the machine did not sign for this request', async () => {
     const forger = await FakeMachine.make('m_1');
     const forged = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) =>
       m.answer(req, { key: doc.key, state: 'succeeded' }, { by: forger });
@@ -907,18 +890,6 @@ describe('runOperation: the relay', () => {
         req.request.slice(0, 20) + (req.request[20] === 'A' ? 'B' : 'A') + req.request.slice(21);
       return m.answer({ ...req, request: flipped }, { key: doc.key, state: 'succeeded' });
     };
-    const otherProof = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) =>
-      m.answer(
-        req,
-        { key: doc.key, state: 'succeeded' },
-        { to: { dk: decodeBase64Url(req.dk), ctr: req.ctr + 1 } },
-      );
-    const otherBrowser = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) =>
-      m.answer(
-        req,
-        { key: doc.key, state: 'succeeded' },
-        { to: { dk: new Uint8Array(32).fill(7), ctr: req.ctr } },
-      );
     const otherKey = async (m: FakeMachine, req: OperationCreateRequest) =>
       m.answer(req, { key: 'opkey-other', state: 'succeeded' });
     const resigned = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) => {
@@ -949,8 +920,6 @@ describe('runOperation: the relay', () => {
     for (const [what, a] of [
       ['forged', forged],
       ['another request', otherRequest],
-      ['another proof', otherProof],
-      ['another browser', otherBrowser],
       ['another key', otherKey],
       ['swapped signature', resigned],
       ['not UTF-8', badText],
@@ -998,157 +967,98 @@ describe('runOperation: the relay', () => {
     });
   });
 
-  it('a machine not linked here: nothing is sent, and the words say what to do', async () => {
-    const h = await harness(() => ['succeeded'], undefined, { pin: () => null });
+  it("an old engine, on the control plane's word once the request went: it may or may not have run, and the words say what to do", async () => {
+    const h = await harness(() => [], undefined, { refuse: () => problem(409, 'engine_outdated') });
     await expect(
       runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)),
-    ).rejects.toThrow(OPERATION_TEXT.unlinked);
-    expect(h.requests).toHaveLength(0);
-    expect(h.secrets).toHaveLength(0);
-  });
-
-  it('a machine key other than the pinned one: neither its secret nor its answers are taken', async () => {
-    const other = await FakeMachine.make('m_1');
-    const h = await harness(() => ['succeeded'], undefined, { pin: () => other.pin });
-    await expect(
-      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
-    ).rejects.toThrow(OPERATION_TEXT.notSent);
-    expect(h.requests).toHaveLength(0);
-  });
-
-  it("an old engine or an old page, on the control plane's word once the request went: it may or may not have run, and the words say what to do", async () => {
-    for (const [code, text] of [
-      ['engine_outdated', OPERATION_TEXT.outdatedSent],
-      ['page_outdated', OPERATION_TEXT.pageSent],
-    ] as const) {
-      const h = await harness(() => [], undefined, { refuse: () => problem(409, code) });
-      await expect(
-        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)),
-      ).rejects.toThrow(text);
-      expect(h.requests).toHaveLength(1);
-    }
+    ).rejects.toThrow(OPERATION_TEXT.outdatedSent);
+    expect(h.requests).toHaveLength(1);
   });
 });
 
-// A browser restored from a backup counts from below the machine's window: on the machine's
-// signed word, and only that, it counts past the machine's count and sends the same document once
-// more.
-describe('runOperation: a count that went back', () => {
-  const behindReply = (max: number): OperationReply => ({
-    state: 'failed',
-    error: { code: 'counter_behind', message: 'behind', retryable: false },
-    ctr_max: max,
-  });
-  const counted = (h: { store: { counters: Map<string, number> } }) => Math.max(...h.store.counters.values());
+// An engine too old to seal takes machine.update in the clear, as it always did, so that it can be
+// updated from here; every other operation only says it is too old.
+describe('runOperation: an engine too old to seal', () => {
+  const outdated = problem(409, 'engine_outdated');
 
-  it("recovers in one round: the same document, a new proof past the machine's count, and its answer is the outcome", async () => {
-    const h = await harness((_doc, n) =>
-      n === 0 ? [(m, req) => m.answer(req, behindReply(500))] : ['succeeded'],
-    );
-    const out = await runOperation(
-      h.api,
-      h.signaling,
-      h.op,
-      'm_1',
-      terminalCreate('m_1', 'x'),
-      undefined,
-      h.on(fast),
-    );
-    expect(out.ok).toBe(true);
-    expect(h.bodies).toHaveLength(2);
-    expect(must(h.bodies[1]).ctr).toBe(501);
-    expect(must(h.bodies[1]).request).not.toBe(must(h.bodies[0]).request);
-    expect(h.sent[1], 'the same document, its key and its end').toEqual(h.sent[0]);
+  async function legacy(where: 'secret' | 'operation', answer: (key: string) => Partial<OperationResult>[]) {
+    const h = await harness(() => [], undefined, where === 'secret' ? { refuseSecret: () => outdated } : {});
+    const bodies: OperationCreateRequest[] = [];
+    const sealedTried: OperationCreateRequest[] = [];
+    const api = {
+      ...h.api,
+      createSecret: h.api.createSecret,
+      createOperation: async (req: OperationCreateRequest) => {
+        const clear = (() => {
+          try {
+            return JSON.parse(new TextDecoder().decode(decodeBase64Url(req.request))) as OperationDoc;
+          } catch {
+            return null;
+          }
+        })();
+        if (clear === null) {
+          sealedTried.push(req);
+          throw outdated;
+        }
+        bodies.push(req);
+        setTimeout(() => {
+          for (const m of answer(req.key))
+            h.handlers.get(req.key)?.({
+              v: 1,
+              id: '01JDX5Q0Z8K3M4N5P6R7S8T9AB',
+              type: 'operation.result',
+              machine_id: 'm_1',
+              key: req.key,
+              ...m,
+            } as OperationResult);
+        }, 0);
+        return { key: req.key };
+      },
+    } as unknown as Api;
+    return { h, api, bodies, sealedTried };
+  }
+
+  for (const where of ['secret', 'operation'] as const) {
+    it(`machine.update, refused engine_outdated to the ${where}: sent in the clear, without not_after, and the clear answer is the outcome`, async () => {
+      const { h, api, bodies, sealedTried } = await legacy(where, () => [
+        { state: 'running' },
+        { state: 'succeeded' },
+      ]);
+      const doc = machineUpdate('m_1', 'v0.3.0');
+      const seen: string[] = [];
+      const out = await runOperation(api, h.signaling, h.op, 'm_1', doc, (s) => seen.push(s), h.on(fast));
+      expect(out.ok).toBe(true);
+      expect(seen).toEqual(['running', 'succeeded']);
+      expect(sealedTried).toHaveLength(where === 'secret' ? 0 : 1);
+      const b = must(bodies[0]);
+      expect(Object.keys(b).sort()).toEqual(['key', 'machine_id', 'request']);
+      expect(JSON.parse(new TextDecoder().decode(decodeBase64Url(b.request)))).toEqual({
+        key: doc.key,
+        kind: 'machine.update',
+        target: { kind: 'machine', id: 'm_1' },
+        args: { version: '0.3.0' },
+      });
+    });
+  }
+
+  it('a sealed answer is not taken for a clear request', async () => {
+    const { h, api } = await legacy('secret', () => [{ sealed: 'AAAA', sig: 'AAAA', state: 'succeeded' }]);
+    await expect(
+      runOperation(api, h.signaling, h.op, 'm_1', machineUpdate('m_1', '0.3.0'), undefined, h.on(short)),
+    ).rejects.toThrow(OPERATION_TEXT.noAnswer);
   });
 
-  it('a "behind" the machine did not sign for this request and proof is ignored: no count is taken from it', async () => {
-    const other = await FakeMachine.make();
-    for (const forge of [
-      (m: FakeMachine, req: OperationCreateRequest) => m.answer(req, behindReply(500), { by: other }),
-      (m: FakeMachine, req: OperationCreateRequest) =>
-        m.answer(req, behindReply(500), { to: { dk: decodeBase64Url(req.dk), ctr: req.ctr + 1 } }),
-    ]) {
-      const h = await harness((_doc, n) => (n === 0 ? [forge] : ['succeeded']));
-      expect(
-        (
-          await runOperation(
-            h.api,
-            h.signaling,
-            h.op,
-            'm_1',
-            terminalCreate('m_1', 'x'),
-            undefined,
-            h.on(fast),
-          )
-        ).ok,
-      ).toBe(true);
-      expect(counted(h), 'no jump').toBeLessThan(500);
-      expect(new Set(h.bodies.map((b) => JSON.stringify(b))).size, 'the same body sent again').toBe(1);
+  it('any other operation: nothing is sent in the clear, and the words say to update the engine', async () => {
+    for (const where of ['secret', 'operation'] as const) {
+      const { h, api, bodies } = await legacy(where, () => [{ state: 'succeeded' }]);
+      // Refused once the sealed request went, the words are those of any request the control plane
+      // refused after sending.
+      const text = where === 'secret' ? OPERATION_TEXT.outdated : OPERATION_TEXT.outdatedSent;
+      await expect(
+        runOperation(api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)),
+        where,
+      ).rejects.toThrow(text);
+      expect(bodies, where).toHaveLength(0);
     }
-  });
-
-  it('a "behind" sent again, or a second one, is not taken twice: the page keeps waiting for a real answer', async () => {
-    let first: { sealed: string; sig: string } | null = null;
-    const h = await harness((_doc, n) =>
-      n === 0
-        ? [
-            async (m, req) => {
-              first = await m.answer(req, behindReply(500));
-              return first;
-            },
-          ]
-        : n === 1
-          ? [async () => first, (m, req) => m.answer(req, behindReply(900))]
-          : ['succeeded'],
-    );
-    expect(
-      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)))
-        .ok,
-    ).toBe(true);
-    expect(counted(h), 'one jump, to the first count').toBeLessThan(900);
-    expect(
-      h.bodies.slice(1).every((b) => b.ctr === 501),
-      'the new attempt is sent as it is',
-    ).toBe(true);
-  });
-
-  it("asking for the secret: on the machine's signed word, counts past it and asks again at once; a forged word is ignored", async () => {
-    const h = await harness(() => ['succeeded'], undefined, {
-      secret: (n) => [n === 0 ? (m, req) => m.behindSecret(req, 500) : (m, req) => m.answerSecret(req)],
-    });
-    expect(
-      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)))
-        .ok,
-    ).toBe(true);
-    expect(h.secrets.map((r) => r.ctr)).toEqual([1, 501]);
-    expect(must(h.bodies[0]).ctr).toBe(502);
-
-    // Told twice, it counts on from the first only.
-    const t = await harness(() => ['succeeded'], undefined, {
-      secret: (n) => [
-        n === 0
-          ? (m, req) => m.behindSecret(req, 500)
-          : n === 1
-            ? (m, req) => m.behindSecret(req, 900)
-            : (m, req) => m.answerSecret(req),
-      ],
-    });
-    expect(
-      (await runOperation(t.api, t.signaling, t.op, 'm_1', terminalCreate('m_1', 'x'), undefined, t.on(fast)))
-        .ok,
-    ).toBe(true);
-    expect(t.secrets.map((r) => r.ctr)).toEqual([1, 501, 502]);
-
-    const other = await FakeMachine.make();
-    const g = await harness(() => ['succeeded'], undefined, {
-      secret: (n) => [
-        n === 0 ? (m, req) => m.behindSecret(req, 500, { by: other }) : (m, req) => m.answerSecret(req),
-      ],
-    });
-    expect(
-      (await runOperation(g.api, g.signaling, g.op, 'm_1', terminalCreate('m_1', 'x'), undefined, g.on(fast)))
-        .ok,
-    ).toBe(true);
-    expect(counted(g)).toBeLessThan(500);
   });
 });

@@ -8,6 +8,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -285,13 +287,9 @@ func TestSharingDarkOnVersionOne(t *testing.T) {
 	if _, err := g.verify(t, g.claims()); err == nil {
 		t.Fatal("a guest permit admitted on a session without sharing")
 	}
-	// Nor does the control plane's own share.grant run, on any session: it carries no browser's
-	// proof, and until sharing has one the control plane's word grants nobody anything.
-	s.Sharing = true
-	g.h.v.SetSession(s)
 	op := OperationClaims{PermitClaims: g.base.PermitClaims, OpKey: "k1"}
 	op.Resource, op.Action = g.trm.ID, ActShareGrant
-	doc := make([]byte, OpRequestLen)
+	doc := g.grantDoc(g.trm, g.h.wall.Add(time.Minute))
 	h := RequestHash(doc)
 	op.RequestHash = EncodeBase64URL(h[:])
 	jti := make([]byte, 16)
@@ -302,8 +300,19 @@ func TestSharingDarkOnVersionOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = g.h.v.VerifyOperationRequest([]byte(tok), doc, OpEvidence{}); reasonOf(err) != string(ReasonScope) {
-		t.Fatalf("share.grant on a sharing session: %v", err)
+	_, err = g.h.v.VerifyOperationRequest([]byte(tok), doc)
+	var re *RejectError
+	if !errors.As(err, &re) || re.Reason != ReasonScope {
+		t.Fatalf("share.grant on a session without sharing: %v", err)
+	}
+	s.Sharing = true
+	g.h.v.SetSession(s)
+	jti2 := make([]byte, 16)
+	_, _ = rand.Read(jti2)
+	op.PermitID = EncodeBase64URL(jti2)
+	tok, _ = signJWS(TypOperation, g.kid, g.key, op)
+	if _, err := g.h.v.VerifyOperationRequest([]byte(tok), doc); err != nil {
+		t.Fatalf("share.grant refused on a sharing session: %v", err)
 	}
 }
 
@@ -333,7 +342,28 @@ func TestAppSharingNeedsVersion4(t *testing.T) {
 	termLease := g.connectAs(t, g.claims())
 	ownerLease := g.connectAs(t, appOwner)
 
+	grant := func(res Ref) error {
+		t.Helper()
+		op := OperationClaims{PermitClaims: g.base.PermitClaims, OpKey: "k1"}
+		op.Resource, op.Action = res.ID, ActShareGrant
+		doc := g.grantDoc(res, g.h.wall.Add(time.Minute))
+		h := RequestHash(doc)
+		op.RequestHash = EncodeBase64URL(h[:])
+		jti := make([]byte, 16)
+		_, _ = rand.Read(jti)
+		op.PermitID = EncodeBase64URL(jti)
+		op.PermitClaims.setTimes(g.now, OpPermitLifetime)
+		tok, err := signJWS(TypOperation, g.kid, g.key, op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = g.h.v.VerifyOperationRequest([]byte(tok), doc)
+		return err
+	}
 	var re *RejectError
+	if err := grant(app); err != nil {
+		t.Fatalf("an app share.grant refused on a version 4 session: %v", err)
+	}
 
 	g.h.v.mu.Lock()
 	s := *g.h.v.session
@@ -361,10 +391,74 @@ func TestAppSharingNeedsVersion4(t *testing.T) {
 	if rerr := g.h.v.checkConnPrincipal(appGuest, appScope, g.now, below); rerr != nil {
 		t.Fatalf("item 9 refused an app guest permit at 4: %v", rerr)
 	}
+	if err := grant(app); !errors.As(err, &re) || re.Reason != ReasonScope {
+		t.Fatalf("an app share.grant on a session below 4: %v", err)
+	}
+	if err := grant(g.trm); err != nil {
+		t.Fatalf("a terminal share.grant refused below 4: %v", err)
+	}
 	if _, err := g.verify(t, g.claims()); err != nil {
 		t.Fatalf("a terminal guest refused below 4: %v", err)
 	}
 	if _, err := g.verify(t, appOwner); err != nil {
 		t.Fatalf("the owner's own app connection refused below 4: %v", err)
+	}
+}
+
+// The control plane's share.grant, in the clear, with the end it set.
+func (g *guestFixture) grantDoc(res Ref, end time.Time) []byte {
+	return []byte(`{"key":"k1","kind":"share.grant","target":{"kind":"` + string(res.Kind) + `","id":"` + res.ID +
+		`"},"not_after":` + strconv.FormatInt(end.UnixMilli(), 10) + `,"args":{}}`)
+}
+
+func (g *guestFixture) grantPermit(t *testing.T, res Ref, act Action, doc []byte) []byte {
+	t.Helper()
+	op := OperationClaims{PermitClaims: g.base.PermitClaims, OpKey: "k1"}
+	op.Resource, op.Action = res.ID, act
+	h := RequestHash(doc)
+	op.RequestHash = EncodeBase64URL(h[:])
+	jti := make([]byte, 16)
+	_, _ = rand.Read(jti)
+	op.PermitID = EncodeBase64URL(jti)
+	op.PermitClaims.setTimes(g.now, OpPermitLifetime)
+	tok, err := signJWS(TypOperation, g.kid, g.key, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(tok)
+}
+
+// The one operation that comes in the clear runs only as the permit names it: its kind, its
+// target, its key, a resource the machine has, before the end it carries.
+func TestShareGrantInTheClear(t *testing.T) {
+	g := newGuestFixture(t)
+	end := g.h.wall.Add(time.Minute)
+	doc := g.grantDoc(g.trm, end)
+	if _, err := g.h.v.VerifyOperationRequest(g.grantPermit(t, g.trm, ActShareGrant, doc), doc); err != nil {
+		t.Fatalf("a share.grant as the permit names it: %v", err)
+	}
+	for name, c := range map[string]struct {
+		res  Ref
+		act  Action
+		doc  []byte
+		want Reason
+	}{
+		"past its end":         {g.trm, ActShareGrant, g.grantDoc(g.trm, g.h.wall.Add(-time.Minute)), ReasonTime},
+		"no end":               {g.trm, ActShareGrant, []byte(`{"key":"k1","kind":"share.grant","target":{"kind":"terminal","id":"` + g.trm.ID + `"},"args":{}}`), ReasonOperation},
+		"an end too far ahead": {g.trm, ActShareGrant, g.grantDoc(g.trm, g.h.wall.Add(time.Hour)), ReasonTime},
+		"another target":       {g.trm, ActShareGrant, g.grantDoc(Ref{Kind: KindTerminal, ID: "trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ"}, end), ReasonOperation},
+		"a terminal it lacks":  {Ref{Kind: KindTerminal, ID: "trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ"}, ActShareGrant, g.grantDoc(Ref{Kind: KindTerminal, ID: "trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ"}, end), ReasonResource},
+		"in the clear as an operation": {Ref{Kind: KindMachine, ID: g.base.MachineID()}, ActMachineOperate,
+			[]byte(`{"key":"k1","kind":"terminal.create","target":{"kind":"machine","id":"` + g.base.MachineID() + `"},"not_after":` + strconv.FormatInt(end.UnixMilli(), 10) + `,"args":{"label":"x","cols":80,"rows":24}}`), ReasonSize},
+	} {
+		_, err := g.h.v.VerifyOperationRequest(g.grantPermit(t, c.res, c.act, c.doc), c.doc)
+		if got := reasonOf(err); got != string(c.want) {
+			t.Errorf("%s: reason %q, want %q (%v)", name, got, c.want, err)
+		}
+	}
+	other := g.grantDoc(g.trm, end)
+	k2 := []byte(strings.Replace(string(other), `"key":"k1"`, `"key":"k2"`, 1))
+	if _, err := g.h.v.VerifyOperationRequest(g.grantPermit(t, g.trm, ActShareGrant, k2), k2); reasonOf(err) != string(ReasonOperation) {
+		t.Errorf("a document under another key: %v", err)
 	}
 }

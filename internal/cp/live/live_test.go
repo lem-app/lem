@@ -201,8 +201,8 @@ func TestEndToEnd(t *testing.T) {
 	}
 }
 
-// The control plane relays an operation it can neither read nor make: the bytes and the proof
-// go to the machine as they came, and the one reply back to the session that asked.
+// The control plane relays an operation it can neither read nor make: the sealed bytes go to the
+// machine as they came, and the one reply back to the session that asked.
 func TestOperationRelay(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -216,9 +216,8 @@ func TestOperationRelay(t *testing.T) {
 		t.Fatalf("key %q", k.Key)
 	}
 	req := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
-	if req.Request != body["request"] || req.DK != body["dk"] || req.DP != body["dp"] || req.RH != body["rh"] ||
-		req.RS == nil || *req.RS != 0 || req.Ctr != 1 {
-		t.Fatalf("the request or its proof changed on the way: %+v", req)
+	if req.Request != body["request"] {
+		t.Fatalf("the request changed on the way: %+v", req)
 	}
 	raw, _ := protocol.DecodeBase64URL(req.Request)
 	parts := strings.Split(req.Permit, ".")
@@ -241,8 +240,8 @@ func TestOperationRelay(t *testing.T) {
 	w.ctl.Send(cptest.SealedReply(cptest.Env().ID)) // answers no request
 	sig.Quiet(300 * time.Millisecond)
 
-	// A refusal the engine made before taking the counter is in the clear and signed by nobody:
-	// the browser opens no such answer, and is sent none.
+	// A refusal the engine made before it could open the request is in the clear and signed by
+	// nobody: the browser opens no such answer, and is sent none.
 	w.b.Do(http.MethodPost, "/v1/operations", cptest.OpBody(w.m.ID, "op-2"))
 	req2 := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
 	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: req2.ID, State: "failed",
@@ -254,7 +253,7 @@ func TestOperationRelay(t *testing.T) {
 }
 
 // A browser's request for the machine's secret: the permit binds the browser's one-time key, the
-// proof goes as it came, the answer to the session that asked, and a refusal to the audit only.
+// key goes as it came, the answer to the session that asked, and a refusal to the audit only.
 // Neither kind of answer stands in for the other.
 func TestSecretRelay(t *testing.T) {
 	parallel(t)
@@ -265,12 +264,14 @@ func TestSecretRelay(t *testing.T) {
 	if resp.Status != http.StatusAccepted {
 		t.Fatalf("secrets: %d %s", resp.Status, resp.Body)
 	}
-	if k := cptest.Body[wire.SecretCreateResponse](t, resp, "secret.create.response"); k.Key != "s-1" {
-		t.Fatalf("key %q", k.Key)
+	// The page checks the answer's signature against the machine key the control plane names.
+	if k := cptest.Body[wire.SecretCreateResponse](t, resp, "secret.create.response"); k.Key != "s-1" ||
+		k.HostKey != (wire.HostKey{Pub: protocol.EncodeBase64URL(w.m.A.Pub), KeyVersion: w.m.KeyVersion}) {
+		t.Fatalf("created %+v", k)
 	}
 	req := cptest.Expect[wire.SecretRequestMsg](t, w.ctl, wait)
-	if req.EPK != body["epk"] || req.DK != body["dk"] || req.DP != body["dp"] || req.RH != body["rh"] || req.Ctr != 1 {
-		t.Fatalf("the request or its proof changed on the way: %+v", req)
+	if req.EPK != body["epk"] {
+		t.Fatalf("the key changed on the way: %+v", req)
 	}
 	epk, _ := protocol.DecodeBase64URL(req.EPK)
 	payload, _ := protocol.DecodeBase64URL(strings.Split(req.Permit, ".")[1])
@@ -281,9 +282,14 @@ func TestSecretRelay(t *testing.T) {
 	// An operation's answer under the secret request's id reaches nobody.
 	w.ctl.Send(cptest.SealedReply(req.ID))
 	sig.Quiet(300 * time.Millisecond)
+	// The same user signed in elsewhere is another session: the answer is not theirs.
+	elsewhere := w.h.NewBrowser()
+	elsewhere.Login("idp", cptest.Alice.Subject)
+	esig := elsewhere.Signal()
 	ans := &wire.SecretResult{Envelope: cptest.Env(), RequestID: req.ID, Sealed: cptest.RandomB64(protocol.SecretSealedLen), Epoch: 2, Sig: cptest.RandomB64(64)}
 	w.ctl.Send(ans)
 	got := cptest.Expect[wire.BrowserSecretResult](t, sig, wait)
+	esig.Quiet(300 * time.Millisecond)
 	if got.Key != "s-1" || got.MachineID != w.m.ID || got.Sealed != ans.Sealed || got.Epoch != 2 || got.Sig != ans.Sig {
 		t.Fatalf("relayed as %+v", got)
 	}
@@ -292,7 +298,7 @@ func TestSecretRelay(t *testing.T) {
 
 	w.b.Do(http.MethodPost, "/v1/secrets", cptest.SecretBody(w.m.ID, "s-2"))
 	req2 := cptest.Expect[wire.SecretRequestMsg](t, w.ctl, wait)
-	w.ctl.Send(&wire.SecretResult{Envelope: cptest.Env(), RequestID: req2.ID, Reason: "device"})
+	w.ctl.Send(&wire.SecretResult{Envelope: cptest.Env(), RequestID: req2.ID, Reason: "principal"})
 	sig.Quiet(300 * time.Millisecond)
 	if audits(t, w, audit.PermitRejectedByHost) != 1 {
 		t.Fatal("the refusal not audited")
@@ -308,10 +314,10 @@ func TestSecretRelay(t *testing.T) {
 	if r := w.b.Do(http.MethodPost, "/v1/secrets", bad); r.Status != http.StatusBadRequest {
 		t.Fatalf("a key of 64 bytes: %d %s", r.Status, r.Body)
 	}
-	old := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.13")).DeviceProof()
+	old := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.13")).AgentView()
 	old.Connect(t, w.h)
 	if r := w.b.Do(http.MethodPost, "/v1/secrets", cptest.SecretBody(old.ID, "s-4")); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
-		t.Fatalf("a secret from an engine below 9: %d %s", r.Status, r.Body)
+		t.Fatalf("a secret from an engine below the sealed version: %d %s", r.Status, r.Body)
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
 }
@@ -335,18 +341,16 @@ func TestOperationBodyIsOpaque(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond)
 }
 
-// A page from before operations carried a proof is told to reload; an engine from before is named.
-func TestOperationFromAnOldPageOrToAnOldEngine(t *testing.T) {
+// The members the page sends besides the sealed bytes are only routing: a body with none of
+// them, or with the request too long to be one, is refused before any permit is made.
+func TestOperationBodyBounds(t *testing.T) {
 	parallel(t)
 	w := setup(t)
-	doc := protocol.EncodeBase64URL([]byte(`{"key":"k","kind":"terminal.stop","target":{"kind":"terminal","id":"` + trm + `"},"args":{}}`))
-	if r := w.b.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": doc}); r.Status != http.StatusConflict || r.Error() != "page_outdated" {
-		t.Fatalf("an old page's operation: %d %s", r.Status, r.Body)
+	if r := w.b.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": cptest.RandomB64(protocol.OpRequestLen)}); r.Status != http.StatusBadRequest {
+		t.Fatalf("no key: %d %s", r.Status, r.Body)
 	}
-	old := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.12")).DeviceProof()
-	old.Connect(t, w.h)
-	if r := w.b.Do(http.MethodPost, "/v1/operations", cptest.OpBody(old.ID, "k")); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
-		t.Fatalf("an operation for an engine below 9: %d %s", r.Status, r.Body)
+	if r := w.b.Do(http.MethodPost, "/v1/operations", cptest.OpBody(w.m.ID, strings.Repeat("k", 256))); r.Status != http.StatusBadRequest {
+		t.Fatalf("a key too long: %d %s", r.Status, r.Body)
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
 }
@@ -490,8 +494,10 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 		}
 	}
 	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: "s", TTL: time.Minute}, nil)
+	// A machine each: a credential still valid for the same user, machine and pool is handed out
+	// again, not minted.
 	for i := 0; i < turn.MintsPerUser; i++ {
-		if _, err := m.ICEServers("u", "m", turn.Own); err != nil {
+		if _, err := m.ICEServers("u", fmt.Sprintf("m%d", 100+i), turn.Own); err != nil {
 			t.Fatalf("mint %d: %v", i, err)
 		}
 	}
@@ -500,14 +506,14 @@ func TestTURNOnlyInsideAuthorisedConnections(t *testing.T) {
 	}
 	m = turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: "s", TTL: time.Minute}, nil)
 	for i := 0; i < turn.MintsPerMachine; i++ {
-		if _, err := m.ICEServers(fmt.Sprintf("u%d", i%3), "m", turn.Own); err != nil {
+		if _, err := m.ICEServers(fmt.Sprintf("u%d", i), "m", turn.Own); err != nil {
 			t.Fatalf("mint %d: %v", i, err)
 		}
 	}
-	if _, err := m.ICEServers("u9", "m", turn.Own); err != turn.ErrLimited {
+	if _, err := m.ICEServers("u_new", "m", turn.Own); err != turn.ErrLimited {
 		t.Fatalf("over the per-machine limit: %v", err)
 	}
-	if _, err := m.ICEServers("u9", "m2", turn.Own); err != nil {
+	if _, err := m.ICEServers("u_new", "m2", turn.Own); err != nil {
 		t.Fatalf("another machine: %v", err)
 	}
 }

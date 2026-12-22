@@ -1026,5 +1026,6 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	}
 	httpx.Reply(w, r, http.StatusCreated, "connection.create.response", wire.ConnectionCreateResponse{
 		CID: issued.CID, Permit: issued.Permit, ICEServers: ice, Relay: note, Mode: mode,
+		HostKey: wire.HostKey{Pub: protocol.EncodeBase64URL(t.Machine.PublicKey), KeyVersion: t.Machine.KeyVersion},
 	})
 }

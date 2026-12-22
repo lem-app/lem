@@ -217,7 +217,6 @@ func FuzzVerifyOffer(f *testing.F) {
 		fp, err := VerifyOffer(OfferCheck{
 			CPOrigin: base.CPOrigin, CID: base.CID, MachineID: base.MachineID, KeyVersion: uint32(base.KeyVersion),
 			Permit: base.Permit, HostKey: hostKey, Proof: proof, OfferSDP: sdp,
-			RosterSeq: &base.RosterSeq, RosterHash: base.RosterHead,
 		})
 		if err != nil {
 			return

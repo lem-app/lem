@@ -18,7 +18,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -78,7 +77,7 @@ func TestAddFromTheDashboard(t *testing.T) {
 	if r := a.Reply(s.DeviceCode); r.Error() != "authorization_pending" {
 		t.Fatalf("reply before the browser's: %d %s", r.Status, r.Body)
 	}
-	if r := b.ReplyEnrol(c, devicetest.New(), protocol.LinkEnrol{MachineID: enroll.MachineIDOf(s.EnrollmentID), KeyVersion: 1, Owner: user, Tenant: tenant}); r.Error() != "conflict" {
+	if r := b.ReplyEnrol(c, protocol.LinkEnrol{MachineID: enroll.MachineIDOf(s.EnrollmentID), KeyVersion: 1, Owner: user, Tenant: tenant}); r.Error() != "conflict" {
 		t.Fatalf("reply before the claim: %d %s", r.Status, r.Body)
 	}
 	cl := cptest.Body[wire.LinkClaimResponse](t, b.ClaimAs(c.RID, tenant, "laptop"), "link.claim.response")
@@ -88,14 +87,13 @@ func TestAddFromTheDashboard(t *testing.T) {
 	if h.MachineCount() != 0 {
 		t.Fatal("a machine exists before confirmation")
 	}
-	d := devicetest.New()
-	if r := b.ReplyEnrol(c, d, protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: 1, Owner: user, Tenant: tenant}); r.Status != http.StatusNoContent {
+	if r := b.ReplyEnrol(c, protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: 1, Owner: user, Tenant: tenant}); r.Status != http.StatusNoContent {
 		t.Fatalf("reply: %d %s", r.Status, r.Body)
 	}
 	in, resp := c.Finish(t)
 	conf := cptest.Body[wire.EnrollmentConfirmResponse](t, resp, "enrollment.confirm.response")
 	if conf.MachineID != cl.MachineID || conf.KeyVersion != 1 || conf.Account != cptest.Alice.Email ||
-		conf.Owner != (wire.Principal{Iss: cptest.Origin, Sub: user, Ten: tenant}) || in.Device != d.ID || in.Name != "Firefox on Linux" {
+		conf.Owner != (wire.Principal{Iss: cptest.Origin, Sub: user, Ten: tenant}) || in.Name != "Firefox on Linux" {
 		t.Fatalf("confirm %+v, reply %+v", conf, in)
 	}
 	if len(conf.PermitAnchors) != 1 || conf.PermitAnchors[0].Kid != h.Core.Signer.KID() {
@@ -133,7 +131,7 @@ func TestAddFromAShownLink(t *testing.T) {
 	}
 	helloOf(t, b, c.RID)
 	cl := cptest.Body[wire.LinkClaimResponse](t, b.Claim(c.RID, tenant), "link.claim.response")
-	if r := b.ReplyEnrol(c, devicetest.New(), protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: 1, Owner: user, Tenant: tenant}); r.Status != http.StatusNoContent {
+	if r := b.ReplyEnrol(c, protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: 1, Owner: user, Tenant: tenant}); r.Status != http.StatusNoContent {
 		t.Fatalf("reply: %d %s", r.Status, r.Body)
 	}
 	_, resp := c.Finish(t)
@@ -168,20 +166,6 @@ func TestALineWorksOnce(t *testing.T) {
 	}
 }
 
-// A line for linking a browser or approving a machine that exists adds no new machine.
-func TestALinkLineEnrollsNothing(t *testing.T) {
-	h := cptest.New(t)
-	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	rid, secret := cptest.NewRID()
-	if r := b.Do(http.MethodPost, "/v1/links", map[string]string{"rid": protocol.EncodeBase64URL(rid[:])}); r.Status != http.StatusNoContent {
-		t.Fatalf("open: %d", r.Status)
-	}
-	a := h.NewEngine("192.0.2.5")
-	if r := a.StartWith(a.Ceremony(rid, secret, false), a.Pub); r.Status != http.StatusNotFound {
-		t.Fatalf("enrollment on a link line: %d %s", r.Status, r.Body)
-	}
-}
-
 // A shown link goes to the first account that claims it; any other is told it is taken, and a
 // line is its opener's alone.
 func TestClaims(t *testing.T) {
@@ -210,14 +194,6 @@ func TestClaims(t *testing.T) {
 	}
 	if r := bob.Claim(line.RID, bobTenant); r.Status != http.StatusNotFound {
 		t.Fatalf("another account's line claim: %d", r.Status)
-	}
-	// The machine's poll is not a browser's: a machine being added is answered by device code only.
-	if r := h.NewEngine("192.0.2.8").Post("/v1/link/reply", map[string]string{"rid": line.RID}); r.Status != http.StatusNotFound {
-		t.Fatalf("reply by rid for an enrollment: %d %s", r.Status, r.Body)
-	}
-	if r := h.NewEngine("192.0.2.8").Post("/v1/link/hello", map[string]string{"rid": line.RID, "kind": "machine",
-		"keys": protocol.EncodeBase64URL(append(make([]byte, 32), 0, 1, 'm', 0, 0, 0, 1)), "mac": protocol.EncodeBase64URL(make([]byte, 32)), "sealed": protocol.EncodeBase64URL(make([]byte, 40))}); r.Status != http.StatusNotFound {
-		t.Fatalf("a second hello for an enrollment: %d %s", r.Status, r.Body)
 	}
 }
 
@@ -253,7 +229,7 @@ func TestConfirmBinding(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := cptest.New(t)
 			b, tenant, user := signedIn(t, h, "idp", cptest.Alice.Subject)
-			c := cptest.Claimed(t, b, h.NewEngine("192.0.2.9"), nil)
+			c := cptest.Claimed(t, b, h.NewEngine("192.0.2.9"))
 			resp := c.Engine.Confirm(c.Start.DeviceCode, protocol.DecisionAccept, sign(t, c, tenant, user))
 			if resp.Status != http.StatusBadRequest || resp.Error() != "bad_request" {
 				t.Fatalf("confirm: %d %s", resp.Status, resp.Body)
