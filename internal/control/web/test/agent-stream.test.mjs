@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AGENT, AgentModel, AgentStream, TurnMark, working } from '../agent-stream.js';
-import { clock, diffCounts, diffRows, inputText, layoutNow, oneLine, proseText, runLabel, shownText, toolLabel } from '../agent-view.js';
+import { diffCounts, diffRows, shownText } from '../agent-diff.js';
+import { clock, inputText, layoutNow, oneLine, proseText, runLabel, toolLabel } from '../agent-view.js';
 import { shownStatus, synAgent } from '../term.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from '../connection.js';
 

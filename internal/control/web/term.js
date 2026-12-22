@@ -1712,7 +1712,7 @@ export const ROWS_FILES = ['./rows.js', './draw.js', './draw-cells.js', './draw-
     './draw-dom.js', './draw-text.js', './draw-input.js'];
 
 // The agent view's files, asked for at once, and only where the engine offers its stream.
-export const AGENT_FILES = ['./agent-view.js', './agent-stream.js', './agent-box.js', './agent-decide.js', './markdown.js'];
+export const AGENT_FILES = ['./agent-view.js', './agent-diff.js', './agent-panel.js', './agent-stream.js', './agent-box.js', './agent-decide.js', './markdown.js'];
 
 // Tag 4's payload: cols u16, rows u16.
 export function resizePayload(cols, rows) {
@@ -5611,7 +5611,7 @@ function terminal(frame, trip, early) {
     function turnWheel(m) {
         const at = document.elementFromPoint(m.x, m.y);
         if (agentView?.owns(at)) {
-            agentView.wheel((m.up === true ? -1 : 1) * m.dy / 100 * (m.unit === 1 ? 16 : m.unit === 2 ? innerHeight : 1));
+            agentView.wheel((m.up === true ? -1 : 1) * m.dy / 100 * (m.unit === 1 ? 16 : m.unit === 2 ? innerHeight : 1), at);
             return;
         }
         if (at === null || (!el.contains(at) && !hv.contains(at))) return;
@@ -6320,12 +6320,12 @@ function terminal(frame, trip, early) {
         onWheel(msg) {
             turnWheel(msg);
         },
-        // The pane's menu asked for the Files panel: the frame takes the keys for it, as for
-        // onFocus.
+        // The pane's menu asked for the files, the Agent view's panel or the terminal's own: the
+        // frame takes the keys for it, as for onFocus.
         onFiles() {
             gate.give();
             window.focus();
-            openFiles();
+            if (agentView?.showFiles() !== true) openFiles();
         },
         onAgentAsk() {
             gate.give();

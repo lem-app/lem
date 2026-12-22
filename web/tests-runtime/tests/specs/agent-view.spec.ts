@@ -689,8 +689,10 @@ test('behind the conversation, Insert path types nothing and says so; an Enter h
   await agent.session();
   await agent.say(...STORY);
   const f = await opened(page);
+  await layoutButton(f, 'Terminal').click();
   await paneItem(page, RES.termA, 'Files');
   await menusSettled(page);
+  await layoutButton(f, 'Agent').click();
   const t0 = Date.now();
   await f.getByRole('button', { name: 'More: README.md', exact: true }).click();
   await f.getByRole('button', { name: 'Insert path', exact: true }).click();

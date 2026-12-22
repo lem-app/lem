@@ -86,20 +86,32 @@ body[data-agent] .lem-find, body[data-agent] .lem-notice { top: calc(var(--bar) 
 
 .lem-agent {
     position: fixed; top: var(--bar); left: 0; right: 0; bottom: var(--lem-agent-below, 0px); z-index: 8;
-    display: flex; flex-direction: column; background: var(--ag-bg); color: var(--ag-fg);
+    display: grid; grid-template: minmax(0, 1fr) repeat(4, auto) / minmax(0, 1fr); background: var(--ag-bg); color: var(--ag-fg);
     font: var(--ag-size)/1.55 var(--ag-font); -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }
 /* Beside the Files panel kept open, as the terminal is. */
 body.lem-files-docked :is(.lem-agent, .lem-agent-bar) { right: var(--files-dock); }
 body[data-agent="both"] .lem-agent { right: 50%; border-right: 1px solid var(--ag-edge); }
+/* The panel has the terminal's half, which keeps its size behind it. */
+body[data-agent="both"].lem-agent-paneled .lem-agent { right: 0; border-right: 0; }
+body[data-agent="both"].lem-agent-paneled #stage { visibility: hidden; }
+body[data-agent="both"].lem-agent-paneled.lem-files-docked .lem-agent { right: var(--files-dock); }
 body[data-agent="asking"] .lem-agent { bottom: auto; }
 body[data-agent="asking"] .lem-agent-under { top: auto; bottom: 0; }
 body[data-agent="asking"].lem-keybar-on .lem-agent-under { bottom: var(--lem-keybar-space, 0px); }
 body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
+/* A row each, so that the panel lies over the conversation alone, or beside all of them. */
+.lem-agent-scroll { grid-row: 1; }
+.lem-agent-foot { grid-row: 2; }
+.lem-agent-ask { grid-row: 3; }
+.lem-agent-decide { grid-row: 4; }
+.lem-agent-box { grid-row: 5; }
+.lem-agent > * { grid-column: 1; }
+.lem-agent.lem-agent-beside { grid-template-columns: minmax(0, 1fr) auto; }
 
 /* column-reverse: it hangs from its end, and what is put in above moves nothing in sight. */
 .lem-agent-scroll {
-    flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column-reverse;
+    min-height: 0; display: flex; flex-direction: column-reverse;
     overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; outline: none;
     -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
 }
@@ -171,7 +183,7 @@ body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md 
     content: ''; flex: none; align-self: center; box-sizing: border-box; width: 7px; height: 7px; margin: 0 4px 0 1px;
     border: solid var(--ag-mute); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
 }
-.lem-agent-line[aria-expanded="true"]::before { transform: translateY(-2px) rotate(135deg); }
+:is(.lem-agent-line[aria-expanded="true"], .lem-agent-line.lem-agent-opened)::before { transform: translateY(-2px) rotate(135deg); }
 .lem-agent-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ag-mute); unicode-bidi: isolate; }
 .lem-agent-label > span { unicode-bidi: isolate; }
 :is(.lem-agent-code, .lem-agent-path) { font-family: var(--ag-mono); font-size: calc(var(--ag-size) - 2px); }
@@ -191,9 +203,114 @@ body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md 
 :is([data-state="failed"], [data-state="refused"], [data-state="stopped"]) > .lem-agent-line .lem-agent-label { color: var(--ag-fg); }
 .lem-agent-body { padding: 4px 0 4px 20px; }
 .lem-agent-end {
-    display: flex; align-items: baseline; gap: 8px; margin: 8px 0; padding: 10px 14px; border: 1px solid var(--ag-edge); border-radius: 10px;
+    display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 7px 8px 7px 14px; border: 1px solid var(--ag-edge); border-radius: 10px;
     background: var(--ag-lift, transparent); font-size: calc(var(--ag-size) - 1px);
 }
+.lem-agent-end-said { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.lem-agent-review {
+    flex: none; min-height: 30px; padding: 0 12px; border: 1px solid var(--ag-edge); border-radius: 8px; background: var(--ag-bg);
+    font-weight: 600 !important;
+}
+/* A change's line: its verb opens the line, its file the panel. */
+.lem-agent-label > :is(.lem-agent-word, button.lem-agent-path) { padding: 0; border: 0; background: none; font-size: inherit; }
+.lem-agent-label > button.lem-agent-path {
+    font-family: var(--ag-mono); font-size: calc(var(--ag-size) - 2px); text-decoration: underline; text-decoration-color: var(--ag-control); text-underline-offset: 3px;
+}
+.lem-agent-label > button.lem-agent-path:hover { color: var(--ag-blue); text-decoration-color: currentColor; }
+div.lem-agent-line { cursor: pointer; }
+
+/*
+ * The panel: beside the conversation and the message box, or over the conversation alone where
+ * there is no room for both. A finger's screen that is narrow has it as a sheet under the
+ * session's row.
+ */
+.lem-agent-panel {
+    position: relative; z-index: 2; grid-area: 1 / 1 / 3 / 2; box-sizing: border-box; min-width: 0; min-height: 0;
+    display: flex; flex-direction: column; background: var(--ag-bg);
+}
+.lem-agent-panel[hidden] { display: none; }
+.lem-agent-beside > .lem-agent-panel { grid-area: 1 / 2 / 6 / 3; border-left: 1px solid var(--ag-edge); }
+.lem-agent-panel-split { position: absolute; z-index: 2; left: -5px; top: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; }
+.lem-agent-panel-split[hidden] { display: none; }
+.lem-agent-panel-split:focus { outline: none; }
+.lem-agent-panel-split:is(:hover, :focus-visible, :active)::after { content: ''; position: absolute; inset: 0 3px 0 4px; background: var(--ag-ring); }
+.lem-agent-panel-head {
+    flex: none; box-sizing: border-box; height: 44px; display: flex; align-items: center; gap: 2px; padding: 0 16px 0 8px; border-bottom: 1px solid var(--ag-edge);
+}
+.lem-agent-panel :is(.lem-agent-panel-shut, .lem-agent-panel-back) {
+    flex: none; position: relative; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none;
+}
+.lem-agent-panel-back[hidden] { display: none; }
+.lem-agent-panel :is(.lem-agent-panel-shut, .lem-agent-panel-back):hover { background: var(--ag-fill); }
+:is(.lem-agent-panel-shut, .lem-agent-panel-back)::before {
+    content: ''; position: absolute; inset: 50% auto auto 50%; box-sizing: border-box; width: 9px; height: 9px; margin: -4px 0 0 -3px;
+    border: solid currentColor; border-width: 0 0 1.5px 1.5px; transform: rotate(45deg);
+}
+.lem-agent-panel-shut::before, .lem-agent-panel-shut::after {
+    content: ''; position: absolute; inset: 50% auto auto 50%; width: 14px; height: 1px; margin: -0.5px 0 0 -7px; border: 0; background: currentColor; transform: rotate(45deg);
+}
+.lem-agent-panel-shut::after { transform: rotate(-45deg); }
+.lem-agent-panel h2 {
+    box-sizing: border-box; min-width: 0; height: 44px; margin: 0; padding: 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    border-bottom: 2px solid var(--ag-ring); font: 600 var(--ag-size)/43px var(--ag-font);
+}
+.lem-agent-panel h2 :is(.lem-agent-panel-least, .lem-agent-added, .lem-agent-removed) { margin-left: 6px; font-weight: 400; }
+.lem-agent-panel-least { color: var(--ag-mute); }
+.lem-agent-panel-one h2 { border-color: transparent; }
+/* Cut at its start: the end of a path is what tells it. */
+:is(.lem-agent-panel-one h2, .lem-agent-panel-name) { direction: rtl; text-align: left; }
+.lem-agent-panel bdi { direction: ltr; unicode-bidi: isolate; }
+.lem-agent-panel h2 .lem-agent-panel-folder { color: var(--ag-mute); font-weight: 400; }
+.lem-agent-panel-body {
+    flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
+    outline: none; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
+}
+.lem-agent-panel-note { margin: 0; padding: 14px 16px; color: var(--ag-mute); font-size: var(--ag-size); }
+.lem-agent-panel-file {
+    display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: 41px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--ag-edge);
+    background: var(--ag-fill); text-align: left; font-size: calc(var(--ag-size) - 1px) !important;
+}
+.lem-agent-panel-file::before {
+    content: ''; flex: none; box-sizing: border-box; width: 7px; height: 7px; margin: 0 4px 0 1px;
+    border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
+.lem-agent-panel-file[aria-expanded="true"]::before { transform: translateY(-2px) rotate(135deg); }
+.lem-agent-panel-name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--ag-mono); font-size: calc(var(--ag-size) - 1.5px); }
+.lem-agent-panel-name b { font-weight: 400; }
+/* Code in the order it is stored: never reordered. */
+.lem-agent-panel-diff { padding: 6px 0; border-bottom: 1px solid var(--ag-edge); font: calc(var(--ag-size) - 1.5px)/1.65 var(--ag-mono); tab-size: 4; }
+.lem-agent-panel-change + .lem-agent-panel-change { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--ag-edge); }
+.lem-agent-panel-change > div { display: flex; padding-right: 12px; direction: ltr; unicode-bidi: isolate-override; }
+.lem-agent-panel-change i {
+    flex: none; box-sizing: border-box; width: max(44px, calc(var(--digits) * 1ch + 20px)); padding-right: 10px; color: var(--ag-mute); text-align: right; font-style: normal;
+    -webkit-user-select: none; user-select: none;
+}
+.lem-agent-panel-change span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lem-agent-panel-change > :focus { outline: none; }
+.lem-agent-panel-change > :focus-visible { outline: 2px solid var(--ag-ring); outline-offset: -2px; }
+.lem-agent-panel-picks .lem-agent-panel-change > [aria-selected] { cursor: pointer; }
+@media (hover: hover) { .lem-agent-panel-picks .lem-agent-panel-change > [aria-selected]:hover i { color: var(--ag-fg); } }
+.lem-agent-panel-change > .lem-agent-panel-picked { box-shadow: inset 3px 0 0 var(--ag-ring); }
+.lem-agent-panel-change > .lem-agent-panel-picked:not(.lem-agent-add, .lem-agent-del) { background: var(--ag-fill); }
+.lem-agent-panel-diff .lem-agent-all { padding: 6px 16px; font-family: var(--ag-font) !important; }
+@media (pointer: coarse) {
+    .lem-agent-review { min-height: 44px; }
+    .lem-agent-end { padding: 6px 6px 6px 14px; }
+    .lem-agent-label > button.lem-agent-path { padding: 10px 6px; margin: 0 -6px; }
+    .lem-agent-panel :is(.lem-agent-panel-shut, .lem-agent-panel-back) { width: 44px; height: 44px; }
+    .lem-agent-panel-head { height: 52px; padding: 0 4px; }
+    .lem-agent-panel h2 { height: 52px; line-height: 51px; }
+    .lem-agent-panel-file { min-height: 49px; }
+    .lem-agent-panel-diff { font-size: calc(var(--ag-size) - 1px); line-height: 1.75; }
+}
+@media (pointer: coarse) and (max-width: 599px) {
+    .lem-agent-panel { margin-top: 5px; border-top: 1px solid var(--ag-control); border-radius: 16px 16px 0 0; box-shadow: 0 -16px 0 11px var(--ag-edge); clip-path: inset(-6px 0 0 0); }
+    .lem-agent-panel h2 { flex: 1 1 auto; font-size: calc(var(--ag-size) + 2px); }
+    .lem-agent-panel:not(.lem-agent-panel-one) h2 { flex: 0 1 auto; margin-right: auto; }
+    .lem-agent-panel-shut { order: 1; }
+    .lem-agent-panel h2 .lem-agent-panel-folder { display: none; }
+}
+
 /* Commands, outputs and code in the order they are stored: never reordered. */
 .lem-agent-pre, .lem-agent-diff {
     margin: 4px 0; padding: 8px 10px; border-radius: 6px; background: var(--ag-fill); direction: ltr; unicode-bidi: isolate-override;

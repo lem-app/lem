@@ -108,7 +108,7 @@ for (const w of WIDTHS) {
         const f = await terminal(page);
         await activateFrame(page, f, { tap: phone });
         if (!phone) await layoutButton(f, 'Agent').click();
-        await expect(f.locator('.lem-agent-end')).toHaveText('3 files changed+4−2');
+        await expect(f.locator('.lem-agent-end-said')).toHaveText('3 files changed+4−2');
         await shot('done');
         await agent.say(user('u2', 'Good. Run it 50 times to be sure.'), tool('b4', 'Bash', { command: 'npm test -- --repeat 50' }, { at: Date.now() - 42_000 }), state('busy'));
         await page.reload();
