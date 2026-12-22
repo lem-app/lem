@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+# Sourced by scripts/test/harness-test.sh; not run alone.
+
+# The checks that hold what AGENTS.md would otherwise have to say.
+PC=/tmp/ht/prose
+
+# ---- check-docs.sh: the size of what every session is made to read ----
+pc_tree() { rm -rf "$PC" && mkdir -p "$PC/scripts" "$PC/web" "$PC/.cursor/rules" "$PC/docs" && echo '# Readme' >"$PC/README.md"; }
+pc_bytes() { head -c "$2" /dev/zero | tr '\0' a >"$PC/$1"; } # FILE BYTES
+pc_docs() { bash "${PC_SCRIPT:-scripts/check-docs.sh}" "$PC" >/tmp/pc.out 2>&1; }
+pc_over() { ! pc_docs && grep -q "^$1:1: $2 bytes of instructions to agents" /tmp/pc.out && grep -q 'turn a rule into a check' /tmp/pc.out; }
+pc_tree; pc_bytes AGENTS.md 3061; printf '@AGENTS.md\n' >"$PC/CLAUDE.md"
+check "check-docs passes: instructions to agents at their limit" pc_docs
+pc_bytes AGENTS.md 3062
+check "check-docs refuses: a byte over it, and says what to do" pc_over AGENTS.md 3073
+sed 's/^AGENT_BYTES=.*/AGENT_BYTES=9999/' scripts/check-docs.sh >/tmp/pc-docs.sh
+check "check-docs passes: the same tree without the limit" eval 'PC_SCRIPT=/tmp/pc-docs.sh pc_docs'
+pc_tree; pc_bytes AGENTS.md 2000; pc_bytes web/CLAUDE.md 2000
+check "check-docs refuses: the rest of it moved to a directory's own file" pc_over AGENTS.md 4000
+pc_tree; pc_bytes .cursor/rules/a.mdc 4000
+check "check-docs refuses: another tool's rules" pc_over .cursor/rules/a.mdc 4000
+pc_tree; pc_bytes AGENTS.md 2000; pc_bytes docs/guide.md 9000
+check "check-docs passes: a long document that no session is made to read" pc_docs
+
+# ---- host-guard.sh: no bind mount of the checkout (/work/repo here) ----
+pc_table() {
+  local verdict cmd rc
+  while read -r verdict cmd; do
+    bash scripts/hooks/host-guard.sh --command "$cmd" >/dev/null 2>&1
+    rc=$?
+    case "$verdict" in
+      block) check "host guard refuses: $cmd" test "$rc" = 2 ;;
+      allow) check "host guard allows: $cmd" test "$rc" = 0 ;;
+    esac
+  done
+}
+pc_table <<'EOF'
+block docker run --rm -v "$PWD:/w" -w /w node:24 npm test
+block docker run --rm -v $(pwd):/w debian ls
+block docker run --rm -v .:/w debian ls
+block docker run --rm -v ./web/dashboard/src:/src:ro debian ls
+block docker run --rm --mount type=bind,src=/work/repo,dst=/w debian ls
+block docker run --rm -v /work/repo/.worktrees/x:/w debian ls
+block docker run --rm -v /work:/w debian ls
+allow docker run --rm -v /work/repository:/w debian ls
+allow docker run --rm -v /tmp/x:/x debian ls
+allow docker run --rm -v /dev/null:/dev/null debian ls
+allow docker run --rm -v web:/w debian ls
+allow tar -c web | docker run --rm -i debian tar -t
+EOF
+rm -rf /tmp/pc-main && mkdir -p /tmp/pc-main/.worktrees/x/scripts && cp -r scripts/hooks /tmp/pc-main/.worktrees/x/scripts/
+pc_hook() { bash "/tmp/pc-main/.worktrees/x/scripts/hooks/$1" --command "docker run -v $2:/w debian" >/dev/null 2>&1; echo $?; }
+check "host guard, a worktree's own copy: refuses the main checkout" test "$(pc_hook host-guard.sh /tmp/pc-main/web)" = 2
+check "host guard, a worktree's own copy: refuses another worktree" test "$(pc_hook host-guard.sh /tmp/pc-main/.worktrees/y)" = 2
+sed '/REPO_DIR" = \/ /d' scripts/hooks/host-guard.sh >/tmp/pc-main/.worktrees/x/scripts/hooks/m.sh
+check "host guard: allowed without the rule" test "$(pc_hook m.sh /tmp/pc-main/web)" = 0
+
+# ---- gate.sh: which change an independent review reads ----
+pc_gate() { # FLAG PATH...: the review's line
+  local flag="$1"
+  shift
+  printf '%s\n' "$@" >/tmp/pc-files
+  # shellcheck disable=SC2086
+  bash scripts/gate.sh $flag --dry-run --files /tmp/pc-files | grep '^==> an independent review'
+}
+PC_SAYS='==> an independent review reads this change before it merges:'
+for f in internal/cp/auth/auth.go internal/protocol/permit.go internal/engine/host/conn.go internal/control/web/app-frame.js \
+  web/dashboard/src/runtime/focus-guard.ts install.sh .github/workflows/gate.yml scripts/hooks/host-guard.sh; do
+  check "gate --dry-run: an independent review for $f" test "$(pc_gate "" "$f" docs/x.md)" = "$PC_SAYS $f"
+done
+check "gate --quick: says it too" test "$(pc_gate --quick internal/cp/auth/auth.go)" = "$PC_SAYS internal/cp/auth/auth.go"
+check "gate --dry-run: names three and counts the rest" \
+  test "$(pc_gate "" internal/cp/a.go internal/cp/b.go internal/cp/c.go internal/cp/d.go internal/cp/e.go)" = "$PC_SAYS internal/cp/a.go, internal/cp/b.go, internal/cp/c.go and 2 more"
+check "gate --dry-run: none for layout, copy and documents" \
+  test -z "$(pc_gate "" web/dashboard/src/components/AccountMenu.tsx README.md)"
+
+# ---- lib/build.sh: room on the disk before a build ----
+mkdir -p /tmp/pc-bin
+printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "/dev/x 99 9 %s 9%% /"\n' '$PC_FREE_KB' >/tmp/pc-bin/df
+chmod +x /tmp/pc-bin/df
+pc_build() { # FREE-GB [VAR=value...]
+  local gb="$1"
+  shift
+  fake_reset
+  env -u LEM_DISK_MIN PATH="/tmp/pc-bin:$PATH" PC_FREE_KB="$((gb * 1048576))" "$@" \
+    bash -c 'unset LEM_BUILDER; . scripts/lib/build.sh; lem_builder' >/dev/null 2>/tmp/pc.err
+}
+pc_full() { ! pc_build 9 && grep -q '^lem: 9 GB free on /' /tmp/pc.err && grep -q 'e2e-clean.sh --mine --yes' /tmp/pc.err && ! grep -q '^buildx create' "$FAKE/calls"; }
+check "disk: 9 GB free: no builder is made, and what frees room is named" pc_full
+pc_room() { pc_build 10; ! grep -q 'GB free' /tmp/pc.err; }
+check "disk: 10 GB free is room" pc_room
+pc_runner() { pc_build 1 GITHUB_ACTIONS=true; ! grep -q 'GB free' /tmp/pc.err; }
+check "disk: a hosted runner is not asked, so the gate cannot turn on it" pc_runner
+
+# ---- prose-report.sh: counts against a base, and work that is due ----
+PR=/tmp/pc-report
+pr_git() { PATH=/usr/bin:/bin git -C "$PR" -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1; }
+rm -rf "$PR" && PATH=/usr/bin:/bin git init -q -b main "$PR" && mkdir -p "$PR/scripts" "$PR/cmd" "$PR/internal/control/web/vendor"
+cp scripts/prose-report.sh "$PR/scripts/"
+printf '# Changelog\n\n## [Unreleased]\n\n## [0.2.3] - 2026-01-01\n' >"$PR/CHANGELOG.md"
+printf 'abc\n' >"$PR/AGENTS.md"
+printf '// one\npackage main\n' >"$PR/cmd/a.go"
+printf '// theirs\n' >"$PR/internal/control/web/vendor/x.js"
+pr_git add -A && pr_git commit -qm base && pr_git switch -q -c feat
+printf 'abcdef\n' >"$PR/AGENTS.md"
+printf '// one\n// two (delete after v0.2)\npackage main\n\n// Remove this after v0.3.\nvar x = 1 // no comment line\n' >"$PR/cmd/a.go"
+pr_git commit -qam change
+(cd "$PR" && PATH=/usr/bin:/bin bash scripts/prose-report.sh main) >/tmp/pr.out 2>&1
+check "prose report: runs" test "$?" = 0
+check "prose report: a document's bytes and their change" grep -qxF '| AGENTS.md | 7 | +3 |' /tmp/pr.out
+check "prose report: comment lines, their change and share" grep -qxF '| Go | 3 | +2 | 50.0% |' /tmp/pr.out
+check "prose report: vendored files are not counted" grep -qxF "| the frames' JavaScript | 0 | +0 | 0.0% |" /tmp/pr.out
+check "prose report: what was to go after a version that is out" grep -qxF -- '- `cmd/a.go:2` (after v0.2)' /tmp/pr.out
+check "prose report: not what waits for a later one" test "$(grep -c 'a.go:5' /tmp/pr.out)" = 0
+check "prose report: in the summary of the gate's run" \
+  grep -qxF '        run: ./scripts/prose-report.sh >>"$GITHUB_STEP_SUMMARY"' .github/workflows/gate.yml
+rm -rf "$PC" "$PR" /tmp/pc-main /tmp/pc-bin

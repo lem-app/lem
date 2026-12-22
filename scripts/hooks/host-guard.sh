@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The host rules (AGENTS.md, "Run things in containers") as a Claude Code
-# PreToolUse hook on Bash. It refuses, on the host: building, testing or
+# What must not run on the host, as a Claude Code PreToolUse hook on Bash: the
+# suites install, remove and rewrite Lem's own files and services, which here
+# are the developer's real ones. It refuses, on the host: building, testing or
 # running Go or Node; a global Docker prune (one without the org.lem.harness
 # label filter or the lem builder); a bind mount of $HOME, a directory above
-# it, or ~/.lem. It looks through ;, &&, |, subshells, $(...), bash -c, eval,
-# env, sudo, xargs, find -exec and the like; quoted text and heredoc bodies
-# are data.
+# it, ~/.lem, or this checkout (its worktrees with it). It looks through ;, &&,
+# |, subshells, $(...), bash -c, eval, env, sudo, xargs, find -exec and the
+# like; quoted text and heredoc bodies are data.
 #
 # It catches the honest mistake; it is not a sandbox. A command hidden in a
 # variable or a heredoc fed to a shell is not seen.
@@ -26,10 +27,14 @@ GUARD_NAME=host-guard
   exit 2
 }
 
-GO_HINT='Go builds, tests and formats only in containers (AGENTS.md, "Run things in containers"): scripts/go-test.sh [go test arguments].'
-NODE_HINT='Node runs only in containers (AGENTS.md, "Run things in containers"): the dashboard check image (web/dashboard/Dockerfile), scripts/runtime-e2e.sh, scripts/e2e.sh.'
-PRUNE_HINT='a global prune removes what is not Lem'"'"'s (AGENTS.md, "Run things in containers"): scripts/e2e-clean.sh --mine|--stale prunes only what carries the org.lem.harness label and the lem builder.'
-MOUNT_HINT='no bind mount of $HOME or ~/.lem (AGENTS.md, "Run things in containers"): get files into a container through the build context or a tar stream.'
+GO_HINT='Go builds, tests and formats only in containers: scripts/go-test.sh [go test arguments].'
+NODE_HINT='Node runs only in containers: scripts/dev.sh for the dashboard, scripts/go-test.sh <file> for a unit test of internal/control/web/test, scripts/rt-box.sh <spec> for the browser specs, scripts/e2e.sh for the end-to-end ones.'
+PRUNE_HINT='a global prune removes what is not Lem'"'"'s: scripts/e2e-clean.sh --mine|--stale prunes only what carries the org.lem.harness label and the lem builder.'
+MOUNT_HINT='what runs in the container would write to the real files, as another user: get files into a container through the build context or a tar stream.'
+
+REPO_DIR="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
+# A worktree's own copy of this hook guards the whole checkout too.
+REPO_DIR="${REPO_DIR%%/.worktrees/*}"
 
 bad_source() {
   local s="$1" h p
@@ -47,6 +52,8 @@ bad_source() {
   h="$(norm "$HOME_DIR")"
   p="$(norm "$s")"
   [ "$p" = / ] && return 0
+  # A project directory of / would make every path the checkout's.
+  [ "$REPO_DIR" = / ] || [[ "$REPO_DIR/" != "$p/"* && "$p/" != "$REPO_DIR/"* ]] || return 0
   [ "$p" = "$h" ] || [[ "$h" == "$p"/* ]] || [ "$p" = "$h/.lem" ] || [[ "$p" == "$h/.lem/"* ]]
 }
 

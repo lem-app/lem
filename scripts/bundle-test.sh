@@ -10,6 +10,7 @@
 #   scripts/bundle-test.sh
 #   BUNDLE_SKIP_PLANTS=1 scripts/bundle-test.sh   # the checks without the plants
 #   BUNDLE_PART=1 scripts/bundle-test.sh          # the common start and one part (CI runs 1 to 5 at once)
+#   BUNDLE_KEEP=1 scripts/bundle-test.sh          # leaves the projects up on exit, to debug
 #
 # Each section starts from a known state, so no part needs another and parts
 # 1 to 5 together run every check "all" runs, each once.

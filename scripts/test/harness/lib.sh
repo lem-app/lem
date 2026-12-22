@@ -132,6 +132,8 @@ EOF
 printf '#!/bin/sh\n' >"$BIN/ip"
 chmod +x "$BIN/git" "$BIN/docker" "$BIN/ip"
 export PATH="$BIN:$PATH"
+# How full the machine's disk is decides no test but the disk's own.
+export LEM_DISK_MIN=0
 
 fake_reset() {
   rm -f "$FAKE"/*

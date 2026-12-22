@@ -20,6 +20,9 @@
 #     repository exists, or is one the repository ignores (run output);
 #   - no command this repository cannot run (BANNED below) is given;
 #   - a minisign key or key ID is the one in lem-release.pub.
+# The files a coding agent reads at the start of every session (AGENTS.md and
+# its like, wherever they are) hold no more than AGENT_BYTES together. Their
+# size alone is checked, never their wording.
 # And the tree has no npm or yarn lockfile: the JavaScript packages are
 # pnpm's (each image installs from pnpm-lock.yaml), and a second lockfile
 # would drift from it unseen.
@@ -42,6 +45,9 @@ BANNED="$(
 gh pr merge	the repository allows no auto-merge, so gh cannot queue a pull request: scripts/queue.sh does
 EOF
 )"
+
+AGENT_BYTES=3072
+AGENT_FILES='(^|/)(AGENTS|CLAUDE|GEMINI)\.md$|(^|/)\.(cursorrules|windsurfrules|clinerules)$|^\.cursor/rules/|^\.github/(copilot-instructions\.md$|instructions/)|^\.claude/(rules|skills|agents|commands)/'
 
 DIR_MODE=0
 if [ $# -gt 0 ]; then
@@ -434,6 +440,13 @@ done < <(docs)
 while IFS= read -r f; do
   fail "$f" 1 "an npm or yarn lockfile: the JavaScript packages are pnpm's (pnpm-lock.yaml)"
 done < <(files | grep -E '(^|/)(package-lock\.json|yarn\.lock|npm-shrinkwrap\.json)$' || true)
+
+agent_files="$(files | grep -E "$AGENT_FILES" | sort || true)"
+if [ -n "$agent_files" ]; then
+  bytes="$(tr '\n' '\0' <<<"$agent_files" | xargs -0 cat -- | wc -c)"
+  [ "$bytes" -le "$AGENT_BYTES" ] ||
+    fail "$(head -1 <<<"$agent_files")" 1 "$bytes bytes of instructions to agents ($(paste -sd' ' <<<"$agent_files")), over the $AGENT_BYTES that every session is made to read: turn a rule into a check whose refusal says what to do (scripts/hooks/, scripts/check-*.sh, a lint, a test), or drop one that no longer changes what is done"
+fi
 
 [ "$n" = 0 ] || {
   echo "check-docs: $n problem(s). Name what is there, or say it in words: a document must not send its reader to a command, option, variable, file or heading that does not exist." >&2

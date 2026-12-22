@@ -35,7 +35,7 @@ licensing@lem.gg if you have questions.
 ## Development setup
 
 Everything builds and runs in Docker, through the scripts; nothing of the repository runs on your
-host ([AGENTS.md](./AGENTS.md#run-things-in-containers)). You need Docker with Compose and buildx,
+host ([AGENTS.md](./AGENTS.md#running-it) says why). You need Docker with Compose and buildx,
 Git, and disk space for the harness images. Fork [lem-app/lem](https://github.com/lem-app/lem),
 then:
 
@@ -46,20 +46,17 @@ git checkout -b fix/short-description
 scripts/go-test.sh        # proves the setup works: Go build, vet and tests in Docker
 ```
 
-[AGENTS.md](./AGENTS.md) holds the layout and the project's rules. New code comes with tests.
+[AGENTS.md](./AGENTS.md) says how the project works. New code comes with tests.
 
 ## Checks
 
-`scripts/gate.sh` runs what the pull-request gate runs for your change; the other scripts are in
-[AGENTS.md](./AGENTS.md#run-things-in-containers). CI runs the rest in the merge queue. Afterwards,
+`scripts/gate.sh` runs what the pull-request gate runs for your change. Afterwards,
 `scripts/e2e-clean.sh --mine` removes what this checkout left in Docker.
 
 ## Pull requests
 
-1. Push your branch to your fork and open a pull request against `main`, titled
-   `area: what changed` (for example `terminal: paste on Ctrl+V`).
-2. Fill in the template.
-3. CI must pass, and a maintainer reviews it.
+Push your branch to your fork and open a pull request against `main`, titled `area: what changed`
+(for example `terminal: paste on Ctrl+V`). CI must pass, and a maintainer reviews it.
 
 Keep a pull request to one change, and update the docs it affects in it.
 

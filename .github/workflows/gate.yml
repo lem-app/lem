@@ -231,6 +231,8 @@ jobs:
         run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts
       - name: The retry switch passed through unchanged, set by no file (scripts/check-retried-pass.sh)
         run: ./scripts/check-retried-pass.sh
+      - name: How much prose the tree carries (scripts/prose-report.sh)
+        run: ./scripts/prose-report.sh >>"$GITHUB_STEP_SUMMARY"
 
   dashboard:
     name: dashboard
