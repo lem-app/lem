@@ -150,7 +150,7 @@ async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promis
 }
 
 const unlockCard = (page: Page): Locator => page.getByTestId('unlock-card').first();
-const unlockButton = (page: Page): Locator => unlockCard(page).getByRole('button', { name: /^Unlock/ });
+const unlockButton = (page: Page): Locator => unlockCard(page).getByRole('button', { name: 'Use passkey', exact: true });
 
 /** A press that does not unlock: the card says so and stays. */
 async function unlockFails(page: Page): Promise<void> {
@@ -236,7 +236,7 @@ async function addPasskey({ page, device }: Seat, by: Credential): Promise<Crede
   // One that holds a passkey of the lock makes no other.
   await device.drop();
   await createPasskey(page);
-  const made = page.getByRole('dialog', { name: 'Passkey made' });
+  const made = page.getByRole('dialog', { name: 'Passkey created' });
   await expect(made).toBeVisible({ timeout: 30_000 });
   await picture(page, 'passkey-made');
   await expect.poll(async () => (await device.passkeys()).length).toBe(1);
@@ -781,7 +781,7 @@ test.describe('the passkeys', () => {
     }
     await picture(me.page, 'sign-out-others');
     await ask.getByRole('button', { name: 'Sign out others' }).click();
-    const over = me.page.getByRole('dialog', { name: 'Other browsers locked out' });
+    const over = me.page.getByRole('dialog', { name: 'Other browsers need your passkey again' });
     await expect(over).toBeVisible({ timeout: 60_000 });
     await picture(me.page, 'others-signed-out');
     await over.getByRole('button', { name: 'Done' }).click();
