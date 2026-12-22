@@ -161,7 +161,13 @@ trap 'exit 143' INT TERM HUP
 say "$total test(s) in $shards box(es), $project (output: $OUT)"
 docker network create --internal "${LABELS[@]}" "$NAME" >/dev/null
 [ "$(docker network inspect --format '{{.Internal}}' "$NAME")" = true ] || { echo "rt-box: $NAME is not internal" >&2; exit 1; }
+logs=() waits=()
 for i in $(seq 1 "$shards"); do
+  # Named specs are a selection someone is waiting on: its first boxes start
+  # whatever else runs.
+  class=()
+  if [ "${#specs[@]}" -gt 0 ] || [ "${#grep_args[@]}" -gt 0 ]; then class=(--small); [ "$i" -gt 4 ] || class=(--now); fi
+  lem_cores_take "${class[@]}" "$LEM_PART_CORES" rt-box
   b="$NAME-$i"
   boxes+=("$b")
   shard=()
@@ -169,24 +175,19 @@ for i in $(seq 1 "$shards"); do
   docker run --detach --name "$b" "${LABELS[@]}" --network "$NAME" --init --shm-size 1g \
     --security-opt no-new-privileges "${envs[@]}" "$IMAGE_ID" \
     sh /usr/local/bin/box-entry.sh "${pw[@]}" "${shard[@]}" >/dev/null
-done
-
-logs=()
-for i in "${!boxes[@]}"; do
-  n=$((i + 1))
-  docker logs --follow "${boxes[$i]}" >"$OUT/box-$n.log" 2>&1 &
+  docker logs --follow "$b" >"$OUT/box-$i.log" 2>&1 &
   logs+=("$!")
-done
-for i in "${!boxes[@]}"; do
-  n=$((i + 1))
-  tail -n +1 -F "$OUT/box-$n.log" 2>/dev/null |
-    grep --line-buffered -E '^ +(✓|✘|-) +[0-9]+ ' | sed -u "s/^/[$n]/" &
+  tail -n +1 -F "$OUT/box-$i.log" 2>/dev/null |
+    grep --line-buffered -E '^ +(✓|✘|-) +[0-9]+ ' | sed -u "s/^/[$i]/" &
+  { docker wait "$b" >"$OUT/box-$i.code"; lem_cores_give "$LEM_CORES_SHARE"; } &
+  waits+=("$!")
 done
 
 failed=0 ran=0
 for i in "${!boxes[@]}"; do
   n=$((i + 1))
-  code="$(docker wait "${boxes[$i]}")"
+  wait "${waits[$i]}" || true
+  code="$(cat "$OUT/box-$n.code")"
   wait "${logs[$i]}" || true
   k="$(sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' "$OUT/box-$n.log" | head -1)"
   ran=$((ran + ${k:-0}))

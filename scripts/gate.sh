@@ -41,10 +41,12 @@ run_check() {
   fi
   case "$1" in
     dashboard)
-      local id
+      local id cpus
+      cpus="$(lem_dashboard_cpus)"
       id="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
         -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)" &&
-        docker run --rm --network none "$id"
+        lem_cores_take "$cpus" dashboard &&
+        docker run --rm --network none --cpus "$cpus" "$id"
       ;;
     go)
       LEM_GO_TEST_RACE=0 scripts/go-test.sh &&

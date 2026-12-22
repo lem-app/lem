@@ -128,6 +128,15 @@ lem_sweep() {
 # of it, nothing is taken and nothing waits.
 LEM_CORES_SHARE=
 LEM_CORES_N=0
+# What a runner with its topology, a lane or a box takes.
+LEM_PART_CORES=2
+# The dashboard check starts a worker for each core it sees.
+lem_dashboard_cpus() {
+  local n
+  n="$(nproc)"
+  [ "$n" -le 16 ] || n=16
+  echo "$n"
+}
 lem_cores_take() {
   local class=1 want total what d f asked=$SECONDS say=0
   case "$1" in --now) class=now; shift ;; --small) class=0; shift ;; esac

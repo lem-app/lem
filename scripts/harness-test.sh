@@ -27,5 +27,6 @@ IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"
 lem_after_build
 
+lem_cores_take --now 1 harness-test
 docker run --rm --network none --security-opt no-new-privileges \
   --label "$LEM_LABEL=harness-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$IMAGE_ID" bash scripts/test/harness-test.sh "$@"

@@ -43,4 +43,6 @@ echo "==> ${#rel[@]} file(s): ${rel[*]}"
 . "$REPO_ROOT/scripts/lib/build.sh"
 id="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)"
-exec docker run --rm --network none "$id" sh scripts/check.sh --quick "${rel[@]}"
+lem_cores_take --now 4 dev
+# No exec: docker is a function of lib/build.sh here.
+docker run --rm --network none "$id" sh scripts/check.sh --quick "${rel[@]}"

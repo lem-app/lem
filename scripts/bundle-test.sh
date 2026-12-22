@@ -159,7 +159,7 @@ case "\$1" in
   open) c='mkdir -p /d/enabled' ;;
   *) exit 2 ;;
 esac
-exec docker run --rm --network none --label $LEM_LABEL=bundle -v ${p}_gate:/d $DEBIAN_IMAGE sh -c "\$c"
+exec docker run --rm --ulimit core=0 --network none --label $LEM_LABEL=bundle -v ${p}_gate:/d $DEBIAN_IMAGE sh -c "\$c"
 EOF
   chmod 0755 "$STAGE/gate-hook-$r"
 done

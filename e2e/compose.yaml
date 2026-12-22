@@ -11,12 +11,15 @@ networks:
     ipam:
       config:
         - subnet: ${E2E_NET:?}.0/24
+    # The run it belongs to (scripts/lib/build.sh, lem_sweep).
+    labels: { org.lem.run: "${LEM_RUN:-}" }
   # Private, so coturn refuses it as a peer.
   lan:
     internal: true
     ipam:
       config:
         - subnet: ${E2E_LAN:?}.0/24
+    labels: { org.lem.run: "${LEM_RUN:-}" }
 
 volumes:
   certs: {}
@@ -43,6 +46,8 @@ x-common: &common
   # Docker would otherwise copy the host's search domains in.
   dns_search: [ "." ]
   security_opt: [ "no-new-privileges:true" ]
+  # A browser that crashes would leave gigabytes of core dump behind.
+  ulimits: { core: 0 }
   init: true
 
 x-net: &net
@@ -64,6 +69,7 @@ x-machine-host: &machine-host
 x-machine-side: &machine-side
   image: lem-e2e/machine:${E2E_TAG:?}
   init: true
+  ulimits: { core: 0 }
   security_opt: [ "no-new-privileges:true" ]
 
 services:
@@ -71,6 +77,7 @@ services:
     build: { <<: *image, target: certs }
     image: lem-e2e/certs:${E2E_TAG:?}
     network_mode: none
+    ulimits: { core: 0 }
     volumes: [ "certs:/certs", "logs:/logs" ]
 
   dns:
@@ -134,6 +141,7 @@ services:
     init: true
     security_opt: [ "no-new-privileges:true" ]
     network_mode: service:coturn
+    ulimits: { core: 0 }
     environment: { TURN_SECRET: *turn-secret, TURN_CLI_PASSWORD: *cli-password, SSL_CERT_FILE: /certs/ca.crt }
     command:
       - sh
@@ -260,6 +268,7 @@ services:
     security_opt: [ "no-new-privileges:true" ]
     cap_add: [ NET_ADMIN ]
     network_mode: service:c-machine
+    ulimits: { core: 0 }
     environment: { <<: *net, LAN: "${E2E_LAN}" }
     command: [ "route" ]
     depends_on: { c-machine: { condition: service_started } }

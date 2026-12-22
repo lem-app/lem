@@ -164,6 +164,8 @@ cleanup() {
   local rc=$?
   set +e
   trap '' INT TERM
+  # Its suite is over: run_lanes' next lane may have its cores.
+  lem_cores_give "${E2E_CORES_SHARE:-}"
   say "collecting logs into $OUT"
   timeout 60 "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose.log" 2>&1
   timeout 60 "${COMPOSE[@]}" cp dns:/logs "$OUT/logs" >/dev/null 2>&1
@@ -188,9 +190,9 @@ check_containment() {
   for id in $ids; do
     name="$(docker inspect --format '{{.Name}}' "$id")"
     docker inspect --format \
-      '{{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} caps={{range .HostConfig.CapAdd}}{{.}},{{end}} {{range .Mounts}}{{.Type}} {{end}}' \
+      '{{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}} caps={{range .HostConfig.CapAdd}}{{.}},{{end}} {{range .HostConfig.Ulimits}}{{.Name}}={{.Hard}},{{end}} {{range .Mounts}}{{.Type}} {{end}}' \
       "$id" | {
-      read -r privileged mode ports caps mounts || true
+      read -r privileged mode ports caps limits mounts || true
       case "$mode" in
         "${net}" | "${lan}" | none | container:*) ;;
         *) echo "containment: $name uses network mode $mode" >&2; exit 1 ;;
@@ -201,6 +203,7 @@ check_containment() {
         *) echo "containment: $name adds capabilities: $caps" >&2; exit 1 ;;
       esac
       [ "$ports" = "0" ] || { echo "containment: $name publishes ports" >&2; exit 1; }
+      [ "$limits" = "core=0," ] || { echo "containment: $name may write core dumps (ulimits: $limits)" >&2; exit 1; }
       for m in $mounts; do
         [ "$m" = "volume" ] || { echo "containment: $name has a $m mount" >&2; exit 1; }
       done
@@ -336,11 +339,14 @@ check_images() {
 }
 
 run_lanes() {
-  local l nets=() pids=() names=() net lan phases i rc=0
+  local l nets=() pids=() names=() net lan phases i rc=0 class=()
   [ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
   say "mode: $([ "${E2E_FULL:-}" = 1 ] && echo 'full (E2E_FULL=1)' || echo 'short (E2E_FULL=1 for the full soak and transfers)')"
   build_images
-  trap 'kill "${pids[@]}" 2>/dev/null; wait' INT TERM
+  # Out of the loop too, which may be waiting for cores to start a lane.
+  trap 'kill "${pids[@]}" 2>/dev/null; wait; exit 143' INT TERM
+  # One lane is a selection someone is waiting on.
+  [ "$(wc -w <<<"$LANES")" != 1 ] || class=(--now)
   local tok shard name
   for tok in $LANES; do
     l="${tok%%:*}" shard="" name="$tok"
@@ -389,6 +395,7 @@ run_lanes() {
     # TestOwnTabs checks the switch there; samesite checks the site gate.
     if [ "$l" = allowance ]; then cfg=control-allowance.json run='^(TestRelayAllowance.*|TestOwnTabs)$'; fi
     if [ "$l" = samesite ]; then cfg=control-samesite.json suffix=u.lem.test; fi
+    lem_cores_take "${class[@]}" "$LEM_PART_CORES" e2e
     net="$(pick_subnet "${nets[@]}")"
     nets+=("$net")
     lan="$(pick_subnet "${nets[@]}")"
@@ -396,6 +403,7 @@ run_lanes() {
     say "lane $name: $phases on $net.0/24 (machine c behind NAT on $lan.0/24)"
     E2E_LANE="$l" E2E_SHARD="$shard" E2E_PROJECT="$E2E_PROJECT-$name" E2E_NET="$net" E2E_LAN="$lan" E2E_OUT="$OUT/$name" \
       E2E_PHASES="$phases" E2E_PROJECTS="$projects" PW_ARGS="$pw" E2E_SKIP_BUILD=1 E2E_CONTROL_CONFIG="$cfg" E2E_PROBE_RUN="$run" E2E_SUFFIX="$suffix" \
+      E2E_CORES_SHARE="$LEM_CORES_SHARE" \
       bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$name.log" 2>&1 &
     pids+=("$!")
     names+=("$name")
@@ -424,6 +432,8 @@ fi
 trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 start_reaper
+# Run by itself, not as a lane of run_lanes, which has taken its cores.
+[ -n "${E2E_LANE:-}" ] || { lem_cores_take --now "$LEM_PART_CORES" e2e; E2E_CORES_SHARE="$LEM_CORES_SHARE"; }
 
 say "starting the topology"
 check_images up

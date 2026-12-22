@@ -288,6 +288,9 @@ if [ "$GOFMT_WRITE" = 1 ] || { [ "$RACE" != cp ] && [ "$RACE" != engine ] && [ "
   fi
 fi
 
+# Its share of the machine's cores, which the container is held to.
+if [ "$SELECT" = 1 ]; then lem_cores_take --now "$CPUS" go-test; else lem_cores_take "$CPUS" go-test; fi
+
 if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
   RACE_EXCLUDE=""
   case "$RACE" in
