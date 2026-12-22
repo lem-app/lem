@@ -38,6 +38,7 @@ case "$*" in
   "api graphql"*'mergeQueue(branch'*) n=main; next queue "" ;;
   "api graphql"*mergeQueueEntry\{state*) next states "MERGED none" ;;
   "api graphql"*enqueuePullRequest*) next enqueue 1 >"$QG/x" || exit 1; echo "$n queued ${oid:0:1}" >>"$QG/log"; cat "$QG/x" ;;
+  "api repos/"*/actions/runs/1/jobs*) n=7; v="$(next plan "$QG_WHOLE")" || exit 1; jq -r "$q" <<<"$v" ;;
   "api repos/"*) case "$2" in */99/files) echo .github/x.yml ;; *) echo docs/a.md ;; esac ;;
 esac
 EOF
@@ -46,7 +47,9 @@ qg_left() { # reason: the timeline of an entry added at 01:46 that left for it
   jq -nc --arg r "$1" '{data: {repository: {pullRequest: {timelineItems: {nodes: [{added: "2026-01-01T01:46:02Z"}, {reason: $r}]}}}}}'
 }
 QG_INVALID="$(qg_left invalid_merge_commit)"
-export QG QG_A QG_INVALID
+# The jobs of a Gate run that left nothing to a batch.
+QG_WHOLE='{"jobs": [{"name": "plan", "steps": [{"name": "The browser shards are left to a batch", "conclusion": "skipped"}]}]}'
+export QG QG_A QG_INVALID QG_WHOLE
 qg_run() { # when, the pull request: a queue run
   jq -nc --arg at "$1" --arg n "$2" '[{headBranch: "gh-readonly-queue/main/pr-\($n)-abc", createdAt: $at}]'
 }

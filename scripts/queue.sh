@@ -15,7 +15,10 @@
 # A change to CI (.github/ or scripts/, ci-reuse.sh's test) in a queue group
 # makes main run everything again and a release candidate wait for it, so such
 # a pull request is not queued beside one that changes no CI path, nor the
-# reverse. Several numbers are queued in the order that costs least when one
+# reverse. Nor is one queued alone whose Gate left the browser shards to a batch
+# (gate.yml's plan): it would meet them in the queue for the first time, where a
+# test that passes on its retry is not red. It lands as a batch of one or more,
+# scripts/rollup.sh N@COMMIT, whose own Gate runs them. Several numbers are queued in the order that costs least when one
 # fails, since every entry behind a failed one is built again: the two kinds
 # apart, then docs, tests, code, reviewed areas (ci-paths.sh --classify), as
 # given otherwise. One that leaves the queue is reported with its run, job,
@@ -81,6 +84,7 @@ api() {
 # is a verdict still to come.
 gate() {
   local out runs live
+  run=""
   out="$(api gh pr checks "$n" --json name,bucket,event,link \
     -q '.[] | select(.name == "gate" and .event == "pull_request")
       | .bucket + " " + ((.link // "") | sub(".*/actions/runs/"; "") | sub("/.*"; ""))' 2>"$SCRATCH/cerr")" || {
@@ -92,6 +96,7 @@ gate() {
   ! awk 'NF && $2 != "completed" {f = 1} END {exit !f}' <<<"$runs" || return 0
   live="$(awk 'NF && $3 != "cancelled" && $1 + 0 > m {m = $1 + 0; id = $1} END {print id}' <<<"$runs")"
   [ -n "$live" ] || return 0
+  run="$live"
   out="$(awk -v r="$live" '$2 == r {print $1}' <<<"$out")"
   if grep -qvxE 'pass|pending|cancel' <<<"${out:-pending}"; then
     verdict=fail
@@ -324,6 +329,23 @@ watch() { # N...
 
 # Queues pull request N once its gate is green and nothing of the other kind is
 # in the queue; returns 1, having said why, when it does not.
+# Whether the green run of #n was the whole of its pull request's tier, by what
+# that run's own plan says: planned anew here, the two could disagree. A run
+# that does not say has not shown it.
+whole_gate() {
+  local c
+  c="$(api gh api "repos/{owner}/{repo}/actions/runs/$run/jobs?per_page=100" \
+    -q '.jobs[] | select(.name == "plan") | .steps[] | select(.name == "The browser shards are left to a batch") | .conclusion')" || return 1
+  case "$c" in
+    skipped) return 0 ;;
+    success) echo "queue: #$n is not queued alone: this change needs the browser shards, and its gate left them to a batch" >&2 ;;
+    *) echo "queue: #$n is not queued alone: its Gate run $run does not say whether it left the browser shards to a batch" >&2 ;;
+  esac
+  echo "  land it with: scripts/rollup.sh $n@$head   (others can be named beside it)" >&2
+  echo "  a dependency bot's pull request too: read that commit first, and name the new one if the bot has rebased it" >&2
+  return 1
+}
+
 enqueue() { # N
   local branch pos
   n="$1"
@@ -351,6 +373,8 @@ enqueue() { # N
   branch="$(api gh pr view "$n" --json headRefName -q .headRefName)" || return 1
   if [[ "$branch" == land/rollup-* ]]; then
     bash "$REPO_ROOT/scripts/rollup.sh" --check "$n" "$head" || return 1
+  else
+    whole_gate || return 1
   fi
   # The head the verdict was read for: a push since then is refused.
   pos="$(gh api graphql -f id="$id" -f oid="$head" -q .data.enqueuePullRequest.mergeQueueEntry.position \

@@ -43,6 +43,8 @@ case "$1 $2" in
     case "$*" in *'expectedHeadOid:$oid'*) ;; *) exit 1 ;; esac
     case " $* " in *" id=PR_node "*" oid=${QU_HEAD_NOW:-${QU_HEAD:-aaa}} "*) echo 3 >"$QU/enqueued"; echo 3 ;; *) echo "GraphQL: head changed" >&2; exit 1 ;; esac
     ;;
+  # The Gate run left nothing to a batch.
+  "api repos/"*/actions/runs/*/jobs*) echo skipped ;;
   # A pull request's files from $QU/files.<number>.
   "api repos/"*) n="${2%/files}"; cat "$QU/files.${n##*/}" 2>/dev/null; exit 0 ;;
   *) exit 1 ;;

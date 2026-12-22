@@ -144,6 +144,11 @@ jobs:
           else
             CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
           fi
+      # Skipped or not, it is this run's own answer in the jobs API, and
+      # scripts/queue.sh takes no pull request alone for which it ran.
+      - name: The browser shards are left to a batch
+        if: steps.paths.outputs.browsers_later == 'true'
+        run: echo "scripts/rollup.sh lands this change, alone or with others"
 
       # The base each entry's pull request run tested, from GitHub's records
       # (the run's creation and the pull request's base changes), never from
