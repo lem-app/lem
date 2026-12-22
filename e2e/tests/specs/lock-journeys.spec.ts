@@ -824,6 +824,8 @@ test.describe('two at once', () => {
     expect(ids[0]).not.toBe('');
     expect(new Set(ids), 'the lock of each machine').toHaveProperty('size', 1);
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    // Its list of terminals is from before this one was made.
+    await page.reload();
     await openFromMachine(page, t);
     await open(page, t);
   });
