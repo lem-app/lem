@@ -126,6 +126,43 @@ test('a line that comes under a header takes no press until the settle ends: no 
   await expect.poll(() => repins).toEqual([`/v1/shares/${HELD.id}/repin`]);
 });
 
+test("a person's menu open in the line takes a press while the line grows: Stop sharing stops it", async ({ page }) => {
+  await holdable(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await owner(page);
+  let changed = false;
+  await page.route(`${D}/v1/shares`, (r) =>
+    r.request().method() === 'GET' && !changed ? json(r, 200, { shares: [{ ...HELD, held: undefined }] }) : r.fallback(),
+  );
+  await page.route(`${D}/v1/machines/*/presence`, (r) =>
+    json(r, 200, { online: true, attached_by: [{ resource: RES.a1.id, user_id: HELD.grantee_id, name: HELD.grantee_name, mode: 'use' }] }),
+  );
+  const stopped: string[] = [];
+  await page.route(`${D}/v1/shares/*/revoke`, (r) => {
+    stopped.push(new URL(r.request().url()).pathname);
+    return r.fulfill({ status: 204 });
+  });
+  await signIn(page, 'u1', '/workspaces');
+  await open(page, RES.a1);
+  const panes = workspace(page).getByTestId('panes');
+  const line = workspace(page).getByTestId('shared-line');
+  await line.getByRole('button', { name: 'Bob Smith (using): actions' }).click();
+  const stop = page.getByRole('menuitem', { name: 'Stop sharing with Bob Smith' });
+  await expect(stop).toBeVisible();
+  await expect(panes).not.toHaveAttribute('data-settling', 'true');
+  await held(page, async () => {
+    changed = true;
+    // The page reads its shares again as it comes back into view.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(line.getByTestId('held-owner')).toBeVisible();
+    await expect(panes).toHaveAttribute('data-settling', 'true');
+    const box = await stop.boundingBox();
+    if (box === null) throw new Error('the menu has no box');
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(() => stopped, 'the press on the menu was lost').toEqual([`/v1/shares/${HELD.id}/revoke`]);
+  });
+});
+
 test('a pane header is one row on a phone: at 390 and 320 px every control is on the row and inside it, and the name keeps at least 40 px', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, 'u1', '/workspaces');
