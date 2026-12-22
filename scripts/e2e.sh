@@ -324,6 +324,17 @@ check_images() {
   fi
 }
 
+# lanes_dealt LANES [PROBE-ARGS...]: the whole probe is two topologies. Its
+# tests invite as one owner, who in one topology would pass the limit on a
+# user's invitations for a day. A run of chosen tests stays one.
+lanes_dealt() {
+  local tok
+  for tok in $1; do
+    if [ "$tok" = probe ] && [ $# = 1 ] && [ "${E2E_FULL_ONLY:-}" != 1 ]; then tok="probe:1/2 probe:2/2"; fi
+    printf '%s ' "$tok"
+  done
+}
+
 run_lanes() {
   local l nets=() pids=() names=() net lan phases i rc=0
   [ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
@@ -333,7 +344,7 @@ run_lanes() {
   [ -n "${LEM_WAITS:-}" ] || lem_waits "$OUT/waits"
   trap 'kill "${pids[@]}" ${LEM_WAITS_PID:-} 2>/dev/null; wait' INT TERM
   local tok shard name
-  for tok in $LANES; do
+  for tok in $(lanes_dealt "$LANES" "$@"); do
     l="${tok%%:*}" shard="" name="$tok"
     if [ "$tok" != "$l" ]; then
       shard="${tok#*:}"
