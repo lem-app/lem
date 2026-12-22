@@ -5,7 +5,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpApi, ProblemError } from '@/api/client';
-import { MachineSecrets, type HeldSecret } from '@/api/operations';
+import { MachineSecrets, TURN_MS, type HeldSecret } from '@/api/operations';
 import type { ResourceListResponse, TerminalItem } from '@/api/types';
 import { InventoryStore } from '@/lib/inventory';
 import { sessionTitle } from '@/lib/session-text';
@@ -317,7 +317,7 @@ describe('the names a machine sealed', () => {
       const { names, told } = page();
       const r = await report(m, { [A]: 'build' });
       await names.open(r);
-      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS - 1);
+      await vi.advanceTimersByTimeAsync(TURN_MS - 1);
       expect(told).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
       expect(told).toEqual([id]);
