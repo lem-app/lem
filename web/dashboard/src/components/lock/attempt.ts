@@ -35,11 +35,14 @@ export interface Attempt {
   stop: () => void;
 }
 
-export function useAttempt(): Attempt {
+// How a press ended elsewhere, for the screen that takes over from there.
+export type Ended = Pick<Attempt, 'failed' | 'outcome'>;
+
+export function useAttempt(last: Ended = { failed: null, outcome: null }): Attempt {
   const now = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [failed, setFailed] = useState(last.failed);
+  const [outcome, setOutcome] = useState(last.outcome);
   const stop = useCallback(() => now.current?.abort(), []);
   // The browser's dialog must not outlive the words that say what it is for.
   useEffect(() => stop, [stop]);

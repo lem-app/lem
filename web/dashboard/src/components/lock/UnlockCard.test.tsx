@@ -154,6 +154,64 @@ describe('The unlock card', () => {
   });
 });
 
+describe('Help on the unlock card', () => {
+  const lostLink = () => screen.queryByRole('button', { name: 'I lost my passkeys' });
+
+  it('comes only after a try, and the phone only where no passkey was used', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    showLocked(<UnlockCard />, lock);
+    await wait();
+    expect(lostLink()).toBeNull();
+    expect(screen.queryByTestId('phone-help')).toBeNull();
+    lock.answer('unlock', async () => 'other-passkey');
+    await press('Unlock');
+    expect(lostLink()).not.toBeNull();
+    expect(screen.queryByTestId('phone-help')).toBeNull();
+    lock.answer('unlock', async () => 'declined');
+    await press('Unlock');
+    expect(screen.getByTestId('phone-help')).toBeTruthy();
+  });
+
+  it.each([['no-machine'], ['unsupported'], ['throws']] as const)(
+    'leads to the way back only where a passkey was asked for: not after %s',
+    async (how) => {
+      const lock = fakeLock({ state: 'locked' });
+      lock.answer('unlock', async () => {
+        if (how === 'throws') throw new Error('x');
+        return how;
+      });
+      showLocked(<UnlockCard />, lock);
+      await press('Unlock');
+      expect(screen.getByRole('alert')).toBeTruthy();
+      expect(lostLink()).toBeNull();
+    },
+  );
+
+  it.each([['declined'], ['other-passkey'], ['removed']] as const)(
+    'leads to the way back after %s',
+    async (how) => {
+      const lock = fakeLock({ state: 'locked' });
+      lock.answer('unlock', async () => how);
+      showLocked(<UnlockCard />, lock);
+      await press('Unlock');
+      expect(lostLink()).not.toBeNull();
+    },
+  );
+
+  it('every passkey lost takes the place of the card, and Back brings it back', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    lock.answer('unlock', async () => 'declined');
+    showLocked(<UnlockCard />, lock);
+    await press('Unlock');
+    await press('I lost my passkeys');
+    expect(screen.getByRole('region', { name: 'Every passkey lost' })).toBe(screen.getByTestId('all-lost'));
+    expect(screen.queryByTestId('unlock-card')).toBeNull();
+    await press('Back');
+    expect(screen.getByTestId('unlock-card')).toBeTruthy();
+    expect(count(lock, 'unlock')).toBe(1);
+  });
+});
+
 describe('The card for another account', () => {
   it('takes no press that began under another name', async () => {
     const lock = fakeLock();

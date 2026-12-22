@@ -9,9 +9,12 @@ import { Card } from '@/components/ui/card';
 import { useArming } from '@/lib/arming';
 import { plain } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import { passkeys } from '@/lock/keeper';
-import { failure, useAttempt } from './attempt';
+import { passkeys, type Outcome } from '@/lock/keeper';
+import { AllLost } from './AllLost';
+import { failure, useAttempt, type Ended } from './attempt';
+import { useLost } from './lost';
 import { Names } from './Names';
+import { PhoneHelp } from './PhoneHelp';
 
 function Frame({
   title,
@@ -68,15 +71,24 @@ export interface UnlockCardProps {
   // Only a press and a touch on this card call it, even if the card is gone by then. A pass that came
   // another way shows in the view alone.
   onUnlocked?: () => void;
+  // A press elsewhere that failed, where the card takes over from it.
+  last?: Ended;
+  // Shows the way back in the card's place, for a parent that outlives the card.
+  onLost?: () => void;
   // Inside something that has a border of its own.
   bare?: boolean;
   className?: string;
 }
 
-export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: UnlockCardProps) {
+// The ends that say something about the person's passkeys. Any other can be brought about by whoever
+// withholds the machines' answers, and must not lead to the command that takes Lock off.
+const PASSKEY_FAILED: readonly (Outcome | null)[] = ['declined', 'other-passkey', 'removed'];
+
+export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, className }: UnlockCardProps) {
   const { lock } = useLem();
   const view = useLock();
-  const { busy, failed, run } = useAttempt();
+  const { busy, failed, outcome, run } = useAttempt(last);
+  const [lost, setLost] = useLost();
   const other = machineId !== undefined && view.machines.get(machineId)?.other === true;
   const shown = [machineId, other, plain(opens?.name ?? ''), plain(opens?.machine ?? '')].join('\n');
   const { armed, guard, say } = useArming(shown);
@@ -85,6 +97,7 @@ export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: Un
       if (out === 'done') onUnlocked?.();
     });
   };
+  if (lost) return <AllLost onBack={() => setLost(false)} bare={bare} className={className} />;
   return (
     <Frame title="Unlock this browser" bare={bare} className={className} testid="unlock-card">
       <div className="flex flex-col gap-2 text-sm text-muted-foreground">
@@ -111,6 +124,7 @@ export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: Un
           Asking your machines…
         </p>
       )}
+      {outcome === 'declined' && <PhoneHelp />}
       <Button
         size="lg"
         className="w-full"
@@ -126,6 +140,11 @@ export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: Un
           </span>,
         )}
       </Button>
+      {PASSKEY_FAILED.includes(outcome) && (
+        <Button variant="link" size="sm" onClick={onLost ?? (() => setLost(true))}>
+          I lost my passkeys
+        </Button>
+      )}
     </Frame>
   );
 }
