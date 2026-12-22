@@ -301,7 +301,7 @@ func TestControlVersionTwo(t *testing.T) {
 	}
 }
 
-func sharingCP(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }
+func sharingCP(cp *fakeCP) { cp.helloAckProto = engineVersion }
 
 func TestSharingDarkOnVersionOneSession(t *testing.T) {
 	parallel(t)

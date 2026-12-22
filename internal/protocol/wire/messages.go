@@ -95,8 +95,10 @@ type Upstream struct {
 }
 
 type InventoryItem struct {
-	Ref            Ref       `json:"ref"`
-	Label          string    `json:"label"`
+	Ref   Ref    `json:"ref"`
+	Label string `json:"label"`
+	// Sealed by the machine; Label is then ConstantLabel.
+	Name           string    `json:"name,omitempty"`
 	Recovered      *bool     `json:"recovered,omitempty"`
 	CreatedAt      int64     `json:"created_at"`
 	UpdatedAt      int64     `json:"updated_at"`

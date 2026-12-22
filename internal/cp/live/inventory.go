@@ -67,6 +67,12 @@ func mergeInventory(prev *store.Inventory, snap *wire.InventorySnapshot) (items 
 }
 
 func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.InventorySnapshot) {
+	if a.sealsNames() {
+		// Whatever the engine put there: a name in the clear is not stored beside the sealed one.
+		for i := range snap.Resources {
+			snap.Resources[i].Label = wire.ConstantLabel(snap.Resources[i].Ref.Kind)
+		}
+	}
 	var prev *store.Inventory
 	inv, err := h.db.InventoryOf(ctx, a.machineID)
 	switch {
