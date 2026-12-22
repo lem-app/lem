@@ -128,7 +128,8 @@ const locks = (m: MachineName, want: Awaited<ReturnType<typeof lockOf>>) =>
 const lockRow = (page: Page, m: MachineName): Locator =>
   page.getByRole('list', { name: 'Machines and Lock' }).getByRole('listitem').filter({ hasText: MACHINES[m] });
 
-const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'Lock', exact: true });
+// Its heading says on how many machines it is on.
+const lockSection = (page: Page): Locator => page.getByRole('region', { name: /^Lock($| is on$|ed on )/ });
 
 /** pictured: takes the pictures of the way there too. */
 async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promise<void> {
