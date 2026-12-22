@@ -145,6 +145,6 @@ it("a guest's pane never has the card, whatever stop it is given", async () => {
     lem: { lock: fakeLock({ state: 'locked' }) },
   });
   await waitFor(() => expect(screen.getByText("Couldn't connect")).toBeTruthy());
-  expect(screen.queryByText('Locked')).toBeNull();
+  expect(screen.queryByText('Unlock needed')).toBeNull();
   expect(screen.queryByTestId('unlock-card')).toBeNull();
 });

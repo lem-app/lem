@@ -20,7 +20,7 @@ import {
   showLocked,
   wait,
 } from '@/test-lock-screens';
-import { machine, OpenDialog } from '@/test-utils';
+import { machine, OpenDialog, renderSignedIn } from '@/test-utils';
 import { TurnOff } from './TurnOff';
 import { TurnOn } from './TurnOn';
 
@@ -79,7 +79,6 @@ describe('Turning Lock on', () => {
 
   it('makes no passkey where a machine says there is a lock: the unlock card', async () => {
     const lock = answered();
-    lock.show({ known: true });
     lock.answer('look', async () => 'locked');
     await open(lock);
     expect(screen.getByRole('dialog', { name: 'Lock is on already' })).toBeTruthy();
@@ -93,7 +92,7 @@ describe('Turning Lock on', () => {
     const lock = answered();
     lock.answer('look', async () => 'silent');
     await open(lock);
-    expect(dialog().textContent).toContain('cannot tell whether Lock is on already');
+    expect(dialog().textContent).toContain('Your machines are offline.');
     expect(screen.queryByRole('button', { name: 'Create passkey' })).toBeNull();
     await act(async () => fireEvent.click(button('Try again')));
     expect(count(lock, 'look')).toBe(2);
@@ -115,12 +114,12 @@ describe('Turning Lock on', () => {
     expect(button('Create passkey').disabled).toBe(true);
   });
 
-  it('names every machine it locks and those that did not answer, and locks those alone', async () => {
+  it('names every machine it locks and those that are offline, and locks those alone', async () => {
     const lock = fakeLock(known({ m_a: at('never') }));
     const listed = [ALPHA, BETA, { ...machine('m_c', 'gone'), status: 'revoked' as const }];
     const { store } = await open(lock, listed);
-    const rows = within(screen.getByRole('region', { name: 'Machines to lock' })).getAllByRole('listitem');
-    expect(rows.map((r) => r.textContent)).toEqual(['alpha', 'betaDid not answer: may not be locked']);
+    const rows = within(screen.getByRole('list', { name: 'Machines' })).getAllByRole('listitem');
+    expect(rows.map((r) => r.textContent)).toEqual(['alpha', 'betaOffline']);
     // One that the control plane adds after the person has looked.
     listed.push(machine('m_x', 'planted'));
     await act(async () => void (await store.reload()));
@@ -200,7 +199,7 @@ describe('Turning Lock on', () => {
     const lock = answered();
     let end: (o: TurnedOn) => void = () => {};
     makes(lock, () => {
-      lock.show({ state: 'open', known: true, ...known({ m_a: at('locked'), m_b: at('never', false) }) });
+      lock.show({ state: 'open', known: true, ...known({ m_a: at('locked'), m_b: at('never') }) });
       return new Promise((r) => (end = r));
     });
     await open(lock);
@@ -208,9 +207,7 @@ describe('Turning Lock on', () => {
     await press('Use passkey');
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
     await act(async () => void fireEvent(dialog(), new Event('cancel', { cancelable: true })));
-    expect(screen.getByRole('list', { name: 'Machines' }).textContent).toBe(
-      'alphaLockedbetaWaiting for its answer',
-    );
+    expect(screen.getByRole('list', { name: 'Machines' }).textContent).toBe('alphaLockedbeta');
     expect(dialog().textContent).not.toMatch(/Nothing is locked|not on|delete/);
     expect(screen.queryByRole('button', { name: 'Lock beta' })).toBeNull();
     await act(async () => end({ locked: ['m_a'], notLocked: ['m_b'] }));
@@ -228,6 +225,33 @@ describe('Turning Lock on', () => {
     await press('Create passkey');
     await press('Use passkey');
     expect(dialog().textContent).not.toMatch(/not on|delete/);
+  });
+
+  it('does not take the pass of a lost lock for the new one', async () => {
+    const lock = answered();
+    lock.show({ state: 'open', known: true, mayRetire: true });
+    makes(lock, async () => 'declined');
+    await open(lock);
+    await press('Create passkey');
+    await press('Use passkey');
+    expect(screen.getByRole('dialog', { name: 'Lock is not on' })).toBeTruthy();
+  });
+
+  it('states nothing at the end either, once what is kept here cannot be read', async () => {
+    const lock = answered();
+    await open(lock);
+    await press('Create passkey');
+    act(() => lock.show({ kept: 'unreadable', ...known({ m_a: at('locked'), m_b: at('locked') }) }));
+    expect(screen.getByRole('dialog', { name: 'Lock could not be checked' })).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Machines' })).toBeNull();
+  });
+
+  it('offers no locking of a machine that is offline', async () => {
+    const lock = answered();
+    await open(lock);
+    lock.show(known({ m_a: at('locked'), m_b: at('never', false) }));
+    await press('Create passkey');
+    expect(screen.getByRole('list', { name: 'Machines' }).textContent).toBe('alphaLockedbetaOffline');
   });
 
   it('can be tried again after it was left between the two touches', async () => {
@@ -251,17 +275,6 @@ describe('Turning Lock on', () => {
     await open(lock);
     await press('Create passkey');
     expect(within(dialog()).getByRole('definition').textContent).toContain('Ada, ');
-  });
-
-  it('says that Lock is on already only where this browser has held it', async () => {
-    const lock = answered();
-    lock.answer('look', async () => 'locked');
-    await open(lock);
-    expect(screen.getByRole('dialog', { name: 'A machine says it has a lock' }).textContent).toContain(
-      'could not check whose lock it is',
-    );
-    act(() => lock.show({ known: true }));
-    expect(screen.getByRole('dialog', { name: 'Lock is on already' })).toBeTruthy();
   });
 
   it('asks for no touch where Lock is on and this browser is in', async () => {
@@ -313,27 +326,6 @@ describe('Turning Lock on', () => {
     expect(screen.getByRole('dialog', { name: 'Lock is not on' }).textContent).toContain(STOP_TEXT.account);
   });
 
-  it('in the place of a lost lock, names a machine that may still have it', async () => {
-    const lock = answered();
-    lock.show({ mayRetire: true, ...known({ m_a: at('unlocked'), m_b: at('locked', false) }) });
-    await open(lock);
-    expect(screen.getByRole('region', { name: 'Machines to lock' }).textContent).toContain(
-      'betaDid not answer: may still have the old lock',
-    );
-  });
-
-  it.each([true, false])(
-    'says of a machine with a key it does not believe that it was not checked',
-    async (r) => {
-      const lock = answered();
-      lock.show({ mayRetire: true, ...known({ m_a: at('unlocked'), m_b: at('key', r) }) });
-      await open(lock);
-      expect(screen.getByRole('region', { name: 'Machines to lock' }).textContent).toContain(
-        'betaNot checked: may still have the old lock',
-      );
-    },
-  );
-
   it.each(['loading', 'unreadable'] as const)(
     'states nothing while what is kept here is %s',
     async (kept) => {
@@ -345,15 +337,13 @@ describe('Turning Lock on', () => {
     },
   );
 
-  it('does not say Locked of a machine that is silent now', async () => {
+  it('does not say Locked of a machine that is offline now', async () => {
     const lock = answered();
     await open(lock);
     lock.show(known({ m_a: at('locked'), m_b: at('locked', false) }));
     await press('Create passkey');
     const d = screen.getByRole('dialog', { name: 'Locked on 1 of 2 machines' });
-    expect(within(d).getByRole('list', { name: 'Machines' }).textContent).toMatch(
-      /^alphaLockedbetaDid not answer\. Before: Locked, /,
-    );
+    expect(within(d).getByRole('list', { name: 'Machines' }).textContent).toBe('alphaLockedbetaOffline');
   });
 
   it('says on only of what each machine signed, and tries a machine again', async () => {
@@ -397,16 +387,39 @@ describe('Turning Lock off', () => {
     expect(screen.getByRole('dialog', { name: 'Turn off Lock?' }).textContent).toContain(
       'can then open your machines, without a passkey',
     );
-    expect(lock.calls).toEqual([]);
+    expect(count(lock, 'change')).toBe(0);
     await press('Turn off Lock');
-    expect(lock.calls.map((c) => [c.what, c.args[0]])).toEqual([['change', { off: true }]]);
+    expect(lock.calls.filter((c) => c.what === 'change').map((c) => c.args[0])).toEqual([{ off: true }]);
+  });
+
+  it('asks the machines once when it opens, before any press, and a failure of that stops nothing', async () => {
+    const lock = on();
+    lock.answer('look', async () => {
+      throw new LockStop('silent');
+    });
+    const gone = machine('m_c', 'gamma', { status: 'revoked' });
+    const { store } = showLocked(<TurnOff />, lock, [ALPHA, BETA, gone]);
+    await flush();
+    expect(count(lock, 'look')).toBe(0);
+    fireEvent.click(button('Turn off'));
+    await flush();
+    const looks = lock.calls.filter((c) => c.what === 'look');
+    expect(looks.map((c) => (c.args[0] as MachineSummary[]).map((m) => m.machine_id))).toEqual([
+      ['m_a', 'm_b'],
+    ]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The list read anew, as on every return to the page.
+    await act(() => store.reload());
+    await press('Turn off Lock');
+    expect(count(lock, 'change')).toBe(1);
+    expect(count(lock, 'look')).toBe(1);
   });
 
   it('takes no press that began before the button was there', async () => {
     const lock = on();
     await open(lock);
     await hurry('Turn off Lock');
-    expect(lock.calls).toEqual([]);
+    expect(count(lock, 'change')).toBe(0);
   });
 
   it('is off only where a machine signed so, and keeps the passkey until all have', async () => {
@@ -446,6 +459,46 @@ describe('Turning Lock off', () => {
     await press('Turn off Lock');
     expect(screen.getByRole('alert').textContent).toBe('No passkey was used. Nothing was turned off.');
     expect(screen.getByRole('dialog', { name: 'Turn off Lock?' })).toBeTruthy();
+  });
+
+  it('offers no way back once one machine took it, while the others are still being asked', async () => {
+    const lock = on();
+    lock.answer('change', () => new Promise(() => {}));
+    await open(lock);
+    await press('Turn off Lock');
+    act(() => lock.show({ pending: 'off' }));
+    act(() => lock.show({ pending: null, state: 'off', kept: 'over', ...known({ m_a: at('unlocked') }) }));
+    expect(screen.getByRole('dialog', { name: 'Lock is off on 1 of 2 machines' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  });
+
+  it('says that passkeys can be deleted only with the list of machines read', async () => {
+    const lock = on();
+    lock.show({ kept: 'over', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) });
+    renderSignedIn(<TurnOff />, {
+      api: {
+        machines: async () => {
+          throw new Error('offline');
+        },
+      },
+      lem: { lock },
+    });
+    await flush();
+    fireEvent.click(button('Turn off'));
+    await flush();
+    expect(screen.getByRole('dialog').textContent).toContain('Keep your passkey');
+    expect(screen.getByRole('dialog').textContent).not.toContain('delete');
+  });
+
+  it('shows how it stands where it was turned off elsewhere meanwhile', async () => {
+    const lock = on();
+    lock.answer('change', async () => {
+      lock.show({ state: 'off', kept: 'over', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) });
+      return 'no-machine';
+    });
+    await open(lock);
+    await press('Turn off Lock');
+    expect(screen.getByRole('dialog', { name: 'Lock is off' }).textContent).not.toContain('Nothing was');
   });
 
   it('says so when another Change took its place, and asks anew', async () => {

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, useLem } from '@/app-context';
 import { LockStop, type Outcome } from '@/lock/keeper';
 import { dismissed, fakeLock } from '@/test-lock';
-import { armedPage, button, count, flush, press, showLocked, wait } from '@/test-lock-screens';
+import { armedPage, at, button, count, flush, known, press, showLocked, wait } from '@/test-lock-screens';
 import { AccountCard, UnlockCard } from './UnlockCard';
 
 beforeEach(armedPage);
@@ -57,7 +57,7 @@ describe('The unlock card', () => {
     ['other-passkey', 'That passkey belongs to another lock. Choose a different one.'],
     ['removed', 'That passkey was removed from Lock. Choose a different one.'],
     ['unsupported', 'This browser cannot use passkeys. Open Lem in another browser.'],
-    ['no-machine', 'No answer from any of your machines yet. One of them has to be online.'],
+    ['no-machine', 'Your machines are offline. One of them has to be online.'],
   ] as const)('%s: says so, opens nothing, and takes another press', async (out, words) => {
     const lock = fakeLock({ state: 'locked' });
     lock.answer('unlock', async () => out);
@@ -148,6 +148,42 @@ describe('The unlock card', () => {
     showLocked(<UnlockCard machineId="m_a" />, lock);
     await press('Unlock');
     expect(lock.calls[0]?.args[1]).toBe('m_a');
+  });
+
+  const twoLocks = { kept: 'known', state: 'off', machines: known({ m_a: at('other') }).machines } as const;
+
+  it('offers to forget a machine that has another lock than the one that is over here', async () => {
+    const lock = fakeLock(twoLocks);
+    const opened = vi.fn();
+    showLocked(<UnlockCard machineId="m_a" machine="alpha" onUnlocked={opened} />, lock);
+    expect(screen.getByText('alpha')).toBeTruthy();
+    fireEvent.pointerDown(button('Forget this machine'));
+    fireEvent.click(button('Forget this machine'), { detail: 1 });
+    await flush();
+    expect(count(lock, 'forget'), 'a press meant for something else').toBe(0);
+    lock.answer('forget', async () => lock.show({ kept: 'over', machines: new Map() }));
+    await press('Forget this machine');
+    expect(lock.calls.map((c) => [c.what, ...c.args])).toEqual([['forget', 'm_a']]);
+    expect(screen.queryByRole('button', { name: 'Forget this machine' })).toBeNull();
+    expect(opened, 'forgetting opened something').not.toHaveBeenCalled();
+  });
+
+  it('offers no forgetting anywhere else', () => {
+    const lock = fakeLock(twoLocks);
+    showLocked(<UnlockCard machineId="m_a" />, lock);
+    const offered = () => screen.queryByRole('button', { name: 'Forget this machine' }) !== null;
+    expect(offered()).toBe(true);
+    for (const v of [
+      { state: 'locked' },
+      { state: 'open' },
+      { kept: 'over' },
+      { machines: known({ m_a: at('key') }).machines },
+      { machines: known({ m_b: at('other') }).machines },
+      { machines: known({ m_a: { ...at('other'), at: null } }).machines },
+    ] as const) {
+      act(() => lock.show({ ...twoLocks, ...v }));
+      expect(offered(), JSON.stringify(v)).toBe(false);
+    }
   });
 });
 
