@@ -26,17 +26,21 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = {
     const listeners = {};
     const store = new Map();
     const key = (k) => (typeof k === 'string' ? k : k.url);
+    // Set to a promise, it holds back every cache opened from then on, as a busy disk does.
+    const disk = { held: null };
     const caches = {
         open: async (n) => {
+            await disk.held;
             if (!store.has(n)) store.set(n, new Map());
             const m = store.get(n);
             return { match: async (k) => m.get(key(k))?.clone(), put: async (k, r) => { m.set(key(k), r); } };
         },
+        match: async (k, { cacheName }) => store.get(cacheName)?.get(key(k))?.clone(),
         keys: async () => [...store.keys()],
         delete: async (n) => store.delete(n),
     };
     const windows = [];
-    const calls = { unregister: 0, claim: 0 };
+    const calls = { unregister: 0, claim: 0, fetched: [] };
     const self = {
         addEventListener: (t, fn) => { listeners[t] = fn; },
         location: new URL(`${origin}/__bitbang__/label-sw.js`),
@@ -52,11 +56,11 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = {
         self, caches, importScripts() {}, console, URL, Response, Headers, Request, crypto, TextEncoder, TextDecoder,
         ReadableStream, DecompressionStream, MessageChannel: UnrefChannel, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, btoa,
         BroadcastChannel: class { postMessage() {} close() {} },
-        fetch: async () => new Response('from the network'),
+        fetch: async (...a) => { calls.fetched.push(a); return new Response('from the network'); },
     });
     vm.runInContext('const UPLOAD_CREDIT = 1 << 20;', ctx);
     vm.runInContext(ownTab === null ? SRC : SRC.replaceAll('__LEM_OWN_TAB__', ownTab).replaceAll('__LEM_ORIGIN_SUFFIX__', 'u.lem.test'), ctx);
-    return { listeners, windows, calls, store, get: (expr) => vm.runInContext(expr, ctx) };
+    return { listeners, windows, calls, store, disk, get: (expr) => vm.runInContext(expr, ctx) };
 }
 
 function fetchEvent({ path, mode = 'navigate', destination = 'iframe', method = 'GET', referrer = '', clientId = '' }) {
@@ -95,11 +99,11 @@ const page = (w, path, id = `page-${path}`) => w.windows.push({ id, url: ORIGIN 
 // holds, and the paths it carried.
 function tabFrame(w, id, { focused = true } = {}) {
     const f = {
-        id, url: `${ORIGIN}/__bb/start`, focused, visibilityState: 'visible', connected: true, silent: false, documents: [], carried: [],
+        id, url: `${ORIGIN}/__bb/start`, focused, visibilityState: 'visible', connected: true, silent: false, words: 0, documents: [], carried: [],
         headers: { 'content-type': 'text/html' },
         postMessage(msg, ports) {
             if (msg.type === 'connection_state') {
-                if (!f.silent) ports[0].postMessage({ connected: f.connected, documents: f.documents });
+                if (!f.silent) ports[0].postMessage({ connected: f.connected, nth: ++f.words, documents: f.documents });
                 return;
             }
             if (msg.type !== 'proxy_request') return;
@@ -110,7 +114,7 @@ function tabFrame(w, id, { focused = true } = {}) {
         // What the event of a document's preamble brings about (app-frame.js).
         tell: (...documents) => {
             f.documents = documents;
-            w.listeners.message({ data: { type: 'documents', documents }, source: { id } });
+            w.listeners.message({ data: { type: 'documents', nth: ++f.words, documents }, source: { id } });
         },
     };
     // As matchAll lists them: the one focused last comes first.
@@ -164,6 +168,27 @@ test('a tab whose connection is down has its requests carried by the other, and 
     assert.deepEqual([t1.carried, t2.carried], [['/back'], ['/down']]);
 });
 
+test("a frame's late answer, from before a page of its came, takes nothing from that page", async () => {
+    const w = load();
+    const [t1, t2] = twoTabs(w);
+    // The frame lists its documents when it is asked; its answer is held back here.
+    t1.silent = true;
+    let late;
+    const answer = t1.postMessage;
+    t1.postMessage = (msg, ports) => {
+        if (msg.type === 'connection_state' && !late) late = { port: ports[0], nth: t1.words + 1, documents: t1.documents };
+        return answer(msg, ports);
+    };
+    await ask(w, { path: '/to-1b', clientId: 'doc-1' });
+    t1.words++;
+    t1.tell('doc-1b');
+    late.port.postMessage({ connected: true, nth: late.nth, documents: late.documents });
+    await new Promise((r) => setTimeout(r, 20));
+    t1.carried.length = 0;
+    await ask(w, { path: '/d1b', clientId: 'doc-1b' });
+    assert.deepEqual([t1.carried, t2.carried], [['/d1b'], []]);
+});
+
 test('a worker that started again learns the documents from the answers to its question', async () => {
     const w = load();
     const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
@@ -190,12 +215,12 @@ test('what is kept of the documents is what the frames last said, and nothing of
     const w = load();
     const [t1] = twoTabs(w);
     t1.tell('doc-1b');
-    assert.deepEqual([...w.get(`documents.get('conn-1')`)], ['doc-1b']);
+    assert.deepEqual([...w.get(`documents.get('conn-1').ids`)], ['doc-1b']);
     w.windows.splice(w.windows.indexOf(t1), 1);
     await ask(w, { path: '/d2', clientId: 'doc-2' });
     assert.deepEqual([...w.get('documents.keys()')], ['conn-2']);
     for (const bad of [undefined, 'doc-2', { length: 1 }]) w.listeners.message({ data: { type: 'documents', documents: bad }, source: { id: 'conn-2' } });
-    assert.deepEqual([...w.get(`documents.get('conn-2')`)], ['doc-2']);
+    assert.deepEqual([...w.get(`documents.get('conn-2').ids`)], ['doc-2']);
 });
 
 test("a document's first request waits for its frame to name it, and no longer", async () => {
@@ -265,11 +290,26 @@ test('Lem pages and runtime are never answered by the worker, navigations includ
     for (const e of [
         fetchEvent({ path: '/__bb/start' }), fetchEvent({ path: '/__bb/clear' }),
         fetchEvent({ path: '/__bitbang__/app-frame.js', mode: 'cors', destination: 'script' }),
-        fetchEvent({ path: '/anything', destination: 'document' }),
+        fetchEvent({ path: '/__bb/start', destination: 'document' }),
     ]) {
         w.listeners.fetch(e);
         assert.equal(e.responded, null, e.request.url);
     }
+});
+
+test('an app address opened at top level is answered from one fixed path, and neither the network nor the app is told it', async () => {
+    const w = load();
+    const asked = connectionFrame(w, { headers: { 'content-type': 'text/html' } });
+    const e = fetchEvent({ path: '/canary-path?canary=query', destination: 'document' });
+    w.listeners.fetch(e);
+    assert.equal(await (await e.responded).text(), 'from the network');
+    const post = fetchEvent({ path: '/canary-path', destination: 'document', method: 'POST' });
+    w.listeners.fetch(post);
+    const refused = await post.responded;
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
+    assert.deepEqual(w.calls.fetched.map(([to, o]) => [to, o?.referrerPolicy]), [['/__bb/open', 'no-referrer']]);
+    assert.deepEqual(asked, []);
 });
 
 test('an unattributed navigation keeps none of the Set-Cookie it gets; an attributed one does', async () => {
@@ -412,6 +452,56 @@ test('wipe drops the jar and the worker stops answering', async () => {
     const e = fetchEvent({ path: '/x', mode: 'cors', destination: '' });
     w.listeners.fetch(e);
     assert.equal((await e.responded).status, 503, 'a wiped worker answered');
+});
+
+// A sign-out reads the origin back empty right after the wipe: a cookie written later would stay in
+// the browser unseen.
+const wipe = (w) => {
+    const ch = new UnrefChannel();
+    let answered = false;
+    ch.port1.onmessage = () => { answered = true; };
+    w.listeners.message({ data: { type: 'wipe' }, ports: [ch.port2], waitUntil() {} });
+    return () => answered;
+};
+
+test('a wipe answers once a cookie being written has landed, and leaves nothing of it', async () => {
+    const w = load();
+    await settle();
+    let land;
+    w.disk.held = new Promise((r) => { land = r; });
+    w.listeners.message({ data: { type: 'cookie_write', value: 'sid=1; Path=/' }, waitUntil() {} });
+    await settle();
+    const answered = wipe(w);
+    await settle();
+    assert.equal(answered(), false, 'the wipe answered with a write under way');
+    land();
+    await settle();
+    assert.equal(answered(), true);
+    assert.deepEqual([...w.store.keys()], []);
+});
+
+test("an app's answer that sets a cookie after the wipe writes nothing", async () => {
+    const w = load();
+    page(w, '/');
+    let port;
+    w.windows.push({
+        id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+        postMessage(msg, ports) {
+            if (msg.type === 'connection_state') ports[0].postMessage({ connected: true });
+            else if (msg.type === 'proxy_request') port = ports[0];
+        },
+    });
+    const e = fetchEvent({ path: '/login', mode: 'cors', destination: '', clientId: 'page-/' });
+    w.listeners.fetch(e);
+    await settle();
+    const answered = wipe(w);
+    await settle();
+    assert.equal(answered(), true);
+    port.postMessage({ type: 'proxy_headers', status: 200, upstream: 'http://127.0.0.1:8080', headers: { 'set-cookie': 'sid=1; Path=/' } });
+    port.postMessage({ type: 'proxy_end' });
+    await e.responded;
+    await settle();
+    assert.deepEqual([...w.store.keys()], []);
 });
 
 test('activation at any scope but / unregisters; claim claims', async () => {

@@ -13,9 +13,10 @@
     session. See term.js.
 
     Served with: Content-Security-Policy: default-src 'none'; script-src
-    'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src
-    'none'; worker-src 'none'; frame-ancestors <dashboard origin> [<own tab
-    shell, https://t<core>…, with own tabs on>];
+    'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src blob:;
+    frame-src 'none'; worker-src 'none'; frame-ancestors <dashboard origin>
+    [<own tab shell, https://t<core>…, with own tabs on>]; blob: is a picture
+    the page made itself, an SVG file in the viewer: no address loads one.
     Origin-Agent-Cluster: ?1; Cache-Control: no-cache. Its files are
     named under /__bitbang__/b/<a hash of them>/ and served immutable, so a
     terminal opened again asks for none of them; another build's are refused.
@@ -39,6 +40,7 @@
     <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/lem-frame.js">
     <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/lem-config.js">
     <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/connection.js">
+    <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/dictation.js">
     <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/keybar.js">
     <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/lem-wire.js">
     <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/lem-protocol.js">

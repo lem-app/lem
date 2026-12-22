@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/transport/v5"
+	"github.com/pion/transport/v5/stdnet"
 	"github.com/pion/webrtc/v4"
 
 	"github.com/lem-app/lem/internal/engine/gate"
@@ -31,8 +33,12 @@ import (
 )
 
 const (
-	maxICEPerConn = 100
-	maxConns      = 64
+	maxICEPerConn = wire.MaxICEPerCID
+	// Host candidates come first, one for every address of the machine, which with many container
+	// networks is more than may be sent. They leave this many places, far more than the servers
+	// give, for the reflexive and relayed ones, which are what reaches the machine from elsewhere.
+	otherICEPlaces = 20
+	maxConns       = 64
 
 	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
 	// win. A direct pair that works is valid within a few round trips of the browser's
@@ -320,6 +326,15 @@ func (hc *hostConn) ended() error {
 func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.ICEServer) (*webrtc.PeerConnection, error) {
 	a := hc.a
 	se := webrtc.SettingEngine{}
+	// A relayed connection offers no address of this machine, so it does not wait for them.
+	var ifs []*transport.Interface
+	if !hc.relay {
+		var err error
+		if ifs, err = a.addresses.get(hc.lease.Done(), hc.done); err != nil {
+			return nil, err
+		}
+	}
+	se.SetNet(listedNet{Net: &stdnet.Net{}, ifs: ifs})
 	if hc.relay {
 		se.SetRelayAcceptanceMinWait(0)
 	} else {
@@ -692,8 +707,19 @@ func (hc *hostConn) onLocalCandidate(pc *webrtc.PeerConnection, c *webrtc.ICECan
 		}
 	}
 	hc.mu.Lock()
-	hc.iceOut++
-	over := hc.iceOut > maxICEPerConn
+	// The last place is for the end of the candidates.
+	places := maxICEPerConn
+	switch {
+	case c == nil:
+	case c.Typ == webrtc.ICECandidateTypeHost:
+		places -= otherICEPlaces
+	default:
+		places--
+	}
+	over := hc.iceOut >= places
+	if !over {
+		hc.iceOut++
+	}
 	hold := !hc.offerSent
 	if hold && !over {
 		hc.localICE = append(hc.localICE, cand)

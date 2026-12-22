@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Every night, the whole browser runtime suite five times on each engine on
-# main's tip, plus the tests that passed only on retry in the last two days'
+# Every night, the whole browser runtime suite five times on each engine and
+# the Go tests five times on main's tip, plus the tests that passed only on retry in the last two days'
 # queue and main push runs, where that is reported, not fatal. A red run is
-# the signal, its summary the list. It files no issue: that would need write
+# the signal, its summary the list: a retried pass there makes one run red, the
+# first to list it, so a flake since fixed does not. It files no issue: that would need write
 # permission.
 #
 # Not a gate: neither scripts/ci-full-green.sh nor deploy/bin/lem-green reads
-# it. max-parallel leaves half the account's concurrent runners free for pull
+# it. The two max-parallel together leave half the account's concurrent runners free for pull
 # requests opened at night.
 
 name: Flake watch
@@ -33,7 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      max-parallel: 30
+      max-parallel: 24
       matrix:
         engine: [chromium, webkit, firefox]
         round: [1, 2, 3, 4, 5]
@@ -84,9 +85,50 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # A Go test has no second attempt: one that fails now and then ends a queue
+  # group each time.
+  go:
+    name: go (${{ matrix.pass }}, round ${{ matrix.round }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        # LEM_GO_TEST_RACE: 0 is every test without the race detector.
+        pass: ["0", cp, engine, holder]
+        round: [1, 2, 3, 4, 5]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the Go tests (scripts/go-test.sh)
+        shell: bash
+        env:
+          LEM_GO_TEST_RACE: ${{ matrix.pass }}
+          LEM_GO_TEST_DARWIN: "0"
+          DEST: ${{ runner.temp }}/go
+        run: |
+          set -uo pipefail
+          mkdir -p "$DEST"
+          rc=0
+          ./scripts/go-test.sh 2>&1 | tee "$DEST/log.txt" || rc=$?
+          # The tests by name, without their subtests, which are indented.
+          sed -nE 's/^--- FAIL: ([^ ]+).*/\1/p' "$DEST/log.txt" | sort -u >"$DEST/failed.txt"
+          exit "$rc"
+      - name: Upload the failed tests' names and the log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flake-watch-go-${{ matrix.pass }}-${{ matrix.round }}
+          path: ${{ runner.temp }}/go
+          retention-days: 30
+          if-no-files-found: warn
+
   report:
     name: report
-    needs: run
+    needs: [run, go]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -123,8 +165,31 @@ jobs:
           fi
           [ "$RUN" = success ] || { echo "the runs ended $RUN" >&2; rc=1; }
           exit "$rc"
-      # Any test listed, or a listing or download that fails, makes this
-      # run red.
+      - name: Download the Go runs
+        if: always()
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: flake-watch-go-*
+          path: ${{ runner.temp }}/go
+      - name: The Go tests that failed
+        if: always()
+        shell: bash
+        env:
+          DEST: ${{ runner.temp }}/go
+          OUT: ${{ runner.temp }}/flake-watch-report
+          GO: ${{ needs.go.result }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$OUT" "$DEST"
+          {
+            printf '\n### Go tests that failed, of five rounds of each pass (%s of 20 runners left a log)\n\n' "$(find "$DEST" -name failed.txt | wc -l)"
+            find "$DEST" -name failed.txt -exec cat {} + | sort | uniq -c | sort -rn | sed -E 's/^ *([0-9]+) (.*)/- `\2`: \1/' | grep . || echo "None by name."
+            echo
+            echo "The jobs ended: $GO."
+          } | tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
+          [ "$GO" = success ]
+      # Any test the run before this one did not list, or a listing or download
+      # that fails, makes this run red.
       - name: Retried in the queue and on main (scripts/retried-collect.sh, scripts/retried-report.sh)
         if: always()
         shell: bash
@@ -141,7 +206,7 @@ jobs:
             printf '\n**Not every retried-tests record of the queue and main could be fetched**: see the log.\n' | tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          { echo; bash scripts/retried-report.sh --title "Passed only on retry in the merge queue and on main, the last 48 hours" --json "$OUT/queue-retries.json" "$DEST/runs"; } |
+          { echo; bash scripts/retried-report.sh --title "Passed only on retry in the merge queue and on main, the last 48 hours" --json "$OUT/queue-retries.json" --told "$DEST/told.json" "$DEST/runs"; } |
             tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY" || rc=1
           exit "$rc"
       - name: Upload the report
