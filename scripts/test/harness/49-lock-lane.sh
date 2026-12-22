@@ -92,6 +92,10 @@ check "lock lane: lem unlock asked for there runs in that machine's engine conta
 check "... as lem's own command" grep -qx 'exec -T b-engine lock-cli.sh unlock' "$LL/ran"
 check "lock lane: asked for in another lane, it is refused" ll_says failed chromium "unlock b"
 check "... and nothing ran" test ! -e "$LL/ran"
+check "lock lane: the machines are handed to another account there" ll_says ok lock "reenrol all"
+check "... each emptied, then started again" bash -c '[ "$(grep -c "^exec -T [abc]-engine sh -c rm -rf " "$1")" = 3 ] && [ "$(tail -n 1 "$1")" = "restart a-engine b-engine c-engine" ]' _ "$LL/ran"
+check "lock lane: in another lane nobody takes the machines" ll_says failed chromium "reenrol all"
+check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: a machine there is not is refused" ll_says "refused: not on the list" lock "unlock d"
 
 # The lane is green only when every one of its tests ran and passed.

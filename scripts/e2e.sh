@@ -143,6 +143,16 @@ own_tabs_of() {
 }
 E2E_OWN_TABS="$(own_tabs_of)"
 export E2E_OWN_TABS
+# The lock lane's journeys, each on an account of its own (owner-<n>@lem.test):
+# the control plane counts what one person asks in a minute, and one journey's
+# is not to be spent by the one before. Enough for each to be run twice.
+LOCK_OWNERS=48
+if [ "${E2E_LANE:-}" = lock ]; then
+  E2E_MORE_USERS="$(for ((i = 1; i <= LOCK_OWNERS; i++)); do
+    printf ',{"sub":"owner-%d","email":"owner-%d@lem.test","email_verified":true,"name":"Owner %d"}' "$i" "$i" "$i"
+  done)"
+  export E2E_MORE_USERS
+fi
 COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 
 # Tears the topology down if the script dies without doing so (SIGKILL, a
@@ -293,6 +303,19 @@ serve_requests() {
             timeout 60 "${COMPOSE[@]}" exec -T "${action##* }-engine" lock-cli.sh "${action% *}" >/dev/null 2>&1; then
             res=ok
           else res="failed"; fi ;;
+        "reenrol all")
+          # The lock lane only: the machines go to another account, with nothing
+          # left of the one before. Its log goes too, or a link shown there
+          # earlier would be taken for the new one.
+          say "asked: $action"
+          res=ok
+          if [ "${E2E_LANE:-}" != lock ] || ! "${COMPOSE[@]}" start a-engine b-engine c-engine >/dev/null 2>&1; then res="failed"; fi
+          for how in a b c; do
+            [ "$res" = ok ] || break
+            # shellcheck disable=SC2016 # expanded in the container
+            "${COMPOSE[@]}" exec -T "$how-engine" sh -c 'rm -rf "${XDG_STATE_HOME:?}/lem" "/logs/$MACHINE-enroll.log"' >/dev/null 2>&1 || res="failed"
+          done
+          if [ "$res" = ok ] && ! "${COMPOSE[@]}" restart a-engine b-engine c-engine >/dev/null 2>&1; then res="failed"; fi ;;
         *) res="refused: not on the list" ;;
       esac
       # Renamed into place: the probe reads <id>.done as soon as it exists.
@@ -454,6 +477,12 @@ for entry in "idp alice@lem.test" "idp bob@lem.test" "github alice@lem.test" "gi
     exit 1
   fi
 done
+
+if [ "${E2E_LANE:-}" = lock ]; then
+  # shellcheck disable=SC2016 # expanded in the container
+  "${COMPOSE[@]}" exec -T control sh -c 'i=1; while [ "$i" -le "$1" ]; do lem-control admin allow idp "owner-$i@lem.test" || exit 1; i=$((i + 1)); done' sh "$LOCK_OWNERS" >/dev/null ||
+    { echo "e2e: lem-control admin allow failed for the lock lane's accounts" >&2; exit 1; }
+fi
 
 phase() {
   local name="$1" code

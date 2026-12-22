@@ -6,7 +6,7 @@
 // not of the screen. The control plane here is the honest one: but for the landing forged below, what
 // a lying one could do is for the unit tests and the engine's.
 
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
@@ -40,7 +40,7 @@ import {
   type Person,
   type Res,
 } from '../lib/lem.ts';
-import { lockOf, lockStatus, unlockAt } from '../lib/lock.ts';
+import { addMachines, lockOf, lockStatus, unlockAt } from '../lib/lock.ts';
 import { Device, holdTouch, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
@@ -55,34 +55,62 @@ const WAITS = {
   lost: 'waits for the way back when every passkey is lost',
 };
 
+/** What the journey's own account asked of its machines, in all its browsers. */
+interface Asked {
+  browsers: number;
+  at: number[];
+  refused: string[];
+}
+
 interface Seat {
   context: BrowserContext;
   page: Page;
   device: Device;
 }
 
-// The control plane takes 60 requests for machines a minute from one user, and all these tests are one
-// user in a browser that is new each time: without a wait between them, one could fail for what the one
-// before it asked. That the dashboard itself keeps within the limit has a journey of its own.
-// Kept in a file: after a test that failed, Playwright goes on in a new process.
-const ASKED = join(tmpdir(), 'lem-lock-asked');
-const spent = () =>
-  (existsSync(ASKED) ? readFileSync(ASKED, 'utf8') : '')
-    .split('\n')
-    .filter((t) => t !== '' && Date.now() - Number(t) < 60_000).length;
+// How many accounts are taken. In a file: after a test that failed, Playwright goes on in a new process.
+const TAKEN = join(tmpdir(), 'lem-lock-owners');
 
-const test = base.extend<{ seat: (who?: Person) => Promise<Seat>; clean: void }>({
+const test = base.extend<{ owner: Person; seat: (who?: Person) => Promise<Seat>; asked: Asked }>({
+  asked: async ({}, use) => {
+    const asked: Asked = { browsers: 0, at: [], refused: [] };
+    await use(asked);
+    const most = Math.max(0, ...asked.at.map((t) => asked.at.filter((u) => u > t - 60_000 && u <= t).length));
+    // For a person: how near one person's browsers come to the 60 a minute that the control plane takes.
+    console.log(
+      `asked: ${asked.at.length} in ${asked.browsers} browsers, at most ${most} in a minute, ` +
+        `${asked.refused.length} refused (${test.info().title})`,
+    );
+  },
+  // The account each journey has to itself, with the three machines added to it anew.
+  owner: async ({ browser }: { browser: Browser }, use) => {
+    appendFileSync(TAKEN, '.');
+    const who: Person = `owner-${readFileSync(TAKEN, 'utf8').length}`;
+    await ask('reenrol all', 180_000);
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await signIn(page, who);
+    await addMachines(page);
+    await context.close();
+    await use(who);
+  },
   // A browser of its own, signed in, on a device with no passkey yet.
-  seat: async ({ browser }: { browser: Browser }, use) => {
+  seat: async ({ browser, owner, asked }, use) => {
     const made: BrowserContext[] = [];
-    await use(async (who = 'alice') => {
+    await use(async (who = owner) => {
       const context = await browser.newContext();
       made.push(context);
-      if (who === 'alice')
+      if (who === owner) {
+        asked.browsers++;
+        const counted = (method: string, url: string) =>
+          method === 'POST' && /\/v1\/(locks|secrets|operations)$/.test(url);
         context.on('request', (q) => {
-          if (q.method() === 'POST' && /\/v1\/(locks|secrets|operations)$/.test(q.url()))
-            appendFileSync(ASKED, `${Date.now()}\n`);
+          if (counted(q.method(), q.url())) asked.at.push(Date.now());
         });
+        context.on('response', (r) => {
+          if (r.status() === 429) asked.refused.push(new URL(r.url()).pathname);
+        });
+      }
       await hookContext(context);
       const page = await context.newPage();
       const device = await Device.of(context);
@@ -91,19 +119,6 @@ const test = base.extend<{ seat: (who?: Person) => Promise<Seat>; clean: void }>
     });
     await Promise.all(made.map((c) => c.close()));
   },
-  // Each journey starts with every machine up and Lock off, whatever the one before left. A machine
-  // unlocked by hand takes another lock, though never the same one again.
-  clean: [
-    async ({ page }, use) => {
-      await expect.poll(spent, { timeout: 70_000, message: 'requests in the last minute' }).toBeLessThan(10);
-      await ask('start b-engine');
-      await signIn(page);
-      await allOnline(page);
-      for (const m of ['a', 'b', 'c'] as const) if ((await lockOf(m)) !== 'off') await unlockAt(m);
-      await use();
-    },
-    { auto: true },
-  ],
 });
 
 const locks = (m: MachineName, want: Awaited<ReturnType<typeof lockOf>>) =>
@@ -612,7 +627,10 @@ test.describe('a tab of its own', () => {
 test.describe('a share', () => {
   test.skip(!THERE.shares, WAITS.shares);
 
-  test('given under Lock, the guest watches with no passkey, until the owner stops sharing', async ({ seat }) => {
+  test('given under Lock, the guest watches with no passkey, until the owner stops sharing', async ({
+    seat,
+    owner: who,
+  }) => {
     test.setTimeout(300_000);
     const owner = await seat();
     await turnOn(owner);
@@ -624,7 +642,7 @@ test.describe('a share', () => {
     await dialog.getByRole('textbox', { name: 'Email' }).fill('bob@lem.test');
     await dialog.getByRole('button', { name: 'Invite' }).click();
     const created = owner.page.getByRole('dialog', { name: 'Send this link to bob@lem.test' });
-    const idp = owner.page.locator('button[data-sub="alice"]');
+    const idp = owner.page.locator(`button[data-sub="${who}"]`);
     await expect(created.or(idp)).toBeVisible({ timeout: 30_000 });
     if (await idp.isVisible()) {
       await idp.click();
@@ -822,8 +840,6 @@ test.describe('two at once', () => {
       await p.getByRole('button', { name: 'Use passkey' }).click();
       await touches[i]?.asked();
     }
-    // Two tabs ask twice as much as one: this is about which lock results, not about the limit.
-    await expect.poll(spent, { timeout: 70_000, message: 'requests in the last minute' }).toBeLessThan(10);
     await Promise.all(touches.map((t) => t.give()));
 
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');
