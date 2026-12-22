@@ -3,8 +3,9 @@
 # Copyright (c) 2025 Lem
 #
 # Whether the merge queue's gate.yml run of this commit of main proves every
-# full-tier suite, by the rule a release candidate passes on
-# (scripts/ci-reuse.sh --candidate, for each suite ci-full-green.sh names).
+# full-tier suite, by staging's rule (scripts/ci-reuse.sh --staging, for each
+# suite ci-full-green.sh names): a release candidate's, and a commit that
+# changes CI itself is proven too once every suite ran green on it.
 # publish-main.yml runs it; staging deploys a commit it proves without
 # waiting for main's own runs (deploy/bin/lem-green, lem_green_queue).
 #
@@ -29,9 +30,9 @@ fi
 
 suites="$(bash "$FULL_GREEN" --candidate-suites | cut -d'|' -f2 | sort -u)" || suites=""
 proven=true
-[ -n "$suites" ] || { proven=false; echo "reason=ci-full-green.sh named no suites"; }
+[ -n "$suites" ] || { proven=false; echo "reason=ci-full-green.sh did not name every suite"; }
 for s in $suites; do
-  out="$(REPO="$REPO" bash "$REUSE" --candidate "$s" "$SHA" 2>&1)" || out="proven=false"
+  out="$(REPO="$REPO" bash "$REUSE" --staging "$s" "$SHA" 2>&1)" || out="proven=false"
   echo "reason=$s: $(sed -n 's/^reason=//p' <<<"$out" | head -1)"
   grep -qx 'proven=true' <<<"$out" || proven=false
 done
