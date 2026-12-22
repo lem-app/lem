@@ -31,6 +31,11 @@ export type Standing =
   | 'other'
   // It never had this lock, as far as this browser has seen: lockMachine() locks it.
   | 'never'
+  // The lock is over, this browser never knew this machine, and it says that it has none. Nobody vouches
+  // for its key, so that is no proof that it is off, and it is never reached. It is one like any other, as
+  // a machine is without Lock. Should it refuse because it has another lock after all, heed() stops with
+  // 'other', and unlock(k, machineId) goes over to it.
+  | 'unmet'
   // It had it and has it no more: turned off, or lem unlock.
   | 'unlocked'
   | 'unreadable'
@@ -48,6 +53,7 @@ export const STANDING_TEXT: Record<Standing, string> = {
   fork: 'Has other passkey changes',
   other: 'Locked with other passkeys',
   never: 'Not locked',
+  unmet: 'Not checked',
   unlocked: 'Not locked',
   unreadable: 'Cannot read its lock',
   unwritable: 'Cannot write to its disk',
@@ -138,10 +144,13 @@ export type Kept =
   // No lock of this account was ever known here.
   | 'none'
   // One is in force, or a machine has shown one that the person has not made sure of yet. With state 'off'
-  // it is another than the one kept here, which is over: each machine's stands tells which has it.
+  // it is another than the one kept here, which is over: those that stand 'other' have it, or 'key' where
+  // the last answer was under another key. No machine is added until the person has said which it is:
+  // unlock(k, machineId) with a passkey of the new lock, or forget(machineId), which works for one that is
+  // never there again. A screen offers both, or the person is stuck.
   | 'known'
   // It was turned off, by a passkey of its own. A machine this browser never knew then is one like any other,
-  // and stands 'never'; one that has not signed for the end stands 'behind'.
+  // and stands 'unmet'; one that has not signed for the end stands 'behind'.
   | 'over';
 
 export interface LockView {
@@ -239,7 +248,10 @@ export interface Lock {
   // Two touches: a new passkey, and its first use. Nothing is locked before the second. name: what the
   // password manager shows beside the passkey. created: the passkey is there, and the second touch
   // waits for a press of its own, which calls again. A lock that was made is no machine locked: each is
-  // named in the answer.
+  // named in the answer. With many machines this takes minutes, for it leaves room for what else the
+  // person does; each shows in the view as soon as it is locked. The keys of machines this browser never
+  // met are taken once, at the second touch, of those that had answered: one that comes later, while the
+  // dialog is still open too, stands 'key', and its code has to be compared before it can be locked.
   turnOn(
     k: Passkeys,
     name: string,
@@ -247,12 +259,13 @@ export interface Lock {
     created: (again: () => void) => void,
   ): Promise<Exclude<Outcome, 'done'> | TurnedOn>;
   // One Change, one touch, handed to every machine that is there. It is made on the newest state, which
-  // a machine is asked for first.
+  // a machine is asked for first. The screen that offers it calls look() when it opens: those that said
+  // nothing then are not waited for after the press, and the browser's dialog comes sooner.
   change(c: Change, k: Pick<Passkeys, 'touch'>, machines: readonly MachineSummary[]): Promise<Outcome>;
   // Asks this machine anew, hands it what it lacks, and resolves once it has signed that it stands where
   // this browser does: what waits for a Change to arrive, such as proving a share again, goes on from
   // there. With Lock over or never on, once it has signed that it is off. Rejects with the stop where it
-  // stands elsewhere. While it does not answer this waits.
+  // stands elsewhere, with 'key' for one that stands 'unmet'. While it does not answer this waits.
   taken(machineId: string): Promise<void>;
   // Locks a machine that is not, such as one that was off when Lock came on, or tries again where it
   // failed. No touch. Throws a LockStop: 'key' where the person has to compare its code first.
@@ -279,13 +292,16 @@ export interface Lock {
   // silent: there are machines, and none was reached that settles it. While no lock is known here there is
   // no key to hold an answer to, so any signed answer counts, a made-up one too: one that says "on" stops
   // Lock from being turned on, as silence would, and one that says "off" is what turning Lock on for the
-  // first time has to rest on. Not at page load.
-  look(machines: readonly MachineSummary[]): Promise<'none' | 'locked' | 'silent'>;
+  // first time has to rest on. Not at page load. quiet: for no press, such as a reminder's; it waits for
+  // room beside what the person does. Throws the 'busy' stop where the control plane takes no more for now,
+  // as every method here that asks a machine may: no machine stands otherwise for that.
+  look(machines: readonly MachineSummary[], quiet?: boolean): Promise<'none' | 'locked' | 'silent'>;
   // The page's machine list, each time it is read. While machines lack something this browser holds signed,
   // it is sent to those that are there, without a touch. While this browser is locked and none has
   // answered, those that are there are asked, so that a press can go straight to the dialog. While Lock is
   // on, so is a machine nothing was heard from yet: one this browser never met then stands 'key', for only
-  // its code can tell whose it is. Otherwise nobody is asked anything: a screen that has to notice a change on a machine asks by look().
+  // its code can tell whose it is. Otherwise nobody is asked anything: a screen that has to notice a change
+  // on a machine asks by look(). All of it waits for room beside what the person does.
   online(machines: readonly MachineSummary[]): void;
   // What a machine being added is told of the lock; null where none is known. Throws the 'unlock' stop
   // while this browser has not made sure that the lock is the owner's.

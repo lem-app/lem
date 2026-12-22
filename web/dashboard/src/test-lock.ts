@@ -9,7 +9,7 @@
  */
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import type { OperationOutcome } from '@/api/operations';
+import { OperationUnsettled, type OperationOutcome } from '@/api/operations';
 import type { LockResult } from '@/api/signaling';
 import type { HostKey, LockCreateRequest, LockReport, LockTake, MachineSummary } from '@/api/types';
 import type { AskDeps } from '@/lock/ask';
@@ -27,6 +27,7 @@ import {
   longer,
   putAway,
   replaced,
+  sameHistory,
   type KeptChain,
   type KnownMachine,
   type LockStore,
@@ -452,7 +453,15 @@ export function memoryStorage(): Storage {
 /** One page of a browser: the real thing, on fakes. timers: by hand, or none ever fires. */
 export function lockPage(
   cp: FakeControlPlane,
-  o: Partial<KeeperDeps> & { store: LockStore; clock: () => number },
+  // take: whether the control plane has room for this many more requests.
+  {
+    take,
+    ...o
+  }: Partial<KeeperDeps> & {
+    store: LockStore;
+    clock: () => number;
+    take?: (n: number) => boolean;
+  },
 ): LockKeeper {
   const lock: LockKeeper = new LockKeeper({
     api: cp.api,
@@ -464,6 +473,7 @@ export function lockPage(
     timers: { set: () => null, clear: () => {} },
     now: () => o.clock() * 1000,
     run: async (id, doc): Promise<OperationOutcome> => {
+      if (take?.(2) === false) throw new OperationUnsettled('Too many requests', false, 'rate_limited');
       const m = cp.machines.get(id);
       const shown = await lock.operation(id, { requestHash: new Uint8Array(32), key: doc.key, notAfter: 1 });
       const plain = shown === undefined ? null : await m?.shown(shown);
@@ -513,11 +523,12 @@ export class MemoryLockStore implements LockStore {
     this.known.set(this.at(m.account, m.machineId), next);
     return next;
   };
-  keepPending = async (a: string, change: Uint8Array) => {
+  keepPending = async (a: string, change: Uint8Array, on: Pick<KeptChain, 'lockId' | 'changes'>) => {
+    if (!sameHistory(this.chains.get(a) ?? null, on)) return 'over';
     const kept = this.pendings.get(a);
-    if (kept !== undefined) return same(kept, change);
+    if (kept !== undefined) return same(kept, change) ? 'kept' : 'other';
     this.pendings.set(a, change);
-    return true;
+    return 'kept';
   };
   dropPending = async (a: string, change: Uint8Array) => {
     const kept = this.pendings.get(a);

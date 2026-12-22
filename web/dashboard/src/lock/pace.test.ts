@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// @vitest-environment node
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProblemError } from '@/api/client';
+import type { Timers } from '@/api/operations';
+import type { MachineSummary } from '@/api/types';
+import {
+  FakeAuthenticator,
+  FakeControlPlane,
+  LockedMachine,
+  lockPage,
+  MemoryLockStore,
+  memoryStorage,
+} from '@/test-lock';
+import type { KeeperDeps } from './keeper';
+import { Pace } from './pace';
+import { LockStop } from './stop';
+
+// Both clocks move only when a test says so.
+class Clock {
+  now = 1_800_000_000;
+  private readonly due = new Map<object, { at: number; fn: () => void }>();
+  readonly timers: Timers = {
+    set: (fn, ms) => {
+      const t = {};
+      this.due.set(t, { at: this.now + ms / 1000, fn });
+      return t;
+    },
+    clear: (t) => void this.due.delete(t as object),
+  };
+  pass(s: number): void {
+    this.now += s;
+    for (const [t, d] of [...this.due]) if (d.at <= this.now && this.due.delete(t)) d.fn();
+  }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 30));
+const stop = (p: Promise<unknown>) =>
+  p.then(
+    () => 'nothing',
+    (e: unknown) => (e instanceof LockStop ? e.what : String(e)),
+  );
+const limited = () =>
+  new ProblemError({ type: 'about:blank', title: 'Too many requests', status: 429, code: 'rate_limited' });
+
+describe('room for requests', () => {
+  const setup = () => {
+    const c = new Clock();
+    const p = new Pace(() => c.now, c.timers);
+    const got: string[] = [];
+    const want = (level: 'press' | 'page', cost: number, name: string) =>
+      void p.room(level, cost).then(
+        () => got.push(name),
+        () => got.push(`no ${name}`),
+      );
+    return { c, p, got, want };
+  };
+
+  it('is kept for the person by what the page does by itself, and for the next press by a press', async () => {
+    const { c, p, got, want } = setup();
+    p.spend(20);
+    want('page', 1, 'page');
+    want('press', 25, 'press');
+    want('press', 1, 'next');
+    await settle();
+    expect(got).toEqual(['press']);
+    c.pass(59);
+    await settle();
+    expect(got).toEqual(['press']);
+    c.pass(1);
+    await settle();
+    expect(got).toEqual(['press', 'next']);
+  });
+
+  it('is given back once', async () => {
+    const { p, got, want } = setup();
+    const back = await p.room('press', 45);
+    want('press', 45, 'second');
+    want('press', 45, 'third');
+    await settle();
+    expect(got).toEqual([]);
+    back();
+    back();
+    await settle();
+    expect(got).toEqual(['second']);
+  });
+
+  it('is there for one that wants more than all of it', async () => {
+    const { got, want } = setup();
+    want('page', 99, 'all');
+    await settle();
+    expect(got).toEqual(['all']);
+  });
+
+  it('is nowhere for a minute once the control plane refused one, and nothing is sent', async () => {
+    const { c, p, got, want } = setup();
+    expect(p.refused().what).toBe('busy');
+    expect(() => p.spend()).toThrow(LockStop);
+    want('press', 1, 'press');
+    c.pass(59);
+    await settle();
+    expect(got).toEqual([]);
+    c.pass(1);
+    await settle();
+    expect(got).toEqual(['press']);
+    p.spend();
+  });
+
+  it('is not waited for where the clock is set back', () => {
+    const { c, p } = setup();
+    p.refused();
+    c.now -= 3600;
+    expect(p.busy).toBe(false);
+  });
+
+  it('is not waited for any more by a page that closed', async () => {
+    const { c, p, got, want } = setup();
+    p.spend(45);
+    want('press', 1, 'press');
+    p.close();
+    want('press', 1, 'late');
+    c.pass(60);
+    await settle();
+    expect(got.sort()).toEqual(['no late', 'no press']);
+  });
+});
+
+describe('the control plane takes 60 requests a minute', () => {
+  let c: Clock;
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', memoryStorage());
+    c = new Clock();
+  });
+
+  // Refuses as the real one does, Lock's requests and the operations' together.
+  async function world(n: number) {
+    const ids = Array.from({ length: n }, (_, i) => `mch_${i + 1}`);
+    const machines = await Promise.all(ids.map((id) => LockedMachine.make(id)));
+    const cp = new FakeControlPlane(machines, () => c.now);
+    const at: number[] = [];
+    let refusals = 0;
+    // Also by what else the person does.
+    const spend = (k: number) => at.push(...Array.from({ length: k }, () => c.now));
+    const take = (k = 1) => {
+      if (at.filter((t) => c.now - t < 60).length + k > 60) {
+        refusals++;
+        return false;
+      }
+      spend(k);
+      return true;
+    };
+    const api: KeeperDeps['api'] = {
+      createLock: (q) => (take() ? cp.api.createLock(q) : Promise.reject(limited())),
+    };
+    const store = new MemoryLockStore();
+    const page = () => lockPage(cp, { store, clock: () => c.now, timers: c.timers, api, take });
+    const all = ids.map((machine_id) => ({ machine_id, online: true })) as MachineSummary[];
+    return { cp, lock: page(), page, all, at, spend, refusals: () => refusals };
+  }
+  const go = (again: () => void) => again();
+  // Lets time go on for as long as it is waited for.
+  async function until<T>(p: Promise<T>, most = 400): Promise<{ out: T; took: number }> {
+    let done = false;
+    const from = c.now;
+    void p.then(
+      () => (done = true),
+      () => (done = true),
+    );
+    // Machines answer at once, but not in no time.
+    const quiet = async () => {
+      for (let i = 0; i < 10 && !done; i++) await settle();
+    };
+    await quiet();
+    while (!done && c.now - from < most) {
+      c.pass(5);
+      await quiet();
+    }
+    if (!done) throw new Error('still waiting');
+    return { out: await p, took: c.now - from };
+  }
+
+  it('and turning Lock on takes six for each machine', async () => {
+    const { lock, all, at, refusals } = await world(3);
+    expect(await lock.look(all)).toBe('none');
+    const { out } = await until(lock.turnOn(new FakeAuthenticator(), 'Lem', all, go));
+    expect(out).toMatchObject({ locked: ['mch_1', 'mch_2', 'mch_3'], notLocked: [] });
+    expect(at).toHaveLength(18);
+    expect(refusals()).toBe(0);
+  });
+
+  it('so twenty machines are locked over minutes, none left out, and a terminal starts meanwhile', async () => {
+    const { lock, all, at, refusals } = await world(20);
+    expect(await lock.look(all)).toBe('none');
+    const { out, took } = await until(lock.turnOn(new FakeAuthenticator(), 'Lem', all, go));
+    expect(out).toMatchObject({ notLocked: [] });
+    expect(refusals()).toBe(0);
+    expect(took).toBeLessThanOrEqual(240);
+    for (const t of at) expect(at.filter((x) => x >= t && x < t + 60).length).toBeLessThanOrEqual(50);
+  }, 60_000);
+
+  it('so machines that met the limit all the same are locked once it takes more', async () => {
+    const { lock, all, spend, refusals } = await world(3);
+    expect(await lock.look(all)).toBe('none');
+    spend(50);
+    const { out } = await until(lock.turnOn(new FakeAuthenticator(), 'Lem', all, go));
+    expect(out).toMatchObject({ notLocked: [] });
+    expect(refusals()).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('and past them a press is told to try again, while no machine stands otherwise', async () => {
+    const { lock, all, spend } = await world(1);
+    const phone = new FakeAuthenticator();
+    await until(lock.turnOn(phone, 'Lem', all, go));
+    const before = lock.view.machines.get('mch_1');
+    expect(before).toMatchObject({ stands: 'locked', reached: true });
+    spend(60);
+    expect(await stop(lock.look(all))).toBe('busy');
+    expect(await stop(lock.change({ signOut: true }, phone, all))).toBe('busy');
+    expect(lock.view.machines.get('mch_1')).toEqual(before);
+  });
+
+  it('and unlocking past them says so, without a dialog', async () => {
+    const { lock, page, all, spend } = await world(1);
+    const phone = new FakeAuthenticator();
+    await until(lock.turnOn(phone, 'Lem', all, go));
+    const { touches } = phone;
+    const next = page();
+    spend(60);
+    expect(await stop(next.unlock(phone))).toBe('busy');
+    expect(phone.touches).toBe(touches);
+  });
+
+  it('so what the page asks by itself waits, is asked once, and holds up no press', async () => {
+    const { lock, page, all, at } = await world(4);
+    await until(lock.turnOn(new FakeAuthenticator(), 'Lem', all, go));
+    lock.close();
+    c.pass(120);
+    const next = page();
+    next['pace'].spend(20);
+    const was = at.length;
+    const quiet = next.look(all, true);
+    next.online(all);
+    next.online(all);
+    await settle();
+    expect(at).toHaveLength(was);
+    expect(await next.look(all)).toBe('locked');
+    expect(at).toHaveLength(was + 4);
+    expect((await until(quiet)).out).toBe('locked');
+  }, 20_000);
+});

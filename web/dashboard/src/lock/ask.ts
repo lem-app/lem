@@ -6,7 +6,7 @@
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { parseStrictJSON, validateType } from '@lem/runtime/lem-wire.js';
-import type { Api } from '@/api/client';
+import { ProblemError, type Api } from '@/api/client';
 import { TIMERS, type Timers } from '@/api/operations';
 import type { LockResult, Signaling } from '@/api/signaling';
 import type { LockReport, LockTake } from '@/api/types';
@@ -37,6 +37,10 @@ export interface Hand {
   keyVersion: number;
   take: LockTake;
 }
+
+// The control plane took the request for one too many. The machine was not asked.
+export class TooMany extends Error {}
+export const isTooMany = (code: string | undefined): boolean => code === 'rate_limited';
 
 // Null when no answer came that the named key signed for this request. from is the last sequence
 // number this browser holds, 0 for none.
@@ -96,7 +100,8 @@ export async function askLock(
       return null;
     };
     return await Promise.race([answer(), late]);
-  } catch {
+  } catch (e) {
+    if (e instanceof ProblemError && isTooMany(e.problem.code)) throw new TooMany();
     return null;
   } finally {
     over = true;

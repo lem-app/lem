@@ -26,6 +26,8 @@ export type Stop =
   | 'unwritable'
   // No answer the machine signed.
   | 'silent'
+  // The control plane takes no more requests for now. It says nothing of the machine.
+  | 'busy'
   | 'refused'
   // This browser knows a lock and cannot read what it kept of it. That is never "no lock".
   | 'storage';
@@ -43,6 +45,7 @@ export const STOP_TEXT: Record<Stop, string> = {
   unreadable: 'This machine cannot read its lock. Run lem unlock in a terminal on it.',
   unwritable: "This machine's disk is full or failing. It lets you in again once that is put right.",
   silent: 'No answer from the machine.',
+  busy: 'Too many requests at once. Try again in a moment.',
   refused: 'The machine refused.',
   storage: 'This browser cannot read what it keeps for Lock. Reload the page, then try again.',
 };
