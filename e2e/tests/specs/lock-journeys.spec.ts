@@ -226,13 +226,14 @@ const said = async (m: MachineName, what: string) =>
 const lockId = (m: MachineName) => said(m, 'lock');
 const head = (m: MachineName) => said(m, 'state');
 
-/** Adds a passkey in Settings with `by`, one the lock has already, and gives the new one back. */
+/**
+ * Adds a passkey in Settings with `by`, one the lock has already, and gives the new one back: a device
+ * holds one passkey of a lock, so the new one is some other device's. This one is left with `by`.
+ */
 async function addPasskey({ page, device }: Seat, by: Credential): Promise<Credential> {
   await openSettings(page);
   await page.getByRole('button', { name: 'Add passkey', exact: true }).click();
-  // A device that holds one of the lock's passkeys makes no other, and only one of them can add the
-  // new one: they are away while it is made, and `by` is back for the touch after.
-  const held = await device.passkeys();
+  // One that holds a passkey of the lock makes no other.
   await device.drop();
   await page.getByRole('dialog', { name: 'Add passkey' }).getByRole('button', { name: 'Create passkey' }).click();
   const made = page.getByRole('dialog', { name: 'Passkey made' });
@@ -241,13 +242,13 @@ async function addPasskey({ page, device }: Seat, by: Credential): Promise<Crede
   await expect.poll(async () => (await device.passkeys()).length).toBe(1);
   const [added] = await device.passkeys();
   if (added === undefined) throw new Error('no passkey made');
+  await device.drop();
   await device.add([by]);
   await made.getByRole('button', { name: 'Use passkey' }).click();
   await page
     .getByRole('dialog', { name: 'Passkey added' })
     .getByRole('button', { name: 'Done' })
     .click({ timeout: 60_000 });
-  await device.add(held);
   return added;
 }
 
@@ -669,9 +670,11 @@ test.describe('the passkeys', () => {
     await open(lost.page, t);
 
     const list = me.page.getByRole('list', { name: 'Passkeys', exact: true });
-    await addPasskey(me, first);
+    const second = await addPasskey(me, first);
     await expect(list.getByRole('listitem')).toHaveCount(2);
     await picture(me.page, 'passkeys-two', { tall: true });
+    await me.device.drop();
+    await me.device.add([second]);
     // A machine that is off when the passkey goes still takes it, until it is back and has the news.
     await ask('stop b-engine');
     await list
@@ -712,7 +715,7 @@ test.describe('the passkeys', () => {
     a.letNobodyIn();
 
     const third = await seat();
-    await third.device.add((await me.device.passkeys()).filter((p) => p.credentialId !== first.credentialId));
+    await third.device.add([second]);
     await unlockAnew(third, t);
     await open(third.page, t);
   });
@@ -840,6 +843,7 @@ test.describe('two at once', () => {
         .click();
       const made = me.page.getByRole('dialog', { name: 'Passkey made' });
       await expect(made).toBeVisible({ timeout: 30_000 });
+      await expect.poll(async () => (await me.device.passkeys()).length).toBe(1);
       await me.device.drop();
       await me.device.add([second]);
       const touch = await holdTouch(me.page);
@@ -903,6 +907,8 @@ test.describe('two at once', () => {
     await page.getByRole('dialog', { name: 'Add passkey' }).getByRole('button', { name: 'Create passkey' }).click();
     const made = page.getByRole('dialog', { name: 'Passkey made' });
     await expect(made).toBeVisible({ timeout: 30_000 });
+    await expect.poll(async () => (await me.device.passkeys()).length).toBe(1);
+    await me.device.drop();
     await me.device.add([first]);
     const touch = await holdTouch(page);
     await made.getByRole('button', { name: 'Use passkey' }).click();

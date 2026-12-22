@@ -37,6 +37,7 @@ export class Device {
   private readonly pages = new Map<Page, Promise<Authenticator>>();
   private readonly held = new Map<string, Credential>();
   private grants = true;
+  private last: Promise<void> = Promise.resolve();
 
   private constructor(private readonly synced: boolean) {}
 
@@ -85,6 +86,14 @@ export class Device {
     return { cdp, id };
   }
 
+  // One change at a time: what one page's authenticator made is still on its way to the others when a
+  // test drops it.
+  private turn(f: () => Promise<void>): Promise<void> {
+    const mine = this.last.then(f);
+    this.last = mine.catch(() => {});
+    return mine;
+  }
+
   private async each(f: (a: Authenticator) => Promise<unknown>): Promise<void> {
     await Promise.all(
       [...this.pages].map(async ([page, a]) => {
@@ -107,8 +116,15 @@ export class Device {
     return [...all.values()];
   }
 
-  /** Puts passkeys on this device, on each page that lacks them. */
-  async add(credentials: readonly Credential[]): Promise<void> {
+  /**
+   * Puts passkeys on this device, on each page that lacks them. As on a real one, there is room for one
+   * passkey of a user ID, and so of a lock: the one there has to go first.
+   */
+  add(credentials: readonly Credential[]): Promise<void> {
+    return this.turn(() => this.put(credentials));
+  }
+
+  private async put(credentials: readonly Credential[]): Promise<void> {
     for (const c of credentials) this.held.set(c.credentialId, c);
     await this.each(async ({ cdp, id }) => {
       const has = new Set(
@@ -126,7 +142,11 @@ export class Device {
   }
 
   /** The device is lost, or its password manager emptied: every passkey, or the one named. */
-  async drop(credentialId?: string): Promise<void> {
+  drop(credentialId?: string): Promise<void> {
+    return this.turn(() => this.take(credentialId));
+  }
+
+  private async take(credentialId?: string): Promise<void> {
     const ids = credentialId === undefined ? (await this.passkeys()).map((c) => c.credentialId) : [credentialId];
     for (const x of ids) this.held.delete(x);
     await this.each(async ({ cdp, id }) => {
