@@ -8,7 +8,9 @@
 import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
 import type { DashboardConfig } from '@/lib/config';
-import { LockKeeper } from '@/lock/keeper';
+import { runOperation } from '@/api/operations';
+import { LockKeeper } from '@/lock/core';
+import { signalGone } from '@/lock/keeper';
 import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
@@ -35,16 +37,19 @@ export class PageSignIn {
     this.userId = userId;
     this.api = meApi.forUser(userId, foreign);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
+    const rpId = new URL(cfg.cpOrigin).hostname;
     this.lock = new LockKeeper({
       api: this.api,
       signaling: this.signaling,
       cpOrigin: cfg.cpOrigin,
       accountId: userId,
-      rpId: new URL(cfg.cpOrigin).hostname,
+      rpId,
       offered: lockOffered,
       store: new IdbLockStore(),
+      run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
+      gone: signalGone(rpId),
     });
-    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store);
+    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, { lock: this.lock });
     const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {
       onForeign: foreign,
       format: V2,

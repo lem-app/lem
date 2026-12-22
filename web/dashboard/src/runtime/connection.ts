@@ -20,7 +20,8 @@ import {
 import { ProblemError, type Api } from '@/api/client';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { parseVersion } from '@/lib/engine-version';
-import type { Stop } from '@/lock/keeper';
+import { LockStop, STOP_TEXT, type Stop } from '@/lock/stop';
+import { actionFor, type ConnectionLock } from '@/lock/tab';
 import { USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
 import type {
   ConnectionCreateResponse,
@@ -28,6 +29,7 @@ import type {
   FrameInit,
   IceServer,
   InventoryItem,
+  LockCode,
   MachineListResponse,
   MachineSummary,
   Transport,
@@ -161,6 +163,8 @@ export interface ConnectionDeps {
   // First connections, and the reconnects a person asks for, take their turn in it; without one
   // they start at once.
   queue?: StartQueue;
+  // Which key the machine is held to, and what it is shown. Without it the page knows nothing of Lock.
+  lock?: ConnectionLock;
   shown?: () => boolean;
   // Asked before a connection that died is made again without anyone asking. False: it is not,
   // and the pane is the asked one's to put away.
@@ -207,6 +211,8 @@ interface Attempt {
   iceIn: number;
   iceOut: number;
   queued: string[];
+  // The frame's candidates while its answer still waits for what goes with it.
+  held: string[] | null;
   off: () => void;
   retry: boolean;
   transport: Transport;
@@ -316,6 +322,12 @@ export class ResourceConnection {
   private mintWaited = 0;
   // The queue was charged for the permit request about to be made.
   private charged = false;
+  // Lock refused, or the machine did for it, since the last connection that opened: once more is worth it,
+  // and no more than once.
+  private lockTried = false;
+  private offLock: (() => void) | null = null;
+  // This frame has shown the resource.
+  private drew = false;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
@@ -628,6 +640,7 @@ export class ResourceConnection {
     if (this.closed || !this.initPosted) return;
     this.leaveQueue();
     this.stopWaitTimer();
+    this.dropLockWait();
     const charged = this.charged;
     this.charged = false;
     const id = this.d.resource.ref.id;
@@ -653,10 +666,15 @@ export class ResourceConnection {
       viewEnd: undefined,
       revoked: undefined,
       reconnecting: undefined,
+      lock: undefined,
     });
     // Set while the connection create is in flight: only its refusal can make the pane wait.
     let asked = false;
     try {
+      if (this.d.lock?.before !== undefined) {
+        await this.d.lock.before();
+        if (gen !== this.generation || this.closed) return;
+      }
       // Before the certificate, so the permit request follows its turn at once.
       if (turn && !(await this.takeTurn(gen))) return;
       const fp = await this.prepare();
@@ -677,6 +695,19 @@ export class ResourceConnection {
       });
       asked = false;
       if (gen !== this.generation || this.closed) return;
+      if (this.d.lock !== undefined) {
+        // Every offer of this attempt is held to the key that passes here.
+        try {
+          await this.d.lock.check(resp.host_key);
+        } catch (e) {
+          if (gen === this.generation) this.abandoned = resp.cid;
+          throw e;
+        }
+        if (gen !== this.generation || this.closed) {
+          this.abandoned ??= resp.cid;
+          return;
+        }
+      }
       this.limitedSince = null;
       this.mintWaited = 0;
       const mode = offerMode(this.d.guest !== undefined, resp.mode, this.d.resource.ref.kind);
@@ -697,6 +728,7 @@ export class ResourceConnection {
         iceIn: 0,
         iceOut: 0,
         queued: [],
+        held: null,
         off: () => {},
         retry: isReconnect && !retry && transport === 'relay',
         transport,
@@ -719,6 +751,11 @@ export class ResourceConnection {
       await this.d.signaling.send({ type: 'connection.open', cid: resp.cid });
     } catch (e) {
       if (gen !== this.generation) return;
+      if (e instanceof LockStop) {
+        if (isReconnect && !retry) this.d.limiter.refund(this.key);
+        this.stopForLock(e.what);
+        return;
+      }
       if (e instanceof ProblemError && e.problem.code === 'user_mismatch') {
         // The API has already ended the page's sign-in: nothing is tried again.
         this.endForeign();
@@ -868,6 +905,10 @@ export class ResourceConnection {
         return;
       case 'connection.error': {
         this.endAttempt('error');
+        if (m.lock !== undefined && this.d.lock !== undefined && !this.closed) {
+          await this.refusedForLock(m.lock);
+          return;
+        }
         if (a.retry && !this.closed && a.viewEnd === null) {
           this.set({ status: 'connecting', path: null, detail: 'Trying again.' });
           const gen = this.generation;
@@ -881,6 +922,7 @@ export class ResourceConnection {
       }
       case 'connection.established':
         a.established = true;
+        this.letIn(a);
         this.firstSign = null;
         if (a.opened) this.stopFallback(a);
         return;
@@ -893,6 +935,10 @@ export class ResourceConnection {
         }
         if (revoked && this.d.guest !== undefined) {
           this.endRevoked(a);
+          return;
+        }
+        if (m.lock !== undefined && this.d.lock !== undefined && !this.closed) {
+          await this.refusedForLock(m.lock);
           return;
         }
         this.set({
@@ -910,6 +956,52 @@ export class ResourceConnection {
     }
   }
 
+  private async refusedForLock(code: LockCode): Promise<void> {
+    const gen = this.generation;
+    this.set({ status: 'connecting', path: null, detail: 'Asking the machine again.' });
+    try {
+      await this.d.lock?.refused(code);
+      if (gen !== this.generation || this.closed) return;
+      if (this.lockTried) throw new LockStop('refused');
+    } catch (e) {
+      if (gen !== this.generation || this.closed) return;
+      if (e instanceof LockStop) this.stopForLock(e.what);
+      else this.set({ status: 'failed', path: null, detail: STOP_TEXT.refused });
+      return;
+    }
+    this.lockTried = true;
+    if (this.again()) await this.connect(true, false, true);
+  }
+
+  // Nothing of the resource stays in reach behind the card: a frame that has shown it is emptied.
+  private stopForLock(what: Stop): void {
+    this.endAttempt('error');
+    this.generation++;
+    if (this.drew) {
+      this.drew = false;
+      this.initPosted = false;
+      this.ready = false;
+      this.noFrame = true;
+      this.d.host.blank();
+    }
+    this.set({ status: 'failed', path: null, detail: STOP_TEXT[what], lock: what });
+    this.dropLockWait();
+    this.offLock =
+      this.d.lock?.changed?.(what, () => {
+        this.dropLockWait();
+        if (this.closed || this.snap.lock === undefined) return;
+        this.lockTried = false;
+        // By a person's touch or word, so it is no reconnect of a connection that keeps dying.
+        if (this.noFrame) void this.reloadFrame('lock');
+        else void this.connect(true, false, true, true);
+      }) ?? null;
+  }
+
+  private dropLockWait(): void {
+    this.offLock?.();
+    this.offLock = null;
+  }
+
   private endRevoked(a: Attempt | null): void {
     this.set({
       status: 'closed',
@@ -918,6 +1010,12 @@ export class ResourceConnection {
       revoked: true,
       ...(a?.view === true ? { viewEnd: a.viewEnd ?? 'ended' } : {}),
     });
+  }
+
+  private letIn(a: Attempt): void {
+    if (!a.established || !a.opened) return;
+    this.lockTried = false;
+    this.d.lock?.letIn?.();
   }
 
   private stopFallback(a: Attempt): void {
@@ -1269,6 +1367,47 @@ export class ResourceConnection {
     this.set({ status: 'closed', path: null, detail: 'Signed in as someone else.' });
   }
 
+  private answer(a: Attempt, sdp: string, lock?: string): void {
+    void this.d.signaling.send({
+      type: 'connection.answer',
+      cid: a.cid,
+      sdp,
+      ...(lock === undefined ? {} : { lock }),
+    });
+    // Counted from here, where the path checks start, not from the permit: a frame slow to
+    // answer (a page restoring many panes) has not yet tried a direct path, and the relay
+    // would wait on the same answer.
+    if (a.transport === 'auto' && offersRelay(a.resp)) {
+      a.fallback = setTimeout(() => this.fallBack(a), AUTO_FALLBACK_MS);
+    }
+  }
+
+  private async answerWithLock(a: Attempt, lock: ConnectionLock, sdp: string): Promise<void> {
+    const { id } = this.d.resource.ref;
+    let shown: string | undefined;
+    try {
+      const action = actionFor(id);
+      if (a.fpH === null || action === null) throw new LockStop('refused');
+      shown = await lock.answer({
+        cid: a.cid,
+        permit: a.resp.permit,
+        resource: id,
+        action,
+        hostFingerprint: a.fpH,
+        browserFingerprint: a.fpB,
+      });
+    } catch (e) {
+      if (a !== this.attempt || this.closed) return;
+      this.stopForLock(e instanceof LockStop ? e.what : 'refused');
+      return;
+    }
+    if (a !== this.attempt || this.closed) return;
+    this.answer(a, sdp, shown);
+    for (const candidate of a.held ?? [])
+      void this.d.signaling.send({ type: 'connection.ice', cid: a.cid, candidate });
+    a.held = null;
+  }
+
   private onFrame(m: FrameIn): void {
     switch (m.t) {
       case 'ready':
@@ -1307,13 +1446,12 @@ export class ResourceConnection {
           this.set({ status: 'failed', detail: 'The frame answered with another certificate.' });
           return;
         }
-        void this.d.signaling.send({ type: 'connection.answer', cid: a.cid, sdp: m.sdp });
-        // Counted from here, where the path checks start, not from the permit: a frame slow to
-        // answer (a page restoring many panes) has not yet tried a direct path, and the relay
-        // would wait on the same answer.
-        if (a.transport === 'auto' && offersRelay(a.resp)) {
-          a.fallback = setTimeout(() => this.fallBack(a), AUTO_FALLBACK_MS);
+        if (this.d.lock !== undefined) {
+          a.held = [];
+          void this.answerWithLock(a, this.d.lock, m.sdp);
+          return;
         }
+        this.answer(a, m.sdp);
         return;
       }
       case 'ice': {
@@ -1321,6 +1459,10 @@ export class ResourceConnection {
         const answered = a?.restart != null ? a.restart.answered : a?.answered === true;
         if (a === null || m.cid !== a.cid || a.givenUp || !answered || ++a.iceOut > MAX_ICE) return;
         sawCandidate(a, 'local', m.candidate);
+        if (a.held !== null) {
+          a.held.push(m.candidate);
+          return;
+        }
         void this.d.signaling.send({ type: 'connection.ice', cid: a.cid, candidate: m.candidate });
         return;
       }
@@ -1349,6 +1491,8 @@ export class ResourceConnection {
           // Taken during a restart too: one may begin before the frame's first open, which it never
           // sends again.
           a.opened = true;
+          this.drew = true;
+          this.letIn(a);
           if (a.established) this.stopFallback(a);
         }
         const restarting = a.restart !== null && !(a.restart.soft && a.restart.phase === 'asking');
@@ -1445,10 +1589,12 @@ export class ResourceConnection {
   // A click, or the dashboard's own finding that the frame is silent (frameDied); never a frame
   // message. The frame comes back in a new element, so the outgoing document's ready, and its
   // pong, fail the source check.
-  async reloadFrame(by: 'user' | 'lem' = 'user'): Promise<void> {
+  async reloadFrame(by: 'user' | 'lem' | 'lock' = 'user'): Promise<void> {
     // A prepare's fp belongs to the frame being replaced.
     if (this.closed || (!this.initPosted && !this.noFrame) || this.prepared !== null) return;
-    if (!this.d.limiter.take(this.key)) return;
+    if (by !== 'lock' && !this.d.limiter.take(this.key)) return;
+    this.dropLockWait();
+    this.drew = false;
     this.noFrame = false;
     if (this.freeTimer !== null) clearTimeout(this.freeTimer);
     this.freeTimer = null;
@@ -1472,6 +1618,7 @@ export class ResourceConnection {
       viewSize: undefined,
       viewEnd: undefined,
       revoked: undefined,
+      lock: undefined,
     });
     let build: string;
     try {
@@ -1521,6 +1668,7 @@ export class ResourceConnection {
     this.generation++;
     this.leaveQueue();
     this.offEvents();
+    this.dropLockWait();
     this.endAttempt(reason);
     this.d.host.unmount();
     this.set({ status: 'closed', path: null });

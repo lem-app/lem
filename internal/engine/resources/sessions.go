@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package resources
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/lem-app/lem/internal/engine/resources/agent"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// The machine's live agent sessions, for its owner's own pages: which terminals have one, what it
+// is called, its folder, and whether it works, waits for a person or is idle. Nothing it was asked
+// or said. A title is a summary of a conversation and a folder's name may tell as much, so neither
+// is ever logged, written to a file or sent to the control plane.
+
+// SessionRow is one terminal's session in the list.
+type SessionRow struct {
+	Terminal string `json:"terminal"`
+	Title    string `json:"title"`
+	Folder   string `json:"folder"`
+	// agent.Idle, agent.Working or agent.Blocked.
+	State string `json:"state"`
+	// When that began, in milliseconds since 1970 by the machine's clock.
+	Since int64 `json:"since"`
+}
+
+type sessionList struct {
+	Sessions []SessionRow `json:"sessions"`
+	// There are sessions past what is given.
+	More bool `json:"more"`
+}
+
+const (
+	// The least time between two lists to one page.
+	sessionsFloor = 500 * time.Millisecond
+	// How often a list is made anew with nothing told: a title changes without a word to the engine.
+	sessionsEvery = 3 * time.Second
+	// How long a title is kept over a file that is caught half written each time.
+	titleKept = 10 * time.Second
+)
+
+// SessionsPage is one page's reading of the list.
+type SessionsPage struct {
+	m       *Manager
+	l       lease
+	ref     protocol.Ref
+	changed <-chan struct{}
+	done    chan struct{}
+	close   func()
+
+	// The last list sent, and when one was last made.
+	last []byte
+	at   time.Time
+	// The titles in it, by session.
+	titles map[string]title
+}
+
+type title struct {
+	text string
+	read time.Time
+}
+
+// OpenSessions opens the list for the owner's typing permit of any one terminal of the machine,
+// ref: whoever has it can type in that terminal, and so ask the machine all of this. Anyone else,
+// a guest who may type included, is refused as if the terminal did not exist, and so is everyone
+// while the switch is off.
+func (m *Manager) OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (*SessionsPage, error) {
+	return m.openSessions(l, ref)
+}
+
+func (m *Manager) openSessions(l lease, ref protocol.Ref) (*SessionsPage, error) {
+	if !m.agentView() {
+		return nil, resource.NotFound()
+	}
+	if err := m.admitOwner(l, ref); err != nil {
+		return nil, err
+	}
+	changed, unwatch := m.agents.Watch()
+	p := &SessionsPage{m: m, l: l, ref: ref, changed: changed, done: make(chan struct{})}
+	p.close = sync.OnceFunc(func() {
+		close(p.done)
+		unwatch()
+	})
+	unregister, ok := m.register(ref.ID, p.close)
+	if !ok {
+		p.close()
+		return nil, resource.NotFound()
+	}
+	go func() {
+		select {
+		case <-l.Done():
+		case <-p.done:
+		}
+		p.close()
+		unregister()
+	}()
+	return p, nil
+}
+
+func (p *SessionsPage) Done() <-chan struct{} { return p.done }
+
+// Close ends the reading; it may be called more than once.
+func (p *SessionsPage) Close() { p.close() }
+
+// Next is the list, on a line of its own: at once the first time, then whenever it is another than
+// the last, and no sooner than sessionsFloor after it. A page that is slow to take one is given
+// the newest next, so nothing piles up for it. Who may is asked anew each time.
+func (p *SessionsPage) Next() ([]byte, error) {
+	for {
+		if p.last != nil {
+			again := time.NewTimer(sessionsEvery)
+			select {
+			case <-p.done:
+			case <-again.C:
+			case <-p.changed:
+				select {
+				case <-p.done:
+				case <-time.After(sessionsFloor - time.Since(p.at)):
+				}
+			}
+			again.Stop()
+		}
+		select {
+		case <-p.done:
+			return nil, agent.ErrClosed
+		default:
+		}
+		if _, err := p.m.ownerOnly(p.l, p.ref); err != nil || !p.m.agentView() {
+			return nil, agent.ErrOff
+		}
+		p.at = time.Now()
+		if line := p.line(); !bytes.Equal(line, p.last) {
+			p.last = line
+			return line, nil
+		}
+	}
+}
+
+// line is the list as it goes to the page. A pane of a terminal multiplexer is in it by the
+// terminal that shows it, and in none while no terminal does.
+func (p *SessionsPage) line() []byte {
+	rows, titles := []SessionRow{}, map[string]title{}
+	for _, s := range p.m.agents.Live() {
+		if !p.m.ResourceExists(protocol.Ref{Kind: protocol.KindTerminal, ID: s.Terminal}) {
+			continue
+		}
+		t := p.title(s)
+		titles[s.ID] = t
+		rows = append(rows, sessionRow(s, t.text))
+	}
+	p.titles = titles
+	return encodeSessions(rows)
+}
+
+// title is what the agent calls session s now, "" while it does not say.
+func (p *SessionsPage) title(s agent.Live) title {
+	setup := p.m.cfg.AgentSetup
+	if setup == nil {
+		return title{}
+	}
+	text, torn := setup.SessionTitle(s.PID, s.ID)
+	if !torn {
+		return title{text, time.Now()}
+	}
+	if was := p.titles[s.ID]; time.Since(was.read) < titleKept {
+		return was
+	}
+	return title{}
+}
+
+func sessionRow(s agent.Live, title string) SessionRow {
+	r := SessionRow{Terminal: s.Terminal, Title: listText(title, wire.MaxSessionTitle), Folder: folderText(s.Cwd),
+		State: s.State, Since: s.Since.UnixMilli()}
+	if r.Title == "" {
+		r.Title = listText(path.Base(s.Cwd), wire.MaxSessionTitle)
+	}
+	return r
+}
+
+// encodeSessions puts those that wait for a person first, then those that work, the newest of each
+// first, and drops from the end what is past a bound.
+func encodeSessions(rows []SessionRow) []byte {
+	rank := map[string]int{agent.Blocked: 0, agent.Working: 1, agent.Idle: 2}
+	slices.SortFunc(rows, func(a, b SessionRow) int {
+		return cmp.Or(cmp.Compare(rank[a.State], rank[b.State]), cmp.Compare(b.Since, a.Since), cmp.Compare(a.Terminal, b.Terminal))
+	})
+	l := sessionList{Sessions: rows}
+	if len(rows) > wire.MaxSessions {
+		l.Sessions, l.More = rows[:wire.MaxSessions], true
+	}
+	for {
+		var b bytes.Buffer
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(false)
+		_ = e.Encode(l) // every type here encodes
+		if b.Len() <= wire.MaxSessionsLine {
+			return b.Bytes()
+		}
+		l.Sessions, l.More = l.Sessions[:len(l.Sessions)-1], true
+	}
+}
+
+// listText cleans s as a page cleans a terminal's title: line ends and tabs are spaces, so that two
+// words stay two; what is no text, or would change how the rest reads, is left out.
+func listText(s string, most int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(wire.SanitizeText(s, len(s))), " ")
+	return strings.TrimSpace(wire.SanitizeText(s, most))
+}
+
+// folderText is a folder to be shown, not one to be opened: one too long is its end, after "…".
+func folderText(s string) string {
+	const cut = "…"
+	whole := listText(s, len(s))
+	if len(whole) <= wire.MaxSessionFolder {
+		return whole
+	}
+	end := whole[len(whole)-(wire.MaxSessionFolder-len(cut)):]
+	for !utf8.RuneStart(end[0]) {
+		end = end[1:]
+	}
+	return cut + end
+}

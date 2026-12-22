@@ -7,6 +7,7 @@ package serve
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -33,6 +34,8 @@ const (
 	RuntimePrefix = "/__bitbang__/"
 	WorkerPath    = RuntimePrefix + "label-sw.js"
 	FilesPrefix   = RuntimePrefix + "b/"
+	// Where the label worker asks for the page of a top-level load, naming no path of the app's.
+	OpenPath = PagePrefix + "open"
 )
 
 type Options struct {
@@ -65,6 +68,8 @@ type Server struct {
 	gz      map[string][]byte
 	assets  sync.Map
 	dashCSP string
+	// The policy of label-open.html: its own script by hash, and no other.
+	openCSP string
 	frameD  string
 	splice  *strings.Replacer
 	// The list ManifestPath serves, nil when there is none.
@@ -158,6 +163,11 @@ func (s *Server) loadRuntime() error {
 		if path.Ext(n) == ".html" {
 			b = []byte(s.splice.Replace(string(b)))
 			s.runtime[n] = b
+		}
+		if n == openPageFile {
+			if s.openCSP, err = openPolicy(b); err != nil {
+				return err
+			}
 		}
 		if z := zipped(n, b); z != nil {
 			s.gz[n] = z
@@ -331,8 +341,11 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 	case prefix == "a" && p == PagePrefix+"clear":
 		s.page(w, r, "clear.html", "script-src 'self'; frame-ancestors "+ancestors, false)
 	case prefix == "r" && p == PagePrefix+"term":
+		// blob: is for a picture the page makes of bytes it holds; no picture loads by an address.
 		s.page(w, r, "term.html", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
-			"font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+ancestors, false)
+			"font-src 'self'; img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors "+ancestors, false)
+	case prefix == "a" && s.o.OwnTab && (p == OpenPath || !strings.HasPrefix(p, PagePrefix) && topLevel(r)):
+		s.openPage(w)
 	case prefix == "a" && !strings.HasPrefix(p, PagePrefix):
 		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+ancestors, true)
 	case prefix == "a" && p == PagePrefix+"start":
@@ -359,6 +372,45 @@ func (s *Server) frameAncestors(host string) string {
 		port = ":" + strconv.Itoa(s.o.Port)
 	}
 	return s.frameD + " https://t" + name[1:] + port
+}
+
+const openPageFile = "label-open.html"
+
+var scriptRE = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
+
+// The script is named by the hash of the bytes served: 'self' would let in whatever the app serves,
+// as the page is on the app's own origin.
+func openPolicy(page []byte) (string, error) {
+	m := scriptRE.FindAllSubmatch(page, -1)
+	if len(m) != 1 || bytes.Count(page, []byte("<script")) != 1 {
+		return "", fmt.Errorf("serve: runtime: %s must hold one inline script and no other", openPageFile)
+	}
+	sum := sha256.Sum256(m[0][1])
+	return "default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; frame-ancestors 'none'", nil
+}
+
+func topLevel(r *http.Request) bool {
+	return r.Header.Get("Sec-Fetch-Dest") == "document" && r.Header.Get("Sec-Fetch-Mode") == "navigate"
+}
+
+// An app's address opened at top level: the same bytes whatever the path, which is neither read
+// further nor written anywhere. The page's script moves the path into the fragment of the app's own
+// tab, so nothing after this request carries it. Never the app, and never framed.
+func (s *Server) openPage(w http.ResponseWriter) {
+	b, ok := s.runtime[openPageFile]
+	if !ok {
+		Refusal(w)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", s.openCSP)
+	h.Set("Origin-Agent-Cluster", "?1")
+	h.Set("X-Robots-Tag", "noindex")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	_, _ = w.Write(b)
 }
 
 // No Fetch Metadata fails closed to the refusal page: the pages exist only inside the dashboard's frames.
@@ -394,12 +446,12 @@ var (
 		// The row stream's reader and renderer: loaded only where term.js's developers' switch is on.
 		// The agent view: loaded only where the engine offers the agent stream.
 		// agent-ask.js, the question about the Claude Code plugin: only where it offers that.
-		// markdown.js: loaded with the first document the viewer opens.
+		// markdown.js and svg.js: loaded with the first document, and picture, the viewer opens.
 		// The app's typeface, for the Agent view in the app's look: the page takes fonts from its own
 		// origin only.
-		"r": fileSet(append([]string{"term.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
+		"r": fileSet(append([]string{"term.js", "dictation.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
 			"draw-glyphs.js", "draw-gl.js", "draw-2d.js", "draw-dom.js", "draw-text.js", "draw-input.js", "term-rows.js",
-			"agent-view.js", "agent-stream.js", "agent-box.js", "agent-decide.js", "markdown.js", "agent.css",
+			"agent-view.js", "agent-stream.js", "agent-box.js", "agent-decide.js", "markdown.js", "svg.js", "agent.css",
 			"agent-ask.js", "agent-ask.css", "fonts/InstrumentSans-Regular.woff2", "fonts/InstrumentSans-SemiBold.woff2"},
 			sharedFiles...)),
 	}

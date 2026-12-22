@@ -163,9 +163,9 @@ describe('asking a machine for its lock', () => {
     const take = { head: encodeBase64Url(head), changes: [] };
     const a = await askLock(d, 'mch_1', 0, { lockKey: m.lockKey, keyVersion: 1, take });
     expect(a?.report.refused).toBeUndefined();
-    const other = { head: encodeBase64Url(await sha256(lock.lockId)), changes: [] };
+    const other = { ...take, changes: [encodeBase64Url(await sha256(lock.lockId))] };
     const b = await askLock(d, 'mch_1', 0, { lockKey: m.lockKey, keyVersion: 1, take: other });
-    expect(b?.report.refused).toBe('fork');
+    expect(b?.report.refused).toBe('refused');
     for (const q of cp.requests)
       expect(Buffer.from(decodeBase64Url(q.request)).toString('latin1')).not.toContain('"changes"');
   });

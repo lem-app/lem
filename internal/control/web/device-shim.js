@@ -195,7 +195,7 @@
 
     function samePath(href) {
         try {
-            var u = new URL(href, location.href);
+            var u = new URL(href, document.baseURI);
             if (u.origin !== location.origin) return null;
             return u.pathname + u.search + u.hash;
         } catch (e) {
@@ -203,54 +203,103 @@
         }
     }
 
+    // Whether w or a frame below it answers to a name. A frame of another origin does not tell its
+    // own, so the element that holds it is asked too.
+    function holdsName(w, name) {
+        try {
+            if (w.name === name) return true;
+            var els = w.document.querySelectorAll('iframe,frame,object');
+            for (var i = 0; i < els.length; i++) if (els[i].name === name) return true;
+        } catch (e) {}
+        for (var j = 0; j < w.length; j++) if (holdsName(w[j], name)) return true;
+        return false;
+    }
+
+    // Whether the browser would make a new window for a target. One named after no frame of the app
+    // does, as _blank does.
+    function opensWindow(target) {
+        var t = (target || '').toLowerCase();
+        if (t === '' || t === '_self' || t === '_parent' || t === '_top') return false;
+        if (t === '_blank') return true;
+        var top = window;
+        try {
+            while (top.parent !== top && top.parent.location.pathname !== '/__bb/start') top = top.parent;
+        } catch (e) {}
+        return !holdsName(top, target);
+    }
+
+    // A page of this app in a new window asks the network for its address, which is the control
+    // plane, before any script runs: it opens here instead.
     var origWindowOpen = window.open;
     window.open = function(url, target, features) {
-        var t = (target || '_blank').toLowerCase();
-        if (t === '_self' || t === '_parent' || t === '_top' ||
-            (t !== '_blank' && t.charAt(0) !== '_')) {
-            return origWindowOpen.apply(window, arguments);
-        }
+        var t = String(target || '_blank');
+        if (!opensWindow(t)) return origWindowOpen.apply(window, arguments);
         var path = samePath(url === undefined || url === '' ? 'about:blank' : url);
         if (path === null) {
+            if (t.charAt(0) !== '_') return origWindowOpen.apply(window, arguments);
             return origWindowOpen.call(window, url, '_blank', 'noopener,noreferrer');
         }
-        // This app opened top-level gets the refusal page: open it here instead.
         location.assign(path);
         return null;
     };
 
+    // By the event's path: from outside a shadow root its target is the root's host, not the link.
     function linkOf(event) {
-        var el = event.target;
-        while (el && el.nodeType === 1) {
-            if ((el.tagName === 'A' || el.tagName === 'AREA') && el.hasAttribute('href')) return el;
-            el = el.parentNode;
+        var path = event.composedPath();
+        for (var i = 0; i < path.length; i++) {
+            var name = path[i].localName;
+            if ((name === 'a' || name === 'area') && hrefOf(path[i])) return path[i];
         }
         return null;
+    }
+
+    // An SVG link's href and target are objects that hold the string.
+    function text(v) { return v && typeof v === 'object' ? v.baseVal : v || ''; }
+    function hrefOf(a) { return text(a.href); }
+
+    // Where an element says nothing, the page's first <base target> decides.
+    function targetOf(own) {
+        if (own) return own;
+        var base = document.querySelector('base[target]');
+        return base ? base.target : '';
     }
 
     function onLinkActivate(event) {
         if (event.defaultPrevented) return;
         var a = linkOf(event);
         if (!a || a.hasAttribute('download')) return;
-        var path = samePath(a.href);
+        var path = samePath(hrefOf(a));
         if (path === null) {
             // Never into this frame, which frame-src 'self' would refuse.
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
+            a.setAttribute('target', '_blank');
+            a.setAttribute('rel', 'noopener noreferrer');
             return;
         }
         var newTab = event.type === 'auxclick'
             ? event.button === 1
             : (event.button === 0 && (event.ctrlKey || event.metaKey || event.shiftKey
-                || (a.target || '').toLowerCase() === '_blank'));
+                || opensWindow(targetOf(text(a.target)))));
         if (!newTab) return;
         event.preventDefault();
         location.assign(path);
     }
 
+    // A form for a new window is sent in this one. By attributes: a field may be named "action" or
+    // "target", and hides the form's own property.
+    function onSubmit(event) {
+        if (event.defaultPrevented) return;
+        var form = event.composedPath()[0], by = event.submitter;
+        var from = by && by.hasAttribute('formtarget') ? by : form;
+        var name = from === form ? 'target' : 'formtarget';
+        var action = by && by.getAttribute('formaction') || form.getAttribute('action') || location.href;
+        if (samePath(action) === null || !opensWindow(targetOf(from.getAttribute(name)))) return;
+        from.setAttribute(name, '_self');
+    }
+
     // Bubble phase, on window: an app that handles the click itself is left alone.
     window.addEventListener('click', onLinkActivate);
     window.addEventListener('auxclick', onLinkActivate);
+    window.addEventListener('submit', onSubmit);
 
     // An Enter or Space that opened this app in the dashboard, and is still held when the page gets
     // the keys, would press what has the focus here again and again. Its repeats are dropped; a key
