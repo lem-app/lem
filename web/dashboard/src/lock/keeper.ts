@@ -418,7 +418,3 @@ export const signalGone =
       { signalUnknownCredential?: (o: { rpId: string; credentialId: string }) => Promise<void> } | undefined;
     c?.signalUnknownCredential?.({ rpId, credentialId: encodeBase64Url(credentialId) }).catch(() => {});
   };
-
-// Where the page may offer to turn Lock on. Until pop-outs, sharing and every Change work under it,
-// staging alone.
-export const mayTurnOn = (d: { offered: boolean; staging: boolean }): boolean => d.offered && d.staging;
