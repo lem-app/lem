@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# Sourced by scripts/test/harness-test.sh; not run alone (with 12-, 13-, 17-, 27-, 29-, 31- and 56-).
+# needs: 13-
+# needs: 17-
+# needs: 27-flake
+# needs: 29-
+# needs: 31-
+# needs: 56-
+# Sourced by scripts/test/harness-test.sh; not run alone.
 
 # A pull request leaves the browser shards to the batch that lands it and to
 # the queue. So the queue runs all that the batch's tier runs, job by job as
