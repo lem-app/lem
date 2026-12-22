@@ -70,11 +70,24 @@ const SUSPENDED: TabSnapshot = {
 
 const noSubscription = () => () => {};
 
-export function useConn(tab: Pick<Tab, 'conn' | 'idle' | 'elsewhere' | 'suspended'>): TabSnapshot {
+// Somebody else's machine is no part of this browser's lock: whatever stop a guest's connection is
+// given, its pane neither says "Locked" nor asks for this person's passkey. Kept per snapshot, since
+// a store has to give the same object until it changes.
+const guests = new WeakMap<ConnSnapshot, ConnSnapshot>();
+function connSnapshot(tab: Pick<Tab, 'guest'>, s: ConnSnapshot): ConnSnapshot {
+  if (tab.guest === undefined || s.lock === undefined) return s;
+  let own = guests.get(s);
+  if (own === undefined) guests.set(s, (own = { ...s, lock: undefined }));
+  return own;
+}
+
+export function useConn(
+  tab: Pick<Tab, 'conn' | 'idle' | 'elsewhere' | 'suspended'> & Partial<Pick<Tab, 'guest'>>,
+): TabSnapshot {
   const { conn, idle, elsewhere } = tab;
   return useSyncExternalStore(conn === null ? noSubscription : (fn) => conn.subscribe(fn), () =>
     conn !== null
-      ? conn.snapshot
+      ? connSnapshot(tab, conn.snapshot)
       : elsewhere === true
         ? ELSEWHERE
         : idle === 'ready' && tab.suspended !== undefined
@@ -110,9 +123,7 @@ export const HELD_TEXT = 'The dashboard stopped unexpectedly; shared apps were n
 // The stops that a press in a card of the dashboard's own can end.
 export type CardStop = Extract<Stop, 'unlock' | 'other' | 'account'>;
 
-// Never for a guest: somebody else's machine is no part of this browser's lock.
-export function cardStop(tab: Pick<Tab, 'guest'>, s: TabSnapshot): CardStop | null {
-  if (tab.guest !== undefined) return null;
+export function cardStop(s: TabSnapshot): CardStop | null {
   return s.lock === 'unlock' || s.lock === 'other' || s.lock === 'account' ? s.lock : null;
 }
 
@@ -127,7 +138,7 @@ export function useCardPane(tabs: readonly Tab[], selected: string): string | nu
       };
     },
     () => {
-      const need = tabs.filter((t) => t.conn !== null && cardStop(t, t.conn.snapshot) !== null);
+      const need = tabs.filter((t) => t.conn !== null && cardStop(connSnapshot(t, t.conn.snapshot)) !== null);
       return (need.find((t) => t.id === selected) ?? need[0])?.id ?? null;
     },
   );

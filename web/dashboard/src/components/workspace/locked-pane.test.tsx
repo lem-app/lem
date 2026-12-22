@@ -80,11 +80,12 @@ describe('A pane that Lock kept from connecting', () => {
     const [a, b] = tabs;
     if (a === undefined || b === undefined) throw new Error('no tabs');
     if (ws.shownPanes().length < 2) act(() => void ws.movePane(a.id, { beside: b.id, side: 'left' }));
+    expect(ws.shownPanes()).toHaveLength(2);
     stop(a, 'unlock');
     stop(b, 'unlock');
     for (const t of [a, b]) {
       act(() => ws.select(t.id));
-      if (ws.shownPanes().length === 2) expect(screen.getAllByText(STOP_TEXT.unlock)).toHaveLength(1);
+      expect(screen.getAllByText(STOP_TEXT.unlock)).toHaveLength(1);
       expect(screen.getAllByTestId('unlock-card')).toHaveLength(1);
     }
   });
@@ -129,6 +130,7 @@ it("a guest's pane never has the card, whatever stop it is given", async () => {
     api: { machines: async () => ({ machines: [] }) },
     lem: { lock: fakeLock({ state: 'locked' }) },
   });
-  await waitFor(() => expect(screen.getByText('raw')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("Couldn't connect")).toBeTruthy());
+  expect(screen.queryByText('Locked')).toBeNull();
   expect(screen.queryByTestId('unlock-card')).toBeNull();
 });

@@ -522,7 +522,7 @@ export function PaneState({
     );
   if (tab.guest !== undefined && (tab.ref.kind === 'app' || tab.idle === 'ended' || tab.idle === 'pending'))
     return <AppGuestState tab={tab} at={at} area={area} />;
-  const stop = cardStop(tab, s);
+  const stop = cardStop(s);
   // Only while the view says so too: a press where this browser has a pass, or no lock to ask one for,
   // would be a touch for nothing.
   if (stop !== null && (stop !== 'unlock' || lock.state === 'locked'))
@@ -753,7 +753,7 @@ export function FrameSlot({
   }, [tab]);
   const [held, press] = usePress();
   const cover = covered || held;
-  const locked = cardStop(tab, useConn(tab)) !== null;
+  const locked = cardStop(useConn(tab)) !== null;
   const t = tiled;
   // A menu may lie or have lain over this frame: its item's click, the closing press or a double
   // click's second is not the frame's.
