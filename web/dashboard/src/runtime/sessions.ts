@@ -37,14 +37,16 @@ export interface AgentSession {
 export type MachineSessions =
   // What it has now. An empty list is the only thing that says it has none.
   | { readonly state: 'listed'; readonly sessions: readonly AgentSession[]; readonly more: boolean }
-  // On its way, or being asked again after a lost connection.
+  // On its way, or being asked again after a lost connection. One that could not be reached keeps
+  // saying so while it is tried again.
   | { readonly state: 'asking' }
   | { readonly state: 'offline' }
   // Its engine is older than the list; needs is the first version with it.
   | { readonly state: 'old'; readonly needs: string }
   // Online, and there is no list to show. refused: it gives none. failed: no connection to it.
-  // limit: not asked, since the dashboard is connected to as many machines as it may be.
-  | { readonly state: 'unavailable'; readonly why: 'refused' | 'failed' | 'limit' };
+  // pane: not reachable directly, so listed only while a terminal of it is open. limit: not asked,
+  // since the dashboard is connected to as many machines as it may be.
+  | { readonly state: 'unavailable'; readonly why: 'refused' | 'failed' | 'pane' | 'limit' };
 
 export interface SessionsSnapshot {
   // Of every machine together: those that need the user, the one waiting longest first; then
@@ -259,7 +261,7 @@ export class SessionsStore implements SessionsSource {
     if (needs !== null) return { state: 'old', needs };
     if (this.refused.has(m.machine_id)) return { state: 'unavailable', why: 'refused' };
     if (a !== undefined)
-      return a.channel === 'failed' || a.channel === 'limit'
+      return a.channel === 'failed' || a.channel === 'pane' || a.channel === 'limit'
         ? { state: 'unavailable', why: a.channel }
         : { state: 'asking' };
     const read = inv.resources[m.machine_id];

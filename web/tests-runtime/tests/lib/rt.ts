@@ -42,7 +42,7 @@ export interface CpState {
   shims: { at: number; host: string; name: string; referer: string }[];
   /** When the fake CP sent a file a hold-xterm-<ms> hook held back. */
   held: { at: number; name: string }[];
-  connections: { at: number; cid: string; user: string; resource: string; fp_b: string; transport: string; replaces: string | null }[];
+  connections: { at: number; cid: string; user: string; resource: string; fp_b: string; transport: string; direct: boolean; replaces: string | null }[];
   restarts: { at: number; cid: string; user: string; outcome: 'restarting' | 'refused'; why?: string }[];
   logouts: { at: number; had_session: boolean }[];
   client_errors: { cid: string; code: string }[];
@@ -109,7 +109,7 @@ export async function hostFile(name: string, text: string): Promise<void> {
   expect(res.status).toBe(204);
 }
 
-export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts' | 'dropped' | 'frames' | 'colours' | 'file' | 'read' | 'list' | 'agent' | 'setup'): Promise<HostLine[]> {
+export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts' | 'dropped' | 'frames' | 'colours' | 'file' | 'read' | 'list' | 'agent' | 'setup' | 'relay'): Promise<HostLine[]> {
   const r = await fetch(`${HOST_API}/log?kind=${kind}`);
   return (await r.json()) as HostLine[];
 }

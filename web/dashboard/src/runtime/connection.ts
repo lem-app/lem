@@ -110,6 +110,8 @@ export interface ConnSnapshot {
   unresponsive?: true;
   // The frame went silent and was loaded again, by the dashboard and not by a click.
   restarted?: true;
+  // It failed for want of a network path: this browser and the machine found no way to each other.
+  noPath?: true;
   // Seconds until this pane's turn to connect, while it waits for one.
   wait?: number;
 }
@@ -145,6 +147,10 @@ export interface ConnectionDeps {
   host: FrameHostLike;
   limiter: ReconnectLimiter;
   transport?: Transport;
+  // Never by the relay, which would see when a connection nobody asked for carries something, and
+  // has only so many places for those somebody did ask for. No credential for it is asked for, and
+  // the frame is given none, whatever the control plane answers.
+  direct?: true;
   copy?: ProgramCopy;
   guest?: { shareId: string };
   // Whether this device chose the new terminal renderer, read as each frame starts.
@@ -650,6 +656,7 @@ export class ResourceConnection {
       viewEnd: undefined,
       revoked: undefined,
       reconnecting: undefined,
+      noPath: undefined,
     });
     // Set while the connection create is in flight: only its refusal can make the pane wait.
     let asked = false;
@@ -669,6 +676,7 @@ export class ResourceConnection {
         resource: id,
         fp_b: fp,
         transport,
+        ...(this.d.direct === true ? { direct: true as const } : {}),
         ...(this.d.guest === undefined ? {} : { share_id: this.d.guest.shareId }),
         ...(replaces === undefined ? {} : { replaces }),
       });
@@ -687,7 +695,7 @@ export class ResourceConnection {
       if (recovery) this.stopWaiting();
       const a: Attempt = {
         cid: resp.cid,
-        resp,
+        resp: { ...resp, ice_servers: this.serversFor(resp.ice_servers) },
         fpB: decodeBase64Url(fp),
         offerSent: false,
         answered: false,
@@ -873,7 +881,12 @@ export class ResourceConnection {
           }, RELAY_RETRY_MS);
           return;
         }
-        this.set({ status: 'failed', detail: noPath(a) ? NO_PATH : 'The machine refused the connection.' });
+        this.set({
+          status: 'failed',
+          detail: noPath(a) ? NO_PATH : 'The machine refused the connection.',
+          // Before the answer it is the machine that refuses; after it, what is left is the path.
+          ...(a.answered ? { noPath: true as const } : {}),
+        });
         return;
       }
       case 'connection.established':
@@ -900,6 +913,7 @@ export class ResourceConnection {
               ? this.words.ended
               : 'Access was revoked.'
             : 'The connection ended.',
+          ...(m.reason === 'failed' ? { noPath: true as const } : {}),
         });
         if (!revoked && this.again()) await this.connect(true);
         return;
@@ -915,6 +929,10 @@ export class ResourceConnection {
       revoked: true,
       ...(a?.view === true ? { viewEnd: a.viewEnd ?? 'ended' } : {}),
     });
+  }
+
+  private serversFor(servers: IceServer[]): IceServer[] {
+    return this.d.direct === true ? withoutRelay(servers) : servers;
   }
 
   private stopFallback(a: Attempt): void {
@@ -988,7 +1006,7 @@ export class ResourceConnection {
         r.phase = 'restarting';
         r.soft = false;
         this.set({ reconnecting: true });
-        r.servers = m.ice_servers;
+        r.servers = this.serversFor(m.ice_servers);
         r.timer = setTimeout(() => this.restartFailed(a, r), RESTART_TIMEOUT_MS);
         a.iceIn = 0;
         a.iceOut = 0;
@@ -1373,6 +1391,7 @@ export class ResourceConnection {
             status: m.s,
             path: null,
             reconnecting: undefined,
+            ...(m.s === 'failed' ? { noPath: true as const } : {}),
             detail:
               m.s === 'failed'
                 ? `${failed} ${relayNote(a, this.d.guest !== undefined)}`.trim()
@@ -1522,6 +1541,13 @@ export class ResourceConnection {
     this.d.host.unmount();
     this.set({ status: 'closed', path: null });
   }
+}
+
+function withoutRelay(servers: IceServer[]): IceServer[] {
+  return servers.flatMap((s) => {
+    const urls = s.urls.filter((u) => /^stuns?:/i.test(u));
+    return urls.length > 0 ? [{ urls }] : [];
+  });
 }
 
 function offersRelay(resp: ConnectionCreateResponse): boolean {

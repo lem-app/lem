@@ -143,6 +143,7 @@ export interface ConnectionCreateRequest {
   resource: string;
   fp_b: string;
   transport: Transport;
+  direct?: true;
   share_id?: string;
   replaces?: string;
 }

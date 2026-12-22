@@ -188,6 +188,66 @@ describe('MachineChannels', () => {
     expect(a.states.at(-1)).toBe('failed');
   });
 
+  // Planted: a connection that got the relay after all, at its start or when its path changed.
+  it('lets go of its own connection once it goes by the relay, having asked nothing over it', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    const a = asker();
+    x.c.ask(A.machine_id, 'sessions', a.a);
+    await later(START_MS);
+    const [one] = x.made as [FakeLink];
+    one.set('open', { path: 'relay' });
+    expect(one.close).toHaveBeenCalledTimes(1);
+    expect(one.heard, 'it was asked before it was seen which way it goes').toBe(false);
+    expect(a).toMatchObject({ states: ['waiting', 'pane'], said: [] });
+    await later(RETRY_MS);
+    const two = x.made[1] as FakeLink;
+    two.set('open');
+    two.say(LIST);
+    expect(a).toMatchObject({ states: ['waiting', 'pane', 'open'], said: ['list'] });
+    two.set('open', { path: 'relay' });
+    expect(two.close).toHaveBeenCalledTimes(1);
+    expect(a.states.at(-1)).toBe('pane');
+  });
+
+  it("asks over a pane's connection whichever way that goes", async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    const a = asker();
+    x.c.ask(A.machine_id, 'sessions', a.a);
+    await later(START_MS);
+    x.made[0]?.set('failed', { noPath: true });
+    expect(a.states.at(-1)).toBe('pane');
+    const pane = new FakeLink(A.machine_id, 'trm_1', 'connecting');
+    x.setPanes([x.pane(pane)]);
+    expect(a.states.at(-1)).toBe('waiting');
+    pane.set('open', { path: 'relay' });
+    pane.say(LIST);
+    expect(a).toMatchObject({ states: ['waiting', 'pane', 'waiting', 'open'], said: ['list'] });
+    expect(pane.close).not.toHaveBeenCalled();
+    await later(RETRY_MAX_MS);
+    expect(x.made).toHaveLength(1);
+  });
+
+  it('says what the last try came to until another comes to something else', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    const a = asker();
+    x.c.ask(A.machine_id, 'sessions', a.a);
+    await later(START_MS);
+    x.made[0]?.set('connecting');
+    x.made[0]?.set('failed', { noPath: true });
+    await later(RETRY_MS);
+    x.made[1]?.set('connecting');
+    x.made[1]?.set('failed', { noPath: true });
+    await later(RETRY_MS * 2);
+    expect(x.made).toHaveLength(3);
+    expect(a.states).toEqual(['waiting', 'pane']);
+    x.made[2]?.set('failed');
+    expect(a.states.at(-1)).toBe('failed');
+    // Gone and back: what was found out is no longer of it.
+    x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
+    x.setMachines([[A, [aTerminal('1')]]]);
+    expect(a.states).toEqual(['waiting', 'pane', 'failed', 'waiting']);
+  });
+
   it('goes on through another terminal when the one it was made through has ended', async () => {
     const x = channels([[A, [aTerminal('1'), aTerminal('2')]]]);
     const a = asker();
