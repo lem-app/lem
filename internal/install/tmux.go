@@ -30,6 +30,10 @@ const (
 	tmuxSock  = "tmux.sock"
 	// Made by an engine from before the holder, for program copies, so in no record.
 	copyFIFODir = "copy"
+	// The engine's unit in a release from before v0.1.4, which a v0.2 machine can still hold as the
+	// version before its own.
+	agentUnit  = "lem-agent.service"
+	agentPlist = "gg.lem.agent.plist"
 	// The grammar of the first release without the tmux unit.
 	noTmuxGrammar = 3
 )
@@ -52,9 +56,9 @@ var (
 // Every name a version directory's units/ may hold, old ones included: what removing one looks for.
 func (l Layout) allTemplateNames() []string {
 	if l.darwin() {
-		return append(slices.Clone(darwinTmuxTemplateNames), legacyPlistEngine)
+		return append(slices.Clone(darwinTmuxTemplateNames), agentPlist)
 	}
-	return append(slices.Clone(tmuxTemplateNames), legacyUnitEngine)
+	return append(slices.Clone(tmuxTemplateNames), agentUnit)
 }
 
 // A version whose stored manifest is from before v3: its units name tmux.
@@ -94,9 +98,6 @@ func (s *session) tmuxFor(v string) (string, error) {
 // Refused before anything changes: an update from a version that names tmux rolls back to it when the
 // new engine is not healthy, and that rollback needs tmux to render the old units.
 func (s *session) tmuxForRollback(v, what string) error {
-	if s.legacyVersion(v) {
-		return nil // never a rollback target (legacy.go)
-	}
 	if _, err := s.tmuxFor(v); err != nil {
 		return refuse(ErrTmux, fmt.Sprintf("version %s keeps Lem's terminals in tmux, and %s needs it: %s", v, what, reasonOf(err)),
 			s.in.packageHint("tmux")+"; nothing was changed")

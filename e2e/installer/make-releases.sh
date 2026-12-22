@@ -10,7 +10,7 @@
 # test key A (internal/release/testdata/minisign). Nothing here is a
 # production key or a real release.
 #
-#   make-releases.sh SRC OUT [LEGACY_SRC [TMUX_SRC [RC_SRC [PROD_SRC]]]]
+#   make-releases.sh SRC OUT [TMUX_SRC [RC_SRC [PROD_SRC]]]
 #
 # OUT/<name>/ for:
 #   v0.1.0, v0.2.0          ordinary releases
@@ -31,11 +31,6 @@
 #   h-other-version         v0.2.0 served where v0.1.0 is asked for
 #   h-candidate             v0.2.0's manifest naming 0.2.0-rc.1, signed (a
 #                           candidate served where no version was asked for)
-#   legacy-0.0.3            v0.1.3's source (LEGACY_SRC, its published
-#                           source tarball) built by its own package.sh as
-#                           0.0.3: its engine unit lem-agent.service, a
-#                           grammar v1 manifest (removes the pre-v0.1.4
-#                           names; delete after v0.2)
 #   tmux-0.0.11             v0.1.11's source (TMUX_SRC, its published source
 #                           tarball) built by its own package.sh as 0.0.11:
 #                           the last release that keeps its terminals in
@@ -123,23 +118,10 @@ variant v0.4.1-shared 0.4.1 shared "$state_reads" "$tree_formats"
 variant v0.5.0-format 0.5.0 format "$((state_reads + 1))" \
   "$(printf 'format enrollment 1\nformat install 1\nformat state %s' "$((state_reads + 1))")"
 
-# ---- the last release before the rename (the "legacy" cases) -----------------------
-if [ -n "${3:-}" ]; then
-  mkdir "$W/legacy" "$OUT/legacy-0.0.3"
-  tar -xzf "$3" -C "$W/legacy"
-  lsrc="$(find "$W/legacy" -mindepth 1 -maxdepth 1 -type d)"
-  bash "$lsrc/scripts/release/package.sh" "$lsrc" "$OUT/legacy-0.0.3" 0.0.3 "$(printf '%040x' 3)" "$DATE" "$EPOCH" \
-    >"$W/legacy.log" 2>&1 || { cat "$W/legacy.log" >&2; exit 1; }
-  rm -rf "$OUT/legacy-0.0.3/SHA256SUMS" "$OUT/legacy-0.0.3/lem-0.0.3-src.tar.gz" "$OUT/legacy-0.0.3/unreleased"
-  head -n 1 "$OUT/legacy-0.0.3/lem-release.txt" | grep -qx 'lem-release v1' || { echo "the legacy release is not grammar v1" >&2; exit 1; }
-  minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/lem-release.txt" -t "lem-release v1 0.0.3" >/dev/null
-  minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/install.sh" -t "lem install.sh v1 0.0.3" >/dev/null
-fi
-
 # ---- the last release that kept its terminals in tmux (the "tmuxera" cases) -------------
-if [ -n "${4:-}" ]; then
+if [ -n "${3:-}" ]; then
   mkdir "$W/tmuxera" "$OUT/tmux-0.0.11"
-  tar -xzf "$4" -C "$W/tmuxera"
+  tar -xzf "$3" -C "$W/tmuxera"
   tsrc="$(find "$W/tmuxera" -mindepth 1 -maxdepth 1 -type d)"
   bash "$tsrc/scripts/release/package.sh" "$tsrc" "$OUT/tmux-0.0.11" 0.0.11 "$(printf '%040x' 11)" "$DATE" "$EPOCH" \
     >"$W/tmuxera.log" 2>&1 || { cat "$W/tmuxera.log" >&2; exit 1; }
@@ -149,9 +131,9 @@ if [ -n "${4:-}" ]; then
 fi
 
 # ---- the first release with the holder, which still shipped the tmux unit ---------------
-if [ -n "${5:-}" ]; then
+if [ -n "${4:-}" ]; then
   mkdir "$W/rc" "$OUT/rc-0.0.12"
-  tar -xzf "$5" -C "$W/rc"
+  tar -xzf "$4" -C "$W/rc"
   rsrc="$(find "$W/rc" -mindepth 1 -maxdepth 1 -type d)"
   bash "$rsrc/scripts/release/package.sh" "$rsrc" "$OUT/rc-0.0.12" 0.0.12 "$(printf '%040x' 12)" "$DATE" "$EPOCH" \
     >"$W/rc.log" 2>&1 || { cat "$W/rc.log" >&2; exit 1; }
@@ -161,9 +143,9 @@ if [ -n "${5:-}" ]; then
 fi
 
 # ---- the last release before operations were sealed --------------------------------------
-if [ -n "${6:-}" ]; then
+if [ -n "${5:-}" ]; then
   mkdir "$W/prod" "$OUT/prod-0.0.13"
-  tar -xzf "$6" -C "$W/prod"
+  tar -xzf "$5" -C "$W/prod"
   psrc="$(find "$W/prod" -mindepth 1 -maxdepth 1 -type d)"
   bash "$psrc/scripts/release/package.sh" "$psrc" "$OUT/prod-0.0.13" 0.0.13 "$(printf '%040x' 13)" "$DATE" "$EPOCH" \
     >"$W/prod.log" 2>&1 || { cat "$W/prod.log" >&2; exit 1; }

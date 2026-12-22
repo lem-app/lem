@@ -14,12 +14,6 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends minisig
  && : >/etc/lem-release-builder && : >/etc/lem-installer-test
 ENV GOTOOLCHAIN=local LEM_RELEASE_CONTAINER=1 CGO_ENABLED=0
 WORKDIR /src
-# v0.1.3, the last release before the engine's rename, for the legacy
-# upgrade cases; delete after v0.2.
-ARG LEGACY_SRC_URL=https://github.com/lem-app/lem/releases/download/v0.1.3/lem-0.1.3-src.tar.gz
-ARG LEGACY_SRC_SHA256=4dec3b870b02397af8eaef2ea2a5414ddcce91a811736f53f897b37b8056303c
-RUN curl -fsSL --proto '=https' -o /legacy-src.tar.gz "$LEGACY_SRC_URL" \
- && echo "$LEGACY_SRC_SHA256  /legacy-src.tar.gz" | sha256sum -c - >/dev/null
 # The last release that kept its terminals in tmux, built from its own published source: its own
 # updater and installer are what a machine updating from it runs.
 ARG TMUX_SRC_URL=https://github.com/lem-app/lem/releases/download/v0.1.11/lem-0.1.11-src.tar.gz
@@ -43,13 +37,13 @@ COPY . ./
 RUN go mod vendor
 ENV GOPROXY=off GOFLAGS=-mod=vendor
 RUN --mount=type=cache,id=lem-installer-go-build,target=/root/.cache/go-build \
-    bash e2e/installer/make-releases.sh /src /releases /legacy-src.tar.gz /tmux-src.tar.gz /rc-src.tar.gz /prod-src.tar.gz \
+    bash e2e/installer/make-releases.sh /src /releases /tmux-src.tar.gz /rc-src.tar.gz /prod-src.tar.gz \
  && go build -trimpath -o /fixtures/lem-installer-fixture ./e2e/installer/fixture \
  && mkdir -p /fixtures/tls && /fixtures/lem-installer-fixture gen-cert -dir /fixtures/tls
 
 FROM ${BASE}
 ARG BASE
-# tmux is for the releases from before the terminal holder that the legacy and tmuxera cases
+# tmux is for the releases from before the terminal holder that the tmuxera and rc cases
 # install, and for the rollback to one: this tree's releases need none.
 RUN set -e; \
     if command -v apt-get >/dev/null; then \

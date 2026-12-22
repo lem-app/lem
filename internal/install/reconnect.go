@@ -162,17 +162,11 @@ func (s *session) setAside(cp string) error {
 			return err
 		}
 	}
-	units := []string{l.engineUnit()}
-	if s.legacyPresent() {
-		units = append(units, l.legacyEngineUnit())
+	if err := in.Systemd.DisableNow(s.ctx, l.engineUnit()); err != nil {
+		in.say("note: stopping %s: %v", l.engineUnit(), err)
 	}
-	for _, u := range units {
-		if err := in.Systemd.DisableNow(s.ctx, u); err != nil {
-			in.say("note: stopping %s: %v", u, err)
-		}
-		if err := s.gone(u); err != nil {
-			return err
-		}
+	if err := s.gone(l.engineUnit()); err != nil {
+		return err
 	}
 	// The shells of the removed machine are not handed to whoever the new one belongs to.
 	in.stopHolder(s.ctx)

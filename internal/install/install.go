@@ -80,9 +80,6 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.cleanStaging(opt.From); err != nil {
 		return err
 	}
-	if err := s.legacyCheck(); err != nil {
-		return err
-	}
 	s.tmuxNotice()
 	v := rel.Manifest.Version.String()
 	err = s.resume(f)
@@ -186,16 +183,12 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if !opt.NoPlugin {
 		in.addAgentPlugin()
 	}
-	s.forgetLegacyOn()
 	if !off {
 		if err := s.retireTmux(v, false); err != nil {
 			return err
 		}
 	}
 	if err := s.lingerStep(opt.EnableLinger); err != nil {
-		return err
-	}
-	if err := s.clearSettledLegacyResult(); err != nil {
 		return err
 	}
 	s.removeFromDir(opt.From)
@@ -211,9 +204,6 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 
 func (s *session) enrollAndStart(opt InstallOptions, v string, unitChanged bool) (off bool, err error) {
 	if err := s.enrollStep(opt); err != nil {
-		return false, err
-	}
-	if _, _, err := s.retireLegacy(); err != nil {
 		return false, err
 	}
 	return s.startEngine(v, unitChanged)
