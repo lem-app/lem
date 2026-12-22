@@ -474,7 +474,7 @@ A joining machine that is handed a true branch of its lock that ends with Lock o
 that branch never reaches the head it waits for. The way out is `lem lock off`, and then to remove the
 machine and add it again.
 
-This is also the way back for a machine whose lock was taken off with `lem lock off`: that lock's ID does
+This is also the way back for a machine whose lock was turned off with `lem lock off`: that lock's ID does
 not start there again at anybody's word over the network, so the owner removes the machine and adds it
 again from a browser that has Lock. When a removed machine still has Lock on, or a lock that cannot
 be read, the installer says before it connects the machine again that Lock will be off unless a browser
@@ -504,7 +504,7 @@ control plane can turn Lock on there with a passkey of their own, and shut the o
 more than they can do already to a machine without Lock, and it is not asked about at the machine,
 where the owner who turns Lock on is usually not. It is shown there instead: the engine's log and
 `lem lock status` say when Lock came on, by the machine's own clock, and with which passkey, and
-`lem lock off` takes it off with no network.
+`lem lock off` turns it off with no network.
 
 A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
@@ -531,7 +531,7 @@ secret's epoch is written with the Change that calls for it, so a crash before t
 replaced is made good at the next start. When `lock-used.json` is lost the machine makes a new
 secret, which opens none of the operations sealed before.
 
-`lem lock status` reads the file and changes nothing. `lem lock off` asks at a terminal, takes Lock off
+`lem lock status` reads the file and changes nothing. `lem lock off` asks at a terminal, turns Lock off for
 this machine alone and makes a new secret; its lock ID stays among those that never start again.
 `lem uninstall` leaves the files with the rest of the state, and `--purge-state` sets all of it
 aside. Once `lock.json` exists the installer goes back to no engine that cannot read it.
@@ -548,7 +548,7 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
   stands on a branch, where the pass signed with that Change is good, and refuses the owner's chain.
 - It does not protect a machine that has not started yet from a wrong lock ID. The control plane can
   turn Lock on, with a lock of its own, at a machine that has it off. The owner is then shut out of
-  that machine until Lock is taken off at the machine itself.
+  that machine until Lock is turned off at the machine itself.
 - A `lock.start` is good for up to 10 minutes and 30 seconds. The control plane can hold one back that
   long, and the machine then starts at a head that may be behind by then, like any machine that missed a
   Change.
