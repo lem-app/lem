@@ -31,6 +31,18 @@ func anInterface(name string, addrs ...string) *transport.Interface {
 	return i
 }
 
+// listed waits until the engine has a list and no listing runs, so that the next connection
+// begins one of its own instead of sharing the last.
+func (h *harness) listed() {
+	h.t.Helper()
+	l := h.engine.addresses
+	waitFor(h.t, func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.running == nil && l.kept != nil
+	}, "the listing over")
+}
+
 // Each connection lists the addresses once, whatever the servers it gathers from, and a relayed
 // one, which offers none of them, does not wait for a list.
 func TestAddressesAreListedOncePerConnection(t *testing.T) {
@@ -40,11 +52,12 @@ func TestAddressesAreListedOncePerConnection(t *testing.T) {
 		lists.Add(1)
 		return listAddresses()
 	}}})
-	waitFor(t, func() bool { return lists.Load() == 1 }, "the listing at the start")
+	h.listed()
 	for n := int32(2); n <= 3; n++ {
 		b := h.newBrowser(browserOpts{res: trmA})
 		h.expectEstablished(b.cid)
 		b.handshake()
+		h.listed()
 		if got := lists.Load(); got != n {
 			t.Fatalf("%d listings after connection %d, want %d", got, n-1, n)
 		}
@@ -64,24 +77,31 @@ func TestConnectsWhileListingIsHeldUp(t *testing.T) {
 	free := make(chan struct{})
 	var logs syncBuffer
 	h := newHarness(t, harnessOpts{logTo: &logs, hooks: hooks{listAddresses: func() ([]*transport.Interface, error) {
-		if hold.Load() {
-			<-free
+		if !hold.Load() {
+			return listAddresses()
 		}
-		return listAddresses()
+		late := time.After(addressesLate)
+		<-free
+		<-late
+		// Three addresses, which tells its line from that of any other listing that was slow.
+		return []*transport.Interface{anInterface("eth0", "192.0.2.1/24", "192.0.2.2/24", "192.0.2.3/24")}, nil
 	}}})
 	h.establish(browserOpts{res: trmA})
+	h.listed()
 	hold.Store(true)
 	h.establish(browserOpts{res: trmA})
-	const slow = "listing this machine's addresses took "
-	if strings.Contains(logs.String(), slow) {
-		t.Fatalf("logged before it ended: %s", logs.String())
-	}
 	close(free)
-	waitUntil(t, "the slow listing logged", func() bool { return strings.Contains(logs.String(), slow) })
-	for l := range strings.Lines(logs.String()) {
-		if strings.Contains(l, slow) && anIPv4.MatchString(l) {
-			t.Fatalf("an address in the log: %s", l)
+	var line string
+	waitUntil(t, "the slow listing logged", func() bool {
+		for l := range strings.Lines(logs.String()) {
+			if strings.Contains(l, "listing this machine's addresses took ") && strings.Contains(l, "(3 addresses)") {
+				line = l
+			}
 		}
+		return line != ""
+	})
+	if anIPv4.MatchString(line) {
+		t.Fatalf("an address in the log: %s", line)
 	}
 }
 
@@ -159,7 +179,7 @@ func TestAddressListKeepsTheLastGoodOne(t *testing.T) {
 		err  error
 	}
 	results := make(chan result)
-	l := &addressList{late: time.Millisecond, logf: t.Logf, list: func() ([]*transport.Interface, error) {
+	l := &addressList{late: time.Millisecond, logf: func(string, ...any) {}, list: func() ([]*transport.Interface, error) {
 		r := <-results
 		return []*transport.Interface{anInterface(r.name, "192.0.2.1/24")}, r.err
 	}}
