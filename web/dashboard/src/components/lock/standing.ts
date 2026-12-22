@@ -6,13 +6,16 @@
 
 import type { MachineSummary } from '@/api/types';
 import { plain } from '@/lib/sharing';
-import type { LockView, Standing } from '@/lock/keeper';
+import { STANDING_TEXT, type LockView, type Standing } from '@/lock/keeper';
 
 export interface LockRow {
   id: string;
   // The control plane's word, cleaned: a text node only.
   name: string;
   stands: Standing;
+  // It answered when it was last asked, since this page opened. Without that, stands is what it signed
+  // in an earlier session at best.
+  reached: boolean;
 }
 
 export const rowName = (m: Pick<MachineSummary, 'alias'>): string => plain(m.alias, 64) || 'Unnamed machine';
@@ -25,16 +28,29 @@ export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly Ma
       id: m.machine_id,
       name: rowName(m),
       stands: view.machines.get(m.machine_id)?.stands ?? ('unknown' as const),
+      reached: view.machines.get(m.machine_id)?.reached ?? false,
     })),
     ...[...view.machines]
       .filter(([id]) => !ids.has(id))
-      .map(([id, m]) => ({ id, name: `Not in your list (${id.slice(-6)})`, stands: m.stands })),
+      .map(([id, m]) => ({
+        id,
+        name: `Not in your list (${id.slice(-6)})`,
+        stands: m.stands,
+        reached: m.reached,
+      })),
   ];
 }
 
-const isOn = (r: LockRow) => r.stands === 'locked';
-// Not locked by its own signed word. Silence is not that.
-export const isOff = (r: LockRow) => r.stands === 'never' || r.stands === 'unlocked';
+// The words for a row. A silent machine is never plainly Locked: it may have been unlocked since.
+export const standingText = (r: LockRow): string =>
+  r.reached || r.stands === 'unknown' || r.stands === 'key'
+    ? STANDING_TEXT[r.stands]
+    : `No answer. Before: ${STANDING_TEXT[r.stands]}`;
+
+export const isOn = (r: LockRow) => r.stands === 'locked' && r.reached;
+// Not locked by its own signed word. Silence is not that, and another browser may have locked one that
+// never was since it last answered.
+export const isOff = (r: LockRow) => r.stands === 'unlocked' || (r.stands === 'never' && r.reached);
 
 function counted(rows: readonly LockRow[], is: (r: LockRow) => boolean, all: string, some: string): string {
   const n = rows.filter(is).length;
