@@ -7,7 +7,7 @@
 
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, originOf } from '../lib/rt.ts';
+import { RES, activateFrame, go, originOf } from '../lib/rt.ts';
 import { agent, layoutButton, state, terminal, units, user, view, type Event } from '../lib/agent.ts';
 
 test.beforeEach(() => agent.on());
@@ -285,30 +285,57 @@ test('a plan drawn only in part, a long name, and a text of many lines are shown
 });
 
 // The panel alone, told of a card as the view tells it: what it sends, and what it holds on to.
-test('a card shown for one session is never answered as another’s', async ({ page }) => {
+interface Alone {
+  acts: object[];
+  tell(epoch: string, id?: string, command?: string): void;
+  down(on: string): void;
+  click(on: string): void;
+  reader(name: string): void;
+}
+async function alone(page: Page): Promise<void> {
   const origin = await originOf(RES.termA);
   await page.route(`${origin}/decide`, (r) => r.fulfill({
     contentType: 'text/html',
     headers: { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'" },
-    body: '<!doctype html><div id="at"></div>',
+    body: '<!doctype html><p id="beside">Beside</p><div id="at"></div>',
   }));
   await page.goto(`${origin}/decide`);
   await page.evaluate(async () => {
-    type W = { acts: object[]; tell(epoch: string): void };
-    const w = window as unknown as W;
+    const w = window as unknown as Alone;
     w.acts = [];
+    // What the panel does with a click, by its button: no browser sends one from a script that
+    // counts as a person's.
+    const clicks = new Map<EventTarget, (e: object) => void>();
+    HTMLButtonElement.prototype.addEventListener = function (this: HTMLButtonElement, t: string, fn: unknown, o?: unknown) {
+      if (t === 'click') clicks.set(this, fn as (e: object) => void);
+      EventTarget.prototype.addEventListener.call(this, t, fn as EventListener, o as AddEventListenerOptions);
+    };
     const { createDecide } = (await import('/__bitbang__/agent-decide.js' as string)) as { createDecide(o: object): { element: HTMLElement; update(o: object): void } };
     const d = createDecide({
       act: (a: object) => { w.acts.push(a); return new Promise(() => {}); },
-      body: (el: HTMLElement, it: { input: { command: string } }) => { el.textContent = it.input.command; return true; },
+      body: (el: HTMLElement, it: { input: { command: string } }) => {
+        el.style.cssText = 'height: 60px; overflow: auto; white-space: pre';
+        el.textContent = it.input.command;
+        return true;
+      },
       words: (el: HTMLElement, t: string) => { el.textContent = t; },
       own: { words: () => '', empty: () => true, take: () => '', put: () => {}, focus: () => {} },
     });
     document.getElementById('at')!.append(d.element);
-    const item = { kind: 'approval', id: 'ask-1-1', tool: 't', name: 'Bash', input: { command: 'npm test' }, reason: '', plan: null, choices: ['allow', 'deny'], cut: false, state: 'open' };
-    w.tell = (epoch: string) => d.update({ model: { open: new Set([item.id]), items: new Map([[item.id, item]]) }, can: ['decide'], epoch });
+    w.tell = (epoch, id = 'ask-1-1', command = 'npm test') => {
+      const item = { kind: 'approval', id, tool: 't', name: 'Bash', input: { command }, reason: '', plan: null, choices: ['allow', 'deny'], cut: false, state: 'open' };
+      d.update({ model: { open: new Set([id]), items: new Map([[id, item]]) }, can: ['decide'], epoch });
+    };
+    const named = (on: string) => (on === 'beside' ? document.getElementById('beside')! : [...d.element.querySelectorAll('button')].find((b) => b.textContent === on)!);
+    w.down = (on) => { named(on).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); };
+    w.click = (on) => { named(on).dispatchEvent(new MouseEvent('click', { bubbles: true })); };
+    w.reader = (name) => { clicks.get(named(name))!({ isTrusted: true }); };
     w.tell('e1');
   });
+}
+
+test('a card shown for one session is never answered as another’s', async ({ page }) => {
+  await alone(page);
   const allow = page.getByRole('button', { name: 'Allow', exact: true });
   await expect(allow).toBeEnabled();
   // The same card by all it says, told as another session's: shown anew, and pressed only later.
@@ -319,6 +346,33 @@ test('a card shown for one session is never answered as another’s', async ({ p
   await expect(allow).toBeEnabled();
   await allow.click();
   expect(await page.evaluate(() => (window as unknown as { acts: object[] }).acts)).toEqual([{ do: 'decide', approval: 'ask-1-1', allow: true, epoch: 'e2' }]);
+});
+
+// Planted: a click that reaches a control from a finger that went down on the card before it, or
+// beside the panel. No browser sent one when tried, so the panel is handed it: the downs are events,
+// and the click is given to what the control does with one.
+test('a finger that went down on another card, or beside the panel, is no press; a click with no beginning is a screen reader’s', async ({ page }) => {
+  await alone(page);
+  const deny = page.getByRole('button', { name: 'Deny', exact: true });
+  const w = (fn: 'down' | 'click' | 'reader', on: string) => page.evaluate(([fn, on]) => (window as unknown as Alone)[fn as 'down'](on!), [fn, on]);
+  const acts = () => page.evaluate(() => (window as unknown as Alone).acts);
+  await expect(deny).toBeEnabled();
+  await w('down', 'Deny');
+  await page.evaluate(() => (window as unknown as Alone).tell('e1', 'ask-1-2', 'rm -rf build\n'.repeat(20)));
+  await expect(deny).toBeEnabled();
+  await w('reader', 'Deny');
+  expect(await acts()).toEqual([]);
+  await w('down', 'beside');
+  await w('reader', 'Deny');
+  expect(await acts()).toEqual([]);
+  // Nor does a screen reader allow what was not read to its end.
+  await w('reader', 'Allow');
+  expect(await acts()).toEqual([]);
+  // A press that ended elsewhere is over, and says nothing of the next.
+  await w('down', 'beside');
+  await w('click', 'beside');
+  await w('reader', 'Deny');
+  expect(await acts()).toEqual([{ do: 'decide', approval: 'ask-1-2', allow: false, epoch: 'e1' }]);
 });
 
 // Planted: the card came while the panel was not on the screen, and its wait ran out unseen.
@@ -353,6 +407,32 @@ test('a card that came out of sight is read and waited for from when it is in si
   expect(await decisions(t0)).toEqual([]);
   await toEnd(f);
   await expect(press(f, 'Allow')).toBeEnabled();
+  await press(f, 'Allow').click();
+  await expect.poll(() => decisions(t0)).toEqual([{ do: 'decide', approval: 'p1', allow: true }]);
+});
+
+// Planted: the card came to a pane not shown, whose frame keeps its size in WebKit, and its wait ran
+// out there. A marked control takes no press (above): read as the card comes in sight, by the frame,
+// so that a slow machine sees the same.
+test('a card that comes while its pane is not shown is waited for from when it is', async ({ page }) => {
+  const f = await opened(page);
+  await go(page, `/machines/${RES.termA.machine}`);
+  const t0 = Date.now();
+  await agent.say(approval({ input: { command: 'make clean' } }), waiting);
+  const deny = f.locator('.lem-agent-decide .lem-agent-deny');
+  await expect(deny).toHaveCount(1);
+  // wait-ok: the wait must not run out while the card is not seen, however long that is
+  await page.waitForTimeout(1500);
+  await expect(deny).toHaveAttribute('aria-disabled', 'true');
+  await deny.evaluate((b) => {
+    new IntersectionObserver((seen) => {
+      const w = window as unknown as { met?: string | null };
+      if (w.met === undefined && seen.some((e) => e.isIntersecting)) w.met = b.getAttribute('aria-disabled');
+    }).observe(b);
+  });
+  await go(page, '/workspace');
+  await expect.poll(() => f.evaluate(() => (window as unknown as { met?: string }).met)).toBe('true');
+  await activateFrame(page, f);
   await press(f, 'Allow').click();
   await expect.poll(() => decisions(t0)).toEqual([{ do: 'decide', approval: 'p1', allow: true }]);
 });
@@ -544,6 +624,25 @@ test('one question with several choices has its rows, the box’s words as one o
   await expect(field(f)).toHaveValue('');
 });
 
+test('a file in the box holds back a plan’s Approve, and the panel says so', async ({ page }) => {
+  const f = await opened(page, ['send', 'queue', 'interrupt', 'decide', 'attach']);
+  const box = f.locator('.lem-agent-box');
+  const chooser = page.waitForEvent('filechooser');
+  await box.getByRole('button', { name: 'Attach' }).click();
+  await (await chooser).setFiles([{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+  const file = box.getByRole('listitem').filter({ hasText: 'notes.txt' });
+  await expect(file).toBeVisible();
+  const t0 = Date.now();
+  await agent.say(approval({ name: 'ExitPlanMode', input: { plan: 'Do it' }, plan: 'Do it' }), waiting);
+  await expect(press(f, 'Keep planning')).toBeEnabled();
+  await expect(press(f, 'Approve')).toBeDisabled();
+  await expect(panel(f).locator('.lem-agent-decide-more')).toHaveText('Remove the files to approve');
+  await file.getByRole('button', { name: 'Remove notes.txt' }).click();
+  await expect(panel(f).locator('.lem-agent-decide-more')).toHaveText('');
+  await press(f, 'Approve').click();
+  await expect.poll(() => decisions(t0)).toEqual([{ do: 'decide', approval: 'p1', allow: true }]);
+});
+
 test('Deny takes the words of the box with it, and gives them back when it was not taken', async ({ page }) => {
   const f = await opened(page);
   await agent.outcome({ ok: false, code: 'failed' });
@@ -598,25 +697,6 @@ test('with the keys alone: the rows in order, one answer for an Enter held down,
   expect((await sentUpTo(t0, (a) => a['do'] === 'interrupt')).map((a) => a['do'])).toEqual(['decide', 'decide', 'interrupt']);
 });
 
-// Planted: a press on its way to Send as the box folds, and one to Stop as it opens again.
-test('Send and Stop do not take each other’s press as the box folds and opens', async ({ page }) => {
-  const f = await opened(page);
-  await field(f).fill('a draft');
-  const box = f.locator('.lem-agent-box');
-  const send = await middle(box.getByRole('button', { name: 'Queue' }));
-  const t0 = Date.now();
-  await agent.say(QUESTION, input);
-  await expect(panel(f)).toBeVisible();
-  await page.mouse.click(send.x, send.y);
-  const stop = await middle(box.getByRole('button', { name: 'Stop' }));
-  await agent.say({ ...QUESTION, state: 'gone' }, state('busy'));
-  await expect(panel(f)).toBeHidden();
-  await page.mouse.click(stop.x, stop.y);
-  await expect(field(f)).toHaveValue('a draft');
-  await field(f).press('Enter');
-  expect(await sentUpTo(t0, (a) => a['do'] === 'queue')).toEqual([{ do: 'queue', text: 'a draft' }]);
-});
-
 test('what the agent names an option is text, and hides nothing', async ({ page }) => {
   const f = await opened(page);
   const label = '<img src=x onerror=alert(1)>\u202e';
@@ -669,4 +749,44 @@ test.describe('on a tall phone', () => {
     await option(f, 'Other').tap();
     await expect.poll(() => decisions(t0)).toEqual([{ do: 'decide', question: 'q1', answers: { 'Where should the wait live?': ['Neither of them'] } }]);
   });
+
+  const plan = '# Fix it\n1. Wait for the write';
+  const BLUE = [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: '' }];
+  // [kind, the card, what the agent waits for, the control, what one tap on it does]
+  const FIRST: [string, (id: string) => Event, Event, string, (id: string) => Record<string, unknown> | null][] = [
+    ['a command', (id) => approval({ id, input: { command: 'make clean' } }), waiting, 'Allow', (id) => ({ do: 'decide', approval: id, allow: true })],
+    ['a plan', (id) => approval({ id, name: 'ExitPlanMode', input: { plan }, plan, reason: '' }), waiting, 'Approve', (id) => ({ do: 'decide', approval: id, allow: true })],
+    ['a question', (id) => ({ ...QUESTION, id }), input, 'Blue', (id) => chose(id, 'Blue')],
+    ['several questions', (id) => ({ ...QUESTION, id, questions: [
+      { question: 'Which colour?', header: '', multi: false, options: BLUE }, { question: 'Which size?', header: '', multi: true, options: [{ label: 'S', description: '' }] },
+    ] }), input, 'Blue', () => null],
+  ];
+  for (const [kind, card, wait, name, sends] of FIRST) {
+    test(`the first tap on ${kind} counts, and so does the first after a keyboard came and went`, async ({ page }) => {
+      await agent.can('send', 'queue', 'interrupt', 'decide');
+      await agent.session();
+      await agent.say(user('u1', 'Clean the build'), state('busy'));
+      const f = await terminal(page);
+      await expect(view(f)).toBeVisible();
+      const first = async (id: string) => {
+        const t0 = Date.now();
+        await agent.say(card(id), wait);
+        await expect(option(f, name)).toBeEnabled();
+        await option(f, name).tap();
+        const sent = sends(id);
+        if (sent === null) await expect(option(f, name)).toHaveAttribute('aria-pressed', 'true');
+        else await expect.poll(() => decisions(t0)).toEqual([sent]);
+        await agent.say({ ...card(id), state: 'gone' }, state('busy'));
+        await expect(panel(f)).toBeHidden();
+      };
+      await first('c1');
+      await field(f).tap();
+      // Chrome's keyboard on Android: the page itself is laid out shorter, and tall again.
+      await page.setViewportSize({ width: 390, height: 506 });
+      await expect.poll(() => f.evaluate(() => innerHeight)).toBeLessThan(506);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect.poll(() => f.evaluate(() => innerHeight)).toBeGreaterThan(700);
+      await first('c2');
+    });
+  }
 });

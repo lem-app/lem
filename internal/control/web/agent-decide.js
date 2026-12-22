@@ -22,6 +22,7 @@ const NOT_TAKEN = {
     unknown: 'May not have been taken. The terminal shows whether it was.',
 };
 const MORE = 'More below';
+const FILES = 'Remove the files to approve';
 
 function make(tag, cls, text) {
     const e = document.createElement(tag);
@@ -65,7 +66,10 @@ export function createDecide({ act, body, words, own, now = () => performance.no
     // Says what the box's words would do.
     let names = () => {};
     let more = null;
-    // The last press begun here: on what, and whether that took one as it began.
+    // Why a yes still waits once all of the card was read, '' when nothing holds it back.
+    let holds = () => '';
+    // The last press begun on the page: on which control of the panel, null for none, and whether
+    // that took one as it began.
     let begun = null;
     // The box was asked for the person's own answer: its row stays in sight as they write.
     let writing = false;
@@ -81,39 +85,55 @@ export function createDecide({ act, body, words, own, now = () => performance.no
     const allow = (b, on) => b.setAttribute('aria-disabled', String(!on));
     const armed = () => now() >= armedAt && !busy;
 
+    // The control of the panel a press is on, null anywhere else.
+    const under = (t) => (t instanceof Element && root.contains(t) ? t.closest('button') : null);
     const begin = (e) => {
-        const b = e.target instanceof Element ? e.target.closest('button') : null;
-        begun = b === null ? null : { b, on: armed() && open(b) };
+        const b = under(e.target);
+        begun = { b, on: b !== null && armed() && open(b) };
     };
-    root.addEventListener('pointerdown', begin, true);
-    root.addEventListener('pointercancel', () => { begun = null; }, true);
+    // On the whole page: a finger that went down beside the panel is no press on what it is lifted
+    // from.
+    document.addEventListener('pointerdown', begin, true);
+    document.addEventListener('pointercancel', () => { begun = null; }, true);
+    // A press that ended elsewhere is over; a control's own click looks at it first.
+    document.addEventListener('click', (e) => {
+        if (under(e.target) === null) begun = null;
+    }, true);
     root.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         // A key held down presses once, not whatever comes under it.
+        if (!(e.target instanceof HTMLButtonElement)) return;
         if (!e.repeat) begin(e);
-        else if (e.target instanceof HTMLButtonElement) e.preventDefault();
+        else e.preventDefault();
     }, true);
 
     // Not displayed, the panel has no box: nothing of it is read, and its wait has not begun.
     // What the card asks scrolls in a pane of its own above the answer's row: nothing that scrolls
     // can lie under the buttons, whatever a browser scrolls to.
     let pane = null;
-    const boxed = () => pane !== null && pane.clientHeight > 0 && document.visibilityState !== 'hidden';
+    // Whether the panel is on the screen as the browser sees it: a frame in a pane that is not shown
+    // keeps its size in WebKit, and hears of no other change.
+    let sighted = false;
+    const boxed = () => pane !== null && pane.clientHeight > 0 && sighted && document.visibilityState !== 'hidden';
     const atEnd = () => boxed() && pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 2;
     function look() {
         if (shown === null) return;
         // Reached with the keys only where there is something to scroll.
         pane.tabIndex = pane.scrollHeight - pane.clientHeight > 2 ? 0 : -1;
-        if (read || !boxed()) return;
-        if (!atEnd()) {
-            more.hidden = false;
-            more.textContent = MORE;
-            return;
+        if (!read) {
+            if (!boxed()) return;
+            if (!atEnd()) {
+                more.hidden = false;
+                more.textContent = MORE;
+                return;
+            }
+            read = true;
+            if (armed()) ready();
         }
-        read = true;
         // Its line stays where it was shown: nothing moves under a finger as the end is reached.
-        more.textContent = '';
-        if (armed()) ready();
+        const why = holds();
+        if (why !== '') more.hidden = false;
+        if (more.textContent !== why) more.textContent = why;
     }
     // Out of sight and back, a card is read and waited for again from the start: time it was not
     // on the screen does not count.
@@ -129,6 +149,10 @@ export function createDecide({ act, body, words, own, now = () => performance.no
         look();
     }
     if (typeof ResizeObserver === 'function') new ResizeObserver(seen).observe(root);
+    new IntersectionObserver((entries) => {
+        sighted = entries[entries.length - 1].isIntersecting;
+        seen();
+    }).observe(root);
     document.addEventListener('visibilitychange', seen);
 
     function control(cls, text, press) {
@@ -229,6 +253,7 @@ export function createDecide({ act, body, words, own, now = () => performance.no
             const name = own.words() === '' ? no : `${no} and send`;
             if (deny.textContent !== name) deny.textContent = name;
         };
+        holds = () => (plan && yes !== null && own.words() === '' && !own.empty() ? FILES : '');
         ready = () => {
             allow(deny, true);
             // A plan is approved as shown, never with something in the box meant to change it.
@@ -380,6 +405,7 @@ export function createDecide({ act, body, words, own, now = () => performance.no
             names();
             if (armed()) ready();
             if (writing) seen();
+            else look();
         },
         // The oldest open card of the model's, when this page decides; epoch: the session's now.
         update({ model, can, epoch }) {
@@ -398,9 +424,11 @@ export function createDecide({ act, body, words, own, now = () => performance.no
             busy = false;
             read = false;
             writing = false;
-            begun = null;
+            // A press under way is one on what was there before.
+            if (begun !== null) begun = { b: null, on: false };
             ready = () => {};
             names = () => {};
+            holds = () => '';
             if (item === null) {
                 if (shown === null) return;
                 shown = null;
@@ -417,6 +445,7 @@ export function createDecide({ act, body, words, own, now = () => performance.no
             const inner = make('div', 'lem-agent-decide-body');
             inner.addEventListener('scroll', look, { passive: true });
             more = make('div', 'lem-agent-decide-more');
+            more.hidden = true;
             more.setAttribute('role', 'status');
             const rest = item.kind === 'approval' ? approval(item, inner) : question(item, inner);
             card.append(inner, more, ...rest);

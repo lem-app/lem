@@ -14,16 +14,21 @@ test.afterEach(() => agent.off());
 
 const OUT = './results/screens/preview';
 const SIZES = [['desktop', 1280, 800, false], ['phone', 390, 844, true], ['small', 320, 640, true], ['terminal-look', 390, 844, true]] as const;
+// The one question last: its keyboard changes the viewport, and Chromium, once a picture is taken after
+// that, gives the presses in the frame to the frame's element in the dashboard.
 const CARDS: [string, Event][] = [
   ['command', { kind: 'approval', id: 'p1', at: 1, tool: 't1', name: 'Bash', input: { command: 'npm run build && npm test -- --coverage', description: 'Build and test' }, reason: '', state: 'open', choices: ['allow', 'deny'] }],
   ['long', { kind: 'approval', id: 'p2', at: 1, tool: 't2', name: 'Bash', input: { command: Array.from({ length: 60 }, (_, i) => `rm -rf build/part-${i}`).join('\n') }, reason: '', state: 'open', choices: ['allow', 'deny'] }],
   ['plan', { kind: 'approval', id: 'p3', at: 1, tool: 't3', name: 'ExitPlanMode', input: { plan: '# Fix the flaky test\n1. Wait for the session write\n2. Read the redirect after it' }, plan: '# Fix the flaky test\n1. Wait for the session write\n2. Read the redirect after it', reason: '', state: 'open', choices: ['allow', 'deny'] }],
-  ['question', { kind: 'question', id: 'q1', at: 1, tool: 't4', state: 'open', questions: [{ question: 'Which database should the tests use?', header: 'Database', multi: false, options: [{ label: 'SQLite', description: 'In memory, fastest' }, { label: 'Postgres', description: 'As in production' }] }] }],
   ['questions', { kind: 'question', id: 'q2', at: 1, tool: 't5', state: 'open', questions: [
     { question: 'Which database should the tests use?', header: 'Database', multi: false, options: [{ label: 'SQLite', description: 'In memory, fastest' }, { label: 'Postgres', description: '' }] },
     { question: 'Which suites?', header: '', multi: true, options: [{ label: 'Unit', description: '' }, { label: 'End to end', description: 'Slow' }] },
   ] }],
+  ['question', { kind: 'question', id: 'q1', at: 1, tool: 't4', state: 'open', questions: [{ question: 'Which database should the tests use?', header: 'Database', multi: false, options: [{ label: 'SQLite', description: 'In memory, fastest' }, { label: 'Postgres', description: 'As in production' }] }] }],
 ];
+
+// What each card says that the one before it does not.
+const WORDS: Record<string, string> = { command: 'coverage', long: 'part-59', plan: 'Fix the flaky test', questions: 'Which suites?', question: 'As in production' };
 
 for (const [size, width, height, phone] of SIZES) {
   test.describe(size, () => {
@@ -43,8 +48,9 @@ for (const [size, width, height, phone] of SIZES) {
       let last: Event | null = null;
       for (const [name, card] of CARDS) {
         await agent.say(...(last ? [{ ...last, state: 'gone' }] : []), card, state('waiting', { waiting_for: 'permission' }));
-        await expect(f.locator('.lem-agent-decide')).toBeVisible();
-        await page.waitForTimeout(1200);
+        // This card, not the one before it, once it takes a press.
+        await expect(f.locator('.lem-agent-decide')).toContainText(WORDS[name]!);
+        await expect(f.locator('.lem-agent-decide button').first()).toBeEnabled();
         const shot = (what: string) => page.screenshot({ path: `${OUT}/agent-decide-${size}-${what}.png` });
         await shot(name);
         const field = f.locator('.lem-agent-box textarea');
@@ -55,6 +61,7 @@ for (const [size, width, height, phone] of SIZES) {
         }
         if (name === 'questions') {
           await f.locator('.lem-agent-option').first().click();
+          await expect(f.locator('.lem-agent-option').first()).toHaveAttribute('aria-pressed', 'true');
           await shot('questions-chosen');
         }
         if (name === 'question' && phone) {

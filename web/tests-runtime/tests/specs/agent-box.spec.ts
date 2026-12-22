@@ -512,6 +512,31 @@ test('Stop asks once while it waits, and Esc leaves an open question alone', asy
   await expect(b.field).toBeFocused();
 });
 
+// Planted: a press on its way to Send as the box folds, and one to Stop as it opens again. The page's
+// clock is moved by hand: how fast the machine is says nothing here.
+test('Send and Stop do not take each other’s press as the box folds and opens', async ({ page }) => {
+  await page.clock.install();
+  const b = await mountBox(page, { state: BUSY, auto: { ok: true } });
+  await b.field.fill('a draft');
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await b.update({ asked: true });
+  await expect(button(page, 'Queue')).toBeHidden();
+  await button(page, 'Stop').click();
+  expect(await b.acts()).toEqual([]);
+  await page.clock.runFor(500);
+  await b.update({ asked: false });
+  await button(page, 'Queue').click();
+  expect(await b.acts()).toEqual([]);
+  await expect(b.field).toHaveValue('a draft');
+  await page.clock.runFor(500);
+  await button(page, 'Queue').click();
+  expect(await b.acts()).toEqual([{ do: 'queue', text: 'a draft' }]);
+  await b.update({ asked: true });
+  await page.clock.runFor(500);
+  await button(page, 'Stop').click();
+  expect(await b.acts()).toEqual([{ do: 'queue', text: 'a draft' }, { do: 'interrupt' }]);
+});
+
 test('Stop, reached with the keys and gone when the turn ends, leaves the keys to the field', async ({ page }) => {
   const b = await mountBox(page, { state: BUSY });
   await button(page, 'Stop').focus();
