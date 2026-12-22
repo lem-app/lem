@@ -39,16 +39,16 @@ echo "==> image $IMAGE $IMAGE_ID"
 
 cleanup() {
   local rc=$?
+  trap '' INT TERM HUP
   set +e
-  docker cp "$CONTAINER:/rt/tests/results" "$OUT/playwright" >/dev/null 2>&1
-  docker rm -f "$CONTAINER" >/dev/null 2>&1
-  docker network rm "$NETWORK" >/dev/null 2>&1
+  lem_ended 60 cp "$CONTAINER:/rt/tests/results" "$OUT/playwright" >/dev/null 2>&1
+  lem_clean "$CONTAINER" -- "$NETWORK"
   [ -d "$OUT/playwright/panes-measure" ] && echo "==> measurements: $OUT/playwright/panes-measure/<engine>.jsonl"
   lem_checkout_footprint
   exit "$rc"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 docker network create --internal --label "$LEM_LABEL=runtime" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$NETWORK" >/dev/null

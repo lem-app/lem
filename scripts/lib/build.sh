@@ -94,11 +94,14 @@ export LEM_CGROUP
 # The place is a lock the kernel frees with its holder. Nothing orders those
 # that wait, and what fills the machine need not be a harness: after
 # LEM_HOST_WAIT seconds, longer than a whole gate takes, a start fails with the
-# reason. On a CI runner, whose one job has all of it, nothing waits.
+# reason. A clean-up goes on without a place after LEM_HOST_LAST: it lets no
+# signal end it, and whoever stopped the run kills it before long. On a CI
+# runner, whose one job has all of it, nothing waits.
 LEM_HOST_IFACES=200
 LEM_HOST_LIST_MS=50
 LEM_HOST_STARTS=3
 LEM_HOST_WAIT=1200
+LEM_HOST_LAST=120
 LEM_HOST_NET=/sys/class/net
 
 lem_host_ok() { # fails with the reason in REPLY: 1, there is no room; 2, that cannot be told
@@ -147,6 +150,7 @@ lem_wait_over() { [ -z "${LEM_WAITS:-}" ] || rm -f -- "${LEM_WAITS:?}/${BASHPID:
 # none is. Exit 2: they cannot be counted.
 LEM_HOST_IN=0
 LEM_HOST_UP=0
+LEM_CLEANING=0
 lem_host_try() {
   local i
   for ((i = 1; i <= LEM_HOST_STARTS; i++)); do
@@ -213,8 +217,9 @@ lem_host_enter() {
       echo "==> waiting for the network, for $waited s: $why" >&2
       lem_wait_note "$waited" "$why"
       say=$((say + 60))
-      # What runs that are gone left up would hold everyone back for good.
-      lem_sweep
+      # What runs that are gone left up would hold everyone back for good. Not
+      # a clean-up's to remove, which has a limit.
+      [ "$LEM_CLEANING" = 1 ] || lem_sweep
     fi
     sleep "0.$((RANDOM % 5 + 3))"
   done
@@ -815,8 +820,8 @@ lem_runners() {
 
 lem_checkout_footprint() {
   local ids size
-  ids="$(docker image ls --filter "label=$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --format '{{.ID}}' 2>/dev/null | sort -u)" || return 0
-  size="$(xargs -r docker image inspect --format '{{.Size}}' <<<"$ids" 2>/dev/null | awk '{s+=$1} END {printf "%.2f", s/1e9}')"
+  ids="$(lem_ended 30 image ls --filter "label=$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --format '{{.ID}}' 2>/dev/null | sort -u)" || return 0
+  size="$(xargs -r timeout -s KILL 30 docker image inspect --format '{{.Size}}' <<<"$ids" 2>/dev/null | awk '{s+=$1} END {printf "%.2f", s/1e9}')"
   echo "==> this checkout's images: $(grep -c . <<<"$ids") ($size GB nominal, shared layers counted in each); remove them with: scripts/e2e-clean.sh --mine --yes"
 }
 
@@ -1061,6 +1066,32 @@ lem_footprint() {
   echo "lem images: ${images:-0} GB (sum of image sizes, shared base layers counted in each); builder $LEM_BUILDER cache: ${cache:-0}"
 }
 
+# For a script's clean-up. It lets no signal end it, nor does the trap that
+# leads to it, from its first word on: a second one half way would leave the
+# rest up, and one before it began would leave everything. So nothing but KILL
+# ends it, and each step has a limit, for a daemon that does not answer.
+# `timeout` starts the program, not the function above: the place is taken once,
+# for all of it.
+lem_ended() { timeout -s KILL "$1" docker "${@:2}"; } # SECONDS ARGS...
+# lem_clean_place: one place for everything the clean-up removes. It says when
+# it waits, so it is not to be silenced.
+lem_clean_place() {
+  LEM_CLEANING=1
+  LEM_HOST_WAIT="$LEM_HOST_LAST" lem_host_enter --pace
+  # Without one, the rest does not wait again.
+  LEM_HOST_IN=1
+}
+# lem_clean CONTAINER... [-- NETWORK...]: in one place. lem_clean_alone: what
+# has no network needs none.
+lem_clean() {
+  local c=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do c+=("$1"); shift; done
+  lem_clean_place
+  lem_clean_alone "${c[@]}"
+  [ $# -le 1 ] || lem_ended 60 network rm "${@:2}" >/dev/null 2>&1 || true
+}
+lem_clean_alone() { [ $# = 0 ] || lem_ended 60 rm -f "$@" >/dev/null 2>&1 || true; }
+
 # lem_teardown_project goes by the project label, so it works whatever state
 # the run or the compose file's interpolation is in.
 lem_teardown_project() {
@@ -1073,16 +1104,16 @@ lem_teardown_project() {
 }
 lem_teardown_up() {
   local p="$1" label="label=com.docker.compose.project=$1" c v n left
-  docker compose --project-name "$p" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
+  lem_ended 120 compose --project-name "$p" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
   # A listing that fails is a failed teardown, never "nothing left".
-  c="$(docker ps -aq --filter "$label")" && v="$(docker volume ls -q --filter "$label")" &&
-    n="$(docker network ls -q --filter "$label")" ||
+  c="$(lem_ended 30 ps -aq --filter "$label")" && v="$(lem_ended 30 volume ls -q --filter "$label")" &&
+    n="$(lem_ended 30 network ls -q --filter "$label")" ||
     { echo "lem: docker listing failed while tearing down $p" >&2; return 1; }
-  xargs -r docker rm -f <<<"$c" >/dev/null 2>&1
-  xargs -r docker volume rm -f <<<"$v" >/dev/null 2>&1
-  xargs -r docker network rm <<<"$n" >/dev/null 2>&1
-  c="$(docker ps -aq --filter "$label")" && v="$(docker volume ls -q --filter "$label")" &&
-    n="$(docker network ls -q --filter "$label")" ||
+  xargs -r timeout -s KILL 60 docker rm -f <<<"$c" >/dev/null 2>&1
+  xargs -r timeout -s KILL 60 docker volume rm -f <<<"$v" >/dev/null 2>&1
+  xargs -r timeout -s KILL 60 docker network rm <<<"$n" >/dev/null 2>&1
+  c="$(lem_ended 30 ps -aq --filter "$label")" && v="$(lem_ended 30 volume ls -q --filter "$label")" &&
+    n="$(lem_ended 30 network ls -q --filter "$label")" ||
     { echo "lem: docker listing failed while checking the teardown of $p" >&2; return 1; }
   left="$(printf '%s\n%s\n%s\n' "$c" "$v" "$n" | grep -c . || true)"
   if [ "$left" != 0 ]; then
