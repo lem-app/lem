@@ -231,7 +231,7 @@ fw_installed() { cp "$STAGE/fw-host${1:+-$1}.nft" "$STAGE/turn-etc/nftables.nft"
 fw_installed
 mkdir -p "$STAGE/faildocker"
 printf '%s\n' '#!/bin/sh' 'case " $* " in *" up "*) echo "docker stand-in: up fails" >&2; exit 1 ;; esac' \
-  "exec $(command -v docker) \"\$@\"" >"$STAGE/faildocker/docker"
+  "exec $(type -P docker) \"\$@\"" >"$STAGE/faildocker/docker"
 chmod 0755 "$STAGE/faildocker/docker"
 {
   echo '#!/usr/bin/env bash'
