@@ -253,7 +253,8 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
       email: old.email ?? '',
       role: old.role,
       lifetime: old.lifetime,
-      name: old.resource_label ?? name.trim(),
+      // Never one that was not in the field: without a name the form is shown.
+      name: old.resource_label ?? '',
     };
     setBusy(true);
     setError(null);
@@ -297,6 +298,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     }
     setEmailError(null);
     if (role === 'terminal.typist') {
+      setTypedName(name.trim());
       setError(null);
       setStep({ name: 'warn' });
     } else void create({ email: e, role, lifetime, name: name.trim() });

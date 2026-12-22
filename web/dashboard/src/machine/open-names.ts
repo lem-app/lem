@@ -48,9 +48,11 @@ export class Names {
   };
 
   async open(list: ResourceListResponse): Promise<ResourceListResponse> {
-    // An engine from before sealed names: its labels are the names.
-    if (list.resources.every((r) => r.name === undefined)) return list;
     const { machine_id: machineId } = list;
+    // An engine from before sealed names: its labels are the names. One whose name key is here seals
+    // them, so a label without a sealed name is the control plane's word.
+    if (list.resources.every((r) => r.name === undefined) && (await this.held(machineId)) === null)
+      return list;
     const key = await this.key(machineId);
     let shut = false;
     const resources = await Promise.all(
@@ -94,16 +96,20 @@ export class Names {
     return this.turns.get(machineId) ?? 0;
   }
 
-  private async key(machineId: string): Promise<HeldNameKey | null> {
+  private async held(machineId: string): Promise<HeldNameKey | null> {
     const held = this.keys.get(machineId);
     if (held !== undefined) return held;
     const turn = this.turn(machineId);
     const kept = await this.d.store.nameKey(machineId);
-    if (turn !== this.turn(machineId)) return null;
-    if (kept !== null) {
-      this.keys.set(machineId, kept);
-      return kept;
-    }
+    if (kept === null || turn !== this.turn(machineId)) return null;
+    this.keys.set(machineId, kept);
+    return kept;
+  }
+
+  private async key(machineId: string): Promise<HeldNameKey | null> {
+    const turn = this.turn(machineId);
+    const held = await this.held(machineId);
+    if (held !== null) return held;
     // One that an operation asked for.
     const secret = this.d.secrets.get(machineId);
     return secret === null ? null : this.take(machineId, secret, turn);

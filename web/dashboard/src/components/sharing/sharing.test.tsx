@@ -13,6 +13,7 @@ import { PaneState } from '@/components/workspace/Panes';
 import { PresenceStore } from '@/lib/presence-store';
 import { sharedBadge, SharingStore } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
+import { useInventory } from '@/lib/inventory';
 import { leavePage, toastName } from '@/lib/sharing';
 import { COMPACT_QUERY } from '@/lib/viewport';
 import { placeholder } from '@/machine/names';
@@ -325,6 +326,53 @@ describe('Share dialog: inviting', () => {
     expect(api.revokeShare.mock.invocationCallOrder[0]).toBeLessThan(
       api.createShare.mock.invocationCallOrder[0] ?? 0,
     );
+  });
+
+  it('New link for a share whose name is not told: the form, never a name the owner did not see go', async () => {
+    const lost = shareN(1, { state: 'invited', email: 'dave@example.net' });
+    delete lost.resource_label;
+    const api = fakeApi({
+      owned: [lost],
+      createShare: vi.fn(async () => ({ share: shareN(9, { email: 'dave@example.net' }), token: TOKEN })),
+    });
+    await render(<OpenDialog request={shareDialog()} />, api);
+    const d = await screen.findByRole('dialog', { name: 'Share "build"' });
+    fireEvent.click(within(d).getByRole('button', { name: 'More: dave@example.net' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New link (the old one stops working)' }));
+    const name = (await within(d).findByLabelText('Name they see')) as HTMLInputElement;
+    await waitFor(() => expect(name.disabled).toBe(false));
+    expect(api.revokeShare).toHaveBeenCalledWith(lost.id);
+    expect(api.createShare).not.toHaveBeenCalled();
+    fireEvent.change(name, { target: { value: 'for Dave' } });
+    fireEvent.click(within(d).getByRole('button', { name: 'Invite' }));
+    await screen.findByRole('dialog', { name: 'Send this link to dave@example.net' });
+    expect(api.createShare.mock.calls.map(([x]) => x.shared_name)).toEqual(['for Dave']);
+  });
+
+  it('Can type: the name sent is the one in the form when it was submitted, whatever the list says later', async () => {
+    let called = 'build';
+    const api = fakeApi({
+      resources: async (id: string) => list(id, [terminal(TRM, called)]),
+      createShare: vi.fn(async () => ({ share: share(), token: TOKEN })),
+    });
+    const Reread = () => <button onClick={useInventory().reload}>Reread</button>;
+    await render(
+      <>
+        <Reread />
+        <OpenDialog request={shareDialog()} />
+      </>,
+      api,
+    );
+    const d = await screen.findByRole('dialog', { name: 'Share "build"' });
+    fireEvent.change(within(d).getByLabelText('Email'), { target: { value: 'bob@example.com' } });
+    fireEvent.click(within(d).getByRole('radio', { name: /Can type/ }));
+    fireEvent.click(within(d).getByRole('button', { name: 'Invite' }));
+    called = 'earlier';
+    fireEvent.click(screen.getByText('Reread'));
+    await waitFor(() => expect(d.textContent).toContain('earlier'));
+    fireEvent.click(within(d).getByRole('button', { name: "Continue and confirm it's you" }));
+    await waitFor(() => expect(api.createShare).toHaveBeenCalled());
+    expect(api.createShare.mock.calls[0]?.[0].shared_name).toBe('build');
   });
 
   it('hostile names are text: no markup, no bidi override, long ones cut with a title', async () => {

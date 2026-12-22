@@ -107,6 +107,18 @@ describe('the names a machine sealed', () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it('are never the labels of a machine that is known to seal them, on the next page too', async () => {
+    const { names } = page();
+    secrets.keep(id, await m.held());
+    const bare = list(id, [terminal(A, 'made up'), terminal(B, 'Terminal')]);
+    // Every engine gives its secret to an operation, one that seals no names too.
+    expect(await names.open(bare)).toBe(bare);
+    await names.open(await report(m, { [A]: 'build' }));
+    const hidden = [HIDDEN_A, 'Terminal · c3d4'];
+    expect(labels(await names.open(bare))).toEqual(hidden);
+    expect(labels(await page().names.open(bare))).toEqual(hidden);
+  });
+
   it('left out by the engine: a placeholder, for which nobody is asked', async () => {
     secrets.keep(id, await m.held());
     const { names } = page();
@@ -171,6 +183,39 @@ describe('the names a machine sealed', () => {
       expect(await store.nameKey(id)).toBeNull();
       may = false;
       expect(labels(await names.open(old))).toEqual([HIDDEN_A]);
+    });
+
+    it('told so while the old key is read from this browser: it opens nothing', async () => {
+      const old = await report(m, { [A]: 'before' });
+      secrets.keep(id, await m.held());
+      await page().names.open(old);
+      secrets.drop(id);
+      const kept = await store.nameKey(id);
+      let give: () => void = () => {};
+      vi.spyOn(store, 'nameKey').mockImplementationOnce(() => new Promise((r) => (give = () => r(kept))));
+      may = false;
+      const { names } = page();
+      const opening = names.open(old);
+      await settled();
+      names.drop(id);
+      give();
+      expect(labels(await opening)).toEqual([HIDDEN_A]);
+      expect(labels(await names.open(old))).toEqual([HIDDEN_A]);
+    });
+
+    it('told so during both askings: neither answer is kept, for operations either', async () => {
+      const { names, told } = page();
+      const was = await m.held();
+      ask.mockImplementation(async () => {
+        names.drop(id);
+        return was;
+      });
+      await names.open(await report(m, { [A]: 'before' }));
+      await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+      await settled();
+      expect(secrets.get(id)).toBeNull();
+      expect(await store.nameKey(id)).toBeNull();
+      expect(told).toEqual([]);
     });
 
     it('told so while it is asked: the answer for the old one is not kept, and it is asked again', async () => {
