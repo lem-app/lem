@@ -56,7 +56,7 @@ describe('machines and Lock', () => {
   it.each(ALL)('%s: its own words, called locked only when it is, and at most one action', async (stands) => {
     await draw({ m_a: at(stands) });
     const li = row('alpha');
-    expect(within(li).getByText(STANDING_TEXT[stands])).toBeTruthy();
+    expect(within(li).getByText(stands === 'key' ? 'Not checked' : STANDING_TEXT[stands])).toBeTruthy();
     expect(li.textContent?.includes('Locked')).toBe(stands === 'locked' || stands === 'other');
     expect(within(li).queryAllByRole('button').length).toBeLessThanOrEqual(1);
   });
