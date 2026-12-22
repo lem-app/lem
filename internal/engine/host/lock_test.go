@@ -705,10 +705,13 @@ func TestProvenShares(t *testing.T) {
 	// The fake keeps no share of its own: this is what the grant that follows would make.
 	r.share(protocol.RoleTerminalViewer, time.Hour)
 	r.res.mu.Lock()
-	r.res.grants = []wire.ShareItem{{ID: shareID}}
+	r.res.grants = []wire.ShareItem{{ID: shareID, Resource: trmA, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestSub}, Role: role, NotAfter: 1795800070123}}
 	r.res.mu.Unlock()
+	want := func(ended bool) wire.LockShare {
+		return wire.LockShare{ID: shareID, Resource: trmA, Grantee: guestSub, Role: role, NotAfter: 1795800070123, Ended: ended}
+	}
 	r.refused("a guest on a share nobody proved", guest, "")
-	if rep := r.ask(1, nil); !slices.Equal(rep.SharesEnded, []string{shareID}) {
+	if rep := r.ask(1, nil); len(rep.Shares) != 1 || rep.Shares[0] != want(true) {
 		t.Errorf("not named to the owner: %+v", rep)
 	}
 	if res := r.clearGrant(role, guestSub); !r.refusedClear(res) || res.Lock != "pass_required" {
@@ -727,7 +730,7 @@ func TestProvenShares(t *testing.T) {
 	}
 	prove("key-1")
 	g := r.establish(guest)
-	if rep := r.ask(1, nil); len(rep.SharesEnded) != 0 {
+	if rep := r.ask(1, nil); len(rep.Shares) != 1 || rep.Shares[0] != want(false) {
 		t.Errorf("a proven share is named as ended: %+v", rep)
 	}
 
@@ -753,7 +756,7 @@ func TestProvenShares(t *testing.T) {
 	r.change(r.passkey, locktest.Remove(1))
 	r.closedFor(g, "")
 	r.refused("a guest after a removal", guest, "")
-	if rep := r.ask(1, nil); !slices.Equal(rep.SharesEnded, []string{shareID}) {
+	if rep := r.ask(1, nil); len(rep.Shares) != 1 || rep.Shares[0] != want(true) {
 		t.Errorf("after a removal: %+v", rep)
 	}
 	r.lock.Grant(r.passkey, r.browser, r.now(), time.Hour)
@@ -922,4 +925,72 @@ func TestAJoiningMachineWaitsForItsLock(t *testing.T) {
 		t.Fatalf("the chain: %+v", rep)
 	}
 	r.enter(r.browser)
+}
+
+// The answer to lock.start is lost, or somebody brings the request again. It cannot be opened any
+// more, and the machine's signed report says what became of it.
+func TestALostAnswerToLockStart(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.lock = locktest.New(r.cp.owner.Subject, r.passkey, r.browser, r.now(), time.Hour, r.other)
+	args, err := json.Marshal(r.lock.StartArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := r.op("lock-start", "lock.start", string(args))
+	shown := r.opProof(r.browser, o)
+	if _, res := r.operate(o, shown); res.Sealed == "" {
+		t.Fatalf("lock.start: %+v", res)
+	}
+	if _, res := r.operate(o, shown); !r.refusedClear(res) || res.Lock != "ask_again" {
+		t.Errorf("sent again: %+v", res)
+	}
+	head := r.lock.Head()
+	if rep := r.ask(0, nil); rep.State != "on" || rep.LockID != protocol.EncodeBase64URL(r.lock.ID[:]) || rep.Head != protocol.EncodeBase64URL(head[:]) {
+		t.Errorf("the report: %+v", rep)
+	}
+	if err := gate.Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	r.operate(o, shown)
+	if rep := r.ask(0, nil); rep.State != "off" {
+		t.Errorf("brought again after lem unlock, it turned Lock on: %+v", rep)
+	}
+}
+
+// Another browser of the lock, as it goes over the wire: the machine asks for the chain, takes it and
+// is then started, by the very same request.
+func TestALateStart(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	l := locktest.New(r.cp.owner.Subject, r.passkey, r.browser, r.now(), time.Hour, r.other)
+	l.Change(r.passkey, locktest.Remove(1))
+	second := locktest.NewBrowser()
+	l.Grant(r.passkey, second, r.now(), time.Hour)
+	r.lock = l
+	args, err := json.Marshal(l.StartArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := r.op("lock-start", "lock.start", string(args))
+	if _, res := r.operate(o, r.opProof(second, o)); !r.refusedClear(res) || res.Lock != "machine_behind" {
+		t.Errorf("with no chain handed over: %+v", res)
+	}
+	in := r.establish(browserOpts{res: trmA, lock: knows})
+	take := l.JoinTake(l.Head(), l.Changes...)
+	if rep := r.ask(0, &take); rep.Refused != "" || rep.State != "off" {
+		t.Fatalf("the chain handed over: %+v", rep)
+	}
+	r.barrier()
+	if got := r.sent(in.cid); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "closed:") }) {
+		t.Errorf("a chain handed over ended a session: %v", got)
+	}
+	if _, res := r.operate(o, r.opProof(second, o)); res.Sealed == "" || res.Lock != "" {
+		t.Fatalf("lock.start: %+v", res)
+	}
+	r.closedFor(in, "pass_required")
+	if rep := r.ask(0, nil); rep.State != "on" || rep.Seq != 2 {
+		t.Errorf("the report: %+v", rep)
+	}
+	r.enter(second)
 }

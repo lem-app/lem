@@ -209,13 +209,17 @@ func (a *Engine) shared(op protocol.VerifiedOperation, epoch uint32) error {
 	return err
 }
 
-func (a *Engine) shareIDs() []string {
-	inv, _ := a.cfg.Resources.Snapshot()
-	ids := make([]string, 0, len(inv.Grants))
-	for _, g := range inv.Grants {
-		ids = append(ids, g.ID)
+// The shares this machine holds, or nil when it cannot say.
+func (a *Engine) lockShares() []wire.LockShare {
+	inv, ok := a.cfg.Resources.Snapshot()
+	if !ok {
+		return nil
 	}
-	return ids
+	out := make([]wire.LockShare, 0, len(inv.Grants))
+	for _, g := range inv.Grants {
+		out = append(out, wire.LockShare{ID: g.ID, Resource: g.Resource, Grantee: g.Grantee.Sub, Role: g.Role, NotAfter: g.NotAfter, Held: g.Held})
+	}
+	return out
 }
 
 // In the machine's own journal: a control plane could have asked for this, and this is where the
@@ -276,7 +280,7 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 		}
 		a.logf("lock request %s: changes taken: %t %s", m.ID, refused == "", refused)
 	}
-	report, err := a.gate.Report(req.From, refused, a.shareIDs())
+	report, err := a.gate.Report(req.From, refused, a.lockShares())
 	if err != nil {
 		refuse(err)
 		return

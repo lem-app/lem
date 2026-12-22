@@ -533,7 +533,7 @@ func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
 	}
 	raise := r.lock.Change(r.passkey, locktest.NewEpoch)
 	r.g.beforeTurn = unlock
-	r.take(r.lock, refusedBad, raise)
+	r.take(r.lock, refusedGap, raise)
 	if !r.g.Off() {
 		t.Fatal("a Change that waited turned Lock on again")
 	}
