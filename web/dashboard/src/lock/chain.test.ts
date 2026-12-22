@@ -242,6 +242,12 @@ describe('histories', () => {
     const s = await decodeState(stored);
     stored.fill(0);
     expect(b64(encodeState(s))).toBe(corpus.states.base);
+    const c = named(corpus.vouches, 'endorsement-valid');
+    const shown = bytes(c.pass);
+    const pass = await verifyPass(s, shown, c.now);
+    const key = b64(pass.browserKey);
+    shown.fill(0);
+    expect(b64(pass.browserKey)).toBe(key);
   });
 
   it('takes a clock that is no number for one that refuses', async () => {

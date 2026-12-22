@@ -68,9 +68,8 @@ export async function extend(c: Chain, changes: readonly Uint8Array[]): Promise<
 // verifyPass, and a pass signed together with a Change counts only where that Change was taken. One
 // that was dropped names the epoch it would have made, and another Change may reach that epoch.
 export async function checkPass(c: Chain, pass: Uint8Array, now: number): Promise<Pass> {
-  const own = new Uint8Array(pass);
-  const p = await verifyPass(c.state, own, now);
-  const { statement } = decodeSigned(own);
+  const { statement } = decodeSigned(pass);
+  const p = await verifyPass(c.state, pass, now);
   const taken = (b: Uint8Array) => same(decodeSigned(b).statement, statement);
   if (!isPass(statement) && ![c.first, ...c.changes].some(taken)) throw new LockError('head');
   return p;
