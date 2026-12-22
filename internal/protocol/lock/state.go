@@ -46,18 +46,24 @@ func cloneTrust(t Trust) Trust {
 // and for one added or reset later. The clock has no part in it, for that signature may be old.
 //
 // The lock ID and the head come from the owner's browser, not from whoever hands over the chain.
-// The signature shows that a passkey in the set works, not whose it is: which Lock this is stays
-// the one thing trusted because it came first.
+// The genesis shows that this is the one first state made for that ID, and the signature that a
+// passkey in the set works, not whose it is: which Lock this is stays the one thing trusted
+// because it came first.
+//
+// The chain may end with Lock off, so that a machine can load what it stored: ask Locked.
 //
 // The caller must know there is no state, or one with Lock off: a file it could not read or decode
 // is neither.
-func Start(lockID [32]byte, first Signed, run []Signed, head [32]byte) (State, error) {
+func Start(lockID [32]byte, first Signed, genesis []byte, run []Signed, head [32]byte) (State, error) {
 	f, err := DecodeFirst(first.Statement)
 	if err != nil {
 		return State{}, err
 	}
 	if f.LockID != lockID {
 		return State{}, ErrOtherLock
+	}
+	if err := checkGenesis(lockID, first.Statement, genesis); err != nil {
+		return State{}, err
 	}
 	s := State{f.trust()}
 	if _, err := s.passOf(first); err != nil {
@@ -214,6 +220,12 @@ func (s State) ApplyRun(run []Signed, head [32]byte) (State, error) {
 // machine's own time. What it returns holds for now and this state alone: check the signed pass
 // again after a Change and once NotAfter has come. With Lock off it admits nobody, so a caller that
 // forgot to ask Locked is refused, not let in.
+//
+// A pass signed together with a Change is good here on any state of its lock and epoch whose set
+// holds its passkey, for a State does not know its chain. A machine refuses such a pass unless the
+// Change is in its own chain, and every caller must apply that rule, to the pass inside a delegation
+// or an endorsement too. Without it a Change that was dropped admits its browser once another Change
+// raises the epoch to the one it names. The 30 days run from the date its signer wrote.
 func (s State) VerifyPass(signed Signed, now time.Time) (Pass, error) {
 	p, err := s.passOf(signed)
 	if err != nil {

@@ -33,6 +33,7 @@ const (
 	ActAppOpen        Action = "app.open"
 	ActAppDiscover    Action = "app.discover"
 	ActMachineUpdate  Action = "machine.update"
+	ActLockStart      Action = "lock.start"
 	ActTerminalView   Action = "terminal.view"
 	// The only operation that adds or widens access.
 	ActShareGrant Action = "share.grant"

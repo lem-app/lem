@@ -290,7 +290,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	requestID := ulidNow()
-	o := &op{requestID: requestID, machineID: req.MachineID, key: req.Key, jti: issued.PermitID, sid: p.Session.SID, clear: update}
+	o := &op{requestID: requestID, machineID: req.MachineID, key: req.Key, jti: issued.PermitID, sid: p.Session.SID, clear: update, readsLock: req.Lock != ""}
 	h.addOp(o)
 	if !h.sessionLive(ctx, p) {
 		h.dropOp(o)
@@ -300,7 +300,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 	if f := h.beforeOpSend.Load(); f != nil {
 		(*f)(a)
 	}
-	msg := &wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID}, Request: req.Request, Permit: issued.Permit}
+	msg := &wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID}, Request: req.Request, Permit: issued.Permit, Lock: a.lock(req.Lock)}
 	if problem := h.sendOp(a, update, req.MachineID, now, msg); problem != "" {
 		h.dropOp(o)
 		httpx.Problem(w, problem)
@@ -359,7 +359,7 @@ func (h *Hub) sendOp(a *engineSession, update bool, machineID string, now time.T
 }
 
 // The sealed request, padded to its one size, in base64url.
-const maxOperationBody = 32 << 10
+const maxOperationBody = 64 << 10
 
 // Runs after the record is stored, so either the sign-out scan sees the record
 // or this check sees the sign-out.
@@ -438,7 +438,7 @@ func (h *Hub) operationResult(ctx context.Context, a *engineSession, m *wire.Ope
 	k := a.machineID + "/" + m.RequestID
 	h.mu.Lock()
 	o := h.ops[k]
-	if o != nil && (o.secret || (o.clear && m.Key != o.key)) {
+	if o != nil && (o.secret || o.lock || (o.clear && m.Key != o.key)) {
 		o = nil
 	}
 	// An answer in the clear may report progress before its end: the route stays until the end.
@@ -477,6 +477,9 @@ func (h *Hub) operationResult(ctx context.Context, a *engineSession, m *wire.Ope
 	case o.clear:
 		out = &wire.BrowserOperationResult{Envelope: env(), MachineID: a.machineID, Key: o.key, OpID: m.OpID,
 			State: m.State, Target: m.Target, Error: m.Error}
+	// No answer, but what the browser can do before it asks again.
+	case m.Sealed == "" && m.Lock != "" && o.readsLock:
+		out = &wire.BrowserOperationResult{Envelope: env(), MachineID: a.machineID, Key: o.key, Lock: m.Lock}
 	// Only a sealed, signed reply answers a sealed request: the browser opens no other.
 	case m.Sealed == "":
 		return
