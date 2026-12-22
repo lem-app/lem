@@ -5,6 +5,7 @@ package wire
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -230,8 +231,16 @@ func Catalogue() []byte {
 	w("## Sealed names\n")
 	w("\n")
 	w("The names of machines, terminals, apps and workspaces, and the layout, sealed by the user's machines and\n")
-	w("browsers. `/v1/sealed` stores the documents and the wraps. No browser or engine sends any yet, and the names\n")
-	w("and the layout are still stored in the clear as well.\n")
+	w("browsers. `/v1/sealed` stores the documents and the wraps, and from v%d the CP takes the names in an engine's\n", VersionNames)
+	w("inventory sealed. No browser or engine sends any yet, and the names and the layout are still stored in the\n")
+	w("clear as well.\n")
+	w("\n")
+	w("**In an inventory item** `name` is the sealed name, of kind terminal or app and the ref's id, and `label` is a\n")
+	w("constant, `%s` or `%s`. It is there only because a dashboard loaded before there were sealed names\n", ConstantLabel("terminal"), ConstantLabel("app"))
+	w("refuses an item without a label, and a member has a first version here but no last. An engine that seals names\n")
+	w("sends the constant at every version: a control plane that chose a lower one gets no name, not a readable one.\n")
+	w("From v%d the CP stores the constant whatever came as the label. That dashboard would also refuse a member it\n", VersionNames)
+	w("does not know, so `name` is in `resource.list.response` only for a page that asks with `?names=1`.\n")
 	w("\n")
 	w("**What the control plane still sees**: which machines, terminals and apps there are, their ids, kinds and\n")
 	w("states; how many wraps there are and for which machines; that a document changed, when, how often and\n")
@@ -1004,12 +1013,17 @@ var versionNames = map[int]string{
 	VersionAgentView:  "the agent view",
 	VersionSealed:     "sealed operations: the control plane relays operations it holds no key to, answered under the machine's signature",
 	VersionLock:       "Lock: what a browser shows a machine that asks for a pass, why it was refused, and the machine's lock",
+	VersionNames:      "sealed names: a terminal's and an app's name, as the machine sealed it",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.
 func sinceItems(s *Schema) map[int][]string {
 	out := map[int][]string{}
-	add := func(v int, what string) { out[v] = append(out[v], what) }
+	add := func(v int, what string) {
+		if !slices.Contains(out[v], what) {
+			out[v] = append(out[v], what)
+		}
+	}
 	var walk func(path string, sp *Spec)
 	walk = func(path string, sp *Spec) {
 		if sp == nil || sp.Ref != "" {
