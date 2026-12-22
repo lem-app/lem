@@ -8,7 +8,8 @@
 # user, through lem-installer-test-entry, which carries the guard
 # (e2e/installer/entry.sh). Each phase first checks that the guard refuses.
 #   bootstrap   PID 1 is lem-installer-test-init, not systemd; runs wherever Docker runs
-#   lifecycle   systemd as PID 1: install, update, rollback, uninstall, upgrade
+#   lifecycle   systemd as PID 1, in two containers at once (PARTS): install, update, rollback,
+#               uninstall; and the upgrades from releases of before
 #
 #   scripts/installer-test.sh [DISTRO...]                  # both phases
 #   scripts/installer-test.sh --bootstrap-only [DISTRO...] # the first only
@@ -33,6 +34,13 @@ declare -A BASES=(
   [alma9]="almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047"
 )
 phases=(bootstrap lifecycle)
+# The lifecycle phase's containers and the cases of each (cases.sh). The two
+# take about as long, mostly waiting; each case installs and enrolls for
+# itself and uninstalls, so neither needs what the other left.
+declare -A PARTS=(
+  [lifecycle]="lifecycle"
+  [upgrades]="legacy tmuxera rc prod"
+)
 SHIPPED=""
 case "${1:-}" in
   --bootstrap-only)
@@ -218,7 +226,7 @@ g1() {
   docker rm -f "$c" >/dev/null
 }
 
-run_distro() {
+run_distro() { # a phase, or a part of the lifecycle phase
   local phase="$1" d="$2" c="lem-installer-test-$LEM_CHECKOUT_ID-$2-$1" log="$OUT/$2-$1.log" rc=0
   {
     echo "==> $d, $phase (${BASES[$d]})"
@@ -234,9 +242,10 @@ run_distro() {
         docker exec "$c" chmod -R a+rX /srv/releases/shipped
         docker exec "$c" lem-installer-test-entry --shipped || rc=$?
         ;;
-      lifecycle)
+      lifecycle | upgrades)
         boot "$c" "${IMAGE_IDS[$d]}" || return 1
-        docker exec "$c" lem-installer-test-entry lifecycle legacy tmuxera rc prod || rc=$?
+        # shellcheck disable=SC2086
+        docker exec "$c" lem-installer-test-entry ${PARTS[$phase]} || rc=$?
         if [ "$rc" != 0 ]; then
           echo "==> $d: the container's journal (last 200 lines)"
           docker exec "$c" journalctl --no-pager -n 200 2>&1 || true
@@ -247,6 +256,8 @@ run_distro() {
   } >"$log" 2>&1
 }
 
+ran_all() { grep -qxE 'installer-test: [1-9][0-9]* passed, 0 failed' "$1"; }
+
 rc=0
 for phase in "${phases[@]}"; do
   if [ "$phase" = lifecycle ] && ! cgroup_writable "${IMAGE_IDS[$d0]}"; then
@@ -255,23 +266,28 @@ for phase in "${phases[@]}"; do
     continue
   fi
   [ "$phase" = shipped ] || g1 "$phase"
-  pids=()
+  parts=("$phase")
+  [ "$phase" != lifecycle ] || parts=(lifecycle upgrades)
+  pids=() runs=()
   for d in "${distros[@]}"; do
-    containers+=("lem-installer-test-$LEM_CHECKOUT_ID-$d-$phase")
-    run_distro "$phase" "$d" &
-    pids+=("$!")
+    for part in "${parts[@]}"; do
+      containers+=("lem-installer-test-$LEM_CHECKOUT_ID-$d-$part")
+      run_distro "$part" "$d" &
+      pids+=("$!") runs+=("$d $part")
+    done
   done
-  for i in "${!distros[@]}"; do
-    d="${distros[$i]}"
-    if wait "${pids[$i]}"; then
-      echo "==> $d, $phase: $(grep -E '^installer-test:' "$OUT/$d-$phase.log" | tail -n 1)"
+  for i in "${!runs[@]}"; do
+    read -r d part <<<"${runs[$i]}"
+    # An exit of 0 alone is no pass: the cases say at their end how many ran.
+    if wait "${pids[$i]}" && ran_all "$OUT/$d-$part.log"; then
+      echo "==> $d, $part: $(grep -E '^installer-test:' "$OUT/$d-$part.log" | tail -n 1)"
     else
       rc=1
-      echo "==> $d, $phase FAILED ($OUT/$d-$phase.log):" >&2
-      grep -E '^(FAIL|installer-test|lem-installer-test-entry)' "$OUT/$d-$phase.log" >&2 || tail -n 20 "$OUT/$d-$phase.log" >&2
+      echo "==> $d, $part FAILED ($OUT/$d-$part.log):" >&2
+      grep -E '^(FAIL|installer-test|lem-installer-test-entry)' "$OUT/$d-$part.log" >&2 || tail -n 20 "$OUT/$d-$part.log" >&2
       # The whole log in the job's output too: a CI log is all a reader may have.
-      echo "==> $d, $phase: the full log" >&2
-      sed "s/^/  [$d] /" "$OUT/$d-$phase.log" | tail -n 1500 >&2
+      echo "==> $d, $part: the full log" >&2
+      sed "s/^/  [$d] /" "$OUT/$d-$part.log" | tail -n 1500 >&2
     fi
   done
 done
