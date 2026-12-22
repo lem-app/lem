@@ -23,8 +23,9 @@ neighbours first and leave nothing you would not want copied.
 **Fix the cause,** with the smallest change that removes it. A patch over a deeper problem says so
 in its pull request.
 
-**A comment tells why, to someone who has only the code.** The code says what it does, git what it
-used to do. A fault is fixed, not explained.
+**No comment where the code speaks for itself.** Write the code plain enough to need none. What is
+left for a comment is a reason that lies outside the code. A comment never excuses a compromise or
+a poor decision: nothing written beside it makes it right, so change the code.
 
 **A security control is real once its test is.** Plant the attack, watch the test fail, add the
 control. Loosening one, or a secure default, waits for the maintainer's explicit yes.
@@ -42,9 +43,9 @@ own. Changes from BitBang, which Lem is a fork of, come in by hand, each reviewe
 Everything runs in containers, through `scripts/`: the suites install, remove and rewrite Lem's own
 files and services, which on your machine are the real ones. The head of each script is its manual.
 
-- `scripts/gate.sh --quick` is the inner loop. `--dry-run` says what a pull request will run, and
-  whether an independent review reads it first.
-- `scripts/queue.sh` merges one, `scripts/rollup.sh` several.
+- `scripts/gate.sh --quick` is the inner loop. `--dry-run` says what the change has to pass,
+  and whether an independent review reads it first.
+- `scripts/queue.sh` lands one pull request, `scripts/rollup.sh` a batch.
 - Each agent has a worktree and a scratch folder of its own. `scripts/e2e-clean.sh --mine --yes`
   in the worktree before it goes.
 
