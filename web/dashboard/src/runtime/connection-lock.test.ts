@@ -208,6 +208,28 @@ describe('ResourceConnection under Lock', () => {
     s.conn.close();
   });
 
+  it('refusals without end do not have it reconnect without end', async () => {
+    const lock = new Gate();
+    lock.again = stopped('unlock');
+    const s = await answered(lock, { vectorOn: 0 });
+    for (let n = 0; n < 20; n++) {
+      s.signal(base.cid, {
+        type: 'connection.error',
+        cid: base.cid,
+        code: 'rejected',
+        lock: 'pass_required',
+      });
+      await flush();
+      // Put right at once, by what the machine says: a machine that refused is never that.
+      if (lock.waits?.was === 'unlock') lock.waits.fn();
+      await flush();
+    }
+    expect(s.creates).toHaveLength(7);
+    expect(lock.codes).toHaveLength(6);
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', lock: 'refused' });
+    s.conn.close();
+  });
+
   it('a pane that showed the resource shows nothing of it once it is locked, and comes back by itself', async () => {
     const lock = new Gate();
     const s = await opened(lock);
