@@ -118,6 +118,9 @@ export const reconnecting = (s: TabSnapshot): boolean => s.status === 'open' && 
 // The frame left a ping unanswered (runtime/liveness.ts); its connection may be as good as ever.
 export const unresponsive = (s: TabSnapshot): boolean => s.status === 'open' && s.unresponsive === true;
 
+// Nothing about the connection that the user need be told.
+export const fine = (s: TabSnapshot): boolean => s.status === 'open' && !reconnecting(s) && !unresponsive(s);
+
 export const HELD_TEXT = 'The dashboard stopped unexpectedly; shared apps were not restarted';
 
 // The stops that a press in a card of the dashboard's own can end.

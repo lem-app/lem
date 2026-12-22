@@ -20,6 +20,7 @@ import {
   uniq,
   workspace,
   type Res,
+  paneMenuItem,
 } from '../lib/lem.ts';
 
 test('three people sign in at once, each with sharing\'s lists, and the machine stays the owner\'s', async ({ people }) => {
@@ -43,8 +44,7 @@ test('three people sign in at once, each with sharing\'s lists, and the machine 
 
 async function shareDialog(owner: Page, r: Res): Promise<Locator> {
   await go(owner, '/workspace');
-  await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-  await owner.getByRole('menuitem', { name: 'Share…' }).click();
+  await (await paneMenuItem(owner, r, 'Share…')).click();
   const d = owner.getByRole('dialog', { name: `Share "${r.label}"` });
   await expect(d).toBeVisible();
   return d;
@@ -160,8 +160,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   expect(await viewSize(grantee)).toMatch(/^\d+x\d+$/);
 
   const before = permits.length;
-  await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-  await owner.getByRole('menuitem', { name: 'Stop sharing' }).click();
+  await (await paneMenuItem(owner, r, 'Stop sharing')).click();
   const end = ws.getByTestId('view-end');
   await expect(end, 'the ended state within 5 s').toBeVisible({ timeout: 5_000 });
   await expect(end).toHaveAttribute('data-reason', 'ended');

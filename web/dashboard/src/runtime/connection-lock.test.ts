@@ -4,9 +4,13 @@
 import { encodeBase64Url, parseSdpFingerprint } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
 import type { HostKey, LockCode } from '@/api/types';
+import type { DashboardConfig } from '@/lib/config';
 import { LockStop, type Stop } from '@/lock/stop';
 import type { ConnectionAsk, ConnectionLock } from '@/lock/tab';
-import { base, connected, flush, FP, sdpWith, setup } from '@/test-connection';
+import { base, connected, flush, FP, sdpWith, setup, terminal } from '@/test-connection';
+import { fakeLock } from '@/test-lock';
+import { CFG } from '@/test-workspace';
+import { Workspaces } from './workspace';
 
 type Set = Awaited<ReturnType<typeof connected>>;
 
@@ -301,6 +305,48 @@ describe('ResourceConnection under Lock', () => {
     await flush();
     expect(lock.asked[0]).toMatchObject({ resource: s.deps.resource.ref.id, action: 'app.open' });
     expect(encodeBase64Url(lock.asked[0]?.browserFingerprint ?? new Uint8Array())).toBe(encodeBase64Url(FP));
+    s.conn.close();
+  });
+});
+
+describe('The connection for what a machine itself is asked, under Lock', () => {
+  // Driven over the harness's own frame: under test is what the connection is given.
+  const underLock = async (pinned: string) => {
+    const lock = fakeLock();
+    lock.answer('machine', async (_: string, named: HostKey | null) => {
+      if (named !== null && named.pub !== pinned) throw new LockStop('identity');
+      return null;
+    });
+    lock.answer('connection', async () => 'shown');
+    const signaling = { onOpen: () => () => {}, onClose: () => () => {} };
+    const ws = new Workspaces(
+      CFG as unknown as DashboardConfig,
+      {} as never,
+      signaling as never,
+      'u_1',
+      undefined,
+      { panes: false, lock },
+    );
+    const made = await ws.machineConnection(base.machine_id, terminal, () => true);
+    const given = (made?.conn as unknown as { d: { lock?: ConnectionLock } }).d.lock;
+    return connected(base, given === undefined ? {} : { lock: given });
+  };
+
+  // Planted: a control plane that names another key than the machine's.
+  it('sends nothing to a machine named with another key than the one this browser knows', async () => {
+    const s = await underLock('another');
+    expect(s.sent).toEqual([]);
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', lock: 'identity' });
+    s.conn.close();
+  });
+
+  it("shows a locked machine this browser's proof", async () => {
+    const s = await underLock(base.host_key);
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    await flush();
+    expect(s.sent.at(-1)).toMatchObject({ type: 'connection.answer', lock: 'shown' });
     s.conn.close();
   });
 });

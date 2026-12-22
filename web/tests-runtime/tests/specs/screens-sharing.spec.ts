@@ -7,7 +7,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, type Res, U1, U2, accountMenu, activityDialog, go, open, screenshotPage, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, type Res, U1, U2, accountMenu, activityDialog, go, open, screenshotPage, signIn, tab, workspace, paneMenu, splitPane } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -347,7 +347,7 @@ test('sharing: the owner sees who is connected', async ({ page }) => {
   await shot(page, '30-workspace-owner-presence', { full: false });
   await expect(workspace(page).getByTestId('shared-line')).toContainText('Bob Smith');
   await page.getByTestId('toasts').getByRole('button', { name: 'Dismiss' }).first().click();
-  await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+  await paneMenu(page, RES.termA);
   await shot(page, '31-workspace-owner-menu', { full: false });
   await page.keyboard.press('Escape');
   await workspace(page).getByRole('button', { name: 'Bob Smith (can type): actions' }).click();
@@ -595,7 +595,7 @@ test('sharing: a blank pane offers what is Shared with me', async ({ page }) => 
   ]);
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
-  await workspace(page).getByTestId('pane-head').first().getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termA);
   const blank = workspace(page).getByTestId('empty-pane');
   await expect(blank.getByRole('list', { name: 'Shared with me' })).toBeVisible();
   for (const width of [1280, 320]) {
@@ -626,10 +626,10 @@ test('sharing: a share chosen in a blank pane opens in that pane', async ({ page
   await open(page, RES.termA);
   const heads = workspace(page).getByTestId('pane-head');
   const blank = workspace(page).getByTestId('empty-pane');
-  await heads.filter({ has: tab(page, RES.termA) }).getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termA);
   await open(page, RES.a1);
   // The blank pane between the two, not the last.
-  await heads.filter({ has: tab(page, RES.termA) }).getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termA);
   await expect(blank).toBeVisible();
   const spot = await blank.boundingBox();
   // By keyboard, as the user's own rows open.

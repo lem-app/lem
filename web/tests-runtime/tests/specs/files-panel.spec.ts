@@ -10,7 +10,17 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import {
-  HOST_API, RES, activateFrame, hostLog, hostPrint, menusSettled, open, originOf, resourceFrame, signIn, workspace,
+  HOST_API,
+  RES,
+  activateFrame,
+  hostLog,
+  hostPrint,
+  menusSettled,
+  open,
+  originOf,
+  resourceFrame,
+  signIn,
+  paneItem,
 } from '../lib/rt.ts';
 import { shell } from '../lib/local-link.ts';
 import { viewer } from '../lib/file-viewer.ts';
@@ -30,8 +40,7 @@ async function act(f: Frame, name: string, action: string) {
 }
 
 async function openFiles(page: Page, f: Frame) {
-  await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Files' }).click();
+  await paneItem(page, RES.termA, 'Files');
   // A press while the closed menu still shields the frame goes to the Workspace behind, which takes
   // the keys from the panel and covers the pane.
   await menusSettled(page);
@@ -325,8 +334,7 @@ test('a terminal whose engine lists no folders says so, and asks for nothing', a
   await expect(f.locator('.lem-test-rows')).toContainText('$');
   await activateFrame(page, f);
   const t0 = Date.now();
-  await workspace(page).getByRole('button', { name: `More: ${RES.termB.label}`, exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Files' }).click();
+  await paneItem(page, RES.termB, 'Files');
   await expect(f.locator('.lem-note')).toHaveText('Update Lem Engine on this machine to browse its files');
   await expect(panel(f)).toBeHidden();
   expect(await since('list', t0, RES.termB.id)).toEqual([]);

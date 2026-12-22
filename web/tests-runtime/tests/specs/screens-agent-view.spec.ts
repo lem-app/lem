@@ -5,8 +5,8 @@
 // view on phones and a desktop, in a dark and a light look.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { activateFrame, drawn, hostPrint, RES, signIn } from '../lib/rt.ts';
-import { STORY, agent, layoutButton, says, sent, state, terminal, units, view } from '../lib/agent.ts';
+import { D, activateFrame, drawn, hostPrint, nameOn, paneHead, phoneMore, RES, resourceFrame, signIn, splitOpen, paneMenu, menusSettled } from '../lib/rt.ts';
+import { STORY, agent, layoutButton, says, sent, state, terminal, units, view, showBoth } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 
@@ -34,7 +34,7 @@ for (const w of WIDTHS) {
         await activateFrame(page, f, { tap: phone });
         if (!phone) {
           await shot('terminal');
-          await layoutButton(f, 'Both').click();
+          await showBoth(f);
           await expect(view(f)).toBeVisible();
           await page.waitForTimeout(400);
           await shot('both');
@@ -73,3 +73,56 @@ for (const w of WIDTHS) {
     });
   }
 }
+
+test.describe('the header row without an agent', () => {
+  for (const w of WIDTHS) {
+    test(`a terminal and an app at ${w} px, and the menu`, async ({ page }) => {
+      const phone = w < 600;
+      const shot = (name: string) => page.screenshot({ path: `${OUT}/header-${w}-${name}.png` });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await agent.session();
+      await agent.say(...STORY);
+      const f = await terminal(page);
+      await splitOpen(page, RES.termA, RES.termB);
+      const other = await resourceFrame(page, RES.termB);
+      await other.evaluate((d) => {
+        window.parent.postMessage({ v: 1, t: 'title', s: 'vim notes.md' }, d);
+        window.parent.postMessage({ v: 1, t: 'status', s: 'working' }, d);
+      }, D);
+      await splitOpen(page, RES.termB, RES.a1, { how: 'Split down' });
+      await agent.say(state('waiting', { waiting_for: 'permission' }));
+      await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'title', s: 'Fix the flaky login test' }, d), D);
+      await page.setViewportSize({ width: w, height: phone ? 720 : 800 });
+      await page.waitForTimeout(600); // wait-ok: screenshots only
+      if (!phone) {
+        await shot('panes');
+        await paneMenu(page, RES.termA);
+        await page.waitForTimeout(300); // wait-ok: screenshots only
+        await shot('menu');
+        await page.keyboard.press('Escape');
+        await menusSettled(page);
+        await paneHead(page, RES.termA).getByRole('button', { name: 'Zoom' }).click();
+        await page.waitForTimeout(500); // wait-ok: screenshots only
+        await shot('zoomed');
+        return;
+      }
+      await shot('app');
+      await phoneMore(page).click();
+      await page.waitForTimeout(300); // wait-ok: screenshots only
+      await shot('menu');
+      await page.getByRole('menuitem', { name: 'Workspaces' }).click();
+      await page.waitForTimeout(300); // wait-ok: screenshots only
+      await shot('menu-workspaces');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(500); // wait-ok: screenshots only
+      for (const [r, name] of [[RES.termB, 'terminal'], [RES.termA, 'agent']] as const) {
+        await phoneMore(page).click();
+        await page.getByRole('menuitem', { name: new RegExp(`^${nameOn(r)}`) }).click();
+        await expect(paneHead(page, r)).toBeVisible();
+        await page.waitForTimeout(600); // wait-ok: screenshots only
+        await shot(name);
+      }
+    });
+  }
+});

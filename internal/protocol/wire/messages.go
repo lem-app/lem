@@ -1263,6 +1263,28 @@ type FrameAgentOthers struct {
 	On bool `json:"on"`
 }
 
+type FrameSessionsAsk struct {
+	FrameEnvelope
+	On bool `json:"on"`
+}
+
+// FrameSessions is a machine's live agent sessions, or why the frame has none to tell.
+type FrameSessions struct {
+	FrameEnvelope
+	S string `json:"s"`
+	// With "list" only; never nil there.
+	Sessions *[]FrameSession `json:"sessions,omitempty"`
+	More     *bool           `json:"more,omitempty"`
+}
+
+type FrameSession struct {
+	Terminal string `json:"terminal"`
+	Title    string `json:"title"`
+	Folder   string `json:"folder"`
+	State    string `json:"state"`
+	Since    int64  `json:"since"`
+}
+
 type FrameAgentLayout struct {
 	FrameEnvelope
 	Layout string `json:"layout"`
