@@ -2,42 +2,23 @@
 # Copyright (c) 2025 Lem
 #
 # The machine's cores, shared by the suites of every checkout. Sourced after
-# build.sh by what starts containers that compute.
-#
-# What runs short when several checkouts test at once is cores: their suites
-# together ask for more than there are, and a test that waits for something
-# for five seconds then fails for want of a turn. So a suite takes cores for
-# each part it starts (a box, a topology, a lane) and gives them back as the
-# part ends. A run alone starts everything at once. Beside others it starts
-# what fits, and the rest as cores come free.
+# build.sh.
 #
 #   lem_cores_take PART [WANT LEAST]  # waits its turn; LEM_CORES_GOT cores
-#   lem_cores_give                    # else they are free once the shell ends
+#   lem_cores_give [SHARE]            # else they are free once the shell ends
 #
-# Who is next: runs that hold nothing yet, then the further parts of those
-# that do; within each, who asked first, and nobody passes the one in front.
-# The last LEM_CORES_KEPT are for first parts alone, so that a short run
-# beside whole suites starts at once.
+# Next in line: runs that hold nothing yet, then the further parts of those
+# that do; within each, who asked first. Nobody passes the one in front, or a
+# large part would wait for good behind small ones.
 #
-# A part is a file in the machine's directory, named for the shell that holds
-# it and counted only while that very process lives: however a run ends, it
-# leaves nothing taken. Counting and writing happen under one lock, held for
-# that moment and closed before anything else starts. Whoever has it hands
-# what is free to those that wait, so a run that waits reads its own file.
-#
-# A run that waits holds nothing another one waits for: it takes its cores
-# before its place on the network, and gives them back while the network has
-# no room (lem_host_enter). Of a run's many topologies only those that may
-# start at once ask for any.
-#
-# Where the count cannot be kept, a run goes on at its smallest and says so.
-# On a CI runner, whose one job has all of it, nothing is counted.
+# A run that waits must hold nothing another one waits for: it takes its cores
+# before its place on the network, and gives them back while the network has no
+# room (lem_host_enter).
 
-# What a part is charged. One that can be held to a number is charged that
-# number and started with it: go-test.sh by --cpus and GOMAXPROCS, the
-# dashboard's check by its test workers (no faster past 16). The others by
-# what they used: samples of 5 s over an evening of several checkouts at work,
-# on 128 cores, the figure nine of ten stay under, rounded up.
+# A part that can be held to a number is charged that number: go-test.sh by
+# --cpus, the dashboard's check by its test workers (no faster past 16). The
+# others by what nine of ten samples of 5 s stayed under, on 128 cores with
+# several checkouts at work.
 lem_cores_cost() { # PART: the cost, and the least it can do with, in REPLY
   case "$1" in
     go-test) REPLY="16 4" ;;
