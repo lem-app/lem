@@ -56,6 +56,7 @@ import {
   type Me,
 } from './store';
 import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
+import { joined, sharesIn } from './report';
 import { join, newChange, newPass, sign } from './touch';
 import { checkMachine, delegate, endorse, verifyEndorsement, type MachineIdentity } from './vouch';
 
@@ -319,8 +320,7 @@ export class LockKeeper implements Lock {
         reached: this.answers.get(id) === true && stands !== 'key' && (chain === null || this.known.has(id)),
         at: m?.at || null,
         acceptsRemoved: false,
-        shares: null,
-        sharesCut: false,
+        ...sharesIn(this.believed(id) ? this.seen.get(id)?.report : undefined),
       });
     }
     const holding = [...machines].filter(([, m]) => m.stands === 'locked').map(([id]) => id);
@@ -510,13 +510,7 @@ export class LockKeeper implements Lock {
         // one's head is what all of the Changes have to end at.
         if (!same(a.machineKey, whole.machineKey) || a.keyVersion !== whole.keyVersion) return null;
         whole.changes.push(...changes);
-        const { first, genesis, refused } = whole.report;
-        whole.report = {
-          ...a.report,
-          ...(first === undefined ? {} : { first }),
-          ...(genesis === undefined ? {} : { genesis }),
-          ...(refused === undefined ? {} : { refused }),
-        };
+        whole.report = joined(whole.report, a.report);
       }
       if (a.report.more !== true) return whole;
       const next = Math.max(at, 1) + changes.length;
@@ -1125,10 +1119,11 @@ export class LockKeeper implements Lock {
       if ((await this.consult(machineId)) === null) throw new LockStop('silent');
     let stands = await this.brought(machineId);
     if (stands === 'never') {
-      await this.start(machineId);
+      const no = await this.start(machineId);
       // Its answer may be lost: by then the machine has a new secret. What it reports is what counts.
       if ((await this.anew(machineId)) === null) throw new LockStop('silent');
       stands = this.stands(machineId);
+      if (stands === 'never' && no !== null) throw new LockStop(no);
     }
     if (stands !== 'locked') throw new LockStop(STOPS[stands]);
   }
@@ -1160,18 +1155,31 @@ export class LockKeeper implements Lock {
     }
   }
 
-  private async start(machineId: string): Promise<void> {
+  // What the machine said against it, if it said so.
+  private async start(machineId: string): Promise<Stop | null> {
     const { chain, me } = this;
     const m = this.known.get(machineId);
-    if (chain === null || me === null || m === undefined || m.lockKey === null) return;
+    if (chain === null || me === null || m === undefined || m.lockKey === null) return null;
     // The first pass brings the lock with it. With any other the machine has to have been given the chain.
     if (chain.changes.length > 0 || !same(me.pass, chain.first)) {
       let at = 0;
-      do {
-        const { s, end } = await this.hand(machineId, m.lockKey, m, chain, at, at === 0);
-        if (s === null || s.report.refused !== undefined || (end === at && at > 0)) return;
+      // The lock itself goes in the first part, which may have no room for a Change beside it.
+      let first = true;
+      let again = true;
+      while (first || at < chain.changes.length) {
+        const { s, end } = await this.hand(machineId, m.lockKey, m, chain, at, first);
+        if (s?.report.refused === 'gap' && !first && again) {
+          // It keeps what it was given in memory only, and has lost it: once more from the start.
+          again = false;
+          first = true;
+          at = 0;
+          continue;
+        }
+        if (s?.report.refused === 'ended') return 'ended';
+        if (s === null || s.report.refused !== undefined || (end === at && !first)) return null;
+        first = false;
         at = end;
-      } while (at > 0 && at < chain.changes.length);
+      }
     }
     const args = {
       lock_id: b64(chain.state.lockId),
@@ -1181,9 +1189,13 @@ export class LockKeeper implements Lock {
     const target = { kind: 'machine' as const, id: machineId };
     // The machine's secret, and the operation.
     this.pace.spend(2);
-    await this.d.run(machineId, { kind: 'lock.start', key: opKey(), target, args }).catch((e: unknown) => {
+    const doc = { kind: 'lock.start' as const, key: opKey(), target, args };
+    const r = await this.d.run(machineId, doc).catch((e: unknown) => {
       if (e instanceof OperationUnsettled && isTooMany(e.code)) throw this.pace.refused();
+      return null;
     });
+    // Its answer to a lock that was taken off there, and to one that is on: which, its report tells.
+    return r?.ok === false && r.error.code === 'permission_denied' ? 'ended' : null;
   }
 
   async change(c: Change, k: Pick<Passkeys, 'touch'>, machines: readonly MachineSummary[]): Promise<Outcome> {

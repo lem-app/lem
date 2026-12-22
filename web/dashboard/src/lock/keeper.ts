@@ -73,7 +73,9 @@ export interface MachineShare {
   resource: string;
   grantee: string;
   role: string;
-  // Unix milliseconds, on the machine's clock. What a share is continued with, exactly.
+  // Unix milliseconds, on the machine's clock. For one that is not ended, the end the machine holds it to,
+  // which an owner's browser signed and a repin has to name exactly. For one that is ended it comes from
+  // the machine's own list and may be the control plane's choice: decide nothing by it.
   notAfter: number;
   held: boolean;
   // It lets nobody in until the owner proves it again.
@@ -93,8 +95,9 @@ export interface MachineView {
   at: number | null;
   // By its last report it still takes a passkey that has been removed.
   acceptsRemoved: boolean;
-  // Null until it has told: an engine that does not tell, or one that could not read them. sharesCut:
-  // there are more than it told.
+  // What it told on this visit, under a key this browser believes. Null is never "none": it has not told,
+  // its engine does not, or it could not read them. sharesCut: there are more than it told, and those in
+  // force came first.
   shares: readonly MachineShare[] | null;
   sharesCut: boolean;
 }

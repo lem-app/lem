@@ -1667,6 +1667,107 @@ describe('a machine with another chain', () => {
   });
 });
 
+describe('the shares a machine holds', () => {
+  const given = {
+    id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9V1',
+    resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VX',
+    grantee: 'u_2',
+    role: 'terminal.viewer' as const,
+    not_after: 1_800_000_000_000,
+  };
+
+  it('are shown as it tells them, and as not told where it could not read them', async () => {
+    const { b, m, phone, all } = await locked();
+    const row = () => b.lock.view.machines.get('mch_1');
+    m.shares = [
+      given,
+      { ...given, id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9V2', held: 'listener_changed', ended: true },
+    ];
+    m.sharesCut = true;
+    // In more than one part, of which only the last tells.
+    for (let i = 0; i < 2; i++) await b.lock.change({ signOut: true }, phone, all);
+    m.part = 1;
+    await b.lock.look(all);
+    const { not_after, ...rest } = given;
+    const one = { ...rest, notAfter: not_after, held: false, ended: false };
+    expect(row()).toMatchObject({
+      shares: [one, { ...one, id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9V2', held: true, ended: true }],
+      sharesCut: true,
+    });
+    m.shares = null;
+    await b.lock.look(all);
+    expect(row()).toMatchObject({ stands: 'locked', shares: null, sharesCut: false });
+    m.shares = [];
+    m.sharesCut = false;
+    await b.lock.look(all);
+    expect(row()?.shares).toEqual([]);
+    // Of an earlier visit nothing is said.
+    const later = b.page();
+    await vi.waitFor(() => expect(later.view.kept).toBe('known'));
+    expect(later.view.machines.get('mch_1')?.shares).toBeNull();
+  });
+
+  it('are not what another key says in its place', async () => {
+    const { b, cp, m, all } = await locked();
+    const liar = await LockedMachine.make('mch_1');
+    liar.shares = [given];
+    cp.machines.set('mch_1', liar);
+    await b.lock.look(all);
+    expect(b.lock.view.machines.get('mch_1')).toMatchObject({ stands: 'key', shares: null });
+    m.shares = [given];
+    cp.machines.set('mch_1', m);
+    await b.lock.look(all);
+    expect(b.lock.view.machines.get('mch_1')?.shares).toHaveLength(1);
+  });
+});
+
+describe('a machine that gets the lock late', () => {
+  async function late(changes: number) {
+    const { b, cp, phone } = await locked();
+    for (let i = 0; i < changes; i++) {
+      now += 60;
+      expect(await b.lock.change({ signOut: true }, phone, listed('mch_1'))).toBe('done');
+    }
+    now += 60;
+    const m = await LockedMachine.make('mch_2');
+    cp.machines.set('mch_2', m);
+    await b.lock.look(listed('mch_1', 'mch_2'));
+    expect(await b.lock.trust('mch_2', await humanFingerprint(m.machineKey))).toBe(true);
+    return { b, m };
+  }
+
+  it('and forgets half of it on the way is given it once more, and not for ever', async () => {
+    const { b, m } = await late(50);
+    const take = m.take.bind(m);
+    let [parts, lose] = [0, 1];
+    m.take = (t, at) => {
+      parts++;
+      if (t.first === undefined && lose > 0) {
+        lose--;
+        m.offered = null;
+      }
+      return take(t, at);
+    };
+    await b.lock.lockMachine('mch_2');
+    expect(b.lock.view.machines.get('mch_2')?.stands).toBe('locked');
+    const whole = parts;
+    m.unlock();
+    m.unlocked = false;
+    now += 60;
+    [parts, lose] = [0, 1000];
+    await expect(b.lock.lockMachine('mch_2')).rejects.toThrow(LockStop);
+    expect(parts).toBeLessThanOrEqual(whole);
+  }, 60_000);
+
+  it.each([0, 1])('and had it taken off by hand says so, after %i changes', async (n) => {
+    const { b, m } = await late(n);
+    m.unlock();
+    m.chain = null;
+    expect(await stop(b.lock.lockMachine('mch_2'))).toBe('ended');
+    expect(m.state).toBe('off');
+  });
+});
+
 describe('a tab of its own', () => {
   const at = { machineId: 'mch_1', resource: 'trm_1' };
 

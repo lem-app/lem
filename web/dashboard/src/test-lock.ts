@@ -11,7 +11,14 @@
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { OperationUnsettled, type OperationOutcome } from '@/api/operations';
 import type { LockResult } from '@/api/signaling';
-import type { HostKey, LockCreateRequest, LockReport, LockTake, MachineSummary } from '@/api/types';
+import type {
+  HostKey,
+  LockCreateRequest,
+  LockReport,
+  LockShare,
+  LockTake,
+  MachineSummary,
+} from '@/api/types';
 import type { AskDeps } from '@/lock/ask';
 import { onceKey, openBox, reportMessage, sealBox } from '@/lock/box';
 import { extend, newLock, openChain, type Chain, type History } from '@/lock/chain';
@@ -172,13 +179,16 @@ export class LockedMachine {
   state: LockReport['state'] = 'off';
   chain: Chain | null = null;
   endorsement: Uint8Array | null = null;
-  sharesEnded: string[] = [];
+  /** Null: it cannot read them. */
+  shares: LockShare[] | null = [];
+  sharesCut = false;
   /** Added with a lock, whose chain it still waits for. */
   waits: { lockId: Uint8Array; head: Uint8Array } | null = null;
   /** lem unlock was run on it: it takes no lock again. */
   unlocked = false;
   /** A chain handed to it while it has no lock: nothing yet. */
-  private offered: Chain | null = null;
+  /** A lock it was handed and has not taken: in its memory only. */
+  offered: Chain | null = null;
   /** At most this many Changes in one report. */
   part = 8;
 
@@ -261,6 +271,11 @@ export class LockedMachine {
     this.unlocked = true;
   }
 
+  private told(): Pick<LockReport, 'shares' | 'shares_cut'> {
+    if (this.shares === null) return {};
+    return { shares: this.shares, ...(this.sharesCut ? { shares_cut: true as const } : {}) };
+  }
+
   report(from: number): LockReport {
     const key = encodeBase64Url(this.lockKey);
     if (this.state === 'joining' && this.chain === null && this.waits !== null)
@@ -270,7 +285,7 @@ export class LockedMachine {
         lock_id: encodeBase64Url(this.waits.lockId),
         head: encodeBase64Url(this.waits.head),
       };
-    if (this.chain === null || this.state === 'unreadable') return { state: this.state, key };
+    if (this.chain === null || this.state === 'unreadable') return { state: this.state, key, ...this.told() };
     const { state, heads, first, genesis, changes } = this.chain;
     // A First is number 1, so the Change after number n is the nth.
     const at = Math.max(from, 1) - 1;
@@ -286,7 +301,7 @@ export class LockedMachine {
       changes: next.map(encodeBase64Url),
       ...(last ? {} : { more: true as const }),
       ...(last && this.endorsement !== null ? { endorsement: encodeBase64Url(this.endorsement) } : {}),
-      ...(last && this.sharesEnded.length > 0 ? { shares_ended: this.sharesEnded } : {}),
+      ...(last ? this.told() : {}),
     };
   }
 
@@ -300,7 +315,7 @@ export class LockedMachine {
         const h = { first: decodeBase64Url(t.first), genesis: decodeBase64Url(t.genesis), changes };
         const id = this.waits?.lockId ?? decodeFirst(decodeSigned(h.first).statement).lockId;
         next = await openChain(id, h);
-      } else if (held === null) return this.waits === null ? 'refused' : 'gap';
+      } else if (held === null) return 'gap';
       else {
         const old = changes.filter((c) => held.changes.some((x) => same(x, c))).length;
         next = held;
@@ -314,7 +329,7 @@ export class LockedMachine {
       if (t.changes.length > 0 || t.first !== undefined)
         if (!next.heads.some((h) => same(h, decodeBase64Url(t.head)))) return 'refused';
       if (this.state === 'off' && this.chain === null) {
-        if (this.unlocked) return 'refused';
+        if (this.unlocked) return 'ended';
         this.offered = next;
         return undefined;
       }

@@ -278,9 +278,20 @@ export interface LockReport {
   genesis?: string;
   changes?: string[];
   more?: true;
-  refused?: 'fork' | 'gap' | 'refused' | 'endorsement' | 'unreadable' | 'unwritable';
+  refused?: 'fork' | 'gap' | 'refused' | 'ended' | 'endorsement' | 'unreadable' | 'unwritable';
   endorsement?: string;
-  shares_ended?: string[];
+  shares?: LockShare[];
+  shares_cut?: true;
+}
+
+export interface LockShare {
+  id: string;
+  resource: string;
+  grantee: string;
+  role: ShareRole;
+  not_after: number;
+  held?: 'listener_changed';
+  ended?: true;
 }
 
 // Changes and an endorsement for a machine.
