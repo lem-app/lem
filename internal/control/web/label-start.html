@@ -7,8 +7,8 @@
     An a-host serves this page for every path it is asked for, so a content
     frame that reaches the network before the label worker controls the
     origin gets this page too; app-frame.js starts only at /__bb/start. A
-    top-level load gets the control plane's refusal page instead, and the
-    script does nothing at top level either.
+    top-level load gets label-open.html or the control plane's refusal page
+    instead, and the script does nothing at top level either.
 
     Served with: Content-Security-Policy: script-src 'self'; frame-src 'self';
     frame-ancestors <dashboard origin>; Referrer-Policy: same-origin;

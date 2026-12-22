@@ -33,10 +33,22 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	off := a.gate.Off()
 	rh := protocol.RequestHash(raw)
 	var admit func(protocol.OpenedOperation) error
+	var given protocol.OperationRequest
 	if !off {
-		admit = func(o protocol.OpenedOperation) error { return a.gate.Operation(o, m.Lock) }
+		admit = func(o protocol.OpenedOperation) error {
+			if o.Grant != nil {
+				given = *o.Grant
+				return a.clearGrant(given)
+			}
+			return a.gate.Operation(o, m.Lock)
+		}
 	}
 	op, err := a.verifier.VerifyOperation(sl, []byte(m.Permit), raw, admit)
+	if errors.Is(err, errShareGiven) {
+		a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, Key: given.Key, State: string(resource.OpSucceeded),
+			Target: &wire.Ref{Kind: string(given.Target.Kind), ID: given.Target.ID}})
+		return
+	}
 	if isLocked(err) {
 		a.refuseLocked(m, err)
 		return
@@ -63,7 +75,9 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 		a.refuseClear(m, a.refusal(m, err))
 		return
 	}
-	grant := op.Document().Kind == protocol.ActShareGrant
+	share := op.Document().Kind == protocol.ActShareGrant
+	// With Lock off a share.grant is the control plane's, in the clear.
+	grant := share && off
 	// Two copies can pass the verifier at once; one of them runs.
 	if !grant && !a.replies.begin(rh) {
 		a.answerAgain(m, rh)
@@ -87,6 +101,10 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 		ctx = context.Background()
 	}
 	r := a.cfg.Resources.ApplyOperation(ctx, op, version)
+	if share && r.State == string(resource.OpSucceeded) && a.shared(op, sl.Binding.Epoch) != nil {
+		r.State, r.OpID, r.Target = string(resource.OpFailed), "", nil
+		r.Error = resource.Errorf(resource.ErrStateUnavailable, "the share was kept but lets nobody in until it is given again", "").Wire()
+	}
 	if grant {
 		a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, Key: r.Key, OpID: r.OpID, State: r.State,
 			Target: r.Target, Error: r.Error})

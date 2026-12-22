@@ -33,6 +33,7 @@ self.addEventListener('activate', (event) => event.waitUntil((async () => {
 })()));
 
 const START_PATH = '/__bb/start';
+const OPEN_PATH = '/__bb/open';
 
 // Without this, the dashboard's framed /__bb/clear would be an unattributed GET the app could
 // answer
@@ -62,15 +63,16 @@ function store(cacheName, key, body, options) {
 // The chain starts behind the load, and the load never overwrites an entry set while it ran. save
 // returns
 // the write for keepAlive(): an unawaited cache.put is dropped if the worker is terminated first.
-function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v } = {}) {
+function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v, max = Infinity } = {}) {
     const map = new Map();
     const ready = (async () => {
         try {
             const resp = await caches.match(key, { cacheName });
             if (!resp) return;
             const data = await resp.json();
-            if (!data || typeof data !== 'object') return;
-            for (const [k, v] of Object.entries(data)) {
+            // A wipe empties the map, and what was still being read must not fill it again.
+            if (wiped || !data || typeof data !== 'object') return;
+            for (const [k, v] of Object.entries(data).slice(0, max)) {
                 if (map.has(k)) continue;
                 const entry = revive(v);
                 if (entry !== undefined) map.set(k, entry);
@@ -145,7 +147,7 @@ self.addEventListener('message', async (event) => {
         return;
     }
     if (type === 'documents') {
-        noteDocuments(event.source?.id, event.data);
+        keepAlive(event, noteDocuments(event.source?.id, event.data));
         return;
     }
     if (type === 'alive') {
@@ -325,7 +327,7 @@ function jsonForScript(value) {
 }
 
 function storeCookies(setCookieHeaders) {
-    if (!setCookieHeaders) return Promise.resolve();
+    if (wiped || !setCookieHeaders) return Promise.resolve();
     const headers = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
 
     if (!cookieJar.has(JAR_KEY)) cookieJar.set(JAR_KEY, []);
@@ -384,11 +386,16 @@ self.addEventListener('fetch', (event) => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
 
-    // Top level: always the network's refusal page, never the app with this jar. Not fetch(req):
-    // Chromium
-    // re-fetches a navigation with Sec-Fetch-Dest: empty, which the control plane answers with the
-    // start page.
-    if (req.mode === 'navigate' && req.destination === 'document') return;
+    // Top level: never the app with this jar, but the control plane's own page for it, asked for at
+    // one path that names nothing of the app: the address would otherwise reach the host in the
+    // request line. That page moves on to the app's own tab, or is the refusal page.
+    if (req.mode === 'navigate' && req.destination === 'document' && !isReserved(url.pathname)) {
+        event.respondWith(req.method === 'GET' ? fetch(OPEN_PATH, { referrerPolicy: 'no-referrer' })
+            : new Response('Lem: this page can only be opened from its own app.',
+                { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8',
+                    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'" } }));
+        return;
+    }
 
     // Left to the browser: its fetch carries Sec-Fetch-Dest: iframe, which entry pages require; a
     // worker's
@@ -504,10 +511,24 @@ async function sweepSessionCookies(clientId) {
 }
 
 // The documents in each connection frame, by client ID, as the frame last said: each takes its ID
-// from the preamble, and the frame reads it there. In memory only, as every answer of the frame
-// names them again. A page can give itself another document's ID, but only a frame of this origin is
+// from the preamble, and the frame reads it there. A page can give itself another document's ID, but only a frame of this origin is
 // ever chosen, and an ID two frames name is nobody's.
-const documents = new Map();
+// Kept with the jar: the browser stops an idle worker, and one that started again would send a busy
+// tab's requests over the tab that answers. A worker stopped before a write lands forgets that one.
+// App script can write there too, which can only move this app's requests between this user's own
+// tabs. The number of the word is not kept, so whatever is read gives way to a frame's next word.
+const MAX_FRAMES = 100;
+const MAX_DOCUMENTS = 500;
+const MAX_ID = 100;
+const keptIds = (ids) => (Array.isArray(ids) && ids.length <= MAX_DOCUMENTS
+    && ids.every((id) => typeof id === 'string' && id.length <= MAX_ID) ? ids : undefined);
+const {
+    map: documents, ready: documentsReady, save: saveDocuments,
+} = persistedMap('bitbang-cookies', '/__bitbang__/documents', {
+    revive: (v) => keptIds(v) && { nth: undefined, ids: new Set(v) },
+    forSave: ({ ids }) => keptIds([...ids]),
+    max: MAX_FRAMES,
+});
 
 // Documents given an ID that no frame has named yet. The preamble has the frame name it before the
 // page's own script runs, but a preload can come sooner. After this long the request goes as one of
@@ -534,12 +555,17 @@ function noteDocuments(frameId, word) {
     const ids = word?.documents;
     if (typeof frameId !== 'string' || !Array.isArray(ids)) return;
     // An answer from before a page came would take that page's requests from its own tab.
-    if (word.nth < documents.get(frameId)?.nth) return;
-    documents.set(frameId, { nth: word.nth, ids: new Set(ids) });
+    // App script can still claim the highest number there is, and hold its frame's list until the
+    // worker starts again: that moves this app's own requests between this user's own tabs.
+    const nth = Number.isSafeInteger(word.nth) ? word.nth : undefined;
+    const last = documents.get(frameId);
+    if (nth < last?.nth) return;
+    documents.set(frameId, { nth, ids: new Set(ids) });
     for (const id of ids) {
         unclaimed.get(id)?.resolve();
         unclaimed.delete(id);
     }
+    if (last?.ids.size !== ids.length || !ids.every((id) => last.ids.has(id))) return saveDocuments();
 }
 
 function ownerOf(id, frames) {
@@ -554,7 +580,10 @@ async function pickConnection(clientId) {
     const frames = all.filter(c => {
         try { return new URL(c.url).pathname === START_PATH; } catch { return false; }
     });
-    for (const id of documents.keys()) if (!frames.some((c) => c.id === id)) documents.delete(id);
+    await documentsReady;
+    const gone = [...documents.keys()].filter((id) => !frames.some((c) => c.id === id));
+    for (const id of gone) documents.delete(id);
+    if (gone.length > 0) saveDocuments();
     if (frames.length === 0) return null;
     if (frames.length === 1) return frames[0];
     await claimed(clientId);
@@ -769,8 +798,8 @@ async function proxyToDevice(event, attributed) {
                 clearTimeout(timeout);
                 resolved = true;
                 // Only from an attributed response: an unattributed one must not plant cookies in
-                // this app's jar.
-                if (!config.noCookieJar && attributed) keepSetCookies(event, headers);
+                // this app's jar. None after a wipe: the page would be given them too.
+                if (!wiped && !config.noCookieJar && attributed) keepSetCookies(event, headers);
                 else dropSetCookies(headers);
 
                 const { external } = locationRule(headers, upstream);
