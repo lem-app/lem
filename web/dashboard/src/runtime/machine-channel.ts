@@ -45,6 +45,9 @@ export interface Asker<K extends MachineKind> {
 
 type AnyAsker = Asker<MachineKind>;
 
+// When a machine is to be looked at again: at a time, or once something subscribed to here changes.
+type Next = number | 'change';
+
 interface Carrier {
   readonly host: Pick<FrameHost, 'ask'>;
   readonly conn: Pick<ResourceConnection, 'snapshot' | 'subscribe' | 'close' | 'start'>;
@@ -229,7 +232,10 @@ export class MachineChannels {
     if (c === null) return;
     c.off();
     for (const kind of line.askers.keys()) c.host.ask(kind, null);
-    if (c.terminal !== null) c.conn.close(why);
+    if (c.terminal === null) return;
+    c.conn.close(why);
+    // A machine already looked at in this round may be waiting for the place this frees.
+    this.again = true;
   }
 
   private is(line: Line, state: ChannelState): void {
@@ -247,20 +253,22 @@ export class MachineChannels {
       return;
     }
     this.settling = true;
-    // Read once a round: with a second look, a time that came in between would get neither a
-    // connection nor a timer.
     let now: number;
+    let next: Next[];
     try {
       do {
         now = Date.now();
         this.again = false;
         this.watchPanes();
-        for (const line of [...this.lines.values()]) this.settleLine(line, now);
+        next = [...this.lines.values()].map((line) => this.settleLine(line, now));
       } while (this.again && !this.over);
     } finally {
       this.settling = false;
     }
-    this.wake(now);
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    const at = Math.min(...next.filter((n) => n !== 'change'));
+    if (at < Infinity && !this.over) this.timer = setTimeout(() => this.settle(), at - now);
   }
 
   // Every pane's connection, so that one that opens or ends is seen at once.
@@ -281,16 +289,16 @@ export class MachineChannels {
         );
   }
 
-  private settleLine(line: Line, now: number): void {
+  private settleLine(line: Line, now: number): Next {
     if (line.askers.size === 0) {
       this.drop(line);
       if (!line.making) this.lines.delete(line.machineId);
-      return;
+      return 'change';
     }
     if (this.asleep) {
       this.drop(line);
       this.is(line, 'waiting');
-      return;
+      return 'change';
     }
     const panes = this.panesOf(line);
     const open = panes.filter((t) => t.conn.snapshot.status === 'open');
@@ -303,16 +311,18 @@ export class MachineChannels {
       line.retryMs = RETRY_MS;
       line.failed = false;
       this.is(line, 'open');
-      return;
+      return 'change';
     }
     if (line.carrier !== null && line.carrier.terminal === null) this.drop(line);
     if (this.paneNeedsRelay()) {
       this.drop(line);
       this.is(line, 'waiting');
-      return;
+      return 'change';
     }
-    if (line.carrier !== null) this.settleOwn(line, line.carrier, panes.length > 0);
-    else this.is(line, this.make(line, panes.length > 0, now));
+    if (line.carrier !== null) return this.settleOwn(line, line.carrier, panes.length > 0);
+    const [state, next] = this.make(line, panes.length > 0, now);
+    this.is(line, state);
+    return next;
   }
 
   // The user's own terminals of that machine, open here or on their way to it: a guest's pane and an
@@ -337,7 +347,7 @@ export class MachineChannels {
     });
   }
 
-  private settleOwn(line: Line, c: Carrier, paneComing: boolean): void {
+  private settleOwn(line: Line, c: Carrier, paneComing: boolean): Next {
     const { status, lock } = c.conn.snapshot;
     if (status === 'open') {
       if (c.openAt === null) {
@@ -346,7 +356,7 @@ export class MachineChannels {
       }
       line.failed = false;
       this.is(line, 'open');
-      return;
+      return 'change';
     }
     if (c.openAt !== null && Date.now() - c.openAt >= GOOD_MS) line.retryMs = RETRY_MS;
     if (WAITS.has(status)) {
@@ -354,7 +364,7 @@ export class MachineChannels {
       if (c.openAt !== null) for (const kind of line.askers.keys()) c.host.ask(kind, null);
       c.openAt = null;
       this.is(line, line.failed && !paneComing ? 'failed' : 'waiting');
-      return;
+      return 'change';
     }
     if (NEVER_AGAIN.has(status)) this.never.add(line.machineId);
     if (lock !== undefined && !PASSING.has(lock)) this.hold(line.machineId, lock, c);
@@ -363,6 +373,7 @@ export class MachineChannels {
     line.failed = true;
     this.drop(line);
     this.is(line, 'failed');
+    return line.retryAt;
   }
 
   private hold(machineId: string, was: Stop, c: Carrier): void {
@@ -380,23 +391,25 @@ export class MachineChannels {
     this.held.set(machineId, off ?? (() => undefined));
   }
 
-  private make(line: Line, paneComing: boolean, now: number): ChannelState {
+  private make(line: Line, paneComing: boolean, now: number): [ChannelState, Next] {
     const machine = this.d.inventory.getSnapshot().active.find((m) => m.machine_id === line.machineId);
     if (machine?.online !== true) {
       // Back again, it is asked at once: what failed was the machine that went away.
       line.retryAt = 0;
       line.retryMs = RETRY_MS;
       line.failed = false;
-      return 'waiting';
+      return ['waiting', 'change'];
     }
-    if (paneComing) return 'waiting';
-    if (this.never.has(line.machineId) || this.held.has(line.machineId)) return 'failed';
+    if (paneComing) return ['waiting', 'change'];
+    if (this.never.has(line.machineId) || this.held.has(line.machineId)) return ['failed', 'change'];
     const notYet = line.failed ? 'failed' : 'waiting';
-    if (line.making || now < this.startAt || now < line.retryAt) return notYet;
-    const terminal = this.terminalOf(line);
-    if (terminal === undefined) return 'waiting';
+    if (line.making) return [notYet, 'change'];
+    const from = Math.max(this.startAt, line.retryAt);
+    if (now < from) return [notYet, from];
+    const terminal = this.terminalOf(line, now);
+    if (typeof terminal !== 'object') return ['waiting', terminal];
     const used = [...this.lines.values()].filter((l) => l.making || (l.carrier?.terminal ?? null) !== null);
-    if (used.length >= MOST) return 'limit';
+    if (used.length >= MOST) return ['limit', 'change'];
     line.making = true;
     this.d.workspace
       .machineConnection(line.machineId, terminal, () => !this.asleep && !this.over)
@@ -414,28 +427,18 @@ export class MachineChannels {
         }
         this.settle();
       });
-    return notYet;
+    return [notYet, 'change'];
   }
 
-  private terminalOf(line: Line): TerminalItem | undefined {
-    for (const [id, at] of line.ended) if (Date.now() - at >= ENDED_MS) line.ended.delete(id);
-    return this.d.inventory
-      .getSnapshot()
-      .terminals.find(
-        ({ machine, item }) =>
-          machine.machine_id === line.machineId && item.state === 'running' && !line.ended.has(item.ref.id),
-      )?.item;
-  }
-
-  // For what only time changes: the start, and each machine's next try.
-  private wake(now: number): void {
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = null;
-    if (this.over || this.asleep) return;
-    const at = [...this.lines.values()]
-      .filter((l) => l.askers.size > 0 && l.carrier === null && !l.making)
-      .map((l) => Math.max(l.retryAt, this.startAt))
-      .filter((t) => t > now);
-    if (at.length > 0) this.timer = setTimeout(() => this.settle(), Math.min(...at) - now);
+  // One to make a connection through, else when there may be one.
+  private terminalOf(line: Line, now: number): TerminalItem | Next {
+    let next: Next = 'change';
+    for (const { machine, item } of this.d.inventory.getSnapshot().terminals) {
+      if (machine.machine_id !== line.machineId || item.state !== 'running') continue;
+      const free = (line.ended.get(item.ref.id) ?? -Infinity) + ENDED_MS;
+      if (free <= now) return item;
+      next = next === 'change' ? free : Math.min(next, free);
+    }
+    return next;
   }
 }
