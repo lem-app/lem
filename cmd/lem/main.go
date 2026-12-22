@@ -76,10 +76,6 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		if len(args) == 2 && args[1] == "run" {
 			return engineRun(stderr)
 		}
-	case legacyCommand:
-		if len(args) == 2 && args[1] == "run" {
-			return legacyEngineRun(stderr)
-		}
 	case holderCommand:
 		// Under launchd the holder's output goes nowhere unless it opens a file for it, as the
 		// engine does. The variable that names the file is the holder's alone: it is taken

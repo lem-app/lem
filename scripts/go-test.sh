@@ -13,7 +13,8 @@
 # take their /24s from (lem_pick_subnet, 172.30.30 to 172.30.229).
 #
 # A run is bounded, so that several at once cannot take the machine: at most
-# LEM_GO_TEST_CPUS CPUs (16, or every core where there are fewer) and
+# LEM_GO_TEST_CPUS CPUs (16, or every core where there are fewer; down to 4
+# of them while other suites have the machine) and
 # LEM_GO_TEST_MEMORY of memory (32g, a whole number with b, k, m or g; 0 is
 # no limit). GOMAXPROCS is the CPU bound, and what follows GOMAXPROCS follows
 # it: how many packages the go command builds and tests at once, t.Parallel,
@@ -59,8 +60,13 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args passed "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 
 # The run uses the image by the ID just built: a build elsewhere moving the tag
 # cannot change what runs.
@@ -192,6 +198,9 @@ read -r cores ram quota < <(docker info --format '{{.NCPU}} {{.MemTotal}} {{.CPU
 case "${cores:-}" in '' | 0 | *[!0-9]*) cores="$(nproc)" ;; esac
 case "${ram:-}" in '' | *[!0-9]*) ram=0 ;; esac
 [ "$CPUS" -le "$cores" ] || CPUS="$cores"
+# Its cores (lib/cores.sh), fewer than asked for where others have the most.
+lem_cores_take go-test "$CPUS"
+CPUS="$LEM_CORES_GOT"
 # GOMAXPROCS is what the darwin links below, the tests' harness limits and a
 # fuzz run's workers read. A daemon that cannot hold a container to a share
 # of the CPUs (no cpu controller: some rootless ones) refuses --cpus, so
@@ -283,16 +292,16 @@ create_network() {
 NETWORK_MADE=0
 FORMATTED=
 cleanup() {
+  trap '' INT TERM HUP
   [ -z "$FORMATTED" ] || rm -f "$FORMATTED"
   if [ "$NETWORK_MADE" = 1 ]; then
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-    docker network rm "$NETWORK" >/dev/null 2>&1 || true
+    lem_clean "$CONTAINER" -- "$NETWORK"
   fi
   lem_checkout_footprint
   [ -z "$CACHE_VOLUME" ] || echo "==> the inner loop's Go build cache: volume $CACHE_VOLUME; remove it with: docker volume rm $CACHE_VOLUME"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 sweep_networks
 # Here, not in create_network, which keeps what docker says to itself.

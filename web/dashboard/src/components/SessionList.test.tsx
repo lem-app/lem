@@ -174,6 +174,8 @@ describe('a machine that has no list', () => {
       [aMachine('old'), { state: 'old', needs: 'v0.3.0' }],
       [aMachine('x'), { state: 'asking' }],
       [aMachine('y'), { state: 'unavailable', why: 'failed' }],
+      [aMachine('studio'), { state: 'unavailable', why: 'locked' }],
+      [aMachine('nas'), { state: 'unavailable', why: 'locked' }],
     ]);
     expect(
       within(await notes())
@@ -185,6 +187,7 @@ describe('a machine that has no list', () => {
       'old needs Lem Engine v0.3.0 or newer to list sessions.',
       'Connecting to x…',
       'Could not connect to y.',
+      'studio and nas are locked. Use your passkey to see their sessions.',
     ]);
     expect(within(await notes()).queryByRole('button')).toBeNull();
   });
@@ -193,6 +196,7 @@ describe('a machine that has no list', () => {
     [{ state: 'offline' }, 'alpha is offline.'],
     [{ state: 'old', needs: 'v0.3.0' }, 'alpha needs Lem Engine v0.3.0 or newer to list sessions.'],
     [{ state: 'unavailable', why: 'refused' }, 'alpha does not list sessions.'],
+    [{ state: 'unavailable', why: 'locked' }, 'alpha is locked. Use your passkey to see its sessions.'],
     [{ state: 'unavailable', why: 'limit' }, 'Too many machines at once to list alpha.'],
   ] as [MachineSessions, string][])('%o is never "no sessions"', async (is, text) => {
     show(<HomePage />, [[ALPHA, is]]);

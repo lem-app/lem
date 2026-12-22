@@ -11,6 +11,7 @@
 !e2e/tests/lib/retry-reporter.ts
 !e2e/tests/specs/
 !e2e/tests/lib/
+!e2e/config/*.json
 !e2e/**/*.go
 !e2e/installer/cases.sh
 !web/dashboard/scripts/check-rules.mjs

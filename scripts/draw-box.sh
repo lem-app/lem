@@ -20,6 +20,9 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args passed "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
@@ -37,13 +40,14 @@ lem_after_build
 NAME="lem-draw-box-$LEM_CHECKOUT_ID-$$"
 cleanup() {
   local rc=$?
+  trap '' INT TERM HUP
   mkdir -p "$OUT"
-  docker cp "$NAME:/out/." "$OUT/" >/dev/null 2>&1 || true
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  lem_ended 60 cp "$NAME:/out/." "$OUT/" >/dev/null 2>&1 || true
+  lem_clean_alone "$NAME"
   exit "$rc"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 if [ "$#" -eq 0 ]; then
   cmd=(sh -c 'node run.mjs unit && node run.mjs cells && node run.mjs test')

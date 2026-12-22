@@ -43,7 +43,7 @@ import {
   type Tile,
   type Zone,
 } from '@/runtime/layout/tile';
-import { WorkspaceFull, accessEnded, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
+import { WorkspaceFull, frameAway, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
 import { useCardPane } from './conn';
 import { FrameSlot, PaneState, giveTab, type BesideAction } from './Panes';
 import { useViewKey } from './tiling/view-key';
@@ -255,7 +255,7 @@ export function Tiling({
     if (paneMode === null) return null;
     const t = chosen === '' ? null : (slots.find((x) => x.id === chosen) ?? undefined);
     return {
-      text: paneStatus(t, t != null && t.idle === null && !accessEnded(t)),
+      text: paneStatus(t, t != null && t.idle === null && !frameAway(t)),
       name: paneName(t),
       guest: t != null && t.guest !== undefined,
       level: paneMode.entry === 'd' ? ('full' as const) : ('limited' as const),
@@ -294,16 +294,20 @@ export function Tiling({
       return `${t.key}:${f.x},${f.y},${f.w},${f.h}`;
     })
     .join('|');
+  // In full screen there is no header: the one that comes back after it is under the pointer anew.
+  const rowHeight = full !== null ? 0 : headDefault;
   // Heights left out: the on-screen keyboard changes them without moving a header, and must not
   // close an open menu.
   const headsAt = shownTiles
     .filter((t) => t.key !== '')
-    .map((t) => {
-      const f = frameRect(t);
-      return `${t.key}:${f.x},${f.y},${f.w}`;
-    })
+    .map((t) => `${t.key}:${t.rect.x},${t.rect.y},${t.rect.w},${rowHeight}`)
+    .join('|');
+  const panesAt = shownTiles
+    .filter((t) => t.key !== '')
+    .map((t) => `${t.key}:${t.rect.x},${t.rect.y},${t.rect.w},${t.rect.h},${rowHeight}`)
     .join('|');
   const [settling, setSettling] = useState(false);
+  const [panesMoved, setPanesMoved] = useState(false);
   const changed = useRef(0);
   const before = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -314,13 +318,21 @@ export function Tiling({
     changed.current = performance.now();
     setSettling(true);
   }, [sig]);
+  const panesBefore = useRef(panesAt);
+  useLayoutEffect(() => {
+    if (panesBefore.current === panesAt) return;
+    panesBefore.current = panesAt;
+    setPanesMoved(true);
+  }, [panesAt]);
   useEffect(() => {
     if (!settling) return;
     let timer = 0;
     const check = () => {
       const quiet = performance.now() - Math.max(changed.current, presses.ended.current);
-      if (!presses.down.current && quiet >= SETTLE_MS) setSettling(false);
-      else timer = window.setTimeout(check, presses.down.current ? 50 : SETTLE_MS - quiet);
+      if (!presses.down.current && quiet >= SETTLE_MS) {
+        setSettling(false);
+        setPanesMoved(false);
+      } else timer = window.setTimeout(check, presses.down.current ? 50 : SETTLE_MS - quiet);
     };
     timer = window.setTimeout(check, SETTLE_MS);
     return () => window.clearTimeout(timer);
@@ -336,8 +348,9 @@ export function Tiling({
   const coverUp = dragNow === 'move';
   const slotsOff = dragNow !== null || settling;
   // Headers too through the settle: a press on one gives its pane the keys, and one a change moved
-  // under the pointer is not meant.
-  const headOff = settling;
+  // under the pointer is not meant. A line come or gone under a header's row moves only the frame:
+  // the row's own controls are where they were.
+  const headOff = settling && panesMoved;
 
   const gesture = useRef<(() => void) | null>(null);
   useEffect(() => () => gesture.current?.(), []);
@@ -368,7 +381,7 @@ export function Tiling({
     const back = mayGiveBack({
       had: had.tab,
       shown: workspace.shownPanes(),
-      ended: accessEnded(tab),
+      ended: frameAway(tab),
       markThen: had.mark,
       markNow: workspace.autoMark,
     });
@@ -622,6 +635,7 @@ export function Tiling({
                 width={t.rect.w}
                 frameWidth={frameRect(t).w - (edge ? 0 : 2)}
                 inert={headOff}
+                lineInert={settling}
                 exitFocus={
                   topRight !== null && topRight.key === t.key ? () => setPrefs({ focus: false }) : null
                 }

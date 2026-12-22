@@ -24,7 +24,7 @@ const MaxManifest = 16 << 10
 var (
 	ErrManifest        = errors.New("release: the release manifest is malformed")
 	ErrManifestVersion = errors.New("release: this release uses a newer manifest format than this lem can read; install it by hand as its release notes say")
-	ErrManifestOld     = errors.New("release: this release predates v0.1.4 (lem-release v1); this lem installs v0.1.4 and later only")
+	ErrManifestOld     = errors.New("release: this release is from before v0.1.4 (lem-release v1); this lem neither installs one nor updates a machine from one")
 	// A v2 release keeps its terminals in tmux, or ships its unit; this lem places no tmux unit. Read back from
 	// a version directory, a v2 manifest still parses: that version is a rollback target.
 	ErrManifestTmux = errors.New("release: this release is from before Lem's terminals left tmux (lem-release v2); this lem installs only releases without it")
@@ -82,7 +82,9 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	lines := strings.Split(string(b[:len(b)-1]), "\n")
 	if m := headerRE.FindStringSubmatch(lines[0]); m == nil {
 		return nil, manifestErr(1, "not a lem-release header")
-	} else if m[1] != "1" && m[1] != "2" && m[1] != "3" {
+	} else if m[1] == "1" {
+		return nil, ErrManifestOld
+	} else if m[1] != "2" && m[1] != "3" {
 		return nil, fmt.Errorf("%w (lem-release v%s)", ErrManifestVersion, m[1])
 	}
 	if len(lines) < 5 {

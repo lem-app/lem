@@ -19,7 +19,7 @@
 #                                # runtime specs the change reaches
 #
 # Ctrl-C stops each check's whole process group so every harness's own
-# teardown runs. Check `df -h /` first: the suites' images need room.
+# teardown runs.
 
 set -uo pipefail
 
@@ -27,13 +27,15 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 
 # e2e.yml's control-plane set for each tier. Chromium in CI's own six shards:
 # a shard's specs sign in as one user and share its budget of relay
 # credentials (90 in ten minutes), which half the suite on one topology
 # overruns. The other lanes in fewer shards than CI's.
 E2E_CP_LANES_FAST="chromium:1/6 chromium:2/6 chromium:3/6 chromium:4/6 chromium:5/6 chromium:6/6"
-E2E_CP_LANES_QUEUE="$E2E_CP_LANES_FAST probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut"
+E2E_CP_LANES_QUEUE="$E2E_CP_LANES_FAST probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut lock:1/2 lock:2/2"
 
 run_check() {
   # The harness tests' seam, honoured only inside their container.
@@ -46,7 +48,7 @@ run_check() {
       local id
       id="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
         -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)" &&
-        docker run --rm --network none "$id"
+        lem_dashboard_run "$id"
       ;;
     go)
       LEM_GO_TEST_RACE=0 scripts/go-test.sh &&
@@ -58,7 +60,10 @@ run_check() {
     # runtime and burn_in build the same images, e2e and e2e_cp too: each
     # pair shares one build (the record file), or each would move the tags
     # under the other.
-    runtime) RT_IMAGES_FILE="$LOGS/rt.images" RT_PROJECT=chromium RT_SPLIT="${GATE_RT_SPLIT:-$(lem_runners)}" RT_OUT="$LOGS/runtime-out" scripts/runtime-e2e.sh --fully-parallel ;;
+    runtime)
+      # So that it knows when they cannot be counted.
+      lem_cores_on || true
+      RT_IMAGES_FILE="$LOGS/rt.images" RT_PROJECT=chromium RT_SPLIT="${GATE_RT_SPLIT:-$(lem_runners)}" RT_OUT="$LOGS/runtime-out" scripts/runtime-e2e.sh --fully-parallel ;;
     e2e) E2E_IMAGES_FILE="$LOGS/e2e.images" E2E_LANES=smoke E2E_OUT="$LOGS/e2e-out" scripts/e2e.sh ;;
     e2e_cp)
       local lanes="$E2E_CP_LANES_FAST"
@@ -112,6 +117,23 @@ lib_users() {
     sed 's#.*/##; s#\.spec\.ts$##'
 }
 
+# What the change touches of what an independent review reads before it merges
+# (ci-paths.sh: its reviewed areas, and CI's own files), from paths on stdin.
+# REVIEW_TOO is read as well, though its changes need no more suites: the
+# dashboard's half of Lock, and of the wire format.
+REVIEW_TOO='^web/dashboard/src/(lock/|api/wire[.]ts$)'
+review_note() {
+  local list
+  list="$(mktemp)"
+  cat >"$list"
+  scripts/ci-paths.sh --classify "$list" | awk -v too="$REVIEW_TOO" '
+    { class = $1; sub(/^[a-z]+ /, "") }
+    class != "reviewed" && class != "ci" && $0 !~ too { next }
+    ++n <= 3 { s = s (n > 1 ? ", " : "") $0 }
+    END { if (n) print "==> an independent review reads this change before it merges: " s (n > 3 ? " and " n - 3 " more" : "") }'
+  rm -f "$list"
+}
+
 quick_plan() {
   local p m g s hit
   local -a globs
@@ -163,6 +185,7 @@ if [ "${1:-}" = --quick ]; then
     base="$(git merge-base origin/main HEAD)" || exit 1
     files="$(git diff --name-only --no-renames "$base" && git ls-files --others --exclude-standard)" || exit 1
   fi
+  review_note <<<"$files"
   qp="$(sort -u <<<"$files" | quick_plan)"
   GATE_QUICK_DEV="$(sed -n 's/^dev //p' <<<"$qp")"
   if grep -q '^all ' <<<"$qp"; then
@@ -225,6 +248,11 @@ else
   echo "==> gate ($tier tier): always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')"
   grep -E '^(runtime_full|e2e_full|go_full|bundle|installer|macos|macos_installer)=true$' <<<"$plan" |
     sed 's/=true$//; s/^/==> also in the merge queue, in the gate: /'
+  if [ "${#paths[@]}" -gt 0 ]; then
+    review_note <"${paths[1]}"
+  elif [ "$all" = 0 ]; then
+    { git diff --name-only --no-renames "$(git merge-base origin/main HEAD)" && git ls-files --others --exclude-standard; } | review_note
+  fi
   [ "$dry" = 1 ] && exit 0
 fi
 

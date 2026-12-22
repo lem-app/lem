@@ -1,0 +1,48 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# What the person at a machine does about its lock, run in the engine's
+# container by scripts/e2e.sh when a spec asks. What lem said goes to
+# /logs/<M>-lock.txt, its exit status in the last line, for the spec to judge:
+# this script fails only when it could not ask.
+#
+#   lock-cli.sh lock-status   lem lock status
+#   lock-cli.sh unlock        lem unlock, on a terminal, its question answered yes
+#   lock-cli.sh damage-lock   a lock file that cannot be read, as a failing disk
+#                             leaves it
+set -euo pipefail
+: "${MACHINE:?}" "${XDG_STATE_HOME:?}"
+out=/logs/${MACHINE}-lock.txt
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+said="$work/said"
+rc=0
+
+case "${1:-}" in
+  lock-status) lem lock status >"$said" 2>&1 </dev/null || rc=$? ;;
+  unlock)
+    # lem unlock asks only on a terminal, which script gives it, and drops
+    # whatever was typed before its question: the answer waits for that.
+    mkfifo "$work/in"
+    exec 3<>"$work/in"
+    script -qfec "lem unlock" "$said" <"$work/in" >/dev/null &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null && ! grep -qF '[y/N]' "$said" 2>/dev/null; do sleep 0.1; done
+    printf 'y\n' >&3
+    wait "$pid" || rc=$?
+    exec 3>&-
+    ;;
+  damage-lock)
+    # Renamed into place, as the engine writes it: it looks for a new file.
+    (umask 077 && echo 'not a lock' >"$XDG_STATE_HOME/lem/lock.json.damaged")
+    mv "$XDG_STATE_HOME/lem/lock.json.damaged" "$XDG_STATE_HOME/lem/lock.json"
+    echo "lock.json damaged" >"$said"
+    ;;
+  *)
+    echo "lock-cli.sh: lock-status, unlock or damage-lock" >&2
+    exit 2
+    ;;
+esac
+{ tr -d '\r' <"$said"; echo "exit $rc"; } >"$out.tmp"
+mv "$out.tmp" "$out"

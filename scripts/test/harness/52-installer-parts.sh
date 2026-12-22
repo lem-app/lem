@@ -29,11 +29,11 @@ ip_plant() { # NAME SED FILE-OF(test|cases)
   if [ "$3" = test ]; then t=/tmp/ip.sh; else c=/tmp/ip.sh; fi
   check "installer parts guard: $1 fails" eval '! ip_ok "$t" "$c"'
 }
-ip_plant "a section dropped" 's/"legacy tmuxera rc prod"/"legacy tmuxera rc"/' test
-ip_plant "a section run twice" 's/"legacy tmuxera rc prod"/"legacy tmuxera rc prod lifecycle"/' test
+ip_plant "a section dropped" 's/"tmuxera rc prod"/"tmuxera rc"/' test
+ip_plant "a section run twice" 's/"tmuxera rc prod"/"tmuxera rc prod lifecycle"/' test
 ip_plant "a part never started" 's/parts=(lifecycle upgrades)$/parts=(lifecycle)/' test
 ip_plant "the bootstrap phase gone from the whole run" 's/^phases=(bootstrap lifecycle)$/phases=(lifecycle)/' test
-ip_plant "a new section no container runs" 's/^    legacy) .*/&\n    fresh) case_fresh ;;/' cases
+ip_plant "a new section no container runs" 's/^    tmuxera) .*/&\n    fresh) case_fresh ;;/' cases
 ip_all() { [ "$(sed -nE 's/^\[ "\$\{#distros\[@\]\}" -gt 0 \] \|\| distros=\((.*)\)$/\1/p' "$1" | tr ' ' '\n' | sort)" = "$(sed -n '/^declare -A BASES=($/,/^)$/p' "$1" | sed -nE 's/^  \[([a-z0-9]+)\]=.*/\1/p' | sort)" ]; }
 check "installer parts: with none named, the script runs every distribution it knows" ip_all scripts/installer-test.sh
 sed 's/ || distros=(debian12 ubuntu2204 alma9)$/ || distros=(debian12 alma9)/' scripts/installer-test.sh >/tmp/ip.sh

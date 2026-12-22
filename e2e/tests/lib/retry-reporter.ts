@@ -4,16 +4,24 @@
 // A retry only tells a flake from a steady failure: a test that passed only
 // on its retry still fails the run, unless LEM_RETRIED_PASS is `report` (the
 // merge queue and main, where a flake would stall everyone behind it).
-// results/retried.json has the rows of scripts/flake-report.sh's --json.
+// results/retried.json has the rows of scripts/flake-report.sh's --json, with
+// what the first attempt failed with. Its trace, screenshots and page are kept
+// in results/retried/<n>: a run that passes keeps nothing else, and a flake
+// seen once cannot be explained later from its name.
 // Kept identical in e2e/tests/lib and web/tests-runtime/tests/lib.
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
 
 const DIR = fileURLToPath(new URL('../results', import.meta.url));
 const OUT = fileURLToPath(new URL('../results/retried.txt', import.meta.url));
 const ROWS = fileURLToPath(new URL('../results/retried.json', import.meta.url));
+const KEPT = fileURLToPath(new URL('../results/retried', import.meta.url));
+
+const MAX_ERROR = 4000;
+const MAX_FILE = 50 * 1024 * 1024;
 
 // Any other value, unset or empty included, is the strict rule.
 const REPORT_ONLY = process.env.LEM_RETRIED_PASS === 'report';
@@ -25,6 +33,14 @@ interface Row {
   passed_on_retry: number;
   failed: number;
   failures: number;
+  first_error: string;
+  kept: string[];
+}
+
+interface First {
+  line: string;
+  error: string;
+  files: string[];
 }
 
 function keyOf(test: TestCase): string {
@@ -32,15 +48,37 @@ function keyOf(test: TestCase): string {
   return test.titlePath().slice(1).join(' › ');
 }
 
-function firstLine(result: TestResult): string {
+function firstOf(result: TestResult): First {
   const messages = result.errors.map((e) => e.message ?? e.value ?? '').join('\n');
-  // The line goes to a text file and the job summary, so no ANSI colours.
-  const plain = messages.replace(/\u001b\[[0-9;]*m/g, '');
-  return (plain.split('\n').find((l) => l.trim() !== '') ?? result.status).trim().slice(0, 300);
+  // It goes to text files and the job summary, so no ANSI colours.
+  const plain = messages.replace(/\u001b\[[0-9;]*m/g, '').trim();
+  return {
+    line: (plain.split('\n')[0] || result.status).trim().slice(0, 300),
+    error: (plain || result.status).slice(0, MAX_ERROR),
+    files: result.attachments.flatMap((a) => (a.path === undefined ? [] : [a.path])),
+  };
+}
+
+// The names of the files kept. One that cannot be is said and does not fail the run: the record
+// names the test without it.
+function keep(files: string[], n: number): string[] {
+  const dir = join(KEPT, String(n));
+  const kept: string[] = [];
+  for (const f of files) {
+    try {
+      if (statSync(f).size > MAX_FILE) throw new Error(`over ${MAX_FILE} bytes`);
+      mkdirSync(dir, { recursive: true });
+      copyFileSync(f, join(dir, basename(f)));
+      kept.push(`retried/${n}/${basename(f)}`);
+    } catch (e) {
+      process.stdout.write(`retry-reporter: not kept: ${f}: ${String(e)}\n`);
+    }
+  }
+  return kept;
 }
 
 export default class RetryReporter implements Reporter {
-  private readonly firstFailure = new Map<string, string>();
+  private readonly firstFailure = new Map<string, First>();
   private readonly retried: string[] = [];
   private readonly rows: Row[] = [];
 
@@ -51,14 +89,24 @@ export default class RetryReporter implements Reporter {
   onTestEnd(test: TestCase, result: TestResult): void {
     if (result.status === test.expectedStatus || result.status === 'skipped' || result.status === 'interrupted') {
       if (result.status === 'passed' && result.retry > 0) {
-        this.retried.push(`${keyOf(test)} (attempt 1: ${this.firstFailure.get(test.id) ?? 'failed'})`);
+        const first = this.firstFailure.get(test.id) ?? { line: 'failed', error: 'failed', files: [] };
+        this.retried.push(`${keyOf(test)} (attempt 1: ${first.line})`);
         // As flake-report.sh names a test: the file, its describes, its title.
         const [, engine = '', ...rest] = test.titlePath();
-        this.rows.push({ test: rest.join(' › '), engine, runs: 1, passed_on_retry: 1, failed: 0, failures: 1 });
+        this.rows.push({
+          test: rest.join(' › '),
+          engine,
+          runs: 1,
+          passed_on_retry: 1,
+          failed: 0,
+          failures: 1,
+          first_error: first.error,
+          kept: keep(first.files, this.rows.length + 1),
+        });
       }
       return;
     }
-    if (!this.firstFailure.has(test.id)) this.firstFailure.set(test.id, firstLine(result));
+    if (!this.firstFailure.has(test.id)) this.firstFailure.set(test.id, firstOf(result));
   }
 
   async onEnd(): Promise<{ status?: FullResult['status'] } | undefined> {

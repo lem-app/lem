@@ -38,6 +38,8 @@ import { DEBOUNCE_MS, REFOCUS_MS, WorkspaceSync, type SyncedDoc } from './worksp
 
 vi.mock('./connection', () => ({
   ResourceConnection: class {
+    snapshot = {};
+    subscribe = () => () => {};
     close = vi.fn();
   },
 }));
