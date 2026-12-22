@@ -216,7 +216,7 @@ function door(m: MachineName) {
     refused: () =>
       expect
         .poll(since, { timeout: 60_000, message: `machine ${m} refused the browser` })
-        .toMatch(/answer refused: lock: |operation \S+: refused: /),
+        .toMatch(/answer refused: lock: |secret request \S+: refused: lock: |operation \S+: refused: lock: /),
     letNobodyIn: () => expect(since(), `machine ${m} let a browser in`).not.toMatch(/admission: .*: admitted$/m),
   };
 }
