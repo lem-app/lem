@@ -157,10 +157,10 @@ test("an app's cookies, at any path, are never the browser's own", async ({ page
     document.cookie = 'deep=1; path=/deep';
     document.cookie = 'root=1; path=/; max-age=3600';
   });
-  for (const name of ['sid', 'pref', 'deep', 'root']) await expect.poll(read).toContain(`"${name}"`);
   // A page that starts with cookies in the jar is given them another way.
   await app.evaluate(() => location.reload());
   await expect.poll(() => app.evaluate(() => document.cookie).catch(() => '')).toContain('root=1');
   const host = new URL(await originOf(RES.a1)).hostname;
   expect((await context.cookies()).filter((c) => host.endsWith(c.domain.replace(/^\./, ''))).map((c) => `${c.name} ${c.path}`)).toEqual([]);
+  for (const name of ['sid', 'pref', 'deep', 'root']) await expect.poll(read).toContain(`"${name}"`);
 });

@@ -241,14 +241,17 @@ for (const next of ['starting', 'installing'] as const) {
     await signIn(page);
     await open(page, RES.a1);
     const app = await contentFrame(page, RES.a1);
-    const hook = `sw-next-${next}`;
-    await setGlobalHooks([hook]);
+    await setGlobalHooks([`sw-next-${next}`]);
     try {
       await app.evaluate(async (n) => {
         const reg = await navigator.serviceWorker.getRegistration('/');
         const starting = new Promise((resolve) => (new BroadcastChannel('rt-next').onmessage = resolve));
         const installing = new Promise((resolve) => reg?.addEventListener('updatefound', resolve));
-        void reg?.update().catch(() => {});
+        // The browser looks for a new version itself when a page of the origin loads. An update that
+        // a page asked for would not do: WebKit never ends it once that page is gone.
+        const f = document.createElement('iframe');
+        f.src = '/another-page';
+        document.body.append(f);
         await (n === 'starting' ? starting : installing);
       }, next);
       const logouts = (await cpState()).logouts.length;
