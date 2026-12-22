@@ -329,6 +329,8 @@ describe('The connection for what a machine itself is asked, under Lock', () => 
     );
     const made = await ws.machineConnection(base.machine_id, terminal, () => true);
     const given = (made?.conn as unknown as { d: { lock?: ConnectionLock } }).d.lock;
+    // What a stopped one waits by.
+    expect(made?.lock).toBe(given);
     return connected(base, given === undefined ? {} : { lock: given });
   };
 

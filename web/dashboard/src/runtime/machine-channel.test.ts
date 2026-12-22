@@ -252,6 +252,18 @@ describe('MachineChannels', () => {
     },
   );
 
+  it('goes back to a machine Lock stopped it for once a pane of it has opened', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    await later(START_MS);
+    x.made[0]?.set('failed', { lock: 'clock' });
+    x.setPanes([x.pane(new FakeLink(A.machine_id, 'trm_1', 'open'))]);
+    expect(x.made[0]?.stopped).toBeNull();
+    x.setPanes([]);
+    await later(0);
+    expect(x.live()).toHaveLength(1);
+  });
+
   it('tries again by itself where Lock had no answer from the machine', async () => {
     const x = channels([[A, [aTerminal('1')]]]);
     x.c.ask(A.machine_id, 'sessions', asker().a);
@@ -340,6 +352,10 @@ describe('MachineChannels', () => {
     x.made[1]?.say({ s: 'ended' });
     await later(ENDED_MS - 1);
     expect(x.made).toHaveLength(2);
+    // The first of them again, once it may be running after all.
+    await later(1);
+    expect(x.made.map((l) => l.terminal)).toEqual(['trm_1', 'trm_2', 'trm_1']);
+    expect(x.live()).toHaveLength(1);
   });
 
   it("goes on through a connection of its own when a pane's terminal has ended", async () => {
@@ -373,6 +389,94 @@ describe('MachineChannels', () => {
     await later(0);
     expect(x.live()).toHaveLength(MOST);
     expect(askers.at(-2)?.states.at(-1)).toBe('waiting');
+  });
+
+  it.each<[string, (x: ReturnType<typeof channels>, stop: () => void) => void]>([
+    ['whose list nobody asks for any more', (_, stop) => stop()],
+    ['whose try fails', (x) => x.live().at(-1)?.set('failed')],
+    ['a pane opens on', (x) => x.setPanes([x.pane(new FakeLink('m_last', 'trm_1', 'open'))])],
+  ])('gives the place of a later machine %s to an earlier one at the limit', async (_, free) => {
+    const all = [
+      ...Array.from({ length: MOST }, (_, i) => aMachine(`m${i}`)),
+      { ...A, machine_id: 'm_last' },
+    ];
+    const x = channels(all.map((m) => [m, [aTerminal('1')]]));
+    const first = asker();
+    const stops = all.map((m, i) => x.c.ask(m.machine_id, 'sessions', i === 0 ? first.a : asker().a));
+    await later(START_MS);
+    x.made[0]?.set('failed');
+    await later(0);
+    for (const l of x.live()) l.set('open');
+    await later(RETRY_MS);
+    expect([first.states.at(-1), x.live().length]).toEqual(['limit', MOST]);
+    free(x, () => stops.at(-1)?.());
+    await later(0);
+    expect(first.states.at(-1)).not.toBe('limit');
+    expect(x.live()).toHaveLength(MOST);
+    expect(x.live().at(-1)?.machineId).toBe(all[0]?.machine_id);
+  });
+
+  // The rule every way out of a round keeps: what is to be done later has a timer or a change to
+  // wait for, so a look that nothing called for finds nothing to do.
+  it('leaves nothing that only another look would find', async () => {
+    const ms = Array.from({ length: MOST + 2 }, (_, i) => aMachine(`m${i}`));
+    for (let seed = 1; seed <= 150; seed++) {
+      let n = seed;
+      const draw = (below: number) => (n = (n * 48271) % 2147483647) % below;
+      const x = channels([]);
+      const on = ms.map(() => true);
+      const list = () =>
+        x.setMachines(ms.map((m, i) => [{ ...m, online: on[i] === true }, [aTerminal('1')]]));
+      const stops = ms.map((m) => x.c.ask(m.machine_id, 'sessions', asker().a));
+      const did: string[] = [];
+      const link = () => x.live()[draw(MOST)];
+      const steps: Record<string, () => void> = {
+        open: () => link()?.set('open'),
+        fail: () => link()?.set('failed'),
+        lose: () => link()?.set('connecting'),
+        end: () => link()?.say({ s: 'ended' }),
+        lock: () => link()?.set('failed', { lock: 'unlock' }),
+        unlock: () => x.made.forEach((l) => l.stopped?.righted()),
+        away: () => {
+          const i = draw(ms.length);
+          on[i] = on[i] !== true;
+          list();
+        },
+        ask: () => {
+          const i = draw(ms.length);
+          stops[i]?.();
+          if (draw(2) === 0) stops[i] = x.c.ask(ms[i]?.machine_id ?? '', 'sessions', asker().a);
+        },
+        pane: () =>
+          x.setPanes(
+            draw(2) === 0
+              ? []
+              : [x.pane(new FakeLink(ms[draw(ms.length)]?.machine_id ?? '', 'trm_1', 'open'))],
+          ),
+        relay: () => {
+          const pane = new FakeLink(ms[0]?.machine_id ?? '', 'trm_1');
+          pane.set('connecting', { needsRelay: true });
+          x.setPanes([x.pane(pane)]);
+        },
+        hide: () => setVisible(false),
+        show: () => setVisible(true),
+      };
+      list();
+      for (let i = 0; i < 40; i++) {
+        const step = Object.keys(steps)[draw(Object.keys(steps).length)] ?? '';
+        const wait = [0, 1000, START_MS, RETRY_MS, ENDED_MS][draw(5)] ?? 0;
+        did.push(`${step} ${wait}`);
+        steps[step]?.();
+        await later(wait);
+        const made = x.made.length;
+        expect(x.live().length).toBeLessThanOrEqual(MOST);
+        list();
+        await later(0);
+        expect(x.made.length, `seed ${seed}: ${did.join(', ')}`).toBe(made);
+      }
+      x.c.close();
+      setVisible(true);
+    }
   });
 
   it('closes them all once the page was hidden for its time, and makes them again when it is back', async () => {
