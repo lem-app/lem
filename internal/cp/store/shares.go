@@ -18,6 +18,7 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Every transition is a compare-and-set on its starting state and writes its audit event in the
@@ -141,6 +142,9 @@ type Share struct {
 	EndReason       string
 	RevokePending   bool
 	Held            string
+	// What the owner calls the resource towards the guests, who have no key to anything sealed, so
+	// the control plane reads it as they do. Empty once the share has ended.
+	SharedName string
 }
 
 type From struct {
@@ -167,7 +171,7 @@ var (
 const shareCols = `id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state, lifetime,
 	coalesce(invite_email, ''), coalesce(grantee_user_id, ''), created_at, invite_expires_at, accepted_at, granted_at,
 	not_after, ended_at, coalesce(end_reason, ''), revoke_pending, coalesce(invite_sid, ''), owner_notice_at,
-	coalesce(held, '')`
+	coalesce(held, ''), coalesce(shared_name, '')`
 
 func scanShare(row rowScanner) (Share, error) {
 	var s Share
@@ -176,7 +180,7 @@ func scanShare(row rowScanner) (Share, error) {
 	var accepted, granted, notAfter, ended, notice sql.NullInt64
 	err := row.Scan(&s.ID, &s.OwnerUserID, &s.TenantID, &s.MachineID, &s.ResourceID, &s.ResourceKind, &role, &state,
 		&lifetime, &s.InviteEmail, &s.GranteeUserID, &created, &expires, &accepted, &granted, &notAfter, &ended,
-		&s.EndReason, &s.RevokePending, &s.InviteSID, &notice, &s.Held)
+		&s.EndReason, &s.RevokePending, &s.InviteSID, &notice, &s.Held, &s.SharedName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Share{}, ErrNotFound
 	}
@@ -188,6 +192,10 @@ func scanShare(row rowScanner) (Share, error) {
 	s.CreatedAt, s.InviteExpiresAt = fromUnix(created), fromUnix(expires)
 	s.AcceptedAt, s.GrantedAt, s.NotAfter, s.EndedAt = nullUnix(accepted), nullUnix(granted), nullUnix(notAfter), nullUnix(ended)
 	s.OwnerNoticeAt = nullUnix(notice)
+	if s.State.Final() {
+		// The database clears it, after RETURNING has read the row.
+		s.SharedName = ""
+	}
 	return s, nil
 }
 
@@ -266,6 +274,10 @@ func validInvitation(s Share, tokenHash []byte) error {
 	if s.InviteEmail != "" && NormalizeEmail(s.InviteEmail) == "" {
 		return fmt.Errorf("%w: not an email address", ErrBadShare)
 	}
+	if s.SharedName != "" && wire.ValidLabel(s.SharedName) != nil {
+		// The name itself stays out of the error, which may be logged.
+		return fmt.Errorf("%w: the name is not a label", ErrBadShare)
+	}
 	if s.InviteSID != "" && (s.InviteEmail == "" || len(s.InviteSID) > 128) {
 		return fmt.Errorf("%w: a session is kept only for an invitation bound to an address", ErrBadShare)
 	}
@@ -314,10 +326,11 @@ func (d *DB) CreateInvitation(ctx context.Context, s Share, tokenHash []byte, li
 			return &LimitError{Limit: LimitPeoplePerResource}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO shares (id, owner_user_id, tenant_id, machine_id, resource_id,
-			resource_kind, role, state, lifetime, invite_email, token_hash, created_at, invite_expires_at, invite_sid)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'invited', ?, ?, ?, ?, ?, ?)`, s.ID, s.OwnerUserID, s.TenantID, s.MachineID,
+			resource_kind, role, state, lifetime, invite_email, token_hash, created_at, invite_expires_at, invite_sid,
+			shared_name) VALUES (?, ?, ?, ?, ?, ?, ?, 'invited', ?, ?, ?, ?, ?, ?, ?)`, s.ID, s.OwnerUserID, s.TenantID, s.MachineID,
 			s.ResourceID, s.ResourceKind, string(s.Role), int64(s.Lifetime/time.Second), nullStr(s.InviteEmail),
-			tokenHash, unix(s.CreatedAt), unix(s.InviteExpiresAt), nullStr(s.InviteSID)); err != nil {
+			tokenHash, unix(s.CreatedAt), unix(s.InviteExpiresAt), nullStr(s.InviteSID),
+			nullStr(s.SharedName)); err != nil {
 			if isUniqueViolation(err) {
 				return ErrConflict
 			}

@@ -15,17 +15,23 @@ const settle = (p, ms) => Promise.race([p.catch(() => {}), new Promise((r) => se
 const within = (p, ms) => Promise.race([p.then(() => true, () => true), new Promise((r) => setTimeout(() => r(false), ms))]);
 
 async function wipe() {
+    // A worker that does not answer may still write, and so may one the browser was too slow to
+    // name: the origin is not cleared then. The next try counts on this one having unregistered the
+    // worker, not on the worker's word.
+    let answered = true;
     try {
-        const reg = await settle(navigator.serviceWorker.getRegistration('/'), 1000);
+        let reg;
+        answered = await within(navigator.serviceWorker.getRegistration('/').then((r) => { reg = r; }), 1000);
         const w = reg?.active;
         if (w) {
-            await settle(new Promise((resolve) => {
-                const ch = new MessageChannel();
-                ch.port1.onmessage = () => resolve();
-                w.postMessage({ type: 'wipe' }, [ch.port2]);
-            }), 1000);
+            // Until it says so, also where it cannot be asked.
+            answered = false;
+            const ch = new MessageChannel();
+            const reply = new Promise((resolve) => { ch.port1.onmessage = resolve; });
+            w.postMessage({ type: 'wipe' }, [ch.port2]);
+            answered = await within(reply, 1000);
         }
-    } catch (e) { /* no worker: nothing to wipe */ }
+    } catch (e) { /* no workers here, or one that could not be asked */ }
     try {
         const regs = await settle(navigator.serviceWorker.getRegistrations(), 1000) ?? [];
         await Promise.all(regs.map((r) => settle(r.unregister(), 1000)));
@@ -55,7 +61,7 @@ async function wipe() {
         }
     } catch (e) {  }
     // Cleared means read back empty; otherwise the dashboard keeps the origin pending and retries.
-    if (!complete) return false;
+    if (!answered || !complete) return false;
     const left = await settle((async () => {
         const names = await caches.keys();
         const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];
