@@ -35,7 +35,7 @@ export function AllLost({
         className,
       )}
       aria-labelledby={id}
-      data-testid={id}
+      data-testid="all-lost"
     >
       <div className="flex flex-col gap-1">
         <h2

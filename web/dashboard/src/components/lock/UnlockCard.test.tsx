@@ -147,7 +147,7 @@ describe('Help on the unlock card', () => {
     showLocked(<UnlockCard />, lock);
     await press('Unlock');
     await press('I lost my passkeys');
-    expect(screen.getByRole('region', { name: 'Every passkey lost' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Every passkey lost' })).toBe(screen.getByTestId('all-lost'));
     expect(screen.queryByTestId('unlock-card')).toBeNull();
     await press('Back');
     expect(screen.getByTestId('unlock-card')).toBeTruthy();
