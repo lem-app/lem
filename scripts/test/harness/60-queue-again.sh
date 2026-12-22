@@ -67,7 +67,7 @@ qg_ok() { qg && [ "$(qg_log)" = "$1" ] && qg_says "queue: #7 merged" && ! qg_say
 qg_once() { # what it says: queued one time, reported, and red
   local rc=0
   qg || rc=$?
-  [ "$rc" = 1 ] && [ "$(grep -c '^7 queued' "$QG/log")" = 1 ] && qg_says "#7 left the queue without merging" && qg_says "$1"
+  [ "$rc" = 1 ] && [ "$(grep -c '^7 queued' "$QG/log")" = 1 ] && qg_says "#7 left the queue without merging" && qg_says "$1" && ! qg_says "do that by hand"
 }
 
 qg_world; qg_set mergeable.7 UNKNOWN MERGEABLE; qg_set states.7 "OPEN none" "OPEN none" "OPEN none" "OPEN none" "OPEN QUEUED" "MERGED none"
@@ -131,6 +131,9 @@ qg_world; qg_set states.7 "OPEN none"; qg_set mergeable.7 UNKNOWN
 qg_set states.8 "OPEN QUEUED" "OPEN none"; qg_left failed_checks >"$QG/timeline.8"
 qg_both() { ! QG_MAX=4 qg 7 8 && qg_says "#8 left the queue" && qg_says "GitHub's reason: failed_checks" && qg_says "$1" && ! qg_says "no longer watched"; }
 check "queue again: another is watched and reported while one waits to be mergeable, for as long as the wait" qg_both "#7: the wait is over and it is not queued again"
+qg_world; qg_set states.7 "OPEN none"; qg_set gate.7 pass pending
+qg_set states.8 "OPEN QUEUED" "OPEN none"; qg_left failed_checks >"$QG/timeline.8"
+check "queue again: ... and while one waits for its gate" qg_both "#7: the wait is over and it is not queued again"
 qg_world; qg_set head.7 "OPEN $QG_A" "ERR HTTP 401: Bad credentials"
 qg_set states.7 "OPEN none"; qg_set states.8 "OPEN QUEUED" "OPEN QUEUED" "OPEN QUEUED" "OPEN none"; qg_left failed_checks >"$QG/timeline.8"
 check "queue again: a read that fails in one's second try ends that one's alone" qg_both "#7 left the queue"

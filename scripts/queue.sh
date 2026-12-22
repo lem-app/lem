@@ -190,7 +190,6 @@ report_exit() { # N
   local run id jobs log tests plan where=unrelated t f j u k
   echo "queue: #$1 left the queue without merging; it is not queued again."
   [ -z "${REASON:-}" ] || echo "  GitHub's reason: $REASON"
-  [ "${REASON:-}" != invalid_merge_commit ] || [ -z "${NO_RUN:-}" ] || echo "  it could not make the merge commit. Those queued again some minutes later went in unchanged: do that by hand"
   run="$(api gh run list --workflow gate.yml --event merge_group --limit 100 --json databaseId,headBranch,url \
     -q "[.[] | select(.headBranch | startswith(\"gh-readonly-queue/main/pr-$1-\"))][0] | \"\\(.databaseId) \\(.url)\"" 2>/dev/null)" || run=""
   if [ -z "$run" ] || [ "$run" = "null null" ]; then
@@ -272,7 +271,7 @@ again() { # N
 # watching; one out of the queue is read once more before it is reported.
 watch() { # N...
   local left=("$@") st n2 rest rc=0 r
-  local -A second=() # by number: waiting to be queued again, or done
+  local -A second=() # by number: waiting to be queued again, queued again, or done
   while [ "${#left[@]}" -gt 0 ]; do
     rest=()
     for n2 in "${left[@]}"; do
@@ -286,7 +285,7 @@ watch() { # N...
           r=0
           (again "$n2") || r=$?
           case "$r" in
-            0) second[$n2]="done" rest+=("$n2"); continue ;;
+            0) second[$n2]=queued rest+=("$n2"); continue ;;
             3) rest+=("$n2"); continue ;;
           esac
           st="$(pr_state "$n2")"
@@ -307,6 +306,9 @@ watch() { # N...
             continue
           fi
           report_exit "$n2"; rc=1
+          if [ "${second[$n2]:-}" = queued ] && [ "$REASON" = invalid_merge_commit ] && [ -n "$NO_RUN" ]; then
+            echo "  dropped the same way twice. Those queued again some minutes later went in unchanged: do that by hand"
+          fi
           ;;
         *) rest+=("$n2") ;;
       esac
