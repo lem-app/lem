@@ -252,8 +252,8 @@ e2e_lanes() { # file tier event all_engines: the lanes that run, one a line; fai
 E2E_EVERY="$(e2e_matrix "$E2Y")"
 E2E_QUEUE_CP="$(grep -v '^firefox' <<<"$E2E_EVERY")"
 E2E_FAST="$(printf 'chromium:%s/6\n' 1 2 3 4 5 6)"
-check "e2e.yml: the queue's control-plane set has 14 lanes, the probe, samesite, allowance, cut and lock lanes in it" \
-  bash -c '[ "$(wc -l <<<"$1")" = 14 ] && grep -q "^probe:1/4$" <<<"$1" && grep -q "^samesite:2/3 allowance$" <<<"$1" && grep -qx cut <<<"$1" && grep -qx lock <<<"$1"' _ "$E2E_QUEUE_CP"
+check "e2e.yml: the queue's control-plane set has 15 lanes, the probe, samesite, allowance, cut and lock lanes in it" \
+  bash -c '[ "$(wc -l <<<"$1")" = 15 ] && grep -q "^probe:1/4$" <<<"$1" && grep -q "^samesite:2/3 allowance$" <<<"$1" && grep -qx cut <<<"$1" && [ "$(grep -c "^lock:[12]/2$" <<<"$1")" = 2 ]' _ "$E2E_QUEUE_CP"
 check "e2e.yml: the queue's control-plane call: every lane but Firefox and WebKit" test "$(e2e_lanes "$E2Y" queue merge_group false)" = "$E2E_QUEUE_CP"
 check "e2e.yml: the queue's call with all engines: every lane" test "$(e2e_lanes "$E2Y" queue merge_group true)" = "$E2E_EVERY"
 check "e2e.yml: the full-ci label's call: every lane" test "$(e2e_lanes "$E2Y" queue pull_request true)" = "$E2E_EVERY"

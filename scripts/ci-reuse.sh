@@ -43,7 +43,7 @@ jobs_of() {
     e2e)
       if [ "${CANDIDATE:-0}" != 1 ]; then
         printf 'e2e / e2e (%s)\n' 'chromium:1/6' 'chromium:2/6' 'chromium:3/6' 'chromium:4/6' 'chromium:5/6' 'chromium:6/6' \
-          'probe:1/4' 'probe:2/4' 'probe:3/4 probe:4/4' 'samesite:1/3' 'samesite:2/3 allowance' 'samesite:3/3' 'cut' 'lock' \
+          'probe:1/4' 'probe:2/4' 'probe:3/4 probe:4/4' 'samesite:1/3' 'samesite:2/3 allowance' 'samesite:3/3' 'cut' 'lock:1/2' 'lock:2/2' \
           'firefox:1/3 webkit:1/3' 'firefox:2/3 webkit:2/3' 'firefox:3/3 webkit:3/3'
       fi
       printf '%s\n' 'e2e / e2e verdict' ;;

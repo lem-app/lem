@@ -45,7 +45,9 @@ SPEC_SECONDS="own-tabs=417 baseline=195 long=115 hostile=100 sharing-apps=94 rel
 SPEC_SECONDS_firefox="baseline=193 own-tabs=133 long=119 hostile=106 relay=88 signout=64 sharing-apps=56 nat=52 frame-site=50 workspace=31 signin=14 restart=12 signup=9"
 SPEC_SECONDS_webkit="baseline=217 hostile=136 relay=95 signout=72 sharing-apps=60 frame-site=53 nat=52 workspace=41 long=24 restart=16 signin=14 signup=9 own-tabs=0"
 SPEC_SECONDS_samesite="hostile=99 signout=47 frame-site=45 own-tabs=8 sharing-apps=8"
+SPEC_SECONDS_lock="lock-base=60 lock-journeys=1000"
 SPEC_SPLIT_chromium="own-tabs"
+SPEC_SPLIT_lock="lock-journeys"
 # What E2E_FULL makes bigger (scripts/test/harness/48-main-only.sh checks):
 # the soak and transfers of these specs, and the probe's transfers in TestApp.
 FULL_SIZE_SPECS="long baseline"
@@ -381,7 +383,7 @@ run_lanes() {
         echo "e2e: lane $tok: a shard is lane:i/n, 1 <= i <= n" >&2
         return 1
       fi
-      case "$l" in chromium | firefox | webkit | probe | samesite) ;; *) echo "e2e: lane $l is not sharded" >&2; return 1 ;; esac
+      case "$l" in chromium | firefox | webkit | probe | samesite | lock) ;; *) echo "e2e: lane $l is not sharded" >&2; return 1 ;; esac
       name="$l-${shard%/*}"
     fi
     case "$l" in
@@ -574,7 +576,11 @@ for ph in $PHASES; do
     enroll) phase enroll playwright pnpm exec playwright test --project=enroll ;;
     browsers)
       [ -z "${E2E_SHARD:-}" ] || spec_shard
-      phase browsers playwright pnpm exec playwright test "${projects[@]}" "${pw_shard[@]}" ${PW_ARGS:-}
+      # The limits of a part's tests, each run twice, come to more than the
+      # job's (e2e.yml): stopped here, a bad run still says what it did.
+      limit=()
+      if [ "${E2E_LANE:-}" = lock ] && [ -n "${E2E_SHARD:-}" ]; then limit=(--global-timeout=1200000); fi
+      phase browsers playwright pnpm exec playwright test "${projects[@]}" "${pw_shard[@]}" "${limit[@]}" ${PW_ARGS:-}
       ;;
     probe) phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@" ;;
     revoke) phase revoke playwright pnpm exec playwright test --project=revoke ;;

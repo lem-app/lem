@@ -42,9 +42,15 @@ touch, a synced copy on a second device, a lost one. [`tests/lib/lock.ts`](tests
 `lem lock status` and `lem unlock` at a machine, through `scripts/e2e.sh` and
 [`config/lock-cli.sh`](config/lock-cli.sh).
 
+Each journey (`lock-journeys`) has an account of its own, with the three machines added to it anew, so
+none fails for what the one before it asked of the control plane; the log says how much one person's
+browsers asked in a minute. The lane is red unless every one of its tests ran and passed
+(`lock_lane_ok` in `scripts/e2e.sh`), and says in one line of the job summary what was skipped and why.
+On GitHub it runs in two parts (`lock:1/2`, `lock:2/2`).
+
 Pictures of the screens a spec passes through, at 320 and 1280 px, are in
-`e2e/out/lock/playwright-browsers/lock-screens/`, and in a run on GitHub in the artifact
-`lock-screens-…`. They are for a person to judge the layout by; no test reads them.
+`playwright-browsers/lock-screens/` under the lane's folder in `e2e/out/`, and in a run on GitHub in
+the artifacts `lock-screens-…`. They are for a person to judge the layout by; no test reads them.
 
 ### Machines
 
