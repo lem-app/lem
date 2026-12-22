@@ -132,14 +132,22 @@ mo_qp() { REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" bash scripts/ci-queue-proof
 mo_qp_says() { [ "$(mo_qp | sed -n 's/^proven=//p')" = "$1" ]; }
 : >"$MO/asked"
 check "queue proof: every suite proven: proven=true" mo_qp_says true
-check "... each suite asked with --candidate, every one ci-full-green.sh names" \
+check "... each suite asked with --staging, every one ci-full-green.sh names" \
   test "$(cut -d' ' -f2 "$MO/asked" | sort -u | tr '\n' ' ')" = "$(bash scripts/ci-full-green.sh --candidate-suites | cut -d'|' -f2 | sort -u | tr '\n' ' ')"
-check "... and only with --candidate" test "$(cut -d' ' -f1 "$MO/asked" | sort -u)" = --candidate
+check "... and only with --staging" test "$(cut -d' ' -f1 "$MO/asked" | sort -u)" = --staging
 for s in $(bash scripts/ci-full-green.sh --candidate-suites | cut -d'|' -f2 | sort -u); do
   MO_NO="$s" check "queue proof: $s not proven: proven=false" mo_qp_says false
 done
 mo_qp_fgbad() { REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" FULL_GREEN=/bin/false bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -qx proven=false; }
 check "queue proof: no suites named: proven=false" mo_qp_fgbad
+sed "s/^ci.yml|-|license-headers\$/&\nnew.yml|-|new/" scripts/ci-full-green.sh >"$MO/fg-new.sh"
+mo_qp_new() { # a workflow main must run that no suite of the queue's stands for
+  local o
+  bash "$MO/fg-new.sh" --want | grep -x 'new.yml|-|new' >/dev/null || return 1
+  o="$(REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" FULL_GREEN="$MO/fg-new.sh" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null)"
+  [ "$o" = $'reason=ci-full-green.sh did not name every suite\nproven=false' ]
+}
+check "queue proof: a workflow added to ci-full-green.sh's table without its suite: proven=false" mo_qp_new
 printf '#!/usr/bin/env bash\nexit 1\n' >"$MO/reuse-err.sh"
 mo_qp_err() { REPO=lem-app/lem REUSE="$MO/reuse-err.sh" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -qx proven=false; }
 check "queue proof: ci-reuse.sh failing: proven=false" mo_qp_err
@@ -153,8 +161,84 @@ mo_queue_e2e "$MO_LANES"
 check "queue proof, real: a queue run without the dashboard job: proven=false" mo_qp_real false
 cr_jobs 101 "$CR_FULL;${MO_LANES}dashboard" "$CR_FULL;${MO_LANES}dashboard"
 check "queue proof, real: every suite in the queue's run: proven=true" mo_qp_real true
-cr_files ahead scripts/e2e.sh
-check "queue proof, real: ... but the push changes scripts/: proven=false" mo_qp_real false
+# A push that changes CI itself: staging takes it once every suite ran green
+# in the queue; a candidate and main's reuse still do not.
+mo_reuse() { # ci-reuse.sh, its arguments: what it answers for CR_SHA
+  PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash "$1" "${@:2}" "$CR_SHA" 2>/dev/null
+}
+mo_all="$CR_FULL;${MO_LANES}dashboard"
+mo_ci() { # [green jobs]: run 101 of a push that changes CI
+  cr_base
+  cr_files ahead internal/cp/x.go .github/workflows/e2e.yml scripts/e2e.sh
+  cr_jobs 101 "${1:-$mo_all}" "$mo_all"
+}
+mo_green_but() { tr ';' '\n' <<<"$mo_all" | grep -v "$1" | paste -sd';'; }
+mo_not_ci() { # --candidate, or nothing for main's reuse: every suite refused, for the change to CI
+  local s
+  for s in runtime e2e go bundle installer macos macos_installer ${1:+dashboard license-headers}; do
+    [ "$(mo_reuse scripts/ci-reuse.sh $1 "$s")" = $'proven=false\nreason=the push changes CI itself (.github/ or scripts/): main runs everything' ] || { echo "$s: not refused for the change to CI" >&2; return 1; }
+  done
+}
+mo_ci
+check "queue proof, CI changed: every suite green in the queue: proven=true" mo_qp_real true
+check "... a candidate is refused every suite, as before" mo_not_ci --candidate
+check "... and main's reuse too" mo_not_ci ""
+STAGING=1 check "... a candidate too with STAGING=1 in the environment" mo_not_ci --candidate
+STAGING=1 check "... and main's reuse with it" mo_not_ci ""
+fx "repos/$CR_REPO/compare/$CR_B...$CR_SHA" '{"status":"ahead","files":[{"filename":"tools/x.sh","previous_filename":"scripts/x.sh","status":"renamed"}]}'
+check "queue proof, CI changed: a file moved out of scripts/: proven=true" mo_qp_real true
+# One suite at a time from here: the whole proof runs ci-reuse.sh nine times.
+mo_staging() { mo_reuse "${MO_REUSE:-scripts/ci-reuse.sh}" --staging "$1" | grep -x 'proven=true' >/dev/null; }
+mo_staging_no() { mo_reuse scripts/ci-reuse.sh --staging "$1" | grep -x 'proven=false' >/dev/null; }
+while IFS='|' read -r s j; do
+  mo_ci
+  cr_conclude "$j" failure
+  check "queue proof, CI changed: \"$j\" failed: $s not proven" mo_staging_no "$s"
+  mo_ci "$(mo_green_but "^$j\$")"
+  check "queue proof, CI changed: \"$j\" skipped: $s not proven" mo_staging_no "$s"
+done <<'EOF'
+go|go-full / go (harness tests)
+macos|macos / darwin unit tests (macos-15 arm64)
+e2e|e2e / e2e (firefox:1/3 webkit:1/3)
+dashboard|dashboard
+license-headers|license-headers
+go|gate
+EOF
+check "... and with a red gate a candidate is refused every suite for the change to CI, as before" mo_not_ci --candidate
+mo_ci "$CR_GATEONLY"
+check "queue proof, CI changed: the plan left the full tier out: proven=false" mo_qp_real false
+mo_ci
+cr_refs 101 failure "refs/heads/$CR_BRANCH $CR_SHA"
+check "queue proof, CI changed: the queue's run failed: not proven" mo_staging_no go
+mo_ci
+cr_runs "$(cr_run 101 pull_request)"
+check "queue proof, CI changed: a pull request's run, not the queue's: not proven" mo_staging_no go
+mo_ci
+cr_runs "$(cr_run 101 merge_group "$CR_BRANCH" "$CR_REPO" completed "$CR_OTHER")"
+check "queue proof, CI changed: a run of another commit: not proven" mo_staging_no go
+mo_ci
+cr_runs "$(cr_run 101 merge_group "$CR_BRANCH" "$CR_REPO" in_progress)"
+check "queue proof, CI changed: the queue's run still going: not proven" mo_staging_no go
+mo_ci
+cr_files ahead $(seq -f 'scripts/f%g.sh' 1 300)
+check "queue proof, CI changed: a diff cut at 300 files: not proven" mo_staging_no go
+mo_ci
+cr_activity "$(cr_push pr_merge)"
+check "queue proof, CI changed: merged outside the queue: not proven" mo_staging_no go
+mo_ci
+fxdrop "repos/$CR_REPO/compare/$CR_B...$CR_SHA"
+check "queue proof, CI changed: the push's diff unreadable: not proven" mo_staging_no go
+# Firefox and WebKit missing from e2e: every plan of a change to CI has them.
+mo_ci "$(mo_green_but firefox)"
+check "queue proof, CI changed: e2e without Firefox and WebKit: not proven" mo_staging_no e2e
+sed 's/^  mapfile -t want < <(CANDIDATE=0 jobs_of e2e)$/  :/' scripts/ci-reuse.sh >"$MO/reuse-nobrowsers.sh"
+check "queue proof guard: ... and proven without the every-browser rule" eval '! cmp -s scripts/ci-reuse.sh "$MO/reuse-nobrowsers.sh" && MO_REUSE="$MO/reuse-nobrowsers.sh" mo_staging e2e'
+cr_files ahead scripts/ci-paths.sh
+check "queue proof, CI changed: ... nor when only scripts/ changed" mo_staging_no e2e
+cr_files ahead .github/workflows/e2e.yml $(printf 'web/dashboard/src/components/pages/some/long/path/File%s.test.tsx\n' $(seq 298))
+check "queue proof, CI changed: ... nor with 298 more files in the diff" mo_staging_no e2e
+cr_files ahead internal/cp/x.go
+check "queue proof: ... while a control-plane change without them is proven, as before" mo_staging e2e
 
 # The job staging reads is the one publish-main.yml runs on the proof alone.
 PM=.github/workflows/publish-main.yml
