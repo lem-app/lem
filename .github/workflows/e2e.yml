@@ -74,10 +74,11 @@ jobs:
           - "samesite:2/3 allowance"
           - "samesite:3/3"
           - "cut"
+          - "lock"
           - "firefox:1/3 webkit:1/3"
           - "firefox:2/3 webkit:2/3"
           - "firefox:3/3 webkit:3/3"
-        exclude: ${{ fromJSON(inputs.tier == 'fast' && '[{"lanes":"probe:1/4"},{"lanes":"probe:2/4"},{"lanes":"probe:3/4 probe:4/4"},{"lanes":"samesite:1/3"},{"lanes":"samesite:2/3 allowance"},{"lanes":"samesite:3/3"},{"lanes":"cut"},{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || '[]') }}
+        exclude: ${{ fromJSON(inputs.tier == 'fast' && '[{"lanes":"probe:1/4"},{"lanes":"probe:2/4"},{"lanes":"probe:3/4 probe:4/4"},{"lanes":"samesite:1/3"},{"lanes":"samesite:2/3 allowance"},{"lanes":"samesite:3/3"},{"lanes":"cut"},{"lanes":"lock"},{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || '[]') }}
     timeout-minutes: 30
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only

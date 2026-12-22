@@ -32,6 +32,16 @@ wait for a line, and the spec hands them the token of the Add machine dialog's t
 `/logs`, to run with no terminal. A lane without that phase has the probe add the machines
 itself, the same two ways.
 
+### Lock
+
+The `lock` lane runs the `lock-*` specs on machines of its own, since a machine under Lock refuses
+every other spec's browsers. Its control plane is configured as staging
+([`config/control-lock.json`](config/control-lock.json)), where alone the dashboard offers Lock.
+[`tests/lib/passkeys.ts`](tests/lib/passkeys.ts) is a person's device with its passkeys: a refused
+touch, a synced copy on a second device, a lost one. [`tests/lib/lock.ts`](tests/lib/lock.ts) runs
+`lem lock status` and `lem unlock` at a machine, through `scripts/e2e.sh` and
+[`config/lock-cli.sh`](config/lock-cli.sh).
+
 ### Machines
 
 What [`userd/`](userd/main.go), the stand-in for `systemd --user`, does
@@ -92,6 +102,12 @@ terminal holder share one host, so no figure includes a network.
   ([`docs/operations/frame-domain.md`](../docs/operations/frame-domain.md)).
 - **Own tabs on WebKit.** The `own-tabs` browser tests are skipped on the
   webkit lane; the probe's `TestOwnTabs` covers the protocol side.
+- **Passkeys are Chromium's alone.** Neither WebKit nor Firefox has a virtual authenticator here, so
+  Lock is not proven on either: that Safari and Firefox make and use the passkey, hand back its user
+  ID, and allow the second touch without another press. Nor are real password managers, their sync,
+  a security key or a phone scanned from another computer: by hand, on devices.
+- **A lying control plane.** The one here is honest. What it could do to Lock is tested in the
+  dashboard's unit tests and the engine's. Nor does any test here wait for a pass to end.
 - **Firefox speculation is off** (DNS prefetch, the predictor, speculative
   connections): it resolved the `support.mozilla.org` links on its own error
   pages. That suppresses only lookups the browser makes ahead of a click; every

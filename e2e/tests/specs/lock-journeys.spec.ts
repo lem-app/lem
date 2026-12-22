@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// Lock as a person meets it: the real control plane, engines and passkey prompts, nothing faked
+// between them. What the machines hold is asked of the machines (lem lock status, the engine's log),
+// not of the screen. The control plane here is the honest one: what a lying one could do is for the
+// unit tests and the engine's.
+
+import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
+import { test as base, expect } from '../lib/fixtures.ts';
+import {
+  D, allOnline, ask, asPage, createTerminal, go, log, machineId, machines, open, openFromMachine, openSettings, originOf, paneMenuItem, resourceFrame,
+  showPane, signIn, signOut, tab, typeIn, uniq, workspace, MACHINES,
+  type MachineName, type Person, type Res,
+} from '../lib/lem.ts';
+import { lockOf, unlockAt } from '../lib/lock.ts';
+import { Device } from '../lib/passkeys.ts';
+import { hookContext } from '../lib/term-hook.ts';
+
+// The parts of the dashboard these journeys go through, each until it is there.
+const THERE = { screens: false, tabs: false, shares: false, passkeys: false, lost: false };
+const WAITS = {
+  screens: "waits for Lock's screens: turning it on, unlocking a browser, turning it off",
+  tabs: 'waits for own tabs under Lock',
+  shares: 'waits for shares under Lock',
+  passkeys: 'waits for the list of passkeys',
+  lost: 'waits for the way back when every passkey is lost',
+};
+
+interface Seat {
+  context: BrowserContext;
+  page: Page;
+  device: Device;
+}
+
+const test = base.extend<{ seat: (who?: Person) => Promise<Seat>; clean: void }>({
+  // A browser of its own, signed in, on a device with no passkey yet.
+  seat: async ({ browser }: { browser: Browser }, use) => {
+    const made: BrowserContext[] = [];
+    await use(async (who = 'alice') => {
+      const context = await browser.newContext();
+      made.push(context);
+      await hookContext(context);
+      const page = await context.newPage();
+      const device = await Device.of(context);
+      await signIn(page, who);
+      return { context, page, device };
+    });
+    await Promise.all(made.map((c) => c.close()));
+  },
+  // Each journey starts with every machine up and Lock off, whatever the one before left. A machine
+  // unlocked by hand takes another lock, though never the same one again.
+  clean: [
+    async ({ page }, use) => {
+      await ask('start b-engine');
+      await signIn(page);
+      await allOnline(page);
+      for (const m of ['a', 'b', 'c'] as const) if ((await lockOf(m)) !== 'off') await unlockAt(m);
+      await use();
+    },
+    { auto: true },
+  ],
+});
+
+const locks = (m: MachineName, want: Awaited<ReturnType<typeof lockOf>>) =>
+  expect.poll(() => lockOf(m), { timeout: 60_000, message: `the lock of machine ${m}` }).toBe(want);
+
+const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'Lock', exact: true });
+
+async function turnOn({ page, device }: Seat): Promise<void> {
+  await openSettings(page);
+  await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
+  await page.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('button', { name: 'Create passkey' }).click();
+  await expect(lockSection(page).getByRole('button', { name: 'Turn off' })).toBeVisible({ timeout: 60_000 });
+  expect(await device.passkeys(), 'one passkey made').toHaveLength(1);
+}
+
+const unlockButton = (page: Page): Locator => page.getByRole('main').getByRole('button', { name: 'Unlock', exact: true });
+
+async function unlock({ page, device }: Seat): Promise<void> {
+  const before = device.signed;
+  await go(page, '/');
+  await unlockButton(page).click();
+  await expect(unlockButton(page)).toHaveCount(0, { timeout: 30_000 });
+  await expect.poll(() => device.signed - before, { message: 'one touch for every machine' }).toBe(1);
+}
+
+/** What machine m's engine has let in or refused from now on. */
+function door(m: MachineName) {
+  const from = log(`${m}-engine.log`).length;
+  const since = () => log(`${m}-engine.log`).slice(from);
+  return {
+    refused: () => expect.poll(since, { timeout: 60_000, message: `machine ${m} refused the browser` }).toMatch(/(answer|operation \S+): refused: |answer refused: /),
+    letNobodyIn: () => expect(since(), `machine ${m} let a browser in`).not.toMatch(/admission: .*: admitted$/m),
+  };
+}
+
+const marked = async (page: Page, r: Res): Promise<string> => {
+  const word = uniq('w');
+  await typeIn(page, await resourceFrame(page, r), `echo ${word}\r`, word);
+  return word;
+};
+
+test.describe('the screens', () => {
+  test.skip(!THERE.screens, WAITS.screens);
+
+  test('turned on with a machine off: the others lock at once, that one when it is back, and the browser works on', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    const b = await machineId(me.page, 'b');
+    await ask('stop b-engine');
+    await expect.poll(async () => (await machines(me.page)).find((m) => m.machine_id === b)?.online, { timeout: 60_000 }).toBe(false);
+    await turnOn(me);
+    await locks('a', 'on');
+    await locks('c', 'on');
+    await expect(lockSection(me.page).getByRole('listitem').filter({ hasText: MACHINES.b })).not.toContainText('Locked');
+    await ask('start b-engine');
+    await locks('b', 'on');
+    await expect(lockSection(me.page).getByRole('listitem').filter({ hasText: MACHINES.b })).toContainText('Locked', { timeout: 60_000 });
+    const touches = me.device.signed;
+    for (const m of ['a', 'b'] as const) await marked(me.page, await createTerminal(me.page, await machineId(me.page, m)));
+    expect(me.device.signed, 'a touch for a terminal, after the one that turned Lock on').toBe(touches);
+  });
+
+  test('a second browser signs in and is refused, unlocks with the synced passkey, and is in', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const first = await seat();
+    await turnOn(first);
+    const t = await createTerminal(first.page, await machineId(first.page, 'a'));
+    const word = await marked(first.page, t);
+
+    const second = await seat();
+    const a = door('a');
+    await openFromMachine(second.page, t);
+    await a.refused();
+    a.letNobodyIn();
+    await expect(tab(second.page, t)).not.toHaveAttribute('data-status', 'open');
+
+    await first.device.syncTo(second.device);
+    // A touch the person thinks better of changes nothing, and can be made again.
+    await second.device.refuse();
+    await go(second.page, '/');
+    await unlockButton(second.page).click();
+    await expect(unlockButton(second.page)).toBeEnabled({ timeout: 30_000 });
+    a.letNobodyIn();
+    await second.device.grant();
+    await unlock(second);
+    await open(second.page, t);
+    await expect((await resourceFrame(second.page, t)).locator('.lem-test-rows')).toContainText(word, { timeout: 20_000 });
+  });
+
+  // The attack: whoever signs in to the account, with its password or its provider's help, and has
+  // no passkey of the lock's: none at all, and then one of their own.
+  test('a signed-in browser without the passkey gets no terminal, however it tries', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const first = await seat();
+    await turnOn(first);
+    const id = await machineId(first.page, 'a');
+    const t = await createTerminal(first.page, id);
+    await first.page.goto('about:blank');
+
+    const thief = await seat();
+    const a = door('a');
+    await openFromMachine(thief.page, t);
+    await a.refused();
+    await go(thief.page, '/');
+    await unlockButton(thief.page).click();
+    await expect(unlockButton(thief.page)).toBeEnabled({ timeout: 30_000 });
+    await thief.page.goto(`${D}/workspace`);
+    await expect(tab(thief.page, t)).not.toHaveAttribute('data-status', 'open');
+    const names = async () => {
+      const r = await thief.page.request.get(`${D}/v1/machines/${id}/resources`, { headers: await asPage(thief.page) });
+      return ((await r.json()) as { resources: { label: string }[] }).resources.map((x) => x.label);
+    };
+    const had = await names();
+    await go(thief.page, `/machines/${id}`);
+    await thief.page.getByRole('main').getByRole('button', { name: 'New terminal', exact: true }).click();
+    const dialog = thief.page.getByRole('dialog', { name: 'New terminal' });
+    await dialog.getByLabel('Name', { exact: true }).fill(uniq('thief'));
+    const again = door('a');
+    await dialog.getByRole('button', { name: 'Create terminal' }).click();
+    await again.refused();
+    expect(await names(), 'a terminal made without the passkey').toEqual(had);
+    a.letNobodyIn();
+    expect(await lockOf('a')).toBe('on');
+  });
+
+  test('signing out deletes the pass: signed in again, the same browser must unlock anew', async ({ seat }) => {
+    test.setTimeout(240_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    await signOut(me.page);
+    await expect(me.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 15_000 });
+    await signIn(me.page);
+    const a = door('a');
+    await openFromMachine(me.page, t);
+    await a.refused();
+    a.letNobodyIn();
+    await unlock(me);
+    await open(me.page, t);
+  });
+
+  test('turned off: the machines say so, and a browser with no passkey is in again', async ({ seat }) => {
+    test.setTimeout(240_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    const word = await marked(me.page, t);
+    await openSettings(me.page);
+    await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
+    await me.page.getByRole('alertdialog').getByRole('button', { name: 'Turn off' }).click();
+    for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
+    const other = await seat();
+    await open(other.page, t);
+    await expect((await resourceFrame(other.page, t)).locator('.lem-test-rows')).toContainText(word, { timeout: 20_000 });
+    expect(other.device.signed).toBe(0);
+  });
+});
+
+async function live(p: Page): Promise<void> {
+  await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+}
+
+test.describe('a tab of its own', () => {
+  test.skip(!THERE.tabs, WAITS.tabs);
+
+  test('opened, reloaded, and opened cold in a browser that must unlock first', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    await showPane(me.page, t);
+    const item = await paneMenuItem(me.page, t, 'Open in its own tab');
+    await expect(item).toBeEnabled();
+    const touches = me.device.signed;
+    const opened = me.context.waitForEvent('page');
+    await item.click();
+    const own = await opened;
+    await live(own);
+    await own.reload();
+    await live(own);
+    expect(me.device.signed, 'a touch for the tab, in a browser that had unlocked').toBe(touches);
+
+    const address = `${(await originOf(me.page, t)).replace(/^https:\/\/[ar]/, 'https://t')}/`;
+    const cold = await seat();
+    await me.device.syncTo(cold.device);
+    const a = door('a');
+    const tabPage = await cold.context.newPage();
+    await cold.device.ready(tabPage);
+    await tabPage.goto(address);
+    await expect(unlockButton(tabPage)).toBeVisible({ timeout: 45_000 });
+    a.letNobodyIn();
+    await unlockButton(tabPage).click();
+    await live(tabPage);
+    await expect.poll(() => cold.device.signed).toBe(1);
+  });
+});
+
+test.describe('a share', () => {
+  test.skip(!THERE.shares, WAITS.shares);
+
+  test('given under Lock, the guest watches with no passkey, until the owner stops sharing', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const owner = await seat();
+    await turnOn(owner);
+    const t = await createTerminal(owner.page, await machineId(owner.page, 'a'));
+    const word = await marked(owner.page, t);
+    await (await paneMenuItem(owner.page, t, 'Share…')).click();
+    const dialog = owner.page.getByRole('dialog', { name: `Share "${t.label}"` });
+    await dialog.getByRole('radio', { name: /Can view/ }).check({ force: true });
+    await dialog.getByRole('textbox', { name: 'Email' }).fill('bob@lem.test');
+    await dialog.getByRole('button', { name: 'Invite' }).click();
+    const created = owner.page.getByRole('dialog', { name: 'Send this link to bob@lem.test' });
+    const idp = owner.page.locator('button[data-sub="alice"]');
+    await expect(created.or(idp)).toBeVisible({ timeout: 30_000 });
+    if (await idp.isVisible()) {
+      await idp.click();
+      await expect(dialog.getByTestId('share-resumed')).toBeVisible({ timeout: 30_000 });
+      await dialog.getByRole('button', { name: 'Invite' }).click();
+    }
+    const link = await created.getByRole('textbox', { name: 'Invitation link' }).inputValue({ timeout: 30_000 });
+    await owner.page.keyboard.press('Escape');
+
+    const guest = await seat('bob');
+    await guest.page.goto(link);
+    await guest.page.getByRole('button', { name: 'Accept', exact: true }).click();
+    await expect(guest.page.getByRole('heading', { name: 'You accepted. You have access now.' })).toBeVisible({ timeout: 30_000 });
+    await go(guest.page, '/shared');
+    await guest.page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${t.label}` }).click({ timeout: 30_000 });
+    await expect(tab(guest.page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    await expect((await resourceFrame(guest.page, t)).locator('.lem-test-rows')).toContainText(word, { timeout: 20_000 });
+    expect(guest.device.signed).toBe(0);
+
+    const a = door('a');
+    await showPane(owner.page, t);
+    await (await paneMenuItem(owner.page, t, 'Stop sharing')).click();
+    await expect(workspace(guest.page).getByTestId('view-end')).toHaveAttribute('data-reason', 'ended', { timeout: 20_000 });
+    a.letNobodyIn();
+  });
+});
+
+test.describe('the passkeys', () => {
+  test.skip(!THERE.passkeys, WAITS.passkeys);
+
+  test('a second one added and the first removed: the first no longer unlocks, the second does', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await turnOn(me);
+    const [first] = await me.device.passkeys();
+    if (first === undefined) throw new Error('no passkey');
+    // The second is made on a security key, say: the device that holds the first makes no other.
+    const lost = await seat();
+    await me.device.syncTo(lost.device);
+    await unlock(lost);
+    const t = await createTerminal(lost.page, await machineId(lost.page, 'a'));
+
+    const list = lockSection(me.page).getByRole('list', { name: 'Passkeys' });
+    await openSettings(me.page);
+    await lockSection(me.page).getByRole('button', { name: 'Add passkey' }).click();
+    await expect(list.getByRole('listitem')).toHaveCount(2, { timeout: 60_000 });
+    await list.getByRole('listitem').first().getByRole('button', { name: 'Remove' }).click();
+    await me.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
+    await expect(list.getByRole('listitem')).toHaveCount(1, { timeout: 60_000 });
+
+    await expect(tab(lost.page, t), "the lost device's session outlived its passkey").not.toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+    const a = door('a');
+    await go(lost.page, '/');
+    await unlockButton(lost.page).click();
+    await expect(unlockButton(lost.page)).toBeEnabled({ timeout: 30_000 });
+    a.letNobodyIn();
+
+    const third = await seat();
+    await third.device.add((await me.device.passkeys()).filter((p) => p.credentialId !== first.credentialId));
+    await unlock(third);
+    await open(third.page, t);
+  });
+});
+
+test.describe('every passkey lost', () => {
+  test.skip(!THERE.lost, WAITS.lost);
+
+  test('lem unlock at a machine opens that machine, and leaves the others locked', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    await me.device.drop();
+
+    const next = await seat();
+    const a = door('a');
+    await openFromMachine(next.page, t);
+    await a.refused();
+    a.letNobodyIn();
+    await go(next.page, '/');
+    await next.page.getByRole('main').getByText('I lost my passkeys').click();
+    await expect(next.page.getByRole('main')).toContainText('lem unlock');
+    expect((await unlockAt('a')).code).toBe(0);
+    await open(next.page, t);
+    expect(await lockOf('b')).toBe('on');
+    expect(await lockOf('c')).toBe('on');
+    expect(next.device.signed).toBe(0);
+  });
+});

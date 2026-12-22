@@ -285,6 +285,14 @@ serve_requests() {
           say "asked: $action"
           if "${COMPOSE[@]}" exec -T b-engine sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
             "${COMPOSE[@]}" restart b-engine >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
+        "lock-status "[abc] | "unlock "[abc] | "damage-lock "[abc])
+          # The lock lane only: a machine under Lock, or with a damaged one,
+          # refuses the browsers of every other spec.
+          say "asked: $action"
+          if [ "${E2E_LANE:-}" = lock ] &&
+            timeout 60 "${COMPOSE[@]}" exec -T "${action##* }-engine" lock-cli.sh "${action% *}" >/dev/null 2>&1; then
+            res=ok
+          else res="failed"; fi ;;
         *) res="refused: not on the list" ;;
       esac
       # Renamed into place: the probe reads <id>.done as soon as it exists.
@@ -362,7 +370,7 @@ run_lanes() {
       firefox | webkit) phases="enroll browsers egress" ;;
       probe | allowance) phases="probe egress" ;;
       samesite) phases="enroll browsers probe egress" ;;
-      smoke | cut) phases="enroll browsers egress" ;;
+      smoke | cut | lock) phases="enroll browsers egress" ;;
       *) echo "e2e: unknown lane $l" >&2; return 1 ;;
     esac
     local projects="$l" pw="${PW_ARGS:-}" run=""
@@ -389,6 +397,8 @@ run_lanes() {
     # TestOwnTabs checks the switch there; samesite checks the site gate.
     if [ "$l" = allowance ]; then cfg=control-allowance.json run='^(TestRelayAllowance.*|TestOwnTabs)$'; fi
     if [ "$l" = samesite ]; then cfg=control-samesite.json suffix=u.lem.test; fi
+    # The dashboard offers Lock on staging alone.
+    if [ "$l" = lock ]; then cfg=control-lock.json; fi
     net="$(pick_subnet "${nets[@]}")"
     nets+=("$net")
     lan="$(pick_subnet "${nets[@]}")"
