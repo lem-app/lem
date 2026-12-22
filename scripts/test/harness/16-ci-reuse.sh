@@ -61,14 +61,10 @@ cr_tree() { fx "repos/$CR_REPO/actions/runs/$1/artifacts?per_page=100" "{\"artif
 CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e (webkit 2/6);runtime-full / runtime-e2e (webkit 3/6);runtime-full / runtime-e2e (webkit 4/6);runtime-full / runtime-e2e (webkit 5/6);runtime-full / runtime-e2e (webkit 6/6);runtime-full / runtime-e2e (firefox 1/4);runtime-full / runtime-e2e (firefox 2/4);runtime-full / runtime-e2e (firefox 3/4);runtime-full / runtime-e2e (firefox 4/4);go-full / go;go-full / go -race (control plane, protocol);go-full / go -race (engine, installer);go-full / go -race (terminal holder, screen);go-full / go (harness tests);bundle / bundle (part 1);bundle / bundle (part 2);bundle / bundle (part 3);bundle / bundle (part 4);bundle / bundle (part 5);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
 CR_GATEONLY='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8)'
 cr_jobs() { # id, the green job names joined by ';' (the others skipped), [all job names]
-  local green="$2" j c
+  # One jq for them all: some hundreds of these lists are made here.
   fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=latest&per_page=100" "$(
-    IFS=';' read -ra all <<<"${3:-$CR_FULL}"
-    for j in "${all[@]}"; do
-      c=skipped
-      [[ ";$green;" == *";$j;"* ]] && c=success
-      jq -n --arg n "$j" --arg c "$c" '{name: $n, conclusion: $c}'
-    done | jq -s '{jobs: .}')"
+    jq -n --arg all "${3:-$CR_FULL}" --arg green "$2" '($green | split(";")) as $g |
+      {jobs: [$all | split(";")[] | . as $n | {name: $n, conclusion: (if ($g | index($n)) != null then "success" else "skipped" end)}]}')"
 }
 cr_conclude() { # job, conclusion: that job of run 101's latest attempt ends so
   local f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
@@ -412,7 +408,7 @@ fg_base
 fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" '{"workflow_runs":[]}'
 check "full-green: no runs on main: refused" not green_full
 
-# A cancelled run skips its verdicts: for every suite with one, main's run
+# A cancelled run cancels its verdicts: for every suite with one, main's run
 # without a green verdict is refused, whatever else passed.
 for f in runtime-e2e.yml go.yml bundle.yml installer.yml macos-installer.yml e2e.yml; do
   for r in skipped cancelled; do

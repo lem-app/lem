@@ -38,6 +38,8 @@ verdicts_ok() { # the workflows directory
     want="        value:$(for id in $(sv_jobs "$y" | grep -vx verdict); do printf ' %s=${{ jobs.%s.result }}' "$id" "$id"; done)"
     [ "$(grep -A2 '^      jobs:$' <<<"$call" | sed -n 3p)" = "$want" ] || { echo "$f: a caller is not told how each job ended" >&2; return 1; }
     [ "$(grep -c '^    if:' <<<"$b")" = 1 ] && grep -qx '    permissions: {}' <<<"$b" || { echo "$f: the verdict's condition or permissions" >&2; return 1; }
+    # The liveness check's condition and no other: a step left out passes.
+    [ "$(grep -cE '^ +(- )?(if|continue-on-error):' <<<"$b")" = 2 ] || { echo "$f: a condition on the verdict's step" >&2; return 1; }
     others="$(sv_jobs "$y" | grep -vx verdict | sort)"
     needs="$(sed -nE 's/^    needs: \[(.*)\]$/\1/p' <<<"$b" | tr -d ' ' | tr ',' '\n' | sort)"
     [ -n "$others" ] && [ "$others" = "$needs" ] || { echo "$f: the verdict does not need every other job" >&2; return 1; }
@@ -75,6 +77,14 @@ check "suite verdicts guard: a job its caller is told another one's end of fails
 check "suite verdicts guard: the verdict renamed fails" svplant runtime-e2e.yml 's/^    name: runtime-e2e verdict$/    name: runtime verdict/'
 check "suite verdicts guard: the verdict with permissions fails" svplant e2e.yml 's/^    permissions: {}$/    permissions: write-all/'
 check "suite verdicts guard: one workflow's verdict step changed fails" svplant macos-installer.yml 's/^            success:skipped) .*/            success:skipped) exit 0 ;;/'
+sv_all_if() { # the same condition on every verdict's step: they still agree with each other
+  local f
+  rm -rf /tmp/sv && cp -r .github/workflows /tmp/sv
+  for f in $SV_FILES; do sed -i "/^  verdict:\$/,\$s/^\(      - name: Every .*\)\$/\1\n        $1/" "/tmp/sv/$f"; done
+  ! cmp -s .github/workflows/go.yml /tmp/sv/go.yml && ! verdicts_ok /tmp/sv 2>/dev/null
+}
+check "suite verdicts guard: every verdict's step under one false condition fails" sv_all_if 'if: false'
+check "suite verdicts guard: every verdict's step allowed to fail fails" sv_all_if 'continue-on-error: true'
 check "suite verdicts guard: the verdict job dropped fails" svplant bundle.yml '/^  verdict:$/,$d'
 check "suite verdicts guard: a second job in macos.yml fails" svplant macos.yml '$a\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true'
 
