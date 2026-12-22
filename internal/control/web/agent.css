@@ -132,7 +132,7 @@ body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
 .lem-agent-unit[data-role] { padding: 8px 0; }
 .lem-agent-unit[data-role="user"] { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--ag-fill); }
 /* No height, but a place: what is drawn and what is in sight goes by where each one is. */
-.lem-agent-unit.lem-agent-empty { visibility: hidden; height: 0; margin: 0; padding: 0; overflow: hidden; }
+.lem-agent-unit.lem-agent-empty { visibility: hidden; height: 0; margin: 0; padding: 0; border: 0; overflow: hidden; }
 .lem-agent-who { color: var(--ag-mute); font-size: calc(var(--ag-size) - 2px); font-weight: 600; }
 /* The user's own words stand at the right, apart from what the agent says. */
 .lem-agent-unit[data-role="user"] { box-sizing: border-box; width: fit-content; max-width: 85%; margin-left: auto; }
@@ -174,7 +174,7 @@ body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md 
 .lem-agent-line[aria-expanded="true"]::before { transform: translateY(-2px) rotate(135deg); }
 .lem-agent-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ag-mute); unicode-bidi: isolate; }
 .lem-agent-label > span { unicode-bidi: isolate; }
-.lem-agent-code { font-family: var(--ag-mono); font-size: calc(var(--ag-size) - 2px); }
+:is(.lem-agent-code, .lem-agent-path) { font-family: var(--ag-mono); font-size: calc(var(--ag-size) - 2px); }
 .lem-agent-line:hover .lem-agent-label, .lem-agent-tool > .lem-agent-line .lem-agent-label { color: var(--ag-fg); }
 .lem-agent-meta { flex: none; display: flex; gap: 8px; color: var(--ag-mute); }
 .lem-agent-added { color: var(--ag-green); }

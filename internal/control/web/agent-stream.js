@@ -175,6 +175,11 @@ export class AgentModel {
                 Object.assign(it, { text: had.text, patch: had.patch, resultCut: had.resultCut });
             }
             this.items.set(it.id, it);
+            // Nothing that is held says whether what the turn before left open still goes on.
+            if (had === undefined && it.kind === 'message' && it.role === 'user' && it.agent === null) {
+                this.writing.clear();
+                this.running.clear();
+            }
             if ((it.kind === 'message' && !it.done) || (it.kind === 'tool' && it.state === 'writing')) this.writing.add(it.id);
             else this.writing.delete(it.id);
             if (it.kind === 'tool' && (it.state === 'writing' || it.state === 'running')) this.running.add(it.id);

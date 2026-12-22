@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { activateFrame } from '../lib/rt.ts';
+import { RES, activateFrame, resourceFrame } from '../lib/rt.ts';
 import { SESSION, agent, edited, layoutButton, live, result, says, sent, state, terminal, tool, units, user, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
@@ -31,6 +31,21 @@ async function opened(page: Page, ...events: Event[]): Promise<Frame> {
   await layoutButton(f, 'Agent').click();
   return f;
 }
+
+/** The page loaded again: what it draws of the same events is what it drew live. */
+async function reloaded(page: Page, last: string): Promise<Frame> {
+  await page.reload();
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-agent-units').first()).toContainText(last);
+  return f;
+}
+/** What is in sight of the conversation, a unit each, and what stands at its foot. */
+const drawn = (f: Frame) => f.evaluate(() => {
+  const seen = (e: Element) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').replace(/ \d+:\d\d$/, '');
+  return [...document.querySelectorAll('.lem-agent-list > .lem-agent-units > .lem-agent-unit:not(.lem-agent-empty)')].map(seen)
+    .concat([...document.querySelectorAll('.lem-agent-live:not([hidden]), .lem-agent-working:not([hidden])')].map((e) => `foot: ${seen(e)}`));
+});
+const card = (st: string, on = 'b'): Event => ({ kind: 'approval', id: `p-${on}`, at: 1, tool: on, name: 'Bash', input: { command: 'npm publish' }, reason: '', state: st, choices: st === 'open' ? ['allow', 'deny'] : [] });
 
 test('the calls between two messages are one line, a failure stays in sight under it, and each is there for a press', async ({ page }) => {
   const f = await opened(page,
@@ -170,4 +185,165 @@ test('the end of a turn dropped as too old goes with it', async ({ page }) => {
   await expect(units(f).first()).toHaveText(/^m \d+$/);
   await expect(units(f).first()).toBeInViewport();
   await expect(ends(f)).toHaveCount(0);
+});
+
+for (const how of ['done', 'failed'] as const) {
+  test(`what is read in the output of a call that is ${how} stays where it is when more is done`, async ({ page }) => {
+    const long = Array.from({ length: 39 }, (_, i) => `out ${i}`).join('\n');
+    const f = await opened(page, user('u', 'Go on'), says('m', 'So.'), state('busy'), ...ran('b1', 'one', long, how));
+    await lines(f).last().click();
+    const text = f.locator('.lem-agent-pre').filter({ hasText: 'out 20' });
+    await expect(text).toBeVisible();
+    await f.locator('.lem-agent-scroll').evaluate(async (e) => {
+      e.scrollTop = -150;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    const top = () => text.evaluate((e) => e.getBoundingClientRect().top);
+    const before = await top();
+    await agent.say(...ran('b2', 'two'));
+    await expect(lines(f)).toHaveText(how === 'done' ? ['Ran 2 commands', 'Ran one', 'Ran two'] : ['Ran two', 'oneFailed']);
+    expect(Math.abs((await top()) - before), 'what was being read moved').toBeLessThanOrEqual(1);
+  });
+}
+
+test('a call that waited for a yes has a clock from the yes, and none where nothing says when that was', async ({ page }) => {
+  const long = { at: Date.now() - 600_000 };
+  const f = await opened(page, user('u', 'Go on'), state('busy'));
+  await agent.say(tool('b', 'Bash', { command: 'npm publish' }, long), card('open'), state('waiting', { waiting_for: 'permission' }));
+  await expect(live(f)).toBeHidden();
+  await agent.say(card('allowed'), state('busy'));
+  await expect(live(f)).toHaveText(/^Running npm publish\s*0:0\d$/);
+  const g = await reloaded(page, 'npm publish');
+  await expect(live(g)).toHaveText('Running npm publish');
+  await agent.say(result('b', 'ok'), tool('c', 'Bash', { command: 'sleep 9' }, long));
+  await expect(live(g)).toHaveText(/^Running sleep 9/);
+  await expect(live(await reloaded(page, 'Ran'))).toHaveText(/^Running sleep 9\s*10:\d\d$/);
+});
+
+test('a yes asked for in the terminal alone is no part of the time either', async ({ page }) => {
+  const f = await opened(page, user('u', 'Go on'), tool('b', 'Bash', { command: 'npm publish' }, { at: Date.now() - 600_000 }), state('busy'));
+  await expect(live(f)).toHaveText(/10:\d\d$/);
+  await agent.say(state('waiting', { waiting_for: 'permission' }));
+  await expect(live(f)).toBeHidden();
+  await agent.say(state('busy'));
+  await expect(live(f)).toHaveText(/^Running npm publish\s*0:0\d$/);
+  // Of two under way nothing says which was asked about.
+  await agent.say(tool('c', 'Bash', { command: 'sleep 9' }), state('waiting', { waiting_for: 'permission' }), state('busy'));
+  await expect(live(f)).toHaveText('Running sleep 9');
+  await agent.say(result('c', ''));
+  await expect(live(f)).toHaveText('Running npm publish');
+});
+
+test('the clock goes only while something is told at the foot', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as Window & { rtClocks?: Set<number> };
+    const on = (w.rtClocks = new Set<number>());
+    const [set, clear] = [w.setInterval.bind(w), w.clearInterval.bind(w)];
+    w.setInterval = ((fn: () => void, ms: number) => {
+      const id = set(fn, ms) as unknown as number;
+      if (ms === 1000 && new Error().stack?.includes('agent-view.js')) on.add(id);
+      return id;
+    }) as unknown as typeof w.setInterval;
+    w.clearInterval = ((id: number) => { on.delete(id); clear(id); }) as typeof w.clearInterval;
+  });
+  const f = await opened(page, user('u', 'Go on'), tool('b', 'Bash', { command: 'npm publish' }), state('busy'));
+  const clocks = () => f.evaluate(() => (window as Window & { rtClocks?: Set<number> }).rtClocks!.size);
+  const is = async (n: number) => expect.poll(clocks).toBe(n);
+  await is(1);
+  await agent.say(card('open'), state('waiting', { waiting_for: 'permission' }));
+  await is(0);
+  await agent.say(card('allowed'), state('busy'));
+  await is(1);
+  await agent.say(state('idle'));
+  await is(0);
+  await agent.say(state('busy'), tool('c', 'Bash', { command: 'sleep 9' }));
+  await is(1);
+  await agent.end();
+  await is(0);
+});
+
+test('a call left with no result is not said to run, live or loaded again', async ({ page }) => {
+  const f = await opened(page, user('u', 'Go on'), tool('s', 'Agent', { description: 'look' }), { ...tool('s1', 'Bash', { command: 'ls' }), agent: 's' }, tool('b', 'Bash', { command: 'sleep 9' }), state('busy'));
+  await units(f).filter({ hasText: 'Subagent' }).locator('.lem-agent-line').first().click();
+  await expect(lines(f)).toHaveText(['Subagent: look1 step', 'Running ls']);
+  await agent.say(state('idle'));
+  await expect(lines(f)).toHaveText(['Subagent: look1 step', 'lsNo result', 'sleep 9No result']);
+  await expect(live(f)).toBeHidden();
+  await units(f).filter({ hasText: 'Subagent' }).locator('.lem-agent-line').first().click();
+  await agent.say(user('u2', 'Next'), state('busy'), says('a', 'Well.'));
+  await expect(units(f).last()).toHaveText('Well.');
+  await expect(f.locator('.lem-agent-working')).toBeVisible();
+  const before = await drawn(f);
+  expect(before).toEqual(['Go on', expect.stringContaining('Subagent: look'), 'sleep 9 No result', 'Next', 'Well.', 'foot: ']);
+  const g = await reloaded(page, 'Well.');
+  await expect(g.locator('.lem-agent-working')).toBeVisible();
+  expect(await drawn(g)).toEqual(before);
+});
+
+test('a change is counted in the turn that made it, live or loaded again', async ({ page }) => {
+  const [begins, done] = edited('e1', 'a.ts', ['+1', '+2']) as [Event, Event];
+  const f = await opened(page, user('u0', 'First'), begins, state('busy'));
+  await expect(live(f)).toHaveText(/^Editing a\.ts/);
+  await agent.say(user('u1', 'Second'));
+  await expect(units(f).last()).toHaveText('Second');
+  await expect(f.locator('.lem-agent-end:visible')).toHaveCount(0);
+  await agent.say(done, says('a', 'Done.'), state('idle'));
+  await expect(ends(f)).toHaveText(['1 file changed+2']);
+  const before = await drawn(f);
+  expect(before).toEqual(['First', 'Edited a.ts +2', '1 file changed +2', 'Second', 'Done.']);
+  expect(await drawn(await reloaded(page, 'Done.'))).toEqual(before);
+});
+
+test('a message being written parts two calls before it has a word', async ({ page }) => {
+  const f = await opened(page, user('u', 'Go on'), ...ran('b1', 'ls'), says('a', '', false), ...ran('b2', 'pwd'), state('busy'));
+  await expect(lines(f)).toHaveText(['Ran ls', 'Ran pwd']);
+  await agent.say(says('a', 'Between.'));
+  await expect(units(f)).toHaveText(['Go on', 'Ran ls', 'Between.', 'Ran pwd']);
+});
+
+test('what was cut off on its way is not counted as if it were known', async ({ page }) => {
+  const f = await opened(page, user('u', 'Go on'),
+    tool('w', 'Write', undefined, { cut: true }), result('w', 'ok'), tool('w2', 'Write', undefined, { cut: true }), result('w2', 'ok'),
+    tool('r', 'Edit', { file_path: file('a.ts'), old_string: 'x', new_string: 'y', replace_all: true }), result('r', 'ok', { cut: true }), state('idle'));
+  await expect(ends(f)).toHaveText(['At least 1 file changed']);
+  await expect(lines(f)).toHaveText(['Edited at least 1 file']);
+  await agent.say(user('u2', 'More'), ...edited('e', 'a.ts', ['+b']), ...edited('e2', 'b.ts', ['+b']), tool('w3', 'Write', undefined, { cut: true }), result('w3', 'ok'), state('idle'));
+  await expect(ends(f)).toHaveText(['At least 1 file changed', 'At least 2 files changed+2']);
+});
+
+test('a path is told from the words around it', async ({ page }) => {
+  const f = await opened(page, ...edited('e', '3 files, ran 2 commands', ['+b']), state('idle'));
+  const font = (l: string) => f.locator(l).first().evaluate((e) => getComputedStyle(e).fontFamily);
+  await expect(f.locator('.lem-agent-path')).toHaveText('3 files, ran 2 commands');
+  expect(await font('.lem-agent-path')).not.toBe(await font('.lem-agent-label'));
+});
+
+test('of a turn too long to hold, no more is counted than is held, and its end says so', async ({ page }) => {
+  test.setTimeout(120_000);
+  const f = await opened(page, user('u', 'Go on'), ...edited('e', 'first.ts', ['+a']), ...ran('b', 'ls'), state('busy'));
+  for (let n = 0; n < 4600; n += 460) {
+    await agent.say(...Array.from({ length: 460 }, (_, i) => edited(`e${n + i}`, `f${n + i}.ts`, ['+a'])).flat());
+    await expect(f.locator('.lem-agent-run > .lem-agent-line')).toHaveText(new RegExp(`^Edited ${n < 4140 ? n + 461 : '\\d+'} files`), { timeout: 30_000 });
+  }
+  await agent.say(state('idle'));
+  await expect(ends(f)).toHaveText(/^At least 4\d\d\d files changed\+4\d\d\d$/);
+  const said = Number(/(\d+) files/.exec((await ends(f).textContent())!)![1]);
+  expect(said).toBeLessThanOrEqual(4500);
+  await expect(lines(f)).toHaveText([`Edited ${said} files`]);
+});
+
+test('a long run that is open takes one more call without redrawing the others', async ({ page }) => {
+  const f = await opened(page, ...Array.from({ length: 300 }, (_, i) => edited(`e${i}`, `f${i}.ts`, ['+a', '-b'])).flat(), state('busy'));
+  await lines(f).first().click();
+  await expect(f.locator('.lem-agent-step')).toHaveCount(300);
+  await f.evaluate(() => {
+    const w = window as Window & { rtTouched?: number };
+    w.rtTouched = 0;
+    const old = new Set(document.querySelectorAll('.lem-agent-step'));
+    new MutationObserver((all) => { w.rtTouched! += all.filter((m) => [...old].some((e) => e.contains(m.target))).length; })
+      .observe(document.querySelector('.lem-agent-units')!, { subtree: true, childList: true, characterData: true });
+  });
+  await agent.say(...ran('b', 'ls'));
+  await expect(f.locator('.lem-agent-step')).toHaveCount(301);
+  expect(await f.evaluate(() => (window as Window & { rtTouched?: number }).rtTouched)).toBe(0);
 });
