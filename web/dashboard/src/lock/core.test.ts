@@ -22,7 +22,7 @@ import type { LockKeeper } from './core';
 import { forMachine, LockStop, type KeeperDeps, type LockView, type Stop } from './keeper';
 import { createdPasskey } from './passkey';
 import { MAX_LIFE } from './state';
-import { flagOf, forgetPasses } from './store';
+import { flagOf, setFlag, forgetPasses } from './store';
 import { readHandover, tabLock, newTabKey, writeHandover, type ConnectionAsk } from './tab';
 
 let now = 0;
@@ -317,7 +317,10 @@ describe('what this browser kept', () => {
   });
 
   it('that is gone leaves nothing to say about what a machine has taken', async () => {
-    const { b } = await locked();
+    const { b, cp } = await locked();
+    expect(await stop(b.page({ store: new MemoryLockStore() }).taken('mch_1'))).toBe('unlock');
+    // Nor where one answers that it has no lock, by a key this browser no longer knows to be another.
+    cp.machines.set('mch_1', await LockedMachine.make('mch_1'));
     expect(await stop(b.page({ store: new MemoryLockStore() }).taken('mch_1'))).toBe('unlock');
   });
 
@@ -477,6 +480,23 @@ describe('a Change', () => {
       expect(m.chain?.changes).toHaveLength(1);
       expect(b.lock.view.machines.get('mch_1')?.stands).toBe('locked');
     }
+  });
+
+  it('that another browser was faster than is not called done', async () => {
+    const { b, cp, m, all, phone } = await locked();
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    b.here();
+    const touch: FakeAuthenticator['touch'] = async (o) => {
+      c.here();
+      expect(await c.lock.change({ signOut: true }, phone, all)).toBe('done');
+      b.here();
+      return phone.touch(o);
+    };
+    expect(await b.lock.change({ off: true }, { touch }, all)).toBe('lost');
+    expect(b.lock.view).toMatchObject({ lost: 'off', pending: null });
+    expect(m.state).toBe('on');
   });
 
   it('waits for one that another tab signed, and does not take its place', async () => {
@@ -745,6 +765,11 @@ describe('what is kept here', () => {
       await vi.waitFor(() => expect(page.view.kept).toBe('unreadable'));
       expect(page.view.state).toBe('off');
     }
+    // Nor is one called over that cannot be read.
+    setFlag('u_1', 'over');
+    const page = b.page({ store: broken });
+    await vi.waitFor(() => expect(page.view.kept).not.toBe('loading'));
+    expect(page.view.kept).toBe('unreadable');
   });
 
   it('is nothing where there never was a lock, and known once a machine shows one', async () => {
@@ -892,6 +917,32 @@ describe('looking', () => {
       await vi.waitFor(() => expect(row()?.reached).toBe(false));
       expect(row()).toMatchObject({ stands: 'locked', at });
     }
+  });
+
+  it('counts a machine as reached only once its answer has been judged', async () => {
+    const { b, all } = await locked('mch_1', 'mch_2');
+    const row = () => b.lock.view.machines.get('mch_1');
+    b.lock.online(listed('mch_2'));
+    await vi.waitFor(() => expect(row()?.reached).toBe(false));
+    const keep = b.store.keepMachine;
+    let judging = false;
+    let go = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    b.store.keepMachine = async (k) => {
+      if (k.machineId === 'mch_1') {
+        judging = true;
+        await held;
+      }
+      return keep(k);
+    };
+    const looking = b.lock.look(all);
+    await vi.waitFor(() => expect(judging).toBe(true));
+    // Whatever has the page drawn again meanwhile.
+    await b.lock.accept();
+    expect(row()?.reached).toBe(false);
+    go();
+    await looking;
+    await vi.waitFor(() => expect(row()?.reached).toBe(true));
   });
 
   it('counts no machine as reached whose answer could not be kept', async () => {
