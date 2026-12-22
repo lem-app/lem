@@ -10,11 +10,10 @@ import (
 	"errors"
 	"net"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
+	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
 )
 
 // Version is the socket's protocol.
@@ -46,10 +45,6 @@ const (
 // when it can never know.
 var ErrNoTerminal = errors.New("agent: not in a terminal of this engine's")
 
-// Not final, unlike ErrNoTerminal: a helper that connects in the moment it began is taken the
-// next time it tries.
-var errTooNew = errors.New("agent: the process began as it connected")
-
 // Config is what the socket's end needs.
 type Config struct {
 	Hub    *Hub
@@ -69,13 +64,7 @@ type Config struct {
 	silence time.Duration
 	apart   bool
 	// What the kernel says of processes, so that a test can have a number given to another.
-	kernel *kernel
-}
-
-type kernel struct {
-	hold   func(*net.UnixConn) (alive func() bool, release func(), err error)
-	status func(pid int) (parent int, start uint64, ok bool)
-	now    func() uint64
+	kernel *peer.Kernel
 }
 
 // message is one line on the socket, either way.
@@ -99,32 +88,18 @@ type message struct {
 
 // Serve takes links on the socket until ctx ends.
 func Serve(ctx context.Context, cfg Config) error {
-	uid := os.Geteuid()
-	if err := os.Mkdir(filepath.Dir(cfg.Socket), 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	// Another user who could write in the directory could put a socket of their own there.
-	if err := hostuser.CheckSocketDir("agent socket", cfg.Socket, uid, 0o077); err != nil {
-		return err
-	}
-	if err := os.Remove(cfg.Socket); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	ln, err := net.Listen("unix", cfg.Socket)
+	ln, err := peer.Listen("agent socket", cfg.Socket)
 	if err != nil {
 		return err
 	}
-	if err := os.Chmod(cfg.Socket, 0o600); err != nil {
-		_ = ln.Close()
-		return err
-	}
+	uid := os.Geteuid()
 	if cfg.uid != nil {
 		uid = *cfg.uid
 	}
 	if cfg.kernel == nil {
-		cfg.kernel = &kernel{hold, status, now}
+		cfg.kernel = &peer.Real
 	}
-	s := &server{cfg: cfg, uid: uid, conns: map[net.Conn]func() bool{}, linked: map[process]struct{}{}}
+	s := &server{cfg: cfg, uid: uid, conns: map[net.Conn]func() bool{}, linked: map[peer.Process]struct{}{}}
 	ctx, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() {
@@ -150,7 +125,7 @@ func Serve(ctx context.Context, cfg Config) error {
 		}
 	}()
 	for {
-		c, err := ln.Accept()
+		c, err := ln.AcceptUnix()
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -164,11 +139,11 @@ func Serve(ctx context.Context, cfg Config) error {
 			}
 			continue
 		}
-		at := cfg.kernel.now()
+		at := cfg.kernel.Now()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s.serve(ctx, c.(*net.UnixConn), at)
+			s.serve(ctx, c, at)
 		}()
 	}
 }
@@ -183,30 +158,25 @@ type server struct {
 	// The agents that have a link. Each has one at a time, and keeps the first: a command it runs
 	// could otherwise pass as the agent itself. It is no wall against the user's own programs: a
 	// server or a hook the agent starts before its plugin has linked may come first.
-	linked map[process]struct{}
-}
-
-type process struct {
-	pid   int
-	start uint64
+	linked map[peer.Process]struct{}
 }
 
 // take gives agent its link, unless it or a process that started it has one: what an agent
 // starts in its own terminal, its servers say, is not another agent there. A program that has
 // itself taken over by another process (a double fork) gets round that.
-func (s *server) take(agent process) bool {
+func (s *server) take(agent peer.Process) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for p, i := agent, 0; i < maxAbove && !s.cfg.apart; i++ {
 		if _, held := s.linked[p]; held {
 			return false
 		}
-		up, _, ok := s.cfg.kernel.status(p.pid)
-		_, start, ok2 := s.cfg.kernel.status(up)
+		up, _, ok := s.cfg.kernel.Status(p.PID)
+		_, start, ok2 := s.cfg.kernel.Status(up)
 		if !ok || !ok2 || up <= 1 {
 			break
 		}
-		p = process{up, start}
+		p = peer.Process{PID: up, Start: start}
 	}
 	s.linked[agent] = struct{}{}
 	return true
@@ -237,7 +207,7 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn, at uint64) {
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	// The directory's mode is checked once, at start; the kernel's word on who connected is
 	// asked every time.
-	uid, pid, err := peer(c)
+	uid, pid, err := peer.Of(c)
 	if err != nil || uid != s.uid {
 		s.cfg.Logf("agent: refused a connection: peer uid %d, error %v", uid, err)
 		return
@@ -304,7 +274,7 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn, at uint64) {
 	}
 	s.cfg.Logf("agent: linked in terminal %s", term)
 	why := "closed"
-	if err := s.read(c, in, term, agent.pid, same); err != nil {
+	if err := s.read(c, in, term, agent.PID, same); err != nil {
 		why = err.Error()
 	}
 	s.cfg.Logf("agent: link in terminal %s ended: %s", term, why)
@@ -314,44 +284,30 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn, at uint64) {
 // the helper's parent and nothing further up: Claude Code starts the helper in a session of its
 // own, so the helper itself is in no terminal's.
 //
-// The kernel told a number, and gives it to another process once this one has ended, while the
-// socket may live on in other hands. So the helper has to be there still when all is answered
-// and for as long as the link is: same says whether it is, and its parent with it. Where the
-// kernel cannot keep it in hand it must have begun before its connection was taken (at), and
-// its number has to be the same process's all along, as its parent's always has.
-func (s *server) agentOf(ctx context.Context, c *net.UnixConn, pid int, at uint64) (agent process, term string, same func() bool, release func(), err error) {
-	k := s.cfg.kernel
-	alive, release, err := k.hold(c)
+// Both have to be there still when all is answered and for as long as the link is (peer.Line).
+func (s *server) agentOf(ctx context.Context, c *net.UnixConn, pid int, at uint64) (agent peer.Process, term string, same func() bool, release func(), err error) {
+	line, release, err := s.cfg.kernel.Line(c, pid, at)
+	if errors.Is(err, peer.ErrGone) {
+		err = ErrNoTerminal
+	}
 	if err != nil {
-		return process{}, "", nil, func() {}, ErrNoTerminal
+		return peer.Process{}, "", nil, release, err
 	}
-	parent, began, ok := k.status(pid)
-	if !ok || parent <= 1 {
-		return process{}, "", nil, release, ErrNoTerminal
+	if !line.Up() {
+		return peer.Process{}, "", nil, release, ErrNoTerminal
 	}
-	if alive == nil && began >= at {
-		return process{}, "", nil, release, errTooNew
-	}
-	_, start, ok := k.status(parent)
-	if !ok {
-		return process{}, "", nil, release, ErrNoTerminal
-	}
-	term, err = s.cfg.Terminal(ctx, parent)
+	agent = line.Top()
+	term, err = s.cfg.Terminal(ctx, agent.PID)
 	if errors.Is(err, ErrNoTerminal) && s.cfg.Pane != nil {
-		term, err = s.cfg.Pane(ctx, parent)
+		term, err = s.cfg.Pane(ctx, agent.PID)
 	}
 	if err != nil {
-		return process{}, "", nil, release, err
+		return peer.Process{}, "", nil, release, err
 	}
-	same = func() bool {
-		p, b, ok := k.status(pid)
-		_, st, ok2 := k.status(parent)
-		return ok && ok2 && p == parent && b == began && st == start && (alive == nil || alive())
+	if !line.Same() {
+		return peer.Process{}, "", nil, release, ErrNoTerminal
 	}
-	if !same() {
-		return process{}, "", nil, release, ErrNoTerminal
-	}
-	return process{parent, start}, term, same, release, nil
+	return agent, term, line.Same, release, nil
 }
 
 func (s *server) write(c net.Conn, m message) error {

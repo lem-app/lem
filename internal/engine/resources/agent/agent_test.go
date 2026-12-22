@@ -12,7 +12,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,6 +19,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
 )
 
 const (
@@ -570,7 +571,7 @@ func TestRefusals(t *testing.T) {
 // The helper has a session of its own, so the terminal is that of the process that started it;
 // one further up counts for nothing.
 func TestTerminalIsTheParents(t *testing.T) {
-	above, _, _ := status(os.Getppid())
+	above, _, _ := peer.Real.Status(os.Getppid())
 	for pid, want := range map[int]string{os.Getppid(): `{"t":"linked"}`, above: `{"t":"no","code":"no_terminal"}`} {
 		r := newRig(t, func(cfg *Config) {
 			cfg.Terminal = func(_ context.Context, p int) (string, error) {
@@ -633,8 +634,8 @@ func TestNumberGivenToAnother(t *testing.T) {
 					}
 					return termA, nil
 				}
-				k := &kernel{now: func() uint64 { return 100 }}
-				k.hold = func(*net.UnixConn) (func() bool, func(), error) {
+				k := &peer.Kernel{Now: func() uint64 { return 100 }}
+				k.Hold = func(*net.UnixConn) (func() bool, func(), error) {
 					if tc.ended {
 						return nil, nil, net.ErrClosed
 					}
@@ -646,7 +647,7 @@ func TestNumberGivenToAnother(t *testing.T) {
 					}
 					return nil, one.Unlock, nil
 				}
-				k.status = func(pid int) (int, uint64, bool) {
+				k.Status = func(pid int) (int, uint64, bool) {
 					if pid == real {
 						pid = helper
 					}
@@ -680,12 +681,12 @@ func TestLinkEndsWithItsProcess(t *testing.T) {
 				var gone atomic.Bool
 				self := os.Getpid()
 				r := newRig(t, func(cfg *Config) {
-					cfg.kernel = &kernel{now: now,
-						hold: func(*net.UnixConn) (func() bool, func(), error) {
+					cfg.kernel = &peer.Kernel{Now: peer.Real.Now,
+						Hold: func(*net.UnixConn) (func() bool, func(), error) {
 							return func() bool { return who != "held" || !gone.Load() }, func() {}, nil
 						},
-						status: func(pid int) (int, uint64, bool) {
-							p, s, ok := status(pid)
+						Status: func(pid int) (int, uint64, bool) {
+							p, s, ok := peer.Real.Status(pid)
 							if gone.Load() && (who == "helper" && pid == self || who == "agent" && pid != self) {
 								s++ // another process by now
 							}
@@ -756,67 +757,6 @@ func TestSilentConnectionIsEnded(t *testing.T) {
 	r.dial().ended(t)
 }
 
-// The kernel's own word on the process that connected: there while it runs, and gone once it
-// has ended, though the connection is still open in another's hands.
-func TestKernelHoldsTheProcess(t *testing.T) {
-	sock := filepath.Join(shortDir(t), "s")
-	if path := os.Getenv("LEM_TEST_DIAL"); path != "" {
-		c, err := net.Dial("unix", path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = c.Read(make([]byte, 1))
-		return
-	}
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	before := now()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestKernelHoldsTheProcess$")
-	cmd.Env = append(os.Environ(), "LEM_TEST_DIAL="+sock)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	end := func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }
-	defer end()
-	nc, err := ln.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer nc.Close()
-	c := nc.(*net.UnixConn)
-	if _, pid, err := peer(c); err != nil || pid != cmd.Process.Pid {
-		t.Fatalf("the peer is %d, %v, not %d", pid, err, cmd.Process.Pid)
-	}
-	parent, start, ok := status(cmd.Process.Pid)
-	if !ok || parent != os.Getpid() || start < before || start > now() {
-		t.Fatalf("status: parent %d, start %d between %d and %d, %v", parent, start, before, now(), ok)
-	}
-	alive, release, err := hold(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-	if alive == nil {
-		t.Skip("this kernel cannot keep a peer in hand")
-	}
-	if !alive() {
-		t.Fatal("it runs, and is said to have ended")
-	}
-	end()
-	if alive() {
-		t.Fatal("it ended, and is said to run")
-	}
-	if late, release, err := hold(c); err == nil {
-		defer release()
-		if late == nil || late() {
-			t.Fatal("asked only after it ended, it is said to run")
-		}
-	}
-}
-
 // Planted: a command an agent runs asks for a link as the agent's plugin does. It is refused
 // while the plugin has its own, and what it says is not read; once that one has ended, or its
 // helper was stopped and says nothing, another may link.
@@ -860,25 +800,25 @@ func TestNoLinkBelowAnAgent(t *testing.T) {
 		start  uint64
 	}
 	ps := map[int]proc{1: {0, 1}, 5: {1, 5}, 10: {5, 10}, 20: {10, 20}, 30: {20, 30}, 40: {5, 40}}
-	s := &server{linked: map[process]struct{}{}, cfg: Config{kernel: &kernel{status: func(pid int) (int, uint64, bool) {
+	s := &server{linked: map[peer.Process]struct{}{}, cfg: Config{kernel: &peer.Kernel{Status: func(pid int) (int, uint64, bool) {
 		p, ok := ps[pid]
 		return p.parent, p.start, ok
 	}}}}
-	agent := process{10, 10}
+	agent := peer.Process{PID: 10, Start: 10}
 	if !s.take(agent) {
 		t.Fatal("the agent itself")
 	}
-	for _, p := range []process{agent, {20, 20}, {30, 30}} {
+	for _, p := range []peer.Process{agent, {PID: 20, Start: 20}, {PID: 30, Start: 30}} {
 		if s.take(p) {
-			t.Errorf("a link for %d, which runs below the agent", p.pid)
+			t.Errorf("a link for %d, which runs below the agent", p.PID)
 		}
 	}
-	if !s.take(process{40, 40}) {
+	if !s.take(peer.Process{PID: 40, Start: 40}) {
 		t.Error("refused another agent of the same shell")
 	}
 	// Its number given to another, the agent is nobody's parent.
 	ps[10] = proc{5, 99}
-	if !s.take(process{30, 30}) {
+	if !s.take(peer.Process{PID: 30, Start: 30}) {
 		t.Error("refused for a process that is gone")
 	}
 }
