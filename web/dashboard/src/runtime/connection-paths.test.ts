@@ -6,6 +6,7 @@ import { ProblemError } from '@/api/client';
 import type { FrameOut, SignalingOut } from '@/api/types';
 import {
   AUTO_FALLBACK_MS,
+  DIRECT_MAX_MS,
   candidateType,
   NO_PATH,
   RECHECK_MS,
@@ -280,7 +281,7 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     expect(s.posted.flatMap((m) => (m.t === 'offer' ? [m.ice_servers] : []))).toEqual([
       [{ urls: ['stun:turn.example:3478'] }],
     ]);
-    await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+    await vi.advanceTimersByTimeAsync(2 * AUTO_FALLBACK_MS);
     expect(s.conn.snapshot).toMatchObject({ status: 'connecting', detail: '' });
     s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'failed' });
     expect(s.conn.snapshot).toMatchObject({ status: 'failed', noPath: true });
@@ -288,6 +289,22 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     expect(s.creates.length).toBe(1);
     const pane = await connected(base, { relay: true });
     expect(pane.creates[0]).not.toHaveProperty('direct');
+  });
+
+  it('a direct one that neither opens nor fails is ended, and one that opened is left alone', async () => {
+    const s = await connected(base, { direct: true });
+    await answered(s);
+    await vi.advanceTimersByTimeAsync(DIRECT_MAX_MS - 100);
+    expect(s.conn.snapshot.status).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', noPath: true });
+    expect(s.creates.length).toBe(1);
+    vi.useRealTimers();
+    const up = await connected(base, { direct: true });
+    await answered(up);
+    up.frame({ v: 1, t: 'state', cid: lastOpen(up), s: 'open', path: 'direct' });
+    await vi.advanceTimersByTimeAsync(10 * DIRECT_MAX_MS);
+    expect(up.conn.snapshot.status).toBe('open');
   });
 
   it('says that no path was found only where that is what ended it', async () => {

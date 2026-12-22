@@ -262,6 +262,11 @@ export const RELAY_RETRY_MS = 2_000;
 // The host nominates a relayed path 3 s after its checks start; this leaves a slow network 7 s more.
 export const AUTO_FALLBACK_MS = 10_000;
 
+// A direct one has nothing to fall back to, and a browser with no pair of addresses to try (one
+// that may not use UDP) neither opens nor fails: it is ended here, after longer than a browser
+// that has some takes to give up.
+export const DIRECT_MAX_MS = 40_000;
+
 export const RELAY_NOTE = {
   exhausted: 'Direct only: relay allowance for your machines used up.',
   sharedExhausted: 'Direct only: relay allowance for what is shared with you used up.',
@@ -951,6 +956,13 @@ export class ResourceConnection {
     void this.connect(true, false, true);
   }
 
+  private noDirectPath(a: Attempt): void {
+    a.fallback = null;
+    if (a !== this.attempt || this.closed || a.opened) return;
+    this.endAttempt('error');
+    this.set({ status: 'failed', path: null, detail: NO_PATH, noPath: true });
+  }
+
   private sawSign(): void {
     const now = Date.now();
     const stale =
@@ -1326,7 +1338,9 @@ export class ResourceConnection {
         // Counted from here, where the path checks start, not from the permit: a frame slow to
         // answer (a page restoring many panes) has not yet tried a direct path, and the relay
         // would wait on the same answer.
-        if (a.transport === 'auto' && offersRelay(a.resp)) {
+        if (this.d.direct === true) {
+          a.fallback = setTimeout(() => this.noDirectPath(a), DIRECT_MAX_MS);
+        } else if (a.transport === 'auto' && offersRelay(a.resp)) {
           a.fallback = setTimeout(() => this.fallBack(a), AUTO_FALLBACK_MS);
         }
         return;
@@ -1378,7 +1392,7 @@ export class ResourceConnection {
             path: m.path ?? null,
             detail: this.relayed ? 'No direct path; relayed.' : relayNote(a, this.d.guest !== undefined),
           });
-        } else if (m.s === 'failed' && a.fallback !== null) {
+        } else if (m.s === 'failed' && a.fallback !== null && this.d.direct !== true) {
           // The frame's word does not hasten the relay fallback.
           this.set({
             status: 'connecting',

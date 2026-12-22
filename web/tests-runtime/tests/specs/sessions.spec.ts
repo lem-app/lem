@@ -148,6 +148,7 @@ async function icesOf(page: Page, path: string): Promise<{ urls: string[]; secre
       f.evaluate(async () => {
         const out = [];
         for (const pc of (window as unknown as Pcs).rtPcs ?? []) {
+          if (pc.connectionState === 'closed') continue; // the frame's probe for its certificate
           const servers = pc.getConfiguration().iceServers ?? [];
           const stats = [...((await pc.getStats()) as unknown as Map<string, { type: string; candidateType?: string; state?: string }>).values()];
           out.push({
