@@ -492,7 +492,9 @@ func env(k, d string) string {
 }
 
 // Every place the relay gives out is written down, for the specs that must take none.
-type countedRelay struct{ turn.RelayAddressGeneratorStatic }
+type countedRelay struct {
+	turn.RelayAddressGeneratorStatic
+}
 
 func (c *countedRelay) AllocatePacketConn(network string, port int) (net.PacketConn, net.Addr, error) {
 	logbook.add("relay", map[string]any{"network": network})
