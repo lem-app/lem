@@ -283,6 +283,21 @@ co_line() {
 }
 check "cores: of a run's topologies only as many hold cores as may start at once" co_line
 
+# A count is everyone's and takes the lock: a hundred that wait and each count
+# every few seconds keep it taken, until one cannot have it in time.
+co_turns() {
+  local i f
+  co_reset
+  co_run a 'lem_cores_take topology 8 8'
+  co_has a || return 1
+  f="$(compgen -G "$CD/dir/part.*")"
+  for i in $(seq 101 200); do sed 's/^held|[0-9]*/waiting|1/' "$f" >"${f%.*}.$i"; done
+  # A second passes with every try.
+  co_run b 'LEM_CORES_LOOK=1; sleep() { SECONDS=$((SECONDS + 1)); command sleep; }; lem_cores_take topology'
+  co_until co_turned b 200 && [ "$(wc -l <"$CD/b.flock")" -le 30 ]
+}
+check "cores: of a hundred that wait, one counts as seldom as makes a few counts together" co_turns
+
 # Where they cannot be counted: at the smallest size, and said once.
 co_uncounted() {
   co_reset
@@ -388,6 +403,7 @@ co_plant "not taken again" build.sh 's/^      LEM_CORES_TICKET=.*lem_cores_take.
 co_plant "asking for the first number again" cores.sh 's/ LEM_CORES_ASKED=("\$what" "\$n" "\$n")$//' co_again
 co_unlined() { local CO_TOPOLOGY; CO_TOPOLOGY="$(awk '/^topology\(\) \{/,/^}/' scripts/runtime-e2e.sh | sed 's/^    flock 9$//')"; co_line; }
 check "cores guard: every topology asking at once fails" not co_unlined
+co_plant "each of a hundred counting as if it were alone" cores.sh 's/ \* \${#parts\[@\]} + 1/ + 1/' co_turns
 co_plant "a count that fails unnoticed" cores.sh 's/LEM_CORES_GOT="\$least"; return 0/return 0/' co_uncounted
 co_plant "waiting for good" cores.sh 's/^    if \[ "\$waited" -ge "\$LEM_HOST_WAIT" \].*//' co_never
 co_plant "a CI runner counting too" build.sh 's/ && \[ "\${GITHUB_ACTIONS:-}" != true \] || return 1/ || return 1/' co_ci

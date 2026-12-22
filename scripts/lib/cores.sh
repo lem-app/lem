@@ -38,7 +38,8 @@ lem_cores_cost() { # PART: the cost, and the least it can do with, in REPLY
 LEM_CORES="$(nproc 2>/dev/null || echo 4)"
 LEM_CORES_ALL=$((LEM_CORES * 5 / 4))
 LEM_CORES_KEPT=$((LEM_CORES / 8))
-# Seconds between a waiting run's own counts, for those that end without a word.
+# Seconds between the counts of a run that waits alone, for those that end
+# without a word.
 LEM_CORES_LOOK=2
 LEM_CORES_SHARE=
 LEM_CORES_GOT=
@@ -80,7 +81,8 @@ lem_cores_take() {
   LEM_CORES_SHARE="$f"
   lem_cores_deal "$d" "$f" "waiting|$ticket|$want|$least|${LEM_CORES_RUN:-$LEM_RUN}|$what|$LEM_CHECKOUT" ||
     why="its place in line cannot be written in $d"
-  look=$((SECONDS + LEM_CORES_LOOK))
+  lem_cores_next_look "$d"
+  look=$REPLY
   while [ -z "$why" ]; do
     state=""
     # Empty for a moment while it is written.
@@ -98,7 +100,8 @@ lem_cores_take() {
     if [ "$waited" -ge "$LEM_HOST_WAIT" ] && ! lem_cores_has "$d"; then why="nothing came free in $waited s"; break; fi
     if [ "$SECONDS" -ge "$look" ]; then
       lem_cores_deal "$d" || why="$d/cores.lock cannot be taken"
-      look=$((SECONDS + LEM_CORES_LOOK + RANDOM % (LEM_CORES_LOOK + 1)))
+      lem_cores_next_look "$d"
+      look=$REPLY
     fi
     sleep 0.3
   done
@@ -112,6 +115,14 @@ lem_cores_take() {
   # What it is held to from here on, and so what it asks for again.
   LEM_CORES_GOT="$n" LEM_CORES_ASKED=("$what" "$n" "$n")
   [ "$say" = 5 ] || echo "==> $what: has $n cores after $((SECONDS - asked)) s" >&2
+}
+
+# lem_cores_next_look DIR: when to count again, in REPLY. A count serves
+# everyone and takes longer the more there are, so they take turns: as many
+# counts a minute for a hundred that wait as for a few.
+lem_cores_next_look() {
+  local parts=("$1"/part.*)
+  REPLY=$((SECONDS + LEM_CORES_LOOK + RANDOM % (LEM_CORES_LOOK * ${#parts[@]} + 1)))
 }
 
 lem_cores_give() { # [SHARE], which is empty for a part that went on uncounted
