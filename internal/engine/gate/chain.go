@@ -281,7 +281,7 @@ func (g *Gate) Shared(id string, notAfter int64, epoch uint32) error {
 		}
 		c := g.content
 		c.Shares = map[string]int64{id: notAfter}
-		// A day over, for the shares' own end is on the control plane's clock.
+		// A day over, for with Lock off a share's end is on the control plane's clock.
 		over := g.cfg.Now().Add(-24 * time.Hour).UnixMilli()
 		for k, end := range g.content.Shares {
 			if k != id && end > over {
@@ -296,8 +296,10 @@ func (g *Gate) shareGood(id string) bool {
 	if !g.seen.there {
 		return g.broken == nil
 	}
-	_, ok := g.content.Shares[id]
-	return ok
+	end, ok := g.content.Shares[id]
+	// The end the owner signed for, by this machine's clock: the control plane says what time its own
+	// has, and could keep it from ever getting there.
+	return ok && (!g.on || g.cfg.Now().UnixMilli() < end)
 }
 
 // ShareGood is whether a guest comes in on this share.

@@ -415,3 +415,139 @@ func TestATab(t *testing.T) {
 	_, err = enter(tab, nil)
 	r.want(err, PassRequired, "a tab of a removed passkey, again")
 }
+
+// What was proven has the end that was proven, by this machine's clock and whatever the control plane
+// says of the time.
+func TestAProvenShareEndsOnThisClock(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	r.shared()
+	a, err := r.g.Connection(conn(), share, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, ends := r.g.Until(a); !ends || left != time.Hour {
+		t.Errorf("a guest on an hour's share has %v left, %v", left, ends)
+	}
+	r.now = r.now.Add(time.Hour - time.Millisecond)
+	if err := errors.Join(r.guest(), r.g.Holds(a)); err != nil {
+		t.Errorf("before its end: %v", err)
+	}
+	r.now = r.now.Add(time.Millisecond)
+	if r.guest() == nil || r.g.Holds(a) == nil {
+		t.Error("a guest at the share's end")
+	}
+	r.now = r.now.Add(365 * 24 * time.Hour)
+	r.open()
+	if r.guest() == nil {
+		t.Error("a guest a year later, after a restart")
+	}
+}
+
+// Nothing ends a session once Lock is off, so there is nothing to look at again.
+func TestNoNextLookWithLockOff(t *testing.T) {
+	for what, off := range map[string]func(*rig){
+		"a Change": func(r *rig) { r.take(r.lock, "", r.lock.Change(r.passkey, locktest.TurnOff)) },
+		"lem unlock": func(r *rig) {
+			if err := Forget(r.dir); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		r := newRig(t)
+		r.turnOn()
+		r.shared()
+		guest, err := r.g.Connection(conn(), share, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for who, a := range map[string]Admission{"the owner": r.mustEnter(r.browser), "a guest": guest} {
+			if left, ends := r.g.Until(a); !ends || left <= 0 {
+				t.Errorf("%s, with Lock on: %v %v", who, left, ends)
+			}
+			defer func() {
+				if err := r.g.Holds(a); err != nil {
+					t.Errorf("%s: %s is out: %v", what, who, err)
+				}
+				if left, ends := r.g.Until(a); ends {
+					t.Errorf("%s: %s is to be looked at again in %v", what, who, left)
+				}
+			}()
+		}
+		off(r)
+	}
+}
+
+// Shares the control plane gave while Lock was off, on a machine that is then added with a lock.
+func TestJoiningEndsSharesFromBefore(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	if err := Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	r.shared()
+	if err := r.guest(); err != nil {
+		t.Fatalf("a share with Lock off: %v", err)
+	}
+	l := r.newLock()
+	r.join(l)
+	if got := r.g.Take(l.JoinTake(l.Head())); got != "" {
+		t.Fatal(got)
+	}
+	if r.guest() == nil {
+		t.Error("a share from before the machine was added with a lock lets its guest in")
+	}
+}
+
+// A tab names no head, so only the wait keeps it out where a chain was cut short before a removal.
+func TestJoiningTakesNoTab(t *testing.T) {
+	r := newRig(t)
+	l := r.newLock()
+	stolen := locktest.NewBrowser()
+	l.Grant(r.other, stolen, r.now, time.Hour)
+	l.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	at1 := *l
+	l.Change(r.passkey, locktest.Remove(1))
+	r.join(l)
+	if got := r.g.Take(l.JoinTake(at1.Head(), l.Changes[0])); got != "" {
+		t.Fatalf("the first part: %q", got)
+	}
+	p := conn()
+	for who, b := range map[string]*locktest.Browser{"a removed passkey's browser": stolen, "the owner's": r.browser} {
+		_, err := r.g.Connection(p, "", r.seal(at1.Delegate(b, identity(), p.Resource, p.Action).Connection(p)))
+		r.want(err, MachineBehind, "a tab of "+who)
+	}
+}
+
+func TestNoOtherLockStartsWhileJoining(t *testing.T) {
+	r := newRig(t)
+	r.join(r.newLock())
+	if err := r.start(locktest.New(account, locktest.NewPasskey(), r.browser, r.now, time.Hour)); !errors.Is(err, ErrOn) {
+		t.Errorf("another lock was started: %v", err)
+	}
+	if st, err := Inspect(r.dir, account); err != nil || !st.Joining {
+		t.Errorf("it waits no longer: %+v %v", st, err)
+	}
+}
+
+// The control plane has a true Change, made for another head, that turns this lock off.
+func TestJoiningOnABranchThatEndsOff(t *testing.T) {
+	r := newRig(t)
+	l := r.newLock()
+	branch := *l
+	off := branch.Change(r.passkey, locktest.TurnOff)
+	l.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.join(l)
+	if got := r.g.Take(branch.JoinTake(branch.Head(), off)); got != "" {
+		t.Fatalf("the branch: %q", got)
+	}
+	for range 2 {
+		if r.g.Off() || r.guest() == nil {
+			t.Error("a branch that ends off opened the machine")
+		}
+		_, err := r.g.Connection(conn(), "", "")
+		r.want(err, MachineBehind, "a permit alone")
+		r.open()
+	}
+}

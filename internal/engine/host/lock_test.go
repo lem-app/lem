@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -337,6 +338,15 @@ func TestLockedMachineRunsOnlyProvenOperations(t *testing.T) {
 	refused("no proof", o, "AA", "pass_required")
 	refused("another request's proof", o, r.opProof(r.browser, p), "pass_required")
 
+	// One that does not open says nothing under the machine's signature and is not remembered.
+	torn := o
+	torn.request = slices.Clone(o.request)
+	torn.request[len(torn.request)-1] ^= 1
+	refused("one that does not open", torn, r.opProof(r.browser, torn), "ask_again")
+	if _, there := r.engine.replies.get(protocol.RequestHash(torn.request)); there || !r.engine.replies.begin(protocol.RequestHash(torn.request)) {
+		t.Error("one that does not open has a place among the answers")
+	}
+
 	// None of those was remembered: the same request with its proof runs.
 	m, res := r.operate(o, r.opProof(r.browser, o))
 	if reply := r.opened(m, res); reply.State != "succeeded" {
@@ -454,6 +464,25 @@ func TestLockEndsSessions(t *testing.T) {
 	r.establish(browserOpts{res: trmA})
 	if got := r.sent(mine.cid); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "closed:") }) {
 		t.Errorf("Lock off ended a session: %v", got)
+	}
+	r.idle("a session, once Lock is off")
+}
+
+// Nothing arms a timer while the clock stands still.
+func (r *lockRig) idle(what string) {
+	r.t.Helper()
+	armed := func() int {
+		r.clock.mu.Lock()
+		defer r.clock.mu.Unlock()
+		return len(r.clock.timers)
+	}
+	r.barrier()
+	before := armed()
+	for range 50 {
+		r.barrier()
+	}
+	if n := armed() - before; n > 0 {
+		r.t.Errorf("%s: %d timers armed with no time gone by", what, n)
 	}
 }
 
@@ -773,6 +802,86 @@ func TestAProvenShareEndsAsBefore(t *testing.T) {
 	if got := r.sent(g.cid); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "closed:") }) {
 		t.Errorf("Lock off ended a guest's session: %v", got)
 	}
+}
+
+// The control plane says what time it has, and here it never says that a share's hour is over. The
+// machine goes by its own clock too.
+func TestTheControlPlaneCannotOutliveAProvenShare(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{cp: sharingCP})
+	r.barrier()
+	r.turnOn()
+	r.share(protocol.RoleTerminalTypist, time.Hour)
+	o := r.op("key-1", "share.grant", r.grantArgs("terminal.typist", guestSub))
+	m, res := r.operate(o, r.opProof(r.browser, o))
+	if reply := r.opened(m, res); reply.State != "succeeded" {
+		t.Fatalf("share.grant: %+v", reply)
+	}
+	guest := browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalAttach)}
+	r.idle("before any guest")
+	for i := 1; i <= 2; i++ {
+		past := time.Duration(i) * 50 * time.Minute
+		r.ahead.Store(int64(past))
+		r.clock.Advance(50 * time.Minute)
+		r.cp.mu.Lock()
+		r.cp.serverSkew = -past
+		r.cp.mu.Unlock()
+		r.session().close(wire.CloseReauth)
+		r.nextSession()
+		r.barrier()
+		if i == 1 {
+			// Ten minutes to go.
+			r.establish(guest)
+		}
+	}
+	r.refused("a guest 40 minutes past the share's end", guest, "")
+}
+
+// A guest's session with nothing but the machine's own clock and file to end it.
+func TestAGuestIsLookedAtAgain(t *testing.T) {
+	parallel(t)
+	for what, end := range map[string]func(*lockRig){
+		"the share's end": func(r *lockRig) { r.ahead.Store(int64(time.Hour)) },
+		"a file unreadable": func(r *lockRig) {
+			if err := r.dir.WriteFile(gate.File, []byte("{")); err != nil {
+				r.t.Fatal(err)
+			}
+		},
+		"a file it cannot write": func(r *lockRig) {
+			if err := errors.Join(os.Mkdir(filepath.Join(r.dir.Path(), "lock.exists.tmp"), 0o700), os.Remove(filepath.Join(r.dir.Path(), "lock.exists")),
+				touch(filepath.Join(r.dir.Path(), gate.File))); err != nil {
+				r.t.Fatal(err)
+			}
+		},
+	} {
+		r := newLockRig(t, harnessOpts{cp: sharingCP})
+		r.barrier()
+		r.turnOn()
+		r.share(protocol.RoleTerminalViewer, 2*time.Hour)
+		o := r.op("key-1", "share.grant", r.grantArgs("terminal.viewer", guestSub))
+		m, res := r.operate(o, r.opProof(r.browser, o))
+		if reply := r.opened(m, res); reply.State != "succeeded" {
+			t.Fatalf("%s: share.grant: %+v", what, reply)
+		}
+		g := r.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+		r.clock.Advance(time.Minute)
+		r.barrier()
+		if got := r.sent(g.cid); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "closed:") }) {
+			t.Fatalf("%s: ended before it: %v", what, got)
+		}
+		end(r)
+		r.clock.Advance(time.Minute)
+		r.closedFor(g, "")
+	}
+}
+
+// The same bytes written anew, which the gate reads again.
+func touch(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(os.WriteFile(path+".new", b, 0o600), os.Rename(path+".new", path))
 }
 
 // A tab on a resource's own origin, on the pass of the browser that opened it.

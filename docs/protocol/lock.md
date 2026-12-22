@@ -222,8 +222,8 @@ machine ID, `u32` key version, 32 bytes the machine's Ed25519 key, `hash` the pa
 
 It holds while its pass would admit a browser, by the reader's clock and state, and no longer. A
 browser that has a pass and knows the machine by its own pin, or by an endorsement it has checked,
-signs a new one when it connects. The machine keeps the newest and shows it. An endorsement that no
-longer holds has one refusal, `not-endorsed`, whatever the reason.
+signs a new one when it connects. Of several the machine keeps the one whose pass ends last, and shows
+it. An endorsement that no longer holds has one refusal, `not-endorsed`, whatever the reason.
 
 ## Tabs
 
@@ -367,6 +367,11 @@ A share belongs to the lock ID and the epoch: turning Lock on and a new epoch, w
 a passkey brings, end every one, live sessions included. An added passkey ends none, and turning Lock off neither ends
 one nor brings one back. A guest is refused without a code.
 
+While Lock is on, a share also ends at the time the owner proved, by the machine's own clock, which is
+looked at once a minute. The control plane's clock can end it sooner, and never later.
+
+A guest carries no pass. For its term a share admits whoever the control plane names as its guest.
+
 The owner's browser gives a share by a `share.grant` of its own, sealed and proven as every operation
 is. The machine takes it so only while Lock is on. With Lock off a share comes from the control plane,
 which asks for a fresh sign-in first. `shares_ended` in the report names the shares the machine still
@@ -397,9 +402,9 @@ A machine that cannot read its lock never reports `off`. It reports `unreadable`
 damaged, and `unwritable` when its disk or memory fails and it has not read the lock before.
 
 A `lock_take` may also hold an endorsement: a browser with a pass signs one when the report has none,
-or one that is soon over. Of those that hold, the machine keeps the one whose pass ends last, for they
-have no date and an old one can be brought back. It shows it for as long as it holds. `refused` is
-`endorsement` when it did not hold; the Changes beside it were taken all the same.
+or one that is soon over. The machine goes by the end of the pass because an endorsement has no date,
+and an old one can be brought back. `refused` is `endorsement` when it did not hold; the Changes beside
+it were taken all the same.
 
 ### A machine added while Lock is on
 
@@ -410,6 +415,10 @@ control plane that brings a chain cut short could otherwise have it trust a pass
 removed. Its report says `joining`. Any browser of the owner's brings the chain: `first` and
 `genesis` with the first Changes, and the rest in as many parts as they take. An engine from before
 Lock does not read a reply that names a lock, and is not added.
+
+A joining machine that is handed a true branch of its lock that ends with Lock off stays shut, since
+that branch never reaches the head it waits for. The way out is `lem unlock`, and then to remove the
+machine and add it again.
 
 This is also the way back for a machine whose lock was taken off with `lem unlock`: that lock's ID does
 not start there again at anybody's word over the network, so the owner removes the machine and adds it
@@ -497,7 +506,11 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - The same two can take a machine that is behind onto a branch too: while it has not seen the Change
   that removed a passkey, it takes a new Change signed by that passkey.
 - An app page served on the dashboard's own host, or below it, could ask for a touch of its own. The
-  control plane offers no Lock where resource frames are served there.
+  control plane offers no Lock where resource frames are served there. That, and that it keeps no
+  state of Lock, is what an honest control plane's code does. It binds a compromised one to nothing.
+- A share admits whoever the control plane names as its guest, until the end the owner proved. To end
+  it sooner is a message that the control plane has to deliver, and it can keep it back. A new epoch
+  ends every share for certain, on each machine that has the Change.
 - Keys a browser pinned before Lock was on came from the control plane. An endorsement passes a
   wrong pin on to other browsers.
 - The old key of a machine that was removed, or given a new key, can stay endorsed without end. An

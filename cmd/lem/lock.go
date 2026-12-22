@@ -104,8 +104,10 @@ func lockedHere() bool {
 	return err != nil || st.On || st.Joining
 }
 
-// Only a person at this machine takes Lock off without a passkey, and only by saying so in a
-// terminal: a script, a pipe or a page has no way to.
+// Lock comes off without a passkey only from this machine, by its own user, who says so in a
+// terminal. That keeps out the control plane and a page, and a script or pipe that runs this by
+// mistake. It proves no person: a program of the same user can open a terminal of its own, and it
+// can write the lock's files as well.
 func runUnlock(stdin io.Reader, stdout, stderr io.Writer) int {
 	dir, st, broken, ok := lockHere(stderr, "lem unlock")
 	if !ok {

@@ -420,15 +420,18 @@ func (g *Gate) Holds(a Admission) error {
 	return nil
 }
 
-// Until is how long a session may go without being asked again: to the end of its pass, by the
-// machine's clock as it stands.
+// Until is how long a session may go without being asked again: to the end of its pass or its
+// share, by the machine's clock as it stands. With Lock off neither ends it.
 func (g *Gate) Until(a Admission) (time.Duration, bool) {
-	if a.pass == nil {
-		return 0, false
-	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.off() || a.pass == nil && a.share == "" {
+		return 0, false
+	}
 	now := g.cfg.Now()
+	if a.share != "" {
+		return time.UnixMilli(g.content.Shares[a.share]).Sub(now), true
+	}
 	p, err := g.built.state.VerifyPass(*a.pass, now)
 	if err != nil {
 		return 0, true
