@@ -146,10 +146,11 @@ func (s *Server) reserve(n int64, view bool) bool {
 
 func (s *Server) notePeakOfTerm(n int64) { noteMax(&s.peakOfTerm, n) }
 
-// admit counts n more bytes of terminal t's snapshots held by subscribers of class c, unless
-// that class's bound would be passed, with t.mu held. The owner's are counted against
-// Snapshots and guests' against GuestSnapshots, and a snapshot that both hold is counted in
-// both: what guests hold never takes the owner's room, and the owner never waits for a guest.
+// admit counts n more bytes of the snapshots that subscribers of to's class hold of its
+// terminal, unless that class's bound would be passed, with t.mu held: to.short then says
+// which. The owner's are counted against Snapshots and guests' against GuestSnapshots, and a
+// snapshot that both hold is counted in both: what guests hold never takes the owner's room,
+// and the owner never waits for a guest.
 //
 // A guest who can type decides how large a shared terminal's snapshots are (a screen of 1000
 // by 1000 cells whose colours alternate is described in some 58 MiB), and a snapshot is held
@@ -158,7 +159,8 @@ func (s *Server) notePeakOfTerm(n int64) { noteMax(&s.peakOfTerm, n) }
 // not keep another's waiting, and every terminal can be drawn. Past its first, a terminal has
 // at most half the bound, and all terminals together the bound. last is a terminal's last
 // snapshot, at its shell's exit, which is taken as its first.
-func (s *Server) admit(t *term, c class, n int64, last bool) bool {
+func (s *Server) admit(to *sub, n int64, last bool) bool {
+	t, c := to.t, to.class()
 	s.snapMu.Lock()
 	defer s.snapMu.Unlock()
 	bound := s.lim.Snapshots
@@ -170,9 +172,14 @@ func (s *Server) admit(t *term, c class, n int64, last bool) bool {
 		// The owner is never sent an exit in place of the screen.
 	} else if last || t.shots[c] == 0 {
 		if all+n > 2*bound {
+			to.short = shortOfAll
 			return false
 		}
-	} else if all+n > bound || t.shots[c]+n > bound/2 {
+	} else if t.shots[c]+n > bound/2 {
+		to.short = shortOfTerm
+		return false
+	} else if all+n > bound {
+		to.short = shortOfAll
 		return false
 	}
 	s.snapAll[c] += n
@@ -187,6 +194,41 @@ func (s *Server) unadmit(t *term, c class, n int64) {
 	defer s.snapMu.Unlock()
 	s.snapAll[c] -= n
 	t.shots[c] -= n
+}
+
+// makeRoom ends one subscription that holds a snapshot and has taken nothing of it for
+// StallWait, for the typist to, which was refused one: a viewer's before a typist's, and the
+// one stalled longest. Only one of to's own class, so that nothing a guest does ends the
+// owner's, and only where its room is what to is short of. One that reads is left to finish,
+// however slowly: ended, it would begin again, and two slow ones could end each other for ever.
+// So is one whose shell has exited: it could not attach again for the terminal's last screen.
+// It is called with no lock held.
+func (s *Server) makeRoom(to *sub, short shortage) {
+	terms := []*term{to.t}
+	if short == shortOfAll {
+		s.mu.Lock()
+		for _, t := range s.terms {
+			terms = append(terms, t)
+		}
+		s.mu.Unlock()
+	}
+	var out *sub
+	var since time.Time
+	for _, t := range terms {
+		t.mu.Lock()
+		for o := range t.subs {
+			if o.class() != to.class() || o.last || o.shot == nil || o.writeBegan.IsZero() || time.Since(o.writeBegan) < s.lim.StallWait {
+				continue
+			}
+			if out == nil || o.view && !out.view || o.view == out.view && o.writeBegan.Before(since) {
+				out, since = o, o.writeBegan
+			}
+		}
+		t.mu.Unlock()
+	}
+	if out != nil {
+		out.close()
+	}
 }
 
 func (s *Server) logf(format string, args ...any) {

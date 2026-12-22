@@ -72,6 +72,9 @@ type Limits struct {
 	// The shortest time from one snapshot made for a terminal's viewers to the next: viewers
 	// that are owed one meanwhile wait, and are given the next together.
 	ViewerSnapshotGap time.Duration
+	// How long a subscriber that holds a snapshot may take nothing before a typist that there
+	// is no room for may have it ended (see makeRoom).
+	StallWait time.Duration
 }
 
 func (l Limits) withDefaults() Limits {
@@ -110,6 +113,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.ViewerSnapshotGap <= 0 {
 		l.ViewerSnapshotGap = 500 * time.Millisecond
+	}
+	if l.StallWait <= 0 {
+		l.StallWait = 5 * time.Second
 	}
 	return l
 }
@@ -315,6 +321,10 @@ type sub struct {
 	writing     int64
 	writingSnap bool
 	writingShot *shot
+	// When the write under way began; zero between writes.
+	writeBegan time.Time
+	// What its last try at a snapshot was refused for.
+	short shortage
 	// It is owed a snapshot: it is new, or it fell behind and what waited for it was dropped.
 	stale      bool
 	staleSince time.Time
@@ -472,6 +482,17 @@ func (s *sub) class() class {
 	return owners
 }
 
+// shortage is which of its class's bounds on snapshots a subscriber was refused one for.
+type shortage int
+
+const (
+	shortOfNothing shortage = iota
+	// Its terminal's part.
+	shortOfTerm
+	// Every terminal's together.
+	shortOfAll
+)
+
 // hold gives s the snapshot sh, with t.mu held, and is the only way a subscriber comes to have
 // one. A subscriber that has one on its way is not given another: false; except the
 // terminal's last (last), which follows the one on its way. Nor is one whose class has no
@@ -481,7 +502,7 @@ func (s *sub) hold(sh *shot, last bool) bool {
 		return false
 	}
 	c := s.class()
-	if sh.refs[c] == 0 && !s.t.srv.admit(s.t, c, sh.size, last) {
+	if sh.refs[c] == 0 && !s.t.srv.admit(s, sh.size, last) {
 		return false
 	}
 	sh.refs[c]++
@@ -1084,7 +1105,7 @@ func (t *term) cut(s *sub, last bool) bool {
 	// Room for what the last one took is had before this one is made: one there would be no
 	// room for is not made.
 	guess := int64(len(head(0, false))) + 16 + t.snapSize + int64(t.total-max(t.ground, t.tailStart))
-	if !t.srv.admit(t, c, guess, last) {
+	if !t.srv.admit(s, guess, last) {
 		t.mu.Unlock()
 		return false
 	}
@@ -1186,6 +1207,7 @@ func (s *sub) run() {
 			t.mu.Unlock()
 			return
 		}
+		s.short = shortOfNothing
 		if s.shot == nil && len(s.q) == 0 && s.stale && !s.last && t.mayCut(s, time.Now()) {
 			if sh := t.reusable(false, s.wantsScreen()); sh != nil {
 				// One on its way to another: no turn, no screen, nothing to wait for.
@@ -1251,10 +1273,13 @@ func (s *sub) run() {
 				t.mu.Unlock()
 				continue
 			}
-			last, stale, held, screenOnly := s.last, s.stale, s.held, s.screenOnly
+			last, stale, held, screenOnly, short := s.last, s.stale, s.held, s.screenOnly, s.short
 			t.mu.Unlock()
 			if last {
 				return
+			}
+			if stale && !s.view && short != shortOfNothing {
+				t.srv.makeRoom(s, short)
 			}
 			// Memory another terminal frees, and time passing, wake nobody here.
 			var retry <-chan time.Time
@@ -1271,12 +1296,14 @@ func (s *sub) run() {
 			}
 			continue
 		}
+		s.writeBegan = time.Now()
 		t.mu.Unlock()
 		_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 		began := time.Now()
 		_, err := s.conn.Write(f)
 		took := time.Since(began)
 		t.mu.Lock()
+		s.writeBegan = time.Time{}
 		s.wholeIdle += began.Sub(s.wroteLast)
 		s.wroteLast = began.Add(took)
 		if !s.writingSnap {
