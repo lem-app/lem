@@ -3,7 +3,7 @@
 
 import { FingerprintIcon, LockIcon } from '@phosphor-icons/react';
 import { useId, useState, type ReactNode } from 'react';
-import { useLem } from '@/app-context';
+import { useLem, useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useArming } from '@/lib/arming';
@@ -74,6 +74,7 @@ export interface UnlockCardProps {
 
 export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: UnlockCardProps) {
   const { lock } = useLem();
+  const view = useLock();
   const { busy, failed, run } = useAttempt();
   const shown = [machineId, opens?.name, opens?.machine].map((s) => plain(s ?? '')).join('\n');
   const { armed, guard, say } = useArming(shown);
@@ -103,6 +104,11 @@ export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: Un
         {opens?.note}
       </div>
       <Failed text={failed} />
+      {busy && view.asking && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Asking your machines…
+        </p>
+      )}
       <Button
         size="lg"
         className="w-full"
