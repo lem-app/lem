@@ -210,10 +210,13 @@ What stops a proof from serving twice differs by kind:
 
 ## Machines a browser may trust
 
-A browser with Lock on opens a machine only by a key it has reason to believe: its own pin for that
-machine, or an endorsement by another browser of the same owner. What the control plane and the
-machine say of the key is no reason. A pinned machine shows another key only under a higher key
-version, and then with an endorsement.
+A browser holds a machine to the first key it sees it with, and from then on refuses any other,
+whatever signs for it. Only a person changes that: by comparing the new key's fingerprint at the
+machine (`lem lock status` prints it), or by removing the machine. The first key is the control plane's
+word. One that lies at that moment has its own key held for the machine until a person compares it.
+
+The engine also keeps and shows an endorsement, by which one browser of the owner could pass a key on
+to another. The dashboard neither signs nor reads any.
 
 An endorsement is `lem-lock-endorsed-v1`, a zero byte, `bytes` the signed pass and `bytes` a
 signature by the pass's browser key over:
@@ -221,10 +224,9 @@ signature by the pass's browser key over:
 `lem-lock-endorsement-v1`, a zero byte, `text` control plane origin, `text` account ID, `text`
 machine ID, `u32` key version, 32 bytes the machine's Ed25519 key, `hash` the pass's challenge.
 
-It holds while its pass would admit a browser, by the reader's clock and state, and no longer. A
-browser that has a pass and knows the machine by its own pin, or by an endorsement it has checked,
-signs a new one when it connects. Of several the machine keeps the one whose pass ends last, and shows
-it. An endorsement that no longer holds has one refusal, `not-endorsed`, whatever the reason.
+It holds while its pass would admit a browser, by the reader's clock and state, and no longer. Of
+several the machine keeps the one whose pass ends last, and shows it. An endorsement that no longer
+holds has one refusal, `not-endorsed`, whatever the reason.
 
 ## Tabs
 
@@ -283,23 +285,19 @@ The library stores nothing and shows nothing. The browser also:
   when there is none. A passkey asked for by name that does not
   hand back its lock ID is believed there, as the browser holds the chain already. One that hands
   back another is refused.
-- starts a lock only at a machine whose key it knows by a pin from when that machine was added, or by
-  the fingerprint a person compared at the machine (`lem lock status` prints it with Lock off too).
-  Such a machine has no endorsement yet, and the control plane's word for its key is no reason. The
-  one exception is the browser that turns Lock on, for the machines listed at that moment, whose keys
-  it pins then. A machine that shows up later is no exception, in that browser either.
+- starts a lock at a machine only under the key it holds that machine to.
 - reads the signed reports of the machines it reaches before it starts a lock at another, and starts
   it at the newest head it knows.
-- calls a machine locked only when that machine's signed report says `on` and its head is the
-  browser's own. A machine that is behind or on a fork may still trust a passkey that was removed.
+- calls a machine locked, or not locked, only by that machine's signed report. One that is behind or on
+  a fork may still trust a passkey that was removed, so it names that machine with the passkey until
+  the machine has signed for the removal.
 - uses `loadChain` only for a chain from its own store or a lock it has just made. `join` and
   `loadChain` alone give an `OwnChain`, and `newPass`, `newChange` and `settle` take no other. A chain
   that `openChain` found sound may still be the control plane's.
 - dates a pass a few minutes back, so that a machine does not refuse it when the browser's clock is
   fast.
 - treats a chain that is missing or withheld, where it knew one, as an error, and never as no Lock.
-- holds the machine, in the handshake, to the same key that it gave `checkMachine`.
-- endorses only a key it knows by its own pin or by an endorsement it checked.
+- holds the machine, in the handshake, to the same key.
 - delegates only for an opening the person started or confirms.
 - names the whole current set as `existing` when it makes a passkey. An authenticator that holds one
   of the lock's passkeys would otherwise put the new one in its place, as they share a user ID.
@@ -578,15 +576,9 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - A share admits whoever the control plane names as its guest, until the end the owner proved. To end
   it sooner is a message that the control plane has to deliver, and it can keep it back. A new epoch
   ends every share for certain, on each machine that has the Change.
-- Keys a browser pinned before Lock was on came from the control plane. An endorsement passes a
-  wrong pin on to other browsers.
-- The old key of a machine that was removed, or given a new key, can stay endorsed without end. An
-  endorsement ends with its pass, but a browser that still has the old key as its pin believes that
-  key and signs a new endorsement for it, after a new epoch too. Browsers that know the newer key
-  version refuse it. The others do so only once they drop the old pin.
-- A machine that no browser with a pass has opened for 30 days has no endorsement that holds. A
-  browser that never knew it cannot open it, until one that does has opened it once, or a person has
-  compared its key's fingerprint at the machine. The fingerprint is 100 bits: all of it must match.
+- The first key a browser sees a machine with is the control plane's word. One that lies then can show a
+  machine of its own as locked, until a person compares the fingerprint. It is 100 bits: all of it must
+  match.
 - Whoever takes a tab's key can open that one resource until the pass ends or the epoch changes,
   which can be 30 days. If it is a terminal, that is the whole machine.
 - A browser with a pass can open every terminal and app on every machine of the lock. There is no
