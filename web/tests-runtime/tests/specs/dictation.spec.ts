@@ -222,7 +222,8 @@ test.describe('dictation on iOS', () => {
     test(`a click a program takes comes after the words held${by}`, async ({ page }) => {
       const f = await shell(page, 'iPad', rows);
       await page.keyboard.type('mouse\r');
-      await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
+      // The rows' own text: the hook's copy of it is kept fresh only where the developers' switch draws them.
+      await expect(f.locator(rows ? '.lem-rows' : '.lem-test-rows')).toContainText('mouse on');
       const t0 = Date.now();
       await puts(f, 'words');
       const at = await (await f.frameElement()).boundingBox();
