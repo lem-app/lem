@@ -4,9 +4,9 @@
 // A coding agent's session in termA, said by a spec and passed on by the fake host
 // (fakehost/agent.go) on the terminal's "agent" stream, as the engine would.
 
-import type { Frame, Page } from '@playwright/test';
+import type { Frame, Locator, Page } from '@playwright/test';
 import { expect } from './fixtures.ts';
-import { HOST_API, RES, hostLog, open, resourceFrame, signIn } from './rt.ts';
+import { D, HOST_API, RES, hostLog, open, paneHead, resourceFrame, signIn, paneItem, menusSettled } from './rt.ts';
 
 export type Event = Record<string, unknown> & { kind: string };
 
@@ -82,7 +82,20 @@ export const STORY: Event[] = [
 
 export const view = (f: Frame) => f.locator('.lem-agent');
 export const units = (f: Frame) => f.locator('.lem-agent-scroll > .lem-agent-list > .lem-agent-units > .lem-agent-unit');
-export const layoutButton = (f: Frame, name: 'Agent' | 'Terminal' | 'Both') => f.locator('.lem-agent-switch').getByRole('button', { name, exact: true });
+// The dashboard shows the state and the layouts in the pane's own bar, and the frame leaves its bar
+// out; in a tab of its own the frame has the only one.
+const inPane = (f: Frame) => new URL(f.page().url()).origin === D;
+export const agentBar = (f: Frame): Locator =>
+  inPane(f) ? paneHead(f.page(), RES.termA).getByRole('group', { name: 'View' }) : f.locator('.lem-agent-bar');
+export const layoutButton = (f: Frame, name: 'Agent' | 'Terminal') =>
+  (inPane(f) ? agentBar(f) : f.locator('.lem-agent-switch')).getByRole('button', { name, exact: true });
+
+/** Both views: in a pane its menu offers them. */
+export async function showBoth(f: Frame): Promise<void> {
+  if (!inPane(f)) return f.locator('.lem-agent-switch').getByRole('button', { name: 'Both', exact: true }).click();
+  await paneItem(f.page(), RES.termA, 'Show both');
+  await menusSettled(f.page());
+}
 
 /** termA open with its shell up; the keys are wherever the dashboard put them. */
 export async function terminal(page: Page): Promise<Frame> {

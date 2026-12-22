@@ -6,7 +6,7 @@ import { PresenceContext, type PresenceStore } from '@/lib/presence-store';
 import { ToastContext, type ToastStore } from '@/lib/toasts';
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, type ComponentProps, type ReactNode } from 'react';
 import type { Api } from '@/api/client';
 import type { AppItem, InventoryItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
 import { LemContext, type Lem } from '@/app-context';
@@ -17,6 +17,7 @@ import { NoticesStore } from '@/lib/notices';
 import { SharingContext, type SharingStore } from '@/lib/share-store';
 import { fakeLock } from '@/test-lock';
 import { ProgramCopy } from '@/runtime/program-copy';
+import { SessionsContext, type SessionsSource } from '@/runtime/sessions';
 import { PaneHeader, type PaneActions } from '@/components/workspace/PaneHeader';
 import type { BesideAction } from '@/components/workspace/Panes';
 import type { Tab } from '@/runtime/workspace';
@@ -50,7 +51,7 @@ export function list(machineId: string, resources: InventoryItem[]): ResourceLis
 export function fakeWorkspace() {
   return {
     subscribe: () => () => {},
-    snapshot: { waiting: 0, tabs: [], full: null },
+    snapshot: { waiting: 0, tabs: [], full: null, tiles: null },
     open: vi.fn(async () => 'tab-1'),
     show: vi.fn(),
     dropKeys: vi.fn(),
@@ -67,12 +68,14 @@ export function renderSignedIn(
     sharing,
     presence,
     toasts,
+    sessions,
   }: {
     api: Partial<Api>;
     lem?: Partial<Lem>;
     sharing?: SharingStore;
     presence?: PresenceStore;
     toasts?: ToastStore;
+    sessions?: SessionsSource;
   },
 ) {
   const workspace = fakeWorkspace();
@@ -96,10 +99,12 @@ export function renderSignedIn(
         <SharingContext.Provider value={sharing ?? null}>
           <PresenceContext.Provider value={presence ?? null}>
             <ToastContext.Provider value={toasts ?? null}>
-              <DialogsProvider>
-                {ui}
-                {toasts !== undefined && <Toasts />}
-              </DialogsProvider>
+              <SessionsContext.Provider value={sessions ?? null}>
+                <DialogsProvider>
+                  {ui}
+                  {toasts !== undefined && <Toasts />}
+                </DialogsProvider>
+              </SessionsContext.Provider>
             </ToastContext.Provider>
           </PresenceContext.Provider>
         </SharingContext.Provider>
@@ -141,19 +146,40 @@ export function OpenDialog({ request }: { request: DialogRequest }) {
 }
 
 /** `beside` is what the tiling would give the pane (none for a guest's). */
-export function TestPaneHeader({ tab, beside = null }: { tab: Tab; beside?: BesideAction | null }) {
+export function TestPaneHeader({
+  tab,
+  beside = null,
+  narrow = false,
+  width = 900,
+  on = true,
+  onEnter = () => {},
+  onPress = () => {},
+  zoom = () => {},
+  close = () => {},
+}: {
+  tab: Tab | null;
+  beside?: BesideAction | null;
+  narrow?: boolean;
+  width?: number;
+  on?: boolean;
+  onEnter?: () => void;
+  onPress?: ComponentProps<typeof PaneHeader>['onPress'];
+  zoom?: () => void;
+  close?: () => void;
+}) {
   const a: PaneActions = {
     canSplit: () => true,
     split: () => {},
     zoomed: false,
-    zoom: () => {},
-    close: () => {},
+    zoom,
+    close,
     even: null,
     nudge: {},
     moveTo: [],
     moveNew: () => {},
     full: () => {},
     beside,
+    longSide: 'right',
   };
   return (
     <PaneHeader
@@ -161,14 +187,16 @@ export function TestPaneHeader({ tab, beside = null }: { tab: Tab; beside?: Besi
       a={a}
       style={{}}
       compact={false}
-      narrow={false}
+      narrow={narrow}
       keyed={false}
       tone="plain"
+      on={on}
       tried={false}
       shown
-      width={900}
-      onPress={() => {}}
-      onEnter={() => {}}
+      width={width}
+      frameWidth={width}
+      onPress={onPress}
+      onEnter={onEnter}
       onHeight={() => {}}
       exitFocus={null}
     />

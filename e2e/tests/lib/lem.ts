@@ -512,19 +512,39 @@ export function openButton(page: Page, r: Res) {
     .getByRole('button', { name: `${r.kind === 'terminal' ? 'Resume' : 'Open'} ${r.label}`, exact: true });
 }
 
-/** More is pressed once, after the layout settles: a press within the settle is ignored.
- * An item may appear late in the open menu, so it is waited for, not reopened. */
-export async function paneMenuItem(page: Page, r: Res, name: string): Promise<Locator> {
+/** Makes r's pane the one the user is in: only that one has controls. */
+export async function choosePane(page: Page, r: Res): Promise<void> {
   await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
-  await workspace(page).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-  await expect(page.getByRole('menu', { name: `More: ${r.label}` })).toBeVisible();
+  const head = paneHead(page, r);
+  if ((await head.getAttribute('data-on')) !== 'true') {
+    // The bar takes no press within a menu's settle.
+    await expect(page.locator('[data-menu-off]')).toHaveCount(0);
+    await head.getByTestId('pane-name').click();
+  }
+  await expect(head).toHaveAttribute('data-on', 'true');
+}
+
+/** The menu under the pane's name. It is pressed once, after the settle of the layout and of the
+ * menu before it: a press within either is ignored. */
+export async function openPaneMenu(page: Page, r: Res): Promise<void> {
+  await choosePane(page, r);
+  await expect(page.locator('[data-menu-off]')).toHaveCount(0);
+  await paneHead(page, r).getByTestId('pane-name').click();
+  await expect(page.getByRole('menu')).toBeVisible();
+}
+
+/** An item may appear late in the open menu, so it is waited for, not reopened. */
+export async function paneMenuItem(page: Page, r: Res, name: string): Promise<Locator> {
+  await openPaneMenu(page, r);
   const item = page.getByRole('menuitem', { name, exact: true });
   await expect(item).toBeVisible({ timeout: 15_000 });
   return item;
 }
 
 export async function closeTab(page: Page, r: Res): Promise<void> {
-  await (await paneMenuItem(page, r, 'Close pane')).click();
+  await choosePane(page, r);
+  await expect(page.locator('[data-menu-off]')).toHaveCount(0);
+  await paneHead(page, r).getByRole('button', { name: 'Close pane' }).click();
   await expect(tab(page, r)).toHaveCount(0);
 }
 
@@ -618,7 +638,13 @@ export async function open(page: Page, r: Res, { expectOpen = true } = {}): Prom
 }
 
 export async function openConnection(page: Page, r: Res): Promise<Locator> {
-  await workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true }).click();
+  // Through the menu, which has it in every state: the header's button goes as the pane connects,
+  // so it can be there when looked for and gone when pressed.
+  await (await paneMenuItem(page, r, 'Details')).click();
+  // A guest's Details are the connection's.
+  const more = page.getByRole('dialog').getByRole('button', { name: 'Connection', exact: true });
+  await expect(more.or(page.getByRole('dialog', { name: 'Connection' })).first()).toBeVisible();
+  if (await more.isVisible()) await more.click();
   const dialog = page.getByRole('dialog', { name: 'Connection' });
   await expect(dialog).toBeVisible();
   return dialog;

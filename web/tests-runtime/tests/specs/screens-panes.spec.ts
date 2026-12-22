@@ -5,7 +5,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountItem, RES, activate, open, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountItem, RES, activate, open, signIn, workspace, type Res, splitPane } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -30,8 +30,7 @@ async function view(page: Page, item: string) {
 }
 
 async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then: Res) {
-  await head(page, r).getByRole('button', { name: how }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, r, how);
   await open(page, then);
 }
 
@@ -63,8 +62,7 @@ test('panes, state by state', async ({ page }) => {
   await shot(page, '390-single');
   await page.setViewportSize(DESK);
 
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, RES.termA);
   await both(page, 'empty-split');
   await open(page, RES.termB);
   await both(page, 'split', RES.termA);
