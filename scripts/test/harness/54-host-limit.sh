@@ -194,9 +194,9 @@ hl_unlisted() { # what cannot be measured is not taken for nothing
 check "host limit: ... and a machine whose interfaces cannot be counted" hl_unlisted 'LEM_HOST_NET=/nowhere;' "interfaces of this machine cannot be counted: /nowhere shows none"
 hl_noip() {
   local rc=0
-  mv "$HL/bin/ip" "$HL/ip"
+  mv "$HL/bin/ip" "$HL/ip"; mv "$BIN/ip" "$HL/ip.lib"
   ! command -v ip >/dev/null && hl_unlisted "" "ip does not run (install iproute2)" || rc=1
-  mv "$HL/ip" "$HL/bin/ip"
+  mv "$HL/ip" "$HL/bin/ip"; mv "$HL/ip.lib" "$BIN/ip"
   return "$rc"
 }
 check "host limit: ... and one without the program that lists its addresses" hl_noip
