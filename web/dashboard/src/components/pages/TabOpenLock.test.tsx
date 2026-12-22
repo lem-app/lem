@@ -376,9 +376,11 @@ describe('a browser that knows no lock', () => {
 
 describe('with the real lock and a machine that is locked', () => {
   const DAY = 86_400;
-  // Its cryptography takes real time, which waitFor on a page whose clock is stopped does not give.
+  // Its cryptography takes real time, which waitFor on a page whose clock is stopped does not give. A count
+  // of turns is no measure of it: a busy machine goes through thousands before one signature is there.
   const until = async (there: () => boolean) => {
-    for (let i = 0; i < 2000 && !there(); i++)
+    const end = performance.now() + 4000;
+    while (!there() && performance.now() < end)
       await act(() => new Promise<void>((resolve) => void setImmediate(resolve)));
     expect(there()).toBe(true);
   };
