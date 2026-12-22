@@ -25,6 +25,324 @@ LEM_CHECKOUT="${REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 LEM_CHECKOUT_ID="$(printf '%s' "$LEM_CHECKOUT" | sha256sum | cut -c1-8)"
 export LEM_CHECKOUT LEM_CHECKOUT_ID
 
+# Many runs share one machine: agents in several checkouts start whole suites
+# at once, beside the programs of the person whose machine it is. A run is named by its process, BOOT/PID-NAMESPACE/PID/START, with
+# the start time because a process number comes round again. Empty where the
+# system does not say (no /proc): nothing below then does anything.
+lem_proc_start() { # PID: its start time in REPLY; fails for one that has ended
+  REPLY=
+  { read -r REPLY <"/proc/$1/stat"; } 2>/dev/null || return 1
+  # The command's name, in brackets, may hold spaces and brackets itself.
+  # shellcheck disable=SC2086
+  set -- ${REPLY##*) }
+  REPLY="${20:-}"
+  [ "${1:-Z}" != Z ]
+}
+lem_run_id() {
+  local boot ns
+  { read -r boot </proc/sys/kernel/random/boot_id; } 2>/dev/null && ns="$(readlink /proc/self/ns/pid)" &&
+    lem_proc_start "$$" && printf '%s/%s/%s/%s\n' "$boot" "${ns//[!0-9]/}" "$$" "$REPLY" || true
+}
+LEM_RUN_LABEL=org.lem.run
+LEM_RUN="$(lem_run_id)"
+export LEM_RUN
+
+# lem_run_gone RUN: exit 0 only on evidence. A run of another boot, machine or
+# process namespace cannot be seen from here, nor another user's where /proc
+# hides them (process 1 is hidden then too).
+lem_run_gone() {
+  [ -n "$LEM_RUN" ] && [[ "$1" =~ ^([0-9a-f-]+/[0-9]+)/([0-9]+)/([0-9]+)$ ]] || return 1
+  local at="${BASH_REMATCH[1]}" pid="${BASH_REMATCH[2]}" start="${BASH_REMATCH[3]}"
+  [ "$at" = "${LEM_RUN%/*/*}" ] && lem_proc_start 1 || return 1
+  ! lem_proc_start "$pid" || [ "$REPLY" != "$start" ]
+}
+
+# What the runs of every checkout share is kept in a directory of this user's.
+# Exit 1: nothing to hold back here (a CI runner, or a system that does not
+# name its runs). Exit 2: the runs cannot be counted, with the reason.
+lem_machine_dir() {
+  local d="${LEM_MACHINE_DIR:-/tmp/lem-machine-$(id -u)}"
+  [ -n "$LEM_RUN" ] && [ "${GITHUB_ACTIONS:-}" != true ] || return 1
+  if ! command -v flock >/dev/null 2>&1; then
+    echo "lem: flock is missing, and the runs on this machine are counted with it: install util-linux" >&2
+    return 2
+  fi
+  [ -e "$d" ] || mkdir -m 700 -- "$d" 2>/dev/null || true
+  # Another user's directory (or a link) is never written into.
+  if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ] || [ ! -w "$d" ]; then
+    echo "lem: $d is not a directory of this user's own (a link, or someone else's), and the runs on this machine are counted in it: move it away" >&2
+    return 2
+  fi
+  printf '%s\n' "$d"
+}
+
+# Made by systemd when the first container starts in it, at a program's own
+# weight. Empty, the daemon's default, where there is no systemd and on CI.
+LEM_CGROUP=
+if [ -d /run/systemd/system ] && [ -d /sys/fs/cgroup/system.slice ] && lem_machine_dir >/dev/null 2>&1; then LEM_CGROUP=lem-tests.slice; fi
+export LEM_CGROUP
+
+# The machine stays usable whatever runs on it. The kernel changes and lists
+# network interfaces under one lock, and each container on a network is one
+# interface more, each network another: enough of them coming and going hold
+# up every program that asks for the machine's addresses, and new connections
+# to it with them. So a network, and what joins one, starts only
+#   - while fewer than LEM_HOST_IFACES interfaces are up, whoever made them;
+#   - while listing the addresses takes under LEM_HOST_LIST_MS;
+#   - LEM_HOST_STARTS at a time on the whole machine, teardowns included.
+# The place is a lock the kernel frees with its holder. Nothing orders those
+# that wait, and what fills the machine need not be a harness: after
+# LEM_HOST_WAIT seconds, longer than a whole gate takes, a start fails with the
+# reason. On a CI runner, whose one job has all of it, nothing waits.
+LEM_HOST_IFACES=200
+LEM_HOST_LIST_MS=50
+LEM_HOST_STARTS=3
+LEM_HOST_WAIT=1200
+LEM_HOST_NET=/sys/class/net
+
+lem_host_ok() { # fails with the reason in REPLY
+  local n s
+  n=("$LEM_HOST_NET"/*)
+  if [ "${#n[@]}" -ge "$LEM_HOST_IFACES" ]; then
+    REPLY="${#n[@]} network interfaces are up on this machine, and the limit is $LEM_HOST_IFACES"
+    return 1
+  fi
+  s="${EPOCHREALTIME//[!0-9]/}"
+  timeout 2 ip -o addr >/dev/null 2>&1 </dev/null
+  s=$(((${EPOCHREALTIME//[!0-9]/} - s) / 1000))
+  [ "$s" -lt "$LEM_HOST_LIST_MS" ] || { REPLY="listing this machine's addresses takes $s ms, and the limit is $LEM_HOST_LIST_MS"; return 1; }
+}
+
+# lem_host_who places|room: whose runs hold them, by checkout, in REPLY.
+lem_host_who() {
+  local n c mine=0 others=""
+  while read -r n c; do
+    [ -n "$c" ] || continue
+    if [ "$c" = "$LEM_CHECKOUT" ]; then mine="$n"; else others="$others, $n of $c"; fi
+  done < <(
+    if [ "$1" = places ]; then cat "$(lem_machine_dir)"/start.* 2>/dev/null
+    else
+      command docker ps --filter "label=$LEM_CHECKOUT_LABEL" --format "{{.Networks}}|{{.Label \"$LEM_CHECKOUT_LABEL\"}}" 2>/dev/null |
+        sed -n '/^none|/d; s/^[^|]*|//p'
+    fi | sort | uniq -c
+  )
+  [ "$1" = places ] && c="held by" || c="harness containers up:"
+  REPLY="$c $mine of this checkout$others"
+  [ "$mine" != 0 ] || [ -z "$others" ] ||
+    REPLY="$REPLY. Another checkout's run is first: scripts/gate.sh --quick needs little of the machine, and CI runs the whole gate on a pushed branch"
+}
+
+# A wait noted for lem_waits, and the note taken back.
+lem_wait_note() { # SECONDS WHY
+  [ -n "${LEM_WAITS:-}" ] || return 0
+  printf '%s|%s|%s\n' "$((EPOCHSECONDS - $1))" "${0##*/}${E2E_LANE:+ $E2E_LANE}" "$2" >"$LEM_WAITS/$BASHPID" 2>/dev/null || true
+}
+lem_wait_over() { [ -z "${LEM_WAITS:-}" ] || rm -f -- "${LEM_WAITS:?}/${BASHPID:?}"; }
+
+# lem_host_enter [--pace] takes a place, on descriptor 7, and lem_host_leave
+# gives it back. --pace, for what a run already up goes on with, asks for no
+# room: two runs half up would wait on each other for ever. So a shell that
+# has had room once (LEM_HOST_UP) is not asked again. A place is given back
+# while the machine is not ready, as a teardown needs one too; and a teardown
+# goes on whatever happens here, or the machine would stay full.
+LEM_HOST_IN=0
+LEM_HOST_UP=0
+lem_host_enter() {
+  local d i who why pace="${1:-}" asked=$SECONDS say=20 waited rc=0
+  [ "$LEM_HOST_IN" = 0 ] || return 0
+  [ "$LEM_HOST_UP" = 0 ] || pace=--pace
+  d="$(lem_machine_dir)" || rc=$?
+  case "$rc" in 0) ;; 1) return 0 ;; *) [ -n "$pace" ]; return ;; esac
+  while :; do
+    who=places why="$LEM_HOST_STARTS starts or teardowns are going on already"
+    for ((i = 1; i <= LEM_HOST_STARTS; i++)); do
+      if ! { exec 7>>"$d/start.$i"; } 2>/dev/null; then
+        [ -z "$pace" ] || return 0
+        echo "lem: $d/start.$i cannot be written, and the starts on this machine are counted in it" >&2
+        return 1
+      fi
+      if flock -n 7; then
+        if [ -n "$pace" ] || lem_host_ok; then
+          : >"$d/start.$i"
+          printf '%s\n' "$LEM_CHECKOUT" >&7
+          LEM_HOST_IN=1
+          [ -n "$pace" ] || LEM_HOST_UP=1
+          lem_wait_over
+          return 0
+        fi
+        who=room why="$REPLY"
+        exec 7>&-
+        break
+      fi
+      exec 7>&-
+    done
+    waited=$((SECONDS - asked))
+    if [ "$waited" -ge "$say" ] || [ "$waited" -ge "$LEM_HOST_WAIT" ]; then
+      lem_host_who "$who"
+      why="$why ($REPLY)"
+      if [ "$waited" -ge "$LEM_HOST_WAIT" ]; then
+        lem_wait_over
+        [ -z "$pace" ] || return 0
+        echo "lem: gave up after waiting $waited s to start on the network: $why" >&2
+        return 1
+      fi
+      echo "==> waiting to start on the network, for $waited s: $why" >&2
+      lem_wait_note "$waited" "$why"
+      say=$((say + 60))
+      # What runs that are gone left up would hold everyone back for good.
+      lem_sweep
+    fi
+    sleep "0.$((RANDOM % 5 + 3))"
+  done
+}
+lem_host_leave() { [ "$LEM_HOST_IN" = 0 ] || { LEM_HOST_IN=0; exec 7>&-; }; }
+
+# lem_waits DIR: for a script whose harnesses write to logs of their own. Their
+# waits are noted in DIR (LEM_WAITS) and told here, once a minute while there
+# are any, until this script ends or kills it (LEM_WAITS_PID).
+lem_waits() {
+  mkdir -p -- "$1" || return 1
+  export LEM_WAITS="$1"
+  (
+    said=0 waiting=0
+    while kill -0 "$$" 2>/dev/null; do
+      out="$(
+        for f in "$LEM_WAITS"/*; do
+          # One killed while it waited took no note back.
+          ! kill -0 "${f##*/}" 2>/dev/null || cat -- "$f" 2>/dev/null
+        done | sort -t'|' -k1,1n | awk -F'|' -v now="$EPOCHSECONDS" '
+          {if (!($2 in n)) {o[++k] = $2; t[$2] = now - $1} n[$2]++; if (why == "") why = $3}
+          END {for (i = 1; i <= k; i++) printf "%s%s (%d, for %d s)", (i > 1 ? ", " : ""), o[i], n[o[i]], t[o[i]]; if (k) print ": " why}'
+      )"
+      if [ -n "$out" ]; then
+        [ "$waiting" = 1 ] && [ $((SECONDS - said)) -lt 60 ] || { echo "==> waiting to start on the network: $out"; said=$SECONDS; }
+        waiting=1
+      elif [ "$waiting" = 1 ]; then
+        echo "==> nothing waits for the network now"
+        waiting=0
+      fi
+      sleep 5 >/dev/null 2>&1
+    done
+  ) &
+  LEM_WAITS_PID=$!
+}
+
+# lem_reaper COMMANDS [ARG...] runs them, with ARG as $1..., once this script
+# is gone, however it ended. Forked twice under setsid, so that a kill of its
+# process group or tree does not reach it. It takes this library with it: the
+# checkout may be gone by then, and its teardowns take their turn like any.
+lem_reaper() {
+  local carry
+  # shellcheck disable=SC2046 # names
+  carry="$(declare -f docker $(compgen -A function lem_); declare -p $(compgen -v LEM_))"
+  (
+    setsid bash -c '
+      trap "" INT TERM HUP
+      eval "$1"
+      unset LEM_WAITS
+      LEM_HOST_IN=0 pid="$2" commands="$3"
+      shift 3
+      while kill -0 "$pid" 2>/dev/null; do sleep 2; done
+      eval "$commands"
+    ' reaper "$carry" "$$" "$@" </dev/null >/dev/null 2>&1 &
+  )
+}
+
+# The harnesses' docker: what makes networks, or joins or leaves one, takes
+# its place first; containers and networks carry their run, for lem_sweep (a
+# compose project's network does in the compose file), or LEM_OWNER where a
+# script means to leave them up; and the containers run in a slice of their
+# own, so that they share neither the part of the CPUs of the person's
+# programs nor that of the system's services.
+docker() {
+  local how="" rc=0 mine="$LEM_HOST_IN" up="$LEM_HOST_UP" hold="" shell="$BASHPID"
+  local -a args=("$@")
+  case "${1:-} ${2:-}" in
+    "run "* | "create "*)
+      args=("$1" ${LEM_CGROUP:+--cgroup-parent "$LEM_CGROUP"} --label "$LEM_RUN_LABEL=${LEM_OWNER-$LEM_RUN}" "${@:2}")
+      # A network it names is one its run has up.
+      case "$1 $* " in
+        "create "* | *" --network none "* | *" --network=none "*) ;;
+        *" --network "* | *" --network="* | *" --net "* | *" --net="*) how=pace hold=1 ;;
+        *) how=start hold=1 ;;
+      esac
+      ;;
+    "network create") args=(network create --label "$LEM_RUN_LABEL=${LEM_OWNER-$LEM_RUN}" "${@:3}") how=start ;;
+    "network rm" | "rm "*) how=pace ;;
+    "compose "*)
+      shift
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          -f | --file | -p | --project-name | --profile | --progress | --env-file | --project-directory | --ansi | --parallel) shift 2 || shift ;;
+          -*) shift ;;
+          *) break ;;
+        esac
+      done
+      case "${1:-}" in up) how=start ;; run | down) how=pace ;; esac
+      ;;
+  esac
+  [ "$mine" = 0 ] || how=""
+  case "$how" in
+    pace) lem_host_enter --pace ;;
+    start) lem_host_enter || return 1 ;;
+  esac
+  if [ -n "$hold" ] && [ "$LEM_HOST_IN" = 1 ] && [ "$mine" = 0 ]; then
+    # It may be up long after its start. A child holds the place until the
+    # container has joined its network (or never will), and no longer.
+    LEM_HOST_UP="$up"
+    if hold="$(mktemp -d "$(lem_machine_dir)/run.XXXXXX")"; then
+      args=(run --cidfile "$hold/id" "${args[@]:1}")
+      (lem_hold_start "$hold" "$shell" </dev/null >/dev/null 2>&1 &)
+    fi
+    lem_host_leave
+  else
+    hold=""
+  fi
+  command docker "${args[@]}" || rc=$?
+  [ "$mine" = 1 ] || lem_host_leave
+  [ -z "$hold" ] || rm -rf -- "${hold:?}"
+  return "$rc"
+}
+lem_hold_start() { # DIRECTORY SHELL: ends once the container is started
+  local state
+  while [ -d "$1" ] && kill -0 "$2"; do
+    [ -s "$1/id" ] && state="$(command docker inspect --format '{{.State.Status}}' "$(cat "$1/id")")" &&
+      [ "$state" != created ] && return 0
+    sleep 0.1
+  done
+  kill -0 "$2" || rm -rf -- "${1:?}"
+}
+
+# lem_sweep removes what runs that are gone left up: one killed outright tears
+# nothing down, and its browsers and servers go on using the machine.
+lem_sweep() {
+  local d run what id project last="" gone=0
+  d="$(lem_machine_dir 2>/dev/null)" || return 0
+  (
+    # One at a time: a second would find the same things.
+    flock -n 9 || exit 0
+    {
+      docker ps -a --filter "label=$LEM_RUN_LABEL" --format "{{.Label \"$LEM_RUN_LABEL\"}}|container|{{.ID}}|"
+      docker network ls --filter "label=$LEM_RUN_LABEL" \
+        --format "{{.Label \"$LEM_RUN_LABEL\"}}|network|{{.ID}}|{{.Label \"com.docker.compose.project\"}}"
+    } 2>/dev/null | sort -s -t'|' -k1,1 | while IFS='|' read -r run what id project; do
+      if [ "$run" != "$last" ]; then
+        last="$run" gone=0
+        if lem_run_gone "$run"; then
+          gone=1 run="${run%/*}"
+          echo "==> removing what a run that is gone left up (process ${run##*/})" >&2
+        fi
+      fi
+      [ "$gone" = 1 ] || continue
+      case "$what $project" in
+        "container ") docker rm -f "$id" ;;
+        "network ") docker network rm "$id" ;;
+        "network lem-"*) lem_teardown_project "$project" ;;
+      esac </dev/null >/dev/null 2>&1 || true
+    done
+  ) 9>>"$d/sweep.lock"
+}
+
 lem_image_ids() {
   local r
   for r in "$@"; do
@@ -663,6 +981,7 @@ lem_hub_logout() {
 }
 
 lem_builder() {
+  lem_sweep
   lem_hub_logout
   lem_hub_mirror
   if [ "$LEM_BUILDER_DAEMON" = 1 ]; then
@@ -712,6 +1031,14 @@ lem_footprint() {
 # lem_teardown_project goes by the project label, so it works whatever state
 # the run or the compose file's interpolation is in.
 lem_teardown_project() {
+  local rc=0 mine="$LEM_HOST_IN"
+  # One place for all of it, as xargs calls docker itself.
+  lem_host_enter --pace
+  lem_teardown_up "$1" || rc=1
+  [ "$mine" = 1 ] || lem_host_leave
+  return "$rc"
+}
+lem_teardown_up() {
   local p="$1" label="label=com.docker.compose.project=$1" c v n left
   docker compose --project-name "$p" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
   # A listing that fails is a failed teardown, never "nothing left".

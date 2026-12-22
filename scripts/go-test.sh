@@ -295,7 +295,10 @@ trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 
 sweep_networks
+# Here, not in create_network, which keeps what docker says to itself.
+lem_host_enter
 create_network
+lem_host_leave
 echo "==> network $NETWORK $SUBNET"
 
 # The test containers run with --init: a shell that is process 1 ignores a
