@@ -962,9 +962,10 @@ export async function probeOrigin(context: BrowserContext, origin: string): Prom
   return f;
 }
 
+/** A frame page's path: an app's own path at top level hands on to the app's tab. */
 export async function probeTopLevel(context: BrowserContext, origin: string): Promise<Frame> {
   const p = await context.newPage();
-  await p.goto(`${origin}/__probe-${Date.now()}`);
+  await p.goto(`${origin}/__bb/start`);
   await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
   return p.mainFrame();
 }

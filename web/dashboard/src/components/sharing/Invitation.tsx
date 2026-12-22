@@ -37,8 +37,9 @@ import {
   INVITATION_PATH,
   inviteeRoleLine,
   isAppShare,
-  machineName,
+  machineOf,
   ownerName,
+  plain,
   problemCode,
   ROLE_LABEL,
   tabStorage,
@@ -92,7 +93,7 @@ export function InvitationView({
   const [busy, setBusy] = useState<Outcome | null>(null);
   const [error, setError] = useState<string | null>(null);
   const owner = ownerName(share);
-  const machine = machineName(share);
+  const alias = plain(share.machine_alias ?? '');
   const app = isAppShare(share);
 
   const answer = async (o: Outcome) => {
@@ -119,13 +120,21 @@ export function InvitationView({
         </dd>
         <dt className="text-muted-foreground">What</dt>
         <dd className="min-w-0">
-          {app ? 'App' : 'Terminal'} <Text value={resourceName(share)} className="font-medium" /> on {owner}
-          &apos;s machine <Text value={machineName(share)} className="font-medium" />
+          {app ? 'App' : 'Terminal'} <Text value={resourceName(share)} className="font-medium" /> on{' '}
+          {alias === '' ? (
+            <Text value={machineOf(share.owner_name)} />
+          ) : (
+            <>
+              {owner}&apos;s machine <Text value={alias} className="font-medium" />
+            </>
+          )}
         </dd>
         <dt className="text-muted-foreground">Access</dt>
         <dd className="min-w-0">
           <span className="font-medium">{ROLE_LABEL[share.role]}</span>
-          <span className="block text-muted-foreground">{inviteeRoleLine(share.role, owner, machine)}</span>
+          <span className="block text-muted-foreground">
+            {inviteeRoleLine(share.role, owner, alias || 'their machine')}
+          </span>
           <span className="block">
             {share.addressed === true ? (
               `${durationText(share.lifetime)}, starting when you accept`

@@ -4,6 +4,7 @@
 package gate
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-const account = "u_owner"
+const (
+	account = "u_owner"
+	share   = "shr_01J00000000000000000000001"
+)
+
+var machineKey = [32]byte(ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey))
 
 var here = lock.Machine{CPOrigin: "https://app.lem.test", MachineID: "m_test", KeyVersion: 1}
 
@@ -53,7 +59,7 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) open() {
 	r.t.Helper()
-	g, err := Open(Config{Dir: r.dir, Machine: here, Account: account, Now: func() time.Time { return r.now }})
+	g, err := Open(Config{Dir: r.dir, Machine: here, Account: account, Key: machineKey, Now: func() time.Time { return r.now }})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -115,7 +121,7 @@ func (r *rig) connection(b *locktest.Browser) string {
 }
 
 func (r *rig) enter(b *locktest.Browser) (Admission, error) {
-	return r.g.Connection(conn(), false, r.connection(b))
+	return r.g.Connection(conn(), "", r.connection(b))
 }
 
 func (r *rig) mustEnter(b *locktest.Browser) Admission {
@@ -144,10 +150,10 @@ func (r *rig) take(l *locktest.Lock, refused string, changes ...lock.Signed) {
 // The first promise: a machine nobody turned Lock on at admits as it did, and has nothing of Lock's.
 func TestOffIsAsBefore(t *testing.T) {
 	r := newRig(t)
-	if a, err := r.g.Connection(conn(), false, ""); err != nil || r.g.Holds(a) != nil {
+	if a, err := r.g.Connection(conn(), "", ""); err != nil || r.g.Holds(a) != nil {
 		t.Errorf("the owner: %v", err)
 	}
-	if _, err := r.g.Connection(conn(), true, ""); err != nil {
+	if _, err := r.g.Connection(conn(), share, ""); err != nil {
 		t.Errorf("a guest: %v", err)
 	}
 	if err := errors.Join(r.g.Operation(r.opened("k"), ""), r.g.SecretRequest([32]byte{}, "")); err != nil {
@@ -185,11 +191,11 @@ func TestOnlyAPassAndItsProof(t *testing.T) {
 	r.turnOn()
 	r.mustEnter(r.browser)
 
-	_, err := r.g.Connection(conn(), false, "")
+	_, err := r.g.Connection(conn(), "", "")
 	r.want(err, PassRequired, "a permit alone")
-	_, err = r.g.Connection(conn(), false, "AA")
+	_, err = r.g.Connection(conn(), "", "AA")
 	r.want(err, PassRequired, "a browser that says it has no pass")
-	_, err = r.g.Connection(conn(), true, r.connection(r.browser))
+	_, err = r.g.Connection(conn(), share, r.connection(r.browser))
 	if err == nil || CodeOf(err) != "" {
 		t.Errorf("a guest under a share nobody proved: %v", err)
 	}
@@ -207,7 +213,7 @@ func TestOnlyAPassAndItsProof(t *testing.T) {
 	forged := locktest.New(account, mine, own, r.now, time.Hour)
 	p := conn()
 	p.Head = r.lock.Head()
-	_, err = r.g.Connection(conn(), false, r.seal(forged.Connection(own, p)))
+	_, err = r.g.Connection(conn(), "", r.seal(forged.Connection(own, p)))
 	r.want(err, PassRequired, "a pass from a passkey that is not in the set")
 }
 
@@ -228,7 +234,7 @@ func TestAProofIsForOneThing(t *testing.T) {
 		p := conn()
 		p.Head = r.lock.Head()
 		bend(&p)
-		_, err := r.g.Connection(conn(), false, r.seal(r.lock.Connection(r.browser, p)))
+		_, err := r.g.Connection(conn(), "", r.seal(r.lock.Connection(r.browser, p)))
 		r.want(err, PassRequired, "a proof for "+name)
 	}
 
@@ -252,24 +258,37 @@ func TestAProofIsForOneThing(t *testing.T) {
 	}
 	r.want(r.g.SecretRequest([32]byte{8}, secret), PassRequired, "the secret for another one-time key")
 	r.want(r.g.SecretRequest(o.RequestHash, good), PassRequired, "the secret on an operation's proof")
-	_, err := r.g.Connection(conn(), false, good)
+	_, err := r.g.Connection(conn(), "", good)
 	r.want(err, PassRequired, "a connection on an operation's proof")
 }
 
-// One touch raises the epoch and signs the pass that goes on after it. The control plane drops that
-// Change; the laptop it was signed on is stolen, and the owner raises the epoch from elsewhere.
+// One touch takes a new epoch and signs the pass that goes on after it. The control plane drops that
+// Change; the laptop it was signed on is stolen, and the owner takes a new epoch from elsewhere.
 func TestAPassWithAChangeNobodyTook(t *testing.T) {
 	r := newRig(t)
 	r.turnOn()
 	stolen, mine := locktest.NewBrowser(), locktest.NewBrowser()
-	r.lock.NextWithPass(r.passkey, stolen, r.now, time.Hour, locktest.RaiseEpoch)
-	raise := r.lock.NextWithPass(r.passkey, mine, r.now, time.Hour, locktest.RaiseEpoch)
+	dropped := *r.lock
+	dropped.Adopt(dropped.NextWithPass(r.passkey, stolen, r.now, time.Hour, locktest.NewEpoch))
+	later := locktest.NewBrowser()
+	dropped.Grant(r.passkey, later, r.now, time.Hour)
+	raise := r.lock.NextWithPass(r.passkey, mine, r.now, time.Hour, locktest.NewEpoch)
 	r.lock.Adopt(raise)
 	r.take(r.lock, "", raise)
 	_, err := r.enter(stolen)
 	r.want(err, PassRequired, "a pass from a Change that was dropped")
+	_, err = r.enter(later)
+	r.want(err, PassRequired, "a pass of its own, signed after that Change")
 	o := r.opened("k")
 	r.want(r.g.Operation(o, r.operation(stolen, o)), PassRequired, "an operation on it")
+	p := conn()
+	_, err = r.g.Connection(p, "", r.seal(r.lock.Delegate(stolen, identity(), p.Resource, p.Action).Connection(p)))
+	r.want(err, PassRequired, "a tab on it")
+	take := locktest.Take(r.lock.Head())
+	take.Endorsement = protocol.EncodeBase64URL(r.lock.Endorse(stolen, identity()))
+	if got := r.g.Take(take); got != refusedEndorsement {
+		t.Errorf("an endorsement on it: %q", got)
+	}
 	r.mustEnter(mine)
 	r.open()
 	r.mustEnter(mine)
@@ -283,19 +302,19 @@ func TestCodes(t *testing.T) {
 	ahead.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
 	p := conn()
 	p.Head = ahead.Head()
-	_, err := r.g.Connection(conn(), false, r.seal(ahead.Connection(r.browser, p)))
+	_, err := r.g.Connection(conn(), "", r.seal(ahead.Connection(r.browser, p)))
 	r.want(err, MachineBehind, "a browser that has seen a later state")
 
 	first := r.lock.Head()
 	r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
 	r.take(r.lock, "", r.lock.Changes...)
 	p.Head = first
-	_, err = r.g.Connection(conn(), false, r.seal(r.lock.Connection(r.browser, p)))
+	_, err = r.g.Connection(conn(), "", r.seal(r.lock.Connection(r.browser, p)))
 	r.want(err, BrowserBehind, "a browser that holds an earlier state")
 
-	r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	r.lock.Change(r.passkey, locktest.NewEpoch)
 	r.take(r.lock, "", r.lock.Changes[1])
-	_, err = r.g.Connection(conn(), false, before)
+	_, err = r.g.Connection(conn(), "", before)
 	r.want(err, AskAgain, "a proof sealed to the key of the secret before")
 
 	r.want(refusalOf(lock.ErrProofTime), Clock, "a proof for another time")
@@ -310,7 +329,7 @@ func TestCodes(t *testing.T) {
 
 func TestSessionsEnd(t *testing.T) {
 	r := newRig(t)
-	early, err := r.g.Connection(conn(), false, "")
+	early, err := r.g.Connection(conn(), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,17 +360,18 @@ func TestSessionsEnd(t *testing.T) {
 	r.lock.Change(r.passkey, locktest.Remove(1))
 	r.take(r.lock, "", r.lock.Changes[1])
 	r.want(r.g.Holds(theirs), PassRequired, "a session of a removed passkey")
-	r.want(r.g.Holds(mine), BrowserBehind, "any session over a removal")
+	r.want(r.g.Holds(mine), PassRequired, "any session over a removal")
 	if r.g.epoch != epoch+1 || r.secrets[len(r.secrets)-1] != epoch+1 {
 		t.Errorf("a removal kept the operation secret: epoch %d", r.g.epoch)
 	}
+	r.lock.Grant(r.passkey, r.browser, r.now, time.Hour)
 	mine = r.mustEnter(r.browser)
 
-	r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	r.lock.Change(r.passkey, locktest.NewEpoch)
 	r.take(r.lock, "", r.lock.Changes[2])
 	r.want(r.g.Holds(mine), PassRequired, "a session of an older epoch")
 	if r.g.epoch != epoch+2 {
-		t.Errorf("an epoch raised kept the operation secret: epoch %d", r.g.epoch)
+		t.Errorf("a new epoch kept the operation secret: epoch %d", r.g.epoch)
 	}
 }
 
@@ -361,7 +381,7 @@ func (r *rig) closed(what string) {
 	if r.g.Off() {
 		r.t.Fatalf("%s: read as no lock", what)
 	}
-	_, err := r.g.Connection(conn(), false, r.connection(r.browser))
+	_, err := r.g.Connection(conn(), "", r.connection(r.browser))
 	r.want(err, Unreadable, what+": a connection")
 	r.want(r.g.Operation(r.opened("k"), ""), Unreadable, what+": an operation")
 	r.want(r.g.SecretRequest([32]byte{}, ""), Unreadable, what+": the secret")
@@ -369,7 +389,7 @@ func (r *rig) closed(what string) {
 	if _, err := Inspect(r.dir, account); err == nil {
 		r.t.Errorf("%s: lem lock status finds nothing wrong", what)
 	}
-	b, err := r.g.Report(0, "")
+	b, err := r.g.Report(0, "", nil)
 	var rep wire.LockReport
 	if err != nil || json.Unmarshal(b, &rep) != nil || rep.State != "unreadable" || rep.Head != "" {
 		r.t.Errorf("%s: reported as %s (%v)", what, b, err)
@@ -480,6 +500,7 @@ func TestACrashAfterTheWrite(t *testing.T) {
 	if r.g.secret == old || r.g.built.state.Trust().Seq != 2 {
 		t.Fatal("a removal written before a crash was not carried out after it")
 	}
+	r.lock.Grant(r.passkey, r.browser, r.now, time.Hour)
 	r.mustEnter(r.browser)
 
 	kept, err := r.dir.ReadFile(devstate.SecretFile, 256)
@@ -510,7 +531,7 @@ func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	raise := r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	raise := r.lock.Change(r.passkey, locktest.NewEpoch)
 	r.g.beforeTurn = unlock
 	r.take(r.lock, refusedBad, raise)
 	if !r.g.Off() {
@@ -544,7 +565,7 @@ func TestAWriteThatFailsForAWhile(t *testing.T) {
 		r.lock = l
 		_, err := r.enter(r.browser)
 		r.want(err, Unwritable, file)
-		_, err = r.g.Connection(conn(), false, "")
+		_, err = r.g.Connection(conn(), "", "")
 		r.want(err, Unwritable, file+", the permit alone")
 		if got := r.g.Take(locktest.Take(l.Head(), l.First)); got != string(Unwritable) {
 			t.Errorf("%s: Changes refused with %q", file, got)
@@ -567,7 +588,7 @@ func TestAWriteThatFailsForAWhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	was := *r.lock
-	raise := r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	raise := r.lock.Change(r.passkey, locktest.NewEpoch)
 	r.take(r.lock, string(Unwritable), raise)
 	r.mustEnterAt(was)
 	if err := os.Remove(full); err != nil {
@@ -621,14 +642,14 @@ func TestAReportWithNoDescriptorsLeft(t *testing.T) {
 	held = held[1:]
 	state := func(g *Gate) string {
 		var rep wire.LockReport
-		b, err := g.Report(0, "")
+		b, err := g.Report(0, "", nil)
 		if err != nil || json.Unmarshal(b, &rep) != nil {
 			t.Errorf("report: %s %v", b, err)
 		}
 		return rep.State
 	}
 	knows, does := state(never), state(r.g)
-	_, err = r.g.Connection(conn(), false, "")
+	_, err = r.g.Connection(conn(), "", "")
 	free()
 	if knows != string(Unwritable) || does != "on" {
 		t.Errorf("a machine that has not read its lock says %q, and one that has %q", knows, does)
@@ -757,7 +778,7 @@ func TestTakingChanges(t *testing.T) {
 	r := newRig(t)
 	r.turnOn()
 	fork := *r.lock
-	other := fork.Change(r.passkey, locktest.RaiseEpoch)
+	other := fork.Change(r.passkey, locktest.NewEpoch)
 	one := r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
 	at1 := *r.lock
 	two := r.lock.Change(r.passkey, locktest.Remove(1))
@@ -856,7 +877,7 @@ func TestReport(t *testing.T) {
 	r := newRig(t)
 	report := func(from uint32) (rep wire.LockReport) {
 		t.Helper()
-		b, err := r.g.Report(from, "")
+		b, err := r.g.Report(from, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -870,7 +891,7 @@ func TestReport(t *testing.T) {
 	}
 	r.turnOn()
 	for range 100 {
-		r.lock.Change(r.passkey, locktest.RaiseEpoch)
+		r.lock.Change(r.passkey, locktest.NewEpoch)
 	}
 	for i := 0; i < 100; i += 20 {
 		at := *r.lock

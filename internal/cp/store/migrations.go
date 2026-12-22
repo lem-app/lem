@@ -602,6 +602,78 @@ UPDATE sessions SET issuer = (SELECT u.issuer FROM users u WHERE u.id = sessions
 -- must come back to. No attempt in flight has one.
 ALTER TABLE login_attempts ADD COLUMN link_sid TEXT;
 `, "6d09453bcb39da79d4da11e1cbe88d1a7dc7d9c388146bb2f586123282e9d7e6"},
+	{20, "sealed documents, and a share's own name", `
+-- What a user's browsers seal before they send it: the names, and the layout
+-- (workspace), both under one key, which is wrapped once for each of the user's
+-- machines. The control plane has no key to any of it. key_id and generation
+-- are in the clear: they say which key, so that a document under another one,
+-- which nobody could open, is not stored.
+-- A key that a newer one replaces is kept with all that is under it: a machine
+-- that was off, or a browser that kept the key, may be all that opens it.
+CREATE TABLE sealed_keys (
+	tenant_id   TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+	user_id     TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	generation  INTEGER NOT NULL CHECK (generation >= 1),
+	key_id      BLOB NOT NULL CHECK (length(key_id) = 16),
+	replaced_at INTEGER,
+	PRIMARY KEY (tenant_id, user_id, generation)
+) STRICT;
+CREATE UNIQUE INDEX sealed_keys_current ON sealed_keys (tenant_id, user_id) WHERE replaced_at IS NULL;
+-- revision counts the writes, on from one key to the next; a write names the
+-- revision it read, and is stored only if that is still current.
+CREATE TABLE sealed_docs (
+	tenant_id  TEXT NOT NULL,
+	user_id    TEXT NOT NULL,
+	generation INTEGER NOT NULL,
+	doc        TEXT NOT NULL CHECK (doc IN ('names', 'workspace')),
+	revision   INTEGER NOT NULL CHECK (revision >= 1),
+	sealed     BLOB NOT NULL CHECK (length(sealed) IN (4096, 8192, 16384, 32768)
+		OR doc = 'names' AND length(sealed) IN (65536, 131072)),
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (tenant_id, user_id, generation, doc),
+	FOREIGN KEY (tenant_id, user_id, generation)
+		REFERENCES sealed_keys (tenant_id, user_id, generation) ON DELETE CASCADE
+) STRICT;
+-- A row each, not the set as it came, so that a removed machine's goes with it.
+CREATE TABLE sealed_wraps (
+	tenant_id  TEXT NOT NULL,
+	user_id    TEXT NOT NULL,
+	generation INTEGER NOT NULL,
+	machine_id TEXT NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
+	wrap       BLOB NOT NULL CHECK (length(wrap) BETWEEN 1 AND 256),
+	PRIMARY KEY (tenant_id, user_id, generation, machine_id),
+	FOREIGN KEY (tenant_id, user_id, generation)
+		REFERENCES sealed_keys (tenant_id, user_id, generation) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX sealed_wraps_machine ON sealed_wraps (machine_id);
+-- What the owner calls the terminal or app towards the people they share it
+-- with. The control plane can read it, as those people can: a guest has no key
+-- to anything sealed. Kept only while the share is invited, accepted or active.
+-- The label the machine last reported is the name a live share has until now.
+-- Each item is parsed by itself: reading them all out of the whole inventory
+-- takes seconds on a large one, and every other write waits.
+ALTER TABLE shares ADD COLUMN shared_name TEXT
+	CHECK (shared_name IS NULL OR length(CAST(shared_name AS BLOB)) BETWEEN 1 AND 64);
+UPDATE shares SET shared_name = (
+	SELECT json_extract(r.item, '$.label')
+	FROM (SELECT CASE e.type WHEN 'object' THEN e.value ELSE '{}' END AS item
+		FROM inventories i, json_each(CASE WHEN json_valid(i.resources) THEN i.resources ELSE '[]' END) e
+		WHERE i.machine_id = shares.machine_id) r
+	WHERE json_extract(r.item, '$.ref.id') = shares.resource_id
+		AND json_extract(r.item, '$.ref.kind') = shares.resource_kind
+		AND json_type(r.item, '$.label') = 'text'
+		AND length(CAST(json_extract(r.item, '$.label') AS BLOB)) BETWEEN 1 AND 64
+	LIMIT 1)
+	WHERE ended_at IS NULL;
+-- A trigger and not a CHECK: a control plane of the version before may still be
+-- running, and does not know the column. A CHECK would refuse its end of a
+-- share, and leave a guest with access the owner took away.
+CREATE TRIGGER shares_ended_name AFTER UPDATE OF state ON shares
+	WHEN NEW.ended_at IS NOT NULL AND NEW.shared_name IS NOT NULL
+BEGIN
+	UPDATE shares SET shared_name = NULL WHERE id = NEW.id;
+END;
+`, "2c7e61f70b55688fe8009a4f6f99bb61d35617a062abdce9caad179cc216b146"},
 }
 
 func checksum(m migration) []byte {

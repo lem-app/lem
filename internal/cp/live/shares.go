@@ -458,7 +458,11 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 		return store.Share{}, err
 	}
 	if res.State != "succeeded" {
-		h.release(s.ID)
+		// Held for the owner's browser, which proves the share to the machine and confirms again: a
+		// snapshot in between would otherwise have the grant taken for a stray and revoked.
+		if res.Lock == "" {
+			h.release(s.ID)
+		}
 		return store.Share{}, refusedGrant(res)
 	}
 	// Runs whether or not the request is still there, so a page closed now does
