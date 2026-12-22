@@ -14,6 +14,8 @@ import type {
   OperationCreateResponse,
   SecretCreateRequest,
   SecretCreateResponse,
+  LockCreateRequest,
+  LockCreateResponse,
   PresenceResponse,
   Problem,
   ReportCreateRequest,
@@ -65,6 +67,8 @@ export interface Api {
   createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
   createOperation(req: OperationCreateRequest): Promise<OperationCreateResponse>;
   createSecret(req: SecretCreateRequest): Promise<SecretCreateResponse>;
+  // Reads what a machine holds of Lock, or hands it Changes. No connection to the machine.
+  createLock(req: LockCreateRequest): Promise<LockCreateResponse>;
   revokeMachine(machineId: string): Promise<void>;
   renameMachine(machineId: string, alias: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
@@ -274,6 +278,15 @@ export class HttpApi implements Api {
     return must(
       await this.call('POST', '/v1/secrets', 'secret.create.response', 202, {
         name: 'secret.create.request',
+        value: req,
+      }),
+    );
+  }
+
+  async createLock(req: LockCreateRequest): Promise<LockCreateResponse> {
+    return must(
+      await this.call('POST', '/v1/locks', 'lock.create.response', 202, {
+        name: 'lock.create.request',
         value: req,
       }),
     );

@@ -9,7 +9,7 @@ import { concat, LockError, prefixed, Reader, same } from './codec';
 import { decodeSigned } from './passkey';
 import { hash, id, machineMessage, signProof, verifyBrowser, type Machine } from './proof';
 import { verifyPass, type State } from './state';
-import { challenge } from './statements';
+import { challenge, type Pass } from './statements';
 
 // A machine and the Ed25519 key it proves itself with.
 export interface MachineIdentity extends Machine {
@@ -40,12 +40,13 @@ export async function endorse(
 // signed pass 23,049 bytes at most, and its signature, each with a length.
 const MAX_ENDORSEMENT = 'lem-lock-endorsed-v1'.length + 1 + 2 + 23049 + 2 + 64;
 
+// The pass it stands on, with which it ends.
 export async function verifyEndorsement(
   s: State,
   endorsement: Uint8Array,
   m: MachineIdentity,
   now: number,
-): Promise<void> {
+): Promise<Pass> {
   if (endorsement.length > MAX_ENDORSEMENT) throw new LockError('size');
   const r = new Reader(endorsement);
   r.tag(encodeDomain('lem-lock-endorsed-v1'));
@@ -53,17 +54,18 @@ export async function verifyEndorsement(
   const sig = r.bytes();
   r.done();
   decodeSigned(signedPass);
-  let browserKey: Uint8Array;
+  let pass: Pass;
   try {
-    ({ browserKey } = await verifyPass(s, signedPass, now));
+    pass = await verifyPass(s, signedPass, now);
   } catch (e) {
     if (e instanceof LockError) throw new LockError('not-endorsed');
     throw e;
   }
   // The machine is of the lock's own account: a browser may well sign for a machine of another one.
   if (m.accountId !== s.accountId) throw new LockError('not-endorsed');
-  if (!(await verifyBrowser(browserKey, await endorsementMessage(m, signedPass), sig)))
+  if (!(await verifyBrowser(pass.browserKey, await endorsementMessage(m, signedPass), sig)))
     throw new LockError('not-endorsed');
+  return pass;
 }
 
 // Whether this is the owner's machine, before anything is sent to it. Neither its own word nor the

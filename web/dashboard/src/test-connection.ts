@@ -138,6 +138,7 @@ export function setup(
     },
     onOperation: () => () => {},
     onSecret: () => () => {},
+    onLock: () => () => {},
     onOpen: (fn) => {
       opens.add(fn);
       return () => opens.delete(fn);

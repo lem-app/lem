@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+/**
+ * What the tests of Lock share: a passkey, a machine that is locked, and a control plane that can be
+ * told to lie. All of it signs and seals for real; only the hardware and the network are not there.
+ *
+ * Screens need none of that: fakeLock() gives them a view to draw and records what they ask.
+ */
+
+import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import type { LockResult } from '@/api/signaling';
+import type { HostKey, LockCreateRequest, LockReport, LockTake } from '@/api/types';
+import type { AskDeps } from '@/lock/ask';
+import { onceKey, openBox, reportMessage, sealBox } from '@/lock/box';
+import { compare, extend, newLock, openChain, type Chain, type History } from '@/lock/chain';
+import { concat, same, sha256, text } from '@/lock/codec';
+import { OFF, type Lock, type LockView, type Passkeys } from '@/lock/keeper';
+import { createdPasskey } from '@/lock/passkey';
+import { signProof } from '@/lock/proof';
+import { encodeFirst, ES256, type Passkey } from '@/lock/statements';
+import {
+  later,
+  longer,
+  putAway,
+  type KeptChain,
+  type KnownMachine,
+  type LockStore,
+  type Me,
+} from '@/lock/store';
+import { sign } from '@/lock/touch';
+import { verifyEndorsement, type MachineIdentity } from '@/lock/vouch';
+import type { SecretBinding } from '@/machine/operate';
+
+const ecdsa = { name: 'ECDSA', namedCurve: 'P-256' } as const;
+const buffer = (b: Uint8Array): ArrayBuffer => new Uint8Array(b).buffer;
+
+function der(raw: Uint8Array): Uint8Array {
+  const integer = (b: Uint8Array) => {
+    let v = b.subarray(b.findIndex((x) => x !== 0));
+    if ((v[0] ?? 0) > 0x7f) v = Uint8Array.of(0, ...v);
+    return Uint8Array.of(2, v.length, ...v);
+  };
+  const both = concat(integer(raw.subarray(0, 32)), integer(raw.subarray(32)));
+  return Uint8Array.of(0x30, both.length, ...both);
+}
+
+/** Closing the dialog, and letting it run out, look the same to a page. */
+export const dismissed = () => new DOMException('not allowed', 'NotAllowedError');
+
+/**
+ * An authenticator with one passkey, made by create() and used by touch(). Give the same one to two
+ * browsers for a passkey that synced between them. refuse: the person closes the next dialog.
+ */
+export class FakeAuthenticator implements Passkeys {
+  private keys: CryptoKeyPair | null = null;
+  private lockId: ArrayBuffer | null = null;
+  readonly credentialId = crypto.getRandomValues(new Uint8Array(16));
+  touches = 0;
+  refuse = false;
+  /** Of each touch: the credentials it was asked for, none for any. */
+  readonly asked: string[][] = [];
+  created: PublicKeyCredentialCreationOptions | null = null;
+
+  constructor(readonly origin = 'https://app.lem.test') {}
+
+  private data = async (rpId: string, flags: number, ...rest: Uint8Array[]) =>
+    concat(await sha256(text(rpId)), Uint8Array.of(flags, 0, 0, 0, 0), ...rest);
+
+  private answered(): void {
+    if (!this.refuse) return;
+    this.refuse = false;
+    throw dismissed();
+  }
+
+  create: Passkeys['create'] = async (o) => {
+    this.answered();
+    this.created = o;
+    this.keys = await crypto.subtle.generateKey(ecdsa, false, ['sign', 'verify']);
+    this.lockId = buffer(new Uint8Array(o.user.id as ArrayBuffer));
+    const spki = await crypto.subtle.exportKey('spki', this.keys.publicKey);
+    // User present, verified, may sync, and a credential.
+    const id = [new Uint8Array(16), Uint8Array.of(0, 16), this.credentialId];
+    const data = await this.data(o.rp.id ?? '', 0x4d, ...id);
+    return {
+      rawId: buffer(this.credentialId),
+      response: {
+        getPublicKey: () => spki,
+        getPublicKeyAlgorithm: () => ES256,
+        getAuthenticatorData: () => buffer(data),
+      },
+    };
+  };
+
+  touch: Passkeys['touch'] = async (o) => {
+    this.answered();
+    if (this.keys === null) throw dismissed();
+    this.touches++;
+    this.asked.push(
+      (o.allowCredentials ?? []).map((d) => encodeBase64Url(new Uint8Array(d.id as ArrayBuffer))),
+    );
+    const challenge = encodeBase64Url(new Uint8Array(o.challenge as ArrayBuffer));
+    const client = text(JSON.stringify({ type: 'webauthn.get', challenge, origin: this.origin }));
+    const auth = await this.data(o.rpId ?? '', 5);
+    const signature = der(await signProof(this.keys.privateKey, concat(auth, await sha256(client))));
+    return {
+      rawId: buffer(this.credentialId),
+      response: {
+        authenticatorData: buffer(auth),
+        clientDataJSON: buffer(client),
+        signature: buffer(signature),
+        userHandle: this.lockId,
+      },
+    };
+  };
+}
+
+export interface MadeLock {
+  lockId: Uint8Array;
+  history: History;
+  passkey: Passkey;
+  /** This lock's one passkey. */
+  phone: FakeAuthenticator;
+}
+
+/**
+ * A lock turned on at now (Unix seconds) by some other browser. extra: more passkeys in its set, such
+ * as the owner's own in a lock that is not theirs.
+ */
+export async function makeLock({
+  accountId = 'u_1',
+  origin = 'https://app.lem.test',
+  now,
+  extra = [],
+}: {
+  accountId?: string;
+  origin?: string;
+  now: number;
+  extra?: Passkey[];
+}): Promise<MadeLock> {
+  const lock = await newLock();
+  const { lockId } = lock;
+  const rpId = new URL(origin).hostname;
+  const phone = new FakeAuthenticator(origin);
+  const options = {
+    rp: { id: rpId, name: 'Lem' },
+    user: { id: new Uint8Array(lockId), name: 'Lem', displayName: 'Lem' },
+  } as unknown as PublicKeyCredentialCreationOptions;
+  const passkey = createdPasskey(await phone.create(options), now);
+  const pair = await crypto.subtle.generateKey(ecdsa, false, ['sign', 'verify']);
+  const browserKey = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const pass = { lockId, accountId, browserKey, issuedAt: now, notAfter: now + 60, epoch: lockId };
+  const statement = encodeFirst({
+    lockId,
+    accountId,
+    rpId,
+    origins: [origin],
+    passkeys: [passkey, ...extra],
+    pass,
+  });
+  const first = await sign(lockId, rpId, statement, phone.touch);
+  return { lockId, history: { first, genesis: await lock.genesis(statement), changes: [] }, passkey, phone };
+}
+
+/** A machine as far as Lock goes: what it holds, what it reports, and what it was shown. */
+export class LockedMachine {
+  state: LockReport['state'] = 'off';
+  chain: Chain | null = null;
+  endorsement: Uint8Array | null = null;
+  sharesEnded: string[] = [];
+  /** At most this many Changes in one report. */
+  part = 8;
+
+  private constructor(
+    readonly id: string,
+    readonly cpOrigin: string,
+    readonly accountId: string,
+    readonly keyVersion: number,
+    private readonly signer: CryptoKey,
+    readonly machineKey: Uint8Array,
+    private readonly box: { priv: CryptoKey; pub: Uint8Array },
+  ) {}
+
+  static async make(
+    id: string,
+    { cpOrigin = 'https://app.lem.test', accountId = 'u_1', keyVersion = 1 } = {},
+  ): Promise<LockedMachine> {
+    const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, [
+      'sign',
+      'verify',
+    ])) as CryptoKeyPair;
+    const pub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+    return new LockedMachine(id, cpOrigin, accountId, keyVersion, pair.privateKey, pub, await onceKey());
+  }
+
+  get lockKey(): Uint8Array {
+    return this.box.pub;
+  }
+
+  get hostKey(): HostKey {
+    return { pub: encodeBase64Url(this.machineKey), key_version: this.keyVersion };
+  }
+
+  get identity(): MachineIdentity {
+    return {
+      cpOrigin: this.cpOrigin,
+      accountId: this.accountId,
+      machineId: this.id,
+      keyVersion: this.keyVersion,
+      machineKey: this.machineKey,
+    };
+  }
+
+  private get binding(): SecretBinding {
+    return { cpOrigin: this.cpOrigin, machineId: this.id, keyVersion: this.keyVersion };
+  }
+
+  sign = async (message: Uint8Array): Promise<Uint8Array> =>
+    new Uint8Array(await crypto.subtle.sign('Ed25519', this.signer, new Uint8Array(message)));
+
+  async lock(lockId: Uint8Array, h: History): Promise<void> {
+    this.chain = await openChain(lockId, h);
+    this.state = 'on';
+  }
+
+  /** The plaintext of a lock member, or null for one that is not sealed to this machine. */
+  shown = (lock: string): Promise<Uint8Array | null> =>
+    openBox('lem-lock-shown-v1', this.binding, this.box.priv, this.box.pub, decodeBase64Url(lock));
+
+  report(from: number): LockReport {
+    const key = encodeBase64Url(this.lockKey);
+    if (this.chain === null || this.state === 'off' || this.state === 'unreadable')
+      return { state: this.state, key };
+    const { state, heads, first, genesis, changes } = this.chain;
+    // A First is number 1, so the Change after number n is the nth.
+    const at = Math.max(from, 1) - 1;
+    const next = changes.slice(at, at + this.part);
+    const last = at + next.length >= changes.length;
+    return {
+      state: this.state,
+      key,
+      lock_id: encodeBase64Url(state.lockId),
+      head: encodeBase64Url(heads.at(-1) ?? new Uint8Array()),
+      seq: state.seq,
+      ...(from === 0 ? { first: encodeBase64Url(first), genesis: encodeBase64Url(genesis) } : {}),
+      changes: next.map(encodeBase64Url),
+      ...(last ? {} : { more: true as const }),
+      ...(last && this.endorsement !== null ? { endorsement: encodeBase64Url(this.endorsement) } : {}),
+      ...(last && this.sharesEnded.length > 0 ? { shares_ended: this.sharesEnded } : {}),
+    };
+  }
+
+  /** now: this machine's clock, in Unix seconds. */
+  async take(t: LockTake, now: number): Promise<LockReport['refused']> {
+    if (this.chain === null) return 'refused';
+    try {
+      const theirs = decodeBase64Url(t.head);
+      const at = this.chain.heads.findIndex((h) => same(h, theirs));
+      if (at < 0) return 'fork';
+      const changes = t.changes.map(decodeBase64Url);
+      const ours = await openChain(this.chain.state.lockId, {
+        ...this.chain,
+        changes: this.chain.changes.slice(0, at),
+      });
+      const next = await extend(ours, changes);
+      const stands = compare(this.chain, next);
+      if (stands === 'fork') return 'fork';
+      if (stands === 'ahead') this.chain = next;
+      if (!this.chain.state.locked) this.state = 'off';
+    } catch {
+      return 'refused';
+    }
+    if (t.endorsement === undefined) return undefined;
+    try {
+      const e = decodeBase64Url(t.endorsement);
+      await verifyEndorsement(this.chain.state, e, this.identity, now);
+      this.endorsement = e;
+      return undefined;
+    } catch {
+      return 'endorsement';
+    }
+  }
+
+  async answer(request: Uint8Array, now: number): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
+    const from = new DataView(request.buffer, request.byteOffset).getUint32(65);
+    let refused: LockReport['refused'];
+    if (request.length > 69) {
+      const take = await openBox(
+        'lem-lock-take-v1',
+        this.binding,
+        this.box.priv,
+        this.box.pub,
+        request.slice(69),
+      );
+      refused =
+        take === null
+          ? 'unreadable'
+          : await this.take(JSON.parse(new TextDecoder().decode(take)) as LockTake, now);
+    }
+    const doc = { ...this.report(from), ...(refused === undefined ? {} : { refused }) };
+    return this.seal(request, doc);
+  }
+
+  /** Any report at all, signed as this machine's answer to the request. */
+  async seal(request: Uint8Array, doc: LockReport): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
+    const plain = text(JSON.stringify(doc));
+    const sealed = await sealBox('lem-lock-answer-v1', this.binding, request.slice(0, 65), plain);
+    return { sealed, sig: await this.sign(await reportMessage(this.binding, request, sealed)) };
+  }
+}
+
+/** The control plane between a page and its machines. Honest until a lie is set. */
+export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
+  readonly machines = new Map<string, LockedMachine>();
+  /** Each lock.request it was given. */
+  readonly requests: LockCreateRequest[] = [];
+  private readonly waiting = new Map<string, (m: LockResult) => void>();
+  /** Which key it names for a machine. */
+  nameKey: (m: LockedMachine) => HostKey = (m) => m.hostKey;
+  /** What it passes on of a machine's answer, in order: that, others in its place, or nothing. */
+  relay: (m: LockResult, q: LockCreateRequest) => LockResult[] | Promise<LockResult[]> = (m) => [m];
+
+  /** now: the machines' clock, in Unix seconds. */
+  constructor(
+    machines: readonly LockedMachine[],
+    readonly now: () => number,
+  ) {
+    for (const m of machines) this.machines.set(m.id, m);
+  }
+
+  readonly api: AskDeps['api'] = {
+    createLock: async (q) => {
+      this.requests.push(q);
+      const m = this.machines.get(q.machine_id);
+      if (m === undefined) throw new Error('not found');
+      void this.pass(m, q);
+      return { key: q.key, host_key: this.nameKey(m) };
+    },
+  };
+
+  readonly signaling: AskDeps['signaling'] = {
+    ready: () => Promise.resolve(),
+    onLock: (key, fn) => {
+      this.waiting.set(key, fn);
+      return () => this.waiting.delete(key);
+    },
+  };
+
+  private async pass(m: LockedMachine, q: LockCreateRequest): Promise<void> {
+    const { sealed, sig } = await m.answer(decodeBase64Url(q.request), this.now());
+    const out = await this.relay(
+      {
+        v: 1,
+        id: 'msg_1',
+        type: 'lock.result',
+        machine_id: q.machine_id,
+        key: q.key,
+        sealed: encodeBase64Url(sealed),
+        sig: encodeBase64Url(sig),
+      },
+      q,
+    );
+    for (const r of out) this.waiting.get(r.key)?.(r);
+  }
+}
+
+/** Keeps to the same two rules as the real one, which are the real one's own functions. */
+export class MemoryLockStore implements LockStore {
+  private readonly chains = new Map<string, KeptChain>();
+  private readonly pendings = new Map<string, Uint8Array>();
+  private readonly mes = new Map<string, Me>();
+  private readonly known = new Map<string, KnownMachine>();
+  private readonly over = new Map<string, KeptChain[]>();
+  private readonly at = (account: string, id: string) => `${account} ${id}`;
+
+  chain = async (a: string) => this.chains.get(a) ?? null;
+  pending = async (a: string) => this.pendings.get(a) ?? null;
+  me = async (a: string) => this.mes.get(a) ?? null;
+  machine = async (a: string, id: string) => this.known.get(this.at(a, id)) ?? null;
+  machines = async (a: string) => [...this.known.values()].filter((m) => m.account === a);
+  anyones = async (id: string) => [...this.known.values()].filter((m) => m.machineId === id);
+  ended = async (a: string) => this.over.get(a) ?? [];
+  replaceChain = async (c: KeptChain) => {
+    const old = this.chains.get(c.account);
+    if (old !== undefined && !same(old.lockId, c.lockId))
+      this.over.set(c.account, putAway(this.over.get(c.account) ?? [], old));
+    this.chains.set(c.account, c);
+    this.pendings.delete(c.account);
+  };
+  keepChain = async (c: KeptChain) => {
+    const next = longer(this.chains.get(c.account) ?? null, c);
+    this.chains.set(c.account, next);
+    return next;
+  };
+  keepMachine = async (m: KnownMachine) => {
+    const next = later(await this.machine(m.account, m.machineId), m);
+    this.known.set(this.at(m.account, m.machineId), next);
+    return next;
+  };
+  keepPending = async (a: string, change: Uint8Array | null) => {
+    if (change === null) this.pendings.delete(a);
+    else this.pendings.set(a, change);
+  };
+  keepMe = async (a: string, me: Me) => void this.mes.set(a, me);
+  forgetMe = async () => this.mes.clear();
+}
+
+export interface FakeLock extends Lock {
+  /** Draws this view from now on. */
+  show(v: Partial<LockView>): void;
+  /** What a screen asked, in order, by name. */
+  readonly calls: { what: keyof Lock; args: readonly unknown[] }[];
+  /** What the next call of that name does instead of nothing. */
+  answer<K extends keyof Lock>(what: K, fn: Lock[K]): void;
+}
+
+/** For screens: Lock off until show() says otherwise, and every call kept. */
+export function fakeLock(first: Partial<LockView> = {}): FakeLock {
+  let view: LockView = { ...OFF, ...first };
+  const listeners = new Set<() => void>();
+  const calls: FakeLock['calls'] = [];
+  const answers = new Map<keyof Lock, (...args: never[]) => unknown>();
+  const call =
+    (what: keyof Lock, otherwise: unknown) =>
+    (...args: unknown[]) => {
+      calls.push({ what, args });
+      const fn = answers.get(what) as ((...a: unknown[]) => unknown) | undefined;
+      return fn === undefined ? Promise.resolve(otherwise) : fn(...args);
+    };
+  return {
+    get view() {
+      return view;
+    },
+    subscribe: (fn: () => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    show: (v: Partial<LockView>) => {
+      view = { ...view, ...v };
+      for (const fn of listeners) fn();
+    },
+    calls,
+    answer: (what: keyof Lock, fn: unknown) => {
+      answers.set(what, fn as (...args: never[]) => unknown);
+    },
+    machine: call('machine', null),
+    connection: call('connection', undefined),
+    operation: call('operation', undefined),
+    secret: call('secret', undefined),
+    heed: call('heed', undefined),
+    tend: call('tend', undefined),
+    unlock: call('unlock', undefined),
+    turnOn: call('turnOn', undefined),
+    change: call('change', 'signed'),
+    lockMachine: call('lockMachine', undefined),
+    taken: call('taken', undefined),
+    trust: call('trust', true),
+    accept: call('accept', undefined),
+    newPasskey: (name: string) => {
+      calls.push({ what: 'newPasskey', args: [name] });
+      return {} as PublicKeyCredentialCreationOptions;
+    },
+    delegate: call('delegate', null),
+    find: call('find', null),
+    added: call('added', undefined),
+    close: () => {},
+  } as FakeLock;
+}

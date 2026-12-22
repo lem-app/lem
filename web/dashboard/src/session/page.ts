@@ -8,6 +8,8 @@
 import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
 import type { DashboardConfig } from '@/lib/config';
+import { LockKeeper } from '@/lock/keeper';
+import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
 import { WorkspaceSync, type SyncHandle } from '@/runtime/workspace-sync';
@@ -18,6 +20,7 @@ export class PageSignIn {
   readonly signaling: SignalingSocket;
   readonly workspace: Workspaces;
   readonly sync: SyncHandle;
+  readonly lock: LockKeeper;
   private over = false;
 
   constructor(
@@ -26,11 +29,21 @@ export class PageSignIn {
     userId: string,
     onForeign: () => void,
     store?: Storage | null,
+    lockOffered = false,
   ) {
     const foreign = () => this.end(onForeign);
     this.userId = userId;
     this.api = meApi.forUser(userId, foreign);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
+    this.lock = new LockKeeper({
+      api: this.api,
+      signaling: this.signaling,
+      cpOrigin: cfg.cpOrigin,
+      accountId: userId,
+      rpId: new URL(cfg.cpOrigin).hostname,
+      offered: lockOffered,
+      store: new IdbLockStore(),
+    });
     this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store);
     const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {
       onForeign: foreign,
@@ -47,6 +60,7 @@ export class PageSignIn {
   end(then?: () => void): void {
     if (this.over) return;
     this.over = true;
+    this.lock.close();
     this.api.close();
     this.sync.stop();
     this.workspace.closeAll();

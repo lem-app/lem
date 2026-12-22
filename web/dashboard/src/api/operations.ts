@@ -143,7 +143,7 @@ export interface Timers {
   clear(t: unknown): void;
 }
 
-const TIMERS: Timers = {
+export const TIMERS: Timers = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (t) => clearTimeout(t as ReturnType<typeof setTimeout> | undefined),
 };
@@ -341,7 +341,7 @@ export async function runOperation(
         offs.push(() => timers.clear(timer));
         offs.push(
           signaling.onSecret(key, (m: SecretResult) => {
-            if (m.machine_id !== machineId || done || got) return;
+            if (m.machine_id !== machineId || m.lock !== undefined || done || got) return;
             answers = answers.then(async () => {
               for (const a of asked) {
                 const host = await a.host;

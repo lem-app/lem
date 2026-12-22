@@ -297,3 +297,61 @@ func TestSecretVectors(t *testing.T) {
 		t.Fatalf("opened: %v", err)
 	}
 }
+
+func TestLockBoxVectors(t *testing.T) {
+	type box struct {
+		Plain  string `json:"plain_hex"`
+		Sealed string `json:"sealed_hex"`
+	}
+	var raw struct {
+		Lock struct {
+			CPOrigin   string `json:"cp_origin"`
+			MachineID  string `json:"machine_id"`
+			KeyVersion uint32 `json:"key_version"`
+			LockD      string `json:"lock_key_d_hex"`
+			Shown      box    `json:"shown"`
+			Take       box    `json:"take"`
+			AskD       string `json:"epk_d_hex"`
+			From       uint32 `json:"from"`
+			Request    string `json:"request_hex"`
+			Hash       string `json:"rqh_hex"`
+			Report     box    `json:"report"`
+			Message    string `json:"report_message_hex"`
+			MachinePub string `json:"machine_pub_hex"`
+			Sig        string `json:"report_sig_hex"`
+		} `json:"lock"`
+	}
+	readVectorFile(t, "sealed-v1-vectors.json", &raw)
+	v := raw.Lock
+	b := SecretBinding{CPOrigin: v.CPOrigin, MachineID: v.MachineID, KeyVersion: v.KeyVersion}
+	for name, c := range map[string]struct {
+		d    string
+		box  box
+		open func(SecretBinding, *ecdh.PrivateKey, []byte) ([]byte, error)
+	}{
+		"shown":  {v.LockD, v.Shown, OpenLockShown},
+		"take":   {v.LockD, v.Take, OpenLockTake},
+		"report": {v.AskD, v.Report, OpenLockReport},
+	} {
+		key, err := ecdh.P256().NewPrivateKey(unhex(t, c.d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := c.open(b, key, unhex(t, c.box.Sealed)); err != nil || hex.EncodeToString(got) != c.box.Plain {
+			t.Errorf("%s: %x %v", name, got, err)
+		}
+	}
+	request, sealed := unhex(t, v.Request), unhex(t, v.Report.Sealed)
+	if r, err := ParseLockRequest(request); err != nil || r.From != v.From || hex.EncodeToString(r.Encode()) != v.Request {
+		t.Errorf("request: %+v %v", r, err)
+	}
+	if h := LockRequestHash(request); hex.EncodeToString(h[:]) != v.Hash {
+		t.Error("request hash")
+	}
+	if m, err := LockReportMessage(b, request, sealed); err != nil || hex.EncodeToString(m) != v.Message {
+		t.Errorf("report message: %x %v", m, err)
+	}
+	if !VerifyLockReport(unhex(t, v.MachinePub), b, request, sealed, unhex(t, v.Sig)) {
+		t.Error("report signature")
+	}
+}

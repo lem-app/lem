@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// What this browser keeps of Lock, in this origin's IndexedDB. A chain is only ever made longer and a
+// machine's key only ever replaced by a later one: both rules are here, in one transaction with the
+// write, so that no tab and no order of messages gets round them.
+//
+// Without Lock nothing is here, and nothing is opened: a flag in localStorage says whether to look.
+// It also keeps a database that was lost or does not open from reading as "no Lock".
+
+import { same } from './codec';
+import type { History } from './chain';
+
+// This browser's own key, which nothing can export, and the pass that names it.
+export interface Me {
+  key: CryptoKey;
+  browserKey: Uint8Array;
+  pass: Uint8Array;
+}
+
+export interface KeptChain extends History {
+  account: string;
+  lockId: Uint8Array;
+}
+
+// What this browser knows of a machine.
+export interface KnownMachine {
+  account: string;
+  machineId: string;
+  // Its pin: the key this browser holds the machine to, whatever it is told.
+  machineKey: Uint8Array;
+  keyVersion: number;
+  // What its last report said: the key to seal to, whether Lock is on there, and until when, in Unix
+  // seconds, a browser that never met the machine can know it by an endorsement. No lock key: it has
+  // not been asked yet.
+  lockKey: Uint8Array | null;
+  state: 'off' | 'on' | 'joining' | 'unreadable' | 'unwritable';
+  endorsedUntil: number;
+  // The shares it lists and lets nobody in on, until the owner proves them again.
+  sharesEnded: string[];
+  // When that report came, in Unix seconds.
+  at: number;
+}
+
+export interface LockStore {
+  chain(account: string): Promise<KeptChain | null>;
+  // A Change this browser signed that no machine has shown it took.
+  pending(account: string): Promise<Uint8Array | null>;
+  me(account: string): Promise<Me | null>;
+  machine(account: string, machineId: string): Promise<KnownMachine | null>;
+  machines(account: string): Promise<KnownMachine[]>;
+  // Of every account that signed in here: the control plane says who this page's user is, and could
+  // name another to get past what is known of a machine.
+  anyones(machineId: string): Promise<KnownMachine[]>;
+  // The locks that others took the place of. A machine that was off meanwhile still needs their last
+  // Change, and none of them is ever put back.
+  ended(account: string): Promise<KeptChain[]>;
+  // Another lock in place of the one kept, which joins the ended ones. Only for a lock that this
+  // browser has just made, or that the person's passkey has just named.
+  replaceChain(c: KeptChain): Promise<void>;
+  // These two give back what is kept now, which is not always what was asked for.
+  keepChain(c: KeptChain): Promise<KeptChain>;
+  keepMachine(m: KnownMachine): Promise<KnownMachine>;
+  keepPending(account: string, change: Uint8Array | null): Promise<void>;
+  keepMe(account: string, me: Me): Promise<void>;
+  // Every account's key and pass. Chains and pins stay: they are no secret and let nobody in, and
+  // without them the next sign-in here would believe whatever lock it is shown. So does a pending
+  // Change: it counts by its passkey and not by who hands it over, and somebody who removed a stolen
+  // passkey and signed out believes it gone.
+  forgetMe(): Promise<void>;
+}
+
+export function longer(kept: KeptChain | null, next: KeptChain): KeptChain {
+  if (kept === null) return next;
+  if (!same(kept.lockId, next.lockId)) return kept;
+  const follows =
+    next.changes.length > kept.changes.length &&
+    kept.changes.every((c, i) => same(c, next.changes[i] ?? new Uint8Array()));
+  return follows ? next : kept;
+}
+
+export function later(kept: KnownMachine | null, next: KnownMachine): KnownMachine {
+  if (kept === null || next.keyVersion > kept.keyVersion) return next;
+  return next.keyVersion === kept.keyVersion && same(next.machineKey, kept.machineKey) ? next : kept;
+}
+
+const MAX_ENDED = 8;
+
+export const putAway = (ended: readonly KeptChain[], old: KeptChain): KeptChain[] =>
+  [...ended.filter((c) => !same(c.lockId, old.lockId)), old].slice(-MAX_ENDED);
+
+const DB = 'lem-lock';
+const CHAINS = 'chains';
+const ENDED = 'ended';
+const PENDING = 'pending';
+const ME = 'me';
+const MACHINES = 'machines';
+
+function request<T>(r: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error ?? new Error('IndexedDB request failed'));
+  });
+}
+
+export class IdbLockStore implements LockStore {
+  private open(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => {
+        for (const s of [CHAINS, ENDED, PENDING, ME, MACHINES]) r.result.createObjectStore(s);
+      };
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error ?? new Error('lem-lock did not open'));
+      r.onblocked = () => reject(new Error('lem-lock is blocked'));
+    });
+  }
+
+  private run<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => Promise<T>): Promise<T> {
+    return this.runAll([store], mode, (tx) => fn(tx.objectStore(store)));
+  }
+
+  private async runAll<T>(
+    stores: string[],
+    mode: IDBTransactionMode,
+    fn: (tx: IDBTransaction) => Promise<T>,
+  ): Promise<T> {
+    const db = await this.open();
+    try {
+      const tx = db.transaction(stores, mode);
+      const done = new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+      });
+      const [out] = await Promise.all([fn(tx), done]);
+      return out;
+    } finally {
+      db.close();
+    }
+  }
+
+  private get<T>(store: string, key: IDBValidKey): Promise<T | null> {
+    return this.run(store, 'readonly', async (s) => ((await request(s.get(key))) as T | undefined) ?? null);
+  }
+
+  private put<T>(store: string, key: IDBValidKey, merge: (kept: T | null) => T): Promise<T> {
+    return this.run(store, 'readwrite', async (s) => {
+      const next = merge(((await request(s.get(key))) as T | undefined) ?? null);
+      await request(s.put(next, key));
+      return next;
+    });
+  }
+
+  chain = (account: string) => this.get<KeptChain>(CHAINS, account);
+  pending = (account: string) => this.get<Uint8Array>(PENDING, account);
+  me = (account: string) => this.get<Me>(ME, account);
+  machine = (account: string, id: string) => this.get<KnownMachine>(MACHINES, [account, id]);
+  keepChain = (c: KeptChain) => this.put<KeptChain>(CHAINS, c.account, (kept) => longer(kept, c));
+  keepMachine = (m: KnownMachine) =>
+    this.put<KnownMachine>(MACHINES, [m.account, m.machineId], (kept) => later(kept, m));
+
+  machines(account: string): Promise<KnownMachine[]> {
+    return this.run(MACHINES, 'readonly', async (s) =>
+      ((await request(s.getAll())) as KnownMachine[]).filter((m) => m.account === account),
+    );
+  }
+
+  anyones(id: string): Promise<KnownMachine[]> {
+    return this.run(MACHINES, 'readonly', async (s) =>
+      ((await request(s.getAll())) as KnownMachine[]).filter((m) => m.machineId === id),
+    );
+  }
+
+  ended = async (account: string) => (await this.get<KeptChain[]>(ENDED, account)) ?? [];
+
+  async replaceChain(c: KeptChain): Promise<void> {
+    await this.runAll([CHAINS, ENDED, PENDING], 'readwrite', async (tx) => {
+      const old = (await request(tx.objectStore(CHAINS).get(c.account))) as KeptChain | undefined;
+      if (old !== undefined && !same(old.lockId, c.lockId)) {
+        const ended = (await request(tx.objectStore(ENDED).get(c.account))) as KeptChain[] | undefined;
+        await request(tx.objectStore(ENDED).put(putAway(ended ?? [], old), c.account));
+      }
+      await request(tx.objectStore(PENDING).delete(c.account));
+      await request(tx.objectStore(CHAINS).put(c, c.account));
+    });
+  }
+
+  async keepPending(account: string, change: Uint8Array | null): Promise<void> {
+    await this.run(PENDING, 'readwrite', async (s) => {
+      if (change === null) await request(s.delete(account));
+      else await request(s.put(change, account));
+    });
+  }
+
+  async keepMe(account: string, me: Me): Promise<void> {
+    await this.put<Me>(ME, account, () => me);
+  }
+
+  async forgetMe(): Promise<void> {
+    await this.run(ME, 'readwrite', (s) => request(s.clear()));
+  }
+}
+
+const FLAG = 'lem.lock.v1:';
+
+// Whether this browser has known a lock of this account.
+export function knewLock(account: string): boolean {
+  try {
+    return localStorage.getItem(FLAG + account) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function knowsLock(account: string): void {
+  localStorage.setItem(FLAG + account, '1');
+}
+
+// Whether any account has, this one or not.
+export function knewAny(): boolean {
+  try {
+    return Object.keys(localStorage).some((k) => k.startsWith(FLAG));
+  } catch {
+    return false;
+  }
+}
+
+// Sign-out: this browser then needs a touch again.
+export async function forgetPasses(store: LockStore = new IdbLockStore()): Promise<void> {
+  if (knewAny()) await store.forgetMe();
+}

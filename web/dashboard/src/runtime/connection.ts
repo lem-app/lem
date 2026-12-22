@@ -20,6 +20,7 @@ import {
 import { ProblemError, type Api } from '@/api/client';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { parseVersion } from '@/lib/engine-version';
+import type { Stop } from '@/lock/keeper';
 import { USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
 import type {
   ConnectionCreateResponse,
@@ -112,6 +113,8 @@ export interface ConnSnapshot {
   restarted?: true;
   // Seconds until this pane's turn to connect, while it waits for one.
   wait?: number;
+  // Lock kept it from connecting: which card or line to show in its place.
+  lock?: Stop;
 }
 
 // A guest permit that does not say its mode is not used (null). The owner always controls; an app

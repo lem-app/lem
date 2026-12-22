@@ -184,6 +184,7 @@ async function harness(
       handlers.set(key, fn);
       return () => handlers.delete(key);
     },
+    onLock: () => () => {},
     onSecret: (key, fn) => {
       secretHandlers.set(key, fn);
       return () => secretHandlers.delete(key);
