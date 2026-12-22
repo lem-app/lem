@@ -34,7 +34,7 @@ describe('The heading', () => {
     expect(lockTitle(rows(v))).toBe('Locked on 1 of 2 machines');
     expect(rows(v).map(standingText)).toEqual([
       'Locked',
-      expect.stringMatching(/^Did not answer\. Before: Locked, .+/),
+      expect.stringMatching(/^Did not answer\. Before: Locked, [^ ]+$/),
     ]);
     expect(rows(known({ m_a: at('unknown', false) }), [ALPHA]).map(standingText)).toEqual(['Did not answer']);
     expect(rows(known({ m_a: at('key', false) }), [ALPHA]).map(standingText)).toEqual(['Not verified']);

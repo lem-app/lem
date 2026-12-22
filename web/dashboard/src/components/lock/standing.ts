@@ -58,7 +58,9 @@ export function standingText(r: LockRow): string {
   const why = unheard(r);
   if (why === null) return STANDING_TEXT[r.stands];
   if (r.stands === 'key' || r.stands === 'unknown') return why;
-  return `${why}. Before: ${STANDING_TEXT[r.stands]}${r.at === null ? '' : `, ${since(r.at * 1000)}`}`;
+  // An age is one word to the eye: broken over two lines of a phone it reads as two facts.
+  const age = r.at === null ? '' : `, ${since(r.at * 1000).replaceAll(' ', '\u00a0')}`;
+  return `${why}. Before: ${STANDING_TEXT[r.stands]}${age}`;
 }
 
 // This browser's own store has not told, so nothing may be stated of Lock, on or off.
