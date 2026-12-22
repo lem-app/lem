@@ -438,8 +438,8 @@ export class AgentView {
                     return o;
                 });
             },
-            // Its row let go of (Dismiss, Edit, Send again, which sends anew): it is no longer this page's.
             wrote: () => this.decide.wrote(),
+            // Its row let go of (Dismiss, Edit, Send again, which sends anew): it is no longer this page's.
             dropped: (id) => this.forgetSent(this.sending.find((r) => r.id === id && !r.landed)),
             files: this.host.files ?? null,
         });
