@@ -104,8 +104,8 @@ const locks = (m: MachineName, want: Awaited<ReturnType<typeof lockOf>>) =>
 const lockRow = (page: Page, m: MachineName): Locator =>
   page.getByRole('list', { name: 'Machines and Lock' }).getByRole('listitem').filter({ hasText: MACHINES[m] });
 
-// What a machine says now: one that is silent reads "No answer. Before: Locked".
-const LOCKED = /^(?!.*No answer).*Locked/s;
+// What a machine says now: one that is silent reads "Did not answer. Before: Locked".
+const LOCKED = /^(?!.*(No answer|Did not answer)).*Locked/s;
 
 const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'Lock', exact: true });
 
@@ -166,6 +166,12 @@ async function verify(page: Page, m: MachineName, { wrong }: { wrong?: MachineNa
     await dialog.getByRole('button', { name: 'Verify' }).click();
     await expect(dialog).toBeVisible();
     await expect(row).toContainText('Not verified');
+    expect(await lockOf(m), 'a wrong code locked the machine').toBe('off');
+    // Nor is the key kept: after a reload the browser still has no reason to believe it.
+    await page.reload();
+    await expect(row).toContainText('Not verified', { timeout: 60_000 });
+    await expect(row.getByRole('button', { name: /^Lock( |$)/ })).toHaveCount(0);
+    await row.getByRole('button', { name: /^Verify / }).click();
   }
   await dialog.getByLabel('Machine key', { exact: true }).fill(code);
   await dialog.getByRole('button', { name: 'Verify' }).click();
@@ -216,7 +222,7 @@ test.describe('the screens', () => {
     // key: the person compares it at the machine before anything is locked with it.
     await expect(lockRow(me.page, 'b')).toContainText('Not verified', { timeout: 60_000 });
     await expect(lockRow(me.page, 'b').getByRole('button', { name: /^Lock( |$)/ })).toHaveCount(0);
-    await verify(me.page, 'b');
+    await verify(me.page, 'b', { wrong: 'a' });
     await expect(lockRow(me.page, 'b')).toContainText('Not locked', { timeout: 60_000 });
     expect(await lockOf('b')).toBe('off');
     await lockRow(me.page, 'b')
@@ -228,6 +234,14 @@ test.describe('the screens', () => {
     for (const m of ['a', 'b'] as const)
       await marked(me.page, await createTerminal(me.page, await machineId(me.page, m)));
     expect(me.device.signed, 'a touch for a terminal, after the one that turned Lock on').toBe(touches);
+
+    // The machine locked late refuses a browser without the passkey, as the others do.
+    const late = await createTerminal(me.page, b);
+    const other = await seat();
+    const atB = door('b');
+    await openFromMachine(other.page, late);
+    await atB.refused();
+    atB.letNobodyIn();
   });
 
   test('a second browser signs in and is refused, unlocks with the synced passkey, and is in', async ({ seat }) => {
@@ -306,9 +320,11 @@ test.describe('the screens', () => {
     await signOut(me.page);
     await expect(me.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 15_000 });
     await signIn(me.page);
+    // It still knows the lock, so it asks for the passkey before it asks the machine.
     const a = door('a');
     await openFromMachine(me.page, t);
-    await a.refused();
+    await expect(unlockCard(me.page)).toBeVisible({ timeout: 30_000 });
+    await expect(tab(me.page, t)).not.toHaveAttribute('data-status', 'open');
     a.letNobodyIn();
     await unlock(me);
     await open(me.page, t);
