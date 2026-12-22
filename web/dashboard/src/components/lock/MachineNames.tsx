@@ -6,7 +6,6 @@ import type { MachineSummary } from '@/api/types';
 import { useLock } from '@/app-context';
 import { Text } from '@/components/sharing/bits';
 import { useInventory } from '@/lib/inventory';
-import type { Standing } from '@/lock/keeper';
 import { lockRows, type LockRow } from './standing';
 
 const NONE: readonly MachineSummary[] = [];
@@ -29,33 +28,14 @@ export function useLockRows(): LockRow[] {
   return useMemo(() => lockRows(view, listed), [view, listed]);
 }
 
-// Machines that may go on as if a Change that cuts others off had not been made: whatever has not signed
-// that it took it. One that is silent has only said where it stood before, and one that answers under
-// another key has said nothing.
-const NOT_TAKEN: ReadonlySet<Standing> = new Set([
-  'behind',
-  'joining',
-  'fork',
-  'other',
-  'unwritable',
-  'key',
-  'unknown',
-]);
-// These ask for no passkey at all: a Change is nothing to them.
-const NOT_LOCKED: ReadonlySet<Standing> = new Set(['never', 'unlocked']);
-
+// Machines that have not shown that they took the last Change, so it may not hold there yet. One that is
+// not locked asks for no passkey, whatever is signed: orNotLocked names those too.
 export function useNotTaken(orNotLocked = false): string[] {
-  const { pending } = useLock();
+  const { machines, pending } = useLock();
+  const taken = (r: LockRow) =>
+    pending === null && r.word === 'Locked' && machines.get(r.id)?.stands === 'locked';
   return useLockRows()
-    .filter(
-      (r) =>
-        NOT_TAKEN.has(r.stands) ||
-        (orNotLocked && NOT_LOCKED.has(r.stands)) ||
-        // Another browser may have locked it since it said so.
-        (r.stands === 'never' && !r.reached) ||
-        // While a Change is pending no machine has shown that it took it.
-        (r.stands === 'locked' && (pending !== null || !r.reached)),
-    )
+    .filter((r) => (r.off ? orNotLocked : !taken(r)))
     .map((r) => r.id);
 }
 

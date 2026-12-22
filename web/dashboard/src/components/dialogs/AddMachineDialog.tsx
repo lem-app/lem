@@ -21,8 +21,7 @@ import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
-import { unheard, untold, UNTOLD } from '@/components/lock/standing';
-import { STANDING_TEXT } from '@/lock/keeper';
+import { untold, wordOf } from '@/components/lock/standing';
 import { useDialogs, type DialogProps } from './controller';
 
 const noop = () => () => {};
@@ -227,25 +226,19 @@ function AddMachineBody({
 
 export const ASK_AGAIN_MS = 4_000;
 export const SLOW_MS = 20_000;
-export const NEW_TEXT = {
-  waiting: 'Not locked yet: waiting for the machine to answer',
-  slow: 'The machine has not answered. If its terminal shows an error, update Lem Engine on it and add it again.',
-} as const;
+export const NEW_TEXT = 'Waiting for the machine to answer';
 
-// Under Lock, whether the new machine has it, by its own signed word. An engine from before Lock refuses
-// what it was sent, which only its terminal shows.
+// Under Lock, where the new machine stands, by its own signed word.
 export function NewLocked({ machineId }: { machineId: string }) {
   const { lock } = useLem();
   const view = useLock();
   const [slow, setSlow] = useState(false);
   const on = view.state !== 'off' && !untold(view);
-  const m = view.machines.get(machineId);
-  // One that answers under another key counts as not reached.
-  const answered = m !== undefined && (m.stands === 'key' || (m.reached && m.stands !== 'unknown'));
+  const word = wordOf(view.machines.get(machineId));
+  const answered = word !== 'Offline';
   useEffect(() => {
     if (!on || answered) return;
     // It has yet to start and connect: one question now would find nobody, and no other would follow.
-    // Where it stands, if not with this browser, is in the view.
     // A call does not end while it is silent, so the next one does not wait for it.
     const ask = () => void lock.taken(machineId).catch(() => {});
     ask();
@@ -256,16 +249,10 @@ export function NewLocked({ machineId }: { machineId: string }) {
       clearTimeout(late);
     };
   }, [lock, machineId, on, answered]);
-  if (!on && view.kept !== 'unreadable') return null;
+  if (!on) return null;
   return (
     <p role="status" data-testid="new-locked" className="text-sm text-muted-foreground">
-      {!on
-        ? UNTOLD
-        : answered
-          ? (unheard(m) ?? STANDING_TEXT[m.stands])
-          : slow
-            ? NEW_TEXT.slow
-            : NEW_TEXT.waiting}
+      {answered || slow ? word : NEW_TEXT}
     </p>
   );
 }

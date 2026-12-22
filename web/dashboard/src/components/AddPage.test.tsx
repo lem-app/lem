@@ -103,7 +103,7 @@ describe('AddPage', () => {
     lock.forNew = () => ({ id: new Uint8Array(32), head: new Uint8Array(32) });
     page({ lock });
     fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
-    expect(await screen.findByText(NEW_TEXT.waiting)).toBeTruthy();
+    expect(await screen.findByText(NEW_TEXT)).toBeTruthy();
     expect(screen.queryByText('Locked')).toBeNull();
     act(() => lock.show(known({ [NEW]: at('locked') })));
     expect(screen.getByText('Locked')).toBeTruthy();
@@ -143,17 +143,6 @@ describe('AddPage', () => {
     act(() => lock.show({ state: 'open' }));
     expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
     expect(p.replyLink).toHaveBeenCalledTimes(1);
-  });
-
-  it('nothing is said of Lock before it is read, and nothing but that where it cannot be', async () => {
-    const lock = fakeLock({ state: 'off', kept: 'loading' });
-    renderSignedIn(<NewLocked machineId={NEW} />, {
-      api: { machines: async () => ({ machines: [] }) },
-      lem: { lock },
-    });
-    expect(document.body.textContent).not.toMatch(/lock/i);
-    act(() => lock.show({ kept: 'unreadable' }));
-    expect(screen.getByRole('status').textContent).toBe('Lock could not be checked');
   });
 
   it('with Lock off nothing is said of it', async () => {

@@ -155,7 +155,7 @@ describe('removing one', () => {
     expect(names('May still open')).toEqual(['beta']);
   });
 
-  it.each(['key', 'unknown', 'fork', 'joining', 'other', 'behind'] as const)(
+  it.each(['behind', 'fork', 'other'] as const)(
     'a machine that is %s may still take it: named, and not called removed',
     async (stands) => {
       const lock = await draw({ ...two, ...known({ m_a: at('locked'), m_b: at('locked') }) });

@@ -153,9 +153,9 @@ it('a machine that starts late is asked again, and Locked is said only once it h
   await act(async () => void (await lock.look(BOTH)));
   draw(lock, <NewLocked machineId="m_b" />);
   const said = () => screen.getByTestId('new-locked').textContent;
-  expect(said()).toBe(NEW_TEXT.waiting);
+  expect(said()).toBe(NEW_TEXT);
   await act(async () => void (await new Promise((r) => setTimeout(r, 1500))));
-  expect(said()).toBe(NEW_TEXT.waiting);
+  expect(said()).toBe(NEW_TEXT);
   if (beta !== undefined) cp.machines.set('m_b', beta);
   await waitFor(() => expect(said()).toBe('Locked'), { timeout: 12_000 });
 }, 30_000);

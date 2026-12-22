@@ -23,7 +23,7 @@ import { MenuButton } from '@/components/ui/menu';
 import { failure } from './attempt';
 import { useActive, useLockRows } from './MachineNames';
 import { Names } from './Names';
-import { isOff, standingText, type LockRow } from './standing';
+import type { LockRow } from './standing';
 
 export function LockMachines() {
   const view = useLock();
@@ -41,7 +41,7 @@ export function LockMachines() {
           <Row
             key={r.id}
             row={r}
-            lockable={view.state === 'open' && isOff(r)}
+            lockable={view.state === 'open' && r.word === 'Not locked'}
             listed={listed.has(r.id)}
             verify={() => setVerify(r)}
           />
@@ -74,7 +74,7 @@ function Row({
       .finally(() => setBusy(false));
   };
   const items = [
-    ...(row.reached ? [{ label: 'Verify', onSelect: verify }] : []),
+    ...(row.word !== 'Offline' ? [{ label: 'Verify', onSelect: verify }] : []),
     // It was removed from the account, so nothing else takes it off this list.
     ...(listed ? [] : [{ label: 'Forget', onSelect: () => run(() => lock.forget(row.id)) }]),
   ];
@@ -88,7 +88,7 @@ function Row({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Text value={row.name} className="font-medium" />
-        <span className="text-xs text-muted-foreground">{standingText(row)}</span>
+        <span className="text-xs text-muted-foreground">{row.word}</span>
         {failed !== null && (
           <span role="alert" className="text-xs text-red-700">
             {failed}

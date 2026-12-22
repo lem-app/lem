@@ -3,19 +3,11 @@
 
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  LockStop,
-  STANDING_TEXT,
-  STOP_TEXT,
-  type LockView,
-  type MachineView,
-  type PasskeyView,
-  type Standing,
-} from '@/lock/keeper';
+import { LockStop, STOP_TEXT, type LockView, type MachineView } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
-import { at, button, flush, known, showLocked } from '@/test-lock-screens';
+import { at, button, count, flush, known, showLocked } from '@/test-lock-screens';
 import { machine } from '@/test-utils';
-import { actionOf, LockMachines, WRONG_CODE } from './LockMachines';
+import { LockMachines, WRONG_CODE } from './LockMachines';
 
 afterEach(cleanup);
 
@@ -35,17 +27,10 @@ const row = (name: string) => {
   return li;
 };
 
-const takenBy = (...acceptedBy: string[]): PasskeyView => ({
-  credentialId: new Uint8Array(16),
-  algorithm: -7,
-  publicKey: new Uint8Array(91),
-  addedAt: 1,
-  aaguid: new Uint8Array(16),
-  syncable: true,
-  state: 'removed',
-  acceptedBy,
-});
-const ALL = Object.keys(STANDING_TEXT) as Standing[];
+const more = async (name: string) => {
+  await act(async () => button(`More: ${name}`).click());
+  return screen.getAllByRole('menuitem').map((i) => i.textContent);
+};
 
 describe('machines and Lock', () => {
   it('with Lock off there is nothing', async () => {
@@ -53,53 +38,31 @@ describe('machines and Lock', () => {
     expect(screen.queryByRole('list')).toBeNull();
   });
 
-  it.each(ALL)('%s: its own words, called locked only when it is, and at most one action', async (stands) => {
-    await draw({ m_a: at(stands) });
-    const li = row('alpha');
-    expect(within(li).getByText(stands === 'key' ? 'Not checked' : STANDING_TEXT[stands])).toBeTruthy();
-    expect(li.textContent?.includes('Locked')).toBe(stands === 'locked' || stands === 'other');
-    expect(within(li).queryAllByRole('button').length).toBeLessThanOrEqual(1);
+  it('a row is a name, one of three words, and Lock where the machine has none', async () => {
+    await draw({ m_a: at('locked'), m_b: at('never') });
+    expect(row('alpha').textContent).toBe('alphaLocked');
+    expect(row('beta').textContent).toBe('betaNot lockedLock');
   });
 
-  it('a silent machine leads with its silence, its last word comes after with its age, and one that is off can be locked only once it is there', async () => {
-    const old = Math.floor(Date.now() / 1000) - 7200;
-    await draw({ m_a: { ...at('locked', false), at: old }, m_b: at('never', false) });
-    expect(row('alpha').textContent).toContain('Did not answer. Before: Locked, 2 h ago');
-    expect(row('beta').textContent).toContain('once it is online');
-    expect(within(row('beta')).queryByRole('button')).toBeNull();
+  it('a machine that does not answer is Offline, whatever it said before, and offers nothing', async () => {
+    await draw({ m_a: at('locked', false), m_b: at('never', false) });
+    expect(row('alpha').textContent).toBe('alphaOffline');
+    expect(row('beta').textContent).toBe('betaOffline');
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
   });
 
-  it('left off the list by the control plane, or called removed, a machine stays in sight', async () => {
-    const behind = { ...at('behind'), acceptsRemoved: true };
-    await draw(
-      { m_a: at('locked'), m_b: behind, m_hidden: behind },
-      { passkeys: [takenBy('m_b', 'm_hidden')] },
-      [machine('m_a', 'alpha'), machine('m_b', 'beta', { status: 'revoked' })],
-    );
-    for (const name of ['beta', 'Not in your list (hidden)']) {
-      expect(row(name).textContent).toContain('Still takes a passkey you removed.');
-      expect(within(row(name)).queryByRole('button')).toBeNull();
-    }
-    const { view } = fakeLock({ state: 'open', ...known({ m_x: at('locked') }) });
-    expect(actionOf(view, 'm_x', false)).toBe('forget');
+  it('a browser that is not unlocked can lock nothing', async () => {
+    await draw({ m_b: at('never') }, { state: 'locked' });
+    expect(screen.queryByRole('button', { name: 'Lock beta' })).toBeNull();
   });
 
-  it('one that never answered here did not answer', async () => {
-    await draw({ m_a: at('unknown', false) });
-    expect(row('alpha').textContent).toContain('Did not answer');
-  });
-
-  it('one still under a lock that was turned off is locked anew, not said to take a passkey of this one', async () => {
-    await draw({ m_a: { ...at('behind'), acceptsRemoved: true } });
-    expect(row('alpha').textContent).toContain('Still under a lock you turned off.');
-    expect(button('Lock alpha')).toBeTruthy();
-  });
-
-  it('one that answers under another key is not checked, never silent or dated', async () => {
-    await draw({ m_a: at('key', false) });
-    expect(row('alpha').textContent).toContain('Not checked');
-    expect(row('alpha').textContent).not.toMatch(/Did not answer|Before/);
-    expect(button('Verify alpha')).toBeTruthy();
+  it('Verify is in the menu; Forget only for a machine that is off the list', async () => {
+    const lock = await draw({ m_a: at('locked'), m_gone: at('locked', false) });
+    expect(await more('alpha')).toEqual(['Verify']);
+    cleanup();
+    await draw({ m_gone: at('locked', false) });
+    expect(await more('Not in your list (m_gone)')).toEqual(['Forget']);
+    expect(count(lock, 'forget')).toBe(0);
   });
 
   it('Lock locks it; a refusal is said in the row', async () => {
@@ -121,9 +84,10 @@ describe('machines and Lock', () => {
 
 describe('verifying a machine', () => {
   async function verify(answer: () => Promise<boolean>) {
-    const lock = await draw({ m_a: at('key') });
+    const lock = await draw({ m_a: at('locked') });
     lock.answer('trust', answer);
-    await act(async () => button('Verify alpha').click());
+    await more('alpha');
+    await act(async () => screen.getByRole('menuitem', { name: 'Verify' }).click());
     fireEvent.change(screen.getByLabelText('Machine key'), { target: { value: ' abcd efgh ' } });
     await act(async () => void fireEvent.submit(screen.getByLabelText('Machine key')));
     await flush();

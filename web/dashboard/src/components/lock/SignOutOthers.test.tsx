@@ -97,7 +97,7 @@ it('a machine that has not taken it is named, not called locked out', async () =
   expect(title()).toBe('Other browsers locked out');
 });
 
-it.each(['never', 'unlocked', 'other', 'fork', 'joining', 'key', 'unknown', 'unwritable'] as const)(
+it.each(['never', 'behind', 'other'] as const)(
   'a machine that is %s: the others are not locked out of it',
   async (stands) => {
     const { lock } = await open('done');
