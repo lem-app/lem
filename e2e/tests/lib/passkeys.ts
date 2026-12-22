@@ -80,7 +80,8 @@ export class Device {
     cdp.on('WebAuthn.credentialAsserted', () => {
       this.signed++;
     });
-    for (const credential of this.held.values()) await cdp.send('WebAuthn.addCredential', { authenticatorId: id, credential });
+    for (const credential of this.held.values())
+      await cdp.send('WebAuthn.addCredential', { authenticatorId: id, credential });
     return { cdp, id };
   }
 
@@ -110,9 +111,12 @@ export class Device {
   async add(credentials: readonly Credential[]): Promise<void> {
     for (const c of credentials) this.held.set(c.credentialId, c);
     await this.each(async ({ cdp, id }) => {
-      const has = new Set((await cdp.send('WebAuthn.getCredentials', { authenticatorId: id })).credentials.map((c) => c.credentialId));
+      const has = new Set(
+        (await cdp.send('WebAuthn.getCredentials', { authenticatorId: id })).credentials.map((c) => c.credentialId),
+      );
       for (const credential of credentials)
-        if (!has.has(credential.credentialId)) await cdp.send('WebAuthn.addCredential', { authenticatorId: id, credential });
+        if (!has.has(credential.credentialId))
+          await cdp.send('WebAuthn.addCredential', { authenticatorId: id, credential });
     });
   }
 
@@ -126,8 +130,11 @@ export class Device {
     const ids = credentialId === undefined ? (await this.passkeys()).map((c) => c.credentialId) : [credentialId];
     for (const x of ids) this.held.delete(x);
     await this.each(async ({ cdp, id }) => {
-      const has = new Set((await cdp.send('WebAuthn.getCredentials', { authenticatorId: id })).credentials.map((c) => c.credentialId));
-      for (const x of ids) if (has.has(x)) await cdp.send('WebAuthn.removeCredential', { authenticatorId: id, credentialId: x });
+      const has = new Set(
+        (await cdp.send('WebAuthn.getCredentials', { authenticatorId: id })).credentials.map((c) => c.credentialId),
+      );
+      for (const x of ids)
+        if (has.has(x)) await cdp.send('WebAuthn.removeCredential', { authenticatorId: id, credentialId: x });
     });
   }
 

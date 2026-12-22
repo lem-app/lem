@@ -9,9 +9,33 @@
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 import { test as base, expect } from '../lib/fixtures.ts';
 import {
-  D, allOnline, ask, asPage, createTerminal, go, log, machineId, machines, open, openActivity, openFromMachine, openSettings, originOf, paneMenuItem, resourceFrame,
-  showPane, signIn, signOut, tab, typeIn, uniq, workspace, MACHINES,
-  type MachineName, type Person, type Res,
+  D,
+  allOnline,
+  ask,
+  asPage,
+  createTerminal,
+  go,
+  log,
+  machineId,
+  machines,
+  open,
+  openActivity,
+  openFromMachine,
+  openSettings,
+  originOf,
+  paneMenuItem,
+  resourceFrame,
+  showPane,
+  signIn,
+  signOut,
+  tab,
+  typeIn,
+  uniq,
+  workspace,
+  MACHINES,
+  type MachineName,
+  type Person,
+  type Res,
 } from '../lib/lem.ts';
 import { lockOf, lockStatus, unlockAt } from '../lib/lock.ts';
 import { Device } from '../lib/passkeys.ts';
@@ -66,7 +90,8 @@ const locks = (m: MachineName, want: Awaited<ReturnType<typeof lockOf>>) =>
   expect.poll(() => lockOf(m), { timeout: 60_000, message: `the lock of machine ${m}` }).toBe(want);
 
 /** Machine m's row in Settings, with where its lock stands. */
-const lockRow = (page: Page, m: MachineName): Locator => page.getByRole('list', { name: 'Machines and Lock' }).getByRole('listitem').filter({ hasText: MACHINES[m] });
+const lockRow = (page: Page, m: MachineName): Locator =>
+  page.getByRole('list', { name: 'Machines and Lock' }).getByRole('listitem').filter({ hasText: MACHINES[m] });
 
 const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'Lock', exact: true });
 
@@ -103,7 +128,10 @@ function door(m: MachineName) {
   const from = log(`${m}-engine.log`).length;
   const since = () => log(`${m}-engine.log`).slice(from);
   return {
-    refused: () => expect.poll(since, { timeout: 60_000, message: `machine ${m} refused the browser` }).toMatch(/answer refused: lock: |operation \S+: refused: /),
+    refused: () =>
+      expect
+        .poll(since, { timeout: 60_000, message: `machine ${m} refused the browser` })
+        .toMatch(/answer refused: lock: |operation \S+: refused: /),
     letNobodyIn: () => expect(since(), `machine ${m} let a browser in`).not.toMatch(/admission: .*: admitted$/m),
   };
 }
@@ -117,12 +145,16 @@ const marked = async (page: Page, r: Res): Promise<string> => {
 test.describe('the screens', () => {
   test.skip(!THERE.screens, WAITS.screens);
 
-  test('turned on with a machine off: the others lock at once, that one by a press once it is back, and the browser works on', async ({ seat }) => {
+  test('turned on with a machine off: the others lock at once, that one by a press once it is back, and the browser works on', async ({
+    seat,
+  }) => {
     test.setTimeout(300_000);
     const me = await seat();
     const b = await machineId(me.page, 'b');
     await ask('stop b-engine');
-    await expect.poll(async () => (await machines(me.page)).find((m) => m.machine_id === b)?.online, { timeout: 60_000 }).toBe(false);
+    await expect
+      .poll(async () => (await machines(me.page)).find((m) => m.machine_id === b)?.online, { timeout: 60_000 })
+      .toBe(false);
     await turnOn(me);
     await locks('a', 'on');
     await locks('c', 'on');
@@ -132,10 +164,13 @@ test.describe('the screens', () => {
     await ask('start b-engine');
     await expect(lockRow(me.page, 'b')).toContainText('Not locked', { timeout: 60_000 });
     expect(await lockOf('b')).toBe('off');
-    await lockRow(me.page, 'b').getByRole('button', { name: /^Lock( |$)/ }).click();
+    await lockRow(me.page, 'b')
+      .getByRole('button', { name: /^Lock( |$)/ })
+      .click();
     await locks('b', 'on');
     await expect(lockRow(me.page, 'b')).toContainText('Locked', { timeout: 60_000 });
-    for (const m of ['a', 'b'] as const) await marked(me.page, await createTerminal(me.page, await machineId(me.page, m)));
+    for (const m of ['a', 'b'] as const)
+      await marked(me.page, await createTerminal(me.page, await machineId(me.page, m)));
     expect(me.device.signed, 'a touch for a terminal, after the one that turned Lock on').toBe(touches);
   });
 
@@ -162,7 +197,9 @@ test.describe('the screens', () => {
     await second.device.grant();
     await unlock(second);
     await open(second.page, t);
-    await expect((await resourceFrame(second.page, t)).locator('.lem-test-rows')).toContainText(word, { timeout: 20_000 });
+    await expect((await resourceFrame(second.page, t)).locator('.lem-test-rows')).toContainText(word, {
+      timeout: 20_000,
+    });
   });
 
   // The attack: whoever signs in to the account, with its password or its provider's help, and has
@@ -229,7 +266,9 @@ test.describe('the screens', () => {
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
     const other = await seat();
     await open(other.page, t);
-    await expect((await resourceFrame(other.page, t)).locator('.lem-test-rows')).toContainText(word, { timeout: 20_000 });
+    await expect((await resourceFrame(other.page, t)).locator('.lem-test-rows')).toContainText(word, {
+      timeout: 20_000,
+    });
     expect(other.device.signed).toBe(0);
   });
 });
@@ -302,7 +341,9 @@ test.describe('a tab of its own', () => {
       const opened = me.context.waitForEvent('page');
       await item.click();
       const real = await opened;
-      await expect.poll(() => landing, { timeout: 30_000, message: 'the landing the control plane made' }).toContain('/__lem/tab/land#i=');
+      await expect
+        .poll(() => landing, { timeout: 30_000, message: 'the landing the control plane made' })
+        .toContain('/__lem/tab/land#i=');
 
       const forged = await me.context.newPage();
       const asked: string[] = [];
@@ -310,7 +351,10 @@ test.describe('a tab of its own', () => {
         if (q.url().endsWith('/__lem/tab/connections')) asked.push(q.url());
       });
       await forged.goto(landing + more);
-      await expect(forged.getByRole('button', { name: 'Open again' }), `${what}: the tab says it opened nothing`).toBeVisible({ timeout: 45_000 });
+      await expect(
+        forged.getByRole('button', { name: 'Open again' }),
+        `${what}: the tab says it opened nothing`,
+      ).toBeVisible({ timeout: 45_000 });
       expect(asked, `${what}: the tab asked for a connection`).toEqual([]);
       await expect(forged.getByTestId('tab-status')).toHaveCount(0);
       await forged.close();
@@ -352,7 +396,9 @@ test.describe('a share', () => {
     // Under Lock an acceptance gives nothing yet: the owner's browser has to prove the share.
     await expect(guest.page.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0, { timeout: 30_000 });
     await go(owner.page, '/');
-    await (await openActivity(owner.page))
+    await (
+      await openActivity(owner.page)
+    )
       .getByRole('list', { name: 'Needs you' })
       .getByRole('listitem')
       .filter({ hasText: `Bob accepted your invitation to ${t.label}` })
@@ -363,15 +409,22 @@ test.describe('a share', () => {
     await give.getByTestId('give-access').click();
     await expect(owner.page.getByTestId('access-given')).toBeVisible({ timeout: 30_000 });
     await go(guest.page, '/shared');
-    await guest.page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${t.label}` }).click({ timeout: 30_000 });
+    await guest.page
+      .getByRole('list', { name: 'Shared with you' })
+      .getByRole('button', { name: `Open ${t.label}` })
+      .click({ timeout: 30_000 });
     await expect(tab(guest.page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
-    await expect((await resourceFrame(guest.page, t)).locator('.lem-test-rows')).toContainText(word, { timeout: 20_000 });
+    await expect((await resourceFrame(guest.page, t)).locator('.lem-test-rows')).toContainText(word, {
+      timeout: 20_000,
+    });
     expect(guest.device.signed).toBe(0);
 
     const a = door('a');
     await showPane(owner.page, t);
     await (await paneMenuItem(owner.page, t, 'Stop sharing')).click();
-    await expect(workspace(guest.page).getByTestId('view-end')).toHaveAttribute('data-reason', 'ended', { timeout: 20_000 });
+    await expect(workspace(guest.page).getByTestId('view-end')).toHaveAttribute('data-reason', 'ended', {
+      timeout: 20_000,
+    });
     a.letNobodyIn();
   });
 });
@@ -401,13 +454,27 @@ test.describe('the passkeys', () => {
     await expect(made).toBeVisible({ timeout: 30_000 });
     await me.device.add([first]);
     await made.getByRole('button', { name: 'Use passkey' }).click();
-    await me.page.getByRole('dialog', { name: 'Passkey added' }).getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
+    await me.page
+      .getByRole('dialog', { name: 'Passkey added' })
+      .getByRole('button', { name: 'Done' })
+      .click({ timeout: 60_000 });
     await expect(list.getByRole('listitem')).toHaveCount(2);
-    await list.getByRole('listitem').first().getByRole('button', { name: /^Remove / }).click();
+    await list
+      .getByRole('listitem')
+      .first()
+      .getByRole('button', { name: /^Remove / })
+      .click();
     await me.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
-    await me.page.getByRole('alertdialog', { name: 'Passkey removed' }).getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
+    await me.page
+      .getByRole('alertdialog', { name: 'Passkey removed' })
+      .getByRole('button', { name: 'Done' })
+      .click({ timeout: 60_000 });
 
-    await expect(tab(lost.page, t), "the lost device's session outlived its passkey").not.toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+    await expect(tab(lost.page, t), "the lost device's session outlived its passkey").not.toHaveAttribute(
+      'data-status',
+      'open',
+      { timeout: 30_000 },
+    );
     const a = door('a');
     await go(lost.page, '/');
     await unlockFails(lost.page);
@@ -428,7 +495,9 @@ test.describe('a machine this browser has no reason to believe', () => {
     const first = await seat();
     const b = await machineId(first.page, 'b');
     await ask('stop b-engine');
-    await expect.poll(async () => (await machines(first.page)).find((m) => m.machine_id === b)?.online, { timeout: 60_000 }).toBe(false);
+    await expect
+      .poll(async () => (await machines(first.page)).find((m) => m.machine_id === b)?.online, { timeout: 60_000 })
+      .toBe(false);
     await turnOn(first);
     const second = await seat();
     await first.device.syncTo(second.device);
@@ -463,7 +532,9 @@ test.describe('a machine this browser has no reason to believe', () => {
 test.describe('every passkey lost', () => {
   test.skip(!THERE.lost, WAITS.lost);
 
-  test('lem unlock opens the machine it is run on and no other; with every machine unlocked, Lock is turned on anew', async ({ seat }) => {
+  test('lem unlock opens the machine it is run on and no other; with every machine unlocked, Lock is turned on anew', async ({
+    seat,
+  }) => {
     test.setTimeout(300_000);
     const me = await seat();
     await turnOn(me);

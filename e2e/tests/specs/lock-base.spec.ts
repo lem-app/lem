@@ -8,7 +8,21 @@ import { createHash } from 'node:crypto';
 import type { Frame, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import {
-  D, connectApp, contentFrame, createTerminal, inertDashboardPage, log, machineId, open, originOf, probeTopLevel, resourceFrame, signIn, tab, typeIn, uniq,
+  D,
+  connectApp,
+  contentFrame,
+  createTerminal,
+  inertDashboardPage,
+  log,
+  machineId,
+  open,
+  originOf,
+  probeTopLevel,
+  resourceFrame,
+  signIn,
+  tab,
+  typeIn,
+  uniq,
 } from '../lib/lem.ts';
 import { damageLock, lockOf, lockStatus, unlockAt } from '../lib/lock.ts';
 import { Device } from '../lib/passkeys.ts';
@@ -57,10 +71,20 @@ const touch = (at: Page | Frame): Promise<Answer | string> =>
     async ({ rpId, timeout }) => {
       try {
         const a = (await navigator.credentials.get({
-          publicKey: { rpId, challenge: new Uint8Array(32).fill(7), allowCredentials: [], userVerification: 'required', timeout },
+          publicKey: {
+            rpId,
+            challenge: new Uint8Array(32).fill(7),
+            allowCredentials: [],
+            userVerification: 'required',
+            timeout,
+          },
         })) as PublicKeyCredential;
         const r = a.response as AuthenticatorAssertionResponse;
-        const client = JSON.parse(new TextDecoder().decode(r.clientDataJSON)) as { origin: string; crossOrigin?: boolean; challenge: string };
+        const client = JSON.parse(new TextDecoder().decode(r.clientDataJSON)) as {
+          origin: string;
+          crossOrigin?: boolean;
+          challenge: string;
+        };
         return {
           id: a.id,
           user: [...new Uint8Array(r.userHandle ?? new ArrayBuffer(0))],
@@ -81,7 +105,9 @@ const VERIFIED = 0x04;
 const CAN_SYNC = 0x08;
 const user = (n: number) => Array.from({ length: 32 }, () => n);
 
-test('a passkey is made and used on the dashboard: resident, verified, for its host alone; a refused touch makes and signs nothing', async ({ context }) => {
+test('a passkey is made and used on the dashboard: resident, verified, for its host alone; a refused touch makes and signs nothing', async ({
+  context,
+}) => {
   const page = await inertDashboardPage(context);
   const device = await Device.of(context);
   expect(await touch(page), 'a touch with no passkey on the device').toBe('NotAllowedError');
@@ -95,7 +121,12 @@ test('a passkey is made and used on the dashboard: resident, verified, for its h
   expect(made).toMatch(/^made /);
   const held = await device.passkeys();
   expect(held).toHaveLength(1);
-  expect(held[0]).toMatchObject({ isResidentCredential: true, rpId: RP_ID, backupEligibility: true, backupState: true });
+  expect(held[0]).toMatchObject({
+    isResidentCredential: true,
+    rpId: RP_ID,
+    backupEligibility: true,
+    backupState: true,
+  });
   expect([...Buffer.from(held[0]?.userHandle ?? '', 'base64')], 'the user ID the authenticator keeps').toEqual(user(1));
 
   const a = await touch(page);
@@ -113,7 +144,10 @@ test('a passkey is made and used on the dashboard: resident, verified, for its h
   await expect.poll(() => device.signed, { message: 'touches that signed' }).toBe(1);
 });
 
-test("a device's pages share its passkeys, a synced copy signs on a second device, and a dropped one does not", async ({ context, browser }) => {
+test("a device's pages share its passkeys, a synced copy signs on a second device, and a dropped one does not", async ({
+  context,
+  browser,
+}) => {
   const page = await inertDashboardPage(context);
   const first = await Device.of(context);
   const early = await inertDashboardPage(context);
@@ -121,7 +155,9 @@ test("a device's pages share its passkeys, a synced copy signs on a second devic
   const id = (await make(page, 2)).slice('made '.length);
 
   // Open when the passkey was made, opened after, and loaded again.
-  await expect.poll(async () => (await touch(early) as Answer).id, { message: 'a page open before the passkey was made' }).toBe(id);
+  await expect
+    .poll(async () => ((await touch(early)) as Answer).id, { message: 'a page open before the passkey was made' })
+    .toBe(id);
   const late = await inertDashboardPage(context);
   await first.ready(late);
   expect(await touch(late)).toMatchObject({ id, user: user(2) });
@@ -146,7 +182,10 @@ test("a device's pages share its passkeys, a synced copy signs on a second devic
 // The attack: an app on a machine is a page of somebody else's code, with the person's passkeys in
 // reach of its browser. Framed in the dashboard, or in a tab of its own, it asks for a touch that
 // would sign for the dashboard.
-test("an app's page cannot ask for the dashboard's passkey, framed or in a tab of its own", async ({ page, context }) => {
+test("an app's page cannot ask for the dashboard's passkey, framed or in a tab of its own", async ({
+  page,
+  context,
+}) => {
   await signIn(page);
   const device = await Device.of(context);
   const dash = await inertDashboardPage(context);
@@ -158,25 +197,36 @@ test("an app's page cannot ask for the dashboard's passkey, framed or in a tab o
   await device.ready(alone.page());
   await expect.poll(async () => (await device.passkeys()).length).toBe(1);
   // Framed, the browser lets no page ask at all; in its own tab, not for another host's.
-  for (const [where, at, refusal] of [['framed', framed, 'NotAllowedError'], ['in a tab of its own', alone, 'SecurityError']] as const) {
+  for (const [where, at, refusal] of [
+    ['framed', framed, 'NotAllowedError'],
+    ['in a tab of its own', alone, 'SecurityError'],
+  ] as const) {
     expect(await touch(at), `an app's page, ${where}, asked for a touch`).toBe(refusal);
     expect(await make(at, 4), `an app's page, ${where}, made a passkey of the dashboard's`).toBe(refusal);
   }
-  expect(await touch(dash), 'the control: the same passkey, asked for by the dashboard').toMatchObject({ user: user(3) });
+  expect(await touch(dash), 'the control: the same passkey, asked for by the dashboard').toMatchObject({
+    user: user(3),
+  });
   await expect.poll(() => device.signed, { message: 'touches that signed' }).toBe(1);
 });
 
 /** A machine's key as lem prints it for a person to compare, worked out here from the key itself. */
 function keyCode(pub: string): string {
-  const bits = [...createHash('sha256').update(Buffer.from(pub, 'base64url')).digest()].map((b) => b.toString(2).padStart(8, '0')).join('');
+  const bits = [...createHash('sha256').update(Buffer.from(pub, 'base64url')).digest()]
+    .map((b) => b.toString(2).padStart(8, '0'))
+    .join('');
   const letter = (i: number) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[parseInt(bits.slice(i * 5, i * 5 + 5), 2)] ?? '';
   return [0, 4, 8, 12, 16].map((at) => [0, 1, 2, 3].map((n) => letter(at + n)).join('')).join('-');
 }
 
-test('lem lock status says that Lock is off, with the key browsers know the machine by; lem unlock then changes nothing', async ({ page }) => {
+test('lem lock status says that Lock is off, with the key browsers know the machine by; lem unlock then changes nothing', async ({
+  page,
+}) => {
   await signIn(page);
   for (const m of ['a', 'b', 'c'] as const) {
-    const answered = page.waitForResponse((r) => r.url() === `${D}/v1/connections` && r.status() === 201, { timeout: 60_000 });
+    const answered = page.waitForResponse((r) => r.url() === `${D}/v1/connections` && r.status() === 201, {
+      timeout: 60_000,
+    });
     await createTerminal(page, await machineId(page, m));
     const { host_key } = (await (await answered).json()) as { host_key: { pub: string } };
     const s = await lockStatus(m);
@@ -193,7 +243,10 @@ test('lem lock status says that Lock is off, with the key browsers know the mach
 
 // The attack: whoever can damage the file hopes that a machine that cannot read its lock takes it
 // for none, and lets in whoever is signed in.
-test('a machine whose lock cannot be read lets no browser in, until lem unlock is run there', async ({ page, browser }) => {
+test('a machine whose lock cannot be read lets no browser in, until lem unlock is run there', async ({
+  page,
+  browser,
+}) => {
   test.setTimeout(240_000);
   await signIn(page);
   const t = await createTerminal(page, await machineId(page, 'b'));
@@ -212,7 +265,9 @@ test('a machine whose lock cannot be read lets no browser in, until lem unlock i
     const from = log('b-engine.log').length;
     const since = () => log('b-engine.log').slice(from);
     await open(p, t, { expectOpen: false });
-    await expect.poll(since, { timeout: 60_000, message: 'the machine refused the browser' }).toMatch(/connection \S+: answer refused: lock: unreadable/);
+    await expect
+      .poll(since, { timeout: 60_000, message: 'the machine refused the browser' })
+      .toMatch(/connection \S+: answer refused: lock: unreadable/);
     await expect(tab(p, t)).not.toHaveAttribute('data-status', /^(open|connecting)$/, { timeout: 60_000 });
     expect(since(), 'the machine let a browser in').not.toMatch(/admission: .*: admitted$/m);
 
@@ -222,7 +277,9 @@ test('a machine whose lock cannot be read lets no browser in, until lem unlock i
     expect(await lockOf('b')).toBe('off');
     await p.reload();
     await open(p, t);
-    await expect((await resourceFrame(p, t)).locator('.lem-test-rows'), 'the same shell').toContainText(before, { timeout: 20_000 });
+    await expect((await resourceFrame(p, t)).locator('.lem-test-rows'), 'the same shell').toContainText(before, {
+      timeout: 20_000,
+    });
   } finally {
     await fresh.close();
   }
