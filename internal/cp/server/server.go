@@ -150,6 +150,11 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		slog.Info("cp: own tabs are off: the resource frames are on the dashboard's site (put origin_suffix on another registrable domain to turn them on)",
 			"public_origin", cfg.PublicOrigin, "origin_suffix", cfg.OriginSuffix)
 	}
+	if cfg.LockEnabled && !cfg.Lock() {
+		// An app's page could use a passkey made for the dashboard.
+		slog.Info("cp: Lock is off: the resource frames are on the dashboard's host or below it (put origin_suffix elsewhere to turn it on)",
+			"public_origin", cfg.PublicOrigin, "origin_suffix", cfg.OriginSuffix)
+	}
 	ledger, err := relay.New(ctx, relay.Options{Metered: cfg.TURN.Allowance > 0, Entitlements: ents,
 		Secret: cfg.TURN.Secret, DB: db, Now: now})
 	if err != nil {

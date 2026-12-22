@@ -443,6 +443,36 @@ own_tabs_render off u.lem.test >/dev/null || out+=" same-site-off-refused"
 [ ! -s "$STAGE/own-tabs.err" ] || out+=" same-site-off-warns"
 if [ -z "$out" ]; then row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "pass"; else
   fail "LEM_OWN_TABS:$out"; row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "FAIL"; fi
+lock_render() { # VALUE SUFFIX: lem-render control-json under LEM_LOCK=VALUE ("": unset), LEM_ORIGIN_SUFFIX=SUFFIX
+  cp "$STAGE/cp.env" "$STAGE/lock.env"
+  sed -i '/^LEM_LOCK=/d' "$STAGE/lock.env"
+  [ -z "$1" ] || echo "LEM_LOCK=$1" >>"$STAGE/lock.env"
+  setenv "$STAGE/lock.env" LEM_ORIGIN_SUFFIX "$2"
+  cp_x env LEM_ENV="$STAGE/lock.env" deploy/bin/lem-render control-json 2>"$STAGE/lock.err"
+}
+out=""
+grep -q '"lock"' "$STAGE/cp-etc/control/control.json" && out+=" default-renders-lock"
+for v in "" off; do
+  r="$(lock_render "$v" lemhost.test)" || out+=" ${v:-unset}-refused"
+  grep -q '"lock"' <<<"$r" && out+=" ${v:-unset}-renders-lock"
+  [ ! -s "$STAGE/lock.err" ] || out+=" ${v:-unset}-warns"
+done
+r="$(lock_render on lemhost.test)" || out+=" on-refused"
+docker run --rm -i --network none "$(image_of tools)" jq -e '.lock.enabled == true and .own_tabs == null' <<<"$r" >/dev/null ||
+  out+=" on-not-json-or-not-enabled"
+[ ! -s "$STAGE/lock.err" ] || out+=" elsewhere-warns"
+for v in 1 true yes ON enabled; do
+  if lock_render "$v" lemhost.test >/dev/null; then out+=" $v-rendered"
+  elif ! grep -q 'LEM_LOCK must be on or off' "$STAGE/lock.err"; then out+=" $v-refusal-unnamed"; fi
+done
+app="$(sed -n 's/^LEM_APP_HOST=//p' "$STAGE/cp.env")"
+for v in "$app" "u.$app"; do
+  r="$(lock_render on "$v")" || out+=" $v-refused"
+  grep -q '"lock": {"enabled": true}' <<<"$r" || out+=" $v-without-lock"
+  grep -q "warning: LEM_LOCK=on.*dashboard's host.*frame-domain.md" "$STAGE/lock.err" || out+=" $v-silent"
+done
+if [ -z "$out" ]; then row "LEM_LOCK renders lock" "lem-render: unset, off, on, bad values, the dashboard's host" "-" "pass"; else
+  fail "LEM_LOCK:$out"; row "LEM_LOCK renders lock" "lem-render: unset, off, on, bad values, the dashboard's host" "-" "FAIL"; fi
 engine_release_render() { # VALUE: lem-render control-json under LEM_ENGINE_RELEASE=VALUE ("": unset)
   cp "$STAGE/cp.env" "$STAGE/engine-release.env"
   sed -i '/^LEM_ENGINE_RELEASE=/d' "$STAGE/engine-release.env"
