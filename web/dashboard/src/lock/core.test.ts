@@ -19,7 +19,7 @@ import {
 import { hasPass } from './changes';
 import { concat, same } from './codec';
 import type { LockKeeper } from './core';
-import { forMachine, LockStop, type KeeperDeps, type LockView, type Stop } from './keeper';
+import { forMachine, LockStop, type KeeperDeps, type LockView, type Standing, type Stop } from './keeper';
 import { createdPasskey } from './passkey';
 import { MAX_LIFE } from './state';
 import { flagOf, setFlag, forgetPasses } from './store';
@@ -179,7 +179,8 @@ describe('with Lock off', () => {
   it('a refusal the control plane made up shows no card', async () => {
     const { cp } = await world();
     const { lock } = new Browser(cp);
-    expect(await stop(lock.heed('mch_1', 'pass_required'))).toBe('refused');
+    // Worth once more, as the machine itself says that it is off.
+    expect(await stop(lock.heed('mch_1', 'pass_required'))).toBe('none');
     expect(lock.view.state).toBe('off');
   });
 });
@@ -983,6 +984,54 @@ describe('a Change', () => {
 });
 
 describe('a lock that was taken off at the machines', () => {
+  it.each(['one', 'another'] as const)(
+    'lets a pane that waits for a touch go on, in %s browser, by the word of its own machine only',
+    async (which) => {
+      const { b, cp, machines, all } = await locked('mch_1', 'mch_2');
+      now += which === 'one' ? MAX_LIFE + 1000 : 0;
+      const page = which === 'one' ? b.page() : new Browser(cp).lock;
+      const pane = forMachine(page, 'mch_1');
+      expect(await stop(pane.refused('pass_required'))).toBe('unlock');
+      let n = 0;
+      pane.changed?.('unlock', () => n++);
+      const [one, two] = machines;
+      if (one === undefined || two === undefined) throw new Error('no machines');
+      two.unlock();
+      await page.look(all);
+      expect(n).toBe(0);
+      one.unlock();
+      await page.look(all);
+      expect(n).toBe(1);
+      expect(await stop(pane.before?.() ?? Promise.resolve())).toBe('none');
+      expect(await stop(pane.refused('pass_required'))).toBe('none');
+    },
+  );
+
+  it('is not off by another key where this browser lost what it kept and has met the machine since', async () => {
+    const { b, cp, all } = await locked();
+    const page = b.page({ store: new MemoryLockStore() });
+    await page.look(all);
+    cp.machines.set('mch_1', await LockedMachine.make('mch_1'));
+    expect(await stop(page.heed('mch_1', 'pass_required'))).toBe('unlock');
+  });
+
+  it('is not off by the word of another key than the machine has, nor by an old word of its own', async () => {
+    const { b, cp, m, all } = await locked();
+    now += MAX_LIFE + 1000;
+    const page = b.page();
+    const pane = forMachine(page, 'mch_1');
+    expect(await stop(pane.refused('pass_required'))).toBe('unlock');
+    let n = 0;
+    pane.changed?.('unlock', () => n++);
+    cp.machines.set('mch_1', await LockedMachine.make('mch_1'));
+    await page.look(all);
+    expect(n).toBe(0);
+    m.unlock();
+    cp.machines.delete('mch_1');
+    await page.look(all);
+    expect(n).toBe(0);
+  });
+
   it('is over once the last of them has signed it, and none that is only silent counts', async () => {
     const { b, cp, machines, all, phone } = await locked('mch_1', 'mch_2');
     const [one, two] = machines;
@@ -1454,6 +1503,21 @@ describe('what is kept here', () => {
     expect(next.view.kept).toBe('loading');
   });
 
+  it('is known with a pass that cannot be checked, which counts for none and is put right by a touch', async () => {
+    const { b, phone, all } = await locked();
+    const me = await b.store.me('u_1');
+    if (me === null) throw new Error('no pass');
+    // Not even bytes, so that reading it fails in a way of its own.
+    await b.store.keepMe('u_1', { ...me, pass: -1 as unknown as Uint8Array });
+    const page = b.page();
+    await vi.waitFor(() => expect(page.view).toMatchObject({ kept: 'known', state: 'locked', until: null }));
+    expect(await stop(page.machine('mch_1', null))).toBe('unlock');
+    await page.look(all);
+    expect(await page.unlock(phone)).toBe('done');
+    const next = b.page();
+    await vi.waitFor(() => expect(next.view.state).toBe('open'));
+  });
+
   it('is unreadable where the store does not open, and what is gone is never "no lock"', async () => {
     const { b } = await locked();
     const broken = new MemoryLockStore();
@@ -1810,6 +1874,26 @@ describe('a pane', () => {
     lock.show({ state: 'open' });
     expect(n).toBe(1);
   });
+
+  it.each(['unlock', 'stuck', 'ended', 'old'] as const)(
+    '%s: comes back once Lock is off at the machine, by its own word',
+    (was) => {
+      const { lock, at } = pane({ state: 'locked' });
+      let n = 0;
+      at.changed?.(was, () => n++);
+      const says = (stands: Standing, off: boolean) =>
+        lock.show({
+          machines: new Map([
+            ['mch_1', { stands, off, behind: true, other: false, shares: null, sharesCut: false }],
+          ]),
+        });
+      says('unlocked', false);
+      says('offline', true);
+      expect(n).toBe(0);
+      says('unlocked', true);
+      expect(n).toBe(1);
+    },
+  );
 });
 
 describe('a machine with another chain', () => {

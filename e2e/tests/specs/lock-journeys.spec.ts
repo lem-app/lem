@@ -16,6 +16,7 @@ import {
   allOnline,
   ask,
   asPage,
+  choosePane,
   createTerminal,
   go,
   log,
@@ -26,6 +27,7 @@ import {
   openFromMachine,
   openSettings,
   originOf,
+  paneHead,
   paneMenuItem,
   resourceFrame,
   showPane,
@@ -493,12 +495,18 @@ test.describe('the screens', () => {
   });
 });
 
-/** The terminal in a browser tab of its own, from its pane's menu. */
+async function ownTabButton(page: Page, t: Res): Promise<Locator> {
+  await choosePane(page, t);
+  const button = paneHead(page, t).getByRole('button', { name: 'Open in its own tab' });
+  await expect(button).toBeEnabled();
+  return button;
+}
+
+/** The terminal in a browser tab of its own, from its pane's header. */
 async function ownTab({ context, page }: Seat, t: Res): Promise<Page> {
-  const item = await paneMenuItem(page, t, 'Open in its own tab');
-  await expect(item).toBeEnabled();
+  const button = await ownTabButton(page, t);
   const opened = context.waitForEvent('page');
-  await item.click();
+  await button.click();
   return opened;
 }
 
@@ -591,10 +599,9 @@ test.describe('a tab of its own', () => {
         await route.fulfill({ response: answer }).catch(() => {});
       });
       await showPane(me.page, t);
-      const item = await paneMenuItem(me.page, t, 'Open in its own tab');
-      await expect(item).toBeEnabled();
+      const button = await ownTabButton(me.page, t);
       const opened = me.context.waitForEvent('page');
-      await item.click();
+      await button.click();
       const real = await opened;
       await expect
         .poll(() => landing, { timeout: 30_000, message: 'the landing the control plane made' })
@@ -865,7 +872,7 @@ test.describe('the passkeys', () => {
     await signIn(other.page, owner);
     await openFromMachine(other.page, t);
     // It is still marked as open in its own tab.
-    await other.page.getByRole('button', { name: 'Use here' }).click();
+    await workspace(other.page).getByTestId('pane-elsewhere').getByRole('button', { name: 'Use here' }).click();
     await expect(unlockCard(other.page)).toBeVisible({ timeout: 60_000 });
     await expect(tab(other.page, t)).not.toHaveAttribute('data-status', 'open');
     // Nor does the sign-in alone bring the tab back: it has lost its own leave.

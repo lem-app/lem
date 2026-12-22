@@ -102,12 +102,13 @@ export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, c
   };
   if (lost) return <AllLost onBack={() => setLost(false)} bare={bare} className={className} />;
   return (
-    <Frame title="Unlock this browser" bare={bare} className={className} testid="unlock-card">
+    <Frame title="Unlock your machines" bare={bare} className={className} testid="unlock-card">
       <div className="flex flex-col gap-2 text-sm text-muted-foreground">
         <p>
           {other
-            ? 'This machine has another lock. If you turned Lock on again, use the passkey you made then.'
-            : 'Your passkey lets it open your machines for 30 days.'}
+            ? 'This machine has a different lock. If you turned Lock on again, use the passkey you created then.'
+            : 'Lock is on. Use your passkey to open your machines from this browser.'}{' '}
+          You won&apos;t be asked here again for 30 days.
         </p>
         {opens !== undefined && (
           <div className="mx-auto max-w-full">
@@ -124,7 +125,7 @@ export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, c
       <Failed text={failed} />
       {busy && view.asking && (
         <p role="status" className="text-sm text-muted-foreground">
-          Asking your machines…
+          Checking your machines…
         </p>
       )}
       {outcome === 'declined' && <PhoneHelp />}
@@ -139,7 +140,7 @@ export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, c
           'unlock',
           <span className="flex items-center gap-2">
             <FingerprintIcon aria-hidden="true" />
-            {opens === undefined ? 'Unlock' : 'Unlock and open'}
+            Use passkey
           </span>,
         )}
       </Button>
@@ -172,7 +173,7 @@ export function AccountCard({ className }: { className?: string }) {
   return (
     <Frame title="Did you change accounts?" className={className} testid="account-card">
       <div className="flex flex-col gap-2 text-sm text-muted-foreground">
-        <p>This browser is locked for another Lem account.</p>
+        <p>This browser is set up for a different Lem account.</p>
         <div className="mx-auto max-w-full">
           <Names rows={[['Signed in as', who]]} />
         </div>

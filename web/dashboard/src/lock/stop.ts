@@ -29,17 +29,17 @@ export type Stop =
   | 'storage';
 
 export const STOP_TEXT: Record<Stop, string> = {
-  unlock: 'Unlock this browser first.',
+  unlock: 'Use your passkey first.',
   identity: "This machine's identity doesn't match.",
   stuck: 'This machine cannot use your lock. Run lem unlock in a terminal on it.',
-  account: 'This browser is locked for another account.',
+  account: 'This browser is set up for a different Lem account.',
   clock: "This machine's clock and this browser's disagree. Set the right time on both, then try again.",
-  ended: 'Lock was taken off at this machine. To lock it again, remove it and add it again.',
+  ended: 'Lock was turned off at this machine. To lock it again, remove it and add it again.',
   old: 'Update Lem Engine on this machine first.',
   silent: 'No answer from the machine.',
   busy: 'Too many requests at once. Try again in a moment.',
   refused: 'The machine refused.',
-  storage: 'This browser cannot read what it keeps for Lock. Reload the page, then try again.',
+  storage: 'This browser cannot read its Lock data. Reload the page, then try again.',
 };
 
 export class LockStop extends Error {

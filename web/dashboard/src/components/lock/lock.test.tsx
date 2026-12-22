@@ -83,7 +83,7 @@ describe('Turning Lock on', () => {
     await open(lock);
     expect(screen.getByRole('dialog', { name: 'Lock is on already' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Create passkey' })).toBeNull();
-    await press('Unlock');
+    await press('Use passkey');
     expect(count(lock, 'turnOn')).toBe(0);
     expect(count(lock, 'unlock')).toBe(1);
   });
@@ -283,7 +283,7 @@ describe('Turning Lock on', () => {
     lock.answer('look', async () => 'locked');
     await open(lock);
     expect(screen.getByRole('dialog', { name: 'Lock is on' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Unlock' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Use passkey' })).toBeNull();
   });
 
   it('says nothing of a passkey that was never made', async () => {
@@ -423,7 +423,7 @@ describe('Turning Lock off', () => {
     expect(d.textContent).toContain('Keep your passkey');
     expect(d.textContent).not.toContain('delete');
     act(() => lock.show({ state: 'off', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) }));
-    expect(screen.getByRole('dialog', { name: 'Lock is off' }).textContent).toContain('You can delete');
+    expect(screen.getByRole('dialog', { name: 'Lock is off' }).textContent).toContain('You can now delete');
   });
 
   it('does not say off while what is kept here cannot be read', async () => {
@@ -432,7 +432,7 @@ describe('Turning Lock off', () => {
     await press('Turn off Lock');
     act(() => lock.show({ kept: 'unreadable', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) }));
     expect(screen.getByRole('dialog', { name: 'Lock could not be checked' })).toBeTruthy();
-    expect(screen.queryByText(/You can delete/)).toBeNull();
+    expect(screen.queryByText(/You can now delete/)).toBeNull();
   });
 
   it('shows where it stands when it was signed before', async () => {
@@ -507,7 +507,7 @@ describe('Turning Lock off', () => {
     await open(lock);
     lock.show({ state: 'locked' });
     await press('Turn off Lock');
-    await press('Unlock');
+    await press('Use passkey');
     expect(button('Turn off Lock')).toBeTruthy();
     expect(count(lock, 'change')).toBe(1);
   });

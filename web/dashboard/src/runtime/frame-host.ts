@@ -14,6 +14,8 @@ import type {
   FrameIn,
   FrameLink,
   FrameOut,
+  SessionRow,
+  SessionsSaid,
   TerminalTimings,
 } from '@/api/types';
 import { markGiven } from './focus-guard';
@@ -21,25 +23,34 @@ import {
   LatestGate,
   REAL_CLOCK,
   SIGNAL_TYPES,
+  chromeFolder,
+  chromeTitle,
   resetSignals,
   takeSignal,
   type SignalMessage,
 } from './terminal-signals';
 import { currentLook, onLookChange } from './term-look';
 
-export type FrameKind = 'terminal' | 'app';
+// machine: Lem's page of a connection to a machine with no terminal open, never shown.
+export type FrameKind = 'terminal' | 'app' | 'machine';
 
 // No allow-top-navigation for any frame. A terminal's downloads are the files its viewer saves,
 // only at the owner's press of Download.
 export const SANDBOX: Record<FrameKind, string> = {
   terminal: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads',
   app: 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals',
+  machine: 'allow-scripts allow-same-origin',
 };
 export const ALLOW: Record<FrameKind, string> = {
   terminal: 'clipboard-write',
   app: 'clipboard-write; fullscreen',
+  machine: '',
 };
-export const ENTRY: Record<FrameKind, string> = { terminal: '/__bb/term', app: '/__bb/start' };
+export const ENTRY: Record<FrameKind, string> = {
+  terminal: '/__bb/term',
+  app: '/__bb/start',
+  machine: '/__bb/machine',
+};
 
 export const GIVE_WAIT_MS = 10_000;
 
@@ -57,7 +68,47 @@ const AGENT_STATES: ReadonlySet<unknown> = new Set([
   'ended',
   'reconnecting',
 ]);
-const AGENT_LAYOUTS: ReadonlySet<unknown> = new Set(['agent', 'terminal']);
+const AGENT_LAYOUTS: ReadonlySet<unknown> = new Set(['agent', 'terminal', 'both']);
+
+const SESSION_STATES: ReadonlySet<unknown> = new Set(['idle', 'working', 'blocked']);
+const SESSIONS_MAX = 64;
+
+// What a machine can be asked for over a frame's connection. A new kind is a row here, with its own
+// two messages in the frame's schema: nothing passes from a machine to the dashboard unread.
+export interface MachineSaid {
+  sessions: SessionsSaid;
+}
+export type MachineKind = keyof MachineSaid;
+
+const MACHINE_ASK: Record<MachineKind, (on: boolean) => FrameOut> = {
+  sessions: (on) => ({ v: 1, t: 'sessions_ask', on }),
+};
+const MACHINE_TAKE: { [K in MachineKind]: (m: unknown) => MachineSaid[K] | null } = {
+  sessions: takeSessions,
+};
+
+// Cleaned again as every word from a frame is for the dashboard's own chrome, whatever the frame
+// did, and one row a terminal.
+export function takeSessions(m: unknown): SessionsSaid | null {
+  const said = m as SessionsSaid;
+  if (said.s === 'cannot' || said.s === 'ended') return { s: said.s };
+  if (said.s !== 'list' || !Array.isArray(said.sessions)) return null;
+  const rows = new Map<string, SessionRow>();
+  for (const r of said.sessions) {
+    if (!SESSION_STATES.has(r.state) || rows.has(r.terminal) || rows.size === SESSIONS_MAX) continue;
+    rows.set(r.terminal, {
+      terminal: r.terminal,
+      title: chromeTitle(r.title),
+      folder: chromeFolder(r.folder),
+      state: r.state,
+      since: r.since,
+    });
+  }
+  return { s: 'list', sessions: [...rows.values()], more: said.more === true };
+}
+
+// What the machine's page has to say to the dashboard besides that: a connection's own steps.
+const CONNECTS = new Set(['ready', 'fp', 'answer', 'ice', 'state', 'pong']);
 
 const F_TO_D = new Set([
   'ready',
@@ -174,6 +225,7 @@ export class FrameHost implements FrameHostLike {
   // What this frame says of its coding agent's bar; null while there is none to show.
   private agentBar: AgentBar | null = null;
   private others = false;
+  private barShown = false;
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
@@ -183,16 +235,23 @@ export class FrameHost implements FrameHostLike {
   });
   private inited = false;
   private agentSetup = false;
+  private readonly asked = new Map<MachineKind, (m: never) => void>();
+  private readonly machineGate = {
+    sessions: new LatestGate<SessionsSaid>(REAL_CLOCK, (m) => this.tell('sessions', m)),
+  };
   private readonly setupWatchers = new Set<() => void>();
 
   static title(kind: FrameKind, label: string): string {
-    return `${kind === 'app' ? 'App' : 'Terminal'}: ${label}`;
+    return kind === 'machine'
+      ? 'Connection to a machine'
+      : `${kind === 'app' ? 'App' : 'Terminal'}: ${label}`;
   }
 
   // own: a terminal of the user's own machine, opened as its owner. Only such a frame is handed
   // the browser's push subscription.
   constructor(kind: FrameKind, origin: string, title: string, own = false) {
     this.kind = kind;
+    // A machine's page is only ever the user's own machine's.
     this.own = kind === 'terminal' && own;
     this.origin = origin;
     this.frameEl = this.make(title);
@@ -265,7 +324,16 @@ export class FrameHost implements FrameHostLike {
         if (this.kind === 'terminal') takeSignal(this, e.data as SignalMessage);
         return;
       }
-      if (!F_TO_D.has(t)) return;
+      // Only what was asked for, from the frame it was asked of, and not from a document that is
+      // stopped or not begun. App script can say it too: an app's frame is never asked.
+      if (Object.hasOwn(MACHINE_TAKE, t)) {
+        const k = t as MachineKind;
+        if (!this.inited || !this.asked.has(k)) return;
+        const m = MACHINE_TAKE[k](e.data);
+        if (m !== null) this.machineGate[k].offer(m);
+        return;
+      }
+      if (!F_TO_D.has(t) || (this.kind === 'machine' && !CONNECTS.has(t))) return;
       this.onMessage?.(e.data as FrameIn);
     };
   }
@@ -285,9 +353,13 @@ export class FrameHost implements FrameHostLike {
     return () => this.agentWatchers.delete(fn);
   };
 
-  // Whether the pane's bar shows it: only then does the frame leave its own bar out.
+  // Whether the pane's bar shows what the frame says of its agent: only then does the frame leave
+  // its own bar out. Said before there is an agent, or the frame's bar would come and go as a
+  // session starts, and the terminal change its size twice. Kept, for a frame loaded again.
   agentShown(on: boolean): void {
-    if (this.inited) this.post({ v: 1, t: 'agent_bar', on });
+    if (on === this.barShown) return;
+    this.barShown = on;
+    if (this.kind === 'terminal' && this.inited) this.post({ v: 1, t: 'agent_bar', on });
   }
 
   // Whether someone other than this user may type in the terminal: its Agent view then names a
@@ -308,17 +380,33 @@ export class FrameHost implements FrameHostLike {
     if (this.own && this.inited) this.post({ v: 1, t: 'agent_unpush', endpoint });
   }
 
+  // Asks this frame's machine for something, or no longer does (null). A guest's frame, a shared
+  // terminal's and an app's are never asked: it is the user's own machine's to tell its user.
+  ask<K extends MachineKind>(kind: K, to: ((m: MachineSaid[K]) => void) | null): void {
+    if (this.kind !== 'machine' && !this.own) return;
+    const was = this.asked.has(kind);
+    this.machineGate[kind].drop();
+    if (to === null) this.asked.delete(kind);
+    else this.asked.set(kind, to);
+    if (this.inited && was !== (to !== null)) this.post(MACHINE_ASK[kind](to !== null));
+  }
+
+  private tell<K extends MachineKind>(kind: K, m: MachineSaid[K]): void {
+    (this.asked.get(kind) as ((m: MachineSaid[K]) => void) | undefined)?.(m);
+  }
+
   // An open app's content frame goes to a page the user chose in this page's own chrome.
   go(page: AppPage): void {
     if (this.kind === 'app' && this.inited) this.post({ v: 1, t: 'go', ...page });
   }
 
-  // It moves no keys: the terminal has them only by a press in it.
+  // The message moves no keys; whoever asks gives them after it (workspace/agent-bar.ts showLayout).
   agentLayout(layout: AgentLayout): void {
     if (this.inited) this.post({ v: 1, t: 'agent_layout', layout });
   }
 
   private agentGone(): void {
+    for (const gate of Object.values(this.machineGate)) gate.drop();
     this.agentGate.drop();
     if (this.agentBar === null) return;
     this.agentBar = null;
@@ -338,6 +426,11 @@ export class FrameHost implements FrameHostLike {
     // A property, not style text. Until the frame draws, its element's colour is what shows: the
     // look's, so a terminal opens in it.
     if (this.kind === 'terminal') el.style.backgroundColor = currentLook().bg;
+    if (this.kind === 'machine') {
+      el.hidden = true;
+      el.inert = true;
+      el.setAttribute('aria-hidden', 'true');
+    }
     return el;
   }
 
@@ -353,8 +446,10 @@ export class FrameHost implements FrameHostLike {
     this.el.contentWindow?.postMessage(msg, this.origin);
     if (msg.t !== 'init') return;
     this.inited = true;
+    if (this.kind === 'terminal' && this.barShown) this.post({ v: 1, t: 'agent_bar', on: true });
     if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });
     if (pushNow !== null) this.push(pushNow);
+    for (const kind of this.asked.keys()) this.post(MACHINE_ASK[kind](true));
     if (waiting?.host !== this) return;
     const ok = performance.now() - waiting.at < GIVE_WAIT_MS;
     waiting = null;
@@ -463,6 +558,8 @@ export class FrameHost implements FrameHostLike {
   unmount(): void {
     if (waiting?.host === this) waiting = null;
     window.removeEventListener('message', this.listener);
+    for (const gate of Object.values(this.machineGate)) gate.drop();
+    this.asked.clear();
     // Nothing of a closed tab goes on calling the user: its mark, and what it had waiting.
     resetSignals(this);
     terminals.delete(this);

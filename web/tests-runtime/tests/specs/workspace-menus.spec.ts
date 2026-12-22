@@ -8,7 +8,8 @@
 import type { Frame, Locator, Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import {
-  accountItem, accountMenu,
+  accountItem,
+  accountMenu,
   D,
   RES,
   U1,
@@ -23,14 +24,23 @@ import {
   signIn,
   workspace,
   type Res,
+  paneMenu,
+  splitPane,
+  paneName,
+  choosePane,
+  phoneMore,
+  nameOn,
+  hostLog,
+  setGlobalHooks,
 } from '../lib/rt.ts';
+import { STORY, agent, terminal } from '../lib/agent.ts';
 
 const SETTLE_MS = 300;
 
 /** r's pane header (by resource: termA and termB are both "shell"). */
 const head = (page: Page, r: Res) =>
   workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
-const more = (page: Page, r: Res) => head(page, r).getByRole('button', { name: /^More:/ });
+const more = (page: Page, r: Res) => paneName(page, r);
 const slot = (page: Page, r: Res) => page.getByTestId(`slot-${r.id}`);
 
 /** Without the Popover API the menus take their portal path. */
@@ -93,7 +103,17 @@ function unseen(menu: Locator): Promise<string[]> {
   });
 }
 
+/** The menu of each pane's name, the pane chosen first: only the chosen one's opens at a press. */
+async function checkPanes(page: Page, panes: readonly Res[], where: string) {
+  for (const r of panes) {
+    await choosePane(page, r);
+    await menusSettled(page);
+    await check(page, more(page, r), `${where}, ${r.id}`);
+  }
+}
+
 async function check(page: Page, trigger: Locator, where: string) {
+  await menusSettled(page);
   await trigger.click();
   const menu = page.getByRole('menu');
   await expect(menu, where).toBeVisible();
@@ -112,8 +132,7 @@ async function view(page: Page, item: string) {
 }
 
 async function split(page: Page, r: Res, how: 'Split right' | 'Split down', then: Res) {
-  await head(page, r).getByRole('button', { name: how }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, r, how);
   await open(page, then);
   // Back on the Workspace the panes are laid out again only once the view has measured its box
   // (0 px while hidden), which on a loaded runner came over a second later.
@@ -138,25 +157,23 @@ async function grid(page: Page, size: { width: number; height: number }) {
 }
 
 test.describe('every menu is seen, on top and inside the window', () => {
-  test('a pane header’s More: each pane of a 2 × 2 grid, Comfortable and Compact', async ({ page }) => {
+  test('the menu of a pane’s name: each pane of a 2 × 2 grid, Comfortable and Compact', async ({ page }) => {
     await grid(page, { width: 1440, height: 900 });
     for (const style of ['Comfortable', 'Compact']) {
       await view(page, style);
-      for (const r of [RES.termA, RES.a1, RES.termB, RES.a2])
-        await check(page, more(page, r), `${style}, ${r.id}`);
+      await checkPanes(page, [RES.termA, RES.a1, RES.termB, RES.a2], style);
     }
   });
 
   test('a browser without the Popover API: the menus come from a portal, still seen and on top', async ({ page }) => {
     await noPopover(page);
     await grid(page, { width: 1440, height: 900 });
-    await more(page, RES.a1).click();
+    await paneMenu(page, RES.a1);
     await expect(page.getByRole('menu')).toHaveAttribute('data-layer', 'portal');
     await page.keyboard.press('Escape');
     for (const style of ['Comfortable', 'Compact']) {
       await view(page, style);
-      for (const r of [RES.termA, RES.a1, RES.termB, RES.a2])
-        await check(page, more(page, r), `no popover, ${style}, ${r.id}`);
+      await checkPanes(page, [RES.termA, RES.a1, RES.termB, RES.a2], `no popover, ${style}`);
     }
     await check(page, page.getByRole('button', { name: /^Workspace menu: / }).first(), 'no popover, the workspace entry');
     await check(page, accountMenu(page), 'no popover, the account menu');
@@ -168,15 +185,15 @@ test.describe('every menu is seen, on top and inside the window', () => {
     await page.keyboard.press('Escape');
   });
 
-  test('a short window: the bottom row’s More stays inside it', async ({ page }) => {
+  test('a short window: the bottom row’s menus stay inside it', async ({ page }) => {
     await grid(page, { width: 1280, height: 560 });
     for (const style of ['Comfortable', 'Compact']) {
       await view(page, style);
-      for (const r of [RES.termB, RES.a2, RES.termA]) await check(page, more(page, r), `${style}, ${r.id}`);
+      await checkPanes(page, [RES.termB, RES.a2, RES.termA], style);
     }
   });
 
-  test('a narrow pane at the right, the leftmost pane, the empty pane, the workspace entry and the account menus', async ({ page }) => {
+  test('a narrow pane at the right, the leftmost pane, the workspace entry and the account menus', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
@@ -188,14 +205,8 @@ test.describe('every menu is seen, on top and inside the window', () => {
     await expect.poll(async () => (await boxOf(slot(page, RES.a1))).width).toBeLessThan(420);
     for (const style of ['Comfortable', 'Compact']) {
       await view(page, style);
-      await check(page, more(page, RES.a1), `${style}, narrow rightmost`);
-      await check(page, more(page, RES.termA), `${style}, leftmost`);
+      await checkPanes(page, [RES.a1, RES.termA], `${style}, narrow rightmost then leftmost`);
     }
-    // Split takes no press within the menus' settle.
-    await page.waitForTimeout(SETTLE_MS + 100);
-    await head(page, RES.termA).getByRole('button', { name: 'Split down' }).click();
-    await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
-    await check(page, workspace(page).getByRole('button', { name: 'More: Empty pane' }), 'the empty pane');
     await check(page, page.getByRole('button', { name: /^Workspace menu: / }).first(), 'the workspace entry');
     await check(page, accountMenu(page), 'the account menu, the sidebar');
     await page.getByRole('button', { name: 'Hide sidebar' }).click();
@@ -205,19 +216,22 @@ test.describe('every menu is seen, on top and inside the window', () => {
     await strip.getByRole('button', { name: 'Show sidebar' }).click();
   });
 
-  test('a phone: the navigation and workspace menus, the pane’s More', async ({ page }) => {
+  test('a phone: the menu of the pane’s name, its workspaces and its Move', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
     await split(page, RES.termA, 'Split right', RES.a1);
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByTestId('phone-bar')).toBeVisible();
-    await check(page, page.getByRole('button', { name: 'Navigation' }), 'phone, navigation');
-    await check(page, page.getByRole('button', { name: /^Workspace: / }), 'phone, workspaces');
-    await check(page, workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ }), 'phone, the pane');
+    await expect(page.getByTestId('phone-back')).toBeVisible();
+    await check(page, phoneMore(page), 'phone, the pane');
     // Move takes the menu's place; Back returns to its row.
-    await workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ }).click();
+    await menusSettled(page);
+    await phoneMore(page).click();
     const menu = page.getByRole('menu');
+    await menu.getByRole('menuitem', { name: 'Workspaces', exact: true }).click();
+    await expect(menu).toHaveAccessibleName('Workspaces');
+    expect(await unseen(menu), 'phone, Workspaces: the submenu is not seen').toEqual([]);
+    await menu.getByRole('menuitem', { name: 'Back', exact: true }).click();
     await menu.getByRole('menuitem', { name: 'Move', exact: true }).click();
     await expect(menu).toHaveAccessibleName('Move');
     await expect(menu.getByRole('menuitem', { name: 'Move to new workspace' })).toBeVisible();
@@ -295,6 +309,7 @@ test.describe('a menu over a hostile app', () => {
       // Even sizes: the panes are even already, so nothing moves and no
       // settle of the layout's follows; it lies over the app's frame.
       const evenSizes = async () => {
+        await menusSettled(page);
         await trigger.click();
         await expect(menu).toBeVisible();
         await expect(menu).toHaveAttribute('data-layer', layer);
@@ -358,9 +373,7 @@ test.describe('a menu over a hostile app', () => {
     await setup(page);
     const menu = page.getByRole('menu');
     await more(page, RES.a1).click();
-    await expect(menu).toHaveAccessibleName(`More: ${RES.a1.label}`);
-    await more(page, RES.termA).click();
-    await expect(menu).toHaveAccessibleName(`More: ${RES.termA.label}`);
+    await expect(menu).toHaveAccessibleName(nameOn(RES.a1));
     // A press on termA's handle within the settle: not a press on it.
     const n = await boxOf(head(page, RES.termA).getByTestId('pane-name'));
     await held(page, async () => {
@@ -412,6 +425,7 @@ test.describe('a menu over a hostile app', () => {
     await page.mouse.down();
     await expect(menu).toHaveCount(0);
     await page.mouse.up();
+    await menusSettled(page);
     await more(page, RES.a1).click();
     await expect(menu).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -433,7 +447,7 @@ test.describe('Menus at /workspace, the old path', () => {
     await watchPointer(conn);
     const s = await boxOf(slot(page, RES.a1));
     const menu = page.getByRole('menu');
-    await workspace(page).getByRole('button', { name: `More: ${RES.a1.label}`, exact: true }).click();
+    await paneMenu(page, RES.a1);
     await expect(menu).toBeVisible();
     expect(await unseen(menu)).toEqual([]);
     const mb = await boxOf(menu);
@@ -560,22 +574,22 @@ test.describe('menus in a modal dialog and in full screen', () => {
 test.describe('controls under a menu take no press within its settle', () => {
   const keysInFrame = (page: Page) => page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
 
-  test('the phone bar’s pane chips: a tap that closes its menu, or right after, shows no pane and gives no frame the keys', async ({ page }) => {
+  test('the pane chips of a small window: a tap that closes a menu, or right after, shows no pane and gives no frame the keys', async ({ page }) => {
     await holdable(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
     await split(page, RES.termA, 'Split right', RES.a1);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByTestId('phone-bar')).toBeVisible();
+    // Too narrow for two panes beside the sidebar.
+    await page.setViewportSize({ width: 800, height: 844 });
     const chip = page.getByTestId('pane-chip').filter({ hasText: RES.termA.label });
     await expect(chip).toHaveAttribute('aria-pressed', 'false');
     const cb = await boxOf(chip);
     const tap = { x: cb.x + cb.width / 2, y: cb.y + cb.height / 2 };
     const menu = page.getByRole('menu');
-    for (const trigger of [page.getByRole('button', { name: /^Workspace: / }), page.getByRole('button', { name: 'Navigation' })]) {
+    for (const trigger of [phoneMore(page)]) {
       await page.waitForTimeout(SETTLE_MS + 100);
-      // Where the menu does not cover the chip (the Navigation menu does), the tap only closes it.
+      // Where the menu does not cover the chip, the tap only closes it.
       await trigger.click();
       await expect(menu).toBeVisible();
       if (await page.evaluate((p) => document.elementFromPoint(p.x, p.y)?.closest('[role="menu"]') === null, tap)) {
@@ -600,19 +614,19 @@ test.describe('controls under a menu take no press within its settle', () => {
     await expect(chip).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('the empty pane’s list: a press that closes its More, or right after, opens nothing and gives no frame the keys', async ({ page }) => {
+  test('the empty pane’s list: a press that closes a menu, or right after, opens nothing and gives no frame the keys', async ({ page }) => {
     await holdable(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
-    await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
+    await splitPane(page, RES.termA);
     const empty = workspace(page).getByTestId('empty-pane');
     await expect(empty).toBeVisible();
     const entry = empty.locator(`[data-resource="${RES.a1.id}"]`);
     await expect(entry).toBeVisible();
     const eb = await boxOf(entry);
     const at = { x: eb.x + 30, y: eb.y + eb.height / 2 };
-    const trigger = workspace(page).getByRole('button', { name: 'More: Empty pane' });
+    const trigger = page.getByRole('button', { name: /^Workspace menu: / }).first();
     const menu = page.getByRole('menu');
     await page.waitForTimeout(SETTLE_MS + 100);
     const nothingOpened = async (what: string) => {
@@ -624,7 +638,7 @@ test.describe('controls under a menu take no press within its settle', () => {
     await expect(menu).toBeVisible();
     await page.mouse.click(at.x, at.y);
     await expect(menu).toHaveCount(0);
-    await nothingOpened("the press on the empty pane's list that closed its More");
+    await nothingOpened("the press on the empty pane's list that closed a menu");
     await page.waitForTimeout(SETTLE_MS);
     // Right after it closed (Escape): where a double click's second lands.
     await trigger.click();
@@ -642,7 +656,7 @@ test.describe('controls under a menu take no press within its settle', () => {
     await expect(slot(page, RES.a1)).toHaveCount(1);
   });
 
-  test('a header’s Split and Zoom take no press within a menu’s settle', async ({ page }) => {
+  test('a header’s buttons take no press within the settle of the menu under its name', async ({ page }) => {
     await holdable(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
@@ -650,22 +664,86 @@ test.describe('controls under a menu take no press within its settle', () => {
     await split(page, RES.termA, 'Split right', RES.a1);
     await page.waitForTimeout(SETTLE_MS + 100);
     const heads = workspace(page).getByTestId('pane-head');
-    for (const name of ['Split down', 'Zoom']) {
+    const zoomed = head(page, RES.termA).getByRole('button', { name: 'Unzoom' });
+    for (const name of ['Zoom', 'Close pane']) {
+      await paneMenu(page, RES.termA);
       const b = await boxOf(head(page, RES.termA).getByRole('button', { name }));
-      await more(page, RES.a1).click();
-      await expect(page.getByRole('menu')).toBeVisible();
       await held(page, async () => {
         await page.keyboard.press('Escape');
         await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
         await page.waitForTimeout(400);
         await expect(heads, `${name} within a menu's settle acted`).toHaveCount(2);
-        await expect(workspace(page).getByTestId('empty-pane')).toHaveCount(0);
+        await expect(zoomed).toHaveCount(0);
       });
     }
     await menusSettled(page);
-    await expect(heads, "Split or Zoom within a menu's settle acted after it").toHaveCount(2);
-    await expect(workspace(page).getByTestId('empty-pane')).toHaveCount(0);
-    await head(page, RES.termA).getByRole('button', { name: 'Split down' }).click();
-    await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+    await expect(heads, "Zoom or Close within a menu's settle acted after it").toHaveCount(2);
+    await head(page, RES.termA).getByRole('button', { name: 'Zoom' }).click();
+    await expect(zoomed).toBeVisible();
+    await expect(heads).toHaveCount(1);
+  });
+
+  test('Open in its own tab takes no press within the settle of the menu under the name', async ({ page, context }) => {
+    await setGlobalHooks(['own-tab', 'lem-shell']);
+    try {
+      await holdable(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await signIn(page, 'u1', '/workspaces');
+      await open(page, RES.termA);
+      const out = head(page, RES.termA).getByRole('button', { name: 'Open in its own tab' });
+      const b = await boxOf(out);
+      const pages = context.pages().length;
+      await paneMenu(page, RES.termA);
+      await held(page, async () => {
+        await page.keyboard.press('Escape');
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+        // wait-ok: that nothing happens has no event; the menu's clock is held meanwhile
+        await page.waitForTimeout(400);
+        expect(context.pages(), "a press within a menu's settle opened a tab").toHaveLength(pages);
+      });
+      await menusSettled(page);
+      const opened = context.waitForEvent('page');
+      await out.click();
+      await (await opened).close();
+    } finally {
+      await setGlobalHooks([]);
+    }
+  });
+
+  test('the control for the two views takes no press within a menu’s settle, and the program gets no key after it', async ({ page }) => {
+    await agent.on();
+    try {
+      await agent.session();
+      await agent.say(...STORY);
+      await holdable(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await terminal(page);
+      const view = (name: string) =>
+        head(page, RES.termA).getByRole('group', { name: 'View' }).getByRole('button', { name, exact: true });
+      const typed = async (t0: number) =>
+        (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l['data'])).join('');
+      await view('Agent').click();
+      await expect(view('Agent')).toHaveAttribute('aria-pressed', 'true');
+      const b = await boxOf(view('Terminal'));
+      const t0 = Date.now();
+      await paneMenu(page, RES.termA);
+      await held(page, async () => {
+        await page.keyboard.press('Escape');
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+        // wait-ok: that nothing happens has no event; the menu's clock is held meanwhile
+        await page.waitForTimeout(400);
+        await expect(view('Terminal'), "a press within a menu's settle changed the view").toHaveAttribute('aria-pressed', 'false');
+        expect(await keysInFrame(page), "a press within a menu's settle gave a frame the keys").toBe(false);
+        await page.keyboard.type('zz');
+      });
+      await menusSettled(page);
+      // The same press after it is the user's. What it types stands alone: nothing came before it.
+      await view('Terminal').click();
+      await expect(view('Terminal')).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.type('k');
+      await expect.poll(() => typed(t0)).toBe('k');
+    } finally {
+      await agent.off();
+    }
   });
 });

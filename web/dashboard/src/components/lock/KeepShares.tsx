@@ -179,7 +179,7 @@ export function KeepShares({
   return (
     <fieldset className="flex min-w-0 flex-col gap-1 text-left" data-testid="keep-shares">
       <legend className="mb-1 text-sm font-semibold">
-        {running ? 'Your shares on these machines' : 'These shares end. Tick any to give again.'}
+        {running ? 'Your shares on these machines' : 'These shares end. Tick any to share again.'}
       </legend>
       <ul className="flex flex-col divide-y divide-border">
         {shown.map((r) => (

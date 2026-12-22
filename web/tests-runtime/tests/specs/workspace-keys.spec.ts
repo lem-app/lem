@@ -6,7 +6,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, U1, activate, held, holdable, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { D, RES, U1, activate, held, holdable, open, resourceFrame, signIn, workspace, splitPane } from '../lib/rt.ts';
 
 interface StoredV2 {
   revision: number;
@@ -36,10 +36,7 @@ test('another device moves the pane with the keys away: the keys to the Workspac
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'u1', '/workspace');
   await open(page, RES.a1);
-  await workspace(page)
-    .getByRole('group', { name: /^App: app one on / })
-    .getByRole('button', { name: 'Split right' })
-    .click();
+  await splitPane(page, RES.a1);
   await open(page, RES.termA);
   await activate(page, RES.termA);
   const term = await resourceFrame(page, RES.termA);

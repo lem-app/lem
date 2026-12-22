@@ -9,7 +9,7 @@
 
 import type { CDPSession, Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { RES, contentFrame, open, resourceFrame, signIn, workspace, splitPane } from '../lib/rt.ts';
 
 const DEVICES = [
   ['phone', { width: 390, height: 664 }],
@@ -280,12 +280,11 @@ for (const [device, viewport] of DEVICES) {
 
     test('a touch begun on one pane and lifted on another gives neither', async ({ page, browserName }) => {
       test.skip(device !== 'tablet', 'two panes side by side');
-      // Made on a wide screen (Split right in the header).
+      // Made on a wide screen (Split right in the pane's menu).
       await page.setViewportSize({ width: 1280, height: 800 });
       await signIn(page, 'u1', '/workspaces');
       await open(page, RES.termA);
-      await workspace(page).getByRole('button', { name: 'Split right' }).click();
-      await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+      await splitPane(page, RES.termA);
       await open(page, RES.a1);
       // An iPad in landscape: the two side by side (portrait shows one at a time).
       await page.setViewportSize({ width: 1180, height: 820 });

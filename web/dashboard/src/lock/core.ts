@@ -317,8 +317,8 @@ export class LockKeeper implements Lock {
     if (chain !== null && me !== null)
       try {
         until = (await verifyPass(chain.state, me.pass, this.now())).notAfter;
-      } catch (e) {
-        if (!(e instanceof LockError)) throw e;
+      } catch {
+        // Whatever is wrong with it, it opens nothing, and a touch makes the next one.
       }
     if (this.over) return;
     this.until = until;
@@ -792,11 +792,11 @@ export class LockKeeper implements Lock {
 
   async heed(machineId: string, code: LockCode): Promise<void> {
     await this.ready();
-    if ((await this.consult(machineId)) === null) throw this.silence(machineId);
+    const said = await this.consult(machineId);
+    if (said === null) throw this.silence(machineId);
     if (this.chain === null) {
-      if (this.shown.length > 0) throw new LockStop('unlock');
-      if (this.believed(machineId) && this.known.get(machineId)?.state === 'off') return;
-      throw new LockStop('refused');
+      if (said.report.state === 'off' && this.trusted(machineId)) return;
+      throw new LockStop(this.shown.length > 0 ? 'unlock' : 'refused');
     }
     const stands = await this.brought(machineId);
     // Off, by its own word: it refused for something else, or was turned off a moment ago.

@@ -8,14 +8,14 @@ import { LockStop, type Outcome } from '@/lock/keeper';
 
 export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   declined: 'No passkey was used.',
-  'other-passkey': 'That passkey belongs to another lock. Choose a different one.',
+  'other-passkey': 'That passkey is for a different lock. Choose a different one.',
   removed: 'That passkey was removed from Lock. Choose a different one.',
   unsupported: 'This browser cannot use passkeys. Open Lem in another browser.',
   lost: 'Another change to Lock was made first. Check what there is now, then try again.',
   pending: 'An earlier change to Lock is still on its way to your machines. Try again once one is online.',
   'no-machine': 'Your machines are offline. One of them has to be online.',
-  locked: 'Lock is on already. Unlock this browser instead.',
-  'needs-unlock': 'Unlock this browser first.',
+  locked: 'Lock is on already. Use your passkey instead.',
+  'needs-unlock': 'Use your passkey first.',
   'no-passkey-stays': 'Add another passkey first.',
 };
 

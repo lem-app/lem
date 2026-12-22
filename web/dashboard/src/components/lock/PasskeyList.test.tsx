@@ -94,12 +94,12 @@ describe('the passkeys of the lock', () => {
     });
     // Online and not asked yet, or away: named, and nothing is said to be waited for.
     expect(rows()[1]?.textContent).toContain('Not removed yet');
-    expect(names('Not taken by')).toEqual(['alpha', 'beta']);
+    expect(names('Waiting for')).toEqual(['alpha', 'beta']);
     // Off when last heard: another browser may have locked it since.
     act(() => lock.show(known({ m_a: at('locked'), m_b: at('offline', { off: true }) })));
-    expect(names('Not taken by')).toEqual(['alpha', 'beta']);
+    expect(names('Waiting for')).toEqual(['alpha', 'beta']);
     act(() => lock.show(known({ m_a: at('locked'), m_b: at('unlocked', { off: true }) })));
-    expect(names('Not taken by')).toEqual(['alpha']);
+    expect(names('Waiting for')).toEqual(['alpha']);
     act(() =>
       lock.show({
         ...both,
@@ -258,7 +258,7 @@ describe('adding one', () => {
     expect(lock.calls.at(-1)?.args[0]).toMatchObject({ add: { credentialId: phone.credentialId } });
     // Signed is not taken.
     expect(screen.getByRole('heading', { name: 'Passkey not added yet' })).toBeTruthy();
-    expect(names('Not taken by')).toEqual(['alpha', 'beta']);
+    expect(names('Waiting for')).toEqual(['alpha', 'beta']);
     act(() => lock.show({ pending: null, passkeys: [key(1), key(2, { credentialId: phone.credentialId })] }));
     expect(screen.getByRole('heading', { name: 'Passkey added' })).toBeTruthy();
     cleanup();
