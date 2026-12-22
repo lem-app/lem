@@ -52,6 +52,10 @@ export const standingText = (r: LockRow): string =>
     ? STANDING_TEXT[r.stands]
     : `Did not answer. Before: ${STANDING_TEXT[r.stands]}${r.at === null ? '' : `, ${since(r.at * 1000)}`}`;
 
+// This browser's own store has not told, so nothing may be stated of Lock, on or off.
+export const untold = (v: Pick<LockView, 'kept'>): boolean => v.kept === 'loading' || v.kept === 'unreadable';
+export const UNTOLD = 'Lock could not be checked';
+
 export const isOn = (r: LockRow) => r.stands === 'locked' && r.reached;
 // Not locked by its own signed word. Silence is not that, and another browser may have locked one that
 // never was since it last answered.

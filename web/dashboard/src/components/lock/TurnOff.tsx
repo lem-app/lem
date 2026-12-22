@@ -17,9 +17,9 @@ import {
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
-import { passkeys } from '@/lock/keeper';
+import { passkeys, STOP_TEXT } from '@/lock/keeper';
 import { OUTCOME_TEXT, useAttempt } from './attempt';
-import { isOff, lockRows, offTitle } from './standing';
+import { isOff, lockRows, offTitle, untold, UNTOLD } from './standing';
 import { UnlockCard } from './UnlockCard';
 
 export function TurnOff() {
@@ -116,14 +116,16 @@ function Over({ close }: { close: () => void }) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{offTitle(rows)}</DialogTitle>
+        <DialogTitle>{untold(view) ? UNTOLD : offTitle(rows)}</DialogTitle>
         <DialogDescription role="status">
-          {rows.length > 0 && left.length === 0
-            ? 'You can delete its passkeys from your password manager.'
-            : 'Keep your passkey until it is off on every machine.'}
+          {untold(view)
+            ? STOP_TEXT.storage
+            : rows.length > 0 && left.length === 0
+              ? 'You can delete its passkeys from your password manager.'
+              : 'Keep your passkey until it is off on every machine.'}
         </DialogDescription>
       </DialogHeader>
-      {left.length > 0 && (
+      {left.length > 0 && !untold(view) && (
         <DialogBody>
           <p className="text-sm">These have not said that it is off. Open Lem here once they are online:</p>
           <ul className="flex list-disc flex-col gap-1 pl-5 text-sm" aria-label="Not off yet">

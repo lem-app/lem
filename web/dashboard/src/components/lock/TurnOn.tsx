@@ -19,11 +19,11 @@ import {
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
-import { LockStop, passkeys } from '@/lock/keeper';
+import { LockStop, passkeys, STOP_TEXT } from '@/lock/keeper';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { Names } from './Names';
 import { passkeyName } from './passkey-name';
-import { isOn, lockRows, lockTitle, rowName, standingText, type LockRow } from './standing';
+import { isOn, lockRows, lockTitle, rowName, standingText, untold, UNTOLD, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
 
 export function TurnOn() {
@@ -77,6 +77,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     if (machines.length === 0) return show({ s: 'stopped', why: NO_MACHINE });
     lock.look(machines).then(
       (found) => {
+        if (untold(lock.view)) return show({ s: 'stopped', why: STOP_TEXT.storage });
         if (found === 'locked') return show({ s: 'locked' });
         if (found === 'silent') return show({ s: 'stopped', why: SILENT });
         // What the browser could not learn of a machine, and so says before the first touch.
@@ -105,7 +106,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         if (!signal.aborted) setStep({ s: 'created', again });
       }),
     ).then((out) => {
-      if (out === 'done') return setStep({ s: 'over' });
+      if (typeof out === 'object' && out !== null) return setStep({ s: 'over' });
       if (out === 'locked') return setStep({ s: 'locked' });
       setStep({ s: 'not-on', why: out === null ? null : OUTCOME_TEXT[out], made: made.current });
     });
@@ -130,11 +131,12 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const [title, description] = ((): [string, string] => {
     switch (step.s) {
       case 'over':
+        if (untold(view)) return [UNTOLD, STOP_TEXT.storage];
         return [
           lockTitle(rows),
           rows.every(isOn)
             ? 'Your machines open only with your passkey, except for what you share.'
-            : 'A machine that is not locked still opens for any browser signed in to your account.',
+            : 'A machine that is not locked still opens for any browser signed in to your account, and what is open there stays open.',
         ];
       case 'not-on':
         return ['Lock is not on', step.why ?? failed ?? FAILED];
