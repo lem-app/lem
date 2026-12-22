@@ -34,6 +34,7 @@ hp_section 30-three 'check "three alone" true'
 hp() { bash "$HP/harness-test.sh" "$@" 2>&1; }
 check "harness parts: a section loads what it needs, with that one's checks off" \
   test "$(hp 20- | grep -c '^ok ') $(hp 20- | grep -c 'one itself')" = "2 0"
+check "harness parts: ... and says that it was for its helpers alone" test "$(hp 20- | grep -c '^harness-test: seconds [0-9.]* 10-one (its helpers)$')" = 1
 hp_section 10-one 'one() { [ "$1" = yes ]; }' 'echo >>/tmp/hp/loads' 'check "one itself" one yes'
 rm -f "$HP/loads"
 check "harness parts: ... and once, in a run that holds both" test "$(hp | grep -c 'one itself') $(wc -l <"$HP/loads")" = "1 1"
@@ -112,10 +113,17 @@ hp_named() { # the script with a section's name: that run's own end
 }
 check "harness parts: a run of one section is one container, and ends as it does" eval 'hp_named x && [ "$(wc -l <"$HP/runs")" = 1 ] && ! hp_named 12-'
 hp_stopped() { # stopped half way, it takes its containers with it
-  local rc=0
+  local p rc=0 i
   fake_reset; echo 'Driver: docker' >"$FAKE/driver"; : >"$HP/runs"
-  env -u LEM_BUILDER GITHUB_ACTIONS=true HP_SLEEP=20 PATH="$HP/bin:$PATH" timeout -s TERM 4 bash scripts/harness-test.sh >/dev/null 2>&1 || rc=$?
-  [ "$rc" != 0 ] && [ "$(wc -l <"$HP/runs")" = 4 ] && [ "$(grep -cE '^REMOVAL: rm -f lem-harness-test-[^ ]*-[1-4]$' "$FAKE/calls")" = 4 ]
+  env -u LEM_BUILDER GITHUB_ACTIONS=true HP_SLEEP=30 PATH="$HP/bin:$PATH" bash scripts/harness-test.sh >/dev/null 2>&1 &
+  p=$!
+  for ((i = 0; i < 1000; i++)); do [ "$(wc -l <"$HP/runs")" -lt 4 ] || break; /bin/sleep 0.02; done
+  # Twice, the second while it cleans up.
+  kill -TERM "$p"
+  for ((i = 0; i < 1000; i++)); do ! grep -q '^REMOVAL: rm -f ' "$FAKE/calls" || break; /bin/sleep 0.01; done
+  kill -TERM "$p" 2>/dev/null
+  wait "$p" || rc=$?
+  [ "$rc" = 143 ] && [ "$(grep -cE '^REMOVAL: rm -f lem-harness-test-[^ ]*-[1-4]$' "$FAKE/calls")" = 4 ]
 }
 check "harness parts: a run that is stopped removes its containers" hp_stopped
 # The budget is under the job's limit, and the merge queue has none.
