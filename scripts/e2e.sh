@@ -517,7 +517,7 @@ phase() {
 # The lock lane's tests are what shows that a machine refuses a browser, so
 # none may drop out unseen: how many there are, and the reasons for which one
 # may be skipped, a pattern. No reason: none may.
-LOCK_TESTS=20
+LOCK_TESTS=21
 # lock_lane_ok RESULTS LIST ARG...: RESULTS is Playwright's JSON report; LIST
 # its --list output, with the ARGs of this shard, or - for a whole lane. Every
 # test ran and passed: a skipped one is red too. Says it in one line.
