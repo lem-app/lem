@@ -26,7 +26,8 @@ export const FRAME_CONTRACT = Object.freeze({
               "enum": [
                 "none",
                 "agent",
-                "terminal"
+                "terminal",
+                "both"
               ],
               "type": "string"
             },
@@ -42,12 +43,12 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "string"
             }
           },
-          "when": "a terminal's, on a touch screen under 600 px wide: what the bar of its coding agent's conversation shows, so that the pane's own bar can show it in its place. state: none when the session has said none; layout: none when there is no such bar, or none for the pane to show. Sent when it changes. D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for the state; nothing of the session's text is carried. It grants nothing"
+          "when": "a terminal's: what the bar of its coding agent's conversation shows, so that the pane's own bar can show it in its place. state: none when the session has said none; layout: none when there is no such bar, and both only where the frame has the width for the conversation beside the terminal. Sent when it changes. D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for the state; nothing of the session's text is carried. It grants nothing"
         },
         "agent_ask": {
           "dir": "D→frame",
           "fields": {},
-          "when": "a terminal's: the user chose Agent view in its pane's menu. The frame opens its question about the Claude Code plugin and takes the keys for it, but only on the owner's typing stream whose SYN reply offers it (agent_setup). It carries nothing and grants nothing: only a person's press on the frame's own question, with the digest of what it showed, makes the engine change anything"
+          "when": "a terminal's: the user chose Agent view in its pane's menu, or in its Details while a session is shown. The frame opens its question about the Claude Code plugin and takes the keys for it, but only on the owner's typing stream whose SYN reply offers it (agent_setup). It carries nothing and grants nothing: only a person's press on the frame's own question, with the digest of what it showed, makes the engine change anything"
         },
         "agent_bar": {
           "dir": "D→frame",
@@ -56,7 +57,7 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "boolean"
             }
           },
-          "when": "a terminal's: whether the pane's own bar shows what agent says. Only while it does (on true) does the frame leave its own bar out, so with a D that does not know agent the frame keeps it"
+          "when": "a terminal's: whether the pane's own bar shows what agent says. Only while it does (on true) does the frame leave its own bar out, so with a D that does not know agent the frame keeps it. Sent when it changes, and again after each init while true: before there is an agent, so that the frame's bar does not come and go as a session starts"
         },
         "agent_layout": {
           "dir": "D→frame",
@@ -64,12 +65,13 @@ export const FRAME_CONTRACT = Object.freeze({
             "layout": {
               "enum": [
                 "agent",
-                "terminal"
+                "terminal",
+                "both"
               ],
               "type": "string"
             }
           },
-          "when": "a terminal's: the user pressed Agent or Terminal in the pane's own bar. It changes the layout and nothing more: it gives no keys, and the terminal takes none until a press on its grid"
+          "when": "a terminal's: the user pressed Agent, Terminal or Both in the pane's own bar. It changes the layout and nothing more: it gives no keys. On a touch screen the terminal takes none until a press on its grid; elsewhere it may take those a focus after it gives, as a press in the frame's own bar would"
         },
         "agent_others": {
           "dir": "D→frame",
@@ -383,6 +385,72 @@ export const FRAME_CONTRACT = Object.freeze({
             "sdp": "sdp"
           },
           "when": "an ICE restart of the frame's open connection: the host's new offer for cid, after D verified HP again and that its fp_H is the original offer's, with the fresh ice_servers of signaling connection.restarting. The frame takes it only for its own cid, with its session open and no restart of its own in flight, and only when the offer's fp_H (strict grammar) is the one of the offer it opened the connection with; anything else ends the connection. It keeps its certificate and its ICE transport policy (relay only stays relay only, and its candidate filter applies), takes the fresh servers, and answers with answer (fp_b unchanged) and ice, at most 100 candidates each way again. Then it answers the host's stream-0 session.ping once with session.pong"
+        },
+        "sessions": {
+          "dir": "frame→D",
+          "fields": {},
+          "variants": [
+            {
+              "fields": {
+                "more": {
+                  "type": "boolean"
+                },
+                "s": {
+                  "const": "list"
+                },
+                "sessions": {
+                  "items": {
+                    "fields": {
+                      "folder": {
+                        "format": "text",
+                        "max_len": 512,
+                        "type": "string"
+                      },
+                      "since": "unix_ms",
+                      "state": {
+                        "enum": [
+                          "idle",
+                          "working",
+                          "blocked"
+                        ],
+                        "type": "string"
+                      },
+                      "terminal": "terminal_id",
+                      "title": {
+                        "format": "text",
+                        "max_len": 120,
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "max_items": 64,
+                  "type": "array"
+                }
+              }
+            },
+            {
+              "fields": {
+                "s": {
+                  "enum": [
+                    "cannot",
+                    "ended"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          ],
+          "when": "answer to sessions_ask on, and again whenever it changes, at most 4 a second (the frame keeps the last): the machine's live agent sessions. s list: the whole list, in place of the one before; more, there are others. cannot: the machine gives no list on this connection (an engine without the stream, or one that refuses it, before it answered or after), which is not that it has no sessions. ended: the terminal the connection was opened through has ended, so the list has to be asked for through another. Display text from another machine: title is what the agent calls its session and folder where it began, at most 120 and 512 bytes, from which the frame drops every character the text format refuses; D takes the message only from a frame it asked, of the user's own machine, at most 4 a second per frame (the newest kept), cleans both again for its chrome, shows them as text only, and shows a row only by a terminal that machine has. They may tell what a conversation is about: D keeps them in memory alone, never as a terminal's name, in a stored layout, an address, a log or a request. Nothing the agent asked or said is in it. since is the machine's clock. It grants nothing"
+        },
+        "sessions_ask": {
+          "dir": "D→frame",
+          "fields": {
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "when": "a terminal's, or the page without a terminal that a machine's own connection is made in (/__bb/machine): on true, the frame opens the machine's sessions stream on its connection, now or once there is one, and tells D what comes in sessions; on false it ends the stream and says no more. D sends it only into a frame of the user's own machine that the user opened as its owner, into one frame a machine, and only while the account has the agent view on and something in D shows the list. It grants nothing: the engine admits the stream by the permit the connection already has"
         },
         "state": {
           "dir": "frame→D",
@@ -821,6 +889,12 @@ export const FRAME_CONTRACT = Object.freeze({
         "relay"
       ],
       "type": "string"
+    },
+    "unix_ms": {
+      "doc": "Unix time in milliseconds",
+      "max": 9007199254740991,
+      "min": 0,
+      "type": "integer"
     }
   },
   "version": 1

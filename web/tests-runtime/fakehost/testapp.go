@@ -566,6 +566,7 @@ func main() {
 	mux.HandleFunc("/folder", folderAPI)
 	mux.HandleFunc("/agent", agentAPI)
 	mux.HandleFunc("/setup", setupAPI)
+	mux.HandleFunc("/sessions", sessionsAPI)
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		neverImage.Store(r.URL.Query().Get("never-image") == "1")
 		w.WriteHeader(http.StatusNoContent)
@@ -579,6 +580,7 @@ func main() {
 		lateICE.Store(false)
 		folderNow.Store(fakeFolder)
 		agentReset()
+		sessionsReset()
 		logbook.mu.Lock()
 		logbook.lines = map[string][]map[string]any{}
 		logbook.mu.Unlock()

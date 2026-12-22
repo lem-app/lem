@@ -7,7 +7,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, go, hostLog, open, openButton, resourceFrame, signIn, splitOpen, tab, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, go, hostLog, open, openButton, resourceFrame, signIn, splitOpen, tab, workspace, paneName } from '../lib/rt.ts';
 
 const PHONE = { width: 390, height: 664 };
 const TABLET = { width: 1106, height: 820 };
@@ -236,10 +236,10 @@ test.describe('the keyboard, on a phone', () => {
     await leaves(page, f, () => workspace(page).focus());
   });
 
-  test("the pane's More tapped while typing: one resize, and the menu stays open", async ({ page }) => {
+  test("the pane's name tapped while typing: one resize, and its menu stays open", async ({ page }) => {
     const f = await shell(page);
     await safari(page, [0]);
-    await leaves(page, f, () => workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).tap());
+    await leaves(page, f, () => paneName(page, RES.termA).tap());
     await expect(page.getByRole('menu')).toBeVisible();
   });
 

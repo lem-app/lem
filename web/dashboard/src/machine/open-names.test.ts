@@ -4,9 +4,15 @@
 // @vitest-environment node
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { HttpApi } from '@/api/client';
 import { MachineSecrets, type HeldSecret } from '@/api/operations';
 import type { ResourceListResponse, TerminalItem } from '@/api/types';
+import { InventoryStore } from '@/lib/inventory';
+import { sessionTitle } from '@/lib/session-text';
 import { LockStop } from '@/lock/stop';
+import type { MachineChannels } from '@/runtime/machine-channel';
+import { SessionsStore } from '@/runtime/sessions';
+import { aMachine } from '@/runtime/test-sessions';
 import { FakeIdb } from '@/test-idb';
 import { FakeMachine } from '@/test-machine';
 import { nameKey, nameKeyBytes, sealName, type Account } from './names';
@@ -234,6 +240,34 @@ describe('the names a machine sealed', () => {
       expect((await store.nameKey(id))?.epoch).toBe(m.b.epoch);
       expect(labels(await names.open(old))).toEqual([HIDDEN_A]);
     });
+  });
+
+  it('are what a session goes by, or a placeholder is, and never the label the control plane gave', async () => {
+    secrets.keep(id, await m.held());
+    const r = await report(m, { [A]: 'build', [B]: null });
+    const given = { ...r, resources: r.resources.map((x) => ({ ...x, label: 'made up' })) };
+    const answers = async (url: RequestInfo | URL) =>
+      Response.json(
+        String(url).endsWith('/machines')
+          ? { machines: [aMachine('a', { machine_id: id })] }
+          : String(url).endsWith(`/machines/${id}/resources?names=1`)
+            ? given
+            : null,
+      );
+    const api = new HttpApi(answers).forUser('u_1', () => {});
+    api.names = page().names;
+    const inventory = new InventoryStore(api);
+    const row = { title: '', folder: '', state: 'idle', since: 1 } as const;
+    const ask: MachineChannels['ask'] = (_, __, to) => {
+      to.is('open');
+      to.said({ s: 'list', sessions: [A, B].map((x) => ({ ...row, terminal: x })), more: false } as never);
+      return () => {};
+    };
+    const sessions = new SessionsStore({ ask }, inventory);
+    await inventory.reload();
+    await vi.waitFor(() => expect(sessions.getSnapshot().sessions).toHaveLength(2));
+    expect(sessions.getSnapshot().sessions.map(sessionTitle).sort()).toEqual(['Terminal · c3d4', 'build']);
+    sessions.close();
   });
 
   it('while this browser is locked nobody is asked, and once it is not the list is read again', async () => {

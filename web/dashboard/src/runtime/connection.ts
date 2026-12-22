@@ -115,6 +115,8 @@ export interface ConnSnapshot {
   unresponsive?: true;
   // The frame went silent and was loaded again, by the dashboard and not by a click.
   restarted?: true;
+  // It is being made by the relay alone, so it needs a place there.
+  needsRelay?: true;
   // Seconds until this pane's turn to connect, while it waits for one.
   wait?: number;
   // Lock kept it from connecting: which card or line to show in its place.
@@ -665,6 +667,7 @@ export class ResourceConnection {
       status: 'connecting',
       path: null,
       detail: fallingBack ? 'No direct path; trying the relay.' : '',
+      needsRelay: fallingBack || this.snap.transport === 'relay' ? true : undefined,
       reauth: undefined,
       viewSize: undefined,
       viewEnd: undefined,
