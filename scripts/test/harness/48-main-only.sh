@@ -93,7 +93,7 @@ sed -i "0,/^        if: needs.reuse.outputs.proven == 'true'\$/s//        if: al
 check "main only guard: a step of the e2e-full job off the proof fails" not mo_cplant
 # e2e.sh's switch, without a topology: an unknown lane or a shard is refused.
 mo_e2e_lane() { # lane, the refusal expected
-  E2E_FULL=1 E2E_FULL_ONLY=1 bash -c '. <(sed -n "/^run_lanes() {\$/,/^}\$/p" "$1"); build_images() { :; }; say() { :; }; pick_subnet() { echo 10.0.0; }; OUT=/tmp; LANES="$2"; run_lanes' _ scripts/e2e.sh "$1" 2>"$MO/lane.err" >/dev/null
+  E2E_FULL=1 E2E_FULL_ONLY=1 bash -c '. <(sed -n "/^lanes_dealt() {\$/,/^}\$/p; /^run_lanes() {\$/,/^}\$/p" "$1"); build_images() { :; }; say() { :; }; pick_subnet() { echo 10.0.0; }; OUT=/tmp; LANES="$2"; run_lanes' _ scripts/e2e.sh "$1" 2>"$MO/lane.err" >/dev/null
   [ $? = 1 ] && grep -qF "$2" "$MO/lane.err"
 }
 check "main only: E2E_FULL_ONLY refuses a shard" mo_e2e_lane "chromium:1/6" "E2E_FULL_ONLY takes E2E_FULL=1 and whole lanes"
