@@ -297,23 +297,23 @@ describe('Give access under Lock', () => {
   });
 
   it.each([
-    ['has yet to sign that it is off', { behind: true }, new LockStop('silent'), true],
-    ['answers under another key', { off: true }, new LockStop('identity'), true],
-    ['signs that it is off', { off: true }, null, false],
-    ['never had it and does not answer', { stands: 'offline' }, new LockStop('silent'), false],
-  ] as [string, Partial<MachineView>, LockStop | null, boolean][])(
+    ['has yet to sign that it is off', { behind: true }, 'silent', 'Offline'],
+    ['answers under another key', { off: true }, 'identity', STOP_TEXT.identity],
+    ['signs that it is off', { off: true }, null, null],
+    ['never had it and does not answer', { stands: 'offline' }, 'silent', null],
+  ] as [string, Partial<MachineView>, 'silent' | 'identity' | null, string | null][])(
     'the lock kept here is over, and the machine %s',
     async (_, m, stop, stopped) => {
       const lock = fakeLock({ kept: 'known', machines: new Map([['m_1', view(null, m)]]) });
       lock.answer('taken', async () => {
-        if (stop !== null) throw stop;
+        if (stop !== null) throw new LockStop(stop);
       });
       const api = fakeApi([accepted]);
       const { d } = await confirmDialog(api, lock);
       give(d);
-      if (stopped) await within(d).findByRole('alert');
+      if (stopped !== null) expect(await within(d).findByText(stopped)).toBeTruthy();
       else await screen.findByTestId('access-given');
-      expect(api.confirmShare).toHaveBeenCalledTimes(stopped ? 0 : 1);
+      expect(api.confirmShare).toHaveBeenCalledTimes(stopped === null ? 1 : 0);
       expect(proven).not.toHaveBeenCalled();
     },
   );

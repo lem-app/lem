@@ -30,7 +30,6 @@ export const TAKEN_MS = 30_000;
 // machine that has yet to sign for that is.
 export function underLock(v: LockView, machineId: string): boolean {
   if (v.kept === 'loading' || v.kept === 'unreadable') return true;
-  if (v.kept === 'none') return false;
   const m = v.machines.get(machineId);
   if (m?.off === true) return false;
   return v.state !== 'off' || m?.behind === true || m?.other === true;

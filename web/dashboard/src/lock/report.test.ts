@@ -8,6 +8,13 @@ import { describe, expect, it } from 'vitest';
 import type { LockReport } from '@/api/types';
 import { joined, sharesIn } from './report';
 
+it('that was refused what it was handed says so in one part, and that counts for all of them', () => {
+  const said = { state: 'on', key: 'k', refused: 'gap', more: true } as LockReport;
+  const rest = { state: 'on', key: 'k' } as LockReport;
+  expect(joined(said, rest)).toMatchObject({ refused: 'gap' });
+  expect(joined(rest, said)).toMatchObject({ refused: 'gap' });
+});
+
 const vectors = JSON.parse(
   readFileSync(new URL('../../../../protocol/lock-messages-v1.json', import.meta.url), 'utf8'),
 ) as {
