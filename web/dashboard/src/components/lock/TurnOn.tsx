@@ -20,7 +20,7 @@ import {
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { LockStop, passkeys, STANDING_TEXT } from '@/lock/keeper';
-import { FAILED, OUTCOME_TEXT, useAttempt } from './attempt';
+import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { passkeyName } from './passkey-name';
 import { lockRows, lockTitle, rowName, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
@@ -45,7 +45,8 @@ type Step =
   | { s: 'creating' }
   | { s: 'created'; again: () => void }
   | { s: 'using' }
-  | { s: 'not-on'; why: string; made: boolean }
+  // why: null where it threw, which useAttempt has the words for.
+  | { s: 'not-on'; why: string | null; made: boolean }
   | { s: 'over' };
 
 const NO_MACHINE = 'Add a machine first.';
@@ -57,7 +58,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const inv = useInventory();
   const view = useLock();
   const [step, setStep] = useState<Step>({ s: 'checking' });
-  const { run, stop } = useAttempt();
+  const { failed, run, stop } = useAttempt();
   const listed = inv.machines;
   const list = useRef(listed);
   list.current = listed;
@@ -80,7 +81,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         const quiet = machines.filter((m) => lock.view.machines.get(m.machine_id)?.reached !== true);
         show({ s: 'ready', machines, silent: new Set(quiet.map((m) => m.machine_id)) });
       },
-      () => show({ s: 'stopped', why: SILENT }),
+      (e: unknown) => show({ s: 'stopped', why: e instanceof LockStop ? e.message : SILENT }),
     );
     return () => {
       live = false;
@@ -99,7 +100,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     ).then((out) => {
       if (out === 'done') return setStep({ s: 'over' });
       if (out === 'locked') return setStep({ s: 'locked' });
-      setStep({ s: 'not-on', why: out === null ? FAILED : OUTCOME_TEXT[out], made: made.current });
+      setStep({ s: 'not-on', why: out === null ? null : OUTCOME_TEXT[out], made: made.current });
     });
   };
 
@@ -129,7 +130,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
             : 'A machine that is not locked still opens for any browser signed in to your account.',
         ];
       case 'not-on':
-        return ['Lock is not on', step.why];
+        return ['Lock is not on', step.why ?? failed ?? FAILED];
       case 'created':
       case 'using':
         return ['Passkey created', 'Use it once to turn Lock on. Nothing is locked yet.'];
@@ -173,7 +174,9 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         {step.s === 'creating' && <Busy>Waiting for your passkey…</Busy>}
         {step.s === 'using' && <Busy>Turning on Lock…</Busy>}
         {step.s === 'stopped' && <Alert variant="warning">{step.why}</Alert>}
-        {ready !== null && <Machines machines={ready.machines} silent={ready.silent} />}
+        {ready !== null && (
+          <Machines machines={ready.machines} silent={ready.silent} again={view.mayRetire} />
+        )}
         {step.s === 'not-on' && step.made && (
           <p className="text-sm">
             The passkey <Text wrap value={name.current} className="font-medium" /> was made. If you stop here,
@@ -258,7 +261,17 @@ function Busy({ children }: { children: string }) {
 
 // This browser takes the keys of these machines for true from here on, on the control plane's word if
 // it never met them: the one look at the list is the person's.
-function Machines({ machines, silent }: { machines: MachineSummary[]; silent: ReadonlySet<string> }) {
+function Machines({
+  machines,
+  silent,
+  again,
+}: {
+  machines: MachineSummary[];
+  silent: ReadonlySet<string>;
+  // In the place of a lock that is lost: one that does not answer may still have it, and then opens for
+  // nobody until it is unlocked there.
+  again: boolean;
+}) {
   return (
     <section className="flex flex-col gap-2" aria-label="Machines to lock">
       <p className="text-sm font-medium">Check that these machines are yours</p>
@@ -270,7 +283,9 @@ function Machines({ machines, silent }: { machines: MachineSummary[]; silent: Re
           >
             <Text wrap value={rowName(m)} className="min-w-0 font-medium" />
             {silent.has(m.machine_id) && (
-              <span className="text-xs text-muted-foreground">No answer: nothing changes there</span>
+              <span className="text-xs text-muted-foreground">
+                {again ? 'No answer: may still have the old lock' : 'No answer: nothing changes there'}
+              </span>
             )}
           </li>
         ))}
@@ -288,7 +303,7 @@ function Row({ row }: { row: LockRow }) {
     setFailed(null);
     lock
       .lockMachine(row.id)
-      .catch((e: unknown) => setFailed(e instanceof LockStop ? e.message : FAILED))
+      .catch((e: unknown) => setFailed(failure(e)))
       .finally(() => setBusy(false));
   };
   return (

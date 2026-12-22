@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { HomePage } from '@/components/pages/HomePage';
-import { LockStop, OFF, type Outcome } from '@/lock/keeper';
+import { LockStop, OFF, STOP_TEXT, type Outcome } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import {
   ALPHA,
@@ -207,6 +207,31 @@ describe('Turning Lock on', () => {
     expect(again).not.toHaveBeenCalled();
   });
 
+  it("says what stopped it in Lock's own words, whether before the passkey or after", async () => {
+    const lock = answered();
+    lock.answer('look', async () => {
+      throw new LockStop('storage');
+    });
+    await open(lock);
+    expect(dialog().textContent).toContain(STOP_TEXT.storage);
+    lock.answer('look', async () => 'none');
+    lock.answer('turnOn', async () => {
+      throw new LockStop('account');
+    });
+    await act(async () => fireEvent.click(button('Try again')));
+    await press('Create passkey');
+    expect(screen.getByRole('dialog', { name: 'Lock is not on' }).textContent).toContain(STOP_TEXT.account);
+  });
+
+  it('in the place of a lost lock, names a machine that may still have it', async () => {
+    const lock = answered();
+    lock.show({ mayRetire: true, ...known({ m_a: at('unlocked'), m_b: at('locked', false) }) });
+    await open(lock);
+    expect(screen.getByRole('region', { name: 'Machines to lock' }).textContent).toContain(
+      'betaNo answer: may still have the old lock',
+    );
+  });
+
   it('says on only of what each machine signed, and tries a machine again', async () => {
     const lock = answered();
     await open(lock);
@@ -288,6 +313,15 @@ describe('Turning Lock off', () => {
     await press('Turn off Lock');
     expect(screen.getByRole('alert').textContent).toBe('No passkey was used. Nothing was turned off.');
     expect(screen.getByRole('dialog', { name: 'Turn off Lock?' })).toBeTruthy();
+  });
+
+  it('says so when another Change took its place, and asks anew', async () => {
+    const lock = on();
+    await open(lock);
+    await press('Turn off Lock');
+    act(() => lock.show({ lost: 'off' }));
+    expect(screen.getByRole('dialog', { name: 'Turn off Lock?' })).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Nothing was turned off.');
   });
 
   it('unlocks this browser first where its pass is over', async () => {

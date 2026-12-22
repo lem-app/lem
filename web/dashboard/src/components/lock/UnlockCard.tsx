@@ -11,7 +11,7 @@ import { useArming } from '@/lib/arming';
 import { plain } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { passkeys } from '@/lock/keeper';
-import { FAILED, useAttempt } from './attempt';
+import { failure, useAttempt } from './attempt';
 
 function Frame({
   title,
@@ -132,7 +132,7 @@ export function AccountCard({ className }: { className?: string }) {
     setFailed(null);
     lock
       .accept()
-      .catch(() => setFailed(FAILED))
+      .catch((e: unknown) => setFailed(failure(e)))
       .finally(() => setBusy(false));
   };
   return (

@@ -107,16 +107,24 @@ describe('A pane that Lock kept from connecting', () => {
     expect(screen.getByTestId('account-card')).toBeTruthy();
   });
 
-  it.each(['key', 'behind', 'fork', 'clock', 'unreadable', 'unwritable', 'silent', 'refused'] as const)(
-    "%s: Lock's fixed words, no card",
-    async (why) => {
-      const { tabs } = await setup('open');
-      stop(tabs[0], why);
-      expect(screen.getByText(STOP_TEXT[why])).toBeTruthy();
-      expect(screen.queryByText('raw')).toBeNull();
-      expect(screen.queryByTestId('unlock-card')).toBeNull();
-    },
-  );
+  it.each([
+    'key',
+    'behind',
+    'fork',
+    'clock',
+    'unreadable',
+    'unwritable',
+    'silent',
+    'refused',
+    'ended',
+    'storage',
+  ] as const)("%s: Lock's fixed words, no card", async (why) => {
+    const { tabs } = await setup('open');
+    stop(tabs[0], why);
+    expect(screen.getByText(STOP_TEXT[why])).toBeTruthy();
+    expect(screen.queryByText('raw')).toBeNull();
+    expect(screen.queryByTestId('unlock-card')).toBeNull();
+  });
 });
 
 it("a guest's pane never has the card, whatever stop it is given", async () => {

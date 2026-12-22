@@ -18,7 +18,7 @@ import {
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { passkeys } from '@/lock/keeper';
-import { useAttempt } from './attempt';
+import { OUTCOME_TEXT, useAttempt } from './attempt';
 import { isOff, lockRows, offTitle } from './standing';
 import { UnlockCard } from './UnlockCard';
 
@@ -40,7 +40,11 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
   const [unlockFirst, setUnlockFirst] = useState(false);
   const { armed, guard, say } = useArming('', busy);
 
+  // Signed, and then another Change took its place: nothing of it happened.
+  const lost = signed && view.lost === 'off';
+
   const off = () => {
+    setSigned(false);
     const listed = inv.machines.state === 'ok' ? inv.machines.value : [];
     const active = listed.filter((m) => m.status === 'active');
     void run((signal) => lock.change({ off: true }, passkeys(signal), active)).then((out) => {
@@ -51,7 +55,7 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      {signed || view.pending === 'off' ? (
+      {(signed && !lost) || view.pending === 'off' ? (
         <Over close={close} />
       ) : unlockFirst && view.state !== 'open' ? (
         <>
@@ -78,9 +82,9 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
                 Turning off Lock…
               </p>
             )}
-            {failed !== null && (
+            {(failed !== null || lost) && (
               <p role="alert" className="text-sm text-red-700">
-                {failed} Nothing was turned off.
+                {failed ?? OUTCOME_TEXT.lost} Nothing was turned off.
               </p>
             )}
           </DialogBody>
