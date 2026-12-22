@@ -141,6 +141,20 @@ describe('Open in its own tab, in the pane’s bar, and in its menu on a phone',
     expect(moreItems(), 'said twice').not.toContain('Open in its own tab');
   });
 
+  it('the button takes no press within the settle of a menu that lay over it', async () => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    head(tab(TRM), true);
+    const item = await ownTabButton();
+    moreItems();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(menusSettled()).toBe(false);
+    fireEvent.click(item);
+    await waitFor(() => expect(menusSettled()).toBe(true));
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(item);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it('a guest’s app: the item, and none of the owner’s', async () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     head(tab(APP, true), true);

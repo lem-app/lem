@@ -24,7 +24,7 @@ import type { Tab } from '@/runtime/workspace';
 // agent that waits for the owner of a terminal shared with the user.
 export type AgentShown = AgentBar['state'] | 'done' | 'owner';
 
-export function agentShown(
+export function shownState(
   state: AgentBar['state'],
   signal: ProgramState | null,
   guest: boolean,

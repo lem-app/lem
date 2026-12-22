@@ -147,6 +147,8 @@ export function TestPaneHeader({
   on = true,
   onEnter = () => {},
   onPress = () => {},
+  zoom = () => {},
+  close = () => {},
 }: {
   tab: Tab | null;
   beside?: BesideAction | null;
@@ -155,13 +157,15 @@ export function TestPaneHeader({
   on?: boolean;
   onEnter?: () => void;
   onPress?: ComponentProps<typeof PaneHeader>['onPress'];
+  zoom?: () => void;
+  close?: () => void;
 }) {
   const a: PaneActions = {
     canSplit: () => true,
     split: () => {},
     zoomed: false,
-    zoom: () => {},
-    close: () => {},
+    zoom,
+    close,
     even: null,
     nudge: {},
     moveTo: [],

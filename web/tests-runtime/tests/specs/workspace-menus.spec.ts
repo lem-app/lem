@@ -30,7 +30,10 @@ import {
   choosePane,
   phoneMore,
   nameOn,
+  hostLog,
+  setGlobalHooks,
 } from '../lib/rt.ts';
+import { STORY, agent, terminal } from '../lib/agent.ts';
 
 const SETTLE_MS = 300;
 
@@ -674,5 +677,69 @@ test.describe('controls under a menu take no press within its settle', () => {
     await head(page, RES.termA).getByRole('button', { name: 'Zoom' }).click();
     await expect(zoomed).toBeVisible();
     await expect(heads).toHaveCount(1);
+  });
+
+  test('Open in its own tab takes no press within the settle of the menu under the name', async ({ page, context }) => {
+    await setGlobalHooks(['own-tab', 'lem-shell']);
+    try {
+      await holdable(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await signIn(page, 'u1', '/workspaces');
+      await open(page, RES.termA);
+      const out = head(page, RES.termA).getByRole('button', { name: 'Open in its own tab' });
+      const b = await boxOf(out);
+      const pages = context.pages().length;
+      await paneMenu(page, RES.termA);
+      await held(page, async () => {
+        await page.keyboard.press('Escape');
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+        // wait-ok: that nothing happens has no event; the menu's clock is held meanwhile
+        await page.waitForTimeout(400);
+        expect(context.pages(), "a press within a menu's settle opened a tab").toHaveLength(pages);
+      });
+      await menusSettled(page);
+      const opened = context.waitForEvent('page');
+      await out.click();
+      await (await opened).close();
+    } finally {
+      await setGlobalHooks([]);
+    }
+  });
+
+  test('the control for the two views takes no press within a menu’s settle, and the program gets no key after it', async ({ page }) => {
+    await agent.on();
+    try {
+      await agent.session();
+      await agent.say(...STORY);
+      await holdable(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await terminal(page);
+      const view = (name: string) =>
+        head(page, RES.termA).getByRole('group', { name: 'View' }).getByRole('button', { name, exact: true });
+      const typed = async (t0: number) =>
+        (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l['data'])).join('');
+      await view('Agent').click();
+      await expect(view('Agent')).toHaveAttribute('aria-pressed', 'true');
+      const b = await boxOf(view('Terminal'));
+      const t0 = Date.now();
+      await paneMenu(page, RES.termA);
+      await held(page, async () => {
+        await page.keyboard.press('Escape');
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+        // wait-ok: that nothing happens has no event; the menu's clock is held meanwhile
+        await page.waitForTimeout(400);
+        await expect(view('Terminal'), "a press within a menu's settle changed the view").toHaveAttribute('aria-pressed', 'false');
+        expect(await keysInFrame(page), "a press within a menu's settle gave a frame the keys").toBe(false);
+        await page.keyboard.type('zz');
+      });
+      await menusSettled(page);
+      // The same press after it is the user's. What it types stands alone: nothing came before it.
+      await view('Terminal').click();
+      await expect(view('Terminal')).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.type('k');
+      await expect.poll(() => typed(t0)).toBe('k');
+    } finally {
+      await agent.off();
+    }
   });
 });

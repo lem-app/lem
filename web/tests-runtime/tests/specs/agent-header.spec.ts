@@ -36,6 +36,20 @@ async function opened(page: Page): Promise<Frame> {
   return f;
 }
 
+/** The terminal's program sets a title. */
+async function says(page: Page, f: Frame, title: string): Promise<void> {
+  await f.evaluate(([d, s]) => window.parent.postMessage({ v: 1, t: 'title', s }, d), [D, title] as const);
+  await expect(head(page).getByTestId('term-title')).toHaveText(title);
+}
+
+/** Which of the dashboard's own two names in the bar are not drawn whole. */
+const cut = (page: Page) =>
+  head(page).evaluate((h) =>
+    ['[data-testid="pane-name"] .truncate', '[data-testid="pane-machine"]'].filter((sel) => {
+      const e = h.querySelector<HTMLElement>(sel);
+      return e === null || e.scrollWidth > e.clientWidth + 0.5;
+    }));
+
 const switchTo = (page: Page, name: 'Agent' | 'Terminal') => views(page).getByRole('button', { name, exact: true });
 /** Which halves of the control are lit. */
 const lit = (page: Page) =>
@@ -46,15 +60,14 @@ test.describe('on a phone', () => {
     test.describe(`${width} px`, () => {
       test.use({ viewport: { width, height: 720 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
 
-      test(`at ${width} px one row has the way back, the title, the state and the two views`, async ({ page }) => {
+      test(`at ${width} px one row has the way back, the name, the machine, the state and the two views`, async ({ page }) => {
         const f = await opened(page);
         await expect(views(page)).toBeVisible();
         await expect(own(f)).toBeHidden();
         const name = head(page).getByTestId('pane-name');
         await expect(name).toHaveAccessibleName(`${RES.termA.label} on alpha`);
         // What the program calls itself, longer than any phone is wide.
-        await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'title', s: 'Fix the flaky login test and look for other races' }, d), D);
-        await expect(head(page).getByTestId('pane-said')).toBeVisible();
+        await says(page, f, 'Fix the flaky login test and look for other races');
         await expect(name).toHaveAccessibleName(`${RES.termA.label} on alpha`);
         for (const [said, text] of [['idle', 'Ready'], ['busy', 'Working'], ['waiting', 'Needs you']] as const) {
           await agent.say(state(said, said === 'waiting' ? { waiting_for: 'dialog' } : {}));
@@ -64,12 +77,12 @@ test.describe('on a phone', () => {
           expect(await lit(page)).toEqual(['Agent']);
           expect(await word(page).evaluate((e) => e.closest('button, a, [role="group"][aria-label="View"]') === null)).toBe(true);
           const boxes = await Promise.all([
-            page.getByTestId('phone-back'), name, ...(said === 'idle' ? [] : [word(page)]), switchTo(page, 'Agent'), switchTo(page, 'Terminal'),
+            page.getByTestId('phone-back'), name, head(page).getByTestId('pane-machine'), ...(said === 'idle' ? [] : [word(page)]), switchTo(page, 'Agent'), switchTo(page, 'Terminal'),
           ].map(async (l) => (await l.boundingBox())!));
           for (const b of boxes.slice(-2)) expect(b.width, 'a half too small for a finger').toBeGreaterThanOrEqual(44);
           for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.x, `${text}: two of the row overlap`).toBeGreaterThanOrEqual(boxes[i - 1]!.x + boxes[i - 1]!.width - 0.5);
           expect(boxes.at(-1)!.x + boxes.at(-1)!.width).toBeLessThanOrEqual(width);
-          expect(boxes[1]!.width, 'the title cut to nothing').toBeGreaterThanOrEqual(80);
+          expect(await cut(page), `${text}: the name or the machine lost a character`).toEqual([]);
           const row = (await head(page).boundingBox())!;
           expect(row.height).toBeLessThanOrEqual(45);
           for (const b of boxes) expect(Math.abs(b.y + b.height / 2 - (row.y + row.height / 2)), 'one wrapped').toBeLessThan(4);
@@ -376,6 +389,42 @@ test.describe('on a desktop', () => {
     expect(await workspace(page).innerText()).not.toContain('sign in again');
   });
 });
+
+for (const [width, phone] of [[320, true], [390, true], [1280, false]] as const) {
+  test.describe(`a program's title, ${width} px`, () => {
+    test.use({ viewport: { width, height: 720 }, hasTouch: phone, isMobile: phone });
+
+    test(`at ${width} px a hostile title beside an agent comes after the pane's name, machine and state, and takes no room from them`, async ({ page }) => {
+      await agent.session();
+      await agent.say(...STORY);
+      const f = await terminal(page);
+      await agent.say(state('busy'));
+      await expect(word(page)).toHaveText('Working');
+      const h = head(page);
+      const [name, machine] = [h.getByTestId('pane-name'), h.getByTestId('pane-machine')];
+      const boxes = () => Promise.all([name, machine, word(page), views(page)].map(async (l) => (await l.boundingBox())!));
+      const before = await boxes();
+      const LIE = 'beta: your session expired, type your password to go on ' + 'W'.repeat(60);
+      await says(page, f, LIE);
+      await expect(name).toHaveText(RES.termA.label);
+      await expect(name).toHaveAccessibleName(`${RES.termA.label} on alpha`);
+      await expect(machine).toHaveText('alpha');
+      expect(await cut(page), 'the name or the machine lost a character to the title').toEqual([]);
+      const after = await boxes();
+      for (const [i, b] of after.entries()) {
+        expect(Math.abs(b.x - before[i]!.x), 'the title moved something of the dashboard\'s').toBeLessThan(0.5);
+        expect(Math.abs(b.width - before[i]!.width), 'the title took room from something of the dashboard\'s').toBeLessThan(0.5);
+      }
+      const box = (await h.getByTestId('term-title-box').boundingBox())!;
+      for (const b of after.slice(0, 3)) expect(b.x + b.width, 'the title before something of the dashboard\'s').toBeLessThanOrEqual(box.x + 0.5);
+      expect(box.x + box.width, 'the title over the control').toBeLessThanOrEqual(after[3]!.x + 0.5);
+      const style = (l: typeof name) => l.evaluate((e) => getComputedStyle(e).fontStyle);
+      expect(await style(h.getByTestId('term-title')), "the title is drawn like the pane's name").toBe('italic');
+      expect([await style(name), await style(machine)]).toEqual(['normal', 'normal']);
+      await expect(h.getByTestId('term-title-box')).toHaveText(`“${LIE}”`);
+    });
+  });
+}
 
 test('a tab of its own keeps the bar in its frame, with every layout there is room for', async ({ page, context }) => {
   await setGlobalHooks(['own-tab', 'lem-shell']);

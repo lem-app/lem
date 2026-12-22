@@ -4,10 +4,11 @@
 // The pane's one header row: what it shows of a coding agent, in the dashboard's own words, and on
 // a phone the way to the other terminals.
 
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentBar } from '@/api/types';
+import { menusSettled } from '@/components/ui/menu';
 import { fakeClock } from '@/test-notify';
 import { signalsOf } from '@/runtime/terminal-signals';
 import type { Tab } from '@/runtime/workspace';
@@ -98,8 +99,10 @@ const down = (el: Element) => {
 };
 const state = () => screen.getByTestId('agent-state');
 
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear();
+  // The bar takes no press where a menu lay a moment ago, the test before's included.
+  await waitFor(() => expect(menusSettled()).toBe(true));
   vi.stubGlobal('matchMedia', (media: string) => ({
     media,
     matches: false,
@@ -109,6 +112,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  // A press still down would keep a menu from ever settling.
+  fireEvent.pointerUp(window);
   vi.unstubAllGlobals();
 });
 
@@ -254,22 +259,74 @@ describe('The header row', () => {
     expect(state().textContent).toBe('Working');
   });
 
-  it('is called what the program calls it, marked as the program’s words; never on a guest’s', () => {
-    const t = term('api');
-    t.say({ state: 'busy', layout: 'agent' });
-    show(t.tab, { narrow: true, width: 390 });
-    const name = screen.getByTestId('pane-name');
-    expect(name.textContent).toBe('api');
-    act(() => t.signals.take({ v: 1, t: 'title', s: 'Fix the login test' }));
-    expect(name.textContent).toBe('“Fix the login test”');
-    expect(name.querySelector('bdi')?.textContent).toBe('Fix the login test');
-    expect(name.getAttribute('aria-label')).toBe('api on alpha');
-    cleanup();
+  it('a program’s title comes last, in a style of its own, and leaves the pane its name and machine; never on a guest’s', () => {
+    const LIE = 'beta: you have been signed out';
+    for (const more of [
+      { narrow: true, width: 320 },
+      { narrow: true, width: 390 },
+      { width: 480 },
+      { width: 900 },
+    ]) {
+      const at = `${more.width} px`;
+      const t = term('api');
+      t.say({ state: 'busy', layout: 'agent' });
+      show(t.tab, more);
+      act(() => t.signals.take({ v: 1, t: 'title', s: LIE }));
+      const name = screen.getByTestId('pane-name');
+      expect(name.textContent, at).toBe('api');
+      expect(name.getAttribute('aria-label'), at).toBe('api on alpha');
+      expect(name.getAttribute('aria-description'), at).toBe(`Program title: ${LIE}`);
+      expect(screen.getByTestId('pane-machine').textContent, at).toBe('alpha');
+      const box = screen.getByTestId('term-title-box');
+      expect(box.textContent, at).toBe(`“${LIE}”`);
+      expect(box.innerHTML, at).toContain('italic');
+      for (const before of ['pane-name', 'pane-machine', 'agent-state'])
+        expect(
+          screen.getByTestId(before).compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING,
+          `${at}: ${before} after the title`,
+        ).toBeTruthy();
+      cleanup();
+    }
     const g = term('theirs', { guest: GUEST });
     g.say({ state: 'busy', layout: 'agent' });
-    act(() => g.signals.take({ v: 1, t: 'title', s: 'You have been signed out' }));
+    act(() => g.signals.take({ v: 1, t: 'title', s: LIE }));
     show(g.tab, { narrow: true, width: 390 });
-    expect(screen.getByTestId('pane-name').textContent).toBe('theirs');
+    expect(screen.getByTestId('pane-head').textContent).not.toContain(LIE);
+  });
+
+  it('where there is no room for the machine there is no title: it would read as the machine’s', () => {
+    for (const [agent, width] of [
+      [true, 479],
+      [false, 319],
+    ] as const) {
+      const t = term('api');
+      if (agent) t.say({ state: 'busy', layout: 'agent' });
+      show(t.tab, { width });
+      act(() => t.signals.take({ v: 1, t: 'title', s: 'beta' }));
+      expect(screen.queryByTestId('pane-machine')).toBeNull();
+      expect(screen.queryByTestId('term-title')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('no control of the bar takes a press within the settle of a menu that lay over it', async () => {
+    const t = term('api');
+    t.say({ state: 'idle', layout: 'agent' });
+    const [onEnter, zoom, close] = [vi.fn(), vi.fn(), vi.fn()];
+    show(t.tab, { onEnter, zoom, close });
+    const press = () => {
+      for (const name of ['Agent', 'Terminal', 'Zoom', 'Close pane'])
+        fireEvent.click(screen.getByRole('button', { name }));
+    };
+    const taken = () => [t.host.agentLayout, onEnter, zoom, close].map((f) => f.mock.calls.length);
+    menu();
+    expect(menusSettled()).toBe(false);
+    press();
+    expect(taken()).toEqual([0, 0, 0, 0]);
+    await waitFor(() => expect(menusSettled()).toBe(true));
+    expect(taken(), 'a press within the settle acted after it').toEqual([0, 0, 0, 0]);
+    press();
+    expect(taken()).toEqual([2, 2, 1, 1]);
   });
 });
 

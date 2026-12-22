@@ -551,14 +551,10 @@ export function Tiling({
         if (tab !== null && canSplitTo(side)) workspace.splitPane(tab.id, side);
       },
       zoomed: tiles.zoom === key,
-      // No press within a menu's settle: a double click's second on an item lying over this header
-      // (no layout action is bound to a double click).
       zoom:
         tab === null || (!multi && tiles.zoom === null)
           ? null
-          : () => {
-              if (menusSettled()) workspace.zoom(tiles.zoom === key ? null : key);
-            },
+          : () => workspace.zoom(tiles.zoom === key ? null : key),
       close: () => void workspace.closeLeaf(key),
       even: !narrow && parentOf(model, key) !== null ? () => void workspace.evenSizes(key) : null,
       nudge,

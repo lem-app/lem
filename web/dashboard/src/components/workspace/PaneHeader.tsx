@@ -49,7 +49,7 @@ import {
   AGENT_VIEW,
   AGENT_WORD,
   VIEW_KEY,
-  agentShown,
+  shownState,
   inView,
   showLayout,
   useAgentBar,
@@ -161,7 +161,6 @@ function NameMenu({
   items: (MenuItem | Submenu)[];
   opener: RefObject<(() => void) | null>;
 }) {
-  const said = title !== '';
   const full = tab === null ? name : `${tab.label} on ${tab.machineAlias}`;
   return (
     <MenuButton
@@ -178,22 +177,12 @@ function NameMenu({
       )}
       aria-label={full}
       aria-description={titleDescription(title)}
-      title={said ? full : undefined}
       data-testid="pane-name"
       data-tab-select={tab?.id}
     >
       {tab?.guest !== undefined && <UsersThreeIcon className="text-muted-foreground" aria-hidden="true" />}
       <span className={cn('flex min-w-0 shrink', on && !dim && 'font-semibold')}>
-        {said ? (
-          // The program's words keep the marks that set them apart from the dashboard's.
-          <span className="flex min-w-0 shrink" data-testid="pane-said">
-            <span aria-hidden="true">“</span>
-            <bdi className="min-w-0 truncate">{title}</bdi>
-            <span aria-hidden="true">”</span>
-          </span>
-        ) : (
-          <span className="truncate">{name}</span>
-        )}
+        <span className="truncate">{name}</span>
       </span>
       {on && <CaretDownIcon className="text-muted-foreground" aria-hidden="true" />}
     </MenuButton>
@@ -268,7 +257,10 @@ function ViewSwitch({
             // The keys stay in the frame that has them, as a press on its own bar would leave them.
             onMouseDown={(e) => e.preventDefault()}
             // The lit one too: it leads back from the terminal shown while the agent asks there.
-            onClick={() => showLayout(host, view, onKeys)}
+            // Not the second press of a double click on a menu that lay here: it would give keys.
+            onClick={() => {
+              if (menusSettled()) showLayout(host, view, onKeys);
+            }}
             data-view={view}
           >
             <I aria-hidden="true" />
@@ -332,7 +324,10 @@ function BarButton({
       className={cn(word ? 'h-6 px-1.5' : 'size-6 p-0', className)}
       aria-label={label}
       title={hint === undefined ? label : `${label} (${hint})`}
-      onClick={run}
+      // Not the second press of a double click on a menu that lay here.
+      onClick={() => {
+        if (menusSettled()) run();
+      }}
     >
       <I aria-hidden="true" />
       {word && label}
@@ -343,17 +338,7 @@ function BarButton({
 function PopOut({ tab }: { tab: Tab }) {
   const { ownTab } = useOwnTab(tab);
   if (ownTab === null) return null;
-  return (
-    <BarButton
-      label={ownTab.name}
-      icon={ownTab.icon}
-      word={ownTab.back}
-      // Not the second press of a double click on a menu that lay here.
-      run={() => {
-        if (menusSettled()) ownTab.run();
-      }}
-    />
-  );
+  return <BarButton label={ownTab.name} icon={ownTab.icon} word={ownTab.back} run={ownTab.run} />;
 }
 
 function moveItems(a: PaneActions, phone: boolean): MenuItem[] {
@@ -491,13 +476,13 @@ function TabWords({
   const conn = useConn(tab);
   const sig = useShownSignals(tab, conn);
   const ok = fine(conn);
-  // An agent's session is known by what its program calls it, once it has said.
-  const title = agent === null ? '' : sig.title;
+  // Without it a program's title would stand where a machine's name does, so neither is drawn.
+  const machine = phone || width >= (agent !== null && on ? 480 : 320);
   const Name = phone ? PhoneName : DeskName;
   return (
     <>
-      <Name {...name} title={title} />
-      {!phone && width >= (agent !== null && on ? 480 : 320) && (
+      <Name {...name} title={sig.title} />
+      {machine && (
         <span
           aria-hidden="true"
           className={cn('min-w-0 shrink-[4] truncate text-muted-foreground', compact && 'text-[11px]')}
@@ -508,14 +493,14 @@ function TabWords({
       )}
       {agent !== null && ok && (
         <AgentState
-          state={agentShown(agent.state, sig.state, tab.guest !== undefined)}
+          state={shownState(agent.state, sig.state, tab.guest !== undefined)}
           words={width >= 360}
         />
       )}
       {!ok && <ConnChip tab={tab} small={phone || compact || width < 420} phone={phone} />}
       {/* Beside the agent's own state the program's would say it twice. */}
       <TabMarks signals={agent !== null ? { ...sig, state: null } : sig} calm />
-      {agent === null && <TabTitle title={sig.title} className={cn(compact && 'text-[11px]')} />}
+      {machine && <TabTitle title={sig.title} className={cn(compact && 'text-[11px]')} />}
     </>
   );
 }
@@ -708,9 +693,7 @@ export function PaneHeader({
                   !on &&
                     'pointer-events-none opacity-0 group-hover/head:pointer-events-auto group-hover/head:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100',
                 )}
-                run={() => {
-                  if (menusSettled()) a.close();
-                }}
+                run={a.close}
               />
             )}
           </span>

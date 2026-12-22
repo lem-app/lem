@@ -318,7 +318,7 @@ export class FrameHost implements FrameHostLike {
     if (this.kind === 'app' && this.inited) this.post({ v: 1, t: 'go', ...page });
   }
 
-  // It moves no keys: the terminal has them only by a press in it.
+  // The message moves no keys; whoever asks gives them after it (workspace/agent-bar.ts showLayout).
   agentLayout(layout: AgentLayout): void {
     if (this.inited) this.post({ v: 1, t: 'agent_layout', layout });
   }
