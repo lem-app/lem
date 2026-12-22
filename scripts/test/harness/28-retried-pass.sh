@@ -230,7 +230,7 @@ lanes_wired() {
     # Every topology's runner, as it is collected: one that ended in its own
     # process, the rest in the teardown.
     sed -n '/^collect() {/,/^}$/p' scripts/runtime-e2e.sh >"$RQ/collect" &&
-    grep -qF 'docker cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?' "$RQ/collect" &&
+    grep -qF 'lem_ended 120 cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?' "$RQ/collect" &&
     grep -qF 'if [ "$2" = 0 ]; then lem_retried_record_ok "$copied" "$(results_of "$i")" "$STATE/$i.log" || : >"$STATE/failed"; fi' "$RQ/collect" &&
     sed -n '/^topology() {/,/^}$/p' scripts/runtime-e2e.sh | tail -n 2 | grep -qxF '  collect "$i" "$(cat "$STATE/$i.code")"' &&
     grep -qxF '  [ "$rc" != 0 ] || [ ! -e "$STATE/failed" ] || rc=1' scripts/runtime-e2e.sh &&

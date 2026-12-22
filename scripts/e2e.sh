@@ -155,11 +155,12 @@ start_reaper() { lem_reaper 'lem_teardown_project "$1"' "$E2E_PROJECT"; }
 cleanup() {
   local rc=$?
   set +e
-  trap '' INT TERM
+  trap '' INT TERM HUP
   say "collecting logs into $OUT"
   timeout 60 "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose.log" 2>&1
   timeout 60 "${COMPOSE[@]}" cp dns:/logs "$OUT/logs" >/dev/null 2>&1
   say "tearing down $E2E_PROJECT"
+  lem_clean_place
   lem_teardown_project "$E2E_PROJECT" || rc=1
   say "wall clock: $((SECONDS - started)) s"
   [ -n "${E2E_LANE:-}" ] || lem_checkout_footprint
@@ -428,7 +429,7 @@ elif [ -z "${E2E_IMAGES:-}" ]; then
 fi
 
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 start_reaper
 
 say "starting the topology"

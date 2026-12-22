@@ -286,16 +286,16 @@ create_network() {
 NETWORK_MADE=0
 FORMATTED=
 cleanup() {
+  trap '' INT TERM HUP
   [ -z "$FORMATTED" ] || rm -f "$FORMATTED"
   if [ "$NETWORK_MADE" = 1 ]; then
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-    docker network rm "$NETWORK" >/dev/null 2>&1 || true
+    lem_clean "$CONTAINER" -- "$NETWORK"
   fi
   lem_checkout_footprint
   [ -z "$CACHE_VOLUME" ] || echo "==> the inner loop's Go build cache: volume $CACHE_VOLUME; remove it with: docker volume rm $CACHE_VOLUME"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 sweep_networks
 # Here, not in create_network, which keeps what docker says to itself.
