@@ -42,6 +42,9 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
 
   // Signed, and then another Change took its place: nothing of it happened.
   const lost = signed && view.lost === 'off';
+  // From the moment it is signed, by this press or anywhere else, and not only once every machine was
+  // asked: one that took it is open to any signed-in browser already, and cancelling stops nothing.
+  const over = (signed && !lost) || view.pending === 'off' || view.kept === 'over';
 
   const off = () => {
     setSigned(false);
@@ -55,7 +58,7 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      {(signed && !lost) || view.pending === 'off' ? (
+      {over ? (
         <Over close={close} />
       ) : unlockFirst && view.state !== 'open' ? (
         <>
