@@ -37,6 +37,13 @@ jobs:
     env:
       IMAGE: ghcr.io/lem-app/lem-control
       SHA: ${{ github.sha }}
+      SIGNED_BY_THIS: >-
+        --certificate-identity https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com
+        --certificate-github-workflow-repository lem-app/lem
+        --certificate-github-workflow-ref refs/heads/main
+        --certificate-github-workflow-sha ${{ github.sha }}
+        --certificate-github-workflow-trigger push
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,18 +73,21 @@ jobs:
           docker logout
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
 
-      - name: Already published?
+      # An image without this job's signature is built anew, not signed as it
+      # is: whoever can write to the registry may have put it there.
+      - name: Already published and signed?
         id: exists
         run: |
           set -euo pipefail
-          if out="$(docker buildx imagetools inspect "$IMAGE:main-$SHA" 2>&1)"; then
-            echo "$IMAGE:main-$SHA exists: nothing to build, push or sign"
-            echo "skip=true" >>"$GITHUB_OUTPUT"
-          elif grep -qi 'not found' <<<"$out"; then
+          if ! manifest="$(docker buildx imagetools inspect "$IMAGE:main-$SHA" --format '{{json .Manifest}}' 2>"$RUNNER_TEMP/inspect.err")"; then
+            grep -qi 'not found' "$RUNNER_TEMP/inspect.err" || { cat "$RUNNER_TEMP/inspect.err" >&2; exit 1; }
             echo "skip=false" >>"$GITHUB_OUTPUT"
+          elif "$COSIGN" verify $SIGNED_BY_THIS "$IMAGE@$(jq -r .digest <<<"$manifest")" >/dev/null; then
+            echo "$IMAGE:main-$SHA exists and is signed: nothing to build, push or sign"
+            echo "skip=true" >>"$GITHUB_OUTPUT"
           else
-            echo "$out" >&2
-            exit 1
+            echo "$IMAGE:main-$SHA exists without this job's signature: building, pushing and signing it again"
+            echo "skip=false" >>"$GITHUB_OUTPUT"
           fi
 
       - name: Build (deploy/bin/lem-build-image)
@@ -118,14 +128,7 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
-          "$COSIGN" verify \
-            --certificate-identity "https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-github-workflow-repository lem-app/lem \
-            --certificate-github-workflow-ref refs/heads/main \
-            --certificate-github-workflow-sha "$SHA" \
-            --certificate-github-workflow-trigger push \
-            "$IMAGE@$DIGEST" >/dev/null
+          "$COSIGN" verify $SIGNED_BY_THIS "$IMAGE@$DIGEST" >/dev/null
           {
             echo "### Development image of main (not a release)"
             echo
