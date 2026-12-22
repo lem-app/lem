@@ -9,6 +9,8 @@
 // and keeps this one element for as long as the terminal is open: the draft lives in it and
 // nowhere else, so another layout moves the element and never makes a second.
 
+import { LAST_PATH, unquote } from './paths.js';
+
 // One action is one line of at most 256 KiB to the engine, its id and quoting included.
 const MAX_ACTION = 256 * 1024 - 512;
 const MAX_LISTED = 200;
@@ -39,10 +41,6 @@ const WHY = Object.freeze({
 
 const UNKNOWN = 'May not have been sent';
 
-// A path as the session's plugin writes it after a message's words, one word as a shell reads it:
-// as it is, or in single quotes, with a quote, a backslash or a ! outside them behind a backslash.
-const LAST_PATH = /(?:^|\s)([A-Za-z0-9_@%+=:,./-]+|'(?:[^'\\!]|'\\['\\!]')*')$/;
-const unquote = (w) => (w.startsWith("'") ? w.slice(1, -1).replace(/'\\(.)'/g, '$1') : w);
 // The most a run of them can be: MAX_FILES paths of 4 KiB, each written at most four times as long.
 const PATHS_TAIL = 16 * (4 * 4096 + 3);
 

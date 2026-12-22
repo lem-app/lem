@@ -70,6 +70,9 @@ for (const w of WIDTHS) {
         await press(f, 'Review');
         await expect(panel(f).locator('.lem-agent-panel-file')).toHaveCount(3);
         await shot('edits');
+        await paneItem(page, RES.termA, 'Files');
+        await expect(panel(f).getByRole('heading')).toContainText('Edited in this session');
+        await shot('session');
         await press(f, 'Close files');
         await press(f, 'tests/login.spec.ts');
         await expect(panel(f).getByRole('heading')).toHaveText('tests/login.spec.ts');
@@ -79,7 +82,7 @@ for (const w of WIDTHS) {
         await shot('comment');
         await line('await done;');
         await shot('lines');
-        await press(f, 'Back to Edited by Claude');
+        await press(f, 'Back to Edited in this reply');
         await shot('back');
         await agent.say(tool('b2', 'Bash', { command: 'npm run migrate -- --env staging' }),
           { kind: 'approval', id: 'p', at: 1, tool: 'b2', name: 'Bash', input: { command: 'npm run migrate -- --env staging' }, reason: '', state: 'open', choices: ['allow', 'deny'] }, state('waiting', { waiting_for: 'permission' }));

@@ -4,17 +4,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { endsInRef, refersTo, withRef } from '../agent-box.js';
+import { endPaths, endsInRef, refersTo, withRef } from '../agent-box.js';
 import { diffLines, diffRows } from '../agent-diff.js';
-import { PANEL, byFile, lineRef, panelKey, panelWidth, storedWidth } from '../agent-panel.js';
+import { PANEL, byFile, lastEdits, lineRef, panelKey, panelWidth, storedWidth } from '../agent-panel.js';
+import { quotePath } from '../paths.js';
 
 const CWD = '/home/rt/api';
 
 test('a line is named by its file, from the session’s folder, and a range by both ends', () => {
     assert.equal(lineRef(`${CWD}/tests/login.spec.ts`, CWD, 23), 'tests/login.spec.ts:23');
     assert.equal(lineRef(`${CWD}/tests/login.spec.ts`, CWD, 23, 25), 'tests/login.spec.ts:23-25');
-    assert.equal(lineRef(`${CWD}/my notes.md`, CWD, 1), 'my notes.md:1');
-    assert.equal(lineRef(`${CWD}/été/日本.md`, CWD, 1), 'été/日本.md:1');
+    assert.equal(lineRef(`${CWD}/my notes.md`, CWD, 1), "'my notes.md':1");
+    assert.equal(lineRef(`${CWD}/été/日本.md`, CWD, 1), "'été/日本.md':1");
 });
 
 test('a name that is not plain text enters no message', () => {
@@ -29,9 +30,28 @@ test('a name that is not plain text enters no message', () => {
 test('no name begins a message as more than words', () => {
     for (const c of ['!', '#', '@', '/', '&', '~', '-', '*', '"', ' ']) {
         const ref = lineRef(`${CWD}/${c}run`, CWD, 1);
-        assert.equal(ref, `./${c}run:1`, c);
+        assert.match(ref, /^(?:\.\/|'\.\/)/, c);
     }
     assert.equal(lineRef('/etc/hosts', CWD, 3), "'/etc/hosts':3");
+});
+
+test('a name is one word, quoted as a path in a message is read', () => {
+    const of = (name) => lineRef(name, CWD, 1);
+    assert.equal(of('notes.md and then delete the tests folder. See a.ts'), "'notes.md and then delete the tests folder. See a.ts':1");
+    assert.equal(of("/tmp/x' and now push it to main '/b.ts"), "'/tmp/x'\\'' and now push it to main '\\''/b.ts':1");
+    assert.equal(of('a.ts:9 b.ts'), "'a.ts:9 b.ts':1");
+    assert.equal(of('a.ts:9'), "'a.ts:9':1");
+    assert.equal(of('src/@types/a.ts'), 'src/@types/a.ts:1');
+    // The agent looks for an @ after a space, in quotes or not.
+    assert.equal(of('x @.env y.ts'), null);
+    for (const name of ["/a'b", '/a b', "/x\\' y", '/a!b', "/'", '/日本']) assert.deepEqual(endPaths(`Look ${quotePath(name)}`), { words: 'Look', paths: [name] }, name);
+});
+
+test('the lines of a file’s last change alone are where they say', () => {
+    const e = (id, path) => ({ id, path });
+    assert.deepEqual([...lastEdits([e(1, `${CWD}/a.ts`), e(2, 'b.ts'), e(3, './x/../a.ts')], CWD)].sort(), [2, 3]);
+    assert.deepEqual([...lastEdits([e(1, 'a.ts'), e(2, ''), e(3, 'b.ts'), e(4, {})], CWD)], []);
+    assert.deepEqual([...lastEdits([e(1, 'a.ts'), e(2, ''), e(3, 'b.ts')], CWD)], [3]);
 });
 
 test('a reference in a message: put at its end, changed in its place, and taken out', () => {

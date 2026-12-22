@@ -9,6 +9,7 @@
 // what it is (lineRef). Names are kept with the panel alone; the browser stores its width.
 
 import { CUT, arrange, button, countsInto, diffLines, diffRows, make, shortPath, shownText } from './agent-diff.js';
+import { fullPath, nameFrom, quotePath, quoted } from './paths.js';
 
 // split: the pane's width from which the panel stands beside the conversation, and does not cover
 // it. side: the least either has then. rows: how many of a file are drawn at a time, and most at
@@ -33,17 +34,17 @@ export function panelKey(e) {
 }
 
 // What a name in a message may not have in it: what cannot be seen or told from a space, what
-// breaks or turns the line, and what would write a tag, which the agent reads as said by its own
-// program.
-const NOT_PLAIN = /[\p{C}\p{DI}\p{Zl}\p{Zp}\u2800<>]|(?! )\p{Zs}/u;
+// breaks or turns the line, what would write a tag, which the agent reads as said by its own
+// program, and an @ after a space, which has the agent read another file and which no quote stops.
+const NOT_PLAIN = /[\p{C}\p{DI}\p{Zl}\p{Zp}\u2800<>]|(?! )\p{Zs}| @/u;
 
-// Lines of a file as a message names them, null for a name that is not plain text. A message that
-// begins with a sign or a / is more than words to an agent, so no name begins with one.
+// Lines of a file as a message names them, null for a name that is not plain text. A name is one
+// word, so that none of it reads as the user's own. A / at the head of a message is a command, and a
+// : in a name would be taken for the line's.
 export function lineRef(path, cwd, from, to = from) {
     if (path === '' || path.length > PANEL.name || NOT_PLAIN.test(path)) return null;
-    const short = shortPath(path, cwd);
-    const name = short === path && path.startsWith('/') ? `'${path}'` : /^[\p{L}\p{N}_.]/u.test(short) ? short : `./${short}`;
-    return `${name}:${from}${to === from ? '' : `-${to}`}`;
+    const name = nameFrom(path, cwd);
+    return `${/^\/|:/.test(name) ? quoted(name) : quotePath(name)}:${from}${to === from ? '' : `-${to}`}`;
 }
 
 // The changes by file, in the order each was first made: Map of key to { key, path, edits, cut,
@@ -60,6 +61,18 @@ export function byFile(edits) {
         files.set(key, f);
     }
     return files;
+}
+
+// The changes whose lines are where they say: of each file the last one, by id. A later one moves or
+// replaces them, and one whose file is not known may be of any. What was changed by other means, a
+// command or the user's editor, is not told here.
+export function lastEdits(edits, cwd) {
+    const last = new Map();
+    for (const { id, path } of edits) {
+        if (typeof path !== 'string' || path === '') last.clear();
+        else last.set(fullPath(path, cwd), id);
+    }
+    return new Set(last.values());
 }
 
 // Where the panel is: at the changes of one turn (its id) or of the whole session (null), in the
@@ -93,7 +106,6 @@ const WORDS = { '+': 'Added', '-': 'Removed' };
 
 // host: what the view does for the panel.
 //   edits(turn), cut(turn)   the changes that worked, and whether older ones are no longer held
-//   cwd(), agent()           of the session
 //   box                      the message box
 //   lay(change)              changes the panel's room, with the conversation kept where it is read
 //   away()                   gives the keys to the conversation
@@ -104,7 +116,7 @@ export class AgentPanel {
         this.whole = newPlace(null);
         this.place = this.whole;
         this.session = null;
-        this.due = false;
+        this.cwd = '';
         this.frame = 0;
         this.from = null;
         this.sections = new Map();
@@ -277,8 +289,10 @@ export class AgentPanel {
 
     // Of another session nothing is remembered.
     of(session) {
-        if (session === this.session) return;
-        this.session = session;
+        this.cwd = session?.cwd ?? '';
+        const id = session?.id ?? null;
+        if (id === this.session) return;
+        this.session = id;
         this.whole = newPlace(null);
         this.place = this.whole;
         this.pick = null;
@@ -339,7 +353,10 @@ export class AgentPanel {
         const next = (e) => [...e.children].find((c) => c.getBoundingClientRect().bottom > top);
         for (let e = next(this.body); e !== undefined; e = next(e)) on.unshift(e);
         const tops = on.map((e) => e.getBoundingClientRect().top);
+        const had = this.body.contains(document.activeElement);
         fn();
+        // What had the keys is drawn anew, or no longer there.
+        if (had && !this.body.contains(document.activeElement)) this.body.focus({ preventScroll: true });
         const i = on.findIndex((e) => e.isConnected);
         if (i >= 0) this.body.scrollTop += on[i].getBoundingClientRect().top - tops[i];
     }
@@ -348,13 +365,14 @@ export class AgentPanel {
     fill() {
         const { place, host } = this;
         const files = byFile(host.edits(place.turn));
-        const cwd = host.cwd();
-        const by = host.agent() === 'claude-code' ? 'Edited by Claude' : 'Edited';
+        this.last = lastEdits(host.edits(null), this.cwd);
+        if (this.pick !== null && !this.last.has(this.pick.id)) this.pick = null;
+        const by = place.turn === null ? 'Edited in this session' : 'Edited in this reply';
         const alone = place.file !== null;
         this.element.classList.toggle('lem-agent-panel-one', alone);
         this.prev.hidden = !alone;
         this.prev.setAttribute('aria-label', `Back to ${by}`);
-        if (alone) nameInto(this.title, files.get(place.file)?.path ?? this.title.title, cwd);
+        if (alone) nameInto(this.title, files.get(place.file)?.path ?? this.title.title, this.cwd);
         else {
             const sum = (k) => [...files.values()].reduce((n, f) => n + f[k], 0);
             this.title.replaceChildren(make('span', '', by));
@@ -363,7 +381,7 @@ export class AgentPanel {
             if (files.size > 0) place.open ??= new Set([files.keys().next().value]);
         }
         const shown = alone ? [...files.values()].filter((f) => f.key === place.file) : [...files.values()];
-        const drawn = shown.flatMap((f) => this.section(f, cwd, alone));
+        const drawn = shown.flatMap((f) => this.section(f, alone));
         for (const key of this.sections.keys()) if (!files.has(key)) this.sections.delete(key);
         this.note.textContent = host.cut(place.turn) ? 'Older changes are only in the terminal' : shown.length === 0 ? 'Nothing edited yet' : '';
         arrange(this.body, [...(this.note.textContent === '' ? [] : [this.note]), ...shown.map((f) => this.sections.get(f.key).el)]);
@@ -372,11 +390,11 @@ export class AgentPanel {
         return drawn;
     }
 
-    section(file, cwd, alone) {
+    section(file, alone) {
         const { place } = this;
         let s = this.sections.get(file.key);
         if (s === undefined) {
-            s = { el: make('section'), row: null, diff: make('div', 'lem-agent-panel-diff'), changes: new Map(), more: null };
+            s = { el: make('section'), row: null, diff: make('div', 'lem-agent-panel-diff'), changes: new Map(), more: null, said: '' };
             if (!alone) {
                 s.row = button('lem-agent-panel-file', undefined, () => {
                     if (!place.open.delete(file.key)) place.open.add(file.key);
@@ -389,14 +407,17 @@ export class AgentPanel {
             this.sections.set(file.key, s);
         }
         const open = alone || place.open.has(file.key);
-        if (s.row !== null) {
-            nameInto(s.name, file.path, cwd);
+        const said = JSON.stringify([this.cwd, open, file.cut, file.added, file.removed]);
+        if (said === s.said && !open) return [];
+        if (said !== s.said && s.row !== null) {
+            nameInto(s.name, file.path, this.cwd);
             s.count.replaceChildren();
             linesInto(s.count, file);
             s.row.setAttribute('aria-expanded', String(open));
         }
+        s.said = said;
         arrange(s.el, [...(s.row === null ? [] : [s.row]), ...(open ? [s.diff] : [])]);
-        if (open) return this.changes(s, file, cwd);
+        if (open) return this.changes(s, file);
         // What is folded away is made again when it is opened.
         s.changes.clear();
         s.diff.replaceChildren();
@@ -404,17 +425,17 @@ export class AgentPanel {
     }
 
     // The changes of one file, each in a block of its own, as far as they are drawn.
-    changes(s, file, cwd) {
+    changes(s, file) {
         const limit = this.place.rows.get(file.key) ?? PANEL.rows;
         const els = [];
         const drawn = [];
         let total = 0;
         for (const { id, item } of file.edits) {
             if (total > limit) break;
-            const said = JSON.stringify([cwd, item.patch?.length, item.cut, item.resultCut]);
+            const said = JSON.stringify([this.cwd, this.last.has(id), item.patch?.length, item.cut, item.resultCut]);
             let b = s.changes.get(id);
             if (b === undefined || b.said !== said) {
-                b = this.block(id, item, file.path, cwd);
+                b = this.block(id, item, file.path);
                 b.said = said;
                 s.changes.set(id, b);
             }
@@ -439,10 +460,11 @@ export class AgentPanel {
         return drawn;
     }
 
-    block(id, item, path, cwd) {
+    block(id, item, path) {
+        const { cwd } = this;
         const el = make('div', 'lem-agent-panel-change');
         const lines = diffLines(item);
-        const b = { id, el, path, cwd, rows: diffRows(item), lines, cut: item.cut || item.resultCut ? make('div', 'lem-agent-panel-note', CUT) : null, picks: lineRef(path, cwd, 1) !== null };
+        const b = { id, el, path, cwd, rows: diffRows(item), lines, cut: item.cut || item.resultCut ? make('div', 'lem-agent-panel-note', CUT) : null, picks: this.last.has(id) && lineRef(path, cwd, 1) !== null };
         const most = lines.reduce((n, l) => Math.max(n, l ?? 0), 0);
         el.style.setProperty('--digits', String(Math.max(3, String(most).length)));
         if (b.picks) {
@@ -454,8 +476,8 @@ export class AgentPanel {
         return b;
     }
 
-    // Draws the rows of a change up to `to`. One can be picked where it is a line of the file as it
-    // is now: a line taken out has the number of another.
+    // Draws the rows of a change up to `to`. One can be picked where it is a line of the file as the
+    // file's last change left it: a line taken out has the number of another.
     rows(b, to) {
         const from = b.el.childElementCount;
         if (from >= to) return;

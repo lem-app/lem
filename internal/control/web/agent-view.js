@@ -385,8 +385,6 @@ export class AgentView {
         this.panel = new AgentPanel({
             edits: (turn) => this.editsOf(turn),
             cut: (turn) => (turn === null ? this.model.cut : [...this.turnOf.values()].find((t) => t.id === turn)?.cut ?? this.model.cut),
-            cwd: () => this.model.session?.cwd ?? '',
-            agent: () => this.model.session?.agent ?? '',
             lay: (change) => this.layPanel(change),
             away: () => this.focus(),
             loading: () => this.model.loading,
@@ -397,9 +395,8 @@ export class AgentView {
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
         this.scroller.addEventListener('keydown', (e) => this.key(e));
-        // In the message box Esc stops the agent, and what it asks has keys of its own.
         this.pane.addEventListener('keydown', (e) => {
-            if (e.key !== 'Escape' || !this.panel.open || this.boxEl.contains(e.target) || this.decide.element.contains(e.target)) return;
+            if (e.key !== 'Escape' || !this.panel.open) return;
             e.preventDefault();
             this.panel.close();
         });
@@ -958,7 +955,7 @@ export class AgentView {
             this.present = true;
         } else this.finish();
         this.opened = true;
-        if (session !== null) this.panel.of(session.id);
+        if (session !== null) this.panel.of(session);
         this.panel.soon();
         this.lay();
         this.say();

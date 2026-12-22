@@ -17,6 +17,7 @@ import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { isIos, mountDictation } from './dictation.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { appHashError, appPathError, sanitizeText } from './lem-wire.js';
+import { nameFrom, quotePath } from './paths.js';
 
 const TAG_STDIN = 0;
 const TAG_STDOUT = 1;
@@ -546,13 +547,6 @@ export function synFolderChecked(payload) {
 // relayAsk on a relayed connection the user is asked first.
 export const FILES = Object.freeze({ max: 1 << 30, relayAsk: 100 * 1024 * 1024, keysFirst: 128 * 1024, piece: 1 << 20 });
 
-// A path as one word to a shell: as it is when nothing in it is special, else in single quotes.
-// A quote, a backslash and a ! go outside them, each behind a backslash: fish reads \' inside
-// single quotes as a quote, so a name with one could end them, and csh reads a ! there.
-export function quotePath(p) {
-    return /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/['\\!]/g, (c) => `'\\${c}'`)}'`;
-}
-
 // A path is typed only when nothing in it could act as a key or hide what it is.
 export function typeablePath(p) {
     return typeof p === 'string' && p.startsWith('/') && !/[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/.test(p);
@@ -564,15 +558,8 @@ export function typedPaths(paths) {
 }
 
 // What Insert path types: the path, quoted, relative when it is under folder (null when that is not
-// known), a space after it and no Enter; null for one that is not typed. ./ goes before a relative
-// path a shell could read as more than a name: an option (-rf), an assignment (PATH=x), =ls.
-export function insertedPath(path, folder) {
-    if (!typeablePath(path)) return null;
-    const base = folder === '/' ? '/' : `${folder}/`;
-    if (typeof folder !== 'string' || !path.startsWith(base) || path === base) return `${quotePath(path)} `;
-    const rel = path.slice(base.length);
-    return `${quotePath(/^[\p{L}\p{N}_.]/u.test(rel) && !rel.includes('=') ? rel : `./${rel}`)} `;
-}
+// known), a space after it and no Enter; null for one that is not typed.
+export const insertedPath = (path, folder) => (typeablePath(path) ? `${quotePath(nameFrom(path, folder))} ` : null);
 
 // The picture a paste carries when it carries no text: a screenshot. Text, when there is any,
 // is pasted as text.
