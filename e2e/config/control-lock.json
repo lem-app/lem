@@ -13,7 +13,6 @@
   "admin": {"socket": "/run/lem-admin/admin.sock", "ui_dir": "/usr/share/lem-control/admin", "relay_budget": "1800GB"},
   "sharing": {"enabled": true},
   "own_tabs": {"enabled": true},
-  "staging": {},
   "lock": {"enabled": true},
   "plans": {
     "free": {

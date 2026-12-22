@@ -53,13 +53,13 @@ ll_copy
 : >"$LL/c/specs/locked.spec.ts"
 check "lock lane guard: a lock spec that no lane runs fails" ll_bad
 
-# Its control plane is the other lanes' with the two switches that show Lock,
-# and no other lane has those.
+# Its control plane is the other lanes' with the switch that offers Lock, and
+# no other lane has that.
 ll_config() { # config dir
-  [ "$(jq -S 'del(.staging, .lock)' "$1/control-lock.json")" = "$(jq -S . "$1/control.json")" ] && jq -e '.staging == {} and .lock == {"enabled": true}' "$1/control-lock.json" >/dev/null &&
-    [ "$(grep -l '"staging"' "$1"/*.json)" = "$1/control-lock.json" ]
+  [ "$(jq -S 'del(.lock)' "$1/control-lock.json")" = "$(jq -S . "$1/control.json")" ] && jq -e '.lock == {"enabled": true}' "$1/control-lock.json" >/dev/null &&
+    [ "$(grep -l '"lock"' "$1"/*.json)" = "$1/control-lock.json" ]
 }
-check "lock lane: its control plane is configured as the others, but as staging" ll_config "$LL_SRC/config"
+check "lock lane: its control plane is configured as the others', but offers Lock" ll_config "$LL_SRC/config"
 mkdir -p "$LL/cfg" && cp "$LL_SRC"/config/*.json "$LL/cfg/"
 sed -i 's/"20GB"/"21GB"/' "$LL/cfg/control.json"
 check "lock lane guard: control.json changed without the lock lane's fails" not ll_config "$LL/cfg"

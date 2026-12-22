@@ -421,7 +421,7 @@ run_lanes() {
     # TestOwnTabs checks the switch there; samesite checks the site gate.
     if [ "$l" = allowance ]; then cfg=control-allowance.json run='^(TestRelayAllowance.*|TestOwnTabs)$'; fi
     if [ "$l" = samesite ]; then cfg=control-samesite.json suffix=u.lem.test; fi
-    # The dashboard offers Lock on staging alone.
+    # Off by default: no other lane is offered Lock.
     if [ "$l" = lock ]; then cfg=control-lock.json; fi
     net="$(pick_subnet "${nets[@]}")"
     nets+=("$net")
