@@ -222,6 +222,22 @@ test('a frame that failed answers a prepare with no fingerprint, so no permit is
     assert.equal(FakePC.instances.length, 0, 'no certificate made');
 });
 
+test('a frame that fails while its certificate is being made reports no fingerprint either', async (t) => {
+    const s = setup();
+    s.send(initFor('terminal'));
+    await settle();
+    const make = FakePC.generateCertificate;
+    let made;
+    t.mock.method(FakePC, 'generateCertificate', () => new Promise((r) => { made = r; }));
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    s.frame.fail();
+    made(await make());
+    await settle();
+    assert.ok(!s.types().includes('fp'));
+    assert.equal(s.frame.cert, null);
+});
+
 test('prepare reports the certificate fingerprint from a throwaway offer', async () => {
     const s = await ready();
     const fp = s.posted.find((p) => p.msg.t === 'fp');

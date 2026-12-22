@@ -434,7 +434,8 @@ export class ResourceFrame {
         } finally {
             probe.close();
         }
-        if (gen !== this.preparing) return;   // a later prepare won
+        // A later prepare won, or the page failed while the certificate was made.
+        if (gen !== this.preparing || this.broken) return;
         this.cert = cert;
         this.fpB = fp;
         this.post({ v: 1, t: 'fp', fp_b: x5tS256(fp) });
