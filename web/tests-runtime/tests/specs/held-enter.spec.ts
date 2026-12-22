@@ -7,7 +7,8 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, go, hostLog, open, openButton, resourceFrame, signIn, tab, type Res } from '../lib/rt.ts';
+import { RES, contentFrame, go, hostLog, menusSettled, open, openButton, paneHead, paneMenu, resourceFrame, signIn, tab, type Res } from '../lib/rt.ts';
+import { STORY, agent, state, terminal } from '../lib/agent.ts';
 
 async function hold(page: Page, ms: number) {
   for (const end = Date.now() + ms; Date.now() < end; ) {
@@ -121,4 +122,36 @@ test('an Enter held on Resume sends no line to the shell; what is typed over it,
   for (let i = 0; i < 3; i++) await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
   await expect.poll(async () => (await typed()).length).toBe(want.length + 3);
+});
+
+test.describe('while a coding agent asks something in its terminal', () => {
+  test.use({ viewport: { width: 1600, height: 900 } });
+  test.beforeEach(() => agent.on());
+  test.afterEach(() => agent.off());
+
+  for (const how of ['Terminal', 'Show both'])
+    test(`an Enter held on ${how} answers nothing there`, async ({ page }) => {
+      await agent.session();
+      await agent.say(...STORY);
+      await terminal(page);
+      const half = (name: string) =>
+        paneHead(page, RES.termA).getByRole('group', { name: 'View' }).getByRole('button', { name, exact: true });
+      await half('Agent').click();
+      await expect(half('Agent')).toHaveAttribute('aria-pressed', 'true');
+      await agent.say(state('waiting', { waiting_for: 'permission' }));
+      await expect(paneHead(page, RES.termA).getByTestId('agent-state')).toHaveText('Needs you');
+      const t0 = Date.now();
+      if (how === 'Terminal') await half('Terminal').focus();
+      else await (await paneMenu(page, RES.termA)).getByRole('menuitem', { name: how, exact: true }).focus();
+      await hold(page, 1500);
+      await page.keyboard.up('Enter');
+      await expect(half('Terminal')).toHaveAttribute('aria-pressed', 'true');
+      await expect(half('Agent')).toHaveAttribute('aria-pressed', String(how === 'Show both'));
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      // One that went through would stand before what is typed after a press on the grid.
+      await menusSettled(page);
+      await (await resourceFrame(page, RES.termA)).locator('.xterm').click();
+      await page.keyboard.type('k');
+      await expect.poll(() => typedSince(t0, RES.termA)).toBe('k');
+    });
 });

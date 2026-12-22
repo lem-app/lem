@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The terminal's appearance: chosen over a live terminal, which changes as it is chosen; its
+// The terminal's appearance: chosen in Settings, and a live terminal changes with it; its
 // colours told to the machine and answered to a program that asks; a terminal opened in it from
 // the first frame; the program told one size for a slider dragged; and from the dashboard's
 // message nothing but checked values reach the frame.
@@ -9,7 +9,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { ROWS_ON } from '../lib/screen.ts';
-import { HOST_API, RES, activateFrame, hostLog, open, originOf, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { HOST_API, RES, activateFrame, hostLog, open, originOf, resourceFrame, signIn, setTheme } from '../lib/rt.ts';
 
 test.skip(ROWS_ON, "the colours and fonts read here are xterm.js's");
 
@@ -46,14 +46,6 @@ async function terminal(page: Page): Promise<Frame> {
   return f;
 }
 
-async function appearance(page: Page) {
-  await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Appearance' }).click();
-  const panel = page.getByRole('dialog', { name: 'Appearance' });
-  await expect(panel).toBeVisible();
-  return panel;
-}
-
 /** Posts msgs to the frame from the dashboard's own window, as D does. */
 async function post(f: Frame, msgs: unknown[]): Promise<void> {
   const origin = await originOf(RES.termA);
@@ -66,7 +58,7 @@ async function post(f: Frame, msgs: unknown[]): Promise<void> {
   );
 }
 
-test('a live terminal changes as a theme is chosen, Cancel puts it back, and the machine is told each', async ({ page }) => {
+test('a live terminal changes with the theme chosen, and back, and the machine is told each', async ({ page }) => {
   await snapshots(true);
   try {
     const t0 = Date.now();
@@ -74,17 +66,14 @@ test('a live terminal changes as a theme is chosen, Cancel puts it back, and the
     const told = async () => (await hostLog('colours')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => l.bg);
     await expect.poll(told, { message: 'the page did not tell its colours as the stream opened' }).toEqual(['000000']);
     expect((await seen(f)).bg).toBe('#000000');
-    const panel = await appearance(page);
-    await panel.getByLabel('Theme', { exact: true }).selectOption({ label: 'Solarized Light' });
-    await expect.poll(async () => (await seen(f)).bg, { message: 'the terminal did not change as it was chosen' }).toBe(SOLARIZED_LIGHT.bg);
+    await setTheme(page, 'Solarized Light');
+    await expect.poll(async () => (await seen(f)).bg, { message: 'the terminal did not change with it' }).toBe(SOLARIZED_LIGHT.bg);
     expect(await f.evaluate(() => getComputedStyle(document.body).backgroundColor), 'the space round the grid is not the theme\'s').toBe(SOLARIZED_LIGHT.rgb);
     expect(await (await f.frameElement()).evaluate((e) => getComputedStyle(e as Element).backgroundColor)).toBe(SOLARIZED_LIGHT.rgb);
     await expect.poll(async () => (await told()).at(-1), { message: 'the machine was not told the new colours' }).toBe('fdf6e3');
-    await panel.getByRole('button', { name: 'Cancel' }).click();
-    await expect(panel).toBeHidden();
-    await expect.poll(async () => (await seen(f)).bg, { message: 'Cancel did not put the look back' }).toBe('#000000');
+    await setTheme(page, 'Lem Dark');
+    await expect.poll(async () => (await seen(f)).bg, { message: 'the look was not put back' }).toBe('#000000');
     await expect.poll(async () => (await told()).at(-1)).toBe('000000');
-    expect(await page.evaluate((k) => localStorage.getItem(k), LOOK_KEY), 'a cancelled preview was kept').toBeNull();
   } finally {
     await snapshots(false);
   }
@@ -92,10 +81,7 @@ test('a live terminal changes as a theme is chosen, Cancel puts it back, and the
 
 test("a program's colour query is answered in the theme kept", async ({ page }) => {
   const f = await terminal(page);
-  const panel = await appearance(page);
-  await panel.getByLabel('Theme', { exact: true }).selectOption({ label: 'Solarized Light' });
-  await panel.getByRole('button', { name: 'Save' }).click();
-  await expect(panel).toBeHidden();
+  await setTheme(page, 'Solarized Light');
   await expect.poll(async () => (await seen(f)).bg).toBe(SOLARIZED_LIGHT.bg);
   await activateFrame(page, f);
   await f.locator('.xterm').click();
@@ -148,18 +134,21 @@ test('a terminal opens in the look kept, from its first frame', async ({ page, c
 
 test('a size dragged through many steps tells the program its size once', async ({ page }) => {
   const f = await terminal(page);
-  const panel = await appearance(page);
-  const size = panel.getByLabel('Size', { exact: true });
-  await size.focus();
   const t0 = Date.now();
-  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+  // Settings open in another tab: each step is kept there, and told to this one.
+  await page.evaluate((key) => {
+    for (let size = 15; size <= 20; size++) {
+      const newValue = JSON.stringify({ size });
+      localStorage.setItem(key, newValue);
+      dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+    }
+  }, LOOK_KEY);
   const resizes = async () => (await hostLog('resize')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id);
   await expect.poll(async () => (await resizes()).length, { message: 'the new size was not told' }).toBeGreaterThan(0);
   await page.waitForTimeout(1500);
   expect((await resizes()).length, 'the program was told a size at each step').toBe(1);
   const cols = await f.evaluate(() => (window as unknown as { __lemT: { term: { cols: number } } }).__lemT.term.cols);
   expect((await resizes())[0]?.cols, 'the size told is not the grid measured again').toBe(cols);
-  await panel.getByRole('button', { name: 'Cancel' }).click();
 });
 
 test('from the dashboard, a bad value changes nothing and a font name gets into no style', async ({ page }) => {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { LemContext, useLem, type Lem } from '@/app-context';
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { agentViewOn, LemContext, useLem, type Lem } from '@/app-context';
 import { AddMachineResume } from '@/components/dialogs/AddMachineDialog';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { AddPage } from '@/components/AddPage';
@@ -29,9 +29,12 @@ import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
+import type { Workspaces } from '@/runtime/workspace';
 import { useKeyboardLayout, useStillWhilePressed } from '@/lib/viewport';
 import { useWorkspaceAddress } from '@/components/workspace/address';
 import { ActivitySources } from '@/components/dialogs/ActivityDialog';
+import { MachineChannels } from '@/runtime/machine-channel';
+import { SessionsContext, SessionsStore } from '@/runtime/sessions';
 import { Sidebar, SidebarRail } from './Sidebar';
 import { TopBar } from './TopBar';
 
@@ -174,15 +177,21 @@ function Layout() {
             'flex min-h-0 flex-1 flex-col',
             onWorkspace
               ? cn(
-                  focusView ? 'p-0' : prefs.style === 'compact' ? 'p-1' : 'p-2',
+                  focusView ? 'p-0' : prefs.style === 'compact' ? 'md:p-1' : 'md:p-2',
                   inset &&
-                    'pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
+                    'pb-[env(safe-area-inset-bottom)] md:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
                 )
               : 'overflow-y-auto overscroll-contain px-4 pt-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] md:px-8 md:pt-8 md:pb-[calc(env(safe-area-inset-bottom)+2rem)]',
           )}
           data-page-scroll={onWorkspace ? undefined : ''}
         >
-          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', (full || away) && 'hidden')}>
+          <div
+            className={cn(
+              'w-full',
+              onWorkspace ? 'max-md:[&>*]:m-2 max-md:[&>*]:w-auto' : 'mx-auto max-w-6xl',
+              (full || away) && 'hidden',
+            )}
+          >
             <MachineNotices />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
@@ -201,6 +210,26 @@ function localStorageOrNull(): Storage | null {
   } catch {
     return null;
   }
+}
+
+function useSessionsStore(
+  on: boolean,
+  workspace: Workspaces,
+  inventory: InventoryStore,
+): SessionsStore | null {
+  const [store, setStore] = useState<SessionsStore | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    const channels = new MachineChannels({ workspace, inventory });
+    const made = new SessionsStore(channels, inventory);
+    setStore(made);
+    return () => {
+      made.close();
+      channels.close();
+      setStore(null);
+    };
+  }, [on, workspace, inventory]);
+  return store;
 }
 
 export function AppShell({ lem }: { lem: Lem }) {
@@ -231,23 +260,28 @@ export function AppShell({ lem }: { lem: Lem }) {
     void sharing.refresh('owned');
     return () => sharing.close();
   }, [sharing]);
+  // No machine is asked for anything with the Agent view off.
+  const asks = agentViewOn(lem.session);
+  const sessions = useSessionsStore(asks, lem.workspace, store);
   return (
     <LemContext.Provider value={lem}>
       <InventoryContext.Provider value={store}>
         <SharingContext.Provider value={sharing}>
           <PresenceContext.Provider value={presence}>
             <ToastContext.Provider value={toasts}>
-              <DialogsProvider>
-                <ShareResume />
-                <AddMachineResume />
-                <SharingSignals />
-                <ActivitySources />
-                <PresenceAnnouncer />
-                <GuestOriginTidy />
-                <OwnTabCopySync />
-                <Layout />
-                <Toasts />
-              </DialogsProvider>
+              <SessionsContext.Provider value={sessions}>
+                <DialogsProvider>
+                  <ShareResume />
+                  <AddMachineResume />
+                  <SharingSignals />
+                  <ActivitySources />
+                  <PresenceAnnouncer />
+                  <GuestOriginTidy />
+                  <OwnTabCopySync />
+                  <Layout />
+                  <Toasts />
+                </DialogsProvider>
+              </SessionsContext.Provider>
             </ToastContext.Provider>
           </PresenceContext.Provider>
         </SharingContext.Provider>

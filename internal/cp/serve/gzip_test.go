@@ -20,7 +20,7 @@ func TestStaticFilesAreSentCompressed(t *testing.T) {
 	rt, dash := t.TempDir(), t.TempDir()
 	long := strings.Repeat("// a line of a file worth compressing\n", 200)
 	page := "<!doctype html>" + strings.Repeat("<p>a page is not compressed, however long</p>", 200)
-	write(t, rt, map[string]string{"label-start.html": page, "term.html": page, "clear.html": page,
+	write(t, rt, map[string]string{"label-start.html": page, "term.html": page, "clear.html": page, "machine.html": page,
 		"lem-config.js": "export const CP_ORIGIN='__LEM_PUBLIC_ORIGIN__';", "label-sw.js": "// worker",
 		"term.js": long, "keybar.js": "// short"})
 	write(t, dash, map[string]string{"index.html": page, "assets/app-1a2b3c.js": long})

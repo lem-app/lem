@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, notificationsOn, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, notificationsOn, open, resourceFrame, signIn, tab, workspace, splitPane, paneItem } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 180_000 });
@@ -118,7 +118,7 @@ test('terminal status in the panes’ headers', async ({ page }) => {
   const head = (r: typeof RES.termA | typeof RES.termB) =>
     workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
   const a = await shell(page, RES.termA);
-  await head(RES.termA).getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termA);
   const b = await shell(page, RES.termB);
   await settled();
   await run(page, a, 'title', 'title done');
@@ -129,8 +129,7 @@ test('terminal status in the panes’ headers', async ({ page }) => {
   await page.mouse.move(640, 600);
   await shootPage(page, 'panes-headers');
   // termA alone in another workspace, ringing while not shown.
-  await head(RES.termA).getByRole('button', { name: 'More: shell' }).click();
-  await page.getByRole('menuitem', { name: 'Move', exact: true }).click();
+  await paneItem(page, RES.termA, 'Move');
   await page.getByRole('menuitem', { name: 'Move to new workspace' }).click();
   const entries = page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]');
   await expect(entries).toHaveCount(2);

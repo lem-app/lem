@@ -21,6 +21,7 @@ import {
   uniq,
   workspace,
   workspaceDoc,
+  paneMenuItem,
 } from '../lib/lem.ts';
 
 test('a workspace made in one browser is there in a fresh one of the same user; restoring it connects only the pane shown', async ({ browser }) => {
@@ -81,8 +82,7 @@ test('a terminal and its machine renamed: the engine and the control plane keep 
   const wb = workspace(page);
 
   const renamed = uniq('logs');
-  await wb.getByRole('button', { name: `More: ${t.label}`, exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await (await paneMenuItem(page, t, 'Rename…')).click();
   const dialog = page.getByRole('dialog', { name: 'Rename terminal' });
   const name = dialog.getByRole('textbox', { name: 'Name' });
   await expect(name).toHaveValue(t.label);

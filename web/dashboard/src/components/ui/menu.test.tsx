@@ -125,6 +125,31 @@ describe('MenuButton', () => {
     expect(screen.getByRole('menu')).toBeTruthy();
   });
 
+  it('with an opener, a pointer opens it only through that: the button is a handle too', () => {
+    const opener: { current: (() => void) | null } = { current: null };
+    render(
+      <MenuButton
+        aria-label="shell"
+        menuLabel="shell"
+        opener={opener}
+        items={[{ label: 'Rename…', onSelect: () => undefined }]}
+      >
+        shell
+      </MenuButton>,
+    );
+    const b = screen.getByRole('button', { name: 'shell' });
+    fireEvent.pointerDown(b);
+    fireEvent.click(b, { detail: 1 });
+    expect(screen.queryByRole('menu'), 'the end of a drag opened it').toBeNull();
+    act(() => opener.current?.());
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.pointerDown(b);
+    expect(screen.queryByRole('menu'), 'a press on the open menu’s button').toBeNull();
+    // Enter and Space come as a click with no press.
+    fireEvent.click(b, { detail: 0 });
+    expect(screen.getByRole('menu')).toBeTruthy();
+  });
+
   it('closes on a press outside (even one stopped under it), the window losing the focus, and closeMenus', () => {
     render(<Harness />);
     const b = screen.getByRole('button', { name: 'More' });
