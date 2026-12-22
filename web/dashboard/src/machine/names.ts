@@ -30,8 +30,11 @@ const KEY = 32;
 const ID = 16;
 const NAME_PADDED = 64;
 const WRAP_MACHINE = 1;
-const MAX_WRAPS_LEN = 131072;
-// In both a set of wraps and `names`: as many as fit with the longest names.
+// The machines of an account that have a wrap, and the longest set: as many, with ids as they are
+// minted.
+export const MAX_WRAPS = 200;
+const MAX_WRAPS_LEN = 20480;
+// The machines in `names`: as many as fit with the longest names.
 const MAX_MACHINES = 750;
 const DOC_OVERHEAD = ID + 4 + NONCE + TAG;
 const DOC_MIN = 4096;
@@ -258,7 +261,7 @@ function parseWraps(b: Uint8Array): WrapSet {
   const r = new Reader(b);
   const s: WrapSet = { generation: r.u32(), id: r.take(ID), wraps: [] };
   const n = r.u16();
-  need(s.generation >= 1 && n <= MAX_MACHINES, 'generation or count');
+  need(s.generation >= 1 && n <= MAX_WRAPS, 'generation or count');
   let last = '';
   for (let i = 0; i < n; i++) {
     need(r.u8() === WRAP_MACHINE, 'kind of wrap');
@@ -443,7 +446,8 @@ export async function wrapOpens(held: HeldAccount, wraps: Uint8Array, m: HeldMac
 }
 
 // The set with a wrap for m, in place of any it had; null when the set is not of the key held here,
-// so a key the account has replaced never gets back in.
+// so a key the account has replaced never gets back in, and when it is full. That machine then gives
+// no new browser the names, which are still written.
 export function addWrap(held: HeldAccount, wraps: Uint8Array, m: HeldMachine): Promise<Uint8Array | null> {
   return orNull(async () => {
     if (standing(held, wraps) !== 'current') return null;
@@ -472,7 +476,7 @@ export interface NewAccountKey {
 // An account's first key, or its next (generation and version above those stored). It gives only
 // what to store, never the key: whichever browser's set the control plane kept, each then takes the
 // key from the stored set with `unlock`, so two that began at once end with one. Throws with no
-// machine to wrap for: nobody could ever open what it made.
+// machine to wrap for, as nobody could ever open what it made, and with more than MAX_WRAPS.
 export async function newAccountKey(
   a: Account,
   machines: readonly HeldMachine[],
@@ -566,9 +570,11 @@ export interface SealedDoc {
 
 // wraps, stored: the set and the document as stored now, null for no document. A document is written
 // only under the key the set is of, so a browser left with a replaced key writes nothing; and only
-// over the one this browser last read or wrote, so one it never read, or could not, is not lost to
-// it. The version is no count of the seals under one key: a write refused is sealed again at the
-// same version. Random nonces allow 2^32 (NIST SP 800-38D, 8.3), far above what people's changes make.
+// over the one this browser last read or wrote, so one it never read is not lost to it. What was
+// seen is told by every page of the browser, so this one opens it too: a page of an older build may
+// not be able to read what a newer one wrote. The version is no count of the seals under one key: a
+// write refused is sealed again at the same version. Random nonces allow 2^32 (NIST SP 800-38D,
+// 8.3), far above what people's changes make.
 async function nextDoc(
   held: HeldAccount,
   wraps: Uint8Array,
@@ -580,6 +586,8 @@ async function nextDoc(
   const last = held.seen[doc];
   const known = stored === null ? last === null : last !== null && bytesEqual(await sha256(stored), last.sum);
   if (!known) return null;
+  const read: (b: Uint8Array) => unknown = doc === 'names' ? parseNames : parseWorkspace;
+  if (stored !== null && (await openDoc(held, doc, stored, read)) === null) return null;
   const version = (last?.version ?? 0) + 1;
   if (version > MAX_U32) return null;
   const blob = await sealDoc(held[doc], held.account, held.id, doc, version, plain);

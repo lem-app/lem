@@ -29,9 +29,13 @@ const (
 	// What a wrap is made for. A set says it of each wrap, and the wrap is bound to it.
 	wrapMachine = 1
 
-	// In both a set of wraps and `names`: as many as fit with the longest names.
+	// The machines of an account that have a wrap, and the longest set: as many, with ids as they
+	// are minted.
+	MaxWraps    = 200
+	MaxWrapsLen = 20 << 10
+
+	// The machines in `names`: as many as fit with the longest names.
 	maxMachines = 750
-	MaxWrapsLen = 128 << 10
 
 	// key id ‖ version ‖ nonce ‖ the padded document and its tag.
 	docOverhead = accountIDLen + 4 + opNonceLen + opTagLen
@@ -152,7 +156,7 @@ func parseWraps(b []byte) (wrapSet, error) {
 	r := wireReader{b: b}
 	s := wrapSet{generation: r.u32(), id: [accountIDLen]byte(r.take(accountIDLen))}
 	n := r.u16()
-	r.need(s.generation >= 1 && n <= maxMachines)
+	r.need(s.generation >= 1 && n <= MaxWraps)
 	for last := ""; n > 0 && !r.bad; n-- {
 		r.need(r.u8() == wrapMachine)
 		w := wrap{MachineRef: MachineRef{MachineID: r.str16(), KeyVersion: r.u32(), Epoch: r.u32()}, sealed: r.take(wrapSealedLen)}

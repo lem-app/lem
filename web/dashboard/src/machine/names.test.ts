@@ -302,6 +302,22 @@ describe('a document is written only over the one this browser knows', () => {
     expect(await sealWorkspace(h, wraps, null, layout), 'none is stored').not.toBeNull();
   });
 
+  // The versions seen are the whole browser's: a newer build read the document, and this one cannot.
+  it('nor one that another page read and this one cannot open', async () => {
+    const h = await held();
+    const newer = new TextEncoder().encode('{"v":3}');
+    for (const doc of ['names', 'workspace'] as const) {
+      const blob = await sealDoc(h[doc], acct, h.id, doc, 7, newer);
+      const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', blob.slice()));
+      const told: HeldAccount = { ...h, seen: { ...h.seen, [doc]: { version: 7, sum } } };
+      const next =
+        doc === 'names'
+          ? await sealNames(told, wraps, blob, entries)
+          : await sealWorkspace(told, wraps, blob, layout);
+      expect(next, doc).toBeNull();
+    }
+  });
+
   it('nor when another was stored since, or it is gone', async () => {
     const h = must(await openNames(await held(), decodeBase64Url(stored))).held;
     const next = must(await sealNames(h, wraps, decodeBase64Url(stored), entries));
@@ -339,17 +355,30 @@ describe('limits', () => {
       })),
     });
 
-  it('as many machines as may have a wrap fit in the names', async () => {
+  it('750 machines in the names, and no more', async () => {
     const k = await newAccountKey(acct, [m0], rows(750), null);
     expect((await openNames(await held(k.wraps), k.names))?.value).toHaveLength(750);
-    expect(storedGeneration(wrapsOf(750))).toBe(generation);
+    expect(() => encodeNames(rows(751).map((m) => ({ ...m, name: 'n' })))).toThrow();
   });
 
-  it('no more than that, in either', () => {
-    expect(() => encodeNames(rows(751).map((m) => ({ ...m, name: 'n' })))).toThrow();
-    expect(() => wrapsOf(751)).toThrow();
+  it('200 wraps, and no more', () => {
+    expect(storedGeneration(wrapsOf(200))).toBe(generation);
+    expect(() => wrapsOf(201)).toThrow();
     // Few enough, and too long.
-    expect(() => wrapsOf(750, 150)).toThrow();
+    expect(() => wrapsOf(200, 40)).toThrow();
+  });
+
+  it('a machine past the last wrap gets none, and the names are still written', async () => {
+    const h = await held();
+    const full = encodeWraps({
+      generation,
+      id: h.id,
+      wraps: rows(200).map((m) => ({ ...m, keyVersion: 1, epoch: 1, sealed: new Uint8Array(60) })),
+    });
+    expect(await addWrap(h, full, await machine('m_added'))).toBeNull();
+    expect(await sealNames(h, full, null, rows(201))).not.toBeNull();
+    const listed = await addWrap(h, full, await machine(must(rows(1)[0]).machineId));
+    expect(listed, 'one that has a wrap gets it anew').not.toBeNull();
   });
 
   it('no document past the largest step, written or read', async () => {

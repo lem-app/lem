@@ -465,14 +465,14 @@ refused with one error that does not say why.
 - **A**, the account key: 32 random bytes a browser makes. id = HKDF(A, `lem-account-id-v1` ‖ scope ‖ u32 generation,
   16 bytes). The control plane has A only wrapped, once per machine, and any one machine's K_m opens it. No
   engine handles it.
-- **The wraps** = u32 generation ‖ id[16] ‖ u16 count ‖ the wraps by machine id, one each, 750 at most, as in `names`:
+- **The wraps** = u32 generation ‖ id[16] ‖ u16 count ‖ the wraps by machine id, one each, 200 at most and 20480 bytes:
   u8 kind (1, a machine; no other is taken) ‖ ref ‖ A sealed under HKDF(K_m, `lem-account-wrap-v1` ‖ str16 cp_origin ‖
   ref), the associated data `lem-sealed-wrap-v1` ‖ scope ‖ u32 generation ‖ id ‖ u8 kind ‖ ref. They are stored with
   `names`.
 - **A document**, `names` or `workspace` = id[16] ‖ u32 version ‖ (u32 length ‖ plaintext ‖ zeros) sealed under HKDF(A,
   `lem-account-doc-v1` ‖ scope ‖ u32 generation ‖ str16 document), the associated data `lem-sealed-doc-v1` ‖ scope ‖ str16
   document ‖ id ‖ u32 version. Its whole length is the least of 4096, 8192, 16384, 32768, 65536 and 131072 bytes that holds it.
-- **`names`** = u16 count ‖ the machines by id: ref ‖ N_m[32] ‖ E[32] ‖ u16 length ‖ name, epoch 0 and N_m zero
+- **`names`** = u16 count ‖ the machines by id, 750 at most: ref ‖ N_m[32] ‖ E[32] ‖ u16 length ‖ name, epoch 0 and N_m zero
   until a browser has had the machine's secret. **`workspace`** = the JSON of `workspace_state`.
 - **Versions**: a writer takes one above the newest it has seen, and the control plane stores a write only over the revision
   it was made against. A browser writes only over the document it last read or wrote, never over one it has not read or
@@ -483,12 +483,12 @@ refused with one error that does not say why.
 - **A new A** takes the next generation. A browser takes a set of a higher generation once a machine's K_m has opened
   it (which proves no more than is said above), and never one of a lower, or another A of the same. Under a replaced A
   it writes nothing and makes no wrap.
-- **What a browser keeps**, in IndexedDB until this browser is signed out, however it came about, or another account
-  signs in: the two document keys, and A sealed under a key of the browser's own, which nothing can export and which
-  is used for nothing else, the associated data `lem-browser-wrap-v1` ‖ scope ‖ u32 generation ‖ id. With it the
-  browser makes the wrap of a machine it meets later while every other is off. It is never sent. **Its cost**: script
-  running in the dashboard's page can use it to obtain A with every machine off. If it is missing, a machine gives A
-  again.
+- **What a browser keeps**, in IndexedDB until sign-out in this browser or another account's sign-in, and when the
+  session ended elsewhere, until the dashboard next loads: the two document keys, and A sealed under a key of the
+  browser's own, which nothing can export and which is used for nothing else, the associated data
+  `lem-browser-wrap-v1` ‖ scope ‖ u32 generation ‖ id. With it the browser makes the wrap of a machine it meets later
+  while every other is off. It is never sent. **Its cost**: script running in the dashboard's page can use it to
+  obtain A with every machine off. If it is missing, a machine gives A again.
 - Vectors: `protocol/names-v1-vectors.json`.
 
 ## Adding a machine

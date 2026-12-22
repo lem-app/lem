@@ -98,7 +98,9 @@ export class AccountStore {
   }
 
   // Tabs share the record: one that is behind takes back neither a newer key nor a version seen,
-  // and another key of the same generation takes nothing's place.
+  // and another key of the same generation takes nothing's place. A newer key does take the older
+  // one's place, and with it goes the way to open what is under the older: whoever keeps a new key
+  // first reads what the replaced set holds and writes it under the new one.
   async keep(h: HeldAccount): Promise<void> {
     if (this.over || h.account.id !== this.a.id) return;
     try {

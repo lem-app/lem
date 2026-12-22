@@ -294,8 +294,8 @@ func TestSealedSizes(t *testing.T) {
 	}
 }
 
-// As many machines as may have a wrap fit in `names`, with ids as they are minted and the longest
-// names; more, or a set too long, is refused written or read. The browser has the same number.
+// 750 machines fit in `names`, with ids as they are minted and the longest names, and 200 have a
+// wrap; more, or a set too long, is refused written or read. The browser has the same numbers.
 func TestMachineLimits(t *testing.T) {
 	f := loadNames(t)
 	rows := func(n, id int, name string) (ms []MachineNames, held []HeldMachine) {
@@ -306,7 +306,7 @@ func TestMachineLimits(t *testing.T) {
 		}
 		return ms, held
 	}
-	ms, held := rows(750, 28, strings.Repeat("n", 64))
+	ms, _ := rows(750, 28, strings.Repeat("n", 64))
 	plain, err := EncodeNames(ms)
 	if err != nil {
 		t.Fatal(err)
@@ -314,19 +314,18 @@ func TestMachineLimits(t *testing.T) {
 	if _, err := f.key.SealDoc(nil, DocNames, 1, plain); err != nil {
 		t.Fatalf("%d machines: %v", len(ms), err)
 	}
-	if _, err := f.key.Wrap(nil, held); err != nil {
-		t.Fatalf("%d wraps: %v", len(held), err)
+	if ms, _ = rows(751, 28, "n"); true {
+		if _, err := EncodeNames(ms); err == nil {
+			t.Errorf("named %d machines", len(ms))
+		}
 	}
-	ms, held = rows(751, 28, "n")
-	if _, err := EncodeNames(ms); err == nil {
-		t.Errorf("named %d machines", len(ms))
-	}
-	if _, err := f.key.Wrap(nil, held); err == nil {
-		t.Errorf("wrapped for %d machines", len(held))
-	}
-	if _, held = rows(750, 150, "n"); true {
-		if _, err := f.key.Wrap(nil, held); err == nil {
-			t.Error("wrapped to more than the longest set")
+	for _, c := range []struct {
+		n, id int
+		ok    bool
+	}{{200, 28, true}, {201, 28, false}, {200, 40, false}} {
+		_, held := rows(c.n, c.id, "n")
+		if _, err := f.key.Wrap(nil, held); (err == nil) != c.ok {
+			t.Errorf("%d wraps, ids of %d bytes: %v", c.n, c.id, err)
 		}
 	}
 	// No more than the largest step, though sealed under the key.

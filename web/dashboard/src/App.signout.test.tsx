@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { DashboardConfig } from './lib/config';
@@ -68,7 +68,7 @@ class FakeSocket extends EventTarget {
 
 function serve(
   me: () => Promise<Response>,
-  rest: (url: string) => Response = () => problem(404, 'not_found'),
+  rest: (url: string) => Response | Promise<Response> = () => problem(404, 'not_found'),
 ) {
   vi.stubGlobal(
     'fetch',
@@ -179,7 +179,12 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
     idb.dbs.set('lem-names', new Map([['accounts', records]]));
     vi.stubGlobal('indexedDB', idb.asFactory());
     const has = (id: string) => idb.value('lem-names', 'accounts', id) !== undefined;
-    return { mine: () => has(SESSION.user.id), before: () => has('u_before') };
+    return {
+      mine: () => has(SESSION.user.id),
+      before: () => has('u_before'),
+      signIn: (id: string) => idb.dbs.get('lem-names')?.get('accounts')?.set(id, 'theirs'),
+      has,
+    };
   };
   const signedIn = async () =>
     new Response(JSON.stringify(SESSION), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -214,6 +219,21 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
     serve(signedIn, () => problem(403, 'user_mismatch'));
     render(<App cfg={CFG} />);
     await waitFor(() => expect(kept.mine()).toBe(false), { timeout: 3000 });
+  });
+
+  it("another user signed in elsewhere: that user's own keys stay", async () => {
+    const kept = seeded();
+    serve(signedIn, async () => {
+      // This page's own load is over: what it removed is not what the test is about.
+      await waitFor(() => expect(kept.before()).toBe(false));
+      kept.signIn('u_other');
+      return problem(403, 'user_mismatch');
+    });
+    render(<App cfg={CFG} />);
+    await screen.findByText(/Someone signed in to Lem in another tab/, {}, { timeout: 3000 });
+    await waitFor(() => expect(kept.mine()).toBe(false));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(kept.has('u_other')).toBe(true);
   });
 
   it("another tab's sign-out", async () => {
