@@ -241,7 +241,7 @@ func (h *Hub) restartICE(ctx context.Context, c *conn) ([]wire.ICEServer, string
 	if c.shareID != "" {
 		pool = turn.Shared
 	}
-	state, problem, err := h.relayDecision(ctx, c.userID, pool, c.transport)
+	state, problem, err := h.relayDecision(ctx, c.userID, pool, c.transport, c.direct)
 	if err != nil || problem != "" {
 		return nil, "relay"
 	}

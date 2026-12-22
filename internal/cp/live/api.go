@@ -39,6 +39,10 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		httpx.Problem(w, "user_mismatch")
 		return
 	}
+	if req.Direct && req.Transport == string(protocol.TransportRelay) {
+		httpx.Problem(w, "bad_request")
+		return
+	}
 	// The replaced attempt stops counting first: a relay fallback or reconnect would
 	// otherwise find the one it gave up still held.
 	h.replace(p, req, tab)
@@ -78,7 +82,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		return
 	}
 	// The pool comes from the authorisation, never from the request.
-	relayState, ok := h.relayFor(w, r, p.User.ID, turn.Own, req.Transport)
+	relayState, ok := h.relayFor(w, r, p.User.ID, turn.Own, req.Transport, req.Direct)
 	if !ok {
 		return
 	}
@@ -108,7 +112,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 	}
 	h.mu.Lock()
 	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
-		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: now,
+		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, direct: req.Direct, ice: ice, created: now,
 		resource: req.Resource, tabID: tab.tabID(), jkt: tab.key()}
 	h.mu.Unlock()
 	if !h.sessionLive(ctx, p) {
@@ -156,8 +160,8 @@ func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, tab *
 }
 
 // The pool is the caller's, from the authorisation; nothing in the request chooses it.
-func (h *Hub) relayFor(w http.ResponseWriter, r *http.Request, userID string, pool turn.Pool, transport string) (relay.State, bool) {
-	relayState, problem, err := h.relayDecision(r.Context(), userID, pool, transport)
+func (h *Hub) relayFor(w http.ResponseWriter, r *http.Request, userID string, pool turn.Pool, transport string, direct bool) (relay.State, bool) {
+	relayState, problem, err := h.relayDecision(r.Context(), userID, pool, transport, direct)
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return relayState, false
@@ -169,7 +173,13 @@ func (h *Hub) relayFor(w http.ResponseWriter, r *http.Request, userID string, po
 	return relayState, true
 }
 
-func (h *Hub) relayDecision(ctx context.Context, userID string, pool turn.Pool, transport string) (relay.State, string, error) {
+// A direct connection is one nobody asked for: the relay would see when it is used, and what it
+// holds there would be missing for one somebody did ask for. So no credential is made for it, at
+// its start or at a restart, and the page cannot use what it was never given.
+func (h *Hub) relayDecision(ctx context.Context, userID string, pool turn.Pool, transport string, direct bool) (relay.State, string, error) {
+	if direct {
+		return relay.Unused, "", nil
+	}
 	relayState := relay.OK
 	if h.turn.RelayAvailable() {
 		var err error
@@ -216,6 +226,8 @@ func (h *Hub) mintICE(ctx context.Context, userID string, pool turn.Pool, machin
 		return h.turn.STUN(), "exhausted", "", nil
 	case relay.Unavailable:
 		return h.turn.STUN(), "unavailable", "", nil
+	case relay.Unused:
+		return h.turn.STUN(), "", "", nil
 	}
 	ice, err := h.turn.ICEServers(userID, machineID, pool)
 	if errors.Is(err, turn.ErrLimited) {

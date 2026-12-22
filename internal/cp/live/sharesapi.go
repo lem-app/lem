@@ -983,7 +983,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	}
 	// The guest's shared pool, so a shared app holding the credentials it is given spends only
 	// that pool, never what the guest's own machines need.
-	relayState, ok := h.relayFor(w, r, p.User.ID, turn.Shared, req.Transport)
+	relayState, ok := h.relayFor(w, r, p.User.ID, turn.Shared, req.Transport, req.Direct)
 	if !ok {
 		return
 	}
@@ -1012,7 +1012,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		(*f)()
 	}
 	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
-		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: wall,
+		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, direct: req.Direct, ice: ice, created: wall,
 		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource, guestLimit: e.GuestConnections, engine: a,
 		tabID: tab.tabID(), jkt: tab.key()}
 	h.mu.Lock()

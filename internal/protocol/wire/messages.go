@@ -500,6 +500,7 @@ type ConnectionCreateRequest struct {
 	Resource  string `json:"resource"`
 	FPB       string `json:"fp_b"`
 	Transport string `json:"transport"`
+	Direct    bool   `json:"direct,omitempty"`
 	ShareID   string `json:"share_id,omitempty"`
 	Replaces  string `json:"replaces,omitempty"`
 }
