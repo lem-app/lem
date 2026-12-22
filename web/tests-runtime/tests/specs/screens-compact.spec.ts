@@ -102,6 +102,8 @@ test.describe('Compact, edge to edge', () => {
         await expect(paneHead(page, r)).toHaveAttribute('data-tone', 'active');
         await page.waitForTimeout(500); // wait-ok: screenshots only
         await page.screenshot({ path: `${OUT}/share-${style.toLowerCase()}-keys-in-${who}.png` });
+        await paneHead(page, r === RES.termA ? RES.termB : RES.termA).hover();
+        await page.screenshot({ path: `${OUT}/share-${style.toLowerCase()}-keys-in-${who}-other-hovered.png` });
       }
   });
 });

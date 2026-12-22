@@ -193,18 +193,47 @@ describe('The header row', () => {
     expect(menu()).not.toContain('Show both');
   });
 
-  it('only the pane the user is in has the controls; another shows its close to the pointer alone', () => {
+  it('a pane the user is not in keeps every control out of sight and reach until the pointer is over it', () => {
     const t = term('api');
     t.say({ state: 'waiting', layout: 'agent' });
+    const NAMES = ['Agent', 'Terminal', 'New pane', 'Zoom', 'Close pane'];
+    const away = () =>
+      NAMES.filter((name) => {
+        const kept = screen.getByRole('button', { name }).closest('[class*="opacity-0"]');
+        return kept?.className.includes('pointer-events-none') === true;
+      });
     show(t.tab, { on: false });
     expect(state().textContent).toBe('Needs you');
-    expect(screen.queryByRole('group', { name: 'View' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Zoom' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Close pane' }).className).toContain('opacity-0');
+    expect(away()).toEqual(NAMES);
+    cleanup();
+    show(t.tab, { on: false, over: true });
+    expect(away()).toEqual([]);
     cleanup();
     show(t.tab);
-    expect(screen.getByRole('button', { name: 'Zoom' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Close pane' }).className).not.toContain('opacity-0');
+    expect(away()).toEqual([]);
+  });
+
+  it('a control that would do nothing on a pane is not there, the pointer over it or not', () => {
+    show(term('api').tab, { on: false, over: true, zoom: null, add: null });
+    expect(screen.queryByRole('group', { name: 'View' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Zoom' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New pane' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Close pane' })).toBeTruthy();
+  });
+
+  it('New pane names its keys; where there can be none it takes no press and says why', () => {
+    const run = vi.fn();
+    const button = () => screen.getByRole('button', { name: 'New pane' });
+    show(term('api').tab, { add: { run, refusal: null } });
+    expect(button().title).toBe('New pane (Ctrl+Shift+Space %)');
+    fireEvent.click(button());
+    expect(run).toHaveBeenCalledTimes(1);
+    cleanup();
+    show(term('api').tab, { add: { run, refusal: 'A workspace holds at most 8 panes.' } });
+    expect(button().getAttribute('aria-disabled')).toBe('true');
+    expect(button().title).toBe('A workspace holds at most 8 panes.');
+    fireEvent.click(button());
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it('on a phone: the same control, which gives no keys; the state in words where there is room', () => {
@@ -225,8 +254,8 @@ describe('The header row', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
     expect(t.host.agentLayout).toHaveBeenCalledWith('terminal');
     expect(onEnter).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: 'Zoom' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Close pane' })).toBeNull();
+    for (const name of ['New pane', 'Zoom', 'Close pane'])
+      expect(screen.queryByRole('button', { name }), name).toBeNull();
     expect(menu()).toContain('Close pane');
     cleanup();
     show(t.tab, { narrow: true, width: 320 });
@@ -312,21 +341,21 @@ describe('The header row', () => {
   it('no control of the bar takes a press within the settle of a menu that lay over it', async () => {
     const t = term('api');
     t.say({ state: 'idle', layout: 'agent' });
-    const [onEnter, zoom, close] = [vi.fn(), vi.fn(), vi.fn()];
-    show(t.tab, { onEnter, zoom, close });
+    const [onEnter, zoom, close, add] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+    show(t.tab, { onEnter, zoom, close, add: { run: add, refusal: null } });
     const press = () => {
-      for (const name of ['Agent', 'Terminal', 'Zoom', 'Close pane'])
+      for (const name of ['Agent', 'Terminal', 'New pane', 'Zoom', 'Close pane'])
         fireEvent.click(screen.getByRole('button', { name }));
     };
-    const taken = () => [t.host.agentLayout, onEnter, zoom, close].map((f) => f.mock.calls.length);
+    const taken = () => [t.host.agentLayout, onEnter, add, zoom, close].map((f) => f.mock.calls.length);
     menu();
     expect(menusSettled()).toBe(false);
     press();
-    expect(taken()).toEqual([0, 0, 0, 0]);
+    expect(taken()).toEqual([0, 0, 0, 0, 0]);
     await waitFor(() => expect(menusSettled()).toBe(true));
-    expect(taken(), 'a press within the settle acted after it').toEqual([0, 0, 0, 0]);
+    expect(taken(), 'a press within the settle acted after it').toEqual([0, 0, 0, 0, 0]);
     press();
-    expect(taken()).toEqual([2, 2, 1, 1]);
+    expect(taken()).toEqual([2, 2, 1, 1, 1]);
   });
 });
 
