@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AGENT, AgentModel, AgentStream, TurnMark, working } from '../agent-stream.js';
-import { diffCounts, diffRows, inputText, layoutNow, oneLine, proseText, quietLabel, shownText, toolLabel } from '../agent-view.js';
+import { clock, diffCounts, diffRows, inputText, layoutNow, oneLine, proseText, runLabel, shownText, toolLabel } from '../agent-view.js';
 import { shownStatus, synAgent } from '../term.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from '../connection.js';
 
@@ -262,9 +262,43 @@ test('a tool in a line', () => {
     assert.equal(toolLabel({ name: 'Bash', input: { command: 'a\n\tb' } }), 'Ran a b');
     assert.equal(toolLabel({ name: 'mcp__x__y', input: { n: 1, q: 'hello' } }), 'mcp__x__y: hello');
     for (const input of [null, 3, 'x', [], { file_path: 7 }]) for (const name of ['Bash', 'Edit', 'Read', 'Grep', 'Agent', 'WebFetch', 'x']) assert.equal(typeof toolLabel({ name, input }), 'string');
-    assert.equal(quietLabel([{ name: 'Read', input: {} }, { name: 'Read', input: {} }, { name: 'Grep', input: {} }]), 'Read 2 files, searched once');
-    assert.equal(quietLabel([{ name: 'Glob', input: {} }, { name: 'Grep', input: {} }]), 'Searched 2 times');
     assert.equal(oneLine('x'.repeat(500)).length, 201);
+});
+
+test('a run of calls in a line: what changed first, and a file counted once', () => {
+    const call = (name, input = {}) => ({ name, input });
+    assert.equal(runLabel([call('Bash', { command: 'ls' })]), 'Ran ls');
+    assert.equal(runLabel([call('Read'), call('Read'), call('Grep')]), 'Read 2 files, searched once');
+    assert.equal(runLabel([call('Glob'), call('Grep')]), 'Searched 2 times');
+    assert.equal(runLabel([call('Read', { file_path: '/a' }), call('Edit', { file_path: '/a' }), call('Edit', { file_path: '/a' }), call('Write', { file_path: '/b' }), call('Bash'), call('Bash')]),
+        'Edited 2 files, ran 2 commands, read 1 file');
+    assert.equal(runLabel([call('Read'), call('WebFetch'), call('mcp__x__y'), call('TodoWrite')]), 'Read 1 file and 1 page, used 2 other tools');
+});
+
+test('how long, as a clock', () => {
+    assert.deepEqual([0, 999, 42_000, 61_500, 3_599_999, 3_600_000, 36_061_000].map(clock), ['0:00', '0:00', '0:42', '1:01', '59:59', '1:00:00', '10:01:01']);
+});
+
+test('the step now: the agent\'s thought, else the call it made last, never a subagent\'s', () => {
+    const m = new AgentModel();
+    const call = (id, state, more = {}) => m.take({ kind: 'tool', id, name: 'Bash', input: {}, state, ...more });
+    const now = () => m.step?.id ?? null;
+    assert.equal(now(), null);
+    call('a', 'running');
+    call('b', 'writing');
+    call('c', 'running', { agent: 'a' });
+    assert.equal(now(), 'b');
+    m.take({ kind: 'result', id: 'b', state: 'failed', text: '' });
+    assert.equal(now(), 'a');
+    m.take({ kind: 'message', id: 't', role: 'thinking', text: '', done: false });
+    assert.equal(now(), 't');
+    m.take({ kind: 'message', id: 't', role: 'thinking', text: 'hm', done: true });
+    assert.equal(now(), 'a');
+    m.take({ kind: 'state', status: 'idle' });
+    assert.equal(now(), null, 'an idle session runs nothing');
+    call('d', 'running');
+    m.expire();
+    assert.equal(now(), null);
 });
 
 test('what hides or reorders text is seen', () => {
@@ -428,7 +462,7 @@ function workings(events, { expecting = () => false, whole = true, ended = false
 const st = (status, more = {}) => ({ kind: 'state', status, ...more });
 const said = (id, role, done, text = 'x') => ({ kind: 'message', id, role, text, done });
 
-test('working: from the turn\'s start to its first words, again in a pause, never while written, asked or idle', () => {
+test('working: from the turn\'s start to its first words, again in a pause, never while words are written, asked or idle', () => {
     assert.deepEqual(workings([
         said('u', 'user', true),
         st('busy'),
@@ -446,9 +480,10 @@ test('working: from the turn\'s start to its first words, again in a pause, neve
         st('busy'),
         st('waiting', { waiting_for: 'input' }),
         st('busy'),
+        { ...said('s', 'assistant', false), agent: 'c' },
         said('b', 'assistant', false),
         st('idle'),
-    ]), [false, true, false, false, true, false, true, false, true, true, false, false, false, true, false, true, false, false]);
+    ]), [false, true, true, true, true, false, true, true, true, true, false, false, false, true, false, true, true, false, false]);
 });
 
 test('working: a message this page sent and the session took shows it before the session says busy', () => {
