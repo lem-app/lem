@@ -915,6 +915,8 @@ test.describe('every passkey lost', () => {
     expect(await lockOf('c')).toBe('on');
     for (const m of ['b', 'c'] as const) expect((await unlockAt(m)).code).toBe(0);
 
+    // With every machine unlocked, Settings says that Lock is on until the page is loaded again.
+    await next.page.reload();
     await turnOn(next);
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');
     expect((await next.device.passkeys())[0]?.credentialId, 'a new passkey').not.toBe(old?.credentialId);
