@@ -89,7 +89,10 @@ export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, c
   const view = useLock();
   const { busy, failed, outcome, run } = useAttempt(last);
   const [lost, setLost] = useLost();
-  const other = machineId !== undefined && view.machines.get(machineId)?.other === true;
+  // Said only where this browser is unlocked for a lock of its own: to one that never had any, every locked
+  // machine has another.
+  const other =
+    view.state === 'open' && machineId !== undefined && view.machines.get(machineId)?.other === true;
   const shown = [machineId, other, plain(opens?.name ?? ''), plain(opens?.machine ?? '')].join('\n');
   const { armed, guard, say } = useArming(shown);
   const unlock = () => {

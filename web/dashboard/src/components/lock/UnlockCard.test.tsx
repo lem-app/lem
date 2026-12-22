@@ -152,6 +152,15 @@ describe('The unlock card', () => {
     await press('Unlock');
     expect(lock.calls[0]?.args[1]).toBe('m_a');
   });
+
+  it('speaks of no other lock in a browser that is locked itself: it may never have had one', async () => {
+    const lock = fakeLock({ state: 'locked', ...known({ m_a: at('locked', { other: true }) }) });
+    showLocked(<UnlockCard machineId="m_a" />, lock);
+    expect(screen.queryByText(/has another lock/)).toBeNull();
+    expect(screen.getByText('Your passkey lets it open your machines for 30 days.')).toBeTruthy();
+    await press('Unlock');
+    expect(lock.calls[0]?.args[1]).toBe('m_a');
+  });
 });
 
 describe('Help on the unlock card', () => {
