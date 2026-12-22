@@ -382,7 +382,7 @@ var (
 		// markdown.js: loaded with the first document the viewer opens.
 		// The app's typeface, for the Agent view in the app's look: the page takes fonts from its own
 		// origin only.
-		"r": fileSet(append([]string{"term.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
+		"r": fileSet(append([]string{"term.js", "dictation.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
 			"draw-glyphs.js", "draw-gl.js", "draw-2d.js", "draw-dom.js", "draw-text.js", "draw-input.js", "term-rows.js",
 			"agent-view.js", "agent-stream.js", "agent-box.js", "agent-decide.js", "markdown.js", "agent.css",
 			"agent-ask.js", "agent-ask.css", "fonts/InstrumentSans-Regular.woff2", "fonts/InstrumentSans-SemiBold.woff2"},

@@ -88,7 +88,7 @@ function runtimeFile(name) {
 const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.js', 'lem-wire.js', 'lem-wire-frame.js', 'connection.js'];
 const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
 // The row stream's reader and renderer, as internal/cp/serve's list has them.
-const R_FILES = new Set([...COMMON, 'term.js', 'keybar.js', 'term.css', 'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js',
+const R_FILES = new Set([...COMMON, 'term.js', 'dictation.js', 'keybar.js', 'term.css', 'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js',
     'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'markdown.js', 'agent.css', 'agent-ask.js', 'agent-ask.css',
     'fonts/InstrumentSans-Regular.woff2', 'fonts/InstrumentSans-SemiBold.woff2']);
 const R_VENDOR = ['vendor/xterm-6.0.0/', 'vendor/addon-fit-0.11.0/', 'vendor/addon-webgl-0.19.0/',
