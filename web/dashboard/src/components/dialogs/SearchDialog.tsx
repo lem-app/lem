@@ -16,22 +16,28 @@ import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Input } from '@/components/ui/card';
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { STATE_ICON, STATE_WORD } from '@/components/workspace/TabSignals';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
+import { useSteadyOrder } from '@/lib/session-order';
+import { sessionFolder, sessionTitle } from '@/lib/session-text';
+import { openSession, useSessions, type AgentSession } from '@/runtime/sessions';
 import type { DialogProps } from './controller';
 
 type Target =
+  | { kind: 'session'; session: AgentSession }
   | { kind: 'resource'; machine: MachineSummary; item: InventoryItem }
   | { kind: 'machine'; machine: MachineSummary }
   | { kind: 'page'; path: string };
 
 interface Entry {
   key: string;
-  group: 'Terminals' | 'Apps' | 'Machines' | 'Pages';
+  group: 'Sessions' | 'Terminals' | 'Apps' | 'Machines' | 'Pages';
   icon: Icon;
+  iconClass?: string;
   label: string;
   detail: string;
   dim?: boolean;
@@ -48,16 +54,45 @@ const PAGES: { label: string; path: string; icon: Icon }[] = [
   { label: 'Settings & security', path: '/settings', icon: GearSixIcon },
 ];
 
-const GROUPS: Entry['group'][] = ['Terminals', 'Apps', 'Machines', 'Pages'];
+const GROUPS: Entry['group'][] = ['Sessions', 'Terminals', 'Apps', 'Machines', 'Pages'];
 
-function entry(e: Omit<Entry, 'text'>): Entry {
-  return { ...e, text: `${e.label} ${e.detail}`.toLowerCase() };
+const NO_SESSIONS: readonly AgentSession[] = [];
+
+// also: found by it, and not shown.
+function entry(e: Omit<Entry, 'text'>, also = ''): Entry {
+  return { ...e, text: `${e.label} ${e.detail} ${also}`.toLowerCase() };
 }
 
-function useEntries(): { entries: Entry[]; loading: boolean; machines: number } {
+function useEntries(hold: boolean): {
+  entries: Entry[];
+  loading: boolean;
+  machines: number;
+  sessions: boolean;
+} {
   const inv = useInventory();
+  const view = useSessions();
+  const sessions = useSteadyOrder(view?.sessions ?? NO_SESSIONS, hold);
+  const on = view !== null;
   return useMemo(() => {
     const out: Entry[] = [];
+    for (const session of sessions) {
+      const folder = sessionFolder(session);
+      const { icon, className } = STATE_ICON[session.state];
+      out.push(
+        entry(
+          {
+            key: `s/${session.key}`,
+            group: 'Sessions',
+            icon,
+            iconClass: className,
+            label: sessionTitle(session),
+            detail: `${session.machine.alias} · ${STATE_WORD[session.state]}`,
+            target: { kind: 'session', session },
+          },
+          folder,
+        ),
+      );
+    }
     for (const { machine, item } of inv.terminals)
       out.push(
         entry({
@@ -105,8 +140,8 @@ function useEntries(): { entries: Entry[]; loading: boolean; machines: number } 
           target: { kind: 'page', path: p.path },
         }),
       );
-    return { entries: out, loading: inv.loading, machines: machines.length };
-  }, [inv]);
+    return { entries: out, loading: inv.loading, machines: machines.length, sessions: on };
+  }, [inv, sessions, on]);
 }
 
 export function matches(e: Pick<Entry, 'text'>, query: string): boolean {
@@ -118,15 +153,17 @@ export function matches(e: Pick<Entry, 'text'>, query: string): boolean {
 
 export function SearchDialog({ close }: DialogProps<'search'>) {
   const { workspace } = useLem();
-  const { entries, loading, machines } = useEntries();
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
+  // The entry the user moved to, and where it was then: the list changes under it as sessions do.
+  const [active, setActive] = useState<{ key: string; at: number } | null>(null);
+  const { entries, loading, machines, sessions } = useEntries(active !== null);
   const listId = useId();
   const optionId = useId();
   const listRef = useRef<HTMLDivElement>(null);
 
   const shown = useMemo(() => entries.filter((e) => matches(e, query.trim())), [entries, query]);
-  const index = Math.min(active, shown.length - 1);
+  const found = active === null ? -1 : shown.findIndex((e) => e.key === active.key);
+  const index = found >= 0 ? found : Math.min(active?.at ?? 0, shown.length - 1);
   const current = index >= 0 ? shown[index] : undefined;
   const id = (i: number) => `${optionId}-${i}`;
 
@@ -137,10 +174,16 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
     if (el != null && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
   }, [index, optionId]);
 
+  const moveTo = (at: number) => {
+    const e = shown[at];
+    if (e !== undefined) setActive({ key: e.key, at });
+  };
+
   const activate = (e: Entry) => {
     close();
     const t = e.target;
-    if (t.kind === 'page') navigate(t.path);
+    if (t.kind === 'session') void openSession(workspace, t.session);
+    else if (t.kind === 'page') navigate(t.path);
     else if (t.kind === 'machine') navigate(machinePath(t.machine.machine_id));
     else if (canOpen(t.machine, t.item)) void openInWorkspace(workspace, t.machine, t.item);
     else navigate(machinePath(t.machine.machine_id));
@@ -152,13 +195,13 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
       e.preventDefault();
       if (n === 0) return;
       const step = e.key === 'ArrowDown' ? 1 : -1;
-      setActive(((index < 0 ? -1 : index) + step + n) % n);
+      moveTo(((index < 0 ? -1 : index) + step + n) % n);
     } else if (e.key === 'Home' && e.ctrlKey) {
       e.preventDefault();
-      setActive(0);
+      moveTo(0);
     } else if (e.key === 'End' && e.ctrlKey) {
       e.preventDefault();
-      setActive(Math.max(0, n - 1));
+      moveTo(Math.max(0, n - 1));
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (current !== undefined) activate(current);
@@ -179,7 +222,7 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={current !== undefined ? id(index) : undefined}
-          placeholder="Apps, terminals, machines, pages"
+          placeholder={sessions ? 'Sessions, apps, terminals, machines' : 'Apps, terminals, machines, pages'}
           autoComplete="off"
           spellCheck={false}
           className="h-10"
@@ -187,7 +230,7 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
           data-autofocus
           onChange={(e) => {
             setQuery(e.target.value);
-            setActive(0);
+            setActive(null);
           }}
           onKeyDown={onKeyDown}
         />
@@ -237,17 +280,20 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
                       )}
                       // The focus stays in the field.
                       onMouseDown={(ev) => ev.preventDefault()}
-                      onMouseMove={() => n !== index && setActive(n)}
+                      onMouseMove={() => n !== index && moveTo(n)}
                       onClick={() => activate(e)}
                     >
-                      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <Icon
+                        className={cn('size-4 shrink-0', e.iconClass ?? 'text-muted-foreground')}
+                        aria-hidden="true"
+                      />
                       <span
                         className={cn(
                           'min-w-0 flex-1 truncate font-medium',
                           e.dim === true && 'text-muted-foreground',
                         )}
                       >
-                        {e.label}
+                        {e.group === 'Sessions' ? <bdi>{e.label}</bdi> : e.label}
                       </span>
                       <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
                         {e.detail}
