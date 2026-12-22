@@ -140,6 +140,14 @@ for s in $(bash scripts/ci-full-green.sh --candidate-suites | cut -d'|' -f2 | so
 done
 mo_qp_fgbad() { REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" FULL_GREEN=/bin/false bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -qx proven=false; }
 check "queue proof: no suites named: proven=false" mo_qp_fgbad
+sed "s/^ci.yml|-|license-headers\$/&\nnew.yml|-|new/" scripts/ci-full-green.sh >"$MO/fg-new.sh"
+mo_qp_new() { # a workflow main must run that no suite of the queue's stands for
+  local o
+  bash "$MO/fg-new.sh" --want | grep -x 'new.yml|-|new' >/dev/null || return 1
+  o="$(REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" FULL_GREEN="$MO/fg-new.sh" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null)"
+  [ "$o" = $'reason=ci-full-green.sh did not name every suite\nproven=false' ]
+}
+check "queue proof: a workflow added to ci-full-green.sh's table without its suite: proven=false" mo_qp_new
 printf '#!/usr/bin/env bash\nexit 1\n' >"$MO/reuse-err.sh"
 mo_qp_err() { REPO=lem-app/lem REUSE="$MO/reuse-err.sh" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -qx proven=false; }
 check "queue proof: ci-reuse.sh failing: proven=false" mo_qp_err
@@ -175,6 +183,8 @@ mo_ci
 check "queue proof, CI changed: every suite green in the queue: proven=true" mo_qp_real true
 check "... a candidate is refused every suite, as before" mo_not_ci --candidate
 check "... and main's reuse too" mo_not_ci ""
+STAGING=1 check "... a candidate too with STAGING=1 in the environment" mo_not_ci --candidate
+STAGING=1 check "... and main's reuse with it" mo_not_ci ""
 fx "repos/$CR_REPO/compare/$CR_B...$CR_SHA" '{"status":"ahead","files":[{"filename":"tools/x.sh","previous_filename":"scripts/x.sh","status":"renamed"}]}'
 check "queue proof, CI changed: a file moved out of scripts/: proven=true" mo_qp_real true
 # One suite at a time from here: the whole proof runs ci-reuse.sh nine times.
@@ -207,6 +217,12 @@ mo_ci
 cr_runs "$(cr_run 101 merge_group "$CR_BRANCH" "$CR_REPO" completed "$CR_OTHER")"
 check "queue proof, CI changed: a run of another commit: not proven" mo_staging_no go
 mo_ci
+cr_runs "$(cr_run 101 merge_group "$CR_BRANCH" "$CR_REPO" in_progress)"
+check "queue proof, CI changed: the queue's run still going: not proven" mo_staging_no go
+mo_ci
+cr_files ahead $(seq -f 'scripts/f%g.sh' 1 300)
+check "queue proof, CI changed: a diff cut at 300 files: not proven" mo_staging_no go
+mo_ci
 cr_activity "$(cr_push pr_merge)"
 check "queue proof, CI changed: merged outside the queue: not proven" mo_staging_no go
 mo_ci
@@ -217,6 +233,8 @@ mo_ci "$(mo_green_but firefox)"
 check "queue proof, CI changed: e2e without Firefox and WebKit: not proven" mo_staging_no e2e
 sed 's/^  mapfile -t want < <(CANDIDATE=0 jobs_of e2e)$/  :/' scripts/ci-reuse.sh >"$MO/reuse-nobrowsers.sh"
 check "queue proof guard: ... and proven without the every-browser rule" eval '! cmp -s scripts/ci-reuse.sh "$MO/reuse-nobrowsers.sh" && MO_REUSE="$MO/reuse-nobrowsers.sh" mo_staging e2e'
+cr_files ahead scripts/ci-paths.sh
+check "queue proof, CI changed: ... nor when only scripts/ changed" mo_staging_no e2e
 cr_files ahead .github/workflows/e2e.yml $(printf 'web/dashboard/src/components/pages/some/long/path/File%s.test.tsx\n' $(seq 298))
 check "queue proof, CI changed: ... nor with 298 more files in the diff" mo_staging_no e2e
 cr_files ahead internal/cp/x.go

@@ -106,7 +106,7 @@ d="$(api "repos/$REPO/compare/$before...$SHA")" || no "no diff for $before...$SH
 mapfile -t files < <(jq -r '.files[]? | .filename, (.previous_filename // empty)' <<<"$d" 2>/dev/null)
 [ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -lt 300 ] || no "the push's diff lists ${#files[@]} files (none, or perhaps cut short)"  # check:file-count
 [ "$STAGING" = 1 ] ||
-! printf '%s\n' "${files[@]}" | grep -qE '^(\.github|scripts)/' || no "the push changes CI itself (.github/ or scripts/): main runs everything"  # check:not-ci
+! grep -qE '^(\.github|scripts)/' <<<"$(printf '%s\n' "${files[@]}")" || no "the push changes CI itself (.github/ or scripts/): main runs everything"  # check:not-ci
 
 # 3. The newest gate.yml run on this very commit, of any event: a later red
 # run, or one by hand, beats the queue's. Its workflows must be bound to the

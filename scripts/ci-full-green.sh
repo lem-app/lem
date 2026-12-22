@@ -61,8 +61,11 @@ candidate_suite() {
 # Each workflow and the queue's suite that proves it for a candidate
 # (scripts/ci-queue-proof.sh asks the queue for the same suites for staging).
 if [ "${1:-}" = --candidate-suites ]; then
-  want | while IFS='|' read -r wf _; do echo "$wf|$(candidate_suite "$wf")"; done
-  exit 0
+  want | while IFS='|' read -r wf _; do
+    cs="$(candidate_suite "$wf")" || { echo "full-green: $wf has no suite in candidate_suite: add it there" >&2; exit 1; }
+    echo "$wf|$cs"
+  done
+  exit
 fi
 SHA="${1:-}"
 TAG="${2:-}"
