@@ -8,7 +8,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 import type { Api } from '@/api/client';
-import { machineUpdate, runOperation, type Operator } from '@/api/operations';
+import { machineUpdate, runOperation, TURN_MS, type Operator } from '@/api/operations';
 import type { Signaling } from '@/api/signaling';
 import { engineHas } from '@/lib/engine-features';
 import { compareVersions, engineStanding, parseVersion } from '@/lib/engine-version';
@@ -91,6 +91,8 @@ export class UpdateStore {
         deps.operator,
         id,
         machineUpdate(id, to),
+        undefined,
+        { turnMs: TURN_MS },
       );
       if (!out.ok) {
         // The engine's own words; where it could not start the update, the machine can say more.

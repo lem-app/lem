@@ -3,7 +3,7 @@
 
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runOperation } from '@/api/operations';
+import { runOperation, TURN_MS } from '@/api/operations';
 import type { MachineSummary, MeResponse, OperationDoc } from '@/api/types';
 import { MachinesSection } from '@/components/MachineList';
 import { MachineView } from '@/components/MachineView';
@@ -72,6 +72,7 @@ describe('updating a machine from the machines page', () => {
         args: { version: '0.2.3' },
       },
     ]);
+    expect(ran.mock.calls[0]?.[6]).toMatchObject({ turnMs: TURN_MS });
     expect(screen.queryByRole('button', { name: 'Update' })).toBeNull();
     expect(await screen.findByText('Updated to v0.2.3')).toBeTruthy();
   });
