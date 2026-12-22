@@ -237,16 +237,20 @@ export class MachineChannels {
       return;
     }
     this.settling = true;
+    // Read once a round: with a second look, a time that came in between would get neither a
+    // connection nor a timer.
+    let now: number;
     try {
       do {
+        now = Date.now();
         this.again = false;
         this.watchPanes();
-        for (const line of [...this.lines.values()]) this.settleLine(line);
+        for (const line of [...this.lines.values()]) this.settleLine(line, now);
       } while (this.again && !this.over);
     } finally {
       this.settling = false;
     }
-    this.wake();
+    this.wake(now);
   }
 
   // Every pane's connection, so that one that opens or ends is seen at once.
@@ -267,7 +271,7 @@ export class MachineChannels {
         );
   }
 
-  private settleLine(line: Line): void {
+  private settleLine(line: Line, now: number): void {
     if (line.askers.size === 0) {
       this.drop(line);
       if (!line.making) this.lines.delete(line.machineId);
@@ -298,7 +302,7 @@ export class MachineChannels {
       return;
     }
     if (line.carrier !== null) this.settleOwn(line, line.carrier, panes.length > 0);
-    else this.is(line, this.make(line, panes.length > 0));
+    else this.is(line, this.make(line, panes.length > 0, now));
   }
 
   // The user's own terminals of that machine, open here or on their way to it: a guest's pane and an
@@ -350,7 +354,7 @@ export class MachineChannels {
     this.is(line, 'failed');
   }
 
-  private make(line: Line, paneComing: boolean): ChannelState {
+  private make(line: Line, paneComing: boolean, now: number): ChannelState {
     const machine = this.d.inventory.getSnapshot().active.find((m) => m.machine_id === line.machineId);
     if (machine?.online !== true) {
       // Back again, it is asked at once: what failed was the machine that went away.
@@ -361,8 +365,8 @@ export class MachineChannels {
     }
     if (paneComing) return 'waiting';
     if (this.never.has(line.machineId)) return 'failed';
-    const now = line.failed ? 'failed' : 'waiting';
-    if (line.making || Date.now() < this.startAt || Date.now() < line.retryAt) return now;
+    const notYet = line.failed ? 'failed' : 'waiting';
+    if (line.making || now < this.startAt || now < line.retryAt) return notYet;
     const terminal = this.terminalOf(line);
     if (terminal === undefined) return 'waiting';
     const used = [...this.lines.values()].filter((l) => l.making || (l.carrier?.terminal ?? null) !== null);
@@ -384,7 +388,7 @@ export class MachineChannels {
         }
         this.settle();
       });
-    return now;
+    return notYet;
   }
 
   private terminalOf(line: Line): TerminalItem | undefined {
@@ -398,11 +402,10 @@ export class MachineChannels {
   }
 
   // For what only time changes: the start, and each machine's next try.
-  private wake(): void {
+  private wake(now: number): void {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     if (this.over || this.asleep) return;
-    const now = Date.now();
     const at = [...this.lines.values()]
       .filter((l) => l.askers.size > 0 && l.carrier === null && !l.making)
       .map((l) => Math.max(l.retryAt, this.startAt))

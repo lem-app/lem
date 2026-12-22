@@ -91,6 +91,32 @@ describe('MachineChannels', () => {
     expect(x.made).toHaveLength(1);
   });
 
+  // Planted: a timer that fires a millisecond early, and a clock that reaches the time while the
+  // page is still at it, after any number of looks at the clock.
+  it.each([
+    ['its first', START_MS, false],
+    ['its next', RETRY_MS, true],
+  ])('makes %s connection though the clock ticks as it looks', async (_, wait, again) => {
+    for (let looks = 0; looks < 8; looks++) {
+      const x = channels([[A, [aTerminal('1')]]]);
+      x.c.ask(A.machine_id, 'sessions', asker().a);
+      if (again) {
+        await later(START_MS);
+        x.made[0]?.set('failed');
+      }
+      const before = x.made.length;
+      await later(wait - 1);
+      const early = Date.now();
+      let left = looks;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => (left-- > 0 ? early : early + 1));
+      x.setMachines([[A, [aTerminal('1')]]]);
+      clock.mockRestore();
+      await later(1000);
+      expect(x.made, `after ${looks} looks`).toHaveLength(before + 1);
+      x.c.close();
+    }
+  });
+
   it('uses an open pane of that machine and closes its own connection for it', async () => {
     const x = channels([[A, [aTerminal('1')]]]);
     const a = asker();
