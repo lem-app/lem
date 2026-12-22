@@ -345,7 +345,7 @@ test('sharing: the owner sees who is connected', async ({ page }) => {
   await expect(workspace(page).getByTestId('shared-line')).toContainText('Carol Nguyen');
   await expect(page.getByTestId('toast').filter({ hasText: '"Bob Smith" joined' })).toBeVisible({ timeout: 15_000 });
   await shot(page, '30-workspace-owner-presence', { full: false });
-  await expect(tab(page, RES.termA).getByTestId('tab-presence')).toBeVisible();
+  await expect(workspace(page).getByTestId('shared-line')).toContainText('Bob Smith');
   await page.getByTestId('toasts').getByRole('button', { name: 'Dismiss' }).first().click();
   await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
   await shot(page, '31-workspace-owner-menu', { full: false });
@@ -355,7 +355,8 @@ test('sharing: the owner sees who is connected', async ({ page }) => {
   await page.keyboard.press('Escape');
 
   const full = async () => {
-    await workspace(page).getByRole('button', { name: `Full screen: ${RES.termA.label}` }).click();
+    await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Full screen' }).click();
     await expect(page.getByTestId('presence-pill')).toBeVisible();
   };
   await fullScreenShot(page, '33-workspace-full-screen-presence', full);
@@ -460,7 +461,8 @@ test('sharing: a guest in a terminal shared with them', async ({ page }) => {
   await expect(workspace(page).getByTestId('shared-line')).toContainText('Alice Martin (owner)');
   await shot(page, '50-guest-workspace', { full: false });
   await fullScreenShot(page, '50b-guest-full-screen', async () => {
-    await workspace(page).getByRole('button', { name: `Full screen: ${RES.termA.label}` }).click();
+    await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Full screen' }).click();
     await expect(page.getByTestId('presence-pill')).toBeVisible();
   });
 
