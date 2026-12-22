@@ -656,6 +656,46 @@ test.describe('the passkeys', () => {
     await unlockAnew(third, t);
     await open(third.page, t);
   });
+
+  test('the other browsers signed out: their terminal and its own tab end, and they need the passkey again', async ({
+    seat,
+  }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    const other = await seat();
+    await me.device.syncTo(other.device);
+    await unlockAnew(other, t);
+    await open(other.page, t);
+    const own = await ownTab(other, t);
+    await live(own);
+    // Its unlocked dashboard is not needed for that: the tab opens again by itself.
+    await own.reload();
+    await live(own);
+
+    const a = door('a');
+    await openSettings(me.page);
+    await me.page.getByRole('button', { name: 'Sign out other browsers', exact: true }).click();
+    const ask = me.page.getByRole('alertdialog', { name: 'Sign out other browsers?' });
+    await expect(ask).toBeVisible();
+    await picture(me.page, 'sign-out-others');
+    await ask.getByRole('button', { name: 'Sign out others' }).click();
+    const over = me.page.getByRole('dialog', { name: 'Other browsers locked out' });
+    await expect(over).toBeVisible({ timeout: 60_000 });
+    await picture(me.page, 'others-signed-out');
+    await over.getByRole('button', { name: 'Done' }).click();
+
+    await expect(own.getByText('This machine could not be opened.')).toBeVisible({ timeout: 60_000 });
+    await expect(other.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
+    await signIn(other.page);
+    await openFromMachine(other.page, t);
+    await expect(unlockCard(other.page)).toBeVisible({ timeout: 60_000 });
+    await expect(tab(other.page, t)).not.toHaveAttribute('data-status', 'open');
+    a.letNobodyIn();
+    await unlock(other);
+    await open(other.page, t);
+  });
 });
 
 // What happens at the same time in two places. The passkey is a prompt that a person answers when they
