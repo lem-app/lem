@@ -55,33 +55,33 @@ func (m MachineIdentity) message(domain, account string, pass [32]byte) (writer,
 
 // VerifyEndorsement checks that a browser with a pass good now says this machine has this key. Every
 // other outcome is one refusal, for the way out is the same: a browser that knows the machine
-// endorses it again.
-func VerifyEndorsement(s State, endorsement []byte, m MachineIdentity, now time.Time) error {
+// endorses it again. It returns the pass it stands under, signed: the endorsement ends with it.
+func VerifyEndorsement(s State, endorsement []byte, m MachineIdentity, now time.Time) (Signed, error) {
 	if len(endorsement) > MaxEndorsement {
-		return ErrSize
+		return Signed{}, ErrSize
 	}
 	r := reader{b: endorsement}
 	r.tag(DomainEndorsed)
 	encoded, sig := r.bytes(), r.bytes()
 	if err := r.done(); err != nil {
-		return err
+		return Signed{}, err
 	}
 	signed, err := DecodeSigned(encoded)
 	if err != nil {
-		return err
+		return Signed{}, err
 	}
 	pass, err := s.VerifyPass(signed, now)
 	if err != nil {
-		return ErrNotEndorsed
+		return Signed{}, ErrNotEndorsed
 	}
 	w, err := m.message(DomainEndorsement, pass.AccountID, Challenge(signed.Statement))
 	if err != nil {
-		return err
+		return Signed{}, err
 	}
 	if verifyBrowser(pass.BrowserKey, w.b, sig) != nil {
-		return ErrNotEndorsed
+		return Signed{}, ErrNotEndorsed
 	}
-	return nil
+	return signed, nil
 }
 
 // VerifyTabProof checks a delegation and the tab's signature over one connection, and the pass above

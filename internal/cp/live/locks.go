@@ -24,6 +24,10 @@ const maxLockBody = 128 << 10
 // The owner's browser asks a machine about its lock, or hands it Changes it missed. The control
 // plane relays the bytes and keeps nothing of them or of the answer.
 func (h *Hub) createLock(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	if !h.cfg.Lock() {
+		httpx.NotFound(w)
+		return
+	}
 	v, ok := httpx.DecodeLimit(w, r, "lock.create.request", maxLockBody)
 	if !ok {
 		return

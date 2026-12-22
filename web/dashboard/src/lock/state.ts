@@ -78,7 +78,8 @@ export async function apply(s: State, change: Uint8Array): Promise<State> {
   if (!s.locked) throw new LockError('not-locked');
   if (!same(c.prev, await head(s))) throw new LockError('head');
   if (c.seq !== s.seq + 1) throw new LockError('sequence');
-  if (c.epoch !== s.epoch && c.epoch !== s.epoch + 1) throw new LockError('epoch');
+  // What was given out under a passkey must not outlast it, nor come back with it.
+  if (same(c.epoch, s.epoch) && !keepsAll(s, c.passkeys)) throw new LockError('epoch');
   if (c.rpId !== s.rpId) throw new LockError('rp-id-changed');
   if (!roomFor(s, c)) throw new LockError('chain-full');
   const next = await state(c);
@@ -94,19 +95,21 @@ const LAST = FULL + 256;
 function roomFor(s: Trust, next: Trust): boolean {
   if (next.seq <= FULL) return true;
   if (next.seq === LAST) return !next.locked;
-  if (next.locked && next.epoch === s.epoch && next.passkeys.length === s.passkeys.length) return false;
+  if (next.locked && same(next.epoch, s.epoch)) return false;
   if (next.origins.length !== s.origins.length || next.origins.some((o, i) => o !== s.origins[i]))
     return false;
   return next.passkeys.every((p) => s.passkeys.some((q) => samePasskey(p, q)));
 }
 
+// Whether each passkey is still in the next set, with the key it had. Labels may differ.
+export const keepsAll = (s: Pick<Trust, 'passkeys'>, next: readonly Passkey[]): boolean =>
+  s.passkeys.every((p) => next.some((q) => sameKey(p, q)));
+
+const sameKey = (p: Passkey, q: Passkey) =>
+  same(p.credentialId, q.credentialId) && p.algorithm === q.algorithm && same(p.publicKey, q.publicKey);
+
 const samePasskey = (p: Passkey, q: Passkey) =>
-  same(p.credentialId, q.credentialId) &&
-  p.algorithm === q.algorithm &&
-  same(p.publicKey, q.publicKey) &&
-  p.addedAt === q.addedAt &&
-  same(p.aaguid, q.aaguid) &&
-  p.syncable === q.syncable;
+  sameKey(p, q) && p.addedAt === q.addedAt && same(p.aaguid, q.aaguid) && p.syncable === q.syncable;
 
 export const MAX_LIFE = 30 * 24 * 60 * 60;
 const MAX_AHEAD = 2 * 60;
@@ -118,14 +121,14 @@ async function passOf(s: State, signed: Signed): Promise<Pass> {
   const p = passIn(signed.statement);
   await importBrowserKey(p.browserKey);
   checkMine(s, p);
-  if (p.epoch !== s.epoch) throw new LockError('epoch');
+  if (!same(p.epoch, s.epoch)) throw new LockError('epoch');
   const life = p.notAfter - p.issuedAt;
   if (life <= 0 || life > MAX_LIFE) throw new LockError('lifetime');
   return p;
 }
 
-// now is in seconds. What it returns holds for now and this state alone. The state does not know which
-// Changes were taken: checkPass does.
+// now is in seconds. What it returns holds for now and this state alone. A pass signed with
+// a Change that was dropped counts here only if that Change left the epoch as it was.
 export async function verifyPass(s: State, pass: Uint8Array, now: number): Promise<Pass> {
   const p = await passOf(s, decodeSigned(pass));
   // Written so that a clock that is no number refuses.

@@ -390,6 +390,8 @@ func (h *Hub) confirmShare(w http.ResponseWriter, r *http.Request, p auth.Princi
 		switch refused.code {
 		case "unavailable", "busy", "interrupted", "state_unavailable":
 			httpx.Problem(w, "unavailable")
+		case grantLocked:
+			httpx.Problem(w, "machine_locked")
 		default:
 			httpx.Problem(w, "conflict")
 		}
@@ -540,6 +542,8 @@ func (h *Hub) repin(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		switch refused.code {
 		case "unavailable", "busy", "interrupted", "state_unavailable":
 			httpx.Problem(w, "unavailable")
+		case grantLocked:
+			httpx.Problem(w, "machine_locked")
 		default:
 			httpx.Problem(w, "conflict")
 		}
