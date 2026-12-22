@@ -105,7 +105,7 @@ mo_lanes_ok() { # ci-reuse.sh, e2e.yml
     ! sv_expand "$2" | grep -q UNREADABLE
 }
 check "main only: ci-reuse.sh's e2e is every lane of e2e.yml and its verdict, never a full-size job" mo_lanes_ok scripts/ci-reuse.sh .github/workflows/e2e.yml
-sed "/^          'firefox:1\/3 webkit:1\/3' 'firefox:2\/3 webkit:2\/3' 'firefox:3\/3 webkit:3\/3'$/d; s/ 'cut' \\\\$/ 'cut'/" scripts/ci-reuse.sh >"$MO/reuse-nofx.sh"
+sed "/^          'firefox:1\/3 webkit:1\/3' 'firefox:2\/3 webkit:2\/3' 'firefox:3\/3 webkit:3\/3'$/d; s/ 'lock' \\\\$/ 'lock'/" scripts/ci-reuse.sh >"$MO/reuse-nofx.sh"
 check "main only guard: ci-reuse.sh reading e2e without Firefox and WebKit fails" not mo_lanes_ok "$MO/reuse-nofx.sh" .github/workflows/e2e.yml
 MO_LANES="$(sv_expand .github/workflows/e2e.yml | grep '^e2e (' | sed 's#^#e2e / #' | tr '\n' ';')"
 mo_queue_e2e() { # green lanes joined by ';': run 101 of 16-ci-reuse.sh's base, with e2e's jobs

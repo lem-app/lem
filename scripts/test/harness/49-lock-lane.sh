@@ -77,7 +77,7 @@ ll_asked() { # e2e.sh, lane, action: what the harness answers, its docker compos
       case "$*" in
         *" ls "*|*"ls *.req"*) echo 1.req ;;
         *" cat "*) echo "$ACTION" ;;
-        *"/logs/ctl/"*) echo "$6" >"$LL/answer"; rm -f "$LL/up" ;;
+        *"/logs/ctl/"*) echo "$8" >"$LL/answer"; rm -f "$LL/up" ;;
         *) echo "$*" >>"$LL/ran" ;;
       esac
     }
