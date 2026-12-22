@@ -22,9 +22,10 @@ import (
 const maxLockBody = 128 << 10
 
 // The owner's browser asks a machine about its lock, or hands it Changes it missed. The control
-// plane relays the bytes and keeps nothing of them or of the answer.
+// plane relays the bytes and keeps nothing of them or of the answer. So it cannot tell who has a lock,
+// and serves this where Lock is not offered too.
 func (h *Hub) createLock(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	if !h.cfg.Lock() {
+	if !h.cfg.LockRelay() {
 		httpx.NotFound(w)
 		return
 	}
