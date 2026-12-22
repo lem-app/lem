@@ -5,7 +5,7 @@
 // agent asks, laid on the message box, on a desktop and on a phone.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { activateFrame } from '../lib/rt.ts';
+import { activateFrame, drawn } from '../lib/rt.ts';
 import { agent, layoutButton, state, terminal, user, view, type Event } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -60,7 +60,7 @@ for (const [size, width, height, phone] of SIZES) {
         if (name === 'question' && phone) {
           // As much as a keyboard leaves.
           await page.setViewportSize({ width, height: Math.round(height * 0.6) });
-          await page.waitForTimeout(400);
+          await drawn(page);
           await shot('question-keyboard');
           await page.setViewportSize({ width, height });
         }

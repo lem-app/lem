@@ -32,6 +32,13 @@ const QUESTION: Event = {
   ],
 };
 const input = state('waiting', { waiting_for: 'input' });
+/** Everything sent since t0 up to one that `last` holds for: what a press before it sent, came before it. */
+async function sentUpTo(t0: number, last: (a: Record<string, unknown>) => boolean): Promise<Record<string, unknown>[]> {
+  await expect.poll(async () => (await agent.actions(t0)).some(last)).toBe(true);
+  return (await agent.actions(t0)).map(({ id, epoch, ...a }) => a);
+}
+const chose = (id: string, ...labels: string[]) => ({ do: 'decide', question: id, answers: { 'Which colour?': labels } });
+const answered = (id: string, label: string) => (a: Record<string, unknown>) => a['question'] === id && JSON.stringify(a['answers']).includes(label);
 /** Pressed over and over from the moment it is there, until the wait must be over. */
 async function hammer(page: Page, at: { x: number; y: number }, ms: number): Promise<void> {
   const end = Date.now() + ms;
@@ -424,15 +431,14 @@ test('a one-choice question by itself is answered by one press on its row, once'
   await expect(f.locator('.lem-agent-asked-said')).toHaveText('Which colour?');
   await expect(option(f, 'Blue')).toBeEnabled();
   await option(f, 'Blue').dblclick();
-  await page.waitForTimeout(300);
-  expect(await decisions(t0)).toEqual([{ do: 'decide', question: 'q1', answers: { 'Which colour?': ['Blue'] } }]);
+  expect(await sentUpTo(t0, answered('q1', 'Blue'))).toEqual([chose('q1', 'Blue')]);
   await expect(field(f)).toHaveValue('later: the docs');
   // The second question comes where the first was: what is left of the first one's presses is not its.
   await agent.say({ ...QUESTION, state: 'answered', answers: { 'Which colour?': ['Blue'] } }, { ...QUESTION, id: 'q2' }, input);
   await expect(units(f).last()).toHaveText('Asked a question');
   await option(f, 'Blue').click({ force: true });
-  await page.waitForTimeout(300);
-  expect((await decisions(t0)).length).toBe(1);
+  await option(f, 'Red').click();
+  expect(await sentUpTo(t0, answered('q2', 'Red'))).toEqual([chose('q1', 'Blue'), chose('q2', 'Red')]);
 });
 
 // Planted: a finger already tapping where the row comes to be.
@@ -446,9 +452,8 @@ test('taps that land as a question appears answer nothing', async ({ page }) => 
   await agent.say({ ...QUESTION, id: 'q2' }, input);
   await expect(panel(f)).toBeVisible();
   await hammer(page, at, 600);
-  await page.waitForTimeout(700);
-  expect(await decisions(t0)).toEqual([]);
-  await expect(option(f, 'Red')).toBeEnabled();
+  await option(f, 'Blue').click();
+  expect(await sentUpTo(t0, answered('q2', 'Blue'))).toEqual([chose('q2', 'Blue')]);
 });
 
 // Planted: the finger goes down before the wait is over, or on the request that was there before.
@@ -461,17 +466,13 @@ test('a press that began before the row took one, or on another request, answers
   await page.mouse.down();
   await expect(option(f, 'Red')).toBeEnabled();
   await page.mouse.up();
-  await page.waitForTimeout(200);
-  expect(await decisions(t0), 'a press begun too soon').toEqual([]);
   await page.mouse.down();
   await agent.say({ ...QUESTION, questions: [{ question: 'Delete which?', header: 'Colour', multi: false, options: [{ label: 'Red', description: 'all of it' }, { label: 'Blue', description: '' }] }] });
   await expect(panel(f)).toContainText('Delete which?');
   await expect(option(f, 'Red')).toBeEnabled();
   await page.mouse.up();
-  await page.waitForTimeout(200);
-  expect(await decisions(t0), 'a press begun on the request before').toEqual([]);
-  await page.mouse.click(at.x, at.y);
-  await expect.poll(() => decisions(t0)).toEqual([{ do: 'decide', question: 'q1', answers: { 'Delete which?': ['Red'] } }]);
+  await option(f, 'Blue').click();
+  expect(await sentUpTo(t0, answered('q1', 'Blue'))).toEqual([{ do: 'decide', question: 'q1', answers: { 'Delete which?': ['Blue'] } }]);
 });
 
 // Planted: what is said of the refusal moves the rows, and the second tap comes down on another one.
@@ -484,11 +485,10 @@ test('after a refusal nothing takes a press for a moment', async ({ page }) => {
   await option(f, 'Red').click();
   await expect(panel(f).locator('.lem-agent-decide-status')).toHaveText('Not taken.');
   await option(f, 'Blue').click({ force: true });
-  await page.waitForTimeout(200);
-  expect((await decisions(t0)).length).toBe(1);
-  await expect(option(f, 'Blue')).toBeEnabled();
-  await option(f, 'Blue').click();
-  await expect.poll(async () => (await decisions(t0)).length).toBe(2);
+  await expect(option(f, 'Other')).toBeEnabled();
+  await field(f).fill('Green');
+  await option(f, 'Other').click();
+  expect(await sentUpTo(t0, answered('q1', 'Green'))).toEqual([chose('q1', 'Red'), chose('q1', 'Green')]);
 });
 
 test('a long question is read to its end before a row answers it', async ({ page }) => {
@@ -497,17 +497,16 @@ test('a long question is read to its end before a row answers it', async ({ page
   const options = Array.from({ length: 4 }, (_, i) => ({ label: `Way ${i}`, description: 'words of it\n'.repeat(12) }));
   await agent.say({ ...QUESTION, questions: [{ question: 'Which way?', header: '', multi: false, options }] }, input);
   await expect(panel(f).locator('.lem-agent-decide-more')).toHaveText(MORE);
+  // wait-ok: a row must stay off past the second it is off for anyway, and nothing on the page tells the two apart
   await page.waitForTimeout(1200);
   await expect(option(f, 'Way 0')).toBeDisabled();
   await option(f, 'Way 0').click({ force: true, position: { x: 30, y: 12 } });
-  await page.waitForTimeout(200);
-  expect(await decisions(t0)).toEqual([]);
   // The keys reach what scrolls.
   await panel(f).locator('.lem-agent-decide-body').focus();
   for (let i = 0; i < 3; i++) await page.keyboard.press('End');
   await expect(option(f, 'Way 3')).toBeEnabled();
   await option(f, 'Way 3').click();
-  await expect.poll(() => decisions(t0)).toEqual([{ do: 'decide', question: 'q1', answers: { 'Which way?': ['Way 3'] } }]);
+  expect(await sentUpTo(t0, answered('q1', 'Way 3'))).toEqual([{ do: 'decide', question: 'q1', answers: { 'Which way?': ['Way 3'] } }]);
 });
 
 test('Other takes the words of the box, shown in its row; with none it asks for them', async ({ page }) => {
@@ -520,10 +519,8 @@ test('Other takes the words of the box, shown in its row; with none it asks for 
   await page.keyboard.type('<b>Green</b>, please');
   await expect(option(f, 'Other')).toHaveAccessibleDescription('<b>Green</b>, please');
   await page.keyboard.press('Enter');
-  await page.waitForTimeout(200);
-  expect(await agent.actions(t0)).toEqual([]);
   await option(f, 'Other').click();
-  await expect.poll(() => decisions(t0)).toEqual([{ do: 'decide', question: 'q1', answers: { 'Which colour?': ['<b>Green</b>, please'] } }]);
+  expect(await sentUpTo(t0, answered('q1', 'Green'))).toEqual([chose('q1', '<b>Green</b>, please')]);
   // Not taken: the words are back.
   await expect(panel(f).locator('.lem-agent-decide-status')).toHaveText('Not taken.');
   await expect(field(f)).toHaveValue('<b>Green</b>, please');
@@ -588,18 +585,17 @@ test('with the keys alone: the rows in order, one answer for an Enter held down,
   await page.keyboard.down('Enter');
   await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
-  await page.waitForTimeout(200);
-  expect((await decisions(t0)).length).toBe(1);
-  // Answered, and one Enter too many: the keys are at the conversation, not at the draft.
+  await option(f, 'Red').focus();
   await page.keyboard.press('Enter');
-  await expect.poll(async () => (await decisions(t0)).length).toBe(2);
+  expect(await sentUpTo(t0, answered('q2', 'Red'))).toEqual([chose('q1', 'Blue'), chose('q2', 'Red')]);
+  // Answered, and one Enter too many: the keys are at the conversation, not at the draft.
   await agent.say({ ...QUESTION, id: 'q2', state: 'answered', answers: { 'Which colour?': ['Blue'] } }, state('busy'));
   await expect(panel(f)).toBeHidden();
   await expect(f.locator('.lem-agent-scroll')).toBeFocused();
   await page.keyboard.press('Enter');
-  await page.waitForTimeout(200);
-  expect((await agent.actions(t0)).length).toBe(2);
   await expect(field(f)).toHaveValue('a draft');
+  await field(f).press('Escape');
+  expect((await sentUpTo(t0, (a) => a['do'] === 'interrupt')).map((a) => a['do'])).toEqual(['decide', 'decide', 'interrupt']);
 });
 
 // Planted: a press on its way to Send as the box folds, and one to Stop as it opens again.
@@ -612,15 +608,13 @@ test('Send and Stop do not take each other’s press as the box folds and opens'
   await agent.say(QUESTION, input);
   await expect(panel(f)).toBeVisible();
   await page.mouse.click(send.x, send.y);
-  await page.waitForTimeout(700);
-  expect(await agent.actions(t0)).toEqual([]);
   const stop = await middle(box.getByRole('button', { name: 'Stop' }));
   await agent.say({ ...QUESTION, state: 'gone' }, state('busy'));
   await expect(panel(f)).toBeHidden();
   await page.mouse.click(stop.x, stop.y);
-  await page.waitForTimeout(300);
-  expect(await agent.actions(t0)).toEqual([]);
   await expect(field(f)).toHaveValue('a draft');
+  await field(f).press('Enter');
+  expect(await sentUpTo(t0, (a) => a['do'] === 'queue')).toEqual([{ do: 'queue', text: 'a draft' }]);
 });
 
 test('what the agent names an option is text, and hides nothing', async ({ page }) => {
