@@ -18,9 +18,10 @@ type Live struct {
 	Terminal string
 	// The agent's own process, by the kernel's word.
 	PID int
-	// The agent's own id of the conversation, and the folder it began in: its words, not cleaned.
-	ID, Cwd string
-	State   string
+	// Which agent it is, its own id of the conversation, the folder it began in, and what it calls
+	// it, "" where it sent no title: its words, not cleaned.
+	Agent, ID, Cwd, Title string
+	State                 string
 	// When State began, or when the hub first heard of the session if that is later.
 	Since time.Time
 }
@@ -32,7 +33,7 @@ func (h *Hub) Live() []Live {
 	var out []Live
 	for id, t := range h.terms {
 		if s := h.shownIn(t); s != nil {
-			out = append(out, Live{Terminal: id, PID: s.pid, ID: s.who.ID, Cwd: s.who.Cwd, State: s.does, Since: s.since})
+			out = append(out, Live{Terminal: id, PID: s.pid, Agent: s.who.Agent, ID: s.who.ID, Cwd: s.who.Cwd, Title: s.title, State: s.does, Since: s.since})
 		}
 	}
 	return out
@@ -59,6 +60,19 @@ func (h *Hub) changed() {
 		case c <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// called takes what the agent calls the session, in place of what it called it before.
+func (s *session) called(title string) {
+	s.h.mu.Lock()
+	defer s.h.mu.Unlock()
+	if title == s.title {
+		return
+	}
+	s.title = title
+	if s.live {
+		s.h.changed()
 	}
 }
 
