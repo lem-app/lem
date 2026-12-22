@@ -513,6 +513,11 @@ test.describe('a tab of its own', () => {
     const tabPage = await cold.context.newPage();
     await cold.device.ready(tabPage);
     await tabPage.goto(address);
+    // Nobody pressed anything for it here, so it asks first.
+    await tabPage
+      .getByTestId('own-tab-confirm')
+      .getByRole('button', { name: 'Open', exact: true })
+      .click({ timeout: 45_000 });
     await expect(unlockButton(tabPage)).toBeVisible({ timeout: 45_000 });
     await picture(tabPage, 'unlock-tab');
     a.letNobodyIn();
