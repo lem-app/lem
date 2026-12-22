@@ -8,8 +8,8 @@ import { HomePage } from '@/components/pages/HomePage';
 import { Sidebar } from '@/components/shell/Sidebar';
 import { ToastStore } from '@/lib/toasts';
 import type { MachineSessions } from '@/runtime/sessions';
-import { aMachine, aSession, FakeSessions, listed } from '@/runtime/test-sessions';
-import type { MachineSummary } from '@/api/types';
+import { aMachine, aSession, aTerminal, FakeSessions, listed } from '@/runtime/test-sessions';
+import type { MachineSummary, TerminalItem } from '@/api/types';
 import { SidebarSessions } from './SessionList';
 import type { Lem } from '@/app-context';
 import { fakeWorkspace, list, OpenDialog, renderSignedIn } from '@/test-utils';
@@ -24,6 +24,7 @@ const SEARCH = <OpenDialog request={{ kind: 'search' }} />;
 function show(
   ui: ReactNode,
   machines: Machines | null,
+  terminals: Record<string, TerminalItem[]> = {},
   more: { lem?: Partial<Lem>; toasts?: ToastStore } = {},
 ) {
   const source = machines === null ? null : new FakeSessions(machines);
@@ -32,7 +33,7 @@ function show(
     ...(source === null ? {} : { sessions: source }),
     api: {
       machines: async () => ({ machines: machines === null ? [ALPHA] : machines.map(([m]) => m) }),
-      resources: async (id: string) => list(id, []),
+      resources: async (id: string) => list(id, terminals[id] ?? []),
       relayUsage: () => Promise.reject(new Error('not asked')),
     },
   });
@@ -126,6 +127,42 @@ describe('Sessions on Home', () => {
   });
 });
 
+describe('Continue working on Home', () => {
+  const cards = () => screen.queryAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+
+  it('leaves out the terminals shown as sessions, and goes when they are all of them', async () => {
+    const { source } = show(<HomePage />, BOTH, {
+      [ALPHA.machine_id]: [ONE.terminal, THREE.terminal, aTerminal('build')],
+      // Named as a session's terminal on the other machine is: the same id, and not the same terminal.
+      [STUDIO.machine_id]: [TWO.terminal, aTerminal('one')],
+    });
+    await screen.findByRole('list', { name: 'Terminals' });
+    expect(cards()).toEqual(['build', 'one']);
+    act(() =>
+      source.set([
+        [ALPHA, listed(ONE, THREE, aSession(ALPHA, 'build'))],
+        [STUDIO, listed(TWO, aSession(STUDIO, 'one'))],
+      ]),
+    );
+    expect(cards()).toEqual([]);
+    expect(screen.queryByText('Continue working')).toBeNull();
+    act(() =>
+      source.set([
+        [ALPHA, listed()],
+        [STUDIO, listed()],
+      ]),
+    );
+    expect(screen.getByText('Continue working')).toBeTruthy();
+    expect(cards()).toHaveLength(3);
+  });
+
+  it('with no terminal at all, stays and offers one', async () => {
+    show(<HomePage />, [[ALPHA, listed()]]);
+    expect(await screen.findByText('No terminals yet.')).toBeTruthy();
+    expect(screen.getByText('Continue working')).toBeTruthy();
+  });
+});
+
 describe('a machine that has no list', () => {
   const notes = () => screen.findByRole('list', { name: 'Not listed' });
 
@@ -156,6 +193,7 @@ describe('a machine that has no list', () => {
     [{ state: 'offline' }, 'alpha is offline.'],
     [{ state: 'old', needs: 'v0.3.0' }, 'alpha needs Lem Engine v0.3.0 or newer to list sessions.'],
     [{ state: 'unavailable', why: 'refused' }, 'alpha does not list sessions.'],
+    [{ state: 'unavailable', why: 'limit' }, 'Too many machines at once to list alpha.'],
   ] as [MachineSessions, string][])('%o is never "no sessions"', async (is, text) => {
     show(<HomePage />, [[ALPHA, is]]);
     expect(await screen.findByText(text)).toBeTruthy();
@@ -254,10 +292,15 @@ describe('a press that opens nothing', () => {
     ['search', SEARCH, 'option'],
   ] as [string, ReactNode, string][])('is said in %s', async (_, ui, role) => {
     const open = vi.fn(() => Promise.reject(new Error('no connection')));
-    show(ui, BOTH, {
-      lem: { workspace: { ...fakeWorkspace(), open } as unknown as Lem['workspace'] },
-      toasts: new ToastStore(),
-    });
+    show(
+      ui,
+      BOTH,
+      {},
+      {
+        lem: { workspace: { ...fakeWorkspace(), open } as unknown as Lem['workspace'] },
+        toasts: new ToastStore(),
+      },
+    );
     const row = await screen.findByRole(role, { name: /Move uploads/ });
     await act(async () => {
       fireEvent.click(row);
