@@ -461,20 +461,21 @@ func TestNoNextLookWithLockOff(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for who, a := range map[string]Admission{"the owner": r.mustEnter(r.browser), "a guest": guest} {
+		in := map[string]Admission{"the owner": r.mustEnter(r.browser), "a guest": guest}
+		for who, a := range in {
 			if left, ends := r.g.Until(a); !ends || left <= 0 {
 				t.Errorf("%s, with Lock on: %v %v", who, left, ends)
 			}
-			defer func() {
-				if err := r.g.Holds(a); err != nil {
-					t.Errorf("%s: %s is out: %v", what, who, err)
-				}
-				if left, ends := r.g.Until(a); ends {
-					t.Errorf("%s: %s is to be looked at again in %v", what, who, left)
-				}
-			}()
 		}
 		off(r)
+		for who, a := range in {
+			if err := r.g.Holds(a); err != nil {
+				t.Errorf("%s: %s is out: %v", what, who, err)
+			}
+			if left, ends := r.g.Until(a); ends {
+				t.Errorf("%s: %s is to be looked at again in %v", what, who, left)
+			}
+		}
 	}
 }
 
