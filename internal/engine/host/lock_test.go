@@ -855,7 +855,6 @@ func TestAGuestIsLookedAtAgain(t *testing.T) {
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
-			parallel(t)
 			r := newLockRig(t, harnessOpts{cp: sharingCP})
 			r.barrier()
 			r.turnOn()
