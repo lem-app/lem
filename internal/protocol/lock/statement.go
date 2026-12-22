@@ -17,8 +17,8 @@ type Pass struct {
 	// Unix seconds.
 	IssuedAt uint64
 	NotAfter uint64
-	// The set's epoch when it was signed: a machine at any other refuses it.
-	Epoch uint32
+	// The state's epoch when it was signed: a machine at any other refuses it.
+	Epoch [32]byte
 }
 
 func parseBrowserKey(b []byte) (*ecdsa.PublicKey, error) {
@@ -39,8 +39,11 @@ func (p Pass) check() error {
 	if _, err := parseBrowserKey(p.BrowserKey); err != nil {
 		return err
 	}
-	if p.IssuedAt > maxSafe || p.NotAfter > maxSafe || p.Epoch == 0 {
+	if p.IssuedAt > maxSafe || p.NotAfter > maxSafe {
 		return ErrNumber
+	}
+	if p.Epoch == [32]byte{} {
+		return ErrEpoch
 	}
 	return nil
 }
@@ -56,7 +59,7 @@ func (p Pass) Encode() ([]byte, error) {
 	w.bytes(p.BrowserKey)
 	w.u64(p.IssuedAt)
 	w.u64(p.NotAfter)
-	w.u32(p.Epoch)
+	w.fixed(p.Epoch)
 	return w.b, nil
 }
 
@@ -72,7 +75,7 @@ func DecodePass(b []byte) (Pass, error) {
 		BrowserKey: r.bytes(),
 		IssuedAt:   r.u64(),
 		NotAfter:   r.u64(),
-		Epoch:      r.u32(),
+		Epoch:      r.fixed(),
 	}
 	if err := r.done(); err != nil {
 		return Pass{}, err
@@ -92,8 +95,10 @@ type Trust struct {
 	AccountID string
 	// One more with each Change.
 	Seq uint32
-	// Raised by one, it ends every pass made for the epoch before.
-	Epoch uint32
+	// Random, and another one ends every pass made for the one before. A counter would not do: a
+	// Change that was dropped, with a pass for the next number, would be good again once another
+	// Change reached that number. The first state's is the lock ID.
+	Epoch [32]byte
 	// The head of the state before this one; zeros for the first.
 	Prev     [32]byte
 	Locked   bool
@@ -109,9 +114,11 @@ func (t Trust) check() error {
 	if !isID(t.AccountID) {
 		return ErrAccountID
 	}
-	// The epoch starts with the sequence and rises by at most one with it.
-	if t.Seq > 1+MaxChanges+ReservedChanges || t.Epoch == 0 || t.Epoch > t.Seq {
+	if t.Seq == 0 || t.Seq > 1+MaxChanges+ReservedChanges {
 		return ErrNumber
+	}
+	if t.Epoch == [32]byte{} || (t.Seq == 1 && t.Epoch != t.LockID) {
+		return ErrEpoch
 	}
 	if (t.Seq == 1) != (t.Prev == [32]byte{}) {
 		return ErrPrevious
@@ -169,7 +176,7 @@ func (t Trust) encode(domain string) ([]byte, error) {
 	w.fixed(t.LockID)
 	w.bytes([]byte(t.AccountID))
 	w.u32(t.Seq)
-	w.u32(t.Epoch)
+	w.fixed(t.Epoch)
 	w.fixed(t.Prev)
 	w.flag(t.Locked)
 	w.set(t.RPID, t.Origins, t.Passkeys)
@@ -182,7 +189,7 @@ func decodeTrust(domain string, b []byte) (Trust, error) {
 	}
 	r := reader{b: b}
 	r.tag(domain)
-	t := Trust{LockID: r.fixed(), AccountID: string(r.bytes()), Seq: r.u32(), Epoch: r.u32(), Prev: r.fixed(),
+	t := Trust{LockID: r.fixed(), AccountID: string(r.bytes()), Seq: r.u32(), Epoch: r.fixed(), Prev: r.fixed(),
 		Locked: r.flag()}
 	t.RPID, t.Origins, t.Passkeys = r.set()
 	if err := r.done(); err != nil {
@@ -206,8 +213,8 @@ func DecodeChange(b []byte) (Change, error) {
 }
 
 // First is what turning Lock on signs, with a passkey of the set it makes: the state every machine
-// starts from, and the pass of the browser that asked. The state is sequence 1, epoch 1 and locked,
-// so it says none of them.
+// starts from, and the pass of the browser that asked. The state is sequence 1 and locked, with
+// the lock ID for its epoch, so it says none of them.
 type First struct {
 	LockID    [32]byte
 	AccountID string
@@ -218,7 +225,7 @@ type First struct {
 }
 
 func (f First) trust() Trust {
-	return Trust{LockID: f.LockID, AccountID: f.AccountID, Seq: 1, Epoch: 1, Locked: true, RPID: f.RPID, Origins: f.Origins, Passkeys: f.Passkeys}
+	return Trust{LockID: f.LockID, AccountID: f.AccountID, Seq: 1, Epoch: f.LockID, Locked: true, RPID: f.RPID, Origins: f.Origins, Passkeys: f.Passkeys}
 }
 
 func (f First) Encode() ([]byte, error) {

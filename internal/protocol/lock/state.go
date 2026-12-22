@@ -141,7 +141,9 @@ func (s State) Apply(signed Signed) (State, error) {
 	if c.Seq != s.t.Seq+1 {
 		return State{}, ErrSequence
 	}
-	if c.Epoch != s.t.Epoch && c.Epoch != s.t.Epoch+1 {
+	// What was given out under a passkey must not outlast it, nor come back with it if it is added
+	// again: passes, and all else that names the epoch.
+	if c.Epoch == s.t.Epoch && !s.t.keepsAll(c.Passkeys) {
 		return State{}, ErrEpoch
 	}
 	// A passkey works for one RP ID alone, so another would leave a set that can sign nothing.
@@ -177,7 +179,7 @@ func (t Trust) roomFor(next Trust) bool {
 		return !next.Locked
 	}
 	// It must take something away, and add or alter nothing.
-	if next.Locked && next.Epoch == t.Epoch && len(next.Passkeys) == len(t.Passkeys) {
+	if next.Locked && next.Epoch == t.Epoch {
 		return false
 	}
 	if !slices.Equal(next.Origins, t.Origins) {
@@ -191,9 +193,22 @@ func (t Trust) roomFor(next Trust) bool {
 	return true
 }
 
+// Whether each passkey is still in the next set, with the key it had. Labels may differ.
+func (t Trust) keepsAll(next []Passkey) bool {
+	for _, p := range t.Passkeys {
+		if !slices.ContainsFunc(next, p.same) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p Passkey) same(q Passkey) bool {
+	return bytes.Equal(p.CredentialID, q.CredentialID) && p.Algorithm == q.Algorithm && bytes.Equal(p.PublicKey, q.PublicKey)
+}
+
 func (p Passkey) equal(q Passkey) bool {
-	return bytes.Equal(p.CredentialID, q.CredentialID) && p.Algorithm == q.Algorithm && bytes.Equal(p.PublicKey, q.PublicKey) &&
-		p.AddedAt == q.AddedAt && p.AAGUID == q.AAGUID && p.Syncable == q.Syncable
+	return p.same(q) && p.AddedAt == q.AddedAt && p.AAGUID == q.AAGUID && p.Syncable == q.Syncable
 }
 
 // ApplyRun returns the state after every Change in order, for a machine that missed some: all of
@@ -221,11 +236,10 @@ func (s State) ApplyRun(run []Signed, head [32]byte) (State, error) {
 // again after a Change and once NotAfter has come. With Lock off it admits nobody, so a caller that
 // forgot to ask Locked is refused, not let in.
 //
-// A pass signed together with a Change is good here on any state of its lock and epoch whose set
-// holds its passkey, for a State does not know its chain. A machine refuses such a pass unless the
-// Change is in its own chain, and every caller must apply that rule, to the pass inside a delegation
-// or an endorsement too. Without it a Change that was dropped admits its browser once another Change
-// raises the epoch to the one it names. The 30 days run from the date its signer wrote.
+// A pass signed together with a Change is good on any state of its lock and epoch whose set holds its
+// passkey, whether that Change was taken there or not. One that was to end the passes before it named
+// an epoch of its own, which no state has unless that very Change was taken. The 30 days run from the
+// date its signer wrote.
 func (s State) VerifyPass(signed Signed, now time.Time) (Pass, error) {
 	p, err := s.passOf(signed)
 	if err != nil {

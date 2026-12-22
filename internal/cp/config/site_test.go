@@ -125,3 +125,22 @@ func TestListedSuffix(t *testing.T) {
 		t.Fatalf("an unlisted suffix with origin_suffix_owned: %v", err)
 	}
 }
+
+func TestLockNeedsFramesOutsideTheDashboard(t *testing.T) {
+	for _, c := range []struct {
+		origin, suffix string
+		want           bool
+	}{
+		{"https://app.lem.gg", "lemhost.app", true},
+		{"https://app.lem.gg", "u.lem.gg", true},
+		{"https://app.lem.gg", "lem.gg", true},
+		{"https://app.lem.gg", "myapp.lem.gg", true},
+		{"https://app.lem.gg", "app.lem.gg", false},
+		{"https://app.lem.gg", "u.app.lem.gg", false},
+		{"https://app.lem.gg:8443", "U.App.Lem.gg.", false},
+	} {
+		if got := (&config.Config{PublicOrigin: c.origin, OriginSuffix: c.suffix}).Lock(); got != c.want {
+			t.Errorf("dashboard %s, frames %s: %v, want %v", c.origin, c.suffix, got, c.want)
+		}
+	}
+}

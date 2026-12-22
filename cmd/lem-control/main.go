@@ -84,7 +84,7 @@ func run(ctx context.Context, env config.Env, environ []string, ready func(http.
 		stopAdmin(sctx)
 	}()
 
-	handler := logRequests(core)
+	handler := logRequests(core, cfg.PublicHost())
 	if ready != nil {
 		ready(handler)
 		<-ctx.Done()
@@ -152,13 +152,18 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return h.Hijack()
 }
 
-// Never the query: sign-in callbacks carry codes there.
-func logRequests(next http.Handler) http.Handler {
+// Never the query: sign-in callbacks carry codes there. A path only for the dashboard's own host: on
+// any other it can be a page of someone's app.
+func logRequests(next http.Handler, dashboard string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r)
-		slog.Debug("http", "method", r.Method, "host", r.Host, "path", r.URL.Path, "status", sw.status,
+		path := "-"
+		if r.Host == dashboard {
+			path = r.URL.Path
+		}
+		slog.Debug("http", "method", r.Method, "host", r.Host, "path", path, "status", sw.status,
 			"ms", time.Since(start).Milliseconds())
 	})
 }
