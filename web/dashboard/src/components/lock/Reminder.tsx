@@ -34,7 +34,7 @@ export function reminderText(until: number | null, now: number): string | null {
     left >= DAY
       ? new Date(end).toLocaleDateString(undefined, { weekday: 'short' })
       : new Date(end).toLocaleTimeString(undefined, { timeStyle: 'short' });
-  return `Passkey needed again by ${by}`;
+  return `Passkey due by ${by}`;
 }
 
 // Until the text may change. At most an hour: a timer stands still while a computer sleeps, and a
@@ -100,10 +100,9 @@ function Row({ text, onLost, className }: Place & { text: string }) {
   return (
     <Alert icon={null} className="px-3 py-2">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[13px]">{text}</p>
+        <p className="whitespace-nowrap text-[13px]">{text}</p>
         <Button
           size="xs"
-          className="shrink-0"
           data-arm="unlock-again"
           aria-disabled={!armed}
           onClick={guard('unlock-again', unlock)}
