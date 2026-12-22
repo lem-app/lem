@@ -34,11 +34,14 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = {
             const m = store.get(n);
             return { match: async (k) => m.get(key(k))?.clone(), put: async (k, r) => { m.set(key(k), r); } };
         },
-        match: async (k, { cacheName }) => store.get(cacheName)?.get(key(k))?.clone(),
+        match: async (k, { cacheName }) => { reads++; return store.get(cacheName)?.get(key(k))?.clone(); },
         keys: async () => [...store.keys()],
         delete: async (n) => store.delete(n),
     };
     const windows = [];
+    // The channels it listens on, and how often it had read what is kept as each was opened.
+    const heard = {};
+    let reads = 0;
     const calls = { unregister: 0, claim: 0, fetched: [] };
     const self = {
         addEventListener: (t, fn) => { listeners[t] = fn; },
@@ -54,12 +57,12 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = {
     const ctx = vm.createContext({
         self, caches, importScripts() {}, console, URL, Response, Headers, Request, crypto, TextEncoder, TextDecoder,
         ReadableStream, DecompressionStream, MessageChannel: UnrefChannel, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, btoa,
-        BroadcastChannel: class { postMessage() {} close() {} },
+        BroadcastChannel: class { constructor(name) { heard[name] = this; this.reads = reads; } postMessage() {} close() {} },
         fetch: async (...a) => { calls.fetched.push(a); return new Response('from the network'); },
     });
     vm.runInContext('const UPLOAD_CREDIT = 1 << 20;', ctx);
     vm.runInContext(ownTab === null ? SRC : SRC.replaceAll('__LEM_OWN_TAB__', ownTab).replaceAll('__LEM_ORIGIN_SUFFIX__', 'u.lem.test'), ctx);
-    return { listeners, windows, calls, store, disk, get: (expr) => vm.runInContext(expr, ctx) };
+    return { listeners, windows, heard, calls, store, disk, get: (expr) => vm.runInContext(expr, ctx) };
 }
 
 function fetchEvent({ path, mode = 'navigate', destination = 'iframe', method = 'GET', referrer = '', clientId = '' }) {
@@ -568,6 +571,28 @@ test('a wipe that comes while the jar is read leaves no cookie in memory', async
     assert.equal(w.get('cookieJar.size'), 0);
 });
 
+test('a worker that nobody could ask hears of the clear, and writes nothing of the jar it had read', async () => {
+    // Whatever starts it, and also when it has read the jar long since.
+    const starts = {
+        install: (w) => w.listeners.install(),
+        activate: (w) => w.listeners.activate({ waitUntil() {} }),
+        fetch: (w) => w.listeners.fetch(fetchEvent({ path: '/x', mode: 'cors', destination: '' })),
+        message: (w) => w.listeners.message({ data: { type: 'cookie_write', value: 'first=1; Path=/' }, waitUntil() {} }),
+        nothing: settle,
+    };
+    for (const [how, start] of Object.entries(starts)) {
+        const w = load({ store: keptJar() });
+        assert.equal(w.heard['lem-wipe'].reads, 0, 'it listens only after a read');
+        await start(w);
+        w.store.clear();
+        w.heard['lem-wipe'].onmessage({ data: 'wipe' });
+        w.listeners.message({ data: { type: 'cookie_write', value: 'late=1; Path=/' }, waitUntil() {} });
+        await settle();
+        assert.equal(w.get('cookieJar.size'), 0, how);
+        assert.deepEqual([...w.store.keys()], [], how);
+    }
+});
+
 test('a request begun just before a wipe that comes while the jar is read carries no cookie after it', async () => {
     const w = load({ store: keptJar() });
     const asked = connectionFrame(w, { headers: {} });
@@ -597,6 +622,19 @@ test("a wipe leaves nothing of the kept list of documents, in what a sign-out re
     await settle();
     assert.equal(answered(), true);
     t1.tell('doc-1c');
+    await settle();
+    assert.deepEqual([...w.store.keys()], []);
+});
+
+test('a write asked for before a wipe, whose turn comes after it, does not begin', async () => {
+    const w = load();
+    let land;
+    w.disk.held = new Promise((r) => { land = r; });
+    tabFrame(w, 'conn-1').tell('doc-1');
+    const answered = wipe(w);
+    await settle();
+    assert.equal(answered(), true);
+    land();
     await settle();
     assert.deepEqual([...w.store.keys()], []);
 });

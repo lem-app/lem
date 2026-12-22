@@ -50,12 +50,13 @@ export function AllLost({
           Every passkey lost
         </h2>
         <p className="text-secondary-foreground">
-          There is no reset: only your passkey unlocks. Lock comes off at each machine.
+          There is no reset: only your passkey opens your machines. Without one, turn off Lock at each
+          machine.
         </p>
       </div>
       <ol className="flex list-decimal flex-col gap-3 pl-5">
         <li>
-          <p className="pb-1.5">In a terminal on the machine, see which passkeys it takes.</p>
+          <p className="pb-1.5">In a terminal on the machine, see which passkeys open it.</p>
           <CommandBox command="lem lock status" copyLabel="Copy lem lock status" />
           <p className="pt-1.5 text-secondary-foreground">
             If one of them still works, stop here: unlock with it, add a new passkey in Settings, then remove
@@ -64,7 +65,7 @@ export function AllLost({
         </li>
         <li>
           <p className="pb-1.5">
-            On every machine, take Lock off. Until it is on again, any browser signed in to your account gets
+            On every machine, turn off Lock. Until it is on again, any browser signed in to your account gets
             in.
           </p>
           <CommandBox command="lem unlock" copyLabel="Copy lem unlock" />

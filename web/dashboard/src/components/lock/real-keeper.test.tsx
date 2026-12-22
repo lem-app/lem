@@ -143,7 +143,7 @@ it('signing out others while one machine is away: it is named until it has taken
   expect(names('May still open')).toEqual(['beta']);
   if (beta !== undefined) cp.machines.set('m_b', beta);
   await act(async () => lock.taken('m_b'));
-  expect(screen.getByRole('heading', { name: 'Other browsers locked out' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Other browsers need your passkey again' })).toBeTruthy();
 }, 30_000);
 
 it('a machine that starts late is asked again, and Locked is said only once it has answered', async () => {

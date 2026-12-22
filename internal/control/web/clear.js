@@ -12,7 +12,8 @@ import { frameParents } from './lem-label.js';
 const PARENTS = frameParents(location, { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, ownTab: OWN_TAB });
 
 const settle = (p, ms) => Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
-const within = (p, ms) => Promise.race([p.then(() => true, () => true), new Promise((r) => setTimeout(() => r(false), ms))]);
+// Whether it was done in time: neither refused nor still going.
+const within = (p, ms) => Promise.race([p.then(() => true, () => false), new Promise((r) => setTimeout(() => r(false), ms))]);
 
 // Whether a worker has said that it is wiped. One that cannot be asked has not.
 const wiped = async (worker) => {
@@ -24,9 +25,9 @@ const wiped = async (worker) => {
 
 async function wipe() {
     // A worker that does not answer may still write, and so may those the browser was too slow to
-    // name: the origin is not cleared then. The next try counts on this one having unregistered a
-    // worker that stayed silent, not on the worker's word. One it could not name keeps its
-    // registration, so that the next try finds it and asks.
+    // name or refused to: the origin is not cleared then. The next try counts on this one having
+    // unregistered a worker that stayed silent, not on the worker's word. One it could not name
+    // keeps its registration, so that the next try finds it and asks.
     let answered = true;
     let regs = [];
     // The next version too, while it is installed or waits: it has read the app's cookies as it
@@ -41,14 +42,28 @@ async function wipe() {
         answered = await within(navigator.serviceWorker.getRegistrations().then((r) => { regs = r; }), 1000);
     } catch (e) { /* no workers here */ }
     await wipeWorkers();
-    await Promise.all(regs.map((r) => settle(r.unregister(), 1000)));
+    const gone = await Promise.all(regs.map((r) => within(r.unregister().then((found) => {
+        if (!found) throw new Error('not found');
+    }), 1000)));
     // Going to this page makes the browser look for a new version, which can have come meanwhile.
     await wipeWorkers();
+    // A registration that stays may have a version still starting, which has no name yet. Not while
+    // it has one installing: the browser takes them in turn. That one is wiped, and can hold its
+    // registration for good, as in WebKit when the page that asked for the update has gone.
+    if (regs.some((r, i) => !gone[i] && !asked.has(r.installing))) answered = false;
     // Bounded as a whole: an app can create caches without end.
     let complete = await within((async () => {
         const names = await caches.keys();
         await Promise.all(names.map((n) => caches.delete(n)));
     })(), 2000);
+    // The browser does not name a version that is still starting, and no later try can ask it once
+    // its registration is gone. It hears this as it starts; one that comes to listen only now finds
+    // no cookies to read.
+    try {
+        const ch = new BroadcastChannel('lem-wipe');
+        ch.postMessage('wipe');
+        ch.close();
+    } catch (e) { answered = false; }
     try {
         const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];
         // A deletion blocked by a connection open elsewhere waits; within the bound it counts as

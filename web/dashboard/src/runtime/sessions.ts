@@ -152,9 +152,12 @@ export class SessionsStore implements SessionsSource {
   private snap = EMPTY;
   private readonly listeners = new Set<() => void>();
   private readonly asked = new Map<string, Asked>();
-  private readonly refused = new Map<string, { at: number; version: string | undefined }>();
+  // Each with the timer that ends it.
+  private readonly refused = new Map<
+    string,
+    { version: string | undefined; timer: ReturnType<typeof setTimeout> }
+  >();
   private readonly offInventory: () => void;
-  private refusedTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
 
   constructor(
@@ -175,7 +178,7 @@ export class SessionsStore implements SessionsSource {
   close(): void {
     this.closed = true;
     this.offInventory();
-    if (this.refusedTimer !== null) clearTimeout(this.refusedTimer);
+    for (const r of this.refused.values()) clearTimeout(r.timer);
     for (const id of [...this.asked.keys()]) this.drop(id);
     this.snap = EMPTY;
   }
@@ -188,7 +191,9 @@ export class SessionsStore implements SessionsSource {
 
   private isRefused(m: MachineSummary): boolean {
     const r = this.refused.get(m.machine_id);
-    if (r !== undefined && r.version === m.engine_version && Date.now() - r.at < REFUSED_MS) return true;
+    if (r === undefined) return false;
+    if (r.version === m.engine_version) return true;
+    clearTimeout(r.timer);
     this.refused.delete(m.machine_id);
     return false;
   }
@@ -221,12 +226,13 @@ export class SessionsStore implements SessionsSource {
 
   private refuse(id: string): void {
     const m = this.inventory.getSnapshot().active.find((x) => x.machine_id === id);
-    this.refused.set(id, { at: Date.now(), version: m?.engine_version });
-    this.drop(id);
-    this.refusedTimer ??= setTimeout(() => {
-      this.refusedTimer = null;
+    clearTimeout(this.refused.get(id)?.timer);
+    const timer = setTimeout(() => {
+      this.refused.delete(id);
       this.update();
     }, REFUSED_MS);
+    this.refused.set(id, { version: m?.engine_version, timer });
+    this.drop(id);
     this.publish();
   }
 

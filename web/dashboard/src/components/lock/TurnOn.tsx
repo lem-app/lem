@@ -152,15 +152,15 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         return [
           lockTitle(rows),
           rows.every(isOn)
-            ? 'Your machines open only with your passkey, except for what you share.'
+            ? "Your machines open only with your passkey. People you share with don't need one."
             : 'A machine that is not locked still opens for any browser signed in to your account, and what is open there stays open.',
         ];
       case 'not-on':
         return ['Lock is not on', step.why ?? failed ?? FAILED];
       case 'created':
       case 'using':
-        if (handing) return ['Turning on Lock', 'Waiting for your machines to say that they are locked.'];
-        return ['Passkey created', 'Use it once to turn Lock on. Nothing is locked yet.'];
+        if (handing) return ['Turning on Lock', 'Waiting for your machines to confirm that they are locked.'];
+        return ['Passkey created', 'Use it once to turn on Lock. Nothing is locked yet.'];
       default:
         return [
           'Turn on Lock',
@@ -200,7 +200,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
             </li>
           </ul>
         )}
-        {step.s === 'checking' && <Busy>Asking your machines…</Busy>}
+        {step.s === 'checking' && <Busy>Checking your machines…</Busy>}
         {step.s === 'creating' && <Busy>Waiting for your passkey…</Busy>}
         {step.s === 'using' && <Busy>Turning on Lock…</Busy>}
         {step.s === 'stopped' && <Alert variant="warning">{step.why}</Alert>}
@@ -289,7 +289,7 @@ const signed = (v: LockView): boolean => v.state === 'open' && !v.mayRetire;
 function Made({ name }: { name: string }) {
   return (
     <>
-      <Names rows={[['Passkey made', name]]} />
+      <Names rows={[['Passkey created', name]]} />
       <p className="text-sm">If you stop here, you can delete it from your password manager.</p>
     </>
   );
