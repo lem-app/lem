@@ -347,7 +347,8 @@ func (m *Machine) AuthResponse(t testing.TB, ch *wire.AuthChallenge, key ed25519
 		Sig: protocol.EncodeBase64URL(ed25519.Sign(key, msg))}
 }
 
-// The newest version today's engine speaks: the control plane may know a later one.
+// The newest version a Machine speaks unless a test gives it others: the last that names things in the
+// clear, as Terminal and App do. An engine that seals names sends no such label.
 const EngineVersion = wire.VersionLock
 
 func (m *Machine) Hello() *wire.Hello {
@@ -357,7 +358,6 @@ func (m *Machine) Hello() *wire.Hello {
 	}
 	proto := m.Proto
 	if proto == nil {
-		// As today's engine lists them: only the versions it serves.
 		proto = []int{wire.Version, wire.VersionSealed, EngineVersion}
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,

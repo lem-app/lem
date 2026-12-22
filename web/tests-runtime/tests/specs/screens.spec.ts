@@ -146,7 +146,7 @@ test('screens: pages', async ({ page }) => {
 
   await page.reload();
   // Two of its terminals stopped, which the fake host does not make.
-  await page.route(`${D}/v1/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA/resources`, async (r) => {
+  await page.route(`${D}/v1/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA/resources?names=1`, async (r) => {
     const body = (await (await r.fetch()).json()) as { resources: unknown[] };
     const ended = (id: string, label: string, state: string) => ({
       ref: { kind: 'terminal', id },
@@ -168,7 +168,7 @@ test('screens: pages', async ({ page }) => {
   await expect(page.getByRole('list', { name: 'Stopped terminals' })).toBeVisible();
   await shot(page, '09c-machine-stopped-open');
   await stopped.click();
-  await page.unroute(`${D}/v1/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA/resources`);
+  await page.unroute(`${D}/v1/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA/resources?names=1`);
 
   await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
   await go(page, '/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MB');

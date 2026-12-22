@@ -9,7 +9,8 @@ import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
 import type { DashboardConfig } from '@/lib/config';
 import { AccountStore } from '@/machine/names-store';
-import { runOperation } from '@/api/operations';
+import { Names } from '@/machine/open-names';
+import { machineSecret, runOperation } from '@/api/operations';
 import { LockKeeper } from '@/lock/core';
 import { signalGone } from '@/lock/keeper';
 import { IdbLockStore } from '@/lock/store';
@@ -25,6 +26,7 @@ export class PageSignIn {
   readonly workspace: Workspaces;
   readonly sync: SyncHandle;
   readonly lock: LockKeeper;
+  readonly names: Names;
   private over = false;
 
   constructor(
@@ -55,9 +57,25 @@ export class PageSignIn {
       store: new IdbLockStore(),
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
       gone: signalGone(rpId),
-      renewed: (machineId) => this.workspace.secrets.drop(machineId),
+      renewed: (machineId) => {
+        this.workspace.secrets.drop(machineId);
+        this.names.drop(machineId);
+      },
     });
     this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, { lock: this.lock });
+    this.names = new Names({
+      account: { cpOrigin: cfg.cpOrigin, id: userId },
+      store: this.accounts,
+      secrets: this.workspace.secrets,
+      ask: (machineId) =>
+        machineSecret(this.api, this.signaling, this.workspace, machineId, { signal: this.workspace.signal }),
+      mayAsk: () => {
+        const { kept, state } = this.lock.view;
+        return kept !== 'loading' && kept !== 'unreadable' && state !== 'locked';
+      },
+    });
+    this.api.names = this.names;
+    this.lock.subscribe(() => this.names.retry());
     const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {
       onForeign: foreign,
       format: V2,

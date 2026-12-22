@@ -5,6 +5,7 @@ package live_test
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"slices"
 	"testing"
@@ -69,6 +70,44 @@ func TestSealedNamesOnlyForAPageThatAsks(t *testing.T) {
 	bob.Login("idp", cptest.Bob.Subject)
 	if r := bob.Do(http.MethodGet, "/v1/machines/"+w.m.ID+"/resources?names=1", nil); r.Status != http.StatusNotFound {
 		t.Fatalf("another user asks for the names: %d %s", r.Status, r.Body)
+	}
+}
+
+// What fits the machine's report has more beside it in the page's answer once the machine lost its
+// state: every resource recovered, and those that did not come back. The list is still given, without
+// the names there is no room for.
+func TestSealedNamesFitTheAnswer(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	sealsNames(w.m)
+	w.reconnect(t)
+	items := func(from, n int) []wire.InventoryItem {
+		out := make([]wire.InventoryItem, n)
+		for i := range out {
+			out[i] = cptest.Terminal(fmt.Sprintf("trm_01J%023d", from+i))
+			out[i].Label, out[i].Name = "Terminal", sealedName(1)
+		}
+		out[n-1].State = "exited"
+		return out
+	}
+	const n = 930
+	w.m.Snapshot(t, w.ctl, 2, items(200, n)...)
+	if got, _ := w.resources(t, "?names=1"); len(got.Resources) != n || slices.ContainsFunc(got.Resources, func(it wire.InventoryItem) bool { return it.Name == "" }) {
+		t.Fatalf("%d resources that fit: %d listed, or one without its name", n, len(got.Resources))
+	}
+	w.m.StateID = protocol.EncodeBase64URL(bytes.Repeat([]byte{9}, 16))
+	w.reconnect(t)
+	w.m.Snapshot(t, w.ctl, 1, items(0, n)...)
+	got, raw := w.resources(t, "?names=1")
+	unnamed := 0
+	for _, it := range got.Resources {
+		if it.Name == "" {
+			unnamed++
+		}
+	}
+	if len(got.Resources) != n || len(got.Unknown) != 200 || got.Resources[n-1].Name != "" || unnamed == n ||
+		len(raw)+133 <= protocol.MaxEnvelopeBytes {
+		t.Errorf("%d resources and %d lost: %d without a name, in %d bytes", len(got.Resources), len(got.Unknown), unnamed, len(raw))
 	}
 }
 

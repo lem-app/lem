@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it, vi } from 'vitest';
 import { encodeLook } from '@/runtime/look-fragment';
 import { DEFAULT_PREFS } from '@/runtime/term-look';
@@ -78,6 +79,27 @@ describe('the tab address', () => {
       '/__lem/tab/tab.html',
     ])
       expect(readAddress(at(p))).toEqual({ kind: 'front' });
+  });
+
+  it("reads the terminal's or app's name beside the rest of a landing, and lands without one it cannot take", () => {
+    const land = `/__lem/tab/land#i=${I}&c=${C}`;
+    const b64 = (s: string) => encodeBase64Url(new TextEncoder().encode(s));
+    expect(readAddress(at(`${land}&m=${b64('Bücher ✓')}`))).toEqual({
+      kind: 'land',
+      i: I,
+      c: C,
+      name: 'Bücher ✓',
+    });
+    expect(readAddress(at(`${land}&o=off&n=${I}&m=${b64('x')}`))).toMatchObject({
+      name: 'x',
+      lock: { word: 'off' },
+    });
+    for (const bad of [b64('a\u202eb'), b64('x'.repeat(65)), 'A', '_w'])
+      if (bad.length <= 86)
+        expect(readAddress(at(`${land}&m=${bad}`)), bad).toEqual({ kind: 'land', i: I, c: C });
+    // The code is burnt still, and a name alone opens nothing.
+    expect(readAddress(at(`${land}&x=1&m=${b64('x')}`))).toEqual({ kind: 'land', i: null, c: C });
+    expect(readAddress(at(`/__lem/tab/land#m=${b64('x')}`))).toEqual({ kind: 'land', i: null, c: null });
   });
 
   it('reads the start and land pages only by their own members', () => {

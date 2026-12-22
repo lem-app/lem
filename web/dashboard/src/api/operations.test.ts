@@ -14,6 +14,7 @@ import {
   appDelete,
   awaitInventory,
   MachineSecrets,
+  machineSecret,
   machineUpdate,
   listenerApproval,
   NOT_AFTER_SLACK_MS,
@@ -825,6 +826,42 @@ function must<T>(v: T | undefined): T {
   if (v === undefined) throw new Error('missing');
   return v;
 }
+
+describe('machineSecret', () => {
+  const ask = (h: Awaited<ReturnType<typeof harness>>, signal?: AbortSignal) =>
+    machineSecret(h.api, h.signaling, h.op, 'm_1', {
+      timers: h.clock.timers,
+      ...(signal === undefined ? {} : { signal }),
+    });
+
+  it('is the machine’s, with the epoch the machine signed', async () => {
+    const h = await harness(() => [], undefined, { epoch: 7 });
+    const s = await ask(h);
+    expect(s).toMatchObject({ epoch: 7, keyVersion: 1 });
+    expect(s.key.extractable).toBe(false);
+    expect(h.secrets).toHaveLength(1);
+    await h.clock.quiet();
+  });
+
+  it('takes no epoch from the control plane: another one named beside the signed answer is no answer', async () => {
+    const h = await harness(() => [], undefined, {
+      epoch: 7,
+      secret: () => [async (m, r) => ({ ...(await m.answerSecret(r)), epoch: 6 })],
+    });
+    await expect(ask(h)).rejects.toThrow('No answer');
+    expect(h.secrets, 'asked once').toHaveLength(1);
+    await h.clock.quiet();
+  });
+
+  it('refused, it ends at once; ended by the sign-in, nothing is sent', async () => {
+    const h = await harness(() => [], undefined, { refuseSecret: () => offline });
+    await expect(ask(h)).rejects.toBe(offline);
+    const gone = await harness(() => []);
+    await expect(ask(gone, AbortSignal.abort())).rejects.toThrow('ended');
+    expect(gone.secrets).toHaveLength(0);
+    await gone.clock.quiet();
+  });
+});
 
 describe('awaitInventory', () => {
   const list = (ids: string[]) => ({
