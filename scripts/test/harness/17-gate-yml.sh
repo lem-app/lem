@@ -282,6 +282,11 @@ eplant lane_gone '/^          - "samesite:3\/3"$/d'
 check "e2e.yml guard: a lane gone from the matrix fails" not test "$(e2e_matrix "$EP/lane_gone.yml")" = "$E2E_EVERY"
 gate_e2e_tier() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -qxF '      tier: ${{ needs.plan.outputs.tier }}' && grep -qxF '      tier: ${{ steps.paths.outputs.tier }}' "$1"; }
 check "gate.yml: the e2e call passes the plan's tier" gate_e2e_tier "$GY"
+gate_e2e_engines() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -qxF "      all_engines: \${{ needs.plan.outputs.e2e_full == 'true' }}"; }
+check "gate.yml: ... and whether it asks for every engine" gate_e2e_engines "$GY"
+mkdir -p "$GP"
+sed 's/^      all_engines: .*/      all_engines: false/' "$GY" >"$GP/engines.yml"
+check "gate.yml guard: the engines never asked for fails" not gate_e2e_engines "$GP/engines.yml"
 
 # gate.yml's Go job: no harness step (the harness job runs beside it), the
 # darwin cross-build skipped on a pull request only, batch or not; go.yml's job, the
