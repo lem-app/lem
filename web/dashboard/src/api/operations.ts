@@ -60,6 +60,7 @@ export interface HeldSecret {
 
 export class MachineSecrets {
   private readonly held = new Map<string, HeldSecret>();
+  private readonly asked = new Map<string, Promise<HeldSecret>>();
 
   get(machineId: string): HeldSecret | null {
     return this.held.get(machineId) ?? null;
@@ -72,10 +73,76 @@ export class MachineSecrets {
   drop(machineId: string): void {
     this.held.delete(machineId);
   }
+
+  // One that the page is asking for already: whoever needs it too waits for the same answer.
+  coming(machineId: string): Promise<HeldSecret> | null {
+    return this.asked.get(machineId) ?? null;
+  }
+
+  expect(machineId: string, answer: Promise<HeldSecret>): void {
+    this.asked.set(machineId, answer);
+    const over = () => {
+      if (this.asked.get(machineId) === answer) this.asked.delete(machineId);
+    };
+    answer.then(over, over);
+  }
+}
+
+// What a person asked of a machine and waits for. It comes out of the same allowance as what the page
+// asks for by itself, which stands back meanwhile.
+export class Actions {
+  private under = 0;
+  private limited = 0;
+  private idlers: (() => void)[] = [];
+  private readonly listeners = new Set<() => void>();
+
+  begin(): () => void {
+    this.under++;
+    return once(() => {
+      if (--this.under > 0) return;
+      for (const fn of this.idlers.splice(0)) fn();
+    });
+  }
+
+  // Resolves once none is under way.
+  async idle(): Promise<void> {
+    while (this.under > 0) await new Promise<void>((r) => this.idlers.push(r));
+  }
+
+  // One of them waits for the allowance.
+  hold(): () => void {
+    this.limited++;
+    this.tell();
+    return once(() => {
+      this.limited--;
+      this.tell();
+    });
+  }
+
+  waiting = (): boolean => this.limited > 0;
+
+  subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+
+  private tell(): void {
+    for (const fn of this.listeners) fn();
+  }
+}
+
+function once(fn: () => void): () => void {
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    fn();
+  };
 }
 
 export interface Operator {
   readonly secrets: MachineSecrets;
+  readonly actions?: Actions;
   readonly cpOrigin: string;
   readonly lock?: Pick<Lock, 'machine' | 'operation' | 'secret' | 'heed'>;
 }
@@ -87,8 +154,11 @@ export const OPERATION_TEXT = {
     'This machine runs an older Lem Engine. Nothing was changed: update Lem Engine on it, then try again.',
   signedOut: 'You are signed out. Nothing was changed: sign in, then try again.',
   notSent: 'No answer from the machine. Nothing was changed.',
+  limited: 'Too many requests in the last minute. Nothing was changed: try again in a minute.',
   // Sent, and no answer the machine signed: it may have run.
   noAnswer: 'No answer from the machine. It may or may not have done this: check, then try again.',
+  limitedSent:
+    'Too many requests in the last minute. It may or may not have done this: check, then try again in a minute.',
   outdatedSent:
     'This machine runs an older Lem Engine. It may or may not have done this: check, then try again.',
   signedOutSent: 'You are signed out. It may or may not have done this: check, then try again.',
@@ -142,9 +212,13 @@ function unsettled(e: ProblemError, sent: boolean): OperationUnsettled {
         ? sent
           ? OPERATION_TEXT.signedOutSent
           : OPERATION_TEXT.signedOut
-        : sent
-          ? OPERATION_TEXT.noAnswer
-          : OPERATION_TEXT.notSent;
+        : code === 'rate_limited'
+          ? sent
+            ? OPERATION_TEXT.limitedSent
+            : OPERATION_TEXT.limited
+          : sent
+            ? OPERATION_TEXT.noAnswer
+            : OPERATION_TEXT.notSent;
   return new OperationUnsettled(text, sent, code);
 }
 
@@ -238,6 +312,8 @@ interface Asking {
   machineId: string;
   timing: Pick<OperationTiming, 'resendMs'>;
   turnMs?: number;
+  // Told whether this asking now waits for the allowance.
+  onLimit?: (limited: boolean) => void;
   timers: Timers;
   over: () => boolean;
   onEnd: (off: () => void) => void;
@@ -252,7 +328,7 @@ interface Asking {
 // plane named for that asking. Rejects with engine_outdated's refusal for an engine too old to
 // seal.
 function askMachine(a: Asking): Promise<HeldSecret> {
-  const { api, signaling, machineId, timing, turnMs, timers, over, onEnd, heed, refused } = a;
+  const { api, signaling, machineId, timing, turnMs, onLimit, timers, over, onEnd, heed, refused } = a;
   const { cpOrigin, lock } = a.operator;
   return new Promise<HeldSecret>((resolve, reject) => {
     const key = opKey();
@@ -320,6 +396,7 @@ function askMachine(a: Asking): Promise<HeldSecret> {
         // An asking the control plane did not take names no key: nothing answers for it.
         asked.push({ priv, epk, host: sent.then((r) => r.host_key).catch(() => null) });
         await sent;
+        onLimit?.(false);
       } catch (e) {
         if (e instanceof LockStop) {
           timers.clear(timer);
@@ -332,6 +409,7 @@ function askMachine(a: Asking): Promise<HeldSecret> {
           return;
         }
         if (turnMs !== undefined && isLimited(e)) {
+          onLimit?.(true);
           timers.clear(timer);
           timer = timers.set(() => void ask(first), turnMs);
           return;
@@ -413,7 +491,7 @@ export async function runOperation(
   { signal, timing = OPERATION_TIMING, turnMs, now = Date.now, timers = TIMERS }: OperationOptions = {},
 ): Promise<OperationOutcome> {
   if (signal?.aborted) throw new Error('the operation was cancelled');
-  const { secrets, lock } = operator;
+  const { secrets, lock, actions } = operator;
   const start = now();
   return new Promise<OperationOutcome>((resolve, reject) => {
     // Set before anything is awaited: whatever holds the operation up, asking for the secret and
@@ -436,6 +514,8 @@ export async function runOperation(
     let inClear = false;
     // Refused for the allowance: sent again in a while, as the first sending if it was that.
     let turn: { first: boolean } | null = null;
+    // The last that was heard is that refusal.
+    let limited: { over: () => void } | null = null;
     // This machine is known to be under a lock, by this browser's own store.
     let pinned = false;
     // It refused for Lock once, and was asked again.
@@ -443,7 +523,9 @@ export async function runOperation(
     // Sealed to a secret this page kept from before, and nothing the machine sealed has come back.
     let doubtful = false;
     const deadline = timers.set(() => {
-      if (posted) {
+      if (limited !== null)
+        finish(() => reject(new Error(posted ? OPERATION_TEXT.limitedSent : OPERATION_TEXT.limited)));
+      else if (posted) {
         // Perhaps a secret the machine replaced: the next operation asks the machine again.
         secrets.drop(machineId);
         finish(() => reject(new Error(OPERATION_TEXT.noAnswer)));
@@ -457,6 +539,16 @@ export async function runOperation(
       timers.clear(soon);
       for (const off of offs) off();
       settle();
+    }
+    offs.push(actions?.begin() ?? (() => {}));
+    offs.push(() => onLimit(false));
+    function onLimit(on: boolean): void {
+      if (on === (limited !== null)) return;
+      if (on) limited = { over: actions?.hold() ?? (() => {}) };
+      else {
+        limited?.over();
+        limited = null;
+      }
     }
     const fail = (e: unknown) => finish(() => reject(e instanceof Error ? e : new Error(String(e))));
     function wait(): void {
@@ -478,6 +570,7 @@ export async function runOperation(
       lastPost = now();
       posted = true;
       const { key } = await within(api.createOperation(p.body), timing.resendMs, timers);
+      onLimit(false);
       if (key !== doc.key) throw new Error('the control plane answered for another key');
     }
     function sent(): void {
@@ -508,6 +601,7 @@ export async function runOperation(
       const code = e.problem.code;
       if (turnMs !== undefined && isLimited(e)) {
         turn = { first };
+        onLimit(true);
         return;
       }
       if (
@@ -575,7 +669,7 @@ export async function runOperation(
         over: () => done,
         onEnd: (off) => offs.push(off),
         heed,
-        ...(once ? {} : { refused, turnMs }),
+        ...(once ? {} : { refused, turnMs, onLimit }),
       });
 
     function clearUpdate(): Prepared {
@@ -604,13 +698,16 @@ export async function runOperation(
     async function prepare(): Promise<Prepared> {
       const known = await lock?.machine(machineId, null);
       pinned = known !== null && known !== undefined;
-      let held = secrets.get(machineId);
-      if (
-        held !== null &&
-        known &&
-        !(held.keyVersion === known.keyVersion && same(held.pub, known.machineKey))
-      )
-        held = null;
+      const fits = (s: HeldSecret | null) =>
+        s !== null && known && !(s.keyVersion === known.keyVersion && same(s.pub, known.machineKey))
+          ? null
+          : s;
+      let held = fits(secrets.get(machineId));
+      const coming = held === null ? secrets.coming(machineId) : null;
+      if (coming !== null) {
+        held = fits(await within(coming, timing.resendMs, timers).catch(() => null));
+        if (done) throw new Error('ended');
+      }
       doubtful = held !== null;
       if (held === null) {
         try {

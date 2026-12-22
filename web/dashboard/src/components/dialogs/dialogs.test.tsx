@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverApps, type DiscoveredListener } from '@/api/discover';
-import { awaitInventory, runOperation, TURN_MS } from '@/api/operations';
+import { awaitInventory, OPERATION_TEXT, runOperation, TURN_MS } from '@/api/operations';
 import type { AppItem, InventoryItem, MachineSummary, OperationDoc, TerminalItem } from '@/api/types';
 import { list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { useDialogs, type DialogRequest } from './controller';
@@ -131,6 +131,28 @@ describe('New terminal', () => {
     await waitFor(() => expect(docs()).toHaveLength(1));
     expect(docs()[0]).toMatchObject({ target: { id: 'm_b' }, args: { label: 'build 2' } });
     expect(ran.mock.calls[0]?.[6]).toMatchObject({ turnMs: TURN_MS });
+  });
+
+  it('says so while it waits for the allowance, and says how it ended', async () => {
+    setup({ kind: 'terminal', machineId: 'm_b' }, [BETA]);
+    let end: (e: Error) => void = () => {};
+    ran.mockImplementation((_api, _sig, op) => {
+      const over = op.actions?.hold();
+      return new Promise((_, reject) => {
+        end = (e) => {
+          over?.();
+          reject(e);
+        };
+      });
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'New terminal' });
+    const note = await within(dialog).findByRole('status');
+    expect(note.textContent).toBe('');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create terminal' }));
+    await waitFor(() => expect(note.textContent).toContain('Too many requests in the last minute'));
+    act(() => end(new Error(OPERATION_TEXT.limited)));
+    expect(await within(dialog).findByText(OPERATION_TEXT.limited)).toBeTruthy();
+    expect(note.textContent).toBe('');
   });
 
   it("the machine's list not read yet: nothing is refused", async () => {

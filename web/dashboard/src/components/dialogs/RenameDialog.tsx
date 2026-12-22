@@ -28,6 +28,7 @@ import {
 } from '@/lib/names';
 import { machineUp } from '@/lib/resource-status';
 import { coarseNow } from '@/lib/viewport';
+import { AllowanceNote } from './AllowanceNote';
 import type { DialogProps } from './controller';
 import { useOperate } from './operate';
 import { useLive } from './use-live';
@@ -122,6 +123,7 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
               {error}
             </Alert>
           )}
+          <AllowanceNote />
         </DialogBody>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={close}>

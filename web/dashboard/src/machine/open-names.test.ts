@@ -5,7 +5,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpApi, ProblemError } from '@/api/client';
-import { MachineSecrets, TURN_MS, type HeldSecret } from '@/api/operations';
+import { Actions, MachineSecrets, TURN_MS, type HeldSecret } from '@/api/operations';
 import type { ResourceListResponse, TerminalItem } from '@/api/types';
 import { InventoryStore } from '@/lib/inventory';
 import { sessionTitle } from '@/lib/session-text';
@@ -17,7 +17,14 @@ import { FakeIdb } from '@/test-idb';
 import { FakeMachine } from '@/test-machine';
 import { nameKey, nameKeyBytes, sealName, type Account } from './names';
 import { AccountStore } from './names-store';
-import { ASK_AGAIN_MS, isPlaceholder, Names, type NamesDeps } from './open-names';
+import {
+  ASK_AGAIN_MAX_MS,
+  ASK_AGAIN_MS,
+  ASKS_A_MINUTE,
+  isPlaceholder,
+  Names,
+  type NamesDeps,
+} from './open-names';
 
 const ACCOUNT: Account = { cpOrigin: 'https://app.lem.test', id: 'u_1' };
 const A = 'trm_01JDX5Q0Z8K3M4N5P6R7S8A1B2';
@@ -67,6 +74,7 @@ describe('the names a machine sealed', () => {
   let may: boolean;
   let ask: ReturnType<typeof vi.fn<(id: string) => Promise<HeldSecret>>>;
   let secrets: MachineSecrets;
+  let actions: Actions;
   let store: AccountStore;
   beforeEach(async () => {
     vi.stubGlobal('indexedDB', new FakeIdb().asFactory());
@@ -77,6 +85,7 @@ describe('the names a machine sealed', () => {
     may = true;
     ask = vi.fn(() => m.held());
     secrets = new MachineSecrets();
+    actions = new Actions();
     store = new AccountStore(ACCOUNT);
   });
   const page = (over: Partial<NamesDeps> = {}) => {
@@ -86,6 +95,8 @@ describe('the names a machine sealed', () => {
       secrets,
       ask,
       mayAsk: () => may,
+      idle: () => actions.idle(),
+      alone: (_, run) => run(),
       now: () => now,
       ...over,
     });
@@ -142,7 +153,7 @@ describe('the names a machine sealed', () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
-  it('one shown as another terminal’s, or made up, does not open, and the machine is asked once for a report', async () => {
+  it('one shown as another terminal’s, or made up, does not open, and the machine is asked once for it', async () => {
     secrets.keep(id, await m.held());
     const { names, told } = page();
     const r = await report(m, { [A]: 'build', [B]: 'logs' });
@@ -158,7 +169,12 @@ describe('the names a machine sealed', () => {
     await settled();
     expect(ask).toHaveBeenCalledTimes(1);
     await names.open({ ...forged, seq: 2 });
+    await settled();
+    expect(ask).toHaveBeenCalledTimes(1);
+    const other = await FakeMachine.make(id);
+    await names.open({ ...(await report(other, { [A]: 'made up' })), seq: 3 });
     await vi.waitFor(() => expect(told).toHaveLength(2));
+    expect(ask).toHaveBeenCalledTimes(2);
     expect(ask).toHaveBeenCalledTimes(2);
   });
 
@@ -307,6 +323,105 @@ describe('the names a machine sealed', () => {
     may = true;
     names.retry();
     expect(told).toEqual([id]);
+  });
+
+  describe('what it costs of the allowance', () => {
+    const several = async (n: number) => {
+      const ms = await Promise.all(Array.from({ length: n }, () => FakeMachine.make(`m_${++made}`)));
+      const by = new Map(ms.map((x) => [x.b.machineId, x]));
+      ask.mockImplementation((x) => (by.get(x) as FakeMachine).held());
+      return Promise.all(ms.map((x) => report(x, { [A]: 'build', [B]: 'logs' })));
+    };
+    const load = async (names: Names, lists: ResourceListResponse[]) =>
+      (await Promise.all(lists.map((r) => names.open(r)))).flatMap(labels);
+
+    it('one request for each machine on a first load, and none on any load after it', async () => {
+      const lists = await several(8);
+      const first = page();
+      await load(first.names, lists);
+      await load(first.names, lists);
+      await vi.waitFor(() => expect(first.told).toHaveLength(8));
+      expect(ask).toHaveBeenCalledTimes(8);
+      ask.mockClear();
+      const newer = lists.map((r) => ({ ...r, seq: 2 }));
+      for (const { names } of [first, page(), page()]) {
+        const shown = await load(names, newer);
+        expect(shown).toEqual(lists.flatMap(() => ['build', 'logs']));
+      }
+      await settled();
+      expect(ask).not.toHaveBeenCalled();
+    });
+
+    it('a third of it in a minute at most, however many machines there are', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      try {
+        const lists = await several(ASKS_A_MINUTE + 3);
+        const { names, told } = page({ now: undefined });
+        await load(names, lists);
+        await vi.advanceTimersByTimeAsync(59_000);
+        expect(ask).toHaveBeenCalledTimes(ASKS_A_MINUTE);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(ask).toHaveBeenCalledTimes(ASKS_A_MINUTE + 3);
+        await vi.waitFor(() => expect(told).toHaveLength(ASKS_A_MINUTE + 3));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('nothing while something a person asked for is under way, nor after it if that brought the secret', async () => {
+      const [mine, others] = (await several(2)) as [ResourceListResponse, ResourceListResponse];
+      const over = [actions.begin(), actions.begin()];
+      const { names, told } = page();
+      await load(names, [mine, others]);
+      over[0]?.();
+      await settled();
+      expect(ask).not.toHaveBeenCalled();
+      secrets.keep(mine.machine_id, await ask(mine.machine_id));
+      ask.mockClear();
+      over[1]?.();
+      await vi.waitFor(() => expect(told.sort()).toEqual([mine.machine_id, others.machine_id].sort()));
+      expect(ask.mock.calls).toEqual([[others.machine_id]]);
+      expect(await load(names, [mine])).toEqual(['build', 'logs']);
+    });
+
+    it('one request for all the tabs that are opened at once', async () => {
+      let last: Promise<void> = Promise.resolve();
+      const alone: NamesDeps['alone'] = (_, run) => (last = last.then(run));
+      const tabs = [page({ alone }), page({ alone }), page({ alone })];
+      const r = await report(m, { [A]: 'build' });
+      for (const { names } of tabs) await names.open(r);
+      await vi.waitFor(() => expect(tabs.map((t) => t.told)).toEqual([[id], [id], [id]]));
+      expect(ask).toHaveBeenCalledTimes(1);
+      for (const { names } of tabs) expect(labels(await names.open(r))).toEqual(['build']);
+    });
+
+    it('nothing for a machine that is offline, until it is back', async () => {
+      const { names, told } = page();
+      const r = await report(m, { [A]: 'build' });
+      names.machines([{ machine_id: id, online: false }]);
+      await names.open(r);
+      await settled();
+      expect(ask).not.toHaveBeenCalled();
+      names.machines([{ machine_id: id, online: true }]);
+      await names.open(r);
+      await vi.waitFor(() => expect(told).toEqual([id]));
+    });
+
+    it('less and less for a machine that stays silent, however often its list is read', async () => {
+      ask.mockImplementation(() => Promise.reject(new Error('no answer')));
+      const { names } = page();
+      const r = await report(m, { [A]: 'build' });
+      const asked: number[] = [];
+      const from = now;
+      for (; now < from + 30 * 60_000; now += 5_000) {
+        const n = ask.mock.calls.length;
+        await names.open(r);
+        await new Promise((done) => setTimeout(done, 0));
+        if (ask.mock.calls.length > n) asked.push((now - from) / 1000);
+      }
+      expect(asked.slice(0, 5)).toEqual([0, 15, 45, 105, 225]);
+      expect(ask.mock.calls.length).toBeLessThan(5 + (30 * 60_000) / ASK_AGAIN_MAX_MS);
+    });
   });
 
   it("refused for the user's allowance: asked again by itself, for no other failure", async () => {

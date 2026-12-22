@@ -10,6 +10,7 @@ import type {
   LinkClaim,
   LinkHello,
   MachineListResponse,
+  MachineSummary,
   OperationCreateRequest,
   OperationCreateResponse,
   SecretCreateRequest,
@@ -149,7 +150,10 @@ export class HttpApi implements Api {
   private readonly fetch: Fetch;
   private readonly user: PageUser | null;
   // What reads the names a machine sealed.
-  names: { open(list: ResourceListResponse): Promise<ResourceListResponse> } | null = null;
+  names: {
+    machines(list: readonly MachineSummary[]): void;
+    open(list: ResourceListResponse): Promise<ResourceListResponse>;
+  } | null = null;
   constructor(fetchImpl: Fetch = (i, init) => fetch(i, init), user: PageUser | null = null) {
     this.fetch = fetchImpl;
     this.user = user;
@@ -244,7 +248,11 @@ export class HttpApi implements Api {
   }
 
   async machines(opts: { signal?: AbortSignal } = {}): Promise<MachineListResponse> {
-    return must(await this.call('GET', '/v1/machines', 'machine.list.response', 200, undefined, opts.signal));
+    const r = must(
+      await this.call('GET', '/v1/machines', 'machine.list.response', 200, undefined, opts.signal),
+    );
+    this.names?.machines(r.machines);
+    return r;
   }
 
   async resources(machineId: string): Promise<ResourceListResponse> {

@@ -10,6 +10,7 @@ import { requestHash } from '@/machine/operate';
 import { FakeMachine } from '@/test-machine';
 import { ProblemError, type Api } from './client';
 import {
+  Actions,
   appCreate,
   appDelete,
   awaitInventory,
@@ -22,6 +23,7 @@ import {
   runOperation,
   terminalCreate,
   terminalStop,
+  type HeldSecret,
   type OperationOptions,
   type Operator,
   type Timers,
@@ -773,13 +775,36 @@ describe('runOperation: the secret', () => {
 
     it('ends by its deadline, and at once on another refusal', async () => {
       const h = await harness(() => [], undefined, { refuseSecret: () => limited });
-      await expect(run(h, turns)).rejects.toThrow(OPERATION_TEXT.notSent);
+      await expect(run(h, turns)).rejects.toThrow(OPERATION_TEXT.limited);
       expect(h.secrets).toHaveLength(20);
+      const last = await harness(() => [], undefined, { refuse: () => limited });
+      await expect(run(last, turns)).rejects.toThrow(OPERATION_TEXT.limitedSent);
       const refuse = (n: number) => (n === 0 ? limited : notFound);
       for (const opts of [{ refuse }, { refuseSecret: refuse }]) {
         const other = await harness(() => [], undefined, opts);
         await expect(run(other, turns)).rejects.toMatchObject({ code: 'not_found' });
       }
+    });
+
+    it('is shown while it waits for that, and for nothing else', async () => {
+      const actions = new Actions();
+      const seen: boolean[] = [];
+      actions.subscribe(() => seen.push(actions.waiting()));
+      const h = await harness(() => ['succeeded'], undefined, {
+        refuseSecret: (n) => (n < 2 ? limited : null),
+        refuse: (n) => (n < 2 ? limited : null),
+      });
+      Object.assign(h.op, { actions });
+      expect(await run(h, turns)).toMatchObject({ ok: true });
+      expect(seen).toEqual([true, false, true, false]);
+      const none = await harness(() => [], undefined, { refuse: () => limited });
+      Object.assign(none.op, { actions });
+      await expect(run(none, turns)).rejects.toThrow();
+      expect(actions.waiting()).toBe(false);
+      let idle = false;
+      void actions.idle().then(() => (idle = true));
+      await turn();
+      expect(idle, 'none is under way').toBe(true);
     });
 
     it('is told at once to a caller that does not wait', async () => {
@@ -788,6 +813,33 @@ describe('runOperation: the secret', () => {
         await expect(run(h, fast)).rejects.toMatchObject({ code: 'rate_limited' });
         expect(h.secrets).toHaveLength(1);
       }
+    });
+  });
+
+  describe('while the page asks the same machine for its secret', () => {
+    const start = async (answer: (h: Awaited<ReturnType<typeof harness>>) => Promise<HeldSecret>) => {
+      const h = await harness(() => ['succeeded']);
+      h.op.secrets.expect('m_1', answer(h));
+      const out = await runOperation(
+        h.api,
+        h.signaling,
+        h.op,
+        'm_1',
+        terminalCreate('m_1', 'x'),
+        undefined,
+        h.on(fast),
+      );
+      expect(out).toMatchObject({ ok: true });
+      return h.secrets.length;
+    };
+
+    it('takes that answer, and asks nothing itself', async () => {
+      expect(await start((h) => h.machine.held())).toBe(0);
+    });
+
+    it('asks itself when that comes to nothing, or to no end', async () => {
+      expect(await start(() => Promise.reject(new Error('no answer')))).toBe(1);
+      expect(await start(() => new Promise(() => {}))).toBe(1);
     });
   });
 

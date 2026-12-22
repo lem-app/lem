@@ -3,23 +3,35 @@
 
 // Puts the names a machine sealed where the rest of the page reads them, in each item's label, as its
 // list comes in. The key comes from the machine's secret, so a machine is asked once per browser and
-// secret, and its names show while it is off.
+// secret, and its names show while it is off. Asking comes out of the same allowance as what a person
+// does, which goes first.
 
 import { isLimited, TURN_MS, type HeldSecret, type MachineSecrets } from '@/api/operations';
-import type { InventoryItem, ResourceListResponse } from '@/api/types';
+import type { InventoryItem, MachineSummary, ResourceListResponse } from '@/api/types';
 import type { AccountStore } from './names-store';
 import { nameKeyOf, openName, placeholder, type Account, type HeldNameKey } from './names';
 
-// After an asking that came to nothing. The list is read again and again while something is awaited.
+// After an asking that came to nothing, and twice as long after each further one. The list is read again
+// and again while something is awaited.
 export const ASK_AGAIN_MS = 15_000;
+export const ASK_AGAIN_MAX_MS = 5 * 60_000;
+
+// What one page asks for at most, a third of the allowance: where there are more machines, the names of
+// the rest come later.
+export const ASKS_A_MINUTE = 20;
+const MINUTE_MS = 60_000;
 
 export interface NamesDeps {
   account: Account;
   store: Pick<AccountStore, 'nameKey' | 'keepNameKey' | 'dropNameKey'>;
-  secrets: Pick<MachineSecrets, 'get' | 'keep'>;
+  secrets: Pick<MachineSecrets, 'get' | 'keep' | 'expect'>;
   ask: (machineId: string) => Promise<HeldSecret>;
   // False while this browser is locked, or does not know yet whether it is.
   mayAsk: () => boolean;
+  // Resolves once nothing that a person asked for is under way.
+  idle: () => Promise<void>;
+  // Runs one at a time for a machine, whichever tab it is in.
+  alone: (machineId: string, run: () => Promise<void>) => Promise<void>;
   now?: () => number;
 }
 
@@ -31,8 +43,12 @@ export class Names {
   // Counts a machine's secrets, so that what was under way for one before does not bring it back.
   private readonly turns = new Map<string, number>();
   private readonly asking = new Set<string>();
-  private readonly answered = new Map<string, string>();
+  // The names that did not open with the key a machine gave last.
+  private readonly answered = new Map<string, ReadonlySet<string>>();
   private readonly notBefore = new Map<string, number>();
+  private readonly pauses = new Map<string, number>();
+  private readonly offline = new Set<string>();
+  private asks: number[] = [];
   private readonly waiting = new Set<string>();
   private readonly listeners = new Set<(machineId: string) => void>();
   private readonly d: NamesDeps;
@@ -47,6 +63,13 @@ export class Names {
     return () => this.listeners.delete(fn);
   };
 
+  machines(list: readonly Pick<MachineSummary, 'machine_id' | 'online'>[]): void {
+    for (const { machine_id: id, online } of list) {
+      if (!online) this.offline.add(id);
+      else if (this.offline.delete(id)) this.rested(id);
+    }
+  }
+
   async open(list: ResourceListResponse): Promise<ResourceListResponse> {
     const { machine_id: machineId } = list;
     // An engine from before sealed names: its labels are the names. One whose name key is here seals
@@ -54,7 +77,7 @@ export class Names {
     if (list.resources.every((r) => r.name === undefined) && (await this.held(machineId)) === null)
       return list;
     const key = await this.key(machineId);
-    let shut = false;
+    const shut: string[] = [];
     const resources = await Promise.all(
       list.resources.map(async (r) => {
         const { kind, id } = r.ref;
@@ -62,11 +85,11 @@ export class Names {
           key === null || r.name === undefined
             ? null
             : await openName(key.key, this.d.account, key, kind, id, r.name);
-        if (name === null && r.name !== undefined) shut = true;
+        if (name === null && r.name !== undefined) shut.push(r.name);
         return { ...r, label: name ?? placeholder(kind, id) };
       }),
     );
-    if (shut) void this.renew(machineId, `${list.state_id} ${list.seq}`);
+    if (shut.length > 0) void this.renew(machineId, shut);
     return { ...list, resources };
   }
 
@@ -76,7 +99,7 @@ export class Names {
     this.turns.set(machineId, this.turn(machineId) + 1);
     this.keys.delete(machineId);
     this.answered.delete(machineId);
-    this.notBefore.delete(machineId);
+    this.rested(machineId);
     void this.d.store.dropNameKey(machineId);
   }
 
@@ -86,6 +109,11 @@ export class Names {
     const ids = [...this.waiting];
     this.waiting.clear();
     for (const id of ids) this.tell(id);
+  }
+
+  private rested(machineId: string): void {
+    this.notBefore.delete(machineId);
+    this.pauses.delete(machineId);
   }
 
   private tell(machineId: string): void {
@@ -125,46 +153,97 @@ export class Names {
     return key;
   }
 
+  private now(): number {
+    return (this.d.now ?? Date.now)();
+  }
+
   // A name says not which secret sealed it, so one that does not open may be of a newer secret, or
-  // made up. The machine is asked once for each list it reported.
-  private async renew(machineId: string, report: string): Promise<void> {
+  // made up. The machine is asked once for it.
+  private async renew(machineId: string, shut: readonly string[]): Promise<void> {
     if (!this.d.mayAsk()) {
       this.waiting.add(machineId);
       return;
     }
-    const now = this.d.now ?? Date.now;
+    const answered = this.answered.get(machineId);
     if (
       this.asking.has(machineId) ||
-      this.answered.get(machineId) === report ||
-      now() < (this.notBefore.get(machineId) ?? 0)
+      this.offline.has(machineId) ||
+      (answered !== undefined && shut.every((n) => answered.has(n))) ||
+      this.now() < (this.notBefore.get(machineId) ?? 0)
     )
       return;
     this.asking.add(machineId);
+    const tried = this.keys.get(machineId) ?? null;
     try {
-      let turn: number;
-      let secret: HeldSecret;
-      let tries = 0;
-      do {
-        turn = this.turn(machineId);
-        secret = await this.d.ask(machineId);
-      } while (turn !== this.turn(machineId) && ++tries < 2);
-      if (turn !== this.turn(machineId)) return;
-      this.d.secrets.keep(machineId, secret);
-      if ((await this.take(machineId, secret, turn)) === null) return;
-      this.answered.set(machineId, report);
-      this.tell(machineId);
+      await this.d.alone(machineId, async () => {
+        await this.room();
+        const given = await this.given(machineId, tried);
+        if (given) this.asks.pop();
+        if (given || (await this.askedFor(machineId, shut))) this.tell(machineId);
+      });
     } catch (e) {
-      const pause = isLimited(e) ? TURN_MS : ASK_AGAIN_MS;
-      this.notBefore.set(machineId, now() + pause);
-      // Every other failure waits for a list that is read anyway. This one ends by itself, and soon.
-      if (isLimited(e))
-        setTimeout(() => {
-          this.notBefore.delete(machineId);
-          this.tell(machineId);
-        }, pause);
+      this.rest(machineId, isLimited(e));
       if (!this.d.mayAsk()) this.waiting.add(machineId);
     } finally {
       this.asking.delete(machineId);
     }
+  }
+
+  // Whether the key came another way meanwhile: another tab kept it, or an operation asked for the secret.
+  private async given(machineId: string, tried: HeldNameKey | null): Promise<boolean> {
+    const turn = this.turn(machineId);
+    const kept = await this.d.store.nameKey(machineId);
+    if (turn !== this.turn(machineId)) return false;
+    if (kept !== null && (kept.epoch !== tried?.epoch || kept.keyVersion !== tried.keyVersion)) {
+      this.keys.set(machineId, kept);
+      return true;
+    }
+    return tried === null && (await this.key(machineId)) !== null;
+  }
+
+  private async askedFor(machineId: string, shut: readonly string[]): Promise<boolean> {
+    let turn: number;
+    let secret: HeldSecret;
+    let tries = 0;
+    do {
+      turn = this.turn(machineId);
+      const answer = this.d.ask(machineId);
+      this.d.secrets.expect(machineId, answer);
+      secret = await answer;
+    } while (turn !== this.turn(machineId) && ++tries < 2);
+    if (turn !== this.turn(machineId)) return false;
+    this.d.secrets.keep(machineId, secret);
+    if ((await this.take(machineId, secret, turn)) === null) return false;
+    this.answered.set(machineId, new Set(shut));
+    this.rested(machineId);
+    return true;
+  }
+
+  private async room(): Promise<void> {
+    for (;;) {
+      await this.d.idle();
+      const now = this.now();
+      this.asks = this.asks.filter((at) => at > now - MINUTE_MS);
+      const oldest = this.asks[0];
+      if (oldest === undefined || this.asks.length < ASKS_A_MINUTE) {
+        this.asks.push(now);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, oldest + MINUTE_MS - now));
+    }
+  }
+
+  private rest(machineId: string, limited: boolean): void {
+    const pause = limited ? TURN_MS : (this.pauses.get(machineId) ?? ASK_AGAIN_MS);
+    this.notBefore.set(machineId, this.now() + pause);
+    if (!limited) {
+      this.pauses.set(machineId, Math.min(2 * pause, ASK_AGAIN_MAX_MS));
+      return;
+    }
+    // Every other failure waits for a list that is read anyway. This one ends by itself, and soon.
+    setTimeout(() => {
+      this.notBefore.delete(machineId);
+      this.tell(machineId);
+    }, pause);
   }
 }

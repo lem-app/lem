@@ -69,6 +69,11 @@ export class PageSignIn {
       secrets: this.workspace.secrets,
       ask: (machineId) =>
         machineSecret(this.api, this.signaling, this.workspace, machineId, { signal: this.workspace.signal }),
+      idle: () => this.workspace.actions.idle(),
+      alone: (machineId, run) =>
+        navigator.locks === undefined
+          ? run()
+          : navigator.locks.request(`lem-names ${userId} ${machineId}`, run),
       mayAsk: () => {
         const { kept, state } = this.lock.view;
         return kept !== 'loading' && kept !== 'unreadable' && state !== 'locked';

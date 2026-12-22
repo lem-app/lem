@@ -119,7 +119,7 @@ describe('discoverApps', () => {
     );
     expect(await discoverApps(w.api, w.sig, w.op, 'm_1')).toEqual({
       kind: 'error',
-      message: OPERATION_TEXT.noAnswer,
+      message: OPERATION_TEXT.limitedSent,
     });
   });
 });

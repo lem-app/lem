@@ -20,7 +20,7 @@ import type {
 import type { Loaded } from '@/app-context';
 import { cardStop, forMachine, type Lock } from '@/lock/keeper';
 import type { ConnectionLock } from '@/lock/tab';
-import { MachineSecrets } from '@/api/operations';
+import { Actions, MachineSecrets } from '@/api/operations';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
 import { isAppShare, isPending, ownerName, ownersMachine, resourceName } from '@/lib/sharing';
@@ -339,6 +339,7 @@ export class Workspaces {
   readonly copy: ProgramCopy;
   // The machines' secrets this page asked for, in its memory only.
   readonly secrets = new MachineSecrets();
+  readonly actions = new Actions();
   readonly lock: Lock | undefined;
 
   // The control plane every sealed operation is bound to.
