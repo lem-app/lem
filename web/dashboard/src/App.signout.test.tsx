@@ -8,6 +8,7 @@ import type { DashboardConfig } from './lib/config';
 import { pushEnv } from './runtime/push';
 import { captureInvitation, invitationToken } from './lib/sharing';
 import { LOGOUT_KEY, SESSION_CHANNEL } from './session/signout';
+import { FakeIdb } from './test-idb';
 import { SHR, TOKEN } from './test-sharing';
 
 const CFG: DashboardConfig = {
@@ -166,6 +167,53 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
     } finally {
       pushEnv.deps = was;
     }
+  });
+
+  // What names-store.ts keeps, of this user and of one before.
+  const seeded = () => {
+    const idb = new FakeIdb();
+    const records = new Map<unknown, unknown>([
+      [SESSION.user.id, 'mine'],
+      ['u_before', 'theirs'],
+    ]);
+    idb.dbs.set('lem-names', new Map([['accounts', records]]));
+    vi.stubGlobal('indexedDB', idb.asFactory());
+    const has = (id: string) => idb.value('lem-names', 'accounts', id) !== undefined;
+    return { mine: () => has(SESSION.user.id), before: () => has('u_before') };
+  };
+  const signedIn = async () =>
+    new Response(JSON.stringify(SESSION), { status: 200, headers: { 'content-type': 'application/json' } });
+
+  it('no session on load: the account keys go', async () => {
+    const kept = seeded();
+    serve(async () => problem(401, 'unauthenticated'));
+    render(<App cfg={CFG} />);
+    await waitFor(() => expect(kept.mine() || kept.before()).toBe(false));
+  });
+
+  it("another tab's sign-out: the account keys go", async () => {
+    const kept = seeded();
+    serve(() => new Promise<Response>(() => {}));
+    render(<App cfg={CFG} />);
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    other.postMessage('signout');
+    await waitFor(() => expect(kept.mine() || kept.before()).toBe(false));
+    other.close();
+  });
+
+  it("signed in: another account's keys go, this one's stay", async () => {
+    const kept = seeded();
+    serve(signedIn, () => new Response(null, { status: 503 }));
+    render(<App cfg={CFG} />);
+    await waitFor(() => expect(kept.before()).toBe(false));
+    expect(kept.mine()).toBe(true);
+  });
+
+  it("another user signed in elsewhere: this page's account keys go", async () => {
+    const kept = seeded();
+    serve(signedIn, () => problem(403, 'user_mismatch'));
+    render(<App cfg={CFG} />);
+    await waitFor(() => expect(kept.mine()).toBe(false), { timeout: 3000 });
   });
 
   it("another tab's sign-out", async () => {

@@ -29,15 +29,14 @@ const (
 	// What a wrap is made for. A set says it of each wrap, and the wrap is bound to it.
 	wrapMachine = 1
 
-	maxWraps    = 1000
+	// In both a set of wraps and `names`: as many as fit with the longest names.
+	maxMachines = 750
 	MaxWrapsLen = 128 << 10
 
 	// key id ‖ version ‖ nonce ‖ the padded document and its tag.
 	docOverhead = accountIDLen + 4 + opNonceLen + opTagLen
 	minDocLen   = 4 << 10
 	MaxDocLen   = 128 << 10
-
-	maxMachineNames = 1000
 )
 
 // Bytes read in order: the first that is missing or wrong ends it, and only the end is asked.
@@ -153,7 +152,7 @@ func parseWraps(b []byte) (wrapSet, error) {
 	r := wireReader{b: b}
 	s := wrapSet{generation: r.u32(), id: [accountIDLen]byte(r.take(accountIDLen))}
 	n := r.u16()
-	r.need(s.generation >= 1 && n <= maxWraps)
+	r.need(s.generation >= 1 && n <= maxMachines)
 	for last := ""; n > 0 && !r.bad; n-- {
 		r.need(r.u8() == wrapMachine)
 		w := wrap{MachineRef: MachineRef{MachineID: r.str16(), KeyVersion: r.u32(), Epoch: r.u32()}, sealed: r.take(wrapSealedLen)}
@@ -169,9 +168,6 @@ func parseWraps(b []byte) (wrapSet, error) {
 
 // The key wrapped for each machine, which come in the order of their ids.
 func (k AccountKey) Wrap(r io.Reader, machines []HeldMachine) ([]byte, error) {
-	if len(machines) > maxWraps {
-		return nil, fieldErr("machines", "more than %d", maxWraps)
-	}
 	id, err := k.ID()
 	if err != nil {
 		return nil, err
@@ -196,7 +192,7 @@ func (k AccountKey) Wrap(r io.Reader, machines []HeldMachine) ([]byte, error) {
 		out = append(out, sealed...)
 	}
 	if _, err := parseWraps(out); err != nil {
-		return nil, fieldErr("machines", "not in the order of their ids, or too long")
+		return nil, fieldErr("machines", "not in the order of their ids, or too many")
 	}
 	return out, nil
 }
@@ -282,8 +278,9 @@ func docLen(n int) (int, bool) {
 	return 0, false
 }
 
-// The version is one above the newest the writer has seen. It is 32 bits, which also bounds the
-// documents sealed under one key to what random nonces allow.
+// The version is one above the newest the writer has seen. It is no count of the seals under one
+// key: a write refused is sealed again at the same version. Random nonces allow 2^32 (NIST SP
+// 800-38D, 8.3), far above what people's changes make.
 func (k AccountKey) SealDoc(r io.Reader, kind DocKind, version uint32, plain []byte) ([]byte, error) {
 	size, ok := docLen(len(plain))
 	if !ok {
@@ -304,8 +301,9 @@ func (k AccountKey) SealDoc(r io.Reader, kind DocKind, version uint32, plain []b
 	return append(appendU32(id[:], version), sealed...), nil
 }
 
-// Refuses a version below the newest seen, and other bytes under that version: what a control
-// plane that went back, or that keeps two histories, would serve.
+// Refuses a version below the newest seen, and other bytes under that version. It does not find
+// every fork: a control plane that keeps two histories can pass a browser from one to the other at a
+// higher version.
 func (k AccountKey) OpenDoc(kind DocKind, seen Seen, b []byte) ([]byte, Seen, error) {
 	fail := func() ([]byte, Seen, error) { return nil, Seen{}, ErrNames }
 	if len(b) < minDocLen || len(b) > MaxDocLen {
@@ -351,9 +349,6 @@ type MachineNames struct {
 // u16 count ‖ the machines by id, each: str16 machine_id ‖ u32 key_version ‖ u32 epoch ‖ N_m[32] ‖
 // E[32] ‖ u16 length ‖ name.
 func EncodeNames(ms []MachineNames) ([]byte, error) {
-	if len(ms) > maxMachineNames {
-		return nil, fieldErr("names", "more than %d machines", maxMachineNames)
-	}
 	b := binary.BigEndian.AppendUint16(nil, uint16(len(ms)))
 	for _, m := range ms {
 		if !validLabel(m.Name) {
@@ -369,7 +364,7 @@ func EncodeNames(ms []MachineNames) ([]byte, error) {
 	}
 	// What this writes, every reader takes.
 	if _, err := ParseNames(b); err != nil {
-		return nil, fieldErr("names", "a machine is not valid, or out of the order of the ids")
+		return nil, fieldErr("names", "a machine is not valid, or out of the order of the ids, or too many")
 	}
 	return b, nil
 }
@@ -377,7 +372,7 @@ func EncodeNames(ms []MachineNames) ([]byte, error) {
 func ParseNames(b []byte) ([]MachineNames, error) {
 	r := wireReader{b: b}
 	n := r.u16()
-	r.need(n <= maxMachineNames)
+	r.need(n <= maxMachines)
 	var out []MachineNames
 	for last := ""; n > 0 && !r.bad; n-- {
 		m := MachineNames{MachineID: r.str16(), KeyVersion: r.u32(), Epoch: r.u32(),

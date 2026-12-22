@@ -30,8 +30,10 @@ import {
   sealNames,
   sealWorkspace,
   standing,
+  storedGeneration,
   unlock,
   wrapFor,
+  wrapOpens,
   type Account,
   type DocKind,
   type HeldAccount,
@@ -39,7 +41,7 @@ import {
   type MachineNames,
   type NameKind,
 } from './names';
-import { forgetAccounts, keepAccount, loadAccount, NAMES_DB } from './names-store';
+import { AccountStore, forgetAccounts, NAMES_DB } from './names-store';
 
 interface Entry {
   machine_id: string;
@@ -271,17 +273,92 @@ describe('the account key (protocol/names-v1-vectors.json)', () => {
   });
 
   it('writes the next version of each document, padded to a step', async () => {
-    const h = must(await openNames(await held(), decodeBase64Url(docOf('names-second').blob_b64))).held;
-    const n = must(await sealNames(h, wraps, entries));
+    const stored = decodeBase64Url(docOf('names-second').blob_b64);
+    const h = must(await openNames(await held(), stored)).held;
+    const n = must(await sealNames(h, wraps, stored, entries));
     expect(n.held.seen.names?.version).toBe(3);
     expect(n.blob.length).toBe(4096);
     expect((await openNames(h, n.blob))?.value).toEqual(entries);
-    const w = must(await sealWorkspace(h, wraps, layout));
+    const w = must(await sealWorkspace(h, wraps, null, layout));
     expect(w.held.seen.workspace?.version).toBe(1);
     expect((await openWorkspace(h, w.blob))?.value).toEqual(layout);
     expect(await openNames(h, w.blob), 'the layout given as the names').toBeNull();
-    const again = must(await sealNames(h, wraps, entries));
+    const again = must(await sealNames(h, wraps, stored, entries));
     expect(toHex(again.blob.slice(20, 32)), 'the same nonce twice').not.toBe(toHex(n.blob.slice(20, 32)));
+  });
+});
+
+describe('a document is written only over the one this browser knows', () => {
+  const stored = must(v.documents.find((d) => d.id === 'names-second')).blob_b64;
+
+  it('never one it has not read', async () => {
+    const h = await held();
+    expect(await sealNames(h, wraps, decodeBase64Url(stored), entries)).toBeNull();
+    // As an older dashboard has it: the layout is there, and does not open.
+    const newer = new TextEncoder().encode('{"v":3}');
+    const blob = await sealDoc(h.workspace, acct, h.id, 'workspace', 7, newer);
+    expect(await openWorkspace(h, blob)).toBeNull();
+    expect(await sealWorkspace(h, wraps, blob, layout)).toBeNull();
+    expect(await sealWorkspace(h, wraps, null, layout), 'none is stored').not.toBeNull();
+  });
+
+  it('nor when another was stored since, or it is gone', async () => {
+    const h = must(await openNames(await held(), decodeBase64Url(stored))).held;
+    const next = must(await sealNames(h, wraps, decodeBase64Url(stored), entries));
+    expect(await sealNames(h, wraps, next.blob, entries)).toBeNull();
+    expect(await sealNames(h, wraps, null, entries)).toBeNull();
+    expect((await sealNames(next.held, wraps, next.blob, entries))?.held.seen.names?.version).toBe(4);
+  });
+
+  it('and rejects what is not valid, never throwing at the call', async () => {
+    const h = await held();
+    const bad = sealNames(h, wraps, null, [{ ...must(entries[0]), name: 'a#b' }]);
+    await expect(bad).rejects.toThrow();
+    const notOne = sealWorkspace(h, wraps, null, { v: 2 } as unknown as WorkspaceState);
+    await expect(notOne).rejects.toThrow();
+  });
+});
+
+describe('limits', () => {
+  // The longest a machine takes: an id as the control plane mints them, and a 64-byte name.
+  const rows = (n: number): MachineNames[] =>
+    Array.from({ length: n }, (_, i) => ({
+      ...must(entries[0]),
+      machineId: `m_${String(i).padStart(26, '0')}`,
+      name: 'n'.repeat(64),
+    }));
+  const wrapsOf = (n: number, pad = 26) =>
+    encodeWraps({
+      generation,
+      id: new Uint8Array(16),
+      wraps: rows(n).map((m) => ({
+        machineId: m.machineId.padEnd(pad, 'x'),
+        keyVersion: 1,
+        epoch: 1,
+        sealed: new Uint8Array(60),
+      })),
+    });
+
+  it('as many machines as may have a wrap fit in the names', async () => {
+    const k = await newAccountKey(acct, [m0], rows(750), null);
+    expect((await openNames(await held(k.wraps), k.names))?.value).toHaveLength(750);
+    expect(storedGeneration(wrapsOf(750))).toBe(generation);
+  });
+
+  it('no more than that, in either', () => {
+    expect(() => encodeNames(rows(751).map((m) => ({ ...m, name: 'n' })))).toThrow();
+    expect(() => wrapsOf(751)).toThrow();
+    // Few enough, and too long.
+    expect(() => wrapsOf(750, 150)).toThrow();
+  });
+
+  it('no document past the largest step, written or read', async () => {
+    const h = await held();
+    const most = new Uint8Array(131072 - 52);
+    expect(await sealDoc(h.workspace, acct, h.id, 'workspace', 1, most)).toHaveLength(131072);
+    await expect(
+      sealDoc(h.workspace, acct, h.id, 'workspace', 1, new Uint8Array(most.length + 1)),
+    ).rejects.toThrow();
   });
 });
 
@@ -316,6 +393,10 @@ describe('one account key for every browser', () => {
     expect(await openNames(two, b.names), 'what the loser made').toBeNull();
     expect(standing(two, b.wraps)).toBe('refused');
     expect(await unlock(acct, m1, b.wraps, two), 'the loser offered later').toBeNull();
+  });
+
+  it('is not made with no machine to open it', async () => {
+    await expect(newAccountKey(acct, [], entries, layout)).rejects.toThrow();
   });
 
   it('is the same in the shared vectors', async () => {
@@ -361,6 +442,42 @@ describe('a machine met later gets its wrap from this browser', () => {
     expect(toHex(fresh.id)).toBe(v.account_key.id_hex);
   });
 
+  it('in place of one that is there and does not open', async () => {
+    const h = await held();
+    const broken = wraps.slice();
+    const at = 22 + 1 + 2 + m0.machineId.length + 8 + 20;
+    broken[at] = (broken[at] ?? 0) ^ 1;
+    expect(hasWrap(broken, m0)).toBe(true);
+    expect(await wrapOpens(h, broken, m0)).toBe(false);
+    expect(await wrapOpens(h, wraps, m0)).toBe(true);
+    expect(await wrapOpens(h, wraps, await machine('m_added')), 'none there').toBe(false);
+    const good = must(await addWrap(h, broken, m0));
+    expect(await wrapOpens(h, good, m0)).toBe(true);
+    expect(await wrapOpens(h, good, m1)).toBe(true);
+  });
+
+  it('each wrap under a nonce of its own', async () => {
+    const h = await held();
+    const nonceOf = (w: Uint8Array) => toHex(w.slice(w.length - 60, w.length - 48));
+    const last = await machine('m_zzz');
+    const [a, b] = [must(await addWrap(h, wraps, last)), must(await addWrap(h, wraps, last))];
+    const again = await held();
+    const own = [h, again].map((x) => toHex(x.own.sealed.slice(0, 12)));
+    expect(new Set([nonceOf(a), nonceOf(b), ...own]).size).toBe(4);
+  });
+
+  it('with every key made on the way one that nothing can export', async () => {
+    const derived = vi.spyOn(crypto.subtle, 'deriveKey');
+    const h = await held();
+    await addWrap(h, wraps, await machine('m_added'));
+    const keys = await Promise.all(derived.mock.results.map((x) => x.value as Promise<CryptoKey>));
+    derived.mockRestore();
+    expect(keys).toHaveLength(4);
+    expect(keys.some((k) => k.extractable)).toBe(false);
+    for (const use of ['decrypt', 'encrypt'] as const)
+      expect((await nameKey(new Uint8Array(32), use)).extractable).toBe(false);
+  });
+
   it('never as bytes script could read, but for the call that makes the wrap', async () => {
     const h = await held();
     const exported = vi.spyOn(crypto.subtle, 'exportKey');
@@ -389,22 +506,34 @@ describe('a replaced account key', () => {
     expect(standing(old, rotated)).toBe('replaced');
     expect(await addWrap(old, rotated, await machine('m_added'))).toBeNull();
     expect(dropWrap(old, rotated, m0.machineId)).toBeNull();
-    expect(await sealNames(old, rotated, entries)).toBeNull();
-    expect(await sealWorkspace(old, rotated, layout)).toBeNull();
+    expect(await sealNames(old, rotated, null, entries)).toBeNull();
+    expect(await sealWorkspace(old, rotated, null, layout)).toBeNull();
     expect(await openNames(old, rotatedNames)).toBeNull();
   });
 
   it('gives way to the newer one, which takes no older set back', async () => {
     const old = await held();
-    const now = await held(rotated, m1, old);
+    const now = must(await openNames(await held(rotated, m1, old), rotatedNames)).held;
     expect(now.generation).toBe(2);
-    expect(now.seen).toEqual({ names: null, workspace: null });
-    expect((await openNames(now, rotatedNames))?.value).toEqual(entries);
+    expect(now.seen).toMatchObject({ names: { version: 3 }, workspace: null });
     // The set of the old key, whose wraps are still good.
     expect(standing(now, wraps)).toBe('refused');
     expect(await unlock(acct, m0, wraps, now)).toBeNull();
-    expect(await sealNames(now, wraps, entries)).toBeNull();
+    expect(await sealNames(now, wraps, rotatedNames, entries)).toBeNull();
     expect(await addWrap(now, wraps, m0)).toBeNull();
+  });
+
+  it('unlocked again under the same key, forgets no version it saw', async () => {
+    const second = decodeBase64Url(docOf('names-second').blob_b64);
+    const h = must(await openNames(await held(), second)).held;
+    const again = await held(wraps, m1, h);
+    expect(await openNames(again, decodeBase64Url(docOf('names-first').blob_b64))).toBeNull();
+  });
+
+  it('tells its generation to a browser that holds none', () => {
+    expect(storedGeneration(wraps)).toBe(1);
+    expect(storedGeneration(rotated)).toBe(2);
+    expect(storedGeneration(wraps.slice(1))).toBeNull();
   });
 
   it('a newer one said and not proved is not taken', async () => {
@@ -426,62 +555,115 @@ describe('a replaced account key', () => {
 
 describe('what this browser keeps (names-store.ts)', () => {
   let idb: FakeIdb;
+  let store: AccountStore;
   beforeEach(() => {
     idb = new FakeIdb();
     vi.stubGlobal('indexedDB', idb.asFactory());
+    store = new AccountStore(acct);
   });
   afterEach(() => vi.unstubAllGlobals());
+  const kept = () => idb.value(NAMES_DB, 'accounts', acct.id) as HeldAccount | undefined;
 
   it('is there on the next page, and enough to give a machine its wrap', async () => {
-    await keepAccount(await held());
-    const h = must(await loadAccount(acct));
+    await store.keep(await held());
+    const h = must(await new AccountStore(acct).load());
     expect(await openNames(h, decodeBase64Url(docOf('names-second').blob_b64))).not.toBeNull();
     expect(await addWrap(h, wraps, await machine('m_added'))).not.toBeNull();
   });
 
   it('goes at sign-out', async () => {
-    await keepAccount(await held());
+    await store.keep(await held());
     await forgetAccounts();
     expect(idb.dbs.has(NAMES_DB)).toBe(false);
-    expect(await loadAccount(acct)).toBeNull();
+    expect(await store.load()).toBeNull();
+  });
+
+  it('goes though a connection of this module is still open', async () => {
+    await store.keep(await held());
+    idb.stuck = true;
+    void store.load();
+    await new Promise((r) => setTimeout(r));
+    await forgetAccounts(60_000);
+    expect(idb.dbs.has(NAMES_DB)).toBe(false);
+  });
+
+  it('holds sign-out up no longer than its limit', async () => {
+    await store.keep(await held());
+    // Another's connection, which does not give way.
+    idb.open(NAMES_DB);
+    await forgetAccounts(20);
+    expect(idb.dbs.has(NAMES_DB)).toBe(true);
+  });
+
+  it('is not brought back by a page whose sign-in ended', async () => {
+    const h = await held();
+    store.end();
+    await store.keep(h);
+    expect(kept()).toBeUndefined();
+    expect(await store.load()).toBeNull();
+  });
+
+  it('nor by a write that was under way as it ended', async () => {
+    const late = store.keep(await held());
+    store.end();
+    await forgetAccounts();
+    await late;
+    expect(kept()).toBeUndefined();
   });
 
   it('goes when another account signs in', async () => {
-    await keepAccount(await held());
-    expect(await loadAccount({ ...acct, id: 'u_other' })).toBeNull();
-    expect(idb.value(NAMES_DB, 'accounts', acct.id)).toBeUndefined();
-    expect(await loadAccount(acct)).toBeNull();
+    await store.keep(await held());
+    expect(await new AccountStore({ ...acct, id: 'u_other' }).load()).toBeNull();
+    expect(kept()).toBeUndefined();
+    expect(await store.load()).toBeNull();
+  });
+
+  it("goes alone when the browser is another account's already", async () => {
+    await store.keep(await held());
+    const theirs = { ...(await held()), account: { ...acct, id: 'u_other' } };
+    await new AccountStore(theirs.account).keep(theirs);
+    await store.forget();
+    expect(kept()).toBeUndefined();
+    expect(await new AccountStore(theirs.account).load()).not.toBeNull();
+    await store.keep(theirs);
+    await store.keep(await held());
+    expect(kept()).toBeUndefined();
   });
 
   it('missing, broken or not allowed, is as if nothing was kept', async () => {
-    expect(await loadAccount(acct)).toBeNull();
-    await keepAccount({ ...(await held()), names: undefined as unknown as CryptoKey });
-    expect(await loadAccount(acct)).toBeNull();
-    vi.stubGlobal('indexedDB', {
-      open: () => {
-        throw new Error('denied');
-      },
-      deleteDatabase: () => {
-        throw new Error('denied');
-      },
-    });
-    await keepAccount(await held());
-    expect(await loadAccount(acct)).toBeNull();
-    await forgetAccounts();
-    vi.stubGlobal('indexedDB', undefined);
-    await keepAccount(await held());
-    expect(await loadAccount(acct)).toBeNull();
-    await forgetAccounts();
+    expect(await store.load()).toBeNull();
+    await store.keep({ ...(await held()), names: undefined as unknown as CryptoKey });
+    expect(await store.load()).toBeNull();
+    const denied = () => {
+      throw new Error('denied');
+    };
+    for (const none of [{ open: denied, deleteDatabase: denied }, undefined]) {
+      vi.stubGlobal('indexedDB', none);
+      await store.keep(await held());
+      expect(await store.load()).toBeNull();
+      await forgetAccounts();
+      await new AccountStore(acct).forget();
+    }
   });
 
   it('a tab that is behind takes back neither a version seen nor a newer key', async () => {
     const h = await held();
     const second = must(await openNames(h, decodeBase64Url(docOf('names-second').blob_b64))).held;
-    await keepAccount(second);
-    await keepAccount(h);
-    expect((await loadAccount(acct))?.seen.names?.version).toBe(2);
-    await keepAccount(await held(decodeBase64Url(v.rotated.wraps_b64)));
-    await keepAccount(second);
-    expect((await loadAccount(acct))?.generation).toBe(2);
+    await store.keep(second);
+    await store.keep(h);
+    expect(kept()?.seen.names?.version).toBe(2);
+    await store.keep(await held(decodeBase64Url(v.rotated.wraps_b64)));
+    expect(kept()?.generation).toBe(2);
+    expect(kept()?.seen.names, "the older key's versions").toBeNull();
+    await store.keep(second);
+    expect(kept()?.generation).toBe(2);
+  });
+
+  it('another key of the same generation does not take its place, nor the versions it saw', async () => {
+    const h = must(await openNames(await held(), decodeBase64Url(docOf('names-second').blob_b64))).held;
+    await store.keep(h);
+    await store.keep(await held(decodeBase64Url(v.two_first_browsers.loser.wraps_b64), m1));
+    expect(toHex(must(kept()).id)).toBe(toHex(h.id));
+    expect(kept()?.seen.names?.version).toBe(2);
   });
 });

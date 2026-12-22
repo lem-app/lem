@@ -5,6 +5,7 @@
 // export, and the newest versions seen. Only a convenience: whatever fails here reads as nothing
 // kept, and a machine gives the account's names again.
 
+import { bytesEqual } from '@lem/runtime/lem-protocol.js';
 import type { Account, DocKind, HeldAccount, Seen } from './names';
 
 export const NAMES_DB = 'lem-names';
@@ -27,7 +28,7 @@ function connect(idb: IDBFactory): Promise<IDBDatabase> {
 }
 
 // One connection per use, so sign-out's deleteDatabase never waits for this tab.
-async function withStore(run: (s: IDBObjectStore) => void): Promise<void> {
+async function withStore(run: (s: IDBObjectStore) => unknown): Promise<void> {
   const idb = factory();
   if (idb === undefined) throw new Error('no IndexedDB');
   const db = await connect(idb);
@@ -60,45 +61,78 @@ function readHeld(v: unknown, a: Account): HeldAccount | null {
   return whole ? (h as HeldAccount) : null;
 }
 
-// What is kept for this account; every other account's goes, as one browser is one person's at a
-// time.
-export async function loadAccount(a: Account): Promise<HeldAccount | null> {
-  let found: unknown;
-  try {
-    await withStore((s) => {
-      const keys = s.getAllKeys();
-      keys.onsuccess = () => {
-        for (const k of keys.result) if (k !== a.id) s.delete(k);
-      };
-      const mine = s.get(a.id);
-      mine.onsuccess = () => {
-        found = mine.result;
-      };
-    });
-  } catch {
-    return null;
-  }
-  return readHeld(found, a);
-}
-
 const newer = (x: Seen | null, y: Seen | null) =>
   x === null || (y !== null && y.version > x.version) ? y : x;
 
-// Tabs share the record: one that is behind takes back neither a newer key nor a version seen.
-export async function keepAccount(h: HeldAccount): Promise<void> {
-  try {
-    await withStore((s) => {
-      const r = s.get(h.account.id);
-      r.onsuccess = () => {
-        const was = readHeld(r.result, h.account);
-        if (was !== null && was.generation > h.generation) return;
-        const same = was !== null && was.generation === h.generation;
-        const seen = (d: DocKind) => (same ? newer(was.seen[d], h.seen[d]) : h.seen[d]);
-        s.put({ ...h, seen: { names: seen('names'), workspace: seen('workspace') } }, h.account.id);
-      };
-    });
-  } catch {
-    // Not kept: the next page asks a machine.
+// One sign-in's view of the store. Once that sign-in ended it writes nothing, so what was still
+// under way when the store was emptied does not bring the record back.
+export class AccountStore {
+  private readonly a: Account;
+  private over = false;
+
+  constructor(a: Account) {
+    this.a = a;
+  }
+
+  // What is kept for this account; every other account's goes, as one browser is one person's at a
+  // time.
+  async load(): Promise<HeldAccount | null> {
+    if (this.over) return null;
+    let found: unknown;
+    try {
+      await withStore((s) => {
+        if (this.over) return;
+        const keys = s.getAllKeys();
+        keys.onsuccess = () => {
+          for (const k of keys.result) if (k !== this.a.id) s.delete(k);
+        };
+        const mine = s.get(this.a.id);
+        mine.onsuccess = () => {
+          found = mine.result;
+        };
+      });
+    } catch {
+      return null;
+    }
+    return this.over ? null : readHeld(found, this.a);
+  }
+
+  // Tabs share the record: one that is behind takes back neither a newer key nor a version seen,
+  // and another key of the same generation takes nothing's place.
+  async keep(h: HeldAccount): Promise<void> {
+    if (this.over || h.account.id !== this.a.id) return;
+    try {
+      await withStore((s) => {
+        const r = s.get(this.a.id);
+        r.onsuccess = () => {
+          if (this.over) return;
+          const was = readHeld(r.result, this.a);
+          if (was === null || was.generation < h.generation) {
+            s.put(h, this.a.id);
+            return;
+          }
+          if (was.generation > h.generation || !bytesEqual(was.id, h.id)) return;
+          const seen = (d: DocKind) => newer(was.seen[d], h.seen[d]);
+          s.put({ ...h, seen: { names: seen('names'), workspace: seen('workspace') } }, this.a.id);
+        };
+      });
+    } catch {
+      // Not kept: the next page asks a machine.
+    }
+  }
+
+  end(): void {
+    this.over = true;
+  }
+
+  // This account's record alone, for when the browser is another account's already.
+  async forget(): Promise<void> {
+    this.over = true;
+    try {
+      await withStore((s) => s.delete(this.a.id));
+    } catch {
+      // Nothing was kept, or the other account's page removes it as it loads.
+    }
   }
 }
 

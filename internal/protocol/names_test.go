@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -290,6 +291,59 @@ func TestSealedSizes(t *testing.T) {
 		if _, err := n.Seal(nil, NameApp, "app_1", bad); err == nil {
 			t.Errorf("sealed %q", bad)
 		}
+	}
+}
+
+// As many machines as may have a wrap fit in `names`, with ids as they are minted and the longest
+// names; more, or a set too long, is refused written or read.
+func TestMachineLimits(t *testing.T) {
+	f := loadNames(t)
+	rows := func(n, id int, name string) (ms []MachineNames, held []HeldMachine) {
+		for i := range n {
+			m := MachineRef{MachineID: fmt.Sprintf("m_%0*d", id-2, i), KeyVersion: 1, Epoch: 1}
+			ms = append(ms, MachineNames{MachineID: m.MachineID, KeyVersion: 1, Epoch: 1, NameKey: NameKey{1}, Pub: [32]byte(unhex(t, f.Docs[0].Machines[0].Pub)), Name: name})
+			held = append(held, HeldMachine{MachineRef: m, KM: MachineSecret{1}})
+		}
+		return ms, held
+	}
+	ms, held := rows(maxMachines, 28, strings.Repeat("n", 64))
+	plain, err := EncodeNames(ms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.key.SealDoc(nil, DocNames, 1, plain); err != nil {
+		t.Fatalf("%d machines: %v", len(ms), err)
+	}
+	if _, err := f.key.Wrap(nil, held); err != nil {
+		t.Fatalf("%d wraps: %v", len(held), err)
+	}
+	ms, held = rows(maxMachines+1, 28, "n")
+	if _, err := EncodeNames(ms); err == nil {
+		t.Errorf("named %d machines", len(ms))
+	}
+	if _, err := f.key.Wrap(nil, held); err == nil {
+		t.Errorf("wrapped for %d machines", len(held))
+	}
+	if _, held = rows(maxMachines, 150, "n"); true {
+		if _, err := f.key.Wrap(nil, held); err == nil {
+			t.Error("wrapped to more than the longest set")
+		}
+	}
+	// No more than the largest step, though sealed under the key.
+	id, a, ad, err := f.key.doc(DocNames, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pad([]byte{0, 0}, 2*MaxDocLen-docOverhead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := sealNonce(nil, a, p, ad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.key.OpenDoc(DocNames, Seen{}, append(appendU32(id[:], 1), sealed...)); err != ErrNames {
+		t.Errorf("opened %d bytes: %v", 2*MaxDocLen, err)
 	}
 }
 

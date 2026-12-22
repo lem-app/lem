@@ -2,13 +2,18 @@
 // Copyright (c) 2025 Lem
 
 // Just enough of IndexedDB for names-store.ts: open with an upgrade, get, getAllKeys, put and
-// delete, deleteDatabase. A transaction completes once no request of it is left. Values are kept
-// as given, so a CryptoKey stays one.
+// delete, deleteDatabase. A transaction completes once no request of it is left; a delete of the
+// database waits, as a browser's does, until every connection to it is closed. Values are kept as
+// given, so a CryptoKey stays one.
 
 type Handler = (() => void) | null;
 
 export class FakeIdb {
   readonly dbs = new Map<string, Map<string, Map<unknown, unknown>>>();
+  // Transactions that never complete, so their connection stays open.
+  stuck = false;
+  private readonly connections = new Map<string, Set<{ onversionchange: Handler }>>();
+  private readonly waiting: (() => void)[] = [];
 
   private request(result: unknown, after?: () => void) {
     const r = { result, error: null, onsuccess: null as Handler, onerror: null as Handler };
@@ -23,14 +28,20 @@ export class FakeIdb {
     const fresh = !this.dbs.has(name);
     const stores = this.dbs.get(name) ?? new Map<string, Map<unknown, unknown>>();
     this.dbs.set(name, stores);
+    const conns = this.connections.get(name) ?? new Set<{ onversionchange: Handler }>();
+    this.connections.set(name, conns);
     const db = {
       onversionchange: null as Handler,
       createObjectStore: (s: string) => stores.set(s, new Map()),
-      close: () => {},
+      close: () => {
+        conns.delete(db);
+        for (const f of this.waiting.splice(0)) f();
+      },
       transaction: (s: string) => {
         const data = stores.get(s);
         if (data === undefined) throw new Error(`no store ${s}`);
         let left = 0;
+        let asked = 0;
         const tx = {
           error: null,
           oncomplete: null as Handler,
@@ -51,10 +62,15 @@ export class FakeIdb {
         };
         const ask = (result: unknown) => {
           left++;
+          asked++;
           return this.request(result, () => {
-            if (--left === 0) tx.oncomplete?.();
+            if (--left === 0 && !this.stuck) tx.oncomplete?.();
           });
         };
+        // One that asks nothing completes too.
+        queueMicrotask(() => {
+          if (asked === 0 && !this.stuck) tx.oncomplete?.();
+        });
         return tx;
       },
     };
@@ -67,6 +83,7 @@ export class FakeIdb {
       onupgradeneeded: null as Handler,
     };
     queueMicrotask(() => {
+      conns.add(db);
       if (fresh) r.onupgradeneeded?.();
       r.onsuccess?.();
     });
@@ -74,8 +91,21 @@ export class FakeIdb {
   }
 
   deleteDatabase(name: string) {
-    this.dbs.delete(name);
-    return this.request(undefined);
+    const r = { error: null, onsuccess: null as Handler, onerror: null as Handler };
+    const conns = this.connections.get(name) ?? new Set();
+    const go = () => {
+      if (conns.size > 0) {
+        this.waiting.push(go);
+        return;
+      }
+      this.dbs.delete(name);
+      r.onsuccess?.();
+    };
+    queueMicrotask(() => {
+      for (const c of [...conns]) c.onversionchange?.();
+      go();
+    });
+    return r;
   }
 
   value(db: string, store: string, key: unknown): unknown {

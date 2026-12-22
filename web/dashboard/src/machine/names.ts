@@ -30,9 +30,9 @@ const KEY = 32;
 const ID = 16;
 const NAME_PADDED = 64;
 const WRAP_MACHINE = 1;
-const MAX_WRAPS = 1000;
 const MAX_WRAPS_LEN = 131072;
-const MAX_MACHINES = 1000;
+// In both a set of wraps and `names`: as many as fit with the longest names.
+const MAX_MACHINES = 750;
 const DOC_OVERHEAD = ID + 4 + NONCE + TAG;
 const DOC_MIN = 4096;
 const DOC_MAX = 131072;
@@ -258,7 +258,7 @@ function parseWraps(b: Uint8Array): WrapSet {
   const r = new Reader(b);
   const s: WrapSet = { generation: r.u32(), id: r.take(ID), wraps: [] };
   const n = r.u16();
-  need(s.generation >= 1 && n <= MAX_WRAPS, 'generation or count');
+  need(s.generation >= 1 && n <= MAX_MACHINES, 'generation or count');
   let last = '';
   for (let i = 0; i < n; i++) {
     need(r.u8() === WRAP_MACHINE, 'kind of wrap');
@@ -362,7 +362,8 @@ const newKey = (extractable: boolean, use: KeyUsage[]) =>
 // - replaced: the account says it has a newer one. Nothing more is written under this one, and
 //   `unlock` takes the newer when a machine opens it; until then this one still opens what is here;
 // - refused: an older key, or another of the same generation. Never taken, and never written over.
-// Only `unlock` proves a set: a control plane can say a generation, not make a wrap for it.
+// A generation is only what the control plane says until `unlock` opened the set, and then only that
+// whoever made it knew one machine's secret: a machine the control plane itself added has one too.
 export function standing(held: HeldAccount, wraps: Uint8Array): 'current' | 'replaced' | 'refused' {
   let s: WrapSet;
   try {
@@ -372,6 +373,28 @@ export function standing(held: HeldAccount, wraps: Uint8Array): 'current' | 'rep
   }
   if (s.generation === held.generation && bytesEqual(s.id, held.id)) return 'current';
   return s.generation > held.generation ? 'replaced' : 'refused';
+}
+
+// The generation of a stored set, for a browser that holds no key and has to start over above it.
+// Only said, as in `standing`; null for what is no set.
+export function storedGeneration(wraps: Uint8Array): number | null {
+  try {
+    return parseWraps(wraps).generation;
+  } catch {
+    return null;
+  }
+}
+
+// The account key out of m's wrap, once it is the one the set names; null when m has none. Throws
+// when it does not open.
+async function openWrap(a: Account, m: HeldMachine, s: WrapSet) {
+  const w = s.wraps.find((x) => sameRef(x, m));
+  if (w === undefined) return null;
+  const by = await wrappingKey(a, m);
+  const ad = wrapData(a, s.generation, s.id, m);
+  const hk = await unwrap(by, w.sealed, ad, 'derive');
+  need(bytesEqual(await keyId(a, s.generation, hk), s.id), 'not the key it says');
+  return { hk, toWrap: () => unwrap(by, w.sealed, ad, 'wrap') };
 }
 
 // The account key, through one machine. held: what this browser has, if anything; a set that would
@@ -386,28 +409,26 @@ export function unlock(
     const s = parseWraps(wraps);
     const stands = held === null ? 'replaced' : standing(held, wraps);
     if (stands === 'refused') return null;
-    const w = s.wraps.find((x) => sameRef(x, m));
-    if (w === undefined) return null;
-    const by = await wrappingKey(a, m);
-    const ad = wrapData(a, s.generation, s.id, m);
-    const hk = await unwrap(by, w.sealed, ad, 'derive');
-    if (!bytesEqual(await keyId(a, s.generation, hk), s.id)) return null;
+    const key = await openWrap(a, m, s);
+    if (key === null) return null;
     const own = await newKey(false, ['wrapKey', 'unwrapKey']);
     return {
       account: { cpOrigin: a.cpOrigin, id: a.id },
       generation: s.generation,
       id: s.id,
-      names: await docKey(a, s.generation, hk, 'names'),
-      workspace: await docKey(a, s.generation, hk, 'workspace'),
+      names: await docKey(a, s.generation, key.hk, 'names'),
+      workspace: await docKey(a, s.generation, key.hk, 'workspace'),
       own: {
         key: own,
-        sealed: await wrap(own, await unwrap(by, w.sealed, ad, 'wrap'), ownData(a, s.generation, s.id)),
+        sealed: await wrap(own, await key.toWrap(), ownData(a, s.generation, s.id)),
       },
       seen: held !== null && stands === 'current' ? held.seen : { names: null, workspace: null },
     };
   });
 }
 
+// Whether the set lists a wrap for m, which any page can ask. It may still not open: `wrapOpens`
+// tells, once the page has the machine's secret, and `addWrap` puts a good one in its place.
 export function hasWrap(wraps: Uint8Array, m: MachineRef): boolean {
   try {
     return parseWraps(wraps).wraps.some((w) => sameRef(w, m));
@@ -416,8 +437,13 @@ export function hasWrap(wraps: Uint8Array, m: MachineRef): boolean {
   }
 }
 
-// The set with a wrap for m, in place of one for an earlier secret of it; null when the set is not
-// of the key held here, so a key the account has replaced never gets back in.
+export async function wrapOpens(held: HeldAccount, wraps: Uint8Array, m: HeldMachine): Promise<boolean> {
+  if (standing(held, wraps) !== 'current') return false;
+  return (await orNull(() => openWrap(held.account, m, parseWraps(wraps)))) !== null;
+}
+
+// The set with a wrap for m, in place of any it had; null when the set is not of the key held here,
+// so a key the account has replaced never gets back in.
 export function addWrap(held: HeldAccount, wraps: Uint8Array, m: HeldMachine): Promise<Uint8Array | null> {
   return orNull(async () => {
     if (standing(held, wraps) !== 'current') return null;
@@ -445,7 +471,8 @@ export interface NewAccountKey {
 
 // An account's first key, or its next (generation and version above those stored). It gives only
 // what to store, never the key: whichever browser's set the control plane kept, each then takes the
-// key from the stored set with `unlock`, so two that began at once end with one.
+// key from the stored set with `unlock`, so two that began at once end with one. Throws with no
+// machine to wrap for: nobody could ever open what it made.
 export async function newAccountKey(
   a: Account,
   machines: readonly HeldMachine[],
@@ -453,6 +480,7 @@ export async function newAccountKey(
   workspace: WorkspaceState | null,
   { generation = 1, version = 1 } = {},
 ): Promise<NewAccountKey> {
+  if (machines.length === 0) throw new Error('no machine to wrap the account key for');
   const key = await newKey(true, ['encrypt']);
   const by = await newKey(false, ['wrapKey', 'unwrapKey']);
   const none = new Uint8Array(0);
@@ -503,8 +531,9 @@ const withSeen = (held: HeldAccount, doc: DocKind, s: Seen): HeldAccount => ({
   seen: { ...held.seen, [doc]: s },
 });
 
-// Refuses a version below the newest seen, and other bytes under that version: what a control
-// plane that went back, or that keeps two histories, would serve.
+// Refuses a version below the newest seen, and other bytes under that version. It does not find
+// every fork: a control plane that keeps two histories can pass a browser from one to the other at a
+// higher version, and a write of the first is lost with nothing to show for it.
 function openDoc<T>(
   held: HeldAccount,
   doc: DocKind,
@@ -535,17 +564,23 @@ export interface SealedDoc {
   held: HeldAccount;
 }
 
-// wraps: the set as stored now. A document is written only under the key it is of, so a browser
-// left with a replaced key writes nothing. The version is 32 bits, which also bounds the documents
-// sealed under one key to what random nonces allow.
+// wraps, stored: the set and the document as stored now, null for no document. A document is written
+// only under the key the set is of, so a browser left with a replaced key writes nothing; and only
+// over the one this browser last read or wrote, so one it never read, or could not, is not lost to
+// it. The version is no count of the seals under one key: a write refused is sealed again at the
+// same version. Random nonces allow 2^32 (NIST SP 800-38D, 8.3), far above what people's changes make.
 async function nextDoc(
   held: HeldAccount,
   wraps: Uint8Array,
+  stored: Uint8Array | null,
   doc: DocKind,
   plain: Uint8Array,
 ): Promise<SealedDoc | null> {
   if (standing(held, wraps) !== 'current') return null;
-  const version = (held.seen[doc]?.version ?? 0) + 1;
+  const last = held.seen[doc];
+  const known = stored === null ? last === null : last !== null && bytesEqual(await sha256(stored), last.sum);
+  if (!known) return null;
+  const version = (last?.version ?? 0) + 1;
   if (version > MAX_U32) return null;
   const blob = await sealDoc(held[doc], held.account, held.id, doc, version, plain);
   return { blob, held: withSeen(held, doc, { version, sum: await sha256(blob) }) };
@@ -619,8 +654,17 @@ export const openNames = (held: HeldAccount, blob: Uint8Array) => openDoc(held, 
 export const openWorkspace = (held: HeldAccount, blob: Uint8Array) =>
   openDoc(held, 'workspace', blob, parseWorkspace);
 
-export const sealNames = (held: HeldAccount, wraps: Uint8Array, ms: readonly MachineNames[]) =>
-  nextDoc(held, wraps, 'names', encodeNames(ms));
+// Null when it must not be written (nextDoc); rejects when what is given is not valid.
+export const sealNames = async (
+  held: HeldAccount,
+  wraps: Uint8Array,
+  stored: Uint8Array | null,
+  ms: readonly MachineNames[],
+) => nextDoc(held, wraps, stored, 'names', encodeNames(ms));
 
-export const sealWorkspace = (held: HeldAccount, wraps: Uint8Array, s: WorkspaceState) =>
-  nextDoc(held, wraps, 'workspace', encodeWorkspace(s));
+export const sealWorkspace = async (
+  held: HeldAccount,
+  wraps: Uint8Array,
+  stored: Uint8Array | null,
+  s: WorkspaceState,
+) => nextDoc(held, wraps, stored, 'workspace', encodeWorkspace(s));

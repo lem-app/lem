@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadAccount, NAMES_DB } from '@/machine/names-store';
+import { AccountStore, NAMES_DB } from '@/machine/names-store';
 import { railKey } from '@/runtime/persist';
 import { FakeIdb } from '@/test-idb';
 
@@ -83,7 +83,7 @@ describe('sign-out', () => {
       const idb = new FakeIdb();
       vi.stubGlobal('indexedDB', idb.asFactory());
       try {
-        await loadAccount({ cpOrigin: 'https://app.lem.test', id: 'u1' });
+        await new AccountStore({ cpOrigin: 'https://app.lem.test', id: 'u1' }).load();
         expect(idb.dbs.has(NAMES_DB)).toBe(true);
         // A sign-out another tab began: resumed from its marker.
         localStorage.setItem(LOGOUT_KEY, '{}');
@@ -99,13 +99,13 @@ describe('sign-out', () => {
     const idb = new FakeIdb();
     vi.stubGlobal('indexedDB', idb.asFactory());
     try {
-      const account = { cpOrigin: 'https://app.lem.test', id: 'u1' };
-      await loadAccount(account);
+      const store = new AccountStore({ cpOrigin: 'https://app.lem.test', id: 'u1' });
+      await store.load();
       let gone = false;
       const waitForTabs = async () => {
         await vi.waitFor(() => expect(idb.dbs.has(NAMES_DB)).toBe(false));
         gone = true;
-        await loadAccount(account);
+        await store.load();
       };
       await signOut({ ...deps([]), waitForTabs }, 's1');
       expect(gone).toBe(true);
