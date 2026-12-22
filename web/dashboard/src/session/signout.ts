@@ -8,6 +8,7 @@
 // so every tab drops its frames and releases lem-frames before origins are cleared.
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
+import { forgetAccounts } from '@/machine/names-store';
 import { forgetNotifications } from '@/runtime/notify';
 import { forgetPush } from '@/runtime/push';
 import { forgetWorkspaces } from '@/runtime/persist';
@@ -168,9 +169,12 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   const sent = attempt(deps, marker);
   deps.broadcast();
   deps.teardownLocal();
+  const forgotten = forgetAccounts();
   await deps.waitForTabs();
   await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });
   forgetWorkspaces(deps.storage);
+  await forgotten;
+  await forgetAccounts();
   return sent;
 }
 
@@ -372,6 +376,7 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
     forgetNotifications();
     deps.broadcast();
     deps.teardownLocal();
+    await forgetAccounts();
   }
   return { signedOut, outcome };
 }
