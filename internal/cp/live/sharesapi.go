@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
@@ -170,12 +171,19 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 		State: string(s.State), Lifetime: int64(s.Lifetime / time.Second), CreatedAt: s.CreatedAt.UnixMilli(),
 		InviteExpiresAt: s.InviteExpiresAt.UnixMilli(), OwnerID: s.OwnerUserID, NotAfter: msPtr(s.NotAfter),
 		EndedAt: msPtr(s.EndedAt), EndReason: s.EndReason}
-	if m := v.machine(s.MachineID); m != nil {
-		out.MachineAlias = m.Alias
+	// The owner's own names stay the owner's: a guest is given the name the share was made with, and
+	// no name for the machine, which is then "<owner>'s machine".
+	out.ResourceLabel = s.SharedName
+	if owner {
+		if m := v.machine(s.MachineID); m != nil {
+			out.MachineAlias = m.Alias
+		}
 	}
 	it, listed := v.item(s.MachineID, s.ResourceID)
 	if listed && it.Ref.Kind == s.ResourceKind {
-		out.ResourceLabel = it.Label
+		if owner {
+			out.ResourceLabel = it.Label
+		}
 		// To the grantee only while the share is active, never once the app is gone from the inventory.
 		if s.ResourceKind == store.KindApp && it.Upstream != nil && (owner || s.State == store.ShareActive) {
 			out.Upstream = &wire.FrameUpstream{Port: it.Upstream.Port, Family: it.Upstream.Family}
@@ -256,6 +264,17 @@ func (h *Hub) createShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 		httpx.Problem(w, "bad_request")
 		return
 	}
+	name := req.SharedName
+	switch {
+	case name == "":
+		// A dashboard that sends none shares it under the name the machine last reported.
+		if it, ok := h.views(ctx).item(req.MachineID, req.Resource); ok {
+			name = it.Label
+		}
+	case strings.TrimSpace(name) == "":
+		httpx.Problem(w, "bad_request")
+		return
+	}
 	email, sid := "", ""
 	if req.Email != "" {
 		if email = store.NormalizeEmail(req.Email); email == "" {
@@ -275,7 +294,8 @@ func (h *Hub) createShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 	now := h.now()
 	s, err := h.db.CreateInvitation(ctx, store.Share{ID: protocol.ShareIDPrefix + token.ULID(now), OwnerUserID: p.User.ID,
 		TenantID: t.Tenant.ID, MachineID: req.MachineID, ResourceID: req.Resource, ResourceKind: kind, Role: role,
-		Lifetime: life, InviteEmail: email, InviteSID: sid, CreatedAt: now}, token.Hash(tok), lim, h.from(r, p))
+		Lifetime: life, InviteEmail: email, InviteSID: sid, CreatedAt: now,
+		SharedName: name}, token.Hash(tok), lim, h.from(r, p))
 	switch {
 	case errors.Is(err, store.ErrLimitReached):
 		// The owner's own limits: naming one tells them nothing of anyone else.
@@ -963,7 +983,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	}
 	// The guest's shared pool, so a shared app holding the credentials it is given spends only
 	// that pool, never what the guest's own machines need.
-	relayState, ok := h.relayFor(w, r, p.User.ID, turn.Shared, req.Transport)
+	relayState, ok := h.relayFor(w, r, p.User.ID, turn.Shared, req.Transport, req.Direct)
 	if !ok {
 		return
 	}
@@ -992,7 +1012,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		(*f)()
 	}
 	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
-		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: wall,
+		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, direct: req.Direct, ice: ice, created: wall,
 		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource, guestLimit: e.GuestConnections, engine: a,
 		tabID: tab.tabID(), jkt: tab.key()}
 	h.mu.Lock()

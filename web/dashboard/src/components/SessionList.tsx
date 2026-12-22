@@ -9,11 +9,12 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/card';
 import { STATE_ICON, STATE_WORD } from '@/components/workspace/TabSignals';
 import { useInventory } from '@/lib/inventory';
+import { useOpenSession } from '@/lib/open-session';
 import { navigate, useRoute } from '@/lib/router';
 import { firstRows, useSteadyOrder } from '@/lib/session-order';
 import { sessionAge, sessionFolder, sessionNotes, sessionTitle } from '@/lib/session-text';
 import { cn } from '@/lib/utils';
-import { openSession, useSessions, type AgentSession, type SessionState } from '@/runtime/sessions';
+import { useSessions, type AgentSession, type SessionState } from '@/runtime/sessions';
 
 const HOME_ROWS = 8;
 const SIDEBAR_ROWS = 6;
@@ -42,21 +43,34 @@ function StateIcon({ state }: { state: SessionState }) {
   return <Icon className={cn('size-4 shrink-0', className)} aria-hidden="true" />;
 }
 
+// Read aloud, a row is one sentence: a title that ends in another machine's name must not pass for
+// the machine it runs on.
+function OnMachine({ s }: { s: AgentSession }) {
+  return (
+    <>
+      <span className="sr-only">, on </span>
+      {s.machine.alias}
+    </>
+  );
+}
+
 function HomeRow({ s, now }: { s: AgentSession; now: number }) {
-  const { workspace } = useLem();
+  const open = useOpenSession();
   const folder = sessionFolder(s);
   const blocked = s.state === 'blocked';
   return (
     <button
       type="button"
       className="flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      onClick={() => void openSession(workspace, s)}
+      onClick={() => open(s)}
     >
       <StateIcon state={s.state} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 lg:flex-row lg:items-center lg:gap-4">
-        <bdi className="truncate text-sm font-medium lg:min-w-0 lg:flex-[3]">{sessionTitle(s)}</bdi>{' '}
+        <bdi className="truncate text-sm font-medium lg:min-w-0 lg:flex-[3]">{sessionTitle(s)}</bdi>
         <span className="flex min-w-0 text-xs text-muted-foreground lg:flex-[2] lg:text-sm">
-          <span className={cn('truncate', folder !== '' && 'max-w-[60%] shrink-0')}>{s.machine.alias}</span>
+          <span className={cn('truncate', folder !== '' && 'max-w-[60%] shrink-0')}>
+            <OnMachine s={s} />
+          </span>
           {folder !== '' && (
             <>
               <span className="shrink-0 whitespace-pre"> · </span>
@@ -156,7 +170,7 @@ export function HomeSessions() {
 }
 
 function SidebarRow({ s, current }: { s: AgentSession; current: boolean }) {
-  const { workspace } = useLem();
+  const open = useOpenSession();
   return (
     <button
       type="button"
@@ -165,15 +179,17 @@ function SidebarRow({ s, current }: { s: AgentSession; current: boolean }) {
         'flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-secondary-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         current && 'bg-muted text-foreground',
       )}
-      onClick={() => void openSession(workspace, s)}
+      onClick={() => open(s)}
     >
       <span className="flex h-5 items-center">
         <StateIcon state={s.state} />
         <span className="sr-only">{STATE_WORD[s.state]}: </span>
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <bdi className="truncate text-sm font-medium">{sessionTitle(s)}</bdi>{' '}
-        <span className="truncate text-xs text-muted-foreground">{s.machine.alias}</span>
+        <bdi className="truncate text-sm font-medium">{sessionTitle(s)}</bdi>
+        <span className="truncate text-xs text-muted-foreground">
+          <OnMachine s={s} />
+        </span>
       </span>
     </button>
   );

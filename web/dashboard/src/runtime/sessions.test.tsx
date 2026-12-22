@@ -224,8 +224,37 @@ describe('SessionsStore', () => {
     expect(x.is(A)).toEqual({ state: 'asking' });
     x.link(A).set('failed');
     expect(x.is(A)).toEqual({ state: 'unavailable', why: 'failed' });
+    // The next try is under way: until it comes to something, this is what is known.
     await later(RETRY_MS);
+    expect(x.live()).toHaveLength(1);
+    expect(x.is(A)).toEqual({ state: 'unavailable', why: 'failed' });
+  });
+
+  it('a machine with no direct path is listed only while a terminal of it is open', async () => {
+    const x = await asking([[A, [aTerminal('1')]]]);
+    x.link(A).set('failed', { noPath: true });
+    expect(x.is(A)).toEqual({ state: 'unavailable', why: 'pane' });
+    const pane = new FakeLink(A.machine_id, 'trm_1', 'connecting');
+    x.setPanes([x.pane(pane)]);
     expect(x.is(A)).toEqual({ state: 'asking' });
+    pane.set('open', { path: 'relay' });
+    pane.say({ s: 'list', sessions: [row('1')], more: false });
+    expect(x.is(A)).toMatchObject({ state: 'listed' });
+  });
+
+  // Planted: a host that is not who it says it is, on a machine that goes away and comes back. The
+  // list asks for such a machine anew each time.
+  it('never goes back by itself to a machine whose identity check failed', async () => {
+    const x = await asking([[A, [aTerminal('1')]]]);
+    x.link(A).set('identity_failed');
+    for (let i = 0; i < 5; i++) {
+      x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
+      await later(0);
+      x.setMachines([[A, [aTerminal('1')]]]);
+      await later(RETRY_MS);
+    }
+    expect(x.made).toHaveLength(1);
+    expect(x.is(A)).toEqual({ state: 'unavailable', why: 'failed' });
   });
 });
 

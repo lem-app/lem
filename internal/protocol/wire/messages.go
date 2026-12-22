@@ -500,6 +500,7 @@ type ConnectionCreateRequest struct {
 	Resource  string `json:"resource"`
 	FPB       string `json:"fp_b"`
 	Transport string `json:"transport"`
+	Direct    bool   `json:"direct,omitempty"`
 	ShareID   string `json:"share_id,omitempty"`
 	Replaces  string `json:"replaces,omitempty"`
 }
@@ -589,6 +590,8 @@ type ShareCreateRequest struct {
 	Role      string `json:"role"`
 	Lifetime  int64  `json:"lifetime,omitempty"`
 	Email     string `json:"email,omitempty"`
+	// Unlike a sealed name, the control plane reads it: the guests must, and have no key.
+	SharedName string `json:"shared_name,omitempty"`
 }
 
 type ShareCreateResponse struct {
@@ -989,6 +992,44 @@ type WorkspaceConflict struct {
 	UserID   string         `json:"user_id"`
 	Revision uint64         `json:"revision"`
 	State    WorkspaceState `json:"state"`
+}
+
+// Sealed is base64url of bytes only the user's browsers can open.
+type SealedDoc struct {
+	Revision uint64 `json:"revision"`
+	Sealed   string `json:"sealed"`
+}
+
+type SealedResponse struct {
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+	Replaced  []uint32   `json:"replaced,omitempty"`
+}
+
+type SealedPutRequest struct {
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+}
+
+type SealedPutResponse struct {
+	NamesRevision     uint64 `json:"names_revision,omitempty"`
+	WorkspaceRevision uint64 `json:"workspace_revision,omitempty"`
+}
+
+type SealedConflict struct {
+	Type      string     `json:"type"`
+	Title     string     `json:"title"`
+	Status    int        `json:"status"`
+	Code      string     `json:"code"`
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+	Replaced  []uint32   `json:"replaced,omitempty"`
 }
 
 type MachineNotice struct {

@@ -6,6 +6,7 @@ import { ProblemError } from '@/api/client';
 import type { FrameOut, SignalingOut } from '@/api/types';
 import {
   AUTO_FALLBACK_MS,
+  DIRECT_MAX_MS,
   candidateType,
   NO_PATH,
   RECHECK_MS,
@@ -270,6 +271,70 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     await vi.advanceTimersByTimeAsync(200);
     await flush();
     expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
+  });
+
+  // Planted: a control plane that hands out its relay all the same.
+  it('none for a direct one, which asks for no relay and hands its frame none', async () => {
+    const s = await connected(base, { relay: true, direct: true });
+    expect(s.creates).toMatchObject([{ transport: 'auto', direct: true }]);
+    await answered(s);
+    expect(s.posted.flatMap((m) => (m.t === 'offer' ? [m.ice_servers] : []))).toEqual([
+      [{ urls: ['stun:turn.example:3478'] }],
+    ]);
+    await vi.advanceTimersByTimeAsync(2 * AUTO_FALLBACK_MS);
+    expect(s.conn.snapshot).toMatchObject({ status: 'connecting', detail: '' });
+    s.frame({ v: 1, t: 'state', cid: lastOpen(s), s: 'failed' });
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', noPath: true });
+    await vi.advanceTimersByTimeAsync(10 * AUTO_FALLBACK_MS);
+    expect(s.creates.length).toBe(1);
+    const pane = await connected(base, { relay: true });
+    expect(pane.creates[0]).not.toHaveProperty('direct');
+  });
+
+  it('a direct one that neither opens nor fails is ended, and one that opened is left alone', async () => {
+    const s = await connected(base, { direct: true });
+    await answered(s);
+    await vi.advanceTimersByTimeAsync(DIRECT_MAX_MS - 100);
+    expect(s.conn.snapshot.status).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', noPath: true });
+    expect(s.creates.length).toBe(1);
+    vi.useRealTimers();
+    const up = await connected(base, { direct: true });
+    await answered(up);
+    up.frame({ v: 1, t: 'state', cid: lastOpen(up), s: 'open', path: 'direct' });
+    await vi.advanceTimersByTimeAsync(10 * DIRECT_MAX_MS);
+    expect(up.conn.snapshot.status).toBe('open');
+  });
+
+  it('says that no path was found only where that is what ended it', async () => {
+    for (const [before, want] of [
+      [true, undefined],
+      [false, true],
+    ] as const) {
+      const s = await connected(base, { direct: true });
+      if (!before) await answered(s);
+      s.signal(lastOpen(s), { type: 'connection.error', cid: lastOpen(s), code: 'rejected' });
+      expect(s.conn.snapshot.status).toBe('failed');
+      expect(s.conn.snapshot.noPath, before ? 'before the answer' : 'after it').toBe(want);
+      vi.useRealTimers();
+    }
+    // Ended by the machine, it is made again at once where nobody lets go of it: seen as it ends.
+    for (const [m, want] of [
+      ['failed', true],
+      ['peer', undefined],
+    ] as const) {
+      const s = await connected(base, { direct: true });
+      await answered(s);
+      const seen: unknown[] = [];
+      s.conn.subscribe(() => {
+        if (s.conn.snapshot.status === 'closed') seen.push(s.conn.snapshot.noPath);
+      });
+      s.signal(lastOpen(s), { type: 'connection.closed', cid: lastOpen(s), reason: m });
+      expect([seen.length > 0, seen[0]], m).toEqual([true, want]);
+      s.conn.close();
+      vi.useRealTimers();
+    }
   });
 
   it('none without a relay, none for relay only, none while signaling is lost', async () => {

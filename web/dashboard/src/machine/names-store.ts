@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// What this browser keeps of the signed-in account (HeldAccount), until sign-out: keys nothing can
+// export, and the newest versions seen. Only a convenience: whatever fails here reads as nothing
+// kept, and a machine gives the account's names again.
+
+import { bytesEqual } from '@lem/runtime/lem-protocol.js';
+import type { Account, DocKind, HeldAccount, Seen } from './names';
+
+export const NAMES_DB = 'lem-names';
+const ACCOUNTS = 'accounts';
+const FORGET_WAIT_MS = 3_000;
+
+const factory = (): IDBFactory | undefined => globalThis.indexedDB;
+
+function connect(idb: IDBFactory): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const r = idb.open(NAMES_DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(ACCOUNTS);
+    r.onsuccess = () => {
+      r.result.onversionchange = () => r.result.close();
+      resolve(r.result);
+    };
+    r.onerror = () => reject(r.error ?? new Error('lem-names did not open'));
+    r.onblocked = () => reject(new Error('lem-names is blocked'));
+  });
+}
+
+// One connection per use, so sign-out's deleteDatabase never waits for this tab.
+async function withStore(run: (s: IDBObjectStore) => unknown): Promise<void> {
+  const idb = factory();
+  if (idb === undefined) throw new Error('no IndexedDB');
+  const db = await connect(idb);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(ACCOUNTS, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('lem-names failed'));
+      tx.onabort = () => reject(tx.error ?? new Error('lem-names aborted'));
+      run(tx.objectStore(ACCOUNTS));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+const isSecret = (k: unknown) => (k as CryptoKey | undefined)?.type === 'secret';
+
+function readHeld(v: unknown, a: Account): HeldAccount | null {
+  const h = v as Partial<HeldAccount> | null | undefined;
+  const whole =
+    typeof h === 'object' &&
+    h !== null &&
+    h.account?.id === a.id &&
+    h.account.cpOrigin === a.cpOrigin &&
+    isSecret(h.names) &&
+    isSecret(h.workspace) &&
+    isSecret(h.own?.key) &&
+    h.seen !== undefined;
+  return whole ? (h as HeldAccount) : null;
+}
+
+const newer = (x: Seen | null, y: Seen | null) =>
+  x === null || (y !== null && y.version > x.version) ? y : x;
+
+// One sign-in's view of the store. Once that sign-in ended it writes nothing, so what was still
+// under way when the store was emptied does not bring the record back.
+export class AccountStore {
+  private readonly a: Account;
+  private over = false;
+
+  constructor(a: Account) {
+    this.a = a;
+  }
+
+  // What is kept for this account; every other account's goes, as one browser is one person's at a
+  // time.
+  async load(): Promise<HeldAccount | null> {
+    if (this.over) return null;
+    let found: unknown;
+    try {
+      await withStore((s) => {
+        if (this.over) return;
+        const keys = s.getAllKeys();
+        keys.onsuccess = () => {
+          for (const k of keys.result) if (k !== this.a.id) s.delete(k);
+        };
+        const mine = s.get(this.a.id);
+        mine.onsuccess = () => {
+          found = mine.result;
+        };
+      });
+    } catch {
+      return null;
+    }
+    return this.over ? null : readHeld(found, this.a);
+  }
+
+  // Tabs share the record: one that is behind takes back neither a newer key nor a version seen,
+  // and another key of the same generation takes nothing's place. A newer key does take the older
+  // one's place, and with it goes the way to open what is under the older: whoever keeps a new key
+  // first reads what the replaced set holds and writes it under the new one.
+  async keep(h: HeldAccount): Promise<void> {
+    if (this.over || h.account.id !== this.a.id) return;
+    try {
+      await withStore((s) => {
+        const r = s.get(this.a.id);
+        r.onsuccess = () => {
+          if (this.over) return;
+          const was = readHeld(r.result, this.a);
+          if (was === null || was.generation < h.generation) {
+            s.put(h, this.a.id);
+            return;
+          }
+          if (was.generation > h.generation || !bytesEqual(was.id, h.id)) return;
+          const seen = (d: DocKind) => newer(was.seen[d], h.seen[d]);
+          s.put({ ...h, seen: { names: seen('names'), workspace: seen('workspace') } }, this.a.id);
+        };
+      });
+    } catch {
+      // Not kept: the next page asks a machine.
+    }
+  }
+
+  end(): void {
+    this.over = true;
+  }
+
+  // This account's record alone, for when the browser is another account's already.
+  async forget(): Promise<void> {
+    this.over = true;
+    try {
+      await withStore((s) => s.delete(this.a.id));
+    } catch {
+      // Nothing was kept, or the other account's page removes it as it loads.
+    }
+  }
+}
+
+// At sign-out, everything goes. Another tab's connection closes on versionchange; the wait is
+// capped, so sign-out never hangs on it.
+export function forgetAccounts(waitMs = FORGET_WAIT_MS): Promise<void> {
+  const idb = factory();
+  if (idb === undefined) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, waitMs);
+    const end = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    try {
+      const r = idb.deleteDatabase(NAMES_DB);
+      r.onsuccess = end;
+      r.onerror = end;
+    } catch {
+      end();
+    }
+  });
+}

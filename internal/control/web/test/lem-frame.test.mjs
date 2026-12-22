@@ -350,6 +350,21 @@ test('sessions_ask: a terminal takes a boolean after init, from its origin only;
     }
 });
 
+// Planted: a tab's shell that asks. It shows one resource, and the list names every terminal of the
+// machine.
+test('sessions_ask: a terminal shown in a tab of its own does not take it from the tab\'s shell', async () => {
+    for (const [origin, want] of [[tabOf('terminal'), []], [CP, [true]]]) {
+        const got = [];
+        const s = setup({ config: TAB_CONFIG, hooks: { onSessionsAsk: (on) => got.push(on) } });
+        s.send(initFor('terminal'), { origin });
+        await settle();
+        assert.equal(s.frame.state, 'ready', origin);
+        s.send({ v: 1, t: 'sessions_ask', on: true }, { origin });
+        await settle();
+        assert.deepEqual(got, want, origin);
+    }
+});
+
 test('agent_others: a terminal takes a boolean after init, from its origin only; any other value is refused', async () => {
     for (const kind of ['terminal', 'app']) {
         const got = [];

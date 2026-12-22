@@ -110,6 +110,8 @@ export interface ConnSnapshot {
   unresponsive?: true;
   // The frame went silent and was loaded again, by the dashboard and not by a click.
   restarted?: true;
+  // It failed for want of a network path: this browser and the machine found no way to each other.
+  noPath?: true;
   // Seconds until this pane's turn to connect, while it waits for one.
   wait?: number;
 }
@@ -145,6 +147,10 @@ export interface ConnectionDeps {
   host: FrameHostLike;
   limiter: ReconnectLimiter;
   transport?: Transport;
+  // Never by the relay, which would see when a connection nobody asked for carries something, and
+  // has only so many places for those somebody did ask for. No credential for it is asked for, and
+  // the frame is given none, whatever the control plane answers.
+  direct?: true;
   copy?: ProgramCopy;
   guest?: { shareId: string };
   // Whether this device chose the new terminal renderer, read as each frame starts.
@@ -255,6 +261,11 @@ export const RELAY_RETRY_MS = 2_000;
 
 // The host nominates a relayed path 3 s after its checks start; this leaves a slow network 7 s more.
 export const AUTO_FALLBACK_MS = 10_000;
+
+// A direct one has nothing to fall back to, and a browser with no pair of addresses to try (one
+// that may not use UDP) neither opens nor fails: it is ended here, after longer than a browser
+// that has some takes to give up.
+export const DIRECT_MAX_MS = 40_000;
 
 export const RELAY_NOTE = {
   exhausted: 'Direct only: relay allowance for your machines used up.',
@@ -650,6 +661,7 @@ export class ResourceConnection {
       viewEnd: undefined,
       revoked: undefined,
       reconnecting: undefined,
+      noPath: undefined,
     });
     // Set while the connection create is in flight: only its refusal can make the pane wait.
     let asked = false;
@@ -669,6 +681,7 @@ export class ResourceConnection {
         resource: id,
         fp_b: fp,
         transport,
+        ...(this.d.direct === true ? { direct: true as const } : {}),
         ...(this.d.guest === undefined ? {} : { share_id: this.d.guest.shareId }),
         ...(replaces === undefined ? {} : { replaces }),
       });
@@ -687,7 +700,7 @@ export class ResourceConnection {
       if (recovery) this.stopWaiting();
       const a: Attempt = {
         cid: resp.cid,
-        resp,
+        resp: { ...resp, ice_servers: this.serversFor(resp.ice_servers) },
         fpB: decodeBase64Url(fp),
         offerSent: false,
         answered: false,
@@ -873,7 +886,12 @@ export class ResourceConnection {
           }, RELAY_RETRY_MS);
           return;
         }
-        this.set({ status: 'failed', detail: noPath(a) ? NO_PATH : 'The machine refused the connection.' });
+        this.set({
+          status: 'failed',
+          detail: noPath(a) ? NO_PATH : 'The machine refused the connection.',
+          // Before the answer it is the machine that refuses; after it, what is left is the path.
+          ...(a.answered ? { noPath: true as const } : {}),
+        });
         return;
       }
       case 'connection.established':
@@ -900,6 +918,7 @@ export class ResourceConnection {
               ? this.words.ended
               : 'Access was revoked.'
             : 'The connection ended.',
+          ...(m.reason === 'failed' ? { noPath: true as const } : {}),
         });
         if (!revoked && this.again()) await this.connect(true);
         return;
@@ -917,6 +936,10 @@ export class ResourceConnection {
     });
   }
 
+  private serversFor(servers: IceServer[]): IceServer[] {
+    return this.d.direct === true ? withoutRelay(servers) : servers;
+  }
+
   private stopFallback(a: Attempt): void {
     if (a.fallback !== null) clearTimeout(a.fallback);
     a.fallback = null;
@@ -931,6 +954,13 @@ export class ResourceConnection {
     this.d.queue?.charge();
     this.charged = true;
     void this.connect(true, false, true);
+  }
+
+  private noDirectPath(a: Attempt): void {
+    a.fallback = null;
+    if (a !== this.attempt || this.closed || a.opened) return;
+    this.endAttempt('error');
+    this.set({ status: 'failed', path: null, detail: NO_PATH, noPath: true });
   }
 
   private sawSign(): void {
@@ -988,7 +1018,7 @@ export class ResourceConnection {
         r.phase = 'restarting';
         r.soft = false;
         this.set({ reconnecting: true });
-        r.servers = m.ice_servers;
+        r.servers = this.serversFor(m.ice_servers);
         r.timer = setTimeout(() => this.restartFailed(a, r), RESTART_TIMEOUT_MS);
         a.iceIn = 0;
         a.iceOut = 0;
@@ -1308,7 +1338,9 @@ export class ResourceConnection {
         // Counted from here, where the path checks start, not from the permit: a frame slow to
         // answer (a page restoring many panes) has not yet tried a direct path, and the relay
         // would wait on the same answer.
-        if (a.transport === 'auto' && offersRelay(a.resp)) {
+        if (this.d.direct === true) {
+          a.fallback = setTimeout(() => this.noDirectPath(a), DIRECT_MAX_MS);
+        } else if (a.transport === 'auto' && offersRelay(a.resp)) {
           a.fallback = setTimeout(() => this.fallBack(a), AUTO_FALLBACK_MS);
         }
         return;
@@ -1360,7 +1392,7 @@ export class ResourceConnection {
             path: m.path ?? null,
             detail: this.relayed ? 'No direct path; relayed.' : relayNote(a, this.d.guest !== undefined),
           });
-        } else if (m.s === 'failed' && a.fallback !== null) {
+        } else if (m.s === 'failed' && a.fallback !== null && this.d.direct !== true) {
           // The frame's word does not hasten the relay fallback.
           this.set({
             status: 'connecting',
@@ -1373,6 +1405,7 @@ export class ResourceConnection {
             status: m.s,
             path: null,
             reconnecting: undefined,
+            ...(m.s === 'failed' ? { noPath: true as const } : {}),
             detail:
               m.s === 'failed'
                 ? `${failed} ${relayNote(a, this.d.guest !== undefined)}`.trim()
@@ -1522,6 +1555,13 @@ export class ResourceConnection {
     this.d.host.unmount();
     this.set({ status: 'closed', path: null });
   }
+}
+
+function withoutRelay(servers: IceServer[]): IceServer[] {
+  return servers.flatMap((s) => {
+    const urls = s.urls.filter((u) => /^stuns?:/i.test(u));
+    return urls.length > 0 ? [{ urls }] : [];
+  });
 }
 
 function offersRelay(resp: ConnectionCreateResponse): boolean {

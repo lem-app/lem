@@ -22,9 +22,10 @@ import { machinePath, navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
+import { useOpenSession } from '@/lib/open-session';
 import { useSteadyOrder } from '@/lib/session-order';
 import { sessionFolder, sessionTitle } from '@/lib/session-text';
-import { openSession, useSessions, type AgentSession } from '@/runtime/sessions';
+import { useSessions, type AgentSession } from '@/runtime/sessions';
 import type { DialogProps } from './controller';
 
 type Target =
@@ -153,6 +154,7 @@ export function matches(e: Pick<Entry, 'text'>, query: string): boolean {
 
 export function SearchDialog({ close }: DialogProps<'search'>) {
   const { workspace } = useLem();
+  const openSession = useOpenSession();
   const [query, setQuery] = useState('');
   // The entry the user moved to, and where it was then: the list changes under it as sessions do.
   const [active, setActive] = useState<{ key: string; at: number } | null>(null);
@@ -182,7 +184,7 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
   const activate = (e: Entry) => {
     close();
     const t = e.target;
-    if (t.kind === 'session') void openSession(workspace, t.session);
+    if (t.kind === 'session') openSession(t.session);
     else if (t.kind === 'page') navigate(t.path);
     else if (t.kind === 'machine') navigate(machinePath(t.machine.machine_id));
     else if (canOpen(t.machine, t.item)) void openInWorkspace(workspace, t.machine, t.item);
@@ -296,6 +298,7 @@ export function SearchDialog({ close }: DialogProps<'search'>) {
                         {e.group === 'Sessions' ? <bdi>{e.label}</bdi> : e.label}
                       </span>
                       <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
+                        {e.group === 'Sessions' && <span className="sr-only">, on </span>}
                         {e.detail}
                       </span>
                     </div>
