@@ -114,15 +114,7 @@ func TestNamesRunsOnlyClaudeCode(t *testing.T) {
 	if err := os.Chmod(open, 0o757); err != nil {
 		t.Fatal(err)
 	}
-	theirs := b.claude("2.1.1500")
-	if os.Geteuid() == 0 {
-		if err := os.Lchown(filepath.Join(b.home, "versions-2.1.1500/2.1.1500"), 4242, 4242); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		theirs = wrapper
-	}
-	b.Programs = []string{wrapper, open, theirs, b.claude("2.1.335"), filepath.Join(b.home, "none"), b.home}
+	b.Programs = []string{wrapper, open, b.claude("2.1.335"), filepath.Join(b.home, "none"), b.home}
 	if got, err := b.Names(context.Background()); got != nil || !errors.Is(err, errNoProgram) {
 		t.Fatalf("%v, %v", got, err)
 	}
@@ -130,7 +122,14 @@ func TestNamesRunsOnlyClaudeCode(t *testing.T) {
 		t.Fatal("one was run")
 	}
 	b.Programs = append(b.Programs, b.claude("2.1.1000"), b.claude("2.1.999"))
-	if got, want := newest(b.Programs), filepath.Join(b.home, "versions-2.1.1000/2.1.1000"); got != want {
+	if got, want := newest(b.Programs, os.Geteuid()), filepath.Join(b.home, "versions-2.1.1000/2.1.1000"); got != want {
 		t.Fatalf("%q, not %q", got, want)
+	}
+	// To another user these are someone else's: only root's own would be theirs to run.
+	if os.Geteuid() == 0 {
+		t.Skip("root's programs are anyone's to run")
+	}
+	if got := newest(b.Programs, os.Geteuid()+1); got != "" {
+		t.Fatalf("another user's: %q", got)
 	}
 }

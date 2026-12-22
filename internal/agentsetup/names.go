@@ -35,7 +35,7 @@ var (
 // output as it came: nothing in it is checked but that it is such a list. An error has nothing of
 // the output in it.
 func (s *Setup) Names(ctx context.Context) (map[string]string, error) {
-	program := newest(s.Programs)
+	program := newest(s.Programs, os.Geteuid())
 	if program == "" || !filepath.IsAbs(s.Home) {
 		return nil, errNoProgram
 	}
@@ -99,9 +99,9 @@ func (c *capped) Write(p []byte) (int, error) {
 
 // newest is the newest Claude Code of programs by its own path, "" for none. Only one whose
 // version can be told is Claude Code for certain: anything else by that name, a script of the
-// user's say, may do anything when it is run. Nor is one run that is another
-// user's, or that anyone may write.
-func newest(programs []string) string {
+// user's say, may do anything when it is run. Nor is one run that is neither
+// user's nor root's, or that anyone may write.
+func newest(programs []string, user int) string {
 	best, version := "", minClaude
 	for _, p := range programs {
 		real, err := filepath.EvalSymlinks(p)
@@ -112,7 +112,7 @@ func newest(programs []string) string {
 		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 || fi.Mode().Perm()&0o002 != 0 {
 			continue
 		}
-		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Uid != 0 && int(st.Uid) != os.Geteuid() {
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Uid != 0 && int(st.Uid) != user {
 			continue
 		}
 		if v := versionOf(real); v != "" && !less(v, version) {

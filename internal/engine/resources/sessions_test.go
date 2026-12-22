@@ -334,6 +334,7 @@ func TestSessionTextIsCleaned(t *testing.T) {
 		{"a\x1b]0;evil\a\x1b[31mb\u009bc", "/w\x1b[2J/x", "a]0;evil[31mbc", "/w[2J/x"},
 		{"one\r\ntwo\tthree\u2028four\u2029\v five  ", "/a\nb", "one two three four five", "/a b"},
 		{"\u202egnp.exe\u2066\u200b\ufeff\u200d", "/x\u202ey", "gnp.exe", "/xy"},
+		{"a \u200b b", "/a \u200b b", "a b", "/a b"},
 		{"\xff\xfeok\xc3", "/\xffz", "ok", "/z"},
 		{"\x1b\u200b \n", "/home/u/shop\u202e", "shop", "/home/u/shop"},
 		{"", "/", "/", "/"},
