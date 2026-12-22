@@ -1503,6 +1503,21 @@ describe('what is kept here', () => {
     expect(next.view.kept).toBe('loading');
   });
 
+  it('is known with a pass that cannot be checked, which counts for none and is put right by a touch', async () => {
+    const { b, phone, all } = await locked();
+    const me = await b.store.me('u_1');
+    if (me === null) throw new Error('no pass');
+    // Not even bytes, so that reading it fails in a way of its own.
+    await b.store.keepMe('u_1', { ...me, pass: -1 as unknown as Uint8Array });
+    const page = b.page();
+    await vi.waitFor(() => expect(page.view).toMatchObject({ kept: 'known', state: 'locked', until: null }));
+    expect(await stop(page.machine('mch_1', null))).toBe('unlock');
+    await page.look(all);
+    expect(await page.unlock(phone)).toBe('done');
+    const next = b.page();
+    await vi.waitFor(() => expect(next.view.state).toBe('open'));
+  });
+
   it('is unreadable where the store does not open, and what is gone is never "no lock"', async () => {
     const { b } = await locked();
     const broken = new MemoryLockStore();
