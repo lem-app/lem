@@ -10,7 +10,9 @@ import { Card } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
 import { STANDING_TEXT } from '@/lock/keeper';
-import { isOff, lockRows } from './standing';
+import { isOff, lockRows, standingText, type LockRow } from './standing';
+
+const AGAIN_MS = 5000;
 
 // Nothing here acts on a machine or on the lock: the way back is at the machines, and a page that
 // offered another would be the way in that Lock closes.
@@ -60,16 +62,16 @@ export function AllLost({
           </p>
         </li>
         <li>
-          <p className="pb-1.5">On every machine, take Lock off.</p>
+          <p className="pb-1.5">
+            On every machine, take Lock off. Until it is on again, any browser signed in to your account gets
+            in.
+          </p>
           <CommandBox command="lem unlock" copyLabel="Copy lem unlock" />
         </li>
         <li>In Settings, turn on Lock again.</li>
       </ol>
       <Machines />
-      <p className="text-secondary-foreground">
-        Your machines, files and terminals stay. Until Lock is on again, any browser signed in to your account
-        gets in.
-      </p>
+      <p className="text-secondary-foreground">Your machines, files and terminals stay.</p>
       <Button variant="outline" size="sm" className="self-start" onClick={onBack}>
         <ArrowLeftIcon aria-hidden="true" />
         Back
@@ -88,7 +90,8 @@ function Machines() {
   const listed = useRef(active);
   useEffect(() => void (listed.current = active), [active]);
   const ids = active.map((m) => m.machine_id).join(' ');
-  // Again each time the person comes back to the page: they were at a machine meanwhile.
+  // Again and again while it is in front: the person runs the command elsewhere, and a state that stays
+  // reads as a command that failed.
   useEffect(() => {
     if (ids === '') return;
     let asking = false;
@@ -99,25 +102,21 @@ function Machines() {
       lock.look(listed.current).then(done, done);
     };
     ask();
+    const timer = window.setInterval(ask, AGAIN_MS);
     window.addEventListener('focus', ask);
     document.addEventListener('visibilitychange', ask);
     return () => {
+      window.clearInterval(timer);
       window.removeEventListener('focus', ask);
       document.removeEventListener('visibilitychange', ask);
     };
   }, [lock, ids]);
-  const reached = (id: string) => view.machines.get(id)?.reached === true;
-  const rows = lockRows(view, active).map((r) =>
-    reached(r.id) || r.stands === 'key' ? r : { ...r, stands: 'unknown' as const },
-  );
-  if (!rows.some((r) => r.stands !== 'key' && r.stands !== 'unknown')) return null;
-  // Where Lock can be turned on without them, why a machine is not known to be off the old lock.
-  const says = (r: (typeof rows)[number]): string => {
-    if (view.mayRetire && r.stands === 'key') return STANDING_TEXT.unknown;
-    if (view.mayRetire && r.stands === 'unknown' && view.machines.has(r.id)) return 'No answer yet';
-    return STANDING_TEXT[r.stands];
-  };
-  const left = rows.filter((r) => !isOff(r)).map((r) => r.name);
+  const rows = lockRows(view, active);
+  if (!rows.some((r) => r.reached && r.stands !== 'key' && r.stands !== 'unknown')) return null;
+  // Where Lock can be turned on without it, a machine that is not believed is one nobody has checked.
+  const says = (r: LockRow): string =>
+    view.mayRetire && r.stands === 'key' ? STANDING_TEXT.unknown : standingText(r);
+  const left = rows.some((r) => !isOff(r));
   return (
     <div className="flex flex-col gap-2">
       <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Your machines">
@@ -128,11 +127,12 @@ function Machines() {
           </li>
         ))}
       </ul>
-      {left.length > 0 && (
-        <p className="[overflow-wrap:anywhere]" data-testid="machines-left">
+      {left && (
+        // No name in it: a name is the control plane's word, and could go on in Lem's.
+        <p data-testid="machines-left">
           {view.mayRetire
-            ? `You can turn on Lock again now. These may still be on the old one: ${left.join(', ')}.`
-            : `Still to do: ${left.join(', ')}.`}
+            ? 'You can turn on Lock again now, but not every machine above has said that the old one is off.'
+            : 'Not every machine above has said that Lock is off.'}
         </p>
       )}
     </div>

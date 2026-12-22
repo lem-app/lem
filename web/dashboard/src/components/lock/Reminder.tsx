@@ -8,8 +8,15 @@ import { Alert } from '@/components/ui/card';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { passkeys } from '@/lock/keeper';
+import { AllLost } from './AllLost';
 import { useAttempt } from './attempt';
 import { UnlockCard } from './UnlockCard';
+
+interface Place {
+  onLost: () => void;
+  // The card's. The row is as wide as the page.
+  className?: string;
+}
 
 const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
@@ -54,16 +61,26 @@ function useNow(until: number | null): number {
   return now;
 }
 
-// In the unlock card's own place, for the last days of this browser's pass. A try that fails puts the
-// card there, until the pass is renewed or over.
-export function Reminder() {
+// The one place on a page for unlocking this browser: the card without a pass, the reminder in its last
+// days. The way back stays until the person leaves it, though the pass may end meanwhile.
+export function UnlockHere({ className }: { className?: string }) {
+  const { state } = useLock();
+  const [lost, setLost] = useState(false);
+  if (lost) return <AllLost onBack={() => setLost(false)} className={className} />;
+  const onLost = () => setLost(true);
+  if (state === 'locked') return <UnlockCard onLost={onLost} className={className} />;
+  return <Reminder onLost={onLost} className={className} />;
+}
+
+// A try that fails puts the card in its place, until the pass is renewed or over.
+function Reminder({ onLost, className }: Place) {
   const view = useLock();
   const until = view.state === 'open' ? view.until : null;
   const text = reminderText(until, useNow(until));
-  return text === null ? null : <Row text={text} />;
+  return text === null ? null : <Row text={text} onLost={onLost} className={className} />;
 }
 
-function Row({ text }: { text: string }) {
+function Row({ text, onLost, className }: Place & { text: string }) {
   const { lock } = useLem();
   const { checked } = useLock();
   const { active, machines } = useInventory();
@@ -84,7 +101,7 @@ function Row({ text }: { text: string }) {
   const ready = checked || asked;
   const { armed, guard, say } = useArming(text, !ready || busy);
 
-  if (failed !== null) return <UnlockCard last={{ failed, outcome }} className="mx-auto" />;
+  if (failed !== null) return <UnlockCard last={{ failed, outcome }} onLost={onLost} className={className} />;
 
   // Where no machine answered, the card says so and no touch is spent.
   const unlock = () =>

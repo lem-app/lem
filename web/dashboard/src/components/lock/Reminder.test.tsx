@@ -8,7 +8,7 @@ import { ARM_MS } from '@/lib/arming';
 import type { LockView, Outcome, Passkeys } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
 import { list, machine, renderSignedIn } from '@/test-utils';
-import { DAY, REMIND, Reminder, reminderText } from './Reminder';
+import { DAY, REMIND, reminderText, UnlockHere } from './Reminder';
 
 const NOW = new Date(2026, 5, 10, 9, 0, 0).getTime();
 const HOUR = DAY / 24;
@@ -38,7 +38,7 @@ async function show(
   first: Partial<LockView>,
   session: object = {},
   lock = fakeLock(first),
-  ui = <Reminder />,
+  ui = <UnlockHere />,
 ) {
   const r = renderSignedIn(ui, {
     api: {
@@ -155,6 +155,32 @@ describe('on Home', () => {
     act(() => lock.show({ state: 'locked', until: null }));
     expect(row()).toBeNull();
     expect(screen.getAllByTestId('unlock-card')).toHaveLength(1);
+  });
+});
+
+describe('every passkey lost, from the reminder', () => {
+  it('stays when the pass ends under it, until the person goes back', async () => {
+    const { lock } = await show(pass(HOUR), {}, undefined, <HomePage />);
+    lock.answer('unlock', async () => 'declined');
+    await armed();
+    await press();
+    fireEvent.click(screen.getByRole('button', { name: 'I lost my passkeys' }));
+    expect(screen.getByTestId('all-lost')).toBeTruthy();
+    act(() => lock.show({ state: 'locked', until: null }));
+    expect(screen.getByTestId('all-lost')).toBeTruthy();
+    expect(card()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(card()).not.toBeNull();
+  });
+
+  it('is not offered where withheld reports kept the passkey from being asked for', async () => {
+    const lock = fakeLock(pass(HOUR, { checked: false }));
+    lock.answer('look', async () => 'silent');
+    await show({}, {}, lock);
+    await armed();
+    await press();
+    expect(card()).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'I lost my passkeys' })).toBeNull();
   });
 });
 

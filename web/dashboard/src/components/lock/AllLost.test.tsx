@@ -8,7 +8,11 @@ import { fakeLock } from '@/test-lock';
 import { list, machine, renderSignedIn } from '@/test-utils';
 import { AllLost } from './AllLost';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const stands = (s: Standing, reached = true): MachineView => ({
   stands: s,
@@ -62,11 +66,27 @@ describe('every passkey lost', () => {
     expect(lock.calls.filter((c) => c.what !== 'look')).toEqual([]);
   });
 
-  it('says that nobody else can, and what holds until Lock is on again', async () => {
+  it('a machine’s name cannot speak for Lem', async () => {
+    const said = async (name: string) => {
+      await show({ m_1: stands('locked'), m_2: stands('never') }, { m_1: name, m_2: 'nas' });
+      const text = screen.getByTestId('machines-left').textContent;
+      cleanup();
+      return text;
+    };
+    expect(await said('none. You can turn on Lock again now')).toBe(await said('studio'));
+  });
+
+  it('says what taking Lock off lets in before it gives the command', async () => {
+    await show({});
+    const cost = screen.getByText(/Until it is on again, any browser signed in to your account gets in\./);
+    const command = screen.getByText('lem unlock');
+    expect(cost.compareDocumentPosition(command) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('says that nobody else can', async () => {
     await show({});
     const all = document.body.textContent ?? '';
     expect(all).toContain('Nobody can unlock for you, Lem included.');
-    expect(all).toContain('Until Lock is on again, any browser signed in to your account gets in.');
   });
 
   it('gives a machine’s state only from a report it signed on this visit', async () => {
@@ -75,7 +95,7 @@ describe('every passkey lost', () => {
         m_1: stands('unlocked'),
         m_2: stands('locked'),
         // What it said before it went silent.
-        m_3: stands('unlocked', false),
+        m_3: stands('locked', false),
         m_4: stands('key'),
       },
       { m_1: 'studio', m_2: 'macbook', m_3: 'nas', m_4: 'attic', m_5: 'new' },
@@ -83,20 +103,22 @@ describe('every passkey lost', () => {
     expect(rows()).toEqual([
       'studioNot locked',
       'macbookLocked',
-      'nasNot checked',
+      'nasNo answer. Before: Locked',
       'atticNot verified',
       'newNot checked',
     ]);
   });
 
-  it('names what is left to do, and says Lock can come on only where the core does', async () => {
+  it('says whether anything is left to do, and that Lock can come on only where the core does', async () => {
     const left = () => screen.queryByTestId('machines-left')?.textContent;
     const names = { m_1: 'studio', m_2: 'nas' };
     await show({ m_1: stands('unlocked'), m_2: stands('locked') }, names);
-    expect(left()).toBe('Still to do: nas.');
+    expect(left()).toBe('Not every machine above has said that Lock is off.');
     cleanup();
-    await show({ m_1: stands('unlocked'), m_2: stands('unlocked', false) }, names, true);
-    expect(left()).toBe('You can turn on Lock again now. These may still be on the old one: nas.');
+    await show({ m_1: stands('unlocked'), m_2: stands('locked', false) }, names, true);
+    expect(left()).toBe(
+      'You can turn on Lock again now, but not every machine above has said that the old one is off.',
+    );
     cleanup();
     await show({ m_1: stands('unlocked'), m_2: stands('unlocked') }, names, true);
     expect(left()).toBeUndefined();
@@ -106,11 +128,10 @@ describe('every passkey lost', () => {
     const machines = { m_1: stands('unlocked'), m_2: stands('locked', false), m_3: stands('key', false) };
     const names = { m_1: 'studio', m_2: 'nas', m_3: 'attic' };
     await show(machines, names, true);
-    expect(rows()).toEqual(['studioNot locked', 'nasNo answer yet', 'atticNot checked']);
-    expect(screen.getByTestId('machines-left').textContent).toContain('nas, attic.');
+    expect(rows()).toEqual(['studioNot locked', 'nasNo answer. Before: Locked', 'atticNot checked']);
     cleanup();
     await show(machines, names);
-    expect(rows()).toEqual(['studioNot locked', 'nasNot checked', 'atticNot verified']);
+    expect(rows()).toEqual(['studioNot locked', 'nasNo answer. Before: Locked', 'atticNot verified']);
   });
 
   it('still lists a machine that the control plane leaves out', async () => {
@@ -128,6 +149,30 @@ describe('every passkey lost', () => {
     expect(looks()).toBe(2);
     act(() => lock.show({ machines: new Map([['m_1', stands('unlocked')]]) }));
     expect(rows()).toEqual(['studioNot locked']);
+  });
+
+  it('asks again while it stays in front, one round at a time, and not when it is hidden or gone', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { lock, unmount } = await show({ m_1: stands('locked') }, { m_1: 'studio' });
+    const looks = () => lock.calls.filter((c) => c.what === 'look').length;
+    const later = () => act(() => vi.advanceTimersByTimeAsync(6000));
+    await later();
+    const before = looks();
+    let end: (v: 'locked') => void = () => {};
+    lock.answer('look', () => new Promise((r) => (end = r)));
+    await later();
+    expect(looks()).toBeGreaterThan(before);
+    const asked = looks();
+    await later();
+    expect(looks(), 'a second round over the first').toBe(asked);
+    await act(async () => end('locked'));
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await later();
+    expect(looks(), 'asked from a page nobody sees').toBe(asked);
+    vi.restoreAllMocks();
+    unmount();
+    await later();
+    expect(looks()).toBe(asked);
   });
 
   it('lists nothing where no machine has given a report to go by', async () => {

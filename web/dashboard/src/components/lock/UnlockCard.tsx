@@ -10,7 +10,7 @@ import { Card } from '@/components/ui/card';
 import { useArming } from '@/lib/arming';
 import { plain } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import { passkeys } from '@/lock/keeper';
+import { passkeys, type Outcome } from '@/lock/keeper';
 import { AllLost } from './AllLost';
 import { failure, useAttempt, type Ended } from './attempt';
 import { PhoneHelp } from './PhoneHelp';
@@ -71,12 +71,18 @@ export interface UnlockCardProps {
   onUnlocked?: () => void;
   // A press elsewhere that failed, where the card takes over from it.
   last?: Ended;
+  // Shows the way back in the card's place, for a parent that outlives the card.
+  onLost?: () => void;
   // Inside something that has a border of its own.
   bare?: boolean;
   className?: string;
 }
 
-export function UnlockCard({ opens, machineId, onUnlocked, last, bare, className }: UnlockCardProps) {
+// The ends that say something about the person's passkeys. Any other can be brought about by whoever
+// withholds the machines' answers, and must not lead to the command that takes Lock off.
+const PASSKEY_FAILED: readonly (Outcome | null)[] = ['declined', 'other-passkey', 'removed'];
+
+export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, className }: UnlockCardProps) {
   const { lock } = useLem();
   const { busy, failed, outcome, run } = useAttempt(last);
   const [lost, setLost] = useState(false);
@@ -121,8 +127,8 @@ export function UnlockCard({ opens, machineId, onUnlocked, last, bare, className
           </span>,
         )}
       </Button>
-      {failed !== null && (
-        <Button variant="link" size="sm" onClick={() => setLost(true)}>
+      {PASSKEY_FAILED.includes(outcome) && (
+        <Button variant="link" size="sm" onClick={onLost ?? (() => setLost(true))}>
           I lost my passkeys
         </Button>
       )}
