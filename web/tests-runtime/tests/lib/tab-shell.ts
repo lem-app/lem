@@ -125,7 +125,6 @@ export async function guestOf(context: BrowserContext, of: Res = RES.termA, role
           {
             id: share,
             machine_id: of.machine,
-            machine_alias: 'alpha',
             resource: of.id,
             resource_label: of.label,
             role,

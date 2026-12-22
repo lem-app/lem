@@ -191,7 +191,20 @@ const ownTab = () => globalHooks.has('own-tab');
 // the start page has `started`, then answers the next `claim` LATE_CLAIM_MS
 // late. Each edit must match label-sw.js exactly once, or the fake stops.
 const LATE_CLAIM_MS = 5000;
+// `sw-next-installing` and `sw-next-waiting` serve a new version of the worker that stays in that
+// state, where the real one passes through both at once.
+const SW_NEXT = {
+    'sw-next-installing': "self.addEventListener('install', (event) => event.waitUntil(new Promise(() => {})));",
+    'sw-next-waiting': '',
+};
+const swNext = () => Object.keys(SW_NEXT).find((h) => globalHooks.has(h));
 function workerAsHooked(body) {
+    const next = swNext();
+    if (next !== undefined) {
+        const install = "self.addEventListener('install', () => self.skipWaiting());";
+        if (body.split(install).length !== 2) throw new Error(`${next}: the install handler is not in label-sw.js once`);
+        body = body.replace(install, () => SW_NEXT[next]);
+    }
     if (!globalHooks.has('sw-late-claim')) return body;
     const edits = [
         ['    await self.clients.claim();\n', ''],
@@ -817,7 +830,7 @@ function serveLabel(req, res, url, host) {
         try { body = runtimeFile(name); } catch { return refuse(res); }
         if (name === 'label-sw.js') body = workerAsHooked(body);
         // The switch and the hook change the body, so they change the ETag.
-        const etag = `"${BUILD}${ownTab() ? '-t' : ''}${globalHooks.has('sw-late-claim') ? '-c' : ''}"`;
+        const etag = `"${BUILD}${ownTab() ? '-t' : ''}${globalHooks.has('sw-late-claim') ? '-c' : ''}${swNext() === undefined ? '' : `-${swNext()}`}"`;
         const headers = { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cross-Origin-Resource-Policy': 'same-origin',
             'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'no-cache', ETag: etag };
         if (name === 'label-sw.js') headers['Service-Worker-Allowed'] = '/';

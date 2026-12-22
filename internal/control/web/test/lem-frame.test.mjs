@@ -14,8 +14,23 @@ const byId = (id) => origins.labels.find((l) => l.id === id);
 const CP = 'https://app.lem.test';
 const CONFIG = { cpOrigin: CP, suffix: origins.origin_suffix, port: '', build: '0123456789ab' };
 const CID = encodeBase64Url(new Uint8Array(16).fill(7));
-const tick = () => new Promise((r) => setTimeout(r, 0));
-const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
+
+// Everything the frame waits for ends in this thread but the digests, which run on others and take
+// as long as a busy machine makes them.
+let digests = 0;
+const { digest } = crypto.subtle;
+crypto.subtle.digest = async (...args) => {
+    digests++;
+    try { return await digest.apply(crypto.subtle, args); } finally { digests--; }
+};
+/** Until the frame has nothing left to do: only then does what is not there stay away. Its timers
+ * are not waited for. */
+const settle = async () => {
+    for (let idle = 0; idle < 3; idle++) {
+        await new Promise((r) => setImmediate(r));
+        if (digests > 0) idle = -1;
+    }
+};
 
 const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0').toUpperCase()).join(':');
 const sdpWith = (fp) => `v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=fingerprint:sha-256 ${hex(fp)}\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:0\r\n`;
@@ -563,20 +578,24 @@ test('relay only: UDP first; the answer waits for its relay candidate, and TCP/T
     assert.equal(ice[0].msg.candidate, RELAY);
 });
 
-test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and its answer alone is posted', async () => {
+test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and its answer alone is posted', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const s = await ready({ relayFallbackMs: 30, retireGraceMs: 150 });
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
     await settle();
     s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:9 1 udp 1 198.51.100.1 7000 typ relay raddr 0.0.0.0 rport 0' });
     await settle();
     const udp = FakePC.instances[1];
-    await new Promise((r) => setTimeout(r, 60));
+    t.mock.timers.tick(29);
+    await settle();
+    assert.equal(FakePC.instances.length, 2, 'no other PC before the wait is over');
+    t.mock.timers.tick(1);
     await settle();
     assert.equal(FakePC.instances.length, 3, 'a second real PC');
     const tls = FakePC.instances[2];
     assert.equal(s.frame.tier, 2);
     assert.ok(!udp.closed, 'the UDP tier\'s PC stays open for its grace: a late allocation is released, not orphaned');
-    await new Promise((r) => setTimeout(r, 200));
+    t.mock.timers.tick(150);
     assert.ok(udp.closed, 'the UDP tier\'s PC is closed after its grace');
     assert.deepEqual(turnUrls(tls), ['turns:turn.lem.test:443?transport=tcp']);
     assert.equal(tls.cfg.iceTransportPolicy, 'relay');
@@ -591,11 +610,12 @@ test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and
     assert.match(ice[0].msg.candidate, /6001/);
 });
 
-test('relay only, on the fallback tier: no non-relay candidate leaves, and the PC gathers relay only', async () => {
+test('relay only, on the fallback tier: no non-relay candidate leaves, and the PC gathers relay only', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const s = await ready({ relayFallbackMs: 20, retireGraceMs: 20 });
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
     await settle();
-    await new Promise((r) => setTimeout(r, 50));
+    t.mock.timers.tick(20);
     await settle();
     const tls = FakePC.instances[2];
     assert.equal(tls.cfg.iceTransportPolicy, 'relay');
@@ -1298,11 +1318,12 @@ test('a relay-only restart allocates on its tier\'s TURN URLs only, and only rel
     assert.deepEqual(ice.slice(1), [RELAY.replace('6000', '6100')], 'no host candidate of the restart leaves');
 });
 
-test('a relay-only restart that gathers no relay candidate answers anyway, and the next restart gathers on the other tier', async () => {
+test('a relay-only restart that gathers no relay candidate answers anyway, and the next restart gathers on the other tier', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const { s, pc, dc } = await relaySession({ relayFallbackMs: 30 });
     s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
     await settle();
-    await new Promise((r) => setTimeout(r, 60));
+    t.mock.timers.tick(30);
     await settle();
     assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 2, 'answered after the wait');
     assert.equal(s.frame.tier, 2, 'the next restart\'s tier');
@@ -1313,11 +1334,12 @@ test('a relay-only restart that gathers no relay candidate answers anyway, and t
     assert.deepEqual(turnUrls(pc), ['turns:turn.lem.test:443?transport=tcp']);
 });
 
-test('a PeerConnection of a tier given up on never takes a restart', async () => {
+test('a PeerConnection of a tier given up on never takes a restart', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const s = await ready({ relayFallbackMs: 20, retireGraceMs: 10_000 });
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
     await settle();
-    await new Promise((r) => setTimeout(r, 50));
+    t.mock.timers.tick(20);
     await settle();
     const [, udp, tls] = FakePC.instances;
     const dc = { readyState: 'open', send() {}, close() {} };

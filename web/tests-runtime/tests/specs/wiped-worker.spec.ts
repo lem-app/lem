@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, contentFrame, open, originOf, resourceFrame, setGlobalHooks, signIn } from '../lib/rt.ts';
 
 type Holding = { held: (() => void)[] };
 
@@ -53,3 +53,50 @@ test("an app's answer that sets cookies, on its way when the worker is wiped, le
   });
   expect(seen, 'the wiped worker wrote again').toEqual([]);
 });
+
+// The next version of the worker reads the app's cookies as it starts, before it takes over.
+type Next = { next?: ServiceWorker };
+test.afterEach(() => setGlobalHooks([]));
+for (const state of ['installing', 'waiting'] as const) {
+  test(`a worker still ${state} when its origin is cleared writes no cookie afterwards`, async ({ page }) => {
+    await signIn(page);
+    await open(page, RES.a1);
+    const app = await contentFrame(page, RES.a1);
+    expect(await app.evaluate(async () => (await fetch('/login')).status)).toBe(200);
+    await expect.poll(() => app.evaluate(() => caches.keys()), { message: 'no cookie was kept' }).toEqual(['bitbang-cookies']);
+    await setGlobalHooks([`sw-next-${state}`]);
+    await app.evaluate(async () => void (await (await navigator.serviceWorker.getRegistration('/'))?.update()));
+    await expect
+      .poll(() =>
+        app.evaluate(async (s) => {
+          const next = (await navigator.serviceWorker.getRegistration('/'))?.[s];
+          if (next) (window as unknown as Next).next = next;
+          return Boolean(next);
+        }, state),
+      )
+      .toBe(true);
+    const answer = await page.evaluate(
+      (o) =>
+        new Promise((resolve) => {
+          const f = document.createElement('iframe');
+          window.addEventListener('message', (e: MessageEvent<{ t?: string }>) => {
+            if (e.source === f.contentWindow) resolve(e.data.t);
+          });
+          f.onload = () => f.contentWindow?.postMessage({ v: 1, t: 'clear' }, o);
+          f.src = `${o}/__bb/clear`;
+          document.body.append(f);
+        }),
+      await originOf(RES.a1),
+    );
+    expect(answer).toBe('cleared');
+    // The app's page is alive, as in a tab of its own, and hands the worker a cookie.
+    const seen = await app.evaluate(async () => {
+      (window as unknown as Next).next?.postMessage({ type: 'cookie_write', value: 'late=1; Path=/' });
+      const names = new Set<string>();
+      for (const until = performance.now() + 500; performance.now() < until; await new Promise((r) => setTimeout(r, 25)))
+        for (const n of await caches.keys()) names.add(n);
+      return [...names];
+    });
+    expect(seen, 'the next worker wrote after the clear').toEqual([]);
+  });
+}

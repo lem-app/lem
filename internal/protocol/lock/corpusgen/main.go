@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// Writes protocol/lock-corpus-v1.json and lock-names-v1.json from fixed test keys. Everything in them is built here from the
+// Writes protocol/lock-corpus-v1.json, lock-names-v1.json and lock-messages-v1.json from fixed test keys. Everything in them is built here from the
 // standard library alone, never with internal/protocol/lock, so an encoder and its corpus cannot
 // be wrong together. Regenerate deliberately, never to make a red test green.
 package main
@@ -17,8 +17,9 @@ import (
 )
 
 var files = map[string]func() any{
-	"lock-corpus-v1.json": func() any { return build() },
-	"lock-names-v1.json":  func() any { return buildNames() },
+	"lock-corpus-v1.json":   func() any { return build() },
+	"lock-names-v1.json":    func() any { return buildNames() },
+	"lock-messages-v1.json": func() any { return buildMessages() },
 }
 
 func main() {
