@@ -7,12 +7,20 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { go, signIn } from '../lib/rt.ts';
+import { D, go, setHooks, signIn } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
 
 const OUT = './results/screens/preview';
+
+// Settings has the notifications only with the Agent view on.
+async function settings(page: Page): Promise<void> {
+  await signIn(page);
+  await setHooks(page, ['agent-view']);
+  // Loaded anew: the page learns of the Agent view as it starts.
+  await page.goto(`${D}/settings`);
+}
 
 async function shots(page: Page, name: string) {
   for (const [size, vp] of [
@@ -35,7 +43,7 @@ test('Settings: the push switch where the browser has push', async ({ page }) =>
       value: { getSubscription: () => Promise.resolve(null), subscribe: () => Promise.reject(new Error('a stand-in')) },
     });
   });
-  await signIn(page, 'u1', '/settings');
+  await settings(page);
   await expect(page.getByRole('switch', { name: 'Push notifications' })).toBeVisible();
   await shots(page, 'switch');
 });
@@ -44,7 +52,7 @@ test('Settings: an iPhone in Safari, where push needs the Home Screen', async ({
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'standalone', { value: false });
   });
-  await signIn(page, 'u1', '/settings');
+  await settings(page);
   await expect(page.getByText('add Lem to the Home Screen')).toBeVisible();
   await shots(page, 'safari');
 });
