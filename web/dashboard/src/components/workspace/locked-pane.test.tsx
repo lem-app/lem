@@ -14,6 +14,10 @@ import { list, renderSignedIn } from '@/test-utils';
 import { ALPHA, BUILD, CFG, fake, open, SHELL } from '@/test-workspace';
 import { PaneState } from './Panes';
 
+// What a program can put over its terminal, as marks: each has tests of its own.
+vi.mock('./CopyAsk', () => ({ CopyAsk: () => <i data-testid="over-frame">copy</i> }));
+vi.mock('./LinkAsk', () => ({ LinkAsk: () => <i data-testid="over-frame">link</i> }));
+vi.mock('./AgentOthers', () => ({ AgentOthers: () => <i data-testid="over-frame">agents</i> }));
 vi.mock('@/runtime/connection', async () => ({
   ResourceConnection: (await import('@/test-fake-conn')).FakeConn,
 }));
@@ -55,8 +59,10 @@ const frameBox = (id: string) => screen.getByTestId(`slot-${id}`).querySelector(
 describe('A pane that Lock kept from connecting', () => {
   it('has the card, with its frame put away and nothing of it to press', async () => {
     const { tabs, lock } = await setup('locked');
+    expect(screen.getAllByTestId('over-frame').map((e) => e.textContent)).toEqual(['copy', 'link', 'agents']);
     stop(tabs[0], 'unlock');
     expect(screen.getByTestId('unlock-card')).toBeTruthy();
+    expect(screen.queryAllByTestId('over-frame')).toEqual([]);
     expect(frameBox('trm_1')?.className.split(/\s+/)).toContain('hidden');
     expect(screen.queryByRole('button', { name: 'Type in shell on alpha' })).toBeNull();
     expect(screen.queryByTestId('cover-trm_1')).toBeNull();

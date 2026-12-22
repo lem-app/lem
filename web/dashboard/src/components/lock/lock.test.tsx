@@ -79,6 +79,7 @@ describe('Turning Lock on', () => {
 
   it('makes no passkey where a machine says there is a lock: the unlock card', async () => {
     const lock = answered();
+    lock.show({ known: true });
     lock.answer('look', async () => 'locked');
     await open(lock);
     expect(screen.getByRole('dialog', { name: 'Lock is on already' })).toBeTruthy();
@@ -119,7 +120,7 @@ describe('Turning Lock on', () => {
     const listed = [ALPHA, BETA, { ...machine('m_c', 'gone'), status: 'revoked' as const }];
     const { store } = await open(lock, listed);
     const rows = within(screen.getByRole('region', { name: 'Machines to lock' })).getAllByRole('listitem');
-    expect(rows.map((r) => r.textContent)).toEqual(['alpha', 'betaDid not answer: nothing changes there']);
+    expect(rows.map((r) => r.textContent)).toEqual(['alpha', 'betaDid not answer: may not be locked']);
     // One that the control plane adds after the person has looked.
     listed.push(machine('m_x', 'planted'));
     await act(async () => void (await store.reload()));
@@ -156,6 +157,7 @@ describe('Turning Lock on', () => {
     async (how) => {
       const lock = answered();
       let signal: AbortSignal | undefined;
+      const again = vi.fn();
       let end: (o: Exclude<Outcome, 'done'> | TurnedOn) => void = () => {};
       vi.stubGlobal('navigator', {
         ...navigator,
@@ -166,14 +168,15 @@ describe('Turning Lock on', () => {
       });
       lock.answer('turnOn', async (k, _name, _machines, created) => {
         await k.create({} as PublicKeyCredentialCreationOptions);
-        created(() => {});
+        // The second dialog: a signal that is over ends it.
+        created(() => again(signal?.aborted));
         return new Promise((r) => (end = r));
       });
       await open(lock);
       await press('Create passkey');
       if (how === 'the dialog is closed') {
         await act(async () => fireEvent.click(button('Cancel')));
-        expect(signal?.aborted).toBe(true);
+        expect(again).toHaveBeenCalledWith(true);
       } else await press('Use passkey');
       await act(async () => end('declined'));
       const d = screen.getByRole('dialog', { name: 'Lock is not on' });
@@ -182,6 +185,93 @@ describe('Turning Lock on', () => {
       expect(d.textContent).toContain('Ada, ');
     },
   );
+
+  // A browser that can make a passkey, and the keeper asked to use it.
+  const makes = (lock: FakeLock, then: () => Promise<Exclude<Outcome, 'done'> | TurnedOn>) => {
+    vi.stubGlobal('navigator', { ...navigator, userAgent: '', credentials: { create: async () => ({}) } });
+    lock.answer('turnOn', async (k, _name, _machines, created) => {
+      await k.create({} as PublicKeyCredentialCreationOptions);
+      await new Promise<void>((r) => created(r));
+      return then();
+    });
+  };
+
+  it('never calls a passkey useless once its touch was given, however the dialog is left', async () => {
+    const lock = answered();
+    let end: (o: TurnedOn) => void = () => {};
+    makes(lock, () => {
+      lock.show({ state: 'open', known: true, ...known({ m_a: at('locked'), m_b: at('never', false) }) });
+      return new Promise((r) => (end = r));
+    });
+    await open(lock);
+    await press('Create passkey');
+    await press('Use passkey');
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    await act(async () => void fireEvent(dialog(), new Event('cancel', { cancelable: true })));
+    expect(screen.getByRole('list', { name: 'Machines' }).textContent).toBe(
+      'alphaLockedbetaWaiting for its answer',
+    );
+    expect(dialog().textContent).not.toMatch(/Nothing is locked|not on|delete/);
+    expect(screen.queryByRole('button', { name: 'Lock beta' })).toBeNull();
+    await act(async () => end({ locked: ['m_a'], notLocked: ['m_b'] }));
+    expect(screen.getByRole('dialog', { name: 'Locked on 1 of 2 machines' })).toBeTruthy();
+    expect(button('Lock beta')).toBeTruthy();
+  });
+
+  it('nor where the keeper fails after it', async () => {
+    const lock = answered();
+    makes(lock, async () => {
+      lock.show({ state: 'open', ...known({ m_a: at('locked'), m_b: at('unknown', false) }) });
+      throw new Error('disk');
+    });
+    await open(lock);
+    await press('Create passkey');
+    await press('Use passkey');
+    expect(dialog().textContent).not.toMatch(/not on|delete/);
+  });
+
+  it('can be tried again after it was left between the two touches', async () => {
+    const lock = answered();
+    makes(lock, async () => 'declined');
+    await open(lock);
+    await press('Create passkey');
+    await act(async () => fireEvent.click(button('Cancel')));
+    await act(async () => fireEvent.click(button('Try again')));
+    await press('Create passkey');
+    expect(screen.getByRole('dialog', { name: 'Passkey created' })).toBeTruthy();
+  });
+
+  it.each(['no-machine', 'locked'] as const)('names the passkey that was made before %s', async (out) => {
+    const lock = answered();
+    vi.stubGlobal('navigator', { ...navigator, userAgent: '', credentials: { create: async () => ({}) } });
+    lock.answer('turnOn', async (k) => {
+      await k.create({} as PublicKeyCredentialCreationOptions);
+      return out;
+    });
+    await open(lock);
+    await press('Create passkey');
+    expect(within(dialog()).getByRole('definition').textContent).toContain('Ada, ');
+  });
+
+  it('says that Lock is on already only where this browser has held it', async () => {
+    const lock = answered();
+    lock.answer('look', async () => 'locked');
+    await open(lock);
+    expect(screen.getByRole('dialog', { name: 'A machine says it has a lock' }).textContent).toContain(
+      'could not check whose lock it is',
+    );
+    act(() => lock.show({ known: true }));
+    expect(screen.getByRole('dialog', { name: 'Lock is on already' })).toBeTruthy();
+  });
+
+  it('asks for no touch where Lock is on and this browser is in', async () => {
+    const lock = answered();
+    lock.show({ state: 'open', known: true, ...known({ m_a: at('locked'), m_b: at('locked') }) });
+    lock.answer('look', async () => 'locked');
+    await open(lock);
+    expect(screen.getByRole('dialog', { name: 'Lock is on' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Unlock' })).toBeNull();
+  });
 
   it('says nothing of a passkey that was never made', async () => {
     const lock = answered();
