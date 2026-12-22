@@ -44,6 +44,7 @@ import {
   type Zone,
 } from '@/runtime/layout/tile';
 import { WorkspaceFull, accessEnded, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
+import { useCardPane } from './conn';
 import { FrameSlot, PaneState, giveTab, type BesideAction } from './Panes';
 import { EmptyPane, PaneHeader, PhoneBar, type PaneActions, type PaneTone } from './PaneHeader';
 import {
@@ -230,6 +231,10 @@ export function Tiling({
           ? { tiles: [soloTile(tiles.selected, all)], dividers: [] as Divider[] }
           : tile(root, all, gap, hit, FIT);
   const shownTiles = visible ? laid.tiles : [];
+  const cardPane = useCardPane(
+    slots.filter((x) => shownTiles.some((t) => t.key === x.id)),
+    tiles.selected,
+  );
   const paneMode = usePaneMode({
     workspace,
     tiles,
@@ -713,7 +718,13 @@ export function Tiling({
             );
           const tab = view.tabs.find((x) => x.id === t.key);
           return tab === undefined ? null : (
-            <PaneState key={`state-${t.key}`} tab={tab} place="absolute" area={px(bodyRect(t))} />
+            <PaneState
+              key={`state-${t.key}`}
+              tab={tab}
+              place="absolute"
+              area={px(bodyRect(t))}
+              card={t.key === cardPane}
+            />
           );
         })}
         {/* The dividers: in the gaps; their hit area reaches over the slots'
