@@ -6,7 +6,7 @@
 import { vi } from 'vitest';
 import type { InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
 import type { InventorySnapshot } from '@/lib/inventory';
-import type { ConnStatus } from '@/runtime/connection';
+import type { ConnSnapshot, ConnStatus } from '@/runtime/connection';
 import type { MachineKind, MachineSaid } from '@/runtime/frame-host';
 import { MachineChannels, type MachineChannelsDeps } from '@/runtime/machine-channel';
 
@@ -22,14 +22,19 @@ class Watched {
 }
 
 export class FakeLink extends Watched {
-  snapshot: { status: ConnStatus };
+  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'path' | 'noPath'>;
   asked = new Map<MachineKind, (m: never) => void>();
+  // Whether it was ever asked anything.
+  heard = false;
   close = vi.fn<(why?: string) => void>(() => this.set('closed'));
   start = vi.fn(async () => {});
   host = {
     ask: (kind: MachineKind, to: ((m: never) => void) | null) => {
       if (to === null) this.asked.delete(kind);
-      else this.asked.set(kind, to);
+      else {
+        this.heard = true;
+        this.asked.set(kind, to);
+      }
     },
   };
 
@@ -39,11 +44,11 @@ export class FakeLink extends Watched {
     status: ConnStatus = 'loading',
   ) {
     super();
-    this.snapshot = { status };
+    this.snapshot = { status, path: null };
   }
 
-  set(status: ConnStatus): void {
-    this.snapshot = { status };
+  set(status: ConnStatus, more: Partial<Pick<ConnSnapshot, 'path' | 'noPath'>> = {}): void {
+    this.snapshot = { status, path: status === 'open' ? 'direct' : null, ...more };
     this.tell();
   }
 

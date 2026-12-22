@@ -491,6 +491,16 @@ func env(k, d string) string {
 	return d
 }
 
+// Every place the relay gives out is written down, for the specs that must take none.
+type countedRelay struct {
+	turn.RelayAddressGeneratorStatic
+}
+
+func (c *countedRelay) AllocatePacketConn(network string, port int) (net.PacketConn, net.Addr, error) {
+	logbook.add("relay", map[string]any{"network": network})
+	return c.RelayAddressGeneratorStatic.AllocatePacketConn(network, port)
+}
+
 func startTURN(publicIP string) {
 	udp, err := net.ListenPacket("udp4", "0.0.0.0:3478")
 	if err != nil {
@@ -503,7 +513,7 @@ func startTURN(publicIP string) {
 		},
 		PacketConnConfigs: []turn.PacketConnConfig{{
 			PacketConn:            udp,
-			RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{RelayAddress: net.ParseIP(publicIP), Address: "0.0.0.0"},
+			RelayAddressGenerator: &countedRelay{turn.RelayAddressGeneratorStatic{RelayAddress: net.ParseIP(publicIP), Address: "0.0.0.0"}},
 		}},
 	})
 	if err != nil {

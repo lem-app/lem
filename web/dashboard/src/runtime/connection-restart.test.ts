@@ -38,8 +38,8 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     await flush();
   };
 
-  const established = async () => {
-    const s = await connected(base);
+  const established = async (opts: Parameters<typeof connected>[1] = {}) => {
+    const s = await connected(base, opts);
     s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
     await settle();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
@@ -114,6 +114,31 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       expect(s.posted.filter((m) => m.t === 'close' || m.t === 'prepare')).toHaveLength(1); // the first prepare
       expect(restarts(s)).toHaveLength(1);
       expect(s.conn.snapshot.status).toBe('open');
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  // Planted: a control plane that hands out its relay at a restart to a connection that is never to
+  // use it.
+  it('a direct connection hands its frame no relay at a restart', async () => {
+    vi.useFakeTimers();
+    const s = await established({ direct: true, relay: true });
+    try {
+      s.signalingClosed(1006, true);
+      s.signalingOpened();
+      await flush();
+      s.signal(base.cid, {
+        type: 'connection.restarting',
+        cid: base.cid,
+        ice_servers: [{ urls: ['stun:turn.example:3478'] }, ...FRESH],
+      });
+      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      await settle();
+      expect(s.posted.filter((m) => m.t === 'restart').map((m) => m.ice_servers)).toEqual([
+        [{ urls: ['stun:turn.example:3478'] }],
+      ]);
     } finally {
       s.conn.close();
       vi.useRealTimers();

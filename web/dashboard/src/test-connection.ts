@@ -86,6 +86,7 @@ export function setup(
     mode,
     kind = 'terminal',
     liveness = false,
+    direct = false,
   }: {
     /** What is connected to: a terminal, or an app. */
     kind?: 'terminal' | 'app';
@@ -103,6 +104,8 @@ export function setup(
     mode?: 'control' | 'view';
     /** The connection pings its frame, as a pane's does. */
     liveness?: boolean;
+    /** The connection is one that never uses the relay. */
+    direct?: boolean;
   } = {},
 ) {
   const posted: FrameOut[] = [];
@@ -157,7 +160,7 @@ export function setup(
     hang: false,
   };
   let listed = 0;
-  const creates: { user_id: string; fp_b: string; transport: string }[] = [];
+  const creates: { user_id: string; fp_b: string; transport: string; direct?: true }[] = [];
   // Refusals of the next permit requests, in order.
   const refuseCreate: Error[] = [];
   let n = 0;
@@ -230,6 +233,7 @@ export function setup(
     ...(rows !== undefined ? { rows } : {}),
     ...(guest !== undefined ? { guest: { shareId: guest } } : {}),
     ...(liveness ? { liveness: true as const } : {}),
+    ...(direct ? { direct: true as const } : {}),
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -274,6 +278,7 @@ export async function connected(
     mode?: 'control' | 'view';
     kind?: 'terminal' | 'app';
     liveness?: boolean;
+    direct?: boolean;
   } = {},
 ) {
   const s = setup(v, opts);

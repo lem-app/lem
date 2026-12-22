@@ -205,6 +205,7 @@ type conn struct {
 	// Its answer had lock, so it knows a lock_code.
 	readsLock             bool
 	transport             string
+	direct                bool
 	ice                   []wire.ICEServer
 	browser               *browserSession
 	created               time.Time

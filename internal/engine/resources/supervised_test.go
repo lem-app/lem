@@ -67,8 +67,9 @@ func TestTerminalsInTheHolderTheEngineHasStarted(t *testing.T) {
 	e.hold.stop()
 	starts := make(chan struct{}, 16)
 	supervised(t, e, func() (string, int) {
-		e.hold.start()
+		// Said before the holder answers: a terminal can be made in it from then on.
 		starts <- struct{}{}
+		e.hold.start()
 		return "", 0
 	})
 	id := e.createTerminal("made")

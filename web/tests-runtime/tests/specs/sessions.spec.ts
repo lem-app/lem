@@ -5,9 +5,9 @@
 // what goes over them, and that none of it goes to the control plane. What the pages show of it is
 // another spec's.
 
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, cpSaw, cpState, cpWire, hostLog, hostSessions, hostSessionsOpen, needle, open, originOf, setHooks, signIn, signOut, tab, type HostSession } from '../lib/rt.ts';
+import { D, RES, cpSaw, cpState, cpWire, dropSignaling, hostLog, hostSessions, hostSessionsOpen, needle, open, originOf, setHooks, signIn, signOut, tab, type HostSession } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 const row = (over: Partial<HostSession> = {}): HostSession => ({ terminal: RES.termA.id, title: 'Fix the login', folder: '/home/u/shop', state: 'working', since: 1_700_000_000_000, ...over });
@@ -122,6 +122,113 @@ test('nothing of a session, nor that one changed, reaches the control plane or s
     return all.join('\n');
   });
   for (const w of words) expect(kept).not.toContain(w);
+});
+
+type Pcs = { rtPcs?: RTCPeerConnection[] };
+
+/** Before a page loads: every frame keeps its peer connections. blocked: the network lets nothing
+ * through but the relay. */
+async function keepPcs(context: BrowserContext, blocked = false): Promise<void> {
+  await context.addInitScript((blocked) => {
+    const w = window as unknown as Pcs & { RTCPeerConnection: typeof RTCPeerConnection };
+    const pcs: RTCPeerConnection[] = (w.rtPcs = []);
+    w.RTCPeerConnection = class extends w.RTCPeerConnection {
+      constructor(c?: RTCConfiguration) {
+        super(blocked ? { ...c, iceTransportPolicy: 'relay' } : c);
+        pcs.push(this);
+      }
+    };
+  }, blocked);
+}
+
+/** Of each connection of the page's frames at path: the servers it has, and what its ICE knows. */
+async function icesOf(page: Page, path: string): Promise<{ urls: string[]; secrets: number; relay: number; pairs: number }[]> {
+  const all = await Promise.all(
+    page.frames().filter((f) => f.url().endsWith(path)).map((f) =>
+      f.evaluate(async () => {
+        const out = [];
+        for (const pc of (window as unknown as Pcs).rtPcs ?? []) {
+          if (pc.connectionState === 'closed') continue; // the frame's probe for its certificate
+          const servers = pc.getConfiguration().iceServers ?? [];
+          const stats = [...((await pc.getStats()) as unknown as Map<string, { type: string; candidateType?: string; state?: string }>).values()];
+          out.push({
+            urls: servers.flatMap((s) => s.urls),
+            secrets: servers.filter((s) => s.username || s.credential).length,
+            relay: stats.filter((s) => s.candidateType === 'relay').length,
+            pairs: stats.filter((s) => s.type === 'candidate-pair' && s.state === 'succeeded').length,
+          });
+        }
+        return out;
+      }),
+    ),
+  );
+  return all.flat();
+}
+const relayed = async (t0: number) => (await hostLog('relay')).filter((l) => l.at >= t0).length;
+
+// The relay sees when a packet passes and how large it is, and has only so many places for a user.
+for (const lies of [false, true])
+  test(`a connection nobody asked for has no relay to use, at its start or after a restart${lies ? ', though the control plane hands it one' : ''}`, async ({ page, context }) => {
+    await keepPcs(context);
+    for (const r of [RES.termA, RES.termB]) await hostSessions(r, [row({ terminal: r.id })]);
+    await signIn(page);
+    await setHooks(page, ['agent-view', ...(lies ? ['relay-anyway'] : [])]);
+    const t0 = Date.now();
+    await page.goto(D);
+    const beside = await context.newPage();
+    await beside.goto(D);
+    const four = [...both, ...both].sort();
+    await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 60_000 }).toEqual(four);
+    const none = async (what: string) => {
+      for (const p of [page, beside]) {
+        const ices = await icesOf(p, '/__bb/machine');
+        expect(ices.length, what).toBe(2);
+        for (const i of ices) {
+          expect(i, what).toMatchObject({ secrets: 0, relay: 0 });
+          expect(i.pairs, what).toBeGreaterThan(0);
+          expect(i.urls.filter((u) => !u.startsWith('stun:')), what).toEqual([]);
+          expect(i.urls.length, what).toBe(1);
+        }
+      }
+      expect(await relayed(t0), `${what}: places taken at the relay`).toBe(0);
+    };
+    await none('at the start');
+    expect((await cpState()).connections.filter((c) => c.at >= t0).map((c) => c.direct)).toEqual([true, true, true, true]);
+
+    const t1 = Date.now();
+    await dropSignaling();
+    const again = async () => (await cpState()).restarts.filter((r) => r.at >= t1 && r.outcome === 'restarting').length;
+    // One of the two machines restarts what each page has; the other's engine is older and gets a
+    // new connection.
+    await expect.poll(again, { timeout: 30_000 }).toBe(2);
+    await settled(page);
+    await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(four);
+    await none('after a restart');
+    expect((await cpState()).connections.filter((c) => c.at >= t1).map((c) => c.direct)).toEqual([true, true]);
+    const t2 = Date.now();
+
+    // A pane that was asked for has the relay as ever, which also shows that the count counts.
+    await open(page, RES.termA);
+    const [pane] = await icesOf(page, '/__bb/term');
+    expect(pane?.urls.filter((u) => u.startsWith('turn:')).length).toBe(1);
+    await expect.poll(() => relayed(t0)).toBeGreaterThan(0);
+    expect((await cpState()).connections.filter((c) => c.at >= t2).map((c) => c.direct)).toEqual([false]);
+  });
+
+test('with no direct path nothing is made by the relay for the list, which comes over a pane that is', async ({ page, context }) => {
+  test.setTimeout(150_000);
+  await keepPcs(context, true);
+  await hostSessions(RES.termA, [row()]);
+  const t0 = await home(page, true);
+  await expect.poll(() => made(t0), { timeout: 30_000 }).toEqual([RES.termA.id, RES.termB.id].sort());
+  await expect.poll(() => hidden(page), { timeout: 90_000 }).toBe(0);
+  await settled(page);
+  expect(await made(t0), 'made again at once, or by the relay').toEqual([RES.termA.id, RES.termB.id].sort());
+  expect(await relayed(t0)).toBe(0);
+  expect(await asked(t0)).toEqual([]);
+  await open(page, RES.termA);
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-path', 'relay');
+  await expect.poll(hostSessionsOpen).toEqual([RES.termA.machine]);
 });
 
 test('a machine that gives no list, or stops, is let go of alone', async ({ page }) => {

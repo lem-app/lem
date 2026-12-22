@@ -353,7 +353,8 @@ export class ResourceFrame {
         else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
         else if (t === 'agent_others' && this.kind === 'terminal') this.hooks.onAgentOthers?.(msg.on === true);
         // Never an app's: its realm is app script's, which is told nothing of the machine's agents.
-        else if (t === 'sessions_ask' && this.kind === 'terminal') this.hooks.onSessionsAsk?.(msg.on === true);
+        // Nor through a tab's shell, which shows one resource and is told of no other terminal.
+        else if (t === 'sessions_ask' && this.kind === 'terminal' && !this.viaTab) this.hooks.onSessionsAsk?.(msg.on === true);
         // A terminal's alone: an app's realm is app script's, which is never handed the browser's
         // subscription.
         else if (t === 'agent_push' && this.kind === 'terminal') this.hooks.onAgentPush?.({ endpoint: msg.endpoint, p256dh: msg.p256dh, auth: msg.auth, key: msg.key });

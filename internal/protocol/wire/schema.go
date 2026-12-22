@@ -715,27 +715,9 @@ func checkFormat(format, s string) error {
 	return fmt.Errorf("unknown format %q", format)
 }
 
-// Display text is printed by the engine and shown by the dashboard, and
-// approver names are a spoofing surface.
 func forbiddenText(r rune) bool { return ForbiddenText(r) }
 
-func ForbiddenText(r rune) bool {
-	switch {
-	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
-		return true
-	case r == 0x061c, r == 0x200e, r == 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
-		return true
-	case r == 0x2028, r == 0x2029:
-		return true
-	case r == 0x00ad, r == 0x180e, r >= 0x200b && r <= 0x200d, r >= 0x2060 && r <= 0x2064, r == 0xfeff:
-		return true
-	case r >= 0xe0000 && r <= 0xe007f:
-		return true
-	case r >= 0xfdd0 && r <= 0xfdef, r&0xfffe == 0xfffe:
-		return true
-	}
-	return false
-}
+func ForbiddenText(r rune) bool { return protocol.ForbiddenText(r) }
 
 // Sanitised rather than refused, so a name with ZWNJ or a ZWJ emoji cannot
 // break enrollment or sign-in.
