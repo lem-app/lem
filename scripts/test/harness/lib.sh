@@ -14,6 +14,7 @@ check() { # name, then a command that must succeed
   shift
   if "$@"; then ok "$name"; else bad "$name"; fi
 }
+not() { ! "$@"; }
 
 # The first step of every job that runs steps in a queue run.
 QUEUE_LIVE="$(cat <<'EOF'
