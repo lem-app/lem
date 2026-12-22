@@ -5,9 +5,18 @@
 # The browser runtime harness (web/tests-runtime/README.md): the real frame
 # runtime and dashboard against a fake control plane and host, in Docker.
 #
-#   scripts/runtime-e2e.sh                          # every spec, every engine
+#   scripts/runtime-e2e.sh                   # every spec on Chromium, the subsets in
+#                                            # tests/playwright.config.ts on Firefox and WebKit
+#   RT_ALL_ENGINES=1 scripts/runtime-e2e.sh  # every spec on every engine
 #   scripts/runtime-e2e.sh --project=chromium hostile-app
 #   RT_PROJECT=<engine> RT_SHARD=<i>/<n> RT_SPLIT=<k> scripts/runtime-e2e.sh
+#   RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens
+#                                            # pictures of every page and dialog: out/playwright/screens/
+#   RT_TERM_RENDERER=dom|webgl scripts/runtime-e2e.sh --project=chromium
+#                                            # xterm's DOM renderer throughout, or WebGL with the
+#                                            # software GL passed off as a GPU
+#   RT_CPUS=1 scripts/runtime-e2e.sh -g flick --repeat-each=10
+#                                            # the browsers on one CPU: a loaded CI runner
 #
 # RT_SPLIT splits the run between k runners on one machine, each on a topology
 # of its own: within a runner the specs stay serial, as they read their fakes'

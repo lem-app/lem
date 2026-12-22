@@ -1018,6 +1018,17 @@ lem_hub_logout() {
   docker logout >/dev/null 2>&1 || true
 }
 
+# Out of space in the middle of a run, Docker leaves a build half made and every
+# other program on the machine without room.
+LEM_DISK_MIN="${LEM_DISK_MIN:-10}" # GB
+lem_disk_room() {
+  local free
+  free="$(df -Pk / | awk 'NR == 2 {print int($4 / 1048576)}')"
+  [ "${free:-0}" -lt "$LEM_DISK_MIN" ] || return 0
+  echo "lem: ${free:-an unknown number of} GB free on /, and a build may need $LEM_DISK_MIN: scripts/e2e-clean.sh --mine --yes removes what this checkout keeps in Docker, --stale --yes what removed checkouts left; LEM_DISK_MIN=<GB> before the command asks for less" >&2
+  return 1
+}
+
 lem_builder() {
   lem_sweep
   lem_hub_logout
@@ -1027,6 +1038,7 @@ lem_builder() {
     echo "lem: builder $LEM_BUILDER is not the daemon's own (driver docker); set LEM_BUILDER to build on another" >&2
     return 1
   fi
+  lem_disk_room || return 1
   if docker buildx inspect "$LEM_BUILDER" >/dev/null 2>&1; then
     lem_builder_is_ours && return 0
     echo "lem: builder $LEM_BUILDER exists and is not one these scripts created; set LEM_BUILDER to another name" >&2
