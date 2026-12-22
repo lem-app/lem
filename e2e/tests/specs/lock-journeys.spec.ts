@@ -6,6 +6,9 @@
 // not of the screen. The control plane here is the honest one: but for the landing forged below, what
 // a lying one could do is for the unit tests and the engine's.
 
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 import { test as base, expect } from '../lib/fixtures.ts';
 import {
@@ -61,8 +64,12 @@ interface Seat {
 // The control plane takes 60 requests for machines a minute from one user, and all these tests are one
 // user in a browser that is new each time: without a wait between them, one could fail for what the one
 // before it asked. That the dashboard itself keeps within the limit has a journey of its own.
-const asked: number[] = [];
-const spent = () => asked.filter((t) => Date.now() - t < 60_000).length;
+// Kept in a file: after a test that failed, Playwright goes on in a new process.
+const ASKED = join(tmpdir(), 'lem-lock-asked');
+const spent = () =>
+  (existsSync(ASKED) ? readFileSync(ASKED, 'utf8') : '')
+    .split('\n')
+    .filter((t) => t !== '' && Date.now() - Number(t) < 60_000).length;
 
 const test = base.extend<{ seat: (who?: Person) => Promise<Seat>; clean: void }>({
   // A browser of its own, signed in, on a device with no passkey yet.
@@ -73,7 +80,8 @@ const test = base.extend<{ seat: (who?: Person) => Promise<Seat>; clean: void }>
       made.push(context);
       if (who === 'alice')
         context.on('request', (q) => {
-          if (q.method() === 'POST' && /\/v1\/(locks|secrets|operations)$/.test(q.url())) asked.push(Date.now());
+          if (q.method() === 'POST' && /\/v1\/(locks|secrets|operations)$/.test(q.url()))
+            appendFileSync(ASKED, `${Date.now()}\n`);
         });
       await hookContext(context);
       const page = await context.newPage();
