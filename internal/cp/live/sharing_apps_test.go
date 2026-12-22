@@ -368,7 +368,7 @@ func TestReconcileBelowV4EndsAppShares(t *testing.T) {
 
 func TestAppGuestConnection(t *testing.T) {
 	parallel(t)
-	w := appSetup(t, wire.VersionAppSharing, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
+	w := appSetup(t, wire.VersionAppSharing, false, slowGrace, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
 	s := w.give(w.bob, app1, use)
 	ts := w.give(w.bob, trm, "terminal.viewer")
 	w.snap(item(s), item(ts))

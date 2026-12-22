@@ -24,18 +24,20 @@ function page(providers: string): Document {
 describe('the spliced sign-in choices', () => {
   it('are read in order, one button each, with the issuer in the sign-in link', () => {
     const cfg = readConfig(
-      page('[{"slug":"google","name":"Google"},{"slug":"github","name":"GitHub \\"fake\\" <x>"}]'),
+      page(
+        '[{"slug":"google","name":"Google","mark":"google"},{"slug":"github","name":"GitHub \\"fake\\" <x>"}]',
+      ),
       'https://app.lem.test',
     );
     expect(cfg.providers).toEqual([
-      { slug: 'google', name: 'Google' },
+      { slug: 'google', name: 'Google', mark: 'google' },
       { slug: 'github', name: 'GitHub "fake" <x>' },
     ]);
     expect(signInUrl('/machines', 'github')).toBe('/auth/login?issuer=github&return_to=%2Fmachines');
     expect(signInUrl('//evil.test', 'google')).toBe('/auth/login?issuer=google&return_to=%2F');
   });
 
-  it('refuse anything but a list of one or more {slug, name}', () => {
+  it('refuse anything but a list of one or more {slug, name, mark?}', () => {
     for (const bad of [
       '__LEM_PROVIDERS__',
       '[]',
@@ -44,6 +46,8 @@ describe('the spliced sign-in choices', () => {
       '[{"slug":"g","name":""}]',
       '[{"slug":"g","name":"G","url":"https://evil.test"}]',
       '[{"slug":"g/../x","name":"G"}]',
+      '[{"slug":"g","name":"G","mark":"apple"}]',
+      '[{"slug":"g","name":"G","mark":null}]',
       '["g"]',
     ]) {
       expect(() => parseProviders(bad), bad).toThrow();

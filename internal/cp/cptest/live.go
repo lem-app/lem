@@ -50,7 +50,11 @@ type Socket struct {
 	pings      atomic.Int32
 	otherPongs atomic.Bool
 	version    atomic.Int32
+	registered chan struct{}
 }
+
+// The payload of the ping whose answer closes registered.
+const registeredPing = "registered"
 
 func (h *Harness) dial(path string, hdr http.Header, channel string, read bool) (*Socket, *http.Response, error) {
 	return h.dialHost(Host, path, hdr, channel, read)
@@ -71,7 +75,14 @@ func (h *Harness) dialHost(host, path string, hdr http.Header, channel string, r
 		return nil, resp, err
 	}
 	s := &Socket{t: h.T, ws: ws, channel: channel, in: make(chan any, 1024), paused: make(chan struct{}),
-		closed: make(chan struct{})}
+		closed: make(chan struct{}), registered: make(chan struct{})}
+	var once sync.Once
+	ws.SetPongHandler(func(data string) error {
+		if data == registeredPing {
+			once.Do(func() { close(s.registered) })
+		}
+		return nil
+	})
 	ws.SetPingHandler(func(data string) error {
 		s.pings.Add(1)
 		if s.frozen.Load() {
@@ -350,7 +361,25 @@ func (m *Machine) Hello() *wire.Hello {
 		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}
 }
 
+// Connect returns once the control plane has registered the session, or closed it. hello_ack
+// goes out before that, and until then the machine is offline to a request.
 func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
+	t.Helper()
+	s := m.Greet(t, h)
+	// After hello the control plane reads this socket again, and so answers a ping, only once
+	// the session is registered.
+	_ = s.ws.WriteControl(websocket.PingMessage, []byte(registeredPing), time.Now().Add(time.Second))
+	select {
+	case <-s.registered:
+	case <-s.closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the control plane never registered the session")
+	}
+	return s
+}
+
+// Greet returns at hello_ack, for a test that holds the registration.
+func (m *Machine) Greet(t testing.TB, h *Harness) *Socket {
 	t.Helper()
 	s := h.DialControl(m.A.IP, true)
 	ch := Expect[wire.AuthChallenge](t, s, 2*time.Second)
