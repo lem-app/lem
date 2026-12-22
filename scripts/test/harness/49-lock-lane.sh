@@ -93,3 +93,56 @@ check "... as lem's own command" grep -qx 'exec -T b-engine lock-cli.sh unlock' 
 check "lock lane: asked for in another lane, it is refused" ll_says failed chromium "unlock b"
 check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: a machine there is not is refused" ll_says "refused: not on the list" lock "unlock d"
+
+# The lane is green only when every one of its tests ran and passed.
+eval "$(sed -n '/^LOCK_TESTS=/p; /^LOCK_WAITS=/p; /^lock_lane_ok() {$/,/^}$/p' scripts/e2e.sh)"
+LL_WAIT="$LOCK_WAITS"
+ll_results() { # [journeys' status] [reason] [base's status] [journeys]: Playwright's JSON report
+  jq -n --arg s "${1:-passed}" --arg why "${2:-}" --arg b "${3:-passed}" --argjson n "${4:-$((LOCK_TESTS - 5))}" '
+    def t(f; s): {title: "t", file: f, tests: [{projectName: "lock", results: [{status: s}],
+      annotations: (if s == "skipped" then [{type: "skip", description: $why}] else [] end)}]};
+    {suites: [
+      {specs: [t("lock-base.spec.ts"; $b), (range(4) | t("lock-base.spec.ts"; "passed"))]},
+      {specs: [], suites: [{specs: [t("lock-journeys.spec.ts"; $s), (range($n - 1) | t("lock-journeys.spec.ts"; "passed"))]}]}]}' >"$LL/results.json"
+}
+ll_lane() { rm -f "$LL/sum"; GITHUB_STEP_SUMMARY="$LL/sum" lock_lane_ok "$LL/results.json" "${@:--}" >/dev/null 2>&1; }
+say() { :; }
+ll_results
+check "lock lane: every test passed: green" ll_lane
+check "... and the job summary has it in one line" bash -c '[ "$(cat "$1")" = "- lock lane: $2 of $2 tests passed, 0 skipped" ]' _ "$LL/sum" "$LOCK_TESTS"
+ll_results failed
+check "lock lane: a test that failed: red" not ll_lane
+ll_results passed "" passed "$((LOCK_TESTS - 6))"
+check "lock lane: a test fewer than there are: red" not ll_lane
+rm -f "$LL/results.json"
+check "lock lane: no browser tests at all: red" not ll_lane
+echo '{"suites": []}' >"$LL/results.json"
+check "lock lane: a report of none: red" not ll_lane
+LOCK_WAITS="^waits for "
+ll_results skipped "waits for the list of passkeys"
+check "lock lane: a journey that waits for what it needs: green" ll_lane
+check "... and the job summary says why it was skipped" grep -q ' 1 skipped; 1: waits for the list of passkeys$' "$LL/sum"
+ll_results skipped "flaky today"
+check "lock lane: a journey skipped for another reason: red" not ll_lane
+ll_results skipped ""
+check "lock lane: a journey skipped for none: red" not ll_lane
+ll_results passed "waits for the list of passkeys" skipped
+check "lock lane: a skipped base test: red, whatever its reason" not ll_lane
+LOCK_WAITS=""
+ll_results skipped "waits for the list of passkeys"
+check "lock lane: with nothing left to wait for, a skipped journey: red" not ll_lane
+LOCK_WAITS="$LL_WAIT"
+# A shard: its own tests alone, of a list that holds them all.
+ll_results
+{
+  echo 'Listing tests:'
+  for n in 1 2 3 4 5; do echo "  [lock] › lock-base.spec.ts:$n:1 › t"; done
+  for ((n = 1; n <= LOCK_TESTS - 5; n++)); do echo "  [lock] › lock-journeys.spec.ts:$n:3 › t"; done
+} >"$LL/list"
+check "lock lane: a shard that ran what it was dealt: green" ll_lane "$LL/list" specs/lock-base.spec.ts specs/lock-journeys.spec.ts
+check "lock lane: a shard that ran more or less than it was dealt: red" not ll_lane "$LL/list" specs/lock-base.spec.ts specs/lock-journeys.spec.ts:1
+sed -i '$d' "$LL/list"
+check "lock lane: a list with a test fewer: red" not ll_lane "$LL/list" specs/lock-base.spec.ts specs/lock-journeys.spec.ts
+check "lock lane: its script asks at the end, whatever the phases were" bash -c '
+  t="$(sed -n "/^for ph in \$PHASES; do\$/,\$p" "$1" | sed "1,/^done\$/d")"
+  grep -qF "lock_lane_ok \"\$OUT/playwright-browsers/results.json\"" <<<"$t"' _ scripts/e2e.sh

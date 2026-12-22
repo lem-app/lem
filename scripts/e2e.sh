@@ -481,6 +481,41 @@ phase() {
   if [ "$1" = playwright ] && ! lem_retried_record_ok "$copied" "$OUT/playwright-$name" "$OUT/$name.log"; then rc=1; fi
 }
 
+# The lock lane's tests are what shows that a machine refuses a browser, so
+# none may drop out unseen: how many there are, and the reasons for which one
+# may be skipped, a pattern. No reason: none may.
+LOCK_TESTS=23
+LOCK_WAITS="^waits for "
+# lock_lane_ok RESULTS LIST ARG...: RESULTS is Playwright's JSON report; LIST
+# its --list output, with the ARGs of this shard, or - for a whole lane. Every
+# test ran and passed, or was skipped for a reason above. Says it in one line.
+lock_lane_ok() {
+  local results="$1" list="$2" all want a n passed skipped bad line
+  shift 2
+  if ! n="$(jq -e '[.. | objects | select(has("specs")) | .specs[].tests[]] | length' "$results" 2>/dev/null)"; then
+    echo "e2e: the lock lane ran no browser test: $results does not say what passed" >&2
+    return 1
+  fi
+  all="$n" want="$n"
+  if [ "$list" != - ]; then
+    all="$(grep -c '^  \[lock\] › ' "$list")" || all=0
+    want=0
+    for a in "$@"; do want=$((want + $(grep -cF "[lock] › ${a#specs/}:" "$list" || true))); done
+  fi
+  passed="$(jq '[.. | objects | select(has("specs")) | .specs[].tests[] | select(.results[-1].status == "passed")] | length' "$results")" || return 1
+  skipped="$(jq -r '.. | objects | select(has("specs")) | .specs[] | .file as $f | .tests[] | select(.results[-1].status == "skipped") |
+    "\($f)\t\([.annotations[] | select(.type == "skip") | .description // ""] | join("; "))"' "$results")" || return 1
+  line="lock lane: $passed of $n tests passed, $(grep -c . <<<"$skipped") skipped$(cut -sf2 <<<"$skipped" | sort | uniq -c | sed -E 's/^ *([0-9]+) (.*)$/; \1: \2/' | tr -d '\n')"
+  say "$line"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf -- '- %s\n' "$line" >>"$GITHUB_STEP_SUMMARY"
+  # What the lane stands on waits for nothing.
+  bad="$(awk -F'\t' -v w="$LOCK_WAITS" 'NF && ($1 ~ /lock-base/ || w == "" || $2 !~ w)' <<<"$skipped")"
+  [ -z "$bad" ] || { printf 'e2e: skipped in the lock lane, where it must run: %s\n' "$bad" >&2; return 1; }
+  [ "$all" -ge "$LOCK_TESTS" ] || { echo "e2e: the lock lane has $all tests, fewer than $LOCK_TESTS (LOCK_TESTS)" >&2; return 1; }
+  [ "$n" = "$want" ] && [ "$n" -gt 0 ] || { echo "e2e: $n tests ran in the lock lane, of $want" >&2; return 1; }
+  [ $((passed + $(grep -c . <<<"$skipped"))) = "$n" ] || { echo "e2e: not every test of the lock lane passed" >&2; return 1; }
+}
+
 rc=0
 projects=()
 for p in $PROJECTS; do projects+=(--project="$p"); done
@@ -554,4 +589,10 @@ for ph in $PHASES; do
   esac
   if [ "$ph" = enroll ] && [ "$rc" != 0 ]; then break; fi
 done
+# Whatever the phases were. A person's own choice of tests is not the lane.
+if [ "${E2E_LANE:-}" = lock ] && { [ -z "${PW_ARGS:-}" ] || [ -n "${CI:-}" ]; }; then
+  lock_list=-
+  [ -z "${E2E_SHARD:-}" ] || lock_list="$OUT/list.log"
+  lock_lane_ok "$OUT/playwright-browsers/results.json" "$lock_list" "${pw_shard[@]}" || rc=1
+fi
 exit "$rc"
