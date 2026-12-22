@@ -7,7 +7,9 @@ import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, ProblemError, type Api } from '@/api/client';
 import type { MachineNotice, RelayUsageResponse, SessionListResponse } from '@/api/types';
 import { NO_NOTIFICATIONS } from '@/components/BrowserNotifications';
+import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { noticeText } from '@/components/MachineNotices';
+import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { leavePage } from '@/lib/sharing';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
@@ -95,7 +97,11 @@ function renderWith({
   } as unknown as Lem;
   return render(
     <LemContext.Provider value={lem}>
-      <SettingsPage />
+      <InventoryContext.Provider value={new InventoryStore(lem.api)}>
+        <DialogsProvider>
+          <SettingsPage />
+        </DialogsProvider>
+      </InventoryContext.Provider>
     </LemContext.Provider>,
   );
 }
@@ -103,6 +109,17 @@ function renderWith({
 afterEach(cleanup);
 
 describe('Settings & security', () => {
+  it('Lock: comes first where it is offered, and is not there where it is not', async () => {
+    const headings = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+    renderWith({ lock: fakeLock({ offered: true }) });
+    await screen.findByRole('list', { name: 'Sign-in providers' });
+    expect(headings().slice(0, 2)).toEqual(['Lock', 'Account']);
+    cleanup();
+    renderWith({ lock: fakeLock({ offered: false }) });
+    await screen.findByRole('list', { name: 'Sign-in providers' });
+    expect(headings()[0]).toBe('Account');
+  });
+
   it('Sign-in providers: connects one not yet connected; the last one connected has no Disconnect', async () => {
     renderWith({ sessions: async () => ({ ...LIST, connected: ['google'] }) });
     const list = await screen.findByRole('list', { name: 'Sign-in providers' });

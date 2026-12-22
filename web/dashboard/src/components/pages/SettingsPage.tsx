@@ -2,18 +2,20 @@
 // Copyright (c) 2025 Lem
 
 import { CircleNotchIcon, LinkBreakIcon, ShieldCheckIcon, SignOutIcon } from '@phosphor-icons/react';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState } from 'react';
 import { linkUrl, stepUpUrl } from '@/api/client';
 import type { MachineNotice } from '@/api/types';
 import { useAgentViewOn, useLem, useLoad, useLock } from '@/app-context';
 import { AgentAppearanceSettings } from '@/components/AgentAppearance';
 import { BrowserNotifications } from '@/components/BrowserNotifications';
 import { PageHeader } from '@/components/brand';
+import { LockSection } from '@/components/lock/LockSection';
 import { SignOutOthersDialog } from '@/components/lock/SignOutOthers';
 import { PushNotifications } from '@/components/PushNotifications';
 import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
 import { AppearanceSettings } from '@/components/TerminalAppearance';
 import { MachineChangeList, NOT_YOU, SessionList } from '@/components/SecurityLists';
+import { SettingsSection } from '@/components/pages/SettingsSection';
 import { initials } from '@/components/shell/AccountMenu';
 import { SharingSection } from '@/components/sharing/OwnerSharing';
 import { Button } from '@/components/ui/button';
@@ -21,34 +23,6 @@ import { Alert, Badge, Card, Skeleton } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { leavePage, problemCode } from '@/lib/sharing';
 import { newRendererOn, setNewRenderer } from '@/runtime/renderer-pref';
-
-function Section({
-  title,
-  description,
-  action,
-  children,
-}: {
-  title: string;
-  description?: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  const id = useId();
-  return (
-    <section className="flex flex-col gap-3" aria-labelledby={id}>
-      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <h2 id={id} className="text-base font-semibold tracking-tight">
-            {title}
-          </h2>
-          {description !== undefined && <p className="text-sm text-muted-foreground">{description}</p>}
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 function Loading({ label }: { label: string }) {
   return (
@@ -87,7 +61,9 @@ export function SettingsPage() {
         description="Your account, where it is signed in, and the machines added to it."
       />
 
-      <Section title="Account">
+      <LockSection />
+
+      <SettingsSection title="Account">
         <Card className="flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
           <span
             aria-hidden="true"
@@ -120,17 +96,17 @@ export function SettingsPage() {
             Sign out of this browser
           </Button>
         </Card>
-      </Section>
+      </SettingsSection>
 
-      <Section title="Sign-in providers">
+      <SettingsSection title="Sign-in providers">
         {list.state === 'loading' && <Loading label="Loading sign-in providers" />}
         {list.state === 'error' && <Alert variant="destructive">{list.message}</Alert>}
         {list.state === 'ok' && (
           <SignInProviders connected={list.value.connected ?? []} onChanged={reloadList} />
         )}
-      </Section>
+      </SettingsSection>
 
-      <Section
+      <SettingsSection
         title="Sign-ins"
         description="Every browser signed in to your Lem account."
         action={
@@ -181,45 +157,45 @@ export function SettingsPage() {
             <SessionList sessions={list.value.sessions} label="Sessions" />
           </Card>
         )}
-      </Section>
+      </SettingsSection>
 
-      <Section title="Terminal">
+      <SettingsSection title="Terminal">
         <Card className="p-5">
           <AppearanceSettings />
         </Card>
-      </Section>
+      </SettingsSection>
 
       {/* Every notification comes from the Agent view; without it the switches could do nothing. */}
       {agentView && (
-        <Section title="Notifications" description="When a terminal needs you or finishes.">
+        <SettingsSection title="Notifications" description="When a terminal needs you or finishes.">
           <Card className="p-5">
             <div className="flex flex-col gap-4">
               <BrowserNotifications absent />
               <PushNotifications />
             </div>
           </Card>
-        </Section>
+        </SettingsSection>
       )}
 
       {agentView && (
-        <Section title="Agent view">
+        <SettingsSection title="Agent view">
           <Card className="p-5">
             <AgentAppearanceSettings />
           </Card>
-        </Section>
+        </SettingsSection>
       )}
 
       {cfg.staging && (
-        <Section title="This device">
+        <SettingsSection title="This device">
           <Card className="p-5">
             <NewRenderer />
           </Card>
-        </Section>
+        </SettingsSection>
       )}
 
       <SharingSection />
 
-      <Section title="Machine changes" description="Machines added or re-keyed in the last 90 days.">
+      <SettingsSection title="Machine changes" description="Machines added or re-keyed in the last 90 days.">
         {list.state === 'loading' && <Loading label="Loading machine changes" />}
         {list.state === 'error' && (
           <p className="text-sm text-muted-foreground">Not shown: the list could not be read.</p>
@@ -230,17 +206,17 @@ export function SettingsPage() {
             more={list.value.machine_changes_more === true}
           />
         )}
-      </Section>
+      </SettingsSection>
 
       {relay !== null && (
-        <Section
+        <SettingsSection
           title="Relay usage"
           description="Traffic relayed when a direct connection is not possible. What is shared with you has its own allowance."
         >
           <Card className="p-5">
             <RelayUsage usage={relay} />
           </Card>
-        </Section>
+        </SettingsSection>
       )}
     </div>
   );
