@@ -226,6 +226,21 @@ func (c *Config) RedirectURI(slug string) string {
 	return c.PublicOrigin + "/auth/callback/" + slug
 }
 
+// GoogleIssuer is Google's OpenID Connect issuer.
+const GoogleIssuer = "https://accounts.google.com"
+
+// Mark names the platform mark the sign-in button may show: only for the platform's own issuer,
+// never by a slug or display name an operator chose.
+func (i Issuer) Mark() string {
+	switch {
+	case i.Kind == KindGitHub && i.URL == GitHubIssuer:
+		return "github"
+	case i.Kind != KindGitHub && i.URL == GoogleIssuer:
+		return "google"
+	}
+	return ""
+}
+
 func (c *Config) Issuer(slug string) (Issuer, bool) {
 	for _, iss := range c.Issuers {
 		if iss.Slug == slug {
