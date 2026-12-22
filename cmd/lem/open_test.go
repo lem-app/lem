@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,5 +118,66 @@ func TestStandInGivesWay(t *testing.T) {
 	runAs("xdg-open", []string{"https://a.example/", "x"})
 	if want := []string{real, "xdg-open", "https://a.example/", "x"}; !slices.Equal(ran, want) || asked() != nil {
 		t.Fatalf("ran %q", ran)
+	}
+}
+
+// What a holder's shells inherit is its own environment, once the command has set it up.
+func TestHolderCommandGivesItsShellsABrowser(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("the holder's log takes the process's output on macOS")
+	}
+	root := t.TempDir()
+	for name, c := range map[string]struct {
+		home   string
+		absent bool
+		user   *string
+		want   string // "" for unset
+	}{
+		"Lem's opener":              {home: "/u", want: "/u/.local/lib/lem/lem-open"},
+		"the user's own":            {home: "/u", user: ptr("firefox"), want: "firefox"},
+		"the user's, set to none":   {home: "/u", user: ptr(""), want: "set to nothing"},
+		"a home with a space in it": {home: "/a b"},
+		"a home with a colon in it": {home: "/a:b"},
+		"no opener placed":          {home: "/none", absent: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stateHome(t)
+			home := filepath.Join(root, c.home)
+			t.Setenv("HOME", home)
+			path := filepath.Join(home, ".local/lib/lem/lem-open")
+			if !c.absent {
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, nil, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("BROWSER", "")
+			if c.user == nil {
+				_ = os.Unsetenv("BROWSER")
+			} else {
+				t.Setenv("BROWSER", *c.user)
+			}
+			dir := filepath.Join(t.TempDir(), "run")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			// It ends at once, on a directory it refuses, and has by then set up its environment.
+			if code, _, _ := lem(t, holderCommand, filepath.Join(dir, "holder.sock")); code != 1 {
+				t.Fatalf("exit %d", code)
+			}
+			want := c.want
+			if strings.HasPrefix(want, "/") {
+				want = path
+			}
+			got, set := os.LookupEnv("BROWSER")
+			if set && got == "" {
+				got = "set to nothing"
+			}
+			if got != want {
+				t.Errorf("BROWSER is %q, not %q", got, want)
+			}
+		})
 	}
 }
