@@ -21,7 +21,7 @@ import {
 } from '@/runtime/pane-mode';
 import { frameAway, type Tab, type Tiles, type Workspaces } from '@/runtime/workspace';
 import type { PaneActions } from '../PaneHeader';
-import { takeKeys } from './drag';
+import { focusPicker, takeKeys } from './drag';
 
 export type Origin = { pane: string } | { el: HTMLElement | null };
 
@@ -100,9 +100,7 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
       const e = latest.current;
       if (!e.visible || e.full) return;
       if ('empty' in to) {
-        document
-          .querySelector<HTMLElement>('[data-testid="empty-pane"] input')
-          ?.focus({ preventScroll: true });
+        focusPicker();
         return;
       }
       if ('pane' in to) {

@@ -5,7 +5,8 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res, phoneMore, splitPane, choosePane } from '../lib/rt.ts';
+import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res, phoneMore, splitPane, choosePane, paneItem, setGlobalHooks } from '../lib/rt.ts';
+import { STORY, agent, terminal } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -168,6 +169,56 @@ for (const width of [1280, 1152]) {
     await shot(page, `flip-${width}`);
   });
 }
+
+test("the bar's controls, by where the pointer is", async ({ page }) => {
+  await setGlobalHooks(['own-tab', 'lem-shell']);
+  await agent.on();
+  try {
+    await agent.session();
+    await agent.say(...STORY);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await terminal(page);
+    const bar = async (name: string) => {
+      await page.waitForTimeout(500); // wait-ok: screenshots only
+      await page.screenshot({ path: `${OUT}/bar-${name}.png` });
+    };
+    const over = async (r: Res) => {
+      const b = await boxOf(page, page.getByTestId(`slot-${r.id}`));
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height * 0.8);
+    };
+    await over(RES.termA);
+    await bar('1');
+    await split(page, RES.termA, 'Split right', RES.a1);
+    await over(RES.a1);
+    await bar('2-elsewhere');
+    await over(RES.termA);
+    await bar('2-over');
+    await head(page, RES.termA).getByRole('button', { name: 'New pane' }).click();
+    await bar('new-pane');
+    await open(page, RES.termB);
+    await split(page, RES.a1, 'Split down', RES.a2);
+    await paneItem(page, RES.termA, 'Rename…');
+    const rename = page.getByRole('dialog', { name: 'Rename terminal' });
+    await rename.getByRole('textbox', { name: 'Name' }).fill('Fix the flaky login test');
+    await rename.getByRole('button', { name: 'Save' }).click();
+    await expect(rename).toBeHidden();
+    await head(page, RES.a2).getByTestId('pane-name').click();
+    for (const style of ['Comfortable', 'Compact']) {
+      await view(page, style);
+      await over(RES.a2);
+      await bar(`4-${style.toLowerCase()}-elsewhere`);
+      await over(RES.termA);
+      await bar(`4-${style.toLowerCase()}-over`);
+    }
+    await head(page, RES.termA).getByRole('button', { name: 'New pane' }).click();
+    await open(page, RES.a3);
+    await over(RES.a3);
+    await bar('narrowest');
+  } finally {
+    await agent.off();
+    await setGlobalHooks([]);
+  }
+});
 
 test('offline panes beside the active one, and the sidebar on Home', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

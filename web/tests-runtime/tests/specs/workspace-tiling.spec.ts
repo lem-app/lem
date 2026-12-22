@@ -435,6 +435,113 @@ test.describe('frames and sizes', () => {
   });
 });
 
+test.describe('the controls of a pane the user is not in', () => {
+  const CONTROLS = ['New pane', 'Zoom', 'Close pane'];
+  const control = (page: Page, r: Res, name: string) => head(page, r).getByRole('button', { name });
+  const centre = async (page: Page, l: ReturnType<typeof control>) => {
+    const b = await boxOf(page, l);
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  // Each control drawn, and each that the browser would give a press to.
+  const state = async (page: Page, r: Res) => {
+    const drawn: string[] = [];
+    const pressed: string[] = [];
+    for (const name of CONTROLS) {
+      const s = await control(page, r, name).evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+        return { drawn: el.checkVisibility({ opacityProperty: true }), pressed: hit !== null && el.contains(hit) };
+      });
+      if (s.drawn) drawn.push(name);
+      if (s.pressed) pressed.push(name);
+    }
+    return { drawn, pressed };
+  };
+  // Playwright gives a move over another site's frame to that frame alone. A real pointer's entry
+  // and exit are told to the page too, so here it goes in and out by the pane's header.
+  const toHead = async (page: Page, r: Res) => {
+    const b = await boxOf(page, head(page, r));
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const all = { drawn: CONTROLS, pressed: CONTROLS };
+  const none = { drawn: [], pressed: [] };
+
+  test('out of sight and reach at rest; there, in the same place, with the pointer anywhere over the pane', async ({ page }) => {
+    await setup(page);
+    const t = await boxOf(page, slot(page, RES.termA));
+    await toHead(page, RES.a1);
+    expect(await state(page, RES.termA), 'at rest').toEqual(none);
+    expect(await state(page, RES.a1), 'the pane the user is in').toEqual(all);
+    const name = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
+
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height - 40);
+    await expect.poll(() => state(page, RES.termA), { message: 'over the body' }).toEqual(all);
+    expect(await boxOf(page, head(page, RES.termA).getByTestId('pane-name')), 'the name moved').toEqual(name);
+    await page.waitForTimeout(500); // wait-ok: that they stay has no event
+    expect(await state(page, RES.termA), 'at rest over the body').toEqual(all);
+
+    await toHead(page, RES.a1);
+    await expect.poll(() => state(page, RES.termA), { message: 'the pointer left' }).toEqual(none);
+
+    await control(page, RES.termA, 'Close pane').focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(control(page, RES.termA, 'Zoom')).toBeFocused();
+    expect(await state(page, RES.termA), 'the keyboard on one').toEqual(all);
+    await head(page, RES.a1).getByTestId('pane-name').focus();
+    expect(await state(page, RES.termA)).toEqual(none);
+
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height - 40);
+    await control(page, RES.termA, 'Close pane').click();
+    await expect(slot(page, RES.termA)).toHaveCount(0);
+  });
+
+  test('New pane opens an empty one along the longer side, its field with the keys; pressed again it leads there', async ({ page }) => {
+    await setup(page);
+    const t = await boxOf(page, slot(page, RES.termA));
+    expect(t.height).toBeGreaterThan(t.width);
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2);
+    await control(page, RES.termA, 'New pane').click();
+    const empty = workspace(page).getByTestId('empty-pane');
+    const field = empty.getByRole('textbox', { name: 'Open a terminal or app here' });
+    await expect(field).toBeFocused();
+    const e = await boxOf(page, empty);
+    expect(e.x).toBe(t.x);
+    expect(e.y).toBeGreaterThan(t.y);
+    await page.keyboard.type(RES.a2.label);
+    await expect(field).toHaveValue(RES.a2.label);
+    await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+    await choosePane(page, RES.a1);
+    await expect(field).not.toBeFocused();
+    await control(page, RES.a1, 'New pane').click();
+    await expect(field).toBeFocused();
+    await expect(empty).toHaveCount(1);
+    await expect(workspace(page).getByTestId('pane-head')).toHaveCount(3);
+  });
+
+  test.describe('on a touch screen', () => {
+    test.use({ hasTouch: true });
+
+    test('a tap where they are at rest makes the pane the one, and presses none of them', async ({ page }) => {
+      await setup(page);
+      for (const name of CONTROLS) {
+        await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+        await choosePane(page, RES.a1);
+        await toHead(page, RES.a1);
+        const at = await centre(page, control(page, RES.termA, name));
+        expect(await state(page, RES.termA)).toEqual(none);
+        await page.touchscreen.tap(at.x, at.y);
+        await expect(head(page, RES.termA)).toHaveAttribute('data-on', 'true');
+        await page.waitForTimeout(400); // wait-ok: that nothing happens has no event
+        await expect(workspace(page).getByTestId('pane-head'), `the tap pressed ${name}`).toHaveCount(2);
+        expect(await state(page, RES.termA)).toEqual(all);
+      }
+      const close = await centre(page, control(page, RES.termA, 'Close pane'));
+      await page.touchscreen.tap(close.x, close.y);
+      await expect(slot(page, RES.termA)).toHaveCount(0);
+    });
+  });
+});
+
 test.describe('the fit rule, the drops, the keyboard', () => {
   test('a workspace that cannot give each pane 280 × 160 shows one pane, its tree kept', async ({ page }) => {
     await setup(page);
