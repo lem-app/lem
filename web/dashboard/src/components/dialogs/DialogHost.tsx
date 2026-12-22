@@ -13,6 +13,8 @@ import { ResourceDialog } from './ResourceDialog';
 import { SearchDialog } from './SearchDialog';
 import { TerminalDetailsDialog } from './TerminalDetails';
 import { TerminalDialog } from './TerminalDialog';
+import { TurnOffDialog } from '@/components/lock/TurnOff';
+import { TurnOnDialog } from '@/components/lock/TurnOn';
 import { AppearancePanel } from '@/components/TerminalAppearance';
 import { InvitationDialog } from '@/components/sharing/Invitation';
 import { ReportDialog } from '@/components/sharing/ReportDialog';
@@ -44,6 +46,10 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
       return <SearchDialog request={request} close={close} />;
     case 'activity':
       return <ActivityDialog request={request} close={close} />;
+    case 'lock-on':
+      return <TurnOnDialog request={request} close={close} />;
+    case 'lock-off':
+      return <TurnOffDialog request={request} close={close} />;
     case 'share':
       return <ShareDialog request={request} close={close} />;
     case 'report':
