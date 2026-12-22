@@ -29,7 +29,7 @@ done
 for p in internal/control/web/frame.js internal/cp/serve/csp.go web/dashboard/src/runtime/guard.ts; do
   check "queue: frame isolation ($p) runs everything" q_all "$p"
 done
-for p in internal/engine/host/control.go cmd/lem/main.go internal/units/lem-engine.service go.mod; do
+for p in internal/engine/host/control.go cmd/lem/main.go internal/agentsetup/link.go internal/agentplugin/opencode/tui.js internal/units/lem-engine.service go.mod; do
   check "queue: the engine ($p) runs everything" q_all "$p"
 done
 for p in internal/cp/auth/oidc.go internal/cp/token/token.go; do
