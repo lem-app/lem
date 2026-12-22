@@ -31,6 +31,8 @@ cd "$REPO_ROOT"
 lem_args none "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 set -a
 # shellcheck source=../deploy/pins.env
 . "$REPO_ROOT/deploy/pins.env"
@@ -126,6 +128,7 @@ start_reaper() {
 }
 trap cleanup EXIT
 trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
+lem_cores_take bundle
 # Kept, it belongs to no run: the next harness would sweep it once this ends.
 if [ -n "${BUNDLE_KEEP:-}" ]; then export LEM_OWNER=kept; else start_reaper; fi
 

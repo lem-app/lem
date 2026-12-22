@@ -36,6 +36,8 @@ cd "$REPO_ROOT"
 lem_args passed "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 
 export RT_TAG="${RT_TAG:-local-$LEM_CHECKOUT_ID}"
 PROJECT="${RT_COMPOSE_PROJECT:-lem-rt-$LEM_CHECKOUT_ID-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}"
@@ -178,13 +180,22 @@ topology() { # TOPOLOGY PLAYWRIGHT-ARGS...
   shift
   # A command in the foreground, such as `up`, is finished first.
   trap 'exit 143' TERM
-  lem_host_enter || return 1
+  # No more of them at once than may start at once on this machine: the rest
+  # would sit on cores in line for the network.
+  if [ "${GITHUB_ACTIONS:-}" != true ]; then
+    exec 9>"$STATE/start.$((i % LEM_HOST_STARTS))"
+    flock 9
+  fi
+  lem_cores_take topology || return 1
   # One that did not start fails the run: no more are started.
+  [ ! -e "$STATE/failed" ] || return 1
+  lem_host_enter || return 1
   [ ! -e "$STATE/failed" ] || return 1
   [ "$i" = 1 ] || pick_net "$i" || return 1
   check_images "$i" up || return 1
   rt "$i" up --detach --quiet-pull dns fakecp fakehost || { echo "runtime-e2e: topology $i did not start" >&2; return 1; }
   lem_host_leave
+  exec 9>&-
   check_containment "$i" || return 1
   check_images "$i" "the suite" || return 1
   # Dealt by seconds (lib/deal.mjs), but where one runner takes everything.
@@ -205,6 +216,7 @@ topology() { # TOPOLOGY PLAYWRIGHT-ARGS...
   fi
   docker wait "$(runner_of "$i")" >"$STATE/$i.code" &
   wait "$!" || return 1
+  lem_cores_give
   wait
   collect "$i" "$(cat "$STATE/$i.code")"
 }

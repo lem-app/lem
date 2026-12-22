@@ -121,6 +121,17 @@ check "harness parts: a name nothing set makes the run red" \
   hp_red "a name none that it needs has set" HP_EDIT='1i /work/repo/scripts/test/harness/16-ci-reuse.sh: line 9: X: unbound variable'
 check "harness parts: over its budget the run is red" hp_red "over its budget of 1 s" HP_SLEEP=2 LEM_HARNESS_BUDGET=1
 check "harness parts: ... and with none it is not" hp_green HP_SLEEP=2 LEM_HARNESS_BUDGET=
+hp_small() { # fewer cores than all parts ask for: each part's go to the next
+  fake_reset; : >"$HP/runs"
+  rm -rf "$HP/dir" && mkdir -m 700 "$HP/dir"
+  env -u LEM_BUILDER -u LEM_HARNESS_BUDGET -u GITHUB_ACTIONS LEM_MACHINE_DIR="$HP/dir" PATH="$HP/small:$HP/bin:$PATH" \
+    /usr/bin/timeout -s KILL 60 bash scripts/harness-test.sh >"$HP/out" 2>&1 || { cat "$HP/out" >&2; return 1; }
+  [ "$(grep -c -- '--part [1-4]/4$' "$HP/runs")" = 4 ] && ! compgen -G "$HP/dir/part.*" >/dev/null
+}
+mkdir -p "$HP/small"
+printf '#!/bin/sh\necho 4\n' >"$HP/small/nproc"
+chmod +x "$HP/small/nproc"
+check "harness parts: they all get through on a machine of four cores" hp_small
 hp_named() { # the script with a section's name: that run's own end
   fake_reset; echo 'Driver: docker' >"$FAKE/driver"; : >"$HP/runs"
   env -u LEM_BUILDER GITHUB_ACTIONS=true HP_RED="$1" PATH="$HP/bin:$PATH" bash scripts/harness-test.sh 12- >/dev/null 2>&1

@@ -23,6 +23,8 @@ for p in "$@"; do
 done
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 
 IMAGE="lem-harness-test:local-$LEM_CHECKOUT_ID"
 IIDFILE="$(mktemp)"
@@ -40,6 +42,7 @@ run() { # container name, then harness-test.sh's arguments
     --label "$LEM_LABEL=harness-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$IMAGE_ID" bash scripts/test/harness-test.sh "${@:2}"
 }
 if [ $# -gt 0 ]; then
+  lem_cores_take harness-test
   run "$NAME" "$@"
   exit
 fi
@@ -67,7 +70,16 @@ trap finish EXIT
 trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 pids=() rc=0 began=$SECONDS
 for ((i = 1; i <= PARTS; i++)); do
-  run "$NAME-$i" --part "$i/$PARTS" >"$LOGS/$i" 2>&1 &
+  # Here and not in the part's own process, which would outlive a run stopped
+  # while it waits and then start.
+  lem_cores_take harness-test
+  {
+    part=0
+    run "$NAME-$i" --part "$i/$PARTS" >"$LOGS/$i" 2>&1 || part=$?
+    # The next part may be waiting for these.
+    lem_cores_give
+    exit "$part"
+  } &
   pids+=("$!")
 done
 for ((i = 1; i <= PARTS; i++)); do
