@@ -179,10 +179,30 @@ func TestALockedMachineLeavesTheShareAccepted(t *testing.T) {
 	}
 	if r := confirm(func(*wire.OperationRequestMsg) *wire.OperationResult {
 		return &wire.OperationResult{State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found"}, Reason: "principal", Lock: "pass_required"}
-	}); r.Status != http.StatusConflict {
+	}); r.Status != http.StatusConflict || r.Error() != "machine_locked" {
 		t.Fatalf("with Lock on: %d %s", r.Status, r.Body)
+	}
+	// The owner's browser proves the share, and the machine lists it before the second confirm.
+	it := item(sv)
+	it.Grantee = wire.ShareGrantee{Kind: "user", Sub: w.bobID}
+	it.NotAfter = time.Now().Add(time.Hour).UnixMilli()
+	w.snap(it)
+	if g, _ := revocations(w.ctl, 500*time.Millisecond); len(g) != 0 {
+		t.Fatalf("a share just proven was revoked: %v", g)
 	}
 	if r := confirm(func(req *wire.OperationRequestMsg) *wire.OperationResult { return succeeded(grantDoc(t, req)) }); r.Status != http.StatusOK {
 		t.Fatalf("given after: %d %s", r.Status, r.Body)
+	}
+}
+
+// Where an app's page could use a passkey made for the dashboard, there is no Lock.
+func TestNoLockWhereFramesAreBelowTheDashboard(t *testing.T) {
+	parallel(t)
+	w := setup(t, func(s *cptest.Setup) { s.Config.OriginSuffix = "u.app.lem.test" })
+	if r := w.b.Do(http.MethodPost, "/v1/locks", lockBody(t, w.m.ID, "l-1", 0)); r.Status != http.StatusNotFound || r.Error() != "not_found" {
+		t.Errorf("%d %s", r.Status, r.Body)
+	}
+	if me := cptest.Body[wire.MeResponse](t, w.b.Do(http.MethodGet, "/v1/me", nil), "me.response"); me.Lock {
+		t.Error("the dashboard is told it may use Lock")
 	}
 }

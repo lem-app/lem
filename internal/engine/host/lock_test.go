@@ -114,7 +114,7 @@ func (r *lockRig) op(key, kind, args string) lockOp {
 	r.t.Helper()
 	end := uint64(r.now().Add(time.Minute).UnixMilli())
 	target := fmt.Sprintf(`{"kind":"machine","id":"%s"}`, testMachine)
-	if kind == "terminal.stop" {
+	if kind == "terminal.stop" || kind == "share.grant" {
 		target = `{"kind":"terminal","id":"` + trmA + `"}`
 	}
 	doc := fmt.Sprintf(`{"key":"%s","not_after":%d,"kind":"%s","target":%s,"args":%s}`, key, end, kind, target, args)
@@ -533,4 +533,133 @@ func TestLockBelowItsVersion(t *testing.T) {
 	r.cp.mu.Unlock()
 	r.restart()
 	r.refused("a permit alone", browserOpts{}, "")
+}
+
+// The control plane's own share.grant for the share in the tests, which holds nothing of the owner's.
+func (r *lockRig) clearGrant(role, sub string) *wire.OperationResult {
+	r.t.Helper()
+	doc := fmt.Sprintf(`{"key":"key-c","not_after":%d,"kind":"share.grant","target":{"kind":"terminal","id":"%s"},"args":%s}`,
+		r.now().Add(time.Minute).UnixMilli(), trmA, r.grantArgs(role, sub))
+	m := &wire.OperationRequestMsg{Envelope: env(), Request: protocol.EncodeBase64URL([]byte(doc)), Permit: r.cp.opPermit(r.t, []byte(doc), "key-c",
+		func(c *protocol.OperationClaims) { c.Action, c.Resource = protocol.ActShareGrant, trmA })}
+	r.sendOp(m)
+	return r.result(m.ID)
+}
+
+func (r *lockRig) grantArgs(role, sub string) string {
+	return fmt.Sprintf(`{"grant_id":"%s","grantee":{"kind":"user","sub":"%s"},"role":"%s","not_after":%d}`, shareID, sub, role, r.now().Add(time.Hour).UnixMilli())
+}
+
+// A share the owner proves lets its guest in until the owner's passkeys or passes are cut back, and
+// then the owner is told which to prove again.
+func TestProvenShares(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{cp: sharingCP})
+	r.barrier()
+	const role = "terminal.viewer"
+	guest := browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)}
+	// With Lock off a browser gives no share by itself: the control plane asks for a fresh sign-in first.
+	o := r.op("key-off", "share.grant", r.grantArgs(role, guestSub))
+	m, res := r.operate(o, "AA")
+	if reply := r.opened(m, res); reply.State != "failed" || r.ran() != 0 {
+		t.Fatalf("a browser's share.grant with Lock off: %+v", reply)
+	}
+
+	r.turnOn()
+	// The fake keeps no share of its own: this is what the grant that follows would make.
+	r.share(protocol.RoleTerminalViewer, time.Hour)
+	r.res.mu.Lock()
+	r.res.grants = []wire.ShareItem{{ID: shareID}}
+	r.res.mu.Unlock()
+	r.refused("a guest on a share nobody proved", guest, "")
+	if rep := r.ask(1, nil); !slices.Equal(rep.SharesEnded, []string{shareID}) {
+		t.Errorf("not named to the owner: %+v", rep)
+	}
+	if res := r.clearGrant(role, guestSub); !r.refusedClear(res) || res.Lock != "pass_required" {
+		t.Errorf("the control plane's own for it: %+v", res)
+	}
+	prove := func(key string) {
+		t.Helper()
+		o := r.op(key, "share.grant", r.grantArgs(role, guestSub))
+		if _, res := r.operate(o, "AA"); !r.refusedClear(res) {
+			t.Fatalf("a share.grant with no proof: %+v", res)
+		}
+		m, res := r.operate(o, r.opProof(r.browser, o))
+		if reply := r.opened(m, res); reply.State != "succeeded" {
+			t.Fatalf("a proven share.grant: %+v", reply)
+		}
+	}
+	prove("key-1")
+	g := r.establish(guest)
+	if rep := r.ask(1, nil); len(rep.SharesEnded) != 0 {
+		t.Errorf("a proven share is named as ended: %+v", rep)
+	}
+
+	// The control plane records it: the very same share is there already, and nothing else is given.
+	ran := r.ran()
+	if res := r.clearGrant(role, guestSub); res.State != "succeeded" || res.Key != "key-c" {
+		t.Errorf("the control plane's own for a proven share: %+v", res)
+	}
+	for _, bad := range [][2]string{{"terminal.typist", guestSub}, {role, "u_mallory"}} {
+		if res := r.clearGrant(bad[0], bad[1]); !r.refusedClear(res) || res.Lock != "pass_required" {
+			t.Errorf("for %v: %+v", bad, res)
+		}
+	}
+	if r.ran() != ran {
+		t.Error("the control plane's own share.grant ran")
+	}
+
+	r.change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.barrier()
+	if got := r.sent(g.cid); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "closed:") }) {
+		t.Errorf("a passkey added ended a guest's session: %v", got)
+	}
+	r.change(r.passkey, locktest.Remove(1))
+	r.closedFor(g, "")
+	r.refused("a guest after a removal", guest, "")
+	if rep := r.ask(1, nil); !slices.Equal(rep.SharesEnded, []string{shareID}) {
+		t.Errorf("after a removal: %+v", rep)
+	}
+	prove("key-2")
+	r.establish(guest)
+	r.restart()
+	r.establish(guest)
+}
+
+// A tab on a resource's own origin, on the pass of the browser that opened it.
+func TestLockedMachineTakesATab(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.turnOn()
+	id := lock.MachineIdentity{Machine: r.machine(), Key: r.key.Public()}
+	shows := func(tab *locktest.Tab) func(*browser, string) string {
+		return func(b *browser, offer string) string {
+			host, _ := protocol.ParseSDPFingerprint(offer)
+			return r.shown(tab.Connection(lock.ConnectionProof{ConnectionID: b.cid, PermitHash: sha256.Sum256([]byte(b.permit)),
+				HostFingerprint: host, BrowserFingerprint: b.fp}))
+		}
+	}
+	tab := r.establish(browserOpts{res: trmA, lock: shows(r.lock.Delegate(r.browser, id, trmA, string(protocol.ActTerminalAttach)))})
+	r.refused("a tab of another terminal", browserOpts{lock: shows(r.lock.Delegate(r.browser, id, trmB, string(protocol.ActTerminalAttach)))}, "pass_required")
+	r.change(r.passkey, locktest.RaiseEpoch)
+	r.closedFor(tab, "pass_required")
+}
+
+// A machine added while Lock is on, started for the first time.
+func TestAJoiningMachineWaitsForItsLock(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	l := locktest.New(r.cp.owner.Subject, r.passkey, r.browser, r.now(), time.Hour, r.other)
+	if err := gate.Join(r.dir, l.ID, l.Head()); err != nil {
+		t.Fatal(err)
+	}
+	r.lock = l
+	r.restart()
+	r.refused("a permit alone", browserOpts{}, "")
+	r.refused("a good pass", browserOpts{lock: r.proves(r.browser, nil)}, "machine_behind")
+	take := l.JoinTake(l.Head())
+	if rep := r.ask(0, &take); rep.State != "on" || rep.Refused != "" {
+		t.Fatalf("the chain: %+v", rep)
+	}
+	r.enter(r.browser)
 }

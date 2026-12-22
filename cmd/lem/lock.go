@@ -46,6 +46,8 @@ func runLockStatus(stdout, stderr io.Writer) int {
 	case broken != nil:
 		sayTo(stdout, "lock: cannot be read, so nobody is let in to this machine\n  %s: %v\n  To take Lock off this machine, run: lem unlock\n", gate.File, broken)
 		code = 1
+	case st.Joining:
+		sayTo(stdout, "lock: on, and nobody is let in until a browser of yours with a passkey opens this machine once\n  To take Lock off this machine, run: lem unlock\n")
 	case st.Trust == nil:
 		sayTo(stdout, "lock: off\n")
 	default:

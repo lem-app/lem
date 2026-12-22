@@ -48,10 +48,16 @@ func CodeOf(err error) Code {
 // signed pass.
 const shownPass = 1
 
+// A tab shows what the browser with the pass signed for it instead, and no head: it holds no lock,
+// and what it may do is judged against the state as it is.
+const shownTab = 2
+
 type shown struct {
 	head [32]byte
 	sig  []byte
 	pass lock.Signed
+	// A tab's, instead of the head and the pass.
+	delegation []byte
 }
 
 const sigLen = 64
@@ -66,6 +72,9 @@ func (g *Gate) open(sealed string) (shown, error) {
 	if err != nil {
 		return shown{}, refuse(AskAgain, "what was shown is not sealed to this machine's present key")
 	}
+	if len(b) > 1+sigLen && b[0] == shownTab {
+		return shown{sig: b[1 : 1+sigLen], delegation: b[1+sigLen:]}, nil
+	}
 	if len(b) < 1+32+sigLen || b[0] != shownPass {
 		return shown{}, refuse(PassRequired, "what was shown is no pass this machine reads")
 	}
@@ -74,6 +83,33 @@ func (g *Gate) open(sealed string) (shown, error) {
 		return shown{}, refuse(PassRequired, "the pass shown: "+err.Error())
 	}
 	return shown{head: [32]byte(b[1:33]), sig: b[33 : 33+sigLen], pass: pass}, nil
+}
+
+// A guest is told nothing of Lock, so it has no code.
+var errShare error = &Refusal{Detail: "a share its owner has not proven under the lock in force"}
+
+func (g *Gate) openTab(sealed string) (shown, bool) {
+	if g.shut() != nil {
+		return shown{}, false
+	}
+	s, err := g.open(sealed)
+	return s, err == nil && s.delegation != nil
+}
+
+// admitTab lets a tab in to the one resource it was signed for, on the pass above it, which the
+// session then stands and falls with.
+func (g *Gate) admitTab(s shown, p lock.ConnectionProof) (Admission, error) {
+	pass, err := lock.VerifyTabProof(g.built.state, s.delegation, lock.TabProof{Machine: g.identity(), ConnectionID: p.ConnectionID,
+		PermitHash: p.PermitHash, Resource: p.Resource, Action: p.Action, HostFingerprint: p.HostFingerprint,
+		BrowserFingerprint: p.BrowserFingerprint}, s.sig, g.cfg.Now())
+	if err != nil {
+		return Admission{}, refusalOf(err)
+	}
+	return Admission{pass: &pass, epoch: g.epoch}, nil
+}
+
+func (g *Gate) identity() lock.MachineIdentity {
+	return lock.MachineIdentity{Machine: g.cfg.Machine, Key: g.cfg.Key}
 }
 
 func refusalOf(err error) error {

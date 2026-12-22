@@ -108,6 +108,13 @@ func TestLockStatus(t *testing.T) {
 		!strings.Contains(out, "turned on:      "+st.Since.Format("2006-01-02 15:04 MST")+" by this machine's clock, with passkey "+st.By+"\n") || !strings.Contains(out, "lem unlock") {
 		t.Errorf("on: exit %d\n%s", code, out)
 	}
+	d = lockHome(t, false)
+	if err := gate.Join(d, [32]byte{1}, [32]byte{2}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on, and nobody is let in") || !strings.Contains(out, "lem unlock") {
+		t.Errorf("waiting for its lock: exit %d\n%s", code, out)
+	}
 	if err := d.WriteFile(gate.File, []byte("{")); err != nil {
 		t.Fatal(err)
 	}

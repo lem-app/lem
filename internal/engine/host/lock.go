@@ -4,6 +4,7 @@
 package host
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -20,8 +21,8 @@ import (
 // what is here fills in what is being asked, from this machine's own values, and carries out what
 // was decided.
 
-func openGate(d *devstate.Dir, e *devstate.Enrollment, wall func() time.Time) (*gate.Gate, error) {
-	return gate.Open(gate.Config{Dir: d, Account: e.Owner.Sub, Now: wall,
+func openGate(d *devstate.Dir, e *devstate.Enrollment, wall func() time.Time, key [32]byte) (*gate.Gate, error) {
+	return gate.Open(gate.Config{Dir: d, Key: key, Account: e.Owner.Sub, Now: wall,
 		Machine: lock.Machine{CPOrigin: e.CPOrigin, MachineID: e.MachineID, KeyVersion: e.KeyVersion}})
 }
 
@@ -36,10 +37,10 @@ const lockRecheck = time.Minute
 // judge asks the gate about the browser that answered. Its certificate is the permit's by now, and
 // the handshake cannot complete with another.
 func (hc *hostConn) judge(shown string) error {
-	fp, scope, guest := hc.lease.Asked()
+	fp, scope, share := hc.lease.Asked()
 	b := hc.lease.HostProof()
 	adm, err := hc.a.gate.Connection(lock.ConnectionProof{ConnectionID: b.CID, PermitHash: b.PermitHash,
-		Resource: scope.Resource.ID, Action: string(scope.Actions[0]), HostFingerprint: b.HostFingerprint, BrowserFingerprint: fp}, guest, shown)
+		Resource: scope.Resource.ID, Action: string(scope.Actions[0]), HostFingerprint: b.HostFingerprint, BrowserFingerprint: fp}, share, shown)
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
 	hc.readsLock = shown != ""
@@ -172,6 +173,49 @@ func (a *Engine) startLock(m *wire.OperationRequestMsg, sl protocol.Sealing, raw
 	a.answerSealed(m, sl, raw, wire.OperationReply{Key: doc.Key, State: string(resource.OpSucceeded), Target: &target})
 }
 
+var errShareGiven = errors.New("lock: a share the owner has proven")
+
+// clearGrant judges the control plane's own share.grant while Lock is on. It never adds or changes a
+// share. When the owner's browser has proven the very same one, it is told so, and can record it.
+func (a *Engine) clearGrant(doc protocol.OperationRequest) error {
+	var args wire.ShareGrantArgs
+	if err := json.Unmarshal(doc.Args, &args); err != nil || args.Repin {
+		return protocol.ErrGrantUnproven
+	}
+	sh, ok := a.cfg.Resources.(Sharer)
+	if !ok {
+		return protocol.ErrGrantUnproven
+	}
+	s, ok := sh.Share(args.GrantID)
+	if !ok || s.Subject != args.Grantee.Sub || s.Resource != doc.Target || string(s.Role) != args.Role || !a.gate.ShareGood(s.ID) {
+		return protocol.ErrGrantUnproven
+	}
+	return errShareGiven
+}
+
+// shared has the gate let the guest of a granted share in. One it did not write down lets nobody in,
+// and the browser is told, so that it proves the share again.
+func (a *Engine) shared(op protocol.VerifiedOperation, epoch uint32) error {
+	var args wire.ShareGrantArgs
+	if err := json.Unmarshal(op.Document().Args, &args); err != nil {
+		return err
+	}
+	err := a.gate.Shared(args.GrantID, args.NotAfter, epoch)
+	if err != nil {
+		a.logf("lock: share %s: %v", args.GrantID, err)
+	}
+	return err
+}
+
+func (a *Engine) shareIDs() []string {
+	inv, _ := a.cfg.Resources.Snapshot()
+	ids := make([]string, 0, len(inv.Grants))
+	for _, g := range inv.Grants {
+		ids = append(ids, g.ID)
+	}
+	return ids
+}
+
 // ranBefore puts an operation's key on disk before it runs. A copy of one that ran is answered from
 // the operation log if that has it, and is otherwise refused: how it ended is not known.
 func (a *Engine) ranBefore(op protocol.VerifiedOperation) *resource.Error {
@@ -222,7 +266,7 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 		}
 		a.logf("lock request %s: changes taken: %t %s", m.ID, refused == "", refused)
 	}
-	report, err := a.gate.Report(req.From, refused)
+	report, err := a.gate.Report(req.From, refused, a.shareIDs())
 	if err != nil {
 		refuse(err)
 		return

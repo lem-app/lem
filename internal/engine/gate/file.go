@@ -51,6 +51,25 @@ type content struct {
 	// when the file is next read.
 	SecretEpoch uint32 `json:"secret_epoch"`
 	Chain       *chain `json:"chain,omitempty"`
+	// Set until the chain reaches the state this machine was added with. Until then nobody comes in:
+	// a chain cut short before it could still trust a passkey that was removed.
+	Joining *joining `json:"joining,omitempty"`
+	// The shares good under the lock ID and epoch in force, each until it ends, in milliseconds. A
+	// share that is not here admits nobody, whoever added it and whether Lock is on now or not.
+	Shares map[string]int64 `json:"shares,omitempty"`
+	// What a browser with a pass signed about this machine's key, for browsers that never saw it.
+	Endorsement string `json:"endorsement,omitempty"`
+}
+
+// The lock this machine was added with: its ID and head, from the browser that added it.
+type joining struct {
+	LockID string `json:"lock_id"`
+	Head   string `json:"head"`
+}
+
+// Whether passes are asked for.
+func (c content) on(b built) bool {
+	return c.Joining != nil || c.Chain != nil && b.state.Locked()
 }
 
 // The chain is kept once Lock is off, for the owner's other machines that have yet to hear of it.

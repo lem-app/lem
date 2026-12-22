@@ -264,6 +264,17 @@ machine's lock key:
 | 64    | its signature for this connection or request   |
 | rest  | the signed statement that is or holds its pass |
 
+A tab on a resource's own origin shows, with a connection's answer only:
+
+| Bytes | Field                              |
+| ----- | ---------------------------------- |
+| 1     | kind, 2                            |
+| 64    | the tab's signature                |
+| rest  | what the pass's browser signed for |
+
+It names no head, for it holds no lock: the machine judges it against the state as it is. The session
+ends as one of the browser with the pass does.
+
 A refusal that Lock made has a code in `lock`, only for a browser that sent one. Codes are signed by
 nobody: they are hints of what to do next, and the browser believes only a signed report.
 
@@ -277,8 +288,24 @@ nobody: they are hints of what to do next, and the browser believes only a signe
 | `ask_again`      | sealed to a key from before: asks for the report, then tries again |
 | `unreadable`     | can do nothing: `lem unlock` on the machine                        |
 
-A guest is refused without a code while Lock is on, whatever their share, and so is a `share.grant`
-in the clear.
+### Shares
+
+A share the control plane invented before Lock was on looks like any other, so none is carried over.
+A share belongs to the lock ID and the epoch: turning Lock on, a higher epoch and a removed passkey
+end every one, live sessions included. An added passkey ends none, and turning Lock off neither ends
+one nor brings one back. A guest is refused without a code.
+
+The owner's browser gives a share by a `share.grant` of its own, sealed and proven as every operation
+is. The machine takes it so only while Lock is on. With Lock off a share comes from the control plane,
+which asks for a fresh sign-in first. `shares_ended` in the report names the shares the machine still
+lists and lets nobody in on. The owner looks through them, and proves again each they keep: the same
+`share.grant`, with the share's own ID, grantee, resource, role and end.
+
+The control plane's own `share.grant` changes nothing while Lock is on. It succeeds only when it
+names a share the owner has proven, with the same grantee, resource and role, so that the control
+plane can record it as active. For a new share, then, the browser asks for the confirmation, is told
+`machine_locked`, proves the share to the machine and asks again within two minutes. For a held app
+share it proves a `share.grant` with `repin`, and that is all.
 
 ### The report
 
@@ -293,6 +320,20 @@ A Change counts by the passkey that signed it, so whoever hands one over needs n
 machine has is passed over. `refused` says why none was taken: `fork` when the machine took another
 Change for the same state, `gap` when one before is missing, `refused` when it does not verify, and
 `unreadable`.
+
+A `lock_take` may also hold an endorsement: a browser with a pass signs one when the report has none, or
+one that is soon over. The machine keeps the last it was given that holds, and shows it for as long as it
+does. `refused` is `endorsement` when it did not hold; the Changes beside it were taken all the same.
+
+### A machine added while Lock is on
+
+The browser that adds a machine names the lock's ID and head in its sealed reply, in `enrol.lock`, and
+only if it checked the chain itself. The machine writes both down before it is enrolled. From its
+first moment it lets nobody in, with the code `machine_behind`, until it holds the chain up to that head: a
+control plane that brings a chain cut short could otherwise have it trust a passkey that was
+removed. Its report says `joining`. Any browser of the owner's brings the chain: `first` and
+`genesis` with the first Changes, and the rest in as many parts as they take. An engine from before
+Lock does not read a reply that names a lock, and is not added.
 
 ### The seal
 
@@ -324,7 +365,7 @@ chain, for the owner's other machines.
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the endorsement |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
 
@@ -352,6 +393,8 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - A browser that has never seen a lock cannot tell an old part of its chain from all of it. Shown a
   chain that stops before a passkey was removed, it still believes that passkey. This takes the
   control plane and whoever holds the removed passkey together.
+- An app page served on the dashboard's own host, or below it, could ask for a touch of its own. The
+  control plane offers no Lock where resource frames are served there.
 - Keys a browser pinned before Lock was on came from the control plane. An endorsement passes a
   wrong pin on to other browsers.
 - The old key of a machine that was removed, or given a new key, stays endorsed until the pass above

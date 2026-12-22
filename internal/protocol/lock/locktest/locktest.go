@@ -157,7 +157,7 @@ func Remove(i int) func(*lock.Trust) {
 func Text(s lock.Signed) string { return protocol.EncodeBase64URL(must(s.Encode())) }
 
 func Take(head [32]byte, changes ...lock.Signed) wire.LockTake {
-	t := wire.LockTake{Head: protocol.EncodeBase64URL(head[:])}
+	t := wire.LockTake{Head: protocol.EncodeBase64URL(head[:]), Changes: []string{}}
 	for _, c := range changes {
 		t.Changes = append(t.Changes, Text(c))
 	}
@@ -200,4 +200,47 @@ func (l *Lock) Secret(b *Browser, p lock.SecretProof) []byte {
 
 func (b *Browser) shown(head [32]byte, msg []byte) []byte {
 	return append(append(append([]byte{1}, head[:]...), b.sign(msg)...), must(b.Pass.Encode())...)
+}
+
+// Tab is a tab on a resource's own origin: a key, and what the pass's browser signed for it.
+type Tab struct {
+	b          *Browser
+	delegated  []byte
+	delegation []byte
+}
+
+// The machine's key stands where a proof has the head.
+func (l *Lock) vouch(domain string, b *Browser, m lock.MachineIdentity) []byte {
+	return l.message(domain, b, m.Machine, m.Key)
+}
+
+// Endorse is b's word that the machine has this key.
+func (l *Lock) Endorse(b *Browser, m lock.MachineIdentity) []byte {
+	sig := b.sign(l.vouch(lock.DomainEndorsement, b, m))
+	return lp(lp(append([]byte(lock.DomainEndorsed), 0), string(must(b.Pass.Encode()))), string(sig))
+}
+
+// Delegate lets a tab open one resource under b's pass.
+func (l *Lock) Delegate(b *Browser, m lock.MachineIdentity, resource, action string) *Tab {
+	t := &Tab{b: NewBrowser()}
+	pub := string(must(t.b.key.PublicKey.Bytes()))
+	t.delegated = lp(lp(lp(l.vouch(lock.DomainDelegation, b, m), resource), action), pub)
+	t.delegation = lp(append([]byte(lock.DomainDelegated), 0), string(must(b.Pass.Encode())))
+	t.delegation = lp(lp(t.delegation, pub), string(b.sign(t.delegated)))
+	return t
+}
+
+// Connection is what the tab shows, not yet sealed.
+func (t *Tab) Connection(p lock.ConnectionProof) []byte {
+	d := lock.Challenge(t.delegated)
+	m := lp(append(append([]byte(lock.DomainTab), 0), d[:]...), p.ConnectionID)
+	m = append(append(append(m, p.PermitHash[:]...), p.HostFingerprint[:]...), p.BrowserFingerprint[:]...)
+	return append(append([]byte{2}, t.b.sign(m)...), t.delegation...)
+}
+
+// JoinTake is a chain from its first statement, for a machine that has only its ID.
+func (l *Lock) JoinTake(head [32]byte, changes ...lock.Signed) wire.LockTake {
+	t := Take(head, changes...)
+	t.First, t.Genesis = Text(l.First), protocol.EncodeBase64URL(l.Genesis)
+	return t
 }
