@@ -1239,7 +1239,8 @@ describe('runOperation under Lock', () => {
       refuse(doc.key, 'pass_required');
       h.clock.release();
       expect(await end).toBe(what === 'unlock' ? 'unlock' : null);
-      if (what === 'silent') expect(await words).toBe(OPERATION_TEXT.noAnswer);
+      // Either way it had gone out, and nobody has signed that it was not done.
+      expect(await words).toContain('It may or may not have done this');
     }
   });
 });

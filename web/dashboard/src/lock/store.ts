@@ -69,7 +69,9 @@ export interface LockStore {
   // These two give back what is kept now, which is not always what was asked for.
   keepChain(c: KeptChain): Promise<KeptChain>;
   keepMachine(m: KnownMachine): Promise<KnownMachine>;
-  keepPending(account: string, change: Uint8Array | null): Promise<void>;
+  // One at a time: false where another tab's is still on its way. Only the one that was settled is dropped.
+  keepPending(account: string, change: Uint8Array): Promise<boolean>;
+  dropPending(account: string, change: Uint8Array): Promise<void>;
   keepMe(account: string, me: Me): Promise<void>;
   // Every account's key and pass. Chains and pins stay: they are no secret and let nobody in, and
   // without them the next sign-in here would believe whatever lock it is shown. So does a pending
@@ -161,15 +163,25 @@ export class IdbLockStore implements LockStore {
     stores: string[],
     mode: IDBTransactionMode,
     fn: (tx: IDBTransaction) => Promise<T>,
+    how?: IDBTransactionOptions,
   ): Promise<T> {
     const db = await this.open();
     try {
-      const tx = db.transaction(stores, mode);
+      const tx = db.transaction(stores, mode, how);
       const done = new Promise<void>((resolve, reject) => {
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
       });
-      const [out] = await Promise.all([fn(tx), done]);
+      // All of it or nothing, also where it fails between two requests.
+      const work = fn(tx).catch((e: unknown) => {
+        try {
+          tx.abort();
+        } catch {
+          // Aborted already, by the request that failed.
+        }
+        throw e;
+      });
+      const [out] = await Promise.all([work, done]);
       if (mode === 'readwrite') this.wrote();
       return out;
     } finally {
@@ -229,10 +241,27 @@ export class IdbLockStore implements LockStore {
     });
   }
 
-  async keepPending(account: string, change: Uint8Array | null): Promise<void> {
+  keepPending(account: string, change: Uint8Array): Promise<boolean> {
+    // On the disk before it goes to any machine.
+    const strict = { durability: 'strict' } as const;
+    return this.runAll(
+      [PENDING],
+      'readwrite',
+      async (tx) => {
+        const s = tx.objectStore(PENDING);
+        const kept = (await request(s.get(account))) as Uint8Array | undefined;
+        if (kept !== undefined) return same(kept, change);
+        await request(s.put(change, account));
+        return true;
+      },
+      strict,
+    );
+  }
+
+  async dropPending(account: string, change: Uint8Array): Promise<void> {
     await this.run(PENDING, 'readwrite', async (s) => {
-      if (change === null) await request(s.delete(account));
-      else await request(s.put(change, account));
+      const kept = (await request(s.get(account))) as Uint8Array | undefined;
+      if (kept !== undefined && same(kept, change)) await request(s.delete(account));
     });
   }
 
