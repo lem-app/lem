@@ -80,7 +80,7 @@ async function opened(w: ReturnType<typeof world>, path: string | null = null) {
   const url = await startOpen(w.store, { cpOrigin: CP, label: cfg.label, path, w: null, now: Date.now() });
   const f = fragmentOf(url);
   const code = w.cp.mint(f.b ?? '');
-  const r = await land({ origin: ORIGIN, ...w, now: Date.now() }, f.i ?? null, code);
+  const r = await land({ origin: ORIGIN, core: cfg.core, ...w, now: Date.now() }, f.i ?? null, code);
   return { url, f, code, r };
 }
 
@@ -191,7 +191,11 @@ describe('an open', () => {
   it('burns a code that lands with no record, before anything else', async () => {
     const w = world();
     const code = w.cp.mint('x');
-    const r = await land({ origin: ORIGIN, ...w, now: Date.now() }, 'AAAAAAAAAAAAAAAAAAAAAA', code);
+    const r = await land(
+      { origin: ORIGIN, core: cfg.core, ...w, now: Date.now() },
+      'AAAAAAAAAAAAAAAAAAAAAA',
+      code,
+    );
     expect(r).toEqual({ state: 'no_record' });
     expect(w.cp.calls).toEqual([{ route: 'session', body: { code } }]);
     expect(w.cp.codes.get(code)?.spent).toBe(true);
@@ -205,12 +209,20 @@ describe('an open', () => {
     // Mallory's code, bound to her own o and key, sent to the victim's
     // window under another i.
     const code = w.cp.mint('mallory-binding');
-    const r = await land({ origin: ORIGIN, ...w, now: Date.now() }, 'BBBBBBBBBBBBBBBBBBBBBA', code);
+    const r = await land(
+      { origin: ORIGIN, core: cfg.core, ...w, now: Date.now() },
+      'BBBBBBBBBBBBBBBBBBBBBA',
+      code,
+    );
     expect(r.state).toBe('no_record');
     expect(w.cp.codes.get(code)?.spent).toBe(true);
     expect(w.store.pending.has(mine)).toBe(true);
     // And under the victim's own i: the binding is not hers, refused.
-    const r2 = await land({ origin: ORIGIN, ...w, now: Date.now() }, mine, w.cp.mint('mallory-binding'));
+    const r2 = await land(
+      { origin: ORIGIN, core: cfg.core, ...w, now: Date.now() },
+      mine,
+      w.cp.mint('mallory-binding'),
+    );
     expect(r2.state).toBe('refused');
     expect(await w.store.current()).toBe(null);
   });
@@ -218,7 +230,9 @@ describe('an open', () => {
   it('burns a code the fragment carried with no open ID', async () => {
     const w = world();
     const code = w.cp.mint('x');
-    expect((await land({ origin: ORIGIN, ...w, now: Date.now() }, null, code)).state).toBe('no_record');
+    expect((await land({ origin: ORIGIN, core: cfg.core, ...w, now: Date.now() }, null, code)).state).toBe(
+      'no_record',
+    );
     expect(w.cp.codes.get(code)?.spent).toBe(true);
   });
 });

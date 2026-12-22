@@ -7,6 +7,7 @@ import type { Api } from '@/api/client';
 import type { MeResponse, ResourceRef } from '@/api/types';
 import { INTENT_PREFIX, MOVED_PREFIX, tabNav, takeIntent } from '@/lib/own-tab';
 import type { IdleTab } from '@/runtime/workspace';
+import { fakeLock } from '@/test-lock';
 import { fakeWorkspace, list, machine, renderSignedIn, TestPaneHeader } from '@/test-utils';
 import { OwnTabButton, OwnTabCopySync, SafariLine } from './OwnTab';
 
@@ -67,12 +68,14 @@ function head(
   t: IdleTab,
   ownTab: boolean,
   elsewhere: (id: string) => void = () => {},
-  ws: { close?: (id: string) => void; useHere?: (id: string) => void } = {},
+  ws: { close?: (id: string) => void; useHere?: (id: string) => void; snapshot?: unknown } = {},
+  lock = fakeLock(),
 ) {
   return renderSignedIn(<TestPaneHeader tab={t} />, {
     api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
     lem: {
       cfg: CFG as never,
+      lock,
       session: SESSION(ownTab),
       workspace: { ...fakeWorkspace(), elsewhere, close: () => {}, useHere: () => {}, ...ws } as never,
     },
@@ -362,5 +365,26 @@ describe('lowering program copy reaches open tabs', () => {
     const { lowerTabCopy, copy } = sync(false);
     copy.set('m_a', 'off');
     expect(lowerTabCopy).not.toHaveBeenCalled();
+  });
+});
+
+describe('a click while this browser holds a lock', () => {
+  const urlOf = async (t: IdleTab, lock: ReturnType<typeof fakeLock>) => {
+    const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    head(t, true, () => {}, { snapshot: { waiting: 0, tabs: [t], full: null } }, lock);
+    fireEvent.click(await ownTabButton(t.label));
+    const url = String(open.mock.calls[0]?.[0] ?? '');
+    cleanup();
+    open.mockRestore();
+    return url;
+  };
+
+  it('asks the tab for a key, also of a lock that has ended; without one the address is as it was', async () => {
+    const plain = /\/start#w=[A-Za-z0-9_-]{22}&look=[A-Za-z0-9_.-]+$/;
+    const asks = /\/start#w=[A-Za-z0-9_-]{22}&k=1&look=[A-Za-z0-9_.-]+$/;
+    expect(await urlOf(tab(TRM), fakeLock())).toMatch(plain);
+    expect(await urlOf(tab(TRM), fakeLock({ kept: 'known', state: 'open' }))).toMatch(asks);
+    expect(await urlOf(tab(TRM), fakeLock({ kept: 'known', state: 'off' }))).toMatch(asks);
+    expect(await urlOf(tab(APP, true), fakeLock({ kept: 'known', state: 'open' }))).toMatch(plain);
   });
 });
