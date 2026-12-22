@@ -579,3 +579,21 @@ func TestTheTerminalPageNamesEveryFileUnderItsHash(t *testing.T) {
 		}
 	}
 }
+
+// The policy of the page that hands on names one inline script; a page it does not cover whole is a
+// broken build, found at the start and not by the browser.
+func TestRefusesAnOpenPageOfAnotherShape(t *testing.T) {
+	for name, body := range map[string]string{
+		"no script":      "<p>x</p>",
+		"two scripts":    "<script>a()</script><script>b()</script>",
+		"a script's src": `<script>a()</script><script src="/x.js"></script>`,
+	} {
+		rt := t.TempDir()
+		if err := os.WriteFile(filepath.Join(rt, "label-open.html"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := serve.New(serve.Options{PublicOrigin: cptest.Origin, Suffix: cptest.Suffix, RuntimeDir: rt, OwnTab: true}); err == nil {
+			t.Errorf("%s: started", name)
+		}
+	}
+}

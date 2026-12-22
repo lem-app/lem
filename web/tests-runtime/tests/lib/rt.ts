@@ -467,10 +467,11 @@ export async function menusSettled(page: Page): Promise<void> {
 }
 
 /** In the same-site layout a top-level page on the resource's origin shares
- * the embedded frame's storage, so it reads what the frame stored. */
+ * the embedded frame's storage, so it reads what the frame stored. A frame page's path, which at
+ * top level is the refusal page: an app's own path would hand on to its tab. */
 export async function probe(context: BrowserContext, r: Res, user = U1): Promise<Page> {
   const p = await context.newPage();
-  await p.goto(`${await originOf(r, user)}/__rt-probe`);
+  await p.goto(`${await originOf(r, user)}/__bb/start`);
   await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
   return p;
 }

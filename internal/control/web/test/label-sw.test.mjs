@@ -40,7 +40,7 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = {
         delete: async (n) => store.delete(n),
     };
     const windows = [];
-    const calls = { unregister: 0, claim: 0 };
+    const calls = { unregister: 0, claim: 0, fetched: [] };
     const self = {
         addEventListener: (t, fn) => { listeners[t] = fn; },
         location: new URL(`${origin}/__bitbang__/label-sw.js`),
@@ -56,7 +56,7 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = {
         self, caches, importScripts() {}, console, URL, Response, Headers, Request, crypto, TextEncoder, TextDecoder,
         ReadableStream, DecompressionStream, MessageChannel: UnrefChannel, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, btoa,
         BroadcastChannel: class { postMessage() {} close() {} },
-        fetch: async () => new Response('from the network'),
+        fetch: async (...a) => { calls.fetched.push(a); return new Response('from the network'); },
     });
     vm.runInContext('const UPLOAD_CREDIT = 1 << 20;', ctx);
     vm.runInContext(ownTab === null ? SRC : SRC.replaceAll('__LEM_OWN_TAB__', ownTab).replaceAll('__LEM_ORIGIN_SUFFIX__', 'u.lem.test'), ctx);
@@ -290,11 +290,26 @@ test('Lem pages and runtime are never answered by the worker, navigations includ
     for (const e of [
         fetchEvent({ path: '/__bb/start' }), fetchEvent({ path: '/__bb/clear' }),
         fetchEvent({ path: '/__bitbang__/app-frame.js', mode: 'cors', destination: 'script' }),
-        fetchEvent({ path: '/anything', destination: 'document' }),
+        fetchEvent({ path: '/__bb/start', destination: 'document' }),
     ]) {
         w.listeners.fetch(e);
         assert.equal(e.responded, null, e.request.url);
     }
+});
+
+test('an app address opened at top level is answered from one fixed path, and neither the network nor the app is told it', async () => {
+    const w = load();
+    const asked = connectionFrame(w, { headers: { 'content-type': 'text/html' } });
+    const e = fetchEvent({ path: '/canary-path?canary=query', destination: 'document' });
+    w.listeners.fetch(e);
+    assert.equal(await (await e.responded).text(), 'from the network');
+    const post = fetchEvent({ path: '/canary-path', destination: 'document', method: 'POST' });
+    w.listeners.fetch(post);
+    const refused = await post.responded;
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
+    assert.deepEqual(w.calls.fetched.map(([to, o]) => [to, o?.referrerPolicy]), [['/__bb/open', 'no-referrer']]);
+    assert.deepEqual(asked, []);
 });
 
 test('an unattributed navigation keeps none of the Set-Cookie it gets; an attributed one does', async () => {
