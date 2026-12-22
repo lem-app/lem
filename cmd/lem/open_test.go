@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/opener"
+)
+
+// opensHere is an engine's end that shows every address, and says them.
+func opensHere(t *testing.T) (asked func() []string) {
+	t.Helper()
+	run, err := os.MkdirTemp("", "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(run) })
+	t.Setenv("HOME", filepath.Join(run, "home"))
+	t.Setenv("XDG_RUNTIME_DIR", run)
+	t.Setenv("PATH", filepath.Join(run, "bin"))
+	got := make(chan string, 16)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	sock := layoutFrom(environment()).OpenSock()
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		defer close(done)
+		if err := opener.Serve(ctx, opener.Config{Socket: sock, Logf: t.Logf,
+			Terminal: func(context.Context, int) (string, error) { return "trm", nil },
+			Ask:      func(_ context.Context, _, address string) bool { got <- address; return true }}); err != nil {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if fi, err := os.Stat(sock); err == nil && fi.Mode().Perm() == 0o600 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the socket never came")
+		}
+	}
+	return func() (all []string) {
+		for len(got) > 0 {
+			all = append(all, <-got)
+		}
+		return all
+	}
+}
+
+func TestLemUnderTheOpenersNames(t *testing.T) {
+	asked := opensHere(t)
+	const page = "https://a.example/"
+	if _, ok := runAs("/home/u/.local/bin/lem", []string{"open", page}); ok {
+		t.Fatal("lem is not itself")
+	}
+	for name, c := range map[string]struct {
+		arg0 string
+		args []string
+		code int
+	}{
+		"lem-open":                      {"/x/lem-open", []string{page}, 0},
+		"xdg-open":                      {"xdg-open", []string{page}, 0},
+		"xdg-open, a file":              {"xdg-open", []string{"/etc/passwd"}, 127},
+		"xdg-open, a file's address":    {"xdg-open", []string{"file:///etc/passwd"}, 127},
+		"xdg-open, an option":           {"xdg-open", []string{"--version"}, 127},
+		"xdg-open, nothing":             {"xdg-open", nil, 127},
+		"lem-open, two":                 {"lem-open", []string{page, page}, 127},
+		"lem-open, a command of lem's":  {"lem-open", []string{"uninstall"}, 127},
+		"lem-open, a way to go wrong":   {"lem-open", []string{"javascript:alert(1)"}, 127},
+		"xdg-open, a page and a string": {"xdg-open", []string{page, "x"}, 127},
+	} {
+		code, ok := runAs(c.arg0, c.args)
+		if !ok || code != c.code || (len(asked()) == 1) != (c.code == 0) {
+			t.Errorf("%s: %d, %v", name, code, ok)
+		}
+	}
+	if code := runWith(nil, []string{"open", page}, nil, io.Discard, io.Discard); code != 0 || !slices.Equal(asked(), []string{page}) {
+		t.Errorf("lem open: %d", code)
+	}
+	if code := runWith(nil, []string{"open"}, nil, io.Discard, io.Discard); code != 2 {
+		t.Errorf("lem open without an address: %d", code)
+	}
+}
+
+// Planted: the machine has an xdg-open of its own, further on in the PATH. It gets everything.
+func TestStandInGivesWay(t *testing.T) {
+	asked := opensHere(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours, theirs := t.TempDir(), t.TempDir()
+	if err := os.Symlink(self, filepath.Join(ours, "xdg-open")); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(theirs, "xdg-open")
+	if err := os.WriteFile(real, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", ours+string(filepath.ListSeparator)+theirs)
+	var ran []string
+	defer func(f func(string, []string, []string) error) { execve = f }(execve)
+	execve = func(p string, argv, _ []string) error { ran = append([]string{p}, argv...); return errors.New("ran") }
+	runAs("xdg-open", []string{"https://a.example/", "x"})
+	if want := []string{real, "xdg-open", "https://a.example/", "x"}; !slices.Equal(ran, want) || asked() != nil {
+		t.Fatalf("ran %q", ran)
+	}
+}
