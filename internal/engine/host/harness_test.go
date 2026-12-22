@@ -164,6 +164,7 @@ type fakeResources struct {
 	sharesChanged func()
 	grants        []wire.ShareItem
 	attached      []wire.Attachment
+	unread        bool // Snapshot cannot be had
 	noLog         bool // Ran knows no operation, as for those the log does not keep
 	// Set, a terminal's input waits for it to close, as a terminal that takes none.
 	holdInput chan struct{}
@@ -194,7 +195,7 @@ func (r *fakeResources) Snapshot() (Inventory, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...),
-		Grants: append([]wire.ShareItem(nil), r.grants...), AttachedBy: append([]wire.Attachment(nil), r.attached...)}, true
+		Grants: append([]wire.ShareItem(nil), r.grants...), AttachedBy: append([]wire.Attachment(nil), r.attached...)}, !r.unread
 }
 
 func (r *fakeResources) Share(id string) (protocol.Share, bool) {

@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The pull-request gate, locally: what gate.yml's fast tier runs for the paths
+# The gate, locally: what gate.yml's fast tier runs for the paths
 # this checkout changes against origin/main, each check in containers, at once.
 #
-#   scripts/gate.sh              # what the change needs on a pull request
+#   scripts/gate.sh              # what the change needs on the batch that lands it;
+#                                # a push to its own pull request runs that
+#                                # without the browser shards
 #   scripts/gate.sh --all        # every check, whatever changed
 #   scripts/gate.sh --full       # plan as the merge queue does; the full-tier
 #                                # suites are only named: they are CI's
@@ -249,13 +251,15 @@ scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
 pids=()
 stop() {
   echo "==> gate: stopping every check (and its harness's teardown)" >&2
+  kill "${LEM_WAITS_PID:-}" 2>/dev/null
   local p n
   # A signal to the check's shell alone would leave its harness running.
   for p in "${pids[@]}"; do kill -TERM -- "-$p" 2>/dev/null; done
-  # Two minutes for the teardowns, then KILL what is left.
+  # Time for a whole runtime suite's teardowns, which take turns, then KILL
+  # what is left. What that leaves up, the next harness removes.
   for p in "${pids[@]}"; do
     n=0
-    while kill -0 -- "-$p" 2>/dev/null && [ "$n" -lt 240 ]; do sleep 0.5; n=$((n + 1)); done
+    while kill -0 -- "-$p" 2>/dev/null && [ "$n" -lt 600 ]; do sleep 0.5; n=$((n + 1)); done
     kill -KILL -- "-$p" 2>/dev/null
   done
   wait
@@ -263,6 +267,8 @@ stop() {
   exit 130
 }
 trap stop INT TERM HUP
+# Each check writes to its log, where nobody sees that it waits.
+lem_waits "$LOGS/waits"
 for c in "${checks[@]}"; do
   echo "==> $c (log: $LOGS/$c.log)"
   # Without job control this is not a group leader, so setsid makes the pid
@@ -280,5 +286,6 @@ for i in "${!pids[@]}"; do
     rc=1
   fi
 done
+kill "$LEM_WAITS_PID" 2>/dev/null
 echo "==> gate: $([ "$rc" = 0 ] && echo green || echo RED) in $((SECONDS - started)) s; logs in $LOGS"
 exit "$rc"

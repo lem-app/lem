@@ -7,13 +7,14 @@
 REPO=/work/repo
 cd "$REPO"
 fails=0
-ok() { echo "ok   $1"; }
-bad() { echo "FAIL $1" >&2; fails=$((fails + 1)); }
+ok() { echo "ok   $1"; HT_ASKED=$((${HT_ASKED:-0} + 1)); }
+bad() { echo "FAIL $1" >&2; HT_ASKED=$((${HT_ASKED:-0} + 1)) fails=$((fails + 1)); }
 check() { # name, then a command that must succeed
   local name="$1"
   shift
   if "$@"; then ok "$name"; else bad "$name"; fi
 }
+not() { ! "$@"; }
 
 # The first step of every job that runs steps in a queue run.
 QUEUE_LIVE="$(cat <<'EOF'
@@ -128,7 +129,9 @@ case "$key" in
   *) ;;
 esac
 EOF
-chmod +x "$BIN/git" "$BIN/docker"
+# Lists the machine's addresses at once: where nothing can, no start is let go.
+printf '#!/bin/sh\n' >"$BIN/ip"
+chmod +x "$BIN/git" "$BIN/docker" "$BIN/ip"
 export PATH="$BIN:$PATH"
 
 fake_reset() {

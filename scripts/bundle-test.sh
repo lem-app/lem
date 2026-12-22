@@ -117,20 +117,13 @@ cleanup() {
   exit "$code"
 }
 start_reaper() {
-  local pid=$$
-  (
-    setsid bash -c '
-      trap "" INT TERM HUP
-      while kill -0 "$1" 2>/dev/null; do sleep 2; done
-      '"$(declare -f lem_teardown_project)"'
-      docker rm -f "$3-echo" "$3-hang" >/dev/null 2>&1
-      for p in "$5" "$3" "$4" "$2"; do lem_teardown_project "$p"; done
-    ' reaper "$pid" "$WORLD" "$CP" "$TURN" "$P-peers" </dev/null >/dev/null 2>&1 &
-  )
+  lem_reaper 'docker rm -f "$2-echo" "$2-hang"; for p in "$4" "$2" "$3" "$1"; do lem_teardown_project "$p"; done' \
+    "$WORLD" "$CP" "$TURN" "$P-peers"
 }
 trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
-[ -n "${BUNDLE_KEEP:-}" ] || start_reaper
+# Kept, it belongs to no run: the next harness would sweep it once this ends.
+if [ -n "${BUNDLE_KEEP:-}" ]; then export LEM_OWNER=kept; else start_reaper; fi
 
 rnd() { head -c "$1" /dev/urandom | base64 | tr -d '\n=' | tr '+/' '-_'; }
 umask 077
@@ -235,7 +228,7 @@ fw_installed() { cp "$STAGE/fw-host${1:+-$1}.nft" "$STAGE/turn-etc/nftables.nft"
 fw_installed
 mkdir -p "$STAGE/faildocker"
 printf '%s\n' '#!/bin/sh' 'case " $* " in *" up "*) echo "docker stand-in: up fails" >&2; exit 1 ;; esac' \
-  "exec $(command -v docker) \"\$@\"" >"$STAGE/faildocker/docker"
+  "exec $(type -P docker) \"\$@\"" >"$STAGE/faildocker/docker"
 chmod 0755 "$STAGE/faildocker/docker"
 {
   echo '#!/usr/bin/env bash'
@@ -443,6 +436,36 @@ own_tabs_render off u.lem.test >/dev/null || out+=" same-site-off-refused"
 [ ! -s "$STAGE/own-tabs.err" ] || out+=" same-site-off-warns"
 if [ -z "$out" ]; then row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "pass"; else
   fail "LEM_OWN_TABS:$out"; row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "FAIL"; fi
+lock_render() { # VALUE SUFFIX: lem-render control-json under LEM_LOCK=VALUE ("": unset), LEM_ORIGIN_SUFFIX=SUFFIX
+  cp "$STAGE/cp.env" "$STAGE/lock.env"
+  sed -i '/^LEM_LOCK=/d' "$STAGE/lock.env"
+  [ -z "$1" ] || echo "LEM_LOCK=$1" >>"$STAGE/lock.env"
+  setenv "$STAGE/lock.env" LEM_ORIGIN_SUFFIX "$2"
+  cp_x env LEM_ENV="$STAGE/lock.env" deploy/bin/lem-render control-json 2>"$STAGE/lock.err"
+}
+out=""
+grep -q '"lock"' "$STAGE/cp-etc/control/control.json" && out+=" default-renders-lock"
+for v in "" off; do
+  r="$(lock_render "$v" lemhost.test)" || out+=" ${v:-unset}-refused"
+  grep -q '"lock"' <<<"$r" && out+=" ${v:-unset}-renders-lock"
+  [ ! -s "$STAGE/lock.err" ] || out+=" ${v:-unset}-warns"
+done
+r="$(lock_render on lemhost.test)" || out+=" on-refused"
+docker run --rm -i --network none "$(image_of tools)" jq -e '.lock.enabled == true and .own_tabs == null' <<<"$r" >/dev/null ||
+  out+=" on-not-json-or-not-enabled"
+[ ! -s "$STAGE/lock.err" ] || out+=" elsewhere-warns"
+for v in 1 true yes ON enabled; do
+  if lock_render "$v" lemhost.test >/dev/null; then out+=" $v-rendered"
+  elif ! grep -q 'LEM_LOCK must be on or off' "$STAGE/lock.err"; then out+=" $v-refusal-unnamed"; fi
+done
+app="$(sed -n 's/^LEM_APP_HOST=//p' "$STAGE/cp.env")"
+for v in "$app" "u.$app"; do
+  r="$(lock_render on "$v")" || out+=" $v-refused"
+  grep -q '"lock": {"enabled": true}' <<<"$r" || out+=" $v-without-lock"
+  grep -q "warning: LEM_LOCK=on.*dashboard's host.*frame-domain.md" "$STAGE/lock.err" || out+=" $v-silent"
+done
+if [ -z "$out" ]; then row "LEM_LOCK renders lock" "lem-render: unset, off, on, bad values, the dashboard's host" "-" "pass"; else
+  fail "LEM_LOCK:$out"; row "LEM_LOCK renders lock" "lem-render: unset, off, on, bad values, the dashboard's host" "-" "FAIL"; fi
 engine_release_render() { # VALUE: lem-render control-json under LEM_ENGINE_RELEASE=VALUE ("": unset)
   cp "$STAGE/cp.env" "$STAGE/engine-release.env"
   sed -i '/^LEM_ENGINE_RELEASE=/d' "$STAGE/engine-release.env"
@@ -529,8 +552,11 @@ else
 fi
 
 say "starting the CP and TURN stacks (lem-up)"
+# They call docker themselves, so their place is taken here.
+lem_host_enter
 cp_x deploy/bin/lem-up >"$OUT/up-cp.log" 2>&1 || { cat "$OUT/up-cp.log" >&2; exit 1; }
 turn_x deploy/bin/lem-up >"$OUT/up-turn.log" 2>&1 || { cat "$OUT/up-turn.log" >&2; exit 1; }
+lem_host_leave
 wait_healthz() {
   local i err
   for i in $(seq 1 360); do

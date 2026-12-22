@@ -32,14 +32,16 @@ host would be the developer's real ones. Files go into a container through the b
 `tar` stream, never a bind mount. Harness containers have no network; only image builds do.
 
 ```bash
-scripts/gate.sh                     # what the PR gate runs for the paths you changed (--dry-run lists it)
+scripts/gate.sh                     # what a batch's gate runs for the paths you changed (--dry-run lists it)
 scripts/gate.sh --quick             # inner loop: dev.sh and the runtime specs the change reaches
 scripts/dev.sh [file ...]           # dashboard: tsc, eslint, prettier, related vitest
-scripts/go-test.sh [-run T ./pkg]   # Go; with -run or a package, only that selection
+scripts/go-test.sh [-run T ./pkg]   # Go; with -run or a package, only that selection (a file of
+                                    # internal/control/web/test: only those unit tests)
 scripts/rt-box.sh <spec>...         # browser-runtime specs in sealed boxes
 scripts/preview.sh [-g state]       # screenshots of the bars at 320-1280 px
 scripts/e2e.sh                      # the end-to-end lanes (E2E_LANES picks)
 scripts/queue.sh --wait N [N...]    # merge pull requests: into the queue once each gate is green
+scripts/rollup.sh N@COMMIT [...]    # merge several reviewed ones as one batch, one Gate and one queue run
 scripts/e2e-clean.sh --mine --yes   # when you finish, and before removing a worktree
 ```
 
@@ -69,8 +71,10 @@ Docker globally. Several agents at once: one worktree and one scratch folder eac
 
 ## Pull requests
 
-- A pull request runs the short checks; the full tier runs once, in the merge queue. The `full-ci`
-  label runs the full tier on the pull request too; added later, from a push or "Re-run all jobs".
+- A pull request runs the short checks and, on three engines, the runtime specs it changes. The
+  browser shards run on the batch that lands it, the full tier once, in the merge queue. So land such a
+  change with `scripts/rollup.sh N@COMMIT`, a single one too: `scripts/queue.sh` refuses it alone. For
+  the full tier on a pull request's commit: the `full-ci` label, then "Re-run all jobs".
 - The wire format, permits, frame isolation, the focus guard, the engine, sign-in, CI and releases
   get an independent review. Layout and copy changes get one test and `scripts/preview.sh`
   screenshots.
