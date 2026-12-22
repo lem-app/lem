@@ -43,6 +43,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
+// What this engine and a control plane that knows as much or more settle on.
+var engineVersion = supportedProto[len(supportedProto)-1]
+
 const (
 	trmA = "trm_01J0000000000000000000000A"
 	trmB = "trm_01J0000000000000000000000B"
@@ -755,7 +758,7 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 		beforeAck(s)
 	}
 	if proto == 0 {
-		proto = wire.MaxVersion
+		proto = engineVersion
 	}
 	s.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: time.Now().Add(skew).UnixMilli(), PolicyEpoch: epoch, OriginSuffix: "u.lem.test"})
 	s.proto.Store(int32(proto))

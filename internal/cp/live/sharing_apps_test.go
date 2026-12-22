@@ -63,7 +63,7 @@ func (w *sworld) connect(proto int) {
 		w.t.Fatalf("proto %d", proto)
 	}
 	w.ctl = w.m.Connect(w.t, w.h)
-	if want := w.m.Proto; (want != nil && w.m.Negotiated != proto) || (want == nil && w.m.Negotiated != wire.MaxVersion) {
+	if want := w.m.Proto; (want != nil && w.m.Negotiated != proto) || (want == nil && w.m.Negotiated != cptest.EngineVersion) {
 		w.t.Fatalf("negotiated %d, want %d", w.m.Negotiated, proto)
 	}
 }
@@ -185,7 +185,7 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 			t.Fatalf("apps off %v: me %+v", off, me)
 		}
 	}
-	if !slices.Equal(live.SupportedProto, []int{1, 2, 3, 4, 5, 6, 7, 10, 11}) {
+	if !slices.Equal(live.SupportedProto, []int{1, 2, 3, 4, 5, 6, 7, 10, 11, 12}) {
 		t.Fatalf("offered %v", live.SupportedProto)
 	}
 }
