@@ -758,9 +758,33 @@ func bytesOf(label string, n int) []byte {
 
 var sealedName = b64(bytesOf("terminal name", protocol.SealedNameLen))
 
-func itemNamed(v int, names string) string {
-	return fmt.Sprintf(`{"type":"inventory.snapshot","v":%d,"id":"%s","state_id":"%s","seq":1,"resources":[{"ref":{"kind":"terminal","id":"%s"},%s,"created_at":1,"updated_at":1,"state":"running","attached":0}]}`,
-		v, msgID, id16("state"), termID, names)
+// A terminal's item and an app's are two forms in the schema, so each says it of its own name.
+func sealedNameRejects() []Case {
+	var out []Case
+	for _, k := range []struct{ id, ref, label, rest string }{
+		{"terminal", termID, "Terminal", `"state":"running","attached":0`},
+		{"app", appID, "App", `"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"`},
+	} {
+		label := `"label":"` + k.label + `",`
+		for _, c := range []struct {
+			id      string
+			version int
+			names   string
+			note    string
+		}{
+			{"at-v11", wire.VersionLock, label + `"name":"` + sealedName + `"`, "a member of version 12 in a version 11 message"},
+			{"clear", wire.VersionNames, label + `"name":"build"`, "a name is sealed, never in the clear"},
+			{"short", wire.VersionNames, label + `"name":"` + sealedName[:122] + `"`, "every sealed name is one size, which tells nothing of the name's"},
+			{"long", wire.VersionNames, label + `"name":"` + sealedName + `A"`, "every sealed name is one size"},
+			{"not-base64url", wire.VersionNames, label + `"name":"` + sealedName[:60] + "+" + sealedName[61:] + `"`, "the right size, with a character base64url has not"},
+			{"no-label", wire.VersionNames, `"name":"` + sealedName + `"`, "the constant label stays"},
+		} {
+			out = append(out, rjV(c.version, "item-"+k.id+"-name-"+c.id, "inventory.snapshot", fmt.Sprintf(
+				`{"type":"inventory.snapshot","v":%d,"id":"%s","state_id":"%s","seq":1,"resources":[{"ref":{"kind":"%s","id":"%s"},%s,"created_at":1,"updated_at":1,%s}]}`,
+				c.version, msgID, id16("state"), k.id, k.ref, c.names, k.rest), c.note))
+		}
+	}
+	return out
 }
 
 func id16(label string) string { return b64(bytesOf(label, 16)) }
@@ -1732,7 +1756,7 @@ func handRejects(channel string) []Case {
 	switch channel {
 	case wire.ChanControl:
 		big := `{"type":"heartbeat",` + e + `,"ts":1,"pad":"` + strings.Repeat("x", 262144) + `"}`
-		return []Case{
+		return append(sealedNameRejects(),
 			rj("unknown-type", "", `{"type":"auth.bypass",`+e+`}`, "unknown message types are refused"),
 			rj("no-type", "", `{`+e+`,"ts":1}`, ""),
 			rj("type-case", "", `{"type":"Heartbeat",`+e+`,"ts":1}`, "names are exact"),
@@ -1774,11 +1798,6 @@ func handRejects(channel string) []Case {
 			rj("held-program", "inventory.snapshot", `{"type":"inventory.snapshot","v":4,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[{"id":"`+appShare+`","resource":"`+appID+`","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1,"held":"listener_changed","program":"python3"}]}`, "the program pin never leaves the engine"),
 			rj("proto-2", "hello", `{"type":"hello",`+e+`,"engine_version":"0.1.0","proto":[2],"machine_id":"`+machineID+`","state_id":"`+id16("state")+`","inventory_seq":0,"capabilities":[]}`, ""),
 			rj("item-mixed", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"terminal","id":"`+termID+`"},"label":"x","created_at":1,"updated_at":1,"state":"running","attached":0,"published":true}]}`, "a terminal item with an app member"),
-			rjV(wire.VersionLock, "item-name-at-v11", "inventory.snapshot", itemNamed(wire.VersionLock, `"label":"Terminal","name":"`+sealedName+`"`), "a member of version 12 in a version 11 message"),
-			rjV(wire.VersionNames, "item-name-clear", "inventory.snapshot", itemNamed(wire.VersionNames, `"label":"Terminal","name":"build"`), "a name is sealed, never in the clear"),
-			rjV(wire.VersionNames, "item-name-short", "inventory.snapshot", itemNamed(wire.VersionNames, `"label":"Terminal","name":"`+sealedName[:122]+`"`), "every sealed name is one size, which tells nothing of the name's"),
-			rjV(wire.VersionNames, "item-name-long", "inventory.snapshot", itemNamed(wire.VersionNames, `"label":"Terminal","name":"`+sealedName+`A"`), "every sealed name is one size"),
-			rjV(wire.VersionNames, "item-name-no-label", "inventory.snapshot", itemNamed(wire.VersionNames, `"name":"`+sealedName+`"`), "the constant label stays"),
 			rj("item-label-hash", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a#b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "labels have no #"),
 			rj("item-label-bidi", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a‮b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "no bidi controls"),
 			rj("label-lone-surrogate", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\ud800b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "lone surrogate escapes are refused"),
@@ -1808,7 +1827,7 @@ func handRejects(channel string) []Case {
 			rj("restart-at-v4", "connection.restart", `{"type":"connection.restart","v":4,"id":"`+msgID+`","cid":"`+cid+`","ice_servers":[]}`, "connection.restart is version 5"),
 			rj("disconnected-at-v4", "connection.disconnected", `{"type":"connection.disconnected","v":4,"id":"`+msgID+`","cid":"`+cid+`"}`, "connection.disconnected is version 5"),
 			rj("restart-nine-servers", "connection.restart", `{"type":"connection.restart","v":5,"id":"`+msgID+`","cid":"`+cid+`","ice_servers":[`+strings.TrimSuffix(strings.Repeat(`{"urls":["stun:turn.lem.example:3478"]},`, 9), ",")+`]}`, "at most 8 ICE servers"),
-		}
+		)
 	case wire.ChanSignaling:
 		return []Case{
 			rj("unknown-type", "", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"`+permit+`","ice_servers":[]}`, "a control-channel message on the browser channel"),
