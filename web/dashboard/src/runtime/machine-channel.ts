@@ -9,8 +9,9 @@
 // The control plane sees such a connection being arranged, as it does a pane's, and nothing that
 // goes over it. Nor does the relay: hardly anything goes over it but what has just changed, so when
 // a packet passes and how large it is would tell that something did, in sessions nobody has open.
-// So it is a direct one or there is none: then the machine is heard only over a pane of it. And none is made unless something here is asked for, and all of them end when the
-// page has been hidden for HIDDEN_MS, or was asleep that long.
+// So it is a direct one or there is none: then the machine is heard only over a pane of it. None is
+// made unless something here is asked for, and all of them end when the page has been hidden for
+// HIDDEN_MS, or was asleep that long.
 
 import type { TerminalItem } from '@/api/types';
 import type { InventoryStore } from '@/lib/inventory';
