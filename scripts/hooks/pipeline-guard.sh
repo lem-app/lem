@@ -13,8 +13,9 @@
 #   git add or git commit naming a *.local.md, docs/*.local/ or LEM_Workbench_02.html
 #   scripts/gate.sh's whole local run from a worktree under .worktrees/
 #     (the full gate is CI's): --quick, --dry-run, --files, GATE_ONLY=..., or --full-local
-#   a suite that makes Docker networks, from a checkout whose scripts do not
-#     hold themselves to the machine's limit (scripts/lib/build.sh): merge main
+#   a suite that makes many Docker networks, from a checkout whose scripts do
+#     not hold themselves to the machine's limit (scripts/lib/build.sh): merge
+#     main. go-test.sh, with its one network, is not such a suite
 #
 # Agents push with the maintainer's own credentials, so GitHub's rulesets
 # cannot tell them apart: this is the only layer that is the agent's alone.
@@ -235,13 +236,13 @@ SUITE_DIR=
 check_suite() { # SEGMENT SCRIPT-AS-TYPED ARGS...
   local seg="$1" script="$2" root lib w
   shift 2
-  for w in "$@"; do case "$w" in --dry-run | --plan | --code-changed | --gofmt | -h | --help) return 0 ;; esac; done
+  for w in "$@"; do case "$w" in --dry-run | --plan | --code-changed | -h | --help) return 0 ;; esac; done
   root="$(abs "$script" "${SUITE_DIR:-$CWD}")"
   root="${root%/scripts/*}"
   lib="$root/scripts/lib/build.sh"
   [ -f "$lib" ] || return 0
   ! grep -q '^lem_host_enter() {' "$lib" 2>/dev/null || return 0
-  refuse "the scripts of $root are older than the limit on Docker networks that keeps this machine usable: merge main there first (git fetch origin && git merge origin/main), then run it again" "$seg"
+  refuse "the scripts of $root are older than the limit on Docker networks that keeps this machine usable: merge main there first (git fetch origin && git merge origin/main), then run it again. A copy that cannot take main, such as a review of someone's branch: read what CI found (gh pr checks <number>), or run scripts/go-test.sh, which makes one network and is not refused" "$seg"
 }
 
 guard_check() { # DEPTH SEGMENT PROGRAM ARGS...
@@ -251,7 +252,7 @@ guard_check() { # DEPTH SEGMENT PROGRAM ARGS...
     gh) check_gh "$seg" "$@" ;;
     git) check_git "$seg" "$@" ;;
     cd | pushd) [ $# = 0 ] || [[ "$1" == -* ]] || SUITE_DIR="$(abs "$1" "${SUITE_DIR:-$CWD}")" ;;
-    gate.sh | runtime-e2e.sh | e2e.sh | rt-box.sh | go-test.sh | burn-in.sh | bundle-test.sh | preview.sh | term-bench.sh)
+    gate.sh | runtime-e2e.sh | e2e.sh | rt-box.sh | burn-in.sh | bundle-test.sh | preview.sh | term-bench.sh)
       check_suite "$seg" "$GUARD_WORD" "$@" ;;
   esac
   case "$prog" in

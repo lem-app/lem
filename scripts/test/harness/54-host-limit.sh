@@ -235,6 +235,9 @@ printf 'timeout 5 docker run --rm x\n' >"$HL/by/a.sh"; printf 'docker run --rm x
 printf '. "$R/scripts/lib/build.sh"\ndocker run --rm x\nexec docker run --network none x\n' >"$HL/by/c.sh"
 check "host limit guard: one that goes round it is found" test "$(hl_bypass "$HL/by" | sed 's#.*/##' | sort -u | paste -sd' ')" = "a.sh b.sh"
 
+check "host limit: go-test.sh, which reads what docker says of its network, takes its place where a wait is seen" \
+  test "$(grep -A2 -x lem_host_enter scripts/go-test.sh | paste -sd' ')" = "lem_host_enter create_network lem_host_leave"
+
 # The runtime suite takes a topology down as its runner ends, so its own next
 # one has room; and each is checked for containment, whichever container it is.
 hl_topology() { # SCRIPT
@@ -278,33 +281,56 @@ hl_guard() { # DIR COMMAND: the guard's exit code
 }
 hl_guard_refuses() { hl_guard "$@"; [ $? = 2 ] && grep -q "git fetch origin && git merge origin/main" "$HL/guard.err"; }
 OLD="$HG/new/.worktrees/old"
+mkdir -p "$OLD/web/src"
+for s in gate runtime-e2e e2e rt-box burn-in bundle-test preview term-bench; do
+  check "guard: refused in an older checkout: $s.sh" hl_guard_refuses "$OLD" "scripts/$s.sh a"
+  check "guard: allowed in one that has the limit, such as a release's: $s.sh" hl_guard "$HG/new" "scripts/$s.sh --full-local a"
+done
+check "guard: ... telling who cannot merge main what to do" grep -q 'gh pr checks <number>.*scripts/go-test.sh' <(hl_guard "$OLD" "scripts/e2e.sh"; cat "$HL/guard.err")
+# However it is called, and wherever from.
 while IFS='|' read -r d c; do
   check "guard: refused in an older checkout: $c" hl_guard_refuses "$d" "$c"
 done <<EOT
-$OLD|scripts/go-test.sh -run TestX ./internal/cp
+$OLD|./scripts/rt-box.sh own-tab
 $OLD|bash scripts/rt-box.sh own-tab
-$OLD|./scripts/gate.sh --quick
+$OLD|bash -x ./scripts/rt-box.sh own-tab
+$OLD|bash -c 'scripts/rt-box.sh own-tab'
+$OLD|/usr/bin/env bash scripts/rt-box.sh own-tab
+$OLD|env RT_BOX_SHARDS=2 scripts/rt-box.sh own-tab
 $OLD|E2E_LANES=smoke timeout 600 scripts/e2e.sh >x.log 2>&1
+$OLD|(scripts/rt-box.sh own-tab)
+$OLD|out="\$(scripts/rt-box.sh own-tab)"
+$OLD|nohup setsid scripts/gate.sh --quick &
+$OLD|git status; true && scripts/rt-box.sh own-tab | tail -3
+$OLD/web/src|../../scripts/rt-box.sh own-tab
+$OLD/scripts|./rt-box.sh own-tab
+$OLD/scripts|bash rt-box.sh own-tab
 $HG/new|cd .worktrees/old && scripts/runtime-e2e.sh keybar
 $HG/new|cd $OLD; git status; scripts/burn-in.sh specs/a.spec.ts
-$HG/else|$OLD/scripts/go-test.sh
+$HG/new|(cd $OLD/scripts && bash e2e.sh)
+$HG/new|bash -c 'cd $OLD && scripts/rt-box.sh own-tab'
+$HG/else|$OLD/scripts/rt-box.sh own-tab
+$HG/else|bash $OLD/scripts/rt-box.sh own-tab
 EOT
 while IFS='|' read -r d c; do
   check "guard: allowed: $c" hl_guard "$d" "$c"
 done <<EOT
-$HG/new|scripts/go-test.sh -run TestX ./internal/cp
 $OLD|cd $HG/new && scripts/rt-box.sh own-tab
-$OLD|scripts/gate.sh --dry-run
-$OLD|scripts/go-test.sh --gofmt
+$OLD|scripts/go-test.sh -run TestX ./internal/cp
+$OLD|bash scripts/go-test.sh
 $OLD|scripts/dev.sh
+$OLD|scripts/harness-test.sh
+$OLD|scripts/e2e-clean.sh --mine --yes
+$OLD|scripts/gate.sh --dry-run
+$OLD|scripts/burn-in.sh --plan
 $OLD|git merge origin/main
-$OLD|grep -n x scripts/go-test.sh
-$HG/else|scripts/go-test.sh
+$OLD|grep -n x scripts/rt-box.sh
+$HG/else|scripts/rt-box.sh own-tab
 EOT
 sed 's/^  \[ -f "\$lib" \] || return 0$/  return 0/' scripts/hooks/pipeline-guard.sh >"$HL/pipeline-guard.sh"
 cp scripts/hooks/guard-lib.sh "$HL/guard-lib.sh"
 HG_SCRIPT="$HL/pipeline-guard.sh"
-check "guard: without its rule an older checkout's suite is allowed" hl_guard "$OLD" "scripts/go-test.sh ./internal/cp"
+check "guard: without its rule an older checkout's suite is allowed" hl_guard "$OLD" "scripts/rt-box.sh own-tab"
 unset HG_SCRIPT
 hl_reset
 fake_reset

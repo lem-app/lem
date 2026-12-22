@@ -260,7 +260,10 @@ trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 
 sweep_networks
+# Here, not in create_network, which keeps what docker says to itself.
+lem_host_enter
 create_network
+lem_host_leave
 echo "==> network $NETWORK $SUBNET"
 
 # gofmt over every tracked Go file, the e2e and runtime harnesses' too, which
