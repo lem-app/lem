@@ -7,11 +7,8 @@
 // none.
 //
 // The control plane sees such a connection being arranged, as it does a pane's, and nothing that
-// goes over it. Nor does the relay: hardly anything goes over it but what has just changed, so when
-// a packet passes and how large it is would tell that something did, in sessions nobody has open.
-// So it is a direct one or there is none: then the machine is heard only over a pane of it. None is
-// made unless something here is asked for, and all of them end when the page has been hidden for
-// HIDDEN_MS, or was asleep that long.
+// goes over it. So none is made unless something here is asked for, and all of them end when the
+// page has been hidden for HIDDEN_MS, or was asleep that long.
 
 import type { TerminalItem } from '@/api/types';
 import type { InventoryStore } from '@/lib/inventory';
@@ -19,10 +16,9 @@ import type { FrameHost, MachineKind, MachineSaid } from './frame-host';
 import type { ConnStatus, ResourceConnection } from './connection';
 import type { MachineConnection, Workspaces } from './workspace';
 
-// Of this page alone: a second window and a phone each keep as many again. They hold none of the
-// places the relay gives a user, so however many pages are open, a pane the user opens finds them
-// all. What this bounds is the rest: a frame each in this browser, and at each machine one of the
-// connections it serves at a time.
+// The relay gives a user only so many places at once, for all their pages, and each connection holds
+// some even where it goes direct. More than this many hidden ones of one page could leave a pane the
+// user opens without.
 export const MOST = 4;
 // The panes of a page that is loading go first, and may carry what is asked.
 export const START_MS = 3_000;
@@ -35,9 +31,8 @@ const GOOD_MS = 60_000;
 export const ENDED_MS = 10 * 60_000;
 
 // waiting: no connection yet, or none at the moment. failed: one could not be made, and another is
-// tried later. pane: no direct path was found, so only a pane of the machine can carry it; another
-// is tried later all the same. limit: none is made while as many as may be are open.
-export type ChannelState = 'waiting' | 'open' | 'failed' | 'pane' | 'limit';
+// tried later. limit: none is made while as many as may be are open.
+export type ChannelState = 'waiting' | 'open' | 'failed' | 'limit';
 
 export interface Asker<K extends MachineKind> {
   // In the order the machine said it; what was said last, at once, where another has asked before.
@@ -67,8 +62,8 @@ interface Line {
   making: boolean;
   retryAt: number;
   retryMs: number;
-  // What the last try came to: it stands while the next is under way, which mostly comes to the same.
-  last: 'failed' | 'pane' | null;
+  // The last try came to nothing, which stands while the next is under way.
+  failed: boolean;
 }
 
 const WAITS: ReadonlySet<ConnStatus> = new Set<ConnStatus>(['loading', 'connecting']);
@@ -131,7 +126,7 @@ export class MachineChannels {
         making: false,
         retryAt: 0,
         retryMs: RETRY_MS,
-        last: null,
+        failed: false,
       };
       this.lines.set(machineId, line);
     }
@@ -191,7 +186,6 @@ export class MachineChannels {
 
   private listen(line: Line, kind: MachineKind): void {
     const c = line.carrier;
-    // Its own is asked nothing until it is seen to go direct.
     if (c === null || (c.terminal !== null && c.openAt === null)) return;
     c.host.ask(kind, (m) => {
       if (line.carrier !== c) return;
@@ -293,11 +287,16 @@ export class MachineChannels {
       if (mine === undefined) this.take(line, { host: pane.host, conn: pane.conn, terminal: null });
       line.retryAt = 0;
       line.retryMs = RETRY_MS;
-      line.last = null;
+      line.failed = false;
       this.is(line, 'open');
       return;
     }
     if (line.carrier !== null && line.carrier.terminal === null) this.drop(line);
+    if (this.paneNeedsRelay()) {
+      this.drop(line);
+      this.is(line, 'waiting');
+      return;
+    }
     if (line.carrier !== null) this.settleOwn(line, line.carrier, panes.length > 0);
     else this.is(line, this.make(line, panes.length > 0));
   }
@@ -314,30 +313,41 @@ export class MachineChannels {
     });
   }
 
+  // A pane that only the relay can carry goes before a list: the places held here are free again by
+  // the time it tries the relay once more. A guest's pane has places of its own.
+  private paneNeedsRelay(): boolean {
+    return this.d.workspace.snapshot.tabs.some((t) => {
+      if (t.idle !== null || t.guest !== undefined) return false;
+      const { status, needsRelay } = t.conn.snapshot;
+      return needsRelay === true && WAITS.has(status);
+    });
+  }
+
   private settleOwn(line: Line, c: Carrier, paneComing: boolean): void {
-    const { status, path, noPath } = c.conn.snapshot;
-    // It is given no relay to use. Were it to have one all the same, it is let go of.
-    const relayed = path === 'relay';
-    if (status === 'open' && !relayed) {
+    const { status } = c.conn.snapshot;
+    if (status === 'open') {
       if (c.openAt === null) {
         c.openAt = Date.now();
         for (const kind of line.askers.keys()) this.listen(line, kind);
       }
-      line.last = null;
+      line.failed = false;
       this.is(line, 'open');
       return;
     }
+    if (c.openAt !== null && Date.now() - c.openAt >= GOOD_MS) line.retryMs = RETRY_MS;
     if (WAITS.has(status)) {
-      this.is(line, (paneComing ? null : line.last) ?? 'waiting');
+      // Asked again once it is open: what was said before belongs to the attempt that is over.
+      if (c.openAt !== null) for (const kind of line.askers.keys()) c.host.ask(kind, null);
+      c.openAt = null;
+      this.is(line, line.failed && !paneComing ? 'failed' : 'waiting');
       return;
     }
-    if (c.openAt !== null && Date.now() - c.openAt >= GOOD_MS) line.retryMs = RETRY_MS;
     if (NEVER_AGAIN.has(status)) this.never.add(line.machineId);
     line.retryAt = Date.now() + line.retryMs;
     line.retryMs = Math.min(line.retryMs * 2, RETRY_MAX_MS);
-    line.last = relayed || noPath === true ? 'pane' : 'failed';
+    line.failed = true;
     this.drop(line);
-    this.is(line, line.last);
+    this.is(line, 'failed');
   }
 
   private make(line: Line, paneComing: boolean): ChannelState {
@@ -346,12 +356,13 @@ export class MachineChannels {
       // Back again, it is asked at once: what failed was the machine that went away.
       line.retryAt = 0;
       line.retryMs = RETRY_MS;
-      line.last = null;
+      line.failed = false;
       return 'waiting';
     }
     if (paneComing) return 'waiting';
     if (this.never.has(line.machineId)) return 'failed';
-    if (line.making || Date.now() < this.startAt || Date.now() < line.retryAt) return line.last ?? 'waiting';
+    const now = line.failed ? 'failed' : 'waiting';
+    if (line.making || Date.now() < this.startAt || Date.now() < line.retryAt) return now;
     const terminal = this.terminalOf(line);
     if (terminal === undefined) return 'waiting';
     const used = [...this.lines.values()].filter((l) => l.making || (l.carrier?.terminal ?? null) !== null);
@@ -363,7 +374,7 @@ export class MachineChannels {
       .then((made) => {
         line.making = false;
         if (made === null) {
-          line.last = 'failed';
+          line.failed = true;
           line.retryAt = Date.now() + line.retryMs;
         } else if (this.over || this.asleep || line.askers.size === 0 || line.carrier !== null) {
           made.conn.close();
@@ -373,7 +384,7 @@ export class MachineChannels {
         }
         this.settle();
       });
-    return line.last ?? 'waiting';
+    return now;
   }
 
   private terminalOf(line: Line): TerminalItem | undefined {

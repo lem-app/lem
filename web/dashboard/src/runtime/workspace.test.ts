@@ -103,17 +103,14 @@ describe('Sign-out and the panes waiting for their turn to connect', () => {
 });
 
 describe('A connection to a machine that nobody asked for', () => {
-  type Deps = { direct?: true; transport: string; limiter: ReconnectLimiter };
+  type Deps = { limiter: ReconnectLimiter };
   const depsOf = (c: unknown) => (c as { d: Deps }).d;
 
-  it("is never by the relay and spends none of a pane's reconnects, nor a pane any of its", async () => {
+  it("spends none of a pane's reconnects, nor a pane any of its", async () => {
     const { ws, a } = await three();
     const made = await ws.machineConnection('m_1', term('trm_a'), () => true);
     const own = depsOf(made?.conn);
     const pane = depsOf(conn(ws.snapshot.tabs.find((t) => t.id === a)));
-    expect(own).toMatchObject({ direct: true, transport: 'auto' });
-    expect(pane.transport).toBe('auto');
-    expect(pane.direct).toBeUndefined();
     const key = resourceKey('m_1', 'trm_a');
     while (own.limiter.take(key));
     expect([own.limiter.left(key), pane.limiter.left(key)]).toEqual([0, RECONNECT_LIMIT]);

@@ -22,19 +22,14 @@ class Watched {
 }
 
 export class FakeLink extends Watched {
-  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'path' | 'noPath'>;
+  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'needsRelay'>;
   asked = new Map<MachineKind, (m: never) => void>();
-  // Whether it was ever asked anything.
-  heard = false;
   close = vi.fn<(why?: string) => void>(() => this.set('closed'));
   start = vi.fn(async () => {});
   host = {
     ask: (kind: MachineKind, to: ((m: never) => void) | null) => {
       if (to === null) this.asked.delete(kind);
-      else {
-        this.heard = true;
-        this.asked.set(kind, to);
-      }
+      else this.asked.set(kind, to);
     },
   };
 
@@ -44,11 +39,11 @@ export class FakeLink extends Watched {
     status: ConnStatus = 'loading',
   ) {
     super();
-    this.snapshot = { status, path: null };
+    this.snapshot = { status };
   }
 
-  set(status: ConnStatus, more: Partial<Pick<ConnSnapshot, 'path' | 'noPath'>> = {}): void {
-    this.snapshot = { status, path: status === 'open' ? 'direct' : null, ...more };
+  set(status: ConnStatus, more: Pick<ConnSnapshot, 'needsRelay'> = {}): void {
+    this.snapshot = { status, ...more };
     this.tell();
   }
 

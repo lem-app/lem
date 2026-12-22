@@ -513,12 +513,6 @@
       "ok": true
     },
     {
-      "id": "connection.create.request-direct",
-      "name": "connection.create.request",
-      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"fp_b\":\"qMugNm2KN30aLWbSsrIcWvEyGNEk2lDUp6bMXUnhWPw\",\"transport\":\"auto\",\"direct\":true}",
-      "ok": true
-    },
-    {
       "id": "connection.create.response-ok",
       "name": "connection.create.response",
       "json": "{\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"permit\":\"eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.bxDkHxrZdkdHxwY4-0tr4p1bay5tMZJnUdn1EO6Y4I7b0U2N-KydgorZQTQ9ADWITn9QUS-ggCWzSd1RqBWA3lfNqkdUFw_iz87hJsv8PGcURCd4OojEZu06a60NNjlZfIszeMpWtwcM3pQPi7NpgM3kEnvfJ4rFA0FVWAUh6ahOSznGRKZJ1BQm98hrPG1_IyjLsVVzp_NzdsXaXrQVZMBjFlLVGminMC3c9Q_mXOlIraNq3SPUWtGV9qGC7gwsev5me2G0B-aQVJOvC9yjL4yeTCgLQfyn6WNB3O__iLIlB_l-KYg4hZNfw2E1_PNWKfF1niVwvV_aEcCfa-UYYRf7us66in-382M0BmG3GTR-STy_0wD8bQIrURZqy_-VLxDvaLNoExy1C5VF.Ey-uRcMA7hui2iYwf5hTRgOONv5LOu1HC2a-uIB9SIeUE_FAUbIdJgmtv7Pt1QgHEqoQ8l3A5lPxMZZiVEBXUQ\",\"host_key\":{\"pub\":\"bfdD3yQM2MtetEQJEVV2IrwM6Aj4D_XwXPGgkPEYHfs\",\"key_version\":1},\"ice_servers\":[{\"urls\":[\"stun:turn.lem.example:3478\"]},{\"urls\":[\"turn:turn.lem.example:3478?transport=udp\",\"turns:turn.lem.example:5349\"],\"username\":\"1795800070:02z1fAZmxI3mb2qPGhhwLA\",\"credential\":\"mbFhA-70xwtPBl5GKzSMHghvRBM\"}]}",
@@ -2642,25 +2636,11 @@
       "note": "replaces is a cid or absent"
     },
     {
-      "id": "connection-direct-false",
-      "name": "connection.create.request",
-      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"fp_b\":\"7crJwkUYsLB1k7B_KxthVEMr1fjzALti77irtBsUzuA\",\"transport\":\"auto\",\"direct\":false}",
-      "ok": false,
-      "note": "direct is true or absent"
-    },
-    {
       "id": "connection-replaces-not-cid",
       "name": "connection.create.request",
       "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"fp_b\":\"7crJwkUYsLB1k7B_KxthVEMr1fjzALti77irtBsUzuA\",\"transport\":\"relay\",\"share_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"replaces\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}",
       "ok": false,
       "note": "replaces is a cid"
-    },
-    {
-      "id": "tab-connect-direct",
-      "name": "tab.connection.create.request",
-      "json": "{\"fp_b\":\"7crJwkUYsLB1k7B_KxthVEMr1fjzALti77irtBsUzuA\",\"transport\":\"auto\",\"direct\":true,\"nonce\":\"TpKC1a6jwIqBS1W1hykpgypFibKD7-N1BuxKrfum4BusST_4mSrfhRX52xaY-aF_zlfsUWJpx1Q\",\"jkt\":\"cwbAfR4WuglXLCOXaNaDQ1cqu8cZriO72dyAQikI-4c\",\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\"}",
-      "ok": false,
-      "note": "direct is the dashboard's: a tab's own connection was asked for"
     },
     {
       "id": "tab-connect-user",
