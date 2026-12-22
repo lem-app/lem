@@ -79,8 +79,8 @@ printf '%s\n' '  docker buildx build --load .' 'x="$(docker build -q .)"' 'for i
   '# docker build .' 'lem_build_retry docker buildx build .' >/tmp/br-plant.sh
 check "build retry: a build or pull added without the retry is found" test "$(br_bare /tmp/br-plant.sh | cut -d: -f2 | xargs)" = "1 2 3"
 # A test that passes on its second run is not a pass.
-check "build retry: nothing but a build or a pull is retried" \
-  test -z "$(grep -nE '^[^#]*lem_build_retry' "${br_ci[@]}" | grep -vE 'lem_build_retry (docker (buildx (build|bake)|pull) |release_image )|:lem_build_retry\(\) \{$')"
+check "build retry: nothing but a build, a pull or a push is retried" \
+  test -z "$(grep -nE '^[^#]*lem_build_retry' "${br_ci[@]}" | grep -vE 'lem_build_retry (docker (buildx (build|bake)|pull|push) |release_image )|:lem_build_retry\(\) \{$')"
 
 br_harness() { # how many builds fail; prints the status, the builds and the runs
   fake_reset
