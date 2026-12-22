@@ -14,6 +14,8 @@ import type {
   OperationCreateResponse,
   SecretCreateRequest,
   SecretCreateResponse,
+  LockCreateRequest,
+  LockCreateResponse,
   PresenceResponse,
   Problem,
   ReportCreateRequest,
@@ -65,10 +67,14 @@ export interface Api {
   createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
   createOperation(req: OperationCreateRequest): Promise<OperationCreateResponse>;
   createSecret(req: SecretCreateRequest): Promise<SecretCreateResponse>;
+  // Reads what a machine holds of Lock, or hands it Changes. No connection to the machine.
+  createLock(req: LockCreateRequest): Promise<LockCreateResponse>;
   revokeMachine(machineId: string): Promise<void>;
   renameMachine(machineId: string, alias: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
   logoutAll(): Promise<void>;
+  // Every session of the user but this one.
+  logoutOthers(): Promise<void>;
   disconnectIdentity(provider: string): Promise<void>;
   ackNotices(seq: number): Promise<void>;
   relayUsage(): Promise<RelayUsageResponse | null>;
@@ -279,6 +285,15 @@ export class HttpApi implements Api {
     );
   }
 
+  async createLock(req: LockCreateRequest): Promise<LockCreateResponse> {
+    return must(
+      await this.call('POST', '/v1/locks', 'lock.create.response', 202, {
+        name: 'lock.create.request',
+        value: req,
+      }),
+    );
+  }
+
   async revokeMachine(machineId: string): Promise<void> {
     await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/revoke`, null, 204);
   }
@@ -296,6 +311,10 @@ export class HttpApi implements Api {
 
   async logoutAll(): Promise<void> {
     await this.call('POST', '/auth/logout-all', null, 204);
+  }
+
+  async logoutOthers(): Promise<void> {
+    await this.call('POST', '/auth/logout-others', null, 204);
   }
 
   async disconnectIdentity(provider: string): Promise<void> {

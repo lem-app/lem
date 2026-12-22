@@ -10,6 +10,15 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      called:
+        description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
+        type: boolean
+        default: true
+    outputs:
+      jobs:
+        description: How each job ended, by id, for gate.yml
+        value: reuse=${{ jobs.reuse.result }} bundle=${{ jobs.bundle.result }}
 
 # No concurrency group: no push run may replace another; a call runs under
 # gate.yml's.
@@ -76,7 +85,9 @@ jobs:
   # attempt only, as lem-green counts one.
   verdict:
     name: bundle verdict
-    if: always()
+    # For main's own runs. Not always(): in a cancelled run it would only wait
+    # for a runner. Neither skipped nor cancelled is green to any reader.
+    if: ${{ !cancelled() && !inputs.called }}
     needs: [reuse, bundle]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

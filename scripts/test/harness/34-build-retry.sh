@@ -65,7 +65,8 @@ br_bare() {
 # Every script a workflow names, the library they build with and the workflows
 # themselves, but for a release's own: those build and verify as they always did.
 mapfile -t br_ci < <({
-  grep -ohE 'scripts/[a-z0-9-]+\.sh' .github/workflows/*.yml
+  # A script a message names is not one the workflow runs.
+  grep -hvE '^ +echo "' .github/workflows/*.yml | grep -oE 'scripts/[a-z0-9-]+\.sh'
   echo scripts/lib/build.sh
   ls .github/workflows/*.yml
 } | sort -u | grep -vE '/release-(build|publish)\.sh$|/release-(check|verify)\.yml$')
@@ -85,7 +86,7 @@ br_harness() { # how many builds fail; prints the status, the builds and the run
   fake_reset
   echo 'Driver: docker' >"$FAKE/driver"
   echo "$1" >"$FAKE/build_fails"
-  env -u LEM_BUILDER -u LEM_BUILD_ATTEMPTS GITHUB_ACTIONS=true LEM_BUILD_BACKOFF=0 bash scripts/harness-test.sh >/dev/null 2>"$FAKE/err"
+  env -u LEM_BUILDER -u LEM_BUILD_ATTEMPTS GITHUB_ACTIONS=true LEM_BUILD_BACKOFF=0 bash scripts/harness-test.sh 12- >/dev/null 2>"$FAKE/err"
   echo "$? $(grep -c '^buildx build ' "$FAKE/calls") $(grep -c '^run ' "$FAKE/calls")"
 }
 check "build retry: harness-test.sh survives a first build that fails on a runner" test "$(br_harness 1)" = "0 2 1"
