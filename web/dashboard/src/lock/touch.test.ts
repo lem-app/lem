@@ -56,9 +56,10 @@ async function authenticator(lockId: Uint8Array | null) {
     syncable: false,
   };
   let touches = 0;
+  const asked: string[][] = [];
   const touch: Touch = async (o) => {
     touches++;
-    expect(o.allowCredentials).toEqual([]);
+    asked.push((o.allowCredentials ?? []).map((d) => encodeBase64Url(new Uint8Array(d.id as ArrayBuffer))));
     const challenge = encodeBase64Url(o.challenge as Uint8Array);
     const client = text(JSON.stringify({ type: 'webauthn.get', challenge, origin }));
     const auth = concat(await sha256(text(o.rpId ?? '')), Uint8Array.of(5, 0, 0, 0, 0));
@@ -73,7 +74,7 @@ async function authenticator(lockId: Uint8Array | null) {
       },
     };
   };
-  return { entry, touch, touches: () => touches };
+  return { entry, touch, asked, touches: () => touches };
 }
 
 async function browser() {
@@ -267,16 +268,44 @@ describe('a Change that may be lost', () => {
     expect(await settle(stuck, next, theirs)).toEqual({ what: 'fork', chain: stuck, pending: next });
   });
 
-  it('turns Lock off with no pass, and refuses one it would not take', async () => {
+  it('turns Lock off with no pass, by any passkey', async () => {
     const { phone, who, chain } = await inside();
     const off = await extend(chain, [await newChange(chain, { off: true }, who, now, phone.touch)]);
     expect(off.state.locked).toBe(false);
     expect(await refusal(() => newChange(off, {}, who, now, phone.touch))).toBe('not-locked');
-    // The one who signs may not be the one removed.
-    const stranger = (await authenticator(chain.state.lockId)).entry;
-    expect(await refusal(() => newChange(chain, { passkeys: [stranger] }, who, now, phone.touch))).toBe(
-      'not-signed',
-    );
+  });
+
+  it('asks only passkeys that stay, and before the touch', async () => {
+    const { lock, phone, who, chain } = await inside();
+    const laptop = await authenticator(lock.lockId);
+    const add = { passkeys: [phone.entry, laptop.entry] };
+    const two = await extend(chain, [await newChange(chain, add, who, now, phone.touch)]);
+    expect(phone.asked.at(-1)).toEqual([]);
+    const remove = { passkeys: [phone.entry] };
+    const by = (touch: Touch) => refusal(() => newChange(two, remove, who, now, touch));
+    expect(await by(phone.touch)).toBe('');
+    expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
+    // Were the one removed to answer all the same.
+    expect(await by(laptop.touch)).toBe('not-signed');
+    // Asked for by name a passkey may keep its lock to itself, but may not name another.
+    const saying =
+      (userHandle: ArrayBuffer | null): Touch =>
+      async (o) => {
+        const a = await phone.touch(o);
+        return { ...a, response: { ...a.response, userHandle } };
+      };
+    expect(await by(saying(null))).toBe('');
+    expect(await by(saying(new ArrayBuffer(32)))).toBe('other-passkey');
+    // One that was not asked for by name has to say it.
+    expect(await refusal(() => newChange(two, {}, who, now, saying(null)))).toBe('lock-id');
+
+    const before = phone.touches();
+    const stranger = { passkeys: [(await authenticator(lock.lockId)).entry] };
+    expect(await refusal(() => newChange(two, stranger, who, now, phone.touch))).toBe('no-passkey-stays');
+    expect(phone.touches()).toBe(before);
+    // Turning Lock off takes no pass along, so whoever signs need not stay.
+    expect(await refusal(() => newChange(two, { ...stranger, off: true }, who, now, phone.touch))).toBe('');
+    expect(phone.asked.at(-1)).toEqual([]);
   });
 
   it('ends every pass when Lock is turned off and on', async () => {
