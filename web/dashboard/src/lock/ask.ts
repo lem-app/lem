@@ -13,6 +13,7 @@ import type { LockReport, LockTake } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
 import { opKey } from '@/lib/ids';
 import { lockRequest, onceKey, openReport, sealBox } from './box';
+import { LockStop } from './stop';
 
 export const ASK_MS = 10_000;
 
@@ -38,18 +39,18 @@ export interface Hand {
   take: LockTake;
 }
 
-// The control plane took the request for one too many. The machine was not asked.
-export class TooMany extends Error {}
-export const isTooMany = (code: string | undefined): boolean => code === 'rate_limited';
+// The control plane's word that the machine's engine is from before Lock, and could sign no answer.
+export const OUTDATED = 'outdated';
 
-// Null when no answer came that the named key signed for this request. from is the last sequence
-// number this browser holds, 0 for none.
+// Null when no answer came that the named key signed for this request. Throws the 'busy' stop where the
+// control plane took it for one too many: the machine was not asked. from is the last sequence number this
+// browser holds, 0 for none.
 export async function askLock(
   d: AskDeps,
   machineId: string,
   from: number,
   hand?: Hand,
-): Promise<Answer | null> {
+): Promise<Answer | typeof OUTDATED | null> {
   const timers = d.timers ?? TIMERS;
   const key = opKey();
   const once = await onceKey();
@@ -101,8 +102,9 @@ export async function askLock(
     };
     return await Promise.race([answer(), late]);
   } catch (e) {
-    if (e instanceof ProblemError && isTooMany(e.problem.code)) throw new TooMany();
-    return null;
+    const code = e instanceof ProblemError ? e.problem.code : '';
+    if (code === 'rate_limited') throw new LockStop('busy');
+    return code === 'engine_outdated' ? OUTDATED : null;
   } finally {
     over = true;
     timers.clear(timer);

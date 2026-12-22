@@ -1137,7 +1137,6 @@ describe('runOperation under Lock', () => {
       keyVersion: h.machine.hostKey.key_version,
       lockKey: null,
       state: 'on',
-      endorsedUntil: 0,
       lockId: null,
       head: null,
       at: 0,
@@ -1150,7 +1149,7 @@ describe('runOperation under Lock', () => {
             named !== null &&
             (named.pub !== h.machine.hostKey.pub || named.key_version !== pinned.keyVersion)
           )
-            throw new LockStop('key');
+            throw new LockStop('identity');
           return pinned;
         },
         operation: async (_id, a) => {
@@ -1215,7 +1214,7 @@ describe('runOperation under Lock', () => {
       hostKey: () => other.hostKey,
       secret: () => [(_m, r) => other.answerSecret(r)],
     });
-    expect(await stopped(run(terminalCreate('m_1', 'x')))).toBe('key');
+    expect(await stopped(run(terminalCreate('m_1', 'x')))).toBe('identity');
     expect(h.bodies).toEqual([]);
   });
 

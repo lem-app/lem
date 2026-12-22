@@ -106,8 +106,8 @@ it('has a machine asked that comes online, with no focus and no press', async ()
   cp.machines.set('m_2', b);
   await pass(AWAIT_MS);
   vi.useRealTimers();
-  await vi.waitFor(() => expect(lock.view.machines.get('m_2')?.stands).toBe('key'));
+  await vi.waitFor(() => expect(lock.view.machines.get('m_2')?.stands).toBe('unlocked'));
   expect(asked()).toBe(1);
-  // It is for the person now to compare its code.
+  // Whether to lock it is for the person.
   expect(lock.view.awaits).toBe(false);
 });

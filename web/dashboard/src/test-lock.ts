@@ -9,6 +9,7 @@
  */
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { ProblemError } from '@/api/client';
 import { OperationUnsettled, type OperationOutcome } from '@/api/operations';
 import type { LockResult } from '@/api/signaling';
 import type {
@@ -41,7 +42,6 @@ import {
   type Me,
 } from '@/lock/store';
 import { sign } from '@/lock/touch';
-import { verifyEndorsement, type MachineIdentity } from '@/lock/vouch';
 import type { SecretBinding } from '@/machine/operate';
 
 const ecdsa = { name: 'ECDSA', namedCurve: 'P-256' } as const;
@@ -178,7 +178,6 @@ export async function makeLock({
 export class LockedMachine {
   state: LockReport['state'] = 'off';
   chain: Chain | null = null;
-  endorsement: Uint8Array | null = null;
   /** Null: it cannot read them. */
   shares: LockShare[] | null = [];
   sharesCut = false;
@@ -231,21 +230,11 @@ export class LockedMachine {
   async withLockKey(): Promise<LockedMachine> {
     const { id, cpOrigin, accountId, keyVersion, signer, machineKey } = this;
     const m = new LockedMachine(id, cpOrigin, accountId, keyVersion, signer, machineKey, await onceKey());
-    return Object.assign(m, { state: this.state, chain: this.chain, endorsement: this.endorsement });
+    return Object.assign(m, { state: this.state, chain: this.chain });
   }
 
   get hostKey(): HostKey {
     return { pub: encodeBase64Url(this.machineKey), key_version: this.keyVersion };
-  }
-
-  get identity(): MachineIdentity {
-    return {
-      cpOrigin: this.cpOrigin,
-      accountId: this.accountId,
-      machineId: this.id,
-      keyVersion: this.keyVersion,
-      machineKey: this.machineKey,
-    };
   }
 
   private get binding(): SecretBinding {
@@ -300,13 +289,12 @@ export class LockedMachine {
       ...(from === 0 ? { first: encodeBase64Url(first), genesis: encodeBase64Url(genesis) } : {}),
       changes: next.map(encodeBase64Url),
       ...(last ? {} : { more: true as const }),
-      ...(last && this.endorsement !== null ? { endorsement: encodeBase64Url(this.endorsement) } : {}),
       ...(last ? this.told() : {}),
     };
   }
 
   /** As the engine does: the head is the one the Changes end at, and those it has are passed over. */
-  async take(t: LockTake, now: number): Promise<LockReport['refused']> {
+  async take(t: LockTake): Promise<LockReport['refused']> {
     try {
       const changes = t.changes.map(decodeBase64Url);
       const held = this.chain ?? (this.state === 'off' ? this.offered : null);
@@ -334,7 +322,6 @@ export class LockedMachine {
         return undefined;
       }
       const anew = this.chain !== null && !same(next.state.epoch, this.chain.state.epoch);
-      if (anew) this.endorsement = null;
       this.chain = next;
       const { waits } = this;
       if (waits !== null && next.heads.some((h) => same(h, waits.head))) {
@@ -346,15 +333,7 @@ export class LockedMachine {
     } catch {
       return 'refused';
     }
-    if (t.endorsement === undefined || this.chain === null) return undefined;
-    try {
-      const e = decodeBase64Url(t.endorsement);
-      await verifyEndorsement(this.chain.state, e, this.identity, now);
-      this.endorsement = e;
-      return undefined;
-    } catch {
-      return 'endorsement';
-    }
+    return undefined;
   }
 
   /** lock.start, with the pass and the head that came with it. */
@@ -373,7 +352,7 @@ export class LockedMachine {
     return true;
   }
 
-  async answer(request: Uint8Array, now: number): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
+  async answer(request: Uint8Array): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
     const from = new DataView(request.buffer, request.byteOffset).getUint32(65);
     let refused: LockReport['refused'];
     if (request.length > 69) {
@@ -387,7 +366,7 @@ export class LockedMachine {
       refused =
         take === null
           ? 'unreadable'
-          : await this.take(JSON.parse(new TextDecoder().decode(take)) as LockTake, now);
+          : await this.take(JSON.parse(new TextDecoder().decode(take)) as LockTake);
     }
     const doc = { ...this.report(from), ...(refused === undefined ? {} : { refused }) };
     return this.seal(request, doc);
@@ -412,6 +391,9 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
   /** What it passes on of a machine's answer, in order: that, others in its place, or nothing. */
   relay: (m: LockResult, q: LockCreateRequest) => LockResult[] | Promise<LockResult[]> = (m) => [m];
 
+  /** With what it refuses a request instead of taking it. */
+  refuse: (q: LockCreateRequest) => 'engine_outdated' | 'rate_limited' | null = () => null;
+
   /** Which requests it takes and never passes on, so that nobody answers. */
   drop: (q: LockCreateRequest) => boolean = () => false;
 
@@ -426,6 +408,8 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
   readonly api: AskDeps['api'] = {
     createLock: async (q) => {
       this.requests.push(q);
+      const code = this.refuse(q);
+      if (code !== null) throw new ProblemError({ type: 'about:blank', title: code, status: 409, code });
       const m = this.machines.get(q.machine_id);
       if (m === undefined || this.drop(q)) throw new Error('not found');
       void this.pass(m, q);
@@ -442,7 +426,7 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
   };
 
   private async pass(m: LockedMachine, q: LockCreateRequest): Promise<void> {
-    const { sealed, sig } = await m.answer(decodeBase64Url(q.request), this.now());
+    const { sealed, sig } = await m.answer(decodeBase64Url(q.request));
     const out = await this.relay(
       {
         v: 1,
@@ -625,7 +609,6 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
     operation: call('operation', undefined),
     secret: call('secret', undefined),
     heed: call('heed', undefined),
-    tend: call('tend', undefined),
     unlock: call('unlock', 'done'),
     // As if each machine that is there had locked.
     turnOn: (k: unknown, name: unknown, list: readonly MachineSummary[], created: unknown) => {

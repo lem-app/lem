@@ -32,12 +32,10 @@ export interface KnownMachine {
   // Its pin: the key this browser holds the machine to, whatever it is told.
   machineKey: Uint8Array;
   keyVersion: number;
-  // What its last report said: the key to seal to, whether Lock is on there, and until when, in Unix
-  // seconds, a browser that never met the machine can know it by an endorsement. No lock key: it has
-  // not been asked yet.
+  // What its last report said: the key to seal to, and whether Lock is on there. No lock key: it has not
+  // been asked yet.
   lockKey: Uint8Array | null;
   state: 'off' | 'on' | 'joining' | 'unreadable' | 'unwritable';
-  endorsedUntil: number;
   // The lock it has, or had when it was last seen with one.
   lockId: Uint8Array | null;
   // The head it signed for, and so what it accepts. Null: it has no lock.
