@@ -505,11 +505,15 @@ func TestGuestConnectionRevokedWhileMinted(t *testing.T) {
 	}
 }
 
+// Connections age only where a test ages them, however slow the machine: with the fast timing's
+// grace one could stop counting before the next request came.
+var slowGrace = timing(func(tm *live.Timing) { tm.GuestOpenGrace, tm.Handshake = time.Hour, 3*time.Hour })
+
 // Else a grantee could hold the terminal's places with connections that do
 // nothing.
 func TestGuestLimitCountsOpenedConnections(t *testing.T) {
 	parallel(t)
-	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "1"})))
+	w := sharingSetup(t, false, slowGrace, cptest.WithPlans(plan(map[string]string{"guest_connections": "1"})))
 	s := w.share(trm, "terminal.viewer")
 	conn := func() *cptest.Response { return w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto") }
 	r1 := conn()
@@ -519,7 +523,7 @@ func TestGuestLimitCountsOpenedConnections(t *testing.T) {
 	if r := conn(); r.Status != http.StatusTooManyRequests || r.Error() != "limit_reached" {
 		t.Fatalf("within the grace: %d %s", r.Status, r.Body)
 	}
-	time.Sleep(cptest.FastTiming.GuestOpenGrace + 100*time.Millisecond)
+	w.h.Core.Hub.AgeConns(time.Hour)
 	r3 := conn()
 	if r3.Status != http.StatusCreated {
 		t.Fatalf("an unopened connection holds the limit past the grace: %d %s", r3.Status, r3.Body)
@@ -772,7 +776,7 @@ func TestConfirmCancelledWhileWaiting(t *testing.T) {
 
 func TestGuestConnectionsPerPerson(t *testing.T) {
 	parallel(t)
-	w := sharingSetup(t, false, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
+	w := sharingSetup(t, false, slowGrace, cptest.WithPlans(plan(map[string]string{"guest_connections": "8"})))
 	s := w.share(trm, "terminal.viewer")
 	carol, _ := w.login("idp", cptest.Carol.Subject)
 	cv, ctok := w.invite(trm, "terminal.viewer", "")
@@ -795,7 +799,7 @@ func TestGuestConnectionsPerPerson(t *testing.T) {
 	if r := carol.GuestConnection(cv.ID, w.m.ID, trm, "auto"); r.Status != http.StatusCreated {
 		t.Fatalf("Carol is crowded out: %d %s", r.Status, r.Body)
 	}
-	time.Sleep(cptest.FastTiming.GuestOpenGrace + 100*time.Millisecond)
+	w.h.Core.Hub.AgeConns(time.Hour)
 	r4 := conn()
 	if r4.Status != http.StatusCreated {
 		t.Fatalf("after the grace: %d %s", r4.Status, r4.Body)
