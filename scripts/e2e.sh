@@ -303,7 +303,7 @@ serve_requests() {
           if [ "${E2E_LANE:-}" = lock ] &&
             "${COMPOSE[@]}" exec -T -u 0 control sh -c 'sed -i "s/\"lock\": {\"enabled\": [a-z]*}/\"lock\": {\"enabled\": $1}/" "$LEM_CONFIG" && grep -q "\"enabled\": $1}," "$LEM_CONFIG"' sh "${action##* }" >/dev/null 2>&1 &&
             "${COMPOSE[@]}" restart control >/dev/null 2>&1 &&
-            timeout 30 "${COMPOSE[@]}" exec -T control sh -c 'until cat /proc/net/tcp /proc/net/tcp6 | grep -q ":1F92 0*:0000 0A"; do sleep 0.1; done' >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
+            timeout 30 "${COMPOSE[@]}" exec -T control sh -c 'until grep -qs ":1F92 0*:0000 0A" /proc/net/tcp /proc/net/tcp6; do sleep 0.1; done' >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         "reenrol all")
           # The lock lane only: the machines go to another account, with nothing
           # left of the one before. Its log goes too, or a link shown there
