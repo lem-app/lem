@@ -31,7 +31,7 @@ END {
   while (i <= n) {
     c = C[i]
     if (c == "{" || c == "[") { d++; key[d] = ""; i++; continue }
-    if (c == "}" || c == "]") { d--; i++; continue }
+    if (c == "}" || c == "]") { if (--d == 0) closed = 1; i++; continue }
     if (c != "\"") { i++; continue }
     # The string's pieces, joined only for a key: a long value built by
     # appending would cost its length at every escape.
@@ -55,8 +55,11 @@ END {
     while (j <= n && C[j] ~ /[ \t\r\n]/) j++
     if (C[j] == ":") { v = ""; for (k = 1; k <= np; k++) v = v P[k]; key[d] = v; i = j + 1; continue }
     if ((WANT == "command" && d == 2 && key[1] == "tool_input" && key[2] == "command") ||
-        (WANT == "cwd" && d == 1 && key[1] == "cwd")) { for (k = 1; k <= np; k++) printf "%s", P[k]; printf "\035"; exit }
+        (WANT == "cwd" && d == 1 && key[1] == "cwd")) { nv = np; for (k = 1; k <= np; k++) V[k] = P[k] }
   }
+  # Input cut short has no end mark: the start of a command is no command.
+  if (!closed) exit
+  for (k = 1; k <= nv; k++) printf "%s", V[k]
   printf "\035"
 }
 EOF
@@ -377,16 +380,19 @@ guard_main() {
     exit 0
   fi
   local input cmd cwd
-  # Builtins only: a missing cat must not read as an empty command.
-  input="$(</dev/stdin)" || guard_broken "the hook's input could not be read"
+  # cat reads the open descriptor; bash's $(<file) opens /dev/stdin by its path,
+  # which fails where the input is a socket. A missing cat fails here too: it
+  # never reads as an empty command, which would be allowed.
+  input="$(cat)" || guard_broken "the hook's input could not be read"
   cmd="$(printf '%s' "$input" | awk -v WANT=command "$JSON_AWK")" || guard_broken "awk failed or is missing"
-  [[ "$cmd" == *$'\035' ]] || guard_broken "awk stopped before the end"
+  [[ "$cmd" == *$'\035' ]] || guard_broken "the hook's input, or awk, stopped before the end"
   cmd="${cmd%$'\035'}"
   cwd="$(printf '%s' "$input" | awk -v WANT=cwd "$JSON_AWK")" || guard_broken "awk failed or is missing"
   [[ "$cwd" == *$'\035' ]] || guard_broken "awk stopped before the end"
   cwd="${cwd%$'\035'}"
   [ -n "$cwd" ] && CWD="$cwd"
-  [ -n "$cmd" ] || exit 0
+  # The hook is asked about a command: none is input that never came.
+  [ -n "$cmd" ] || guard_broken "the hook's input holds no command"
   GUARD_LINE="$cmd"
   check_command "$cmd" 0
   exit 0

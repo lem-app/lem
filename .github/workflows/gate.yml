@@ -206,6 +206,8 @@ jobs:
         run: ./scripts/check-migration-pins.sh
       - name: No local notes and no addresses in commits (scripts/check-pr-diff.sh)
         run: ./scripts/check-pr-diff.sh
+      - name: No merged work undone unsaid (scripts/check-undone-work.sh)
+        run: ./scripts/check-undone-work.sh
       - name: No new fixed waits in tests (scripts/check-test-waits.sh)
         run: ./scripts/check-test-waits.sh
       - name: The runbooks name what the tree has (scripts/check-doc-refs.sh)

@@ -64,10 +64,10 @@ RACE="${LEM_GO_TEST_RACE:-1}"
 case "$RACE" in 0 | 1 | cp | engine | holder) ;; *) echo "LEM_GO_TEST_RACE is 0, 1, cp, engine or holder, not $RACE" >&2; exit 2 ;; esac
 RACE_CP="./internal/protocol/... ./internal/cp/..."
 RACE_ENGINE="./internal/engine/resources/... ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/host/... ./internal/engine/session/... ./cmd/lem/... ./internal/release/... ./internal/install/..."
-# The two packages whose tests run one after another for minutes under -race,
-# mostly waiting: LEM_GO_TEST_RACE=holder runs each in two processes at once,
-# half of its tests each, on a runner of their own; =engine runs the rest of
-# RACE_ENGINE.
+# The two packages whose tests run one after another for minutes, longest
+# under -race, mostly waiting. The pass over ./... starts them first, and
+# LEM_GO_TEST_RACE=holder runs each in two processes at once, half of its
+# tests each, on a runner of their own; =engine runs the rest of RACE_ENGINE.
 RACE_HOLDER="./internal/engine/resources/ptyholder ./internal/engine/resources/screen"
 # Each test binary of the race pass, under go test's own limit: past it, the
 # run fails with every goroutine's stack, well before CI's job limit (20
@@ -248,7 +248,9 @@ create_network() {
 # container needs no mark of its own: it has the network's name and is started
 # only on a network this run made, which is there for as long as it is.
 NETWORK_MADE=0
+FORMATTED=
 cleanup() {
+  [ -z "$FORMATTED" ] || rm -f "$FORMATTED"
   if [ "$NETWORK_MADE" = 1 ]; then
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
     docker network rm "$NETWORK" >/dev/null 2>&1 || true
@@ -266,20 +268,35 @@ create_network
 lem_host_leave
 echo "==> network $NETWORK $SUBNET"
 
+# The test containers run with --init: a shell that is process 1 ignores a
+# TERM, so a killed run would go on to its last test before it ended.
+
 # gofmt over every tracked Go file, the e2e and runtime harnesses' too, which
 # the image does not hold: they go in as a tar stream. --gofmt sends back the
 # files it rewrote. Every run but the race passes checks: those run beside a
 # job that does.
 if [ "$GOFMT_WRITE" = 1 ] || { [ "$RACE" != cp ] && [ "$RACE" != engine ] && [ "$RACE" != holder ]; }; then
   echo "==> gofmt -l (every tracked Go file)"
+  # A container that ends before it has read the files leaves only the
+  # writer's broken pipe (141), which says nothing: the failure is named here.
   gofmt_run() { # the script for the container's sh, on the tar of every tracked Go file
+    local rc=0
     git ls-files -z -- '*.go' | tar --null -T - -cf - |
       docker run --rm -i --network none --label "$LEM_LABEL=go-test" \
         --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --security-opt no-new-privileges \
-        "${SCRATCH[@]}" "$IMAGE_ID" sh -c "d=\"\$(mktemp -d)\"; tar -xf - -C \"\$d\"; cd \"\$d\"; $1"
+        "${SCRATCH[@]}" "$IMAGE_ID" sh -c "set -e; d=\"\$(mktemp -d)\"; tar -xf - -C \"\$d\"; cd \"\$d\"; $1" || rc=$?
+    [ "$rc" = 0 ] || echo "go-test: gofmt's container failed, or never started (exit $rc); to see whether the image starts: docker run --rm $IMAGE_ID true" >&2
+    return "$rc"
   }
   if [ "$GOFMT_WRITE" = 1 ]; then
-    gofmt_run 'f="$(gofmt -l .)"; [ -z "$f" ] || { gofmt -w $f; tar -cf - $f; }' | tar -xvf - -C "$REPO_ROOT"
+    # Nothing to format is no archive at all, which tar refuses to read.
+    FORMATTED="$(mktemp)"
+    gofmt_run 'f="$(gofmt -l .)"; [ -z "$f" ] || { gofmt -w $f; tar -cf - $f; }' >"$FORMATTED"
+    if [ -s "$FORMATTED" ]; then
+      tar -xvf "$FORMATTED" -C "$REPO_ROOT"
+    else
+      echo "go-test: every tracked Go file is formatted already"
+    fi
     exit 0
   fi
   unformatted="$(gofmt_run 'gofmt -l .')"
@@ -298,7 +315,7 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
     engine) RACE_PKGS="$RACE_ENGINE" RACE_EXCLUDE="$RACE_HOLDER" ;;
     holder) RACE_PKGS="$RACE_HOLDER" ;;
   esac
-  docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
+  docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
@@ -364,7 +381,7 @@ if [ "$SELECT" = 1 ]; then
   # -count=1: the test cache cannot see inputs read outside the test process,
   # such as the JavaScript node runs for TestGoAndJSAgree.
   [ "$PKGS" = 1 ] || set -- "$@" ./...
-  docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
+  docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
@@ -381,7 +398,7 @@ fi
 
 # The test-key pass keeps its own arguments: a `-tags` there would replace
 # lem_testkeys.
-docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
+docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --network "$NETWORK" \
   --security-opt no-new-privileges \
@@ -391,6 +408,7 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --env RACE_PKGS="$RACE_CP $RACE_ENGINE" \
   --env RACE_TIMEOUT="$RACE_TIMEOUT" \
   --env TEST_TIMEOUT="$TEST_TIMEOUT" \
+  --env SLOW_PKGS="$RACE_HOLDER" \
   "$IMAGE_ID" \
   sh -c 'set -e
     echo "==> go build ./..."; go build ./...
@@ -422,5 +440,7 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     fi
     echo "==> go test -tags lem_testkeys (the test-key build)"
     go test -count=1 -timeout "$TEST_TIMEOUT" -tags lem_testkeys ./internal/release/... ./cmd/lem/...
-    echo "==> go test ./...";  go test -count=1 -timeout "$TEST_TIMEOUT" "$@" ./...' \
+    # The slowest packages first: go starts tests in the order named (each
+    # package once), and one of these started last runs on alone, waiting.
+    echo "==> go test ./...";  go test -count=1 -timeout "$TEST_TIMEOUT" "$@" $SLOW_PKGS ./...' \
   go-test "$@"
