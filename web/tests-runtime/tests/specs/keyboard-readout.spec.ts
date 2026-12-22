@@ -31,7 +31,7 @@ for (const asked of [false, true]) {
       await expect(its).toHaveCount(0);
       return;
     }
-    await expect(mine).toContainText(/page inner 664 scroll 0\nvv h 664 top 0 scale 1\.00\nshell end 664 chrome here\npanes end 656\nframe \d+ to 655\nfocus/, { timeout: 15_000 });
+    await expect(mine).toContainText(/page inner 664 scroll 0\nvv h 664 top 0 scale 1\.00\nshell end 664 chrome here\npanes end 664\nframe 45 to 664\nfocus/, { timeout: 15_000 });
     await expect(its).toContainText(/frame inner \d+ scroll 0\nvv h \d+ top 0 scale 1\.00\npane end \d+\nbox \d+ to \d+\nbelow 0 room \d+px\nlayout agent focus \w+\nover \w+\.lem-box/);
     // The box is still pressed through it.
     await f.locator('.lem-agent-box textarea').tap();
