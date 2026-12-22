@@ -60,6 +60,9 @@ interface Seat {
 
 // The control plane takes 60 requests for machines a minute from one user, and turning Lock on uses a
 // good part of them: a person does it once, these tests one after another.
+// TEMPORARY, and it hides a fault: right after turning Lock on, a person's own press can be refused for
+// it. It goes once the dashboard paces what it asks by itself, and a journey takes its place: turn Lock
+// on over several machines, create a terminal at once, and it opens.
 const asked: number[] = [];
 const spent = () => asked.filter((t) => Date.now() - t < 60_000).length;
 
@@ -312,22 +315,42 @@ test.describe('the screens', () => {
     expect(await lockOf('a')).toBe('on');
   });
 
-  test('signing out deletes the pass: signed in again, the same browser must unlock anew', async ({ seat }) => {
-    test.setTimeout(240_000);
+  test('signing out leaves nothing of the pass: signed in again, only the passkey opens a machine', async ({
+    seat,
+  }) => {
+    test.setTimeout(300_000);
     const me = await seat();
     await turnOn(me);
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    await showPane(me.page, t);
+    const own = await ownTab(me, t);
+    await live(own);
+    expect(await passes(me.page), 'the pass is kept where this looks for it').toBe(1);
+
     await signOut(me.page);
     await expect(me.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 15_000 });
+    // Either the tab's own leave ends too, or the person is told that it does not.
+    const told = await me.page.getByText(/in their own tab can stay unlocked in this browser until/).isVisible();
+    await expect.poll(() => passes(me.page), { message: 'passes kept after the sign-out' }).toBe(0);
     await signIn(me.page);
-    // It still knows the lock, so it asks for the passkey before it asks the machine.
+    expect(await passes(me.page), 'passes kept after the next sign-in').toBe(0);
+
+    if (!told) {
+      const a = door('a');
+      await own.reload();
+      await expect(unlockButton(own)).toBeVisible({ timeout: 45_000 });
+      a.letNobodyIn();
+    }
+    await own.close();
     const a = door('a');
+    const touches = me.device.signed;
     await openFromMachine(me.page, t);
-    await expect(unlockCard(me.page)).toBeVisible({ timeout: 30_000 });
+    await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
     await expect(tab(me.page, t)).not.toHaveAttribute('data-status', 'open');
     a.letNobodyIn();
     await unlock(me);
     await open(me.page, t);
+    expect(me.device.signed, 'touches to be in again').toBeGreaterThan(touches);
   });
 
   test('turned off: the machines say so, and a browser with no passkey is in again', async ({ seat }) => {
@@ -352,6 +375,33 @@ test.describe('the screens', () => {
   });
 });
 
+/** The terminal in a browser tab of its own, from its pane's menu. */
+async function ownTab({ context, page }: Seat, t: Res): Promise<Page> {
+  const item = await paneMenuItem(page, t, 'Open in its own tab');
+  await expect(item).toBeEnabled();
+  const opened = context.waitForEvent('page');
+  await item.click();
+  return opened;
+}
+
+/** How many passes this browser keeps, with the keys they name. */
+const passes = (page: Page): Promise<number> =>
+  page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const db = indexedDB.open('lem-lock');
+        db.onerror = () => reject(db.error);
+        db.onsuccess = () => {
+          const n = db.result.transaction('me').objectStore('me').count();
+          n.onerror = () => reject(n.error);
+          n.onsuccess = () => {
+            db.result.close();
+            resolve(n.result);
+          };
+        };
+      }),
+  );
+
 async function live(p: Page): Promise<void> {
   await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
 }
@@ -365,12 +415,8 @@ test.describe('a tab of its own', () => {
     await turnOn(me);
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
     await showPane(me.page, t);
-    const item = await paneMenuItem(me.page, t, 'Open in its own tab');
-    await expect(item).toBeEnabled();
     const touches = me.device.signed;
-    const opened = me.context.waitForEvent('page');
-    await item.click();
-    const own = await opened;
+    const own = await ownTab(me, t);
     await live(own);
     await own.reload();
     await live(own);
