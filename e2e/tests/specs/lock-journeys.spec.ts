@@ -73,12 +73,22 @@ const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'L
 async function turnOn({ page, device }: Seat): Promise<void> {
   await openSettings(page);
   await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
+  // Two presses, a touch each: the passkey is made, then used once. Nothing is locked before that.
   await page.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('button', { name: 'Create passkey' }).click();
+  await page.getByRole('dialog', { name: 'Passkey created' }).getByRole('button', { name: 'Use passkey' }).click();
+  await page.getByRole('dialog', { name: /^Lock/ }).getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
   await expect(lockSection(page).getByRole('button', { name: 'Turn off' })).toBeVisible({ timeout: 60_000 });
   expect(await device.passkeys(), 'one passkey made').toHaveLength(1);
 }
 
-const unlockButton = (page: Page): Locator => page.getByRole('main').getByRole('button', { name: 'Unlock', exact: true });
+const unlockCard = (page: Page): Locator => page.getByTestId('unlock-card').first();
+const unlockButton = (page: Page): Locator => unlockCard(page).getByRole('button', { name: /^Unlock/ });
+
+/** A press that does not unlock: the card says so and stays. */
+async function unlockFails(page: Page): Promise<void> {
+  await unlockButton(page).click();
+  await expect(unlockCard(page).getByRole('alert')).toBeVisible({ timeout: 30_000 });
+}
 
 async function unlock({ page, device }: Seat): Promise<void> {
   const before = device.signed;
@@ -122,7 +132,7 @@ test.describe('the screens', () => {
     await ask('start b-engine');
     await expect(lockRow(me.page, 'b')).toContainText('Not locked', { timeout: 60_000 });
     expect(await lockOf('b')).toBe('off');
-    await lockRow(me.page, 'b').getByRole('button', { name: 'Lock', exact: true }).click();
+    await lockRow(me.page, 'b').getByRole('button', { name: /^Lock( |$)/ }).click();
     await locks('b', 'on');
     await expect(lockRow(me.page, 'b')).toContainText('Locked', { timeout: 60_000 });
     for (const m of ['a', 'b'] as const) await marked(me.page, await createTerminal(me.page, await machineId(me.page, m)));
@@ -147,8 +157,7 @@ test.describe('the screens', () => {
     // A touch the person thinks better of changes nothing, and can be made again.
     await second.device.refuse();
     await go(second.page, '/');
-    await unlockButton(second.page).click();
-    await expect(unlockButton(second.page)).toBeEnabled({ timeout: 30_000 });
+    await unlockFails(second.page);
     a.letNobodyIn();
     await second.device.grant();
     await unlock(second);
@@ -171,8 +180,7 @@ test.describe('the screens', () => {
     await openFromMachine(thief.page, t);
     await a.refused();
     await go(thief.page, '/');
-    await unlockButton(thief.page).click();
-    await expect(unlockButton(thief.page)).toBeEnabled({ timeout: 30_000 });
+    await unlockFails(thief.page);
     await thief.page.goto(`${D}/workspace`);
     await expect(tab(thief.page, t)).not.toHaveAttribute('data-status', 'open');
     const names = async () => {
@@ -216,7 +224,8 @@ test.describe('the screens', () => {
     const word = await marked(me.page, t);
     await openSettings(me.page);
     await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
-    await me.page.getByRole('alertdialog').getByRole('button', { name: 'Turn off' }).click();
+    const dialog = me.page.getByRole('dialog', { name: 'Turn off Lock?' });
+    await dialog.getByRole('button', { name: 'Turn off Lock' }).click();
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
     const other = await seat();
     await open(other.page, t);
@@ -381,8 +390,7 @@ test.describe('the passkeys', () => {
     await expect(tab(lost.page, t), "the lost device's session outlived its passkey").not.toHaveAttribute('data-status', 'open', { timeout: 30_000 });
     const a = door('a');
     await go(lost.page, '/');
-    await unlockButton(lost.page).click();
-    await expect(unlockButton(lost.page)).toBeEnabled({ timeout: 30_000 });
+    await unlockFails(lost.page);
     a.letNobodyIn();
 
     const third = await seat();
@@ -411,7 +419,7 @@ test.describe('a machine this browser has no reason to believe', () => {
     await openSettings(second.page);
     const row = lockRow(second.page, 'b');
     await expect(row).toContainText('Not verified', { timeout: 60_000 });
-    await expect(row.getByRole('button', { name: 'Lock', exact: true })).toHaveCount(0);
+    await expect(row.getByRole('button', { name: /^Lock( |$)/ })).toHaveCount(0);
     const codeOf = async (m: MachineName) => /^ {2}machine key: +(\S+)$/m.exec((await lockStatus(m)).text)?.[1] ?? '';
     const code = await codeOf('b');
     expect(code).not.toBe('');
@@ -427,7 +435,7 @@ test.describe('a machine this browser has no reason to believe', () => {
     await dialog.getByRole('textbox').fill(code);
     await dialog.getByRole('button', { name: 'Verify' }).click();
     await expect(dialog).toBeHidden({ timeout: 30_000 });
-    await row.getByRole('button', { name: 'Lock', exact: true }).click();
+    await row.getByRole('button', { name: /^Lock( |$)/ }).click();
     await locks('b', 'on');
   });
 });
