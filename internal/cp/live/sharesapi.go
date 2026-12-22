@@ -181,7 +181,8 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 	}
 	it, listed := v.item(s.MachineID, s.ResourceID)
 	if listed && it.Ref.Kind == s.ResourceKind {
-		if owner {
+		// The constant is no name: the owner is then told the share's own, if it still has one.
+		if owner && it.Label != wire.ConstantLabel(it.Ref.Kind) {
 			out.ResourceLabel = it.Label
 		}
 		// To the grantee only while the share is active, never once the app is gone from the inventory.

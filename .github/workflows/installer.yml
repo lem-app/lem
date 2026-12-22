@@ -38,15 +38,13 @@ jobs:
     with:
       suite: installer
 
+  # One machine for the three distributions: most of a job here was making
+  # the same test releases, and most of the rest is waiting on systemd.
   installer:
-    name: installer (${{ matrix.distro }})
+    name: installer (debian12, ubuntu2204, alma9)
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        distro: [debian12, ubuntu2204, alma9]
     timeout-minutes: 45
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
@@ -68,13 +66,13 @@ jobs:
       - name: The installer, bootstrap and against a real systemd --user (scripts/installer-test.sh)
         env:
           LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out
-        run: ./scripts/installer-test.sh ${{ matrix.distro }}
+        run: ./scripts/installer-test.sh
 
       - name: Upload logs
         if: ${{ failure() && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: installer-${{ matrix.distro }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: installer-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/installer-out
           retention-days: 14
           if-no-files-found: warn

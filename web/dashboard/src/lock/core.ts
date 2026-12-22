@@ -320,8 +320,8 @@ export class LockKeeper implements Lock {
     if (chain !== null && me !== null)
       try {
         until = (await verifyPass(chain.state, me.pass, this.now())).notAfter;
-      } catch (e) {
-        if (!(e instanceof LockError)) throw e;
+      } catch {
+        // Whatever is wrong with it, it opens nothing, and a touch makes the next one.
       }
     if (this.over) return;
     this.until = until;

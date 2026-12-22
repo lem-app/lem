@@ -46,7 +46,7 @@ sr_refused() { # suite, job, how it ended, [main or candidate: that reader alone
 sr_every() { # suite: its first job every way for both readers, each of the others one way in turn, for one of them
   local jobs j c i=0 ways=(failure cancelled timed_out skipped missing) who=(main candidate)
   mapfile -t jobs < <(sr_names "$1")
-  [ "${#jobs[@]}" -ge 3 ] || { echo "$1: only ${#jobs[@]} jobs read" >&2; return 1; }
+  [ "${#jobs[@]}" -ge 2 ] || { echo "$1: only ${#jobs[@]} jobs read" >&2; return 1; }
   for c in "${ways[@]}"; do sr_refused "$1" "${jobs[0]}" "$c" || return 1; done
   for j in "${jobs[@]:1}"; do sr_refused "$1" "$j" "${ways[i % 5]}" "${who[i % 2]}" || return 1; i=$((i + 1)); done
 }
@@ -81,7 +81,7 @@ srplant() { # workflow file, sed script: the lists disagree once the workflow al
   ! cmp -s ".github/workflows/$1" "$SRD/.github/workflows/$1" && ! sr_lists_ok scripts/ci-reuse.sh "$SRD/.github/workflows" 2>/dev/null
 }
 check "suite results guard: a bundle part added to its matrix alone fails" srplant bundle.yml 's/^        part: \[1, 2, 3, 4, 5\]$/        part: [1, 2, 3, 4, 5, 6]/'
-check "suite results guard: an installer distro dropped from its matrix alone fails" srplant installer.yml 's/^        distro: \[debian12, ubuntu2204, alma9\]$/        distro: [debian12, alma9]/'
+check "suite results guard: the installer's job renamed alone fails" srplant installer.yml 's/^    name: installer (debian12, ubuntu2204, alma9)$/    name: installer (debian12, alma9)/'
 check "suite results guard: a WebKit shard dropped from its matrix alone fails" srplant runtime-e2e.yml '/^          - "webkit 6\/6"$/d'
 check "suite results guard: an e2e lane dropped from its matrix alone fails" srplant e2e.yml '/^          - "cut"$/d'
 check "suite results guard: a job of go.yml renamed alone fails" srplant go.yml 's/^    name: go (harness tests)$/    name: go (harness)/'

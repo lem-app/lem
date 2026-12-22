@@ -16,8 +16,7 @@ import { TurnOff } from './TurnOff';
 import { TurnOn } from './TurnOn';
 import { AccountCard } from './UnlockCard';
 
-const WHAT =
-  "Machines open only with your passkey. They refuse even Lem's own servers, except for what you share.";
+const WHAT = "Your machines open only with your passkey. People you share with don't need one.";
 
 // Lock in Settings. Where the control plane does not offer it, it is still there in a browser that knows a
 // lock: leaving out the offer must not take away the way to unlock, or to turn it off.
