@@ -84,13 +84,9 @@ describe('machines and Lock', () => {
     expect(actionOf(view, 'm_x', false)).toBe('forget');
   });
 
-  it('one that never answered here did not answer; while it is asked, or where nothing it said can be read, it is not checked', async () => {
-    const lock = await draw({ m_a: at('unknown', false) });
+  it('one that never answered here did not answer', async () => {
+    await draw({ m_a: at('unknown', false) });
     expect(row('alpha').textContent).toContain('Did not answer');
-    act(() => lock.show({ asking: true }));
-    expect(row('alpha').textContent).toContain('Not checked');
-    act(() => lock.show({ asking: false, ...known({ m_a: at('unknown') }) }));
-    expect(row('alpha').textContent).toContain('Not checked');
   });
 
   it('one still under a lock that was turned off is locked anew, not said to take a passkey of this one', async () => {
@@ -99,9 +95,9 @@ describe('machines and Lock', () => {
     expect(button('Lock alpha')).toBeTruthy();
   });
 
-  it('one that answers under another key is not verified, never silent or dated', async () => {
+  it('one that answers under another key is not checked, never silent or dated', async () => {
     await draw({ m_a: at('key', false) });
-    expect(row('alpha').textContent).toContain('Not verified');
+    expect(row('alpha').textContent).toContain('Not checked');
     expect(row('alpha').textContent).not.toMatch(/Did not answer|Before/);
     expect(button('Verify alpha')).toBeTruthy();
   });

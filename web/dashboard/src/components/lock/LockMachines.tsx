@@ -130,9 +130,6 @@ function Row({
   const [failed, setFailed] = useState<string | null>(null);
   const act = actionOf(view, row.id, listed);
   const note = noteOf(view, row.id);
-  // It never said anything here, so there is no last word to put after its silence.
-  const silent = row.stands === 'unknown' && !row.reached && !view.asking;
-  const words = silent ? 'Did not answer' : standingText(row);
   const go = () => {
     if (act === 'verify' || act === 'unlock') return open({ act, row });
     setBusy(true);
@@ -151,7 +148,7 @@ function Row({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Text value={row.name} className="font-medium" />
-        <span className="text-xs text-muted-foreground">{words}</span>
+        <span className="text-xs text-muted-foreground">{standingText(row)}</span>
         {note !== null && <span className="text-xs text-muted-foreground">{note}</span>}
         {failed !== null && (
           <span role="alert" className="text-xs text-red-700">

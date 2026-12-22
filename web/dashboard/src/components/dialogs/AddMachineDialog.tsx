@@ -21,7 +21,7 @@ import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
-import { untold, UNTOLD } from '@/components/lock/standing';
+import { unheard, untold, UNTOLD } from '@/components/lock/standing';
 import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
 
@@ -265,7 +265,13 @@ export function NewLocked({ machineId }: { machineId: string }) {
   if (!on && view.kept !== 'unreadable') return null;
   return (
     <p role="status" data-testid="new-locked" className="text-sm text-muted-foreground">
-      {!on ? UNTOLD : answered ? STANDING_TEXT[m.stands] : slow ? NEW_TEXT.slow : NEW_TEXT.waiting}
+      {!on
+        ? UNTOLD
+        : answered
+          ? (unheard(m) ?? STANDING_TEXT[m.stands])
+          : slow
+            ? NEW_TEXT.slow
+            : NEW_TEXT.waiting}
     </p>
   );
 }
