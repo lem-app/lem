@@ -70,7 +70,7 @@ type Step =
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : 'Failed.');
 
-const STRANGER = 'Lem named this as shared by somebody else, and it was opened as your own.';
+const STRANGER = 'This is listed as shared by somebody else, but it was opened as your own.';
 const NOT_KEPT = 'This browser keeps nothing for Lem, so the tab could not be let in.';
 
 // For a tab that sent a key, and only after its own w was good: asks for the handover first, so that
