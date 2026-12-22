@@ -11,6 +11,7 @@
 #   scripts/rollup.sh --drop N [--drop N...] BATCH
 #                                             # the same from the rest of a batch, which is closed
 #   scripts/rollup.sh --blame BATCH           # the failed jobs of a batch, and whose they likely are
+#   scripts/rollup.sh --settle BATCH          # after it merged: each member merged, or closed with a pointer
 #   scripts/rollup.sh --check BATCH COMMIT    # its members are as they were merged (queue.sh asks)
 #   scripts/rollup.sh --is-batch COMMIT       # exit 0 for a commit this script would build, 1 for another (gate.yml's plan asks)
 #   --with-ci-paths                           # changes to CI and others in one batch
@@ -23,6 +24,7 @@
 # stands on a branch no earlier member brings, or that does not hold the very
 # commit given for that member, which was then changed after it was built on.
 # Merges are made without a checkout; a conflict stops it.
+# A run that ended while its batch was still in the queue is finished by --settle.
 # Once the batch is open, the members' own Gates of those commits are cancelled.
 #
 # The branch is the record of its members: each commit on it is the merge of
@@ -59,6 +61,7 @@ while [ $# -gt 0 ]; do
     --drop) [[ "${2:-}" =~ ^[0-9]+$ ]] || usage; mode=drop; drop+=("$2"); shift ;;
     --blame) mode=blame ;;
     --check) mode=check ;;
+    --settle) mode=settle ;;
     --with-ci-paths) with_ci=--with-ci-paths ;;
     -*) usage ;;
     *) args+=("$1") ;;
@@ -87,11 +90,11 @@ pr() {
 fetch() { git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "$@" || die "could not fetch from origin"; }
 MAIN=refs/remotes/origin/main
 
-# members COMMIT: `N COMMIT-OF-N` for each member of the batch that ends in
-# COMMIT, in order. Fails when anything but the unchanged merge of one is on it.
+# members COMMIT [MAIN]: `N COMMIT-OF-N` for each member of the batch that ends in
+# COMMIT, in order, MAIN being main without it. Fails when anything but the unchanged merge of one is on it.
 members() {
   local c p1 p2 more subject n tree list
-  list="$(git rev-list --first-parent --reverse "$MAIN..$1")" || return 1
+  list="$(git rev-list --first-parent --reverse "${2:-$MAIN}..$1")" || return 1
   [ -n "$list" ] || { echo "rollup: nothing on it that main has not" >&2; return 1; }
   for c in $list; do
     read -r _ p1 p2 more <<<"$(git rev-list --parents -n 1 "$c")"
@@ -335,6 +338,8 @@ settle() {
     elif [ "$P_STATE" = OPEN ] && [ "$P_HEAD" = "${MC[$i]}" ]; then
       gh pr close "${MN[$i]}" --comment "On main as ${MC[$i]}, carried by #$BATCH." >/dev/null || { left=1; continue; }
       echo "rollup: #${MN[$i]} is on main and GitHub had left it open: closed"
+    elif [ "$P_STATE" = CLOSED ] && [ "$P_HEAD" = "${MC[$i]}" ]; then
+      echo "rollup: #${MN[$i]} is on main, and closed already"
     else
       echo "rollup: #${MN[$i]} is $P_STATE with the head ${P_HEAD:0:8}; ${MC[$i]:0:8} of it is on main: look at what is left" >&2
       left=1
@@ -353,6 +358,7 @@ land() { # N@COMMIT...
 follow() {
   if ! bash "$QUEUE_SH" --wait $with_ci "$BATCH"; then
     blame "$BATCH"
+    echo "  should it merge after all: scripts/rollup.sh --settle $BATCH"
     exit 1
   fi
   fetch
@@ -360,7 +366,26 @@ follow() {
   settle
 }
 
+# For a batch that merged with nobody watching: its members are read from the
+# commit its branch is named for, and only what main holds is settled.
+settle_batch() { # BATCH
+  local merge n c list
+  BATCH="$1"
+  pr "$BATCH"
+  as_built "$BATCH"
+  TIP="$P_HEAD"
+  fetch "refs/pull/$BATCH/head"
+  git merge-base --is-ancestor "$TIP" "$MAIN" || die "main does not hold #$BATCH, which is $P_STATE: nothing to settle"
+  # The merge that brought it, whose first parent is main as it was before.
+  merge="$(git rev-list --first-parent --ancestry-path "$TIP..$MAIN" | tail -1)"
+  [ -n "$merge" ] || die "the merge of #$BATCH on main was not found"
+  list="$(members "$TIP" "$merge^1")" || die "#$BATCH's members could not be read"
+  while read -r n c; do MN+=("$n") MC+=("$c"); done <<<"$list"
+  settle
+}
+
 case "$mode" in
+  settle) settle_batch "${args[0]}" ;;
   check) check_batch "${args[@]}" ;;
   blame) blame "${args[0]}" ;;
   build) land "${args[@]}"; follow ;;
