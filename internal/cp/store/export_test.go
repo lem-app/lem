@@ -36,6 +36,15 @@ func RaceShare() (restore func()) {
 	return func() { shareRace = nil }
 }
 
+// f runs once, between the check of the first RevokeOtherSessions and its write.
+func RaceOthers(f func()) (restore func()) {
+	othersRace = func() {
+		othersRace = nil
+		f()
+	}
+	return func() { othersRace = nil }
+}
+
 func ReaderSQL(r *Reader) *sql.DB { return r.db }
 
 func MachineNoticesSQL() string { return machineNoticesSQL }

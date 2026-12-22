@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
@@ -97,5 +98,9 @@ export default defineConfig({
     // without --localstorage-file), which shadows jsdom's. The tests use
     // jsdom's, so the workers run without Node's Web Storage.
     execArgv: ['--no-experimental-webstorage'],
+    // One worker a core is no faster past 32, and a few runs at once on a large
+    // machine then starve each other until tests that wait for nothing run into
+    // the time limit.
+    maxWorkers: Math.min(32, Math.max(1, availableParallelism() - 1)),
   },
 });
