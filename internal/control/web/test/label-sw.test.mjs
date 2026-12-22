@@ -22,9 +22,8 @@ class UnrefChannel extends MessageChannel {
 }
 after(() => { for (const c of channels) { c.port1.close(); c.port2.close(); } });
 
-function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = { setTimeout, clearTimeout } } = {}) {
+function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = { setTimeout, clearTimeout }, store = new Map() } = {}) {
     const listeners = {};
-    const store = new Map();
     const key = (k) => (typeof k === 'string' ? k : k.url);
     const caches = {
         open: async (n) => {
@@ -202,6 +201,18 @@ test('a worker that started again learns the documents from the answers to its q
     const w = load();
     const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
     t1.documents = ['doc-1'];
+    await ask(w, { path: '/d1', clientId: 'doc-1' });
+    assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
+});
+
+test('a worker that started again sends a busy tab its own requests, not the tab that answers', async () => {
+    const before = load();
+    const [t1, t2] = twoTabs(before);
+    await settle();
+    const w = load({ store: before.store });
+    w.windows.push(...before.windows);
+    t1.silent = true;
+    t1.focused = false;
     await ask(w, { path: '/d1', clientId: 'doc-1' });
     assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
 });
