@@ -42,7 +42,7 @@ import {
   type Person,
   type Res,
 } from '../lib/lem.ts';
-import { addMachines, lockOf, lockStatus, unlockAt } from '../lib/lock.ts';
+import { addMachines, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
 import { Device, holdTouch, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
@@ -954,7 +954,7 @@ test.describe('the code of a machine', () => {
 });
 
 test.describe('every passkey lost', () => {
-  test('lem unlock opens the machine it is run on and no other; with every machine unlocked, Lock is turned on anew', async ({
+  test('lem lock off opens the machine it is run on and no other; with every machine unlocked, Lock is turned on anew', async ({
     seat,
   }) => {
     test.setTimeout(300_000);
@@ -976,15 +976,15 @@ test.describe('every passkey lost', () => {
     await expect(wayBack).toHaveCount(0);
     await unlockFails(next.page);
     await wayBack.click();
-    await expect(next.page.getByTestId('all-lost')).toContainText('lem unlock');
+    await expect(next.page.getByTestId('all-lost')).toContainText('lem lock off');
     await picture(next.page, 'all-lost');
 
-    expect((await unlockAt('a')).code).toBe(0);
+    expect((await lockOffAt('a')).code).toBe(0);
     expect(await lockOf('a')).toBe('off');
     await open(next.page, t);
     expect(await lockOf('b')).toBe('on');
     expect(await lockOf('c')).toBe('on');
-    for (const m of ['b', 'c'] as const) expect((await unlockAt(m)).code).toBe(0);
+    for (const m of ['b', 'c'] as const) expect((await lockOffAt(m)).code).toBe(0);
 
     await turnOn(next);
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');

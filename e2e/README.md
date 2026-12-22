@@ -39,7 +39,7 @@ every other spec's browsers. Its control plane alone offers Lock
 ([`config/control-lock.json`](config/control-lock.json)).
 [`tests/lib/passkeys.ts`](tests/lib/passkeys.ts) is a person's device with its passkeys: a refused
 touch, a synced copy on a second device, a lost one. [`tests/lib/lock.ts`](tests/lib/lock.ts) runs
-`lem lock status` and `lem unlock` at a machine, through `scripts/e2e.sh` and
+`lem lock status` and `lem lock off` at a machine, through `scripts/e2e.sh` and
 [`config/lock-cli.sh`](config/lock-cli.sh).
 
 Each journey (`lock-journeys`) has an account of its own, with the three machines added to it anew, so
