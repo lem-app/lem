@@ -98,10 +98,12 @@ function useSize(el: RefObject<HTMLElement | null>): { w: number; h: number } {
   useLayoutEffect(() => {
     const e = el.current;
     if (e === null) return;
-    const read = () =>
-      setSize((s) =>
-        s.w === e.clientWidth && s.h === e.clientHeight ? s : { w: e.clientWidth, h: e.clientHeight },
-      );
+    const read = () => {
+      // Rounded down: a pane half a pixel taller than its box ends past the edge of the screen.
+      const { width, height } = e.getBoundingClientRect();
+      const [w, h] = [Math.floor(width), Math.floor(height)];
+      setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+    };
     read();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(read);
