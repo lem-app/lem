@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LockView, Outcome } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
@@ -48,6 +48,10 @@ async function open(outcome: Outcome, after: Partial<LockView> = {}, logout = as
   await flush();
   return { lock, order };
 }
+const names = () =>
+  within(screen.getByRole('list', { name: 'May still open' }))
+    .getAllByRole('listitem')
+    .map((li) => li.textContent);
 const title = () => screen.getByRole('heading').textContent;
 
 it('the Change first, then the sign-ins', async () => {
@@ -71,10 +75,10 @@ it('a machine that has not taken it is named, not called locked out', async () =
   await press('Sign out others');
   await flush();
   expect(title()).toBe('Not taken by any machine yet');
-  expect(screen.getByText(/^They may still open/).textContent).toBe('They may still open alpha and beta.');
+  expect(names()).toEqual(['alpha', 'beta']);
   act(() => lock.show({ pending: null, ...known({ m_a: at('locked'), m_b: at('behind') }) }));
   expect(title()).toBe('Not everywhere yet');
-  expect(screen.getByText(/^They may still open/).textContent).toBe('They may still open beta.');
+  expect(names()).toEqual(['beta']);
   // Silent: its last word is from before.
   act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked', false) })));
   expect(title()).toBe('Not everywhere yet');
@@ -90,7 +94,7 @@ it.each(['never', 'unlocked', 'other', 'fork', 'joining', 'key', 'unknown', 'unw
     await flush();
     act(() => lock.show(known({ m_a: at('locked'), m_b: at(stands) })));
     expect(title()).toBe('Not everywhere yet');
-    expect(screen.getByText(/^They may still open/).textContent).toBe('They may still open beta.');
+    expect(names()).toEqual(['beta']);
   },
 );
 

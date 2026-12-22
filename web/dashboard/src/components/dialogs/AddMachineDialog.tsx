@@ -243,7 +243,8 @@ export function NewLocked({ machineId }: { machineId: string }) {
   const { lock } = useLem();
   const view = useLock();
   const [slow, setSlow] = useState(false);
-  const on = view.state !== 'off';
+  // Until this browser has read what it keeps, no lock is not a fact either.
+  const on = view.state !== 'off' || view.kept === 'loading' || view.kept === 'unreadable';
   const m = view.machines.get(machineId);
   // One that answers under another key counts as not reached.
   const answered = m !== undefined && (m.stands === 'key' || (m.reached && m.stands !== 'unknown'));

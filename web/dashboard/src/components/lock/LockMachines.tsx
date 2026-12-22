@@ -19,10 +19,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { since } from '@/lib/utils';
 import type { LockView } from '@/lock/keeper';
 import { failure } from './attempt';
 import { useListed, useLockRows } from './MachineNames';
+import { Names } from './Names';
 import { standingText, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
 
@@ -102,11 +102,10 @@ export function LockMachines() {
       {dialog?.act === 'unlock' && (
         <Dialog open size="sm" onOpenChange={(o) => !o && close()}>
           <DialogHeader>
-            <DialogTitle>
-              Unlock <Text value={dialog.row.name} />
-            </DialogTitle>
+            <DialogTitle>Unlock machine</DialogTitle>
           </DialogHeader>
           <DialogBody>
+            <Names rows={[['Machine', dialog.row.name]]} />
             <UnlockCard bare machineId={dialog.row.id} onUnlocked={close} />
           </DialogBody>
         </Dialog>
@@ -129,9 +128,6 @@ function Row({
   const { lock } = useLem();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const m = view.machines.get(row.id);
-  const silent = !row.reached && row.stands !== 'key' && row.stands !== 'unknown';
-  const age = silent && m !== undefined && m.at !== null ? `, ${since(m.at * 1000)}` : '';
   const act = actionOf(view, row.id, listed);
   const note = noteOf(view, row.id);
   const go = () => {
@@ -152,10 +148,7 @@ function Row({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Text value={row.name} className="font-medium" />
-        <span className="text-xs text-muted-foreground">
-          {standingText(row)}
-          {age}
-        </span>
+        <span className="text-xs text-muted-foreground">{standingText(row)}</span>
         {note !== null && <span className="text-xs text-muted-foreground">{note}</span>}
         {failed !== null && (
           <span role="alert" className="text-xs text-red-700">
@@ -215,12 +208,11 @@ function VerifyDialog({ row, close }: { row: LockRow; close: () => void }) {
     <Dialog open size="sm" onOpenChange={(o) => !o && close()}>
       <form className="contents" onSubmit={(e) => void submit(e)}>
         <DialogHeader>
-          <DialogTitle>
-            Verify <Text value={row.name} />
-          </DialogTitle>
+          <DialogTitle>Verify machine</DialogTitle>
           <DialogDescription>Run this on the machine, then enter its machine key.</DialogDescription>
         </DialogHeader>
         <DialogBody className="gap-4">
+          <Names rows={[['Machine', row.name]]} />
           <CommandBox command="lem lock status" />
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={id}>Machine key</Label>

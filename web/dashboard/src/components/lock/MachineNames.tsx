@@ -59,13 +59,21 @@ export function useNotTaken(orNotLocked = false): string[] {
     .map((r) => r.id);
 }
 
-export function MachineNames({ ids }: { ids: readonly string[] }) {
+// Each name in a row of its own: inside a sentence of Lem's it could be worded to finish it.
+export function MachineNames({ label, ids }: { label: string; ids: readonly string[] }) {
   const rows = useLockRows();
-  const name = (id: string) => rows.find((r) => r.id === id)?.name ?? `a machine (${id.slice(-6)})`;
-  return ids.map((id, i) => (
-    <span key={id}>
-      {i === 0 ? '' : i === ids.length - 1 ? ' and ' : ', '}
-      <Text wrap value={name(id)} className="font-medium" />
-    </span>
-  ));
+  const name = (id: string) => rows.find((r) => r.id === id)?.name ?? `Not in your list (${id.slice(-6)})`;
+  if (ids.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-0.5">
+      <p className="text-muted-foreground">{label}</p>
+      <ul aria-label={label}>
+        {ids.map((id) => (
+          <li key={id} className="min-w-0">
+            <Text wrap value={name(id)} className="font-medium text-foreground" />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }

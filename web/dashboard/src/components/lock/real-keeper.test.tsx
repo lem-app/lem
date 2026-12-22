@@ -4,8 +4,9 @@
 /** The screens on the real keeper, with a control plane that lies: what a fake lock would answer says
  * nothing of what the real one does. */
 
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
 import { ARM_MS } from '@/lib/arming';
 import { ASK_MS } from '@/lock/ask';
 import { createdPasskey } from '@/lock/passkey';
@@ -21,6 +22,7 @@ import { ALPHA, BETA, button } from '@/test-lock-screens';
 import { list, renderSignedIn } from '@/test-utils';
 import { LockMachines } from './LockMachines';
 import { PasskeyList } from './PasskeyList';
+import { SignOutOthersDialog } from './SignOutOthers';
 
 const NOW = 1_800_000_000;
 const clock = () => NOW;
@@ -48,7 +50,8 @@ async function world() {
   const store = new MemoryLockStore();
   const phone = new FakeAuthenticator();
   const before = lockPage(cp, { store, clock, timers });
-  expect(await before.turnOn(phone, 'Lem', BOTH, (again) => again())).toBe('done');
+  const on = await before.turnOn(phone, 'Lem', BOTH, (again) => again());
+  expect(on).toEqual({ locked: ['m_a', 'm_b'], notLocked: [] });
   const other = new FakeAuthenticator();
   const passkey = createdPasskey(await other.create(before.newPasskey('Lem')), NOW);
   expect(await before.change({ add: passkey }, phone, BOTH)).toBe('done');
@@ -61,18 +64,27 @@ async function world() {
   });
   return { cp, lock };
 }
-function draw(lock: ReturnType<typeof lockPage>) {
+function draw(lock: ReturnType<typeof lockPage>, more: ReactNode = null, logoutOthers = async () => {}) {
   renderSignedIn(
     <>
       <PasskeyList />
       <LockMachines />
+      {more}
     </>,
     {
-      api: { machines: async () => ({ machines: BOTH }), resources: async (id: string) => list(id, []) },
+      api: {
+        machines: async () => ({ machines: BOTH }),
+        resources: async (id: string) => list(id, []),
+        logoutOthers,
+      },
       lem: { lock },
     },
   );
 }
+const names = (label: string) =>
+  within(screen.getByRole('list', { name: label }))
+    .getAllByRole('listitem')
+    .map((li) => li.textContent);
 async function press(name: string): Promise<void> {
   await waitFor(() => expect(button(name).getAttribute('aria-disabled')).toBe('false'), {
     timeout: ARM_MS * 3,
@@ -110,8 +122,23 @@ it('a control plane that answers for an absent machine under a key of its own hi
   await act(async () => void lock.taken('m_b').catch(() => {}));
   await waitFor(() => expect(lock.view.machines.get('m_b')?.stands).toBe('key'));
   expect(screen.getByRole('heading', { name: 'Not removed everywhere yet' })).toBeTruthy();
-  expect(screen.getByText(/^It may still open/).textContent).toBe('It may still open beta.');
+  expect(names('May still open')).toEqual(['beta']);
   await act(async () => button('Done').click());
-  expect(screen.getByText(/^Removed, and still opens/).textContent).toContain('beta');
+  expect(names('Still opens')).toEqual(['beta']);
   expect(beta?.chain?.state.passkeys).toHaveLength(2);
+}, 30_000);
+
+it('signing out others while one machine is away: it is named until it has taken the Change itself', async () => {
+  const { cp, lock } = await world();
+  const beta = cp.machines.get('m_b');
+  cp.machines.delete('m_b');
+  const logout = vi.fn(async () => {});
+  draw(lock, <SignOutOthersDialog close={() => {}} onEnded={() => {}} />, logout);
+  await press('Sign out others');
+  await waitFor(() => expect(logout).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  expect(await screen.findByRole('heading', { name: 'Not everywhere yet' }, { timeout: 8000 })).toBeTruthy();
+  expect(names('May still open')).toEqual(['beta']);
+  if (beta !== undefined) cp.machines.set('m_b', beta);
+  await act(async () => lock.taken('m_b'));
+  expect(screen.getByRole('heading', { name: 'Other browsers locked out' })).toBeTruthy();
 }, 30_000);

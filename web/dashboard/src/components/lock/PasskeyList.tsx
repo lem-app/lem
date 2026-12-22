@@ -70,9 +70,9 @@ function Row({ passkey: p, onRemove }: { passkey: PasskeyView; onRemove: (() => 
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="font-medium">{name}</span>
-        <span className="text-xs text-muted-foreground">
+        <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
           <Meta passkey={p} />
-        </span>
+        </div>
       </div>
       {onRemove !== null && (
         <Button
@@ -98,20 +98,15 @@ function Meta({ passkey: p }: { passkey: PasskeyView }) {
     case 'removing':
       return (
         <>
-          {p.state === 'adding' ? 'Not added yet' : 'Not removed yet'}
-          {notTaken.length > 0 && (
-            <>
-              : still to be taken by <MachineNames ids={notTaken} />
-            </>
-          )}
+          <span>{p.state === 'adding' ? 'Not added yet' : 'Not removed yet'}</span>
+          <MachineNames label="Not taken by" ids={notTaken} />
         </>
       );
     case 'removed':
-      return p.acceptedBy.length === 0 ? (
-        'Removed'
-      ) : (
+      return (
         <>
-          Removed, and still opens <MachineNames ids={p.acceptedBy} />
+          <span>{p.acceptedBy.length === 0 ? 'Removed' : 'Not removed everywhere yet'}</span>
+          <MachineNames label="Still opens" ids={p.acceptedBy} />
         </>
       );
   }

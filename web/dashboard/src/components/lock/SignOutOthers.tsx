@@ -83,11 +83,7 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
         <DialogDescription role="status">{text}</DialogDescription>
       </DialogHeader>
       <DialogBody className="gap-4">
-        {signed && view.lost !== 'signOut' && open.length > 0 && (
-          <p className="text-sm">
-            They may still open <MachineNames ids={open} />.
-          </p>
-        )}
+        {signed && view.lost !== 'signOut' && <MachineNames label="May still open" ids={open} />}
         <KeepShares machineIds={ids} {...keep.props} />
         {busy && <Busy>Waiting for your passkey…</Busy>}
         {accounts === 'ending' && <Busy>Ending their sign-ins…</Busy>}

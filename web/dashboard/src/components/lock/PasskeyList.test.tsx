@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Create, LockView, PasskeyView } from '@/lock/keeper';
 import { dismissed, FakeAuthenticator, fakeLock, type FakeLock } from '@/test-lock';
 import { armedPage, at, button, count, flush, known, press, showLocked } from '@/test-lock-screens';
+import { machine } from '@/test-utils';
 import { ADD_TEXT } from './AddPasskey';
 import { PasskeyList } from './PasskeyList';
 
@@ -41,6 +42,10 @@ afterEach(() => {
 });
 
 const rows = () => within(screen.getByRole('list', { name: 'Passkeys' })).getAllByRole('listitem');
+const names = (label: string) =>
+  within(screen.getByRole('list', { name: label }))
+    .getAllByRole('listitem')
+    .map((li) => li.textContent);
 const removes = () => screen.queryAllByRole('button', { name: /^Remove Passkey, added / });
 async function draw(view: Partial<LockView>, lock = fakeLock()): Promise<FakeLock> {
   lock.show({ ...OPEN, ...view });
@@ -88,11 +93,13 @@ describe('the passkeys of the lock', () => {
       passkeys: [key(1), key(2, { state: 'removing' })],
     });
     // Online and not asked yet, or away: named, and nothing is said to be waited for.
-    expect(rows()[1]?.textContent).toContain('Not removed yet: still to be taken by alpha and beta');
+    expect(rows()[1]?.textContent).toContain('Not removed yet');
+    expect(names('Not taken by')).toEqual(['alpha', 'beta']);
     act(() =>
       lock.show({ pending: null, passkeys: [key(1), key(2, { state: 'removed', acceptedBy: ['m_b'] })] }),
     );
-    expect(rows()[1]?.textContent).toContain('Removed, and still opens beta');
+    expect(rows()[1]?.textContent).toContain('Not removed everywhere yet');
+    expect(names('Still opens')).toEqual(['beta']);
   });
 
   it('a machine left off the control plane list is named all the same', async () => {
@@ -100,7 +107,15 @@ describe('the passkeys of the lock', () => {
       ...known({ m_a: at('locked'), m_hidden: at('behind') }),
       passkeys: [key(1), key(2, { state: 'removed', acceptedBy: ['m_hidden'] })],
     });
-    expect(rows()[1]?.textContent).toContain('still opens Not in your list (hidden)');
+    expect(names('Still opens')).toEqual(['Not in your list (hidden)']);
+  });
+
+  it('a machine named like a sentence stands in a row of its own, never in one of Lem’s', async () => {
+    const lock = fakeLock({ ...OPEN, passkeys: [key(1), key(2, { state: 'removed', acceptedBy: ['m_a'] })] });
+    showLocked(<PasskeyList />, lock, [machine('m_a', 'nothing. It is gone everywhere')]);
+    await flush();
+    const name = screen.getByText('nothing. It is gone everywhere');
+    expect(name.closest('li')?.textContent).toBe('nothing. It is gone everywhere');
   });
 
   it('says so while no machine has answered', async () => {
@@ -137,7 +152,7 @@ describe('removing one', () => {
       lock.show({ pending: null, passkeys: [key(1, { state: 'removed', acceptedBy: ['m_b'] }), key(2)] }),
     );
     expect(screen.getByRole('heading', { name: 'Not removed everywhere yet' })).toBeTruthy();
-    expect(screen.getByText(/^It may still open/).textContent).toBe('It may still open beta.');
+    expect(names('May still open')).toEqual(['beta']);
   });
 
   it.each(['key', 'unknown', 'fork', 'joining', 'other', 'behind'] as const)(
@@ -148,7 +163,7 @@ describe('removing one', () => {
       await press('Remove passkey');
       act(() => lock.show({ passkeys: [key(2)], ...known({ m_a: at('locked'), m_b: at(stands) }) }));
       expect(screen.getByRole('heading', { name: 'Not removed everywhere yet' })).toBeTruthy();
-      expect(screen.getByText(/^It may still open/).textContent).toBe('It may still open beta.');
+      expect(names('May still open')).toEqual(['beta']);
       act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked') })));
       expect(screen.getByRole('heading', { name: 'Passkey removed' })).toBeTruthy();
     },
@@ -224,9 +239,7 @@ describe('adding one', () => {
     expect(lock.calls.at(-1)?.args[0]).toMatchObject({ add: { credentialId: phone.credentialId } });
     // Signed is not taken.
     expect(screen.getByRole('heading', { name: 'Passkey not added yet' })).toBeTruthy();
-    expect(screen.getByText(/^Still to be taken by/).textContent).toBe(
-      'Still to be taken by alpha and beta.',
-    );
+    expect(names('Not taken by')).toEqual(['alpha', 'beta']);
     act(() => lock.show({ pending: null, passkeys: [key(1), key(2, { credentialId: phone.credentialId })] }));
     expect(screen.getByRole('heading', { name: 'Passkey added' })).toBeTruthy();
     cleanup();

@@ -227,9 +227,7 @@ function Signed({ is, close }: { is: keyof typeof SIGNED; close: () => void }) {
       </DialogHeader>
       {is === 'waiting' && notTaken.length > 0 && (
         <DialogBody>
-          <p className="text-sm">
-            Still to be taken by <MachineNames ids={notTaken} />.
-          </p>
+          <MachineNames label="Not taken by" ids={notTaken} />
         </DialogBody>
       )}
       <DialogFooter>

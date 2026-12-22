@@ -89,11 +89,7 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
             </div>
           </dl>
         )}
-        {signed && view.lost !== 'remove' && still.length > 0 && (
-          <p className="text-sm">
-            It may still open <MachineNames ids={still} />.
-          </p>
-        )}
+        {signed && view.lost !== 'remove' && <MachineNames label="May still open" ids={still} />}
         <KeepShares machineIds={ids} {...keep.props} />
         {busy && <Busy>Waiting for your passkey…</Busy>}
         {failed !== null && (
