@@ -579,12 +579,18 @@ export function Tiling({
     });
     focusPicker();
   };
-  // The pane then selected has the keys, as it is drawn; not in pane mode, whose keys go on. On a
-  // touch screen they would raise the keyboard, which only a press in the frame may.
+  const lastGiven = useRef<string | null>(null);
+  if (granted !== null) lastGiven.current = granted;
+  // The keys go back to the pane the user last gave them to, never to one a close only happens to
+  // leave selected. Not in pane mode, whose keys go on. On a touch screen they would raise the
+  // keyboard, which only a press in the frame may.
   const closePane = (key: string) => {
-    if (workspace.closeLeaf(key) !== null || paneMode !== null || coarseNow()) return;
-    const next = workspace.snapshot.tiles?.selected ?? '';
-    if (next !== '') workspace.show(next);
+    const why = flushSync(() => workspace.closeLeaf(key));
+    const now = workspace.snapshot.tiles;
+    if (why !== null || now === null || paneMode !== null || coarseNow()) return;
+    if (now.selected === '') focusPicker();
+    else if (leaves(now.current.root).some((l) => keyOf(l) === lastGiven.current))
+      workspace.show(lastGiven.current ?? '');
   };
   const addRefusal = (canFit: boolean): string | null =>
     keysHere.includes('') ? null : refusal !== null ? REFUSED[refusal] : canFit ? null : NO_ROOM;

@@ -530,7 +530,7 @@ test.describe('the controls of a pane the user is not in', () => {
     await page.mouse.up();
   });
 
-  test('a pane closed, the empty one too, by a click or Enter: the pane then selected has the keys', async ({ page }) => {
+  test('a pane closed, the empty one too, by a click or Enter: the keys go back to the pane the user was in', async ({ page }) => {
     await setup(page);
     const keysIn = async (r: Res, what: string) => {
       await expect(slot(page, r), what).toHaveAttribute('data-keys', 'true');
@@ -569,6 +569,14 @@ test.describe('the controls of a pane the user is not in', () => {
     await control(page, RES.a1, 'Close pane').click();
     await expect(slot(page, RES.a1)).toHaveCount(0);
     await keysIn(RES.termA, 'another pane closed');
+    await quiet();
+    await control(page, RES.termA, 'New pane').click();
+    await quiet();
+    const t = await boxOf(page, head(page, RES.termA));
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2);
+    await control(page, RES.termA, 'Close pane').click();
+    await expect(slot(page, RES.termA)).toHaveCount(0);
+    await expect(workspace(page).getByTestId('empty-pane').getByRole('textbox'), 'the empty pane was the one').toBeFocused();
   });
 
   test.describe('on a touch screen', () => {
