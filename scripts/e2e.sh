@@ -294,6 +294,14 @@ serve_requests() {
             timeout 60 "${COMPOSE[@]}" exec -T "${action##* }-engine" lock-cli.sh "${action% *}" >/dev/null 2>&1; then
             res=ok
           else res="failed"; fi ;;
+        "offer-lock "true | "offer-lock "false)
+          # The lock lane only: whether this deployment offers Lock, which the
+          # control plane reads as it starts.
+          say "asked: $action"
+          # shellcheck disable=SC2016 # expanded in the container
+          if [ "${E2E_LANE:-}" = lock ] &&
+            "${COMPOSE[@]}" exec -T -u 0 control sh -c 'sed -i "s/\"lock\": {\"enabled\": [a-z]*}/\"lock\": {\"enabled\": $1}/" "$LEM_CONFIG" && grep -q "\"enabled\": $1}," "$LEM_CONFIG"' sh "${action##* }" >/dev/null 2>&1 &&
+            "${COMPOSE[@]}" restart control >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         "reenrol all")
           # The lock lane only: the machines go to another account, with nothing
           # left of the one before. Its log goes too, or a link shown there
@@ -507,7 +515,7 @@ phase() {
 # The lock lane's tests are what shows that a machine refuses a browser, so
 # none may drop out unseen: how many there are, and the reasons for which one
 # may be skipped, a pattern. No reason: none may.
-LOCK_TESTS=19
+LOCK_TESTS=20
 LOCK_WAITS="^waits for "
 # lock_lane_ok RESULTS LIST ARG...: RESULTS is Playwright's JSON report; LIST
 # its --list output, with the ARGs of this shard, or - for a whole lane. Every

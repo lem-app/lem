@@ -53,10 +53,10 @@ ll_copy
 : >"$LL/c/specs/locked.spec.ts"
 check "lock lane guard: a lock spec that no lane runs fails" ll_bad
 
-# Its control plane is the other lanes' with the one switch that shows Lock,
-# and no other lane has that.
+# Its control plane is the other lanes' with the two switches that show Lock,
+# and no other lane has those.
 ll_config() { # config dir
-  [ "$(jq -S 'del(.staging)' "$1/control-lock.json")" = "$(jq -S . "$1/control.json")" ] && jq -e '.staging == {}' "$1/control-lock.json" >/dev/null &&
+  [ "$(jq -S 'del(.staging, .lock)' "$1/control-lock.json")" = "$(jq -S . "$1/control.json")" ] && jq -e '.staging == {} and .lock == {"enabled": true}' "$1/control-lock.json" >/dev/null &&
     [ "$(grep -l '"staging"' "$1"/*.json)" = "$1/control-lock.json" ]
 }
 check "lock lane: its control plane is configured as the others, but as staging" ll_config "$LL_SRC/config"
@@ -95,6 +95,10 @@ check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: the machines are handed to another account there" ll_says ok lock "reenrol all"
 check "... each emptied, then started again" bash -c '[ "$(grep -c "^exec -T [abc]-engine sh -c rm -rf " "$1")" = 3 ] && [ "$(tail -n 1 "$1")" = "restart a-engine b-engine c-engine" ]' _ "$LL/ran"
 check "lock lane: in another lane nobody takes the machines" ll_says failed chromium "reenrol all"
+check "... and nothing ran" test ! -e "$LL/ran"
+check "lock lane: Lock is no longer offered once a test asks for that" ll_says ok lock "offer-lock false"
+check "... by a control plane that read its config anew" bash -c '[ "$(tail -n 1 "$1")" = "restart control" ]' _ "$LL/ran"
+check "lock lane: in another lane what is offered stays" ll_says failed chromium "offer-lock false"
 check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: a machine there is not is refused" ll_says "refused: not on the list" lock "unlock d"
 

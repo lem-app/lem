@@ -462,6 +462,43 @@ test.describe('the screens', () => {
     });
     expect(other.device.signed).toBe(0);
   });
+
+  test('no longer offered: the machines still refuse a browser with no passkey, and one that has it unlocks and turns Lock off', async ({
+    owner,
+    seat,
+  }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    await ask('offer-lock false');
+    try {
+      await signOut(me.page);
+      await expect(me.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
+      const other = await seat();
+      await allOnline(other.page);
+      const a = door('a');
+      await openFromMachine(other.page, t);
+      await a.refused();
+      a.letNobodyIn();
+
+      await signIn(me.page, owner);
+      await unlock(me);
+      await open(me.page, t);
+      await openSettings(me.page);
+      await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
+      await me.page
+        .getByRole('dialog', { name: 'Turn off Lock?' })
+        .getByRole('button', { name: 'Turn off Lock' })
+        .click();
+      for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
+      await me.page.goto(`${D}/settings`);
+      await expect(me.page.getByRole('region', { name: 'Account' })).toBeVisible();
+      await expect(lockSection(me.page), 'what offers to turn Lock on').toHaveCount(0);
+    } finally {
+      await ask('offer-lock true');
+    }
+  });
 });
 
 /** The terminal in a browser tab of its own, from its pane's menu. */
