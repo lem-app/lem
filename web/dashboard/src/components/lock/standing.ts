@@ -6,26 +6,15 @@
 
 import type { MachineSummary } from '@/api/types';
 import { plain } from '@/lib/sharing';
-import type { LockView, MachineView, Standing } from '@/lock/keeper';
-
-export type Word = 'Locked' | 'Not locked' | 'Offline';
+import type { LockView, Standing } from '@/lock/keeper';
 
 export interface LockRow {
   id: string;
   // The control plane's word, cleaned: a text node only.
   name: string;
-  word: Word;
+  stands: Standing;
   // It signed that Lock is off, now or before it went offline.
   off: boolean;
-}
-
-const OFF: readonly Standing[] = ['never', 'unlocked'];
-
-// Locked and Not locked are a machine's own signed word, given when it was asked. Which passkeys it is
-// locked with, and whether it has the latest, is for the unlock card and the keeper to settle.
-export function wordOf(m: Pick<MachineView, 'stands' | 'reached'> | undefined): Word {
-  if (m === undefined || !m.reached || m.stands === 'unknown' || m.stands === 'key') return 'Offline';
-  return OFF.includes(m.stands) ? 'Not locked' : 'Locked';
 }
 
 export const rowName = (m: Pick<MachineSummary, 'alias'>): string => plain(m.alias, 64) || 'Unnamed machine';
@@ -33,7 +22,7 @@ export const rowName = (m: Pick<MachineSummary, 'alias'>): string => plain(m.ali
 export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly MachineSummary[]): LockRow[] {
   const row = (id: string, name: string): LockRow => {
     const m = view.machines.get(id);
-    return { id, name, word: wordOf(m), off: m?.stands === 'unlocked' || wordOf(m) === 'Not locked' };
+    return { id, name, stands: m?.stands ?? 'offline', off: m?.off ?? false };
   };
   const listed = machines.filter((m) => m.status === 'active' || view.machines.has(m.machine_id));
   const ids = new Set(listed.map((m) => m.machine_id));
@@ -49,8 +38,9 @@ export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly Ma
 export const untold = (v: Pick<LockView, 'kept'>): boolean => v.kept === 'loading' || v.kept === 'unreadable';
 export const UNTOLD = 'Lock could not be checked';
 
-export const isOn = (r: LockRow) => r.word === 'Locked';
-export const isOff = (r: LockRow) => r.off;
+export const isOn = (r: LockRow) => r.stands === 'locked';
+// One too old for Lock has signed nothing, and has no lock to turn off.
+export const isOff = (r: LockRow) => r.off || r.stands === 'unlocked';
 
 function counted(rows: readonly LockRow[], is: (r: LockRow) => boolean, all: string, some: string): string {
   const n = rows.filter(is).length;

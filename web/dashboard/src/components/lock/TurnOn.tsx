@@ -19,11 +19,11 @@ import {
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
-import { LockStop, passkeys, STOP_TEXT, type LockView } from '@/lock/keeper';
+import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView } from '@/lock/keeper';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { Names } from './Names';
 import { passkeyName } from './passkey-name';
-import { isOn, lockRows, lockTitle, rowName, untold, UNTOLD, wordOf, type LockRow } from './standing';
+import { isOn, lockRows, lockTitle, rowName, untold, UNTOLD, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
 
 export function TurnOn() {
@@ -85,7 +85,8 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         if (found === 'silent') return show({ s: 'stopped', why: SILENT });
         // These are not locked by the touches, so the person hears of them before the first.
         const ids = machines.map((m) => m.machine_id);
-        const offline = new Set(ids.filter((id) => wordOf(lock.view.machines.get(id)) === 'Offline'));
+        const stands = (id: string) => lock.view.machines.get(id)?.stands ?? 'offline';
+        const offline = new Set(ids.filter((id) => stands(id) === 'offline'));
         show({ s: 'ready', machines, offline });
       },
       (e: unknown) => show({ s: 'stopped', why: e instanceof LockStop ? e.message : SILENT }),
@@ -293,7 +294,9 @@ function Machines({ machines, offline }: { machines: MachineSummary[]; offline: 
           className="flex flex-wrap items-center justify-between gap-x-3 px-3.5 py-2.5 text-sm"
         >
           <Text wrap value={rowName(m)} className="min-w-0 font-medium" />
-          {offline.has(m.machine_id) && <span className="text-xs text-muted-foreground">Offline</span>}
+          {offline.has(m.machine_id) && (
+            <span className="text-xs text-muted-foreground">{STANDING_TEXT.offline}</span>
+          )}
         </li>
       ))}
     </ul>
@@ -319,8 +322,8 @@ function Row({ row, asked }: { row: LockRow; asked: boolean }) {
       <span className="flex items-center gap-2 text-xs text-muted-foreground">
         {isOn(row) && <LockIcon className="size-3.5" aria-hidden="true" />}
         {/* While it is being handed the lock, its last word is about to change. */}
-        {(!asked || isOn(row)) && row.word}
-        {!asked && row.word === 'Not locked' && (
+        {(!asked || isOn(row)) && STANDING_TEXT[row.stands]}
+        {!asked && row.stands === 'unlocked' && (
           <Button size="xs" variant="outline" disabled={busy} onClick={again} aria-label={`Lock ${row.name}`}>
             Lock
           </Button>

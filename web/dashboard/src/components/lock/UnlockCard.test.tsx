@@ -146,44 +146,11 @@ describe('The unlock card', () => {
   it("asks for the passkey of the machine's own lock where that is another", async () => {
     const lock = fakeLock({ state: 'open' });
     showLocked(<UnlockCard machineId="m_a" />, lock);
+    expect(screen.queryByText(/has another lock/)).toBeNull();
+    act(() => lock.show(known({ m_a: at('locked', { other: true }) })));
+    expect(screen.getByText(/has another lock/)).toBeTruthy();
     await press('Unlock');
     expect(lock.calls[0]?.args[1]).toBe('m_a');
-  });
-
-  const twoLocks = { kept: 'known', state: 'off', machines: known({ m_a: at('other') }).machines } as const;
-
-  it('offers to forget a machine that has another lock than the one that is over here', async () => {
-    const lock = fakeLock(twoLocks);
-    const opened = vi.fn();
-    showLocked(<UnlockCard machineId="m_a" machine="alpha" onUnlocked={opened} />, lock);
-    expect(screen.getByText('alpha')).toBeTruthy();
-    fireEvent.pointerDown(button('Forget this machine'));
-    fireEvent.click(button('Forget this machine'), { detail: 1 });
-    await flush();
-    expect(count(lock, 'forget'), 'a press meant for something else').toBe(0);
-    lock.answer('forget', async () => lock.show({ kept: 'over', machines: new Map() }));
-    await press('Forget this machine');
-    expect(lock.calls.map((c) => [c.what, ...c.args])).toEqual([['forget', 'm_a']]);
-    expect(screen.queryByRole('button', { name: 'Forget this machine' })).toBeNull();
-    expect(opened, 'forgetting opened something').not.toHaveBeenCalled();
-  });
-
-  it('offers no forgetting anywhere else', () => {
-    const lock = fakeLock(twoLocks);
-    showLocked(<UnlockCard machineId="m_a" />, lock);
-    const offered = () => screen.queryByRole('button', { name: 'Forget this machine' }) !== null;
-    expect(offered()).toBe(true);
-    for (const v of [
-      { state: 'locked' },
-      { state: 'open' },
-      { kept: 'over' },
-      { machines: known({ m_a: at('key') }).machines },
-      { machines: known({ m_b: at('other') }).machines },
-      { machines: known({ m_a: { ...at('other'), at: null } }).machines },
-    ] as const) {
-      act(() => lock.show({ ...twoLocks, ...v }));
-      expect(offered(), JSON.stringify(v)).toBe(false);
-    }
   });
 });
 

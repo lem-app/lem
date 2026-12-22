@@ -16,13 +16,14 @@ import { fakeClock, list, machine, renderSignedIn, terminal } from '@/test-utils
 export const ALPHA = machine('m_a', 'alpha');
 export const BETA = machine('m_b', 'beta');
 
-export const at = (stands: Standing, reached = true): MachineView => ({
+export const at = (stands: Standing, more: Partial<MachineView> = {}): MachineView => ({
   stands,
-  reached,
-  at: 1,
-  acceptsRemoved: false,
+  off: stands === 'unlocked',
+  behind: false,
+  other: false,
   shares: null,
   sharesCut: false,
+  ...more,
 });
 export const known = (m: Record<string, MachineView>): Pick<LockView, 'machines'> => ({
   machines: new Map(Object.entries(m)),
