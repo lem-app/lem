@@ -545,6 +545,7 @@ export function ConfirmPanel({
     <>
       <DialogBody>
         <div className="flex flex-col gap-4" role="group" aria-label="Give access">
+          {mustUnlock && <UnlockCard bare />}
           <p className="text-sm text-secondary-foreground" role="status">
             {share.email === undefined ? (
               'Anyone with the link could have accepted it. Give access only if this is the person you sent it to.'
@@ -623,7 +624,6 @@ export function ConfirmPanel({
               <Text value={alias} /> is offline. You can give access when it is back.
             </p>
           )}
-          {mustUnlock && <UnlockCard bare />}
           {fail !== null && (
             <ConfirmFailure
               fail={fail}

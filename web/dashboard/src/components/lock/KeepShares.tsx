@@ -118,7 +118,9 @@ export function KeepShares({
         {shown.map((r) => (
           <KeepRow
             key={r.share.id}
-            row={r}
+            // Once under way, the terms that were ticked: the list may say something else by now.
+            row={results === null ? r : { ...r, kept: chosen.get(r.share.id) ?? r.kept }}
+            over={results !== null}
             alias={inv.machine(r.share.machine_id)?.alias ?? machineName(r.share)}
             ticked={chosen.has(r.share.id)}
             result={
@@ -141,6 +143,7 @@ function KeepRow({
   ticked,
   result,
   kept: done,
+  over,
   onTick,
 }: {
   row: Row;
@@ -149,6 +152,8 @@ function KeepRow({
   // undefined: not chosen, or nothing has run yet. 'wait': no answer yet.
   result: unknown;
   kept: boolean;
+  // They have ended: an end is true only of what was given again.
+  over: boolean;
   onTick: ((on: boolean) => void) | null;
 }) {
   const late = kept === 'late';
@@ -170,12 +175,17 @@ function KeepRow({
             {share.grantee_email !== undefined && (
               <Text value={share.grantee_email} className="text-muted-foreground" />
             )}
-            <RoleBadge role={share.role} />
+            <RoleBadge role={late ? share.role : kept.role} />
           </span>
           <span className="min-w-0 text-xs text-muted-foreground">
             <Text value={resourceName(share)} /> on <Text value={alias} />
-            {', '}
-            {late ? 'with an end too far off to keep' : `until ${dateText(kept.end)}`}
+            {late
+              ? over
+                ? null
+                : ', with an end too far off to keep'
+              : over && !done
+                ? null
+                : `, until ${dateText(kept.end)}`}
           </span>
           {result !== undefined && (
             <span role="status" className={done ? 'text-xs text-green-800' : 'text-xs text-amber-900'}>

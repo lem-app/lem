@@ -256,7 +256,10 @@ describe('Give access under Lock', () => {
     const api = fakeApi([accepted]);
     const { d } = await confirmDialog(api, lock);
     expect((within(d).getByTestId('give-access') as HTMLButtonElement).disabled).toBe(true);
-    expect(within(d).getByRole('button', { name: 'Unlock' })).toBeTruthy();
+    // Before the terms: on a phone the end of the dialog is out of sight.
+    const unlock = within(d).getByRole('button', { name: 'Unlock' });
+    const access = within(d).getByTestId('guest-line');
+    expect(unlock.compareDocumentPosition(access) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     give(d);
     expect(api.confirmShare).not.toHaveBeenCalled();
     expect(proven).not.toHaveBeenCalled();
@@ -503,6 +506,8 @@ describe('KeepShares', () => {
     expect(grants()).toHaveLength(1);
     expect(grants()[0]?.doc.args).toMatchObject({ grant_id: bob.id, not_after: bob.not_after });
     expect(grants()[0]?.doc.args).not.toHaveProperty('repin');
+    const rows = screen.getAllByRole('listitem').map((r) => r.textContent);
+    expect(rows.map((r) => r?.includes('until '))).toEqual([true, false]);
   });
 
   it.each([
@@ -517,6 +522,7 @@ describe('KeepShares', () => {
     afterwards(lock, [onMachine(bob, { ended: true, ...over })]);
     fireEvent.click(screen.getByRole('button', { name: 'run' }));
     expect(await screen.findByText(/holds this share with other details/)).toBeTruthy();
+    expect(screen.getByRole('listitem').textContent).toContain('Can view');
     expect(proven).not.toHaveBeenCalled();
   });
 
