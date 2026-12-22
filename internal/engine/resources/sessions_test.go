@@ -255,7 +255,8 @@ func TestATitleGoesWithItsFile(t *testing.T) {
 	e.m.cfg.AgentView = func() bool { return true }
 	id := e.createTerminal("one")
 	file := e.claudeSays("s1", "Fix the login")
-	e.agentHere(id)(agentBegins("s1", "/home/u/shop")...)
+	say := e.agentHere(id)
+	say(agentBegins("s1", "/home/u/shop")...)
 	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
 	if err != nil {
 		t.Fatal(err)
@@ -299,6 +300,23 @@ func TestATitleGoesWithItsFile(t *testing.T) {
 	is("another session's", "shop")
 	tear()
 	is("torn, and nothing to keep", "shop")
+	e.claudeSays("s1", "Fix the login")
+	is("whole", "Fix the login")
+	// Planted: what the plugin called it, taken back while the file is torn. It was not the file's.
+	sends := func(title string) {
+		t.Helper()
+		say(fmt.Sprintf(`{"t":"title","title":%q}`, title))
+		for end := time.Now().Add(10 * time.Second); e.m.agents.Live()[0].Title != title; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("the title never came: %q", title)
+			}
+		}
+	}
+	sends("The plugin's")
+	is("the plugin's", "The plugin's")
+	tear()
+	sends("")
+	is("taken back", "shop")
 	e.claudeSays("s1", "Fix the login")
 	is("whole", "Fix the login")
 	if err := os.Remove(file); err != nil {
@@ -456,5 +474,66 @@ func TestSessionsAreBounded(t *testing.T) {
 	}
 	if got := string(encodeSessions([]SessionRow{})); got != `{"sessions":[],"more":false}`+"\n" {
 		t.Fatalf("none: %s", got)
+	}
+}
+
+// The title is the one the session's own plugin sent, cleaned as any is, else for Claude Code's
+// alone what Claude keeps, else the folder's name. Planted: a file of Claude's that names the
+// session of another agent's process.
+func TestATitleIsThePluginsFirst(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.cfg.AgentView = func() bool { return true }
+	id := e.createTerminal("one")
+	e.claudeSays("s1", "Claude's own")
+	say := e.agentHere(id)
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	is := func(what, want string) {
+		t.Helper()
+		p.until(t, what, func(l sessionList) bool { return len(l.Sessions) == 1 && l.Sessions[0].Title == want })
+	}
+	title := func(s string) string {
+		b, err := json.Marshal(map[string]string{"t": "title", "title": s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	say(agentBegins("s1", "/home/u/shop")...)
+	is("what Claude keeps", "Claude's own")
+	say(title("The plugin's"))
+	is("the plugin's", "The plugin's")
+	say(title("a\x1b]0;evil\a\r\nb\u202egnp\u200b <b>" + strings.Repeat("é", 1000)))
+	is("cleaned and cut", "a]0;evil bgnp <b>"+strings.Repeat("é", (wire.MaxSessionTitle-len("a]0;evil bgnp <b>"))/2))
+	say(title("\x1b\u200b\n"))
+	is("nothing left of it", "shop")
+	say(title(""))
+	is("taken back", "Claude's own")
+
+	other := agentBegins("s1", "/home/u/barn")
+	other[0] = strings.Replace(other[0], "claude-code", "opencode", 1)
+	say(other...)
+	is("another agent's", "barn")
+	say(title("Its own"))
+	is("the title it sent", "Its own")
+
+	// Planted: it changes its title without end. The page is sent no more than one list a floor.
+	began, lists := time.Now(), 0
+	go func() {
+		for i := 0; time.Since(began) < 4*sessionsFloor; i++ {
+			say(title(fmt.Sprint("n", i)))
+			time.Sleep(time.Millisecond)
+		}
+		say(title("at last"))
+	}()
+	p.until(t, "the last of many", func(l sessionList) bool {
+		lists++
+		return l.Sessions[0].Title == "at last"
+	})
+	if most := int(time.Since(began)/sessionsFloor) + 2; lists > most {
+		t.Fatalf("%d lists in %v", lists, time.Since(began))
 	}
 }
