@@ -8,8 +8,9 @@
 #   scripts/retried-report.sh [--title <t>] [--json <file>] [--told <file>] <dir>
 #
 # --told names the list (--json) of the report before this one. A test all of
-# whose runs are in it is listed apart and is no news: it may be fixed since,
-# and if it is not, its next retried pass is a run not told of. --json holds
+# whose records are in it is listed apart and is no news: it may be fixed since,
+# and if it is not, its next retried pass is a record not told of. A record is
+# one attempt's: a run's second attempt is news again. --json holds
 # them all.
 #
 # Exits 1 if any test is news, 0 if none, 2 if a record cannot be read.
@@ -38,23 +39,25 @@ fi
 
 rows='[]'
 while IFS= read -r -d '' f; do
-  run="${f#"$dir"/}" run="${run%%/*}"
-  [[ "$run" =~ ^[0-9]+$ ]] || { echo "retried-report: $f is not under a run's id" >&2; exit 2; }
+  rel="${f#"$dir"/}" run="${rel%%/*}" record=""
+  # <run id>/<the artifact's name, which ends in the attempt>/...
+  [[ "$rel" =~ ^([0-9]+/[^/]+)/ ]] && record="${BASH_REMATCH[1]}"
+  [ -n "$record" ] || { echo "retried-report: $f is not under a run's id and an artifact's name" >&2; exit 2; }
   jq -e 'type == "array" and all(.[]; (.test | type) == "string" and (.engine | type) == "string" and (.passed_on_retry | type) == "number")' "$f" >/dev/null 2>&1 ||
     { echo "retried-report: $f is not a retried-tests record" >&2; exit 2; }
-  rows="$(jq -c --arg run "$run" --argjson acc "$rows" '$acc + map(. + {run: $run})' "$f")"
+  rows="$(jq -c --arg run "$run" --arg record "$record" --argjson acc "$rows" '$acc + map(. + {run: $run, record: $record})' "$f")"
 done < <(find "$dir" -name retried.json -type f -print0 | sort -z)
 
 rows="$(jq -c 'group_by([.test, .engine])
   | map({test: .[0].test, engine: .[0].engine,
       runs: (map(.runs) | add), passed_on_retry: (map(.passed_on_retry) | add),
       failed: (map(.failed) | add), failures: (map(.failures) | add),
-      run_ids: (map(.run) | unique)})
+      run_ids: (map(.run) | unique), records: (map(.record) | unique)})
   | sort_by(-.failures, .engine, .test)' <<<"$rows")"
 [ -z "$json" ] || jq '.' <<<"$rows" >"$json"
 
 split="$(jq -c --argjson before "$before" '
-  map(. as $r | . + {news: (.run_ids - [$before[] | select(.test == $r.test and .engine == $r.engine) | .run_ids[]] != [])})
+  map(. as $r | . + {news: (.records - [$before[] | select(.test == $r.test and .engine == $r.engine) | .records[]?] != [])})
   | {news: map(select(.news)), old: map(select(.news | not))}' <<<"$rows")"
 table() { # news or old
   echo "| test | engine | passed only on retry | runs |"

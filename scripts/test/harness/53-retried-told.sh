@@ -6,23 +6,26 @@
 # The 48-hour window overlaps itself: a retried pass makes the first flake
 # watch that lists it red, and no other.
 TG=/tmp/tg
-rm -rf "$TG" && mkdir -p "$TG/bin" "$TG/api" "$TG/runs/101/r" "$TG/runs/202/r"
+rm -rf "$TG" && mkdir -p "$TG/bin" "$TG/api" "$TG/runs/101/retried-tests-a-1" "$TG/runs/202/retried-tests-a-1"
 trow() { printf '{"test":"%s","engine":"%s","runs":1,"passed_on_retry":1,"failed":0,"failures":1}' "$1" "$2"; }
-echo "[$(trow a webkit),$(trow b chromium)]" >"$TG/runs/101/r/retried.json"
-echo "[$(trow a webkit)]" >"$TG/runs/202/r/retried.json"
+echo "[$(trow a webkit),$(trow b chromium)]" >"$TG/runs/101/retried-tests-a-1/retried.json"
+echo "[$(trow a webkit)]" >"$TG/runs/202/retried-tests-a-1/retried.json"
 told() { # the list told before: the report's status, its text in $TG/md
   printf '%s\n' "$1" >"$TG/told.json"
   bash scripts/retried-report.sh --title T --json "$TG/rows.json" --told "$TG/told.json" "$TG/runs" >"$TG/md" 2>/dev/null
 }
-ta='{"test":"a","engine":"webkit","run_ids":["101","202"]}' tb='{"test":"b","engine":"chromium","run_ids":["101"]}'
+ta='{"test":"a","engine":"webkit","run_ids":["101","202"],"records":["101/retried-tests-a-1","202/retried-tests-a-1"]}' tb='{"test":"b","engine":"chromium","run_ids":["101"],"records":["101/retried-tests-a-1"]}'
 check "retried-report --told: nothing told before: red" not told '[]'
 check "retried-report --told: everything told before: green, and still listed" \
   eval 'told "[$ta,$tb]" && grep -qx "In the last report already:" "$TG/md" && grep -qxF "| a | webkit | 2 | 101 202 |" "$TG/md"'
 check "retried-report --told: ... and in the list the next report is given" test "$(jq -c 'map(.test)' "$TG/rows.json")" = '["a","b"]'
-check "retried-report --told: a told test retried in one more run: red" not told "[{\"test\":\"a\",\"engine\":\"webkit\",\"run_ids\":[\"101\"]},$tb]"
+check "retried-report --told: a told test retried in one more run: red" not told "[{\"test\":\"a\",\"engine\":\"webkit\",\"run_ids\":[\"101\"],\"records\":[\"101/retried-tests-a-1\"]},$tb]"
 check "retried-report --told: ... listed as news, the other apart" \
   bash -c '[ "$(grep -nxF "| a | webkit | 2 | 101 202 |" "$1" | cut -d: -f1)" -lt "$(grep -nx "In the last report already:" "$1" | cut -d: -f1)" ]' _ "$TG/md"
-check "retried-report --told: told on another engine: red" not told "[{\"test\":\"a\",\"engine\":\"firefox\",\"run_ids\":[\"101\",\"202\"]},$tb]"
+check "retried-report --told: told on another engine: red" not told "[{\"test\":\"a\",\"engine\":\"firefox\",\"run_ids\":[\"101\",\"202\"],\"records\":[\"101/retried-tests-a-1\",\"202/retried-tests-a-1\"]},$tb]"
+mkdir -p "$TG/runs/202/retried-tests-a-2" && cp "$TG/runs/202/retried-tests-a-1/retried.json" "$TG/runs/202/retried-tests-a-2/"
+check "retried-report --told: a told run's second attempt, retried again: red" not told "[$ta,$tb]"
+rm -r "$TG/runs/202/retried-tests-a-2"
 check "retried-report --told: another test of a told run: red" not told "[$ta]"
 for bad in '' '{}' '[{"test":"a"}]' 'x'; do
   check "retried-report --told: '$bad' is no list: exits 2, not a green" eval 'told "$bad"; [ $? = 2 ]'
@@ -49,7 +52,9 @@ mkdir -p "$9" && echo x >"$9/report.md"
 [ ! -f "$F/list-$3.json" ] || cp "$F/list-$3.json" "$9/queue-retries.json"
 EOF2
 chmod +x "$TG/bin/gh"
-twatch() { printf '{"id":%s,"status":"%s","head_branch":"%s"}' "$1" "$2" "$3"; }
+twatch() { # id, status, branch, event, conclusion
+  printf '{"id":%s,"status":"%s","head_branch":"%s","event":"%s","conclusion":"%s"}' "$1" "$2" "$3" "${4:-schedule}" "${5:-failure}"
+}
 tart='{"artifacts":[{"name":"flake-watch-report","expired":false}]}'
 for i in 1 2 3 4 5; do echo "$tart" >"$TG/api/artifacts-$i.json"; echo "[{\"n\":$i}]" >"$TG/api/list-$i.json"; done
 tcollect() { # what fails: the collector's status, the list in $TG/out/told.json
@@ -59,12 +64,19 @@ tcollect() { # what fails: the collector's status, the list in $TG/out/told.json
 check "retried-collect: no watch in the window: nothing told" eval 'tcollect && [ "$(cat "$TG/out/told.json")" = "[]" ]'
 printf '{"workflow_runs":[%s,%s,%s,%s]}\n' "$(twatch 5 in_progress main)" "$(twatch 4 completed other)" "$(twatch 2 completed main)" "$(twatch 3 completed main)" >"$TG/api/watches.json"
 check "retried-collect: the newest completed watch on main" eval 'tcollect && [ "$(cat "$TG/out/told.json")" = "[{\"n\":3}]" ]'
+cp "$TG/api/watches.json" "$TG/watches.json"
+for w in "schedule cancelled 3" "push success 3" "workflow_dispatch success 4"; do
+  read -r e c n <<<"$w"
+  jq -c --argjson w "$(twatch 4 completed main "$e" "$c")" '.workflow_runs += [$w]' "$TG/watches.json" >"$TG/api/watches.json"
+  check "retried-collect: a newer watch on main, $e and $c: the list of $n" eval 'tcollect && [ "$(cat "$TG/out/told.json")" = "[{\"n\":$n}]" ]'
+done
+cp "$TG/watches.json" "$TG/api/watches.json"
 rm "$TG/api/list-3.json"
 check "retried-collect: a watch that could not collect: the one before it" eval 'tcollect && [ "$(cat "$TG/out/told.json")" = "[{\"n\":2}]" ]'
 for x in watches artifacts-3 download-3; do
   check "retried-collect: $x failing fails it" not tcollect "$x"
 done
-printf '{"workflow_runs":[%s]}\n' '{"id":"1; rm -rf /","status":"completed","head_branch":"main"}' >"$TG/api/watches.json"
+printf '{"workflow_runs":[%s]}\n' '{"id":"1; rm -rf /","status":"completed","head_branch":"main","event":"schedule","conclusion":"failure"}' >"$TG/api/watches.json"
 check "retried-collect: a listing of watches that is not ids fails it" not tcollect
 check "flake-watch.yml: the report is given the list told before" grep -qF -- '--told "$DEST/told.json" "$DEST/runs"' .github/workflows/flake-watch.yml
 rm -rf "$TG"

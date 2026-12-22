@@ -12,6 +12,8 @@ networks:
     ipam:
       config:
         - subnet: ${RT_NET:?}.0/24
+    # The run it belongs to (scripts/lib/build.sh, lem_sweep).
+    labels: { org.lem.run: "${LEM_RUN:-}" }
 
 volumes:
   certs: {}
@@ -23,26 +25,30 @@ x-image: &image
   labels: { org.lem.harness: runtime, org.lem.checkout: "${LEM_CHECKOUT:-}" }
 
 x-common: &common
-  dns: ["${RT_NET:?}.2"]
+  dns: ["${RT_NET:?}.10"]
   dns_search: ["."]
   security_opt: ["no-new-privileges:true"]
+  cgroup_parent: "${LEM_CGROUP:-}"
 
 services:
   certs:
     build: { <<: *image, target: certs }
     image: lem-rt-certs:${RT_TAG:?}
     network_mode: none
+    cgroup_parent: "${LEM_CGROUP:-}"
     volumes: ["certs:/certs"]
 
+  # At fakecp's address: each interface of its own slows the start of every
+  # container on a machine that runs many topologies.
   dns:
-    <<: *common
+    cgroup_parent: "${LEM_CGROUP:-}"
+    security_opt: ["no-new-privileges:true"]
+    network_mode: service:fakecp
     build: { <<: *image, target: dns }
     image: lem-rt-dns:${RT_TAG:?}
     command: [dnsmasq, --keep-in-foreground, --user=root, --conf-file=/etc/dnsmasq.conf, "--address=/lem.test/${RT_NET:?}.10", "--address=/evil.test/${RT_NET:?}.10"]
     depends_on:
-      certs: { condition: service_completed_successfully }
-    networks:
-      rt: { ipv4_address: "${RT_NET:?}.2" }
+      fakecp: { condition: service_started }
 
   fakecp:
     <<: *common
@@ -55,7 +61,6 @@ services:
     volumes: ["certs:/certs:ro"]
     depends_on:
       certs: { condition: service_completed_successfully }
-      dns: { condition: service_started }
     networks:
       rt: { ipv4_address: "${RT_NET:?}.10" }
 
