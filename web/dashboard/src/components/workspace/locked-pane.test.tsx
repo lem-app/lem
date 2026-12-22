@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { InventoryItem } from '@/api/types';
+import { WorkspaceView } from '@/components/WorkspaceView';
+import { ARM_MS } from '@/lib/arming';
+import type { DashboardConfig } from '@/lib/config';
+import { STOP_TEXT, type LockView, type Stop } from '@/lock/keeper';
+import { Workspaces, type Tab } from '@/runtime/workspace';
+import { fakeLock } from '@/test-lock';
+import { at, known } from '@/test-lock-screens';
+import { list, renderSignedIn } from '@/test-utils';
+import { ALPHA, BUILD, CFG, fake, open, SHELL } from '@/test-workspace';
+import { PaneState } from './Panes';
+
+// What a program can put over its terminal, as marks: each has tests of its own.
+vi.mock('./CopyAsk', () => ({ CopyAsk: () => <i data-testid="over-frame">copy</i> }));
+vi.mock('./LinkAsk', () => ({ LinkAsk: () => <i data-testid="over-frame">link</i> }));
+vi.mock('./AgentOthers', () => ({ AgentOthers: () => <i data-testid="over-frame">agents</i> }));
+vi.mock('@/runtime/connection', async () => ({
+  ResourceConnection: (await import('@/test-fake-conn')).FakeConn,
+}));
+vi.mock('@lem/runtime/lem-label.js', () => ({
+  resourceOrigin: async () => 'https://rexample.u.lem.test',
+  originCore: async () => 'example',
+}));
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+async function setup(state: LockView['state'], items: InventoryItem[] = [SHELL]) {
+  const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', undefined, {
+    panes: true,
+  });
+  const lock = fakeLock({ state });
+  renderSignedIn(<WorkspaceView visible />, {
+    api: {
+      machines: async () => ({ machines: [ALPHA] }),
+      resources: async (id: string) => list(id, items),
+    },
+    lem: { workspace: ws, lock },
+  });
+  const tabs: Tab[] = [];
+  for (const i of items) tabs.push(await open(ws, i));
+  return { ws, lock, tabs };
+}
+const stop = (tab: Tab | undefined, lock: Stop) =>
+  act(() => fake(tab).set({ status: 'failed', path: null, detail: 'raw', lock }));
+const frameBox = (id: string) => screen.getByTestId(`slot-${id}`).querySelector('iframe')?.parentElement;
+
+describe('A pane that Lock kept from connecting', () => {
+  it('has the card, with its frame put away and nothing of it to press', async () => {
+    const { tabs, lock } = await setup('locked');
+    expect(screen.getAllByTestId('over-frame').map((e) => e.textContent)).toEqual(['copy', 'link', 'agents']);
+    stop(tabs[0], 'unlock');
+    expect(screen.getByTestId('unlock-card')).toBeTruthy();
+    expect(screen.queryAllByTestId('over-frame')).toEqual([]);
+    expect(frameBox('trm_1')?.className.split(/\s+/)).toContain('hidden');
+    expect(screen.queryByRole('button', { name: 'Type in shell on alpha' })).toBeNull();
+    expect(screen.queryByTestId('cover-trm_1')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    // Unlocked, here or in another tab: it connects by itself, and there is no card in between.
+    act(() => lock.show({ state: 'open' }));
+    expect(screen.queryByTestId('unlock-card')).toBeNull();
+    act(() => fake(tabs[0]).set({ status: 'open', lock: undefined }));
+    expect(frameBox('trm_1')?.className.split(/\s+/)).not.toContain('hidden');
+  });
+
+  it('has no card while this browser knows no lock to unlock', async () => {
+    const { tabs } = await setup('off');
+    stop(tabs[0], 'unlock');
+    expect(screen.queryByTestId('unlock-card')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
+  it('one card for all of them, in the chosen pane', async () => {
+    const { ws, tabs } = await setup('locked', [SHELL, BUILD]);
+    const [a, b] = tabs;
+    if (a === undefined || b === undefined) throw new Error('no tabs');
+    if (ws.shownPanes().length < 2) act(() => void ws.movePane(a.id, { beside: b.id, side: 'left' }));
+    expect(ws.shownPanes()).toHaveLength(2);
+    stop(a, 'unlock');
+    stop(b, 'unlock');
+    for (const t of [a, b]) {
+      act(() => ws.select(t.id));
+      expect(screen.getAllByText(STOP_TEXT.unlock)).toHaveLength(1);
+      expect(screen.getAllByTestId('unlock-card')).toHaveLength(1);
+    }
+  });
+
+  it("asks for the machine's own lock where it has another", async () => {
+    const { tabs, lock } = await setup('open');
+    vi.useFakeTimers();
+    act(() => lock.show(known({ [ALPHA.machine_id]: at('locked', { other: true }) })));
+    stop(tabs[0], 'unlock');
+    act(() => vi.advanceTimersByTime(ARM_MS));
+    const b = screen.getByRole('button', { name: 'Unlock' });
+    fireEvent.pointerDown(b);
+    fireEvent.click(b, { detail: 1 });
+    expect(lock.calls.find((c) => c.what === 'unlock')?.args[1]).toBe(ALPHA.machine_id);
+  });
+
+  it('asks whether the account was changed', async () => {
+    const { tabs } = await setup('off');
+    stop(tabs[0], 'account');
+    expect(screen.getByTestId('account-card')).toBeTruthy();
+  });
+
+  it.each(['identity', 'stuck', 'ended', 'old', 'clock', 'silent', 'busy', 'refused', 'storage'] as const)(
+    "%s: Lock's fixed words, no card",
+    async (why) => {
+      const { tabs } = await setup('open');
+      stop(tabs[0], why);
+      expect(screen.getByText(STOP_TEXT[why])).toBeTruthy();
+      expect(screen.queryByText('raw')).toBeNull();
+      expect(screen.queryByTestId('unlock-card')).toBeNull();
+    },
+  );
+});
+
+it("a guest's pane never has the card, whatever stop it is given", async () => {
+  const { tabs } = await setup('locked');
+  const mine = tabs[0];
+  if (mine === undefined) throw new Error('no tab');
+  cleanup();
+  const guest = { ...mine, guest: { shareId: 'shr_1', ownerName: 'Bo' } } as unknown as Tab;
+  stop(mine, 'unlock');
+  renderSignedIn(<PaneState tab={guest} />, {
+    api: { machines: async () => ({ machines: [] }) },
+    lem: { lock: fakeLock({ state: 'locked' }) },
+  });
+  await waitFor(() => expect(screen.getByText("Couldn't connect")).toBeTruthy());
+  expect(screen.queryByText('Unlock needed')).toBeNull();
+  expect(screen.queryByTestId('unlock-card')).toBeNull();
+});

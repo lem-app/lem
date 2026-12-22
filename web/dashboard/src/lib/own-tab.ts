@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 // The dashboard never holds the open's key or secret: the tab shell on t<core> does.
-// Nothing from a fragment is rendered or put in a URL except i (checked against the land URL) and b
-// (sent as
-// binding); w only names a storage key, after its syntax is checked.
+// Nothing from a fragment is rendered or put in a URL except i (checked against the land URL), b
+// (sent as binding) and n (given back to the tab, in a fragment); w only names a storage key, after
+// its syntax is checked.
 
 import { originCore, type OriginIds } from '@lem/runtime/lem-label.js';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
@@ -18,6 +18,8 @@ export const TAB_LABEL_RE = /^t[a-z2-7]{20}$/;
 const ID16_RE = /^[A-Za-z0-9_-]{21}[AQgw]$/;
 // 32 bytes in base64url: the last character holds 4 bits, hence its class.
 const B64_32_RE = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+// An uncompressed P-256 point, 65 bytes from 0x04 on.
+const POINT_RE = /^B[A-Za-z0-9_-]{85}[AEIMQUYcgkosw048]$/;
 
 export const TAB_PATH_PREFIX = '/tab/';
 export const START_PATH = '/__lem/tab/start';
@@ -36,19 +38,35 @@ export function signInReturn(pathname: string): string {
 
 export type TabFragment =
   | { kind: 'none' }
-  | { kind: 'open'; i: string; b: string; w: string | null }
+  // lock: the key the tab made for itself, and what it will know this page's answer by. Both are for
+  // this open alone and stay out of every request. refused: the tab says a machine turned it away for
+  // a lock, which is a reason to ask that machine and evidence of nothing.
+  | { kind: 'open'; i: string; b: string; w: string | null; lock?: TabKey; refused?: true }
   | { kind: 'bad'; w: string | null };
 
+export interface TabKey {
+  k: string;
+  n: string;
+}
+
 const MAX_FRAGMENT = 160;
-const FIELD: Record<string, RegExp> = { i: ID16_RE, b: B64_32_RE, w: ID16_RE };
+const MAX_KEY_FRAGMENT = 256;
+const FIELD: Record<string, RegExp> = {
+  i: ID16_RE,
+  b: B64_32_RE,
+  w: ID16_RE,
+  k: POINT_RE,
+  n: ID16_RE,
+  l: /^1$/,
+};
 
 // Anything off-format, repeated or percent-encoded makes the whole fragment bad.
 export function parseTabFragment(hash: string): TabFragment {
   const body = hash.startsWith('#') ? hash.slice(1) : hash;
   if (body === '') return { kind: 'none' };
   const seen: Record<string, string> = {};
-  let bad = body.length > MAX_FRAGMENT;
-  for (const part of body.slice(0, MAX_FRAGMENT + 1).split('&')) {
+  let bad = body.length > MAX_KEY_FRAGMENT;
+  for (const part of body.slice(0, MAX_KEY_FRAGMENT + 1).split('&')) {
     const eq = part.indexOf('=');
     const k = eq < 0 ? part : part.slice(0, eq);
     const v = eq < 0 ? '' : part.slice(eq + 1);
@@ -60,9 +78,15 @@ export function parseTabFragment(hash: string): TabFragment {
     seen[k] = v;
   }
   const w = seen.w ?? null;
-  const { i, b } = seen;
+  const { i, b, k, n, l } = seen;
   if (bad || i === undefined || b === undefined) return { kind: 'bad', w };
-  return { kind: 'open', i, b, w };
+  if (k === undefined && n === undefined) {
+    if (body.length > MAX_FRAGMENT || (l !== undefined && w !== null)) return { kind: 'bad', w };
+    return l === undefined ? { kind: 'open', i, b, w } : { kind: 'open', i, b, w, refused: true };
+  }
+  // A key comes only from a tab that this page opened, which has a w.
+  if (k === undefined || n === undefined || w === null || l !== undefined) return { kind: 'bad', w };
+  return { kind: 'open', i, b, w, lock: { k, n } };
 }
 
 export interface TabOpenRecord {
@@ -71,6 +95,8 @@ export interface TabOpenRecord {
   intent: boolean | null;
   move: boolean;
   used: boolean;
+  // The one taking of w, shared by every render of this page load.
+  taking?: Promise<'none' | 'open' | 'move'>;
 }
 
 let captured: TabOpenRecord | null = null;
@@ -203,6 +229,17 @@ export function takeIntent(
   return takeIntentKind(store, w, label, userId, now) !== 'none';
 }
 
+const INTENT_LOCK = 'lem-tab-intent';
+
+// Two pages with one w: reading and then removing is not one step between them, so they take turns.
+export async function takeIntentOnce(
+  locks: Pick<LockManager, 'request'> | undefined,
+  ...at: Parameters<typeof takeIntentKind>
+): Promise<ReturnType<typeof takeIntentKind>> {
+  if (locks === undefined) return takeIntentKind(...at);
+  return locks.request(INTENT_LOCK, () => takeIntentKind(...at));
+}
+
 export function forgetIntents(store: Storage): void {
   const gone: string[] = [];
   for (let n = 0; n < store.length; n++) {
@@ -280,13 +317,23 @@ export function tabOrigin(label: string, cfg: Pick<DashboardConfig, 'originSuffi
   return `https://${host}${cfg.originPort ? `:${cfg.originPort}` : ''}`;
 }
 
+// Asks the tab to make a key for Lock. r: the open it started before, whose page of the app it keeps.
+export interface LockStart {
+  r: string | null;
+}
+
 export function startUrl(
   label: string,
   cfg: Pick<DashboardConfig, 'originSuffix' | 'originPort'>,
   w: string | null = null,
   look: string | null = null,
+  lock: LockStart | null = null,
 ): string {
-  const members = [...(w === null ? [] : [`w=${w}`]), ...(look === null ? [] : [`${LOOK_MEMBER}=${look}`])];
+  const members = [
+    ...(w === null ? [] : [`w=${w}`]),
+    ...(lock === null || w === null ? [] : ['k=1', ...(lock.r === null ? [] : [`r=${lock.r}`])]),
+    ...(look === null ? [] : [`${LOOK_MEMBER}=${look}`]),
+  ];
   return `${tabOrigin(label, cfg)}${START_PATH}${members.length === 0 ? '' : `#${members.join('&')}`}`;
 }
 
@@ -300,6 +347,14 @@ export function landUrlOk(
   if (!ID16_RE.test(i)) return false;
   const prefix = `${tabOrigin(label, cfg)}${LAND_PATH}#i=${i}&c=`;
   return url.startsWith(prefix) && B64_32_RE.test(url.slice(prefix.length));
+}
+
+// This page's answer to a tab that sent a key, put on the land URL only once that has been checked:
+// the handover, or a word: this machine's lock is off, or none is known here, which is not the same.
+export function withHandover(land: string, handover: Uint8Array | 'off' | 'none', n: string): string {
+  if (!ID16_RE.test(n)) throw new Error('not a tab nonce');
+  const answer = typeof handover === 'string' ? `o=${handover}` : `d=${encodeBase64Url(handover)}`;
+  return `${land}&${answer}&n=${n}`;
 }
 
 export const tabNav = {
@@ -318,12 +373,13 @@ export function openOwnTab(
   cfg: Pick<DashboardConfig, 'originSuffix' | 'originPort'>,
   now = Date.now(),
   moved?: () => void,
+  holdsLock = false,
 ): void {
   const w = writeIntent(store, label, userId, now, moved !== undefined);
   // Before the window: its open page may answer before open returns.
   if (w !== null && moved !== undefined) watchMoved(store, w, moved);
   // The tab's origin cannot read this one's storage: the kept appearance goes with it.
-  tabNav.open(startUrl(label, cfg, w, encodeLook(savedPrefs())));
+  tabNav.open(startUrl(label, cfg, w, encodeLook(savedPrefs()), holdsLock ? { r: null } : null));
 }
 
 export const OPENED_KEY = 'lem.tab.opened.v1';
@@ -346,6 +402,37 @@ export function hasOpened(store: Storage | null): boolean {
 
 export const SIGN_OUT_LINE =
   'Apps you opened in their own tab keep their data in this browser until you open them here again.';
+
+export const DELEGATED_KEY = 'lem.tab.delegated.v1';
+
+// until: the end of the pass a tab was let in under, in Unix seconds. Only the latest is kept, and it
+// outlives the pass: a sign-out here cannot reach the tab.
+export function markDelegated(store: Storage | null, until: number): void {
+  try {
+    if (store !== null && until > (delegatedUntil(store) ?? 0)) store.setItem(DELEGATED_KEY, String(until));
+  } catch {
+    // Not kept.
+  }
+}
+
+function delegatedUntil(store: Storage | null): number | null {
+  const at = Number(store?.getItem(DELEGATED_KEY) ?? NaN);
+  return Number.isSafeInteger(at) && at > 0 && at <= 8_640_000_000_000 ? at : null;
+}
+
+// What sign-out leaves in the tabs opened from this browser; null when none was.
+export function signOutLine(store: Storage | null, now = Date.now()): string | null {
+  try {
+    const until = delegatedUntil(store);
+    if (until !== null && until * 1000 > now) {
+      const day = new Date(until * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+      return `Apps and terminals you opened in their own tab can stay unlocked in this browser until ${day}.`;
+    }
+  } catch {
+    // Said without the date.
+  }
+  return hasOpened(store) ? SIGN_OUT_LINE : null;
+}
 
 export function isWebKit(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
   return /AppleWebKit\//.test(ua) && !/(?:Chrome|Chromium|HeadlessChrome|Edg|OPR)\//.test(ua);
