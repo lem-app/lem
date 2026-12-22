@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useLem, useLock } from '@/app-context';
-import { Section } from '@/components/pages/Section';
+import { SettingsSection } from '@/components/pages/SettingsSection';
 import { Alert, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { STOP_TEXT } from '@/lock/keeper';
@@ -40,31 +40,31 @@ export function LockSection() {
 
   if (view.account)
     return (
-      <Section title="Lock">
+      <SettingsSection title="Lock">
         <AccountCard />
-      </Section>
+      </SettingsSection>
     );
   if (view.kept === 'loading')
     return (
-      <Section title="Lock">
+      <SettingsSection title="Lock">
         <div role="status" aria-label="Loading Lock">
           <Skeleton className="h-16 rounded-xl" />
         </div>
-      </Section>
+      </SettingsSection>
     );
   if (view.kept === 'unreadable')
     return (
-      <Section title="Lock">
+      <SettingsSection title="Lock">
         <Alert variant="destructive">{STOP_TEXT.storage}</Alert>
-      </Section>
+      </SettingsSection>
     );
   const off = view.state === 'off';
   if (off && !view.offered) return null;
   const open = view.state === 'open';
   return (
-    <Section
+    <SettingsSection
       title={open ? lockTitle(rows) : 'Lock'}
-      description={view.state === 'locked' ? undefined : WHAT}
+      description={off ? WHAT : undefined}
       action={open && <TurnOff />}
     >
       {!off && <UnlockHere />}
@@ -75,6 +75,6 @@ export function LockSection() {
       )}
       <PasskeyList />
       <LockMachines />
-    </Section>
+    </SettingsSection>
   );
 }
