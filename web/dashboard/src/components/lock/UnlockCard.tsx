@@ -62,10 +62,9 @@ export interface UnlockCardProps {
   // What the same press opens, where the card stands in for a question to open it. Names are the
   // control plane's word.
   opens?: { name: string; machine: string; note?: ReactNode };
-  // The machine that has another lock: the passkey is asked for that one.
+  // The machine that asked for it: it may have another lock than the rest, and the passkey is then
+  // asked for that one.
   machineId?: string;
-  // Its name, where nothing around the card says which machine that is. The control plane's word.
-  machine?: string;
   // Only a press and a touch on this card call it, even if the card is gone by then. A pass that came
   // another way shows in the view alone.
   onUnlocked?: () => void;
@@ -74,46 +73,34 @@ export interface UnlockCardProps {
   className?: string;
 }
 
-export function UnlockCard({ opens, machineId, machine, onUnlocked, bare, className }: UnlockCardProps) {
+export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: UnlockCardProps) {
   const { lock } = useLem();
   const view = useLock();
   const { busy, failed, run } = useAttempt();
-  // The lock kept here is over and this machine has another. No machine is added until the person has said
-  // which lock is theirs, so one that is gone for good must have a way out besides its passkey. One never
-  // known here (no time of a report) holds nothing up, and forgetting it would do nothing that lasts.
-  const known = machineId === undefined ? undefined : view.machines.get(machineId);
-  const forgettable =
-    view.kept === 'known' && view.state === 'off' && known?.stands === 'other' && known.at !== null;
-  const names: [string, string][] =
-    opens !== undefined
-      ? [
-          ['Opens', opens.name],
-          ['Machine', opens.machine],
-        ]
-      : machine !== undefined
-        ? [['Machine', machine]]
-        : [];
-  const shown = [machineId, forgettable, ...names.map(([, name]) => plain(name))].join('\n');
+  const other = machineId !== undefined && view.machines.get(machineId)?.other === true;
+  const shown = [machineId, other, plain(opens?.name ?? ''), plain(opens?.machine ?? '')].join('\n');
   const { armed, guard, say } = useArming(shown);
   const unlock = () => {
     void run((signal) => lock.unlock(passkeys(signal), machineId)).then((out) => {
       if (out === 'done') onUnlocked?.();
     });
   };
-  const forget = () => {
-    if (machineId !== undefined) void run(() => lock.forget(machineId).then(() => 'done' as const));
-  };
   return (
     <Frame title="Unlock this browser" bare={bare} className={className} testid="unlock-card">
       <div className="flex flex-col gap-2 text-sm text-muted-foreground">
         <p>
-          {machineId === undefined
-            ? 'Your passkey lets it open your machines for 30 days.'
-            : 'This machine has another lock. If you turned Lock on again, use the passkey you made then.'}
+          {other
+            ? 'This machine has another lock. If you turned Lock on again, use the passkey you made then.'
+            : 'Your passkey lets it open your machines for 30 days.'}
         </p>
-        {names.length > 0 && (
+        {opens !== undefined && (
           <div className="mx-auto max-w-full">
-            <Names rows={names} />
+            <Names
+              rows={[
+                ['Opens', opens.name],
+                ['Machine', opens.machine],
+              ]}
+            />
           </div>
         )}
         {opens?.note}
@@ -139,17 +126,6 @@ export function UnlockCard({ opens, machineId, machine, onUnlocked, bare, classN
           </span>,
         )}
       </Button>
-      {forgettable && (
-        <Button
-          variant="outline"
-          className="w-full"
-          data-arm="forget"
-          aria-disabled={!armed || busy}
-          onClick={guard('forget', forget)}
-        >
-          {say('forget', 'Forget this machine')}
-        </Button>
-      )}
     </Frame>
   );
 }

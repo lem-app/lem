@@ -44,7 +44,7 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
   const lost = signed && view.lost === 'off';
   // From the moment it is signed, by this press or anywhere else, and not only once every machine was
   // asked: one that took it is open to any signed-in browser already, and cancelling stops nothing.
-  const over = (signed && !lost) || view.pending === 'off' || view.kept === 'over';
+  const over = (signed && !lost) || view.pending === 'off' || (view.kept === 'known' && view.state === 'off');
 
   const listed = inv.machines;
   // Asked while the person reads, so that a silent machine does not hold up the passkey dialog after the

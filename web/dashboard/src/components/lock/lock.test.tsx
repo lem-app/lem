@@ -68,7 +68,7 @@ describe('Turning Lock on', () => {
     await flush();
     return r;
   }
-  const answered = () => fakeLock(known({ m_a: at('never'), m_b: at('never') }));
+  const answered = () => fakeLock(known({ m_a: at('unlocked'), m_b: at('unlocked') }));
 
   it('asks nothing before the press that opens it', async () => {
     const lock = answered();
@@ -115,7 +115,7 @@ describe('Turning Lock on', () => {
   });
 
   it('names every machine it locks and those that are offline, and locks those alone', async () => {
-    const lock = fakeLock(known({ m_a: at('never') }));
+    const lock = fakeLock(known({ m_a: at('unlocked') }));
     const listed = [ALPHA, BETA, { ...machine('m_c', 'gone'), status: 'revoked' as const }];
     const { store } = await open(lock, listed);
     const rows = within(screen.getByRole('list', { name: 'Machines' })).getAllByRole('listitem');
@@ -199,7 +199,7 @@ describe('Turning Lock on', () => {
     const lock = answered();
     let end: (o: TurnedOn) => void = () => {};
     makes(lock, () => {
-      lock.show({ state: 'open', known: true, ...known({ m_a: at('locked'), m_b: at('never') }) });
+      lock.show({ state: 'open', ...known({ m_a: at('locked'), m_b: at('unlocked') }) });
       return new Promise((r) => (end = r));
     });
     await open(lock);
@@ -218,7 +218,7 @@ describe('Turning Lock on', () => {
   it('nor where the keeper fails after it', async () => {
     const lock = answered();
     makes(lock, async () => {
-      lock.show({ state: 'open', ...known({ m_a: at('locked'), m_b: at('unknown', false) }) });
+      lock.show({ state: 'open', ...known({ m_a: at('locked'), m_b: at('offline') }) });
       throw new Error('disk');
     });
     await open(lock);
@@ -229,7 +229,7 @@ describe('Turning Lock on', () => {
 
   it('does not take the pass of a lost lock for the new one', async () => {
     const lock = answered();
-    lock.show({ state: 'open', known: true, mayRetire: true });
+    lock.show({ state: 'open', mayRetire: true });
     makes(lock, async () => 'declined');
     await open(lock);
     await press('Create passkey');
@@ -249,7 +249,7 @@ describe('Turning Lock on', () => {
   it('offers no locking of a machine that is offline', async () => {
     const lock = answered();
     await open(lock);
-    lock.show(known({ m_a: at('locked'), m_b: at('never', false) }));
+    lock.show(known({ m_a: at('locked'), m_b: at('offline') }));
     await press('Create passkey');
     expect(screen.getByRole('list', { name: 'Machines' }).textContent).toBe('alphaLockedbetaOffline');
   });
@@ -279,7 +279,7 @@ describe('Turning Lock on', () => {
 
   it('asks for no touch where Lock is on and this browser is in', async () => {
     const lock = answered();
-    lock.show({ state: 'open', known: true, ...known({ m_a: at('locked'), m_b: at('locked') }) });
+    lock.show({ state: 'open', ...known({ m_a: at('locked'), m_b: at('locked') }) });
     lock.answer('look', async () => 'locked');
     await open(lock);
     expect(screen.getByRole('dialog', { name: 'Lock is on' })).toBeTruthy();
@@ -337,19 +337,10 @@ describe('Turning Lock on', () => {
     },
   );
 
-  it('does not say Locked of a machine that is offline now', async () => {
-    const lock = answered();
-    await open(lock);
-    lock.show(known({ m_a: at('locked'), m_b: at('locked', false) }));
-    await press('Create passkey');
-    const d = screen.getByRole('dialog', { name: 'Locked on 1 of 2 machines' });
-    expect(within(d).getByRole('list', { name: 'Machines' }).textContent).toBe('alphaLockedbetaOffline');
-  });
-
   it('says on only of what each machine signed, and tries a machine again', async () => {
     const lock = answered();
     await open(lock);
-    lock.show({ state: 'open', ...known({ m_a: at('locked'), m_b: at('never') }) });
+    lock.show({ state: 'open', ...known({ m_a: at('locked'), m_b: at('unlocked') }) });
     await press('Create passkey');
     const d = screen.getByRole('dialog', { name: 'Locked on 1 of 2 machines' });
     expect(
@@ -425,7 +416,7 @@ describe('Turning Lock off', () => {
   it('is off only where a machine signed so, and keeps the passkey until all have', async () => {
     const lock = on();
     await open(lock);
-    lock.show(known({ m_a: at('unlocked'), m_b: at('behind') }));
+    lock.show(known({ m_a: at('unlocked'), m_b: at('locked', { behind: true }) }));
     await press('Turn off Lock');
     const d = screen.getByRole('dialog', { name: 'Lock is off on 1 of 2 machines' });
     expect(within(d).getByRole('list', { name: 'Not off yet' }).textContent).toBe('beta');
@@ -467,14 +458,14 @@ describe('Turning Lock off', () => {
     await open(lock);
     await press('Turn off Lock');
     act(() => lock.show({ pending: 'off' }));
-    act(() => lock.show({ pending: null, state: 'off', kept: 'over', ...known({ m_a: at('unlocked') }) }));
+    act(() => lock.show({ pending: null, state: 'off', kept: 'known', ...known({ m_a: at('unlocked') }) }));
     expect(screen.getByRole('dialog', { name: 'Lock is off on 1 of 2 machines' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   });
 
   it('says that passkeys can be deleted only with the list of machines read', async () => {
     const lock = on();
-    lock.show({ kept: 'over', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) });
+    lock.show({ kept: 'known', state: 'off', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) });
     renderSignedIn(<TurnOff />, {
       api: {
         machines: async () => {
@@ -493,7 +484,7 @@ describe('Turning Lock off', () => {
   it('shows how it stands where it was turned off elsewhere meanwhile', async () => {
     const lock = on();
     lock.answer('change', async () => {
-      lock.show({ state: 'off', kept: 'over', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) });
+      lock.show({ state: 'off', kept: 'known', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) });
       return 'no-machine';
     });
     await open(lock);

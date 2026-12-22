@@ -10,6 +10,7 @@ import type { DashboardConfig } from '@/lib/config';
 import { STOP_TEXT, type LockView, type Stop } from '@/lock/keeper';
 import { Workspaces, type Tab } from '@/runtime/workspace';
 import { fakeLock } from '@/test-lock';
+import { at, known } from '@/test-lock-screens';
 import { list, renderSignedIn } from '@/test-utils';
 import { ALPHA, BUILD, CFG, fake, open, SHELL } from '@/test-workspace';
 import { PaneState } from './Panes';
@@ -99,7 +100,8 @@ describe('A pane that Lock kept from connecting', () => {
   it("asks for the machine's own lock where it has another", async () => {
     const { tabs, lock } = await setup('open');
     vi.useFakeTimers();
-    stop(tabs[0], 'other');
+    act(() => lock.show(known({ [ALPHA.machine_id]: at('locked', { other: true }) })));
+    stop(tabs[0], 'unlock');
     act(() => vi.advanceTimersByTime(ARM_MS));
     const b = screen.getByRole('button', { name: 'Unlock' });
     fireEvent.pointerDown(b);
@@ -113,24 +115,16 @@ describe('A pane that Lock kept from connecting', () => {
     expect(screen.getByTestId('account-card')).toBeTruthy();
   });
 
-  it.each([
-    'key',
-    'behind',
-    'fork',
-    'clock',
-    'unreadable',
-    'unwritable',
-    'silent',
-    'refused',
-    'ended',
-    'storage',
-  ] as const)("%s: Lock's fixed words, no card", async (why) => {
-    const { tabs } = await setup('open');
-    stop(tabs[0], why);
-    expect(screen.getByText(STOP_TEXT[why])).toBeTruthy();
-    expect(screen.queryByText('raw')).toBeNull();
-    expect(screen.queryByTestId('unlock-card')).toBeNull();
-  });
+  it.each(['identity', 'stuck', 'ended', 'old', 'clock', 'silent', 'busy', 'refused', 'storage'] as const)(
+    "%s: Lock's fixed words, no card",
+    async (why) => {
+      const { tabs } = await setup('open');
+      stop(tabs[0], why);
+      expect(screen.getByText(STOP_TEXT[why])).toBeTruthy();
+      expect(screen.queryByText('raw')).toBeNull();
+      expect(screen.queryByTestId('unlock-card')).toBeNull();
+    },
+  );
 });
 
 it("a guest's pane never has the card, whatever stop it is given", async () => {

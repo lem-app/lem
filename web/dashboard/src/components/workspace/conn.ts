@@ -121,10 +121,10 @@ export const unresponsive = (s: TabSnapshot): boolean => s.status === 'open' && 
 export const HELD_TEXT = 'The dashboard stopped unexpectedly; shared apps were not restarted';
 
 // The stops that a press in a card of the dashboard's own can end.
-export type CardStop = Extract<Stop, 'unlock' | 'other' | 'account'>;
+export type CardStop = Extract<Stop, 'unlock' | 'account'>;
 
 export function cardStop(s: TabSnapshot): CardStop | null {
-  return s.lock === 'unlock' || s.lock === 'other' || s.lock === 'account' ? s.lock : null;
+  return s.lock === 'unlock' || s.lock === 'account' ? s.lock : null;
 }
 
 // Which pane has the card: the chosen one, else the first that needs it. One at a time, as one press

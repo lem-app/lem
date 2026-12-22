@@ -5,34 +5,27 @@ import { describe, expect, it } from 'vitest';
 import type { LockView, MachineView } from '@/lock/keeper';
 import { ALPHA, at, BETA, known } from '@/test-lock-screens';
 import { passkeyName } from './passkey-name';
-import { lockRows, lockTitle, offTitle, wordOf } from './standing';
+import { lockRows, lockTitle, offTitle } from './standing';
 
 describe('The heading', () => {
   const rows = (v: Pick<LockView, 'machines'>, m = [ALPHA, BETA]) => lockRows(v, m);
 
-  it('gives a machine one of three words, by what it signed when it was asked', () => {
-    for (const s of ['locked', 'behind', 'fork', 'other', 'unreadable'] as const)
-      expect(wordOf(at(s)), s).toBe('Locked');
-    for (const s of ['never', 'unlocked'] as const) expect(wordOf(at(s)), s).toBe('Not locked');
-    for (const m of [undefined, at('locked', false), at('never', false)]) expect(wordOf(m)).toBe('Offline');
-  });
-
   it('says on or off only if every machine is', () => {
     const both = (m_b: MachineView) => rows(known({ m_a: at('locked'), m_b }));
     expect(lockTitle(both(at('locked')))).toBe('Lock is on');
-    expect(lockTitle(both(at('never')))).toBe('Locked on 1 of 2 machines');
-    expect(lockTitle(both(at('locked', false)))).toBe('Locked on 1 of 2 machines');
+    expect(lockTitle(both(at('unlocked')))).toBe('Locked on 1 of 2 machines');
+    expect(lockTitle(both(at('offline')))).toBe('Locked on 1 of 2 machines');
     expect(lockTitle([])).toBe('Locked on 0 of 0 machines');
     const off = (m_b: MachineView) => offTitle(rows(known({ m_a: at('unlocked'), m_b })));
-    expect(off(at('never'))).toBe('Lock is off');
+    expect(off(at('unlocked', { off: false })), 'too old for Lock').toBe('Lock is off');
     // It signed for the end, and has gone offline since.
-    expect(off(at('unlocked', false))).toBe('Lock is off');
-    for (const m of [at('locked'), at('behind'), at('never', false)])
-      expect(off(m), `${m.stands} ${m.reached}`).toBe('Lock is off on 1 of 2 machines');
+    expect(off(at('offline', { off: true }))).toBe('Lock is off');
+    for (const m of [at('locked'), at('offline')])
+      expect(off(m), m.stands).toBe('Lock is off on 1 of 2 machines');
   });
 
   it('counts a machine that the control plane leaves off its list, or calls removed', () => {
-    const v = known({ m_a: at('locked'), m_b: at('never') });
+    const v = known({ m_a: at('locked'), m_b: at('unlocked') });
     expect(lockTitle(rows(v, [ALPHA]))).toBe('Locked on 1 of 2 machines');
     expect(lockTitle(rows(v, [ALPHA, { ...BETA, status: 'revoked' }]))).toBe('Locked on 1 of 2 machines');
     expect(rows(v, [ALPHA])[1]?.name).toBe('Not in your list (m_b)');

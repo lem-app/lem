@@ -459,7 +459,7 @@ function LockedPane({
         ) : stop === 'account' ? (
           <AccountCard />
         ) : (
-          <UnlockCard {...(stop === 'other' ? { machineId: tab.machineId } : {})} />
+          <UnlockCard machineId={tab.machineId} />
         )}
       </div>
     </div>
@@ -523,9 +523,10 @@ export function PaneState({
   if (tab.guest !== undefined && (tab.ref.kind === 'app' || tab.idle === 'ended' || tab.idle === 'pending'))
     return <AppGuestState tab={tab} at={at} area={area} />;
   const stop = cardStop(s);
-  // Only while the view says so too: a press where this browser has a pass, or no lock to ask one for,
-  // would be a touch for nothing.
-  if (stop !== null && (stop !== 'unlock' || lock.state === 'locked'))
+  // Only while the view says so too: a press where this browser has a pass for that machine, or no lock to
+  // ask one for, would be a touch for nothing.
+  const needs = lock.state === 'locked' || lock.machines.get(tab.machineId)?.other === true;
+  if (stop !== null && (stop !== 'unlock' || needs))
     return <LockedPane tab={tab} stop={stop} card={card} at={at} area={area} />;
   if (stop === 'unlock' && lock.state === 'open')
     return (
