@@ -137,7 +137,9 @@ async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promis
   await expect(lockSection(page).getByRole('button', { name: 'Turn on Lock' })).toBeVisible();
   await shoot('settings-off', true);
   await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
-  await expect(page.getByRole('region', { name: 'Machines to lock' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('list', { name: 'Machines' })).toBeVisible({
+    timeout: 60_000,
+  });
   await shoot('turn-on-machines');
   // Two presses, a touch each: the passkey is made, then used once. Nothing is locked before that.
   await page.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('button', { name: 'Create passkey' }).click();
@@ -789,7 +791,9 @@ test.describe('two at once', () => {
     for (const p of tabs) {
       await openSettings(p);
       await lockSection(p).getByRole('button', { name: 'Turn on Lock' }).click();
-      await expect(p.getByRole('region', { name: 'Machines to lock' })).toBeVisible({ timeout: 60_000 });
+      await expect(p.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('list', { name: 'Machines' })).toBeVisible(
+        { timeout: 60_000 },
+      );
       await p.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('button', { name: 'Create passkey' }).click();
       await expect(p.getByRole('dialog', { name: 'Passkey created' })).toBeVisible({ timeout: 30_000 });
       touches.push(await holdTouch(p));

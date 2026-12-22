@@ -117,8 +117,7 @@ terminal holder share one host, so no figure includes a network.
   ID, and allow the second touch without another press. Nor are real password managers, their sync,
   a security key or a phone scanned from another computer: by hand, on devices.
 - **A lying control plane.** The one here is honest. What it could do to Lock is tested in the
-  dashboard's unit tests and the engine's: among them, a machine that is said to be off Lock and is
-  in truth still locked. Nor does any test here wait for a pass to end.
+  dashboard's unit tests and the engine's. Nor does any test here wait for a pass to end.
 - **Firefox speculation is off** (DNS prefetch, the predictor, speculative
   connections): it resolved the `support.mozilla.org` links on its own error
   pages. That suppresses only lookups the browser makes ahead of a click; every
