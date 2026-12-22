@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { useEffect, useRef } from 'react';
-import { useLem, useLock } from '@/app-context';
+import { useLock } from '@/app-context';
 import { SettingsSection } from '@/components/pages/SettingsSection';
 import { Alert, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { STOP_TEXT } from '@/lock/keeper';
+import { useAskAgain } from './ask-again';
 import { LockMachines } from './LockMachines';
-import { useActive, useLockRows } from './MachineNames';
+import { useLockRows } from './MachineNames';
 import { PasskeyList } from './PasskeyList';
 import { UnlockHere } from './Reminder';
 import { lockTitle } from './standing';
@@ -21,21 +21,13 @@ const WHAT = "Your machines open only with your passkey. People you share with d
 // Lock in Settings. Where the control plane does not offer it, it is still there in a browser that knows a
 // lock: leaving out the offer must not take away the way to unlock, or to turn it off.
 export function LockSection() {
-  const { lock } = useLem();
   const view = useLock();
   const rows = useLockRows();
-  const active = useActive();
   const read = useInventory().machines.state === 'ok';
   const knows = view.kept !== 'none';
 
-  // Once each time Settings is opened: another browser may have changed something since the machines were
-  // last heard. Never where no lock is known: with Lock off nobody is asked before a press.
-  const asked = useRef(false);
-  useEffect(() => {
-    if (!knows || !read || asked.current) return;
-    asked.current = true;
-    lock.look(active).catch(() => {});
-  }, [lock, knows, read, active]);
+  // Never where no lock is known: with Lock off nobody is asked before a press.
+  useAskAgain(knows && read);
 
   if (view.account)
     return (

@@ -158,6 +158,8 @@ export class LockKeeper implements Lock {
   // Locks that machines showed a browser that holds none. The control plane can make one with the owner's
   // passkey in it, so each is what to ask the passkey about and nothing more. First the one to ask about.
   private shown: Chain[] = [];
+  // Which of them each machine showed last, by the key it signed with: a machine has one lock at a time.
+  private readonly showed = new Map<string, Uint8Array>();
   private begun: Begun | null = null;
   private readonly asking = new Map<string, Promise<Seen | null>>();
   private readonly bringing = new Map<string, Promise<unknown>>();
@@ -206,6 +208,7 @@ export class LockKeeper implements Lock {
     this.chain = this.me = this.pending = this.begun = this.spare = null;
     this.until = null;
     this.shown = [];
+    this.showed.clear();
     this.known.clear();
     this.seen.clear();
     this.snap = { ...OFF, offered: this.d.offered, kept: 'loading' };
@@ -585,7 +588,14 @@ export class LockKeeper implements Lock {
     const ours = this.chain;
     if (ours === null) {
       const chain = await this.open(s);
-      if (chain?.state.locked) this.offer(chain);
+      const by = `${machineId} ${s.keyVersion} ${b64(s.machineKey)}`;
+      if (r.state === 'off') this.showed.delete(by);
+      else if (chain?.state.locked) {
+        this.showed.set(by, chain.state.lockId);
+        this.offer(chain);
+      }
+      const has = [...this.showed.values()];
+      this.shown = this.shown.filter((c) => has.some((id) => same(id, c.state.lockId)));
       if (this.believed(machineId) || (this.mislaid && this.trusted(machineId)))
         await this.keep(this.asReported(machineId, s));
       return;
@@ -983,6 +993,7 @@ export class LockKeeper implements Lock {
       throw e;
     }
     this.shown = [];
+    this.showed.clear();
     if (kept === next) {
       if (this.chain !== null && !same(this.chain.state.lockId, state.lockId))
         this.ended = [...this.ended, this.chain];
