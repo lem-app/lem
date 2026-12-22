@@ -1206,9 +1206,7 @@ export class Workspaces {
         transport,
         liveness: true,
         queue: this.queue,
-        ...(this.lock === undefined
-          ? {}
-          : { lock: forMachine(this.lock, machineId, guest !== undefined) }),
+        ...(this.lock === undefined ? {} : { lock: forMachine(this.lock, machineId, guest !== undefined) }),
         shown: () => this.shown && this.onScreen().includes(tabId),
         revive: () => this.revive(tabId),
         // A guest's terminal never gets program copies.

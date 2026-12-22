@@ -38,7 +38,8 @@ export const STOP_TEXT: Record<Stop, string> = {
   other: 'This machine is locked with other passkeys.',
   account: 'This browser is locked for another account.',
   clock: "This machine's clock and this browser's disagree. Set the right time on both, then try again.",
-  ended: 'Lock was taken off at this machine. To lock it again, remove it and add it again from this browser.',
+  ended:
+    'Lock was taken off at this machine. To lock it again, remove it and add it again from this browser.',
   unreadable: 'This machine cannot read its lock. Run lem unlock in a terminal on it.',
   unwritable: "This machine's disk is full or failing. It lets you in again once that is put right.",
   silent: 'No answer from the machine.',

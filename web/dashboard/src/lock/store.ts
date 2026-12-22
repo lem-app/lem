@@ -16,6 +16,8 @@ export interface Me {
   key: CryptoKey;
   browserKey: Uint8Array;
   pass: Uint8Array;
+  // How many sign-outs came before it. After the next one it counts for nothing, deleted or not.
+  outs: string;
 }
 
 export interface KeptChain extends History {
@@ -281,7 +283,7 @@ export function signOuts(): string {
   }
 }
 
-// Sign-out: this browser then needs a touch again.
+// Sign-out: this browser then needs a touch again. Counted first, for deleting may fail.
 export async function forgetPasses(store?: LockStore): Promise<void> {
   try {
     localStorage.setItem(OUTS, String((Number(signOuts()) || 0) + 1));

@@ -8,6 +8,7 @@
 // so every tab drops its frames and releases lem-frames before origins are cleared.
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
+import { forgetPasses } from '@/lock/store';
 import { forgetNotifications } from '@/runtime/notify';
 import { forgetPush } from '@/runtime/push';
 import { forgetWorkspaces } from '@/runtime/persist';
@@ -165,12 +166,15 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   forgetNotifications();
   // While the frames are still there to tell the machines through.
   forgetPush();
+  // From here on no page takes the pass for good, even should deleting it fail.
+  forgetPasses().catch(() => {});
   const sent = attempt(deps, marker);
   deps.broadcast();
   deps.teardownLocal();
   await deps.waitForTabs();
   await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });
   forgetWorkspaces(deps.storage);
+  await forgetPasses().catch(() => {});
   return sent;
 }
 
@@ -370,6 +374,7 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
   if (signedOut) {
     forgetWorkspaces(deps.storage);
     forgetNotifications();
+    await forgetPasses().catch(() => {});
     deps.broadcast();
     deps.teardownLocal();
   }

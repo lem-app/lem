@@ -195,7 +195,7 @@ export class LockKeeper implements Lock {
       const chain = kept && (await loadChain(kept.lockId, kept));
       if (this.over) return;
       this.chain = chain;
-      this.me = me;
+      this.me = me?.outs === this.outs ? me : null;
       this.pending = pending;
       this.ended = ended.map((c) => c.lockId);
       this.known.clear();
@@ -456,14 +456,12 @@ export class LockKeeper implements Lock {
 
   // The lock a report shows, if it is whole, of this account and of this dashboard.
   private async open(s: Seen): Promise<Chain | null> {
-    const { lock_id, first, genesis, head, seq } = s.report;
+    const { lock_id, first, genesis } = s.report;
     if (lock_id === undefined || first === undefined || genesis === undefined) return null;
-    if (head === undefined || seq === undefined) return null;
     try {
       const h = { first: decodeBase64Url(first), genesis: decodeBase64Url(genesis), changes: s.changes };
       const chain = await openChain(decodeBase64Url(lock_id), h);
-      const mine = chain.state.accountId === this.d.accountId && chain.state.rpId === this.d.rpId;
-      return mine && same(headOf(chain), decodeBase64Url(head)) ? chain : null;
+      return chain.state.accountId === this.d.accountId && chain.state.rpId === this.d.rpId ? chain : null;
     } catch (e) {
       if (e instanceof LockError) return null;
       throw e;
@@ -528,8 +526,9 @@ export class LockKeeper implements Lock {
     if (!this.isIn) throw new LockStop('storage');
   }
 
-  private async keepMe(me: Me): Promise<void> {
+  private async keepMe(m: Omit<Me, 'outs'>): Promise<void> {
     this.stillIn();
+    const me = { ...m, outs: this.outs };
     this.me = me;
     await this.d.store.keepMe(this.d.accountId, me);
   }
@@ -562,8 +561,7 @@ export class LockKeeper implements Lock {
       if ((await this.consult(machineId)) === null) throw new LockStop('silent');
       m = this.known.get(machineId) ?? null;
       if (this.mislaid && this.shown.length > 0) throw new LockStop('unlock');
-      if (m === null || m.lockKey === null || !this.believed(machineId) || !isNamed(m))
-        throw new LockStop('key');
+      if (m === null || m.lockKey === null || !isNamed(m)) throw new LockStop('key');
     }
     if (!this.live && m.state !== 'off') throw new LockStop('unlock');
     return m;
@@ -761,6 +759,8 @@ export class LockKeeper implements Lock {
 
   // The lock of a machine this browser knows by its key, where it is another than the one kept here.
   private async otherLock(machineId: string): Promise<Chain | null> {
+    // What it said while this browser held another chain is only what came after that one's.
+    if (this.seen.get(machineId)?.report.first === undefined) await this.consult(machineId);
     const s = this.seen.get(machineId);
     if (s === undefined || this.stands(machineId) !== 'other') return null;
     const chain = await this.open(s);
@@ -770,7 +770,7 @@ export class LockKeeper implements Lock {
   }
 
   // Only for a chain that a touch has just shown to be the owner's, or that was just made. Pins stay.
-  private async adopt(chain: OwnChain, me: Me): Promise<void> {
+  private async adopt(chain: OwnChain, me: Omit<Me, 'outs'>): Promise<void> {
     this.stillIn();
     const { store, accountId } = this.d;
     const { first, genesis, changes, state } = chain;

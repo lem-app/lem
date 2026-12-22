@@ -9,6 +9,7 @@
  */
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import type { OperationOutcome } from '@/api/operations';
 import type { LockResult } from '@/api/signaling';
 import type { HostKey, LockCreateRequest, LockReport, LockTake } from '@/api/types';
 import type { AskDeps } from '@/lock/ask';
@@ -16,7 +17,8 @@ import { onceKey, openBox, reportMessage, sealBox } from '@/lock/box';
 import { extend, newLock, openChain, type Chain, type History } from '@/lock/chain';
 import { changeIn } from '@/lock/changes';
 import { concat, same, sha256, text } from '@/lock/codec';
-import { OFF, type Lock, type LockView, type Passkeys } from '@/lock/keeper';
+import { LockKeeper } from '@/lock/core';
+import { OFF, type KeeperDeps, type Lock, type LockView, type Passkeys } from '@/lock/keeper';
 import { createdPasskey, decodeSigned } from '@/lock/passkey';
 import { signProof } from '@/lock/proof';
 import { decodeFirst, encodeFirst, ES256, type Passkey } from '@/lock/statements';
@@ -322,7 +324,7 @@ export class LockedMachine {
 
   /** lock.start, with the pass and the head that came with it. */
   async start(args: { lock_id: string; head: string; genesis: string }, shown: Uint8Array): Promise<boolean> {
-    if (this.unlocked || this.chain !== null) return false;
+    if (this.unlocked || this.chain?.state.locked === true) return false;
     const id = decodeBase64Url(args.lock_id);
     const first = shown.slice(97);
     const chain =
@@ -374,6 +376,9 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
   /** What it passes on of a machine's answer, in order: that, others in its place, or nothing. */
   relay: (m: LockResult, q: LockCreateRequest) => LockResult[] | Promise<LockResult[]> = (m) => [m];
 
+  /** Which requests it takes and never passes on, so that nobody answers. */
+  drop: (q: LockCreateRequest) => boolean = () => false;
+
   /** now: the machines' clock, in Unix seconds. */
   constructor(
     machines: readonly LockedMachine[],
@@ -386,7 +391,7 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
     createLock: async (q) => {
       this.requests.push(q);
       const m = this.machines.get(q.machine_id);
-      if (m === undefined) throw new Error('not found');
+      if (m === undefined || this.drop(q)) throw new Error('not found');
       void this.pass(m, q);
       return { key: q.key, host_key: this.nameKey(m) };
     },
@@ -416,6 +421,51 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
     );
     for (const r of out) this.waiting.get(r.key)?.(r);
   }
+}
+
+/** localStorage for a test without a page. */
+export function memoryStorage(): Storage {
+  const m = new Map<string, string>();
+  const s: Record<string, unknown> = {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      m.set(k, v);
+      Object.defineProperty(s, k, { value: v, enumerable: true, configurable: true });
+    },
+    removeItem: (k: string) => {
+      m.delete(k);
+      Reflect.deleteProperty(s, k);
+    },
+  };
+  for (const k of Object.keys(s)) Object.defineProperty(s, k, { enumerable: false });
+  return s as unknown as Storage;
+}
+
+/** One page of a browser: the real thing, on fakes. timers: by hand, or none ever fires. */
+export function lockPage(
+  cp: FakeControlPlane,
+  o: Partial<KeeperDeps> & { store: LockStore; clock: () => number },
+): LockKeeper {
+  const lock: LockKeeper = new LockKeeper({
+    api: cp.api,
+    signaling: cp.signaling,
+    cpOrigin: 'https://app.lem.test',
+    accountId: 'u_1',
+    rpId: 'app.lem.test',
+    offered: true,
+    timers: { set: () => null, clear: () => {} },
+    now: () => o.clock() * 1000,
+    run: async (id, doc): Promise<OperationOutcome> => {
+      const m = cp.machines.get(id);
+      const shown = await lock.operation(id, { requestHash: new Uint8Array(32), key: doc.key, notAfter: 1 });
+      const plain = shown === undefined ? null : await m?.shown(shown);
+      if (doc.kind !== 'lock.start' || plain == null || !(await m?.start(doc.args, plain)))
+        return { ok: false, error: { code: 'permission_denied', message: 'refused', retryable: false } };
+      return { ok: true };
+    },
+    ...o,
+  });
+  return lock;
 }
 
 /** Keeps to the same two rules as the real one, which are the real one's own functions. */
