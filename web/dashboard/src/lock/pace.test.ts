@@ -61,7 +61,7 @@ describe('room for requests', () => {
 
   it('is kept for the person by what the page does by itself, and for the next press by a press', async () => {
     const { c, p, got, want } = setup();
-    p.spend(20);
+    p.count(20);
     want('page', 1, 'page');
     want('press', 30, 'press');
     want('press', 1, 'next');
@@ -98,7 +98,7 @@ describe('room for requests', () => {
   it('is nowhere for a minute once the control plane refused one, and nothing is sent', async () => {
     const { c, p, got, want } = setup();
     expect(p.refused().what).toBe('busy');
-    expect(() => p.spend()).toThrow(LockStop);
+    expect(await stop(p.slot())).toBe('busy');
     want('press', 1, 'press');
     c.pass(59);
     await settle();
@@ -106,7 +106,41 @@ describe('room for requests', () => {
     c.pass(1);
     await settle();
     expect(got).toEqual(['press']);
-    p.spend();
+    expect(await stop(p.slot())).toBe('nothing');
+  });
+
+  it('ends for whoever is let through at a number that all of them share', async () => {
+    const { c, p, got, want } = setup();
+    p.count(20);
+    want('press', 30, 'press');
+    await settle();
+    let gone = 0;
+    for (let i = 0; i < 40; i++) void p.slot().then(() => gone++);
+    await settle();
+    expect(gone).toBe(34);
+    // A terminal started meanwhile is not held back, and counts.
+    c.pass(30);
+    p.count(3);
+    c.pass(30);
+    await settle();
+    expect(gone).toBe(40);
+    void p.slot(49).then(() => got.push('late'));
+    await settle();
+    expect(got).toEqual(['press']);
+    c.pass(30);
+    await settle();
+    expect(got).toEqual(['press']);
+    c.pass(30);
+    await settle();
+    expect(got).toEqual(['press', 'late']);
+  });
+
+  it('is refused to those who wait when the control plane says that it takes no more', async () => {
+    const { p } = setup();
+    p.count(54);
+    const waiting = stop(p.slot());
+    p.refused();
+    expect(await waiting).toBe('busy');
   });
 
   it('is not waited for where the clock is set back', () => {
@@ -118,13 +152,15 @@ describe('room for requests', () => {
 
   it('is not waited for any more by a page that closed', async () => {
     const { c, p, got, want } = setup();
-    p.spend(50);
+    p.count(50);
+    const slot = stop(p.slot(5));
     want('press', 1, 'press');
     p.close();
     want('press', 1, 'late');
     c.pass(60);
     await settle();
     expect(got.sort()).toEqual(['no late', 'no press']);
+    expect(await slot).toBe('refused');
   });
 });
 
@@ -219,6 +255,52 @@ describe('the control plane takes 60 requests a minute', () => {
     expect(at.length).toBeLessThanOrEqual(50);
   }, 20_000);
 
+  it('so nothing Lock does at once at twenty machines keeps a terminal from being started', async () => {
+    const { cp, lock, page, all, at, refusals, spend } = await world(20);
+    const phone = new FakeAuthenticator();
+    await until(lock.turnOn(phone, 'Lem', all, go));
+    c.pass(60);
+    // A Change that reaches nobody, so that the page has something to hand to all of them.
+    cp.drop = (q) => q.request.length > 92;
+    await until(lock.change({ signOut: true }, phone, all));
+    cp.drop = () => false;
+    const next = page();
+    await vi.waitFor(() => expect(next.view.kept).toBe('known'));
+    c.pass(60);
+    at.length = 0;
+    // A terminal takes a secret and an operation, whatever is on its way.
+    let terminals = 0;
+    const terminal = async (id: string) => {
+      await next.secret(id, new Uint8Array(65)).catch(() => {});
+      await next.operation(id, { requestHash: new Uint8Array(32), key: 'k', notAfter: 1 }).catch(() => {});
+      expect(at.filter((t) => c.now - t < 60).length + 2).toBeLessThanOrEqual(60);
+      spend(2);
+      terminals++;
+    };
+    // The page by itself, a screen that opens, a press, and what waits for a Change, all together.
+    next.online(all);
+    const work = [
+      next.look(all, true),
+      next.look(all),
+      next.unlock(phone).then(() => next.change({ signOut: true }, phone, all)),
+      ...all.map((m) => next.taken(m.machine_id)),
+      ...all.map((m) => next.heed(m.machine_id, 'pass_required')),
+    ].map((p) => p.catch(() => {}));
+    let most = 0;
+    for (let s = 0; s < 300; s += 5) {
+      await settle();
+      if (s % 20 === 0) await terminal(`mch_${(s % 19) + 1}`);
+      most = Math.max(most, at.filter((t) => c.now - t < 60).length);
+      c.pass(5);
+    }
+    await Promise.all(work);
+    expect(terminals).toBe(15);
+    expect(refusals()).toBe(0);
+    // The allowance was used, and never up.
+    expect(most).toBeGreaterThan(50);
+    expect(most).toBeLessThanOrEqual(56);
+  }, 120_000);
+
   it('and holds with a page that also asks each machine twice, as one that shares does', async () => {
     const { lock, all, at, refusals } = await world(20);
     expect(await lock.look(all)).toBe('none');
@@ -272,7 +354,7 @@ describe('the control plane takes 60 requests a minute', () => {
     await until(lock.turnOn(new FakeAuthenticator(), 'Lem', all.slice(0, 1), go));
     c.pass(120);
     cp.machines.set('mch_2', late);
-    lock['pace'].spend(20);
+    lock['pace'].count(20);
     const was = at.length;
     lock.online(all);
     lock.online(all);
@@ -316,7 +398,7 @@ describe('the control plane takes 60 requests a minute', () => {
     lock.close();
     c.pass(120);
     const next = page();
-    next['pace'].spend(20);
+    next['pace'].count(20);
     const was = at.length;
     const quiet = next.look(all, true);
     next.online(all);

@@ -151,6 +151,8 @@ export class LockKeeper implements Lock {
   private readonly asking = new Map<string, Promise<Seen | null>>();
   private readonly bringing = new Map<string, Promise<unknown>>();
   private readonly pace: Pace;
+  // Those a lock.start is on its way to: what it takes was counted when it was let go.
+  private readonly starting = new Set<string>();
   // Every machine on the page's list, there or not.
   private listed: ReadonlySet<string> = new Set();
   // Machines that online() is about to ask, which can take a while where there is no room.
@@ -173,7 +175,8 @@ export class LockKeeper implements Lock {
   constructor(private readonly d: KeeperDeps) {
     this.pace = new Pace(() => this.now(), d.timers ?? TIMERS);
     this.hasRead = !knewLock(d.accountId);
-    this.snap = { ...OFF, kept: this.kept, known: knewLock(d.accountId), account: this.stranger };
+    const { accountId, offered } = d;
+    this.snap = { ...OFF, offered, kept: this.kept, known: knewLock(accountId), account: this.stranger };
     this.loaded = this.load();
     this.unwatch = d.store.watch(() => {
       if (!this.over) this.loaded = this.turn(() => this.load());
@@ -199,7 +202,7 @@ export class LockKeeper implements Lock {
     this.shown = [];
     this.known.clear();
     this.seen.clear();
-    this.snap = { ...OFF, kept: 'loading' };
+    this.snap = { ...OFF, offered: this.d.offered, kept: 'loading' };
     for (const fn of [...this.listeners]) fn();
   }
 
@@ -362,6 +365,7 @@ export class LockKeeper implements Lock {
       known: knewLock(this.d.accountId),
       mayRetire: this.mayRetire,
       awaits: this.wanted(this.listed).length > 0,
+      offered: this.d.offered,
       machines,
     };
     for (const fn of [...this.listeners]) fn();
@@ -444,6 +448,15 @@ export class LockKeeper implements Lock {
     return { cpOrigin, accountId, machineId, machineKey: s.machineKey, keyVersion: s.keyVersion };
   }
 
+  // Many at once, for a press: told at once where the control plane takes no more for now.
+  private askEach(ids: readonly string[]): Promise<Seen | null>[] {
+    return ids.map(async (id) => {
+      if (this.pace.busy) throw new LockStop('busy');
+      const done = await this.pace.room('press', 1);
+      return this.consult(id).finally(done);
+    });
+  }
+
   // For what has only just changed: an answer under way may be from before that.
   private async anew(machineId: string): Promise<Seen | null> {
     await this.asking.get(machineId)?.catch(() => {});
@@ -499,7 +512,7 @@ export class LockKeeper implements Lock {
   private async read(machineId: string, from: number, hand?: Hand): Promise<Seen | null> {
     let whole: Seen | null = null;
     for (let n = 0, at = from; n < MAX_PARTS && !this.over; n++) {
-      this.pace.spend();
+      await this.pace.slot();
       const a = await askLock(this.d, machineId, at, n === 0 ? hand : undefined).catch((e: unknown) => {
         throw e instanceof TooMany ? this.pace.refused() : e;
       });
@@ -749,10 +762,12 @@ export class LockKeeper implements Lock {
   }
 
   operation(machineId: string, a: OperationAsk): Promise<string | undefined> {
+    if (!this.starting.has(machineId)) this.pace.count();
     return this.show(machineId, (b) => operationMessage({ ...b, ...a }));
   }
 
   secret(machineId: string, epk: Uint8Array): Promise<string | undefined> {
+    if (!this.starting.has(machineId)) this.pace.count();
     return this.show(machineId, async (b) =>
       secretMessage({ ...b, requestHash: await secretRequestHash(epk) }),
     );
@@ -1008,7 +1023,7 @@ export class LockKeeper implements Lock {
 
   // Until one of the machines known here has answered, or none did.
   private async hear(): Promise<void> {
-    const all = [...this.known.keys()].map((id) => this.consult(id));
+    const all = this.askEach([...this.known.keys()]);
     await new Promise<void>((resolve) => {
       for (const p of all)
         void p.then(
@@ -1191,12 +1206,16 @@ export class LockKeeper implements Lock {
     };
     const target = { kind: 'machine' as const, id: machineId };
     // The machine's secret, and the operation.
-    this.pace.spend(2);
+    await this.pace.slot(2);
+    this.starting.add(machineId);
     const doc = { kind: 'lock.start' as const, key: opKey(), target, args };
-    const r = await this.d.run(machineId, doc).catch((e: unknown) => {
-      if (e instanceof OperationUnsettled && isTooMany(e.code)) throw this.pace.refused();
-      return null;
-    });
+    const r = await this.d
+      .run(machineId, doc)
+      .catch((e: unknown) => {
+        if (e instanceof OperationUnsettled && isTooMany(e.code)) throw this.pace.refused();
+        return null;
+      })
+      .finally(() => this.starting.delete(machineId));
     // Its answer to a lock that was taken off there, and to one that is on: which, its report tells.
     return r?.ok === false && r.error.code === 'permission_denied' ? 'ended' : null;
   }
@@ -1247,7 +1266,7 @@ export class LockKeeper implements Lock {
     // ago: the press waits for this.
     const heard = there.filter((id) => this.answers.get(id) !== false);
     const asked = heard.length > 0 ? heard : there;
-    await Promise.all(asked.map((id) => this.consult(id)));
+    await Promise.all(this.askEach(asked));
     const at = asked.filter((id) => this.answers.get(id) === true);
     if (at.some((id) => this.stands(id) === 'locked')) return true;
     for (const id of at) if ((await this.brought(id)) === 'locked') return true;

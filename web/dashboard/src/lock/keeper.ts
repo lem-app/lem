@@ -193,6 +193,10 @@ export interface LockView {
   // A machine on the page's list lacks something this browser holds, or was not heard since Lock came on,
   // and is asked once it is there. No event tells that it is: LockDelivery reads the list again meanwhile.
   awaits: boolean;
+  // The control plane offers Lock here, by its own word. Without it a browser that knows no lock shows
+  // nothing of Lock and asks nobody. One that knows a lock goes on as before: were that word enough to
+  // hide it, the control plane could take Lock away by leaving it out.
+  offered: boolean;
   // Every machine this browser knows, by ID, whether or not the control plane lists it.
   machines: ReadonlyMap<string, MachineView>;
 }
@@ -356,6 +360,7 @@ export const OFF: LockView = {
   known: false,
   mayRetire: false,
   awaits: false,
+  offered: false,
   machines: new Map(),
 };
 

@@ -502,9 +502,12 @@ export function lockPage(
     timers: { set: () => null, clear: () => {} },
     now: () => o.clock() * 1000,
     run: async (id, doc): Promise<OperationOutcome> => {
-      if (take?.(2) === false) throw new OperationUnsettled('Too many requests', false, 'rate_limited');
       const m = cp.machines.get(id);
-      const held = secrets.get(id) ?? m?.epoch ?? 0;
+      const kept = secrets.get(id);
+      if (take?.(kept === undefined ? 2 : 1) === false)
+        throw new OperationUnsettled('Too many requests', false, 'rate_limited');
+      if (kept === undefined) await lock.secret(id, new Uint8Array(65));
+      const held = kept ?? m?.epoch ?? 0;
       secrets.set(id, held);
       // It does not open there, and the machine cannot say so.
       if (held !== m?.epoch) throw new Error('no answer');

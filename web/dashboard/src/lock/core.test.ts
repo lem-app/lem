@@ -112,7 +112,10 @@ async function anotherPasskey(b: Browser, phone = new FakeAuthenticator()) {
 }
 
 describe('with Lock off', () => {
-  it('asks nobody, stores nothing, reads nothing and shows no dialog', async () => {
+  it.each([
+    ['offered', 'AA'],
+    ['not offered', undefined],
+  ])('and %s, asks nobody, stores nothing, reads nothing and shows no dialog', async (is, shown) => {
     const { cp } = await world();
     const store = new MemoryLockStore();
     const touched: string[] = [];
@@ -122,13 +125,13 @@ describe('with Lock off', () => {
         return t[k];
       },
     });
-    const lock = lockPage(cp, { store: watched, clock });
+    const lock = lockPage(cp, { store: watched, clock, offered: is === 'offered' });
     const key = { pub: encodeBase64Url(new Uint8Array(32)), key_version: 1 };
     expect(await lock.machine('mch_1', null)).toBeNull();
     // Whatever key the control plane names: the page goes by it as it always has.
     expect(await lock.machine('mch_1', key)).toBeNull();
-    expect(await lock.connection('mch_1', ask())).toBe('AA');
-    expect(await lock.secret('mch_1', new Uint8Array(65))).toBe('AA');
+    expect(await lock.connection('mch_1', ask())).toBe(shown);
+    expect(await lock.secret('mch_1', new Uint8Array(65))).toBe(shown);
     await lock.tend('mch_1');
     lock.online(listed('mch_1'));
     await new Promise((r) => setTimeout(r, 20));
@@ -136,7 +139,31 @@ describe('with Lock off', () => {
     expect(cp.requests).toHaveLength(0);
     expect(touched).toEqual([]);
     expect(Object.keys(localStorage)).toEqual([]);
-    expect(await lockPage(cp, { store, clock, offered: false }).connection('mch_1', ask())).toBeUndefined();
+    expect(lock.view).toMatchObject({
+      kept: 'none',
+      awaits: false,
+      asking: false,
+      offered: is === 'offered',
+    });
+  });
+
+  it('is not what a known lock becomes where the control plane leaves out that it offers one', async () => {
+    const { b, cp, all, phone } = await locked();
+    const page = b.page({ offered: false });
+    await vi.waitFor(() => expect(page.view.kept).toBe('known'));
+    expect(page.view).toMatchObject({ state: 'open', offered: false });
+    // The key it is held to, what it is shown, and every Change.
+    const other = await LockedMachine.make('mch_1');
+    const named = { pub: encodeBase64Url(other.machineKey), key_version: 1 };
+    expect(await stop(page.machine('mch_1', named))).toBe('key');
+    expect((await page.connection('mch_1', ask()))?.length).toBeGreaterThan(2);
+    expect(await page.change({ signOut: true }, phone, all)).toBe('done');
+    expect(cp.machines.get('mch_1')?.chain?.changes).toHaveLength(1);
+    // A browser that learns of it from a machine is stopped, and has its way in.
+    const c = new Browser(cp, { offered: false });
+    expect(await stop(c.lock.heed('mch_1', 'pass_required'))).toBe('unlock');
+    expect(await c.lock.unlock(phone)).toBe('done');
+    expect(c.lock.view.state).toBe('open');
   });
 
   it('a refusal the control plane made up shows no card', async () => {
@@ -1680,6 +1707,34 @@ describe('a machine with another chain', () => {
     await stop(c.lock.heed('mch_1', 'pass_required'));
     expect(await c.lock.unlock(phone)).toBe('done');
     expect(await stop(c.lock.machine('mch_1', null))).toBe('none');
+  });
+});
+
+describe('the key to seal to in a report', () => {
+  it('is another with every new secret, which says nothing of whether Lock is on', async () => {
+    const { b, cp, m, all, phone } = await locked();
+    const told: string[] = [];
+    const page = b.page({ renewed: (id) => void told.push(id) });
+    await page.look(all);
+    const row = () => page.view.machines.get('mch_1');
+    const before = { view: page.view.state, ...row() };
+    expect(before).toMatchObject({ view: 'open', stands: 'locked' });
+    told.length = 0;
+    // A new secret alone, such as after the machine lost its list of used operations.
+    cp.machines.set('mch_1', await m.withLockKey());
+    await page.look(all);
+    expect(told).toEqual(['mch_1']);
+    expect({ view: page.view.state, ...row() }).toEqual(before);
+    expect(page.view.awaits).toBe(false);
+    // And with the lock over, a new key is no lock that came back.
+    expect(await page.change({ off: true }, phone, all)).toBe('done');
+    expect(row()?.stands).toBe('unlocked');
+    const off = cp.machines.get('mch_1');
+    if (off === undefined) throw new Error('no machine');
+    cp.machines.set('mch_1', await off.withLockKey());
+    await page.look(all);
+    expect(page.view.state).toBe('off');
+    expect(row()?.stands).toBe('unlocked');
   });
 });
 

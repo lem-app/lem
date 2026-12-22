@@ -13,12 +13,21 @@ const MINUTE = 60;
 // these are no promise that it never refuses. A press has room for three machines to be locked, unlocked
 // and locked again at once, and leaves some for starting a terminal.
 const ROOM = { press: 50, page: 20 } as const;
+// Both are of one pool, and this is the most that Lock lets it come to, whoever asks. The rest is for a
+// terminal that is started at that very moment.
+const MOST = 54;
 // press: the rest of what a person pressed for. page: nobody did.
 export type Level = keyof typeof ROOM;
 
 interface Waiting {
   level: Level;
   cost: number;
+  go: () => void;
+  stop: (e: Error) => void;
+}
+
+interface Slot {
+  n: number;
   go: () => void;
   stop: (e: Error) => void;
 }
@@ -32,21 +41,33 @@ export class Pace {
   private over = false;
   private timer: unknown;
   private readonly waiting: Waiting[] = [];
+  private readonly slots: Slot[] = [];
 
   constructor(
     private readonly now: () => number,
     private readonly timers: Timers,
   ) {}
 
-  // Before each request. Once the control plane has said that it takes no more for now, it is not asked.
-  spend(n = 1): void {
-    if (this.busy) throw new LockStop('busy');
+  // Before each request of Lock's, which goes once this resolves. Once the control plane has said that it
+  // takes no more for now, it is not asked.
+  async slot(n = 1): Promise<void> {
+    if (this.over) throw new LockStop('refused');
+    await new Promise<void>((go, stop) => {
+      this.slots.push({ n, go, stop });
+      this.next();
+    });
+  }
+
+  // A request that is not Lock's to hold back, and comes out of the same allowance.
+  count(n = 1): void {
+    this.recent();
     for (let i = 0; i < n; i++) this.sent.push(this.now());
   }
 
   // It refused one for there being too many.
   refused(): LockStop {
     this.until = this.now() + MINUTE;
+    this.next();
     return new LockStop('busy');
   }
 
@@ -76,14 +97,25 @@ export class Pace {
   close(): void {
     this.over = true;
     this.timers.clear(this.timer);
-    for (const w of this.waiting.splice(0)) w.stop(new LockStop('refused'));
+    for (const w of [...this.slots.splice(0), ...this.waiting.splice(0)]) w.stop(new LockStop('refused'));
+  }
+
+  private recent(): void {
+    const now = this.now();
+    this.sent = this.sent.filter((t) => t <= now && now - t < MINUTE);
   }
 
   private next(): void {
     if (this.over) return;
     this.timers.clear(this.timer);
     const now = this.now();
-    this.sent = this.sent.filter((t) => t <= now && now - t < MINUTE);
+    this.recent();
+    if (this.busy) for (const s of this.slots.splice(0)) s.stop(new LockStop('busy'));
+    for (let s = this.slots[0]; s !== undefined && this.sent.length + s.n <= MOST; s = this.slots[0]) {
+      this.slots.shift();
+      this.count(s.n);
+      s.go();
+    }
     while (!this.busy) {
       // What a person pressed for goes before what nobody did.
       const w = this.waiting.find((x) => x.level === 'press') ?? this.waiting[0];
@@ -92,7 +124,7 @@ export class Pace {
       this.given += w.cost;
       w.go();
     }
-    if (this.waiting.length === 0) return;
+    if (this.waiting.length === 0 && this.slots.length === 0) return;
     const at = this.busy ? this.until : (this.sent[0] ?? now) + MINUTE;
     this.timer = this.timers.set(() => this.next(), Math.max(at - now, 1) * 1000);
   }
