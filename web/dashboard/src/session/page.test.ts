@@ -3,7 +3,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpApi, type Fetch } from '@/api/client';
+import type { HeldSecret } from '@/api/operations';
 import type { DashboardConfig } from '@/lib/config';
+import type { KeeperDeps } from '@/lock/keeper';
 import type { HeldAccount } from '@/machine/names';
 import { NAMES_DB } from '@/machine/names-store';
 import { FakeIdb } from '@/test-idb';
@@ -211,6 +213,20 @@ describe('PageSignIn: the Workspaces view is the tiling, whatever the deployment
     expect(puts[0]?.state.panes.map((p) => [p.id, p.ref])).toEqual([['tab_aaaaaaaa', terminal(1)]]);
     expect(page.workspace.snapshot.tiles?.workspaces).toHaveLength(1);
     expect(page.workspace.snapshot.tabs.map((t) => t.id)).toEqual(['tab_aaaaaaaa']);
+    page.end();
+  });
+});
+
+describe('PageSignIn: the machines’ secrets', () => {
+  it('one that a machine replaced is dropped, and no other', () => {
+    const page = new PageSignIn(CFG, new HttpApi(foreignCP([])), 'u_1', () => {}, null);
+    const held = { epoch: 1, keyVersion: 1, pub: new Uint8Array(32), key: {} } as unknown as HeldSecret;
+    const { secrets } = page.workspace;
+    secrets.keep('m_1', held);
+    secrets.keep('m_2', held);
+    (page.lock as unknown as { d: KeeperDeps }).d.renewed?.('m_1');
+    expect(secrets.get('m_1')).toBeNull();
+    expect(secrets.get('m_2')).toBe(held);
     page.end();
   });
 });

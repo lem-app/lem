@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
+# needs: 31-
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 # scripts/rollup.sh on a real git: a bare origin whose refs/pull/N/head are the
@@ -91,6 +92,8 @@ ru_no() { # words, then rollup.sh's arguments
 }
 ru_heads() { /usr/bin/git -C "$RU/origin.git" for-each-ref --format='%(refname:short)' refs/heads/land/ | wc -l; }
 
+# The end of what other sections need of this one.
+[ -z "$HT_HELPERS" ] || return 0
 ru_world
 ru_landed() {
   ru "$(ru_at 1)" "$(ru_at 2)" "$(ru_at 6)" && ru_says '#90 carries #1, #2, #6' && [ "$(cat "$RU/queued")" = "--wait 90" ] &&
@@ -251,6 +254,28 @@ ru_grew() { # #5, which GitHub leaves open, is pushed to while the batch is in t
   ! RU_THEN='cp "$RU/grown" "$RU/pr/5.json"' RU_MARKS=2 ru "$(ru_at 2)" "$(ru_at 5)" && ru_says "look at what is left" && [ ! -f "$RU/closed" ]
 }
 check "rollup: a member pushed to meanwhile is not closed" ru_grew
+
+# A run that gave up while its batch was in the queue, which then merged it.
+ru_later() { # what the queue does once nobody watches; #1 and #2 are marked, #5 GitHub leaves open
+  ru_world
+  RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)" "$(ru_at 5)"
+  ru_says "should it merge after all: scripts/rollup.sh --settle 90" && [ ! -f "$RU/closed" ] || return 1
+  # Another one landed first: main is not where the batch began.
+  (cd "$RU/work" && rg checkout -q main && echo o >docs/other.md && rg add -A && rg commit -q -m other && rg push -q origin main) || return 1
+  [ -n "${1:-}" ] || { RU_MARKS="1 2" bash "$RU/queue.sh" --wait 90 && ru_set 90 '.state = "MERGED"'; }
+}
+check "rollup --settle: a batch that merged unwatched is settled, its open member closed" eval '
+  ru_later && ru --settle 90 && [ "$(grep -c "^rollup: #[12] merged$" "$RU/out")" = 2 ] && [ "$(cat "$RU/closed")" = 5 ]'
+check "rollup --settle: ... and a second time changes nothing" eval 'ru --settle 90 && ru_says "#5 is on main, and closed already" && [ "$(cat "$RU/closed")" = 5 ]'
+check "rollup --settle: one main does not hold is refused, and nothing closed" eval '
+  ru_later not && ! ru --settle 90 && ru_says "main does not hold #90" && [ ! -f "$RU/closed" ]'
+check "rollup --settle: a member pushed to since is left open" eval '
+  ru_later && ru_set 5 ".headRefOid = \"$RU_OTHER\"" && ! ru --settle 90 && ru_says "look at what is left" && [ ! -f "$RU/closed" ]'
+check "rollup --settle: a pull request that is no batch is refused" eval 'ru_world; ! ru --settle 2 && ru_says "#2 is no batch"'
+ru_other_head() { # the batch's branch was pushed to, and that is what main took
+  ru_later && ru_set 90 ".headRefOid = \"$(/usr/bin/git -C "$RU/origin.git" rev-parse refs/heads/main)\"" && ! ru --settle 90 && [ ! -f "$RU/closed" ]
+}
+check "rollup --settle: a batch with another head than was built is refused" ru_other_head
 
 # A red batch: whose it likely is, and the rest without it.
 ru_red() { # job, a line of its log

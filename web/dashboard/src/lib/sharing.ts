@@ -171,8 +171,11 @@ export function dayText(ms: number, now: number = Date.now()): string {
   });
 }
 
-export function expiryHint(role: ShareRole, byEmail = false): string {
+// locked: the machine takes a share from the owner alone, so an email invitation gives nothing by itself.
+export function expiryHint(role: ShareRole, byEmail = false, locked = false): string {
   const tail = 'You can stop sharing at any time. If no one accepts, the invitation expires after 7 days.';
+  if (byEmail && locked)
+    return `Starts when you give access. ${tail} You'll confirm it's you before it's sent.`;
   if (byEmail) return `Starts when they accept. ${tail} You'll confirm it's you before it's sent.`;
   const base = `Starts when you give access. ${tail}`;
   return role === 'terminal.typist' ? `${base} You'll confirm it's you again when you give access.` : base;
