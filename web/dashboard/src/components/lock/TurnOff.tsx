@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLem, useLock } from '@/app-context';
 import { useDialogs, type DialogProps } from '@/components/dialogs/controller';
 import { Text } from '@/components/sharing/bits';
@@ -46,10 +46,19 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
   // asked: one that took it is open to any signed-in browser already, and cancelling stops nothing.
   const over = (signed && !lost) || view.pending === 'off' || view.kept === 'over';
 
+  const listed = inv.machines;
+  // Asked while the person reads, so that a silent machine does not hold up the passkey dialog after the
+  // press. What they say comes in the view, and turning off asks for itself, so a failure here is none.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current || listed.state !== 'ok') return;
+    asked.current = true;
+    lock.look(listed.value.filter((m) => m.status === 'active')).catch(() => {});
+  }, [lock, listed]);
+
   const off = () => {
     setSigned(false);
-    const listed = inv.machines.state === 'ok' ? inv.machines.value : [];
-    const active = listed.filter((m) => m.status === 'active');
+    const active = listed.state === 'ok' ? listed.value.filter((m) => m.status === 'active') : [];
     void run((signal) => lock.change({ off: true }, passkeys(signal), active)).then((out) => {
       if (out === 'done') setSigned(true);
       if (out === 'needs-unlock') setUnlockFirst(true);

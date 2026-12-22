@@ -424,16 +424,39 @@ describe('Turning Lock off', () => {
     expect(screen.getByRole('dialog', { name: 'Turn off Lock?' }).textContent).toContain(
       'can then open your machines, without a passkey',
     );
-    expect(lock.calls).toEqual([]);
+    expect(count(lock, 'change')).toBe(0);
     await press('Turn off Lock');
-    expect(lock.calls.map((c) => [c.what, c.args[0]])).toEqual([['change', { off: true }]]);
+    expect(lock.calls.filter((c) => c.what === 'change').map((c) => c.args[0])).toEqual([{ off: true }]);
+  });
+
+  it('asks the machines once when it opens, before any press, and a failure of that stops nothing', async () => {
+    const lock = on();
+    lock.answer('look', async () => {
+      throw new LockStop('silent');
+    });
+    const gone = machine('m_c', 'gamma', { status: 'revoked' });
+    const { store } = showLocked(<TurnOff />, lock, [ALPHA, BETA, gone]);
+    await flush();
+    expect(count(lock, 'look')).toBe(0);
+    fireEvent.click(button('Turn off'));
+    await flush();
+    const looks = lock.calls.filter((c) => c.what === 'look');
+    expect(looks.map((c) => (c.args[0] as MachineSummary[]).map((m) => m.machine_id))).toEqual([
+      ['m_a', 'm_b'],
+    ]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The list read anew, as on every return to the page.
+    await act(() => store.reload());
+    await press('Turn off Lock');
+    expect(count(lock, 'change')).toBe(1);
+    expect(count(lock, 'look')).toBe(1);
   });
 
   it('takes no press that began before the button was there', async () => {
     const lock = on();
     await open(lock);
     await hurry('Turn off Lock');
-    expect(lock.calls).toEqual([]);
+    expect(count(lock, 'change')).toBe(0);
   });
 
   it('is off only where a machine signed so, and keeps the passkey until all have', async () => {
