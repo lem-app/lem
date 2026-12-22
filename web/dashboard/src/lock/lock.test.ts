@@ -40,7 +40,7 @@ interface Fields {
   browser_key: string;
   issued_at: number;
   not_after: number;
-  epoch: number;
+  epoch: string;
   seq: number;
   locked: boolean;
   rp_id: string;
@@ -109,7 +109,7 @@ const pass = (f: Fields): Pass => ({
   browserKey: bytes(f.browser_key),
   issuedAt: f.issued_at,
   notAfter: f.not_after,
-  epoch: f.epoch,
+  epoch: bytes(f.epoch),
 });
 
 function encode(kind: Kind, f: Fields): Uint8Array {
@@ -125,7 +125,7 @@ const trust = (f: Fields): Trust => ({
   lockId: bytes(f.lock_id),
   accountId: f.account_id,
   seq: f.seq,
-  epoch: f.epoch,
+  epoch: bytes(f.epoch),
   prev: bytes(f.prev),
   locked: f.locked,
   rpId: f.rp_id,
@@ -173,11 +173,12 @@ describe('statements (protocol/lock-corpus-v1.json)', () => {
     if (c.head !== undefined) expect(b64(await head(trust(c.fields)))).toBe(c.head);
   });
 
-  it('refuses a lock ID and a previous head of another length', () => {
+  it('refuses a lock ID, a previous head and an epoch of another length', () => {
     const f = corpus.statements.find((c) => c.id === 'state')?.fields;
     if (!f) throw new Error('the corpus has no state');
     expect(refusal(() => encodeState({ ...trust(f), lockId: new Uint8Array(33).fill(1) }))).toBe('lock-id');
     expect(refusal(() => encodeState({ ...trust(f), prev: new Uint8Array(33).fill(1) }))).toBe('previous');
+    expect(refusal(() => encodeState({ ...trust(f), epoch: new Uint8Array(33).fill(1) }))).toBe('epoch');
   });
 
   it('names the state a first one makes', () => {

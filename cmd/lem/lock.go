@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/hex"
 	"errors"
 	"io"
 	"time"
@@ -45,6 +46,10 @@ func runLockStatus(stdout, stderr io.Writer) int {
 	case broken != nil:
 		sayTo(stdout, "lock: cannot be read, so nobody is let in to this machine\n  %s: %v\n  To take Lock off this machine, run: lem unlock\n", gate.File, broken)
 		code = 1
+	case st.Joining:
+		sayTo(stdout, "lock: on, and nobody is let in until a browser of yours with a passkey opens this machine once\n  To take Lock off this machine, run: lem unlock\n")
+	case st.Trust == nil && st.Ended:
+		sayTo(stdout, "lock: off, taken off at this machine\n  %s\n", backUnderLock)
 	case st.Trust == nil:
 		sayTo(stdout, "lock: off\n")
 	default:
@@ -52,8 +57,8 @@ func runLockStatus(stdout, stderr io.Writer) int {
 		if st.On {
 			on = "on"
 		}
-		sayTo(stdout, "lock: %s\n  lock:           %s\n  state:          %s (number %d, epoch %d)\n", on,
-			lock.ShortHash(st.Trust.LockID), lock.ShortHash(st.Head), st.Trust.Seq, st.Trust.Epoch)
+		sayTo(stdout, "lock: %s\n  lock:           %s\n  state:          %s (number %d, epoch %s)\n", on,
+			lock.ShortHash(st.Trust.LockID), lock.ShortHash(st.Head), st.Trust.Seq, hex.EncodeToString(st.Trust.Epoch[:8]))
 		sayTo(stdout, "  turned on:      %s by this machine's clock, with passkey %s\n", st.Since.Format("2006-01-02 15:04 MST"), st.By)
 		for _, p := range st.Trust.Passkeys {
 			sayTo(stdout, "  passkey:        %s\n", passkeyLine(p))
@@ -82,8 +87,27 @@ func passkeyLine(p lock.Passkey) string {
 	return p.Name() + ", added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
 }
 
-// Only a person at this machine takes Lock off without a passkey, and only by saying so in a
-// terminal: a script, a pipe or a page has no way to.
+const backUnderLock = "To get this machine back under Lock, remove it from your account and add it again from a browser that has Lock."
+
+// lockedHere is for the installer, which is about to set this machine's lock aside: a lock it cannot
+// read counts as one.
+func lockedHere() bool {
+	dir, err := openState()
+	if err != nil {
+		return true
+	}
+	account := ""
+	if enr, err := dir.LoadEnrollment(); err == nil {
+		account = enr.Owner.Sub
+	}
+	st, err := gate.Inspect(dir, account)
+	return err != nil || st.On || st.Joining
+}
+
+// Lock comes off without a passkey only from this machine, by its own user, who says so in a
+// terminal. That keeps out the control plane and a page, and a script or pipe that runs this by
+// mistake. It proves no person: a program of the same user can open a terminal of its own, and it
+// can write the lock's files as well.
 func runUnlock(stdin io.Reader, stdout, stderr io.Writer) int {
 	dir, st, broken, ok := lockHere(stderr, "lem unlock")
 	if !ok {
@@ -102,7 +126,7 @@ func runUnlock(stdin io.Reader, stdout, stderr io.Writer) int {
 	if broken != nil {
 		sayTo(con.out, "This machine's lock cannot be read (%v), so nobody is let in.\n", broken)
 	}
-	sayTo(con.out, "Taking Lock off lets in any browser signed in to your account, with no passkey. Your other machines keep Lock on.\n")
+	sayTo(con.out, "Taking Lock off lets in any browser signed in to your account, with no passkey. Your other machines keep Lock on.\n%s\n", backUnderLock)
 	p := &termPrompter{in: bufio.NewReader(con.in), out: con.out, interactive: true, flush: con.flush}
 	yes, err := p.Confirm("Take Lock off this machine?")
 	if err != nil || !yes {
@@ -113,6 +137,6 @@ func runUnlock(stdin io.Reader, stdout, stderr io.Writer) int {
 		sayTo(stderr, "lem unlock: %v\n", err)
 		return 1
 	}
-	sayTo(stdout, "Lock is off for this machine. To turn it on again, use Lock in the dashboard.\n")
+	sayTo(stdout, "Lock is off for this machine.\n")
 	return 0
 }

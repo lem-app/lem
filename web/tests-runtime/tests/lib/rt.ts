@@ -103,6 +103,12 @@ export async function hostPrint(r: { id: string }, text: string): Promise<void> 
   expect(res.status).toBe(204);
 }
 
+/** Makes ./name, in the folder the terminals are in, a file that holds text. */
+export async function hostFile(name: string, text: string): Promise<void> {
+  const res = await fetch(`${HOST_API}/file?name=${encodeURIComponent(name)}`, { method: 'POST', body: text });
+  expect(res.status).toBe(204);
+}
+
 export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts' | 'dropped' | 'frames' | 'colours' | 'file' | 'read' | 'list' | 'agent' | 'setup'): Promise<HostLine[]> {
   const r = await fetch(`${HOST_API}/log?kind=${kind}`);
   return (await r.json()) as HostLine[];
@@ -490,10 +496,11 @@ export async function menusSettled(page: Page): Promise<void> {
 }
 
 /** In the same-site layout a top-level page on the resource's origin shares
- * the embedded frame's storage, so it reads what the frame stored. */
+ * the embedded frame's storage, so it reads what the frame stored. A frame page's path, which at
+ * top level is the refusal page: an app's own path would hand on to its tab. */
 export async function probe(context: BrowserContext, r: Res, user = U1): Promise<Page> {
   const p = await context.newPage();
-  await p.goto(`${await originOf(r, user)}/__rt-probe`);
+  await p.goto(`${await originOf(r, user)}/__bb/start`);
   await expect(p.locator('body')).toContainText('only works inside the Lem dashboard');
   return p;
 }

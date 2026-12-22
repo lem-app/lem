@@ -51,6 +51,27 @@ type content struct {
 	// when the file is next read.
 	SecretEpoch uint32 `json:"secret_epoch"`
 	Chain       *chain `json:"chain,omitempty"`
+	// Set until the chain reaches the state this machine was added with. Until then nobody comes in:
+	// a chain cut short before it could still trust a passkey that was removed.
+	Joining *joining `json:"joining,omitempty"`
+	// The shares good under the lock ID and epoch in force, each until it ends, in milliseconds. A
+	// share that is not here admits nobody, whoever added it and whether Lock is on now or not.
+	Shares map[string]int64 `json:"shares,omitempty"`
+	// The secret's epoch when every share was last ended: a guest let in before it is out.
+	SharesFrom uint32 `json:"shares_from,omitempty"`
+	// What a browser with a pass signed about this machine's key, for browsers that never saw it.
+	Endorsement string `json:"endorsement,omitempty"`
+}
+
+// The lock this machine was added with: its ID and head, from the browser that added it.
+type joining struct {
+	LockID string `json:"lock_id"`
+	Head   string `json:"head"`
+}
+
+// Whether passes are asked for.
+func (c content) on(b built) bool {
+	return c.Joining != nil || c.Chain != nil && b.state.Locked()
 }
 
 // The chain is kept once Lock is off, for the owner's other machines that have yet to hear of it.
@@ -126,8 +147,6 @@ type built struct {
 	state lock.State
 	// Of every state so far, by sequence number less one.
 	heads [][32]byte
-	// The challenge of every statement in it.
-	signed map[[32]byte]struct{}
 }
 
 func (b built) head() [32]byte { return b.heads[len(b.heads)-1] }
@@ -151,7 +170,7 @@ func (c *chain) build() (built, error) {
 	if err != nil {
 		return built{}, err
 	}
-	out := built{signed: map[[32]byte]struct{}{lock.Challenge(first.Statement): {}}}
+	var out built
 	run := make([]lock.Signed, 0, len(c.Changes))
 	for _, s := range c.Changes {
 		signed, err := signedOf(s)
@@ -163,25 +182,10 @@ func (c *chain) build() (built, error) {
 			return built{}, err
 		}
 		run, out.heads = append(run, signed), append(out.heads, t.Prev)
-		out.signed[lock.Challenge(signed.Statement)] = struct{}{}
 	}
 	out.heads = append(out.heads, head)
 	out.state, err = lock.Start(id, first, genesis, run, head)
 	return out, err
-}
-
-// taken refuses a pass that was signed together with a state this machine never took. One touch signs
-// both, so whoever keeps the Change back could wait until another browser has raised the epoch to
-// the same number, and the pass would be good without anybody having seen it: a stolen laptop's,
-// say, that was cut off by that very raise.
-func (b built) taken(s lock.Signed) error {
-	if _, err := lock.DecodePass(s.Statement); err == nil {
-		return nil
-	}
-	if _, ok := b.signed[lock.Challenge(s.Statement)]; !ok {
-		return refuse(PassRequired, "the pass came with a Change that is not in this machine's chain")
-	}
-	return nil
 }
 
 func changed(s lock.Signed) (lock.Trust, error) {
@@ -191,6 +195,9 @@ func changed(s lock.Signed) (lock.Trust, error) {
 	c, err := lock.DecodeChange(s.Statement)
 	return c.Trust, err
 }
+
+// endShares goes with a new secret, once SecretEpoch is its epoch.
+func (c *content) endShares() { c.Shares, c.SharesFrom = nil, c.SecretEpoch }
 
 func (c *content) end(id string) {
 	if !slices.Contains(c.Ended, id) {

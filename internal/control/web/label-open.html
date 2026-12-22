@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (c) 2025 Lem
+-->
+<!--
+    What an a-host answers any app path opened at top level with, where own
+    tabs are on: one page for every path, which says nothing of the path it was
+    asked for. Its script takes the page on to the app's own tab. The label
+    worker answers with it too, asking for it at /__bb/open, so that the path
+    never leaves the browser.
+
+    Served with: Content-Security-Policy: default-src 'none';
+    script-src '<the hash of the script below, and nothing else>';
+    frame-ancestors 'none'; Referrer-Policy: no-referrer;
+    Cache-Control: no-store; X-Robots-Tag: noindex. The script is inline, as
+    an app decides what every file of its own origin says.
+-->
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="color-scheme" content="light dark">
+    <title>Lem</title>
+    <script>
+        // The page goes in the fragment, which no request carries. The tab asks before it opens it.
+        const page = location.pathname + location.search + location.hash;
+        const to = `https://t${location.host.slice(1)}/${page === '/' ? '' : `#at=${encodeURIComponent(page)}`}`;
+        // Never an entry of the history: going back would ask the network for the page's address again.
+        const go = () => location.replace(to);
+        go();
+        // WebKit sometimes never commits a navigation to a page of another browsing context group, and
+        // says nothing: asked again while this page stays.
+        for (const ms of [6_000, 18_000, 42_000]) setTimeout(go, ms);
+    </script>
+</head>
+<body>
+    <noscript>This address only works inside the Lem dashboard.</noscript>
+</body>
+</html>

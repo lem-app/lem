@@ -276,6 +276,21 @@ func (c *Config) AppSharing() bool {
 	return c != nil && c.Sharing.Enabled && c.FramesCrossSite()
 }
 
+// Whether the dashboard may use Lock. A passkey made for the dashboard's host works on every host
+// below it, so where frames are served there an app could ask for a touch of its own.
+func (c *Config) Lock() bool {
+	if c == nil {
+		return false
+	}
+	host := c.PublicHost()
+	if i := strings.LastIndexByte(host, ':'); i >= 0 {
+		host = host[:i]
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	suffix := strings.ToLower(strings.TrimSuffix(c.OriginSuffix, "."))
+	return host != "" && suffix != host && !strings.HasSuffix(suffix, "."+host)
+}
+
 func (c *Config) OwnTabs() bool {
 	return c != nil && c.OwnTabsEnabled && c.FramesCrossSite()
 }
