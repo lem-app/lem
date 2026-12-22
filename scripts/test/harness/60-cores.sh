@@ -60,7 +60,7 @@ co_is() { [ "$(cat "$CD/$1.got" 2>/dev/null)" = "$2" ]; } # NAME CORES
 # A clock that runs with the tries, and one that does for the first few: a
 # wait to tell of, and never its end.
 CO_CLOCK='sleep() { SECONDS=$((SECONDS + 50)); command sleep 0; };'
-CO_MINUTE='tries=0; sleep() { [ $((tries += 1)) -gt 3 ] || SECONDS=$((SECONDS + 10)); command sleep 0; };'
+CO_MINUTE='tries=0; sleep() { case $((tries += 1)) in [1-3]) SECONDS=$((SECONDS + 10)) ;; esac; command sleep 0; };'
 
 co_alone() {
   co_reset
