@@ -14,7 +14,8 @@ import {
   humanFingerprint,
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
-import type { LinkClaim, LinkHello } from '@/api/types';
+import type { LinkClaim, LinkHello, MachineSummary } from '@/api/types';
+import { LockStop, type Lock } from '@/lock/keeper';
 import { ascii, concat, isNameText, sha256 } from './codec';
 
 export const LINK_MS = 600_000;
@@ -178,6 +179,9 @@ export interface LinkEnrol {
   key_version: number;
   owner: string;
   tenant: string;
+  // The lock this browser checked, for the machine to hold everybody to from its first moment. An
+  // engine from before Lock refuses the whole reply.
+  lock?: { lock_id: string; head: string };
 }
 
 // To the machine: this browser's name for itself, which its terminal shows, and the enrollment it
@@ -190,6 +194,7 @@ export function replyPlaintext(name: string, enrol: LinkEnrol): string {
       key_version: enrol.key_version,
       owner: enrol.owner,
       tenant: enrol.tenant,
+      ...(enrol.lock === undefined ? {} : { lock: { lock_id: enrol.lock.lock_id, head: enrol.lock.head } }),
     },
   });
 }
@@ -243,6 +248,8 @@ export type EnrolState =
   | { s: 'waiting'; command: string; token: string }
   // fingerprint: the machine key's, shown beside a name another machine has too.
   | { s: 'confirm'; hostname: string; fingerprint: string }
+  // This browser needs a touch before it may name the lock: resume() goes on.
+  | { s: 'unlock'; hostname: string; fingerprint: string }
   | { s: 'adding'; hostname: string; fingerprint: string }
   | { s: 'added'; hostname: string; fingerprint: string; machineId: string }
   // Another account added it first.
@@ -274,6 +281,11 @@ export function enrolCommand(installCommand: string | null, token: string): stri
     : `${installCommand} -s -- ${token}`;
 }
 
+// How long the machine that is being added waits for the others to say whether there is a lock.
+export const LOOK_MS = 8_000;
+
+export type EnrolLock = Pick<Lock, 'look' | 'forNew' | 'added' | 'forget'>;
+
 interface Pending {
   k: LinkKeys;
   rid: Uint8Array;
@@ -290,6 +302,9 @@ export class EnrolFlow {
   private stopped = false;
   private started = false;
   private pending: Pending | null = null;
+  private looked: () => void = () => {};
+  private readonly look = new Promise<void>((done) => (this.looked = done));
+  private looking = false;
 
   // owner and tenant: the session's, which the reply names and the machine confirms.
   constructor(
@@ -297,6 +312,7 @@ export class EnrolFlow {
     // This browser's name for itself, which the machine's terminal shows.
     private readonly name: string,
     private readonly owner: { user: string; tenant: string },
+    private readonly lock: EnrolLock,
     private readonly random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n)),
   ) {}
 
@@ -330,6 +346,14 @@ export class EnrolFlow {
   private end(s: EnrolState): void {
     this.set(s);
     this.stop();
+  }
+
+  // The machines to ask whether there is a lock, once they are known. None answering is no reason not to
+  // add: the machine then shows as not locked where the lock is known.
+  among(machines: readonly MachineSummary[]): void {
+    if (this.looking) return;
+    this.looking = true;
+    this.lock.look(machines).then(this.looked, this.looked);
   }
 
   // The install line: this page makes the secret, and keeps it in memory only.
@@ -414,6 +438,16 @@ export class EnrolFlow {
     await this.enrol();
   }
 
+  // This browser was unlocked.
+  async resume(): Promise<void> {
+    if (this.state.s !== 'unlock') return;
+    await this.enrol();
+  }
+
+  private unsay(machineId: string): void {
+    this.lock.forget(machineId).catch(() => {});
+  }
+
   private async enrol(): Promise<void> {
     const p = this.pending;
     if (p === null || this.stopped) return;
@@ -421,6 +455,18 @@ export class EnrolFlow {
     const { hostname } = p.hello;
     const { fingerprint } = p;
     this.set({ s: 'adding', hostname, fingerprint });
+    await Promise.race([this.look, new Promise((done) => setTimeout(done, LOOK_MS))]);
+    if (this.stopped) return;
+    let known: ReturnType<Lock['forNew']>;
+    try {
+      known = this.lock.forNew();
+    } catch (e) {
+      if (e instanceof LockStop && e.what === 'unlock') {
+        this.pending = p;
+        this.set({ s: 'unlock', hostname, fingerprint });
+      } else this.end({ s: 'failed', text: e instanceof LockStop ? e.message : ENROL_TEXT.failed });
+      return;
+    }
     let claim: LinkClaim;
     try {
       claim = await this.api.claimLink(p.ridText, this.owner.tenant, aliasOf(hostname));
@@ -447,15 +493,30 @@ export class EnrolFlow {
       this.end({ s: 'bad' });
       return;
     }
+    // Before the machine is told: an ID this browser knows by another key is no new machine.
+    try {
+      await this.lock.added(claim.machine_id, p.hello.machine.pub, claim.key_version);
+    } catch {
+      this.end({ s: 'bad' });
+      return;
+    }
+    if (this.stopped) {
+      this.unsay(claim.machine_id);
+      return;
+    }
     try {
       const reply = await buildReply(p.k, p.rid, p.hello.keys, this.name, {
         machine_id: claim.machine_id,
         key_version: claim.key_version,
         owner: this.owner.user,
         tenant: this.owner.tenant,
+        ...(known === null
+          ? {}
+          : { lock: { lock_id: encodeBase64Url(known.id), head: encodeBase64Url(known.head) } }),
       });
       await this.api.replyLink(p.ridText, encodeBase64Url(reply.mac), encodeBase64Url(reply.sealed));
     } catch {
+      this.unsay(claim.machine_id);
       this.end({ s: 'failed', text: ENROL_TEXT.replyFailed });
       return;
     }

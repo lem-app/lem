@@ -5,10 +5,11 @@ import { CircleNotchIcon, LinkBreakIcon, ShieldCheckIcon, SignOutIcon } from '@p
 import { useId, useState, type ReactNode } from 'react';
 import { linkUrl, stepUpUrl } from '@/api/client';
 import type { MachineNotice } from '@/api/types';
-import { useAgentViewOn, useLem, useLoad } from '@/app-context';
+import { useAgentViewOn, useLem, useLoad, useLock } from '@/app-context';
 import { AgentAppearanceSettings } from '@/components/AgentAppearance';
 import { BrowserNotifications } from '@/components/BrowserNotifications';
 import { PageHeader } from '@/components/brand';
+import { SignOutOthersDialog } from '@/components/lock/SignOutOthers';
 import { PushNotifications } from '@/components/PushNotifications';
 import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
 import { AppearanceSettings } from '@/components/TerminalAppearance';
@@ -64,8 +65,10 @@ export function SettingsPage() {
   const [list, reloadList] = useLoad(() => api.sessions(), 'sessions');
   const relay = useRelayUsage();
   const [asking, setAsking] = useState(false);
+  const [others, setOthers] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const unlocked = useLock().state === 'open';
   const { user } = session;
 
   const everywhere = () => {
@@ -131,15 +134,24 @@ export function SettingsPage() {
         title="Sign-ins"
         description="Every browser signed in to your Lem account."
         action={
-          !asking && (
-            <Button variant="destructive-outline" size="sm" onClick={() => setAsking(true)}>
+          // Under Lock a passkey keeps the others out, and this browser need not go with them.
+          unlocked ? (
+            <Button variant="destructive-outline" size="sm" onClick={() => setOthers(true)}>
               <SignOutIcon aria-hidden="true" />
-              Sign out everywhere
+              Sign out other browsers
             </Button>
+          ) : (
+            !asking && (
+              <Button variant="destructive-outline" size="sm" onClick={() => setAsking(true)}>
+                <SignOutIcon aria-hidden="true" />
+                Sign out everywhere
+              </Button>
+            )
           )
         }
       >
-        {asking && (
+        {others && <SignOutOthersDialog close={() => setOthers(false)} onEnded={reloadList} />}
+        {asking && !unlocked && (
           <Alert variant="destructive" icon={SignOutIcon} role="alertdialog" aria-label="Sign out everywhere">
             <p className="font-medium">Sign out of Lem in every browser, this one included?</p>
             <p className="mt-1">

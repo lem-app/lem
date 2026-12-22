@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+import { FingerprintIcon } from '@phosphor-icons/react';
+import { useEffect, useMemo, useState } from 'react';
+import { useLem, useLock } from '@/app-context';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogBody,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { useArming } from '@/lib/arming';
+import { same } from '@/lock/codec';
+import { passkeys, type PasskeyView } from '@/lock/keeper';
+import { passkeyCode } from '@/lock/name';
+import { Busy } from './AddPasskey';
+import { useAttempt } from './attempt';
+import { KeepShares, useKeepShares } from './KeepShares';
+import { MachineNames, useActive } from './MachineNames';
+import { addedOn, keeperName } from './passkey-kind';
+
+// What a Change that cuts others off does besides, in every dialog that makes one.
+export const ENDS_TEXT =
+  'Open terminals and apps close, in this browser too. Shares, pop-outs and Home Screen apps stop working.';
+
+export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; close: () => void }) {
+  const { lock } = useLem();
+  const view = useLock();
+  const active = useActive();
+  const ids = useMemo(() => active.map((m) => m.machine_id), [active]);
+  const keep = useKeepShares();
+  const { busy, failed, run } = useAttempt();
+  const [signed, setSigned] = useState(false);
+  const [code, setCode] = useState('');
+  useEffect(() => {
+    let live = true;
+    void passkeyCode(passkey).then((c) => {
+      if (live) setCode(c);
+    });
+    return () => {
+      live = false;
+    };
+  }, [passkey]);
+  // Nothing arms before the code of what goes is there to compare.
+  const { armed, guard, say } = useArming(code, busy || signed || code === '');
+  const go = async () => {
+    const k = (signal: AbortSignal) =>
+      lock.change({ remove: passkey.credentialId }, passkeys(signal), active);
+    if ((await run(k)) !== 'done') return;
+    setSigned(true);
+    void keep.run();
+  };
+
+  const now = view.passkeys.find((p) => same(p.credentialId, passkey.credentialId));
+  const still = now?.state === 'removed' ? now.acceptedBy : [];
+  const [title, text] = !signed
+    ? [`Remove ${keeperName(passkey)}?`, `It no longer opens your machines. ${ENDS_TEXT}`]
+    : view.lost === 'remove'
+      ? ['Passkey not removed', 'Another browser changed your passkeys first. Try again.']
+      : now === undefined || now.state === 'removed'
+        ? ['Passkey removed', 'You can now delete it from your password manager.']
+        : ['Not removed yet', 'It still opens your machines until one of them has taken the change.'];
+  return (
+    <Dialog open role={signed ? 'dialog' : 'alertdialog'} onOpenChange={(o) => !o && close()}>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription role="status">{text}</DialogDescription>
+      </DialogHeader>
+      <DialogBody className="gap-4">
+        {!signed && (
+          <dl className="flex flex-col gap-1 text-sm">
+            <div className="flex gap-2">
+              <dt className="text-muted-foreground">Added</dt>
+              <dd>{addedOn(passkey)}</dd>
+            </div>
+            <div className="flex gap-2">
+              <dt className="text-muted-foreground">Code</dt>
+              <dd className="font-mono [overflow-wrap:anywhere]" data-testid="passkey-code">
+                {code}
+              </dd>
+            </div>
+          </dl>
+        )}
+        {still.length > 0 && (
+          <p className="text-sm">
+            It still opens <MachineNames ids={still} />.
+          </p>
+        )}
+        <KeepShares machineIds={ids} {...keep.props} />
+        {busy && <Busy>Waiting for your passkey…</Busy>}
+        {failed !== null && (
+          <p role="alert" className="text-sm text-red-700">
+            {failed}
+          </p>
+        )}
+      </DialogBody>
+      <DialogFooter>
+        {signed ? (
+          <Button onClick={close}>Done</Button>
+        ) : (
+          <>
+            <Button variant="outline" data-autofocus onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              data-arm="remove"
+              disabled={busy}
+              aria-disabled={!armed}
+              onClick={guard('remove', () => void go())}
+            >
+              <FingerprintIcon aria-hidden="true" />
+              {say('remove', 'Remove passkey')}
+            </Button>
+          </>
+        )}
+      </DialogFooter>
+    </Dialog>
+  );
+}

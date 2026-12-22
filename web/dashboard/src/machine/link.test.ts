@@ -12,6 +12,8 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { LinkHello } from '@/api/types';
+import { LockStop, STOP_TEXT } from '@/lock/keeper';
+import { fakeLock, type FakeLock } from '@/test-lock';
 import { fromHex, machineReadsEnrolReply, must, sealedVectors, toHex, type LinkWay } from '@/test-machine';
 import { ascii, concat, sha256 } from './codec';
 import {
@@ -22,6 +24,7 @@ import {
   EnrolFlow,
   linkKeys,
   linkToken,
+  LOOK_MS,
   parseMachineKeys,
   replyPlaintext,
   seal,
@@ -185,6 +188,9 @@ describe('EnrolFlow', () => {
       claim?: ProblemError;
       claimed?: { machine_id: string; key_version: number };
       open?: ProblemError;
+      reply?: Error;
+      lock?: FakeLock;
+      among?: false;
     } = {},
   ) {
     const calls: string[] = [];
@@ -209,14 +215,17 @@ describe('EnrolFlow', () => {
       },
       replyLink: async (_r, mac, sealed) => {
         calls.push('reply');
+        if (opts.reply !== undefined) throw opts.reply;
         replies.push({ mac, sealed });
       },
     };
     const draws = [rid, secret];
-    const flow = new EnrolFlow(api, L.name, owner, () => draws.shift() ?? new Uint8Array(16));
+    const lock = opts.lock ?? fakeLock();
+    const flow = new EnrolFlow(api, L.name, owner, lock, () => draws.shift() ?? new Uint8Array(16));
+    if (opts.among !== false) flow.among([]);
     const settled = (...s: string[]) =>
       vi.waitFor(() => expect(s).toContain(flow.snapshot.s), { timeout: 5000 });
-    return { flow, calls, replies, claims, opened, settled };
+    return { flow, lock, calls, replies, claims, opened, settled };
   }
 
   const problem = (status: number, code: 'not_found' | 'conflict' | 'reauth_required') =>
@@ -329,6 +338,122 @@ describe('EnrolFlow', () => {
       expect(h.calls).toEqual(['hello', 'claim']);
     });
   }
+
+  // What a machine made of the reply.
+  const readReply = async (r: { mac: string; sealed: string }) =>
+    (
+      await machineReadsEnrolReply(await linkKeys(rid, secret, true), rid, keys, {
+        mac: decodeBase64Url(r.mac),
+        sealed: decodeBase64Url(r.sealed),
+      })
+    )?.enrol;
+  const LOCK = { id: new Uint8Array(32).fill(7), head: new Uint8Array(32).fill(9) };
+  const NAMED = { lock_id: encodeBase64Url(LOCK.id), head: encodeBase64Url(LOCK.head) };
+  const asked = async (opts: Parameters<typeof harness>[1]) => {
+    const h = harness(helloOf(L.shown), opts);
+    await h.flow.open(rid, secret);
+    await h.settled('confirm');
+    return h;
+  };
+  const what = (l: FakeLock) => l.calls.map((c) => c.what);
+
+  it('under Lock the machine is told the lock, and its key is kept before it is told', async () => {
+    const lock = fakeLock();
+    lock.forNew = () => LOCK;
+    const h = await asked({ lock });
+    lock.answer('added', async () => void h.calls.push('added'));
+    await h.flow.add();
+    await h.settled('added');
+    expect(h.calls).toEqual(['hello', 'claim', 'added', 'reply']);
+    expect(lock.calls.at(-1)?.args).toEqual([NEW, keys.slice(0, 32), 1]);
+    expect((await readReply(must(h.replies[0])))?.lock).toEqual(NAMED);
+  });
+
+  it('a claim that names a machine this browser knows by another key: bad, nothing sent or forgotten', async () => {
+    const lock = fakeLock();
+    lock.forNew = () => LOCK;
+    lock.answer('added', async () => {
+      throw new LockStop('key');
+    });
+    const h = await asked({ lock });
+    await h.flow.add();
+    await h.settled('bad', 'added');
+    expect(h.flow.snapshot).toEqual({ s: 'bad' });
+    expect(h.replies).toHaveLength(0);
+    expect(what(lock)).not.toContain('forget');
+  });
+
+  it('a lock this browser has not made sure of: nothing is claimed until it is unlocked, then it is named', async () => {
+    const lock = fakeLock();
+    lock.forNew = () => {
+      throw new LockStop('unlock');
+    };
+    const h = await asked({ lock });
+    await h.flow.add();
+    expect(h.flow.snapshot.s).toBe('unlock');
+    expect(h.calls).toEqual(['hello']);
+    lock.forNew = () => LOCK;
+    await h.flow.resume();
+    expect(h.flow.snapshot.s).toBe('added');
+    expect((await readReply(must(h.replies[0])))?.lock).toEqual(NAMED);
+  });
+
+  it('any other stop adds nothing and says why', async () => {
+    const lock = fakeLock();
+    lock.forNew = () => {
+      throw new LockStop('account');
+    };
+    const h = await asked({ lock });
+    await h.flow.add();
+    expect(h.flow.snapshot).toEqual({ s: 'failed', text: STOP_TEXT.account });
+    expect(h.calls).toEqual(['hello']);
+  });
+
+  it('the claim waits for the other machines to say whether there is a lock', async () => {
+    const lock = fakeLock();
+    let say: (found: 'locked') => void = () => {};
+    lock.answer('look', () => new Promise((done) => (say = done)));
+    const h = await asked({ lock });
+    const done = h.flow.add();
+    await new Promise((r) => setTimeout(r, 20)); // wait-ok: proves an absence: nothing is claimed yet
+    expect(h.calls).toEqual(['hello']);
+    lock.forNew = () => LOCK;
+    say('locked');
+    await done;
+    expect((await readReply(must(h.replies[0])))?.lock).toEqual(NAMED);
+  });
+
+  it('machines that never answer hold nothing up for good', async () => {
+    const lock = fakeLock();
+    lock.answer('look', () => new Promise(() => {}));
+    const h = await asked({ lock });
+    vi.useFakeTimers();
+    try {
+      const done = h.flow.add();
+      await vi.advanceTimersByTimeAsync(LOOK_MS);
+      vi.useRealTimers();
+      await done;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(h.flow.snapshot.s).toBe('added');
+    expect(await readReply(must(h.replies[0]))).not.toHaveProperty('lock');
+  });
+
+  it('a reply that could not be sent, or a page closed before it: the machine is not kept', async () => {
+    const lock = fakeLock();
+    const h = await asked({ lock, reply: new Error('offline') });
+    await h.flow.add();
+    expect(h.flow.snapshot.s).toBe('failed');
+    expect(lock.calls.at(-1)).toEqual({ what: 'forget', args: [NEW] });
+
+    const other = fakeLock();
+    const g = await asked({ lock: other });
+    other.answer('added', async () => g.flow.stop());
+    await g.flow.add();
+    expect(g.replies).toHaveLength(0);
+    expect(other.calls.at(-1)).toEqual({ what: 'forget', args: [NEW] });
+  });
 
   const claimRefusals: [ProblemError, EnrolState][] = [
     [problem(409, 'conflict'), { s: 'claimed', hostname: L.hostname }],
