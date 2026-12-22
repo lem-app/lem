@@ -281,6 +281,9 @@ The library stores nothing and shows nothing. The browser also:
   `no-passkey-stays`, before the touch, when there is none. A passkey asked for by name that does not
   hand back its lock ID is believed there, as the browser holds the chain already. One that hands
   back another is refused.
+- uses `loadChain` only for a chain from its own store or a lock it has just made. `join` and
+  `loadChain` alone give an `OwnChain`, and `newPass`, `newChange` and `settle` take no other. A chain
+  that `openChain` found sound may still be the control plane's.
 - dates a pass a few minutes back, so that a machine does not refuse it when the browser's clock is
   fast.
 - treats a chain that is missing or withheld, where it knew one, as an error, and never as no Lock.

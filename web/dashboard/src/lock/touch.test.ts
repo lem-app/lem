@@ -5,7 +5,7 @@
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
-import { edited, extend, newLock, openChain, settle, type History } from './chain';
+import { edited, extend, loadChain, newLock, openChain, settle, type History } from './chain';
 import { concat, LockError, sha256, text } from './codec';
 import { signProof } from './proof';
 import { verifyPass } from './state';
@@ -233,6 +233,27 @@ describe('a Change that may be lost', () => {
     expect(swapped.epoch).not.toEqual(two.state.epoch);
   });
 
+  it("is asked for only under a chain known to be the owner's", async () => {
+    // One the control plane made, with the owner's passkey in it: sound, and not the owner's.
+    const { phone } = await owned();
+    const theirs = await newLock();
+    const host = await authenticator(theirs.lockId);
+    const shown = await turnOn(theirs, [host.entry, phone.entry], host.touch);
+    const chain = await openChain(theirs.lockId, shown);
+    const who = { accountId, browserKey: (await browser()).browserKey };
+    // Neither line compiles without the marks: that is the control.
+    // @ts-expect-error a chain nobody joined
+    expect(await refusal(() => newPass(chain, who, now, phone.touch))).toBe('other-passkey');
+    // @ts-expect-error a chain nobody joined
+    expect(await refusal(() => newChange(chain, {}, who, now, phone.touch))).toBe('other-passkey');
+    // @ts-expect-error a chain nobody joined
+    expect(await refusal(() => settle(chain, shown.first, chain))).toBe('');
+    // Nor does it become the owner's by growing.
+    const longer = await extend(chain, []);
+    // @ts-expect-error a chain nobody joined
+    expect(await refusal(() => newPass(longer, who, now, phone.touch))).toBe('other-passkey');
+  });
+
   it('is sent again as it was, until a machine has it', async () => {
     const { lock, phone, history, who, chain, pass } = await inside();
     const laptop = await authenticator(lock.lockId);
@@ -295,9 +316,14 @@ describe('a Change that may be lost', () => {
         return { ...a, response: { ...a.response, userHandle } };
       };
     expect(await by(saying(null))).toBe('');
+    expect(await by(saying(new ArrayBuffer(0)))).toBe('');
     expect(await by(saying(new ArrayBuffer(32)))).toBe('other-passkey');
     // One that was not asked for by name has to say it.
     expect(await refusal(() => newChange(two, {}, who, now, saying(null)))).toBe('lock-id');
+    for (const silence of [null, new ArrayBuffer(0)])
+      expect(await refusal(() => sign(lock.lockId, rpId, encodeChange(two.state), saying(silence)))).toBe(
+        'lock-id',
+      );
 
     const before = phone.touches();
     const stranger = { passkeys: [(await authenticator(lock.lockId)).entry] };
@@ -320,7 +346,7 @@ describe('a Change that may be lost', () => {
     for (const held of [pass, later])
       expect(await refusal(() => verifyPass(state, held, now))).toBe('other-lock');
     // The old passkey says which lock it is of, so the person learns why it will not do.
-    const c = await openChain(lock.lockId, again);
+    const c = await loadChain(lock.lockId, again);
     expect(await refusal(() => newPass(c, who, now, phone.touch))).toBe('other-passkey');
   });
 });

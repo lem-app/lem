@@ -22,6 +22,12 @@ export interface Chain extends History {
   heads: readonly Uint8Array[];
 }
 
+declare const own: unique symbol;
+// The owner's, as far as this browser can know: a touch showed it (join), or it comes from this
+// browser's own store (loadChain). A Chain alone is only sound: the control plane can make one, with
+// the owner's passkey in it. So whatever asks for a touch under a chain takes this type.
+export type OwnChain = Chain & { readonly [own]: true };
+
 // A new lock. The key signs the one first state its ID stands for and is kept nowhere: once this
 // object is gone nobody can make another. Sign only the statement the passkey is then asked for.
 export async function newLock(): Promise<{
@@ -52,8 +58,12 @@ export async function openChain(lockId: Uint8Array, h: History): Promise<Chain> 
   return extend({ first, genesis, changes: [], state, heads: [await head(state)] }, h.changes);
 }
 
-// All of the changes, or none.
-export async function extend(c: Chain, changes: readonly Uint8Array[]): Promise<Chain> {
+// Only for what this browser stored itself, or for a lock it has just made.
+export const loadChain = async (lockId: Uint8Array, h: History): Promise<OwnChain> =>
+  (await openChain(lockId, h)) as OwnChain;
+
+// All of the changes, or none. The owner's chain stays the owner's.
+export async function extend<C extends Chain>(c: C, changes: readonly Uint8Array[]): Promise<C> {
   let state = c.state;
   const heads = [...c.heads];
   const own = changes.map((change) => new Uint8Array(change));
@@ -108,7 +118,7 @@ export function compare(ours: Chain, theirs: Chain): 'same' | 'behind' | 'ahead'
 // the pass from before stays in use: were the Change lost, a browser that had put it in its chain
 // would stand alone on a branch.
 export interface Held {
-  chain: Chain;
+  chain: OwnChain;
   pending: Uint8Array | null;
 }
 
@@ -121,12 +131,13 @@ export interface Settled extends Held {
 
 // theirs is a machine's chain, opened with our lock ID, and its head is one the machine itself signed
 // for: the control plane's word that a Change was taken is no reason to drop the old pass.
-export async function settle(ours: Chain, pending: Uint8Array, theirs: Chain): Promise<Settled> {
+export async function settle(ours: OwnChain, pending: Uint8Array, theirs: Chain): Promise<Settled> {
   const stands = compare(ours, theirs);
   if (stands === 'fork') return { what: 'fork', chain: ours, pending };
   if (stands !== 'ahead') return { what: 'send', chain: ours, pending };
   const made = (await extend(ours, [pending])).heads.at(-1);
   const there = theirs.heads[ours.heads.length];
   const taken = made !== undefined && there !== undefined && same(made, there);
-  return { what: taken ? 'taken' : 'lost', chain: theirs, pending: null };
+  const chain = await extend(ours, theirs.changes.slice(ours.changes.length));
+  return { what: taken ? 'taken' : 'lost', chain, pending: null };
 }
