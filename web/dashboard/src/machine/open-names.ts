@@ -177,6 +177,11 @@ export class Names {
     try {
       await this.d.alone(machineId, async () => {
         await this.room();
+        if (!this.d.mayAsk()) {
+          this.asks.pop();
+          this.waiting.add(machineId);
+          return;
+        }
         const given = await this.given(machineId, tried);
         if (given) this.asks.pop();
         if (given || (await this.askedFor(machineId, shut))) this.tell(machineId);

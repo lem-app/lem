@@ -72,6 +72,7 @@ export class MachineSecrets {
 
   drop(machineId: string): void {
     this.held.delete(machineId);
+    this.asked.delete(machineId);
   }
 
   // One that the page is asking for already: whoever needs it too waits for the same answer.

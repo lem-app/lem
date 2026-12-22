@@ -384,6 +384,20 @@ describe('the names a machine sealed', () => {
       expect(await load(names, [mine])).toEqual(['build', 'logs']);
     });
 
+    it('nothing once this browser is locked, though it began to wait before', async () => {
+      const over = actions.begin();
+      const { names, told } = page();
+      const r = await report(m, { [A]: 'build' });
+      await names.open(r);
+      may = false;
+      over();
+      await settled();
+      expect(ask).not.toHaveBeenCalled();
+      may = true;
+      names.retry();
+      expect(told).toEqual([id]);
+    });
+
     it('one request for all the tabs that are opened at once', async () => {
       let last: Promise<void> = Promise.resolve();
       const alone: NamesDeps['alone'] = (_, run) => (last = last.then(run));

@@ -865,6 +865,24 @@ describe('runOperation: the secret', () => {
       expect(ends.sort()).toEqual(['created', 'idle']);
     });
 
+    it('does not take the answer of one from before the machine had another secret', async () => {
+      const h = await harness(() => ['succeeded']);
+      h.op.secrets.expect('m_1', h.machine.held());
+      h.renew();
+      h.op.secrets.drop('m_1');
+      const out = runOperation(
+        h.api,
+        h.signaling,
+        h.op,
+        'm_1',
+        terminalCreate('m_1', 'x'),
+        undefined,
+        h.on(fast),
+      );
+      expect(await out).toMatchObject({ ok: true });
+      expect([h.secrets.length, h.requests.length]).toEqual([1, 1]);
+    });
+
     it('asks itself when that comes to nothing, or to no end', async () => {
       expect(await start(() => Promise.reject(new Error('no answer')))).toBe(1);
       expect(await start(() => new Promise(() => {}))).toBe(1);
