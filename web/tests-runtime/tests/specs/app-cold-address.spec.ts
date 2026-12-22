@@ -5,7 +5,7 @@
 // plane is told the page only by a browser that finds no worker for the app at top level, in the one
 // request no page code runs before; and the page still opens, after the user's click.
 
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Frame, type Page } from '@playwright/test';
 import { RES, contentFrame, cpSaw, hostLog, needle, open, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { confirm, live, shellAt, tabOf, tabRt as rt } from '../lib/tab-shell.ts';
 
@@ -144,14 +144,9 @@ test('a target that names a frame of the app still loads into that frame', async
   expect(c.url(), 'the app’s own page went').toBe(before);
 });
 
-// The page that hands on runs a script of the app's own origin. An app that held its window could
-// give it another; the opener policy of Lem's own pages is what leaves the app no such hold.
-test('an app that opens such a window past the shim gets no hold on it', async ({ page, context }) => {
-  await signIn(page);
-  await open(page, RES.a1);
-  const c = await contentFrame(page, RES.a1);
+// Presses a button whose window.open is an empty frame's own, which the shim never saw.
+async function openPastTheShim(context: BrowserContext, c: Frame, url: string): Promise<{ w: Page; held: () => Promise<boolean | undefined> }> {
   await c.evaluate((to) => {
-    // An empty frame's own window.open, which the shim never saw.
     const raw = document.createElement('iframe');
     const b = document.createElement('button');
     b.id = 'past';
@@ -160,9 +155,68 @@ test('an app that opens such a window past the shim gets no hold on it', async (
     b.onclick = () => {
       (globalThis as unknown as { held: boolean }).held = raw.contentWindow!.open(to, '_blank') !== null;
     };
-  }, PAGE);
+  }, url);
   const opened = context.waitForEvent('page');
   await c.locator('#past').click();
-  await (await opened).waitForURL(/^https:\/\/t/, { timeout: 45_000 });
-  expect(await c.evaluate(() => (globalThis as unknown as { held?: boolean }).held), 'the app holds the window').toBe(false);
+  return { w: await opened, held: () => c.evaluate(() => (globalThis as unknown as { held?: boolean }).held) };
+}
+
+// The page that hands on is on the app's own origin. An app that held its window could write to it;
+// the opener policy of Lem's own pages is what leaves the app no such hold.
+for (const where of ['a pane of the dashboard', 'its own tab'] as const) {
+  test(`an app in ${where} that opens such a window past the shim gets no hold on it`, async ({ page, context }) => {
+    await signIn(page);
+    let c: Frame;
+    if (where === 'its own tab') {
+      const p = await shellAt(context, RES.a1);
+      await live(p);
+      c = await content(p);
+    } else {
+      await open(page, RES.a1);
+      c = await contentFrame(page, RES.a1);
+    }
+    const { w, held } = await openPastTheShim(context, c, PAGE);
+    await w.waitForURL(/^https:\/\/t/, { timeout: 45_000 });
+    expect(await held(), 'the app holds the window').toBe(false);
+  });
+}
+
+test('a window opened past the shim asks, and opens the page after the click', async ({ page, context }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const t0 = Date.now();
+  const { w } = await openPastTheShim(context, await contentFrame(page, RES.a1), PAGE + HASH);
+  await w.waitForURL(/^https:\/\/t/, { timeout: 45_000 });
+  await confirm(w);
+  await opensAfterTheClick(w, t0);
+});
+
+test('the page that hands on runs its own script and no other, inline or a file of the app’s origin', async ({ page, context }) => {
+  // The fixture shell, which leaves its address as it came.
+  await setGlobalHooks(['own-tab']);
+  await signIn(page);
+  await open(page, RES.a1);
+  const served = await (await contentFrame(page, RES.a1)).evaluate(async () => {
+    const r = await fetch('/__bb/open');
+    return { csp: r.headers.get('content-security-policy') ?? '', body: await r.text() };
+  });
+  expect(served.body).toContain('location.replace(to)');
+  const a1 = await originOf(RES.a1);
+  // In a browser of its own, with no worker to answer first: the page with two scripts planted before
+  // its own, each of which would show in the address it goes on to.
+  const cold = await context.browser()!.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await cold.route(`${a1}/planted`, (r) =>
+      r.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': served.csp },
+        body: served.body.replace('<head>', `<head><script>location.hash += 'inline'</script><script src="/__bitbang__/planted.js"></script>`),
+      }));
+    await cold.route(`${a1}/__bitbang__/planted.js`, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: `location.hash += 'file'` }));
+    const p = await cold.newPage();
+    await paste(p, `${a1}/planted`);
+    await expect.poll(() => p.url(), { timeout: 30_000 }).toBe(`${await tabOf(RES.a1)}/#at=${encodeURIComponent('/planted')}`);
+  } finally {
+    await cold.close();
+  }
 });

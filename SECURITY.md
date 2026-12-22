@@ -51,6 +51,12 @@ machine makes, so what the control plane relays and stores does not say which it
 metadata: who connects to which machine and resource, when, and from which IP addresses. It stores the names you give your terminals and apps (the last inventory each
 machine reported), and never terminal titles or screen contents.
 
+An app's address opened outside its frame (pasted, or opened in a new browser tab) is never written
+down on the host, which is not the same as never sent: a Chromium or Firefox browser that has opened
+the app in its own tab before keeps the address to itself, but any other browser, and WebKit (Safari)
+always, sends the path and query in that one request to nginx and the control plane, which neither
+log nor store them.
+
 The control plane is trusted with your authority. Anyone who controls it, or who can read and
 rewrite its traffic, can do whatever you can do on every enrolled machine: open terminals, run
 operations, obtain the secret that seals them, keep connections alive, enrol machines, and hand

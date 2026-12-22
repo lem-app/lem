@@ -382,7 +382,8 @@ self.addEventListener('fetch', (event) => {
     if (req.mode === 'navigate' && req.destination === 'document' && !isReserved(url.pathname)) {
         event.respondWith(req.method === 'GET' ? fetch(OPEN_PATH, { referrerPolicy: 'no-referrer' })
             : new Response('Lem: this page can only be opened from its own app.',
-                { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+                { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8',
+                    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'" } }));
         return;
     }
 

@@ -5,6 +5,8 @@ package server_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/serve"
+	"github.com/lem-app/lem/internal/cp/server"
 )
 
 // An app's address opened at top level is in the request line before any page code can run. The
@@ -33,10 +37,19 @@ func TestAnAppAddressAtTopLevelIsAnsweredAlikeAndKeptNowhere(t *testing.T) {
 		return r.Status, string(r.Body), r.Header
 	}
 	_, want, _ := ask("a", "/", top)
-	if !strings.Contains(want, "/__bitbang__/label-open.js") {
+	if !strings.Contains(want, "location.replace(to)") {
 		t.Fatalf("the front page at top level is not the page that hands on: %q", want)
 	}
-	for _, path := range []string{"/" + canary + "/x?token=" + canary, "/index.html?" + canary, "/v1/" + canary} {
+	// The policy lets in the served page's one script by its hash, and nothing the app could serve.
+	_, script, _ := strings.Cut(want, "<script>")
+	script, _, _ = strings.Cut(script, "</script>")
+	if n := strings.Count(want, "<script"); n != 1 || script == "" {
+		t.Fatalf("%d scripts on the page, want the inline one:\n%s", n, want)
+	}
+	sum := sha256.Sum256([]byte(script))
+	policy := "default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; frame-ancestors 'none'"
+	for _, path := range []string{"/" + canary + "/x?token=" + canary, "/index.html?" + canary, "/v1/" + canary,
+		"/healthz?" + canary, "/admin?" + canary, "/admin/" + canary, server.StagingRunsPath, serve.ManifestPath} {
 		status, body, hd := ask("a", path, top)
 		if status != http.StatusOK || body != want {
 			t.Errorf("%s: %d, another answer than the front page's: %q", path, status, body)
@@ -45,7 +58,8 @@ func TestAnAppAddressAtTopLevelIsAnsweredAlikeAndKeptNowhere(t *testing.T) {
 			t.Errorf("%s: the answer's headers name it: %s", path, s)
 		}
 		for name, v := range map[string]string{"Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
-			"Content-Security-Policy": "default-src 'none'; script-src 'self'; frame-ancestors 'none'"} {
+			"X-Content-Type-Options": "nosniff", "Origin-Agent-Cluster": "?1", "X-Robots-Tag": "noindex",
+			"Content-Security-Policy": policy} {
 			if got := hd.Get(name); got != v {
 				t.Errorf("%s: %s %q, want %q", path, name, got, v)
 			}
@@ -85,7 +99,7 @@ func TestAnAppAddressAtTopLevelIsRefusedWithoutOwnTabs(t *testing.T) {
 	h := cptest.New(t, func(s *cptest.Setup) {
 		s.Config.RuntimeDir, s.Config.DashboardDir, s.Config.OriginSuffix = runtimeDir, servedDash(t), cptest.CrossSiteSuffix
 	})
-	for _, path := range []string{"/x", "/__bb/open"} {
+	for _, path := range []string{"/x", "/__bb/open", "/healthz", "/admin", "/admin/x"} {
 		r := h.Do(cptest.Request{Method: http.MethodGet, Path: path, Host: "a" + strings.Repeat("a", 20) + "." + cptest.CrossSiteSuffix,
 			Header: http.Header{"Sec-Fetch-Dest": {"document"}, "Sec-Fetch-Mode": {"navigate"}}})
 		if r.Status != http.StatusForbidden || !strings.Contains(string(r.Body), "only works inside the Lem dashboard") {

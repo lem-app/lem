@@ -7,6 +7,7 @@ package serve
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -67,6 +68,8 @@ type Server struct {
 	gz      map[string][]byte
 	assets  sync.Map
 	dashCSP string
+	// The policy of label-open.html: its own script by hash, and no other.
+	openCSP string
 	frameD  string
 	splice  *strings.Replacer
 	// The list ManifestPath serves, nil when there is none.
@@ -160,6 +163,11 @@ func (s *Server) loadRuntime() error {
 		if path.Ext(n) == ".html" {
 			b = []byte(s.splice.Replace(string(b)))
 			s.runtime[n] = b
+		}
+		if n == openPageFile {
+			if s.openCSP, err = openPolicy(b); err != nil {
+				return err
+			}
 		}
 		if z := zipped(n, b); z != nil {
 			s.gz[n] = z
@@ -365,6 +373,21 @@ func (s *Server) frameAncestors(host string) string {
 	return s.frameD + " https://t" + name[1:] + port
 }
 
+const openPageFile = "label-open.html"
+
+var scriptRE = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
+
+// The script is named by the hash of the bytes served: 'self' would let in whatever the app serves,
+// as the page is on the app's own origin.
+func openPolicy(page []byte) (string, error) {
+	m := scriptRE.FindAllSubmatch(page, -1)
+	if len(m) != 1 || bytes.Count(page, []byte("<script")) != 1 {
+		return "", fmt.Errorf("serve: runtime: %s must hold one inline script and no other", openPageFile)
+	}
+	sum := sha256.Sum256(m[0][1])
+	return "default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; frame-ancestors 'none'", nil
+}
+
 func topLevel(r *http.Request) bool {
 	return r.Header.Get("Sec-Fetch-Dest") == "document" && r.Header.Get("Sec-Fetch-Mode") == "navigate"
 }
@@ -373,15 +396,16 @@ func topLevel(r *http.Request) bool {
 // further nor written anywhere. The page's script moves the path into the fragment of the app's own
 // tab, so nothing after this request carries it. Never the app, and never framed.
 func (s *Server) openPage(w http.ResponseWriter) {
-	b, ok := s.runtime["label-open.html"]
+	b, ok := s.runtime[openPageFile]
 	if !ok {
 		Refusal(w)
 		return
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", s.openCSP)
 	h.Set("Origin-Agent-Cluster", "?1")
+	h.Set("X-Robots-Tag", "noindex")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
@@ -417,7 +441,7 @@ var (
 		"lem-wire.js", "lem-wire-frame.js"}
 	roleFiles = map[string]map[string]bool{
 		"a": fileSet(append([]string{"label-sw.js", "runtime-common.js", "app-frame.js", "clear.js", "device-shim.js",
-			"ws-shim.js", "label-open.js"}, sharedFiles...)),
+			"ws-shim.js"}, sharedFiles...)),
 		// The row stream's reader and renderer: loaded only where term.js's developers' switch is on.
 		// The agent view: loaded only where the engine offers the agent stream.
 		// agent-ask.js, the question about the Claude Code plugin: only where it offers that.

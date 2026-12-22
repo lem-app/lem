@@ -280,7 +280,9 @@ test('an app address opened at top level is answered from one fixed path, and ne
     assert.equal(await (await e.responded).text(), 'from the network');
     const post = fetchEvent({ path: '/canary-path', destination: 'document', method: 'POST' });
     w.listeners.fetch(post);
-    assert.equal((await post.responded).status, 403);
+    const refused = await post.responded;
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
     assert.deepEqual(w.calls.fetched.map(([to, o]) => [to, o?.referrerPolicy]), [['/__bb/open', 'no-referrer']]);
     assert.deepEqual(asked, []);
 });
