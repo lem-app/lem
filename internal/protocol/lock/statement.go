@@ -92,7 +92,7 @@ type Trust struct {
 	AccountID string
 	// One more with each Change.
 	Seq uint32
-	// Raised by one, it cancels every pass.
+	// Raised by one, it ends every pass made for the epoch before.
 	Epoch uint32
 	// The head of the state before this one; zeros for the first.
 	Prev     [32]byte

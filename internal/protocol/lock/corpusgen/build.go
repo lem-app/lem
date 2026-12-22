@@ -435,6 +435,30 @@ func statements(c *corpus, pass passFields, base trust) {
 	})
 	ch("change-rsa-exponent-3", "public-key", false, func(f *trust) { f.Passkeys[1].Key = b64(rsaPublicWith(rsaModulus("2048", 2048), 3)) })
 	ch("change-rsa-exponent-other", "public-key", false, func(f *trust) { f.Passkeys[1].Key = b64(rsaPublicWith(rsaModulus("2048", 2048), 65539)) })
+	// The same key written another way, and lengths that do not add up.
+	long := func(tag byte, b ...[]byte) []byte {
+		c := cat(b...)
+		return cat([]byte{tag, 0x82, byte(len(c) >> 8), byte(len(c))}, c)
+	}
+	rsaWritten := func(id string, unused byte, modulus []byte) {
+		key := long(0x30, long(0x02, modulus), []byte{0x02, 0x03, 0x01, 0x00, 0x01})
+		algorithm := rsaPublic("2048", 2048)[4:19]
+		ch("change-rsa-"+id, "public-key", false, func(f *trust) { f.Passkeys[1].Key = b64(long(0x30, algorithm, long(0x03, []byte{unused}, key))) })
+	}
+	modulus := rsaModulus("2048", 2048).Bytes()
+	rsaWritten("modulus-padded", 0, cat([]byte{0, 0}, modulus))
+	rsaWritten("modulus-negative", 0, modulus)
+	rsaWritten("unused-bits", 1, cat([]byte{0}, modulus))
+	for _, l := range []struct {
+		at int
+		id string
+	}{{3, "whole"}, {22, "bit-string"}, {27, "key"}, {31, "modulus"}} {
+		ch("change-rsa-length-of-"+l.id, "public-key", false, func(f *trust) {
+			k := rsaPublic("2048", 2048)
+			k[l.at]++
+			f.Passkeys[1].Key = b64(k)
+		})
+	}
 	ch("change-p384", "public-key", false, func(f *trust) {
 		k := must(ecdsa.ParseRawPrivateKey(elliptic.P384(), stream("p384", 48)))
 		f.Passkeys[0].Key = b64(spki(k.Public()))
@@ -895,6 +919,14 @@ func history(c *corpus, pass passFields, base trust, phone, stolen, windows auth
 	born("with-a-genesis-too-short", phone, good, made[:len(made)-1], one)
 	born("with-a-genesis-trailing-byte", phone, good, cat(made, []byte{0}), one)
 	born("with-a-genesis-signature-as-the-first-itself", phone, good, cat(point(genesisKey), rawSign(genesisKey, good).raw()), one)
+	// The true key in the form that also tells its y is odd or even.
+	hybrid := point(genesisKey)
+	hybrid[0] = 6 | hybrid[64]&1
+	other, otherPass := one, p
+	other.LockID = b64(hash(cat(tag("lem-lock-id-v1"), hybrid)))
+	otherPass.LockID = other.LockID
+	born("with-a-genesis-key-of-another-form", phone, other.first(otherPass), cat(hybrid, genesis(genesisKey, other.first(otherPass))[65:]), other)
+	c.Files[len(c.Files)-1].LockID = other.LockID
 	start("up-to-lock-off", "", phone, good, lockID, off.head(), &off, change(phone, off))
 	start("without-the-last-change", "head", phone, good, lockID, four.head(), nil, second, third)
 	start("with-a-hole", "head", phone, good, lockID, four.head(), nil, second, fourth)
