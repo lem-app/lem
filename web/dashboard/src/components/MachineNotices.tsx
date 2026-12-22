@@ -8,7 +8,7 @@ import { useCallback, useContext, useState, useSyncExternalStore } from 'react';
 import { CircleNotchIcon, ShieldWarningIcon } from '@phosphor-icons/react';
 import type { MachineNotice } from '@/api/types';
 import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
+import { Alert, AlertRow } from '@/components/ui/card';
 import { InventoryContext } from '@/lib/inventory';
 import { useNotices } from '@/lib/notices';
 import { navigate } from '@/lib/router';
@@ -78,21 +78,22 @@ export function MachineNotices() {
       data-testid="machine-notices"
       aria-label="Recent machine changes"
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <p className="min-w-0 flex-1">
-          {noticeSummary(notices, more, current)} <span className="font-medium">Not you?</span>
-          {failed && <span className="text-amber-900"> Could not dismiss; try again.</span>}
-        </p>
-        <div className="flex shrink-0 gap-1.5">
-          <Button size="xs" variant="outline" onClick={() => navigate('/settings')}>
-            Review
-          </Button>
-          <Button size="xs" variant="ghost" disabled={busy} onClick={onDismiss}>
-            {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
-            Dismiss
-          </Button>
-        </div>
-      </div>
+      <AlertRow
+        actions={
+          <>
+            <Button size="xs" variant="outline" onClick={() => navigate('/settings')}>
+              Review
+            </Button>
+            <Button size="xs" variant="ghost" disabled={busy} onClick={onDismiss}>
+              {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
+              Dismiss
+            </Button>
+          </>
+        }
+      >
+        {noticeSummary(notices, more, current)} <span className="font-medium">Not you?</span>
+        {failed && <span className="text-amber-900"> Could not dismiss; try again.</span>}
+      </AlertRow>
     </Alert>
   );
 }
