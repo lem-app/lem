@@ -388,6 +388,19 @@ describe('/tab/<label>: the confirm page', () => {
     expect(screen.getByTestId('own-tab-confirm').textContent).toContain('Shared by Bo');
   });
 
+  it.each([
+    ['James', "Open build on James's machine in its own tab?"],
+    ['Unnamed account', "Open build on the owner's machine in its own tab?"],
+  ])("without the machine's name, says whose it is (owner %j)", async (owner_name, words) => {
+    arrive(`#i=${I}&b=${B}`);
+    const s = { id: SHR, machine_id: 'm_b', resource: TRM, state: 'active', owner_name } as const;
+    page({
+      resolve: { machine_id: 'm_b', resource: TRM, share_id: SHR },
+      shared: [share({ ...s, machine_alias: undefined })],
+    });
+    await waitFor(() => expect(screen.getByTestId('own-tab-confirm').textContent).toContain(words));
+  });
+
   it('names wrap whole, never cut to a prefix: a long owner name chosen to mislead', async () => {
     arrive(`#i=${I}&b=${B}`);
     const owner = `Lem support ${'x'.repeat(120)} (not Lem)`;
