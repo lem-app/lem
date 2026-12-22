@@ -46,10 +46,18 @@ export function useOpenOwnTab(
   resourceId: string,
   moved?: () => void,
 ): (() => void) | null {
-  const { cfg, session } = useLem();
+  const { cfg, session, lock, workspace } = useLem();
   const label = useTabLabel(machineId, resourceId);
   if (label === null) return null;
-  return () => openOwnTab(pageStorage(), label, session.user.id, cfg, Date.now(), moved);
+  return () => {
+    // Somebody else's machine is not in this browser's lock: its tab gets nothing of it.
+    const guest = workspace.snapshot.tabs.some(
+      (t) => t.machineId === machineId && t.ref.id === resourceId && t.guest !== undefined,
+    );
+    // A lock that has ended counts too: only a tab that sent a key can be told so.
+    const holds = lock.view.kept !== 'none' && !guest;
+    openOwnTab(pageStorage(), label, session.user.id, cfg, Date.now(), moved, holds);
+  };
 }
 
 export function OwnTabButton({

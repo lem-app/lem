@@ -91,7 +91,7 @@ async function opened(w: World): Promise<void> {
   );
   const session = new TabSession({ origin: w.cfg.origin, api: w.cp, store: w.store, locks: w.locks });
   const r = await land(
-    { origin: w.cfg.origin, api: w.cp, store: w.store, locks: w.locks, session, now: Date.now() },
+    { ...w.cfg, api: w.cp, store: w.store, locks: w.locks, session, now: Date.now() },
     f.i ?? null,
     w.cp.mint(f.b ?? ''),
   );
@@ -368,7 +368,7 @@ describe('no unbounded wait under the lock', () => {
     let landed: Promise<unknown> | null = null;
     const start = () => {
       landed = land(
-        { origin: w.cfg.origin, api: w.cp, store: w.store, locks: w.locks, session, now: Date.now() },
+        { ...w.cfg, api: w.cp, store: w.store, locks: w.locks, session, now: Date.now() },
         f.i ?? null,
         w.cp.mint(f.b ?? ''),
       ).catch((e: unknown) => e);

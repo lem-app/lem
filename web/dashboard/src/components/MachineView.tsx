@@ -52,7 +52,7 @@ function RemoveMachineDialog({
   alias: string;
   onClose: () => void;
 }) {
-  const { api } = useLem();
+  const { api, lock } = useLem();
   const inv = useInventory();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +61,8 @@ function RemoveMachineDialog({
     setError(null);
     try {
       await api.revokeMachine(machineId);
+      // It is gone either way: what this browser knows of it only lists it still.
+      lock.forget(machineId).catch(() => {});
       onClose();
       void inv.reload();
       navigate('/machines');

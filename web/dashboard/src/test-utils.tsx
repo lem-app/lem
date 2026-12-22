@@ -15,6 +15,7 @@ import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { NoticesStore } from '@/lib/notices';
 import { SharingContext, type SharingStore } from '@/lib/share-store';
+import { fakeLock } from '@/test-lock';
 import { ProgramCopy } from '@/runtime/program-copy';
 import { PaneHeader, type PaneActions } from '@/components/workspace/PaneHeader';
 import type { BesideAction } from '@/components/workspace/Panes';
@@ -84,6 +85,7 @@ export function renderSignedIn(
     signOut: () => {},
     signOutTo: () => {},
     machineNotices: new NoticesStore(api as Api, { notices: [], more: false }),
+    lock: fakeLock(),
     ...lem,
   } as unknown as Lem;
   const store = new InventoryStore(api as Api);

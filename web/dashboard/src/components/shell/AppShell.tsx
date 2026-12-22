@@ -25,7 +25,9 @@ import { PresenceContext, PresenceStore } from '@/lib/presence-store';
 import { ToastContext, ToastStore } from '@/lib/toasts';
 import { GuestOriginTidy, SharedPage } from '@/components/sharing/SharedPage';
 import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
+import { hasAccess } from '@/lock/shares';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
+import { LockDelivery } from '@/components/lock/LockDelivery';
 import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -216,8 +218,9 @@ export function AppShell({ lem }: { lem: Lem }) {
         key: `lem-shared-seen:${userId}`,
         on: sharingOn,
         apps: appsOn,
+        access: (s) => hasAccess(s, lem.lock),
       }),
-    [lem.api, userId, sharingOn, appsOn],
+    [lem.api, lem.lock, userId, sharingOn, appsOn],
   );
   const presence = useMemo(() => new PresenceStore(lem.api, userId), [lem.api, userId]);
   const toasts = useMemo(() => new ToastStore(), []);
@@ -245,6 +248,7 @@ export function AppShell({ lem }: { lem: Lem }) {
                 <PresenceAnnouncer />
                 <GuestOriginTidy />
                 <OwnTabCopySync />
+                <LockDelivery />
                 <Layout />
                 <Toasts />
               </DialogsProvider>
