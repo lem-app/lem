@@ -84,6 +84,18 @@ describe('Lock in Settings', () => {
     expect(asked()).toHaveLength(1);
   });
 
+  it('asks again when the person comes back to the page, and never where no lock is known', async () => {
+    for (const [v, n] of [
+      [{ ...KNOWN, state: 'locked' }, 2],
+      [{}, 0],
+    ] as const) {
+      const lock = await show({ ...v, offered: true });
+      await act(async () => void window.dispatchEvent(new Event('focus')));
+      expect(count(lock, 'look')).toBe(n);
+      cleanup();
+    }
+  });
+
   it('offers another lock where nobody may be able to open the one there is', async () => {
     await show({ ...KNOWN, offered: true, state: 'locked', mayRetire: true });
     expect(screen.getByTestId('unlock-card')).toBeTruthy();
