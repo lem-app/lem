@@ -116,9 +116,26 @@ export interface OperationVectors {
   }[];
 }
 
+export interface LockBoxVectors {
+  cp_origin: string;
+  machine_id: string;
+  key_version: number;
+  lock_key_d_hex: string;
+  lock_key_hex: string;
+  shown: { plain_hex: string; sealed_hex: string };
+  take: { plain_hex: string; sealed_hex: string };
+  epk_d_hex: string;
+  from: number;
+  request_hex: string;
+  report: { plain_hex: string; sealed_hex: string };
+  report_message_hex: string;
+  machine_pub_hex: string;
+  report_sig_hex: string;
+}
+
 export const sealedVectors = JSON.parse(
   readFileSync(resolve(process.cwd(), '../../protocol/sealed-v1-vectors.json'), 'utf8'),
-) as { link: LinkVectors; operation: OperationVectors; secret: SecretVectors };
+) as { link: LinkVectors; operation: OperationVectors; secret: SecretVectors; lock: LockBoxVectors };
 
 export const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (b) => parseInt(b, 16));
 export const toHex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -150,6 +167,12 @@ export class FakeMachine {
       pub: encodeBase64Url(pub),
       key_version: 1,
     });
+  }
+
+  /** The same machine once it made a new secret. */
+  renewed(): FakeMachine {
+    const b = { ...this.b, epoch: this.b.epoch + 1 };
+    return new FakeMachine(b, crypto.getRandomValues(new Uint8Array(32)), this.key, this.hostKey);
   }
 
   private async aes(label: 'lem-op-args-v1' | 'lem-op-reply-v1'): Promise<CryptoKey> {

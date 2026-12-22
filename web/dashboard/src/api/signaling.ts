@@ -8,6 +8,7 @@ import { decodeSignaling, encodeSignaling } from './wire';
 export type CidMessage = Extract<SignalingIn, { cid: string }>;
 export type OperationResult = Extract<SignalingIn, { type: 'operation.result' }>;
 export type SecretResult = Extract<SignalingIn, { type: 'secret.result' }>;
+export type LockResult = Extract<SignalingIn, { type: 'lock.result' }>;
 
 export interface Signaling {
   // Nothing routed to this session before the socket opens reaches it; the CP does not replay.
@@ -16,6 +17,7 @@ export interface Signaling {
   onCid(cid: string, fn: (m: CidMessage) => void): () => void;
   onOperation(key: string, fn: (m: OperationResult) => void): () => void;
   onSecret(key: string, fn: (m: SecretResult) => void): () => void;
+  onLock(key: string, fn: (m: LockResult) => void): () => void;
   onOpen(fn: () => void): () => void;
   onClose(fn: (code: number, reopens: boolean) => void): () => void;
 }
@@ -48,6 +50,7 @@ export class SignalingSocket implements Signaling {
   private readonly byCid = new Map<string, (m: CidMessage) => void>();
   private readonly byKey = new Map<string, (m: OperationResult) => void>();
   private readonly bySecret = new Map<string, (m: SecretResult) => void>();
+  private readonly byLock = new Map<string, (m: LockResult) => void>();
   private readonly opens = new Set<() => void>();
   private readonly closes = new Set<(code: number, reopens: boolean) => void>();
   private reopenTimer: ReturnType<typeof setTimeout> | null = null;
@@ -176,6 +179,7 @@ export class SignalingSocket implements Signaling {
         }
         if (m.type === 'operation.result') this.byKey.get(m.key)?.(m);
         else if (m.type === 'secret.result') this.bySecret.get(m.key)?.(m);
+        else if (m.type === 'lock.result') this.byLock.get(m.key)?.(m);
         else if (m.type !== 'heartbeat') this.byCid.get(m.cid)?.(m);
       };
     });
@@ -184,7 +188,7 @@ export class SignalingSocket implements Signaling {
   }
 
   private needed(): boolean {
-    return this.byKey.size > 0 || this.bySecret.size > 0 || this.byCid.size > 0;
+    return this.byKey.size + this.bySecret.size + this.byLock.size + this.byCid.size > 0;
   }
 
   private reopensAfter(code: number, refused: boolean): boolean {
@@ -232,6 +236,13 @@ export class SignalingSocket implements Signaling {
     this.bySecret.set(key, fn);
     return () => {
       if (this.bySecret.get(key) === fn) this.bySecret.delete(key);
+    };
+  }
+
+  onLock(key: string, fn: (m: LockResult) => void): () => void {
+    this.byLock.set(key, fn);
+    return () => {
+      if (this.byLock.get(key) === fn) this.byLock.delete(key);
     };
   }
 

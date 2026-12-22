@@ -1,5 +1,5 @@
 {
-  "$comment": "Adding a machine (the link ceremony), a sealed operation and its signed reply, and a machine's secret sealed to a one-time key. Messages must be reproduced byte for byte.",
+  "$comment": "Adding a machine (the link ceremony), a sealed operation and its signed reply, a machine's secret sealed to a one-time key, and what browser and machine tell each other about Lock. Messages must be reproduced byte for byte.",
   "link": {
     "note": "k_mac and k_enc are HKDF-SHA-256(secret, salt rid, info). A sealed value is nonce ‖ AES-256-GCM ciphertext and tag, the associated data the sender's label ‖ rid. hello MAC = HMAC-SHA-256(k_mac, \"lem-link-v1 responder\" ‖ rid ‖ str16 \"machine\" ‖ keys ‖ SHA-256(sealed)); reply MAC = HMAC-SHA-256(k_mac, \"lem-link-v1 initiator\" ‖ rid ‖ keys ‖ SHA-256(sealed)).",
     "rid_hex": "621fc7ce6892509bec1b8bc3c587b3be",
@@ -318,5 +318,32 @@
         "flip": -1
       }
     ]
+  },
+  "lock": {
+    "note": "a box = one-time public key ‖ nonce ‖ AES-256-GCM(plain), no associated data, under HKDF-SHA-256(ECDH, no salt, tag ‖ 0x00 ‖ binding ‖ the key it is for ‖ one-time key, 32); tags: lem-lock-shown-v1, lem-lock-take-v1, lem-lock-answer-v1. request = the browser's one-time key ‖ u32 from ‖ sealed take; rqh = SHA-256(\"lem-lock-request-v1\" ‖ 0x00 ‖ request). report message = \"lem-lock-report-v1\" ‖ 0x00 ‖ binding ‖ SHA-256(request) ‖ SHA-256(sealed report), signed Ed25519 by the machine.",
+    "cp_origin": "https://app.lem.example",
+    "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+    "key_version": 1,
+    "lock_key_d_hex": "56bfee79ef9e89cf07e10b5bfd77dd81c5f8e2114cb6ae83a5c3038e2687b46b",
+    "lock_key_hex": "04af7b24afa2811c6fc9a4701a6f9cfc2d799bd25b68bd4611684cc13b5ea265a015534c9bd639f95a8668f50476eceeb0f6619331336a6d845f684b4f3c475437",
+    "shown": {
+      "plain_hex": "01207768617420612062726f777365722073686f7773",
+      "sealed_hex": "04d860de8d26df725f6a0139740874fd92e1926d0ef55da770cd90615f3cc5ba35e485750c766de63748914b39ea2042d41ed678dd05265c3afc70a817ae3652a713165087958d836edd6a41659312a3107ad0b448934fe48071016c376562aa22c42249f20eb84bb64736bfd9be62c695874a"
+    },
+    "take": {
+      "plain_hex": "7b2268656164223a22222c226368616e676573223a5b5d7d",
+      "sealed_hex": "04c79bec621c0915610a7bec1f6f116a248b7f6f83d466fc1c18e1b5748d08e43aff45253488b46e8f49142bdf22fa9d084711a4f711db70e7453dac93c9eeb86c83e6d7b09a5031672839af5efd0f97d3f7802d539f69a2c8f4f7b7a1978c40068ca78708b90064837a82d8a3cf667bdb4aeb1455"
+    },
+    "epk_d_hex": "9c05d383f615ea953c3dae2a4d1dd1ed540d88d5101e4ba8329542d2cb57dfbb",
+    "from": 7,
+    "request_hex": "043e29f2b41972612ad6aafa39ecb3b677bebcf73fde8b9341515ba92358b2b04b948d83ba27078b9cf089ff6d9da95ad813542138e9bf367ec4de06753aae67e00000000761207365616c65642074616b65",
+    "rqh_hex": "10b2e68f78fb7cfbd5e2e3f19dd9e1d8822f0a52ab8cecc02cb77f2a29fcb522",
+    "report": {
+      "plain_hex": "7b227374617465223a226f6666222c226b6579223a22227d",
+      "sealed_hex": "04bc4274176159719945a335266c1d6fec5927df323a54fdc7ce8483db69f277aa71a90a154b066a1db3a645faa3673eb314f659c643bd802954cce7dfa77e812c2faabf6eb45ca142756a8e59fdabd11025f4a837d6dbe352816f78bb5c5b6e1f617d6d2854f226e121cdc91946d2e7d3676ed6a0"
+    },
+    "report_message_hex": "6c656d2d6c6f636b2d7265706f72742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c65001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001172f7211c6c63207a4e6aa3e642da55391ea9f55588d75652a4ce88651b024a44aa907af1e50f476489a58ada6e69b11cb82d6b59d8d63b7ca42c9ee4aa1a0a8",
+    "machine_pub_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+    "report_sig_hex": "d724231e8d6123119322b4b933872a5da8a1e7eaddf531d832c90882764513faf158b90f5ee1f0e6dafb38c0439e8c3b188d6e6b74f6405c24cc7eadd1c91203"
   }
 }

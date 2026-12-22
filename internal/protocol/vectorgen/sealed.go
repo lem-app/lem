@@ -16,10 +16,11 @@ import (
 // every message, and open, verify or refuse every case as it says.
 
 type sealedFile struct {
-	Comment string      `json:"$comment"`
-	Link    linkCase    `json:"link"`
-	Op      *opCase     `json:"operation"`
-	Secret  *secretCase `json:"secret"`
+	Comment string       `json:"$comment"`
+	Link    linkCase     `json:"link"`
+	Op      *opCase      `json:"operation"`
+	Secret  *secretCase  `json:"secret"`
+	Lock    *lockBoxCase `json:"lock"`
 }
 
 // Adding a machine: the line's token (made by a browser) and the shown link (made by the machine)
@@ -66,7 +67,7 @@ type linkRefuse struct {
 
 func sealedVectors() (*sealedFile, error) {
 	f := &sealedFile{
-		Comment: "Adding a machine (the link ceremony), a sealed operation and its signed reply, and a machine's secret sealed to a one-time key. Messages must be reproduced byte for byte.",
+		Comment: "Adding a machine (the link ceremony), a sealed operation and its signed reply, a machine's secret sealed to a one-time key, and what browser and machine tell each other about Lock. Messages must be reproduced byte for byte.",
 	}
 	rid, secret := seedOf("lem test vectors: link rid")[:16], seedOf("lem test vectors: link secret")[:16]
 	const hostname = "build-box"
@@ -99,6 +100,9 @@ func sealedVectors() (*sealedFile, error) {
 		return nil, err
 	}
 	if f.Secret, err = secretVectors(); err != nil {
+		return nil, err
+	}
+	if f.Lock, err = lockBoxVectors(); err != nil {
 		return nil, err
 	}
 	return f, nil

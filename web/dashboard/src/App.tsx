@@ -24,6 +24,7 @@ import { NoticesStore } from '@/lib/notices';
 import { hasOpened, signInReturn, SIGN_OUT_LINE } from '@/lib/own-tab';
 import { forgetOnSignOut, INVITATION_PATH, isInvitationPath, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
+import type { Lock } from '@/lock/keeper';
 import { ADD_PATH } from '@/lib/add-link';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
@@ -59,7 +60,14 @@ type Boot =
   | { state: 'loading' }
   | { state: 'signed-out'; notice?: string }
   | { state: 'error'; message: string }
-  | { state: 'in'; session: MeResponse; notices: NoticesStore; api: Api; signaling: SignalingSocket };
+  | {
+      state: 'in';
+      session: MeResponse;
+      notices: NoticesStore;
+      api: Api;
+      signaling: SignalingSocket;
+      lock: Lock;
+    };
 
 const ANOTHER_USER =
   'Someone signed in to Lem in another tab or window of this browser, so you were signed out here. Sign in again to go on.';
@@ -350,11 +358,18 @@ export function App({
       if (!live) return;
       // The browser's session became another user's: this page's sign-in ends, and the other user's
       // workspace and resources are never shown, written or framed here.
-      const p = new PageSignIn(cfg, api, session.user.id, () => {
-        forgetSharing();
-        if (workspace.current === p.workspace) workspace.current = null;
-        if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
-      });
+      const p = new PageSignIn(
+        cfg,
+        api,
+        session.user.id,
+        () => {
+          forgetSharing();
+          if (workspace.current === p.workspace) workspace.current = null;
+          if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
+        },
+        undefined,
+        session.lock === true,
+      );
       page.current = p;
       void pusherFor(session.user.id).start();
       workspace.current = p.workspace;
@@ -365,7 +380,7 @@ export function App({
         notices: session.notices ?? [],
         more: session.notices_more === true,
       });
-      if (live) setBoot({ state: 'in', session, notices, api: p.api, signaling: p.signaling });
+      if (live) setBoot({ state: 'in', session, notices, api: p.api, signaling: p.signaling, lock: p.lock });
       clearInBackground(session.user.id);
     };
     start().catch(
@@ -483,6 +498,7 @@ export function App({
         workspace: ws,
         workspaceSync: workspaceSync.current ?? undefined,
         machineNotices: boot.notices,
+        lock: boot.lock,
         signOut: () => signOutRef.current(),
         signOutTo: (path) => signOutRef.current(path),
         // The CP revokes every session first; this tab's own teardown then finds its logout
