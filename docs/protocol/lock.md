@@ -407,9 +407,9 @@ the same (`protocol/lock-names-v1.json`).
 
 Turning Lock on, a higher epoch and a removed passkey each make a new operation secret, and end every
 session from before. Turning Lock off makes a new secret too, so that nobody who asks for it then can
-open what was sealed while Lock was on. A session also ends when its pass does, by the machine's own clock, which is
-looked at once a minute. An added passkey ends nothing. Turning Lock off ends nothing and keeps the
-chain, for the owner's other machines.
+open what was sealed while Lock was on. A session also ends when its pass does, by the machine's own
+clock, which is looked at once a minute. An added passkey ends nothing. Turning Lock off ends nothing
+and keeps the chain, for the owner's other machines.
 
 ### On disk
 
@@ -455,11 +455,11 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - A browser that has never seen a lock cannot tell an old part of its chain from all of it. Shown a
   chain that stops before a passkey was removed, it still believes that passkey. This takes the
   control plane and whoever holds the removed passkey together.
-- An app page served on the dashboard's own host, or below it, could ask for a touch of its own. The
-  control plane offers no Lock where resource frames are served there.
 - The same two can take a machine that is behind onto a branch: while it has not seen the Change that
   removed a passkey, it takes a Change signed by that passkey. From then on it refuses the owner's
   chain.
+- An app page served on the dashboard's own host, or below it, could ask for a touch of its own. The
+  control plane offers no Lock where resource frames are served there.
 - Keys a browser pinned before Lock was on came from the control plane. An endorsement passes a
   wrong pin on to other browsers.
 - The old key of a machine that was removed, or given a new key, can stay endorsed without end. An
