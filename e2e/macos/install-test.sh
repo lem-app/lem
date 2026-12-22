@@ -266,6 +266,9 @@ if [ "$runtime" = yes ]; then
   hshell="$(pgrep -P "$hpid" | head -n 1)"
   check "a terminal made through its client runs a shell [${hterm:-no terminal}, shell pid ${hshell:-none}]" bash -c '
     [ "$1" -gt 0 ] 2>/dev/null && [ "$("$2" holder-term status "$3")" = running ]' _ "$hshell" "$LEM_FIXTURE" "$hterm"
+  "$LEM_FIXTURE" holder-term type "$hterm" "echo \"\$BROWSER\" >$OUTD/browser.new; mv $OUTD/browser.new $OUTD/browser"$'\r' 2>>"$OUTD/holder-term.log"
+  for _ in $(seq 1 30); do [ -e "$OUTD/browser" ] && break; sleep 1; done
+  check "the shell has Lem's opener as BROWSER [$(cat "$OUTD/browser" 2>/dev/null)]" test "$(cat "$OUTD/browser" 2>/dev/null)" = "$LIB/lem-open"
   hsame() { [ "$(hrow)" = "$hpid" ] && kill -0 "$hpid" 2>/dev/null && kill -0 "$hshell" 2>/dev/null; }
   e0="$(epid)"
   launchctl kickstart -k "gui/$uid/gg.lem.engine" >/dev/null 2>&1
