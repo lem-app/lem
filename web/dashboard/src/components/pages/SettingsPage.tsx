@@ -9,6 +9,7 @@ import { useAgentViewOn, useLem, useLoad, useLock } from '@/app-context';
 import { AgentAppearanceSettings } from '@/components/AgentAppearance';
 import { BrowserNotifications } from '@/components/BrowserNotifications';
 import { PageHeader } from '@/components/brand';
+import { LockSection } from '@/components/lock/LockSection';
 import { SignOutOthersDialog } from '@/components/lock/SignOutOthers';
 import { PushNotifications } from '@/components/PushNotifications';
 import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
@@ -86,6 +87,8 @@ export function SettingsPage() {
         title="Settings & security"
         description="Your account, where it is signed in, and the machines added to it."
       />
+
+      <LockSection />
 
       <Section title="Account">
         <Card className="flex flex-wrap items-center gap-x-4 gap-y-3 p-5">

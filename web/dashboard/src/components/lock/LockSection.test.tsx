@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+import { act, cleanup, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { STOP_TEXT, type LockView } from '@/lock/keeper';
+import { fakeLock } from '@/test-lock';
+import { armedPage, at, count, flush, known, showLocked } from '@/test-lock-screens';
+import { LockSection } from './LockSection';
+
+beforeEach(armedPage);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+const KNOWN = { kept: 'known', ...known({ m_a: at('locked'), m_b: at('offline') }) } as const;
+
+async function show(view: Partial<LockView>) {
+  const lock = fakeLock(view);
+  showLocked(<LockSection />, lock);
+  await flush();
+  await flush();
+  return lock;
+}
+const has = (name: string) => screen.queryByRole('button', { name }) !== null;
+const title = () => screen.queryAllByRole('heading', { level: 2 })[0]?.textContent;
+
+describe('Lock in Settings', () => {
+  it('is not there where it is not offered and no lock is known', async () => {
+    const lock = await show({ offered: false });
+    expect(title()).toBeUndefined();
+    expect(count(lock, 'look')).toBe(0);
+  });
+
+  it('offers to turn it on, and asks no machine before a press', async () => {
+    const lock = await show({ offered: true });
+    expect(title()).toBe('Lock');
+    expect(has('Turn on Lock')).toBe(true);
+    expect(has('Turn off')).toBe(false);
+    expect(count(lock, 'look')).toBe(0);
+  });
+
+  it.each([true, false])('stays in a browser that knows a lock, offered: %s', async (offered) => {
+    const lock = await show({ ...KNOWN, offered, state: 'locked' });
+    expect(screen.getByTestId('unlock-card')).toBeTruthy();
+    expect(has('Turn off')).toBe(false);
+    expect(has('Turn on Lock')).toBe(false);
+    act(() => lock.show({ state: 'open', checked: true }));
+    expect(title()).toBe('Locked on 1 of 2 machines');
+    expect(has('Turn off')).toBe(true);
+    expect(screen.queryByTestId('unlock-card')).toBeNull();
+    expect(screen.getByRole('list', { name: 'Machines and Lock' })).toBeTruthy();
+  });
+
+  it('asks the machines once each time it is opened', async () => {
+    const lock = await show({ ...KNOWN, offered: true, state: 'open' });
+    expect(count(lock, 'look')).toBe(1);
+    act(() => lock.show({ checked: true }));
+    await flush();
+    expect(count(lock, 'look')).toBe(1);
+  });
+
+  it('offers another lock where nobody may be able to open the one there is', async () => {
+    await show({ ...KNOWN, offered: true, state: 'locked', mayRetire: true });
+    expect(screen.getByTestId('unlock-card')).toBeTruthy();
+    expect(has('Turn on Lock')).toBe(true);
+  });
+
+  it('says that this browser cannot read what it kept, and never that Lock is off', async () => {
+    await show({ offered: true, kept: 'unreadable' });
+    expect(screen.getByText(STOP_TEXT.storage)).toBeTruthy();
+    expect(has('Turn on Lock')).toBe(false);
+  });
+
+  it('offers nothing before it was read', async () => {
+    await show({ offered: true, kept: 'loading' });
+    expect(title()).toBe('Lock');
+    expect(has('Turn on Lock')).toBe(false);
+  });
+
+  it('asks first whether the person changed accounts', async () => {
+    await show({ offered: true, account: true });
+    expect(screen.getByTestId('account-card')).toBeTruthy();
+    expect(has('Turn on Lock')).toBe(false);
+  });
+});

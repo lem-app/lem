@@ -10,12 +10,14 @@ import { cn } from '@/lib/utils';
 
 export function Section({
   title,
+  description,
   count,
   action,
   children,
   className,
 }: {
   title: string;
+  description?: string;
   count?: number;
   action?: ReactNode;
   children: ReactNode;
@@ -33,6 +35,7 @@ export function Section({
         </div>
         {action}
       </div>
+      {description !== undefined && <p className="-mt-2 text-sm text-muted-foreground">{description}</p>}
       {children}
     </section>
   );
