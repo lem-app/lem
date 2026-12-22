@@ -31,6 +31,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/relay"
 	"github.com/lem-app/lem/internal/cp/reports"
+	"github.com/lem-app/lem/internal/cp/sealed"
 	"github.com/lem-app/lem/internal/cp/serve"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
@@ -56,6 +57,7 @@ type Core struct {
 	Entitlements *entitlements.Lookup
 	Reports      *reports.Intake
 	Workspace    *workspace.Service
+	Sealed       *sealed.Service
 
 	now          func() time.Time
 	mux          *http.ServeMux
@@ -186,6 +188,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Entitlements: ents,
 		Reports:      intake,
 		Workspace:    workspace.New(db, now),
+		Sealed:       sealed.New(db, now),
 		Serve:        srv,
 		now:          now,
 		mux:          http.NewServeMux(),
@@ -319,6 +322,10 @@ func (c *Core) routes() {
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
 	c.HandleCookie("GET /v1/workspace", c.Workspace.Get)
 	c.HandleCookie("PUT /v1/workspace", c.Workspace.Put)
+	c.HandleCookie("GET /v1/sealed", c.Sealed.Get)
+	c.HandleCookie("PUT /v1/sealed", c.Sealed.Put)
+	c.HandleCookie("GET /v1/sealed/replaced/{generation}", c.Sealed.GetReplaced)
+	c.HandleCookie("POST /v1/sealed/replaced/{generation}/discard", c.Sealed.DiscardReplaced)
 	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
 	c.mux.HandleFunc("POST /__lem/clear-cookies", c.clearCookies)
 	c.HandleEngine("POST /v1/enrollments", c.Enroll.Start)
@@ -379,7 +386,9 @@ func readCapped(path string, n int64) ([]byte, error) {
 
 // Nothing is derived from the first dot of the Host.
 func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == HealthPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+	// A label host's paths are its app's, these two as any other.
+	label := c.labelHost(r.Host)
+	if !label && r.URL.Path == HealthPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte("ok\n"))
@@ -395,7 +404,7 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.Serve.Manifest(w, r)
 		return
 	}
-	if AdminPath(r.URL.Path) {
+	if !label && AdminPath(r.URL.Path) {
 		// The admin dashboard is served on its own socket only; here its paths are not
 		// found, before the dashboard's fallback could answer them with its page.
 		w.Header().Set("Cache-Control", "no-store")
@@ -418,7 +427,7 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.Serve.Dashboard(w, r)
-	case c.labelHost(r.Host):
+	case label:
 		// No label host has a Lem cookie: none is read there, whatever an edge passes.
 		r.Header.Del("Cookie")
 		if f := c.labelRequest.Load(); f != nil {

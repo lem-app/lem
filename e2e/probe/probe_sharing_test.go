@@ -352,7 +352,7 @@ func (w *shareWorld) acceptConfirm(t *testing.T) {
 	ghost := otherID(t, s.ID)
 	st, code, look := as(t, w.bob).Invitation("lookup", wire.InvitationRequest{Token: tok})
 	if st != http.StatusOK || look.OwnerName != "Alice" || look.OwnerEmail != "alice@lem.test" || look.Role != RoleViewer ||
-		look.Resource != w.t1 || look.MachineAlias == "" || look.Email != "" || look.Addressed {
+		look.Resource != w.t1 || look.MachineAlias != "" || look.Email != "" || look.Addressed {
 		t.Fatalf("bob's lookup: %d %s %+v", st, code, look)
 	}
 	accept(t, w.bob, wire.InvitationRequest{Token: tok})

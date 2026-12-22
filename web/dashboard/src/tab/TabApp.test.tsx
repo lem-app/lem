@@ -12,7 +12,7 @@ import { LOOK_KEY, resetLookStore } from '@/runtime/term-look';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
 import type { ResourceConnection } from '@/runtime/connection';
 import { Interstitial, StopSharing, TabApp } from './TabApp';
-import type { Screen, TabShell } from './shell';
+import { machineName, type Screen, type TabShell } from './shell';
 
 const HTML = '<img src=x onerror="window.pwned=1"><b>bold</b>';
 
@@ -416,6 +416,35 @@ describe('the bar', () => {
     expect(screen.queryByTestId('guest-marker')).toBe(null);
     expect(screen.queryByTestId('tab-owner')).toBe(null);
     expect(screen.getByTestId('tab-machine').textContent).toBe('nas');
+  });
+
+  it.each([
+    ['James', "James's machine"],
+    ['Unnamed account', "the owner's machine"],
+    [undefined, "the owner's machine"],
+  ])("a guest without the machine's name reads whose it is, everywhere (owner %j)", (owner_name, words) => {
+    const m = me({
+      share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1',
+      role: 'app.user',
+      owner_name,
+      machine_alias: undefined,
+    });
+    expect(machineName(m), "the browser tab's title").toBe(words);
+    render(
+      <TabApp
+        shell={liveShell(m, null, null, NO_SHARES, fakeConn({ status: 'open', path: 'relay' }))}
+        workspace="https://app.lem.test/workspace"
+      />,
+    );
+    expect(screen.getByTestId('tab-machine').textContent).toBe(words);
+    press(screen.getByTestId('tab-shared-mark'));
+    expect(screen.getByTestId('tab-shared-machine').textContent).toBe(words);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByTestId('tab-more-machine').textContent).toContain(words);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByTestId('tab-status'));
+    expect(screen.getByRole('dialog', { name: 'Connection' }).textContent).toContain(`grafana on ${words}`);
   });
 
   it('the Workspaces link opens the dashboard in a new tab, with no opener', () => {

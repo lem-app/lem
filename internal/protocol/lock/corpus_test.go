@@ -47,7 +47,7 @@ type corpusFields struct {
 	BrowserKey text            `json:"browser_key"`
 	IssuedAt   uint64          `json:"issued_at"`
 	NotAfter   uint64          `json:"not_after"`
-	Epoch      uint32          `json:"epoch"`
+	Epoch      text            `json:"epoch"`
 	Seq        uint32          `json:"seq"`
 	Locked     bool            `json:"locked"`
 	RPID       string          `json:"rp_id"`
@@ -66,9 +66,9 @@ func (f corpusFields) passkeys() (out []Passkey) {
 func (f corpusFields) statement(t *testing.T, kind string) interface{ Encode() ([]byte, error) } {
 	lockID := [32]byte(f.LockID)
 	if kind == "pass" {
-		return Pass{LockID: lockID, AccountID: f.AccountID, BrowserKey: f.BrowserKey, IssuedAt: f.IssuedAt, NotAfter: f.NotAfter, Epoch: f.Epoch}
+		return Pass{LockID: lockID, AccountID: f.AccountID, BrowserKey: f.BrowserKey, IssuedAt: f.IssuedAt, NotAfter: f.NotAfter, Epoch: [32]byte(f.Epoch)}
 	}
-	trust := Trust{LockID: lockID, AccountID: f.AccountID, Seq: f.Seq, Epoch: f.Epoch, Prev: [32]byte(f.Prev), Locked: f.Locked,
+	trust := Trust{LockID: lockID, AccountID: f.AccountID, Seq: f.Seq, Epoch: [32]byte(f.Epoch), Prev: [32]byte(f.Prev), Locked: f.Locked,
 		RPID: f.RPID, Origins: f.Origins, Passkeys: f.passkeys()}
 	switch kind {
 	case "change-with-pass":
@@ -394,19 +394,30 @@ func TestVouches(t *testing.T) {
 			state, now, f := corpus.state(t, c.State), time.Unix(c.Now, 0), c.Fields
 			m := MachineIdentity{Machine{CPOrigin: f.CPOrigin, MachineID: f.MachineID, KeyVersion: f.KeyVersion}, [32]byte(f.MachineKey)}
 			if c.Do == "endorsement" {
-				wantRefusal(t, VerifyEndorsement(state, c.Blob, m, now), c.Want)
+				signed, err := VerifyEndorsement(state, c.Blob, m, now)
+				wantRefusal(t, err, c.Want)
+				wantPass(t, signed, err, c.Pass)
 				return
 			}
 			signed, err := VerifyTabProof(state, c.Blob, TabProof{Machine: m, ConnectionID: f.ConnectionID, PermitHash: [32]byte(f.PermitHash),
 				Resource: f.Resource, Action: f.Action, HostFingerprint: [32]byte(f.HostFingerprint), BrowserFingerprint: [32]byte(f.BrowserFingerprint)}, c.Sig, now)
 			wantRefusal(t, err, c.Want)
-			if err != nil {
-				return
-			}
-			if got, err := signed.Encode(); err != nil || !bytes.Equal(got, c.Pass) {
-				t.Fatalf("not the pass it stands under: %v", err)
-			}
+			wantPass(t, signed, err, c.Pass)
 		})
+	}
+}
+
+// The pass a vouch stands under when it holds, and none when it does not.
+func wantPass(t *testing.T, signed Signed, refused error, want []byte) {
+	t.Helper()
+	if refused != nil {
+		if signed.Statement != nil {
+			t.Fatal("a refused vouch gave a pass")
+		}
+		return
+	}
+	if got, err := signed.Encode(); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("not the pass it stands under: %v", err)
 	}
 }
 

@@ -283,7 +283,11 @@ while read -r sum where file spliced; do
   hdr=()
   case "$o" in
     d) url="$ORIGIN$p" ;;
-    a | r) url="https://$o$LABEL.$SUFFIX$CPORT$p"; hdr=(-H "Sec-Fetch-Dest: iframe") ;;
+    a | r)
+      [ "$OWN_TAB" = on ] || [ "$where" != a:/__bb/open ] || continue # it hands on to an own tab: refused without them
+      url="https://$o$LABEL.$SUFFIX$CPORT$p"
+      hdr=(-H "Sec-Fetch-Dest: iframe")
+      ;;
     t)
       [ "$OWN_TAB" = on ] || continue # own tabs are off: nothing is served there
       url="https://t$LABEL.$SUFFIX$CPORT$p"

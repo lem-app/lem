@@ -61,6 +61,23 @@ describe('a blank pane', () => {
     expect(workspace.openShared).toHaveBeenCalledWith(active, expect.objectContaining({ label: 'build' }));
   });
 
+  it("without the machine's name, says whose it is, and the pane takes that", async () => {
+    const s = shareN(1, {
+      state: 'active',
+      resource_label: 'build',
+      owner_name: 'James',
+      machine_alias: undefined,
+    });
+    const { workspace } = await renderPane([s]);
+    const open = screen.getByRole('button', { name: /build/ });
+    expect(open.textContent).toContain("James's machine");
+    fireEvent.click(open);
+    expect(workspace.openShared).toHaveBeenCalledWith(
+      s,
+      expect.objectContaining({ machine: "James's machine" }),
+    );
+  });
+
   it('looks as before when nothing is shared, or only ended shares', async () => {
     await renderPane([share({ state: 'ended', ended_at: 1 })]);
     expect(await screen.findByText('own shell')).toBeTruthy();

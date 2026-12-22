@@ -239,6 +239,48 @@ func TestReconnectRefusedChangesNothing(t *testing.T) {
 	}
 }
 
+// A control plane that says "removed" must not get past the lock on an empty answer.
+func TestReconnectSaysThatLockWillBeOff(t *testing.T) {
+	for _, c := range removedCases() {
+		for _, tty := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s_tty=%v", c.name, tty), func(t *testing.T) {
+				m, in, from, want := c.setup(t)
+				recorded(t, m, c.unit)
+				m.Prompt.Tty, m.Locked = tty, true
+				before := m.Snapshot()
+				err := in.Install(ctx, install.InstallOptions{From: from})
+				if !errors.Is(err, install.ErrRevoked) || !maps.Equal(before, m.Snapshot()) || len(m.Enroll.Origins) != 0 {
+					t.Fatalf("no answer connected it again: %v, enrolled to %q", err, m.Enroll.Origins)
+				}
+				if !tty {
+					if asked(m) != 0 {
+						t.Fatalf("asked %q", m.Prompt.Asked)
+					}
+					return
+				}
+				if q := strings.Join(m.Prompt.Asked, ""); !strings.Contains(q, "Lock is on here. It will be off") {
+					t.Fatalf("asked %q", q)
+				}
+				m.Prompt.Answers = []bool{true}
+				if err := in.Install(ctx, install.InstallOptions{From: from}); err != nil {
+					t.Fatalf("%v\n%s", err, m.Lines())
+				}
+				connectedAgain(t, m, want, "after a yes")
+			})
+		}
+	}
+	m := installed(t, "0.1.0")
+	removedBy(t, m)
+	recorded(t, m, "lem-engine.service")
+	m.Prompt.Tty = true
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	if q := strings.Join(m.Prompt.Asked, ""); strings.Contains(q, "Lock is on") {
+		t.Fatalf("with Lock off it asked %q", q)
+	}
+}
+
 // Only the engine's own record is a removal.
 func TestReconnectNotOfferedForAnotherFailure(t *testing.T) {
 	for _, c := range removedCases() {
