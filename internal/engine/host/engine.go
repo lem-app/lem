@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pion/transport/v5"
 	"github.com/pion/webrtc/v4"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
@@ -51,6 +52,7 @@ type hooks struct {
 	beforeCertCheck             func()
 	pingInterval                time.Duration
 	onDial                      func()
+	listAddresses               func() ([]*transport.Interface, error)
 	onNewPeerConnection         func()
 	onGathered                  func(*webrtc.ICECandidate)
 	maxOperations               int
@@ -83,6 +85,8 @@ type Engine struct {
 	gate     *gate.Gate
 	// The answers given, for a browser that asks again.
 	replies *replyLog
+
+	addresses *addressList
 
 	mu         sync.Mutex
 	enr        devstate.Enrollment
@@ -184,8 +188,13 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.hooks.maxOperations > 0 {
 		ops = cfg.hooks.maxOperations
 	}
+	list := listAddresses
+	if cfg.hooks.listAddresses != nil {
+		list = cfg.hooks.listAddresses
+	}
 	return &Engine{
 		cfg:       cfg,
+		addresses: &addressList{list: list, late: addressesLate, logf: cfg.Logger.Printf},
 		replies:   replies,
 		log:       cfg.Logger,
 		verifier:  v,
@@ -201,6 +210,8 @@ func New(cfg Config) (*Engine, error) {
 
 func (a *Engine) Run(ctx context.Context) error {
 	a.opsCtx = ctx
+	// Before the first connection asks, so that it seldom waits and later ones have a list to fall back on.
+	a.addresses.start()
 	final, finalErr := devstate.ControlStopped, ""
 	defer func() {
 		a.closeAll(closeReason{wire: "failed", audit: protocol.ReasonLease})
