@@ -796,6 +796,8 @@ test.describe('the passkeys', () => {
       timeout: 60_000,
     });
     await expect(own.locator('[data-testid="tab-status"][data-status="open"]')).toHaveCount(0);
+    // Its terminal is in the other tab, so nothing in this one is connected and could tell it.
+    await other.page.reload();
     await expect(other.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
     await signIn(other.page);
     await openFromMachine(other.page, t);
