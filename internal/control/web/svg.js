@@ -50,7 +50,7 @@ const FUNCTIONS = words('url rgb rgba hsl hsla color matrix translate translatex
 const LINKS = words('fill stroke clip-path mask');
 // Quotes and brackets that end where they seem to, and no escapes, comments or blocks: a value that
 // reads the same here and in the browser.
-const VALUE = /^(?!.*\/\*)(?:[^"'()\\{}@;\n]|"[^"'()\\{}@;\n]*"|'[^"'()\\{}@;\n]*'|\((?:[^"'()\\{}@;\n]|"[^"'()\\{}@;\n]*"|'[^"'()\\{}@;\n]*')*\))*$/;
+const VALUE = /^(?![\s\S]*\/\*)(?:[^"'()\\{}@;\n]|"[^"'()\\{}@;\n]*"|'[^"'()\\{}@;\n]*'|\((?:[^"'()\\{}@;\n]|"[^"'()\\{}@;\n]*"|'[^"'()\\{}@;\n]*')*\))*$/;
 const NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
 
 const refuse = (why) => { throw new Error(why); };
@@ -65,6 +65,7 @@ class Extra {
     dash = Infinity;
     spaced = false;
     sized = false;
+    stroked = false;
 
     add(name, value) {
         if (value.length > 2000 || !VALUE.test(value)) refuse(name);
@@ -79,10 +80,12 @@ class Extra {
         }
         // One of the element's own, and not what an element around it has.
         if (/^(?:clip-path|mask)$/.test(name) && !/^(?:none|url\([^)]*\))$/i.test(value)) refuse(name);
-        if (name === 'mask' && value !== 'none') this.layers += 1;
+        // As large as what it is on, which can be far larger than the picture.
+        if (name === 'mask' && value !== 'none') this.layers += 5;
         if (name === 'opacity' && !/^(?:1(?:\.0*)?|100%)$/.test(value)) this.layers += 1;
         if (/^(?:letter|word)-spacing$/.test(name) && !/^(?:0(?:px)?|normal)$/.test(value)) this.spaced = true;
         this.sized ||= SIZE.has(name);
+        this.stroked ||= name === 'stroke' && value !== 'none';
         if (name === 'stroke-dasharray' && value !== 'none') {
             if (/[^\d\s.,px]/.test(value)) refuse(name);
             const dashes = value.match(NUMBER) ?? [];
@@ -153,7 +156,8 @@ function judged(text) {
     const extras = new Map();
     const sheet = [];
     // Whether glyphs may lie on one another, where each is as much to paint as an element. Set one
-    // after the other they cover the picture once, however large they are.
+    // after the other they cover the picture once, however large they are. A stroke can be wider than
+    // the picture round each of them, and text has it from any element around it.
     let piled = false;
 
     let copied = 0;
@@ -198,7 +202,7 @@ function judged(text) {
     copy(file, doc.documentElement, 0);
     if (sheet.length > LIMIT.selectors) refuse('selectors');
     for (const [selector, extra] of sheet) for (const el of doc.querySelectorAll(selector)) extras.get(el).push(extra);
-    piled ||= [...extras.values()].some((of) => of.some((extra) => extra.spaced));
+    piled ||= [...extras].some(([el, of]) => of.some((extra) => extra.spaced || (extra.stroked && !SHAPES.has(el.localName))));
 
     let cost = 0;
     // paint: what the gradients of the elements around it cost, which it is painted with too.
@@ -233,6 +237,8 @@ function judged(text) {
 // About the most a line round a shape can be long: its numbers, each there and back.
 function reach(el) {
     if (!SHAPES.has(el.localName)) refuse('dashes for more than one shape');
+    // A T turns the curve before it round, so it can be long where its own numbers are 0.
+    if (/t/i.test(el.getAttribute('d') ?? '')) refuse('dashes on a T');
     let sum = 0;
     for (const { name, value } of el.attributes) {
         if (!LENGTHS.has(name)) continue;

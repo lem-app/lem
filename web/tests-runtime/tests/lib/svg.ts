@@ -136,4 +136,7 @@ export const ATTACKS: Record<string, string> = {
   'hundreds of thousands of attributes': wrap(`<g ${each(180000, (i) => `a${i}="" `)}/>`),
   'one endless path': wrap(`<path d="M0 0${each(45000, (i) => `L${(i * 7919) % 800} ${(i * 104729) % 600}`)}"/>`),
   'a filter that repeats': wrap(`<filter id="f">${'<feTurbulence baseFrequency=".9" numOctaves="200"/><feGaussianBlur stdDeviation="90"/>'.repeat(300)}</filter><rect width="800" height="600" filter="url(#f)"/>`),
+  'letters with a stroke wider than the picture': wrap(`<text y="300" font-size="1" stroke="#000" stroke-width="900">${'l'.repeat(2000)}</text>`.repeat(20)),
+  'dashes on a curve its numbers do not show': wrap(`<path d="M0 0Q900 300 0 0t${'0 0 '.repeat(1100)}" fill="none" stroke="#000" stroke-dasharray="1"/>`.repeat(6)),
+  'a mask far larger than the picture': wrap(`<mask id="m" x="-9999" y="-9999" width="30000" height="30000" maskUnits="userSpaceOnUse"><rect x="-9999" y="-9999" width="30000" height="30000" fill="#fff"/></mask>${'<rect x="-9999" y="-9999" width="30000" height="30000" mask="url(#m)"/>'.repeat(35)}`),
 };
