@@ -7,6 +7,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -433,13 +434,14 @@ func TestLockEndsSessions(t *testing.T) {
 	km := r.secret()
 	r.change(r.passkey, locktest.Remove(1))
 	r.closedFor(theirs, "pass_required")
-	r.closedFor(mine, "browser_behind")
+	r.closedFor(mine, "pass_required")
 	if r.secret() == km {
 		t.Error("a removed passkey's browser still has the operation secret")
 	}
 
+	r.lock.Grant(r.passkey, r.browser, r.now(), time.Hour)
 	mine, km = r.enter(r.browser), r.secret()
-	r.change(r.passkey, locktest.RaiseEpoch)
+	r.change(r.passkey, locktest.NewEpoch)
 	r.closedFor(mine, "pass_required")
 	if r.secret() == km {
 		t.Error("the operation secret outlived its epoch")
@@ -511,7 +513,7 @@ func TestLockReport(t *testing.T) {
 		t.Fatalf("%+v", rep)
 	}
 	fork := *r.lock
-	other := fork.Change(r.passkey, locktest.RaiseEpoch)
+	other := fork.Change(r.passkey, locktest.NewEpoch)
 	r.change(r.passkey, locktest.Add(locktest.NewPasskey()))
 	take := locktest.Take(fork.Head(), other)
 	if rep := r.ask(2, &take); rep.Refused != "fork" || rep.Seq != 2 {
@@ -565,6 +567,10 @@ func TestLockHalfWrittenIsLogged(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.refused("once it is not", browserOpts{lock: knows}, "pass_required")
+	r.change(r.passkey, locktest.NewEpoch)
+	if e := r.lock.State.Trust().Epoch; !strings.Contains(logs.String(), "epoch "+hex.EncodeToString(e[:8])+",") {
+		t.Errorf("a new epoch is not in the log by its first bytes: %x", e)
+	}
 }
 
 // The person at the machine, while the engine runs.
@@ -721,6 +727,7 @@ func TestProvenShares(t *testing.T) {
 	if rep := r.ask(1, nil); !slices.Equal(rep.SharesEnded, []string{shareID}) {
 		t.Errorf("after a removal: %+v", rep)
 	}
+	r.lock.Grant(r.passkey, r.browser, r.now(), time.Hour)
 	prove("key-2")
 	r.establish(guest)
 	r.restart()
@@ -783,7 +790,7 @@ func TestLockedMachineTakesATab(t *testing.T) {
 	}
 	tab := r.establish(browserOpts{res: trmA, lock: shows(r.lock.Delegate(r.browser, id, trmA, string(protocol.ActTerminalAttach)))})
 	r.refused("a tab of another terminal", browserOpts{lock: shows(r.lock.Delegate(r.browser, id, trmB, string(protocol.ActTerminalAttach)))}, "pass_required")
-	r.change(r.passkey, locktest.RaiseEpoch)
+	r.change(r.passkey, locktest.NewEpoch)
 	r.closedFor(tab, "pass_required")
 }
 

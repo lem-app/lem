@@ -103,6 +103,9 @@ func TestJoining(t *testing.T) {
 	}
 
 	r.take(l, "", l.Changes[1])
+	_, err := r.enter(r.browser)
+	r.want(err, PassRequired, "a pass from before the removal")
+	l.Grant(r.passkey, r.browser, r.now, time.Hour)
 	r.mustEnter(r.browser)
 	if _, err := r.enter(stolen); err == nil {
 		t.Error("a removed passkey's browser came in")
@@ -206,7 +209,7 @@ func TestSharesBelongToTheLockAndItsEpoch(t *testing.T) {
 	if err := r.g.Holds(a); err != nil || r.guest() != nil {
 		t.Errorf("a passkey added ended a share: %v", err)
 	}
-	for i, bend := range []func(*lock.Trust){locktest.Remove(1), locktest.RaiseEpoch} {
+	for i, bend := range []func(*lock.Trust){locktest.Remove(1), locktest.NewEpoch} {
 		r.lock.Change(r.passkey, bend)
 		r.take(r.lock, "", r.lock.Changes[i+1])
 		ended("after a removal or a new epoch", a)
@@ -219,6 +222,7 @@ func TestSharesBelongToTheLockAndItsEpoch(t *testing.T) {
 
 	// Another key under the ID of a passkey is a removal of that passkey.
 	r.lock.Change(r.passkey, func(p *lock.Trust) {
+		locktest.NewEpoch(p)
 		id := p.Passkeys[1].CredentialID
 		p.Passkeys[1] = locktest.NewPasskey().Entry()
 		p.Passkeys[1].CredentialID = id
@@ -318,7 +322,7 @@ func TestEndorsement(t *testing.T) {
 	put(first, "", "one after it")
 
 	// Changes that come with a bad one count all the same.
-	c := r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	c := r.lock.Change(r.passkey, locktest.NewEpoch)
 	take := locktest.Take(r.lock.Head(), c)
 	take.Endorsement = protocol.EncodeBase64URL(first)
 	if got := r.g.Take(take); got != refusedEndorsement || r.g.built.head() != r.lock.Head() {
@@ -339,14 +343,7 @@ func TestTheReportsLastPart(t *testing.T) {
 		t.Errorf("one part is enough: %+v", rep)
 	}
 	for !r.report(0).More {
-		l := r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
-		r.take(r.lock, "", l)
-		l = r.lock.Change(r.passkey, func(p *lock.Trust) { p.Passkeys = p.Passkeys[:len(p.Passkeys)-1] })
-		r.take(r.lock, "", l)
-		take.Head, take.Endorsement = locktest.Take(r.lock.Head()).Head, protocol.EncodeBase64URL(r.lock.Endorse(r.browser, identity()))
-		if got := r.g.Take(take); got != "" {
-			t.Fatal(got)
-		}
+		r.take(r.lock, "", r.lock.Change(r.passkey, func(*lock.Trust) {}))
 	}
 	rep := r.report(0, share)
 	if rep.Endorsement != "" || rep.SharesEnded != nil {

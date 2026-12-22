@@ -142,7 +142,14 @@ describe('a lock as a machine sees it (protocol/lock-corpus-v1.json)', () => {
   });
 
   it.each(corpus.runs.map((c) => [c.id, c] as const))('%s', async (_, c) => {
-    const from = await heldAs(c.state);
+    const state = await stateOf(c.state);
+    const from: Chain = {
+      first: new Uint8Array(),
+      genesis: new Uint8Array(),
+      changes: [],
+      state,
+      heads: [await head(state)],
+    };
     let end: Chain | undefined;
     const why = await refusal(async () => (end = await extend(from, c.changes.map(bytes))));
     // A browser is given no head to reach: it works out its own, and compares.
@@ -242,6 +249,12 @@ describe('histories', () => {
     const s = await decodeState(stored);
     stored.fill(0);
     expect(b64(encodeState(s))).toBe(corpus.states.base);
+    const c = named(corpus.vouches, 'endorsement-valid');
+    const shown = bytes(c.pass);
+    const pass = await verifyPass(s, shown, c.now);
+    const key = b64(pass.browserKey);
+    shown.fill(0);
+    expect(b64(pass.browserKey)).toBe(key);
   });
 
   it('takes a clock that is no number for one that refuses', async () => {
@@ -279,17 +292,6 @@ const connection = (c: VouchCase) => ({
   browserFingerprint: bytes(c.fields.browser_fingerprint ?? ''),
 });
 
-const heldAs = async (name: string): Promise<Chain> => {
-  const s = await stateOf(name);
-  return {
-    first: new Uint8Array(),
-    genesis: new Uint8Array(),
-    changes: [],
-    state: s,
-    heads: [await head(s)],
-  };
-};
-
 describe('vouching', () => {
   const endorsements = corpus.vouches.filter((c) => c.do === 'endorsement');
   const tabs = corpus.vouches.filter((c) => c.do === 'tab');
@@ -297,7 +299,7 @@ describe('vouching', () => {
   const tab = named(tabs, 'tab-valid');
 
   it.each(endorsements.map((c) => [c.id, c] as const))('%s', async (_, c) => {
-    const s = await heldAs(c.state);
+    const s = await stateOf(c.state);
     const [m, pass] = [delegation(c), bytes(c.pass)];
     if (c.want !== 'binding') expect(b64(await endorsementMessage(m, pass))).toBe(c.vouch);
     expect(await refusal(() => verifyEndorsement(s, bytes(c.blob), m, c.now))).toBe(c.want);
@@ -314,7 +316,7 @@ describe('vouching', () => {
   });
 
   it('refuses an endorsement for another account, one too long, and a tab key of another form', async () => {
-    const s = await heldAs('base');
+    const s = await stateOf('base');
     const m = delegation(good);
     const other = { ...m, accountId: 'u_other' };
     expect(await refusal(() => verifyEndorsement(s, bytes(good.blob), other, good.now))).toBe('not-endorsed');
@@ -342,7 +344,7 @@ describe('vouching', () => {
   });
 
   it('knows a machine by its pin, or by an endorsement of a newer key', async () => {
-    const s = await heldAs('base');
+    const s = await stateOf('base');
     const m = delegation(good);
     const blob = bytes(good.blob);
     const check = (pin: { machineKey: Uint8Array; keyVersion: number } | null, e: Uint8Array | null) =>

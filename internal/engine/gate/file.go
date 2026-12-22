@@ -147,8 +147,6 @@ type built struct {
 	state lock.State
 	// Of every state so far, by sequence number less one.
 	heads [][32]byte
-	// The challenge of every statement in it.
-	signed map[[32]byte]struct{}
 }
 
 func (b built) head() [32]byte { return b.heads[len(b.heads)-1] }
@@ -172,7 +170,7 @@ func (c *chain) build() (built, error) {
 	if err != nil {
 		return built{}, err
 	}
-	out := built{signed: map[[32]byte]struct{}{lock.Challenge(first.Statement): {}}}
+	var out built
 	run := make([]lock.Signed, 0, len(c.Changes))
 	for _, s := range c.Changes {
 		signed, err := signedOf(s)
@@ -184,25 +182,10 @@ func (c *chain) build() (built, error) {
 			return built{}, err
 		}
 		run, out.heads = append(run, signed), append(out.heads, t.Prev)
-		out.signed[lock.Challenge(signed.Statement)] = struct{}{}
 	}
 	out.heads = append(out.heads, head)
 	out.state, err = lock.Start(id, first, genesis, run, head)
 	return out, err
-}
-
-// taken refuses a pass that was signed together with a state this machine never took. One touch signs
-// both, so whoever keeps the Change back could wait until another browser has raised the epoch to
-// the same number, and the pass would be good without anybody having seen it: a stolen laptop's,
-// say, that was cut off by that very raise.
-func (b built) taken(s lock.Signed) error {
-	if _, err := lock.DecodePass(s.Statement); err == nil {
-		return nil
-	}
-	if _, ok := b.signed[lock.Challenge(s.Statement)]; !ok {
-		return refuse(PassRequired, "the pass came with a Change that is not in this machine's chain")
-	}
-	return nil
 }
 
 func changed(s lock.Signed) (lock.Trust, error) {

@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/hex"
 	"errors"
 	"io"
 	"time"
@@ -56,8 +57,8 @@ func runLockStatus(stdout, stderr io.Writer) int {
 		if st.On {
 			on = "on"
 		}
-		sayTo(stdout, "lock: %s\n  lock:           %s\n  state:          %s (number %d, epoch %d)\n", on,
-			lock.ShortHash(st.Trust.LockID), lock.ShortHash(st.Head), st.Trust.Seq, st.Trust.Epoch)
+		sayTo(stdout, "lock: %s\n  lock:           %s\n  state:          %s (number %d, epoch %s)\n", on,
+			lock.ShortHash(st.Trust.LockID), lock.ShortHash(st.Head), st.Trust.Seq, hex.EncodeToString(st.Trust.Epoch[:8]))
 		sayTo(stdout, "  turned on:      %s by this machine's clock, with passkey %s\n", st.Since.Format("2006-01-02 15:04 MST"), st.By)
 		for _, p := range st.Trust.Passkeys {
 			sayTo(stdout, "  passkey:        %s\n", passkeyLine(p))

@@ -297,9 +297,6 @@ func (g *Gate) admit(sealed string, verify func(shown, time.Time) error) (Admiss
 	if err := g.atHead(s.head); err != nil {
 		return Admission{}, err
 	}
-	if err := g.built.taken(s.pass); err != nil {
-		return Admission{}, err
-	}
 	if err := refusalOf(verify(s, g.cfg.Now())); err != nil {
 		return Admission{}, err
 	}

@@ -107,9 +107,6 @@ func (g *Gate) admitTab(s shown, p lock.ConnectionProof) (Admission, error) {
 	if err != nil {
 		return Admission{}, refusalOf(err)
 	}
-	if err := g.built.taken(pass); err != nil {
-		return Admission{}, err
-	}
 	return Admission{pass: &pass, epoch: g.epoch}, nil
 }
 

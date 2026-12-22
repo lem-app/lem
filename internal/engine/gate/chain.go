@@ -5,7 +5,6 @@ package gate
 
 import (
 	"bytes"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -201,7 +200,7 @@ func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
 	if len(run) == 0 {
 		return nil
 	}
-	was := g.built.state.Trust()
+	was := g.built.state.Trust().Epoch
 	after, err := g.built.state.ApplyRun(run, head)
 	if err != nil {
 		return err
@@ -213,7 +212,7 @@ func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
 	if !after.Locked() {
 		c.end(next.LockID)
 		c.SecretEpoch = g.epoch + 1
-	} else if tookAway(was, after.Trust()) {
+	} else if after.Trust().Epoch != was {
 		c.SecretEpoch, c.Endorsement = g.epoch+1, ""
 		c.endShares()
 	}
@@ -248,13 +247,11 @@ func (g *Gate) endorse(e string, refused *string) error {
 // endorsedUntil is when the pass above an endorsement ends, or 0 if it does not hold now.
 func (g *Gate) endorsedUntil(e string) uint64 {
 	b, err := protocol.DecodeBase64URL(e)
-	if err != nil || lock.VerifyEndorsement(g.built.state, b, g.identity(), g.cfg.Now()) != nil {
+	if err != nil {
 		return 0
 	}
-	// It verified, so it is this tag, and then the pass after its length.
-	b = b[len(lock.DomainEndorsed)+1:]
-	signed, err := lock.DecodeSigned(b[2 : 2+int(binary.BigEndian.Uint16(b))])
-	if err != nil || g.built.taken(signed) != nil {
+	signed, err := lock.VerifyEndorsement(g.built.state, b, g.identity(), g.cfg.Now())
+	if err != nil {
 		return 0
 	}
 	pass, err := g.built.state.VerifyPass(signed, g.cfg.Now())
@@ -309,24 +306,6 @@ func (g *Gate) ShareGood(id string) bool {
 	defer g.mu.Unlock()
 	g.sync()
 	return g.shut() == nil && g.shareGood(id)
-}
-
-// Whether anybody who was in may now be out: an epoch raised, or a passkey no longer in the set as
-// it was.
-func tookAway(was, is lock.Trust) bool {
-	if is.Epoch != was.Epoch {
-		return true
-	}
-	for _, p := range was.Passkeys {
-		if !slices.ContainsFunc(is.Passkeys, func(q lock.Passkey) bool { return samePasskey(p, q) }) {
-			return true
-		}
-	}
-	return false
-}
-
-func samePasskey(p, q lock.Passkey) bool {
-	return string(p.CredentialID) == string(q.CredentialID) && p.Algorithm == q.Algorithm && string(p.PublicKey) == string(q.PublicKey)
 }
 
 // What fits a lock.result with its seal, in base64url twice.

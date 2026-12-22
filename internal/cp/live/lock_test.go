@@ -186,8 +186,7 @@ func TestALockedMachineLeavesTheShareAccepted(t *testing.T) {
 	it := item(sv)
 	it.Grantee = wire.ShareGrantee{Kind: "user", Sub: w.bobID}
 	it.NotAfter = time.Now().Add(time.Hour).UnixMilli()
-	w.snap(it)
-	if g, _ := revocations(w.ctl, 500*time.Millisecond); len(g) != 0 {
+	if g := w.snap(it); len(g) != 0 {
 		t.Fatalf("a share just proven was revoked: %v", g)
 	}
 	if r := confirm(func(req *wire.OperationRequestMsg) *wire.OperationResult { return succeeded(grantDoc(t, req)) }); r.Status != http.StatusOK {

@@ -262,18 +262,23 @@ func TestAProofIsForOneThing(t *testing.T) {
 	r.want(err, PassRequired, "a connection on an operation's proof")
 }
 
-// One touch raises the epoch and signs the pass that goes on after it. The control plane drops that
-// Change; the laptop it was signed on is stolen, and the owner raises the epoch from elsewhere.
+// One touch takes a new epoch and signs the pass that goes on after it. The control plane drops that
+// Change; the laptop it was signed on is stolen, and the owner takes a new epoch from elsewhere.
 func TestAPassWithAChangeNobodyTook(t *testing.T) {
 	r := newRig(t)
 	r.turnOn()
 	stolen, mine := locktest.NewBrowser(), locktest.NewBrowser()
-	r.lock.NextWithPass(r.passkey, stolen, r.now, time.Hour, locktest.RaiseEpoch)
-	raise := r.lock.NextWithPass(r.passkey, mine, r.now, time.Hour, locktest.RaiseEpoch)
+	dropped := *r.lock
+	dropped.Adopt(dropped.NextWithPass(r.passkey, stolen, r.now, time.Hour, locktest.NewEpoch))
+	later := locktest.NewBrowser()
+	dropped.Grant(r.passkey, later, r.now, time.Hour)
+	raise := r.lock.NextWithPass(r.passkey, mine, r.now, time.Hour, locktest.NewEpoch)
 	r.lock.Adopt(raise)
 	r.take(r.lock, "", raise)
 	_, err := r.enter(stolen)
 	r.want(err, PassRequired, "a pass from a Change that was dropped")
+	_, err = r.enter(later)
+	r.want(err, PassRequired, "a pass of its own, signed after that Change")
 	o := r.opened("k")
 	r.want(r.g.Operation(o, r.operation(stolen, o)), PassRequired, "an operation on it")
 	p := conn()
@@ -307,7 +312,7 @@ func TestCodes(t *testing.T) {
 	_, err = r.g.Connection(conn(), "", r.seal(r.lock.Connection(r.browser, p)))
 	r.want(err, BrowserBehind, "a browser that holds an earlier state")
 
-	r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	r.lock.Change(r.passkey, locktest.NewEpoch)
 	r.take(r.lock, "", r.lock.Changes[1])
 	_, err = r.g.Connection(conn(), "", before)
 	r.want(err, AskAgain, "a proof sealed to the key of the secret before")
@@ -355,17 +360,18 @@ func TestSessionsEnd(t *testing.T) {
 	r.lock.Change(r.passkey, locktest.Remove(1))
 	r.take(r.lock, "", r.lock.Changes[1])
 	r.want(r.g.Holds(theirs), PassRequired, "a session of a removed passkey")
-	r.want(r.g.Holds(mine), BrowserBehind, "any session over a removal")
+	r.want(r.g.Holds(mine), PassRequired, "any session over a removal")
 	if r.g.epoch != epoch+1 || r.secrets[len(r.secrets)-1] != epoch+1 {
 		t.Errorf("a removal kept the operation secret: epoch %d", r.g.epoch)
 	}
+	r.lock.Grant(r.passkey, r.browser, r.now, time.Hour)
 	mine = r.mustEnter(r.browser)
 
-	r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	r.lock.Change(r.passkey, locktest.NewEpoch)
 	r.take(r.lock, "", r.lock.Changes[2])
 	r.want(r.g.Holds(mine), PassRequired, "a session of an older epoch")
 	if r.g.epoch != epoch+2 {
-		t.Errorf("an epoch raised kept the operation secret: epoch %d", r.g.epoch)
+		t.Errorf("a new epoch kept the operation secret: epoch %d", r.g.epoch)
 	}
 }
 
@@ -494,6 +500,7 @@ func TestACrashAfterTheWrite(t *testing.T) {
 	if r.g.secret == old || r.g.built.state.Trust().Seq != 2 {
 		t.Fatal("a removal written before a crash was not carried out after it")
 	}
+	r.lock.Grant(r.passkey, r.browser, r.now, time.Hour)
 	r.mustEnter(r.browser)
 
 	kept, err := r.dir.ReadFile(devstate.SecretFile, 256)
@@ -524,7 +531,7 @@ func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	raise := r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	raise := r.lock.Change(r.passkey, locktest.NewEpoch)
 	r.g.beforeTurn = unlock
 	r.take(r.lock, refusedBad, raise)
 	if !r.g.Off() {
@@ -581,7 +588,7 @@ func TestAWriteThatFailsForAWhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	was := *r.lock
-	raise := r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	raise := r.lock.Change(r.passkey, locktest.NewEpoch)
 	r.take(r.lock, string(Unwritable), raise)
 	r.mustEnterAt(was)
 	if err := os.Remove(full); err != nil {
@@ -771,7 +778,7 @@ func TestTakingChanges(t *testing.T) {
 	r := newRig(t)
 	r.turnOn()
 	fork := *r.lock
-	other := fork.Change(r.passkey, locktest.RaiseEpoch)
+	other := fork.Change(r.passkey, locktest.NewEpoch)
 	one := r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
 	at1 := *r.lock
 	two := r.lock.Change(r.passkey, locktest.Remove(1))
@@ -884,7 +891,7 @@ func TestReport(t *testing.T) {
 	}
 	r.turnOn()
 	for range 100 {
-		r.lock.Change(r.passkey, locktest.RaiseEpoch)
+		r.lock.Change(r.passkey, locktest.NewEpoch)
 	}
 	for i := 0; i < 100; i += 20 {
 		at := *r.lock

@@ -4,6 +4,7 @@
 package host
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"time"
@@ -270,7 +271,7 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 			refused = a.gate.Take(t)
 			a.recheckAll()
 			if st := a.gate.Status(); refused == "" && st.Trust != nil {
-				a.logf("lock: state %d, epoch %d, on %t, %d passkeys", st.Trust.Seq, st.Trust.Epoch, st.On, len(st.Trust.Passkeys))
+				a.logf("lock: state %d, epoch %s, on %t, %d passkeys", st.Trust.Seq, hex.EncodeToString(st.Trust.Epoch[:8]), st.On, len(st.Trust.Passkeys))
 			}
 		}
 		a.logf("lock request %s: changes taken: %t %s", m.ID, refused == "", refused)

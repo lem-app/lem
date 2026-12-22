@@ -100,7 +100,7 @@ type Lock struct {
 
 func (l *Lock) Head() [32]byte { return must(l.State.Head()) }
 
-func (l *Lock) pass(b *Browser, epoch uint32, from, to time.Time) lock.Pass {
+func (l *Lock) pass(b *Browser, epoch [32]byte, from, to time.Time) lock.Pass {
 	return lock.Pass{LockID: l.ID, AccountID: l.Account, BrowserKey: must(b.key.PublicKey.Bytes()), IssuedAt: uint64(from.Unix()),
 		NotAfter: uint64(to.Unix()), Epoch: epoch}
 }
@@ -114,12 +114,12 @@ func New(account string, p *Passkey, b *Browser, now time.Time, life time.Durati
 	for _, o := range others {
 		set = append(set, o.Entry())
 	}
-	f := lock.First{LockID: l.ID, AccountID: account, RPID: RPID, Origins: []string{Origin}, Passkeys: set, Pass: l.pass(b, 1, now, now.Add(life))}
+	f := lock.First{LockID: l.ID, AccountID: account, RPID: RPID, Origins: []string{Origin}, Passkeys: set, Pass: l.pass(b, l.ID, now, now.Add(life))}
 	l.First = p.Sign(must(f.Encode()))
 	ch := lock.Challenge(l.First.Statement)
 	l.Genesis = append(pub, (&Browser{key: gk}).sign(append(append([]byte(lock.DomainGenesis), 0), ch[:]...))...)
 	b.Pass = l.First
-	t := lock.Trust{LockID: l.ID, AccountID: account, Seq: 1, Epoch: 1, Locked: true, RPID: RPID, Origins: []string{Origin}, Passkeys: set}
+	t := lock.Trust{LockID: l.ID, AccountID: account, Seq: 1, Epoch: l.ID, Locked: true, RPID: RPID, Origins: []string{Origin}, Passkeys: set}
 	// A State's encoding is a Change's under another tag.
 	enc := must(lock.Change{Trust: t}.Encode())
 	raw := append(append([]byte(lock.DomainState), 0), enc[len(lock.DomainChange)+1:]...)
@@ -163,13 +163,18 @@ func (l *Lock) Change(p *Passkey, bend func(*lock.Trust)) lock.Signed {
 	return s
 }
 
-func RaiseEpoch(t *lock.Trust) { t.Epoch++ }
-func TurnOff(t *lock.Trust)    { t.Locked = false }
+func NewEpoch(t *lock.Trust) { _, _ = rand.Read(t.Epoch[:]) }
+func TurnOff(t *lock.Trust)  { t.Locked = false }
 func Add(p *Passkey) func(*lock.Trust) {
 	return func(t *lock.Trust) { t.Passkeys = append(t.Passkeys, p.Entry()) }
 }
+
+// Remove takes the new epoch that a removal must have.
 func Remove(i int) func(*lock.Trust) {
-	return func(t *lock.Trust) { t.Passkeys = append(t.Passkeys[:i:i], t.Passkeys[i+1:]...) }
+	return func(t *lock.Trust) {
+		NewEpoch(t)
+		t.Passkeys = append(t.Passkeys[:i:i], t.Passkeys[i+1:]...)
+	}
 }
 
 func Text(s lock.Signed) string { return protocol.EncodeBase64URL(must(s.Encode())) }

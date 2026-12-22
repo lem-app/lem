@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -107,6 +108,8 @@ func TestLockStatus(t *testing.T) {
 	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on\n") || strings.Count(out, "passkey: ") != 1 ||
 		!strings.Contains(out, "turned on:      "+st.Since.Format("2006-01-02 15:04 MST")+" by this machine's clock, with passkey "+st.By+"\n") || !strings.Contains(out, "lem unlock") {
 		t.Errorf("on: exit %d\n%s", code, out)
+	} else if want := "(number 1, epoch " + hex.EncodeToString(st.Trust.Epoch[:8]) + ")\n"; !strings.Contains(out, want) {
+		t.Errorf("not %q in\n%s", want, out)
 	}
 	d = lockHome(t, false)
 	if err := gate.Join(d, [32]byte{1}, [32]byte{2}); err != nil {
