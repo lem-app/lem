@@ -402,7 +402,14 @@ func TestLockEndsSessions(t *testing.T) {
 	parallel(t)
 	r := newLockRig(t, harnessOpts{})
 	r.turnOn()
+	// Nothing but time: no Change has been taken that would look at every session.
 	second := locktest.NewBrowser()
+	r.lock.Grant(r.other, second, r.now(), 10*time.Minute)
+	alone := r.enter(second)
+	r.ahead.Store(int64(10 * time.Minute))
+	r.clock.Advance(time.Minute)
+	r.closedFor(alone, "pass_ended")
+	r.ahead.Store(0)
 	r.lock.Grant(r.other, second, r.now(), 10*time.Minute)
 	mine, theirs := r.enter(r.browser), r.enter(second)
 
@@ -528,10 +535,16 @@ func TestLockBelowItsVersion(t *testing.T) {
 	parallel(t)
 	r := newLockRig(t, harnessOpts{})
 	r.turnOn()
+	in := r.enter(r.browser)
 	r.cp.mu.Lock()
 	r.cp.helloAckProto = wire.VersionSealed
 	r.cp.mu.Unlock()
-	r.restart()
+	r.session().close(4000)
+	r.nextSession()
+	// Let in before, and ended since: the older control plane is told, without the code.
+	r.ahead.Store(int64(2 * time.Hour))
+	r.clock.Advance(time.Minute)
+	r.closedFor(in, "")
 	r.refused("a permit alone", browserOpts{}, "")
 }
 

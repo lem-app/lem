@@ -138,6 +138,21 @@ func (l *Lock) Next(p *Passkey, bend func(*lock.Trust)) lock.Signed {
 	return p.Sign(must(lock.Change{Trust: t}.Encode()))
 }
 
+// NextWithPass is the same with a pass for b in it, from one touch, and b holds it.
+func (l *Lock) NextWithPass(p *Passkey, b *Browser, now time.Time, life time.Duration, bend func(*lock.Trust)) lock.Signed {
+	t := l.State.Trust()
+	t.Seq, t.Prev = t.Seq+1, l.Head()
+	bend(&t)
+	b.Pass = p.Sign(must(lock.ChangeWithPass{Change: lock.Change{Trust: t}, Pass: l.pass(b, t.Epoch, now, now.Add(life))}.Encode()))
+	return b.Pass
+}
+
+// Adopt takes a Change somebody signed.
+func (l *Lock) Adopt(s lock.Signed) {
+	l.State = must(l.State.Apply(s))
+	l.Changes = append(l.Changes, s)
+}
+
 func (l *Lock) Change(p *Passkey, bend func(*lock.Trust)) lock.Signed {
 	s := l.Next(p, bend)
 	l.State = must(l.State.Apply(s))
