@@ -473,6 +473,19 @@ export async function go(page: Page, path: string): Promise<void> {
   }, path);
 }
 
+/** The ways text holds name: as it is, escaped as JSON may, or in base64 wherever in the bytes it starts. */
+export function spelled(text: string, name: string): string[] {
+  const escaped = name.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const forms = new Set([name, escaped]);
+  for (let before = 0; before < 3; before++) {
+    const bytes = Buffer.concat([Buffer.alloc(before), Buffer.from(name)]);
+    // Only the characters that these bytes alone decide.
+    const b64 = bytes.toString('base64url').slice(Math.ceil((before * 4) / 3), Math.floor((bytes.length * 4) / 3));
+    forms.add(b64).add(b64.replaceAll('-', '+').replaceAll('_', '/'));
+  }
+  return [...forms].filter((f) => text.includes(f));
+}
+
 export interface Res {
   machine: string;
   id: string;
