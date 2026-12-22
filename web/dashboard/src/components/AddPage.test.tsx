@@ -12,7 +12,7 @@ import { fakeLock, type FakeLock } from '@/test-lock';
 import { at, known } from '@/test-lock-screens';
 import { fromHex, must, sealedVectors } from '@/test-machine';
 import { fakeWorkspace, machine, renderSignedIn } from '@/test-utils';
-import { NEW_TEXT } from '@/components/dialogs/AddMachineDialog';
+import { ASK_AGAIN_MS, NEW_TEXT, NewLocked, SLOW_MS } from '@/components/dialogs/AddMachineDialog';
 import { AddPage, ADD_TEXT } from './AddPage';
 
 const L = sealedVectors.link;
@@ -107,6 +107,27 @@ describe('AddPage', () => {
     expect(screen.queryByText('Locked')).toBeNull();
     act(() => lock.show(known({ [NEW]: at('locked') })));
     expect(screen.getByText('Locked')).toBeTruthy();
+  });
+
+  it('under Lock: a machine that is slow to start is asked again until it answers, then no more', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      const lock = fakeLock({ state: 'open' });
+      const asks = () => lock.calls.filter((c) => c.what === 'taken').length;
+      renderSignedIn(<NewLocked machineId={NEW} />, {
+        api: { machines: async () => ({ machines: [] }) },
+        lem: { lock },
+      });
+      expect(asks()).toBe(1);
+      await act(async () => void vi.advanceTimersByTime(ASK_AGAIN_MS));
+      expect(asks()).toBe(2);
+      act(() => lock.show(known({ [NEW]: at('locked') })));
+      await act(async () => void vi.advanceTimersByTime(SLOW_MS));
+      expect(asks()).toBe(2);
+      expect(screen.getByRole('status').textContent).toBe('Locked');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('under Lock, not unlocked: asks for the passkey before it adds, and goes on by itself', async () => {

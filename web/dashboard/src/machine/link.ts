@@ -281,8 +281,9 @@ export function enrolCommand(installCommand: string | null, token: string): stri
     : `${installCommand} -s -- ${token}`;
 }
 
-// How long the machine that is being added waits for the others to say whether there is a lock.
-export const LOOK_MS = 8_000;
+// How long the machine that is being added waits for the others to say whether there is a lock. Longer
+// than one of them is given to answer.
+export const LOOK_MS = 12_000;
 
 export type EnrolLock = Pick<Lock, 'look' | 'forNew' | 'added' | 'forget'>;
 
@@ -496,8 +497,9 @@ export class EnrolFlow {
     // Before the machine is told: an ID this browser knows by another key is no new machine.
     try {
       await this.lock.added(claim.machine_id, p.hello.machine.pub, claim.key_version);
-    } catch {
-      this.end({ s: 'bad' });
+    } catch (e) {
+      if (e instanceof LockStop && e.what !== 'key') this.end({ s: 'failed', text: e.message });
+      else this.end({ s: 'bad' });
       return;
     }
     if (this.stopped) {

@@ -230,6 +230,7 @@ function AddMachineBody({
   }
 }
 
+export const ASK_AGAIN_MS = 4_000;
 export const SLOW_MS = 20_000;
 export const NEW_TEXT = {
   waiting: 'Not locked yet: waiting for the machine to answer',
@@ -244,15 +245,21 @@ export function NewLocked({ machineId }: { machineId: string }) {
   const [slow, setSlow] = useState(false);
   const on = view.state !== 'off';
   const m = view.machines.get(machineId);
-  useEffect(() => {
-    if (!on) return;
-    // Where it stands instead is in the view.
-    lock.taken(machineId).catch(() => {});
-    const t = setTimeout(() => setSlow(true), SLOW_MS);
-    return () => clearTimeout(t);
-  }, [lock, machineId, on]);
-  if (!on) return null;
   const answered = m?.reached === true && m.stands !== 'unknown';
+  useEffect(() => {
+    if (!on || answered) return;
+    // It has yet to start and connect: one question now would find nobody, and no other would follow.
+    // Where it stands, if not with this browser, is in the view.
+    const ask = () => void lock.taken(machineId).catch(() => {});
+    ask();
+    const again = setInterval(ask, ASK_AGAIN_MS);
+    const late = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => {
+      clearInterval(again);
+      clearTimeout(late);
+    };
+  }, [lock, machineId, on, answered]);
+  if (!on) return null;
   return (
     <p role="status" className="text-sm text-muted-foreground">
       {answered ? STANDING_TEXT[m.stands] : slow ? NEW_TEXT.slow : NEW_TEXT.waiting}

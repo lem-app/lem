@@ -383,6 +383,17 @@ describe('EnrolFlow', () => {
     expect(what(lock)).not.toContain('forget');
   });
 
+  it('a machine that could not be kept for another reason: said as it is, nothing sent', async () => {
+    const lock = fakeLock();
+    lock.answer('added', async () => {
+      throw new LockStop('storage');
+    });
+    const h = await asked({ lock });
+    await h.flow.add();
+    expect(h.flow.snapshot).toEqual({ s: 'failed', text: STOP_TEXT.storage });
+    expect(h.replies).toHaveLength(0);
+  });
+
   it('a lock this browser has not made sure of: nothing is claimed until it is unlocked, then it is named', async () => {
     const lock = fakeLock();
     lock.forNew = () => {
