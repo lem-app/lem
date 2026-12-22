@@ -7,7 +7,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, type Res, U1, U2, accountMenu, activityDialog, go, open, screenshotPage, signIn, tab, workspace, paneMenu, splitPane } from '../lib/rt.ts';
+import { D, HOST_API, RES, type Res, U1, U2, accountMenu, activityDialog, fullScreen, go, open, screenshotPage, signIn, tab, workspace, paneMenu, splitPane } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -355,8 +355,7 @@ test('sharing: the owner sees who is connected', async ({ page }) => {
   await page.keyboard.press('Escape');
 
   const full = async () => {
-    await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Full screen' }).click();
+    await fullScreen(page, RES.termA);
     await expect(page.getByTestId('presence-pill')).toBeVisible();
   };
   await fullScreenShot(page, '33-workspace-full-screen-presence', full);
@@ -461,8 +460,7 @@ test('sharing: a guest in a terminal shared with them', async ({ page }) => {
   await expect(workspace(page).getByTestId('shared-line')).toContainText('Alice Martin (owner)');
   await shot(page, '50-guest-workspace', { full: false });
   await fullScreenShot(page, '50b-guest-full-screen', async () => {
-    await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Full screen' }).click();
+    await fullScreen(page, RES.termA);
     await expect(page.getByTestId('presence-pill')).toBeVisible();
   });
 

@@ -75,6 +75,21 @@ test('with it on, each machine is asked once, over a pane where one is open and 
   expect(hidden(page)).toBe(1);
 });
 
+/** What the browser told the control plane from t1 on, but for the heartbeat its signaling sends every
+ * 25 s from its start, which is after t0: one that comes sooner than that is not the clock's. */
+async function saidUnprompted(t0: number, t1: number): Promise<string[]> {
+  const told = (await cpWire(t0)).filter((w) => w.kind !== 'host');
+  const beat = (w: { kind: string; text: string }) => w.kind === 'ws' && /^\{"v":1,"id":"[0-9A-Z]{26}","type":"heartbeat","ts":\d+\}$/.test(w.text);
+  let last = Infinity;
+  const said: string[] = [];
+  for (const w of told) {
+    const due = beat(w) && w.at - last > 24_000;
+    if (w.at >= t1 && !due) said.push(`${w.kind} ${w.text}`);
+    if (beat(w) || (w.kind === 'upgrade' && w.text.includes('/v1/signaling'))) last = w.at;
+  }
+  return said;
+}
+
 // Planted: titles and folders that no other traffic carries by chance, and a session that changes
 // all the time.
 test('nothing of a session, nor that one changed, reaches the control plane or stays in the browser', async ({ page }) => {
@@ -89,17 +104,12 @@ test('nothing of a session, nor that one changed, reaches the control plane or s
   await page.goto(D);
   await expect.poll(async () => (await hostSessionsOpen()).length, { timeout: 30_000 }).toBeGreaterThan(0);
   await settled(page);
-  const quiet = Date.now();
-  // wait-ok: what the page says by itself in a while in which nothing happens
-  await page.waitForTimeout(6_000);
-  const still = await cpWire(quiet);
   const t1 = Date.now();
   for (let i = 0; i < 12; i++) {
     await hostSessions(RES.termA, [row({ title: `${words[2]} ${i}`, state: i % 2 === 0 ? 'blocked' : 'working', since: Date.now() })]);
     await page.waitForTimeout(500);
   }
-  const busy = (await cpWire(t1)).filter((w) => w.at < t1 + 6_000);
-  expect(busy.map((w) => `${w.kind} ${w.text}`), 'a session that changes makes the page speak to the control plane').toEqual(still.map((w) => `${w.kind} ${w.text}`));
+  expect(await saidUnprompted(t0, t1), 'a session that changes makes the page speak to the control plane').toEqual([]);
   const said = await page.evaluate(() => (window as Window & { rtSaid?: string[] }).rtSaid?.join('\n') ?? '');
   for (const w of words) expect(said, 'precondition: the dashboard was told of it').toContain(w);
   expect(await cpSaw(t0, words)).toEqual([]);

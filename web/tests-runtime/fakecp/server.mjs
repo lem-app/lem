@@ -227,8 +227,9 @@ function workerAsHooked(body) {
     return body;
 }
 const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], secrets: [], claims: [], requests: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
-// Everything the browser told this control plane: each request's line and Referer, each body read
-// and each WebSocket text, so a spec can show that something never reached it. The last WIRE_MAX.
+// Everything this control plane was told: each request's line and Referer, each body read and each
+// WebSocket text, a machine's as kind 'host', so a spec can show that something never reached it.
+// The last WIRE_MAX.
 const WIRE_MAX = 20000;
 const wire = [];
 globalThis.rtWire = (kind, text) => {
@@ -1092,7 +1093,7 @@ control.on('upgrade', (req, socket) => {
     const url = new URL(req.url, 'http://fakecp');
     const machine = url.searchParams.get('machine');
     if (url.pathname !== '/v1/engine/control' || !MACHINES[machine]) { socket.destroy(); return; }
-    const ws = accept(req, socket);
+    const ws = accept(req, socket, 'host');
     if (ws) hostSocket(machine, ws);
 });
 control.listen(8090);
