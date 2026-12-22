@@ -461,10 +461,11 @@ test.describe('the screens', () => {
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
     await ask('offer-lock false');
     try {
+      // A page learns of a machine that comes back only once somebody returns to it.
+      await allOnline(me.page);
       await signOut(me.page);
       await expect(me.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
       const other = await seat();
-      await allOnline(other.page);
       const a = door('a');
       await openFromMachine(other.page, t);
       await a.refused();
