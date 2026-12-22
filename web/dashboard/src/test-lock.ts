@@ -449,9 +449,9 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
     secret: call('secret', undefined),
     heed: call('heed', undefined),
     tend: call('tend', undefined),
-    unlock: call('unlock', undefined),
-    turnOn: call('turnOn', undefined),
-    change: call('change', 'signed'),
+    unlock: call('unlock', 'done'),
+    turnOn: call('turnOn', 'done'),
+    change: call('change', 'done'),
     lockMachine: call('lockMachine', undefined),
     taken: call('taken', undefined),
     trust: call('trust', true),
@@ -461,7 +461,9 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
       return {} as PublicKeyCredentialCreationOptions;
     },
     delegate: call('delegate', null),
-    find: call('find', null),
+    look: call('look', 'none'),
+    forNew: () => null,
+    forget: call('forget', undefined),
     added: call('added', undefined),
     close: () => {},
   } as FakeLock;

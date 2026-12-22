@@ -36,8 +36,10 @@ export interface KnownMachine {
   lockKey: Uint8Array | null;
   state: 'off' | 'on' | 'joining' | 'unreadable' | 'unwritable';
   endorsedUntil: number;
-  // The shares it lists and lets nobody in on, until the owner proves them again.
-  sharesEnded: string[];
+  // The head it signed for, and so what it accepts. Null: it has no lock.
+  head: Uint8Array | null;
+  // This browser has seen it with this lock.
+  wasLocked: boolean;
   // When that report came, in Unix seconds.
   at: number;
 }
