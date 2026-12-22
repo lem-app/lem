@@ -709,6 +709,9 @@ test.describe('the passkeys', () => {
     );
     const a = door('a');
     await go(lost.page, '/');
+    // The focus was in the terminal that the machine cut off, and the page has none until a person
+    // presses somewhere on it: the button to unlock waits for that.
+    await unlockCard(lost.page).click({ position: { x: 5, y: 5 } });
     await unlockFails(lost.page);
     a.letNobodyIn();
 
