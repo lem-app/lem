@@ -50,7 +50,8 @@ export interface MachineShare {
 
 export interface MachineView {
   stands: Standing;
-  // The last thing it signed was that it is off, also while it is offline.
+  // The last thing it signed was that it is off, also while it is offline: another browser may have locked it
+  // since. That it stands open now is stands, and only that.
   off: boolean;
   // It was last heard on a lock, and has not signed for the newest there is here: whom that shut out may
   // still get in. For the passkeys' rows, and never a word for the machine.
@@ -66,7 +67,8 @@ export interface MachineView {
 
 export interface PasskeyView extends Passkey {
   // adding, removing: signed here, and no machine has shown that it took it. removed: gone from the
-  // lock, and still listed for as long as a machine in acceptedBy would let it in.
+  // lock, and still listed for as long as a machine in acceptedBy may let it in: each that has not signed
+  // for the removal, also one that was never heard here.
   state: 'in' | 'adding' | 'removing' | 'removed';
   acceptedBy: readonly string[];
 }
