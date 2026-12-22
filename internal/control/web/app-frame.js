@@ -269,6 +269,11 @@ function main() {
     // connection, but the content frame does (onSession).
     let started = null;
 
+    // What the worker is told of the documents below, numbered: its question is answered on a port of
+    // its own, and a busy frame's answer can arrive after a word that is newer.
+    let words = 0;
+    const below = () => ({ nth: ++words, documents: documentIds(window) });
+
     const begin = async () => {
         requests = new ProxyRequests(frame.swsp, hooks, false);
         sockets = new SocketBridge(frame.swsp, hooks, false);
@@ -278,13 +283,13 @@ function main() {
             if (event.data?.type === 'proxy_request' && event.ports[0]) {
                 requests.start(event.data, event.ports[0]);
             } else if (event.data?.type === 'connection_state' && event.ports[0]) {
-                event.ports[0].postMessage({ type: 'connection_state', connected: open, documents: documentIds(window) });
+                event.ports[0].postMessage({ type: 'connection_state', connected: open, ...below() });
             }
         });
         // A document below has its ID: the worker sends its requests to this
         // frame from now on, not to another tab's on this app.
         window.addEventListener('bb-document', () => {
-            navigator.serviceWorker.controller?.postMessage({ type: 'documents', documents: documentIds(window) });
+            navigator.serviceWorker.controller?.postMessage({ type: 'documents', ...below() });
         });
         // ws-shim.js in the content frame. Exactly that window, from
         // exactly this origin.

@@ -26,9 +26,10 @@ LEM_CHECKOUT_ID="$(printf '%s' "$LEM_CHECKOUT" | sha256sum | cut -c1-8)"
 export LEM_CHECKOUT LEM_CHECKOUT_ID
 
 # Many runs share one machine: agents in several checkouts start whole suites
-# at once, beside the programs of the person whose machine it is. A run is named by its process, BOOT/PID-NAMESPACE/PID/START, with
-# the start time because a process number comes round again. Empty where the
-# system does not say (no /proc): nothing below then does anything.
+# at once, beside the programs of the person whose machine it is. A run is
+# named by its process, BOOT/PID-NAMESPACE/PID/START, with the start time
+# because a process number comes round again. Empty where the system does not
+# say (no /proc): nothing below then does anything.
 lem_proc_start() { # PID: its start time in REPLY; fails for one that has ended
   REPLY=
   { read -r REPLY <"/proc/$1/stat"; } 2>/dev/null || return 1
@@ -100,16 +101,19 @@ LEM_HOST_STARTS=3
 LEM_HOST_WAIT=1200
 LEM_HOST_NET=/sys/class/net
 
-lem_host_ok() { # fails with the reason in REPLY
-  local n s
+lem_host_ok() { # fails with the reason in REPLY: 1, there is no room; 2, that cannot be told
+  local n s rc=0
   n=("$LEM_HOST_NET"/*)
+  [ -e "${n[0]}" ] || { REPLY="the network interfaces of this machine cannot be counted: $LEM_HOST_NET shows none"; return 2; }
   if [ "${#n[@]}" -ge "$LEM_HOST_IFACES" ]; then
     REPLY="${#n[@]} network interfaces are up on this machine, and the limit is $LEM_HOST_IFACES"
     return 1
   fi
   s="${EPOCHREALTIME//[!0-9]/}"
-  timeout 2 ip -o addr >/dev/null 2>&1 </dev/null
+  timeout 2 ip -o addr >/dev/null 2>&1 </dev/null || rc=$?
   s=$(((${EPOCHREALTIME//[!0-9]/} - s) / 1000))
+  # Not one that lists with an error, as it may while interfaces come and go.
+  case "$rc" in 126 | 127) REPLY="how long this machine takes to list its addresses cannot be told: ip does not run (install iproute2)"; return 2 ;; esac
   [ "$s" -lt "$LEM_HOST_LIST_MS" ] || { REPLY="listing this machine's addresses takes $s ms, and the limit is $LEM_HOST_LIST_MS"; return 1; }
 }
 
@@ -139,54 +143,74 @@ lem_wait_note() { # SECONDS WHY
 }
 lem_wait_over() { [ -z "${LEM_WAITS:-}" ] || rm -f -- "${LEM_WAITS:?}/${BASHPID:?}"; }
 
-# lem_host_enter [--pace] takes a place, on descriptor 7, and lem_host_leave
-# gives it back. --pace, for what a run already up goes on with, asks for no
-# room: two runs half up would wait on each other for ever. So a shell that
-# has had room once (LEM_HOST_UP) is not asked again. A place is given back
-# while the machine is not ready, as a teardown needs one too; and a teardown
-# goes on whatever happens here, or the machine would stay full.
+# lem_host_try DIR takes a place that is free now, on descriptor 7. Exit 1:
+# none is. Exit 2: they cannot be counted.
 LEM_HOST_IN=0
 LEM_HOST_UP=0
+lem_host_try() {
+  local i
+  for ((i = 1; i <= LEM_HOST_STARTS; i++)); do
+    { exec 7>>"$1/start.$i"; } 2>/dev/null || return 2
+    if flock -n 7; then
+      : >"$1/start.$i"
+      printf '%s\n' "$LEM_CHECKOUT" >&7
+      LEM_HOST_IN=1
+      return 0
+    fi
+    exec 7>&-
+  done
+  return 1
+}
+
+# lem_host_enter [--pace] waits for a place, and lem_host_leave gives it back.
+# --pace, for what a run already up goes on with, asks for no room: two runs
+# half up would wait on each other for ever. So a shell that has had room once
+# (LEM_HOST_UP) is not asked again. A place is given back while the machine is
+# not ready, as a teardown needs one too. And where a start fails, what is
+# paced goes on without a place, saying so: a teardown held back would leave
+# the machine full.
 lem_host_enter() {
-  local d i who why pace="${1:-}" asked=$SECONDS say=20 waited rc=0
+  local d who why pace="${1:-}" asked=$SECONDS say=20 waited rc=0
   [ "$LEM_HOST_IN" = 0 ] || return 0
   [ "$LEM_HOST_UP" = 0 ] || pace=--pace
   d="$(lem_machine_dir)" || rc=$?
-  case "$rc" in 0) ;; 1) return 0 ;; *) [ -n "$pace" ]; return ;; esac
+  case "$rc" in
+    0) ;;
+    1) return 0 ;;
+    *)
+      [ -n "$pace" ] || return 1
+      echo "lem: going on uncounted" >&2
+      return 0
+      ;;
+  esac
   while :; do
-    who=places why="$LEM_HOST_STARTS starts or teardowns are going on already"
-    for ((i = 1; i <= LEM_HOST_STARTS; i++)); do
-      if ! { exec 7>>"$d/start.$i"; } 2>/dev/null; then
-        [ -z "$pace" ] || return 0
-        echo "lem: $d/start.$i cannot be written, and the starts on this machine are counted in it" >&2
-        return 1
-      fi
-      if flock -n 7; then
-        if [ -n "$pace" ] || lem_host_ok; then
-          : >"$d/start.$i"
-          printf '%s\n' "$LEM_CHECKOUT" >&7
-          LEM_HOST_IN=1
-          [ -n "$pace" ] || LEM_HOST_UP=1
-          lem_wait_over
-          return 0
-        fi
-        who=room why="$REPLY"
-        exec 7>&-
-        break
-      fi
-      exec 7>&-
-    done
+    rc=0 who=places why="$LEM_HOST_STARTS starts or teardowns are going on already"
+    lem_host_try "$d" || rc=$?
+    [ "$rc" != 2 ] || why="the files in $d cannot be written, and the starts on this machine are counted in them"
+    if [ "$rc" = 0 ] && [ -z "$pace" ]; then
+      lem_host_ok || { rc=$? who=room why="$REPLY"; lem_host_leave; }
+    fi
+    if [ "$rc" = 0 ]; then
+      [ -n "$pace" ] || LEM_HOST_UP=1
+      lem_wait_over
+      return 0
+    fi
     waited=$((SECONDS - asked))
-    if [ "$waited" -ge "$say" ] || [ "$waited" -ge "$LEM_HOST_WAIT" ]; then
+    if [ "$rc" = 2 ] || [ "$waited" -ge "$LEM_HOST_WAIT" ]; then
+      lem_wait_over
+      if [ "$rc" = 1 ]; then lem_host_who "$who"; why="$why ($REPLY)"; fi
+      if [ -n "$pace" ]; then
+        echo "lem: going on uncounted after $waited s: $why" >&2
+        return 0
+      fi
+      [ "$rc" = 2 ] || why="gave up after waiting $waited s to start on the network: $why"
+      echo "lem: $why" >&2
+      return 1
+    fi
+    if [ "$waited" -ge "$say" ]; then
       lem_host_who "$who"
       why="$why ($REPLY)"
-      if [ "$waited" -ge "$LEM_HOST_WAIT" ]; then
-        lem_wait_over
-        [ -z "$pace" ] || return 0
-        echo "lem: gave up after waiting $waited s to start on the network: $why" >&2
-        return 1
-      fi
-      echo "==> waiting to start on the network, for $waited s: $why" >&2
+      echo "==> waiting for the network, for $waited s: $why" >&2
       lem_wait_note "$waited" "$why"
       say=$((say + 60))
       # What runs that are gone left up would hold everyone back for good.
@@ -209,13 +233,14 @@ lem_waits() {
       out="$(
         for f in "$LEM_WAITS"/*; do
           # One killed while it waited took no note back.
-          ! kill -0 "${f##*/}" 2>/dev/null || cat -- "$f" 2>/dev/null
+          # One taken back in the meantime is no reason to stop telling.
+          ! kill -0 "${f##*/}" 2>/dev/null || cat -- "$f" 2>/dev/null || true
         done | sort -t'|' -k1,1n | awk -F'|' -v now="$EPOCHSECONDS" '
           {if (!($2 in n)) {o[++k] = $2; t[$2] = now - $1} n[$2]++; if (why == "") why = $3}
           END {for (i = 1; i <= k; i++) printf "%s%s (%d, for %d s)", (i > 1 ? ", " : ""), o[i], n[o[i]], t[o[i]]; if (k) print ": " why}'
       )"
       if [ -n "$out" ]; then
-        [ "$waiting" = 1 ] && [ $((SECONDS - said)) -lt 60 ] || { echo "==> waiting to start on the network: $out"; said=$SECONDS; }
+        [ "$waiting" = 1 ] && [ $((SECONDS - said)) -lt 60 ] || { echo "==> waiting for the network: $out"; said=$SECONDS; }
         waiting=1
       elif [ "$waiting" = 1 ]; then
         echo "==> nothing waits for the network now"
@@ -293,6 +318,8 @@ docker() {
     if hold="$(mktemp -d "$(lem_machine_dir)/run.XXXXXX")"; then
       args=(run --cidfile "$hold/id" "${args[@]:1}")
       (lem_hold_start "$hold" "$shell" </dev/null >/dev/null 2>&1 &)
+    else
+      echo "lem: whether this container has started cannot be told: from here on its start is uncounted" >&2
     fi
     lem_host_leave
   else
@@ -314,32 +341,38 @@ lem_hold_start() { # DIRECTORY SHELL: ends once the container is started
 }
 
 # lem_sweep removes what runs that are gone left up: one killed outright tears
-# nothing down, and its browsers and servers go on using the machine.
+# nothing down, and its browsers and servers go on using the machine. In one
+# place for all of it, and only if one is free now: whoever sweeps has a start
+# of its own to make, and the next one finds the same.
 lem_sweep() {
-  local d run what id project last="" gone=0
+  local d left run what id project last="" gone=0
   d="$(lem_machine_dir 2>/dev/null)" || return 0
   (
     # One at a time: a second would find the same things.
     flock -n 9 || exit 0
-    {
+    left="$({
       docker ps -a --filter "label=$LEM_RUN_LABEL" --format "{{.Label \"$LEM_RUN_LABEL\"}}|container|{{.ID}}|"
       docker network ls --filter "label=$LEM_RUN_LABEL" \
         --format "{{.Label \"$LEM_RUN_LABEL\"}}|network|{{.ID}}|{{.Label \"com.docker.compose.project\"}}"
     } 2>/dev/null | sort -s -t'|' -k1,1 | while IFS='|' read -r run what id project; do
       if [ "$run" != "$last" ]; then
         last="$run" gone=0
-        if lem_run_gone "$run"; then
-          gone=1 run="${run%/*}"
-          echo "==> removing what a run that is gone left up (process ${run##*/})" >&2
-        fi
+        ! lem_run_gone "$run" || gone=1
       fi
-      [ "$gone" = 1 ] || continue
+      [ "$gone" = 0 ] || printf '%s|%s|%s|%s\n' "$run" "$what" "$id" "$project"
+    done)" || true
+    [ -n "$left" ] && lem_host_try "$d" || exit 0
+    while IFS='|' read -r run what id project; do
+      if [ "$run" != "$last" ]; then
+        last="$run" run="${run%/*}"
+        echo "==> removing what a run that is gone left up (process ${run##*/})" >&2
+      fi
       case "$what $project" in
         "container ") docker rm -f "$id" ;;
         "network ") docker network rm "$id" ;;
         "network lem-"*) lem_teardown_project "$project" ;;
       esac </dev/null >/dev/null 2>&1 || true
-    done
+    done <<<"$left"
   ) 9>>"$d/sweep.lock"
 }
 

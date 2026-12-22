@@ -125,11 +125,34 @@ type corpusFile struct {
 		Do      string  `json:"do"`
 		Input   text    `json:"input"`
 		LockID  text    `json:"lock_id"`
+		Genesis text    `json:"genesis"`
 		Changes []text  `json:"changes"`
 		Head    text    `json:"head"`
 		Want    Refusal `json:"want"`
 		After   text    `json:"after"`
 	} `json:"files"`
+	Vouches []struct {
+		ID     string `json:"id"`
+		Do     string `json:"do"`
+		State  string `json:"state"`
+		Now    int64  `json:"now"`
+		Blob   text   `json:"blob"`
+		Pass   text   `json:"pass"`
+		Fields struct {
+			CPOrigin           string `json:"cp_origin"`
+			MachineID          string `json:"machine_id"`
+			KeyVersion         uint32 `json:"key_version"`
+			MachineKey         text   `json:"machine_key"`
+			ConnectionID       string `json:"connection_id"`
+			PermitHash         text   `json:"permit_hash"`
+			Resource           string `json:"resource"`
+			Action             string `json:"action"`
+			HostFingerprint    text   `json:"host_fingerprint"`
+			BrowserFingerprint text   `json:"browser_fingerprint"`
+		} `json:"fields"`
+		Sig  text    `json:"sig"`
+		Want Refusal `json:"want"`
+	} `json:"vouches"`
 	Proofs []struct {
 		ID     string `json:"id"`
 		Do     string `json:"do"`
@@ -166,7 +189,7 @@ func readCorpus(t testing.TB) corpusFile {
 	if err := json.Unmarshal(b, &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Statements) == 0 || len(c.Cases) == 0 || len(c.Runs) == 0 || len(c.Files) == 0 || len(c.Proofs) == 0 {
+	if len(c.Statements) == 0 || len(c.Cases) == 0 || len(c.Runs) == 0 || len(c.Vouches) == 0 || len(c.Files) == 0 || len(c.Proofs) == 0 {
 		t.Fatal("the corpus has an empty section")
 	}
 	return c
@@ -319,7 +342,7 @@ func TestStateFiles(t *testing.T) {
 			case "start":
 				var signed Signed
 				if signed, err = DecodeSigned(c.Input); err == nil {
-					s, err = Start([32]byte(c.LockID), signed, signedRun(t, c.Changes), [32]byte(c.Head))
+					s, err = Start([32]byte(c.LockID), signed, c.Genesis, signedRun(t, c.Changes), [32]byte(c.Head))
 				}
 			default:
 				t.Fatalf("no such case kind %q", c.Do)
@@ -364,6 +387,29 @@ func TestProofs(t *testing.T) {
 	}
 }
 
+func TestVouches(t *testing.T) {
+	corpus := readCorpus(t)
+	for _, c := range corpus.Vouches {
+		t.Run(c.ID, func(t *testing.T) {
+			state, now, f := corpus.state(t, c.State), time.Unix(c.Now, 0), c.Fields
+			m := MachineIdentity{Machine{CPOrigin: f.CPOrigin, MachineID: f.MachineID, KeyVersion: f.KeyVersion}, [32]byte(f.MachineKey)}
+			if c.Do == "endorsement" {
+				wantRefusal(t, VerifyEndorsement(state, c.Blob, m, now), c.Want)
+				return
+			}
+			signed, err := VerifyTabProof(state, c.Blob, TabProof{Machine: m, ConnectionID: f.ConnectionID, PermitHash: [32]byte(f.PermitHash),
+				Resource: f.Resource, Action: f.Action, HostFingerprint: [32]byte(f.HostFingerprint), BrowserFingerprint: [32]byte(f.BrowserFingerprint)}, c.Sig, now)
+			wantRefusal(t, err, c.Want)
+			if err != nil {
+				return
+			}
+			if got, err := signed.Encode(); err != nil || !bytes.Equal(got, c.Pass) {
+				t.Fatalf("not the pass it stands under: %v", err)
+			}
+		})
+	}
+}
+
 // A refusal nobody can cause is a check nobody tested: each one declared has a case that expects
 // it. no-state has none, since a corpus state is never the zero one.
 func TestEveryRefusalHasACase(t *testing.T) {
@@ -379,6 +425,9 @@ func TestEveryRefusalHasACase(t *testing.T) {
 		seen[string(c.Want)] = true
 	}
 	for _, c := range corpus.Files {
+		seen[string(c.Want)] = true
+	}
+	for _, c := range corpus.Vouches {
 		seen[string(c.Want)] = true
 	}
 	for _, c := range corpus.Proofs {

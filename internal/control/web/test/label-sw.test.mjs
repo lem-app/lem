@@ -95,11 +95,11 @@ const page = (w, path, id = `page-${path}`) => w.windows.push({ id, url: ORIGIN 
 // holds, and the paths it carried.
 function tabFrame(w, id, { focused = true } = {}) {
     const f = {
-        id, url: `${ORIGIN}/__bb/start`, focused, visibilityState: 'visible', connected: true, silent: false, documents: [], carried: [],
+        id, url: `${ORIGIN}/__bb/start`, focused, visibilityState: 'visible', connected: true, silent: false, words: 0, documents: [], carried: [],
         headers: { 'content-type': 'text/html' },
         postMessage(msg, ports) {
             if (msg.type === 'connection_state') {
-                if (!f.silent) ports[0].postMessage({ connected: f.connected, documents: f.documents });
+                if (!f.silent) ports[0].postMessage({ connected: f.connected, nth: ++f.words, documents: f.documents });
                 return;
             }
             if (msg.type !== 'proxy_request') return;
@@ -110,7 +110,7 @@ function tabFrame(w, id, { focused = true } = {}) {
         // What the event of a document's preamble brings about (app-frame.js).
         tell: (...documents) => {
             f.documents = documents;
-            w.listeners.message({ data: { type: 'documents', documents }, source: { id } });
+            w.listeners.message({ data: { type: 'documents', nth: ++f.words, documents }, source: { id } });
         },
     };
     // As matchAll lists them: the one focused last comes first.
@@ -164,6 +164,27 @@ test('a tab whose connection is down has its requests carried by the other, and 
     assert.deepEqual([t1.carried, t2.carried], [['/back'], ['/down']]);
 });
 
+test("a frame's late answer, from before a page of its came, takes nothing from that page", async () => {
+    const w = load();
+    const [t1, t2] = twoTabs(w);
+    // The frame lists its documents when it is asked; its answer is held back here.
+    t1.silent = true;
+    let late;
+    const answer = t1.postMessage;
+    t1.postMessage = (msg, ports) => {
+        if (msg.type === 'connection_state' && !late) late = { port: ports[0], nth: t1.words + 1, documents: t1.documents };
+        return answer(msg, ports);
+    };
+    await ask(w, { path: '/to-1b', clientId: 'doc-1' });
+    t1.words++;
+    t1.tell('doc-1b');
+    late.port.postMessage({ connected: true, nth: late.nth, documents: late.documents });
+    await new Promise((r) => setTimeout(r, 20));
+    t1.carried.length = 0;
+    await ask(w, { path: '/d1b', clientId: 'doc-1b' });
+    assert.deepEqual([t1.carried, t2.carried], [['/d1b'], []]);
+});
+
 test('a worker that started again learns the documents from the answers to its question', async () => {
     const w = load();
     const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
@@ -190,12 +211,12 @@ test('what is kept of the documents is what the frames last said, and nothing of
     const w = load();
     const [t1] = twoTabs(w);
     t1.tell('doc-1b');
-    assert.deepEqual([...w.get(`documents.get('conn-1')`)], ['doc-1b']);
+    assert.deepEqual([...w.get(`documents.get('conn-1').ids`)], ['doc-1b']);
     w.windows.splice(w.windows.indexOf(t1), 1);
     await ask(w, { path: '/d2', clientId: 'doc-2' });
     assert.deepEqual([...w.get('documents.keys()')], ['conn-2']);
     for (const bad of [undefined, 'doc-2', { length: 1 }]) w.listeners.message({ data: { type: 'documents', documents: bad }, source: { id: 'conn-2' } });
-    assert.deepEqual([...w.get(`documents.get('conn-2')`)], ['doc-2']);
+    assert.deepEqual([...w.get(`documents.get('conn-2').ids`)], ['doc-2']);
 });
 
 test("a document's first request waits for its frame to name it, and no longer", async () => {
