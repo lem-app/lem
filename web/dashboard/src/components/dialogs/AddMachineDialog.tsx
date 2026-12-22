@@ -7,7 +7,6 @@ import { stepUpUrl } from '@/api/client';
 import { useLem, useLock } from '@/app-context';
 import { CommandBox, Dot } from '@/components/brand';
 import { UnlockCard } from '@/components/lock/UnlockCard';
-import { Unverified, useUnverified } from '@/components/lock/VerifyMachine';
 import { Button } from '@/components/ui/button';
 import { Alert, Skeleton } from '@/components/ui/card';
 import {
@@ -22,7 +21,7 @@ import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
-import { untold, UNTOLD } from '@/components/lock/standing';
+import { unheard, untold, UNTOLD } from '@/components/lock/standing';
 import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
 
@@ -44,7 +43,6 @@ export function useEnrolFlow(
   begin: (f: EnrolFlow) => Promise<void>,
 ): { flow: EnrolFlow | null; state: EnrolState } {
   const { api, lock, session } = useLem();
-  const inv = useInventory();
   const [flow, setFlow] = useState<EnrolFlow | null>(null);
   const beginRef = useRef(begin);
   beginRef.current = begin;
@@ -57,11 +55,6 @@ export function useEnrolFlow(
     void beginRef.current(f);
     return () => f.stop();
   }, [api, lock, name, round, user, tenant]);
-  const listed = inv.machines;
-  useEffect(() => {
-    if (listed.state === 'loading') return;
-    flow?.among(listed.state === 'ok' ? listed.value.filter((m) => m.status === 'active') : []);
-  }, [flow, listed]);
   // Unlocked elsewhere on the page, or in another tab.
   const open = useLock().state === 'open';
   useEffect(() => {
@@ -244,7 +237,6 @@ export const NEW_TEXT = {
 export function NewLocked({ machineId }: { machineId: string }) {
   const { lock } = useLem();
   const view = useLock();
-  const unverified = useUnverified();
   const [slow, setSlow] = useState(false);
   const on = view.state !== 'off' && !untold(view);
   const m = view.machines.get(machineId);
@@ -265,10 +257,15 @@ export function NewLocked({ machineId }: { machineId: string }) {
     };
   }, [lock, machineId, on, answered]);
   if (!on && view.kept !== 'unreadable') return null;
-  if (on && m?.stands === 'key') return <Unverified rows={unverified.filter((r) => r.id === machineId)} />;
   return (
     <p role="status" data-testid="new-locked" className="text-sm text-muted-foreground">
-      {!on ? UNTOLD : answered ? STANDING_TEXT[m.stands] : slow ? NEW_TEXT.slow : NEW_TEXT.waiting}
+      {!on
+        ? UNTOLD
+        : answered
+          ? (unheard(m) ?? STANDING_TEXT[m.stands])
+          : slow
+            ? NEW_TEXT.slow
+            : NEW_TEXT.waiting}
     </p>
   );
 }

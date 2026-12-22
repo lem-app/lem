@@ -24,7 +24,6 @@ import {
   EnrolFlow,
   linkKeys,
   linkToken,
-  LOOK_MS,
   parseMachineKeys,
   replyPlaintext,
   seal,
@@ -190,7 +189,6 @@ describe('EnrolFlow', () => {
       open?: ProblemError;
       reply?: Error;
       lock?: FakeLock;
-      among?: false;
     } = {},
   ) {
     const calls: string[] = [];
@@ -222,7 +220,6 @@ describe('EnrolFlow', () => {
     const draws = [rid, secret];
     const lock = opts.lock ?? fakeLock();
     const flow = new EnrolFlow(api, L.name, owner, lock, () => draws.shift() ?? new Uint8Array(16));
-    if (opts.among !== false) flow.among([]);
     const settled = (...s: string[]) =>
       vi.waitFor(() => expect(s).toContain(flow.snapshot.s), { timeout: 5000 });
     return { flow, lock, calls, replies, claims, opened, settled };
@@ -418,37 +415,6 @@ describe('EnrolFlow', () => {
     await h.flow.add();
     expect(h.flow.snapshot).toEqual({ s: 'failed', text: STOP_TEXT.account });
     expect(h.calls).toEqual(['hello']);
-  });
-
-  it('the claim waits for the other machines to say whether there is a lock', async () => {
-    const lock = fakeLock();
-    let say: (found: 'locked') => void = () => {};
-    lock.answer('look', () => new Promise((done) => (say = done)));
-    const h = await asked({ lock });
-    const done = h.flow.add();
-    await new Promise((r) => setTimeout(r, 20)); // wait-ok: proves an absence: nothing is claimed yet
-    expect(h.calls).toEqual(['hello']);
-    lock.forNew = () => LOCK;
-    say('locked');
-    await done;
-    expect((await readReply(must(h.replies[0])))?.lock).toEqual(NAMED);
-  });
-
-  it('machines that never answer hold nothing up for good', async () => {
-    const lock = fakeLock();
-    lock.answer('look', () => new Promise(() => {}));
-    const h = await asked({ lock });
-    vi.useFakeTimers();
-    try {
-      const done = h.flow.add();
-      await vi.advanceTimersByTimeAsync(LOOK_MS);
-      vi.useRealTimers();
-      await done;
-    } finally {
-      vi.useRealTimers();
-    }
-    expect(h.flow.snapshot.s).toBe('added');
-    expect(await readReply(must(h.replies[0]))).not.toHaveProperty('lock');
   });
 
   it('a reply that could not be sent, or a page closed before it: the machine is not kept', async () => {

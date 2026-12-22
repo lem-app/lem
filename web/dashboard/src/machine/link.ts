@@ -14,7 +14,7 @@ import {
   humanFingerprint,
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
-import type { LinkClaim, LinkHello, MachineSummary } from '@/api/types';
+import type { LinkClaim, LinkHello } from '@/api/types';
 import { LockStop, type Lock } from '@/lock/keeper';
 import { ascii, concat, isNameText, sha256 } from './codec';
 
@@ -281,11 +281,7 @@ export function enrolCommand(installCommand: string | null, token: string): stri
     : `${installCommand} -s -- ${token}`;
 }
 
-// How long the machine that is being added waits for the others to say whether there is a lock. Longer
-// than one of them is given to answer.
-export const LOOK_MS = 12_000;
-
-export type EnrolLock = Pick<Lock, 'look' | 'forNew' | 'added' | 'forget'>;
+export type EnrolLock = Pick<Lock, 'forNew' | 'added' | 'forget'>;
 
 interface Pending {
   k: LinkKeys;
@@ -303,9 +299,6 @@ export class EnrolFlow {
   private stopped = false;
   private started = false;
   private pending: Pending | null = null;
-  private looked: () => void = () => {};
-  private readonly look = new Promise<void>((done) => (this.looked = done));
-  private looking = false;
 
   // owner and tenant: the session's, which the reply names and the machine confirms.
   constructor(
@@ -347,14 +340,6 @@ export class EnrolFlow {
   private end(s: EnrolState): void {
     this.set(s);
     this.stop();
-  }
-
-  // The machines to ask whether there is a lock, once they are known. None answering is no reason not to
-  // add: the machine then shows as not locked where the lock is known.
-  among(machines: readonly MachineSummary[]): void {
-    if (this.looking) return;
-    this.looking = true;
-    this.lock.look(machines).then(this.looked, this.looked);
   }
 
   // The install line: this page makes the secret, and keeps it in memory only.
@@ -456,8 +441,6 @@ export class EnrolFlow {
     const { hostname } = p.hello;
     const { fingerprint } = p;
     this.set({ s: 'adding', hostname, fingerprint });
-    await Promise.race([this.look, new Promise((done) => setTimeout(done, LOOK_MS))]);
-    if (this.stopped) return;
     let known: ReturnType<Lock['forNew']>;
     try {
       known = this.lock.forNew();

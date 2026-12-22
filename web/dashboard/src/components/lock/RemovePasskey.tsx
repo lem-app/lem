@@ -22,7 +22,6 @@ import { useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { untold, UNTOLD } from './standing';
-import { Failed } from './VerifyMachine';
 import { addedOn, keeperName } from './passkey-kind';
 
 // What a Change that cuts others off does besides, in every dialog that makes one.
@@ -35,7 +34,7 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
   const active = useActive();
   const ids = useMemo(() => active.map((m) => m.machine_id), [active]);
   const keep = useKeepShares();
-  const { busy, failed, outcome, run } = useAttempt();
+  const { busy, failed, run } = useAttempt();
   const [signed, setSigned] = useState(false);
   const [code, setCode] = useState('');
   useEffect(() => {
@@ -96,7 +95,11 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
         {signed && view.lost !== 'remove' && <MachineNames label="May still open" ids={still} />}
         <KeepShares machineIds={ids} {...keep.props} />
         {busy && <Busy>Waiting for your passkey…</Busy>}
-        <Failed failed={failed} outcome={outcome} />
+        {failed !== null && (
+          <p role="alert" className="text-sm text-red-700">
+            {failed}
+          </p>
+        )}
       </DialogBody>
       <DialogFooter>
         {signed ? (
