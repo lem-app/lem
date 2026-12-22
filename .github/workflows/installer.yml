@@ -10,6 +10,10 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    outputs:
+      verdict:
+        description: How the verdict job ended; gate.yml takes nothing but success
+        value: ${{ jobs.verdict.result }}
 
 # No concurrency group: no push run may replace another; a call runs under
 # gate.yml's.
@@ -98,7 +102,9 @@ jobs:
   # attempt only, as lem-green counts one.
   verdict:
     name: installer verdict
-    if: always()
+    # Not always(): in a run a newer push has replaced, that waits for a runner
+    # and holds the new run back. Cancelled then, which no reader takes for green.
+    if: ${{ !cancelled() }}
     needs: [reuse, installer, release]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
