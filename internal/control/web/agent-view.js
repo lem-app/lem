@@ -11,9 +11,11 @@
 import { asTaken, createBox, drawPicture, isSent, shownMessage } from './agent-box.js';
 import { CHANGES, CUT, HIDDEN, arrange, button, changeCounts, countsInto, diffRows, fileOf, isObject, make, member, pathOf, shortPath, shownText } from './agent-diff.js';
 import { createDecide } from './agent-decide.js';
+import { meantPath } from './agent-file.js';
 import { AgentPanel, panelKey } from './agent-panel.js';
 import { AgentStream, TurnMark, working } from './agent-stream.js';
 import { MD, markdown } from './markdown.js';
+import { fullPath } from './paths.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
@@ -34,10 +36,15 @@ export function oneLine(s, max = VIEW.label) {
 }
 
 const READS = new Set(['Read', 'NotebookRead', 'LS']);
+const FILES = new Set([...CHANGES, 'Read', 'NotebookRead']);
 const SEARCHES = new Set(['Grep', 'Glob', 'WebSearch', 'ToolSearch']);
 const AGENTS = new Set(['Task', 'Agent']);
 const STATE_WORDS = { done: '', writing: '', running: '', failed: 'Failed', refused: 'Refused', stopped: 'Stopped' };
 const VERDICTS = new Set(['done', 'failed', 'refused', 'stopped']);
+
+// The paths in an agent's words that read as a file's: what else the terminal takes for one, as
+// /clear or a folder, would be a link to nothing.
+export const pathsIn = (text, paths) => paths(text).filter((p) => p.line > 0 || /\.[\p{L}\p{N}_-]+$/u.test(p.path));
 
 // What a tool call does: the words for it done, under way, and tried in vain, then what it is
 // done to and what that is, `path`, `code` or nothing in particular.
@@ -389,6 +396,7 @@ export class AgentView {
             lay: (change) => this.layPanel(change),
             away: () => this.focus(),
             loading: () => this.model.loading,
+            machine: this.host.machine,
         });
         this.pane.append(this.workingSaid, this.scroller, foot, this.panel.element, this.ask, this.decide.said, this.decide.element, this.boxEl, this.dropping);
         document.body.append(this.bar, this.pane);
@@ -1494,7 +1502,16 @@ export class AgentView {
         else this.fold(unit, items);
     }
 
-    newWords() { return markdown({ link: this.host.link, open: this.host.open, nodes: WORD_NODES }); }
+    newWords() {
+        const paths = this.host.machine.readable ? { find: (s) => pathsIn(s, this.host.machine.paths), open: (p) => this.openPath(p) } : null;
+        return markdown({ link: this.host.link, open: this.host.open, paths, nodes: WORD_NODES });
+    }
+
+    // The file words name, first of all one that the session has touched.
+    openPath({ path, line }) {
+        const touched = [...this.model.items.values()].filter((i) => i.kind === 'tool' && i.state === 'done' && FILES.has(i.name)).map((i) => pathOf(i.input));
+        this.panel.read(meantPath(path, touched.filter((p) => p !== ''), this.model.session?.cwd ?? ''), line);
+    }
 
     // Adds what is new to words already on the page, or makes them again where they changed.
     grow(unit, into, text, form) {
@@ -1572,8 +1589,8 @@ export class AgentView {
         return { line, press: line, label, meta, body: make('div', 'lem-agent-body') };
     }
 
-    // The line of a change: a press on its file opens the panel there, anywhere else on it the line.
-    changeOpener(press) {
+    // The line of a call on a file: a press on that opens the panel there, anywhere else on it the line.
+    fileOpener(press) {
         const f = this.opener(press);
         const line = make('div', 'lem-agent-line');
         line.addEventListener('click', (e) => { if (e.target.closest('button') === null) f.press.click(); });
@@ -1584,10 +1601,12 @@ export class AgentView {
         return { ...f, line };
     }
 
-    changeInto(form, verb, d, item) {
+    fileInto(form, verb, d, item) {
         form.press.textContent = verb;
         form.press.setAttribute('aria-label', `${verb} ${d.what}`);
-        const file = item.state === 'done' ? button('lem-agent-path', d.what, () => this.panel.edit(this.turnOf.get(item.id)?.id ?? null, item.id)) : make('span', 'lem-agent-path', d.what);
+        const open = CHANGES.has(item.name) ? () => this.panel.edit(this.turnOf.get(item.id)?.id ?? null, item.id)
+            : this.host.machine.readable && pathOf(item.input) !== '' ? () => this.panel.read(fullPath(pathOf(item.input), this.model.session?.cwd ?? '')) : null;
+        const file = item.state === 'done' && open !== null ? button('lem-agent-path', d.what, open) : make('span', 'lem-agent-path', d.what);
         if (form.file?.contains(document.activeElement)) form.press.focus({ preventScroll: true });
         form.file = file;
         form.label.replaceChildren(form.press, ' ', file);
@@ -1631,7 +1650,7 @@ export class AgentView {
                 if (!unit.open.delete(item.id)) unit.open.add(item.id);
                 this.rowBody(row, this.model.items.get(item.id), unit.open.has(item.id));
             };
-            const form = CHANGES.has(item.name) ? this.changeOpener(press) : this.opener(press);
+            const form = FILES.has(item.name) ? this.fileOpener(press) : this.opener(press);
             el.append(form.line);
             row = { el, form, said: '' };
             unit.form.rows.set(item.id, row);
@@ -1647,7 +1666,7 @@ export class AgentView {
         if (item.kind === 'tool') {
             const d = deed(item, this.model.session?.cwd ?? '');
             const verb = lost ? d.tried : verbOf(d, item.state);
-            if (CHANGES.has(item.name)) this.changeInto(row.form, verb, d, item);
+            if (FILES.has(item.name)) this.fileInto(row.form, verb, d, item);
             else deedInto(label, verb, d);
             row.el.dataset.state = lost ? 'stopped' : item.state;
             const word = lost ? 'No result' : STATE_WORDS[item.state];

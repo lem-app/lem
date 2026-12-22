@@ -6,8 +6,11 @@ import { test } from 'node:test';
 
 import { endPaths, endsInRef, refersTo, withRef } from '../agent-box.js';
 import { diffLines, diffRows } from '../agent-diff.js';
-import { PANEL, byFile, lastEdits, lineRef, panelKey, panelWidth, storedWidth } from '../agent-panel.js';
-import { quotePath } from '../paths.js';
+import { meantPath } from '../agent-file.js';
+import { PANEL, Trail, byFile, lastEdits, lineRef, nameRef, panelKey, panelWidth, storedWidth } from '../agent-panel.js';
+import { pathsIn } from '../agent-view.js';
+import { fullPath, quotePath } from '../paths.js';
+import { pathLinks } from '../term.js';
 
 const CWD = '/home/rt/api';
 
@@ -49,9 +52,10 @@ test('a name is one word, quoted as a path in a message is read', () => {
 
 test('the lines of a file’s last change alone are where they say', () => {
     const e = (id, path) => ({ id, path });
-    assert.deepEqual([...lastEdits([e(1, `${CWD}/a.ts`), e(2, 'b.ts'), e(3, './x/../a.ts')], CWD)].sort(), [2, 3]);
-    assert.deepEqual([...lastEdits([e(1, 'a.ts'), e(2, ''), e(3, 'b.ts'), e(4, {})], CWD)], []);
-    assert.deepEqual([...lastEdits([e(1, 'a.ts'), e(2, ''), e(3, 'b.ts')], CWD)], [3]);
+    const last = (...edits) => [...lastEdits(edits, CWD)];
+    assert.deepEqual(last(e(1, `${CWD}/a.ts`), e(2, 'b.ts'), e(3, './x/../a.ts')), [[`${CWD}/a.ts`, 3], [`${CWD}/b.ts`, 2]]);
+    assert.deepEqual(last(e(1, 'a.ts'), e(2, ''), e(3, 'b.ts'), e(4, {})), [['', 4]]);
+    assert.deepEqual(last(e(1, 'a.ts'), e(2, ''), e(3, 'b.ts')), [['', 2], [`${CWD}/b.ts`, 3]]);
 });
 
 test('a reference in a message: put at its end, changed in its place, and taken out', () => {
@@ -107,4 +111,119 @@ test('its key', () => {
     assert.equal(k({}), true);
     assert.equal(k({ ctrlKey: false, metaKey: true }), true);
     for (const o of [{ isTrusted: false }, { isComposing: true }, { key: 'd' }, { shiftKey: false }, { altKey: true }, { ctrlKey: false }]) assert.equal(k(o), false, JSON.stringify(o));
+});
+
+test('a file is named in a message as its lines are, without them', () => {
+    assert.equal(nameRef(`${CWD}/tests/a.ts`, CWD), 'tests/a.ts');
+    assert.equal(nameRef('/etc/hosts', CWD), "'/etc/hosts'");
+    assert.equal(nameRef(`${CWD}/!run`, CWD), "'./'\\!'run'");
+    assert.equal(nameRef(`${CWD}/a\u202eb`, CWD), null);
+});
+
+test('a path is the one the engine reads', () => {
+    assert.equal(fullPath('a/b.ts', CWD), `${CWD}/a/b.ts`);
+    assert.equal(fullPath('./a/../b.ts', CWD), `${CWD}/b.ts`);
+    assert.equal(fullPath('../other/b.ts', CWD), '/home/rt/other/b.ts');
+    assert.equal(fullPath('/etc//./hosts', CWD), '/etc/hosts');
+    assert.equal(fullPath('/../../etc', CWD), '/etc');
+    assert.equal(fullPath('~/notes.md', CWD), '~/notes.md');
+    assert.equal(fullPath('a.ts', ''), 'a.ts');
+});
+
+test('a path in words is a file that was touched, the last one first, else what it names', () => {
+    const touched = [`${CWD}/old/login.ts`, `${CWD}/new/login.ts`, `${CWD}/a.ts`, `${CWD}/sub/a.ts`];
+    assert.equal(meantPath('login.ts', touched, CWD), `${CWD}/new/login.ts`);
+    assert.equal(meantPath('old/login.ts', touched, CWD), `${CWD}/old/login.ts`);
+    assert.equal(meantPath('a.ts', touched, CWD), `${CWD}/a.ts`);
+    assert.equal(meantPath('ogin.ts', touched, CWD), `${CWD}/ogin.ts`);
+    assert.equal(meantPath('./login.ts', touched, CWD), `${CWD}/login.ts`);
+    assert.equal(meantPath('/login.ts', touched, CWD), '/login.ts');
+});
+
+test('of the paths in an agent’s words those that read as a file’s', () => {
+    const found = (t) => pathsIn(t, pathLinks).map((p) => t.slice(p.start, p.end));
+    assert.deepEqual(found('See tests/a.ts:23, ~/.bashrc and /etc/hosts:3. Then /clear, /home/rt/api, src/ or and/or.'), ['tests/a.ts:23', '~/.bashrc', '/etc/hosts:3']);
+});
+
+// A browser's history as far as Trail uses it: entries of this page's, and of the window's before.
+function phone() {
+    const h = { entries: [null], i: 0, before: 3, left: 0, shown: [] };
+    h.history = {
+        get state() { return h.entries[h.i]; },
+        get length() { return h.before + h.entries.length; },
+        pushState(s) {
+            h.entries.splice(h.i + 1, Infinity, s);
+            h.i++;
+        },
+        go(n) {
+            h.i += n;
+            h.trail.popped(h.entries[h.i]);
+        },
+        back() {
+            if (h.i === 0) h.left++;
+            else {
+                h.i--;
+                h.trail.popped(h.entries[h.i]);
+            }
+        },
+    };
+    h.trail = new Trail(h.history, (s) => h.shown.push(s));
+    return h;
+}
+
+test('Back takes each step again, and the history holds numbers alone', () => {
+    const h = phone();
+    h.trail.go('list');
+    h.trail.go('file');
+    h.trail.go('file');
+    assert.deepEqual(h.entries, [null, 1, 2]);
+    h.history.back();
+    h.history.back();
+    assert.deepEqual([h.shown, h.left], [['list', null], 0]);
+    h.i++;
+    h.trail.popped(1);
+    assert.deepEqual(h.shown, ['list', null, 'list'], 'forward again');
+});
+
+test('once closed by its own control its steps are out of the history', () => {
+    const h = phone();
+    for (const s of ['list', 'file', 'list', 'file']) h.trail.go(s);
+    h.trail.clear();
+    assert.deepEqual([h.i, h.shown, h.left], [0, [], 0]);
+    h.trail.go('list');
+    h.history.back();
+    assert.deepEqual([h.shown, h.left], [[null], 0]);
+});
+
+test('the window went on since: its history is not touched, and Back goes past the steps left', () => {
+    const h = phone();
+    for (const s of ['list', 'file', 'list', 'file']) h.trail.go(s);
+    h.before++;
+    h.trail.clear();
+    assert.equal(h.i, 4);
+    h.history.back();
+    assert.deepEqual([h.shown, h.left], [[], 1]);
+    h.trail.go('list');
+    h.history.back();
+    assert.deepEqual([h.shown, h.left], [[null], 1]);
+});
+
+test('back in the list by the panel’s own arrow, Back closes it', () => {
+    const h = phone();
+    const list = {};
+    h.trail.go(list);
+    h.trail.go('file');
+    h.trail.stay(list);
+    h.history.back();
+    assert.deepEqual([h.shown, h.left], [[null], 0]);
+});
+
+test('its steps are bounded, and a history that takes no more is none of its trouble', () => {
+    const h = phone();
+    for (let i = 0; i < PANEL.steps * 3; i++) h.trail.go(i);
+    assert.equal(h.trail.steps.size, PANEL.steps);
+    h.history.pushState = () => { throw new Error('SecurityError'); };
+    h.trail.go('last');
+    assert.equal(h.trail.now, 'last');
+    assert.equal(h.trail.at, PANEL.steps * 3);
 });

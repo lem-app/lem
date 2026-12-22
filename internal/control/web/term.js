@@ -760,10 +760,11 @@ export function pathLinks(text) {
         let line = m[3] === undefined ? 0 : Number(m[3]);
         let col = m[4] === undefined ? 0 : Number(m[4]);
         // A full stop that ends a sentence is not the file's.
-        if (line === 0 && /\.+$/.test(path) && !/(^|\/)\.+$/.test(path)) {
-            const cut = path.replace(/\.+$/, '');
-            end -= path.length - cut.length;
-            path = cut;
+        let to = path.length;
+        while (to > 0 && path[to - 1] === '.') to--;
+        if (line === 0 && to > 0 && path[to - 1] !== '/') {
+            end -= path.length - to;
+            path = path.slice(0, to);
         }
         const slash = path.includes('/');
         const last = path.slice(path.lastIndexOf('/') + 1);
@@ -1529,7 +1530,7 @@ export const ROWS_FILES = ['./rows.js', './draw.js', './draw-cells.js', './draw-
     './draw-dom.js', './draw-text.js', './draw-input.js'];
 
 // The agent view's files, asked for at once, and only where the engine offers its stream.
-export const AGENT_FILES = ['./agent-view.js', './agent-diff.js', './agent-panel.js', './agent-stream.js', './agent-box.js', './agent-decide.js', './markdown.js'];
+export const AGENT_FILES = ['./agent-view.js', './agent-diff.js', './agent-panel.js', './agent-file.js', './agent-stream.js', './agent-box.js', './agent-decide.js', './markdown.js'];
 
 // Tag 4's payload: cols u16, rows u16.
 export function resizePayload(cols, rows) {
@@ -3753,15 +3754,17 @@ function terminal(frame, trip, early) {
     // start. One at a time; closing the viewer stops it.
     let downloading = null;
     let viewerSize = 0;
-    // Saves the file at path, size bytes when it was last seen; progress(fraction). Resolves once
-    // it is saved or not; false when it did not start.
+    const tooLarge = (size) => {
+        if (!coarse() || size <= READ.touchMax) return false;
+        say(`Over ${sizeText(READ.touchMax)}: too large to download on this device`);
+        return true;
+    };
+    // Saves the file at path, size bytes when it was last seen, null when it was not;
+    // progress(fraction). Resolves once it is saved or not; false when it did not start.
     async function download(path, size, from, progress) {
         if (downloading !== null || !readOn()) return false;
-        if (coarse() && size > READ.touchMax) {
-            say(`Over ${sizeText(READ.touchMax)}: too large to download on this device`);
-            return false;
-        }
-        const r = reads.read(stream.swsp, path, { whole: true, progress });
+        if (size !== null && tooLarge(size)) return false;
+        const r = reads.read(stream.swsp, path, { whole: true, progress, started: (head) => { if (tooLarge(head.size)) reads.cancel(r.id); } });
         downloading = { id: r.id, from };
         try {
             const v = await r.done;
@@ -3779,6 +3782,23 @@ function terminal(frame, trip, early) {
         }
         return true;
     }
+    // The machine's files for the Agent view. Whether they are this page's to read is known once
+    // its typing stream is, and stays while that is away.
+    let agentReads = false;
+    const agentMachine = {
+        get readable() {
+            if (stream?.opened) agentReads = readOn();
+            return agentReads && !viewMode;
+        },
+        read: (path) => (readOn() ? reads.read(stream.swsp, path) : null),
+        cancel: (id) => reads.cancel(id),
+        why: readFailure,
+        download: (path, size, progress) => download(path, size, 'agent', progress),
+        copyPath,
+        paths: pathLinks,
+        link: documentLink,
+        open: openDocumentLink,
+    };
     viewerDownload.addEventListener('click', async () => {
         const path = viewer.dataset.path;
         if (downloading !== null || path === undefined) return;
@@ -4219,6 +4239,7 @@ function terminal(frame, trip, early) {
                     resource: () => frame.resourceId,
                     link: documentLink,
                     open: openDocumentLink,
+                    machine: agentMachine,
                     focusTerminal: () => focusGrid(),
                     grid: (node) => el.contains(node) || hv.contains(node),
                     bare: (px) => {

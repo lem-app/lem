@@ -169,6 +169,8 @@ body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
 .lem-agent .lem-md { --lem-md-link: var(--ag-blue); }
 .lem-agent .lem-md > :last-child { margin-bottom: 0; }
 .lem-agent .lem-md { font-size: var(--ag-size); }
+.lem-agent .lem-md-path { color: var(--ag-blue); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; cursor: pointer; unicode-bidi: isolate; }
+.lem-agent .lem-md-path:hover { text-decoration-color: currentColor; }
 .lem-agent .lem-md code { font-family: var(--ag-mono); font-size: calc(var(--ag-size) - 1px); }
 body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md :is(th, td, hr, blockquote) { border-color: var(--ag-edge); }
 body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md :is(pre, code) { background: var(--ag-fill); }
@@ -184,7 +186,8 @@ body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md 
     border: solid var(--ag-mute); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
 }
 :is(.lem-agent-line[aria-expanded="true"], .lem-agent-line.lem-agent-opened)::before { transform: translateY(-2px) rotate(135deg); }
-.lem-agent-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ag-mute); unicode-bidi: isolate; }
+/* clip: the keys on a file in it would scroll it. */
+.lem-agent-label { flex: 0 1 auto; min-width: 0; overflow: hidden; overflow: clip; text-overflow: ellipsis; white-space: nowrap; color: var(--ag-mute); unicode-bidi: isolate; }
 .lem-agent-label > span { unicode-bidi: isolate; }
 :is(.lem-agent-code, .lem-agent-path) { font-family: var(--ag-mono); font-size: calc(var(--ag-size) - 2px); }
 .lem-agent-line:hover .lem-agent-label, .lem-agent-tool > .lem-agent-line .lem-agent-label { color: var(--ag-fg); }
@@ -256,9 +259,32 @@ div.lem-agent-line { cursor: pointer; }
 }
 .lem-agent-panel h2 :is(.lem-agent-panel-least, .lem-agent-added, .lem-agent-removed) { margin-left: 6px; font-weight: 400; }
 .lem-agent-panel-least { color: var(--ag-mute); }
-.lem-agent-panel-one h2 { border-color: transparent; }
+.lem-agent-panel-one h2 { padding: 0; border-color: transparent; }
+.lem-agent-panel-named { position: relative; min-width: 0; }
+.lem-agent-panel .lem-agent-panel-menu-name {
+    display: flex; align-items: center; gap: 10px; max-width: 100%; height: 30px; margin: 7px 0; padding: 0 10px; border: 0; border-radius: 8px; background: none; line-height: 30px;
+}
+.lem-agent-panel-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lem-agent-panel-menu-name:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--ag-fill); }
+.lem-agent-panel .lem-agent-panel-menu-name:disabled { cursor: default; }
+.lem-agent-panel-menu-name:not(:disabled)::after {
+    content: ''; flex: none; box-sizing: border-box; width: 7px; height: 7px; margin: -4px 1px 0; border: solid var(--ag-mute); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+.lem-agent-panel-menu {
+    position: absolute; z-index: 3; top: 100%; left: 0; min-width: 190px; padding: 5px; border: 1px solid var(--ag-control); border-radius: 10px;
+    background: var(--ag-lift, var(--ag-bg)); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.lem-agent-panel-menu[hidden] { display: none; }
+.lem-agent-panel-menu button { display: block; width: 100%; min-height: 34px; padding: 0 12px; border: 0; border-radius: 6px; background: none; text-align: left; }
+.lem-agent-panel-menu button:is(:hover, :focus) { background: var(--ag-fill); }
+.lem-agent-panel-percent { flex: none; color: var(--ag-mute); font-variant-numeric: tabular-nums; }
+.lem-agent-panel-faces { flex: none; display: flex; gap: 4px; margin-left: auto; }
+:is(.lem-agent-panel-faces, .lem-agent-panel-percent)[hidden] { display: none; }
+.lem-agent-panel-face { height: 44px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ag-mute) !important; }
+.lem-agent-panel-face:hover { color: var(--ag-fg) !important; }
+.lem-agent-panel-face[aria-pressed="true"] { border-color: var(--ag-ring); color: var(--ag-fg) !important; font-weight: 600 !important; }
 /* Cut at its start: the end of a path is what tells it. */
-:is(.lem-agent-panel-one h2, .lem-agent-panel-name) { direction: rtl; text-align: left; }
+:is(.lem-agent-panel-label, .lem-agent-panel-name) { direction: rtl; text-align: left; }
 .lem-agent-panel bdi { direction: ltr; unicode-bidi: isolate; }
 .lem-agent-panel h2 .lem-agent-panel-folder { color: var(--ag-mute); font-weight: 400; }
 .lem-agent-panel-body {
@@ -266,9 +292,15 @@ div.lem-agent-line { cursor: pointer; }
     outline: none; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
 }
 .lem-agent-panel-note { margin: 0; padding: 14px 16px; color: var(--ag-mute); font-size: var(--ag-size); }
+.lem-agent-panel-row { display: flex; align-items: center; border-bottom: 1px solid var(--ag-edge); background: var(--ag-fill); }
+.lem-agent-panel-open {
+    flex: none; height: 28px; margin-right: 16px !important; padding: 0 11px; border: 1px solid var(--ag-edge); border-radius: 8px;
+    background: var(--ag-lift, var(--ag-bg)); font-size: calc(var(--ag-size) - 1px) !important; font-weight: 600 !important;
+}
+.lem-agent-panel-open[hidden] { display: none; }
 .lem-agent-panel-file {
-    display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: 41px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--ag-edge);
-    background: var(--ag-fill); text-align: left; font-size: calc(var(--ag-size) - 1px) !important;
+    display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; box-sizing: border-box; min-height: 41px; padding: 0 16px; border: 0;
+    background: none; text-align: left; font-size: calc(var(--ag-size) - 1px) !important;
 }
 .lem-agent-panel-file::before {
     content: ''; flex: none; box-sizing: border-box; width: 7px; height: 7px; margin: 0 4px 0 1px;
@@ -292,6 +324,30 @@ div.lem-agent-line { cursor: pointer; }
 @media (hover: hover) { .lem-agent-panel-picks .lem-agent-panel-change > [aria-selected]:hover i { color: var(--ag-fg); } }
 .lem-agent-panel-change > .lem-agent-panel-picked { box-shadow: inset 3px 0 0 var(--ag-ring); }
 .lem-agent-panel-change > .lem-agent-panel-picked:not(.lem-agent-add, .lem-agent-del) { background: var(--ag-fill); }
+/* A file of the machine, as viewer.js draws it, in the view's own colours. */
+.lem-agent-panel-read .lem-agent-panel-body { overflow-x: auto; }
+body[data-agent-look="light"] .lem-agent-panel-read .lem-agent-panel-body { background: var(--ag-lift); }
+.lem-agent-panel .lem-viewer-code { min-width: 100%; width: max-content; font: calc(var(--ag-size) - 1.5px)/1.65 var(--ag-mono); }
+.lem-agent-panel .lem-viewer-nums { min-width: 44px; box-sizing: border-box; padding-right: 10px !important; background: var(--ag-bg); color: var(--ag-mute); }
+body[data-agent-look="light"] .lem-agent-panel .lem-viewer-nums { background: var(--ag-lift); }
+.lem-agent-panel .lem-viewer-text { padding-left: 0 !important; color: inherit; }
+.lem-agent-panel .lem-viewer-mark { z-index: 1; background: rgba(255, 200, 40, 0.2); box-shadow: none; }
+/* Picked, and so no longer to be pointed out. */
+.lem-agent-panel .lem-viewer-code:has(.lem-agent-panel-marked) > .lem-viewer-mark { display: none; }
+.lem-agent-panel-lines { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.lem-agent-panel-lines > div { position: absolute; left: 0; right: 0; box-sizing: border-box; margin-top: 8px; }
+.lem-agent-panel-marked { background: color-mix(in srgb, var(--ag-fg) 8%, transparent); box-shadow: inset 3px 0 0 var(--ag-ring); }
+.lem-agent-panel-cursor:focus { outline: none; }
+.lem-agent-panel-cursor:focus-visible { outline: 2px solid var(--ag-ring); outline-offset: -2px; }
+.lem-agent-panel-picks .lem-viewer-code:has(> .lem-agent-panel-lines) { cursor: pointer; }
+.lem-agent-panel .lem-viewer-plain { padding: 14px 16px; color: var(--ag-mute); font-size: var(--ag-size); }
+.lem-agent-panel-body > .lem-md { box-sizing: border-box; max-width: 800px; padding: 14px 16px 32px; }
+.lem-agent-panel .lem-viewer-table { margin: 14px 16px; border-top: 1px solid var(--ag-edge); border-left: 1px solid var(--ag-edge); font: calc(var(--ag-size) - 1px)/1.55 var(--ag-font); }
+.lem-agent-panel .lem-viewer-table :is(th, td) { padding: 6px 12px; border-color: var(--ag-edge); }
+.lem-agent-panel .lem-viewer-table th { background: var(--ag-fill); color: inherit; }
+/* Read at once, nearly always: said only where it is not. */
+.lem-agent-panel-wait { animation: lem-agent-panel-wait 0s 0.3s both; }
+@keyframes lem-agent-panel-wait { from { visibility: hidden; } }
 .lem-agent-panel-diff .lem-agent-all { padding: 6px 16px; font-family: var(--ag-font) !important; }
 @media (pointer: coarse) {
     .lem-agent-review { min-height: 44px; }
@@ -301,12 +357,22 @@ div.lem-agent-line { cursor: pointer; }
     .lem-agent-panel-head { height: 52px; padding: 0 4px; }
     .lem-agent-panel h2 { height: 52px; line-height: 51px; }
     .lem-agent-panel-file { min-height: 49px; }
+    .lem-agent-panel .lem-agent-panel-menu-name { height: 44px; margin: 3px 0; line-height: 44px; }
+    .lem-agent-panel-menu button { min-height: 44px; }
+    .lem-agent-panel-face { height: 52px; }
+    .lem-agent-panel-open { position: relative; height: 34px; }
+    .lem-agent-panel-open::after { content: ''; position: absolute; inset: -6px; }
+    .lem-agent-panel .lem-viewer-code { font-size: calc(var(--ag-size) - 1px); line-height: 1.75; }
     .lem-agent-panel-diff { font-size: calc(var(--ag-size) - 1px); line-height: 1.75; }
 }
 @media (pointer: coarse) and (max-width: 599px) {
     .lem-agent-panel { margin-top: 5px; border-top: 1px solid var(--ag-control); border-radius: 16px 16px 0 0; box-shadow: 0 -16px 0 11px var(--ag-edge); clip-path: inset(-6px 0 0 0); }
-    .lem-agent-panel h2 { flex: 1 1 auto; font-size: calc(var(--ag-size) + 2px); }
-    .lem-agent-panel:not(.lem-agent-panel-one) h2 { flex: 0 1 auto; margin-right: auto; }
+    .lem-agent-panel h2 { font-size: calc(var(--ag-size) + 2px); }
+    .lem-agent-panel-named { margin-right: auto; }
+    /* One button, for the face that is not shown. */
+    .lem-agent-panel-face { height: 44px; padding: 0 10px; border: 1px solid var(--ag-edge); border-radius: 8px; background: var(--ag-lift, var(--ag-bg)); color: var(--ag-fg) !important; font-weight: 600 !important; }
+    .lem-agent-panel-face:is([aria-pressed="true"], [aria-pressed="false"] + [aria-pressed="false"]) { display: none; }
+    .lem-agent-panel-faces { margin-left: 6px; }
     .lem-agent-panel-shut { order: 1; }
     .lem-agent-panel h2 .lem-agent-panel-folder { display: none; }
 }

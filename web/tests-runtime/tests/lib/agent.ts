@@ -20,6 +20,8 @@ export const SESSION = { agent: 'claude-code', version: '2.1.353', id: 'f3ffd625
 export const agent = {
   /** Offer the stream to terminals opened from now on. Pair with off() in afterEach. */
   on: () => host('on'),
+  /** Terminals opened from now on carry no files, as the engine answers a guest who may type. */
+  guest: () => host('guest'),
   off: async () => {
     await host('session', 'null');
     await host('chunk', undefined, '&n=16384');

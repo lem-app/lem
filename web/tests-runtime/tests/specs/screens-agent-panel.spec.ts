@@ -6,7 +6,7 @@
 
 import type { Frame } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, drawn, paneItem, signIn } from '../lib/rt.ts';
+import { RES, activateFrame, drawn, hostFile, paneItem, signIn } from '../lib/rt.ts';
 import { SESSION, agent, layoutButton, result, says, showBoth, state, terminal, tool, user, type Event } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -34,9 +34,47 @@ const WORK = [
   ...change('e2', 'tests/helpers/session.ts', 4, [...some('-', 12), ...some('+', 31)]),
   ...change('e3', 'tests/logout.spec.ts', 9, [...some('-', 4), ...some('+', 8)]),
   tool('b1', 'Bash', { command: 'npm test' }), result('b1', '48 passed'),
-  says('a2', 'The wait is now in the test itself, and all 48 pass.'),
+  says('a2', 'The wait is now at `tests/login.spec.ts:23`, and all 48 pass. The times of 50 runs are in `tests/timings.csv`, and what is left to do in `docs/plan.md`.'),
   state('idle'),
 ];
+
+// wait-ok: the text of a file, nothing waits.
+const LOGIN = `import { expect, test } from '@playwright/test';
+import { signIn } from './helpers/session';
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+});
+
+test('shows the form', async ({ page }) => {
+  await page.goto('/login');
+  await expect(page.locator('form')).toBeVisible();
+  await expect(page.locator('#sign-in')).toBeEnabled();
+});
+
+test('refuses a wrong password', async ({ page }) => {
+  await page.goto('/login');
+  await page.fill('#password', 'wrong');
+  await page.click('#sign-in');
+  await expect(page.locator('[role=alert]')).toBeVisible();
+});
+
+test('signs in', async ({ page }) => {
+  await page.goto('/login');
+  const done = page.waitForResponse('/session');
+  await page.click('#sign-in');
+  await done;
+  await expect(page).toHaveURL('/home');
+});
+
+test('stays signed in', async ({ page }) => {
+  await signIn(page);
+  await page.reload();
+  await expect(page).toHaveURL('/home');
+});
+`;
+const TIMES = `Test,Runs,Failed,Median\n${['shows the form', 'refuses a wrong password', 'signs in', 'stays signed in', 'signs out'].map((n, i) => `${n},50,0,${310 + i * 47} ms`).join('\n')}\n`;
+const PLAN = '# What is left\n\nThe sign-in tests wait for the response now. Two things are still to do:\n\n1. Use `signIn` in **every** test that needs a session.\n2. Take the fixed waits out of `tests/upload.spec.ts`.\n\n> Nothing here blocks the release.\n\n```sh\nnpm test -- --repeat-each 50\n```\n';
 
 for (const w of WIDTHS) {
   const phone = w < 600;
@@ -50,6 +88,9 @@ for (const w of WIDTHS) {
         };
         const panel = (f: Frame) => f.locator('.lem-agent-panel');
         const press = (f: Frame, name: string | RegExp) => f.getByRole('button', { name, exact: typeof name === 'string' })[phone ? 'tap' : 'click']();
+        await hostFile('tests/login.spec.ts', LOGIN);
+        await hostFile('tests/timings.csv', TIMES);
+        await hostFile('docs/plan.md', PLAN);
         await signIn(page);
         await page.evaluate((t) => localStorage.setItem('lem.terminal.look.v1', JSON.stringify({ theme: t === 'light' ? 'lem-light' : 'lem-dark', agent: { theme: t === 'light' ? 'app' : 'terminal', size: 14, mono: false } })), theme);
         await agent.session();
@@ -84,6 +125,36 @@ for (const w of WIDTHS) {
         await shot('lines');
         await press(f, 'Back to Edited in this reply');
         await shot('back');
+        await press(f, 'Open tests/login.spec.ts');
+        await expect(panel(f).locator('.lem-viewer-text')).toContainText('stays signed in');
+        await press(f, 'Close files');
+        await shot('talk');
+        const path = (text: string) => f.getByRole('link', { name: text, exact: true })[phone ? 'tap' : 'click']();
+        await path('tests/login.spec.ts:23');
+        await expect(panel(f).locator('.lem-viewer-text')).toContainText('stays signed in');
+        await shot('file');
+        const at = async (n: number) => {
+          const b = (await panel(f).locator('.lem-viewer-nums').boundingBox())!;
+          const [x, y] = [b.x + 120, b.y + 8 + ((b.height - 16) / 33) * (n - 0.5)];
+          await (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+        };
+        await f.locator('.lem-box-field').fill('');
+        await at(23);
+        await at(25);
+        await shot('file-lines');
+        await f.locator('.lem-box-field').fill('');
+        await panel(f).getByRole('heading').getByRole('button')[phone ? 'tap' : 'click']();
+        await expect(panel(f).getByRole('menuitem')).toHaveCount(3);
+        await shot('menu');
+        await page.keyboard.press('Escape');
+        await press(f, 'Close files');
+        await path('tests/timings.csv');
+        await expect(panel(f).getByRole('table')).toBeVisible();
+        await shot('table');
+        await press(f, 'Close files');
+        await path('docs/plan.md');
+        await expect(panel(f).getByRole('heading', { name: 'What is left' })).toBeVisible();
+        await shot('document');
         await agent.say(tool('b2', 'Bash', { command: 'npm run migrate -- --env staging' }),
           { kind: 'approval', id: 'p', at: 1, tool: 'b2', name: 'Bash', input: { command: 'npm run migrate -- --env staging' }, reason: '', state: 'open', choices: ['allow', 'deny'] }, state('waiting', { waiting_for: 'permission' }));
         await expect(f.locator('.lem-agent-decide')).toBeVisible();

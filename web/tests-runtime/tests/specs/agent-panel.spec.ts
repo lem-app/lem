@@ -254,7 +254,7 @@ test('nothing of a file goes to the dashboard, and the browser keeps the width a
   await page.keyboard.press('Control+Shift+E');
   await expect(panel(f)).toBeVisible();
   expect((await said()).join('\n')).not.toMatch(/login\.spec|session\.ts|waitFor|panel|files/i);
-  expect((await kinds()).filter((k) => !before.includes(k) && !['keys', 'focus_in', 'focus_out'].includes(k))).toEqual([]);
+  expect((await kinds()).filter((k) => !before.includes(k) && !['keys', 'focus_in', 'focus_out', 'pong'].includes(k))).toEqual([]);
   for (const where of [f, page.mainFrame()]) {
     const kept = await where.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]));
     expect(kept).not.toMatch(/login\.spec|session\.ts|waitFor/);
@@ -300,7 +300,7 @@ test('live and loaded again it shows the same of the same events', async ({ page
     return shown(g);
   };
   const live = await look(f);
-  expect(live).toBe('Edited in this replyat least+4−1 new.ts +2 1 one 2 two a.ts +2 −1 4 x 5 y 5 z 9 w A file Shortened here. The terminal has all of it.');
+  expect(live).toBe('Edited in this replyat least+4−1 new.ts +2 Open 1 one 2 two a.ts +2 −1 Open 4 x 5 y 5 z 9 w A file Shortened here. The terminal has all of it.');
   await page.reload();
   const g = await resourceFrame(page, RES.termA);
   await activateFrame(page, g);
