@@ -67,14 +67,14 @@ func (h *Hub) createSecret(w http.ResponseWriter, r *http.Request, p auth.Princi
 		return
 	}
 	requestID := ulidNow()
-	o := &op{requestID: requestID, machineID: req.MachineID, key: req.Key, jti: issued.PermitID, sid: p.Session.SID, secret: true}
+	o := &op{requestID: requestID, machineID: req.MachineID, key: req.Key, jti: issued.PermitID, sid: p.Session.SID, secret: true, readsLock: req.Lock != ""}
 	h.addOp(o)
 	if !h.sessionLive(ctx, p) {
 		h.dropOp(o)
 		httpx.Problem(w, "unauthenticated")
 		return
 	}
-	if !a.p.send(&wire.SecretRequestMsg{Envelope: wire.Envelope{ID: requestID}, EPK: req.EPK, Permit: issued.Permit}) {
+	if !a.p.send(&wire.SecretRequestMsg{Envelope: wire.Envelope{ID: requestID}, EPK: req.EPK, Permit: issued.Permit, Lock: a.lock(req.Lock)}) {
 		h.dropOp(o)
 		httpx.Problem(w, "unavailable")
 		return
@@ -84,7 +84,8 @@ func (h *Hub) createSecret(w http.ResponseWriter, r *http.Request, p auth.Princi
 		HostKey: wire.HostKey{Pub: protocol.EncodeBase64URL(t.Machine.PublicKey), KeyVersion: t.Machine.KeyVersion}})
 }
 
-// Relayed as it came to the session that asked; a refusal only to the audit.
+// Relayed as it came to the session that asked; a refusal only to the audit, but for what a machine
+// with Lock on says the browser can do.
 func (h *Hub) secretResult(ctx context.Context, a *engineSession, m *wire.SecretResult) {
 	k := a.machineID + "/" + m.RequestID
 	h.mu.Lock()
@@ -94,19 +95,27 @@ func (h *Hub) secretResult(ctx context.Context, a *engineSession, m *wire.Secret
 		return
 	}
 	delete(h.ops, k)
-	var socks []*browserSession
-	for b := range h.browsers {
-		if b.tab == nil && b.p0.Session.SID == o.sid {
-			socks = append(socks, b)
-		}
-	}
+	socks := h.socketsOf(o.sid)
 	h.mu.Unlock()
 	if m.Reason != "" {
 		h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, SessionSID: o.sid, Reason: m.Reason})
-		return
+		if m.Lock == "" || !o.readsLock {
+			return
+		}
 	}
-	out := &wire.BrowserSecretResult{Envelope: env(), MachineID: a.machineID, Key: o.key, Sealed: m.Sealed, Epoch: m.Epoch, Sig: m.Sig}
+	out := &wire.BrowserSecretResult{Envelope: env(), MachineID: a.machineID, Key: o.key, Sealed: m.Sealed, Epoch: m.Epoch, Sig: m.Sig, Lock: m.Lock}
 	for _, b := range socks {
 		b.p.send(out)
 	}
+}
+
+// The dashboard's sockets of one session. Called with h.mu held.
+func (h *Hub) socketsOf(sid string) []*browserSession {
+	var socks []*browserSession
+	for b := range h.browsers {
+		if b.tab == nil && b.p0.Session.SID == sid {
+			socks = append(socks, b)
+		}
+	}
+	return socks
 }

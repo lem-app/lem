@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
@@ -277,6 +278,12 @@ func TestAnEnrollmentGetsANewMachineSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Its lock too, which would shut the new account out.
+	for name, b := range map[string]string{gate.File: "{", "lock.exists": "1\n"} {
+		if err := d.WriteFile(name, []byte(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	token, rid, s := line(t)
 	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, aliceEnrol)
 	var out bytes.Buffer
@@ -285,6 +292,9 @@ func TestAnEnrollmentGetsANewMachineSecret(t *testing.T) {
 	}
 	if got, _, err := d.MachineSecret(); err != nil || got == old {
 		t.Fatalf("the secret of the enrollment before is still this machine's (%v)", err)
+	}
+	if st, err := gate.Inspect(d, "u_any"); err != nil || st.On {
+		t.Fatalf("the lock of the enrollment before is still this machine's (%v)", err)
 	}
 }
 

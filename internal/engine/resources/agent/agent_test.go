@@ -84,6 +84,10 @@ func newRig(t *testing.T, mod func(*Config)) *rig {
 		}
 	})
 	r.until("the socket", func() bool {
+		// It takes a dial from the moment it is made, before its mode is set and it is served.
+		if fi, err := os.Stat(r.sock); err != nil || fi.Mode().Perm() != 0o600 {
+			return false
+		}
 		c, err := net.Dial("unix", r.sock)
 		return err == nil && c.Close() == nil
 	})
@@ -948,7 +952,7 @@ func TestNothingIsTakenWhileOff(t *testing.T) {
 	h := NewHub(func() bool { return false })
 	s := &server{cfg: Config{Hub: h}}
 	go func() { _, _ = io.WriteString(b, begin+"\n"); _ = b.Close() }()
-	if err := s.read(a, bufio.NewScanner(a), termA, func() bool { return true }); err != ErrOff {
+	if err := s.read(a, bufio.NewScanner(a), termA, 1, func() bool { return true }); err != ErrOff {
 		t.Fatalf("read while off: %v", err)
 	}
 }

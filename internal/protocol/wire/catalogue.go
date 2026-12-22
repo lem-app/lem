@@ -159,7 +159,7 @@ func Catalogue() []byte {
 	w("  not list closes %d too.\n", CloseVersion)
 	w("- A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.\n")
 	w("  What is marked \"from vN\" is refused, like an unknown member, in a message of an earlier version.\n")
-	w("- Versions are cumulative, and the CP offers 1 to %d and %d: %d and %d are retired, offered by\n", VersionAgentView, MaxVersion, VersionAgentView+1, MaxVersion-1)
+	w("- Versions are cumulative, and the CP offers 1 to %d and %d to %d: %d and %d are retired, offered by\n", VersionAgentView, VersionSealed, MaxVersion, VersionAgentView+1, VersionSealed-1)
 	w("  nobody. Below %d the CP sends no sealed operation and no `secret.request`: only `machine.update`,\n", VersionSealed)
 	w("  in the clear, so an engine that cannot read a sealed one can still be updated from the dashboard;\n")
 	w("  any other operation asked of it is 409 `engine_outdated`.\n")
@@ -225,6 +225,14 @@ func Catalogue() []byte {
 	w("  machine key did not sign for a request it sent.\n")
 	w("- The CP's own `share.grant` comes in the clear under act `share.grant`, and is answered in the clear.\n")
 	w("- Vectors: `protocol/sealed-v1-vectors.json`, `operation` and `secret`.\n")
+
+	w("\n## Lock (control v%d)\n\n", VersionLock)
+	w("A machine with Lock on admits a browser by a pass and a proof, `lock_shown`, and the CP's word\n")
+	w("admits nobody. What is in it, and what the machine checks, is docs/protocol/lock.md. The CP\n")
+	w("relays it, keeps none of it and learns no more from it than that it is there; a `lock_code` tells\n")
+	w("it, as it tells the browser, why a machine refused.\n\n")
+	w("- A machine with Lock off reads no `lock` and behaves as if it were not there.\n")
+	w("- An older browser sends no `lock` and is told no code: it gets the plain refusal at once.\n")
 
 	w("\n## Adding a machine\n\n")
 	w("A machine is installed and enrolled in one ceremony. Either side makes `rid[16]` and `s[16]` and\n")
@@ -486,6 +494,37 @@ func Catalogue() []byte {
 	w("characters but tab and newline are left out of a text. A line that is no action, or an id given\n")
 	w("before, resets `invalid_argument`.\n")
 
+	w("\n")
+	w("### Sessions stream\n")
+	w("\n")
+	w("Lists the machine's live agent sessions, those of all its terminals, for the owner's own permit to\n")
+	w("type in any one of them. The connection needs no terminal attached. Anyone else, a guest who may type\n")
+	w("included, and everyone while the account has no agent view, is reset `not_found`. No `mode`.\n")
+	w("\n")
+	w("SYN `{\"type\":\"sessions\",\"resource\":<trm_ id>,\"v\":1}`, no other member. The engine answers `{\"v\":1}`; its\n")
+	w("DATs are then one run of bytes, JSON objects of at most %s each on a line of its own, and a DAT may\n", size(MaxSessionsLine))
+	w("end anywhere in one. Each is the whole list and takes the place of the one before: the first comes at\n")
+	w("once, another when it changed, at most two a second. The page sends nothing: a DAT resets\n")
+	w("`invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions.\n")
+	w("\n")
+	w("`{\"sessions\":[{\"terminal\",\"title\",\"folder\",\"state\",\"since\"}],\"more\"}`\n")
+	w("\n")
+	w("- `terminal` is the trm_ id of the terminal that shows the session, once in a list.\n")
+	w("- `title` is what the agent calls the session, at most %d bytes; until it has one, or where that\n", MaxSessionTitle)
+	w("  cannot be told, the folder's own name.\n")
+	w("- `folder` is the folder the session began in, at most %d bytes: a longer one is its end, after `…`.\n", MaxSessionFolder)
+	w("  It is to be shown, not opened: a control or format character in it is left out.\n")
+	w("- `state` is `idle`, `working` or `blocked`, which waits for a person; `since` is when that began, by\n")
+	w("  the machine's clock, or when the engine first heard of the session if that is later.\n")
+	w("- At most %d rows: `blocked` first, then `working`, then `idle`, the newest of each first. `more` says\n", MaxSessions)
+	w("  that there are others.\n")
+	w("\n")
+	w("An engine without this stream resets it `not_found` before any answer, so `{\"v\":1}` and an empty list\n")
+	w("is a machine with no sessions, and a reset in place of `{\"v\":1}` one that cannot say. Title and folder\n")
+	w("are untrusted text, and may tell what a conversation is about: they are in this stream alone, in no\n")
+	w("log or file of the engine's and nothing the control plane is sent. Nothing the agent asked or said is\n")
+	w("in it. The engine reads the titles, only while a page reads this stream, from a file that Claude Code\n")
+	w("has for each process of its own; it runs nothing for them.\n")
 	w("\n")
 	w("### Agent setup stream\n")
 	w("\n")
@@ -897,6 +936,7 @@ var versionNames = map[int]string{
 	VersionUpdate:     "updating the engine from the dashboard",
 	VersionAgentView:  "the agent view",
 	VersionSealed:     "sealed operations: the control plane relays operations it holds no key to, answered under the machine's signature",
+	VersionLock:       "Lock: what a browser shows a machine that asks for a pass, why it was refused, and the machine's lock",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.

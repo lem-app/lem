@@ -150,7 +150,6 @@ check "host guard hook: a relative bind source resolves against cwd (home: refus
   bash -c 'hook "$1"; [ $? = 2 ]' _ '{"cwd":"/home/t","tool_name":"Bash","tool_input":{"command":"docker run -v .:/w debian"}}'
 check "host guard hook: a relative bind source resolves against cwd (below home: allowed)" \
   hook '{"cwd":"/home/t/dev","tool_name":"Bash","tool_input":{"command":"docker run -v .:/w debian"}}'
-check "host guard hook: no command, nothing to refuse" hook '{"tool_name":"Bash","tool_input":{}}'
 
 # Wired: .claude/settings.json runs this script on every Bash call (section
 # 44 checks how).

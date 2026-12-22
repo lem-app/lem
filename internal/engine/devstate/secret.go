@@ -27,7 +27,7 @@ type secretFile struct {
 func (d *Dir) MachineSecret() (protocol.MachineSecret, uint32, error) {
 	s, epoch, err := d.readSecret()
 	if errors.Is(err, ErrNotExist) {
-		return d.newSecret(1)
+		return d.NewMachineSecret(1)
 	}
 	return s, epoch, err
 }
@@ -48,7 +48,8 @@ func (d *Dir) readSecret() (protocol.MachineSecret, uint32, error) {
 	return protocol.MachineSecret(raw), f.Epoch, nil
 }
 
-func (d *Dir) newSecret(epoch uint32) (protocol.MachineSecret, uint32, error) {
+// NewMachineSecret makes the secret of that epoch in place of any before it.
+func (d *Dir) NewMachineSecret(epoch uint32) (protocol.MachineSecret, uint32, error) {
 	s, err := protocol.NewMachineSecret()
 	if err != nil {
 		return protocol.MachineSecret{}, 0, fmt.Errorf("devstate: %w", err)

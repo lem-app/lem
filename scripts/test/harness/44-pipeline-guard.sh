@@ -217,15 +217,17 @@ check "pipeline-guard hook: without awk, from JSON too, it fails (1)" bash -c '
   printf "%s" "{\"tool_input\":{\"command\":\"ls\"}}" | PATH=/tmp/pg/noawk /bin/bash scripts/hooks/pipeline-guard.sh 2>/dev/null; [ $? = 1 ]'
 
 check "pipeline guard: from a directory that is no repository, a stable tag is refused" pguard_refuses /tmp "git push origin v0.2.0"
-# Without cat the input is still read (a builtin); an awk that stops early
+# Without cat nothing is read, and nothing allowed; an awk that stops early
 # and exits 0 is caught by the reader's end mark.
 PG_NOCAT=/tmp/pg/nocat PG_SHORT=/tmp/pg/shortawk
 mkdir -p "$PG_NOCAT" "$PG_SHORT"
 ln -sf /bin/bash "$PG_NOCAT/bash"; ln -sf "$(command -v awk)" "$PG_NOCAT/awk"
 # The JSON reader's awk stops after "gh ", an allowed prefix; the tokenizer's is whole.
 printf '#!/bin/bash\ncase "$*" in *WANT=*) %s "$@" | head -c 3 ;; *) exec %s "$@" ;; esac\n' "$(command -v awk)" "$(command -v awk)" >"$PG_SHORT/awk"; chmod +x "$PG_SHORT/awk"
-check "pipeline-guard hook: without cat, the input is read and gh pr merge refused" bash -c '
-  printf "%s" "{\"tool_input\":{\"command\":\"gh pr merge 5\"}}" | PATH=/tmp/pg/nocat /bin/bash scripts/hooks/pipeline-guard.sh 2>/dev/null; [ $? = 2 ]'
+for h in host-guard pipeline-guard; do
+  check "$h hook: without cat it fails (1), an allowed command too" bash -c '
+    err="$(printf "%s" "{\"tool_input\":{\"command\":\"ls\"}}" | PATH=/tmp/pg/nocat /bin/bash "scripts/hooks/$1.sh" 2>&1)"; [ $? = 1 ] && grep -q "could not be read" <<<"$err"' _ "$h"
+done
 check "pipeline-guard hook: an awk that stops early and exits 0 fails (1)" bash -c '
   printf "%s" "{\"tool_input\":{\"command\":\"gh pr merge 5\"}}" | PATH=/tmp/pg/shortawk:/usr/bin:/bin /bin/bash scripts/hooks/pipeline-guard.sh 2>/dev/null; [ $? = 1 ]'
 
