@@ -30,10 +30,10 @@ const KEY = 32;
 const ID = 16;
 const NAME_PADDED = 64;
 const WRAP_MACHINE = 1;
-// The machines of an account that have a wrap, and the longest set: as many, with ids as they are
-// minted.
+// The machines of an account that have a wrap, and the longest set: exactly as many, with ids as
+// they are minted.
 export const MAX_WRAPS = 200;
-const MAX_WRAPS_LEN = 20480;
+const MAX_WRAPS_LEN = 19822;
 // The machines in `names`: as many as fit with the longest names.
 const MAX_MACHINES = 750;
 const DOC_OVERHEAD = ID + 4 + NONCE + TAG;

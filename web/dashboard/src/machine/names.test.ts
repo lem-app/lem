@@ -343,12 +343,12 @@ describe('limits', () => {
       machineId: `m_${String(i).padStart(26, '0')}`,
       name: 'n'.repeat(64),
     }));
-  const wrapsOf = (n: number, pad = 26) =>
+  const wrapsOf = (n: number, last = '') =>
     encodeWraps({
       generation,
       id: new Uint8Array(16),
-      wraps: rows(n).map((m) => ({
-        machineId: m.machineId.padEnd(pad, 'x'),
+      wraps: rows(n).map((m, i) => ({
+        machineId: i === n - 1 ? m.machineId + last : m.machineId,
         keyVersion: 1,
         epoch: 1,
         sealed: new Uint8Array(60),
@@ -362,10 +362,22 @@ describe('limits', () => {
   });
 
   it('200 wraps, and no more', () => {
-    expect(storedGeneration(wrapsOf(200))).toBe(generation);
+    const most = wrapsOf(200);
+    expect(most).toHaveLength(19822);
+    expect(storedGeneration(most)).toBe(generation);
     expect(() => wrapsOf(201)).toThrow();
-    // Few enough, and too long.
-    expect(() => wrapsOf(200, 40)).toThrow();
+    // Few enough, and a byte too long: written, and read.
+    expect(() => wrapsOf(200, 'x')).toThrow();
+    const last = most.length - 99;
+    const over = new Uint8Array([
+      ...most.subarray(0, last),
+      ...[1, 0, 29],
+      ...most.subarray(last + 3, last + 31),
+      0x78,
+      ...most.subarray(last + 31),
+    ]);
+    expect(over).toHaveLength(19823);
+    expect(storedGeneration(over)).toBeNull();
   });
 
   it('a machine past the last wrap gets none, and the names are still written', async () => {

@@ -22,13 +22,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// The largest names, the largest layout and the most wraps fit one body, so that a new key can
+// The largest names, the largest layout and the longest set of wraps fit one body, so that a new key can
 // always replace all of it at once.
 const (
 	MaxBody      = 240 << 10
-	MaxNames     = 128 << 10
+	MaxNames     = protocol.MaxDocLen
 	MaxWorkspace = 32 << 10
-	MaxWraps     = 200
 	minDoc       = 4 << 10
 )
 

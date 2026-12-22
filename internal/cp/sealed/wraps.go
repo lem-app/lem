@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol"
 )
 
 // The set of wraps, as much as is in the clear: u32 generation ‖ key id[16] ‖ u16 count ‖ the wraps by
@@ -23,13 +24,13 @@ const (
 func parseWraps(b []byte) (store.SealedKey, []store.SealedWrap, bool) {
 	var k store.SealedKey
 	fail := func() (store.SealedKey, []store.SealedWrap, bool) { return store.SealedKey{}, nil, false }
-	if len(b) < wrapsHead {
+	if len(b) < wrapsHead || len(b) > protocol.MaxWrapsLen {
 		return fail()
 	}
 	k.Generation = binary.BigEndian.Uint32(b)
 	copy(k.ID[:], b[4:])
 	n := int(binary.BigEndian.Uint16(b[20:]))
-	if k.Generation == 0 || n > MaxWraps {
+	if k.Generation == 0 || n > protocol.MaxWraps {
 		return fail()
 	}
 	b = b[wrapsHead:]

@@ -447,7 +447,8 @@ their hash.
 ## Sealed names
 
 The names of machines, terminals, apps and workspaces, and the layout, sealed by the user's machines and
-browsers. The formats are here before any message carries them: no message does yet.
+browsers. `/v1/sealed` stores the documents and the wraps. No browser or engine sends any yet, and the names
+and the layout are still stored in the clear as well.
 
 **What the control plane still sees**: which machines, terminals and apps there are, their ids, kinds and
 states; how many wraps there are and for which machines; that a document changed, when, how often and
@@ -484,7 +485,7 @@ refused with one error that does not say why.
 - **A**, the account key: 32 random bytes a browser makes. id = HKDF(A, `lem-account-id-v1` ‖ scope ‖ u32 generation,
   16 bytes). The control plane has A only wrapped, once per machine, and any one machine's K_m opens it. No
   engine handles it.
-- **The wraps** = u32 generation ‖ id[16] ‖ u16 count ‖ the wraps by machine id, one each, 200 at most and 20480 bytes:
+- **The wraps** = u32 generation ‖ id[16] ‖ u16 count ‖ the wraps by machine id, one each, 200 at most and 19822 bytes:
   u8 kind (1, a machine; no other is taken) ‖ ref ‖ A sealed under HKDF(K_m, `lem-account-wrap-v1` ‖ str16 cp_origin ‖
   ref), the associated data `lem-sealed-wrap-v1` ‖ scope ‖ u32 generation ‖ id ‖ u8 kind ‖ ref. They are stored with
   `names`.

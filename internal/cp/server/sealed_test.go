@@ -266,12 +266,20 @@ func TestSealedShapesAndSizes(t *testing.T) {
 	}
 	small, set := sized(0, 4096), wrapSet(1, m.ID)
 	var ids []string
-	for i := range sealed.MaxWraps + 1 {
+	for i := range protocol.MaxWraps + 1 {
 		ids = append(ids, fmt.Sprintf("m_%03d", i))
 	}
 	short := wrapSet(1, ids...)
+	var all []string
+	for i := range protocol.MaxWraps {
+		all = append(all, id(i))
+	}
 	largest := encode(wire.SealedPutRequest{UserID: a.user, Names: sized(1<<53-1, sealed.MaxNames),
-		Workspace: sized(1<<53-1, sealed.MaxWorkspace), Wraps: many(sealed.MaxWraps)})
+		Workspace: sized(1<<53-1, sealed.MaxWorkspace), Wraps: many(protocol.MaxWraps)})
+	if b, err := protocol.DecodeBase64URL(many(protocol.MaxWraps)); err != nil || len(b) != protocol.MaxWrapsLen {
+		t.Fatalf("the largest set is %d bytes, the limit %d: %v", len(b), protocol.MaxWrapsLen, err)
+	}
+	longer := append(slices.Clone(all[:protocol.MaxWraps-1]), all[protocol.MaxWraps-1]+"x")
 	if len(largest) > sealed.MaxBody {
 		t.Fatalf("the largest request is %d bytes, over the cap of %d", len(largest), sealed.MaxBody)
 	}
@@ -294,7 +302,8 @@ func TestSealedShapesAndSizes(t *testing.T) {
 		"wraps with a layout alone":         {encode(wire.SealedPutRequest{UserID: a.user, Workspace: small, Wraps: set}), "bad_request"},
 		"wraps alone":                       {encode(wire.SealedPutRequest{UserID: a.user, Wraps: set}), "bad_request"},
 		"nothing to write":                  {encode(wire.SealedPutRequest{UserID: a.user}), "bad_request"},
-		"201 wraps":                         {names(small, many(sealed.MaxWraps+1)), "bad_request"},
+		"a set of wraps a byte too long":    {names(small, wrapSet(1, longer...)), "bad_request"},
+		"201 wraps":                         {names(small, many(protocol.MaxWraps+1)), "bad_request"},
 		"201 wraps with short ids":          {names(small, short), "bad_request"},
 		"wraps of generation 0":             {names(small, rawSet(0, 1, 0)), "bad_request"},
 		"two wraps for one machine":         {names(small, rawSet(1, 1, 2, rawWrap(1, m.ID, 1, 1, key), rawWrap(1, m.ID, 1, 2, key))), "bad_request"},

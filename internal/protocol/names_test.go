@@ -328,6 +328,24 @@ func TestMachineLimits(t *testing.T) {
 			t.Errorf("%d wraps, ids of %d bytes: %v", c.n, c.id, err)
 		}
 	}
+	_, held := rows(MaxWraps, 28, "n")
+	set, err := f.key.Wrap(nil, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseWraps(set); err != nil || len(set) != MaxWrapsLen {
+		t.Errorf("read a set of %d bytes, the limit %d: %v", len(set), MaxWrapsLen, err)
+	}
+	held[MaxWraps-1].MachineID += "x"
+	if _, err := f.key.Wrap(nil, held); err == nil {
+		t.Error("wrote a set a byte over the limit")
+	}
+	// The same read: the last wrap, made for an id one byte longer.
+	last := len(set) - len(set[22:])/MaxWraps
+	over := slices.Concat(set[:last], []byte{wrapMachine, 0, 29}, set[last+3:last+31], []byte("x"), set[last+31:])
+	if _, err := parseWraps(over); err == nil || len(over) != MaxWrapsLen+1 {
+		t.Errorf("read a set of %d bytes: %v", len(over), err)
+	}
 	// No more than the largest step, though sealed under the key.
 	id, a, ad, err := f.key.doc(DocNames, 1)
 	if err != nil {

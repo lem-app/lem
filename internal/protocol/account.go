@@ -29,10 +29,10 @@ const (
 	// What a wrap is made for. A set says it of each wrap, and the wrap is bound to it.
 	wrapMachine = 1
 
-	// The machines of an account that have a wrap, and the longest set: as many, with ids as they
-	// are minted.
+	// The machines of an account that have a wrap, and the longest set: exactly as many, with ids
+	// as they are minted. The control plane takes both numbers from here.
 	MaxWraps    = 200
-	MaxWrapsLen = 20 << 10
+	MaxWrapsLen = 19822
 
 	// The machines in `names`: as many as fit with the longest names.
 	maxMachines = 750
