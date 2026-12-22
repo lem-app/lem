@@ -8,7 +8,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, hostLog, paneHead, paneItem, phoneMore, pressChrome, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, choosePane, hostLog, paneHead, paneItem, phoneMore, pressChrome, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
 import { STORY, agent, state, terminal, view } from '../lib/agent.ts';
 import { live, shellAt, tabRt } from '../lib/tab-shell.ts';
 
@@ -190,6 +190,8 @@ test.describe('on a tablet', () => {
     await agent.say(...STORY, state('waiting', { waiting_for: 'dialog' }));
     const f = await terminal(page);
     await splitOpen(page, RES.termA, RES.termB);
+    // The pane the user is in has them.
+    await choosePane(page, RES.termA);
     const width = async () => Math.round((await head(page).boundingBox().catch(() => null))?.width ?? 0);
     // Two panes beside the sidebar; under 840 px the workspace has room for one.
     for (let w = 840; w <= 1060; w += 20) {

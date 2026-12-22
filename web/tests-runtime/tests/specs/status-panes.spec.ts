@@ -89,7 +89,7 @@ async function parts(page: Page, r: Term) {
     return {
       name: at('[data-testid="pane-name"]'),
       nameCut: name === null ? null : name.scrollWidth > name.clientWidth + 0.5,
-      conn: at('button[aria-label^="Connection:"]'),
+      machine: at('[data-testid="pane-machine"]'),
       title: at('[data-testid="term-title"]'),
       box: at('[data-testid="term-title-box"]'),
       after: box?.nextElementSibling?.hasAttribute('data-no-drag') ?? null,
@@ -98,7 +98,7 @@ async function parts(page: Page, r: Term) {
   });
 }
 
-test("a program's title in its pane's header, last, after the name, machine, connection and marks, in a style of its own", async ({ page }) => {
+test("a program's title in its pane's header, last, after the name, machine and marks, in a style of its own", async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   const f = await keysTo(page, RES.termA);
@@ -107,9 +107,9 @@ test("a program's title in its pane's header, last, after the name, machine, con
   const title = head(page, RES.termA).getByTestId('term-title');
   await expect(title).toHaveText('prod-db');
   const p = await parts(page, RES.termA);
-  if (p.name === null || p.conn === null || p.title === null || p.box === null) throw new Error(`parts: ${JSON.stringify(p)}`);
-  expect(p.name.right, "the title before the pane's name and machine: it reads as the machine").toBeLessThanOrEqual(p.box.left);
-  expect(p.conn.right, 'the title before the connection').toBeLessThanOrEqual(p.box.left);
+  if (p.name === null || p.machine === null || p.title === null || p.box === null) throw new Error(`parts: ${JSON.stringify(p)}`);
+  expect(p.name.right, "the title before the pane's name").toBeLessThanOrEqual(p.box.left);
+  expect(p.machine.right, 'the title before the machine: it reads as the machine').toBeLessThanOrEqual(p.box.left);
   const state = await head(page, RES.termA).getByTestId('term-state').boundingBox();
   expect(state?.x ?? Infinity, "the title before the program's state").toBeLessThan(p.box.left);
   expect(p.after, "something of the dashboard's after the title").toBe(true);
