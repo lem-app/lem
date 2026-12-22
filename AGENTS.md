@@ -10,8 +10,8 @@ Sign in, and any browser reaches your terminals and apps. No VPN, no client soft
 - **The network is the product.** Sharing, the Agent view and everything else expose it.
 - **The user owns their machines, apps and data.** Connections are peer to peer, else an
   end-to-end encrypted relay.
-- **The host arranges connections and sees only what that takes.** Nothing from inside a
-  session, not even its timing.
+- **The host arranges connections and sees only what that takes.** It is told nothing from
+  inside a session and can read nothing it relays.
 - **Access is decided at the grant.** Whoever is given a terminal has the machine.
 - **Anything a check can enforce is a check,** not a sentence here.
 
