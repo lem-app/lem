@@ -215,9 +215,12 @@ describe('MachineChannels', () => {
   });
 
   // Planted: another key named for a machine this browser knows, and a browser not unlocked.
-  it.each(['identity', 'unlock'] as const)(
+  it.each([
+    ['identity', 'failed'],
+    ['unlock', 'locked'],
+  ] as const)(
     'stopped by Lock for %s, goes back to a machine once that is put right and no sooner',
-    async (lock) => {
+    async (lock, state) => {
       const all = Array.from({ length: MOST + 1 }, (_, i) => aMachine(`m${i}`));
       const id = all[0]?.machine_id ?? '';
       const list = (online: boolean) =>
@@ -243,7 +246,7 @@ describe('MachineChannels', () => {
       list(true);
       await later(RETRY_MAX_MS * 4);
       expect(x.made).toHaveLength(MOST + 1);
-      expect(again.states.at(-1)).toBe('failed');
+      expect(again.states.at(-1)).toBe(state);
       x.live()[0]?.set('failed');
       own.stopped?.righted();
       await later(0);
