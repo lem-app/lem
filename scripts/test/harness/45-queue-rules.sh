@@ -23,7 +23,7 @@ case "$1 $2" in
     echo "$3" >"$QU/cur"
     if [ -s "$QU/heads" ]; then h="$(head -1 "$QU/heads")"; [ "$(wc -l <"$QU/heads")" -le 1 ] || sed -i 1d "$QU/heads"; echo "OPEN $h PR_node"; exit 0; fi ;;
   # The Gate run left nothing to a batch.
-  "api repos/"*/actions/runs/*/jobs*) echo skipped ;;
+  "api repos/"*/actions/runs/*/jobs*) echo skipped; exit 0 ;;
   "api repos/"*)
     [ -z "${QU_FILES_FAIL:-}" ] || { echo "HTTP 502" >&2; exit 1; }
     if [ -n "${QU_FILES_502:-}" ] && [ ! -f "$QU/f502" ]; then touch "$QU/f502"; echo "HTTP 502: Bad gateway" >&2; exit 1; fi
