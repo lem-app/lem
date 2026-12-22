@@ -36,6 +36,7 @@ import {
   tabOpenFor,
   takeIntentOnce,
   withHandover,
+  withName,
   writeIntent,
   type TabKey,
   type TabOpenRecord,
@@ -45,6 +46,7 @@ import { useSharing, useSharingStore } from '@/lib/share-store';
 import { guestMachine, tabStorage } from '@/lib/sharing';
 import { LockStop, STOP_TEXT, type Stop } from '@/lock/stop';
 import { readHandover } from '@/lock/tab';
+import { isPlaceholder } from '@/machine/open-names';
 import { pageStorage } from '@/runtime/persist';
 import { decodeBase64Url } from '@lem/runtime/lem-protocol.js';
 
@@ -163,6 +165,18 @@ function needsTouch(lem: Lem, target: Target): boolean {
   return state === 'locked' && machines.get(target.machineId)?.off !== true;
 }
 
+// Longer than a list takes to come. The tab opens without its name rather than wait.
+const NAME_WAIT_MS = 2_000;
+
+// For one of the owner's own whose machine sealed its name, which the tab cannot open.
+async function ownName(lem: Lem, target: Target): Promise<string | null> {
+  if (target.shareId !== undefined) return null;
+  const late = new Promise<null>((r) => setTimeout(() => r(null), NAME_WAIT_MS));
+  const list = await Promise.race([lem.api.resources(target.machineId).catch(() => null), late]);
+  const item = list?.resources.find((r) => r.ref.id === target.resource);
+  return item?.name === undefined || isPlaceholder(item) ? null : item.label;
+}
+
 // Once per page load (rec.used): a double click, a second render or a remount asks no more.
 async function mint(
   lem: Lem,
@@ -180,6 +194,7 @@ async function mint(
     target.shareId === undefined && target.resource.startsWith('trm_')
       ? lem.workspace.copy.mode(target.machineId)
       : undefined;
+  const name = ownName(lem, target);
   let url: string;
   try {
     url = await lem.api.createTab({
@@ -205,7 +220,7 @@ async function mint(
     return { s: 'failed', message: 'Lem answered an unexpected address.' };
   markOpened(pageStorage());
   if (rec.intent === true && rec.move && frag.w !== null) markMoved(pageStorage(), frag.w);
-  tabNav.replace(answer(url), stuck);
+  tabNav.replace(withName(answer(url), await name), stuck);
   return { s: 'opening' };
 }
 

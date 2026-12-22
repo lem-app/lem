@@ -15,6 +15,7 @@ import { sharedBadge, SharingStore } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
 import { leavePage, toastName } from '@/lib/sharing';
 import { COMPACT_QUERY } from '@/lib/viewport';
+import { placeholder } from '@/machine/names';
 import type { Tab } from '@/runtime/workspace';
 import {
   fakeClock,
@@ -184,6 +185,7 @@ describe('Share dialog: inviting', () => {
       resource: TRM,
       role: 'terminal.viewer',
       lifetime: 7 * 86400,
+      shared_name: 'build',
     });
     expect((within(ready).getByLabelText('Invitation link') as HTMLInputElement).value).toBe(
       `https://app.lem.test/i/${created.id}#${TOKEN}`,
@@ -198,6 +200,37 @@ describe('Share dialog: inviting', () => {
     expect(within(ready).getByRole('button', { name: 'Done' }).className).not.toContain('bg-primary');
     // The button that had the focus is gone, so the step's heading takes it.
     expect(document.activeElement?.textContent).toBe('Send this invitation link');
+  });
+
+  it('the guests see the name in its field: the terminal’s own unless it was changed', async () => {
+    const api = fakeApi({ createShare: vi.fn(async () => ({ share: share(), token: TOKEN })) });
+    await render(<OpenDialog request={shareDialog()} />, api);
+    const d = await screen.findByRole('dialog', { name: 'Share "build"' });
+    fireEvent.click(within(d).getByRole('radio', { name: 'Create a link' }));
+    const name = within(d).getByLabelText('Name they see') as HTMLInputElement;
+    expect(name.value).toBe('build');
+    fireEvent.change(name, { target: { value: ' for Bob ' } });
+    fireEvent.click(within(d).getByRole('button', { name: 'Create link' }));
+    await screen.findByRole('dialog', { name: 'Send this invitation link' });
+    expect(api.createShare.mock.calls[0]?.[0].shared_name).toBe('for Bob');
+  });
+
+  it('a name this browser does not know is asked for: no placeholder and no share without one goes out', async () => {
+    const unknown = terminal(TRM, placeholder('terminal', TRM));
+    const api = fakeApi({ resources: async (id: string) => list(id, [unknown]) });
+    await render(<OpenDialog request={shareDialog()} />, api);
+    const d = await screen.findByRole('dialog', { name: /^Share / });
+    fireEvent.click(within(d).getByRole('radio', { name: 'Create a link' }));
+    const name = within(d).getByLabelText('Name they see') as HTMLInputElement;
+    const create = within(d).getByRole('button', { name: 'Create link' }) as HTMLButtonElement;
+    for (const value of ['', '  ', 'é'.repeat(33)]) {
+      fireEvent.change(name, { target: { value } });
+      expect(create.disabled, value).toBe(true);
+      fireEvent.submit(create.closest('form') as HTMLFormElement);
+    }
+    expect(api.createShare).not.toHaveBeenCalled();
+    fireEvent.change(name, { target: { value: 'build' } });
+    expect(create.disabled).toBe(false);
   });
 
   it('Can type: the warning first; a sign-in is asked for, the form kept in this tab, never in the URL', async () => {
@@ -236,6 +269,7 @@ describe('Share dialog: inviting', () => {
         email: 'bob@example.com',
         role: 'terminal.typist',
         lifetime: 8 * 3600,
+        name: 'the build',
       }),
     );
     history.replaceState(null, '', '/workspace?share=resume');
@@ -256,7 +290,12 @@ describe('Share dialog: inviting', () => {
     fireEvent.click(within(d).getByRole('button', { name: 'Create invitation' }));
     await screen.findByRole('dialog', { name: 'Send this link to bob@example.com' });
     expect(api.createShare).toHaveBeenCalledWith(
-      expect.objectContaining({ role: 'terminal.typist', lifetime: 8 * 3600, email: 'bob@example.com' }),
+      expect.objectContaining({
+        role: 'terminal.typist',
+        lifetime: 8 * 3600,
+        email: 'bob@example.com',
+        shared_name: 'the build',
+      }),
     );
     expect(sessionStorage.getItem('lem-share-draft')).toBeNull();
   });
@@ -279,6 +318,7 @@ describe('Share dialog: inviting', () => {
       role: 'terminal.viewer',
       lifetime: 30 * 86400,
       email: 'dave@example.net',
+      shared_name: 'build',
     });
     expect(api.revokeShare.mock.invocationCallOrder[0]).toBeLessThan(
       api.createShare.mock.invocationCallOrder[0] ?? 0,
@@ -1172,6 +1212,7 @@ describe('return paths never act by themselves', () => {
         email: 'bob@example.com',
         role: 'terminal.typist',
         lifetime: 3600,
+        name: 'build',
       }),
     );
     history.replaceState(null, '', '/?share=resume');

@@ -133,6 +133,21 @@ export function nameKey(raw: Uint8Array, use: 'decrypt' | 'encrypt' = 'decrypt')
   return crypto.subtle.importKey('raw', exact(raw, KEY, 'name key'), 'AES-GCM', false, [use]);
 }
 
+// As a browser keeps it: nothing can export it, and it opens names and nothing else.
+export interface HeldNameKey extends MachineRef {
+  key: CryptoKey;
+}
+
+export async function nameKeyOf(a: Account, m: HeldMachine): Promise<HeldNameKey> {
+  const { machineId, keyVersion, epoch } = m;
+  const raw = await nameKeyBytes(a, m);
+  try {
+    return { machineId, keyVersion, epoch, key: await nameKey(raw) };
+  } finally {
+    raw.fill(0);
+  }
+}
+
 // The resource is bound in, so the control plane cannot show one name as another's.
 function nameData(a: Account, m: MachineRef, kind: NameKind, id: string): Uint8Array {
   if (kind !== 'terminal' && kind !== 'app' && kind !== 'host') throw new Error('no such kind of name');

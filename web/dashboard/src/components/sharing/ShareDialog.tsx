@@ -28,8 +28,10 @@ import {
 } from '@/components/ui/dialog';
 import { engineHas, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
+import { nameTooLong } from '@/lib/names';
 import { useAppSharing, usePoll, useSharingStore } from '@/lib/share-store';
 import { GUEST_LINE, underLock, type Seen } from '@/lock/shares';
+import { isPlaceholder } from '@/machine/open-names';
 import {
   DEFAULT_LIFETIME,
   durationText,
@@ -83,6 +85,8 @@ interface Terms {
   email: string;
   role: ShareRole;
   lifetime: number;
+  // What the guests see it as.
+  name: string;
 }
 
 interface Failure {
@@ -121,6 +125,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const [email, setEmail] = useState(draft?.email ?? '');
   const [role, setRole] = useState<ShareRole>(draft?.role ?? firstRole);
   const [lifetime, setLifetime] = useState<number>(draft?.lifetime ?? DEFAULT_LIFETIME[firstRole]);
+  const [typedName, setTypedName] = useState<string | null>(draft?.name ?? null);
   const [adding, setAdding] = useState<boolean | null>(draft !== undefined ? true : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
@@ -143,6 +148,8 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const mine = all.filter((s) => s.machine_id === machineId && s.resource === resourceId);
   const mineOpen = mine.filter((s) => !isOver(s));
   const label = resource?.label ?? mine[0]?.resource_label ?? (isApp ? 'App' : 'Terminal');
+  const known = resource === undefined ? mine[0]?.resource_label : resource.label;
+  const name = typedName ?? (resource !== undefined && isPlaceholder(resource) ? '' : (known ?? ''));
   const alias = machine?.alias ?? mine[0]?.machine_alias ?? 'your machine';
   const port =
     resource !== undefined && 'upstream' in resource ? resource.upstream.port : mine[0]?.upstream?.port;
@@ -154,6 +161,8 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const blocked = limited !== null && limited === openKey(all);
   const where = { machineId, resourceId };
 
+  const named = name.trim() !== '' && nameTooLong(name) === null;
+
   const pickRole = (r: TerminalRole) => {
     setRole(r);
     setLifetime(DEFAULT_LIFETIME[r]);
@@ -164,6 +173,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     setEmail(t.email);
     setRole(t.role);
     setLifetime(t.lifetime);
+    setTypedName(t.name === '' ? null : t.name);
     setAdding(true);
   };
 
@@ -178,6 +188,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
         role: t.role,
         lifetime: t.lifetime,
         ...(t.email === '' ? {} : { email: t.email }),
+        shared_name: t.name,
       });
       void store?.refresh('owned');
       if (live.current)
@@ -238,7 +249,12 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   // There is no reissue: the old invitation is cancelled, then one with the same terms is made.
   const renew = async (old: ShareItem) => {
     if (!roleFits(resourceId, old.role)) return;
-    const t: Terms = { email: old.email ?? '', role: old.role, lifetime: old.lifetime };
+    const t: Terms = {
+      email: old.email ?? '',
+      role: old.role,
+      lifetime: old.lifetime,
+      name: old.resource_label ?? name.trim(),
+    };
     setBusy(true);
     setError(null);
     try {
@@ -252,9 +268,9 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     }
     void store?.refresh('owned');
     if (!live.current) return;
-    if (t.role === 'terminal.typist') {
+    if (t.role === 'terminal.typist' || t.name === '') {
       refill(t);
-      setStep({ name: 'warn' });
+      setStep(t.name === '' ? { name: 'form' } : { name: 'warn' });
       setBusy(false);
       return;
     }
@@ -273,7 +289,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
 
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
-    if (busy || outdated || blocked || unavailable) return;
+    if (busy || outdated || blocked || unavailable || !named) return;
     const e = mode === 'email' ? email.trim() : '';
     if (mode === 'email' && !looksLikeEmail(e)) {
       setEmailError('Enter the email address they sign in to Lem with.');
@@ -283,7 +299,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     if (role === 'terminal.typist') {
       setError(null);
       setStep({ name: 'warn' });
-    } else void create({ email: e, role, lifetime });
+    } else void create({ email: e, role, lifetime, name: name.trim() });
   };
 
   const shareId = step.name === 'confirm' ? step.shareId : undefined;
@@ -431,6 +447,8 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                     email={email}
                     setEmail={setEmail}
                     emailError={emailError}
+                    name={name}
+                    setName={setTypedName}
                     role={role}
                     pickRole={pickRole}
                     lifetime={lifetime}
@@ -493,7 +511,14 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                 <Button
                   type="button"
                   disabled={busy}
-                  onClick={() => void create({ email: mode === 'email' ? email.trim() : '', role, lifetime })}
+                  onClick={() =>
+                    void create({
+                      email: mode === 'email' ? email.trim() : '',
+                      role,
+                      lifetime,
+                      name: name.trim(),
+                    })
+                  }
                 >
                   {busy && (
                     <CircleNotchIcon className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -509,7 +534,9 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                 {showForm && !outdated && !unavailable && (
                   <Button
                     type="submit"
-                    disabled={busy || outdated || blocked || (mode === 'email' && email.trim() === '')}
+                    disabled={
+                      busy || outdated || blocked || !named || (mode === 'email' && email.trim() === '')
+                    }
                   >
                     {busy ? (
                       <CircleNotchIcon
@@ -540,6 +567,8 @@ function ShareForm({
   email,
   setEmail,
   emailError,
+  name,
+  setName,
   role,
   pickRole,
   lifetime,
@@ -557,6 +586,8 @@ function ShareForm({
   email: string;
   setEmail: (s: string) => void;
   emailError: string | null;
+  name: string;
+  setName: (s: string) => void;
   role: ShareRole;
   pickRole: (r: TerminalRole) => void;
   lifetime: number;
@@ -570,6 +601,7 @@ function ShareForm({
 }) {
   const emailRef = useRef<HTMLInputElement>(null);
   const first = useRef(true);
+  const tooLong = nameTooLong(name);
   useEffect(() => {
     if (first.current && autofocus) {
       first.current = false;
@@ -646,6 +678,20 @@ function ShareForm({
           Anyone who opens the link can accept it. You check who it was before they get access.
         </p>
       )}
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${ids}-name`}>Name they see</Label>
+        <Input
+          id={`${ids}-name`}
+          autoComplete="off"
+          maxLength={64}
+          value={name}
+          disabled={busy}
+          aria-invalid={tooLong !== null}
+          aria-describedby={tooLong === null ? undefined : `${ids}-name-error`}
+          onChange={(e) => setName(e.target.value)}
+        />
+        {tooLong !== null && <FieldError id={`${ids}-name-error`}>{tooLong}</FieldError>}
+      </div>
       {app !== null ? (
         <div className="flex flex-col gap-2" role="group" aria-labelledby={`${ids}-access`}>
           <p

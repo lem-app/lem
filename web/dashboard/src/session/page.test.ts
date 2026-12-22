@@ -224,7 +224,9 @@ describe('PageSignIn: the machines’ secrets', () => {
     const { secrets } = page.workspace;
     secrets.keep('m_1', held);
     secrets.keep('m_2', held);
+    const drop = vi.spyOn(page.names, 'drop');
     (page.lock as unknown as { d: KeeperDeps }).d.renewed?.('m_1');
+    expect(drop.mock.calls).toEqual([['m_1']]);
     expect(secrets.get('m_1')).toBeNull();
     expect(secrets.get('m_2')).toBe(held);
     page.end();

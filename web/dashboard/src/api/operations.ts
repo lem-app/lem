@@ -222,6 +222,172 @@ function within<T>(p: Promise<T>, ms: number, timers: Timers): Promise<T> {
   });
 }
 
+interface Asking {
+  api: Pick<Api, 'createSecret'>;
+  signaling: Signaling;
+  operator: Pick<Operator, 'cpOrigin' | 'lock'>;
+  machineId: string;
+  timing: Pick<OperationTiming, 'resendMs'>;
+  timers: Timers;
+  over: () => boolean;
+  onEnd: (off: () => void) => void;
+  // True when asking once more is worth it.
+  heed: (code: LockCode) => Promise<boolean>;
+  // What a sending that failed comes to. Without it the secret is asked for once, whatever happens.
+  refused?: (e: unknown, first: boolean) => void;
+}
+
+// The machine's secret, from the machine: a new key pair per asking, sent again while no
+// answer comes; an answer counts only for one of them, signed by the machine key the control
+// plane named for that asking. Rejects with engine_outdated's refusal for an engine too old to
+// seal.
+function askMachine(a: Asking): Promise<HeldSecret> {
+  const { api, signaling, machineId, timing, timers, over, onEnd, heed, refused } = a;
+  const { cpOrigin, lock } = a.operator;
+  return new Promise<HeldSecret>((resolve, reject) => {
+    const key = opKey();
+    const asked: { priv: CryptoKey; epk: Uint8Array; host: Promise<HostKey | null> }[] = [];
+    let answers: Promise<void> = Promise.resolve();
+    let timer: unknown;
+    let got = false;
+    onEnd(() => timers.clear(timer));
+    onEnd(
+      signaling.onSecret(key, (m: SecretResult) => {
+        if (m.machine_id !== machineId || over() || got) return;
+        if (m.lock !== undefined) {
+          void heed(m.lock).then((again) => {
+            if (!again || got) return;
+            timers.clear(timer);
+            void ask(false);
+          });
+          return;
+        }
+        answers = answers.then(async () => {
+          for (const q of asked) {
+            const host = await q.host;
+            if (host === null || over() || got) continue;
+            const pub = decodeBase64Url(host.pub);
+            const sb: SecretBinding = { cpOrigin, machineId, keyVersion: host.key_version };
+            const k = await openSecret(
+              sb,
+              pub,
+              q.priv,
+              q.epk,
+              m.epoch,
+              decodeBase64Url(m.sealed),
+              decodeBase64Url(m.sig),
+            ).catch(() => null);
+            if (k === null || over() || got) continue;
+            got = true;
+            timers.clear(timer);
+            resolve({ key: k, epoch: m.epoch, pub, keyVersion: host.key_version });
+            return;
+          }
+        });
+      }),
+    );
+    async function ask(first: boolean): Promise<void> {
+      if (over() || got) return;
+      if (refused !== undefined) timer = timers.set(() => void ask(false), timing.resendMs);
+      try {
+        const { priv, epk } = await secretKeyPair();
+        const shown = await lock?.secret(machineId, epk);
+        if (over() || got) return;
+        const sent = within(
+          api.createSecret({
+            machine_id: machineId,
+            key,
+            epk: encodeBase64Url(epk),
+            ...(shown === undefined ? {} : { lock: shown }),
+          }),
+          timing.resendMs,
+          timers,
+        ).then(async (r) => {
+          // The key its answer is held to: under a lock this browser's own, whatever is named.
+          await lock?.machine(machineId, r.host_key);
+          return r;
+        });
+        // An asking the control plane did not take names no key: nothing answers for it.
+        asked.push({ priv, epk, host: sent.then((r) => r.host_key).catch(() => null) });
+        await sent;
+      } catch (e) {
+        if (e instanceof LockStop) {
+          timers.clear(timer);
+          reject(e);
+          return;
+        }
+        if (first && e instanceof ProblemError && e.problem.code === 'engine_outdated') {
+          timers.clear(timer);
+          reject(e);
+          return;
+        }
+        refused?.(e, first);
+      }
+    }
+    void ask(refused !== undefined);
+  });
+}
+
+// As long as a machine that is there takes to answer, and no more: names wait for nobody.
+export const SECRET_TIMEOUT_MS = 15_000;
+
+// The machine's secret for its names, with no operation under way. Asked once: any refusal, and no
+// answer in time, rejects.
+export async function machineSecret(
+  api: Pick<Api, 'createSecret'>,
+  signaling: Signaling,
+  operator: Pick<Operator, 'cpOrigin' | 'lock'>,
+  machineId: string,
+  { signal, timers = TIMERS }: Pick<OperationOptions, 'signal' | 'timers'> = {},
+): Promise<HeldSecret> {
+  const { lock } = operator;
+  const offs: (() => void)[] = [];
+  let done = false;
+  let heeded = false;
+  try {
+    return await new Promise<HeldSecret>((resolve, reject) => {
+      const fail = (e: unknown) => reject(e instanceof Error ? e : new Error(String(e)));
+      const deadline = timers.set(() => fail(new Error(OPERATION_TEXT.notSent)), SECRET_TIMEOUT_MS);
+      offs.push(() => timers.clear(deadline));
+      const abort = () => fail(new Error('the sign-in ended'));
+      if (signal?.aborted) return abort();
+      signal?.addEventListener('abort', abort);
+      offs.push(() => signal?.removeEventListener('abort', abort));
+      signaling
+        .ready()
+        .then(() => {
+          if (done) throw new Error('ended');
+          return askMachine({
+            api,
+            signaling,
+            operator,
+            machineId,
+            timing: { resendMs: SECRET_TIMEOUT_MS },
+            timers,
+            over: () => done,
+            onEnd: (off) => offs.push(off),
+            heed: async (code) => {
+              if (lock === undefined || heeded) return false;
+              heeded = true;
+              try {
+                await lock.heed(machineId, code);
+              } catch (e) {
+                fail(e);
+                return false;
+              }
+              return !done;
+            },
+            refused: fail,
+          });
+        })
+        .then(resolve, fail);
+    });
+  } finally {
+    done = true;
+    for (const off of offs) off();
+  }
+}
+
 export async function runOperation(
   api: Api,
   signaling: Signaling,
@@ -370,98 +536,20 @@ export async function runOperation(
       offs.push(() => signal.removeEventListener('abort', abort));
     }
 
-    // The machine's secret, from the machine: a new key pair per asking, sent again while no
-    // answer comes; an answer counts only for one of them, signed by the machine key the control
-    // plane named for that asking. Rejects with engine_outdated's refusal for an engine too old to
-    // seal.
     // once: beside an operation that is under way already, which goes on whatever becomes of it.
-    function askSecret(once = false): Promise<HeldSecret> {
-      return new Promise<HeldSecret>((resolveSecret, rejectSecret) => {
-        const key = opKey();
-        const asked: { priv: CryptoKey; epk: Uint8Array; host: Promise<HostKey | null> }[] = [];
-        let timer: unknown;
-        let got = false;
-        offs.push(() => timers.clear(timer));
-        offs.push(
-          signaling.onSecret(key, (m: SecretResult) => {
-            if (m.machine_id !== machineId || done || got) return;
-            if (m.lock !== undefined) {
-              void heed(m.lock).then((again) => {
-                if (!again || got) return;
-                timers.clear(timer);
-                void ask(false);
-              });
-              return;
-            }
-            answers = answers.then(async () => {
-              for (const a of asked) {
-                const host = await a.host;
-                if (host === null || done || got) continue;
-                const pub = decodeBase64Url(host.pub);
-                const sb: SecretBinding = {
-                  cpOrigin: operator.cpOrigin,
-                  machineId,
-                  keyVersion: host.key_version,
-                };
-                const k = await openSecret(
-                  sb,
-                  pub,
-                  a.priv,
-                  a.epk,
-                  m.epoch,
-                  decodeBase64Url(m.sealed),
-                  decodeBase64Url(m.sig),
-                ).catch(() => null);
-                if (k === null || done || got) continue;
-                got = true;
-                timers.clear(timer);
-                resolveSecret({ key: k, epoch: m.epoch, pub, keyVersion: host.key_version });
-                return;
-              }
-            });
-          }),
-        );
-        async function ask(first: boolean): Promise<void> {
-          if (done || got) return;
-          if (!once) timer = timers.set(() => void ask(false), timing.resendMs);
-          try {
-            const { priv, epk } = await secretKeyPair();
-            const shown = await lock?.secret(machineId, epk);
-            if (done || got) return;
-            const sent = within(
-              api.createSecret({
-                machine_id: machineId,
-                key,
-                epk: encodeBase64Url(epk),
-                ...(shown === undefined ? {} : { lock: shown }),
-              }),
-              timing.resendMs,
-              timers,
-            ).then(async (r) => {
-              // The key its answer is held to: under a lock this browser's own, whatever is named.
-              await lock?.machine(machineId, r.host_key);
-              return r;
-            });
-            // An asking the control plane did not take names no key: nothing answers for it.
-            asked.push({ priv, epk, host: sent.then((r) => r.host_key).catch(() => null) });
-            await sent;
-          } catch (e) {
-            if (e instanceof LockStop) {
-              timers.clear(timer);
-              rejectSecret(e);
-              return;
-            }
-            if (first && e instanceof ProblemError && e.problem.code === 'engine_outdated') {
-              timers.clear(timer);
-              rejectSecret(e);
-              return;
-            }
-            if (!once) refused(e, first);
-          }
-        }
-        void ask(!once);
+    const askSecret = (once = false): Promise<HeldSecret> =>
+      askMachine({
+        api,
+        signaling,
+        operator,
+        machineId,
+        timing,
+        timers,
+        over: () => done,
+        onEnd: (off) => offs.push(off),
+        heed,
+        ...(once ? {} : { refused }),
       });
-    }
 
     function clearUpdate(): Prepared {
       if (doc.kind !== 'machine.update') throw new Error('only machine.update goes in the clear');

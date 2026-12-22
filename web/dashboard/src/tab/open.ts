@@ -107,6 +107,7 @@ export async function land(
   i: string | null,
   code: string | null,
   lock?: LandLock,
+  name?: string,
 ): Promise<Landed> {
   const rec = i === null ? null : await d.store.takePending(i, d.now);
   const burn = async () => {
@@ -136,6 +137,7 @@ export async function land(
       await d.store.setCurrent(
         { key: rec.key, jkt: rec.jkt, since: d.now },
         hold === 'kept' ? undefined : hold,
+        name,
       );
       d.session.take(r);
       return { state: 'live', path: rec.path } as const;

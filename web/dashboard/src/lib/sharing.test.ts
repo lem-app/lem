@@ -247,6 +247,7 @@ describe('across a sign-in', () => {
       email: 'b@example.com',
       role: 'terminal.typist' as const,
       lifetime: 86400,
+      name: 'build',
     };
     saveDraft(s, d);
     expect(takeDraft(s)).toEqual(d);
@@ -280,6 +281,7 @@ describe('across a sign-in', () => {
       email: '',
       role: 'app.user' as const,
       lifetime: 90 * 86400,
+      name: 'grafana',
     };
     saveDraft(s, d);
     expect(takeDraft(s)).toEqual(d);

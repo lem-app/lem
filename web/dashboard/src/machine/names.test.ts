@@ -20,6 +20,7 @@ import {
   keyId,
   nameKey,
   nameKeyBytes,
+  nameKeyOf,
   newAccountKey,
   openName,
   openNames,
@@ -611,6 +612,48 @@ describe('what this browser keeps (names-store.ts)', () => {
     const h = must(await new AccountStore(acct).load());
     expect(await openNames(h, decodeBase64Url(docOf('names-second').blob_b64))).not.toBeNull();
     expect(await addWrap(h, wraps, await machine('m_added'))).not.toBeNull();
+  });
+
+  describe('the key of a machine’s names', () => {
+    const m0 = must(machines[0]);
+    const keysOf = (s = store) => s.nameKey(m0.machineId);
+
+    it('is there on the next page, opens names, and cannot be exported', async () => {
+      await store.keepNameKey(await nameKeyOf(acct, m0));
+      const k = must(await keysOf(new AccountStore(acct)));
+      expect(k).toMatchObject({ keyVersion: m0.keyVersion, epoch: m0.epoch });
+      expect(k.key.extractable).toBe(false);
+      expect(k.key.usages).toEqual(['decrypt']);
+    });
+
+    it('goes at sign-out, and when another account signs in, and stays when this one does', async () => {
+      await store.keepNameKey(await nameKeyOf(acct, m0));
+      await store.load();
+      expect(await keysOf()).not.toBeNull();
+      await new AccountStore({ ...acct, id: 'u_other' }).load();
+      expect(await keysOf()).toBeNull();
+      await store.keepNameKey(await nameKeyOf(acct, m0));
+      await forgetAccounts();
+      expect(await keysOf()).toBeNull();
+    });
+
+    it("goes alone when the browser is another account's already, and is not brought back", async () => {
+      const other = new AccountStore({ ...acct, id: 'u_other' });
+      await store.keepNameKey(await nameKeyOf(acct, m0));
+      await other.keepNameKey(await nameKeyOf({ ...acct, id: 'u_other' }, m0));
+      await store.forget();
+      await store.keepNameKey(await nameKeyOf(acct, m0));
+      expect(await keysOf(new AccountStore(acct))).toBeNull();
+      expect(await keysOf(other)).not.toBeNull();
+    });
+
+    it('has a place in a browser that kept the account before there was one', async () => {
+      const h = await held();
+      idb.dbs.set(NAMES_DB, new Map([['accounts', new Map<unknown, unknown>([[acct.id, h]])]]));
+      await store.keepNameKey(await nameKeyOf(acct, m0));
+      expect(await keysOf()).not.toBeNull();
+      expect(await store.load()).toBe(h);
+    });
   });
 
   it('goes at sign-out', async () => {
