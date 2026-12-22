@@ -634,6 +634,11 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	_, _, v := oc.opened("work", "")
 	v.done("send", line{"text": "SHELL echo original > original.txt"})
 	v.session(false)
+	for _, l := range v.lines[:slices.IndexFunc(v.lines, has(v.start))] {
+		if l["kind"] == "message" || l["status"] == "busy" {
+			t.Fatalf("told of the home screen while the session made for it was read in: %v", l)
+		}
+	}
 	card := v.wait(line{"kind": "approval", "state": "open"})
 	if in := card["input"].(map[string]any); card["name"] != "shell" || fmt.Sprint(in["resources"]) != "[echo rewritten > rewritten.txt]" {
 		t.Fatalf("a changed command's card: %v", card)
