@@ -11,7 +11,9 @@
 #   scripts/rollup.sh --drop N [--drop N...] BATCH
 #                                             # the same from the rest of a batch, which is closed
 #   scripts/rollup.sh --blame BATCH           # the failed jobs of a batch, and whose they likely are
+#   scripts/rollup.sh --settle BATCH          # after it merged: each member merged, or closed with a pointer
 #   scripts/rollup.sh --check BATCH COMMIT    # its members are as they were merged (queue.sh asks)
+#   scripts/rollup.sh --is-batch COMMIT       # exit 0 for a commit this script would build, 1 for another (gate.yml's plan asks)
 #   --with-ci-paths                           # changes to CI and others in one batch
 #
 # COMMIT is the one the review read, all 40 digits: fewer could be made to
@@ -22,6 +24,7 @@
 # stands on a branch no earlier member brings, or that does not hold the very
 # commit given for that member, which was then changed after it was built on.
 # Merges are made without a checkout; a conflict stops it.
+# A run that ended while its batch was still in the queue is finished by --settle.
 # Once the batch is open, the members' own Gates of those commits are cancelled.
 #
 # The branch is the record of its members: each commit on it is the merge of
@@ -41,6 +44,16 @@ QUEUE_SH="${LEM_ROLLUP_QUEUE:-$REPO_ROOT/scripts/queue.sh}"
 usage() { sed -n 's/^#   scripts/usage: scripts/p' "$0" >&2; exit 2; }
 die() { echo "rollup: $*" >&2; exit 1; }
 
+# Read from the commit itself: a runner's checkout has no history behind it. A
+# commit that only looks like one is tested more, not less.
+if [ "${1:-}" = --is-batch ]; then
+  [ $# = 2 ] || usage
+  raw="$(git cat-file commit "$2")" || { echo "rollup: $2 could not be read" >&2; exit 2; }
+  [ "$(sed '/^$/q' <<<"$raw" | grep -c '^parent ')" = 2 ] || exit 1
+  grep -qE '^Merge #[0-9]+: ' <<<"$(sed '1,/^$/d' <<<"$raw" | head -n 1)" || exit 1
+  exit 0
+fi
+
 mode=build with_ci=""
 drop=() gone=() args=()
 while [ $# -gt 0 ]; do
@@ -48,6 +61,7 @@ while [ $# -gt 0 ]; do
     --drop) [[ "${2:-}" =~ ^[0-9]+$ ]] || usage; mode=drop; drop+=("$2"); shift ;;
     --blame) mode=blame ;;
     --check) mode=check ;;
+    --settle) mode=settle ;;
     --with-ci-paths) with_ci=--with-ci-paths ;;
     -*) usage ;;
     *) args+=("$1") ;;
@@ -76,11 +90,11 @@ pr() {
 fetch() { git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "$@" || die "could not fetch from origin"; }
 MAIN=refs/remotes/origin/main
 
-# members COMMIT: `N COMMIT-OF-N` for each member of the batch that ends in
-# COMMIT, in order. Fails when anything but the unchanged merge of one is on it.
+# members COMMIT [MAIN]: `N COMMIT-OF-N` for each member of the batch that ends in
+# COMMIT, in order, MAIN being main without it. Fails when anything but the unchanged merge of one is on it.
 members() {
   local c p1 p2 more subject n tree list
-  list="$(git rev-list --first-parent --reverse "$MAIN..$1")" || return 1
+  list="$(git rev-list --first-parent --reverse "${2:-$MAIN}..$1")" || return 1
   [ -n "$list" ] || { echo "rollup: nothing on it that main has not" >&2; return 1; }
   for c in $list; do
     read -r _ p1 p2 more <<<"$(git rev-list --parents -n 1 "$c")"
@@ -143,7 +157,7 @@ blame() { # BATCH
   echo "rollup: #$batch, run $url"
   jobs="$(gh run view "$id" --json jobs -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name')" ||
     die "run $id's jobs could not be read"
-  jobs="$(grep -vxE 'gate|.* verdict' <<<"$jobs" || true)"
+  jobs="$(grep -vx gate <<<"$jobs" || true)"
   [ -n "$jobs" ] || { echo "  no failed job"; return; }
   gh run view "$id" --log-failed >"$SCRATCH/log" 2>/dev/null || : >"$SCRATCH/log"
   while read -r n c; do
@@ -301,7 +315,7 @@ cancel_gates() {
       { echo "rollup: the Gate runs of #${MN[$i]} could not be read: none cancelled" >&2; continue; }
     while read -r id; do
       if gh run cancel "$id" >/dev/null; then
-        echo "rollup: cancelled Gate run $id of #${MN[$i]} at ${MC[$i]:0:8}, which #$BATCH carries (to land it alone: Re-run all jobs)"
+        echo "rollup: cancelled Gate run $id of #${MN[$i]} at ${MC[$i]:0:8}, which #$BATCH carries (to land it alone after all: scripts/rollup.sh ${MN[$i]}@${MC[$i]})"
       else
         echo "rollup: Gate run $id of #${MN[$i]} could not be cancelled" >&2
       fi
@@ -324,6 +338,8 @@ settle() {
     elif [ "$P_STATE" = OPEN ] && [ "$P_HEAD" = "${MC[$i]}" ]; then
       gh pr close "${MN[$i]}" --comment "On main as ${MC[$i]}, carried by #$BATCH." >/dev/null || { left=1; continue; }
       echo "rollup: #${MN[$i]} is on main and GitHub had left it open: closed"
+    elif [ "$P_STATE" = CLOSED ] && [ "$P_HEAD" = "${MC[$i]}" ]; then
+      echo "rollup: #${MN[$i]} is on main, and closed already"
     else
       echo "rollup: #${MN[$i]} is $P_STATE with the head ${P_HEAD:0:8}; ${MC[$i]:0:8} of it is on main: look at what is left" >&2
       left=1
@@ -342,6 +358,7 @@ land() { # N@COMMIT...
 follow() {
   if ! bash "$QUEUE_SH" --wait $with_ci "$BATCH"; then
     blame "$BATCH"
+    echo "  should it merge after all: scripts/rollup.sh --settle $BATCH"
     exit 1
   fi
   fetch
@@ -349,7 +366,26 @@ follow() {
   settle
 }
 
+# For a batch that merged with nobody watching: its members are read from the
+# commit its branch is named for, and only what main holds is settled.
+settle_batch() { # BATCH
+  local merge n c list
+  BATCH="$1"
+  pr "$BATCH"
+  as_built "$BATCH"
+  TIP="$P_HEAD"
+  fetch "refs/pull/$BATCH/head"
+  git merge-base --is-ancestor "$TIP" "$MAIN" || die "main does not hold #$BATCH, which is $P_STATE: nothing to settle"
+  # The merge that brought it, whose first parent is main as it was before.
+  merge="$(git rev-list --first-parent --ancestry-path "$TIP..$MAIN" | tail -1)"
+  [ -n "$merge" ] || die "the merge of #$BATCH on main was not found"
+  list="$(members "$TIP" "$merge^1")" || die "#$BATCH's members could not be read"
+  while read -r n c; do MN+=("$n") MC+=("$c"); done <<<"$list"
+  settle
+}
+
 case "$mode" in
+  settle) settle_batch "${args[0]}" ;;
   check) check_batch "${args[@]}" ;;
   blame) blame "${args[0]}" ;;
   build) land "${args[@]}"; follow ;;

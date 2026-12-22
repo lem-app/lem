@@ -481,6 +481,45 @@ func TestOwnTabsSwitch(t *testing.T) {
 	}
 }
 
+func TestLockSwitch(t *testing.T) {
+	with := func(file, v string) string {
+		return strings.Replace(file, `"signup"`, `"lock": `+v+`, "signup"`, 1)
+	}
+	below := strings.Replace(goodFile, `"u.example.org"`, `"u.app.example.org"`, 1)
+	for name, tc := range map[string]struct {
+		env     map[string]string
+		file    string
+		enabled bool
+		on      bool
+		want    string
+	}{
+		"nothing set":          {file: goodFile},
+		"file on":              {file: with(goodFile, `{"enabled": true}`), enabled: true, on: true},
+		"file off":             {file: with(goodFile, `{"enabled": false}`)},
+		"env on":               {env: map[string]string{config.EnvLock: "1"}, file: goodFile, enabled: true, on: true},
+		"below the dashboard":  {file: with(below, `{"enabled": true}`), enabled: true},
+		"env not a boolean":    {env: map[string]string{config.EnvLock: "maybe"}, file: goodFile, want: "not a boolean"},
+		"unknown key":          {file: with(goodFile, `{"enabled": true, "x": 1}`), want: "unknown field"},
+		"env contradicts file": {env: map[string]string{config.EnvLock: "false"}, file: with(goodFile, `{"enabled": true}`), want: "disagree"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := withFile(tc.env, tc.file)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("got %v, want an error containing %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil || c.LockEnabled != tc.enabled || c.Lock() != tc.on {
+				t.Fatalf("%+v %v", c, err)
+			}
+		})
+	}
+	if got := config.Unrecognised([]string{"LEM_LOCK=1"}); len(got) != 0 {
+		t.Fatalf("LEM_LOCK reported as unrecognised: %v", got)
+	}
+}
+
 // Retired: any value still loads and LEM_PANES is not reported as unrecognised, so a
 // deployment setting it starts as before.
 func TestPanesRetired(t *testing.T) {
