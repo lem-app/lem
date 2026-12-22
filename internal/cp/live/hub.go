@@ -84,6 +84,9 @@ const (
 	connectsPerUserPerMin = 30
 	connectsPerMachine    = 60 // per minute
 	opsPerUserPerMin      = 60
+	// Turning Lock on is six requests a machine, its secret and the operation included. This is that
+	// for twenty machines, twice over, and as much beside it as everything else is allowed.
+	locksPerUserPerMin = 300
 	// machine.update per machine: a resend or two of one request, never a loop of restarts.
 	UpdatesPerMachine  = 3
 	UpdateWindow       = 10 * time.Minute
@@ -145,6 +148,7 @@ type Hub struct {
 	connectsResource *ratelimit.Window
 	restartsConn     *ratelimit.Window
 	opsUser          *ratelimit.Window
+	locksUser        *ratelimit.Window
 	updatesMachine   *ratelimit.Window
 	updateSend       sync.Mutex // the check of updatesMachine, the send and the count, as one
 	engineRelease    string
@@ -288,6 +292,7 @@ func New(o Options) *Hub {
 		connectsResource: ratelimit.New(ConnectsPerResource, ReconnectWindow),
 		restartsConn:     ratelimit.New(RestartsPerConn, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
+		locksUser:        ratelimit.New(locksPerUserPerMin, time.Minute),
 		updatesMachine:   ratelimit.New(UpdatesPerMachine, UpdateWindow),
 		engineRelease:    o.EngineRelease,
 		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),

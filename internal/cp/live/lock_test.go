@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/rand"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -203,5 +204,63 @@ func TestNoLockWhereFramesAreBelowTheDashboard(t *testing.T) {
 	}
 	if me := cptest.Body[wire.MeResponse](t, w.b.Do(http.MethodGet, "/v1/me", nil), "me.response"); me.Lock {
 		t.Error("the dashboard is told it may use Lock")
+	}
+}
+
+// Lock's requests have an allowance of their own, so that turning it on over many machines neither
+// waits for the general one nor uses it up.
+func TestLockHasItsOwnAllowance(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	// Not connected: a request within its allowance is unavailable, and holds no route.
+	off := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.13"))
+	n := 0
+	send := func(b *cptest.Browser, kind string) string {
+		t.Helper()
+		n++
+		key, path := fmt.Sprintf("k-%d", n), "/v1/operations"
+		body := cptest.OpBody(off.ID, key)
+		switch strings.TrimPrefix(kind, "lock ") {
+		case "read":
+			path, body = "/v1/locks", lockBody(t, off.ID, key, 0)
+		case "secret":
+			path, body = "/v1/secrets", cptest.SecretBody(off.ID, key)
+		}
+		if kind == "lock secret" || kind == "lock operation" {
+			body["lock"] = "AA"
+		}
+		return b.Do(http.MethodPost, path, body).Error()
+	}
+	lock, general := []string{"lock read", "lock secret", "lock operation"}, []string{"secret", "operation"}
+	refused := func(when, want string, kinds []string) {
+		t.Helper()
+		for _, k := range kinds {
+			if got := send(w.b, k); got != want {
+				t.Fatalf("%s: a %s is answered %q, want %q", when, k, got, want)
+			}
+		}
+	}
+
+	anon := w.h.NewBrowser()
+	for range 100 {
+		for _, k := range lock {
+			if got := send(anon, k); got != "unauthenticated" {
+				t.Fatalf("signed out: a %s is answered %q", k, got)
+			}
+		}
+	}
+	for i := range 60 {
+		refused(fmt.Sprintf("general request %d", i+1), "unavailable", general[i%2:i%2+1])
+	}
+	refused("past the general limit", "rate_limited", general)
+	for i := range 300 {
+		refused(fmt.Sprintf("Lock's request %d", i+1), "unavailable", lock[i%3:i%3+1])
+	}
+	refused("past Lock's limit", "rate_limited", lock)
+	bob := w.h.NewBrowser()
+	bob.Login("idp", cptest.Bob.Subject)
+	bobs := cptest.EnrollMachine(t, bob, w.h.NewEngine("192.0.2.14"))
+	if r := bob.Do(http.MethodPost, "/v1/locks", lockBody(t, bobs.ID, "b-1", 0)); r.Error() != "unavailable" {
+		t.Fatalf("another user's request: %d %s", r.Status, r.Body)
 	}
 }
