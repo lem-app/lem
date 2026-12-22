@@ -5,50 +5,21 @@ package server_test
 
 import (
 	"bytes"
-	"encoding/base64"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/canary"
 	"github.com/lem-app/lem/internal/cp/adminweb"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
-
-// The forms a text can be found in: as it is, as JSON writes it, and in either base64 at each of
-// the three places it can start.
-func formsOf(secret string) []string {
-	j, _ := json.Marshal(secret)
-	out := []string{secret, strings.Trim(string(j), `"`)}
-	for pad := range 3 {
-		b := append(make([]byte, pad), secret...)
-		// Without the characters that also hold bits of what is before and after it.
-		from, to := (pad*8+5)/6, len(b)*8/6
-		out = append(out, base64.RawStdEncoding.EncodeToString(b)[from:to], base64.RawURLEncoding.EncodeToString(b)[from:to])
-	}
-	return out
-}
-
-func findIn(where map[string][]byte, secret string) []string {
-	var found []string
-	for name, b := range where {
-		for _, f := range formsOf(secret) {
-			if bytes.Contains(b, []byte(f)) {
-				found = append(found, name)
-				break
-			}
-		}
-	}
-	return found
-}
 
 type deafLive struct{}
 
@@ -130,27 +101,15 @@ func TestReadableNameFromASealingEngineIsKeptNowhere(t *testing.T) {
 	}
 	kept := run(wire.VersionNames)
 	for _, c := range []string{first, second} {
-		if in := findIn(kept, c); len(in) != 0 {
+		if in := canary.In(kept, c); len(in) != 0 {
 			t.Errorf("%q is in %v", c, in)
 		}
 	}
 	// The search itself: from an engine that does not seal, the same run leaves the names behind.
 	kept = run(wire.VersionLock)
 	for _, c := range []string{first, second} {
-		if in := findIn(kept, c); len(in) < 2 {
+		if in := canary.In(kept, c); len(in) < 2 {
 			t.Errorf("the search found %q only in %v", c, in)
-		}
-	}
-}
-
-func TestFormsOfFindsBase64AtAnyPlace(t *testing.T) {
-	const secret = "canary-7731"
-	for pad := range 7 {
-		text := strings.Repeat("x", pad) + secret + "tail"
-		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawURLEncoding} {
-			if len(findIn(map[string][]byte{"b": []byte(enc.EncodeToString([]byte(text)))}, secret)) != 1 {
-				t.Errorf("not found %d bytes in", pad)
-			}
 		}
 	}
 }
