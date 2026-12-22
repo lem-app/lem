@@ -988,6 +988,31 @@ describe('two locks are never made where there is one', () => {
     expect(stands()).toMatchObject({ stands: 'locked', reached: true });
   });
 
+  it('and a machine never met here that still has the one that is over gets its end once compared', async () => {
+    const { b, cp, phone, all } = await locked();
+    const m = await LockedMachine.make('mch_2');
+    cp.machines.set('mch_2', m);
+    // Another browser of the person's locked it, and this one never heard of it.
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    expect(await c.lock.trust('mch_2', await humanFingerprint(m.machineKey))).toBe(true);
+    await c.lock.lockMachine('mch_2');
+    expect(m.state).toBe('on');
+    b.here();
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    expect(await stop(b.lock.heed('mch_2', 'pass_required'))).toBe('key');
+    expect(b.lock.view.machines.get('mch_2')).toMatchObject({ stands: 'key', reached: false });
+    expect(m.state).toBe('on');
+    const { touches } = phone;
+    expect(await b.lock.trust('mch_2', await humanFingerprint(m.machineKey))).toBe(true);
+    await vi.waitFor(() => expect(m.state).toBe('off'));
+    expect(phone.touches).toBe(touches);
+    await vi.waitFor(() =>
+      expect(b.lock.view.machines.get('mch_2')).toMatchObject({ stands: 'unlocked', reached: true }),
+    );
+  });
+
   it('though this browser lost what it knew, and is told "off" under a key nobody vouches for', async () => {
     const { b, cp, m, all, phone } = await locked();
     const lost = b.page({ store: new MemoryLockStore() });

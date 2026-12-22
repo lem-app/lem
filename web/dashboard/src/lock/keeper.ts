@@ -33,8 +33,13 @@ export type Standing =
   | 'never'
   // The lock is over, this browser never knew this machine, and it says that it has none. Nobody vouches
   // for its key, so that is no proof that it is off, and it is never reached. It is one like any other, as
-  // a machine is without Lock. Should it refuse because it has another lock after all, heed() stops with
-  // 'other', and unlock(k, machineId) goes over to it.
+  // a machine is without Lock: open it and share from it, and where a screen says what is off, name it as
+  // not checked. Should it refuse because it has a lock after all, it stands otherwise from then on, and
+  // heed() stops with one of two:
+  // 'other': another lock than the one that is over here. Offer the unlock card with its ID, for
+  // unlock(k, machineId) goes over to that lock by its passkey. It is not reached before that.
+  // 'key': the very lock that is over here, whose end it has not taken. Offer to compare its code: after
+  // trust() it is given that end, without a touch.
   | 'unmet'
   // It had it and has it no more: turned off, or lem unlock.
   | 'unlocked'

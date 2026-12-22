@@ -1449,6 +1449,8 @@ export class LockKeeper implements Lock {
       await this.judge(machineId, s);
       await this.refresh();
     });
+    // Believed from now on, so it is given what it lacks: a removal it missed, or the lock's end.
+    this.brought(machineId).catch(() => {});
     return true;
   }
 
