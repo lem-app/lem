@@ -26,8 +26,8 @@ export interface NamesDeps {
   store: Pick<AccountStore, 'nameKey' | 'keepNameKey' | 'dropNameKey'>;
   secrets: Pick<MachineSecrets, 'get' | 'keep' | 'expect'>;
   ask: (machineId: string) => Promise<HeldSecret>;
-  // False while this browser is locked, or does not know yet whether it is.
-  mayAsk: () => boolean;
+  // False while this browser is locked for the machine, or does not know yet whether it is.
+  mayAsk: (machineId: string) => boolean;
   // Resolves once nothing that a person asked for is under way.
   idle: () => Promise<void>;
   // Runs one at a time for a machine, whichever tab it is in.
@@ -103,12 +103,13 @@ export class Names {
     void this.d.store.dropNameKey(machineId);
   }
 
-  // Whether the page may ask has changed.
+  // Whom the page may ask has changed.
   retry(): void {
-    if (!this.d.mayAsk()) return;
-    const ids = [...this.waiting];
-    this.waiting.clear();
-    for (const id of ids) this.tell(id);
+    for (const id of [...this.waiting]) {
+      if (!this.d.mayAsk(id)) continue;
+      this.waiting.delete(id);
+      this.tell(id);
+    }
   }
 
   private rested(machineId: string): void {
@@ -160,7 +161,7 @@ export class Names {
   // A name says not which secret sealed it, so one that does not open may be of a newer secret, or
   // made up. The machine is asked once for it.
   private async renew(machineId: string, shut: readonly string[]): Promise<void> {
-    if (!this.d.mayAsk()) {
+    if (!this.d.mayAsk(machineId)) {
       this.waiting.add(machineId);
       return;
     }
@@ -177,7 +178,7 @@ export class Names {
     try {
       await this.d.alone(machineId, async () => {
         await this.room();
-        if (!this.d.mayAsk()) {
+        if (!this.d.mayAsk(machineId)) {
           this.asks.pop();
           this.waiting.add(machineId);
           return;
@@ -188,7 +189,7 @@ export class Names {
       });
     } catch (e) {
       // Stopped by the lock: it waits for that, however soon it ends.
-      if (!this.d.mayAsk()) this.waiting.add(machineId);
+      if (!this.d.mayAsk(machineId)) this.waiting.add(machineId);
       else this.rest(machineId, isLimited(e));
     } finally {
       this.asking.delete(machineId);

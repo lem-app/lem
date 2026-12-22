@@ -303,6 +303,27 @@ describe('the names a machine sealed', () => {
     expect(ask).toHaveBeenCalledTimes(1);
   });
 
+  it('one machine opens while the others stay locked: only its list is read again, and only it is asked', async () => {
+    const other = await FakeMachine.make(`m_${++made}`);
+    const open = new Set<string>();
+    const { names, told } = page({ mayAsk: (x) => open.has(x) });
+    const r = await report(m, { [A]: 'build' });
+    const shut = await report(other, { [B]: 'logs' });
+    await names.open(r);
+    await names.open(shut);
+    open.add(id);
+    names.retry();
+    expect(told).toEqual([id]);
+    await names.open(r);
+    await names.open(shut);
+    await vi.waitFor(() => expect(told).toEqual([id, id]));
+    expect(ask.mock.calls).toEqual([[id]]);
+    expect(labels(await names.open(r))).toEqual(['build']);
+    open.add(other.b.machineId);
+    names.retry();
+    expect(told).toEqual([id, id, other.b.machineId]);
+  });
+
   it('a machine that gives nothing is left alone for a while, unless it was the lock that ended', async () => {
     ask.mockRejectedValueOnce(new Error('no answer'));
     const { names, told } = page();

@@ -24,6 +24,7 @@ import {
   machines,
   open,
   openActivity,
+  openButton,
   openFromMachine,
   openSettings,
   originOf,
@@ -982,8 +983,13 @@ test.describe('every passkey lost', () => {
 
     expect((await unlockAt('a')).code).toBe(0);
     expect(await lockOf('a')).toBe('off');
-    // The other two are still locked, and so is this browser.
-    await open(next.page, unnamed(t));
+    await go(next.page, `/machines/${t.machine}`);
+    // It gives its names once this browser has heard that it is off, which may be only as it is opened.
+    await openButton(next.page, unnamed(t)).or(openButton(next.page, t)).click();
+    await expect(tab(next.page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    await expect(paneHead(next.page, t).getByRole('button', { name: new RegExp(`^${t.label} on `) })).toBeVisible({
+      timeout: 20_000,
+    });
     expect(await lockOf('b')).toBe('on');
     expect(await lockOf('c')).toBe('on');
     for (const m of ['b', 'c'] as const) expect((await unlockAt(m)).code).toBe(0);

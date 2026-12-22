@@ -178,7 +178,7 @@ func TestNoNameWithoutAKey(t *testing.T) {
 	}
 }
 
-// The machine's secret is replaced when Lock goes on, and by lem unlock. Nothing else changes then,
+// The machine's secret is replaced when Lock goes on, and when it is turned off at the machine. Nothing else changes then,
 // so the names must come again by themselves, and under the new one.
 func TestNamesFollowTheSecret(t *testing.T) {
 	parallel(t)
@@ -204,9 +204,9 @@ func TestNamesFollowTheSecret(t *testing.T) {
 	m, _ := r.secretRequest(nil)
 	r.session().send(m)
 	if r.secretResult(m.ID); r.secret() == locked {
-		t.Fatal("lem unlock left the secret as it was")
+		t.Fatal("Lock turned off at the machine left the secret as it was")
 	}
-	opens("after lem unlock")
+	opens("once Lock is turned off at the machine")
 }
 
 func TestNamesFitTheReport(t *testing.T) {

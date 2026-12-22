@@ -306,11 +306,19 @@ export const OFF: LockView = {
 
 const AT_MACHINE: readonly Stop[] = ['unlock', 'stuck', 'ended', 'old'];
 
+// Lock was taken off at the machine: it lets this browser in as it is.
+const letsIn = (m: MachineView | undefined): boolean => m?.off === true && m.stands === 'unlocked';
+
+// Whether the page may ask this machine for something that no person pressed for.
+export const mayAsk = (v: LockView, machineId: string): boolean =>
+  v.kept !== 'loading' &&
+  v.kept !== 'unreadable' &&
+  (v.state !== 'locked' || letsIn(v.machines.get(machineId)));
+
 // Whether what stopped a pane is over, as the view shows it.
 function righted(v: LockView, machineId: string, was: Stop): boolean {
   const m = v.machines.get(machineId);
-  // Lock was taken off at the machine: it lets this browser in as it is.
-  if (m?.off === true && m.stands === 'unlocked' && AT_MACHINE.includes(was)) return true;
+  if (letsIn(m) && AT_MACHINE.includes(was)) return true;
   // It stopped for this machine's own lock where that is another than this browser is open for.
   if (was === 'unlock') return v.state === 'open' && m?.other !== true;
   if (was === 'account') return !v.account;

@@ -12,7 +12,7 @@ import { AccountStore } from '@/machine/names-store';
 import { Names } from '@/machine/open-names';
 import { machineSecret, runOperation } from '@/api/operations';
 import { LockKeeper } from '@/lock/core';
-import { signalGone } from '@/lock/keeper';
+import { mayAsk, signalGone } from '@/lock/keeper';
 import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
@@ -74,10 +74,7 @@ export class PageSignIn {
         navigator.locks === undefined
           ? run()
           : navigator.locks.request(`lem-names ${userId} ${machineId}`, run),
-      mayAsk: () => {
-        const { kept, state } = this.lock.view;
-        return kept !== 'loading' && kept !== 'unreadable' && state !== 'locked';
-      },
+      mayAsk: (machineId) => mayAsk(this.lock.view, machineId),
     });
     this.api.names = this.names;
     this.lock.subscribe(() => this.names.retry());
