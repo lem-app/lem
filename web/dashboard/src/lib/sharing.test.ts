@@ -7,12 +7,14 @@ import type { ShareItem, SharingLimit } from '@/api/types';
 import { SHR, TOKEN, share as base, shareN } from '@/test-sharing';
 import {
   accountAge,
+  atStart,
   captureInvitation,
   DEFAULT_LIFETIME,
   durationText,
   forgetInvitation,
   forgetOnSignOut,
   granteeName,
+  guestMachine,
   invitationLink,
   invitationToken,
   inviteeRoleLine,
@@ -53,6 +55,29 @@ describe('plain: text from another person', () => {
 
   it('caps the length', () => {
     expect(plain('x'.repeat(1000)).length).toBe(257);
+  });
+});
+
+describe("a machine whose own name a guest is not given: its owner's", () => {
+  it.each([
+    ['Ana', "Ana's machine"],
+    ['James', "James's machine"],
+    ['נועם כהן', "נועם כהן's machine"],
+    ['\u202eAna\u200b ', "Ana's machine"],
+    ['Unnamed account', "the owner's machine"],
+    ['', "the owner's machine"],
+    ['\u200b', "the owner's machine"],
+    [undefined, "the owner's machine"],
+  ])('%j: %s', (owner, words) => {
+    expect(guestMachine(undefined, owner)).toBe(words);
+    expect(guestMachine('', owner)).toBe(words);
+    expect(guestMachine('nas', owner)).toBe('nas');
+  });
+
+  it('starts a sentence with a capital, and leaves a name as it is', () => {
+    expect(atStart(guestMachine(undefined, ''))).toBe("The owner's machine");
+    expect(atStart(guestMachine(undefined, 'ana'))).toBe("ana's machine");
+    expect(atStart('nas')).toBe('nas');
   });
 });
 
