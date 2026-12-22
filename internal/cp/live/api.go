@@ -538,33 +538,23 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 		httpx.Internal(w, r, err)
 		return
 	}
-	items := json.RawMessage(inv.Resources)
+	res := wire.ResourceListResponse{MachineID: id, StateID: inv.StateID, Seq: inv.Seq}
+	if err := errors.Join(json.Unmarshal(inv.Resources, &res.Resources), json.Unmarshal(inv.Unknown, &res.Unknown)); err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
 	if r.URL.Query().Get("names") != "1" {
-		if items, err = withoutNames(items); err != nil {
-			httpx.Internal(w, r, err)
-			return
+		// For a page that did not ask: one loaded before there were sealed names refuses the whole
+		// list over a member it does not know.
+		for i := range res.Resources {
+			res.Resources[i].Name = ""
 		}
+	} else if b, err := json.Marshal(res); err == nil {
+		// What the machine fitted into its report has more beside it here, which only the control
+		// plane knows of: what came back after a new state_id, and what did not.
+		wire.LeaveOffNames(res.Resources, len(b)-protocol.MaxEnvelopeBytes)
 	}
-	httpx.Reply(w, r, http.StatusOK, "resource.list.response", struct {
-		MachineID string          `json:"machine_id"`
-		StateID   string          `json:"state_id"`
-		Seq       uint64          `json:"seq"`
-		Resources json.RawMessage `json:"resources"`
-		Unknown   json.RawMessage `json:"unknown"`
-	}{id, inv.StateID, inv.Seq, items, inv.Unknown})
-}
-
-// For a page that did not ask: one loaded before there were sealed names refuses the whole list
-// over a member it does not know.
-func withoutNames(raw json.RawMessage) (json.RawMessage, error) {
-	var items []wire.InventoryItem
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, err
-	}
-	for i := range items {
-		items[i].Name = ""
-	}
-	return json.Marshal(items)
+	httpx.Reply(w, r, http.StatusOK, "resource.list.response", res)
 }
 
 // No step-up: containment stays one click away.

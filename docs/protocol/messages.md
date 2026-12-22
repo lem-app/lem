@@ -452,8 +452,8 @@ their hash.
 
 The names of machines, terminals, apps and workspaces, and the layout, sealed by the user's machines and
 browsers. `/v1/sealed` stores the documents and the wraps, and from v12 the CP takes the names in an engine's
-inventory sealed. No browser or engine sends any yet, and the names and the layout are still stored in the
-clear as well.
+inventory sealed. No browser sends any yet, and the names of machines and workspaces and the layout are still
+stored in the clear, as are the names an engine from before v12 reports.
 
 **In an inventory item** `name` is the sealed name, of kind terminal or app and the ref's id, and `label` is a
 constant, `Terminal` or `App`. It is there only because a dashboard loaded before there were sealed names
@@ -461,6 +461,8 @@ refuses an item without a label, and a member has a first version here but no la
 sends the constant at every version: a control plane that chose a lower one gets no name, not a readable one.
 From v12 the CP stores the constant whatever came as the label. That dashboard would also refuse a member it
 does not know, so `name` is in `resource.list.response` only for a page that asks with `?names=1`.
+Where the names of all the items do not fit in one message, the engine, and the CP in its answer, leave them
+off first the terminals that ended, the longest ago first, and then the items longest unchanged.
 
 **What the control plane still sees**: which machines, terminals and apps there are, their ids, kinds and
 states; how many wraps there are and for which machines; that a document changed, when, how often and
