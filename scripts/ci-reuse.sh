@@ -27,26 +27,30 @@ REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 GH="${GH:-gh}"
 
 # The suite's jobs in a gate.yml run; a called workflow's as `<caller> / <job>`.
+# Each by its own name, every shard: a Gate run has no job that sums a suite up.
+# The harness tests hold the names to the workflows'.
 jobs_of() {
   case "$1" in
     runtime)
       printf 'runtime (chromium %s/8)\n' 1 2 3 4 5 6 7 8
-      printf '%s\n' 'runtime-full / runtime-e2e verdict' ;;
-    go) printf '%s\n' 'go-full / go verdict' ;;
-    bundle) printf '%s\n' 'bundle / bundle verdict' ;;
-    installer) printf '%s\n' 'installer / installer verdict' ;;
+      printf 'runtime-full / runtime-e2e (webkit %s/6)\n' 1 2 3 4 5 6
+      printf 'runtime-full / runtime-e2e (firefox %s/4)\n' 1 2 3 4 ;;
+    go) printf 'go-full / %s\n' 'go' 'go -race (control plane, protocol)' 'go -race (engine, installer)' 'go -race (terminal holder, screen)' 'go (harness tests)' ;;
+    bundle) printf 'bundle / bundle (part %s)\n' 1 2 3 4 5 ;;
+    installer) printf 'installer / %s\n' 'installer (debian12)' 'installer (ubuntu2204)' 'installer (alma9)' 'release pipeline' ;;
     macos) printf '%s\n' 'macos / darwin unit tests (macos-15 arm64)' ;;
-    macos_installer) printf '%s\n' 'macos-installer / macos-installer verdict' ;;
+    macos_installer)
+      printf 'macos-installer / %s\n' 'test releases with the darwin tarball (ubuntu)' 'install, both LaunchAgents, uninstall (macos-15 arm64)' \
+        "curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)" ;;
     # Main reuses it only when the queue ran every lane, Firefox and WebKit
-    # included (e2e.yml's matrix; the harness tests compare). A release
-    # candidate takes the queue's verdict alone, as it always has.
+    # included. A release candidate takes the lanes every planned run has;
+    # where the plan asked for the engines too, check:suite-jobs and gate hold
+    # them.
     e2e)
-      if [ "${CANDIDATE:-0}" != 1 ]; then
-        printf 'e2e / e2e (%s)\n' 'chromium:1/6' 'chromium:2/6' 'chromium:3/6' 'chromium:4/6' 'chromium:5/6' 'chromium:6/6' \
-          'probe:1/4' 'probe:2/4' 'probe:3/4 probe:4/4' 'samesite:1/3' 'samesite:2/3 allowance' 'samesite:3/3' 'cut' 'lock:1/2' 'lock:2/2' \
-          'firefox:1/3 webkit:1/3' 'firefox:2/3 webkit:2/3' 'firefox:3/3 webkit:3/3'
-      fi
-      printf '%s\n' 'e2e / e2e verdict' ;;
+      printf 'e2e / e2e (%s)\n' 'chromium:1/6' 'chromium:2/6' 'chromium:3/6' 'chromium:4/6' 'chromium:5/6' 'chromium:6/6' \
+        'probe:1/4' 'probe:2/4' 'probe:3/4 probe:4/4' 'lock:1/2' 'lock:2/2' 'samesite:1/3' 'samesite:2/3 allowance' 'samesite:3/3' 'cut'
+      [ "${CANDIDATE:-0}" = 1 ] ||
+        printf 'e2e / e2e (%s)\n' 'firefox:1/3 webkit:1/3' 'firefox:2/3 webkit:2/3' 'firefox:3/3 webkit:3/3' ;;
     # Never reused on main: only a release candidate takes the queue's run.
     dashboard) [ "${CANDIDATE:-0}" = 1 ] && printf '%s\n' dashboard ;;
     license-headers) [ "${CANDIDATE:-0}" = 1 ] && printf '%s\n' license-headers ;;

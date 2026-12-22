@@ -56,7 +56,14 @@ test('an app address pasted into a browser that has the app’s worker opens the
   const shell = await shellAt(context, RES.a1);
   await live(shell);
   const c = await content(shell);
-  await expect.poll(() => c.evaluate(() => navigator.serviceWorker.controller?.state).catch(() => null), { timeout: 20_000 }).toBe('activated');
+  // Asked of the registration: a Firefox page that read only `controller` was still told "activating"
+  // long after the worker was active.
+  const charge = () =>
+    c.evaluate(async () => {
+      const active = (await navigator.serviceWorker.getRegistration())?.active;
+      return active && navigator.serviceWorker.controller === active ? active.state : null;
+    });
+  await expect.poll(() => charge().catch(() => null), { timeout: 20_000 }).toBe('activated');
   const t0 = Date.now();
   const p = await context.newPage();
   await paste(p, `${await originOf(RES.a1)}${PAGE}${HASH}`);

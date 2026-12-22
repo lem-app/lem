@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The pull-request gate, locally: what gate.yml's fast tier runs for the paths
+# The gate, locally: what gate.yml's fast tier runs for the paths
 # this checkout changes against origin/main, each check in containers, at once.
 #
-#   scripts/gate.sh              # what the change needs on a pull request
+#   scripts/gate.sh              # what the change needs on the batch that lands it;
+#                                # a push to its own pull request runs that
+#                                # without the browser shards
 #   scripts/gate.sh --all        # every check, whatever changed
 #   scripts/gate.sh --full       # plan as the merge queue does; the full-tier
 #                                # suites are only named: they are CI's
