@@ -81,6 +81,13 @@ check "harness parts: outside its container nothing runs" eval 'LEM_HARNESS_TEST
 mkdir -p "$HP/bin"
 cat >"$HP/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+if [ "$1" = rm ]; then
+  /work/bin/docker "$@"
+  # As long as the test wants it to take, whatever signal it gets.
+  while [ -e /tmp/hp/hold ]; do sleep 0.05; done
+  echo "removed $*" >>/tmp/hp/runs
+  exit
+fi
 [ "$1" = run ] || exec /work/bin/docker "$@"
 echo "$*" >>/tmp/hp/runs
 part="${*: -1}"
@@ -88,7 +95,14 @@ bash /work/repo/scripts/test/harness-test.sh --parts "${part#*/}" | sed -n "s/^$
 sleep "${HP_SLEEP:-0}"
 [ "$part" != "${HP_RED:-}" ]
 EOF
-chmod +x "$HP/bin/docker"
+# The limit is a second where the test says so, and told.
+cat >"$HP/bin/timeout" <<'EOF'
+#!/usr/bin/env bash
+[ "$4" = docker ] || exec /usr/bin/timeout "$@"
+echo "limit $1 $2 $3" >>/tmp/hp/runs
+exec /usr/bin/timeout "$1" "$2" "${HP_LIMIT:-$3}" "${@:4}"
+EOF
+chmod +x "$HP/bin/docker" "$HP/bin/timeout"
 hp_run() { # VAR=value...: the whole run
   fake_reset
   echo 'Driver: docker' >"$FAKE/driver"
@@ -112,20 +126,41 @@ hp_named() { # the script with a section's name: that run's own end
   env -u LEM_BUILDER GITHUB_ACTIONS=true HP_RED="$1" PATH="$HP/bin:$PATH" bash scripts/harness-test.sh 12- >/dev/null 2>&1
 }
 check "harness parts: a run of one section is one container, and ends as it does" eval 'hp_named x && [ "$(wc -l <"$HP/runs")" = 1 ] && ! hp_named 12-'
-hp_stopped() { # stopped half way, it takes its containers with it
-  local p rc=0 i
-  fake_reset; echo 'Driver: docker' >"$FAKE/driver"; : >"$HP/runs"
-  env -u LEM_BUILDER GITHUB_ACTIONS=true HP_SLEEP=30 PATH="$HP/bin:$PATH" bash scripts/harness-test.sh >/dev/null 2>&1 &
+hp_until() { local i; for ((i = 0; i < 1000; i++)); do "$@" && return; /bin/sleep 0.02; done; return 1; }
+hp_up() { [ "$(grep -c -- '--part [1-4]/4$' "$HP/runs")" = 4 ]; }
+hp_cleaning() { grep -q '^REMOVAL: rm -f ' "$FAKE/calls"; }
+hp_struck() { local i; for ((i = 0; i < 20; i++)); do kill "-$1" "$2" 2>/dev/null; done; hp_cleaning; }
+hp_stopped() { # signal, how: one and another in the clean-up; many: one after another until it cleans up; never: no removal answers
+  local p w rc=0
+  fake_reset; echo 'Driver: docker' >"$FAKE/driver"; : >"$HP/runs"; : >"$HP/hold"
+  env -u LEM_BUILDER GITHUB_ACTIONS=true HP_SLEEP=30 HP_LIMIT="$([ "$2" != never ] || echo 1)" PATH="$HP/bin:$PATH" \
+    bash scripts/harness-test.sh >/dev/null 2>&1 &
   p=$!
-  for ((i = 0; i < 1000; i++)); do [ "$(wc -l <"$HP/runs")" -lt 4 ] || break; /bin/sleep 0.02; done
-  # Twice, the second while it cleans up.
-  kill -TERM "$p"
-  for ((i = 0; i < 1000; i++)); do ! grep -q '^REMOVAL: rm -f ' "$FAKE/calls" || break; /bin/sleep 0.01; done
-  kill -TERM "$p" 2>/dev/null
+  (/bin/sleep 25; kill -KILL "$p") 2>/dev/null &
+  w=$!
+  if hp_until hp_up; then
+    if [ "$2" = many ]; then
+      hp_until hp_struck "$1" "$p"
+    else
+      kill "-$1" "$p"
+      hp_until hp_cleaning
+      kill "-$1" "$p"
+    fi
+  fi
+  # Time for the signal to end what does not ignore it.
+  [ "$2" = never ] || { /bin/sleep 0.2; rm -f "$HP/hold"; }
   wait "$p" || rc=$?
-  [ "$rc" = 143 ] && [ "$(grep -cE '^REMOVAL: rm -f lem-harness-test-[^ ]*-[1-4]$' "$FAKE/calls")" = 4 ]
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  rm -f "$HP/hold"
+  [ "$rc" = 143 ] && [ "$(sed -n 's/^limit //p' "$HP/runs")" = "-s KILL 30" ] &&
+    [ "$(sed -n 's/^REMOVAL: rm -f //p' "$FAKE/calls" | tr ' ' '\n' | grep -oE '^lem-harness-test-.*-[1-4]$' | sort -u | wc -l)" = 4 ] &&
+    { [ "$2" = never ] || [ "$(grep -c '^removed ' "$HP/runs")" = 1 ]; }
 }
-check "harness parts: a run that is stopped removes its containers" hp_stopped
+for s in TERM HUP; do
+  check "harness parts: a run stopped by $s removes its containers, though another follows" hp_stopped $s one
+  check "harness parts: ... and though many come at once" hp_stopped $s many
+done
+check "harness parts: ... and ends when a removal never answers" hp_stopped TERM never
 # The budget is under the job's limit, and the merge queue has none.
 hp_budget() { # gate.yml
   local j b t

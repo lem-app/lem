@@ -414,8 +414,11 @@ type BrowserLockResult struct {
 
 // The plaintext a browser seals to a machine's lock key.
 type LockTake struct {
-	Head    string   `json:"head"`
-	Changes []string `json:"changes"`
+	Head        string   `json:"head"`
+	First       string   `json:"first,omitempty"`
+	Genesis     string   `json:"genesis,omitempty"`
+	Changes     []string `json:"changes"`
+	Endorsement string   `json:"endorsement,omitempty"`
 }
 
 // The plaintext of a lock.result.
@@ -430,6 +433,9 @@ type LockReport struct {
 	Changes []string `json:"changes,omitempty"`
 	More    bool     `json:"more,omitempty"`
 	Refused string   `json:"refused,omitempty"`
+	// Last, once every Change was given.
+	Endorsement string   `json:"endorsement,omitempty"`
+	SharesEnded []string `json:"shares_ended,omitempty"`
 }
 
 // Sealed and Sig answer a sealed request; the members in the clear answer a machine.update sent
@@ -583,6 +589,8 @@ type ShareCreateRequest struct {
 	Role      string `json:"role"`
 	Lifetime  int64  `json:"lifetime,omitempty"`
 	Email     string `json:"email,omitempty"`
+	// Unlike a sealed name, the control plane reads it: the guests must, and have no key.
+	SharedName string `json:"shared_name,omitempty"`
 }
 
 type ShareCreateResponse struct {
@@ -855,6 +863,7 @@ type MeResponse struct {
 	LatestEngineVersion string          `json:"latest_engine_version,omitempty"`
 	Sharing             bool            `json:"sharing,omitempty"`
 	AppSharing          bool            `json:"app_sharing,omitempty"`
+	Lock                bool            `json:"lock,omitempty"`
 	OwnTab              bool            `json:"own_tab,omitempty"`
 	AgentView           bool            `json:"agent_view,omitempty"`
 	// Kept for a dashboard loaded before LEM_PANES was retired, which would otherwise
@@ -982,6 +991,44 @@ type WorkspaceConflict struct {
 	UserID   string         `json:"user_id"`
 	Revision uint64         `json:"revision"`
 	State    WorkspaceState `json:"state"`
+}
+
+// Sealed is base64url of bytes only the user's browsers can open.
+type SealedDoc struct {
+	Revision uint64 `json:"revision"`
+	Sealed   string `json:"sealed"`
+}
+
+type SealedResponse struct {
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+	Replaced  []uint32   `json:"replaced,omitempty"`
+}
+
+type SealedPutRequest struct {
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+}
+
+type SealedPutResponse struct {
+	NamesRevision     uint64 `json:"names_revision,omitempty"`
+	WorkspaceRevision uint64 `json:"workspace_revision,omitempty"`
+}
+
+type SealedConflict struct {
+	Type      string     `json:"type"`
+	Title     string     `json:"title"`
+	Status    int        `json:"status"`
+	Code      string     `json:"code"`
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+	Replaced  []uint32   `json:"replaced,omitempty"`
 }
 
 type MachineNotice struct {

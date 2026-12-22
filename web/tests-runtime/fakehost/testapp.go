@@ -553,6 +553,12 @@ func main() {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// /file?name=…: the body is that file's, in the folder the terminals are in, from then on.
+	mux.HandleFunc("/file", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+		givenFiles.Store(fakeFolder+"/"+r.URL.Query().Get("name"), body)
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/sink", sinkAPI)
 	mux.HandleFunc("/snapshot", snapshotAPI)
 	mux.HandleFunc("/follow", followAPI)

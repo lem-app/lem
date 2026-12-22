@@ -83,6 +83,7 @@ services:
     profiles: ["run"]
     init: true
     shm_size: 1gb
+    ulimits: { core: 0 }
     cpus: ${RT_CPUS:-0}
     environment:
       CI: ${CI:-}

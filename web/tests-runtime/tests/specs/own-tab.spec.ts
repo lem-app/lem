@@ -266,13 +266,17 @@ test('init.path from the dashboard, the frame\'s parent, is taken', async ({ pag
   expect(got, 'the frame refused init.path from the dashboard').toContain('fp');
 });
 
-test('own tabs on, an app or terminal URL opened top-level still gets the refusal page', async ({ page, context }) => {
+test('own tabs on, an app URL opened top-level is handed to its tab and never served; a frame page or a terminal gets the refusal page', async ({ page, context }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   await open(page, RES.a1);
   await contentFrame(page, RES.a1);
   const t0 = Date.now();
-  for (const u of [`${await originOf(RES.a1)}/whoami?ot08`, `${await originOf(RES.a1)}/__bb/start`, `${await originOf(RES.termA)}/__bb/term`]) {
+  const cold = await context.newPage();
+  await cold.goto(`${await originOf(RES.a1)}/whoami?ot08`, { waitUntil: 'commit' }).catch(() => undefined);
+  await expect.poll(() => cold.url(), { timeout: 30_000 }).toBe(`${await tabOf(RES.a1)}/#at=${encodeURIComponent('/whoami?ot08')}`);
+  await cold.close();
+  for (const u of [`${await originOf(RES.a1)}/__bb/start`, `${await originOf(RES.termA)}/__bb/term`]) {
     const top = await context.newPage();
     await top.goto(u);
     await expect(top.locator('body'), `${u} served top-level`).toContainText('only works inside the Lem dashboard');

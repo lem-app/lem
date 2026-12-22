@@ -36,13 +36,13 @@ func goodPass(t testing.TB) (State, Signed, time.Time) {
 
 func TestVouchLimits(t *testing.T) {
 	state, _, now := goodPass(t)
-	if err := VerifyEndorsement(state, make([]byte, MaxEndorsement+1), MachineIdentity{}, now); !errors.Is(err, ErrSize) {
+	if _, err := VerifyEndorsement(state, make([]byte, MaxEndorsement+1), MachineIdentity{}, now); !errors.Is(err, ErrSize) {
 		t.Errorf("endorsement: %v", err)
 	}
 	if _, err := VerifyTabProof(state, make([]byte, MaxDelegation+1), TabProof{}, nil, now); !errors.Is(err, ErrSize) {
 		t.Errorf("delegation: %v", err)
 	}
-	if err := VerifyEndorsement(state, make([]byte, MaxEndorsement), MachineIdentity{}, now); !errors.Is(err, ErrKind) {
+	if _, err := VerifyEndorsement(state, make([]byte, MaxEndorsement), MachineIdentity{}, now); !errors.Is(err, ErrKind) {
 		t.Errorf("longest endorsement: %v", err)
 	}
 	if _, err := VerifyTabProof(state, make([]byte, MaxDelegation), TabProof{}, nil, now); !errors.Is(err, ErrKind) {
