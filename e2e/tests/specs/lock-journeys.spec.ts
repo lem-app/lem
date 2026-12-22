@@ -58,11 +58,9 @@ interface Seat {
   device: Device;
 }
 
-// The control plane takes 60 requests for machines a minute from one user, and turning Lock on uses a
-// good part of them: a person does it once, these tests one after another.
-// TEMPORARY, and it hides a fault: right after turning Lock on, a person's own press can be refused for
-// it. It goes once the dashboard paces what it asks by itself, and a journey takes its place: turn Lock
-// on over several machines, create a terminal at once, and it opens.
+// The control plane takes 60 requests for machines a minute from one user, and all these tests are one
+// user in a browser that is new each time: without a wait between them, one could fail for what the one
+// before it asked. That the dashboard itself keeps within the limit has a journey of its own.
 const asked: number[] = [];
 const spent = () => asked.filter((t) => Date.now() - t < 60_000).length;
 
@@ -285,6 +283,30 @@ test.describe('the screens', () => {
     await openFromMachine(other.page, late);
     await atB.refused();
     atB.letNobodyIn();
+  });
+
+  test('turned on, off and on again within the limit of requests: a terminal created at once opens', async ({
+    seat,
+  }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    const refused: string[] = [];
+    me.context.on('response', (r) => {
+      if (r.status() === 429) refused.push(new URL(r.url()).pathname);
+    });
+    await turnOn(me);
+    await openSettings(me.page);
+    await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
+    await me.page
+      .getByRole('dialog', { name: 'Turn off Lock?' })
+      .getByRole('button', { name: 'Turn off Lock' })
+      .click();
+    for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
+    await me.page.getByRole('dialog').getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
+    await me.device.drop();
+    await turnOn(me);
+    await open(me.page, await createTerminal(me.page, await machineId(me.page, 'a')));
+    expect(refused, 'requests the control plane refused').toEqual([]);
   });
 
   test('a second browser signs in and is refused, unlocks with the synced passkey, and is in', async ({ seat }) => {
@@ -725,7 +747,7 @@ test.describe('two at once', () => {
       await p.getByRole('button', { name: 'Use passkey' }).click();
       await touches[i]?.asked();
     }
-    // TEMPORARY, as in clean above: what both tabs ask next is more than one minute allows.
+    // Two tabs ask twice as much as one: this is about which lock results, not about the limit.
     await expect.poll(spent, { timeout: 70_000, message: 'requests in the last minute' }).toBeLessThan(10);
     await Promise.all(touches.map((t) => t.give()));
 
