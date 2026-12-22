@@ -837,6 +837,34 @@ describe('runOperation: the secret', () => {
       expect(await start((h) => h.machine.held())).toBe(0);
     });
 
+    it('holds back what the page would ask next, from its start to its end', async () => {
+      const h = await harness(() => ['succeeded'], undefined, { holdSocket: true });
+      h.clock.hold();
+      const actions = new Actions();
+      Object.assign(h.op, { actions });
+      h.op.secrets.expect('m_1', h.machine.held());
+      h.op.secrets.expect('m_2', new Promise(() => {}));
+      const out = runOperation(
+        h.api,
+        h.signaling,
+        h.op,
+        'm_1',
+        terminalCreate('m_1', 'x'),
+        undefined,
+        h.on(fast),
+      );
+      const ends: string[] = [];
+      void actions.idle().then(() => ends.push('idle'));
+      void out.then(() => ends.push('created'));
+      await turn();
+      expect(ends).toEqual([]);
+      h.clock.release();
+      h.open();
+      expect(await out).toMatchObject({ ok: true });
+      await turn();
+      expect(ends.sort()).toEqual(['created', 'idle']);
+    });
+
     it('asks itself when that comes to nothing, or to no end', async () => {
       expect(await start(() => Promise.reject(new Error('no answer')))).toBe(1);
       expect(await start(() => new Promise(() => {}))).toBe(1);
