@@ -14,6 +14,8 @@ const MAX_ACTION = 256 * 1024 - 512;
 const MAX_LISTED = 200;
 // Shorter than this, what is being sent is not shown: a row that comes and goes is a flicker.
 const SENDING_AFTER = 400;
+// Send and Stop stand elsewhere while the agent asks: a press meant for the one is not the other's.
+const MOVED = 500;
 // From here the field is as tall as it gets, so it is not measured at every key.
 const MEASURE_UP_TO = 20000;
 
@@ -293,6 +295,12 @@ const CSS = `
 .lem-box-short { display: none; }
 .lem-box-context { flex: none; font-variant-numeric: tabular-nums; }
 .lem-box-gap { flex: 1 1 0; }
+/* While the agent asks: the field and Stop in a line, the field a little taller for words. */
+.lem-box-asked .lem-box-frame { display: flex; flex-wrap: wrap; align-items: flex-end; }
+.lem-box-asked .lem-box-files { flex: 0 0 100%; }
+.lem-box-asked .lem-box-field { flex: 1 1 0; min-width: 0; max-height: calc(4.41em + 28px); padding: 9px 0 9px 12px; }
+.lem-box-asked .lem-box-bar { flex: none; padding: 4px 6px; }
+.lem-box-asked :is(.lem-box-pick, .lem-box-fact, .lem-box-gap) { display: none; }
 .lem-box button.lem-box-send, .lem-box button.lem-box-stop { display: grid; place-items: center; width: 32px; padding: 0; border-radius: 50%; }
 .lem-box button.lem-box-send { color: var(--bg); background: var(--fg); }
 .lem-box button.lem-box-send[aria-disabled="true"] { color: var(--soft); background: var(--press); cursor: default; }
@@ -339,6 +347,7 @@ const CSS = `
     .lem-box-item { min-height: 44px; }
     /* iOS zooms into a focused field set any smaller than 16 px. */
     .lem-box-field { font-size: max(16px, calc(var(--lem-agent-size, 14px) + 1px)); }
+    .lem-box-asked .lem-box-field { padding-top: 14px; padding-bottom: 14px; }
 }
 `;
 
@@ -385,7 +394,9 @@ let boxes = 0;
 // files, where the page may send them: { can() whether it may now, send(file, into, progress)
 // resolving to the file's path on the machine or rejecting with { code }, why(code, name, done)
 // the words for a failure, dropped(dataTransfer) the { files, folders } of a drop }.
-export function createBox({ act, dropped = () => {}, files: uploads = null }) {
+// wrote() is told of each change of what the box holds while the agent asks (update's asked): the
+// box is then one line that sends nothing, and its words go with an answer given above it.
+export function createBox({ act, dropped = () => {}, wrote = () => {}, files: uploads = null }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
     let can = new Set();
@@ -398,6 +409,8 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
     let sentComposing = null;
     let stopping = false;
     let gone = false;
+    let asked = false;
+    let movedAt = -Infinity;
     // The list: what it shows, for which beginning, the command chosen and its place (-1: the
     // session no longer has it), and whether Esc closed it for this message.
     let shown = [];
@@ -441,11 +454,12 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
     const context = make('span', 'lem-box-fact lem-box-context');
     const percent = make('span');
     context.append(percent, make('span', 'lem-box-more', 'context'));
-    const stop = button('', interrupt);
+    const settled = (press) => () => { if (performance.now() - movedAt >= MOVED) press(); };
+    const stop = button('', settled(interrupt));
     stop.className = 'lem-box-stop';
     stop.setAttribute('aria-label', 'Stop');
     stop.append(icon(12, 'M3 2h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z', true));
-    const send = button('', submit);
+    const send = button('', settled(submit));
     send.className = 'lem-box-send';
     send.append(icon(16, 'M8 13V3M3.5 7.5 8 3l4.5 4.5', false));
     // The browser's own chooser, made at the press and gone once it answered: the box holds no
@@ -539,6 +553,7 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
     // What is written leaves the field at once, so the next message can be started, and is held in
     // the outbox until the session has it.
     function submit() {
+        if (asked) return;
         const raw = field.value;
         const text = messageText(raw);
         if (text === '' && attached.length === 0) return;
@@ -586,7 +601,7 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
             }
             const why = o.code === 'unknown' ? UNKNOWN : WHY[o.code];
             if (o.ok || (o.code === 'unknown' && entry.came)) drop(entry, true);
-            else if (o.code !== 'unknown' && field.value === '' && !composing && attached.length === 0) {
+            else if (o.code !== 'unknown' && field.value === '' && !composing && attached.length === 0 && !asked) {
                 drop(entry);
                 putFiles(entry.files);
                 setField(text);
@@ -831,7 +846,7 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
             dismissed = false;
             listed = null;
         }
-        let token = can.has('command') && !dismissed && document.activeElement === field
+        let token = can.has('command') && !asked && !dismissed && document.activeElement === field
             ? slashToken(field.value, field.selectionEnd) : null;
         if (token !== null) {
             const room = Math.min(320, frame.getBoundingClientRect().top - 12);
@@ -926,23 +941,24 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
         const held = field.value !== '' || attached.length > 0 || document.activeElement === field;
         // A field with a draft or the keys in it stays, whatever the session takes now: taken away
         // in mid-word, the rest of the word would go elsewhere.
-        root.hidden = !held && outbox.size === 0 && !['send', 'queue', 'interrupt'].some((a) => can.has(a))
+        root.hidden = !held && !asked && outbox.size === 0 && !['send', 'queue', 'interrupt'].some((a) => can.has(a))
             && !(can.has('set') && given !== null);
         const wasHidden = field.hidden;
-        field.hidden = !writable() && !held;
+        field.hidden = !writable() && !held && !asked;
         if (wasHidden && !field.hidden) grow();
         // These two keep their place: another control moved into it would take a press meant for them.
+        send.hidden = asked;
         send.style.visibility = writable() ? '' : 'hidden';
         // aria-disabled, not disabled: a disabled button drops the keys it has to the page.
         send.setAttribute('aria-disabled', String(field.value.trim() === '' && attached.length === 0));
-        add.hidden = !attachable();
+        add.hidden = !attachable() || asked;
         shelf.hidden = attached.length === 0;
         send.setAttribute('aria-label', busy() && can.has('queue') ? 'Queue' : 'Send');
         const stopHad = document.activeElement === stop;
         stop.hidden = !can.has('interrupt') || !busy();
         if (stopHad && stop.hidden) focus();
         for (const { again } of outbox) if (again !== null) again.style.visibility = writable() ? '' : 'hidden';
-        rows.hidden = [...rows.children].every((r) => r.hidden);
+        rows.hidden = asked || [...rows.children].every((r) => r.hidden);
         const name = agent() === 'claude-code' ? 'Message Claude' : 'Message';
         field.setAttribute('aria-label', name);
         field.placeholder = `${name}…`;
@@ -951,6 +967,7 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
         const used = contextPercent(state.context);
         context.hidden = used === null;
         percent.textContent = `${used}%`;
+        if (asked) wrote();
     }
 
     // Whether the session itself says that it has this one waiting.
@@ -1051,6 +1068,12 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
         element: root,
         // Each member counts whole; one left out stays as it was.
         update(next) {
+            const turned = next.asked !== undefined && next.asked !== asked;
+            if (turned) {
+                asked = next.asked;
+                movedAt = performance.now();
+            }
+            const had = document.activeElement;
             if (next.can !== undefined) can = new Set(Array.isArray(next.can) ? next.can : []);
             if (next.session !== undefined) session = next.session;
             if (next.choices !== undefined) given = next.choices;
@@ -1062,9 +1085,25 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
                 mode.settled();
                 drawQueue();
             }
+            root.classList.toggle('lem-box-asked', asked);
             listUpdate();
             render();
+            if (!turned) return;
+            grow();
+            // What had the keys may have gone from the box with the rest.
+            if (had !== field && root.contains(had) && had.getClientRects().length === 0) back();
         },
+        // Its words as they would go with an answer, '' for none.
+        get words() { return asTaken(field.value); },
+        get empty() { return field.value.trim() === '' && attached.length === 0; },
+        // Empties the field; put() takes back what this gives.
+        take() {
+            const raw = field.value;
+            sentComposing = composing ? messageText(raw) : null;
+            setField('');
+            return raw;
+        },
+        put(raw) { setField(field.value === '' ? raw : `${raw}\n\n${field.value}`); },
         came,
         focus,
         attach,
