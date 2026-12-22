@@ -15,7 +15,6 @@ class Gate implements ConnectionLock {
   readonly named: HostKey[] = [];
   readonly asked: ConnectionAsk[] = [];
   readonly codes: LockCode[] = [];
-  let = 0;
   before = async () => {};
   verdict: () => Promise<void> = async () => {};
   show: () => Promise<string | undefined> = async () => 'shown';
@@ -40,9 +39,6 @@ class Gate implements ConnectionLock {
     return () => {
       this.waits = null;
     };
-  };
-  letIn = () => {
-    this.let++;
   };
 }
 
@@ -128,14 +124,14 @@ describe('ResourceConnection under Lock', () => {
 
   it('nothing at all goes to a machine named with a key this browser does not hold it to', async () => {
     const lock = new Gate();
-    lock.verdict = stopped('key');
+    lock.verdict = stopped('identity');
     const s = await connected(base, { lock });
     expect(lock.named).toEqual([{ pub: base.host_key, key_version: base.key_version }]);
     offer(s);
     await flush();
     expect(s.sent).toEqual([]);
     expect(s.posted.some((m) => m.t === 'offer')).toBe(false);
-    expect(s.conn.snapshot).toMatchObject({ status: 'failed', lock: 'key' });
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', lock: 'identity' });
     s.conn.close();
   });
 
@@ -195,7 +191,6 @@ describe('ResourceConnection under Lock', () => {
   it('the once more is there again after a connection that opened', async () => {
     const lock = new Gate();
     const s = await opened(lock);
-    expect(lock.let).toBe(1);
     const refuse = () =>
       s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'revoked', lock: 'pass_ended' });
     refuse();

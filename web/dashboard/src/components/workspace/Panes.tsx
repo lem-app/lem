@@ -42,7 +42,7 @@ import { StillLoading } from '@/components/workspace/StillLoading';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
-import { granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
+import { atStart, granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { STOP_TEXT } from '@/lock/keeper';
 import { RESTARTED_TEXT } from '@/runtime/connection';
@@ -562,7 +562,7 @@ export function PaneState({
             {signIn && tab.guest !== undefined
               ? `Sign in again to type in ${plain(tab.guest.ownerName)}'s terminal. You'll come back here.`
               : tab.idle === 'offline'
-                ? `${tab.machineAlias} is offline. ${tab.label} connects once it is back.`
+                ? `${atStart(tab.machineAlias)} is offline. ${tab.label} connects once it is back.`
                 : s.lock !== undefined && tab.guest === undefined
                   ? STOP_TEXT[s.lock]
                   : s.detail !== ''
@@ -623,7 +623,7 @@ function AppGuestState({ tab, at, area }: { tab: Tab; at: string; area?: CSSProp
         ? `${stateText(share, 'grantee')}.`
         : IDLE_DETAIL.pending
       : offline
-        ? `${plain(tab.machineAlias)} is offline. ${plain(tab.label)} connects once it is back.`
+        ? `${atStart(plain(tab.machineAlias))} is offline. ${plain(tab.label)} connects once it is back.`
         : s.detail !== ''
           ? s.detail
           : `${plain(tab.label)} is not connected.`;

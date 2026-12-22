@@ -37,7 +37,7 @@ import {
 } from '@/lib/own-tab';
 import { navigate } from '@/lib/router';
 import { useSharing, useSharingStore } from '@/lib/share-store';
-import { tabStorage } from '@/lib/sharing';
+import { guestMachine, tabStorage } from '@/lib/sharing';
 import { pageStorage } from '@/runtime/persist';
 
 interface Target {
@@ -304,7 +304,7 @@ function Confirm({ target, onOpen }: { target: Target; onOpen: () => void }) {
   } else {
     share = shared.state === 'ok' ? shared.value.find((s) => s.id === target.shareId) : undefined;
     name = share?.resource_label;
-    machine = share?.machine_alias;
+    machine = share === undefined ? undefined : guestMachine(share.machine_alias, share.owner_name);
   }
   // A guest's Open waits for this page's own look at the share list: a cached share could show a
   // role since changed.

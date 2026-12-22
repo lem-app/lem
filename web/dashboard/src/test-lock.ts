@@ -9,9 +9,17 @@
  */
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import type { OperationOutcome } from '@/api/operations';
+import { ProblemError } from '@/api/client';
+import { OperationUnsettled, type OperationOutcome } from '@/api/operations';
 import type { LockResult } from '@/api/signaling';
-import type { HostKey, LockCreateRequest, LockReport, LockTake, MachineSummary } from '@/api/types';
+import type {
+  HostKey,
+  LockCreateRequest,
+  LockReport,
+  LockShare,
+  LockTake,
+  MachineSummary,
+} from '@/api/types';
 import type { AskDeps } from '@/lock/ask';
 import { onceKey, openBox, reportMessage, sealBox } from '@/lock/box';
 import { extend, newLock, openChain, type Chain, type History } from '@/lock/chain';
@@ -27,13 +35,13 @@ import {
   longer,
   putAway,
   replaced,
+  sameHistory,
   type KeptChain,
   type KnownMachine,
   type LockStore,
   type Me,
 } from '@/lock/store';
 import { sign } from '@/lock/touch';
-import { verifyEndorsement, type MachineIdentity } from '@/lock/vouch';
 import type { SecretBinding } from '@/machine/operate';
 
 const ecdsa = { name: 'ECDSA', namedCurve: 'P-256' } as const;
@@ -170,14 +178,16 @@ export async function makeLock({
 export class LockedMachine {
   state: LockReport['state'] = 'off';
   chain: Chain | null = null;
-  endorsement: Uint8Array | null = null;
-  sharesEnded: string[] = [];
+  /** Null: it cannot read them. */
+  shares: LockShare[] | null = [];
+  sharesCut = false;
   /** Added with a lock, whose chain it still waits for. */
   waits: { lockId: Uint8Array; head: Uint8Array } | null = null;
   /** lem unlock was run on it: it takes no lock again. */
   unlocked = false;
   /** A chain handed to it while it has no lock: nothing yet. */
-  private offered: Chain | null = null;
+  /** A lock it was handed and has not taken: in its memory only. */
+  offered: Chain | null = null;
   /** At most this many Changes in one report. */
   part = 8;
 
@@ -188,7 +198,7 @@ export class LockedMachine {
     readonly keyVersion: number,
     private readonly signer: CryptoKey,
     readonly machineKey: Uint8Array,
-    private readonly box: { priv: CryptoKey; pub: Uint8Array },
+    private box: { priv: CryptoKey; pub: Uint8Array },
   ) {}
 
   static async make(
@@ -207,25 +217,24 @@ export class LockedMachine {
     return this.box.pub;
   }
 
+  /** Counts its secrets: an operation sealed to one before this opens nothing here. */
+  epoch = 1;
+
+  // Lock going on or off, or every pass ending, makes a new secret, and the lock key is made from it.
+  private async renew(): Promise<void> {
+    this.epoch++;
+    this.box = await onceKey();
+  }
+
   /** The same machine after it made its lock key anew. */
   async withLockKey(): Promise<LockedMachine> {
     const { id, cpOrigin, accountId, keyVersion, signer, machineKey } = this;
     const m = new LockedMachine(id, cpOrigin, accountId, keyVersion, signer, machineKey, await onceKey());
-    return Object.assign(m, { state: this.state, chain: this.chain, endorsement: this.endorsement });
+    return Object.assign(m, { state: this.state, chain: this.chain });
   }
 
   get hostKey(): HostKey {
     return { pub: encodeBase64Url(this.machineKey), key_version: this.keyVersion };
-  }
-
-  get identity(): MachineIdentity {
-    return {
-      cpOrigin: this.cpOrigin,
-      accountId: this.accountId,
-      machineId: this.id,
-      keyVersion: this.keyVersion,
-      machineKey: this.machineKey,
-    };
   }
 
   private get binding(): SecretBinding {
@@ -251,6 +260,11 @@ export class LockedMachine {
     this.unlocked = true;
   }
 
+  private told(): Pick<LockReport, 'shares' | 'shares_cut'> {
+    if (this.shares === null) return {};
+    return { shares: this.shares, ...(this.sharesCut ? { shares_cut: true as const } : {}) };
+  }
+
   report(from: number): LockReport {
     const key = encodeBase64Url(this.lockKey);
     if (this.state === 'joining' && this.chain === null && this.waits !== null)
@@ -260,7 +274,7 @@ export class LockedMachine {
         lock_id: encodeBase64Url(this.waits.lockId),
         head: encodeBase64Url(this.waits.head),
       };
-    if (this.chain === null || this.state === 'unreadable') return { state: this.state, key };
+    if (this.chain === null || this.state === 'unreadable') return { state: this.state, key, ...this.told() };
     const { state, heads, first, genesis, changes } = this.chain;
     // A First is number 1, so the Change after number n is the nth.
     const at = Math.max(from, 1) - 1;
@@ -275,13 +289,12 @@ export class LockedMachine {
       ...(from === 0 ? { first: encodeBase64Url(first), genesis: encodeBase64Url(genesis) } : {}),
       changes: next.map(encodeBase64Url),
       ...(last ? {} : { more: true as const }),
-      ...(last && this.endorsement !== null ? { endorsement: encodeBase64Url(this.endorsement) } : {}),
-      ...(last && this.sharesEnded.length > 0 ? { shares_ended: this.sharesEnded } : {}),
+      ...(last ? this.told() : {}),
     };
   }
 
   /** As the engine does: the head is the one the Changes end at, and those it has are passed over. */
-  async take(t: LockTake, now: number): Promise<LockReport['refused']> {
+  async take(t: LockTake): Promise<LockReport['refused']> {
     try {
       const changes = t.changes.map(decodeBase64Url);
       const held = this.chain ?? (this.state === 'off' ? this.offered : null);
@@ -290,7 +303,7 @@ export class LockedMachine {
         const h = { first: decodeBase64Url(t.first), genesis: decodeBase64Url(t.genesis), changes };
         const id = this.waits?.lockId ?? decodeFirst(decodeSigned(h.first).statement).lockId;
         next = await openChain(id, h);
-      } else if (held === null) return this.waits === null ? 'refused' : 'gap';
+      } else if (held === null) return 'gap';
       else {
         const old = changes.filter((c) => held.changes.some((x) => same(x, c))).length;
         next = held;
@@ -304,11 +317,11 @@ export class LockedMachine {
       if (t.changes.length > 0 || t.first !== undefined)
         if (!next.heads.some((h) => same(h, decodeBase64Url(t.head)))) return 'refused';
       if (this.state === 'off' && this.chain === null) {
-        if (this.unlocked) return 'refused';
+        if (this.unlocked) return 'ended';
         this.offered = next;
         return undefined;
       }
-      if (this.chain !== null && !same(next.state.epoch, this.chain.state.epoch)) this.endorsement = null;
+      const anew = this.chain !== null && !same(next.state.epoch, this.chain.state.epoch);
       this.chain = next;
       const { waits } = this;
       if (waits !== null && next.heads.some((h) => same(h, waits.head))) {
@@ -316,18 +329,11 @@ export class LockedMachine {
         this.state = 'on';
       }
       if (!next.state.locked) this.state = 'off';
+      if (anew || !next.state.locked) await this.renew();
     } catch {
       return 'refused';
     }
-    if (t.endorsement === undefined || this.chain === null) return undefined;
-    try {
-      const e = decodeBase64Url(t.endorsement);
-      await verifyEndorsement(this.chain.state, e, this.identity, now);
-      this.endorsement = e;
-      return undefined;
-    } catch {
-      return 'endorsement';
-    }
+    return undefined;
   }
 
   /** lock.start, with the pass and the head that came with it. */
@@ -342,10 +348,11 @@ export class LockedMachine {
       return false;
     this.chain = chain;
     this.state = 'on';
+    await this.renew();
     return true;
   }
 
-  async answer(request: Uint8Array, now: number): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
+  async answer(request: Uint8Array): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
     const from = new DataView(request.buffer, request.byteOffset).getUint32(65);
     let refused: LockReport['refused'];
     if (request.length > 69) {
@@ -359,7 +366,7 @@ export class LockedMachine {
       refused =
         take === null
           ? 'unreadable'
-          : await this.take(JSON.parse(new TextDecoder().decode(take)) as LockTake, now);
+          : await this.take(JSON.parse(new TextDecoder().decode(take)) as LockTake);
     }
     const doc = { ...this.report(from), ...(refused === undefined ? {} : { refused }) };
     return this.seal(request, doc);
@@ -384,6 +391,9 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
   /** What it passes on of a machine's answer, in order: that, others in its place, or nothing. */
   relay: (m: LockResult, q: LockCreateRequest) => LockResult[] | Promise<LockResult[]> = (m) => [m];
 
+  /** With what it refuses a request instead of taking it. */
+  refuse: (q: LockCreateRequest) => 'engine_outdated' | 'rate_limited' | null = () => null;
+
   /** Which requests it takes and never passes on, so that nobody answers. */
   drop: (q: LockCreateRequest) => boolean = () => false;
 
@@ -398,6 +408,8 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
   readonly api: AskDeps['api'] = {
     createLock: async (q) => {
       this.requests.push(q);
+      const code = this.refuse(q);
+      if (code !== null) throw new ProblemError({ type: 'about:blank', title: code, status: 409, code });
       const m = this.machines.get(q.machine_id);
       if (m === undefined || this.drop(q)) throw new Error('not found');
       void this.pass(m, q);
@@ -414,7 +426,7 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
   };
 
   private async pass(m: LockedMachine, q: LockCreateRequest): Promise<void> {
-    const { sealed, sig } = await m.answer(decodeBase64Url(q.request), this.now());
+    const { sealed, sig } = await m.answer(decodeBase64Url(q.request));
     const out = await this.relay(
       {
         v: 1,
@@ -452,8 +464,18 @@ export function memoryStorage(): Storage {
 /** One page of a browser: the real thing, on fakes. timers: by hand, or none ever fires. */
 export function lockPage(
   cp: FakeControlPlane,
-  o: Partial<KeeperDeps> & { store: LockStore; clock: () => number },
+  // take: whether the control plane has room for this many more requests.
+  {
+    take,
+    ...o
+  }: Partial<KeeperDeps> & {
+    store: LockStore;
+    clock: () => number;
+    take?: (n: number) => boolean;
+  },
 ): LockKeeper {
+  // The machines' secrets, as the page keeps them.
+  const secrets = new Map<string, number>();
   const lock: LockKeeper = new LockKeeper({
     api: cp.api,
     signaling: cp.signaling,
@@ -465,12 +487,21 @@ export function lockPage(
     now: () => o.clock() * 1000,
     run: async (id, doc): Promise<OperationOutcome> => {
       const m = cp.machines.get(id);
+      const kept = secrets.get(id);
+      if (take?.(kept === undefined ? 2 : 1) === false)
+        throw new OperationUnsettled('Too many requests', false, 'rate_limited');
+      if (kept === undefined) await lock.secret(id, new Uint8Array(65));
+      const held = kept ?? m?.epoch ?? 0;
+      secrets.set(id, held);
+      // It does not open there, and the machine cannot say so.
+      if (held !== m?.epoch) throw new Error('no answer');
       const shown = await lock.operation(id, { requestHash: new Uint8Array(32), key: doc.key, notAfter: 1 });
       const plain = shown === undefined ? null : await m?.shown(shown);
       if (doc.kind !== 'lock.start' || plain == null || !(await m?.start(doc.args, plain)))
         return { ok: false, error: { code: 'permission_denied', message: 'refused', retryable: false } };
       return { ok: true };
     },
+    renewed: (id) => void secrets.delete(id),
     ...o,
   });
   return lock;
@@ -513,11 +544,12 @@ export class MemoryLockStore implements LockStore {
     this.known.set(this.at(m.account, m.machineId), next);
     return next;
   };
-  keepPending = async (a: string, change: Uint8Array) => {
+  keepPending = async (a: string, change: Uint8Array, on: Pick<KeptChain, 'lockId' | 'changes'>) => {
+    if (!sameHistory(this.chains.get(a) ?? null, on)) return 'over';
     const kept = this.pendings.get(a);
-    if (kept !== undefined) return same(kept, change);
+    if (kept !== undefined) return same(kept, change) ? 'kept' : 'other';
     this.pendings.set(a, change);
-    return true;
+    return 'kept';
   };
   dropPending = async (a: string, change: Uint8Array) => {
     const kept = this.pendings.get(a);
@@ -577,7 +609,6 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
     operation: call('operation', undefined),
     secret: call('secret', undefined),
     heed: call('heed', undefined),
-    tend: call('tend', undefined),
     unlock: call('unlock', 'done'),
     // As if each machine that is there had locked.
     turnOn: (k: unknown, name: unknown, list: readonly MachineSummary[], created: unknown) => {

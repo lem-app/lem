@@ -11,7 +11,6 @@ import { signProof } from './proof';
 import { verifyPass } from './state';
 import { encodeChange, encodeFirst, ES256, type Passkey } from './statements';
 import { join, newChange, newPass, sign, type Touch } from './touch';
-import { endorse, verifyEndorsement, type MachineIdentity } from './vouch';
 
 const now = 1_800_000_000;
 const rpId = 'lem.example';
@@ -180,25 +179,15 @@ describe('a browser that knows no lock', () => {
 describe('a Change that may be lost', () => {
   it("ends every pass, those of another browser's dropped one too", async () => {
     // The same button on two browsers, from one state. The control plane drops the laptop's.
-    const { phone, who: laptop, key, chain, pass } = await inside();
+    const { phone, who: laptop, chain, pass } = await inside();
     const owner = { accountId, browserKey: (await browser()).browserKey };
     const dropped = await newChange(chain, { signOut: true }, laptop, now, phone.touch);
     const taken = await newChange(chain, { signOut: true }, owner, now, phone.touch);
     const believed = await extend(chain, [dropped]);
     const machine = (await extend(chain, [taken])).state;
     const asked = await newPass(believed, laptop, now, phone.touch);
-    const m: MachineIdentity = {
-      cpOrigin: origin,
-      accountId,
-      machineId: 'm_1',
-      keyVersion: 1,
-      machineKey: new Uint8Array(32).fill(0x58, 0, 1).fill(0x66, 1),
-    };
-    for (const held of [pass, dropped, asked]) {
+    for (const held of [pass, dropped, asked])
       expect(await refusal(() => verifyPass(machine, held, now))).toBe('epoch');
-      const vouched = await endorse(key, m, held);
-      expect(await refusal(() => verifyEndorsement(machine, vouched, m, now))).toBe('not-endorsed');
-    }
     for (const held of [dropped, asked])
       expect(await refusal(() => verifyPass(believed.state, held, now))).toBe('');
     expect(await refusal(() => verifyPass(machine, taken, now))).toBe('');

@@ -126,14 +126,33 @@ export const isOver = (s: ShareItem): boolean => !isPending(s) && s.state !== 'a
 export const resourceName = (s: ShareItem): string =>
   plain(s.resource_label ?? '') || (isAppShare(s) ? 'App' : 'Terminal');
 export const machineName = (s: ShareItem): string => plain(s.machine_alias ?? '') || 'a machine';
-export const ownerName = (s: ShareItem): string => plain(s.owner_name) || 'Unnamed account';
+// The control plane's word too, for an account whose provider gave it no name.
+const UNNAMED = 'Unnamed account';
+export const ownerName = (s: ShareItem): string => plain(s.owner_name) || UNNAMED;
+
+const THE_OWNERS = "the owner's machine";
+
+/** What a guest reads for a machine whose own name they are not given. An `'s` after every name, one
+ * that ends in s too: "James's machine". */
+export function machineOf(owner: string | undefined): string {
+  const name = plain(owner ?? '');
+  return name === '' || name === UNNAMED ? THE_OWNERS : `${name}'s machine`;
+}
+
+export const guestMachine = (alias: string | undefined, owner: string | undefined): string =>
+  plain(alias ?? '') || machineOf(owner);
+
+/** The same where a sentence starts. A name is left as its owner wrote it. */
+export const atStart = (machine: string): string =>
+  machine === THE_OWNERS ? "The owner's machine" : machine;
 
 export function ownersMachine(s: ShareItem): string {
-  return `${ownerName(s)}'s ${plain(s.machine_alias ?? '') || 'machine'}`;
+  const alias = plain(s.machine_alias ?? '');
+  return alias === '' ? machineOf(s.owner_name) : `${ownerName(s)}'s ${alias}`;
 }
 
 export function granteeName(s: ShareItem): string {
-  if (s.grantee_name !== undefined) return plain(s.grantee_name) || 'Unnamed account';
+  if (s.grantee_name !== undefined) return plain(s.grantee_name) || UNNAMED;
   if (s.grantee_id !== undefined) return 'A former participant';
   if (s.email !== undefined) return plain(s.email);
   return isOver(s) ? 'Unused link' : 'Link invitation';

@@ -169,6 +169,12 @@ export class FakeMachine {
     });
   }
 
+  /** The same machine once it made a new secret. */
+  renewed(): FakeMachine {
+    const b = { ...this.b, epoch: this.b.epoch + 1 };
+    return new FakeMachine(b, crypto.getRandomValues(new Uint8Array(32)), this.key, this.hostKey);
+  }
+
   private async aes(label: 'lem-op-args-v1' | 'lem-op-reply-v1'): Promise<CryptoKey> {
     const hk = await crypto.subtle.importKey('raw', this.km, 'HKDF', false, ['deriveKey']);
     return crypto.subtle.deriveKey(

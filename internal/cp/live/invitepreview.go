@@ -53,7 +53,7 @@ func (h *Hub) InvitationPreview(r *http.Request, id string) string {
 	if err != nil || !owner.Active() {
 		return ""
 	}
-	return previewSharer(owner) + " is sharing " + h.previewThing(r, s) + " with you on Lem"
+	return previewSharer(owner) + " is sharing " + previewThing(s) + " with you on Lem"
 }
 
 // The display name only: User.Name falls back to the email address, which a
@@ -66,27 +66,14 @@ func previewSharer(u store.User) string {
 	return n
 }
 
-// The resource's label as the machine's inventory reports it and the control
-// plane already holds it: a terminal's is the name it was created or renamed
-// with, never its title, which the control plane does not keep; an app's may be
-// the name the engine suggested from the app's own page title or process when it
-// was found, so it is text from the app, not always from the owner.
-func (h *Hub) previewThing(r *http.Request, s store.Share) string {
-	generic := "a terminal"
+// The name the owner shared it under, never the one the machine reports now: whoever
+// holds the link's path reads it.
+func previewThing(s store.Share) string {
+	if n := strings.TrimSpace(wire.SanitizeText(s.SharedName, previewThingBytes)); n != "" {
+		return n
+	}
 	if s.ResourceKind == store.KindApp {
-		generic = "an app"
+		return "an app"
 	}
-	items, err := h.inventoryItems(r.Context(), s.MachineID)
-	if err != nil {
-		return generic
-	}
-	for _, it := range items {
-		if it.Ref.ID == s.ResourceID && it.Ref.Kind == s.ResourceKind {
-			if n := strings.TrimSpace(wire.SanitizeText(it.Label, previewThingBytes)); n != "" {
-				return n
-			}
-			break
-		}
-	}
-	return generic
+	return "a terminal"
 }

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -15,6 +16,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -861,6 +863,37 @@ var (
 		GranteeID: guestID, GranteeName: "Bob", GranteeProvider: "GitHub", NotAfter: ptr(int64(now + 7*86400000)), Held: wire.HeldListenerChanged}
 )
 
+// The grantee is given no name for the machine, nor the address the owner invited.
+func toGuest(s wire.ShareView) wire.ShareView {
+	s.MachineAlias, s.Email = "", ""
+	return s
+}
+
+// Any bytes do past the shape: nothing on the way opens them.
+var sealedKeyID = bytesOf("account key id", 16)
+
+func sealedDoc(rev uint64, what string) *wire.SealedDoc {
+	b := binary.BigEndian.AppendUint32(slices.Clone(sealedKeyID), uint32(rev)+1)
+	return &wire.SealedDoc{Revision: rev, Sealed: b64(append(b, bytesOf(what, 4096-len(b))...))}
+}
+
+func sealedWraps(machines ...string) string {
+	b := append(binary.BigEndian.AppendUint32(nil, 1), sealedKeyID...)
+	b = binary.BigEndian.AppendUint16(b, uint16(len(machines)))
+	for _, m := range machines {
+		b = append(binary.BigEndian.AppendUint16(append(b, 1), uint16(len(m))), m...)
+		b = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(b, 1), 1)
+		b = append(b, bytesOf("sealed wrap "+m, 60)...)
+	}
+	return b64(b)
+}
+
+func sealedConflict(names, workspace *wire.SealedDoc, wraps string) wire.SealedConflict {
+	p := mustProblem("conflict")
+	return wire.SealedConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, UserID: userID,
+		Names: names, Workspace: workspace, Wraps: wraps}
+}
+
 func workspaceConflict(rev uint64, st wire.WorkspaceState) wire.WorkspaceConflict {
 	p := mustProblem("conflict")
 	return wire.WorkspaceConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, UserID: userID, Revision: rev, State: st}
@@ -1360,15 +1393,16 @@ func examples() map[string][]example {
 			ex("guest-view", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: hostKey, ICEServers: ice, Mode: "view"})},
 		"http/share.create.request": {ex("ok", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.viewer", Lifetime: 604800, Email: "bob@example.com"}),
 			ex("link", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.typist"}),
-			ex("app", wire.ShareCreateRequest{MachineID: machineID, Resource: appID, Role: "app.user", Lifetime: 604800, Email: "bob@example.com"})},
+			ex("app", wire.ShareCreateRequest{MachineID: machineID, Resource: appID, Role: "app.user", Lifetime: 604800, Email: "bob@example.com"}),
+			ex("named", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.viewer", SharedName: "Ada’s build"})},
 		"http/share.create.response": {ex("ok", wire.ShareCreateResponse{Share: invitedShare, Token: b32("link")}),
 			ex("app", wire.ShareCreateResponse{Share: invitedAppShare, Token: b32("app link")})},
 		"http/share.response": {ex("accepted", wire.ShareResponse{Share: acceptedShare}), ex("active", wire.ShareResponse{Share: activeShare}),
 			{id: "app-held", note: "an active app share while another program serves its port: guests are paused until the owner continues", v: wire.ShareResponse{Share: heldAppShare}}},
 		"http/share.list.response": {ex("ok", wire.ShareListResponse{Shares: []wire.ShareView{activeShare, invitedShare, endedShare}}), ex("none", wire.ShareListResponse{Shares: []wire.ShareView{}}),
 			ex("apps", wire.ShareListResponse{Shares: []wire.ShareView{heldAppShare, invitedAppShare, activeShare}})},
-		"http/shared.list.response": {ex("ok", wire.SharedListResponse{Shares: []wire.ShareView{activeShare, invitedShare}, InvitationsTotal: 1}),
-			ex("app", wire.SharedListResponse{Shares: []wire.ShareView{heldAppShare}, InvitationsTotal: 0})},
+		"http/shared.list.response": {ex("ok", wire.SharedListResponse{Shares: []wire.ShareView{activeShare, toGuest(invitedShare)}, InvitationsTotal: 1}),
+			ex("app", wire.SharedListResponse{Shares: []wire.ShareView{toGuest(heldAppShare)}, InvitationsTotal: 0})},
 		"http/share.confirm.request": {ex("ok", wire.ShareConfirmRequest{GranteeID: guestID, Role: "terminal.viewer", Lifetime: 604800}),
 			ex("app", wire.ShareConfirmRequest{GranteeID: guestID, Role: "app.user", Lifetime: 604800})},
 		"http/share.revoke.request":        {ex("ok", wire.ShareRevokeRequest{})},
@@ -1419,7 +1453,7 @@ func examples() map[string][]example {
 			ex("owner-terminal", wire.TabMeResponse{UserID: userID, OwnerID: userID, MachineID: machineID, Resource: termID, Kind: "terminal", ResourceLabel: "shell", MachineAlias: "nas",
 				AccountName: "Ada Lovelace", Copy: "allow"}),
 			ex("guest-app", wire.TabMeResponse{UserID: guestID, OwnerID: userID, MachineID: machineID, Resource: appID, Kind: "app", Upstream: &wire.FrameUpstream{Port: 3000, Family: "v6"},
-				ResourceLabel: "grafana", MachineAlias: "nas", AccountName: "Grace", ShareID: shareID, Role: "app.user", OwnerName: "Ada Lovelace", Held: "listener_changed", Copy: "off"}),
+				ResourceLabel: "grafana", AccountName: "Grace", ShareID: shareID, Role: "app.user", OwnerName: "Ada Lovelace", Held: "listener_changed", Copy: "off"}),
 		},
 		"http/tab.connection.create.request": {ex("ok", wire.TabConnectionCreateRequest{FPB: b32("fp_b"), Transport: "auto", Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig}),
 			ex("replaces", wire.TabConnectionCreateRequest{FPB: b32("fp_b"), Transport: "relay", Replaces: cid, Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig})},
@@ -1503,13 +1537,27 @@ func examples() map[string][]example {
 			{id: "v2-near-maximal", note: "the near-maximal version-2 document with the longest user ID: under the 32 KiB cap, over 16 KiB",
 				v: wire.WorkspacePutRequest{UserID: maximalUser, Revision: 9007199254740991, State: v2(maximalWorkspace())}},
 		},
-		"http/workspace.put.response":  {ex("ok", wire.WorkspacePutResponse{Revision: 8})},
-		"http/workspace.conflict":      {ex("ok", workspaceConflict(9, splitWorkspace)), ex("v2", workspaceConflict(9, v2(wsBase())))},
-		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
-		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
-		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},
-		"http/machine.rename.request":  {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
-		"http/problem":                 {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("limit-named", limitProblem("invitations_pending")), ex("engine-outdated", mustProblem("engine_outdated")), ex("rate-limited-network", networkProblem()), ex("unknown-key", mustProblem("unknown_key"))},
+		"http/workspace.put.response": {ex("ok", wire.WorkspacePutResponse{Revision: 8})},
+		"http/workspace.conflict":     {ex("ok", workspaceConflict(9, splitWorkspace)), ex("v2", workspaceConflict(9, v2(wsBase())))},
+		"http/sealed.response": {
+			ex("none", wire.SealedResponse{UserID: userID}),
+			ex("both", wire.SealedResponse{UserID: userID, Names: sealedDoc(3, "names"), Workspace: sealedDoc(9, "layout"), Wraps: sealedWraps(machineID, wsMachine2), Replaced: []uint32{1, 2}}),
+			ex("every-machine-removed", wire.SealedResponse{UserID: userID, Names: sealedDoc(4, "names"), Wraps: sealedWraps()}),
+		},
+		"http/sealed.put.request": {
+			ex("first", wire.SealedPutRequest{UserID: userID, Names: sealedDoc(0, "names"), Workspace: sealedDoc(0, "layout"), Wraps: sealedWraps(machineID)}),
+			ex("names", wire.SealedPutRequest{UserID: userID, Names: sealedDoc(3, "names"), Wraps: sealedWraps(machineID, wsMachine2)}),
+			ex("workspace", wire.SealedPutRequest{UserID: userID, Workspace: sealedDoc(9, "layout")}),
+		},
+		"http/sealed.put.response": {ex("both", wire.SealedPutResponse{NamesRevision: 1, WorkspaceRevision: 1}), ex("workspace", wire.SealedPutResponse{WorkspaceRevision: 10})},
+		"http/sealed.conflict": {ex("ok", sealedConflict(sealedDoc(4, "names"), sealedDoc(9, "layout"), sealedWraps(machineID))),
+			ex("none", sealedConflict(nil, nil, ""))},
+		"http/auth.logout_all.request":    {ex("ok", wire.LogoutAllRequest{})},
+		"http/auth.logout_others.request": {ex("ok", wire.LogoutOthersRequest{})},
+		"http/auth.logout.request":        {ex("ok", wire.LogoutRequest{})},
+		"http/machine.revoke.request":     {ex("ok", wire.MachineRevokeRequest{})},
+		"http/machine.rename.request":     {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
+		"http/problem":                    {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("limit-named", limitProblem("invitations_pending")), ex("engine-outdated", mustProblem("engine_outdated")), ex("rate-limited-network", networkProblem()), ex("unknown-key", mustProblem("unknown_key"))},
 
 		"frame/init": {
 			ex("terminal", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID}),
@@ -1778,6 +1826,7 @@ func handRejects(channel string) []Case {
 			rj("relay-usage-pool-negative", "relay.usage.response", `{"own":{"used":-1,"allowance":2},"resets_at":1796083200000}`, "bytes are not negative"),
 			rj("logout-with-body", "auth.logout.request", `{}`, "the logout body is empty"),
 			rj("logout-all-with-body", "auth.logout_all.request", `{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW"}`, "sign out everywhere names no session; the body is empty"),
+			rj("logout-others-with-body", "auth.logout_others.request", `{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW"}`, "it spares the session that asks and no other; the body is empty"),
 			rj("sessions-with-sid", "session.list.response", `{"provider":"G","sessions":[{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW","signed_in_at":1,"current":true,"sid":"AAAAAAAAAAAAAAAAAAAAAA"}]}`, "the list never carries the sid permits carry"),
 			rj("connected-bad-slug", "session.list.response", `{"provider":"G","sessions":[],"connected":["Google"]}`, "a provider is named by its slug"),
 			rj("session-raw-id", "session.list.response", `{"provider":"G","sessions":[{"session_id":"AAAAAAAAAAAAAAAAAAAAAA","signed_in_at":1,"current":true}]}`, "a session is named by its sd_ discriminator only"),

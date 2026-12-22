@@ -434,8 +434,21 @@ type LockReport struct {
 	More    bool     `json:"more,omitempty"`
 	Refused string   `json:"refused,omitempty"`
 	// Last, once every Change was given.
-	Endorsement string   `json:"endorsement,omitempty"`
-	SharesEnded []string `json:"shares_ended,omitempty"`
+	Endorsement string `json:"endorsement,omitempty"`
+	// Absent, the machine could not read them; empty, it has none.
+	Shares    []LockShare `json:"shares,omitzero"`
+	SharesCut bool        `json:"shares_cut,omitempty"`
+}
+
+// A share as the machine holds it. Ended, it lets nobody in until the owner proves it again.
+type LockShare struct {
+	ID       string `json:"id"`
+	Resource string `json:"resource"`
+	Grantee  string `json:"grantee"`
+	Role     string `json:"role"`
+	NotAfter int64  `json:"not_after"`
+	Held     string `json:"held,omitempty"`
+	Ended    bool   `json:"ended,omitempty"`
 }
 
 // Sealed and Sig answer a sealed request; the members in the clear answer a machine.update sent
@@ -589,6 +602,8 @@ type ShareCreateRequest struct {
 	Role      string `json:"role"`
 	Lifetime  int64  `json:"lifetime,omitempty"`
 	Email     string `json:"email,omitempty"`
+	// Unlike a sealed name, the control plane reads it: the guests must, and have no key.
+	SharedName string `json:"shared_name,omitempty"`
 }
 
 type ShareCreateResponse struct {
@@ -991,6 +1006,44 @@ type WorkspaceConflict struct {
 	State    WorkspaceState `json:"state"`
 }
 
+// Sealed is base64url of bytes only the user's browsers can open.
+type SealedDoc struct {
+	Revision uint64 `json:"revision"`
+	Sealed   string `json:"sealed"`
+}
+
+type SealedResponse struct {
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+	Replaced  []uint32   `json:"replaced,omitempty"`
+}
+
+type SealedPutRequest struct {
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+}
+
+type SealedPutResponse struct {
+	NamesRevision     uint64 `json:"names_revision,omitempty"`
+	WorkspaceRevision uint64 `json:"workspace_revision,omitempty"`
+}
+
+type SealedConflict struct {
+	Type      string     `json:"type"`
+	Title     string     `json:"title"`
+	Status    int        `json:"status"`
+	Code      string     `json:"code"`
+	UserID    string     `json:"user_id"`
+	Names     *SealedDoc `json:"names,omitempty"`
+	Workspace *SealedDoc `json:"workspace,omitempty"`
+	Wraps     string     `json:"wraps,omitempty"`
+	Replaced  []uint32   `json:"replaced,omitempty"`
+}
+
 type MachineNotice struct {
 	Seq          uint64 `json:"seq"`
 	Kind         string `json:"kind"`
@@ -1020,6 +1073,8 @@ type SessionInfo struct {
 }
 
 type LogoutAllRequest struct{}
+
+type LogoutOthersRequest struct{}
 
 type IdentityDisconnectRequest struct{}
 

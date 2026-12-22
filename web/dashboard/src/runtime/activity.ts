@@ -6,7 +6,16 @@
 
 import type { MachineNotice, SessionInfo, ShareItem } from '@/api/types';
 import { joined, type SharingSnapshot } from '@/lib/share-store';
-import { activatedAt, granteeName, isAppShare, machineName, ownerName, resourceName } from '@/lib/sharing';
+import {
+  activatedAt,
+  atStart,
+  granteeName,
+  guestMachine,
+  isAppShare,
+  machineName,
+  ownerName,
+  resourceName,
+} from '@/lib/sharing';
 import { ATTENTION_WORD, notifierFor, type Attention, type NotifyAbout } from './notify';
 import { pageStorage, readSignins, writeSignins } from './persist';
 
@@ -90,7 +99,7 @@ export function sharingItems(snap: SharingSnapshot, now: number): ActivityItem[]
             needsAction: true,
             at: s.created_at,
             title: `${ownerName(s)} invited you to ${resourceName(s)}`,
-            detail: machineName(s),
+            detail: atStart(guestMachine(s.machine_alias, s.owner_name)),
             target: { kind: 'invitation', share: s },
             share: s,
           }),

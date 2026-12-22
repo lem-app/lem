@@ -61,7 +61,11 @@ func generate() (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, v := range map[string]any{"identity-v1-vectors.json": id, "permit-v1-vectors.json": pv, "sealed-v1-vectors.json": sealed} {
+	names, err := namesVectors()
+	if err != nil {
+		return nil, err
+	}
+	for name, v := range map[string]any{"identity-v1-vectors.json": id, "permit-v1-vectors.json": pv, "sealed-v1-vectors.json": sealed, "names-v1-vectors.json": names} {
 		var buf bytes.Buffer
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)

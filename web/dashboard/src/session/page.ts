@@ -8,6 +8,7 @@
 import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
 import type { DashboardConfig } from '@/lib/config';
+import { AccountStore } from '@/machine/names-store';
 import { runOperation } from '@/api/operations';
 import { LockKeeper } from '@/lock/core';
 import { signalGone } from '@/lock/keeper';
@@ -20,6 +21,7 @@ export class PageSignIn {
   readonly userId: string;
   readonly api: HttpApi;
   readonly signaling: SignalingSocket;
+  readonly accounts: AccountStore;
   readonly workspace: Workspaces;
   readonly sync: SyncHandle;
   readonly lock: LockKeeper;
@@ -33,7 +35,12 @@ export class PageSignIn {
     store?: Storage | null,
     lockOffered = false,
   ) {
-    const foreign = () => this.end(onForeign);
+    const foreign = () => {
+      // The other user's page empties the rest: only this one's own is this page's to remove.
+      void this.accounts.forget();
+      this.end(onForeign);
+    };
+    this.accounts = new AccountStore({ cpOrigin: cfg.cpOrigin, id: userId });
     this.userId = userId;
     this.api = meApi.forUser(userId, foreign);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
@@ -48,6 +55,7 @@ export class PageSignIn {
       store: new IdbLockStore(),
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
       gone: signalGone(rpId),
+      renewed: (machineId) => this.workspace.secrets.drop(machineId),
     });
     this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, { lock: this.lock });
     const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {
@@ -65,6 +73,7 @@ export class PageSignIn {
   end(then?: () => void): void {
     if (this.over) return;
     this.over = true;
+    this.accounts.end();
     this.lock.close();
     this.api.close();
     this.sync.stop();
