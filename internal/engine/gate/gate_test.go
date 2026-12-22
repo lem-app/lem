@@ -157,18 +157,23 @@ func TestOffIsAsBefore(t *testing.T) {
 			t.Errorf("an operation's key with Lock off: %v %v", before, err)
 		}
 	}
+	nothing := func(but string) {
+		t.Helper()
+		ents, err := os.ReadDir(r.dir.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range ents {
+			if e.Name() != devstate.SecretFile && e.Name() != but {
+				t.Errorf("a file of Lock's with Lock never on: %s", e.Name())
+			}
+		}
+	}
+	nothing("")
 	if err := Forget(r.dir); err != nil {
 		t.Fatal(err)
 	}
-	ents, err := os.ReadDir(r.dir.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range ents {
-		if e.Name() != devstate.SecretFile && e.Name() != guardFile {
-			t.Errorf("a file of Lock's with Lock never on: %s", e.Name())
-		}
-	}
+	nothing(guardFile)
 	if _, epoch, err := r.dir.MachineSecret(); err != nil || epoch != 1 {
 		t.Errorf("the operation secret was replaced: epoch %d, %v", epoch, err)
 	}
@@ -248,6 +253,25 @@ func TestAProofIsForOneThing(t *testing.T) {
 	r.want(r.g.SecretRequest(o.RequestHash, good), PassRequired, "the secret on an operation's proof")
 	_, err := r.g.Connection(conn(), false, good)
 	r.want(err, PassRequired, "a connection on an operation's proof")
+}
+
+// One touch raises the epoch and signs the pass that goes on after it. The control plane drops that
+// Change; the laptop it was signed on is stolen, and the owner raises the epoch from elsewhere.
+func TestAPassWithAChangeNobodyTook(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	stolen, mine := locktest.NewBrowser(), locktest.NewBrowser()
+	r.lock.NextWithPass(r.passkey, stolen, r.now, time.Hour, locktest.RaiseEpoch)
+	raise := r.lock.NextWithPass(r.passkey, mine, r.now, time.Hour, locktest.RaiseEpoch)
+	r.lock.Adopt(raise)
+	r.take(r.lock, "", raise)
+	_, err := r.enter(stolen)
+	r.want(err, PassRequired, "a pass from a Change that was dropped")
+	o := r.opened("k")
+	r.want(r.g.Operation(o, r.operation(stolen, o)), PassRequired, "an operation on it")
+	r.mustEnter(mine)
+	r.open()
+	r.mustEnter(mine)
 }
 
 func TestCodes(t *testing.T) {
