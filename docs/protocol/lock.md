@@ -5,8 +5,8 @@ The passkey is a certificate authority and a pass its certificate for one browse
 checks both against the passkeys in its own file, and the control plane's word admits nobody.
 
 `internal/protocol/lock` is the machine's side and `web/dashboard/src/lock` the browser's, and
-`protocol/lock-corpus-v1.json` holds both to these rules. They are libraries: no machine or page
-uses them.
+`protocol/lock-corpus-v1.json` holds both to these rules. `internal/engine/gate` decides with it who
+comes in to a machine. No page uses it yet.
 
 ## Encodings
 
@@ -278,8 +278,114 @@ The library reads no file, keeps no memory and closes nothing. The machine:
   alter, wherever there is one. The first time Lock is turned on there is none: until then the
   control plane says who the owner's browser is.
 
+## The engine
+
+Lock is off until the owner turns it on, and then the engine asks nothing of a browser and writes no
+file for it. `internal/engine/gate` is the one place that decides. It judges each connection, each
+operation and each request for the operation secret, after the permit and never instead of it.
+
+### What a browser shows
+
+A browser that knows of Lock sends `lock` with a connection's answer, with an operation and with a
+request for the secret: one zero byte (`AA`) when it has no pass, and otherwise, sealed to the
+machine's lock key:
+
+| Bytes | Field                                          |
+| ----- | ---------------------------------------------- |
+| 1     | kind, 1                                        |
+| 32    | the head the browser holds                     |
+| 64    | its signature for this connection or request   |
+| rest  | the signed statement that is or holds its pass |
+
+A refusal that Lock made has a code in `lock`, only for a browser that sent one. Codes are signed by
+nobody: they are hints of what to do next, and the browser believes only a signed report.
+
+| Code             | The browser                                                        |
+| ---------------- | ------------------------------------------------------------------ |
+| `pass_required`  | needs a pass: a touch. A proof for something else gets this too    |
+| `pass_ended`     | needs a new pass: its own is over                                  |
+| `machine_behind` | holds a state the machine has not seen: hands over the Changes     |
+| `browser_behind` | holds an earlier state: asks for the Changes                       |
+| `clock`          | and the machine disagree on the time                               |
+| `ask_again`      | sealed to a key from before: asks for the report, then tries again |
+| `unreadable`     | can do nothing: `lem unlock` on the machine                        |
+| `unwritable`     | waits: the machine's disk is full or fails. It tries again         |
+
+A guest is refused without a code while Lock is on, whatever their share, and so is a `share.grant`
+in the clear.
+
+### The report
+
+`lock.request` holds a one-time P-256 key, the last sequence number the browser holds as `u32`, and
+optionally a `lock_take`, which is Changes for the machine, sealed to its lock key. The permit binds
+the request's bytes. The answer is a `lock_report` sealed to the one-time key and signed by the
+machine key over the request and the sealed bytes. It holds the lock key and, once there was a
+lock, its ID, head, sequence number and the Changes the browser lacks, in as many parts as they
+take (`more`).
+
+A Change counts by the passkey that signed it, so whoever hands one over needs no pass. One the
+machine has is passed over. `refused` says why none was taken: `fork` when the machine took another
+Change for the same state, `gap` when one before is missing, `refused` when it does not verify,
+`unreadable`, and `unwritable` when its disk did not take them.
+
+A machine that cannot read its lock never reports `off`. It reports `unreadable` when the file is
+damaged, and `unwritable` when its disk or memory fails and it has not read the lock before.
+
+### The seal
+
+The lock key is a P-256 key made from the operation secret (HKDF, `lem-lock-key-v1`), so a new
+secret makes a new one. The box is the one the secret's own reply uses, with a name of its own for
+each use. It keeps the passkeys, passes and Changes from a relay and its logs. It does not keep them
+from a control plane that asks for a report under a permit it minted for a key of its own, and
+nothing is admitted on its strength.
+
+### Turning it on, and ending sessions
+
+`lock.start` is an operation. Its `lock` holds the signed First as the pass, with a proof against the
+state that First makes, so a machine never locks behind a pass that does not work or that nobody
+there holds the key of.
+
+A machine with Lock off believes the control plane about who its owner is, so whoever runs the
+control plane can turn Lock on there with a passkey of their own, and shut the owner out. That is no
+more than they can do already to a machine without Lock, and it is not asked about at the machine,
+where the owner who turns Lock on is usually not. It is shown there instead: the engine's log and
+`lem lock status` say when Lock came on, by the machine's own clock, and with which passkey, and
+`lem unlock` takes it off with no network.
+
+A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
+ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
+key's fingerprint. A lock ID and a head are shown by their own first 100 bits. The dashboard shows
+the same (`protocol/lock-names-v1.json`).
+
+Turning Lock on, a higher epoch and a removed passkey each make a new operation secret, and end every
+session from before. Turning Lock off makes a new secret too, so that nobody who asks for it then can
+open what was sealed while Lock was on. A session also ends when its pass does, by the machine's own clock, which is
+looked at once a minute. An added passkey ends nothing. Turning Lock off ends nothing and keeps the
+chain, for the owner's other machines.
+
+### On disk
+
+| File             | Holds                                                                                               |
+| ---------------- | --------------------------------------------------------------------------------------------------- |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret |
+| `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
+| `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
+
+The two JSON files hold a SHA-256 of their content and are written whole, with `fsync`, before
+anything acts on them. The state is made anew from the passkeys' signatures at each start. The new
+secret's epoch is written with the Change that calls for it, so a crash before the secret is
+replaced is made good at the next start. When `lock-used.json` is lost the machine makes a new
+secret, which opens none of the operations sealed before.
+
+`lem lock status` reads the file and changes nothing. `lem unlock` asks at a terminal, takes Lock off
+this machine alone and makes a new secret; its lock ID stays among those that never start again.
+`lem uninstall` leaves the files with the rest of the state, and `--purge-state` sets all of it
+aside. Once `lock.json` exists the installer goes back to no engine that cannot read it.
+
 ## What Lock does not do
 
+- It does not keep a control plane from turning it on at a machine where it is off, with a passkey
+  that is not the owner's. `lem unlock` at the machine undoes it.
 - The page that asks for a touch is served by the control plane. A touch on a page that lies can
   sign any statement, turning Lock off included: the passkey's own prompt does not show what is
   signed.
@@ -288,6 +394,15 @@ The library reads no file, keeps no memory and closes nothing. The machine:
 - It does not protect a machine that has not started yet from a wrong lock ID. The control plane can
   turn Lock on, with a lock of its own, at a machine that has it off. The owner is then shut out of
   that machine until Lock is taken off at the machine itself.
+- `lem unlock` does not keep it off: the control plane can turn Lock on again with another lock.
+- A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
+  passkey from a machine until a browser that has the Change opens that machine.
+- An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in
+  it again, until a browser brings the Changes after it.
+- It does not undo what was done at the machine before it came on: a program left running, a key
+  added to `authorized_keys`.
+- An engine from before Lock knows nothing of it and admits any browser. The installer does not go
+  back to one while there is a lock, but an older release's own installer does not know that rule.
 - A browser that has never seen a lock can be told that there is none.
 - A browser that has never seen a lock cannot tell an old part of its chain from all of it. Shown a
   chain that stops before a passkey was removed, it still believes that passkey. This takes the

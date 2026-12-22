@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package host
+
+import (
+	"errors"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/gate"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// Where the engine meets the gate: each thing the control plane can bring, a connection, an
+// operation, a request for the secret, is put to it once its permit holds. The gate alone decides;
+// what is here fills in what is being asked, from this machine's own values, and carries out what
+// was decided.
+
+func openGate(d *devstate.Dir, e *devstate.Enrollment, wall func() time.Time) (*gate.Gate, error) {
+	return gate.Open(gate.Config{Dir: d, Account: e.Owner.Sub, Now: wall,
+		Machine: lock.Machine{CPOrigin: e.CPOrigin, MachineID: e.MachineID, KeyVersion: e.KeyVersion}})
+}
+
+func lockClose(err error) closeReason {
+	return closeReason{wire: "revoked", audit: protocol.ReasonPrincipal, lock: gate.CodeOf(err)}
+}
+
+// How long a session goes at most without its pass being looked at, for a machine's clock that was
+// set forward or slept.
+const lockRecheck = time.Minute
+
+// judge asks the gate about the browser that answered. Its certificate is the permit's by now, and
+// the handshake cannot complete with another.
+func (hc *hostConn) judge(shown string) error {
+	fp, scope, guest := hc.lease.Asked()
+	b := hc.lease.HostProof()
+	adm, err := hc.a.gate.Connection(lock.ConnectionProof{ConnectionID: b.CID, PermitHash: b.PermitHash,
+		Resource: scope.Resource.ID, Action: string(scope.Actions[0]), HostFingerprint: b.HostFingerprint, BrowserFingerprint: fp}, guest, shown)
+	if f := hc.a.cfg.hooks.afterVerdict; f != nil {
+		f()
+	}
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	hc.readsLock = shown != ""
+	hc.admitted, hc.admission = err == nil, adm
+	return err
+}
+
+// recheck ends the session if what it was let in on no longer holds, and otherwise sees to the
+// next look.
+func (hc *hostConn) recheck() {
+	hc.mu.Lock()
+	adm := hc.admission
+	hc.mu.Unlock()
+	if err := hc.a.gate.Holds(adm); err != nil {
+		hc.a.logf("connection %s: %v", hc.cid, err)
+		hc.close(lockClose(err))
+		return
+	}
+	left, ends := hc.a.gate.Until(adm)
+	if !ends {
+		return
+	}
+	stop := hc.a.cfg.Clock.AfterFunc(max(0, min(left, lockRecheck)), hc.recheck)
+	hc.mu.Lock()
+	prev := hc.stopRecheck
+	hc.stopRecheck = stop
+	closed := hc.closed
+	hc.mu.Unlock()
+	if prev != nil {
+		prev()
+	}
+	if closed {
+		stop()
+	}
+}
+
+// Those not judged yet are judged under the lock as it is now, when their answer comes.
+func (a *Engine) recheckAll() {
+	a.mu.Lock()
+	cs := make([]*hostConn, 0, len(a.conns))
+	for _, c := range a.conns {
+		cs = append(cs, c)
+	}
+	a.mu.Unlock()
+	for _, c := range cs {
+		c.mu.Lock()
+		judged := c.admitted
+		c.mu.Unlock()
+		if judged {
+			c.recheck()
+		}
+	}
+}
+
+// A refusal of the gate's, signed by nobody: the browser takes it for a hint of what to do before
+// it asks again. One that sent no lock would not know the member.
+func (a *Engine) refuseLocked(m *wire.OperationRequestMsg, err error) {
+	code := a.lockCode(err, m.Lock)
+	a.logf("operation %s: refused: %v", m.ID, err)
+	a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, State: string(resource.OpFailed),
+		Error: resource.NotFound().Wire(), Reason: string(protocol.ReasonPrincipal), Lock: code})
+}
+
+func (a *Engine) lockCode(err error, shown string) string {
+	switch {
+	case errors.Is(err, protocol.ErrGrantUnproven):
+		// To the control plane, which sent it and would else take the terminal or app for gone.
+		return string(gate.PassRequired)
+	case shown == "":
+		return ""
+	case a.gate.Problem() != nil:
+		return string(gate.CodeOf(a.gate.Problem()))
+	case errors.Is(err, protocol.ErrOpSealed):
+		return string(gate.AskAgain)
+	}
+	return string(gate.CodeOf(err))
+}
+
+func isLocked(err error) bool {
+	var r *gate.Refusal
+	return errors.As(err, &r) || errors.Is(err, protocol.ErrOpSealed) || errors.Is(err, protocol.ErrGrantUnproven)
+}
+
+// startLock turns Lock on. The answer is sealed under the secret the request came under, which is
+// not this machine's any more once it is on.
+func (a *Engine) startLock(m *wire.OperationRequestMsg, sl protocol.Sealing, raw []byte, op protocol.VerifiedOperation, version int) {
+	doc := op.Document()
+	rh := protocol.RequestHash(raw)
+	fail := func(code resource.Code, message string) {
+		a.answerSealed(m, sl, raw, wire.OperationReply{Key: doc.Key, State: string(resource.OpFailed),
+			Error: resource.Errorf(code, message, "").Wire()})
+	}
+	v, err := wire.DecodeOperationAt(op.Request(), version)
+	start, ok := v.(*wire.LockStart)
+	if err != nil || !ok {
+		fail(resource.ErrInvalidArgument, "not a lock.start this machine reads")
+		return
+	}
+	err = a.gate.Start(start.Args, protocol.OpenedOperation{RequestHash: rh, Key: doc.Key, NotAfter: doc.NotAfter}, m.Lock)
+	if err != nil {
+		a.logf("operation %s: lock.start: %v", m.ID, err)
+	}
+	switch {
+	case err == nil:
+	case isLocked(err):
+		a.replies.forget(rh)
+		a.refuseLocked(m, err)
+		return
+	case errors.Is(err, gate.ErrOn):
+		fail(resource.ErrPermissionDenied, "Lock is on already")
+		return
+	case errors.Is(err, gate.ErrEnded):
+		fail(resource.ErrPermissionDenied, "this lock was turned off here before")
+		return
+	case errors.Is(err, gate.ErrNotGood):
+		fail(resource.ErrInvalidArgument, "this lock is not good")
+		return
+	default:
+		// Whatever is on disk now is what counts: a lock that is there ends the sessions too.
+		a.logLockOn()
+		a.recheckAll()
+		fail(resource.ErrStateUnavailable, "the lock could not be written")
+		return
+	}
+	a.logLockOn()
+	a.recheckAll()
+	target := wire.Ref{Kind: string(doc.Target.Kind), ID: doc.Target.ID}
+	a.answerSealed(m, sl, raw, wire.OperationReply{Key: doc.Key, State: string(resource.OpSucceeded), Target: &target})
+}
+
+// In the machine's own journal: a control plane could have asked for this, and this is where the
+// owner finds out.
+func (a *Engine) logLockOn() {
+	if st := a.gate.Status(); st.On {
+		a.logf("lock: on, turned on with passkey %s; to take it off this machine: lem unlock", st.By)
+	}
+}
+
+// ranBefore puts an operation's key on disk before it runs. A copy of one that ran is answered from
+// the operation log if that has it, and is otherwise refused: how it ended is not known.
+func (a *Engine) ranBefore(op protocol.VerifiedOperation) *resource.Error {
+	doc := op.Document()
+	before, err := a.gate.Use(doc.Key, doc.NotAfter)
+	switch {
+	case err != nil:
+		a.logf("lock: operation keys: %v", err)
+		return resource.Errorf(resource.ErrStateUnavailable, "the machine could not record the operation, so it did not run", "")
+	case before && !a.cfg.Resources.Ran(op):
+		return resource.Errorf(resource.ErrInterrupted, "the machine took this operation before and does not run it twice", "")
+	}
+	return nil
+}
+
+// What the machine holds of Lock, for the owner's browser: signed by the machine, sealed to the
+// key the browser made for the question. Changes it brings are taken first.
+func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
+	refuse := func(err error) {
+		reason := protocol.ReasonMalformed
+		var re *protocol.RejectError
+		if errors.As(err, &re) {
+			reason = re.Reason
+		}
+		a.logf("lock request %s: refused: %v", m.ID, err)
+		a.send(&wire.LockResult{Envelope: env(), RequestID: m.ID, Reason: string(reason)})
+	}
+	raw, err := protocol.DecodeBase64URL(m.Request)
+	if err != nil {
+		refuse(err)
+		return
+	}
+	req, err := a.verifier.VerifyLockRequest([]byte(m.Permit), raw)
+	if err != nil {
+		refuse(err)
+		return
+	}
+	refused := ""
+	if len(req.Take) > 0 {
+		if t, err := a.gate.OpenTake(req.Take); err != nil {
+			refused = "refused"
+		} else {
+			refused = a.gate.Take(t)
+			a.recheckAll()
+			if st := a.gate.Status(); refused == "" && st.Trust != nil {
+				a.logf("lock: state %d, epoch %d, on %t, %d passkeys", st.Trust.Seq, st.Trust.Epoch, st.On, len(st.Trust.Passkeys))
+			}
+		}
+		a.logf("lock request %s: changes taken: %t %s", m.ID, refused == "", refused)
+	}
+	report, err := a.gate.Report(req.From, refused)
+	if err != nil {
+		refuse(err)
+		return
+	}
+	b := a.verifier.SecretBinding()
+	sealed, err := protocol.SealLockReport(b, req.EPK, report)
+	if err != nil {
+		refuse(err)
+		return
+	}
+	msg, err := protocol.LockReportMessage(b, raw, sealed)
+	if err != nil {
+		refuse(err)
+		return
+	}
+	a.send(&wire.LockResult{Envelope: env(), RequestID: m.ID, Sealed: protocol.EncodeBase64URL(sealed),
+		Sig: protocol.EncodeBase64URL(a.cfg.Key.Sign(msg))})
+}
+
+// A control plane below the lock version is sent no lock_code.
+func belowLock(msg any) {
+	switch m := msg.(type) {
+	case *wire.EngineConnectionError:
+		m.Lock = ""
+	case *wire.ConnectionClosed:
+		m.Lock = ""
+	case *wire.OperationResult:
+		m.Lock = ""
+	case *wire.SecretResult:
+		m.Lock = ""
+	}
+}
