@@ -214,6 +214,24 @@ describe('a Change that may be lost', () => {
     expect(await edited(state, { origins })).toMatchObject({ epoch: state.epoch, origins, locked: true });
   });
 
+  it('signs everybody out when it removes a passkey, asked to or not', async () => {
+    const { lock, phone, who, chain, pass } = await inside();
+    const laptop = await authenticator(lock.lockId);
+    const add = { passkeys: [...chain.state.passkeys, laptop.entry] };
+    const two = await extend(chain, [await newChange(chain, add, who, now, phone.touch)]);
+    expect(await refusal(() => verifyPass(two.state, pass, now))).toBe('');
+    const theirs = await newPass(two, who, now, laptop.touch);
+    const passkeys = [phone.entry];
+    const one = await extend(two, [await newChange(two, { passkeys }, who, now, phone.touch)]);
+    expect(await refusal(() => verifyPass(one.state, pass, now))).toBe('epoch');
+    // Nor does its pass come back with it.
+    const back = await extend(one, [await newChange(one, add, who, now, phone.touch)]);
+    expect(await refusal(() => verifyPass(back.state, theirs, now))).toBe('epoch');
+    // The same number of passkeys, and one of them another.
+    const swapped = await edited(two.state, { passkeys: [phone.entry, (await authenticator(null)).entry] });
+    expect(swapped.epoch).not.toEqual(two.state.epoch);
+  });
+
   it('is sent again as it was, until a machine has it', async () => {
     const { lock, phone, history, who, chain, pass } = await inside();
     const laptop = await authenticator(lock.lockId);

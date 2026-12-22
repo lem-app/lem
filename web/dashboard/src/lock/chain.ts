@@ -6,7 +6,7 @@
 
 import { LockError, same } from './codec';
 import { signProof } from './proof';
-import { apply, genesisMessage, lockIdOf, start, type State } from './state';
+import { apply, genesisMessage, lockIdOf, keepsAll, start, type State } from './state';
 import { head, type Trust } from './statements';
 
 export interface History {
@@ -69,7 +69,7 @@ export interface Edit {
   origins?: Trust['origins'];
   // Turns Lock off.
   off?: boolean;
-  // Ends every pass there is. Its epoch is made here and is nobody's to choose: two browsers that
+  // Ends every pass there is, as an edit that removes a passkey does anyway. The epoch is made here and is nobody's to choose: two browsers that
   // sign out the others from one state must not make the same one, for the control plane can drop one
   // of the two and keep the pass that came with it.
   signOut?: boolean;
@@ -77,16 +77,18 @@ export interface Edit {
 
 // The Change that makes this edit, to be shown and signed.
 export async function edited(s: State, e: Edit): Promise<Trust> {
+  const passkeys = e.passkeys ?? s.passkeys;
+  const signOut = e.signOut || !keepsAll(s, passkeys);
   return {
     lockId: s.lockId,
     accountId: s.accountId,
     seq: s.seq + 1,
-    epoch: e.signOut ? crypto.getRandomValues(new Uint8Array(32)) : s.epoch,
+    epoch: signOut ? crypto.getRandomValues(new Uint8Array(32)) : s.epoch,
     prev: await head(s),
     locked: !e.off,
     rpId: s.rpId,
     origins: e.origins ?? s.origins,
-    passkeys: e.passkeys ?? s.passkeys,
+    passkeys,
   };
 }
 

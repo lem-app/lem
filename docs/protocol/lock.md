@@ -146,10 +146,11 @@ would have made the same thing, and that pass would be good. The browser's libra
 itself, and no caller gives it one. A dropped Change that kept the epoch leaves a pass that is good
 like any other of that epoch, until the next new one.
 
-Removing a passkey ends the passes it signed, and no others. It does not force a new epoch: that
-would ask for a touch in every browser each time. A passkey that was removed must not be put back,
-as its old passes would count again; the owner makes a new one instead, or that Change takes a new
-epoch.
+A Change that takes a passkey out of the set, or gives its credential ID another key, is refused
+unless it takes a new epoch. So nothing that was given out under the lock and epoch outlasts the
+removal, and nothing comes back when the same passkey is added again. The browser's library makes the
+new epoch for such a Change by itself. Every browser then needs a touch. Labels and order may change
+in the same epoch.
 
 Two Changes made for the same state are two branches, and a machine on one takes nothing from the
 other.
