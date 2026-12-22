@@ -466,12 +466,12 @@ test.describe('every passkey lost', () => {
     a.letNobodyIn();
     await go(next.page, '/');
     // The way back is offered only once a try has failed.
-    const wayBack = next.page.getByRole('main').getByText('I lost my passkeys');
+    const wayBack = unlockCard(next.page).getByRole('button', { name: 'I lost my passkeys' });
     await expect(unlockButton(next.page)).toBeVisible();
     await expect(wayBack).toHaveCount(0);
-    await unlockButton(next.page).click();
+    await unlockFails(next.page);
     await wayBack.click();
-    await expect(next.page.getByRole('main')).toContainText('lem unlock');
+    await expect(next.page.getByTestId('all-lost')).toContainText('lem unlock');
 
     expect((await unlockAt('a')).code).toBe(0);
     await open(next.page, t);
