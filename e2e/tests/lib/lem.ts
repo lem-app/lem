@@ -283,8 +283,9 @@ export const PROVIDERS = { idp: 'Sign in with Test IdP', github: 'Sign in with G
 export type ProviderName = keyof typeof PROVIDERS;
 
 /** alice owns the machines; bob is the one invited; dave is a stranger to every share;
- * erin claims bob's address unverified, so no invitation to it is hers. */
-export type Person = 'alice' | 'bob' | 'dave' | 'erin';
+ * erin claims bob's address unverified, so no invitation to it is hers.
+ * owner-1 and on are there in the lock lane alone, each for one journey. */
+export type Person = 'alice' | 'bob' | 'dave' | 'erin' | `owner-${number}`;
 
 export const accountMenu = (page: Page): Locator => page.getByRole('button', { name: /^Account menu/ });
 

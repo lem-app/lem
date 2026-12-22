@@ -33,7 +33,7 @@ cd "$REPO_ROOT"
 # credentials (90 in ten minutes), which half the suite on one topology
 # overruns. The other lanes in fewer shards than CI's.
 E2E_CP_LANES_FAST="chromium:1/6 chromium:2/6 chromium:3/6 chromium:4/6 chromium:5/6 chromium:6/6"
-E2E_CP_LANES_QUEUE="$E2E_CP_LANES_FAST probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut"
+E2E_CP_LANES_QUEUE="$E2E_CP_LANES_FAST probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut lock:1/2 lock:2/2"
 
 run_check() {
   # The harness tests' seam, honoured only inside their container.

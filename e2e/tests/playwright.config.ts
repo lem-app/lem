@@ -86,5 +86,8 @@ export default defineConfig({
     // On a topology of its own, so its relay allocations never meet the relay
     // specs' accounting.
     { name: 'cut', testMatch: /(^|\/)cut\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
+    // On a topology of its own: a machine under Lock refuses every browser that
+    // has not used the passkey. Chromium alone has a virtual authenticator.
+    { name: 'lock', testMatch: /(^|\/)lock-[a-z]+\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
   ],
 });

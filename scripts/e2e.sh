@@ -48,7 +48,9 @@ SPEC_SECONDS="own-tabs=417 baseline=195 long=115 hostile=100 sharing-apps=94 rel
 SPEC_SECONDS_firefox="baseline=193 own-tabs=133 long=119 hostile=106 relay=88 signout=64 sharing-apps=56 nat=52 frame-site=50 workspace=31 signin=14 restart=12 signup=9"
 SPEC_SECONDS_webkit="baseline=217 hostile=136 relay=95 signout=72 sharing-apps=60 frame-site=53 nat=52 workspace=41 long=24 restart=16 signin=14 signup=9 own-tabs=0"
 SPEC_SECONDS_samesite="hostile=99 signout=47 frame-site=45 own-tabs=8 sharing-apps=8"
+SPEC_SECONDS_lock="lock-base=60 lock-journeys=1000"
 SPEC_SPLIT_chromium="own-tabs"
+SPEC_SPLIT_lock="lock-journeys"
 # What E2E_FULL makes bigger (scripts/test/harness/48-main-only.sh checks):
 # the soak and transfers of these specs, and the probe's transfers in TestApp.
 FULL_SIZE_SPECS="long baseline"
@@ -146,6 +148,16 @@ own_tabs_of() {
 }
 E2E_OWN_TABS="$(own_tabs_of)"
 export E2E_OWN_TABS
+# The lock lane's journeys, each on an account of its own (owner-<n>@lem.test):
+# the control plane counts what one person asks in a minute, and one journey's
+# is not to be spent by the one before. Enough for each to be run twice.
+LOCK_OWNERS=32
+if [ "${E2E_LANE:-}" = lock ]; then
+  E2E_MORE_USERS="$(for ((i = 1; i <= LOCK_OWNERS; i++)); do
+    printf ',{"sub":"owner-%d","email":"owner-%d@lem.test","email_verified":true,"name":"Owner %d"}' "$i" "$i" "$i"
+  done)"
+  export E2E_MORE_USERS
+fi
 COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 
 # Tears the topology down if the script dies without doing so (SIGKILL, a
@@ -278,6 +290,37 @@ serve_requests() {
           say "asked: $action"
           if "${COMPOSE[@]}" exec -T b-engine sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
             "${COMPOSE[@]}" restart b-engine >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
+        "lock-status "[abc] | "unlock "[abc] | "damage-lock "[abc])
+          # The lock lane only: a machine under Lock, or with a damaged one,
+          # refuses the browsers of every other spec.
+          say "asked: $action"
+          if [ "${E2E_LANE:-}" = lock ] &&
+            timeout 60 "${COMPOSE[@]}" exec -T "${action##* }-engine" lock-cli.sh "${action% *}" >/dev/null 2>&1; then
+            res=ok
+          else res="failed"; fi ;;
+        "offer-lock "true | "offer-lock "false)
+          # The lock lane only: whether this deployment offers Lock, which the
+          # control plane reads as it starts. Answered once it listens again
+          # (port 8082), or the next page would get the edge's 502.
+          say "asked: $action"
+          # shellcheck disable=SC2016 # expanded in the container
+          if [ "${E2E_LANE:-}" = lock ] &&
+            "${COMPOSE[@]}" exec -T -u 0 control sh -c 'sed -i "s/\"lock\": {\"enabled\": [a-z]*}/\"lock\": {\"enabled\": $1}/" "$LEM_CONFIG" && grep -q "\"enabled\": $1}," "$LEM_CONFIG"' sh "${action##* }" >/dev/null 2>&1 &&
+            "${COMPOSE[@]}" restart control >/dev/null 2>&1 &&
+            timeout 30 "${COMPOSE[@]}" exec -T control sh -c 'until grep -qs ":1F92 0*:0000 0A" /proc/net/tcp /proc/net/tcp6; do sleep 0.1; done' >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
+        "reenrol all")
+          # The lock lane only: the machines go to another account, with nothing
+          # left of the one before. Its log goes too, or a link shown there
+          # earlier would be taken for the new one.
+          say "asked: $action"
+          res=ok
+          if [ "${E2E_LANE:-}" != lock ] || ! "${COMPOSE[@]}" start a-engine b-engine c-engine >/dev/null 2>&1; then res="failed"; fi
+          for how in a b c; do
+            [ "$res" = ok ] || break
+            # shellcheck disable=SC2016 # expanded in the container
+            "${COMPOSE[@]}" exec -T "$how-engine" sh -c 'rm -rf "${XDG_STATE_HOME:?}/lem" "/logs/$MACHINE-enroll.log"' >/dev/null 2>&1 || res="failed"
+          done
+          if [ "$res" = ok ] && ! "${COMPOSE[@]}" restart a-engine b-engine c-engine >/dev/null 2>&1; then res="failed"; fi ;;
         *) res="refused: not on the list" ;;
       esac
       # Renamed into place: the probe reads <id>.done as soon as it exists.
@@ -356,7 +399,7 @@ run_lanes() {
         echo "e2e: lane $tok: a shard is lane:i/n, 1 <= i <= n" >&2
         return 1
       fi
-      case "$l" in chromium | firefox | webkit | probe | samesite) ;; *) echo "e2e: lane $l is not sharded" >&2; return 1 ;; esac
+      case "$l" in chromium | firefox | webkit | probe | samesite | lock) ;; *) echo "e2e: lane $l is not sharded" >&2; return 1 ;; esac
       name="$l-${shard%/*}"
     fi
     case "$l" in
@@ -368,7 +411,7 @@ run_lanes() {
       firefox | webkit) phases="enroll browsers egress" ;;
       probe | allowance) phases="probe egress" ;;
       samesite) phases="enroll browsers probe egress" ;;
-      smoke | cut) phases="enroll browsers egress" ;;
+      smoke | cut | lock) phases="enroll browsers egress" ;;
       *) echo "e2e: unknown lane $l" >&2; return 1 ;;
     esac
     local projects="$l" pw="${PW_ARGS:-}" run=""
@@ -395,6 +438,8 @@ run_lanes() {
     # TestOwnTabs checks the switch there; samesite checks the site gate.
     if [ "$l" = allowance ]; then cfg=control-allowance.json run='^(TestRelayAllowance.*|TestOwnTabs)$'; fi
     if [ "$l" = samesite ]; then cfg=control-samesite.json suffix=u.lem.test; fi
+    # Off by default: no other lane is offered Lock.
+    if [ "$l" = lock ]; then cfg=control-lock.json; fi
     net="$(pick_subnet "${nets[@]}")"
     nets+=("$net")
     lan="$(pick_subnet "${nets[@]}")"
@@ -452,6 +497,12 @@ for entry in "idp alice@lem.test" "idp bob@lem.test" "github alice@lem.test" "gi
   fi
 done
 
+if [ "${E2E_LANE:-}" = lock ]; then
+  # shellcheck disable=SC2016 # expanded in the container
+  "${COMPOSE[@]}" exec -T control sh -c 'i=1; while [ "$i" -le "$1" ]; do lem-control admin allow idp "owner-$i@lem.test" || exit 1; i=$((i + 1)); done' sh "$LOCK_OWNERS" >/dev/null ||
+    { echo "e2e: lem-control admin allow failed for the lock lane's accounts" >&2; exit 1; }
+fi
+
 phase() {
   local name="$1" code
   shift
@@ -476,6 +527,35 @@ phase() {
   say "phase $name: exit $code"
   [ "$code" = "0" ] || rc=1
   if [ "$1" = playwright ] && ! lem_retried_record_ok "$copied" "$OUT/playwright-$name" "$OUT/$name.log"; then rc=1; fi
+}
+
+# The lock lane's tests are what shows that a machine refuses a browser, so
+# none may drop out unseen: how many there are, and the reasons for which one
+# may be skipped, a pattern. No reason: none may.
+LOCK_TESTS=20
+# lock_lane_ok RESULTS LIST ARG...: RESULTS is Playwright's JSON report; LIST
+# its --list output, with the ARGs of this shard, or - for a whole lane. Every
+# test ran and passed: a skipped one is red too. Says it in one line.
+lock_lane_ok() {
+  local results="$1" list="$2" all want a n passed line
+  shift 2
+  if ! n="$(jq -e '[.. | objects | select(has("specs")) | .specs[].tests[]] | length' "$results" 2>/dev/null)"; then
+    echo "e2e: the lock lane ran no browser test: $results does not say what passed" >&2
+    return 1
+  fi
+  all="$n" want="$n"
+  if [ "$list" != - ]; then
+    all="$(grep -c '^  \[lock\] › ' "$list")" || all=0
+    want=0
+    for a in "$@"; do want=$((want + $(grep -cF "[lock] › ${a#specs/}:" "$list" || true))); done
+  fi
+  passed="$(jq '[.. | objects | select(has("specs")) | .specs[].tests[] | select(.results[-1].status == "passed")] | length' "$results")" || return 1
+  line="lock lane: $passed of $n tests passed"
+  say "$line"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf -- '- %s\n' "$line" >>"$GITHUB_STEP_SUMMARY"
+  [ "$all" -ge "$LOCK_TESTS" ] || { echo "e2e: the lock lane has $all tests, fewer than $LOCK_TESTS (LOCK_TESTS)" >&2; return 1; }
+  [ "$n" = "$want" ] && [ "$n" -gt 0 ] || { echo "e2e: $n tests ran in the lock lane, of $want" >&2; return 1; }
+  [ "$passed" = "$n" ] || { echo "e2e: not every test of the lock lane ran and passed" >&2; return 1; }
 }
 
 rc=0
@@ -507,7 +587,11 @@ for ph in $PHASES; do
     enroll) phase enroll playwright pnpm exec playwright test --project=enroll ;;
     browsers)
       [ -z "${E2E_SHARD:-}" ] || spec_shard
-      phase browsers playwright pnpm exec playwright test "${projects[@]}" "${pw_shard[@]}" ${PW_ARGS:-}
+      # The limits of a part's tests, each run twice, come to more than the
+      # job's (e2e.yml): stopped here, a bad run still says what it did.
+      limit=()
+      if [ "${E2E_LANE:-}" = lock ] && [ -n "${E2E_SHARD:-}" ]; then limit=(--global-timeout=1200000); fi
+      phase browsers playwright pnpm exec playwright test "${projects[@]}" "${pw_shard[@]}" "${limit[@]}" ${PW_ARGS:-}
       ;;
     probe) phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@" ;;
     revoke) phase revoke playwright pnpm exec playwright test --project=revoke ;;
@@ -551,4 +635,10 @@ for ph in $PHASES; do
   esac
   if [ "$ph" = enroll ] && [ "$rc" != 0 ]; then break; fi
 done
+# Whatever the phases were. A person's own choice of tests is not the lane.
+if [ "${E2E_LANE:-}" = lock ] && { [ -z "${PW_ARGS:-}" ] || [ -n "${CI:-}" ]; }; then
+  lock_list=-
+  [ -z "${E2E_SHARD:-}" ] || lock_list="$OUT/list.log"
+  lock_lane_ok "$OUT/playwright-browsers/results.json" "$lock_list" "${pw_shard[@]}" || rc=1
+fi
 exit "$rc"
