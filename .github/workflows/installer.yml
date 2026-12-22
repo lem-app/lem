@@ -10,10 +10,15 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      called:
+        description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
+        type: boolean
+        default: true
     outputs:
-      verdict:
-        description: How the verdict job ended; gate.yml takes nothing but success
-        value: ${{ jobs.verdict.result }}
+      jobs:
+        description: How each job ended, by id, for gate.yml
+        value: reuse=${{ jobs.reuse.result }} installer=${{ jobs.installer.result }} release=${{ jobs.release.result }}
 
 # No concurrency group: no push run may replace another; a call runs under
 # gate.yml's.
@@ -102,9 +107,9 @@ jobs:
   # attempt only, as lem-green counts one.
   verdict:
     name: installer verdict
-    # Not always(): in a run a newer push has replaced, that waits for a runner
-    # and holds the new run back. Skipped then, which no reader takes for green.
-    if: ${{ !cancelled() }}
+    # For main's own runs. Not always(): in a cancelled run it would only wait
+    # for a runner. Skipped is not green to any reader.
+    if: ${{ !cancelled() && !inputs.called }}
     needs: [reuse, installer, release]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

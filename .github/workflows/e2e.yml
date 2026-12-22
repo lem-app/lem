@@ -19,10 +19,14 @@ on:
   workflow_dispatch:
   workflow_call:
     outputs:
-      verdict:
-        description: How the verdict job ended; gate.yml takes nothing but success
-        value: ${{ jobs.verdict.result }}
+      jobs:
+        description: How each job ended, by id, for gate.yml
+        value: reuse=${{ jobs.reuse.result }} e2e=${{ jobs.e2e.result }} e2e-full=${{ jobs.e2e-full.result }}
     inputs:
+      called:
+        description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
+        type: boolean
+        default: true
       tier:
         description: The plan's tier (scripts/ci-paths.sh); fast runs the Chromium shards alone
         type: string
@@ -264,9 +268,9 @@ jobs:
   # on a push the lanes may be skipped only with the full-size tests green.
   verdict:
     name: e2e verdict
-    # Not always(): in a run a newer push has replaced, that waits for a runner
-    # and holds the new run back. Skipped then, which no reader takes for green.
-    if: ${{ !cancelled() }}
+    # For main's own runs. Not always(): in a cancelled run it would only wait
+    # for a runner. Skipped is not green to any reader.
+    if: ${{ !cancelled() && !inputs.called }}
     needs: [reuse, e2e, e2e-full]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

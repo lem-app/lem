@@ -58,7 +58,7 @@ cr_refs() { # id conclusion, then "ref sha" pairs: the run object with its refer
   fx "repos/$CR_REPO/actions/runs/$id" "{\"id\":$id,\"conclusion\":\"$c\",\"referenced_workflows\":[$(IFS=,; echo "${w[*]}")]}"
 }
 cr_tree() { fx "repos/$CR_REPO/actions/runs/$1/artifacts?per_page=100" "{\"artifacts\":[$(for t in "${@:2}"; do printf '{"name":"gate-tested-tree-%s"},' "$t"; done | sed 's/,$//')]}"; }
-CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e (webkit 2/6);runtime-full / runtime-e2e (webkit 3/6);runtime-full / runtime-e2e (webkit 4/6);runtime-full / runtime-e2e (webkit 5/6);runtime-full / runtime-e2e (webkit 6/6);runtime-full / runtime-e2e (firefox 1/4);runtime-full / runtime-e2e (firefox 2/4);runtime-full / runtime-e2e (firefox 3/4);runtime-full / runtime-e2e (firefox 4/4);go-full / go;go-full / go -race (control plane, protocol);go-full / go -race (engine, installer);go-full / go (harness tests);bundle / bundle (part 1);bundle / bundle (part 2);bundle / bundle (part 3);bundle / bundle (part 4);bundle / bundle (part 5);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;runtime-full / runtime-e2e verdict;go-full / go verdict;bundle / bundle verdict;installer / installer verdict;macos-installer / macos-installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
+CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e (webkit 2/6);runtime-full / runtime-e2e (webkit 3/6);runtime-full / runtime-e2e (webkit 4/6);runtime-full / runtime-e2e (webkit 5/6);runtime-full / runtime-e2e (webkit 6/6);runtime-full / runtime-e2e (firefox 1/4);runtime-full / runtime-e2e (firefox 2/4);runtime-full / runtime-e2e (firefox 3/4);runtime-full / runtime-e2e (firefox 4/4);go-full / go;go-full / go -race (control plane, protocol);go-full / go -race (engine, installer);go-full / go -race (terminal holder, screen);go-full / go (harness tests);bundle / bundle (part 1);bundle / bundle (part 2);bundle / bundle (part 3);bundle / bundle (part 4);bundle / bundle (part 5);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
 CR_GATEONLY='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8)'
 cr_jobs() { # id, the green job names joined by ';' (the others skipped), [all job names]
   local green="$2" j c
@@ -228,13 +228,13 @@ check "ci-reuse: the newest by time decides, whatever the list's order" proven g
 gate_red() { cr_jobs 101 "${CR_FULL/;gate;/;}"; }
 secure "the run's gate job not green" gate gate_red
 
-shard_red() { cr_conclude 'go-full / go (harness tests)' failure; }
-secure "a shard of the suite failed beside its verdict green" suite-jobs shard_red
-reused_inside() { # go.yml's own reuse job ran in the queue: its jobs skipped, its verdict green
+cr_also() { # job, conclusion: one more job in run 101
   local f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
-  jq -c '.jobs |= (map(if (.name | startswith("go-full / go")) and .name != "go-full / go verdict" then .conclusion = "skipped" else . end)
-    + [{name: "go-full / reuse / tested on its pull request? (go)", conclusion: "success"}])' "$f" >"$f.x" && mv "$f.x" "$f"
+  jq -c --arg n "$1" --arg c "$2" '.jobs += [{name: $n, conclusion: $c}]' "$f" >"$f.x" && mv "$f.x" "$f"
 }
+job_red() { cr_also 'go-full / go (a job of no name here)' failure; }
+secure "a job of the suite failed that ci-reuse.sh does not name" suite-jobs job_red
+reused_inside() { cr_also 'go-full / reuse / tested on its pull request? (go)' success; } # go.yml's own reuse job ran in the queue
 secure "the queue's suite took its own reuse job's word and ran nothing" not-reused reused_inside
 gate_only() { cr_jobs 101 "$CR_GATEONLY"; }
 secure "the queue ran the gate only" suite gate_only
@@ -244,21 +244,9 @@ for s in $CR_SUITES; do check "ci-reuse: the queue ran the gate only: $s runs" u
 cr_jobs 101 "${CR_FULL/;macos \/ darwin unit tests (macos-15 arm64)/}"
 check "ci-reuse: a suite the plan left out runs (macos)" unproven macos
 check "ci-reuse: ... and the suites it asked for are reused" proven bundle
-cr_jobs 101 "$CR_FULL" "${CR_FULL/;go-full \/ go verdict/}"
-check "ci-reuse: the suite's verdict absent from the run, its shards green: runs" unproven go
-cr_jobs 101 "${CR_FULL/;go-full \/ go verdict/}"
-check "ci-reuse: the suite's verdict skipped, its shards green: runs" unproven go
-cr_jobs 101 "${CR_FULL/;runtime-full \/ runtime-e2e verdict/}"
-check "ci-reuse: runtime's verdict skipped, gate.yml's own Chromium shards green: runs" unproven runtime
-cr_jobs 101 "$CR_FULL"
-cr_conclude 'bundle / bundle verdict' failure
-check "ci-reuse: the suite's verdict failed, its shards green: runs" unproven bundle
-cr_jobs 101 "$CR_FULL" "${CR_FULL/;go-full \/ go verdict/}"
-cr_conclude 'go-full / go (harness tests)' failure
-check "ci-reuse: a shard failed and no verdict (a run from before them): runs" unproven go
 cr_jobs 101 "$CR_FULL"
 cr_conclude 'runtime (chromium 7/8)' failure
-check "ci-reuse: one of gate.yml's own Chromium shards failed beside runtime's verdict green: runs" unproven runtime
+check "ci-reuse: one of gate.yml's own Chromium shards failed beside runtime's other engines green: runs" unproven runtime
 cr_base
 # Past 100 jobs: --paginate's second page holds the suite.
 f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
@@ -424,21 +412,10 @@ fg_base
 fx "repos/$CR_REPO/actions/runs?head_sha=$CR_SHA&per_page=100" '{"workflow_runs":[]}'
 check "full-green: no runs on main: refused" not green_full
 
-# A cancelled run skips its verdicts. For every suite with one, no reader
-# takes a verdict that ended other than green, whatever else did.
-eval "$(sed -n '/^jobs_of() {$/,/^}$/p' scripts/ci-reuse.sh)"
-CR_E2E="$CR_FULL;$(jobs_of e2e | paste -sd';')"
-candidate_proven() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-reuse.sh --candidate "$1" "$CR_SHA" 2>/dev/null | grep -x 'proven=true' >/dev/null; }
-for v in "runtime runtime-e2e.yml runtime-full" "go go.yml go-full" "bundle bundle.yml bundle" "installer installer.yml installer" \
-  "macos_installer macos-installer.yml macos-installer" "e2e e2e.yml e2e"; do
-  read -r s f c <<<"$v"
+# A cancelled run skips its verdicts: for every suite with one, main's run
+# without a green verdict is refused, whatever else passed.
+for f in runtime-e2e.yml go.yml bundle.yml installer.yml macos-installer.yml e2e.yml; do
   for r in skipped cancelled; do
-    cr_base
-    cr_jobs 101 "$CR_E2E" "$CR_E2E"
-    check "ci-reuse: $s reused with its verdict green, for a release candidate too" eval 'proven "$s" && candidate_proven "$s"'
-    cr_conclude "$c / ${f%.yml} verdict" "$r"
-    check "ci-reuse: ... and with it $r: runs" unproven "$s"
-    check "ci-reuse: ... for a release candidate too" not candidate_proven "$s"
     fg_base
     fg_suite "$f" success "$r"
     check "full-green: $f's verdict $r, every shard green: refused, though proven" not green_full
@@ -526,6 +503,12 @@ event_free() { # the workflows directory
       fi
       [ "$(grep -cxF "    if: github.event_name == 'push'" <<<"$body")" = 1 ] || bad=1
       grep -A1 -x '  reuse:' <<<"$body" | grep -qxF "    if: github.event_name == 'push'" || bad=1
+    fi
+    # A suite's verdict is for a run of the workflow itself, and tests nothing:
+    # that one condition, once (section 29 holds it to the verdict).
+    if [ "$f" != gate.yml ] && [ "$f" != macos.yml ]; then
+      [ "$(grep -cxF '    if: ${{ !cancelled() && !inputs.called }}' <<<"$body")" = 1 ] || bad=1
+      body="$(grep -vxF '    if: ${{ !cancelled() && !inputs.called }}' <<<"$body")"
     fi
     # The queue's liveness check stops a replaced run and changes nothing a
     # run tests: allowed as written, nowhere else.

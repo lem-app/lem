@@ -25,7 +25,7 @@ rm -rf "$LG"
 # success of one such job; a `-` one has no job condition at all. The
 # suite's verdict job alone runs whatever its needs did (section 29). e2e.yml's
 # full-size job is skipped only outside main's own runs.
-VERDICT_IF="\${{ !cancelled() }}"
+VERDICT_IF="\${{ !cancelled() && !inputs.called }}"
 E2E_FULL_IF="\${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}"
 REUSE_IF="\${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}"
 wf_jobs() { # FILE: id, needs, number of if lines, if, uses (0x1f between: not whitespace, so an empty field stays), a job a line
@@ -98,9 +98,9 @@ check "skip guard: a job condition in dashboard.yml (suite -) fails" \
 check "skip guard: \`if: false\` on dashboard.yml's job (suite -) fails" \
   skip_plant dashboard.yml '/^    name: dashboard$/a\    if: false'
 check "skip guard: the verdict job in go.yml on another condition fails" \
-  skip_plant go.yml 's/^    if: ${{ !cancelled() }}$/    if: ${{ success() }}/'
+  skip_plant go.yml 's/^    if: ${{ !cancelled() && !inputs.called }}$/    if: ${{ success() }}/'
 check "skip guard: the verdict job in e2e.yml on another condition fails" \
-  skip_plant e2e.yml 's/^    if: ${{ !cancelled() }}$/    if: false/'
+  skip_plant e2e.yml 's/^    if: ${{ !cancelled() && !inputs.called }}$/    if: false/'
 check "skip guard: e2e.yml's full-size job skipped on main's push too fails" \
   skip_plant e2e.yml "s/^    if: \${{ !cancelled() \&\& github.event_name != 'pull_request' \&\& github.event_name != 'merge_group' }}\$/    if: \${{ !cancelled() \&\& github.event_name != 'push' }}/"
 check "skip guard: \`if: false\` on e2e.yml's lanes (reused) fails" \

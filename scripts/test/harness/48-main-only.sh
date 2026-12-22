@@ -101,23 +101,24 @@ check "main only: E2E_FULL_ONLY refuses a lane with no full-size test" mo_e2e_la
 
 # --- ci-reuse.sh: main reuses e2e only on a queue run of every lane.
 mo_lanes_ok() { # ci-reuse.sh, e2e.yml
-  [ "$(sv_reuse_jobs "$1" e2e | sort)" = "$({ sv_expand "$2" | grep -v '^reuse$' | grep -v '^e2e full size ' | sed 's#^#e2e / #'; } | sort)" ] &&
+  [ "$(sv_reuse_jobs "$1" e2e | sort)" = "$({ sv_expand "$2" | grep -vE '^(reuse|e2e verdict)$' | grep -v '^e2e full size ' | sed 's#^#e2e / #'; } | sort)" ] &&
     ! sv_expand "$2" | grep -q UNREADABLE
 }
-check "main only: ci-reuse.sh's e2e is every lane of e2e.yml and its verdict, never a full-size job" mo_lanes_ok scripts/ci-reuse.sh .github/workflows/e2e.yml
-sed "/^          'firefox:1\/3 webkit:1\/3' 'firefox:2\/3 webkit:2\/3' 'firefox:3\/3 webkit:3\/3'$/d; s/ 'cut' \\\\$/ 'cut'/" scripts/ci-reuse.sh >"$MO/reuse-nofx.sh"
+check "main only: ci-reuse.sh's e2e is every lane of e2e.yml, never a full-size job" mo_lanes_ok scripts/ci-reuse.sh .github/workflows/e2e.yml
+sed 's/^      \[ "${CANDIDATE:-0}" = 1 \] ||$/      true ||/' scripts/ci-reuse.sh >"$MO/reuse-nofx.sh"
+check "main only guard: ... which that plants" not cmp -s scripts/ci-reuse.sh "$MO/reuse-nofx.sh"
 check "main only guard: ci-reuse.sh reading e2e without Firefox and WebKit fails" not mo_lanes_ok "$MO/reuse-nofx.sh" .github/workflows/e2e.yml
 MO_LANES="$(sv_expand .github/workflows/e2e.yml | grep '^e2e (' | sed 's#^#e2e / #' | tr '\n' ';')"
 mo_queue_e2e() { # green lanes joined by ';': run 101 of 16-ci-reuse.sh's base, with e2e's jobs
   cr_base
-  cr_jobs 101 "$CR_FULL;$1e2e / e2e verdict" "$CR_FULL;${MO_LANES}e2e / e2e verdict"
+  cr_jobs 101 "$CR_FULL;$1" "$CR_FULL;$MO_LANES"
 }
 mo_cand() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-reuse.sh --candidate e2e "$CR_SHA" 2>/dev/null | grep -x 'proven=true' >/dev/null; }
 mo_queue_e2e "$MO_LANES"
 check "main only: the queue ran every e2e lane green: main reuses e2e" proven e2e
 mo_queue_e2e "$(tr ';' '\n' <<<"$MO_LANES" | grep -v 'firefox' | tr '\n' ';')"
 check "main only: the queue ran e2e without Firefox and WebKit (a control-plane change): main runs e2e" unproven e2e
-check "... while a candidate takes the queue's e2e verdict, as before" mo_cand
+check "... while a candidate takes the lanes every plan runs, as before" mo_cand
 mo_queue_e2e "$(tr ';' '\n' <<<"$MO_LANES" | grep -v '(cut)' | tr '\n' ';')"
 cr_conclude 'e2e / e2e (cut)' failure
 check "main only: one e2e lane failed in the queue: main runs e2e" unproven e2e
@@ -150,7 +151,7 @@ check "queue proof: a short sha is a usage error" mo_qp_usage
 mo_qp_real() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -qx "proven=$1"; }
 mo_queue_e2e "$MO_LANES"
 check "queue proof, real: a queue run without the dashboard job: proven=false" mo_qp_real false
-cr_jobs 101 "$CR_FULL;${MO_LANES}e2e / e2e verdict;dashboard" "$CR_FULL;${MO_LANES}e2e / e2e verdict;dashboard"
+cr_jobs 101 "$CR_FULL;${MO_LANES}dashboard" "$CR_FULL;${MO_LANES}dashboard"
 check "queue proof, real: every suite in the queue's run: proven=true" mo_qp_real true
 cr_files ahead scripts/e2e.sh
 check "queue proof, real: ... but the push changes scripts/: proven=false" mo_qp_real false

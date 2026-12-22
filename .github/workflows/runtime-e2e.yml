@@ -11,10 +11,14 @@ on:
   workflow_dispatch:
   workflow_call:
     outputs:
-      verdict:
-        description: How the verdict job ended; gate.yml takes nothing but success
-        value: ${{ jobs.verdict.result }}
+      jobs:
+        description: How each job ended, by id, for gate.yml
+        value: reuse=${{ jobs.reuse.result }} runtime-e2e=${{ jobs.runtime-e2e.result }}
     inputs:
+      called:
+        description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
+        type: boolean
+        default: true
       retried_pass:
         description: What a test that passes only on its retry does, gate.yml's plan's retried_pass (report in the queue)
         type: string
@@ -149,9 +153,9 @@ jobs:
   # attempt only, as lem-green counts one.
   verdict:
     name: runtime-e2e verdict
-    # Not always(): in a run a newer push has replaced, that waits for a runner
-    # and holds the new run back. Skipped then, which no reader takes for green.
-    if: ${{ !cancelled() }}
+    # For main's own runs. Not always(): in a cancelled run it would only wait
+    # for a runner. Skipped is not green to any reader.
+    if: ${{ !cancelled() && !inputs.called }}
     needs: [reuse, runtime-e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
