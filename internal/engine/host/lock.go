@@ -163,14 +163,12 @@ func (a *Engine) startLock(m *wire.OperationRequestMsg, sl protocol.Sealing, raw
 		return
 	default:
 		// Whatever is on disk now is what counts: a lock that is there ends the sessions too.
+		a.logLockOn()
 		a.recheckAll()
 		fail(resource.ErrStateUnavailable, "the lock could not be written")
 		return
 	}
-	st := a.gate.Status()
-	// In the machine's own journal: a control plane could have asked for this, and this is where
-	// the owner finds out.
-	a.logf("lock: on, turned on with passkey %s; to take it off this machine: lem unlock", st.By)
+	a.logLockOn()
 	a.recheckAll()
 	target := wire.Ref{Kind: string(doc.Target.Kind), ID: doc.Target.ID}
 	a.answerSealed(m, sl, raw, wire.OperationReply{Key: doc.Key, State: string(resource.OpSucceeded), Target: &target})
@@ -217,6 +215,14 @@ func (a *Engine) shareIDs() []string {
 		ids = append(ids, g.ID)
 	}
 	return ids
+}
+
+// In the machine's own journal: a control plane could have asked for this, and this is where the
+// owner finds out.
+func (a *Engine) logLockOn() {
+	if st := a.gate.Status(); st.On {
+		a.logf("lock: on, turned on with passkey %s; to take it off this machine: lem unlock", st.By)
+	}
 }
 
 // ranBefore puts an operation's key on disk before it runs. A copy of one that ran is answered from

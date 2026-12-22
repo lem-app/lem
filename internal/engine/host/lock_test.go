@@ -9,6 +9,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -536,6 +538,35 @@ func TestLockReport(t *testing.T) {
 	}
 }
 
+// The lock is on disk and the write after it fails: it will be in force, so the machine's journal
+// says who turned it on, whatever the browser is told.
+func TestLockHalfWrittenIsLogged(t *testing.T) {
+	parallel(t)
+	var logs syncBuffer
+	r := newLockRig(t, harnessOpts{logTo: &logs})
+	full := filepath.Join(r.dir.Path(), "lock.exists.tmp")
+	if err := os.Mkdir(full, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.lock = locktest.New(r.cp.owner.Subject, r.passkey, r.browser, r.now(), time.Hour)
+	args, err := json.Marshal(r.lock.StartArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := r.op("lock-start", "lock.start", string(args))
+	if _, res := r.operate(o, r.opProof(r.browser, o)); res.Sealed == "" || res.Lock != "" {
+		t.Fatalf("lock.start: %+v", res)
+	}
+	if want := "turned on with passkey " + r.passkey.Entry().Name(); !strings.Contains(logs.String(), want) {
+		t.Errorf("not in the log: %s", want)
+	}
+	r.refused("while the disk is full", browserOpts{lock: knows}, "unwritable")
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
+	}
+	r.refused("once it is not", browserOpts{lock: knows}, "pass_required")
+}
+
 // The person at the machine, while the engine runs.
 func TestUnlockBesideTheEngine(t *testing.T) {
 	parallel(t)
@@ -694,6 +725,47 @@ func TestProvenShares(t *testing.T) {
 	r.establish(guest)
 	r.restart()
 	r.establish(guest)
+}
+
+// That the owner proved a share adds a way for it to end and takes none away.
+func TestAProvenShareEndsAsBefore(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{cp: sharingCP})
+	r.barrier()
+	r.turnOn()
+	r.share(protocol.RoleTerminalViewer, time.Hour)
+	o := r.op("key-1", "share.grant", r.grantArgs("terminal.viewer", guestSub))
+	m, res := r.operate(o, r.opProof(r.browser, o))
+	if reply := r.opened(m, res); reply.State != "succeeded" {
+		t.Fatalf("share.grant: %+v", reply)
+	}
+	guest := browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)}
+	g := r.establish(guest)
+	r.clock.Advance(protocol.LeaseDuration + time.Second)
+	if got := r.waitClosed(g.cid); got != "closed:lease" {
+		t.Errorf("past its lease: %s", got)
+	}
+
+	g = r.establish(guest)
+	r.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{}, Grants: []string{shareID}})
+	if got := r.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
+		t.Errorf("revoked: %s", got)
+	}
+
+	r.share(protocol.RoleTerminalViewer, 100*time.Second)
+	g = r.establish(guest)
+	r.clock.Advance(101 * time.Second)
+	if got := r.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
+		t.Errorf("past the share's own end: %s", got)
+	}
+
+	r.share(protocol.RoleTerminalViewer, time.Hour)
+	g = r.establish(guest)
+	r.change(r.passkey, locktest.TurnOff)
+	r.barrier()
+	if got := r.sent(g.cid); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "closed:") }) {
+		t.Errorf("Lock off ended a guest's session: %v", got)
+	}
 }
 
 // A tab on a resource's own origin, on the pass of the browser that opened it.

@@ -355,6 +355,9 @@ machine has is passed over. `refused` says why none was taken: `fork` when the m
 Change for the same state, `gap` when one before is missing, `refused` when it does not verify,
 `unreadable`, and `unwritable` when its disk did not take them.
 
+A machine that cannot read its lock never reports `off`. It reports `unreadable` when the file is
+damaged, and `unwritable` when its disk or memory fails and it has not read the lock before.
+
 A `lock_take` may also hold an endorsement: a browser with a pass signs one when the report has none,
 or one that is soon over. Of those that hold, the machine keeps the one whose pass ends last, for they
 have no date and an old one can be brought back. It shows it for as long as it holds. `refused` is

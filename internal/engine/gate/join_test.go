@@ -6,6 +6,7 @@ package gate
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -214,6 +215,37 @@ func TestSharesBelongToTheLockAndItsEpoch(t *testing.T) {
 			t.Error("a session from before came back with the share")
 		}
 		a = again
+	}
+
+	// Another key under the ID of a passkey is a removal of that passkey.
+	r.lock.Change(r.passkey, func(p *lock.Trust) {
+		id := p.Passkeys[1].CredentialID
+		p.Passkeys[1] = locktest.NewPasskey().Entry()
+		p.Passkeys[1].CredentialID = id
+	})
+	r.take(r.lock, "", r.lock.Changes[3])
+	ended("after another key took a passkey's ID", a)
+	a = good("and once more")
+
+	// The secret changes for reasons of its own, which are none of a share's.
+	if err := os.Remove(filepath.Join(r.dir.Path(), usedFile)); err != nil {
+		t.Fatal(err)
+	}
+	was := r.g.epoch
+	r.open()
+	if r.g.epoch == was || r.g.Holds(a) != nil || r.guest() != nil {
+		t.Errorf("a new secret, epoch %d after %d, ended a share", r.g.epoch, was)
+	}
+	full := filepath.Join(r.dir.Path(), markerFile+".tmp")
+	if err := errors.Join(os.Mkdir(full, 0o700), os.Remove(filepath.Join(r.dir.Path(), markerFile))); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	if r.g.Holds(a) == nil || r.guest() == nil {
+		t.Error("a guest on a machine that cannot write its lock")
+	}
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
 	}
 
 	// Off ends nothing, and brings nothing back.

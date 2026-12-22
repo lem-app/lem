@@ -341,8 +341,9 @@ func (g *Gate) Report(from uint32, refused string, shares []string) ([]byte, err
 	r := wire.LockReport{State: "off", Key: protocol.EncodeBase64URL(g.key.PublicKey().Bytes()), Refused: refused}
 	size := 1024
 	switch c := g.content.Chain; {
-	case g.broken != nil && g.broken.Code == Unreadable:
-		r.State = "unreadable"
+	case g.broken != nil && (c == nil || g.broken.Code == Unreadable):
+		// Never "off", which a browser believes.
+		r.State = string(g.broken.Code)
 	case c == nil && g.content.Joining != nil:
 		r.State, r.LockID, r.Head = "joining", g.content.Joining.LockID, g.content.Joining.Head
 	case c != nil:
@@ -447,11 +448,11 @@ func status(c content, b built) Status {
 	return st
 }
 
-// Status is the lock in force, for the engine's log.
+// Status is the lock as last read, for the engine's log.
 func (g *Gate) Status() Status {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.broken != nil || g.content.Chain == nil {
+	if g.content.Chain == nil {
 		return Status{}
 	}
 	return status(g.content, g.built)
