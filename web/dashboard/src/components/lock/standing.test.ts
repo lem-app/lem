@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { LockView } from '@/lock/keeper';
 import { ALPHA, at, BETA, known } from '@/test-lock-screens';
 import { passkeyName } from './passkey-name';
-import { lockRows, lockTitle, offTitle } from './standing';
+import { lockRows, lockTitle, offTitle, standingText } from './standing';
 
 describe('The heading', () => {
   const rows = (v: Pick<LockView, 'machines'>, m = [ALPHA, BETA]) => lockRows(v, m);
@@ -27,6 +27,17 @@ describe('The heading', () => {
       expect(lockTitle(rows(known({ m_a: at('locked'), m_b: at(s) }))), s).toBe('Locked on 1 of 2 machines');
     expect(lockTitle(rows(known({ m_a: at('locked') })))).toBe('Locked on 1 of 2 machines');
     expect(lockTitle([])).toBe('Locked on 0 of 0 machines');
+  });
+
+  it('counts a silent machine as neither, and never calls it plainly Locked', () => {
+    const v = known({ m_a: at('locked'), m_b: at('locked', false) });
+    expect(lockTitle(rows(v))).toBe('Locked on 1 of 2 machines');
+    expect(rows(v).map(standingText)).toEqual(['Locked', 'No answer. Before: Locked']);
+    expect(rows(known({ m_a: at('unknown', false) }), [ALPHA]).map(standingText)).toEqual(['Not checked']);
+    expect(rows(known({ m_a: at('key', false) }), [ALPHA]).map(standingText)).toEqual(['Not verified']);
+    expect(offTitle(rows(known({ m_a: at('unlocked', false), m_b: at('never', false) })))).toBe(
+      'Lock is off on 1 of 2 machines',
+    );
   });
 
   it('counts a machine that the control plane leaves off its list, or calls removed', () => {
