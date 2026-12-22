@@ -400,12 +400,14 @@ type OpenedOperation struct {
 	RequestHash [32]byte
 	Key         string
 	NotAfter    uint64
+	// Set for the one that was never sealed: the control plane's own share.grant.
+	Grant *OperationRequest
 }
 
 // VerifyOperation opens the request under sl, which the caller seals the reply with. A machine that
 // admits nobody on the permit alone passes admit: it judges the opened request before anything is
-// said about it or remembered of it, its refusal is returned as it is, and nothing that comes in
-// the clear or does not open passes.
+// said about it or remembered of it, its refusal is returned as it is, and nothing that does
+// not open passes. A share.grant is an operation a browser may send to such a machine and to no other.
 func (v *PermitVerifier) VerifyOperation(sl Sealing, permit, request []byte, admit func(OpenedOperation) error) (VerifiedOperation, error) {
 	if len(request) == 0 || len(request) > MaxOperationRequestBytes {
 		return VerifiedOperation{}, reject(ReasonSize, "operation request length out of range")
@@ -419,10 +421,14 @@ func (v *PermitVerifier) VerifyOperation(sl Sealing, permit, request []byte, adm
 		return VerifiedOperation{}, reject(ReasonScope, "act: not one action")
 	}
 	if g.Scopes[0].Actions[0] == ActShareGrant {
-		if admit != nil {
-			return VerifiedOperation{}, ErrGrantUnproven
+		op, err := v.verifyGrant(g, opk, request)
+		if err == nil && admit != nil {
+			err = admit(OpenedOperation{RequestHash: rh, Key: op.doc.Key, NotAfter: op.doc.NotAfter, Grant: &op.doc})
 		}
-		return v.verifyGrant(g, opk, request)
+		if err != nil {
+			return VerifiedOperation{}, err
+		}
+		return op, nil
 	}
 	if g.Scopes[0].Actions[0] != ActMachineOperate {
 		return VerifiedOperation{}, reject(ReasonScope, "act: not machine.operate")
@@ -467,7 +473,11 @@ func (v *PermitVerifier) VerifyOperation(sl Sealing, permit, request []byte, adm
 	if rerr := v.checkEnd(doc); rerr != nil {
 		return opened(rerr)
 	}
-	if rerr := v.checkTarget(doc); rerr != nil {
+	if doc.Kind == ActShareGrant && admit != nil {
+		if rerr := v.checkGrant(doc); rerr != nil {
+			return opened(rerr)
+		}
+	} else if rerr := v.checkTarget(doc); rerr != nil {
 		return opened(rerr)
 	}
 	// What the browser signed for is what the grant covers: this kind, on this target.
@@ -483,23 +493,33 @@ func (v *PermitVerifier) verifyGrant(g Grant, opk string, request []byte) (Verif
 		return VerifiedOperation{}, rerr
 	}
 	s := g.Scopes[0]
-	kind := doc.Target.Kind
 	switch {
 	case doc.Key != opk:
 		return VerifiedOperation{}, reject(ReasonOperation, "request key is not the permit's opk")
 	case doc.Kind != ActShareGrant || doc.Target != s.Resource:
 		return VerifiedOperation{}, reject(ReasonOperation, "request is not the permit's share.grant")
-	case (kind != KindTerminal && kind != KindApp) || !validResourceID(kind, doc.Target.ID):
-		return VerifiedOperation{}, reject(ReasonOperation, "target: not a terminal or an app")
-	case !v.Sharing() || (kind == KindApp && !v.AppSharing()):
-		return VerifiedOperation{}, reject(ReasonScope, "share.grant: no sharing on this session")
-	case !v.cfg.Resources(doc.Target):
-		return VerifiedOperation{}, reject(ReasonResource, "no such resource")
+	}
+	if rerr := v.checkGrant(doc); rerr != nil {
+		return VerifiedOperation{}, rerr
 	}
 	if rerr := v.checkEnd(doc); rerr != nil {
 		return VerifiedOperation{}, rerr
 	}
 	return VerifiedOperation{grant: g, request: append([]byte(nil), request...), doc: doc}, nil
+}
+
+// What a share.grant names, whoever sent it.
+func (v *PermitVerifier) checkGrant(doc OperationRequest) *RejectError {
+	kind := doc.Target.Kind
+	switch {
+	case (kind != KindTerminal && kind != KindApp) || !validResourceID(kind, doc.Target.ID):
+		return reject(ReasonOperation, "target: not a terminal or an app")
+	case !v.Sharing() || (kind == KindApp && !v.AppSharing()):
+		return reject(ReasonScope, "share.grant: no sharing on this session")
+	case !v.cfg.Resources(doc.Target):
+		return reject(ReasonResource, "no such resource")
+	}
+	return nil
 }
 
 // On this machine's own clock, which the relay cannot move: a request held past the end its
@@ -871,8 +891,8 @@ func (l *ConnectionLease) HostProof() HostProof {
 
 // What the permit admits, before anything is granted: whose certificate, to do what on which
 // resource, and whether under a share.
-func (l *ConnectionLease) Asked() (browser Fingerprint, scope Scope, guest bool) {
-	return l.cnf, l.grant.Scopes[0], l.grant.Via != ""
+func (l *ConnectionLease) Asked() (browser Fingerprint, scope Scope, share string) {
+	return l.cnf, l.grant.Scopes[0], l.grant.Via
 }
 
 // The liveness check closes the handshake-time revocation race.

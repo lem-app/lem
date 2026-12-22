@@ -266,6 +266,7 @@ export type ProblemCode =
   | 'invitation_mismatch'
   | 'limit_reached'
   | 'engine_outdated'
+  | 'machine_locked'
   | 'unknown_key';
 
 export interface Problem {

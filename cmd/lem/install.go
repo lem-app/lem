@@ -230,6 +230,7 @@ func (d *installDeps) installer(stdout io.Writer) *install.Installer {
 		DefaultCP: enroll.DefaultCPOrigin,
 		HTTP:      d.http, Download: d.download,
 		Plugin: agentSetup(d.env),
+		Locked: lockedHere,
 	}
 }
 

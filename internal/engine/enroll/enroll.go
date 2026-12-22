@@ -233,6 +233,13 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if err := c.Dir.Remove(devstate.SecretFile); err != nil {
 		return nil, err
 	}
+	// Before the enrollment, without which the engine does not start: there is no moment at which
+	// this machine admits anybody without the lock.
+	if en.Lock != nil {
+		if err := gate.Join(c.Dir, en.Lock.ID, en.Lock.Head); err != nil {
+			return nil, err
+		}
+	}
 	if err := c.Dir.SaveEnrollment(e); err != nil {
 		return nil, err
 	}
