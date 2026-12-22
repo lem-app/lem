@@ -94,6 +94,9 @@ const locks = (m: MachineName, want: Awaited<ReturnType<typeof lockOf>>) =>
 const lockRow = (page: Page, m: MachineName): Locator =>
   page.getByRole('list', { name: 'Machines and Lock' }).getByRole('listitem').filter({ hasText: MACHINES[m] });
 
+// What a machine says now: one that is silent reads "No answer. Before: Locked".
+const LOCKED = /^(?!.*No answer).*Locked/s;
+
 const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'Lock', exact: true });
 
 /** pictured: takes the pictures of the way there too. */
@@ -171,7 +174,7 @@ test.describe('the screens', () => {
     await turnOn(me, { pictured: true });
     await locks('a', 'on');
     await locks('c', 'on');
-    for (const m of ['a', 'c'] as const) await expect(lockRow(me.page, m)).toContainText('Locked', { timeout: 60_000 });
+    for (const m of ['a', 'c'] as const) await expect(lockRow(me.page, m)).toContainText(LOCKED, { timeout: 60_000 });
     await expect(lockRow(me.page, 'b')).not.toContainText('Locked');
     await picture(me.page, 'settings-on-one-machine-silent');
     const touches = me.device.signed;
@@ -182,7 +185,7 @@ test.describe('the screens', () => {
       .getByRole('button', { name: /^Lock( |$)/ })
       .click();
     await locks('b', 'on');
-    await expect(lockRow(me.page, 'b')).toContainText('Locked', { timeout: 60_000 });
+    await expect(lockRow(me.page, 'b')).toContainText(LOCKED, { timeout: 60_000 });
     await picture(me.page, 'settings-on');
     for (const m of ['a', 'b'] as const)
       await marked(me.page, await createTerminal(me.page, await machineId(me.page, m)));
@@ -496,10 +499,10 @@ test.describe('the passkeys', () => {
     await picture(me.page, 'passkey-remove');
     await me.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
     await me.page
-      .getByRole('alertdialog', { name: /^(Passkey removed|Not removed yet)$/ })
+      .getByRole('alertdialog', { name: 'Not removed everywhere yet' })
       .getByRole('button', { name: 'Done' })
       .click({ timeout: 60_000 });
-    const stillOpens = list.getByText(/Removed, and still opens/);
+    const stillOpens = list.getByText(/still (opens|to be taken by)/);
     await expect(stillOpens).toContainText(MACHINES.b, { timeout: 60_000 });
     await picture(me.page, 'passkeys-removal-pending');
     await ask('start b-engine');
@@ -554,11 +557,11 @@ test.describe('a machine this browser has no reason to believe', () => {
     await picture(second.page, 'verify');
     expect(await dialog.innerText(), 'the page shows the code it expects').not.toContain(code);
     // Another machine's code is not this one's.
-    await dialog.getByLabel('Code', { exact: true }).fill(await codeOf('a'));
+    await dialog.getByLabel('Machine key', { exact: true }).fill(await codeOf('a'));
     await dialog.getByRole('button', { name: 'Verify' }).click();
     await expect(dialog).toBeVisible();
     await expect(row).toContainText('Not verified');
-    await dialog.getByLabel('Code', { exact: true }).fill(code);
+    await dialog.getByLabel('Machine key', { exact: true }).fill(code);
     await dialog.getByRole('button', { name: 'Verify' }).click();
     await expect(dialog).toBeHidden({ timeout: 30_000 });
     await row.getByRole('button', { name: /^Lock( |$)/ }).click();
