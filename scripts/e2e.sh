@@ -146,19 +146,8 @@ export E2E_OWN_TABS
 COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 
 # Tears the topology down if the script dies without doing so (SIGKILL, a
-# killed CI step). Forked twice under setsid, so a kill of this script's
-# process group or tree does not reach it.
-start_reaper() {
-  local pid=$$ project="$E2E_PROJECT"
-  (
-    setsid bash -c '
-      trap "" INT TERM HUP
-      while kill -0 "$1" 2>/dev/null; do sleep 2; done
-      '"$(declare -f lem_teardown_project)"'
-      lem_teardown_project "$2"
-    ' reaper "$pid" "$project" </dev/null >/dev/null 2>&1 &
-  )
-}
+# killed CI step).
+start_reaper() { lem_reaper 'lem_teardown_project "$1"' "$E2E_PROJECT"; }
 
 cleanup() {
   local rc=$?
@@ -340,7 +329,9 @@ run_lanes() {
   [ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
   say "mode: $([ "${E2E_FULL:-}" = 1 ] && echo 'full (E2E_FULL=1)' || echo 'short (E2E_FULL=1 for the full soak and transfers)')"
   build_images
-  trap 'kill "${pids[@]}" 2>/dev/null; wait' INT TERM
+  # Each lane writes to a log of its own.
+  [ -n "${LEM_WAITS:-}" ] || lem_waits "$OUT/waits"
+  trap 'kill "${pids[@]}" ${LEM_WAITS_PID:-} 2>/dev/null; wait' INT TERM
   local tok shard name
   for tok in $LANES; do
     l="${tok%%:*}" shard="" name="$tok"
@@ -404,6 +395,7 @@ run_lanes() {
     if wait "${pids[$i]}"; then say "lane ${names[$i]}: ok"; else say "lane ${names[$i]}: FAILED"; rc=1; fi
     grep -E -- '^==> (phase .*: exit|wall clock)|--- FAIL|✘|[0-9]+ (passed|failed|flaky|skipped)|^PASSED ONLY ON RETRY:' "$OUT/${names[$i]}.log" | sed "s/^/  [${names[$i]}] /" || true
   done
+  [ -z "${LEM_WAITS_PID:-}" ] || kill "$LEM_WAITS_PID" 2>/dev/null || true
   say "wall clock: $((SECONDS - started)) s"
   lem_checkout_footprint
   return "$rc"
