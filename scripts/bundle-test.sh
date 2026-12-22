@@ -10,6 +10,7 @@
 #   scripts/bundle-test.sh
 #   BUNDLE_SKIP_PLANTS=1 scripts/bundle-test.sh   # the checks without the plants
 #   BUNDLE_PART=1 scripts/bundle-test.sh          # the common start and one part (CI runs 1 to 5 at once)
+#   BUNDLE_KEEP=1 scripts/bundle-test.sh          # leaves the projects up on exit, to debug
 #
 # Each section starts from a known state, so no part needs another and parts
 # 1 to 5 together run every check "all" runs, each once.
@@ -25,6 +26,9 @@ part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args none "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 set -a
@@ -88,7 +92,7 @@ declare -A LANE_PID=()
 cleanup() {
   local code=$?
   set +e
-  trap '' INT TERM
+  trap '' INT TERM HUP
   for p in ${LANE_PID[@]+"${LANE_PID[@]}"}; do pkill -TERM -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done
   say "collecting logs into $OUT"
   for p in world cp turn; do
@@ -105,10 +109,10 @@ cleanup() {
     cat "$RESULTS"
     exit 1
   fi
-  docker rm -f "$CP-echo" "$CP-hang" "$WORLD-probe" "$WORLD-probe2" >/dev/null 2>&1
   say "tearing down $P-{world,cp,turn,peers}"
+  lem_clean "$CP-echo" "$CP-hang" "$WORLD-probe" "$WORLD-probe2"
   for p in "$P-peers" "$CP" "$TURN" "$WORLD"; do lem_teardown_project "$p" || code=1; done
-  for i in $(docker image ls -q --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do docker image rm -f "$i" >/dev/null 2>&1; done
+  for i in $(lem_ended 30 image ls -q --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do lem_ended 30 image rm -f "$i" >/dev/null 2>&1; done
   echo
   cat "$RESULTS"
   say "wall clock: $((SECONDS - started)) s"
@@ -121,7 +125,7 @@ start_reaper() {
     "$WORLD" "$CP" "$TURN" "$P-peers"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 # Kept, it belongs to no run: the next harness would sweep it once this ends.
 if [ -n "${BUNDLE_KEEP:-}" ]; then export LEM_OWNER=kept; else start_reaper; fi
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Machine c's home router (e2e/README.md, "Machine c"): a NAT between its
+# Machine c's home router: a NAT between its
 # network (LAN, as a VM's or a home network is) and the topology's (NET,
 # the internet here), where the control plane, coturn and the browsers are.
 #

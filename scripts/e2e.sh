@@ -19,6 +19,9 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args probe "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 set -a
@@ -164,11 +167,12 @@ start_reaper() { lem_reaper 'lem_teardown_project "$1"' "$E2E_PROJECT"; }
 cleanup() {
   local rc=$?
   set +e
-  trap '' INT TERM
+  trap '' INT TERM HUP
   say "collecting logs into $OUT"
   timeout 60 "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose.log" 2>&1
   timeout 60 "${COMPOSE[@]}" cp dns:/logs "$OUT/logs" >/dev/null 2>&1
   say "tearing down $E2E_PROJECT"
+  lem_clean_place
   lem_teardown_project "$E2E_PROJECT" || rc=1
   say "wall clock: $((SECONDS - started)) s"
   [ -n "${E2E_LANE:-}" ] || lem_checkout_footprint
@@ -367,6 +371,17 @@ check_images() {
   fi
 }
 
+# lanes_dealt LANES [PROBE-ARGS...]: the whole probe is two topologies. Its
+# tests invite as one owner, who in one topology would pass the limit on a
+# user's invitations for a day. A run of chosen tests stays one.
+lanes_dealt() {
+  local tok
+  for tok in $1; do
+    if [ "$tok" = probe ] && [ $# = 1 ] && [ "${E2E_FULL_ONLY:-}" != 1 ]; then tok="probe:1/2 probe:2/2"; fi
+    printf '%s ' "$tok"
+  done
+}
+
 run_lanes() {
   local l nets=() pids=() names=() net lan phases i rc=0
   [ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
@@ -376,7 +391,7 @@ run_lanes() {
   [ -n "${LEM_WAITS:-}" ] || lem_waits "$OUT/waits"
   trap 'kill "${pids[@]}" ${LEM_WAITS_PID:-} 2>/dev/null; wait' INT TERM
   local tok shard name
-  for tok in $LANES; do
+  for tok in $(lanes_dealt "$LANES" "$@"); do
     l="${tok%%:*}" shard="" name="$tok"
     if [ "$tok" != "$l" ]; then
       shard="${tok#*:}"
@@ -459,7 +474,7 @@ elif [ -z "${E2E_IMAGES:-}" ]; then
 fi
 
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 start_reaper
 
 say "starting the topology"

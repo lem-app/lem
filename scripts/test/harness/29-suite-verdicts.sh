@@ -381,6 +381,8 @@ Upload logs|${{ always() && steps.live.outcome != 'failure' }}
 Upload logs|${{ failure() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}
 Upload logs|${{ failure() && steps.live.outcome != 'failure' }}
 Upload the pictures of Lock's screens|${{ !cancelled() && startsWith(matrix.lanes, 'lock:') && steps.live.outcome != 'failure' }}
+Upload the retried tests' first attempts|${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+Upload the retried tests' first attempts|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload the retried tests' record|${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload the retried tests' record|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 What a pass only on retry does (scripts/retried-pass.sh)|needs.reuse.outputs.proven == 'true'

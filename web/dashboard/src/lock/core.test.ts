@@ -1007,6 +1007,69 @@ describe('a lock that was taken off at the machines', () => {
     },
   );
 
+  it.each(['by hand', 'by a Change of another browser'] as const)(
+    '%s: a browser that was only ever refused has none once each that showed it has signed so, and can turn on another',
+    async (how) => {
+      const { b, cp, machines, all, phone } = await locked('mch_1', 'mch_2');
+      const [one, two] = machines;
+      if (one === undefined || two === undefined) throw new Error('no machines');
+      const fresh = new Browser(cp);
+      const page = fresh.lock;
+      expect(await page.look(all)).toBe('locked');
+      if (how === 'by hand') {
+        one.unlock();
+        expect(await page.look(all)).toBe('locked');
+        expect(page.view).toMatchObject({ state: 'locked', kept: 'known' });
+        two.unlock();
+      } else {
+        b.here();
+        expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+        fresh.here();
+      }
+      expect(await page.look(all)).toBe('none');
+      expect(page.view).toMatchObject({ state: 'off', kept: 'none' });
+      for (const m of machines) m.unlocked = false;
+      expect(await page.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toMatchObject({
+        locked: ['mch_1', 'mch_2'],
+      });
+    },
+  );
+
+  it('still is there for a browser that was only ever refused, by the word of another key or by silence', async () => {
+    const { cp, all } = await locked('mch_1');
+    const page = new Browser(cp).lock;
+    expect(await page.look(all)).toBe('locked');
+    cp.machines.delete('mch_1');
+    await page.look(all);
+    expect(page.view.state).toBe('locked');
+    cp.machines.set('mch_1', await LockedMachine.make('mch_1'));
+    expect(await page.look(all)).toBe('locked');
+    expect(page.view.state).toBe('locked');
+  });
+
+  it.each(['unreadable', 'unwritable', 'joining'] as const)(
+    'still is there for a browser that was only ever refused, by a machine that signs %s',
+    async (state) => {
+      const { cp, m, all } = await locked('mch_1');
+      const page = new Browser(cp).lock;
+      await page.look(all);
+      m.state = state;
+      m.chain = null;
+      await page.look(all);
+      expect(page.view.state).toBe('locked');
+    },
+  );
+
+  it('gives way to another lock of the same machine, which the next touch opens', async () => {
+    const { cp, m, all } = await locked('mch_1');
+    const page = new Browser(cp).lock;
+    await page.look(all);
+    const theirs = await makeLock({ now });
+    await m.lock(theirs.lockId, theirs.history);
+    expect(await page.look(all)).toBe('locked');
+    expect(await page.unlock(theirs.phone)).toBe('done');
+  });
+
   it('is not off by another key where this browser lost what it kept and has met the machine since', async () => {
     const { b, cp, all } = await locked();
     const page = b.page({ store: new MemoryLockStore() });

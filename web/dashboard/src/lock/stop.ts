@@ -28,6 +28,12 @@ export type Stop =
   // This browser knows a lock and cannot read what it kept of it. That is never "no lock".
   | 'storage';
 
+// The stops that a press in a card of the dashboard's own can end.
+export type CardStop = Extract<Stop, 'unlock' | 'account'>;
+
+export const cardStop = ({ lock }: { lock?: Stop }): CardStop | null =>
+  lock === 'unlock' || lock === 'account' ? lock : null;
+
 export const STOP_TEXT: Record<Stop, string> = {
   unlock: 'Use your passkey first.',
   identity: "This machine's identity doesn't match.",

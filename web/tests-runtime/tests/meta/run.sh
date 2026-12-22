@@ -37,8 +37,9 @@ named() { # the flake is named in the output and both records
   printf '%s\n' "$out" | grep -q '^PASSED ONLY ON RETRY: .*plant: flake' || no "$1: the flake is not named PASSED ONLY ON RETRY"
   grep -q '^PASSED ONLY ON RETRY: .*plant: flake' results/retried.txt 2>/dev/null || no "$1: results/retried.txt does not name the flake"
   tr -d ' \n' <results/retried.json 2>/dev/null |
-    grep -qxF '[{"test":"plant.spec.ts›plant:flake","engine":"","runs":1,"passed_on_retry":1,"failed":0,"failures":1}]' ||
-    no "$1: results/retried.json is not the flake's row"
+    grep -qE '^\[\{"test":"plant.spec.ts›plant:flake","engine":"","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"first_error":"Error:thefirstattemptfails.*Received:0.*","kept":\["retried/1/evidence[^"]*\.txt".*\]\}\]$' ||
+    no "$1: results/retried.json is not the flake's row, with what the first attempt failed with"
+  [ "$(cat results/retried/1/evidence*.txt 2>/dev/null)" = 'attempt 0' ] || no "$1: the first attempt's files are not in results/retried/1"
 }
 
 # Strict: unset, empty, or any value but exactly `report`.
@@ -66,7 +67,7 @@ run 'plant: (flake|broken)' report
 run 'plant: steady'
 [ "$rc" = 0 ] || no "a test that passed on its first attempt failed the run (exit $rc)"
 printf '%s\n' "$out" | grep -q '^PASSED ONLY ON RETRY:' && no "a test that passed on its first attempt is named PASSED ONLY ON RETRY"
-[ ! -e results/retried.txt ] && [ ! -e results/retried.json ] || no "a record written for a run with no retry"
+[ ! -e results/retried.txt ] && [ ! -e results/retried.json ] && [ ! -e results/retried ] || no "a record written for a run with no retry"
 
 # Nothing of this run may reach a real run's results (the job summary).
 run 'plant: not settled'
@@ -77,5 +78,5 @@ run 'plant: another console error'
 [ "$rc" = 0 ] || no "a console error other than NotSettled failed the test (exit $rc)"
 
 rm -rf results
-[ "$bad" = 0 ] && echo "retry-guard: ok (a pass only on retry fails the run and is named, and with LEM_RETRIED_PASS=report alone is named and recorded; a steady failure fails; a steady pass passes; NotSettled in a page fails its test)"
+[ "$bad" = 0 ] && echo "retry-guard: ok (a pass only on retry fails the run and is named, and with LEM_RETRIED_PASS=report alone is named and recorded, with its first attempt's error and files; a steady failure fails; a steady pass passes; NotSettled in a page fails its test)"
 exit "$bad"

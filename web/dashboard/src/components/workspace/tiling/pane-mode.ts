@@ -19,7 +19,7 @@ import {
   type Entry,
   type PaneKey,
 } from '@/runtime/pane-mode';
-import { accessEnded, type Tab, type Tiles, type Workspaces } from '@/runtime/workspace';
+import { frameAway, type Tab, type Tiles, type Workspaces } from '@/runtime/workspace';
 import type { PaneActions } from '../PaneHeader';
 import { takeKeys } from './drag';
 
@@ -108,7 +108,7 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
       if ('pane' in to) {
         if (!e.workspace.shownPanes().includes(to.pane)) return;
         const tab = e.slots.find((t) => t.id === to.pane);
-        if (tab?.idle === null && !accessEnded(tab)) e.giveKeys(to.pane);
+        if (tab?.idle === null && !frameAway(tab)) e.giveKeys(to.pane);
         return;
       }
       const el = to.el;

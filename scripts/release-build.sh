@@ -124,8 +124,6 @@ if [ -n "${LEM_RELEASE_BUILD:-}" ]; then
     die "LEM_RELEASE_BUILD is honoured only inside the release-test image (docker/release-test.Dockerfile): unset it"
   fi
 else
-  avail="$(df -Pk / | awk 'NR == 2 {print int($4 / 1048576)}')"
-  [ "${avail:-0}" -ge 10 ] || die "only ${avail} GB free on /: the build needs about 10 GB"
   git bundle create "$CTX/repo.bundle" HEAD 2>/dev/null || die "git bundle failed"
   lem_builder
 fi
