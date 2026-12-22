@@ -233,7 +233,8 @@ norm() {
 }
 
 # A shell of its own starts, or ends, on the line: for a hook that defines
-# guard_scope, as a cd in it does not outlive it.
+# guard_scope, as a cd in it does not outlive it. guard_chdir, where defined,
+# hears of the directory env -C runs its command in.
 guard_shell() { ! declare -F guard_scope >/dev/null || guard_scope "$1"; }
 
 # The reader failed (awk missing, or killed): exit 1, neither allowed (0) nor
@@ -296,9 +297,12 @@ check_words() { # DEPTH SEGMENT WORDS...
       check_words "$depth" "$seg" "$@"
       ;;
     env)
+      local chdir=""
       while [ $# -gt 0 ]; do
         case "$1" in
-          -u | -C | --unset | --chdir) shift 2 || shift ;;
+          -C | --chdir) chdir="${2:-}"; shift 2 || shift ;;
+          --chdir=*) chdir="${1#*=}"; shift ;;
+          -u | --unset) shift 2 || shift ;;
           -S | --split-string) check_command "${2:-}" $((depth + 1)); return 0 ;;
           --split-string=*) check_command "${1#*=}" $((depth + 1)); return 0 ;;
           --) shift; break ;;
@@ -307,7 +311,10 @@ check_words() { # DEPTH SEGMENT WORDS...
           *) break ;;
         esac
       done
+      guard_shell open
+      [ -z "$chdir" ] || ! declare -F guard_chdir >/dev/null || guard_chdir "$chdir"
       check_words "$depth" "$seg" "$@"
+      guard_shell close
       ;;
     nice | ionice | stdbuf | chrt | taskset)
       while [ $# -gt 0 ]; do
@@ -345,17 +352,24 @@ check_words() { # DEPTH SEGMENT WORDS...
       check_words "$depth" "$seg" "$@"
       ;;
     bash | sh | dash | zsh | ksh | ash)
-      local c=0
+      local c=0 reads=0
       while [ $# -gt 0 ]; do
         case "$1" in
           -o | +o | -O | +O | --rcfile | --init-file) shift 2 || shift ;;
+          -n) reads=1; shift ;;
           -*c* ) [[ "$1" == --* ]] || c=1; shift ;;
           -* | +*) shift ;;
           # A script's path: the script is the command, for a hook that sets
           # GUARD_SCRIPTS (host-guard.sh lets it pass, as it always has).
           *)
-            if [ "$c" = 1 ]; then guard_shell open; check_command "$1" $((depth + 1)); guard_shell close
-            elif [ "${GUARD_SCRIPTS:-0}" = 1 ]; then check_words "$depth" "$seg" "$@"
+            if [ "$c" = 1 ]; then
+              # What is written before it (W=... bash -c ...) holds in it alone.
+              local -a vars=("${GUARD_VARS[@]}")
+              GUARD_VARS+=("${GUARD_ASSIGN[@]}")
+              guard_shell open; check_command "$1" $((depth + 1)); guard_shell close
+              GUARD_VARS=("${vars[@]}")
+            # bash -n reads the script and runs nothing.
+            elif [ "${GUARD_SCRIPTS:-0}" = 1 ] && [ "$reads" = 0 ]; then check_words "$depth" "$seg" "$@"
             fi
             return 0 ;;
         esac

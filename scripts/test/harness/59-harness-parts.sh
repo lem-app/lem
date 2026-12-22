@@ -22,8 +22,8 @@ mkdir -p "$HP/harness"
 cp scripts/test/harness-test.sh "$HP/"
 cat >"$HP/harness/lib.sh" <<'EOF'
 fails=0
-ok() { echo "ok   $1"; }
-bad() { echo "FAIL $1"; fails=$((fails + 1)); }
+ok() { echo "ok   $1"; HT_ASKED=1; }
+bad() { echo "FAIL $1"; HT_ASKED=1 fails=$((fails + 1)); }
 check() { local n="$1"; shift; if "$@"; then ok "$n"; else bad "$n"; fi; }
 not() { ! "$@"; }
 EOF
@@ -34,7 +34,9 @@ hp_section 30-three 'check "three alone" true'
 hp() { bash "$HP/harness-test.sh" "$@" 2>&1; }
 check "harness parts: a section loads what it needs, with that one's checks off" \
   test "$(hp 20- | grep -c '^ok ') $(hp 20- | grep -c 'one itself')" = "2 0"
-check "harness parts: ... and once, in a run that holds both" test "$(hp | grep -c 'one itself')" = 1
+hp_section 10-one 'one() { [ "$1" = yes ]; }' 'echo >>/tmp/hp/loads' 'check "one itself" one yes'
+rm -f "$HP/loads"
+check "harness parts: ... and once, in a run that holds both" test "$(hp | grep -c 'one itself') $(wc -l <"$HP/loads")" = "1 1"
 check "harness parts: each section's seconds are told" test "$(hp | grep -c '^harness-test: seconds [0-9.]* [1-3]0-[a-z]*$')" = 3
 hp_section 10-one 'one() { [ "$1" = yes ]; }' '[ -z "$HT_HELPERS" ] || return 0' 'touch /tmp/hp/ran' 'check "one itself" one yes'
 check "harness parts: ... no further than where its helpers end" eval 'hp 20- >/dev/null && [ ! -f "$HP/ran" ] && hp >/dev/null && [ -f "$HP/ran" ]'
@@ -47,6 +49,32 @@ hp_section 20-two '# needs: 1' 'check "two" true'
 hp_section 11-other 'check "other" true'
 check "harness parts guard: a need that two sections answer to fails" not hp 20- >/dev/null
 rm -f "$HP/harness/11-other.sh"
+hp_section 20-two 'check "two" true'
+
+# A section that ran is one whose every line was come to.
+hp_red_for() { ! hp "${@:2}" >"$HP/said" && grep -qF -- "FAIL $1" "$HP/said"; } # what it says, the run
+hp_section 30-three 'check "three alone" true' '<<<<<<< HEAD' 'check "more" true'
+check "harness parts guard: a section with a conflict's marker left in it fails" hp_red_for "30-three does not parse"
+hp_section 30-three 'check "three alone" true' 'if true; then' 'check "more" true'
+check "harness parts guard: ... or with an if never closed" hp_red_for "30-three does not parse"
+hp_section 30-three 'check "three alone" true' 'return 0' 'check "more" true'
+check "harness parts guard: a section that returns before its end fails" hp_red_for "30-three stopped before its last line"
+hp_section 30-three 'check "three alone" true' 'cat >/dev/null <<EOF' 'check "more" true'
+check "harness parts guard: ... or whose rest is a text never ended" hp_red_for "30-three stopped before its last line"
+hp_section 30-three 'check "three alone" true' 'exit 0' 'check "more" true'
+check "harness parts guard: a section that exits fails the run" hp_red_for "30-three ended the run before its end"
+hp_section 30-three 'three() { :; }'
+check "harness parts guard: a section that checks nothing fails" hp_red_for "30-three checked nothing"
+hp_section 30-three 'check "three alone" true'
+for f in 100-new 60_new new; do
+  hp_section "$f" 'check "new" false'
+  check "harness parts guard: a section named $f.sh, which no run would find, fails" hp_red_for "$f.sh is not named as a section is"
+  rm -f "$HP/harness/$f.sh"
+done
+check "harness parts: ... and with none of these all is well" eval 'hp >/dev/null'
+check "harness parts: a name no section has fails" hp_red_for "no section's name holds 'nosuch'" 10- nosuch
+check "harness parts: a part with nothing in it is refused" eval 'hp --part 4/4 >"$HP/said"; [ $? = 2 ] && grep -q "part 4/4 is empty" "$HP/said"'
+check "harness parts: outside its container nothing runs" eval 'LEM_HARNESS_TEST_CONTAINER= hp 10- >"$HP/said"; [ $? = 2 ] && ! grep -q "^ok" "$HP/said"'
 
 # The script that runs the parts, with a docker that says what each one said.
 mkdir -p "$HP/bin"
@@ -73,10 +101,23 @@ check "harness parts: the whole run is four parts, each its own container withou
 check "harness parts: a red part makes the run red" hp_red "== part 2 of 4" HP_RED=2/4
 check "harness parts: a section that did not run makes the run red" hp_red "ran in no part, or in two" HP_EDIT=/30-deps-images/d
 check "harness parts: a section that ran twice makes the run red" hp_red "ran in no part, or in two" HP_EDIT='s/30-deps-images/&\nharness-test: seconds 1.0 31-queue/'
+check "harness parts: ... and so does one loaded for its helpers alone" hp_red "ran in no part, or in two" HP_EDIT='s/ 30-deps-images$/& (its helpers)/'
 check "harness parts: a name nothing set makes the run red" \
   hp_red "a name none that it needs has set" HP_EDIT='1i /work/repo/scripts/test/harness/16-ci-reuse.sh: line 9: X: unbound variable'
 check "harness parts: over its budget the run is red" hp_red "over its budget of 1 s" HP_SLEEP=2 LEM_HARNESS_BUDGET=1
 check "harness parts: ... and with none it is not" hp_green HP_SLEEP=2 LEM_HARNESS_BUDGET=
+hp_named() { # the script with a section's name: that run's own end
+  fake_reset; echo 'Driver: docker' >"$FAKE/driver"; : >"$HP/runs"
+  env -u LEM_BUILDER GITHUB_ACTIONS=true HP_RED="$1" PATH="$HP/bin:$PATH" bash scripts/harness-test.sh 12- >/dev/null 2>&1
+}
+check "harness parts: a run of one section is one container, and ends as it does" eval 'hp_named x && [ "$(wc -l <"$HP/runs")" = 1 ] && ! hp_named 12-'
+hp_stopped() { # stopped half way, it takes its containers with it
+  local rc=0
+  fake_reset; echo 'Driver: docker' >"$FAKE/driver"; : >"$HP/runs"
+  env -u LEM_BUILDER GITHUB_ACTIONS=true HP_SLEEP=20 PATH="$HP/bin:$PATH" timeout -s TERM 4 bash scripts/harness-test.sh >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] && [ "$(wc -l <"$HP/runs")" = 4 ] && [ "$(grep -cE '^REMOVAL: rm -f lem-harness-test-[^ ]*-[1-4]$' "$FAKE/calls")" = 4 ]
+}
+check "harness parts: a run that is stopped removes its containers" hp_stopped
 # The budget is under the job's limit, and the merge queue has none.
 hp_budget() { # gate.yml
   local j b t
@@ -86,5 +127,5 @@ hp_budget() { # gate.yml
   [ -n "$b" ] && [ -n "$t" ] && [ $((b * 10)) -le $((t * 60 * 7)) ]
 }
 check "harness parts: the job's budget is under 70 % of its limit, on a pull request alone" hp_budget .github/workflows/gate.yml
-sed "s/'pull_request' && '300'/'pull_request' \&\& '500'/" .github/workflows/gate.yml >"$HP/gate.yml"
+sed "s/'pull_request' && '360'/'pull_request' \&\& '500'/" .github/workflows/gate.yml >"$HP/gate.yml"
 check "harness parts guard: a budget near the limit fails" eval '! cmp -s .github/workflows/gate.yml "$HP/gate.yml" && ! hp_budget "$HP/gate.yml"'

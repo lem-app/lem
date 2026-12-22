@@ -20,8 +20,8 @@ set -uo pipefail
 HARNESS="$(cd "$(dirname "$0")" && pwd)/harness"
 
 # Measured seconds of each section on CI's runner, to deal the parts by; one
-# not listed counts 5.
-SECONDS_OF="20-staging=95 29-suite-verdicts=60 16-ci-reuse=55 38-candidate-green=45 55-suite-results=28 56-rollup=25 54-host-limit=17 36-go-test-bounds=13 48-main-only=10 49-undone-work=8"
+# not listed counts 3.
+SECONDS_OF="20-staging=150 16-ci-reuse=120 29-suite-verdicts=104 38-candidate-green=78 55-suite-results=45 54-host-limit=40 56-rollup=29 36-go-test-bounds=18 48-main-only=15 30-deps-images=12 49-undone-work=8 28-retried-pass=5 47-check-pr-diff=5"
 
 # parts N: each section in exactly one, the longest first to the lightest part.
 parts() {
@@ -63,8 +63,17 @@ command_not_found_handle() {
 
 # load SECTION [quiet]: what it needs, then itself, once. A section is sourced
 # in here and sets names as it likes: this function's own are HT_*.
-HT_LOADED=" " HT_TIMES=""
+HT_LOADED=" " HT_TIMES="" HT_TMP="$(mktemp -d)"
+mkdir "$HT_TMP/harness"
 HT_CHECKS="$(declare -f ok bad check)"
+# An `exit` in a section would end the run as if all were well.
+trap '[ -n "${HT_DONE:-}" ] || { echo "FAIL $HT_NOW ended the run before its end" >&2; exit 1; }' EXIT
+
+# The files are found by their names: one named otherwise would run in no part,
+# with nobody told.
+for f in "$HARNESS"/*; do
+  [[ "${f##*/}" =~ ^([0-9][0-9]-.*|lib)\.sh$ ]] || bad "${f##*/} is not named as a section is (NN-name.sh), and runs nowhere"
+done
 load() {
   local HT_N HT_NEED HT_BEGAN
   HT_N="$(basename "$1" .sh)"
@@ -78,12 +87,21 @@ load() {
     fi
   done
   HT_LOADED+="$HT_N " HT_NOW="$HT_N" HT_BEGAN="$EPOCHREALTIME"
+  # A section that does not parse, or stops early, has not run its checks. So
+  # it is read with a line of this script's own behind its last one, which only
+  # a run to the end comes to; only what other sections load may stop before.
+  bash -n "$1" || { bad "$HT_N does not parse"; return; }
+  { cat "$1"; printf '\nHT_END=1\n'; } >"$HT_TMP/harness/$HT_N.sh"
   # A section may stop where its helpers end, by `[ -z "$HT_HELPERS" ] || return 0`.
-  HT_HELPERS="${2:-}"
+  HT_HELPERS="${2:-}" HT_END="" HT_ASKED=0
   if [ -n "$HT_HELPERS" ]; then ok() { :; }; bad() { :; }; check() { :; }; fi
   # shellcheck source=/dev/null
-  . "$1"
+  . "$HT_TMP/harness/$HT_N.sh"
   eval "$HT_CHECKS"
+  if [ -z "$HT_HELPERS" ]; then
+    [ -n "$HT_END" ] || bad "$HT_N stopped before its last line"
+    [ "$HT_ASKED" -gt 0 ] || bad "$HT_N checked nothing"
+  fi
   HT_TIMES+="$(awk -v a="$HT_BEGAN" -v b="$EPOCHREALTIME" 'BEGIN {printf "%.1f", b - a}') $HT_N${2:+ (its helpers)}"$'\n'
 }
 
@@ -93,10 +111,15 @@ for f in "$HARNESS"/[0-9][0-9]-*.sh; do
     case "$(basename "$f")" in *"$p"*) HT_WANTED+=("$f"); break ;; esac
   done
 done
+for p in "${patterns[@]}"; do
+  [[ "$(basename -a -- "${HT_WANTED[@]}" 2>/dev/null)" == *"$p"* ]] || bad "no section's name holds '$p'"
+done
 for HT_F in "${HT_WANTED[@]}"; do load "$HT_F"; done
 HT_NOW=end
 [ ! -s "$HT_MISSING" ] || bad "a helper is missing: name the section that has it in a \`# needs:\` line"
 
 sort -rn <<<"$HT_TIMES" | sed -n 's/^\([0-9.]*\) /harness-test: seconds \1 /p'
 echo "harness-test: $fails failed"
+HT_DONE=1
+rm -rf "$HT_TMP"
 [ "$fails" = 0 ]

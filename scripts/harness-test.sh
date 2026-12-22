@@ -82,7 +82,7 @@ echo "harness-test: $took s in $PARTS parts"
 # The job that runs this has a time limit; this is its warning. A slow runner
 # must not put a queue out, so only a pull request's run is given a budget.
 if [ -n "${LEM_HARNESS_BUDGET:-}" ] && [ "$took" -gt "$LEM_HARNESS_BUDGET" ]; then
-  echo "harness-test: over its budget of $LEM_HARNESS_BUDGET s: make the slowest sections above cheaper (one jq for a list, not one for each entry), or deal them better (SECONDS_OF in scripts/test/harness-test.sh)" >&2
+  echo "harness-test: over its budget of $LEM_HARNESS_BUDGET s. A runner can be slow: run the job again once. Red again, make the slowest section above cheaper; no part ends before it, however they are dealt" >&2
   rc=1
 fi
 exit "$rc"

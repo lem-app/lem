@@ -54,6 +54,8 @@ verdicts_ok() { # the workflows directory
     [ -n "$first" ] || first="$script"
     [ "$script" = "$first" ] || { echo "$f: its verdict step differs from ${SV_FILES%% *}'s" >&2; return 1; }
   done
+  # GitHub calls a job allowed to fail a success, to a verdict and a caller alike.
+  ! (cd "$d" && grep -nE '^[^#]*continue-on-error' $SV_FILES macos.yml dashboard.yml burn-in.yml gate.yml) >&2 || return 1
   # macos.yml needs none: one job besides reuse, no matrix, its name already stable.
   [ "$(sv_jobs "$d/macos.yml" | tr '\n' ' ')" = "reuse darwin " ] && ! grep -q '^    strategy:' "$d/macos.yml" ||
     { echo "macos.yml: more than its one job: give it a verdict" >&2; return 1; }
@@ -86,6 +88,8 @@ sv_all_if() { # the same condition on every verdict's step: they still agree wit
 check "suite verdicts guard: every verdict's step under one false condition fails" sv_all_if 'if: false'
 check "suite verdicts guard: every verdict's step allowed to fail fails" sv_all_if 'continue-on-error: true'
 check "suite verdicts guard: the verdict job dropped fails" svplant bundle.yml '/^  verdict:$/,$d'
+check "suite verdicts guard: a suite's job allowed to fail fails" svplant go.yml 's/^  go-harness:$/&\n    continue-on-error: true/'
+check "suite verdicts guard: ... or one of gate.yml's own" svplant gate.yml 's/^  dashboard:$/&\n    continue-on-error: true/'
 check "suite verdicts guard: a second job in macos.yml fails" svplant macos.yml '$a\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true'
 
 # gate.yml's step, as written, on needs as GitHub gives them. It is always()
@@ -110,7 +114,7 @@ sv_gate() { # the step's script, a jq edit of the needs, [event], [the needs]
   NEEDS="$(jq -c "$2" <<<"${4:-$SVG_NEEDS}")" EVENT="${3:-merge_group}" PATH=/usr/bin:/bin bash -eo pipefail "$1" >/dev/null 2>&1
 }
 sv_gate_suite() { # the step's script, call:file: red on every way this suite can end but green
-  local j="${2%%:*}" f="${2#*:}" r id first=1 n=0 ways each=(skipped failure cancelled timed_out)
+  local j="${2%%:*}" f="${2#*:}" r id first=1 n=0 ways each=(skipped failure cancelled timed_out "")
   # The call's own result stands beside its jobs', never replaced by them.
   for r in failure cancelled skipped; do
     ! sv_gate "$1" ".[\"$j\"].result = \"$r\"" || { echo "gate green with the call $j $r" >&2; return 1; }
@@ -118,11 +122,12 @@ sv_gate_suite() { # the step's script, call:file: red on every way this suite ca
   # Its first job each way it can end (reuse: skipped is its green), the
   # others one way in turn.
   for id in $(sv_jobs ".github/workflows/$f" | grep -vx verdict); do
-    if [ "$first" = 1 ]; then ways=(failure cancelled timed_out "" success); first=0; else ways=("${each[n++ % 4]}"); fi
-    [ "$id" != e2e-full ] || ways=(failure success)
+    if [ "$first" = 1 ]; then ways=(failure cancelled timed_out "" success); first=0; else ways=("${each[n++ % 5]}"); fi
+    [ "$id" != e2e-full ] || ways=(failure success "")
     for r in "${ways[@]}"; do
       ! sv_gate "$1" ".[\"$j\"].outputs.jobs |= sub(\"(?<a>^| )$id=[a-z]+\"; .a + \"$id=$r\")" || { echo "gate green with $id of $j '$r'" >&2; return 1; }
     done
+    ! sv_gate "$1" ".[\"$j\"].outputs.jobs |= (split(\" \") | map(select(startswith(\"$id=\") | not)) | join(\" \"))" || { echo "gate green with $j not telling of $id" >&2; return 1; }
   done
   # What a caller may be left with of a call that did not end well.
   for r in '{}' '{jobs: ""}' '{jobs: null}' '{jobs: "reuse=skipped"}'; do
@@ -150,8 +155,11 @@ svgmut() { # sed script, [a job that calls a suite]: caught by that suite's case
   [[ " $SVG_SUITES" =~ \ ($2:[a-z0-9-]+\.yml)\  ]] && ! sv_gate_suite /tmp/sv-gmut.sh "${BASH_REMATCH[1]}" 2>/dev/null
 }
 check "suite results: a gate that takes a job ended any way fails" svgmut 's/^      \*) no "\$j: \$r" ;;$/      *) ;;/' go-full
-check "suite results: a gate that takes a suite with no list of its jobs fails" svgmut 's/^  \[\[ " \$jobs " == .*/  :/' bundle
-check "suite results: a gate that takes a reuse job's word fails" svgmut 's/^      reuse=\* | e2e-full=\*) .*/      reuse=*) ;; e2e-full=*) no "$j: $r" ;;/; s/^  \[\[ " \$jobs " == \*" reuse=skipped "\* \&\& /  [[ /' installer
+check "suite results: a gate that takes a list that lacks a job fails" svgmut 's/^  \[ "\$(for r in \$jobs; .*/  :/' bundle
+check "suite results: a gate that knows one job fewer of a suite than it has fails" svgmut 's/ go-race-holder go-harness"/ go-harness"/'
+check "suite results: a gate that takes a job of no result fails" svgmut 's/^      \*=success) ;;$/      *=success | *=) ;;/' go-full
+check "suite results: a gate that takes a reuse job's word fails" svgmut 's/^      reuse=\* | e2e-full=\*) .*/      reuse=*) ;; e2e-full=*) no "$j: $r" ;;/' installer
+check "suite results: the gate is told the event as it is" grep -qxF '          EVENT: ${{ github.event_name }}' <(sed -n '/^  gate:$/,$p' .github/workflows/gate.yml)
 check "suite results: a gate that takes e2e's full size skipped by hand fails" svgmut 's/^case "\$EVENT" in .*/full_size=skipped/'
 check "suite results: a gate that leaves one suite's jobs out fails" svgmut 's/^for j in e2e runtime-full /for j in e2e /' runtime-full
 check "suite results: a gate that reads the jobs and not the call's own result fails" svgmut 's/^    true) \[ "\$got" = success \] || no .*/    true) ;;/' go-full
