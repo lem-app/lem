@@ -3,8 +3,8 @@
 # Copyright (c) 2025 Lem
 #
 # Burn-in: the runtime specs a change adds or edits, each test run many times
-# with no retry. The merge queue fails a group on any test that passed only on
-# its retry, so a flaky new test is caught here, on its own pull request.
+# with no retry. The merge queue only records a test that passed on its retry
+# and goes on, so a flaky new test is caught here, on its own pull request.
 #
 #   scripts/burn-in.sh --plan [<base> <head> | --files <file>]
 #       specs=, repeat=, jobs= and matrix= for $GITHUB_OUTPUT; no spec: exit 3.
