@@ -79,3 +79,25 @@ func TestAReaderKeptWaitingIsNotAProgramThatStopped(t *testing.T) {
 		t.Errorf("the subscriber behind has %d snapshots, its first at %d of %d bytes: output waited then", behind.snaps, behind.first, want)
 	}
 }
+
+// Output the reader has not come to yet, on a machine too busy to run it, is not a program that
+// stopped either; a terminal with nothing in it is.
+func TestOutputNotYetReadIsNotAProgramThatStopped(t *testing.T) {
+	out, program, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	defer program.Close()
+	now := time.Now()
+	tm := &term{pty: out, lastFeed: now.Add(-dryWait)}
+	if !tm.stopped(now) {
+		t.Error("silent for dryWait with nothing to read: not taken for stopped")
+	}
+	if _, err := program.WriteString("x"); err != nil {
+		t.Fatal(err)
+	}
+	if tm.stopped(now) {
+		t.Error("taken for stopped while its output waits")
+	}
+}
