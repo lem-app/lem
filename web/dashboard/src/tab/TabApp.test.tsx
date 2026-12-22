@@ -8,10 +8,11 @@ import { ARM_MS } from '@/lib/arming';
 import { PresenceStore } from '@/lib/presence-store';
 import { GUEST_APP_TEXT } from '@/runtime/connection';
 import { ProgramCopy } from '@/runtime/program-copy';
+import type { Stop } from '@/lock/keeper';
 import { LOOK_KEY, resetLookStore } from '@/runtime/term-look';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
 import type { ResourceConnection } from '@/runtime/connection';
-import { Interstitial, StopSharing, TabApp } from './TabApp';
+import { Interstitial, LOCK_TEXT, StopSharing, TabApp } from './TabApp';
 import { machineName, type Screen, type TabShell } from './shell';
 
 const HTML = '<img src=x onerror="window.pwned=1"><b>bold</b>';
@@ -115,6 +116,7 @@ describe('Stop sharing', () => {
 });
 
 type FakeSnap = {
+  lock?: Stop;
   status?: string;
   detail?: string;
   path?: 'direct' | 'relay' | null;
@@ -815,5 +817,33 @@ describe('the keys after More', () => {
     act(() => vi.advanceTimersByTime(10));
     field.remove();
     expect(giveKeys).not.toHaveBeenCalled();
+  });
+});
+
+describe('a machine that Lock kept this tab from', () => {
+  const down = (lock: Stop) => {
+    const conn = fakeConn({ status: 'failed', detail: "This machine's disk is full.", lock });
+    const shell = Object.assign(liveShell(me(), null, null, NO_SHARES, conn), {
+      open: vi.fn(async () => {}),
+    });
+    render(<TabApp shell={shell} workspace="https://app.lem.test/workspace" />);
+    return shell;
+  };
+
+  it('is said without a reason, for the reason is the control plane’s word; one button to the dashboard', () => {
+    for (const lock of ['unlock', 'clock', 'stuck', 'refused'] as const) {
+      const shell = down(lock);
+      const panel = screen.getByTestId('tab-down');
+      expect(panel.textContent).toBe(`${LOCK_TEXT.refused}Open again`);
+      expect(document.body.innerHTML).not.toContain('disk');
+      fireEvent.click(within(panel).getByRole('button', { name: 'Open again' }));
+      expect(shell.open).toHaveBeenCalledWith(null, null, { refused: true });
+      cleanup();
+    }
+  });
+
+  it('with another key: says so', () => {
+    down('identity');
+    expect(screen.getByTestId('tab-down').textContent).toBe(`${LOCK_TEXT.identity}Open again`);
   });
 });

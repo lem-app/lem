@@ -13,7 +13,9 @@ import {
   INTENT_PREFIX,
   isWebKit,
   landUrlOk,
+  markDelegated,
   markMoved,
+  markOpened,
   mayRestart,
   MOVED_PREFIX,
   MOVED_WATCH_MS,
@@ -22,6 +24,8 @@ import {
   resetTabOpen,
   restartAnswered,
   signInReturn,
+  signOutLine,
+  SIGN_OUT_LINE,
   startUrl,
   tabLabelFor,
   tabNav,
@@ -30,7 +34,9 @@ import {
   tabPathLabel,
   takeIntent,
   takeIntentKind,
+  takeIntentOnce,
   watchMoved,
+  withHandover,
   writeIntent,
 } from './own-tab';
 
@@ -39,6 +45,8 @@ const OTHER = 'tzyxwvutsrqponmlkjihg';
 const I = 'AAAAAAAAAAAAAAAAAAAAAA';
 const B = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA';
 const W = 'CCCCCCCCCCCCCCCCCCCCCA';
+const K = `B${'A'.repeat(86)}`;
+const N = 'EEEEEEEEEEEEEEEEEEEEEA';
 const CODE = 'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA';
 const CFG = { originSuffix: 'lemhost.test', originPort: '' };
 
@@ -110,6 +118,115 @@ describe('the /tab/ fragment', () => {
     const replaceState = vi.fn();
     expect(captureTabOpen({ pathname: '/i', hash: '#tok', search: '' }, { replaceState })).toBeNull();
     expect(replaceState).not.toHaveBeenCalled();
+  });
+});
+
+describe('the /tab/ fragment under Lock', () => {
+  it('takes the tab’s key and its n, both or neither, and only with the w of an open from here', () => {
+    expect(parseTabFragment(`#i=${I}&b=${B}&w=${W}&k=${K}&n=${N}`)).toEqual({
+      kind: 'open',
+      i: I,
+      b: B,
+      w: W,
+      lock: { k: K, n: N },
+    });
+    for (const h of [
+      `#i=${I}&b=${B}&k=${K}&n=${N}`,
+      `#i=${I}&b=${B}&w=${W}&k=${K}`,
+      `#i=${I}&b=${B}&w=${W}&n=${N}`,
+      `#i=${I}&b=${B}&w=${W}&k=${K}&n=${N}&k=${K}`,
+      `#i=${I}&b=${B}&w=${W}&k=${K}&n=${N}&l=1`,
+      `#i=${I}&b=${B}&w=${W}&k=C${K.slice(1)}&n=${N}`,
+      `#i=${I}&b=${B}&w=${W}&k=${K}A&n=${N}`,
+      `#i=${I}&b=${B}&w=${W}&k=${K}&n=${N}&${'x'.repeat(100)}`,
+    ])
+      expect(parseTabFragment(h).kind, h).toBe('bad');
+  });
+
+  it('takes the word that a machine refused the tab, from a tab with no w', () => {
+    expect(parseTabFragment(`#i=${I}&b=${B}&l=1`)).toEqual({
+      kind: 'open',
+      i: I,
+      b: B,
+      w: null,
+      refused: true,
+    });
+    for (const h of [`#i=${I}&b=${B}&l=2`, `#i=${I}&b=${B}&w=${W}&l=1`])
+      expect(parseTabFragment(h).kind, h).toBe('bad');
+  });
+
+  it('asks the tab for a key only beside a w, and names the open whose page it keeps', () => {
+    const start = `https://${LABEL}.lemhost.test/__lem/tab/start`;
+    expect(startUrl(LABEL, CFG, W, null, { r: null })).toBe(`${start}#w=${W}&k=1`);
+    expect(startUrl(LABEL, CFG, W, null, { r: I })).toBe(`${start}#w=${W}&k=1&r=${I}`);
+    expect(startUrl(LABEL, CFG, null, null, { r: I })).toBe(start);
+  });
+
+  it('answers in the land URL’s fragment, with the tab’s own n', () => {
+    expect(withHandover('https://x/land#i=1&c=2', new Uint8Array([1, 2, 3]), N)).toBe(
+      `https://x/land#i=1&c=2&d=AQID&n=${N}`,
+    );
+    expect(withHandover('https://x/land#i=1&c=2', 'off', N)).toBe(`https://x/land#i=1&c=2&o=off&n=${N}`);
+    expect(() => withHandover('https://x/land#i=1&c=2', 'off', 'x&d=1')).toThrow();
+  });
+});
+
+describe('one w, two pages', () => {
+  // Both pages read before either removes, as two processes with their own view of storage can.
+  function lagging(): Storage {
+    const seen = new Map<string, string>();
+    return {
+      getItem: (k: string) => seen.get(k) ?? localStorage.getItem(k),
+      setItem: (k: string, v: string) => seen.set(k, v),
+      removeItem: (k: string) => {
+        seen.delete(k);
+        localStorage.removeItem(k);
+      },
+    } as unknown as Storage;
+  }
+
+  it('take turns: the second finds none', async () => {
+    let turn: Promise<unknown> = Promise.resolve();
+    const names: string[] = [];
+    const locks = {
+      request: (name: string, fn: () => unknown) => {
+        names.push(name);
+        const mine = turn.then(fn);
+        turn = mine;
+        return mine;
+      },
+    } as unknown as LockManager;
+    const w = writeIntent(localStorage, LABEL, 'u_1', 5) ?? '';
+    const got = await Promise.all([
+      takeIntentOnce(locks, lagging(), w, LABEL, 'u_1', 6),
+      takeIntentOnce(locks, lagging(), w, LABEL, 'u_1', 6),
+    ]);
+    expect(got).toEqual(['open', 'none']);
+    expect(new Set(names).size).toBe(1);
+    expect(names).toHaveLength(2);
+  });
+});
+
+describe('what sign-out says of the tabs', () => {
+  const day = (s: number) =>
+    new Date(s * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+
+  it('is one line: with the last day a tab stays unlocked while that is ahead, else the one of their data', () => {
+    expect(signOutLine(localStorage, 1000)).toBeNull();
+    markOpened(localStorage);
+    expect(signOutLine(localStorage, 1000)).toBe(SIGN_OUT_LINE);
+    markDelegated(localStorage, 2_000_000);
+    markDelegated(localStorage, 1_000_000);
+    expect(signOutLine(localStorage, 1000)).toBe(
+      `Apps and terminals you opened in their own tab can stay unlocked in this browser until ${day(2_000_000)}.`,
+    );
+    expect(signOutLine(localStorage, 2_000_000_000)).toBe(SIGN_OUT_LINE);
+  });
+
+  it('outlives what sign-out removes', () => {
+    markDelegated(localStorage, 2_000_000);
+    forgetWorkspaces(localStorage);
+    expect(signOutLine(localStorage, 1000)).toContain('can stay unlocked');
   });
 });
 

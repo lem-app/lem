@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/card';
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';
-import { hasOpened, signInReturn, SIGN_OUT_LINE } from '@/lib/own-tab';
+import { signInReturn, signOutLine } from '@/lib/own-tab';
 import { forgetOnSignOut, INVITATION_PATH, isInvitationPath, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
 import type { Lock } from '@/lock/keeper';
@@ -101,7 +101,7 @@ export function SignedOut({
 }) {
   const [pending, setPending] = useState(hasPendingLogout(localStorage));
   const [left, setLeft] = useState(() => pendingClears(localStorage).length);
-  const [opened] = useState(() => hasOpened(localStorageOrNull()));
+  const [ownTabs] = useState(() => signOutLine(localStorageOrNull()));
   useEffect(() => {
     const loop = retryClears(setLeft);
     // Another tab may finish or add clears: added ones restart the loop if it had stopped.
@@ -163,9 +163,9 @@ export function SignedOut({
           </CardHeader>
           <CardContent className="flex flex-col gap-3 px-5 pb-7 pt-4 sm:px-7">
             <SignedOutNotices notice={notice} pending={pending} left={left} />
-            {opened && (
+            {ownTabs !== null && (
               <p className="text-sm text-muted-foreground" data-testid="own-tab-signout-line">
-                {SIGN_OUT_LINE}
+                {ownTabs}
               </p>
             )}
             <ProviderButtons
