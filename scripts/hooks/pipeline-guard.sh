@@ -41,9 +41,6 @@ GUARD_SCRIPTS=1
 RELEASE_TAG='^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'
 RC_TAG='^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})-rc\.[1-9][0-9]{0,8}$'
 
-# A path as given (relative to DIR), made absolute.
-abs() { local d="$CWD"; CWD="$2"; norm "$1"; CWD="$d"; }
-
 check_gh() { # SEGMENT WORDS... (after "gh")
   local seg="$1"
   shift
@@ -171,7 +168,7 @@ check_git() { # SEGMENT WORDS... (after "git")
   case "$sub" in
     push) check_push "$seg" "$dir" "$@" ;;
     merge)
-      [ "$dir" != "$CWD" ] || dir="${SUITE_DIR:+$(suite_abs .)}"
+      [ "$dir" != "$CWD" ] || dir="${LINE_DIR:+$(line_abs .)}"
       [[ " $* " != *" origin/main "* ]] || [ -z "$dir" ] || SUITE_MERGED+=("$dir") ;;
     stash)
       case "${1:-}" in
@@ -234,59 +231,10 @@ check_gate() { # SEGMENT WORDS... (after scripts/gate.sh)
 
 # The machine is shared with the person whose it is: a checkout older than the
 # limit on networks would start every one of its at once and could take the
-# machine's own connections down. SUITE_DIR follows a cd earlier on the line,
-# and is empty where that leads somewhere the line does not say; SUITE_OLD is
-# the one before it. SUITE_MERGED: where the line itself merges main first.
-SUITE_DIR=.
-SUITE_OLD=
-SUITE_DIRS=()
-SUITE_PUSHED=()
+# machine's own connections down. SUITE_MERGED: where the line itself merges
+# main first.
 SUITE_MERGED=()
-guard_scope() {
-  if [ "$1" = open ]; then SUITE_DIRS+=("$SUITE_OLD" "$SUITE_DIR")
-  elif [ ${#SUITE_DIRS[@]} -gt 0 ]; then SUITE_DIR="${SUITE_DIRS[-1]}" SUITE_OLD="${SUITE_DIRS[-2]}"; unset 'SUITE_DIRS[-1]' 'SUITE_DIRS[-1]'
-  fi
-}
-guard_chdir() { suite_cd "$1"; }
-# A path in REPLY with ~, the checkout's root as git tells it, and the
-# variables set on the line, or in this hook's environment, put in; fails for
-# one that holds more than that.
-suite_path() {
-  local re='^(.*)\$(\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(.*)$' top='$(git rev-parse --show-toplevel)' n v a i
-  REPLY="$1"
-  case "$REPLY" in "~" | "~/"*) REPLY="$HOME_DIR${REPLY#\~}" ;; esac
-  for ((i = 0; i < 9; i++)); do
-    [[ "$REPLY" =~ $re ]] || break
-    n="${BASH_REMATCH[3]}${BASH_REMATCH[4]}" v=""
-    case "$n" in
-      # The line's own: this hook's are of another place.
-      PWD) [ -z "$SUITE_DIR" ] || v="$(suite_abs .)" ;;
-      OLDPWD) v="$SUITE_OLD" ;;
-      [A-Z]*) v="${!n-}" ;;
-    esac
-    for a in "${GUARD_VARS[@]}"; do [[ "$a" != "$n="* ]] || v="${a#*=}"; done
-    [ -n "$v" ] || return 1
-    REPLY="${BASH_REMATCH[1]}$v${BASH_REMATCH[5]}"
-  done
-  if [[ "$REPLY" == "$top"* ]] && [ -n "$SUITE_DIR" ]; then
-    v="$(suite_abs .)"
-    while [ -n "$v" ] && [ ! -e "$v/.git" ]; do v="${v%/*}"; done
-    [ -n "$v" ] || return 1
-    REPLY="$v${REPLY#"$top"}"
-  fi
-  [[ "$REPLY" != *[\$\`]* ]]
-}
-suite_abs() { if [ "$SUITE_DIR" = . ]; then norm "$1"; else abs "$1" "$SUITE_DIR"; fi; }
-suite_cd() {
-  local from="$SUITE_DIR"
-  [ -z "$from" ] || from="$(suite_abs .)"
-  if [ "$1" = - ]; then SUITE_DIR="$SUITE_OLD"
-  elif ! suite_path "$1"; then SUITE_DIR=
-  elif [[ "$REPLY" == /* ]]; then SUITE_DIR="$(abs "$REPLY" /)"
-  elif [ -n "$SUITE_DIR" ]; then SUITE_DIR="$(suite_abs "$REPLY")"
-  fi
-  SUITE_OLD="$from"
-}
+
 check_suite() { # SEGMENT SCRIPT-AS-TYPED ARGS...
   local seg="$1" script="$2" root lib merged
   shift 2
@@ -295,13 +243,17 @@ check_suite() { # SEGMENT SCRIPT-AS-TYPED ARGS...
     "burn-in.sh --plan" | "burn-in.sh --code-changed" | "rt-box.sh -h" | "rt-box.sh --help") return 0 ;;
     "gate.sh "*) case " $* " in *" --dry-run "*) return 0 ;; esac ;;
   esac
-  suite_path "$script" || return 0
-  [[ "$REPLY" == /* ]] || [ -n "$SUITE_DIR" ] || return 0
-  root="$(suite_abs "$REPLY")"
+  line_path "$script" || return 0
+  [[ "$REPLY" == /* ]] || [ -n "$LINE_DIR" ] || return 0
+  root="$(line_abs "$REPLY")"
   root="${root%/scripts/*}"
   lib="$root/scripts/lib/build.sh"
   [ -f "$lib" ] || return 0
-  for merged in "${SUITE_MERGED[@]}"; do [[ "$merged/" != "$root/"* ]] || return 0; done
+  for merged in "${SUITE_MERGED[@]}"; do
+    # The checkout it is in, not one around that.
+    while [ -n "$merged" ] && [ ! -e "$merged/.git" ]; do merged="${merged%/*}"; done
+    [ "$merged" != "$root" ] || return 0
+  done
   ! grep -q '^lem_host_enter() {' "$lib" 2>/dev/null || return 0
   refuse "the scripts of $root are older than the limit on Docker networks that keeps this machine usable: merge main there first (git fetch origin && git merge origin/main), then run it again. A copy that cannot take main, such as a review of someone's branch: read what CI found (gh pr checks <number>), or run scripts/go-test.sh, which makes one network and is not refused" "$seg"
 }
@@ -312,13 +264,6 @@ guard_check() { # DEPTH SEGMENT PROGRAM ARGS...
   case "$prog" in
     gh) check_gh "$seg" "$@" ;;
     git) check_git "$seg" "$@" ;;
-    export | declare | readonly) GUARD_VARS+=("$@") ;;
-    cd | pushd)
-      [ "${1:-}" != -- ] || shift
-      [ "$prog" = cd ] || SUITE_PUSHED+=("$SUITE_DIR")
-      [ $# = 0 ] || [[ "$1" == -?* ]] || suite_cd "$1" ;;
-    popd)
-      if [ ${#SUITE_PUSHED[@]} -gt 0 ]; then SUITE_DIR="${SUITE_PUSHED[-1]}"; unset 'SUITE_PUSHED[-1]'; fi ;;
     gate.sh | runtime-e2e.sh | e2e.sh | rt-box.sh | burn-in.sh | bundle-test.sh | preview.sh | term-bench.sh)
       check_suite "$seg" "$GUARD_WORD" "$@" ;;
   esac

@@ -455,10 +455,15 @@ function PhoneEmptyName({ a, ...rest }: NameProps) {
   );
 }
 
-function TabLines({ tab, shown }: { tab: Tab; shown: boolean }) {
+function TabLines({ tab, shown, inert }: { tab: Tab; shown: boolean; inert: boolean }) {
   const { moved } = useOwnTab(tab);
   return (
-    <div className="contents" data-no-drag="">
+    <div
+      // Off inside only: a press must end here, or it lands on the header's drag handle behind.
+      className={cn('flex flex-col', inert && '[&>*]:pointer-events-none')}
+      data-no-drag=""
+      data-inert={inert ? 'true' : undefined}
+    >
       <SharedLine tab={tab} shown={shown} />
       <SafariLine machineId={tab.machineId} resource={tab.ref} moved={moved} />
     </div>
@@ -523,6 +528,7 @@ export function PaneHeader({
   onHeight,
   exitFocus,
   inert = false,
+  lineInert = false,
   paneStatus = null,
 }: {
   tab: Tab | null;
@@ -545,6 +551,7 @@ export function PaneHeader({
   onHeight: (h: number) => void;
   exitFocus: (() => void) | null;
   inert?: boolean;
+  lineInert?: boolean;
   paneStatus?: PaneStatus | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -699,7 +706,7 @@ export function PaneHeader({
           </span>
         )}
       </div>
-      {tab !== null && <TabLines tab={tab} shown={shown} />}
+      {tab !== null && <TabLines tab={tab} shown={shown} inert={lineInert} />}
       {tab !== null && <StatusMark tab={tab} />}
     </div>
   );

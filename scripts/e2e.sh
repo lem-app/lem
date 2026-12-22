@@ -19,8 +19,13 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args probe "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 set -a
 # shellcheck source=../deploy/pins.env
 . "$REPO_ROOT/deploy/pins.env"
@@ -164,11 +169,14 @@ start_reaper() { lem_reaper 'lem_teardown_project "$1"' "$E2E_PROJECT"; }
 cleanup() {
   local rc=$?
   set +e
-  trap '' INT TERM
+  trap '' INT TERM HUP
+  # What is left to do needs few: the next lane may start.
+  lem_cores_give
   say "collecting logs into $OUT"
   timeout 60 "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose.log" 2>&1
   timeout 60 "${COMPOSE[@]}" cp dns:/logs "$OUT/logs" >/dev/null 2>&1
   say "tearing down $E2E_PROJECT"
+  lem_clean_place
   lem_teardown_project "$E2E_PROJECT" || rc=1
   say "wall clock: $((SECONDS - started)) s"
   [ -n "${E2E_LANE:-}" ] || lem_checkout_footprint
@@ -367,6 +375,17 @@ check_images() {
   fi
 }
 
+# lanes_dealt LANES [PROBE-ARGS...]: the whole probe is two topologies. Its
+# tests invite as one owner, who in one topology would pass the limit on a
+# user's invitations for a day. A run of chosen tests stays one.
+lanes_dealt() {
+  local tok
+  for tok in $1; do
+    if [ "$tok" = probe ] && [ $# = 1 ] && [ "${E2E_FULL_ONLY:-}" != 1 ]; then tok="probe:1/2 probe:2/2"; fi
+    printf '%s ' "$tok"
+  done
+}
+
 run_lanes() {
   local l nets=() pids=() names=() net lan phases i rc=0
   [ "${LEM_RETRIED_PASS:-}" != report ] || say "a test that passes only on its retry is reported, not fatal (the merge queue, main)"
@@ -376,7 +395,7 @@ run_lanes() {
   [ -n "${LEM_WAITS:-}" ] || lem_waits "$OUT/waits"
   trap 'kill "${pids[@]}" ${LEM_WAITS_PID:-} 2>/dev/null; wait' INT TERM
   local tok shard name
-  for tok in $LANES; do
+  for tok in $(lanes_dealt "$LANES" "$@"); do
     l="${tok%%:*}" shard="" name="$tok"
     if [ "$tok" != "$l" ]; then
       shard="${tok#*:}"
@@ -432,8 +451,10 @@ run_lanes() {
     say "lane $name: $phases on $net.0/24 (machine c behind NAT on $lan.0/24)"
     E2E_LANE="$l" E2E_SHARD="$shard" E2E_PROJECT="$E2E_PROJECT-$name" E2E_NET="$net" E2E_LAN="$lan" E2E_OUT="$OUT/$name" \
       E2E_PHASES="$phases" E2E_PROJECTS="$projects" PW_ARGS="$pw" E2E_SKIP_BUILD=1 E2E_CONTROL_CONFIG="$cfg" E2E_PROBE_RUN="$run" E2E_SUFFIX="$suffix" \
-      bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$name.log" 2>&1 &
+      LEM_CORES_RUN="$LEM_RUN" bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$name.log" 2>&1 &
     pids+=("$!")
+    # Not counted, so one after the other.
+    [ "${LEM_CORES_OFF:-}" != 1 ] || wait "$!" || true
     names+=("$name")
   done
   for i in "${!pids[@]}"; do
@@ -447,6 +468,8 @@ run_lanes() {
 }
 
 if [ -z "${E2E_LANE:-}" ] && [ -z "${E2E_PHASES:-}" ] && [ -z "${E2E_PROJECTS:-}" ]; then
+  # So that it knows when they cannot be counted.
+  lem_cores_on || true
   run_lanes "$@"
   exit
 fi
@@ -459,9 +482,10 @@ elif [ -z "${E2E_IMAGES:-}" ]; then
 fi
 
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 start_reaper
 
+lem_cores_take lane
 say "starting the topology"
 check_images up
 "${COMPOSE[@]}" up --detach --quiet-pull

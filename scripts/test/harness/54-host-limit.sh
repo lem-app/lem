@@ -269,7 +269,7 @@ hl_told() {
   hl_run gate 'exec 2>&1 >"$HD/gate.out"; lem_waits "$HD/waits"; until [ -e "$HD/stop" ]; do /bin/sleep 0.05; done; kill "$LEM_WAITS_PID"'
   hl_until grep -qsE '^==> waiting for the network: .* \(2, for [0-9]+ s\): 230 network interfaces are up' "$HD/gate.out" || return 1
   hl_ifaces 40
-  hl_has w1 && hl_has w2 && hl_until grep -qx "==> nothing waits for the network now" "$HD/gate.out" && [ -z "$(ls -A "$HD/waits")" ] && : >"$HD/stop" && hl_has gate
+  hl_has w1 && hl_has w2 && hl_until grep -qx "==> nothing waits now" "$HD/gate.out" && [ -z "$(ls -A "$HD/waits")" ] && : >"$HD/stop" && hl_has gate
 }
 check "host limit: waits in logs of their own are told by the script that runs them, and their end" hl_told
 check "host limit: gate.sh and e2e.sh do so" test "$(grep -c '^lem_waits "\$LOGS/waits"$' scripts/gate.sh)$(grep -c '^  \[ -n "\${LEM_WAITS:-}" \] || lem_waits "\$OUT/waits"$' scripts/e2e.sh)" = 11
@@ -278,7 +278,7 @@ hl_vanishes() { # a note taken back as it is read does not end the telling
   hl_run gate 'set -euo pipefail; exec 2>&1 >"$HD/gate.out"; lem_waits "$HD/waits"; until [ -e "$HD/stop" ]; do /bin/sleep 0.05; done; kill "$LEM_WAITS_PID"'
   # It reads every few tries: this one's note, a directory, cannot be read.
   hl_until hl_turned gate 3 || return 1
-  rmdir "$HD/waits/$$"; echo "$EPOCHSECONDS|x|why" >"$HD/waits/$$"
+  rmdir "$HD/waits/$$"; echo "$EPOCHSECONDS|x|why|the network" >"$HD/waits/$$"
   hl_sees gate grep -qs '^==> waiting for the network: x (1, for ' "$HD/gate.out" && : >"$HD/stop" && hl_has gate
 }
 check "host limit: ... and a note taken back as it is read does not end that" hl_vanishes
@@ -323,7 +323,7 @@ hl_ends() { # ... and its own wait is no longer for it: no place is free for tha
 check "host limit: ... and still gives up after its longest wait, whatever there is to remove" hl_ends
 hl_downs() { # a whole teardown is one place
   hl_reset
-  hl_run a 'docker() { echo "$LEM_HOST_IN $1" >>"$HL_OUT.in"; }; xargs() { cat >/dev/null; }; lem_teardown_project p; echo "$LEM_HOST_IN" >>"$HL_OUT.in"'
+  hl_run a 'lem_ended() { echo "$LEM_HOST_IN $2" >>"$HL_OUT.in"; }; xargs() { cat >/dev/null; }; lem_teardown_project p; echo "$LEM_HOST_IN" >>"$HL_OUT.in"'
   hl_has a && [ "$(sort -u "$HD/a.in" | paste -sd' ')" = "0 1 compose 1 network 1 ps 1 volume" ]
 }
 check "host limit: a project is torn down in one place, given back" hl_downs
@@ -348,7 +348,7 @@ hl_plant "no longest wait" 's/^LEM_HOST_WAIT=1200$/LEM_HOST_WAIT=99999999/' hl_g
 hl_plant "someone else's directory written into" 's/ || \[ ! -O "\$d" \] || \[ ! -w "\$d" \]; then$/; then/' hl_owned
 hl_plant "going on uncounted without a word" 's/^        echo "lem: going on uncounted after .*$//' hl_never_down
 hl_plant "no ip taken for a quick one" 's/^  case "\$rc" in 126 | 127) .*$//' hl_noip
-hl_plant "a wait that sweeps nothing" 's/^      lem_sweep$//' hl_wakes
+hl_plant "a wait that sweeps nothing" 's/^      \[ "\$LEM_CLEANING" = 1 \] || lem_sweep$//' hl_wakes
 hl_plant "a sweep that waits for places" 's/^    \[ -n "\$left" \] \&\& lem_host_try "\$d" || exit 0$/    [ -n "$left" ] || exit 0/' hl_ends
 hl_plant "a place held for one that has ended" 's/^  while \[ -d "\$1" \] \&\& kill -0 "\$2"; do$/  while kill -0 "$2"; do/' hl_unheld
 hl_plant "a note that vanishes ending the telling" 's/ cat -- "\$f" 2>\/dev\/null || true$/ cat -- "$f" 2>\/dev\/null/' hl_vanishes
@@ -451,10 +451,10 @@ done
 # child, or a script without the library. One with no network is let be.
 hl_bypass() { # DIR: the scripts that hold one
   local f
-  for f in $(find "$1" -name '*.sh' -not -path '*/test/*' -not -path '*/hooks/*' -not -name build.sh); do
+  for f in $(find "$1" -name '*.sh' -not -path '*/test/*' -not -path '*/hooks/*' -not -path '*/lib/*'); do
     ! grep -E '(exec|command|env|nohup|setsid|xargs|timeout)( +[^ |;&]+)* +docker +(run|network create|compose [^|;&]*(up|run))( |$)' "$f" | grep -qv -- '--network none' || echo "$f"
   done
-  for f in $(grep -lE '(^|[^a-z`-])docker +(run|create|network create) +(-|")' $(find "$1" -name '*.sh' -not -path '*/test/*' -not -path '*/hooks/*' -not -name build.sh)); do
+  for f in $(grep -lE '(^|[^a-z`-])docker +(run|create|network create) +(-|")' $(find "$1" -name '*.sh' -not -path '*/test/*' -not -path '*/hooks/*' -not -path '*/lib/*')); do
     grep -q '^ *\. .*lib/build\.sh"$' "$f" || echo "$f"
   done
 }
@@ -519,6 +519,8 @@ hl_guard_refuses() { hl_guard "$@"; [ $? = 2 ] && grep -q "git fetch origin && g
 OLD="$HG/new/.worktrees/old"
 mkdir -p "$OLD/web/src"
 : >"$OLD/.git"; mkdir "$HG/new/.git"
+# A checkout inside the older one, as worktrees lie in the main one.
+mkdir -p "$OLD/.worktrees/x/web"; : >"$OLD/.worktrees/x/.git"
 for s in gate runtime-e2e e2e rt-box burn-in bundle-test preview term-bench; do
   check "guard: refused in an older checkout: $s.sh" hl_guard_refuses "$OLD" "scripts/$s.sh a"
   check "guard: allowed in one that has the limit, such as a release's: $s.sh" hl_guard "$HG/new" "scripts/$s.sh --full-local a"
@@ -565,6 +567,8 @@ $OLD|cd "\$(git rev-parse --show-toplevel)/web" && ../scripts/e2e.sh
 $HG/new|cd $OLD; cd $HG/new; cd - && scripts/e2e.sh
 $OLD|(cd $HG/new && git merge origin/main); scripts/e2e.sh
 $OLD|git merge origin/other && scripts/e2e.sh
+$OLD/.worktrees/x|git merge origin/main && ../../scripts/e2e.sh
+$OLD|(cd .worktrees/x/web && git merge origin/main); scripts/e2e.sh
 $HG/else|$OLD/scripts/rt-box.sh own-tab
 $HG/else|bash $OLD/scripts/rt-box.sh own-tab
 EOT
@@ -586,6 +590,7 @@ $OLD|W=$HG/new; cd "\$W" && scripts/e2e.sh
 $OLD|cd "\$SOMEWHERE" && scripts/e2e.sh
 $OLD|git merge origin/main
 $OLD|git fetch origin && git merge origin/main && scripts/rt-box.sh a
+$OLD/web|git merge origin/main && ../scripts/rt-box.sh a
 $OLD|env -C $HG/new scripts/e2e.sh
 $OLD|bash -n scripts/e2e.sh
 $HG/new|pushd $OLD; git status; popd; scripts/e2e.sh

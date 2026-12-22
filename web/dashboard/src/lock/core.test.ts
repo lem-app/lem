@@ -1047,6 +1047,29 @@ describe('a lock that was taken off at the machines', () => {
     expect(page.view.state).toBe('locked');
   });
 
+  it.each(['unreadable', 'unwritable', 'joining'] as const)(
+    'still is there for a browser that was only ever refused, by a machine that signs %s',
+    async (state) => {
+      const { cp, m, all } = await locked('mch_1');
+      const page = new Browser(cp).lock;
+      await page.look(all);
+      m.state = state;
+      m.chain = null;
+      await page.look(all);
+      expect(page.view.state).toBe('locked');
+    },
+  );
+
+  it('gives way to another lock of the same machine, which the next touch opens', async () => {
+    const { cp, m, all } = await locked('mch_1');
+    const page = new Browser(cp).lock;
+    await page.look(all);
+    const theirs = await makeLock({ now });
+    await m.lock(theirs.lockId, theirs.history);
+    expect(await page.look(all)).toBe('locked');
+    expect(await page.unlock(theirs.phone)).toBe('done');
+  });
+
   it('is not off by another key where this browser lost what it kept and has met the machine since', async () => {
     const { b, cp, all } = await locked();
     const page = b.page({ store: new MemoryLockStore() });

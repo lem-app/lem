@@ -10,6 +10,8 @@
 # containers each holds ($FAKE/gonet_containers, "name count"), and a network
 # create, refused as overlapping for the subnets in $FAKE/taken or with
 # $FAKE/create_error's words.
+printf '#!/bin/sh\necho 128\n' >"$BIN/nproc"
+chmod +x "$BIN/nproc"
 GT=/work/bin-gobounds
 mkdir -p "$GT"
 cat >"$GT/docker" <<'DOCKER'
@@ -240,3 +242,4 @@ rm -f "$FAKE/create_error"
 # than the screen package takes on slower cores.
 check "go-test limits: every go test it runs passes -timeout" \
   bash -c '! grep -nE "go test (-race )?-count=1" "$1" | grep -v -- "-timeout"' _ scripts/go-test.sh
+rm -f "$BIN/nproc"

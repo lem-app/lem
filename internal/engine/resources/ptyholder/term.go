@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -239,6 +240,8 @@ type term struct {
 	viewSnap    [2]time.Time
 	// When the screen last took output.
 	lastFeed time.Time
+	// The reader has output in hand that the screen has not all taken.
+	feeding atomic.Bool
 	// The size last asked for and not yet looked at, and whether a goroutine is at it.
 	sizeAsk *sizeAsk
 	sizing  bool
@@ -625,7 +628,9 @@ func (t *term) read() {
 	for {
 		n, err := t.pty.Read(buf)
 		if n > 0 {
+			t.feeding.Store(true)
 			t.feed(buf[:n])
+			t.feeding.Store(false)
 		}
 		if err != nil {
 			return
@@ -928,7 +933,28 @@ func (t *term) due(s *sub, now time.Time, lost bool) bool {
 		// A guest's share of the holder's time is far smaller than the owner's.
 		return !s.synced || now.Sub(s.lastSnap) >= max(lim.ResyncGap, guestResyncGap)
 	}
-	return !s.synced || now.Sub(s.lastSnap) >= lim.ResyncGap || now.Sub(t.lastFeed) >= dryWait
+	return !s.synced || now.Sub(s.lastSnap) >= lim.ResyncGap || t.stopped(now)
+}
+
+// stopped says, under mu, whether the program has written nothing for dryWait. A screen that
+// took nothing for that long may have been kept from it, by a snapshot being made or a busy
+// machine, while output waits in the reader's hand or in the terminal.
+func (t *term) stopped(now time.Time) bool {
+	return now.Sub(t.lastFeed) >= dryWait && !unread(t.pty) && !t.feeding.Load()
+}
+
+// unread says whether output waits in pty.
+func unread(pty *os.File) bool {
+	c, err := pty.SyscallConn()
+	if err != nil {
+		return false
+	}
+	fds := []unix.PollFd{{Events: unix.POLLIN}}
+	_ = c.Control(func(fd uintptr) {
+		fds[0].Fd = int32(fd)
+		_, _ = unix.Poll(fds, 0)
+	})
+	return fds[0].Revents&unix.POLLIN != 0
 }
 
 // mayCut says, under mu, whether a snapshot would be given s now. One that is on its way to
