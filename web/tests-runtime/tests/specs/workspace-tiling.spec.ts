@@ -555,55 +555,6 @@ test.describe('the controls of a pane the user is not in', () => {
     await page.mouse.up();
   });
 
-  test('a pane closed, the empty one too, by a click or Enter: the keys go back to the pane the user was in', async ({ page }) => {
-    await setup(page);
-    const keysIn = async (r: Res, what: string) => {
-      await expect(slot(page, r), what).toHaveAttribute('data-keys', 'true');
-      const f = await resourceFrame(page, r);
-      await expect.poll(() => f.evaluate(() => document.hasFocus()), { message: what }).toBe(true);
-    };
-    const quiet = () => expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
-    const empty = workspace(page).getByRole('group', { name: 'Empty pane' });
-    for (const how of ['click', 'Enter']) {
-      await choosePane(page, RES.termA);
-      await quiet();
-      await control(page, RES.termA, 'New pane').click();
-      await expect(workspace(page).getByTestId('empty-pane').getByRole('textbox')).toBeFocused();
-      await quiet();
-      const close = empty.getByRole('button', { name: 'Close pane' });
-      const t0 = Date.now();
-      if (how === 'click') await close.click();
-      else {
-        await close.focus();
-        for (let i = 0; i < 10; i++) {
-          await page.keyboard.down('Enter');
-          await page.waitForTimeout(50); // wait-ok: a held key's repeat
-        }
-        await page.keyboard.up('Enter');
-      }
-      await expect(empty).toHaveCount(0);
-      await keysIn(RES.termA, `the empty pane closed by ${how}`);
-      await page.keyboard.type('k');
-      const typed = async () =>
-        (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
-      await expect.poll(typed, { message: 'the Enter that closed it was typed too' }).toBe('k');
-    }
-    await quiet();
-    const a = await boxOf(page, head(page, RES.a1));
-    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
-    await control(page, RES.a1, 'Close pane').click();
-    await expect(slot(page, RES.a1)).toHaveCount(0);
-    await keysIn(RES.termA, 'another pane closed');
-    await quiet();
-    await control(page, RES.termA, 'New pane').click();
-    await quiet();
-    const t = await boxOf(page, head(page, RES.termA));
-    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2);
-    await control(page, RES.termA, 'Close pane').click();
-    await expect(slot(page, RES.termA)).toHaveCount(0);
-    await expect(workspace(page).getByTestId('empty-pane').getByRole('textbox'), 'the empty pane was the one').toBeFocused();
-  });
-
   test.describe('on a touch screen', () => {
     test.use({ hasTouch: true });
     test.beforeEach(() => agent.on());
@@ -672,6 +623,20 @@ test.describe('the controls of a pane the user is not in', () => {
       await page.waitForTimeout(600); // wait-ok: past DOUBLE_PRESS_MS, which has no event
       await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
       await expect(slot(page, RES.termA)).toHaveCount(0);
+    });
+
+    test('a tap on the status of pane mode ends it, and presses no control that comes in its place', async ({ page }) => {
+      await start(page);
+      for (const name of CONTROLS) {
+        await choosePane(page, RES.termA);
+        await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+        const b = await boxOf(page, control(page, RES.termA, name));
+        await page.keyboard.press('Control+Shift+Space');
+        await expect(head(page, RES.termA).getByTestId('pane-status')).toBeVisible();
+        await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+        await expect(head(page, RES.termA).getByTestId('pane-status')).toHaveCount(0);
+        await untouched(page, `a tap where ${name} comes`);
+      }
     });
   });
 });

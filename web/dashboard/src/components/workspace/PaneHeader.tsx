@@ -593,13 +593,12 @@ export function PaneHeader({
   const live = paneStatus === null;
   const bar = useRef<HTMLSpanElement>(null);
   const seen = on || over;
-  const unseen = useUnseenPress(seen, bar);
+  const ofUnseenPress = useUnseenPress(seen && live, bar);
   const controls = {
     className: cn('flex items-center gap-0.5', !seen && AT_REST),
     'data-no-drag': '',
     onClickCapture: (e: ReactMouseEvent) => {
-      // The keyboard's click has no press.
-      if (unseen.current && e.detail !== 0) e.stopPropagation();
+      if (ofUnseenPress(e)) e.stopPropagation();
     },
   };
   return (
