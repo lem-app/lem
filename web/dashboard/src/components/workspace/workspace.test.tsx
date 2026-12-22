@@ -422,3 +422,72 @@ describe("A guest's pane beside the user's own", () => {
     expect(own.getAttribute('aria-label')).not.toMatch(/someone else's/);
   });
 });
+
+describe("A line that comes under a pane's header", () => {
+  let resized: (() => void)[] = [];
+  beforeEach(() => {
+    resized = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly fn: () => void) {}
+        observe() {
+          resized.push(this.fn);
+        }
+        disconnect() {
+          resized = resized.filter((fn) => fn !== this.fn);
+        }
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      ...{ x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600 },
+      toJSON: () => ({}),
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.querySelector('[data-testid="shared-line"]') === null ? 24 : 57;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function pane() {
+    let shares: ReturnType<typeof share>[] = [];
+    const api = {
+      machines: async () => ({ machines: [ALPHA] }),
+      resources: async (id: string) => list(id, [SHELL]),
+      shares: async () => ({ shares }),
+    };
+    const sharing = new SharingStore(api as unknown as Api, { on: true });
+    await sharing.refresh('owned');
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', undefined);
+    renderSignedIn(<WorkspaceView visible />, { api, lem: { workspace: ws }, sharing });
+    await open(ws, SHELL);
+    const settling = () => screen.getByTestId('panes').getAttribute('data-settling') === 'true';
+    await waitFor(() => expect(settling()).toBe(false));
+    const accepted = async () => {
+      shares = [share({ machine_id: ALPHA.machine_id, resource: 'trm_1', state: 'active' })];
+      await act(() => sharing.refresh('owned'));
+      act(() => resized.forEach((fn) => fn()));
+      expect(settling()).toBe(true);
+    };
+    return { accepted, line: () => screen.getByTestId('shared-line') };
+  }
+
+  it("leaves the pane's open menu open", async () => {
+    const { accepted, line } = await pane();
+    fireEvent.click(screen.getByTestId('pane-name'));
+    await accepted();
+    expect(line()).toBeTruthy();
+    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Details' })).toBeTruthy();
+  });
+
+  it("leaves the header's own row to the pointer, and takes no press itself until the panes settle", async () => {
+    const { accepted, line } = await pane();
+    await accepted();
+    expect(screen.getByTestId('pane-head').getAttribute('data-inert')).toBeNull();
+    expect(line().closest('[data-inert]')).not.toBeNull();
+    await waitFor(() => expect(line().closest('[data-inert]')).toBeNull());
+  });
+});
