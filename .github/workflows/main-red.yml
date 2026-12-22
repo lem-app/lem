@@ -35,10 +35,10 @@ on:
     types: [completed]
     branches: [main]
 
-# One at a time, each reading main as it is then: a later one sees all an
-# earlier one would have.
+# A group keeps only its newest waiting run, and an alert sees only its own
+# issue: in one group a push's alert and the watch's would drop each other.
 concurrency:
-  group: main-red
+  group: main-red-${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && 'watch' || github.event.workflow_run.event }}
   cancel-in-progress: false
 
 permissions: {}

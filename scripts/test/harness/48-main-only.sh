@@ -194,6 +194,7 @@ mo_red_ok() { # workflows dir
   b="$(sed -n '/^    permissions:$/,/^    [a-z]/p' "$f" | grep '^      ' | sort | tr -d ' ' | tr '\n' ' ')"
   [ "$b" = "actions:read contents:read issues:write " ] || { echo "main-red.yml: permissions $b" >&2; return 1; }
   [ "$(sed -n '/^    if: >-$/,/^    runs-on:/p' "$f" | sed '1d;$d' | tr -s ' \n' ' ')" = "$MO_RED_IF" ] || { echo "main-red.yml: another run than a push on main or the watch there counts" >&2; return 1; }
+  grep -qxF "  group: main-red-\${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && 'watch' || github.event.workflow_run.event }}" "$f" && grep -qx '  cancel-in-progress: false' "$f" || { echo "main-red.yml: a push's alert and the watch's can drop each other" >&2; return 1; }
   # main's own script at main's commit, never the triggering run's head: its
   # commit reaches the script as data, in one environment line.
   ! grep -vxF '          RUN_SHA: ${{ github.event.workflow_run.head_sha }}' "$f" | grep -qE 'workflow_run\.head_(sha|commit)|pull_request_target|secrets\.' &&
@@ -211,6 +212,8 @@ check "main red guard: any event's run counted fails" mo_rplant "s/ \&\& github.
 check "main red guard: the watch on another branch counted fails" mo_rplant "s/^      github.event.workflow_run.head_branch == 'main' \&\& /      /"
 check "main red guard: the watch's pull request runs counted fails" mo_rplant "/^      \&\& (github.event.workflow_run.event == 'schedule'/d"
 check "main red guard: the flake watch left out fails" mo_rplant '/^      - Flake watch$/d'
+check "main red guard: one group for both issues, where one waiting alert drops the other, fails" mo_rplant 's/^  group: main-red-.*/  group: main-red/'
+check "main red guard: an alert cut short by the next fails" mo_rplant 's/^  cancel-in-progress: false$/  cancel-in-progress: true/'
 check "main red guard: an action by tag fails" mo_rplant 's/actions\/checkout@[0-9a-f]\{40\} # v7.0.1/actions\/checkout@v7 # v7/'
 rm -rf "$MO/wf" && cp -r .github/workflows "$MO/wf" && printf 'name: New push\non:\n  push:\n    branches: [main]\njobs: {}\n' >"$MO/wf/new.yml"
 check "main red guard: a new push workflow of main not listed fails" not mo_red_ok "$MO/wf"
@@ -259,7 +262,7 @@ mr_runs() { # SHA, runs as mr_world's: that commit's push runs
   done
   mrx "repos/lem-app/lem/actions/runs?head_sha=$sha&event=push&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "${rows[*]}")]}"
 }
-mr_issue() { mrx "repos/lem-app/lem/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" '[{"number":7,"title":"main is red"},{"number":8,"title":"main is red","pull_request":{}}]'; }
+mr_issue() { mrx "repos/lem-app/lem/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" '[{"number":8,"title":"main is red","pull_request":{}},{"number":7,"title":"main is red"}]'; }
 mr_job() { # run id, job id, name, conclusion, log
   local f="$MRF/$(mrp "repos/lem-app/lem/actions/runs/$1/jobs?filter=latest&per_page=100")"
   { [ -f "$f" ] && cat "$f" || echo '{"jobs":[]}'; } | jq -c --argjson id "$2" --arg n "$3" --arg c "$4" '.jobs += [{id: $id, name: $n, conclusion: $c}]' >"$f.x" && mv "$f.x" "$f"

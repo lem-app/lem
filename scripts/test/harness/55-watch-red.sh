@@ -59,7 +59,7 @@ w_world() { # runs: no issue open, one failed job
   echo '2026-12-20T00:00:01.000Z ##[error]Process completed with exit code 1.' >"$FR/w/log"
   w_runs "$@"
 }
-w_issue() { echo '[{"number":3,"title":"main is red"},{"number":9,"title":"The flake watch is red"},{"number":10,"title":"The flake watch is red","pull_request":{}}]' >"$FR/w/issues"; }
+w_issue() { echo '[{"number":3,"title":"main is red"},{"number":10,"title":"The flake watch is red","pull_request":{}},{"number":9,"title":"The flake watch is red"}]' >"$FR/w/issues"; }
 w_report() { printf '%s\n' "$2" >"$FR/w/$1-flake-watch-report.md"; } # run id, text
 w_run() { PATH="$FR/bin:$PATH" REPO=lem-app/lem RUN_SHA="$FH" WATCH="$1" bash scripts/ci-main-red.sh >"$FR/w/out" 2>&1; }
 w_wrote() { grep -qE -- "$1" "$FR/w/writes"; }
@@ -98,6 +98,9 @@ w_issue
 check "watch red: a cancelled watch changes nothing" w_none 700000000
 w_run 600000000
 check "watch red: ... and the red one before it still counts" w_wrote '^PATCH repos/lem-app/lem/issues/9 body=@'
+w_world "600000000|completed|failure" "700000000|completed|skipped"
+w_issue
+check "watch red: a watch that ended neither red nor green leaves the issue open" w_none 700000000
 for c in success failure; do
   w_world "600000000|completed|$c" "700000000|completed|success"
   w_issue
@@ -114,6 +117,10 @@ check "watch red: ... and writes nothing" test ! -s "$FR/w/writes"
 w_bad() { PATH="$FR/bin:$PATH" REPO=lem-app/lem WATCH='$(touch /tmp/watch-red/pwned)' bash scripts/ci-main-red.sh >/dev/null 2>&1; [ $? = 2 ] && [ ! -e "$FR/pwned" ]; }
 check "watch red: an id not of a run's form is refused, never run" w_bad
 
+w_world "600000000|completed|failure"
+w_report 600000000 "$(for i in $(seq 500000001 500000060); do echo "| test | $i |"; done)"
+w_run 600000000
+check "watch red: 60 runs named: 40 links" test "$(grep -c '^- https://github.com/lem-app/lem/actions/runs/' "$FR/w/body")" = 40
 w_world "600000000|completed|failure"
 w_long="$(head -c 280 /dev/zero | tr '\0' x)"
 w_report 600000000 "$(for i in $(seq 1 900); do echo "| test $i $w_long |"; done)"
@@ -141,6 +148,9 @@ check "retried-report: a first attempt's error, its run and the artifact with it
 check "retried-report: a record that has no error is still listed" grep -qxF '| b.spec.ts › b | webkit | 1 | 202 |' "$FR/md"
 fa_told() { fa_report --told "$FR/told.json" && ! grep -q 'Error: gone' "$FR/md"; }
 check "retried-report: told the night before: listed without its error" fa_told
+jq -n '[{test: "c.spec.ts › c", engine: "webkit", runs: 1, passed_on_retry: 1, failed: 0, failures: 1, first_error: "Error: new"}]' >"$FR/runs/202/retried-tests-e2e-smoke-1/retried.json"
+fa_news() { ! fa_report --told "$FR/told.json" && grep -qx 'Error: new' "$FR/md" && ! grep -q 'Error: gone' "$FR/md"; }
+check "retried-report: ... also beside one that is news" fa_news
 
 # Beside each record its first attempts, by the same rule.
 fa_ok() { # workflows directory
