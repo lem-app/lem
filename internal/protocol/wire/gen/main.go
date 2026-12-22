@@ -756,6 +756,13 @@ func bytesOf(label string, n int) []byte {
 	return out[:n]
 }
 
+var sealedName = b64(bytesOf("terminal name", protocol.SealedNameLen))
+
+func itemNamed(v int, names string) string {
+	return fmt.Sprintf(`{"type":"inventory.snapshot","v":%d,"id":"%s","state_id":"%s","seq":1,"resources":[{"ref":{"kind":"terminal","id":"%s"},%s,"created_at":1,"updated_at":1,"state":"running","attached":0}]}`,
+		v, msgID, id16("state"), termID, names)
+}
+
 func id16(label string) string { return b64(bytesOf(label, 16)) }
 func b32(label string) string  { return b64(bytesOf(label, 32)) }
 
@@ -1262,6 +1269,14 @@ func examples() map[string][]example {
 		Ref: wire.Ref{Kind: "app", ID: appID}, Label: "vite dev ☃", CreatedAt: now - 60000, UpdatedAt: now,
 		Upstream: &wire.Upstream{Kind: "loopback", Port: 5173, Family: "v4"}, Published: ptr(true), Reachability: "reachable",
 	}
+	named := func(it wire.InventoryItem, what string) wire.InventoryItem {
+		it.Label = wire.ConstantLabel(it.Ref.Kind)
+		if what != "" {
+			it.Name = b64(bytesOf(what, protocol.SealedNameLen))
+		}
+		return it
+	}
+	sealedTerm, sealedApp, unnamed := named(termItem, "terminal name"), named(appItem, "app name"), named(exited, "")
 	platform := wire.Platform{OS: "linux", EngineVersion: "0.1.0"}
 	return map[string][]example{
 		"control/auth.challenge": {ex("ok", wire.AuthChallenge{Envelope: env(), Challenge: b32("challenge")})},
@@ -1300,7 +1315,9 @@ func examples() map[string][]example {
 					Grants: []wire.ShareItem{{ID: shareID, Resource: termID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000},
 						{ID: appShare, Resource: appID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000, Held: wire.HeldListenerChanged}},
 					AttachedBy: []wire.Attachment{{Resource: termID, Sub: userID, Mode: "control"}, {Resource: appID, Sub: userID, Mode: wire.ModeUse},
-						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}}},
+						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}},
+			{id: "names-v12", version: wire.VersionNames, note: "each name sealed, beside a label that is a constant; an item without one is one the machine could not seal or fit",
+				v: wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 13, Resources: []wire.InventoryItem{sealedTerm, sealedApp, unnamed}}}},
 		"control/inventory.ack": {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
 		"control/operation.request": {exV(wire.VersionSealed, "ok", wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit}),
 			{id: "share-grant", note: "the CP's own share.grant, in the clear under act share.grant, at every version from 2", version: wire.VersionSharing,
@@ -1481,7 +1498,9 @@ func examples() map[string][]example {
 				LastSeen: ptr(int64(now - 86400000)), EngineVersion: "lem-dev"},
 		}})},
 		"http/resource.list.response": {ex("ok", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 8,
-			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}})},
+			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}}),
+			ex("names", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 13,
+				Resources: []wire.InventoryItem{sealedTerm, sealedApp, unnamed}, Unknown: []wire.Ref{}})},
 		"http/me.response": {
 			ex("ok", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Email: "ada@example.com", Name: "Ada Lovelace"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin}),
@@ -1755,6 +1774,11 @@ func handRejects(channel string) []Case {
 			rj("held-program", "inventory.snapshot", `{"type":"inventory.snapshot","v":4,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[{"id":"`+appShare+`","resource":"`+appID+`","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1,"held":"listener_changed","program":"python3"}]}`, "the program pin never leaves the engine"),
 			rj("proto-2", "hello", `{"type":"hello",`+e+`,"engine_version":"0.1.0","proto":[2],"machine_id":"`+machineID+`","state_id":"`+id16("state")+`","inventory_seq":0,"capabilities":[]}`, ""),
 			rj("item-mixed", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"terminal","id":"`+termID+`"},"label":"x","created_at":1,"updated_at":1,"state":"running","attached":0,"published":true}]}`, "a terminal item with an app member"),
+			rjV(wire.VersionLock, "item-name-at-v11", "inventory.snapshot", itemNamed(wire.VersionLock, `"label":"Terminal","name":"`+sealedName+`"`), "a member of version 12 in a version 11 message"),
+			rjV(wire.VersionNames, "item-name-clear", "inventory.snapshot", itemNamed(wire.VersionNames, `"label":"Terminal","name":"build"`), "a name is sealed, never in the clear"),
+			rjV(wire.VersionNames, "item-name-short", "inventory.snapshot", itemNamed(wire.VersionNames, `"label":"Terminal","name":"`+sealedName[:122]+`"`), "every sealed name is one size, which tells nothing of the name's"),
+			rjV(wire.VersionNames, "item-name-long", "inventory.snapshot", itemNamed(wire.VersionNames, `"label":"Terminal","name":"`+sealedName+`A"`), "every sealed name is one size"),
+			rjV(wire.VersionNames, "item-name-no-label", "inventory.snapshot", itemNamed(wire.VersionNames, `"name":"`+sealedName+`"`), "the constant label stays"),
 			rj("item-label-hash", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a#b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "labels have no #"),
 			rj("item-label-bidi", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a‮b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "no bidi controls"),
 			rj("label-lone-surrogate", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\ud800b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "lone surrogate escapes are refused"),
