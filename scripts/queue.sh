@@ -24,8 +24,10 @@
 # GitHub drops an entry within seconds as `invalid_merge_commit` when it cannot
 # make its merge; seen when the head holds commits of another pull request that
 # was queued or had just merged, and gone with nothing changed once GitHub had
-# worked out the pull request anew. That one is queued once more, after GitHub
-# calls it mergeable, with every check of a first time.
+# worked out the pull request anew. That one is queued once more, at the very
+# commit it was queued at, when GitHub calls it mergeable and with every check of
+# a first time. Of seven such second tries two were dropped the same way again,
+# so a second time is reported with what to do.
 
 set -euo pipefail
 
@@ -98,17 +100,22 @@ gate() {
   fi
 }
 
-# Sets head and id once the gate of the head is green; returns 1 otherwise.
+# Sets head and id once the gate of the head is green; returns 1 otherwise, and
+# 3 for "not yet" where the caller asks again itself (ONCE).
 wait_gate() {
   local pr state
   while :; do
     pr="$(api gh pr view "$n" --json state,headRefOid,id -q '.state + " " + .headRefOid + " " + .id')" || exit 1
     read -r state head id <<<"$pr"
     [ "$state" = OPEN ] || { echo "queue: #$n is $state" >&2; return 1; }
+    # What is queued again is what was queued: a commit pushed since may have
+    # been read by nobody.
+    [ "${sent[$n]:-$head}" = "$head" ] || { echo "queue: #$n was pushed to since it was queued at ${sent[$n]:0:8}: its head is ${head:0:8}. Queue it by hand if that is what should land" >&2; return 1; }
     gate
     case "$verdict" in
       pass) return 0 ;;
       pending)
+        [ -z "${ONCE:-}" ] || return 3
         [ -n "$wait" ] || { echo "queue: #$n: gate has not finished (--wait waits for it)" >&2; return 1; }
         time_left || { echo "queue: #$n: gate still not finished, giving up" >&2; return 1; }
         sleep "$POLL"
@@ -178,17 +185,18 @@ report_exit() { # N
   local run id jobs log tests plan where=unrelated t f j u k
   echo "queue: #$1 left the queue without merging; it is not queued again."
   [ -z "${REASON:-}" ] || echo "  GitHub's reason: $REASON"
+  [ "${REASON:-}" != invalid_merge_commit ] || [ -z "${NO_RUN:-}" ] || echo "  it could not make the merge commit. Those queued again some minutes later went in unchanged: do that by hand"
   run="$(api gh run list --workflow gate.yml --event merge_group --limit 100 --json databaseId,headBranch,url \
     -q "[.[] | select(.headBranch | startswith(\"gh-readonly-queue/main/pr-$1-\"))][0] | \"\\(.databaseId) \\(.url)\"" 2>/dev/null)" || run=""
   if [ -z "$run" ] || [ "$run" = "null null" ]; then
-    echo "  no queue run of it was found: it likely left for another reason (a new push, removed by hand, a conflict)"
+    echo "  no queue run of it was found$([ -n "${REASON:-}" ] || echo ": it likely left for another reason (a new push, removed by hand, a conflict)")"
     return
   fi
   id="${run%% *}"
   echo "  run: ${run#* }"
   jobs="$(api gh run view "$id" --json jobs -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name + "\t" + .url' 2>/dev/null)" || jobs=""
   if [ -z "$jobs" ]; then
-    echo "  no failed job: it likely left for another reason (a new push, removed by hand, a conflict)"
+    echo "  no failed job$([ -n "${REASON:-}" ] || echo ": it likely left for another reason (a new push, removed by hand, a conflict)")"
     return
   fi
   while IFS=$'\t' read -r j u; do [ -z "$j" ] || echo "  job: $j $u"; done <<<"$jobs"
@@ -232,7 +240,8 @@ left_why() { # N
   REASON="" NO_RUN=""
   out="$(api gh api graphql -F owner='{owner}' -F name='{repo}' -F n="$1" \
     -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){timelineItems(last:2,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on AddedToMergeQueueEvent{added:createdAt} ... on RemovedFromMergeQueueEvent{reason}}}}}}' \
-    -q '.data.repository.pullRequest.timelineItems.nodes | select(length == 2 and .[0].added != null and .[1].reason != null) | .[1].reason + " " + .[0].added' 2>/dev/null)" || return 0
+    -q '.data.repository.pullRequest.timelineItems.nodes | .[1].reason + " " + .[0].added' 2>/dev/null)" || return 0
+  # Also what an entry in another order, or none, comes to.
   [[ "$out" =~ ^([a-z_]+)\ ([0-9TZ:-]+)$ ]] || return 0
   REASON="${BASH_REMATCH[1]}" added="${BASH_REMATCH[2]}"
   out="$(api gh run list --workflow gate.yml --event merge_group --limit 100 --json headBranch,createdAt \
@@ -240,29 +249,45 @@ left_why() { # N
   [ "$out" != 0 ] || NO_RUN=1
 }
 
-# Reading it is what makes GitHub work it out.
-wait_mergeable() { # N
+# One look at a pull request to be queued once more: 0 queued, 3 not yet, 1 not
+# to be, the reason said. Run in a shell of its own, so that a read that fails
+# ends this pull request's second try and not the watch of the others.
+again() { # N
   local m
-  while :; do
-    m="$(api gh pr view "$1" --json mergeable -q .mergeable 2>/dev/null)" || m=UNKNOWN
-    case "$m" in
-      MERGEABLE) return 0 ;;
-      CONFLICTING) echo "queue: #$1 conflicts with main" >&2; return 1 ;;
-    esac
-    time_left || { echo "queue: #$1: GitHub still cannot say whether it merges, giving up" >&2; return 1; }
-    sleep "$POLL"
-  done
+  # Reading mergeable is what makes GitHub work it out.
+  m="$(api gh pr view "$1" --json mergeable -q .mergeable)" || return 1
+  case "$m" in
+    MERGEABLE) ONCE=1 enqueue "$1" ;;
+    CONFLICTING) echo "queue: #$1 conflicts with main" >&2; return 1 ;;
+    *) return 3 ;;
+  esac
 }
 
 # Until each is merged or has left the queue. A read that fails keeps
 # watching; one out of the queue is read once more before it is reported.
 watch() { # N...
-  local left=("$@") st n2 rest rc=0 again=" "
+  local left=("$@") st n2 rest rc=0 r
+  local -A second=() # by number: waiting to be queued again, or done
   while [ "${#left[@]}" -gt 0 ]; do
     rest=()
     for n2 in "${left[@]}"; do
       st="$(pr_state "$n2")"
-      if [[ "$st" == "OPEN none" || "$st" == CLOSED\ * ]]; then
+      if [ -z "$st" ]; then
+        rest+=("$n2")
+        continue
+      elif [ "${second[$n2]:-}" = waiting ]; then
+        # Merged, closed or queued by hand meanwhile: watched like any other.
+        if [ "$st" = "OPEN none" ]; then
+          r=0
+          (again "$n2") || r=$?
+          case "$r" in
+            0) second[$n2]="done" rest+=("$n2"); continue ;;
+            3) rest+=("$n2"); continue ;;
+          esac
+          st="$(pr_state "$n2")"
+        fi
+        second[$n2]="done"
+      elif [[ "$st" == "OPEN none" || "$st" == CLOSED\ * ]]; then
         sleep "$POLL"
         st="$(pr_state "$n2")"
       fi
@@ -270,10 +295,11 @@ watch() { # N...
         MERGED\ *) echo "queue: #$n2 merged" ;;
         "OPEN none" | CLOSED\ *)
           left_why "$n2"
-          if [ "$st" = "OPEN none" ] && [ "$REASON" = invalid_merge_commit ] && [ -n "$NO_RUN" ] && [[ "$again" != *" $n2 "* ]]; then
-            again+="$n2 "
-            echo "queue: #$n2 was taken out before any run: GitHub could not make its merge commit. Queueing it once more when GitHub calls it mergeable"
-            if wait_mergeable "$n2" && enqueue "$n2"; then rest+=("$n2"); continue; fi
+          if [ "$st" = "OPEN none" ] && [ "$REASON" = invalid_merge_commit ] && [ -n "$NO_RUN" ] && [ -z "${second[$n2]:-}" ]; then
+            second[$n2]=waiting
+            echo "queue: #$n2 was taken out before any run: GitHub could not make its merge commit. It is queued once more when GitHub calls it mergeable"
+            rest+=("$n2")
+            continue
           fi
           report_exit "$n2"; rc=1
           ;;
@@ -282,7 +308,15 @@ watch() { # N...
     done
     left=("${rest[@]+"${rest[@]}"}")
     [ "${#left[@]}" -gt 0 ] || break
-    time_left || { echo "queue: the wait is over, still in the queue and no longer watched: ${left[*]}" >&2; return 1; }
+    if ! time_left; then
+      rest=()
+      for n2 in "${left[@]}"; do
+        if [ "${second[$n2]:-}" = waiting ]; then echo "queue: #$n2: the wait is over and it is not queued again: GitHub does not call it mergeable yet, its gate is not green, or the queue holds the other kind" >&2
+        else rest+=("$n2"); fi
+      done
+      [ "${#rest[@]}" = 0 ] || echo "queue: the wait is over, still in the queue and no longer watched: ${rest[*]}" >&2
+      return 1
+    fi
     sleep "$POLL"
   done
   return "$rc"
@@ -294,10 +328,11 @@ enqueue() { # N
   local branch pos
   n="$1"
   while :; do
-    wait_gate || return 1
+    wait_gate || return "$?"
     [ -z "$with_ci" ] || break
     others_in_queue "$n" "${kind[$n]}"
     [ -n "$OTHERS" ] || break
+    [ -z "${ONCE:-}" ] || return 3
     if [ -n "$wait" ] && time_left; then
       # The gate is read again after the wait: a push meanwhile is a new head.
       sleep "$POLL"
@@ -321,13 +356,14 @@ enqueue() { # N
   pos="$(gh api graphql -f id="$id" -f oid="$head" -q .data.enqueuePullRequest.mergeQueueEntry.position \
     -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position}}}')" || return 1
   echo "queue: #$n queued at position $pos"
+  sent[$n]="$head"
 }
 
 flake_warning
 
 # The order: the kind the queue holds now first (none: no CI first), then the
 # other; within each, by rank, then as given.
-declare -A kind=() rank=()
+declare -A kind=() rank=() sent=()
 for n in "${nums[@]}"; do
   kind_of "$n"
   kind[$n]="$KIND" rank[$n]="$RANK"
