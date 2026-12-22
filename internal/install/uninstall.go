@@ -107,9 +107,6 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	if s.tmuxUnitPlaced() {
 		units = append(units, in.Layout.tmuxUnit())
 	}
-	if s.legacyPresent() {
-		units = append([]string{in.Layout.legacyEngineUnit()}, units...)
-	}
 	for _, u := range units {
 		if err := in.Systemd.DisableNow(ctx, u); err != nil {
 			if in.Layout.darwin() {
@@ -193,7 +190,6 @@ func (s *session) removeAll() (kept int, err error) {
 	}
 	for _, f := range []struct{ dir, name string }{
 		{l.UnitDir(), l.engineUnit()}, {l.UnitDir(), l.tmuxUnit()}, {l.ConfDir(), tmuxConf}, {l.ConfDir(), caFile},
-		{l.UnitDir(), l.legacyEngineUnit()},
 	} {
 		d, err := openDir(f.dir)
 		if err != nil {
@@ -249,8 +245,6 @@ func (s *session) removeAll() (kept int, err error) {
 	if st, ok, _ := s.lib.lstat(lockName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Size == 0 {
 		_ = s.lib.unlink(lockName)
 	}
-	s.removeLegacyMarker()
-	s.forgetLegacyOn()
 	s.forgetReconnect()
 	// The engine wrote it, so it has no recorded hash.
 	if st, ok, _ := s.lib.lstat(stoppedName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {

@@ -68,8 +68,8 @@ func TestProcsBound(t *testing.T) {
 
 func ptr(s string) *string { return &s }
 
-// The two commands that stay running are bounded, under either name of the engine's; a
-// command that does its work and exits is left as the runtime started it.
+// The two commands that stay running are bounded; a command that does its work and exits is left
+// as the runtime started it.
 func TestProcsBoundIsForTheCommandsThatStayRunning(t *testing.T) {
 	stateHome(t)
 	noProcsInEnv(t)
@@ -79,7 +79,6 @@ func TestProcsBoundIsForTheCommandsThatStayRunning(t *testing.T) {
 		bounded bool
 	}{
 		{[]string{"engine", "run"}, true},
-		{[]string{legacyCommand, "run"}, true},
 		{[]string{holderCommand, "a", "b"}, true},
 		{[]string{"status"}, false},
 		{[]string{"version"}, false},

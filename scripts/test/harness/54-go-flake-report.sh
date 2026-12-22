@@ -104,5 +104,5 @@ check "flake-watch.yml: a Go run that fails fails its job, its log and status ke
   eval '! grunstep "echo out; exit 3" && [ "$(cat "$GR/w/go/exit.txt")" = 3 ] && [ "$(cat "$GR/w/go/log.txt")" = out ]'
 check "flake-watch.yml: a Go run that passes says so" eval 'grunstep "echo out" && [ "$(cat "$GR/w/go/exit.txt")" = 0 ]'
 check "flake-watch.yml: a Go run killed midway leaves a log and no status" \
-  eval '! grunstep "echo out; kill -9 \$PPID" && [ ! -e "$GR/w/go/exit.txt" ] && [ -e "$GR/w/go/log.txt" ]'
+  eval '! grunstep "echo out; for i in {1..1000}; do [ ! -s \"\$DEST/log.txt\" ] || break; sleep 0.01; done; kill -9 \$PPID" && [ ! -e "$GR/w/go/exit.txt" ] && [ -e "$GR/w/go/log.txt" ]'
 rm -rf "$GR"

@@ -23,6 +23,9 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args passed "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
@@ -39,7 +42,7 @@ phases=(bootstrap lifecycle)
 # itself and uninstalls, so neither needs what the other left.
 declare -A PARTS=(
   [lifecycle]="lifecycle"
-  [upgrades]="legacy tmuxera rc prod"
+  [upgrades]="tmuxera rc prod"
 )
 SHIPPED=""
 case "${1:-}" in
@@ -63,8 +66,7 @@ for d in "${distros[@]}"; do
   [ -n "${BASES[$d]:-}" ] || { echo "installer-test: unknown distribution $d (debian12, ubuntu2204, alma9)" >&2; exit 2; }
 done
 
-avail="$(df -Pk / | awk 'NR == 2 {print int($4 / 1048576)}')"
-[ "${avail:-0}" -ge 10 ] || { echo "installer-test: only ${avail} GB free on /" >&2; exit 1; }
+lem_disk_room
 OUT="$(lem_fresh_out "${LEM_INSTALLER_OUT:-$REPO_ROOT/e2e/installer/out}" "$REPO_ROOT/e2e/installer/out")"
 
 # A published release is checked against Docker Hub itself, with no cache between.
@@ -72,12 +74,12 @@ OUT="$(lem_fresh_out "${LEM_INSTALLER_OUT:-$REPO_ROOT/e2e/installer/out}" "$REPO
 lem_builder
 containers=()
 cleanup() {
-  local c
-  for c in "${containers[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+  trap '' INT TERM HUP
+  lem_clean_alone "${containers[@]}"
   lem_checkout_footprint
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 LABELS=(--label "$LEM_LABEL=installer-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT")
 # --tty: systemd writes its boot messages to the console, so `docker logs`
@@ -222,7 +224,7 @@ g1() {
       echo "ok   guard ($phase): the full entry refuses where PID 1 is not systemd"
     fi
   fi
-  docker rm -f "$c" >/dev/null
+  lem_clean_alone "$c"
   c="lem-installer-test-$LEM_CHECKOUT_ID-$d0-g1m-$phase"
   "$bootf" "$c" "${IMAGE_IDS[$d0]}" --tmpfs /home || { g1fail "$phase" "the container did not start"; return 0; }
   if out="$(docker exec "$c" lem-installer-test-entry "${mode[@]}" 2>&1)" ||
@@ -231,7 +233,7 @@ g1() {
   else
     echo "ok   guard ($phase): with /home mounted from outside the entry refuses, and creates no user"
   fi
-  docker rm -f "$c" >/dev/null
+  lem_clean_alone "$c"
 }
 
 run_distro() { # a phase, or a part of the lifecycle phase

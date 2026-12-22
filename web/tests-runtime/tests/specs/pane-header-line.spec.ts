@@ -6,7 +6,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, U1, activate, open, signIn, workspace } from '../lib/rt.ts';
+import { D, RES, U1, activate, held, holdable, open, signIn, workspace } from '../lib/rt.ts';
 
 const json = (route: Route, status: number, body: unknown) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -79,6 +79,88 @@ test("a pointer press on a button in the line under a pane's header is its click
   await expect(line.getByTestId('held-owner')).toHaveCount(0);
   expect(await frame.evaluate((f) => document.activeElement === f), 'the press gave the frame the keys').toBe(false);
   await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-drag', /./);
+});
+
+test('a line that comes under a header takes no press until the settle ends: no button of it, no keys to the frame, no drag', async ({ page }) => {
+  await holdable(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const repins = await owner(page);
+  let accepted = false;
+  await page.route(`${D}/v1/shares`, (r) =>
+    r.request().method() === 'GET' && !accepted ? json(r, 200, { shares: [] }) : r.fallback(),
+  );
+  await signIn(page, 'u1', '/workspaces');
+  await open(page, RES.a1);
+  await activate(page, RES.a1);
+  const ws = workspace(page);
+  const panes = ws.getByTestId('panes');
+  const slot = ws.getByTestId(`slot-${RES.a1.id}`);
+  const line = ws.getByTestId('shared-line');
+  await expect(panes).not.toHaveAttribute('data-settling', 'true');
+  await expect(line).toHaveCount(0);
+  await ws.focus();
+  await expect(slot).not.toHaveAttribute('data-keys', 'true');
+
+  await held(page, async () => {
+    accepted = true;
+    // The page reads its shares again as it comes back into view.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(line).toBeVisible();
+    await expect(panes).toHaveAttribute('data-settling', 'true');
+    const box = await line.boundingBox();
+    const go = await line.getByRole('button', { name: 'Continue sharing' }).boundingBox();
+    if (box === null || go === null) throw new Error('the line has no box');
+    await page.mouse.click(go.x + go.width / 2, go.y + go.height / 2);
+    await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 60, box.y + box.height / 2 + 60, { steps: 4 });
+    await expect(panes, 'a press on the line started a drag of its pane').not.toHaveAttribute('data-dragging', /./);
+    await page.mouse.up();
+    await expect(panes).toHaveAttribute('data-settling', 'true');
+  });
+  await expect(panes).not.toHaveAttribute('data-settling', 'true');
+  await expect(slot, 'a press on the line gave the frame the keys').not.toHaveAttribute('data-keys', 'true');
+  expect(repins, 'a press within the settle continued the sharing').toEqual([]);
+
+  await line.getByRole('button', { name: 'Continue sharing' }).click();
+  await expect.poll(() => repins).toEqual([`/v1/shares/${HELD.id}/repin`]);
+});
+
+test("a person's menu open in the line takes a press while the line grows: Stop sharing stops it", async ({ page }) => {
+  await holdable(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await owner(page);
+  let changed = false;
+  await page.route(`${D}/v1/shares`, (r) =>
+    r.request().method() === 'GET' && !changed ? json(r, 200, { shares: [{ ...HELD, held: undefined }] }) : r.fallback(),
+  );
+  await page.route(`${D}/v1/machines/*/presence`, (r) =>
+    json(r, 200, { online: true, attached_by: [{ resource: RES.a1.id, user_id: HELD.grantee_id, name: HELD.grantee_name, mode: 'use' }] }),
+  );
+  const stopped: string[] = [];
+  await page.route(`${D}/v1/shares/*/revoke`, (r) => {
+    stopped.push(new URL(r.request().url()).pathname);
+    return r.fulfill({ status: 204 });
+  });
+  await signIn(page, 'u1', '/workspaces');
+  await open(page, RES.a1);
+  const panes = workspace(page).getByTestId('panes');
+  const line = workspace(page).getByTestId('shared-line');
+  await line.getByRole('button', { name: 'Bob Smith (using): actions' }).click();
+  const stop = page.getByRole('menuitem', { name: 'Stop sharing with Bob Smith' });
+  await expect(stop).toBeVisible();
+  await expect(panes).not.toHaveAttribute('data-settling', 'true');
+  await held(page, async () => {
+    changed = true;
+    // The page reads its shares again as it comes back into view.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(line.getByTestId('held-owner')).toBeVisible();
+    await expect(panes).toHaveAttribute('data-settling', 'true');
+    const box = await stop.boundingBox();
+    if (box === null) throw new Error('the menu has no box');
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(() => stopped, 'the press on the menu was lost').toEqual([`/v1/shares/${HELD.id}/revoke`]);
+  });
 });
 
 test('a pane header is one row on a phone: at 390 and 320 px every control is on the row and inside it, and the name keeps at least 40 px', async ({ page }) => {

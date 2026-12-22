@@ -78,7 +78,7 @@ COPY --from=go-build /out/lem-control /usr/local/bin/lem-control
 COPY internal/control/web /usr/share/lem-control/runtime
 COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
 COPY --from=dashboard /src/web/dashboard/dist-admin /usr/share/lem-control/admin
-COPY e2e/config/control.json e2e/config/control-ttl1m.json e2e/config/control-allowance.json e2e/config/control-samesite.json /etc/lem-control/
+COPY e2e/config/control.json e2e/config/control-ttl1m.json e2e/config/control-allowance.json e2e/config/control-samesite.json e2e/config/control-lock.json /etc/lem-control/
 RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/lem-control
 USER 10001:10001
 ENV LEM_CONFIG=/etc/lem-control/control.json SSL_CERT_FILE=/certs/ca.crt
@@ -112,7 +112,7 @@ RUN ln -s lem-e2e-userd /usr/local/bin/systemd-run
 COPY --from=go-build /out/testapp /usr/local/bin/testapp
 # What scripts/term-bench.sh runs in a terminal; no suite uses it.
 COPY --from=go-build /out/termload /usr/local/bin/termload
-COPY e2e/config/machine-engine.sh /usr/local/bin/machine-engine.sh
+COPY e2e/config/machine-engine.sh e2e/config/lock-cli.sh /usr/local/bin/
 USER lem
 WORKDIR /data
 ENV XDG_RUNTIME_DIR=/run/user/10001 XDG_CONFIG_HOME=/data/.config XDG_STATE_HOME=/data/.local/state \

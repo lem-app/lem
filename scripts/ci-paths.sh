@@ -132,7 +132,7 @@ MACOS='_darwin(_test)?\.go$|^(cmd/lem/|internal/engine/resources/|internal/engin
 MACOS_INSTALLER='^(install\.sh$|cmd/lem/|internal/install/|internal/release/|internal/units/|scripts/release/|e2e/macos/|e2e/installer/fixture/|docker/macos-test-release\.Dockerfile|go\.(mod|sum)$|LICENSE$)'
 
 ENGINE='^(go\.(mod|sum)$|cmd/lem/|internal/engine/|internal/units/|internal/protocol/|protocol/|install\.sh$|internal/install/|internal/release/)'
-BROWSER='^(internal/control/web/|internal/cp/serve/|web/dashboard/(package\.json|pnpm-lock\.yaml|[^/]+\.html|vite[^/]*\.config\.ts)$|web/dashboard/src/(main|App)\.tsx$|web/dashboard/src/(runtime|tab|session|components/(own-tab|workspace|shell|dialogs))/|web/dashboard/src/lib/(viewport|own-tab|root-lock|open-resource)\.ts$|web/dashboard/src/(index|theme)\.css$)'
+BROWSER='^(internal/control/web/|internal/cp/serve/|web/dashboard/(package\.json|pnpm-lock\.yaml|[^/]+\.html|vite[^/]*\.config\.ts)$|web/dashboard/src/(main|App)\.tsx$|web/dashboard/src/(runtime|tab|session|lock|components/(own-tab|workspace|shell|dialogs|lock))/|web/dashboard/src/components/pages/HomePage\.tsx$|web/dashboard/src/lib/(viewport|own-tab|root-lock|open-resource)\.ts$|web/dashboard/src/(index|theme)\.css$)'
 CP='^(internal/cp/|cmd/lem-control/|internal/control/web/|web/dashboard/src/(components/sharing|admin|tab)/|web/dashboard/admin\.html$|web/dashboard/vite\.admin\.config\.ts$)'
 CP_GO='^(internal/cp/|cmd/lem-control/)'
 

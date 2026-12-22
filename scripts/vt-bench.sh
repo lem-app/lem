@@ -18,17 +18,21 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args none "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
 IIDFILE="$(mktemp)"
 CONTAINER="lem-vt-bench-$$"
 cleanup() {
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  trap '' INT TERM HUP
+  lem_clean_alone "$CONTAINER"
   rm -f "$IIDFILE"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 lem_builder
 docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=vt" \

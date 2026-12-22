@@ -338,7 +338,7 @@ func (in *Installer) insideLem(ctx context.Context) bool {
 	if in.Layout.darwin() {
 		return in.insideLemDarwin(ctx)
 	}
-	return in.inUnits(unitTmux, unitEngine, legacyUnitEngine, unitHolder)
+	return in.inUnits(unitTmux, unitEngine, unitHolder)
 }
 
 // inUnits: this process's control group is one of the units'.

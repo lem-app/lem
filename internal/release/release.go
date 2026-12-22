@@ -53,17 +53,13 @@ func Verify(ks KeySet, manifest, sig []byte) (*Release, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch m.Grammar {
-	case ManifestGrammar:
-	case 2:
+	if m.Grammar < ManifestGrammar {
 		// Its version is named only when the trusted comment binds it, as a v2 release was signed: an
 		// updater that finds such a release older than its own installs nothing and fails nothing.
 		if tc == fmt.Sprintf("lem-release v2 %s", m.Version) {
 			return nil, &TmuxReleaseError{Manifest: m}
 		}
 		return nil, ErrManifestTmux
-	default:
-		return nil, ErrManifestOld
 	}
 	if tc != ManifestComment(m.Version) {
 		return nil, fmt.Errorf("%w (it says %q)", ErrTrustedComment, tc)
