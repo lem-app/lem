@@ -4,7 +4,9 @@
 package agent
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,6 +20,10 @@ func (w *attn) goLive(s *session) {
 	if err := s.goLive(); err != nil {
 		w.t.Fatal(err)
 	}
+}
+
+func liveAs(id, state string, since time.Time) Live {
+	return Live{Terminal: termA, PID: 7, ID: id, Cwd: "/w", State: state, Since: since}
 }
 
 func woken(c <-chan struct{}) bool {
@@ -48,16 +54,16 @@ func TestLiveSaysWhatASessionDoes(t *testing.T) {
 	w.state(s, "busy")
 	expect("its history on the way", false)
 	w.goLive(s)
-	expect("live", true, Live{termA, 7, "s1", "/w", Working, began})
+	expect("live", true, liveAs("s1", Working, began))
 	w.pass(time.Minute)
 	w.state(s, "busy")
-	expect("still at it", false, Live{termA, 7, "s1", "/w", Working, began})
+	expect("still at it", false, liveAs("s1", Working, began))
 	w.state(s, "waiting")
-	expect("it waits", true, Live{termA, 7, "s1", "/w", Blocked, began.Add(time.Minute)})
+	expect("it waits", true, liveAs("s1", Blocked, began.Add(time.Minute)))
 	if err := s.event(Event{Kind: "message", ID: "m", Role: "user", Text: new(string), Done: new(bool)}); err != nil {
 		t.Fatal(err)
 	}
-	expect("something said", false, Live{termA, 7, "s1", "/w", Blocked, began.Add(time.Minute)})
+	expect("something said", false, liveAs("s1", Blocked, began.Add(time.Minute)))
 
 	// The same conversation told anew is the same; another in its place is not.
 	w.pass(time.Minute)
@@ -65,11 +71,11 @@ func TestLiveSaysWhatASessionDoes(t *testing.T) {
 	w.state(again, "waiting")
 	w.goLive(again)
 	s.end()
-	expect("told anew", true, Live{termA, 7, "s1", "/w", Blocked, began.Add(time.Minute)})
+	expect("told anew", true, liveAs("s1", Blocked, began.Add(time.Minute)))
 	next := w.named(termA, "s2")
 	w.goLive(next)
 	again.end()
-	expect("another", true, Live{termA, 7, "s2", "/w", Idle, began.Add(2 * time.Minute)})
+	expect("another", true, liveAs("s2", Idle, began.Add(2*time.Minute)))
 	next.end()
 	expect("none", true)
 	stop()
@@ -97,5 +103,112 @@ func TestLiveHasAPanesSessionByItsTerminal(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, map[string]string{pane: "p", termA: "p"}) {
 		t.Fatal(got)
+	}
+}
+
+func titled(title string) string { return fmt.Sprintf(`{"t":"title","title":%q}`, title) }
+
+// A title is the session's begun last, as an event is: it goes to the list, "" takes it back, and
+// another conversation has none of it. Planted: words that must be nowhere else, neither sent to
+// a page that reads the session, then or later, nor in the log.
+func TestTitleIsForTheListAlone(t *testing.T) {
+	r := newRig(t, nil)
+	is := func(what, id, title string) {
+		t.Helper()
+		r.until(what, func() bool {
+			l := r.hub.Live()
+			return len(l) == 1 && l[0].ID == id && l[0].Title == title && l[0].Agent == "claude-code"
+		})
+	}
+	c := r.link(begin, titled("SECRET one"), live)
+	is("a title of its history", "s1", "SECRET one")
+	p := r.page(termA, "", 0)
+	p.until("ready")
+	c.say(titled("SECRET two"), msg("a", "after", true))
+	if m := p.next(); m["text"] != "after" {
+		t.Fatalf("the page was sent %v", m)
+	}
+	is("another title", "s1", "SECRET two")
+	if got := fmt.Sprint(r.whole()); strings.Contains(got, "SECRET") {
+		t.Fatalf("a page that comes later is sent %s", got)
+	}
+	c.say(titled(""))
+	is("taken back", "s1", "")
+	c.say(titled("SECRET three"))
+	is("and given again", "s1", "SECRET three")
+
+	other := strings.Replace(begin, "s1", "s2", 1)
+	c.say(other, titled("SECRET four"), msg("b", "x", true))
+	r.until("the next one's history", func() bool {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		all := r.hub.terms[termA].sessions
+		return len(all) == 2 && all[1].byID["b"] != nil
+	})
+	is("the one still shown", "s1", "SECRET three")
+	c.say(live)
+	is("the next one", "s2", "SECRET four")
+	c.say(begin, live)
+	is("one that sends none", "s1", "")
+
+	c.say(titled(strings.Repeat("SECRET", maxField)))
+	c.ended(t)
+	r.until("the end in the log", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return strings.Contains(r.log.String(), "ended: malformed event")
+	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if strings.Contains(r.log.String(), "SECRET") {
+		t.Fatalf("the log: %s", r.log.String())
+	}
+}
+
+// Planted: titles that are none, of any other shape or past their bound, and one on another line.
+func TestMalformedTitleEndsTheLink(t *testing.T) {
+	r := newRig(t, nil)
+	for name, line := range map[string]string{
+		"no title":          `{"t":"title"}`,
+		"null":              `{"t":"title","title":null}`,
+		"not a text":        `{"t":"title","title":{"a":"b"}}`,
+		"too long":          titled(strings.Repeat("a", maxField+1)),
+		"too long in bytes": titled(strings.Repeat("é", maxField/2+1)),
+		"not UTF-8":         "{\"t\":\"title\",\"title\":\"\xff\"}",
+		"for a session":     `{"t":"title","title":"x","session":{"agent":"pi","version":"","id":"s2","cwd":"/"}}`,
+		"of a conversation": `{"t":"title","title":"x","conv":7}`,
+		"with an event":     `{"t":"title","title":"x","event":{"kind":"state","status":"idle"}}`,
+		"on another line":   `{"t":"alive","title":"x"}`,
+		"on a begin":        strings.Replace(begin, `{"t":"begin"`, `{"t":"begin","title":"x"`, 1),
+		"in a session":      strings.Replace(begin, `"cwd"`, `"title":"x","cwd"`, 1),
+		"as an event":       event(`{"kind":"title","title":"x"}`),
+	} {
+		t.Run(name, func(t *testing.T) { r.link(begin, live, line).ended(t) })
+	}
+	r.link(titled("before any begin")).ended(t)
+	most := strings.Repeat("a", maxField)
+	r.link(begin, titled(most), live)
+	r.until("the longest there is", func() bool { l := r.hub.Live(); return len(l) == 1 && l[0].Title == most })
+}
+
+// Who watches the list is told of a title once it is another, and of none before the session is live.
+func TestTitleWakesTheList(t *testing.T) {
+	w := newAttn(t)
+	changed, stop := w.h.Watch()
+	defer stop()
+	s := w.named(termA, "s1")
+	s.called("one")
+	if woken(changed) {
+		t.Fatal("told of a session that is not live")
+	}
+	w.goLive(s)
+	woken(changed)
+	s.called("one")
+	if woken(changed) {
+		t.Fatal("told of the same title")
+	}
+	s.called("two")
+	if !woken(changed) {
+		t.Fatal("not told of another title")
 	}
 }
