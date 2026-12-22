@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HomePage } from '@/components/pages/HomePage';
 import { Sidebar } from '@/components/shell/Sidebar';
 import type { MachineSessions } from '@/runtime/sessions';
-import { aMachine, aSession, FakeSessions, listed } from '@/runtime/test-sessions';
-import type { MachineSummary } from '@/api/types';
+import { aMachine, aSession, aTerminal, FakeSessions, listed } from '@/runtime/test-sessions';
+import type { MachineSummary, TerminalItem } from '@/api/types';
 import { SidebarSessions } from './SessionList';
 import type { Lem } from '@/app-context';
 import { fakeWorkspace, list, OpenDialog, renderSignedIn } from '@/test-utils';
@@ -20,13 +20,13 @@ const STUDIO = aMachine('studio');
 const SIDE = <Sidebar route={{ name: 'home' }} workspaces={0} />;
 const SEARCH = <OpenDialog request={{ kind: 'search' }} />;
 
-function show(ui: ReactNode, machines: Machines | null) {
+function show(ui: ReactNode, machines: Machines | null, terminals: Record<string, TerminalItem[]> = {}) {
   const source = machines === null ? null : new FakeSessions(machines);
   const r = renderSignedIn(ui, {
     ...(source === null ? {} : { sessions: source }),
     api: {
       machines: async () => ({ machines: machines === null ? [ALPHA] : machines.map(([m]) => m) }),
-      resources: async (id: string) => list(id, []),
+      resources: async (id: string) => list(id, terminals[id] ?? []),
       relayUsage: () => Promise.reject(new Error('not asked')),
     },
   });
@@ -120,6 +120,42 @@ describe('Sessions on Home', () => {
   });
 });
 
+describe('Continue working on Home', () => {
+  const cards = () => screen.queryAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+
+  it('leaves out the terminals shown as sessions, and goes when they are all of them', async () => {
+    const { source } = show(<HomePage />, BOTH, {
+      [ALPHA.machine_id]: [ONE.terminal, THREE.terminal, aTerminal('build')],
+      // Named as a session's terminal on the other machine is: the same id, and not the same terminal.
+      [STUDIO.machine_id]: [TWO.terminal, aTerminal('one')],
+    });
+    await screen.findByRole('list', { name: 'Terminals' });
+    expect(cards()).toEqual(['build', 'one']);
+    act(() =>
+      source.set([
+        [ALPHA, listed(ONE, THREE, aSession(ALPHA, 'build'))],
+        [STUDIO, listed(TWO, aSession(STUDIO, 'one'))],
+      ]),
+    );
+    expect(cards()).toEqual([]);
+    expect(screen.queryByText('Continue working')).toBeNull();
+    act(() =>
+      source.set([
+        [ALPHA, listed()],
+        [STUDIO, listed()],
+      ]),
+    );
+    expect(screen.getByText('Continue working')).toBeTruthy();
+    expect(cards()).toHaveLength(3);
+  });
+
+  it('with no terminal at all, stays and offers one', async () => {
+    show(<HomePage />, [[ALPHA, listed()]]);
+    expect(await screen.findByText('No terminals yet.')).toBeTruthy();
+    expect(screen.getByText('Continue working')).toBeTruthy();
+  });
+});
+
 describe('a machine that has no list', () => {
   const notes = () => screen.findByRole('list', { name: 'Not listed' });
 
@@ -150,6 +186,7 @@ describe('a machine that has no list', () => {
     [{ state: 'offline' }, 'alpha is offline.'],
     [{ state: 'old', needs: 'v0.3.0' }, 'alpha needs Lem Engine v0.3.0 or newer to list sessions.'],
     [{ state: 'unavailable', why: 'refused' }, 'alpha does not list sessions.'],
+    [{ state: 'unavailable', why: 'limit' }, 'Too many machines at once to list alpha.'],
   ] as [MachineSessions, string][])('%o is never "no sessions"', async (is, text) => {
     show(<HomePage />, [[ALPHA, is]]);
     expect(await screen.findByText(text)).toBeTruthy();

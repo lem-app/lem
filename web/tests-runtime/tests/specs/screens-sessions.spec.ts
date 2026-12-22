@@ -35,9 +35,11 @@ interface World {
   more?: { alias: string; engine?: string }[];
   none?: boolean;
   on?: boolean;
+  // How many terminals each machine has besides its first.
+  extras?: number;
 }
 
-async function world(page: Page, { versions = {}, offline = [], more = [], none = false, on = true }: World = {}): Promise<void> {
+async function world(page: Page, { versions = {}, offline = [], more = [], none = false, on = true, extras = 16 }: World = {}): Promise<void> {
   await page.route(`${D}/v1/machines`, async (r) => {
     const res = await r.fetch();
     const { machines, ...rest } = (await res.json()) as { machines: { machine_id: string; alias: string; online: boolean }[] };
@@ -60,7 +62,7 @@ async function world(page: Page, { versions = {}, offline = [], more = [], none 
   await page.route(`${D}/v1/machines/*/resources`, async (r) => {
     const id = new URL(r.request().url()).pathname.split('/')[3] ?? '';
     const term = (tid: string) => ({ ref: { kind: 'terminal', id: tid }, label: 'shell', created_at: 1, updated_at: 1, state: 'running', attached: 0 });
-    const resources = Array.from({ length: 16 }, (_, i) => term(extra(i + 1)));
+    const resources = Array.from({ length: extras }, (_, i) => term(extra(i + 1)));
     if (id !== RES.termA.machine && id !== RES.termB.machine)
       return r.fulfill({ json: { machine_id: id, state_id: 'AAAAAAAAAAAAAAAAAAAAAA', seq: 1, resources: [], unknown: [] } });
     const res = await r.fetch();
@@ -104,6 +106,20 @@ test('several machines, and search', async ({ page }) => {
     await page.screenshot({ path: `${OUT}/sessions-search-${width}.png` });
     await page.keyboard.press('Escape');
   }
+});
+
+test('terminals beside the sessions, and none but theirs', async ({ page }) => {
+  await hostSessions(RES.termA, ALPHA.slice(0, 1));
+  await hostSessions(RES.termB, []);
+  await world(page, { extras: 0 });
+  await expect(list(page).getByRole('button')).toHaveCount(1);
+  await expect(page.getByRole('list', { name: 'Terminals' }).getByRole('listitem')).toHaveCount(1);
+  await expect(section(page)).not.toContainText('Connecting');
+  await shoot(page, 'home-mixed');
+  await hostSessions(RES.termB, BETA.slice(0, 1));
+  await expect(list(page).getByRole('button')).toHaveCount(2);
+  await expect(page.getByText('Continue working')).toHaveCount(0);
+  await shoot(page, 'home-emptied');
 });
 
 test('one session', async ({ page }) => {
