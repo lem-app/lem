@@ -270,7 +270,7 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
       await expect(said).toBeVisible();
       await expect(said).toContainText('Shared with you');
       await expect(said.getByTestId('tab-shared-owner')).toContainText('by Alexandria Montgomery');
-      await expect(said.getByTestId('tab-shared-machine')).toHaveText('alpha');
+      await expect(said.getByTestId('tab-shared-machine')).toHaveText(`${OWNER_LONG}'s machine`);
       await expect(said.getByTestId('tab-shared-role')).toHaveText(word);
       const sb = await said.boundingBox();
       expect(sb !== null && sb.x >= 0 && sb.x + sb.width <= width + 0.5, `the whose mark's panel leaves the screen at ${width} px`).toBe(true);
@@ -281,7 +281,7 @@ for (const role of ['terminal.typist', 'terminal.viewer'] as const) {
       const panel = p.getByTestId('tab-more-panel');
       await expect(panel.getByTestId('tab-more-account')).toHaveText('Bartholomew Fitzgerald-Wolcott');
       await expect(panel.getByTestId('tab-more-owner')).toContainText('by Alexandria Montgomery');
-      await expect(panel.getByTestId('tab-more-machine')).toHaveText(`alpha · ${word}`);
+      await expect(panel.getByTestId('tab-more-machine')).toHaveText(`${OWNER_LONG}'s machine · ${word}`);
       await expect(panel.getByTestId('tab-presence-line')).toContainText('Alexandria');
       await expect(panel.getByRole('switch'), "a guest's More offers program copy").toHaveCount(0);
       const box = await panel.boundingBox();
@@ -322,7 +322,7 @@ test("a guest's tab says whose it is, and program copy is off", async ({ page, c
   await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 30_000 });
   await expect(p.getByTestId('tab-shared-mark'), "a guest's tab is not marked shared").toHaveAccessibleName('Shared with you · Can type · by Ada');
   await expect(p.getByTestId('tab-resource')).toHaveText('shell');
-  await expect(p.getByTestId('tab-machine')).toHaveText('alpha');
+  await expect(p.getByTestId('tab-machine')).toHaveText("Ada's machine");
   await expect(p.getByTestId('tab-account')).toHaveText('Bob');
   await expect(p.getByTestId('tab-program-copy'), "a guest's tab offers program copy").toHaveCount(0);
   await expect.poll(() => toFrame.find((m) => m.data.t === 'init')?.data !== undefined).toBe(true);
