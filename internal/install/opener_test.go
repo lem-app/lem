@@ -4,6 +4,7 @@
 package install_test
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,8 +45,8 @@ func TestPlaceOpenerNamesTheEngineThatRuns(t *testing.T) {
 	if got := link(t, m.L.Opener()); got != "0.1.0/lem" {
 		t.Fatalf("lem-open names %q", got)
 	}
-	if got, want := link(t, xdgOpen(m)), map[bool]string{false: m.L.Opener()}[m.L.OS == "darwin"]; got != want {
-		t.Fatalf("xdg-open names %q, not %q", got, want)
+	if got := link(t, xdgOpen(m)); got != m.L.Opener() {
+		t.Fatalf("xdg-open names %q", got)
 	}
 	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.2.0")), CP: cp}); err != nil {
 		t.Fatal(err)
@@ -68,6 +69,38 @@ func TestPlaceOpenerNamesTheEngineThatRuns(t *testing.T) {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			t.Errorf("left after uninstalling: %s, %v", p, err)
 		}
+	}
+}
+
+// On a Mac there is no xdg-open to stand in for, and "open", which opens files and apps too, stays
+// the machine's: lem-open alone is placed. What the engine left goes with the library.
+func TestMacPlaceOpener(t *testing.T) {
+	m, in := macMachine(t)
+	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.1.0"), CP: cp}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	place(t, m, "current")
+	if got := link(t, m.L.Opener()); got != "0.1.0/lem" {
+		t.Fatalf("lem-open names %q", got)
+	}
+	names, err := os.ReadDir(m.L.BinDir())
+	if err != nil || len(names) != 1 || names[0].Name() != "lem" {
+		t.Fatalf("in %s: %v, %v", m.L.BinDir(), names, err)
+	}
+	if err := os.MkdirAll(m.L.RunDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", m.L.OpenSock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln.Close()
+	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if _, err := os.Lstat(m.L.Lib()); !os.IsNotExist(err) {
+		t.Errorf("the library is left: %v\n%s", err, m.Lines())
 	}
 }
 
@@ -115,12 +148,9 @@ func symlink(t *testing.T, target, p string) {
 }
 
 // A machine that has an xdg-open keeps it, and one that comes to have it loses Lem's.
-func TestPlaceOpenerGivesWayToTheMachines(t *testing.T) {
+func TestPlaceOpenerGivesWayToTheSystem(t *testing.T) {
 	skipWithXDGOpen(t)
 	m := installed(t, "0.1.0")
-	if m.L.OS == "darwin" {
-		t.Skip("xdg-open is Linux's")
-	}
 	dir := t.TempDir()
 	real := filepath.Join(dir, "xdg-open")
 	program(t, real)

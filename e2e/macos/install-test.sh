@@ -251,6 +251,8 @@ if [ "$runtime" = yes ]; then
     [ "$(ps -o user= -p "$1" | tr -d " ")" = "$(id -un)" ]' _ "$hpid" "$(epid)"
   check "run/holder is a real directory, the runner's, mode 0700; the job's description in it lints" bash -c '
     [ -d "$1" ] && [ ! -L "$1" ] && test "$(stat -f "%Lp %Su" "$1")" = "700 $(id -un)" && plutil -lint "$1/gg.lem.holder.plist" >/dev/null' _ "$HDIR"
+  check "the engine placed lem-open, and no xdg-open" bash -c '[ "$(readlink "$1/lem-open")" = 0.1.0/lem ] && [ ! -L "$2/.local/bin/xdg-open" ]' _ "$LIB" "$HOME"
+  check "a program outside every terminal has no opener, and is told nothing else" bash -c 'out="$("$1/lem-open" https://a.example/ 2>&1)"; [ $? = 127 ] && [ -z "$out" ]' _ "$LIB"
   check "nothing of it in ~/Library/LaunchAgents: no login starts a holder" test ! -e "$LA/gg.lem.holder.plist"
   check "it answers its user" "$LEM_FIXTURE" holder-probe "$HDIR/holder.sock" answered
   # Root passes the directory's mode, so only the check of the peer stops it.
