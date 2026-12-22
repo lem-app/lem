@@ -690,6 +690,7 @@ export function PaneHeader({
         ) : (
           <span
             className="group/bar ml-auto flex shrink-0 items-center gap-0.5"
+            data-testid="pane-controls"
             // A tap where they are at rest makes this pane the one, which shows them before the tap's
             // click comes: it is not for the control then under it.
             onPointerDown={(e) => {
