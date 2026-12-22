@@ -10,42 +10,68 @@
 PB="$(mktemp -d /tmp/ht-pb.XXXXXX)"
 PB_SHA=1234567890123456789012345678901234567890
 PB_TAG="ghcr.io/lem-app/lem-control:main-$PB_SHA"
-PB_ID=https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main
+PB_SIGNER="https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main https://token.actions.githubusercontent.com lem-app/lem refs/heads/main $PB_SHA push"
 mkdir -p "$PB/bin" "$PB/w/deploy/bin" "$PB/w/scripts"
 cp -r scripts/lib "$PB/w/scripts/"
 printf '#!/bin/sh\necho build >>"$PB/calls"\n' >"$PB/w/deploy/bin/lem-build-image"
+# What does not work is a line each of $PB/faults.
 cat >"$PB/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+fault() { grep -qx "$1" "$PB/faults"; }
+no() { echo "ERROR: $1" >&2; exit 1; }
 case "$1 ${2:-}" in
   "buildx imagetools")
-    [ ! -e "$PB/down" ] || { echo "ERROR: 503 Service Unavailable" >&2; exit 1; }
-    d="$(cat "$PB/tag" 2>/dev/null)" || { echo "ERROR: $4: not found" >&2; exit 1; }
-    echo "{\"digest\":\"$d\"}" ;;
+    ! fault down || no "503 Service Unavailable"
+    case "$4" in
+      # A signature is kept under the image's digest, as a tag.
+      *:sha256-*.sig) fault old-style || no "$4: not found" ;;
+      *:sha256-*)
+        ! fault tags-down || no "503 Service Unavailable"
+        d="${4##*:}"
+        grep -q "@${d/-/:} " "$PB/signatures" || no "$4: not found" ;;
+      *)
+        [ -s "$PB/tag" ] || no "$4: not found"
+        echo "{\"digest\":\"$(cat "$PB/tag")\"}" ;;
+    esac ;;
   "push "*)
     echo push >>"$PB/calls"
     d="sha256:$(printf '2%.0s' {1..64})"
     echo "$d" >"$PB/tag"
+    ! fault moved || echo "sha256:$(printf '3%.0s' {1..64})" >"$PB/tag"
     echo "main: digest: $d size: 1234" ;;
   *) exit 1 ;;
 esac
 EOF
-# A signature is "IMAGE@DIGEST IDENTITY COMMIT", a line of $PB/signatures.
+# A signature is "IMAGE@DIGEST IDENTITY ISSUER REPOSITORY REF COMMIT TRIGGER",
+# a line of $PB/signatures. A constraint not given matches any. It ends as
+# cosign v3.1.6 does: 10 for no signature, 1 for another's and for an outage.
 cat >"$PB/bin/cosign" <<'EOF'
 #!/usr/bin/env bash
+fault() { grep -qx "$1" "$PB/faults"; }
 if [ "$1" = sign ]; then
   echo "sign ${!#}" >>"$PB/calls"
-  echo "${!#} $PB_ID $SHA" >>"$PB/signatures"
-  exit
+  fault sign-lost || echo "${!#} $PB_SIGNER" >>"$PB/signatures"
+  exit 0
 fi
-id= sha=
+! fault sigstore-down || { echo "Error: getting trusted root: 503" >&2; exit 1; }
+! fault signature-unread || exit 10
+want=("${!#}" '[^ ]*' '[^ ]*' '[^ ]*' '[^ ]*' '[^ ]*' '[^ ]*')
 for ((i = 2; i < $#; i++)); do
   n=$((i + 1))
-  case "${!i}" in --certificate-identity) id="${!n}" ;; --certificate-github-workflow-sha) sha="${!n}" ;; esac
+  case "${!i}" in
+    --certificate-identity) want[1]="${!n}" ;;
+    --certificate-oidc-issuer) want[2]="${!n}" ;;
+    --certificate-github-workflow-repository) want[3]="${!n}" ;;
+    --certificate-github-workflow-ref) want[4]="${!n}" ;;
+    --certificate-github-workflow-sha) want[5]="${!n}" ;;
+    --certificate-github-workflow-trigger) want[6]="${!n}" ;;
+  esac
 done
-[ -n "$id" ] && [ -n "$sha" ] && grep -qxF -- "${!#} $id $sha" "$PB/signatures"
+grep -qF -- "${!#} " "$PB/signatures" || exit 10
+grep -qx -- "${want[*]}" "$PB/signatures" || exit 1
 EOF
 chmod +x "$PB/bin/docker" "$PB/bin/cosign" "$PB/w/deploy/bin/lem-build-image"
-export PB PB_ID
+export PB PB_SIGNER
 
 # pb_steps WORKFLOW: the steps from the question on, each to a file of its own;
 # one that waits for the answer begins with its condition.
@@ -78,10 +104,10 @@ pb_run() { # WORKFLOW: the job from there on; what it did is in $PB/calls
     ) >"$PB/said" 2>&1 || return 1
   done
 }
-pb_registry() { # DIGEST|- [SIGNER [COMMIT]]
-  rm -f "$PB/tag" "$PB/down"; : >"$PB/signatures"
-  [ "$1" = - ] || echo "$1" >"$PB/tag"
-  [ -z "${2:-}" ] || echo "${PB_TAG%:*}@$1 $2 ${3:-$PB_SHA}" >>"$PB/signatures"
+pb_registry() { # DIGEST|- SIGNER|- [FAULT...]
+  if [ "$1" = - ]; then : >"$PB/tag"; else echo "$1" >"$PB/tag"; fi
+  if [ "$2" = - ]; then : >"$PB/signatures"; else echo "${PB_TAG%:*}@$1 $2" >"$PB/signatures"; fi
+  printf '%s\n' "${@:3}" >"$PB/faults"
 }
 PB_OLD="sha256:$(printf '1%.0s' {1..64})"
 PB_NEW="sha256:$(printf '2%.0s' {1..64})"
@@ -90,19 +116,35 @@ pb_did() { [ "$(paste -sd' ' "$PB/calls")" = "$1" ]; }
 pb_made="build push sign ${PB_TAG%:*}@$PB_NEW"
 pb_case() { pb_run "${PB_FROM:-$PB_WF}" && pb_did "$1"; } # what it did
 
-pb_registry -
+pb_registry - -
 check "publish main: with no image yet it builds, pushes and signs" pb_case "$pb_made"
 check "publish main: ... and run again it has nothing to do" pb_case ""
-pb_unsigned() { pb_registry "$PB_OLD"; pb_case "$pb_made"; }
+pb_unsigned() { pb_registry "$PB_OLD" -; pb_case "$pb_made"; }
 check "publish main: an image pushed and not signed is made again and signed, by the digest just pushed" pb_unsigned
-pb_registry "$PB_OLD" https://github.com/lem-app/lem/.github/workflows/go.yml@refs/heads/main
-check "publish main: ... so is one another workflow signed" pb_case "$pb_made"
-pb_registry "$PB_OLD" "$PB_ID" "${PB_SHA/1/2}"
-check "publish main: ... and one signed for another commit" pb_case "$pb_made"
-pb_registry "$PB_OLD" "$PB_ID"
+pb_registry "$PB_OLD" "$PB_SIGNER"
 check "publish main: an image it signed is left as it is" pb_case ""
-pb_registry - && touch "$PB/down"
-check "publish main: a registry that does not answer fails the job, and nothing is built" eval '! pb_run "$PB_WF" && pb_did ""'
-sed 's/^          elif "$COSIGN" verify .*; then$/          elif true; then/' "$PB_WF" >"$PB/planted.yml"
-pb_planted() { ! cmp -s "$PB_WF" "$PB/planted.yml" && pb_registry "$PB_OLD" && PB_FROM="$PB/planted.yml" pb_case ""; }
-check "publish main guard: with any image taken as published, one not signed would stay so" pb_planted
+pb_left() { # SIGNER|- [FAULT...]: the job is red, and the image untouched
+  pb_registry "$PB_OLD" "$@"
+  ! pb_run "${PB_FROM:-$PB_WF}" && pb_did "" && [ "$(cat "$PB/tag")" = "$PB_OLD" ]
+}
+check "publish main: with Sigstore not answering the job fails, and the signed image stays" pb_left "$PB_SIGNER" sigstore-down
+check "publish main: ... so it does where cosign takes a signature it could not read for none" pb_left "$PB_SIGNER" signature-unread
+check "publish main: ... and where the registry cannot say whether there is one" pb_left "$PB_SIGNER" signature-unread tags-down
+check "publish main: ... or has one under cosign's older name" pb_left - old-style
+pb_red() { # WHAT-IT-DID FAULT: with no image yet, the job is red
+  pb_registry - - "$2"
+  ! pb_run "${PB_FROM:-$PB_WF}" && pb_did "$1"
+}
+check "publish main: a registry that does not answer fails the job, and nothing is built" pb_red "" down
+
+# Without each of these its case turns.
+pb_plant() { # NAME SED TEST...
+  local PB_FROM="$PB/planted.yml"
+  sed "$2" "$PB_WF" >"$PB_FROM"
+  if cmp -s "$PB_WF" "$PB_FROM"; then bad "publish main guard: $1 (the plant changed nothing)"; return; fi
+  check "publish main guard: $1 fails" not "${@:3}"
+}
+pb_plant "any image taken as published" 's/^          "$COSIGN" verify .* || rc=$?$/          :/' pb_unsigned
+pb_plant "any answer but yes taken for unsigned" 's/^          elif \[ "$rc" = 10 \] .*; then$/          elif true; then/' pb_left "$PB_SIGNER" sigstore-down
+pb_plant "cosign's word alone for unsigned" 's/^\(          elif \[ "$rc" = 10 \]\) .*; then$/\1; then/' pb_left "$PB_SIGNER" signature-unread
+pb_plant "the older name not asked for" 's/ && absent "$IMAGE:${digest\/:\/-}.sig"//' pb_left - old-style
