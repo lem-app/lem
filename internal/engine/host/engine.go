@@ -47,6 +47,7 @@ type pairRead func(*webrtc.ICECandidatePair, error) (*webrtc.ICECandidatePair, e
 type hooks struct {
 	disablePionFingerprintCheck bool
 	afterSetRemote              func()
+	afterVerdict                func()
 	beforeCertCheck             func()
 	pingInterval                time.Duration
 	onDial                      func()
@@ -144,7 +145,11 @@ func New(cfg Config) (*Engine, error) {
 		return nil, err
 	}
 	if err := g.Problem(); err != nil {
-		cfg.Logger.Printf("engine: %s cannot be read: %v; nobody is let in until lem unlock is run on this machine", gate.File, err)
+		what := "until lem unlock is run on this machine"
+		if gate.CodeOf(err) == gate.Unwritable {
+			what = "until the disk works again"
+		}
+		cfg.Logger.Printf("engine: %s: %v; nobody is let in %s", gate.File, err, what)
 	}
 	var v *protocol.PermitVerifier
 	secret, epoch := g.Secret(func(s protocol.MachineSecret, epoch uint32) { v.SetSecret(s, epoch) })

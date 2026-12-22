@@ -40,6 +40,9 @@ func (hc *hostConn) judge(shown string) error {
 	b := hc.lease.HostProof()
 	adm, err := hc.a.gate.Connection(lock.ConnectionProof{ConnectionID: b.CID, PermitHash: b.PermitHash,
 		Resource: scope.Resource.ID, Action: string(scope.Actions[0]), HostFingerprint: b.HostFingerprint, BrowserFingerprint: fp}, guest, shown)
+	if f := hc.a.cfg.hooks.afterVerdict; f != nil {
+		f()
+	}
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
 	hc.readsLock = shown != ""
@@ -111,7 +114,7 @@ func (a *Engine) lockCode(err error, shown string) string {
 	case shown == "":
 		return ""
 	case a.gate.Problem() != nil:
-		return string(gate.Unreadable)
+		return string(gate.CodeOf(a.gate.Problem()))
 	case errors.Is(err, protocol.ErrOpSealed):
 		return string(gate.AskAgain)
 	}

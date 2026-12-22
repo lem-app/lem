@@ -5,8 +5,6 @@ package gate
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -23,16 +21,25 @@ var (
 	ErrEnded = errors.New("lock: this lock was turned off on this machine and does not start again")
 	// Lock.Start's own refusals, and a lock of another account.
 	ErrNotGood = errors.New("lock: not a lock this machine can start")
+
+	errWrite = errors.New("lock: the machine could not write it")
 )
 
 // commit writes the lock, and only then acts on it: what is in memory is read back from what is on
-// disk, so a write that failed half way leaves whichever of the two is there.
+// disk, so a write that failed half way leaves whichever of the two is there. No error is a lock that
+// is written and in force.
 func (g *Gate) commit(c content) error {
 	werr := write(g.cfg.Dir, c)
 	if werr == nil && g.afterWrite != nil {
 		g.afterWrite()
 	}
-	return errors.Join(werr, g.loadGuarded())
+	if err := errors.Join(werr, g.loadGuarded()); err != nil {
+		return errors.Join(errWrite, err)
+	}
+	if g.broken != nil {
+		return errors.Join(errWrite, errors.New(g.broken.Detail))
+	}
+	return nil
 }
 
 // Start turns Lock on. The pass shown is the signed First itself, with this browser's proof over
@@ -41,11 +48,10 @@ func (g *Gate) commit(c content) error {
 func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.sync()
-	return guarded(g.cfg.Dir, func() error {
+	return g.change(func() error {
 		switch {
 		case g.broken != nil:
-			return refuse(Unreadable, g.broken.Error())
+			return g.broken
 		case g.on:
 			return ErrOn
 		case slices.Contains(g.content.Ended, a.LockID):
@@ -94,11 +100,10 @@ const (
 func (g *Gate) Take(t wire.LockTake) (refused string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.sync()
-	err := guarded(g.cfg.Dir, func() error {
+	err := g.change(func() error {
 		switch {
 		case g.broken != nil:
-			refused = string(Unreadable)
+			refused = string(g.broken.Code)
 			return nil
 		case g.content.Chain == nil:
 			refused = refusedBad
@@ -147,12 +152,17 @@ func (g *Gate) Take(t wire.LockTake) (refused string) {
 		c.Ended, c.Chain = slices.Clone(c.Ended), &next
 		if !after.Locked() {
 			c.end(next.LockID)
-		} else if tookAway(was, after.Trust()) {
+		}
+		// Off is among them: whoever can ask for the secret without a pass from now on gets one that
+		// opens nothing recorded while Lock was on.
+		if !after.Locked() || tookAway(was, after.Trust()) {
 			c.SecretEpoch = g.epoch + 1
 		}
 		return g.commit(c)
 	})
-	if err != nil && refused == "" {
+	if errors.Is(err, errWrite) {
+		refused = string(Unwritable)
+	} else if err != nil && refused == "" {
 		refused = refusedBad
 	}
 	return refused
@@ -186,7 +196,7 @@ func (g *Gate) Report(from uint32, refused string) ([]byte, error) {
 	g.sync()
 	r := wire.LockReport{State: "off", Key: protocol.EncodeBase64URL(g.key.PublicKey().Bytes()), Refused: refused}
 	switch c := g.content.Chain; {
-	case g.broken != nil:
+	case g.broken != nil && g.broken.Code == Unreadable:
 		r.State = "unreadable"
 	case c != nil:
 		if g.on {
@@ -251,16 +261,18 @@ func Inspect(d *devstate.Dir, account string) (Status, error) {
 func status(c content, b built) Status {
 	t := b.state.Trust()
 	st := Status{Trust: &t, On: t.Locked, Head: b.head(), Since: time.Unix(c.Chain.Since, 0)}
-	if first, err := signedOf(c.Chain.First); err == nil {
-		st.By = PasskeyID(first.Assertion.CredentialID)
+	signed, err := signedOf(c.Chain.First)
+	if err != nil {
+		return st
+	}
+	if first, err := lock.DecodeFirst(signed.Statement); err == nil {
+		for _, p := range first.Passkeys {
+			if bytes.Equal(p.CredentialID, signed.Assertion.CredentialID) {
+				st.By = p.Name()
+			}
+		}
 	}
 	return st
-}
-
-// PasskeyID names a passkey to a person: short, and the same wherever it is shown.
-func PasskeyID(credential []byte) string {
-	h := sha256.Sum256(credential)
-	return hex.EncodeToString(h[:6])
 }
 
 // Status is the lock in force, for the engine's log.

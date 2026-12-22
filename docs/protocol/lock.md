@@ -309,6 +309,7 @@ nobody: they are hints of what to do next, and the browser believes only a signe
 | `clock`          | and the machine disagree on the time                               |
 | `ask_again`      | sealed to a key from before: asks for the report, then tries again |
 | `unreadable`     | can do nothing: `lem unlock` on the machine                        |
+| `unwritable`     | waits: the machine's disk is full or fails. It tries again         |
 
 A guest is refused without a code while Lock is on, whatever their share, and so is a `share.grant`
 in the clear.
@@ -324,8 +325,8 @@ take (`more`).
 
 A Change counts by the passkey that signed it, so whoever hands one over needs no pass. One the
 machine has is passed over. `refused` says why none was taken: `fork` when the machine took another
-Change for the same state, `gap` when one before is missing, `refused` when it does not verify, and
-`unreadable`.
+Change for the same state, `gap` when one before is missing, `refused` when it does not verify,
+`unreadable`, and `unwritable` when its disk did not take them.
 
 ### The seal
 
@@ -348,8 +349,14 @@ where the owner who turns Lock on is usually not. It is shown there instead: the
 `lem lock status` say when Lock came on, by the machine's own clock, and with which passkey, and
 `lem unlock` takes it off with no network.
 
+A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
+ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
+key's fingerprint. A lock ID and a head are shown by their own first 100 bits. The dashboard shows
+the same (`protocol/lock-names-v1.json`).
+
 Turning Lock on, a higher epoch and a removed passkey each make a new operation secret, and end every
-session from before. A session also ends when its pass does, by the machine's own clock, which is
+session from before. Turning Lock off makes a new secret too, so that nobody who asks for it then can
+open what was sealed while Lock was on. A session also ends when its pass does, by the machine's own clock, which is
 looked at once a minute. An added passkey ends nothing. Turning Lock off ends nothing and keeps the
 chain, for the owner's other machines.
 
@@ -384,6 +391,15 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - It does not protect a machine that has not started yet from a wrong lock ID. The control plane can
   turn Lock on, with a lock of its own, at a machine that has it off. The owner is then shut out of
   that machine until Lock is taken off at the machine itself.
+- `lem unlock` does not keep it off: the control plane can turn Lock on again with another lock.
+- A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
+  passkey from a machine until a browser that has the Change opens that machine.
+- An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in
+  it again, until a browser brings the Changes after it.
+- It does not undo what was done at the machine before it came on: a program left running, a key
+  added to `authorized_keys`.
+- An engine from before Lock knows nothing of it and admits any browser. The installer does not go
+  back to one while there is a lock, but an older release's own installer does not know that rule.
 - A browser that has never seen a lock can be told that there is none.
 - A browser that has never seen a lock cannot tell an old part of its chain from all of it. Shown a
   chain that stops before a passkey was removed, it still believes that passkey. This takes the

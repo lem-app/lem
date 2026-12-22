@@ -473,6 +473,33 @@ func TestLockTurnedOnDuringAHandshake(t *testing.T) {
 	}
 }
 
+// The lock.start runs beside the answer: it comes on after the verdict and looks through the
+// sessions before this one is marked as let in.
+func TestLockTurnedOnBesideAVerdict(t *testing.T) {
+	parallel(t)
+	var turnOn atomic.Value
+	r := newLockRig(t, harnessOpts{hooks: hooks{afterVerdict: func() {
+		if f, ok := turnOn.Swap(func() {}).(func()); ok {
+			f()
+		}
+	}}})
+	done := make(chan error, 1)
+	turnOn.Store(func() {
+		l := locktest.New(r.cp.owner.Subject, r.passkey, r.browser, r.now(), time.Hour)
+		r.lock = l
+		o := r.op("lock-start", "lock.start", "{}")
+		done <- r.engine.gate.Start(l.StartArgs(), protocol.OpenedOperation{RequestHash: protocol.RequestHash(o.request), Key: o.key, NotAfter: o.end}, r.opProof(r.browser, o))
+		r.engine.recheckAll()
+	})
+	b := r.newBrowser(browserOpts{res: trmA, lock: knows})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if e := r.expectConnError(b.cid); e.Lock != "pass_required" || slices.Contains(r.sent(b.cid), "established") {
+		t.Fatalf("%+v %v", e, r.sent(b.cid))
+	}
+}
+
 func TestLockReport(t *testing.T) {
 	parallel(t)
 	r := newLockRig(t, harnessOpts{})
@@ -503,6 +530,9 @@ func TestLockReport(t *testing.T) {
 	}
 	if a := r.askRaw(raw, nil); a.Sealed != "" || a.Reason == "" {
 		t.Errorf("under another request's permit: %+v", a)
+	}
+	if a := r.askRaw(raw, func(c *protocol.OperationClaims) { bound(c); c.Action, c.Resource = protocol.ActShareGrant, trmA }); a.Sealed != "" || a.Reason != "scope" {
+		t.Errorf("under a permit for something else: %+v", a)
 	}
 }
 

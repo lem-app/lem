@@ -242,7 +242,7 @@ func mark(d *devstate.Dir) error { return d.WriteFile(markerFile, []byte("1\n"))
 func guarded(d *devstate.Dir, f func() error) error {
 	g, err := os.OpenFile(d.Path()+"/"+guardFile, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
-		return err
+		return errors.Join(errWrite, err)
 	}
 	defer g.Close()
 	for {
@@ -251,9 +251,15 @@ func guarded(d *devstate.Dir, f func() error) error {
 		}
 	}
 	if err != nil {
-		return err
+		return errors.Join(errWrite, err)
 	}
 	return f()
+}
+
+// passing is a read that failed for want of something other than a good file, so it says nothing
+// about the file.
+func passing(err error) bool {
+	return errors.Is(err, unix.EMFILE) || errors.Is(err, unix.ENFILE) || errors.Is(err, unix.ENOMEM)
 }
 
 // The secret at or past the epoch the file asks for.
