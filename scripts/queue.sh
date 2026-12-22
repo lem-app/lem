@@ -19,8 +19,13 @@
 # fails, since every entry behind a failed one is built again: the two kinds
 # apart, then docs, tests, code, reviewed areas (ci-paths.sh --classify), as
 # given otherwise. One that leaves the queue is reported with its run, job,
-# failing test lines and a hint of where the failure lies; it is never queued
-# again by this script.
+# failing test lines and a hint of where the failure lies, and is not queued
+# again: a red run is for a person to read. The one exception had no run at all.
+# GitHub drops an entry within seconds as `invalid_merge_commit` when it cannot
+# make its merge; seen when the head holds commits of another pull request that
+# was queued or had just merged, and gone with nothing changed once GitHub had
+# worked out the pull request anew. That one is queued once more, after GitHub
+# calls it mergeable, with every check of a first time.
 
 set -euo pipefail
 
@@ -172,6 +177,7 @@ flake_warning() {
 report_exit() { # N
   local run id jobs log tests plan where=unrelated t f j u k
   echo "queue: #$1 left the queue without merging; it is not queued again."
+  [ -z "${REASON:-}" ] || echo "  GitHub's reason: $REASON"
   run="$(api gh run list --workflow gate.yml --event merge_group --limit 100 --json databaseId,headBranch,url \
     -q "[.[] | select(.headBranch | startswith(\"gh-readonly-queue/main/pr-$1-\"))][0] | \"\\(.databaseId) \\(.url)\"" 2>/dev/null)" || run=""
   if [ -z "$run" ] || [ "$run" = "null null" ]; then
@@ -219,10 +225,39 @@ pr_state() { # N: "STATE QUEUE-ENTRY-STATE", or nothing when GitHub cannot say
     -q '.data.repository.pullRequest | .state + " " + (.mergeQueueEntry.state // "none")' 2>/dev/null || true
 }
 
+# REASON: why GitHub last took pull request N out of the queue, and NO_RUN=1
+# when Gate never ran for that entry. Empty when GitHub cannot say.
+left_why() { # N
+  local out added
+  REASON="" NO_RUN=""
+  out="$(api gh api graphql -F owner='{owner}' -F name='{repo}' -F n="$1" \
+    -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){timelineItems(last:2,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on AddedToMergeQueueEvent{added:createdAt} ... on RemovedFromMergeQueueEvent{reason}}}}}}' \
+    -q '.data.repository.pullRequest.timelineItems.nodes | select(length == 2 and .[0].added != null and .[1].reason != null) | .[1].reason + " " + .[0].added' 2>/dev/null)" || return 0
+  [[ "$out" =~ ^([a-z_]+)\ ([0-9TZ:-]+)$ ]] || return 0
+  REASON="${BASH_REMATCH[1]}" added="${BASH_REMATCH[2]}"
+  out="$(api gh run list --workflow gate.yml --event merge_group --limit 100 --json headBranch,createdAt \
+    -q "[.[] | select((.headBranch | startswith(\"gh-readonly-queue/main/pr-$1-\")) and .createdAt >= \"$added\")] | length" 2>/dev/null)" || return 0
+  [ "$out" != 0 ] || NO_RUN=1
+}
+
+# Reading it is what makes GitHub work it out.
+wait_mergeable() { # N
+  local m
+  while :; do
+    m="$(api gh pr view "$1" --json mergeable -q .mergeable 2>/dev/null)" || m=UNKNOWN
+    case "$m" in
+      MERGEABLE) return 0 ;;
+      CONFLICTING) echo "queue: #$1 conflicts with main" >&2; return 1 ;;
+    esac
+    time_left || { echo "queue: #$1: GitHub still cannot say whether it merges, giving up" >&2; return 1; }
+    sleep "$POLL"
+  done
+}
+
 # Until each is merged or has left the queue. A read that fails keeps
 # watching; one out of the queue is read once more before it is reported.
 watch() { # N...
-  local left=("$@") st n2 rest rc=0
+  local left=("$@") st n2 rest rc=0 again=" "
   while [ "${#left[@]}" -gt 0 ]; do
     rest=()
     for n2 in "${left[@]}"; do
@@ -233,7 +268,15 @@ watch() { # N...
       fi
       case "$st" in
         MERGED\ *) echo "queue: #$n2 merged" ;;
-        "OPEN none" | CLOSED\ *) report_exit "$n2"; rc=1 ;;
+        "OPEN none" | CLOSED\ *)
+          left_why "$n2"
+          if [ "$st" = "OPEN none" ] && [ "$REASON" = invalid_merge_commit ] && [ -n "$NO_RUN" ] && [[ "$again" != *" $n2 "* ]]; then
+            again+="$n2 "
+            echo "queue: #$n2 was taken out before any run: GitHub could not make its merge commit. Queueing it once more when GitHub calls it mergeable"
+            if wait_mergeable "$n2" && enqueue "$n2"; then rest+=("$n2"); continue; fi
+          fi
+          report_exit "$n2"; rc=1
+          ;;
         *) rest+=("$n2") ;;
       esac
     done
@@ -243,6 +286,41 @@ watch() { # N...
     sleep "$POLL"
   done
   return "$rc"
+}
+
+# Queues pull request N once its gate is green and nothing of the other kind is
+# in the queue; returns 1, having said why, when it does not.
+enqueue() { # N
+  local branch pos
+  n="$1"
+  while :; do
+    wait_gate || return 1
+    [ -z "$with_ci" ] || break
+    others_in_queue "$n" "${kind[$n]}"
+    [ -n "$OTHERS" ] || break
+    if [ -n "$wait" ] && time_left; then
+      # The gate is read again after the wait: a push meanwhile is a new head.
+      sleep "$POLL"
+      continue
+    fi
+    if [ "${kind[$n]}" = ci ]; then
+      echo "queue: #$n changes CI (.github/ or scripts/) and the queue holds $OTHERS, which do not: a group with a change to CI makes main run everything again and a release candidate wait for it. --wait queues it once they have left; --with-ci-paths queues it now." >&2
+    else
+      echo "queue: #$n changes no CI path and the queue holds $OTHERS, which change CI (.github/ or scripts/): a group with a change to CI makes main run everything again and a release candidate wait for it. --wait queues it once they have left; --with-ci-paths queues it now." >&2
+    fi
+    return 1
+  done
+  # A batch (scripts/rollup.sh) lands only as that script built it, and while
+  # every member is as it was merged into it: one closed or pushed to since may
+  # have been withdrawn.
+  branch="$(api gh pr view "$n" --json headRefName -q .headRefName)" || return 1
+  if [[ "$branch" == land/rollup-* ]]; then
+    bash "$REPO_ROOT/scripts/rollup.sh" --check "$n" "$head" || return 1
+  fi
+  # The head the verdict was read for: a push since then is refused.
+  pos="$(gh api graphql -f id="$id" -f oid="$head" -q .data.enqueuePullRequest.mergeQueueEntry.position \
+    -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position}}}')" || return 1
+  echo "queue: #$n queued at position $pos"
 }
 
 flake_warning
@@ -272,36 +350,7 @@ done
 rc=0
 queued=()
 for n in "${order[@]}"; do
-  while :; do
-    wait_gate || { rc=1; continue 2; }
-    [ -z "$with_ci" ] || break
-    others_in_queue "$n" "${kind[$n]}"
-    [ -n "$OTHERS" ] || break
-    if [ -n "$wait" ] && time_left; then
-      # The gate is read again after the wait: a push meanwhile is a new head.
-      sleep "$POLL"
-      continue
-    fi
-    if [ "${kind[$n]}" = ci ]; then
-      echo "queue: #$n changes CI (.github/ or scripts/) and the queue holds $OTHERS, which do not: a group with a change to CI makes main run everything again and a release candidate wait for it. --wait queues it once they have left; --with-ci-paths queues it now." >&2
-    else
-      echo "queue: #$n changes no CI path and the queue holds $OTHERS, which change CI (.github/ or scripts/): a group with a change to CI makes main run everything again and a release candidate wait for it. --wait queues it once they have left; --with-ci-paths queues it now." >&2
-    fi
-    rc=1
-    continue 2
-  done
-  # A batch (scripts/rollup.sh) lands only as that script built it, and while
-  # every member is as it was merged into it: one closed or pushed to since may
-  # have been withdrawn.
-  branch="$(api gh pr view "$n" --json headRefName -q .headRefName)" || { rc=1; continue; }
-  if [[ "$branch" == land/rollup-* ]]; then
-    bash "$REPO_ROOT/scripts/rollup.sh" --check "$n" "$head" || { rc=1; continue; }
-  fi
-  # The head the verdict was read for: a push since then is refused.
-  pos="$(gh api graphql -f id="$id" -f oid="$head" -q .data.enqueuePullRequest.mergeQueueEntry.position \
-    -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position}}}')" || { rc=1; continue; }
-  echo "queue: #$n queued at position $pos"
-  queued+=("$n")
+  if enqueue "$n"; then queued+=("$n"); else rc=1; fi
 done
 
 if [ -n "$wait" ] && [ "${#queued[@]}" -gt 0 ]; then
