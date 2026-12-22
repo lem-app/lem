@@ -248,6 +248,8 @@ jobs:
         run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts
       - name: The retry switch passed through unchanged, set by no file (scripts/check-retried-pass.sh)
         run: ./scripts/check-retried-pass.sh
+      - name: How much prose the tree carries (scripts/prose-report.sh)
+        run: ./scripts/prose-report.sh >>"$GITHUB_STEP_SUMMARY"
 
   dashboard:
     name: dashboard
@@ -451,6 +453,14 @@ jobs:
           path: ${{ runner.temp }}/rt-out/playwright*/retried.json
           retention-days: 14
           if-no-files-found: ignore
+      - name: Upload the retried tests' first attempts
+        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-traces-runtime-chromium-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rt-out/playwright*/retried/
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Upload logs and Playwright traces
         if: ${{ failure() && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -508,6 +518,14 @@ jobs:
         with:
           name: retried-tests-e2e-smoke-${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried.json
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Upload the retried tests' first attempts
+        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-traces-e2e-smoke-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried/
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload logs
@@ -601,8 +619,14 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
         run: |
-          result() { jq -r --arg j "$1" '.[$j].result // "missing"' <<<"$NEEDS"; }
-          out() { jq -r --arg k "$1" '.plan.outputs[$k] // "missing"' <<<"$NEEDS"; }
+          # Read once. What is not there is "missing", which is red below, and so
+          # is all of it when it cannot be read.
+          declare -A needs
+          while IFS=$'\t' read -r kind name value; do needs["$kind $name"]="$value"; done < <(jq -r '
+            (to_entries[] | ["result", .key, .value.result // "missing"], ["jobs", .key, .value.outputs.jobs // ""]),
+            (.plan.outputs // {} | to_entries[] | ["out", .key, .value // "missing"]) | @tsv' <<<"$NEEDS")
+          result() { echo "${needs["result $1"]-missing}"; }
+          out() { echo "${needs["out $1"]-missing}"; }
           fail=0
           no() { echo "gate: $*" >&2; fail=1; }
           [ "$(result plan)" = success ] || no "plan: $(result plan)"
@@ -632,7 +656,7 @@ jobs:
           case "$EVENT" in pull_request | merge_group) full_size=skipped ;; *) full_size=success ;; esac
           for j in e2e runtime-full go-full bundle installer macos-installer; do
             [ "$(result "$j")" = skipped ] && continue
-            jobs="$(jq -r --arg j "$j" '.[$j].outputs.jobs // ""' <<<"$NEEDS")"
+            jobs="${needs["jobs $j"]-}"
             echo "$j: ${jobs:-no jobs}"
             case "$j" in
               e2e) ids="e2e e2e-full" ;;

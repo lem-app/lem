@@ -23,6 +23,9 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args passed "$@"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
@@ -63,8 +66,7 @@ for d in "${distros[@]}"; do
   [ -n "${BASES[$d]:-}" ] || { echo "installer-test: unknown distribution $d (debian12, ubuntu2204, alma9)" >&2; exit 2; }
 done
 
-avail="$(df -Pk / | awk 'NR == 2 {print int($4 / 1048576)}')"
-[ "${avail:-0}" -ge 10 ] || { echo "installer-test: only ${avail} GB free on /" >&2; exit 1; }
+lem_disk_room
 OUT="$(lem_fresh_out "${LEM_INSTALLER_OUT:-$REPO_ROOT/e2e/installer/out}" "$REPO_ROOT/e2e/installer/out")"
 
 # A published release is checked against Docker Hub itself, with no cache between.
@@ -72,12 +74,12 @@ OUT="$(lem_fresh_out "${LEM_INSTALLER_OUT:-$REPO_ROOT/e2e/installer/out}" "$REPO
 lem_builder
 containers=()
 cleanup() {
-  local c
-  for c in "${containers[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+  trap '' INT TERM HUP
+  lem_clean_alone "${containers[@]}"
   lem_checkout_footprint
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 LABELS=(--label "$LEM_LABEL=installer-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT")
 # --tty: systemd writes its boot messages to the console, so `docker logs`
@@ -117,16 +119,24 @@ cgroup_writable() {
   return 1
 }
 
+# At once: the builder makes the stage with the test releases, most of the
+# work, one time for all of them.
 declare -A IMAGE_IDS
+builds=()
+iids="$(mktemp -d)"
 for d in "${distros[@]}"; do
-  iid="$(mktemp)"
   echo "==> building lem-installer-test:local-$LEM_CHECKOUT_ID-$d"
   lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BUILD_PROGRESS:-quiet}" \
-    "${LABELS[@]}" --build-arg "BASE=${BASES[$d]}" --iidfile "$iid" \
-    --file docker/installer-test.Dockerfile --tag "lem-installer-test:local-$LEM_CHECKOUT_ID-$d" . >/dev/null
-  IMAGE_IDS[$d]="$(cat "$iid")"
-  rm -f "$iid"
+    "${LABELS[@]}" --build-arg "BASE=${BASES[$d]}" --iidfile "$iids/$d" \
+    --file docker/installer-test.Dockerfile --tag "lem-installer-test:local-$LEM_CHECKOUT_ID-$d" . >/dev/null &
+  builds+=("$!")
 done
+built=1
+for i in "${!distros[@]}"; do
+  if wait "${builds[$i]}"; then IMAGE_IDS[${distros[$i]}]="$(cat "$iids/${distros[$i]}")"; else built=0; fi
+done
+rm -rf "$iids"
+[ "$built" = 1 ] || { echo "installer-test: an image was not built" >&2; exit 1; }
 lem_after_build
 
 boot_init() {
@@ -214,7 +224,7 @@ g1() {
       echo "ok   guard ($phase): the full entry refuses where PID 1 is not systemd"
     fi
   fi
-  docker rm -f "$c" >/dev/null
+  lem_clean_alone "$c"
   c="lem-installer-test-$LEM_CHECKOUT_ID-$d0-g1m-$phase"
   "$bootf" "$c" "${IMAGE_IDS[$d0]}" --tmpfs /home || { g1fail "$phase" "the container did not start"; return 0; }
   if out="$(docker exec "$c" lem-installer-test-entry "${mode[@]}" 2>&1)" ||
@@ -223,7 +233,7 @@ g1() {
   else
     echo "ok   guard ($phase): with /home mounted from outside the entry refuses, and creates no user"
   fi
-  docker rm -f "$c" >/dev/null
+  lem_clean_alone "$c"
 }
 
 run_distro() { # a phase, or a part of the lifecycle phase
@@ -258,14 +268,31 @@ run_distro() { # a phase, or a part of the lifecycle phase
 
 ran_all() { grep -qxE 'installer-test: [1-9][0-9]* passed, 0 failed' "$1"; }
 
+# On every distribution: each image carries the entry whose guard this is.
+guards() { # PHASE
+  local phase="$1" d p
+  local -a on=()
+  for d in "${distros[@]}"; do
+    # Named here too: what a subshell adds to the list is lost to cleanup.
+    containers+=("lem-installer-test-$LEM_CHECKOUT_ID-$d-g1-$phase" "lem-installer-test-$LEM_CHECKOUT_ID-$d-g1m-$phase")
+    (d0="$d" g=0; g1 "$phase" > >(sed "s/^/[$d] /") 2> >(sed "s/^/[$d] /" >&2); exit "$g") &
+    on+=("$!")
+  done
+  for p in "${on[@]}"; do wait "$p" || g=1; done
+}
+
 rc=0
 for phase in "${phases[@]}"; do
-  if [ "$phase" = lifecycle ] && ! cgroup_writable "${IMAGE_IDS[$d0]}"; then
+  writable=1
+  if [ "$phase" = lifecycle ]; then
+    for d in "${distros[@]}"; do cgroup_writable "${IMAGE_IDS[$d]}" || writable=0; done
+  fi
+  if [ "$writable" = 0 ]; then
     echo "FAIL lifecycle: this host cannot give systemd a writable cgroup; nothing of the lifecycle phase ran" >&2
     rc=1
     continue
   fi
-  [ "$phase" = shipped ] || g1 "$phase"
+  [ "$phase" = shipped ] || guards "$phase"
   parts=("$phase")
   [ "$phase" != lifecycle ] || parts=(lifecycle upgrades)
   pids=() runs=()

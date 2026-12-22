@@ -232,10 +232,74 @@ norm() {
   printf '/%s' "${out[*]}"
 }
 
-# A shell of its own starts, or ends, on the line: for a hook that defines
-# guard_scope, as a cd in it does not outlive it. guard_chdir, where defined,
-# hears of the directory env -C runs its command in.
-guard_shell() { ! declare -F guard_scope >/dev/null || guard_scope "$1"; }
+# A path as given (relative to DIR), made absolute.
+abs() { local d="$CWD"; CWD="$2"; norm "$1"; CWD="$d"; }
+
+# The directory a command on the line runs in: LINE_DIR follows a cd earlier on
+# it, and is empty where that leads somewhere the line does not say; LINE_OLD
+# is the one before it. guard_shell: a shell of its own starts, or ends, and a
+# cd in it does not outlive it.
+LINE_DIR=.
+LINE_OLD=
+LINE_DIRS=()
+LINE_PUSHED=()
+guard_shell() {
+  if [ "$1" = open ]; then LINE_DIRS+=("$LINE_OLD" "$LINE_DIR")
+  elif [ ${#LINE_DIRS[@]} -gt 0 ]; then LINE_DIR="${LINE_DIRS[-1]}" LINE_OLD="${LINE_DIRS[-2]}"; unset 'LINE_DIRS[-1]' 'LINE_DIRS[-1]'
+  fi
+}
+# A path in REPLY with ~, the checkout's root as git tells it, and the
+# variables set on the line, or in this hook's environment, put in; fails for
+# one that holds more than that.
+line_path() {
+  local re='^(.*)\$(\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(.*)$' top='$(git rev-parse --show-toplevel)' n v a i
+  REPLY="$1"
+  case "$REPLY" in "~" | "~/"*) REPLY="$HOME_DIR${REPLY#\~}" ;; esac
+  for ((i = 0; i < 9; i++)); do
+    [[ "$REPLY" =~ $re ]] || break
+    n="${BASH_REMATCH[3]}${BASH_REMATCH[4]}" v=""
+    case "$n" in
+      # The line's own: this hook's are of another place.
+      PWD) [ -z "$LINE_DIR" ] || v="$(line_abs .)" ;;
+      OLDPWD) v="$LINE_OLD" ;;
+      [A-Z]*) v="${!n-}" ;;
+    esac
+    for a in "${GUARD_VARS[@]}"; do [[ "$a" != "$n="* ]] || v="${a#*=}"; done
+    [ -n "$v" ] || return 1
+    REPLY="${BASH_REMATCH[1]}$v${BASH_REMATCH[5]}"
+  done
+  if [[ "$REPLY" == "$top"* ]] && [ -n "$LINE_DIR" ]; then
+    v="$(line_abs .)"
+    while [ -n "$v" ] && [ ! -e "$v/.git" ]; do v="${v%/*}"; done
+    [ -n "$v" ] || return 1
+    REPLY="$v${REPLY#"$top"}"
+  fi
+  [[ "$REPLY" != *[\$\`]* ]]
+}
+line_abs() { if [ "$LINE_DIR" = . ]; then norm "$1"; else abs "$1" "$LINE_DIR"; fi; }
+line_cd() {
+  local from="$LINE_DIR"
+  [ -z "$from" ] || from="$(line_abs .)"
+  if [ "$1" = - ]; then LINE_DIR="$LINE_OLD"
+  elif ! line_path "$1"; then LINE_DIR=
+  elif [[ "$REPLY" == /* ]]; then LINE_DIR="$(abs "$REPLY" /)"
+  elif [ -n "$LINE_DIR" ]; then LINE_DIR="$(line_abs "$REPLY")"
+  fi
+  LINE_OLD="$from"
+}
+line_follow() { # PROGRAM ARGS...
+  local prog="$1"
+  shift
+  case "$prog" in
+    export | declare | readonly) GUARD_VARS+=("$@") ;;
+    cd | pushd)
+      [ "${1:-}" != -- ] || shift
+      [ "$prog" = cd ] || LINE_PUSHED+=("$LINE_DIR")
+      [ $# = 0 ] || [[ "$1" == -?* ]] || line_cd "$1" ;;
+    popd)
+      if [ ${#LINE_PUSHED[@]} -gt 0 ]; then LINE_DIR="${LINE_PUSHED[-1]}"; unset 'LINE_PUSHED[-1]'; fi ;;
+  esac
+}
 
 # The reader failed (awk missing, or killed): exit 1, neither allowed (0) nor
 # refused (2), so that the hook's onFailure decides, and says so.
@@ -312,7 +376,7 @@ check_words() { # DEPTH SEGMENT WORDS...
         esac
       done
       guard_shell open
-      [ -z "$chdir" ] || ! declare -F guard_chdir >/dev/null || guard_chdir "$chdir"
+      [ -z "$chdir" ] || line_cd "$chdir"
       check_words "$depth" "$seg" "$@"
       guard_shell close
       ;;
@@ -389,7 +453,10 @@ check_words() { # DEPTH SEGMENT WORDS...
         [ $# -gt 0 ] && shift
       done
       ;;
-    *) guard_check "$depth" "$seg" "$prog" "$@" ;;
+    *)
+      line_follow "$prog" "$@"
+      guard_check "$depth" "$seg" "$prog" "$@"
+      ;;
   esac
   return 0
 }

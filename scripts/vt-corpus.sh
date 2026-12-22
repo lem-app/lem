@@ -32,11 +32,12 @@ OUT="$(mktemp -d)"
 IIDFILE="$(mktemp)"
 CONTAINER="lem-vt-corpus-$$"
 cleanup() {
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  trap '' INT TERM HUP
+  lem_clean_alone "$CONTAINER"
   rm -rf "$OUT" "$IIDFILE"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 case "${1:-}" in
   wasm)

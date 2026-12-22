@@ -70,7 +70,7 @@ it('the Change first, then the sign-ins', async () => {
   await press('Sign out others');
   await flush();
   expect(order).toEqual(['{"signOut":true}', 'logout']);
-  expect(title()).toBe('Other browsers locked out');
+  expect(title()).toBe('Other browsers need your passkey again');
 });
 
 it('no Change signed: nobody is signed out', async () => {
@@ -85,7 +85,7 @@ it('a machine that has not taken it is named, not called locked out', async () =
   const { lock } = await open('done', { pending: 'signOut' });
   await press('Sign out others');
   await flush();
-  expect(title()).toBe('Not taken by any machine yet');
+  expect(title()).toBe('Waiting for your machines');
   expect(names()).toEqual(['alpha', 'beta']);
   act(() =>
     lock.show({ pending: null, ...known({ m_a: at('locked'), m_b: at('locked', { behind: true }) }) }),
@@ -96,7 +96,7 @@ it('a machine that has not taken it is named, not called locked out', async () =
   act(() => lock.show(known({ m_a: at('locked'), m_b: at('offline', { behind: true }) })));
   expect(title()).toBe('Not everywhere yet');
   act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked') })));
-  expect(title()).toBe('Other browsers locked out');
+  expect(title()).toBe('Other browsers need your passkey again');
 });
 
 it('a machine that is not locked: the others are not locked out of it', async () => {
@@ -171,7 +171,7 @@ it('overtaken by another browser: it says nobody was locked out', async () => {
   const { lock } = await open('done');
   await press('Sign out others');
   act(() => lock.show({ lost: 'signOut' }));
-  expect(title()).toBe('Other browsers not locked out');
+  expect(title()).toBe('Other browsers do not need your passkey yet');
 });
 
 it('the control plane fails its part: said, and tried again without another touch', async () => {
@@ -182,7 +182,7 @@ it('the control plane fails its part: said, and tried again without another touc
   await press('Sign out others');
   await flush();
   expect(screen.getByRole('alert').textContent).toMatch(/still signed in/);
-  expect(document.body.textContent).toContain('They need a passkey from now on.');
+  expect(document.body.textContent).toContain('They cannot open your machines without it.');
   expect(document.body.textContent).not.toMatch(/sign-ins have ended/);
   fail = false;
   await act(async () => button('Try again').click());

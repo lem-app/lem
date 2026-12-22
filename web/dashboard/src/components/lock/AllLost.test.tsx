@@ -79,7 +79,7 @@ describe('every passkey lost', () => {
   it('says that nobody else can', async () => {
     await show({});
     const all = document.body.textContent ?? '';
-    expect(all).toContain('Nobody can unlock for you, Lem included.');
+    expect(all).toContain('There is no reset: only your passkey opens your machines.');
   });
 
   it('gives each machine one of three words', async () => {

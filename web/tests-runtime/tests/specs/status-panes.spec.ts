@@ -3,7 +3,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace, nameOn, phoneMore, splitPane } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 type Term = typeof RES.termA | typeof RES.termB;
@@ -89,7 +89,7 @@ async function parts(page: Page, r: Term) {
     return {
       name: at('[data-testid="pane-name"]'),
       nameCut: name === null ? null : name.scrollWidth > name.clientWidth + 0.5,
-      conn: at('button[aria-label^="Connection:"]'),
+      machine: at('[data-testid="pane-machine"]'),
       title: at('[data-testid="term-title"]'),
       box: at('[data-testid="term-title-box"]'),
       after: box?.nextElementSibling?.hasAttribute('data-no-drag') ?? null,
@@ -98,7 +98,7 @@ async function parts(page: Page, r: Term) {
   });
 }
 
-test("a program's title in its pane's header, last, after the name, machine, connection and marks, in a style of its own", async ({ page }) => {
+test("a program's title in its pane's header, last, after the name, machine and marks, in a style of its own", async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   const f = await keysTo(page, RES.termA);
@@ -107,9 +107,9 @@ test("a program's title in its pane's header, last, after the name, machine, con
   const title = head(page, RES.termA).getByTestId('term-title');
   await expect(title).toHaveText('prod-db');
   const p = await parts(page, RES.termA);
-  if (p.name === null || p.conn === null || p.title === null || p.box === null) throw new Error(`parts: ${JSON.stringify(p)}`);
-  expect(p.name.right, "the title before the pane's name and machine: it reads as the machine").toBeLessThanOrEqual(p.box.left);
-  expect(p.conn.right, 'the title before the connection').toBeLessThanOrEqual(p.box.left);
+  if (p.name === null || p.machine === null || p.title === null || p.box === null) throw new Error(`parts: ${JSON.stringify(p)}`);
+  expect(p.name.right, "the title before the pane's name").toBeLessThanOrEqual(p.box.left);
+  expect(p.machine.right, 'the title before the machine: it reads as the machine').toBeLessThanOrEqual(p.box.left);
   const state = await head(page, RES.termA).getByTestId('term-state').boundingBox();
   expect(state?.x ?? Infinity, "the title before the program's state").toBeLessThan(p.box.left);
   expect(p.after, "something of the dashboard's after the title").toBe(true);
@@ -176,8 +176,7 @@ test('a terminal in another workspace that rings marks that workspace in the lis
 test('a shown pane without the keys rings: a dot on its header until it has them', async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, RES.termA);
   await open(page, RES.termB);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   const fa = await resourceFrame(page, RES.termA);
@@ -204,25 +203,25 @@ test('a bell while the user is on another page of the dashboard is not lost: the
   await expect(list.getByTestId('ws-attention')).toHaveCount(0);
 });
 
-test("on a phone, a pane not shown whose terminal rings has the dot on its chip, and its name says so", async ({ page }) => {
+test("on a phone, a pane not shown whose terminal rings is counted beside the way back, and marked in the menu that leads to it", async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, RES.termA);
   await open(page, RES.termB);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   await page.setViewportSize({ width: 390, height: 844 });
-  const chips = workspace(page).getByTestId('pane-chip');
-  await expect(chips).toHaveCount(2);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(1);
   // Either may be the one the phone hid.
   const hidden = (await head(page, RES.termA).count()) === 0 ? RES.termA : RES.termB;
   const f = await resourceFrame(page, hidden);
   await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
-  const off = chips.and(page.locator('[aria-pressed="false"]'));
-  await expect(off.getByTestId('ws-attention')).toBeVisible();
-  await expect(off).toHaveAccessibleName(/, needs you$/);
-  await expect(chips.and(page.locator('[aria-pressed="true"]')).getByTestId('ws-attention')).toHaveCount(0);
+  const back = workspace(page).getByTestId('phone-back');
+  await expect(back).toHaveAccessibleName('Home, 1 other needs you');
+  await expect(back.getByTestId('needs-count')).toHaveText('1');
+  await phoneMore(page).click();
+  await page.getByRole('menuitem', { name: `${nameOn(hidden)} · Needs you` }).click();
+  await expect(head(page, hidden)).toBeVisible();
+  await expect(back).toHaveAccessibleName('Home');
 });
 
 test("a shared pane shows no title from the owner's machine; its state and bell show; never a notification", async ({ page }) => {
@@ -270,8 +269,7 @@ test("a notification's click leaves the keys on the named pane's name in its hea
   await statusPage(page);
   await panes(page);
   await open(page, RES.termA);
-  await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, RES.termA);
   await open(page, RES.termB);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   await notificationsOn(page);

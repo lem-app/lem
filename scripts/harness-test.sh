@@ -14,6 +14,13 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args passed "$@"
+# A pattern no section has would end green over nothing.
+for p in "$@"; do
+  compgen -G "scripts/test/harness/[0-9][0-9]-*.sh" | sed 's#.*/##' | grep -F -e "$p" >/dev/null || { echo "harness-test: no section's file name holds '$p'" >&2; exit 2; }
+done
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 

@@ -18,7 +18,7 @@ import type { Touch } from './touch';
 
 import { LockStop, type Stop } from './stop';
 
-export { LockStop, STOP_TEXT, type Stop } from './stop';
+export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
 
 // What a person is told of a machine. Locked and not locked are its own signed word, under the key this
 // browser knows it by; before it was asked on this visit, its last. offline: it is not there, did not
@@ -304,13 +304,17 @@ export const OFF: LockView = {
   machines: new Map(),
 };
 
+const AT_MACHINE: readonly Stop[] = ['unlock', 'stuck', 'ended', 'old'];
+
 // Whether what stopped a pane is over, as the view shows it.
 function righted(v: LockView, machineId: string, was: Stop): boolean {
   const m = v.machines.get(machineId);
+  // Lock was taken off at the machine: it lets this browser in as it is.
+  if (m?.off === true && m.stands === 'unlocked' && AT_MACHINE.includes(was)) return true;
   // It stopped for this machine's own lock where that is another than this browser is open for.
   if (was === 'unlock') return v.state === 'open' && m?.other !== true;
   if (was === 'account') return !v.account;
-  return ['stuck', 'ended', 'old'].includes(was) && m?.stands === 'locked' && !m.behind && !m.other;
+  return AT_MACHINE.includes(was) && m?.stands === 'locked' && !m.behind && !m.other;
 }
 
 // What a pane's connection to one of the owner's machines gets, or to a share, which is shown nothing and

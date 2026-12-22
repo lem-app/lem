@@ -708,9 +708,10 @@ for (const [width, height, plan] of [[390, 844, false], [360, 780, false], [320,
       const [yes, no] = plan ? ['Approve', 'Keep planning'] : ['Allow', 'Deny'];
       await expect(press(f, no)).toBeEnabled();
       if (!plan) await expect(press(f, yes)).toBeEnabled();
-      // High on the button: the answer comes down to its upper half.
+      // High on the button and to its right: the answer comes down to its upper half, and the yes
+      // starts under its middle.
       const x = (await remove.boundingBox())!;
-      const at = { x: x.x + x.width / 2, y: x.y + x.height / 4 };
+      const at = { x: x.x + (x.width * 3) / 4, y: x.y + x.height / 4 };
       await page.touchscreen.tap(at.x, at.y);
       await page.touchscreen.tap(at.x, at.y);
       await expect(remove).toHaveCount(0);

@@ -38,7 +38,7 @@ import type { FrameHostLike } from './frame-host';
 import { Liveness } from './liveness';
 import type { StartQueue, Turn } from './pacing';
 import type { ProgramCopy } from './program-copy';
-import { resourceKey, type ReconnectLimiter } from './reconnect';
+import { ReconnectLimiter, resourceKey } from './reconnect';
 import { currentLook } from './term-look';
 
 export const MAX_ICE = 100;
@@ -83,6 +83,8 @@ export const RESTARTED_TEXT = 'This pane stopped and was restarted';
 const RESTARTED_PONGS = 2;
 // How soon the Stopped pane asks the limit again when its timer came before a reconnect was free.
 const FREE_AGAIN_MS = 250;
+// In one RECONNECT_WINDOW_MS. A press takes two at most, and a third where the machine lacked a Change.
+const LOCK_REFUSALS = 6;
 // How long a pane goes on waiting its turn while the control plane answers every request of its
 // own with rate_limited. Past it the pane says so and stops asking: a limit that lasts this long
 // is not this page's own burst, and nobody is told anything by a pane that waits for ever.
@@ -113,6 +115,8 @@ export interface ConnSnapshot {
   unresponsive?: true;
   // The frame went silent and was loaded again, by the dashboard and not by a click.
   restarted?: true;
+  // It is being made by the relay alone, so it needs a place there.
+  needsRelay?: true;
   // Seconds until this pane's turn to connect, while it waits for one.
   wait?: number;
   // Lock kept it from connecting: which card or line to show in its place.
@@ -325,6 +329,8 @@ export class ResourceConnection {
   // Lock refused, or the machine did for it, since the last connection that opened: once more is worth it,
   // and no more than once.
   private lockTried = false;
+  // A refusal is the control plane's word: without an end to them it could have this pane reconnect for ever.
+  private readonly refusals = new ReconnectLimiter(Date.now, LOCK_REFUSALS);
   private offLock: (() => void) | null = null;
   // This frame has shown the resource.
   private drew = false;
@@ -661,6 +667,7 @@ export class ResourceConnection {
       status: 'connecting',
       path: null,
       detail: fallingBack ? 'No direct path; trying the relay.' : '',
+      needsRelay: fallingBack || this.snap.transport === 'relay' ? true : undefined,
       reauth: undefined,
       viewSize: undefined,
       viewEnd: undefined,
@@ -957,6 +964,7 @@ export class ResourceConnection {
   }
 
   private async refusedForLock(code: LockCode): Promise<void> {
+    if (!this.refusals.take(this.key)) return this.stopForLock('refused');
     const gen = this.generation;
     this.set({ status: 'connecting', path: null, detail: 'Asking the machine again.' });
     try {

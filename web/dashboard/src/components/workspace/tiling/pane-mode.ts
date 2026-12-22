@@ -19,7 +19,7 @@ import {
   type Entry,
   type PaneKey,
 } from '@/runtime/pane-mode';
-import { accessEnded, type Tab, type Tiles, type Workspaces } from '@/runtime/workspace';
+import { frameAway, type Tab, type Tiles, type Workspaces } from '@/runtime/workspace';
 import type { PaneActions } from '../PaneHeader';
 import { takeKeys } from './drag';
 
@@ -44,7 +44,7 @@ export interface PaneModeEnv {
 // Past the focus guard's last re-take (RETAKE_AT, 160 ms).
 export const KEYS_CHECK_MS = 200;
 
-const dialogOpen = (): boolean => document.querySelector('dialog[open], [aria-modal="true"]') !== null;
+export const dialogOpen = (): boolean => document.querySelector('dialog[open], [aria-modal="true"]') !== null;
 
 export function usePaneMode(env: PaneModeEnv): PaneMode | null {
   const [mode, setMode] = useState<PaneMode | null>(null);
@@ -108,7 +108,7 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
       if ('pane' in to) {
         if (!e.workspace.shownPanes().includes(to.pane)) return;
         const tab = e.slots.find((t) => t.id === to.pane);
-        if (tab?.idle === null && !accessEnded(tab)) e.giveKeys(to.pane);
+        if (tab?.idle === null && !frameAway(tab)) e.giveKeys(to.pane);
         return;
       }
       const el = to.el;

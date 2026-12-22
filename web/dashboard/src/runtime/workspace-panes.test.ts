@@ -318,6 +318,14 @@ describe('one terminal opened on two pages before either read the other', () => 
     expect(await one.openShared(s, names)).not.toBe(await two.openShared(s, names));
   });
 
+  it('one started from a pane goes beside it on the side asked for', async () => {
+    const ws = workspaces();
+    const first = await open(ws);
+    const roots = () => ws.toLayout().workspaces.map((w) => ('dir' in w.root ? w.root.dir : null));
+    await ws.beside(first, machine(1), 'nas', shareItem(share(), 'grafana'), undefined, 'bottom');
+    expect(roots()).toEqual(['column']);
+  });
+
   it('closed and opened again it is another pane, which a close stored elsewhere leaves alone', async () => {
     const ws = workspaces();
     const was = await open(ws);

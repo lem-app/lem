@@ -17,4 +17,7 @@
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args none "$@"
 exec scripts/go-test.sh -v -timeout 40m -run '^TestHolderBench$' ./internal/engine/resources/ptyholder/ -holderbench

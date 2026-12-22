@@ -196,9 +196,9 @@ export function gridFocuser(env) {
     };
 }
 
-// An Enter or Space that chose this terminal in the dashboard, and is still held when the terminal
-// gets the keys: only its repeats come here, and they are no typing of the user's. One that went
-// down here repeats as ever. device-shim.js does the same for an app's page.
+// A key that brought the user to this terminal, and is still held when the terminal gets the keys:
+// only its repeats come here, and they are no typing of the user's. An Enter or Space chose it in
+// the dashboard, a ` changed to it from the Agent view. One that went down here repeats as ever. device-shim.js does the same for an app's page.
 export class CarriedPress {
     constructor() {
         this.here = new Set();
@@ -206,7 +206,7 @@ export class CarriedPress {
 
     // Whether the keydown is to be dropped.
     down(e) {
-        if (e.key !== 'Enter' && e.key !== ' ') return false;
+        if (e.key !== 'Enter' && e.key !== ' ' && e.key !== '`') return false;
         if (e.repeat) return !this.here.has(e.key);
         this.here.add(e.key);
         return false;
@@ -226,6 +226,22 @@ export function paneChord(e) {
     if (e.type !== 'keydown' || e.isTrusted !== true || e.isComposing) return false;
     if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return false;
     return e.code === 'Space' || e.key === ' ' || e.keyCode === 32;
+}
+
+// Between an agent's conversation and its terminal. By the character, not the place on the keyboard:
+// elsewhere that place has a character of its own, whose Ctrl programs use.
+// Must match isViewKey in the dashboard's agent-bar.ts.
+export function viewKey(e) {
+    if (e.type !== 'keydown' || e.isTrusted !== true || e.isComposing) return false;
+    return e.key === '`' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
+}
+
+// What the frame does with a keydown: 'pass' leaves it to whoever has the keys, 'take' drops it and
+// 'flip' changes the view. With no Agent view there is nothing to change to, and the key is the
+// program's. What lies over both views (`covered`) has the keys, and keeps them.
+export function viewKeyStep(e, layout, covered) {
+    if (layout === null || !viewKey(e)) return 'pass';
+    return e.repeat || covered() ? 'take' : 'flip';
 }
 
 // Ctrl+F stays ^F, the shell's and the editors'.
@@ -2533,10 +2549,11 @@ export class EarlyHooks {
             // Not held: a panel asked for before the terminal is drawn has nothing to list from.
             onFiles: (...args) => this.real?.onFiles?.(...args),
             onAgentAsk: (...args) => this.real?.onAgentAsk?.(...args),
-            onAgentBar: (...args) => this.real?.onAgentBar?.(...args),
             onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
-            // A setting: it may come right after init, before the terminal is built.
+            // Settings: they may come right after init, before the terminal is built.
+            onAgentBar: hold('onAgentBar'),
             onAgentOthers: hold('onAgentOthers'),
+            onSessionsAsk: hold('onSessionsAsk'),
             onAgentPush: hold('onAgentPush'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.
             onAgentUnpush: (...args) => {
@@ -2703,6 +2720,8 @@ function terminal(frame, trip, early) {
     const sinks = () => [term.textarea, pasteField, pasteLayer];
     // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
     let agentView = null;
+    // Kept: it is told before there is an agent.
+    let agentBarThere = false;
     // Whether the dashboard said someone else may type here: until it does, no one.
     let agentOthers = false;
     let agentPush = null;
@@ -2742,6 +2761,15 @@ function terminal(frame, trip, early) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (!e.repeat) tellFocusOut();
+    }, true);
+    window.addEventListener('keydown', (e) => {
+        const step = viewKeyStep(e, agentView?.layout ?? null, () => viewerOpen() || filesKeys() || askKeys());
+        if (step === 'pass') return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        // The rest of this press is no typing in the view it goes to, also once Ctrl is let go.
+        carried.up(e);
+        if (step === 'flip') agentView.flip();
     }, true);
     for (const type of ['pointerdown', 'mousedown', 'touchstart']) {
         window.addEventListener(type, (e) => {
@@ -4499,6 +4527,7 @@ function terminal(frame, trip, early) {
             });
             agentView.look(look);
             agentView.othersType(agentOthers);
+            agentView.barThere(agentBarThere);
             if (agentPush !== null) agentView.push(agentPush);
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agent === true) agentView.connect(stream.swsp);
@@ -4529,6 +4558,31 @@ function terminal(frame, trip, early) {
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agentSetup === true) agentAsk.connect(stream.swsp);
         }).catch(() => { askLoading = false; });
+    }
+
+    // The machine's live agent sessions (agent-sessions.js), told to the dashboard over this
+    // terminal's connection while it asks, so that it needs none of its own to the machine.
+    let sessions = null;
+    let sessionsOn = null;
+    let sessionsWanted = false;
+    let sessionsLoading = false;
+    function askSessions(on) {
+        sessionsWanted = on;
+        if (sessions !== null) {
+            sessions.want(on);
+            return;
+        }
+        if (!on || sessionsLoading) return;
+        sessionsLoading = true;
+        import('./agent-sessions.js').then(({ SessionsStream }) => {
+            sessions = new SessionsStream({ resource: () => frame.resourceId, post: (m) => frame.post(m) });
+            // What was asked for, and connected, meanwhile.
+            sessions.want(sessionsWanted);
+            if (sessionsOn !== null) sessions.connect(sessionsOn);
+        }).catch(() => {
+            sessionsLoading = false;
+            frame.post({ v: 1, t: 'sessions', s: 'cannot' });
+        });
     }
 
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
@@ -6280,7 +6334,10 @@ function terminal(frame, trip, early) {
             else say('The Agent view is not available here');
         },
         // The pane's own bar shows the agent's state and the switch, or no longer.
-        onAgentBar(on) { agentView?.barThere(on); },
+        onAgentBar(on) {
+            agentBarThere = on;
+            agentView?.barThere(on);
+        },
         onAgentLayout(layout) { agentView?.turn(layout); },
         onAgentOthers(on) {
             agentOthers = on;
@@ -6293,6 +6350,9 @@ function terminal(frame, trip, early) {
         onAgentUnpush(endpoint) {
             if (agentPush?.endpoint === endpoint) agentPush = null;
             agentView?.unpush(endpoint);
+        },
+        onSessionsAsk(on) {
+            askSessions(on);
         },
         onTimings(reset) {
             if (reset) trip.reset();
@@ -6331,6 +6391,10 @@ function terminal(frame, trip, early) {
                 dictation?.drop();
             }
             const swsp = session.swsp;
+            // A view's permit is no owner's: nothing of the machine is asked for on it.
+            sessionsOn = viewMode ? null : swsp;
+            if (sessionsOn === null) sessions?.disconnect();
+            else sessions?.connect(sessionsOn);
             const id = swsp.newStreamId();
             // A stream replaced with a snapshot half drawn would leave the grid hidden, whatever
             // the stream said it was.
@@ -6388,6 +6452,10 @@ function terminal(frame, trip, early) {
             }
             if (agentAsk?.stream.owns(f.streamId)) {
                 agentAsk.stream.onFrame(f);
+                return;
+            }
+            if (sessions?.owns(f.streamId)) {
+                sessions.onFrame(f);
                 return;
             }
             if (stream === null || f.streamId !== stream.id) return;
@@ -6463,6 +6531,10 @@ function terminal(frame, trip, early) {
                 agentAsk.stream.onReset(id, code);
                 return;
             }
+            if (sessions?.owns(id)) {
+                sessions.onReset(id, code);
+                return;
+            }
             if (stream !== null && id === stream.id) {
                 dropSize();
                 closeHistory();
@@ -6479,6 +6551,8 @@ function terminal(frame, trip, early) {
             lister.endAll();
             agentView?.disconnect();
             agentAsk?.disconnect();
+            sessionsOn = null;
+            sessions?.disconnect();
             sessionWaits = null;
             dropSize();
             closeHistory();

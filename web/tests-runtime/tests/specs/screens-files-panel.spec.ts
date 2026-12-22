@@ -5,7 +5,7 @@
 // panel over a terminal, at its folder and with a file open from it.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, hostPrint, workspace } from '../lib/rt.ts';
+import { RES, hostPrint, paneItem, setTheme } from '../lib/rt.ts';
 import { shell } from '../lib/local-link.ts';
 import { viewer } from '../lib/file-viewer.ts';
 
@@ -24,15 +24,8 @@ for (const { w, theme } of cases) {
     test(`the Files panel at ${name} px`, async ({ page }) => {
       await page.setViewportSize({ width: w, height: w < 600 ? 640 : 800 });
       const f = await shell(page, { tap: w < 600 });
-      if (theme !== '') {
-        await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
-        await page.getByRole('menuitem', { name: 'Appearance' }).click();
-        const panel = page.getByRole('dialog', { name: 'Appearance' });
-        await panel.getByLabel('Theme', { exact: true }).selectOption({ label: theme });
-        await panel.getByRole('button', { name: 'Save' }).click();
-      }
-      await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Files' }).click();
+      if (theme !== '') await setTheme(page, theme);
+      await paneItem(page, RES.termA, 'Files');
       await expect(f.locator('.lem-files-name')).toHaveText('~/dev/api');
       await page.waitForTimeout(400);
       await page.screenshot({ path: `${OUT}/files-panel-${name}-folder.png` });

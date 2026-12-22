@@ -25,6 +25,7 @@ import {
   usedUp,
   useRelayUsage,
 } from '@/components/RelayUsage';
+import { SidebarSessions } from '@/components/SessionList';
 import { Button } from '@/components/ui/button';
 import { MenuButton } from '@/components/ui/menu';
 import { SUSPENDED_TEXT } from '@/components/workspace/conn';
@@ -276,6 +277,7 @@ export function Sidebar({
             <NewCount n={sharedBadge(snap)} what="new" className="ml-auto" />
           </NavLink>
         )}
+        <SidebarSessions />
         <Eyebrow className="px-2.5 pt-5 pb-1.5">Infrastructure</Eyebrow>
         <NavLink variant="side" path="/machines" current={machines} icon={HardDrivesIcon}>
           Machines

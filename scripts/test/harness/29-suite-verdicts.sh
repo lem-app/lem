@@ -149,6 +149,13 @@ sv_gate_ok() ( # the step's script; a shell of its own, whose children are the s
   for e in "${pids[@]}"; do wait -n || { kill "${pids[@]}" 2>/dev/null; wait; return 1; }; done
 )
 check "suite results: gate.yml is green only on each suite's call and every one of its jobs green" sv_gate_ok "$SVG"
+sv_gate_unread() { # the step's script: red on needs it cannot read, or can read a part of
+  local n
+  for n in '' '{' '[]' "${SVG_NEEDS%\}}" "$(jq -c '.zz = 1' <<<"$SVG_NEEDS")"; do
+    ! NEEDS="$n" EVENT=merge_group PATH=/usr/bin:/bin bash -eo pipefail "$1" >/dev/null 2>&1 || { echo "gate green on: ${n:0:40}" >&2; return 1; }
+  done
+}
+check "suite results: a gate that cannot read what it is given is red" sv_gate_unread "$SVG"
 svgmut() { # sed script, [a job that calls a suite]: caught by that suite's cases alone, else by any
   sed "$1" "$SVG" >/tmp/sv-gmut.sh && ! cmp -s "$SVG" /tmp/sv-gmut.sh || return 1
   if [ -z "${2:-}" ]; then ! sv_gate_ok /tmp/sv-gmut.sh 2>/dev/null; return; fi
@@ -279,7 +286,7 @@ SV_PINNED='go.yml|go;go (harness tests);go -race (control plane, protocol);go -r
 e2e.yml|e2e (chromium:1/6);e2e (chromium:2/6);e2e (chromium:3/6);e2e (chromium:4/6);e2e (chromium:5/6);e2e (chromium:6/6);e2e (cut);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e full size (chromium);e2e full size (firefox webkit);e2e full size (probe samesite);e2e verdict;reuse
 runtime-e2e.yml|reuse;runtime-e2e (chromium 1/5);runtime-e2e (chromium 2/5);runtime-e2e (chromium 3/5);runtime-e2e (chromium 4/5);runtime-e2e (chromium 5/5);runtime-e2e (firefox 1/4);runtime-e2e (firefox 2/4);runtime-e2e (firefox 3/4);runtime-e2e (firefox 4/4);runtime-e2e verdict;runtime-e2e (webkit 1/6);runtime-e2e (webkit 2/6);runtime-e2e (webkit 3/6);runtime-e2e (webkit 4/6);runtime-e2e (webkit 5/6);runtime-e2e (webkit 6/6)
 bundle.yml|bundle (part 1);bundle (part 2);bundle (part 3);bundle (part 4);bundle (part 5);bundle verdict;reuse
-installer.yml|installer (alma9);installer (debian12);installer (ubuntu2204);installer verdict;release pipeline;reuse
+installer.yml|installer (debian12, ubuntu2204, alma9);installer verdict;release pipeline;reuse
 macos.yml|darwin unit tests (macos-15 arm64);reuse
 macos-installer.yml|curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify'"'"'s steps);install, both LaunchAgents, uninstall (macos-15 arm64);macos-installer verdict;reuse;test releases with the darwin tarball (ubuntu)'
 sv_expand() { # workflow file: every job's name as main's push run expands it, one a line, sorted; UNREADABLE for a matrix this cannot read
@@ -338,6 +345,78 @@ sv_pinned_ok() { # the workflows directory
   done <<<"$SV_PINNED"
 }
 check "suite verdicts: each suite workflow's jobs are the pinned list, every shard set whole" sv_pinned_ok .github/workflows
+# A job is green when its test step is skipped, so each condition on a step is
+# pinned here, by the step's name.
+SV_STEP_IFS="$(cat <<'IFS_PINNED'
+Build|${{ !cancelled() && steps.live.outcome != 'failure' }}
+Build|'!cancelled()'
+Checkout|needs.reuse.outputs.proven == 'true'
+Dashboard rules (scripts/check-rules.mjs)|${{ !cancelled() && steps.live.outcome != 'failure' }}
+Dashboard rules (scripts/check-rules.mjs)|'!cancelled()'
+Each entry's pull request run tested this base (scripts/queue-entries.sh)|github.event_name == 'merge_group'
+Failed runs to the job summary|${{ failure() && steps.live.outcome != 'failure' }}
+Format (prettier --check)|${{ !cancelled() && steps.live.outcome != 'failure' }}
+Format (prettier --check)|'!cancelled()'
+Lint (eslint)|${{ !cancelled() && steps.live.outcome != 'failure' }}
+Lint (eslint)|'!cancelled()'
+No queue commit's message skips main's CI (scripts/check-pr-title.sh)|github.event_name == 'merge_group'
+Record the tree under test|github.event_name == 'pull_request' || github.event_name == 'merge_group'
+Retried tests to the job summary|${{ always() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}
+Retried tests to the job summary|${{ always() && steps.live.outcome != 'failure' }}
+Run the full-size tests (scripts/e2e.sh, these lanes)|needs.reuse.outputs.proven == 'true'
+Teardown leaves nothing (scripts/e2e-teardown-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
+Tests (vitest)|${{ !cancelled() && steps.live.outcome != 'failure' }}
+Tests (vitest)|'!cancelled()'
+The browser shards are left to a batch|steps.paths.outputs.browsers_later == 'true'
+The clean script's guards (scripts/e2e-clean-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
+The full-ci label is on|steps.now.outputs.full_label == 'true'
+The full-ci label, the title and the base, as they are now (scripts/pr-now.sh)|github.event_name == 'pull_request'
+The lanes of this run ran at the full size|needs.reuse.outputs.proven != 'true'
+The tree under test|github.event_name == 'pull_request' || github.event_name == 'merge_group'
+This queue group is still live|github.event_name == 'merge_group'
+Type check (tsc --build --noEmit)|${{ !cancelled() && steps.live.outcome != 'failure' }}
+Type check (tsc --build --noEmit)|'!cancelled()'
+Upload logs and Playwright traces|${{ failure() && steps.live.outcome != 'failure' }}
+Upload logs|${{ always() && steps.live.outcome != 'failure' }}
+Upload logs|${{ failure() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}
+Upload logs|${{ failure() && steps.live.outcome != 'failure' }}
+Upload the retried tests' first attempts|${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+Upload the retried tests' first attempts|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+Upload the retried tests' record|${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+Upload the retried tests' record|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+What a pass only on retry does (scripts/retried-pass.sh)|needs.reuse.outputs.proven == 'true'
+launchd state and logs|${{ always() && steps.live.outcome != 'failure' }}
+IFS_PINNED
+)"
+sv_step_ifs() { # workflow files: "name (or what it uses or runs)|condition" of each step that has one
+  awk '
+    function out() { if (c != "") print n "|" c; n = ""; c = "" }
+    FNR == 1 {out(); s = 0}
+    /^    steps:$/ {out(); s = 1; next}
+    s && /^( |  |    )?[^ #]/ {out(); s = 0}
+    !s {next}
+    /^      - / {out(); $0 = "        " substr($0, 9)}
+    /^        name: / {n = substr($0, 15)}
+    /^        (uses|run): / && n == "" {n = substr($0, 9)}
+    /^        if: / {c = substr($0, 13)}
+    END {out()}' "$@" | sort -u
+}
+sv_step_ifs_ok() ( # the workflows directory
+  cd "$1" && f="$SV_FILES macos.yml dashboard.yml burn-in.yml gate.yml" || exit 1
+  # Each `if:` at a step's depth is one that was read.
+  # shellcheck disable=SC2086
+  [ "$(sv_step_ifs $f)" = "$(sort -u <<<"$SV_STEP_IFS")" ] && [ "$(cat $f | grep -cE '^ {6}(- |  )("if"|'"'if'"'|if) *:')" = "$(cat $f | grep -cE '^ {6}(- |  )if: ')" ]
+)
+check "suite verdicts: the steps with a condition are the pinned ones" sv_step_ifs_ok .github/workflows
+svifplant() { # file, sed script
+  rm -rf "$SVD" && cp -r .github/workflows "$SVD" && sed -i "$2" "$SVD/$1"
+  ! cmp -s ".github/workflows/$1" "$SVD/$1" && ! sv_step_ifs_ok "$SVD"
+}
+for f in go e2e runtime-e2e bundle installer macos-installer macos; do
+  check "suite verdicts guard: $f.yml's test steps switched off fail" svifplant $f.yml 's/^        run: /        if: false\n&/'
+done
+check "suite verdicts guard: a condition written on a step's first line fails" \
+  svifplant e2e.yml '0,/^      - name: Run the end-to-end harness.*/s//      - if: failure()\n        name: Run it/'
 sv_gate_runtime_ok() { # gate.yml, ci-reuse.sh
   local want
   want="$(sv_expand "$1" | grep '^runtime (chromium ')"
@@ -356,18 +435,18 @@ check "suite verdicts guard: a runtime-e2e shard renumbered fails" svpplant runt
 check "suite verdicts guard: an e2e lane dropped fails" svpplant e2e.yml '/^          - "cut"$/d'
 check "suite verdicts guard: go (harness tests) removed from go.yml fails" \
   svpplant go.yml '/^  go-harness:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[reuse, go, go-race-cp, go-race-engine, go-race-holder, go-harness\]$/    needs: [reuse, go, go-race-cp, go-race-engine, go-race-holder]/'
-check "suite verdicts guard: an installer distro added fails" svpplant installer.yml 's/^        distro: \[debian12, ubuntu2204, alma9\]$/        distro: [debian12, ubuntu2204, alma9, debian13]/'
+check "suite verdicts guard: the installer's job gone fails" svpplant installer.yml 's/^    name: installer (debian12, ubuntu2204, alma9)$/    name: installer (debian12)/'
 check "suite verdicts guard: runtime-e2e.yml's exclude rewritten to drop a shard on main fails" \
   svpplant runtime-e2e.yml "s/ || '\[\]') }}\$/ || '[{\"part\":\"webkit 6\/6\"}]') }}/"
 check "suite verdicts guard: an exclude expression in bundle.yml, pinned nowhere, fails" \
   svpplant bundle.yml "s/^        part: \[1, 2, 3, 4, 5\]\$/        part: [1, 2, 3, 4, 5]\n        exclude: \${{ fromJSON('[]') }}/"
 
-RT_PART="$(grep -o 'part=("--shard=$((RT_SPLIT [^"]*"' scripts/runtime-e2e.sh)"
-sv_rt_cover() { # split; stdin: "<engine> i/n" a job: each engine's Playwright shards, every one once
-  local e s i k="$1" shard_i shard_n RT_SPLIT part
+RT_PART="$(grep -o 'run=(node lib/deal.mjs "$((RT_SPLIT [^"]*"' scripts/runtime-e2e.sh)"
+sv_rt_cover() { # split; stdin: "<engine> i/n" a job: each engine's parts of the deal, every one once
+  local e s i k="$1" shard_i shard_n RT_SPLIT run
   while read -r e s; do
     shard_i="${s%/*}" shard_n="${s#*/}" RT_SPLIT="$k"
-    for ((i = 1; i <= k; i++)); do eval "$RT_PART)"; echo "$e ${part[0]#--shard=}"; done
+    for ((i = 1; i <= k; i++)); do eval "$RT_PART)"; echo "$e ${run[2]}"; done
   done | awk '{split($2, p, "/"); if ($1 in n && n[$1] != p[2]) bad = 1; n[$1] = p[2]; c[$1 " " p[1]]++; t[$1]++; if (p[1] < 1 || p[1] > p[2]) bad = 1}
     END {for (e in t) {if (t[e] != n[e]) bad = 1; for (i = 1; i <= n[e]; i++) if (c[e " " i] != 1) bad = 1}; exit bad}'
 }
