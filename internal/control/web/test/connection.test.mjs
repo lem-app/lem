@@ -693,6 +693,8 @@ test('requests resumed past the stream cap are told they wait, as when the chann
     assert.deepEqual(ports.slice(PROXY_MAX_STREAMS).map((p) => p.progress.map((m) => m.type)), [['proxy_queued'], ['proxy_queued']]);
     answer(r, syns(c)[0][0]);
     assert.deepEqual(ports[PROXY_MAX_STREAMS].progress.map((m) => m.type), ['proxy_queued', 'proxy_begun']);
+    // Its timers are the requests' own: not left to hold the run open.
+    r.failAll('done');
 });
 
 test('a waiting request is refused if the channel does not open within its wait, and a cancelled one is forgotten', (t) => {
