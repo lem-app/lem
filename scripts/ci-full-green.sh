@@ -59,7 +59,7 @@ candidate_suite() {
 
 [ "${1:-}" = --want ] && { want; exit 0; }
 # Each workflow and the queue's suite that proves it for a candidate
-# (scripts/ci-queue-proof.sh asks the same of the queue for staging).
+# (scripts/ci-queue-proof.sh asks the queue for the same suites for staging).
 if [ "${1:-}" = --candidate-suites ]; then
   want | while IFS='|' read -r wf _; do echo "$wf|$(candidate_suite "$wf")"; done
   exit 0

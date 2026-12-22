@@ -147,9 +147,9 @@ lem_green_judge() {
 }
 
 # Staging alone: publish-main.yml's green run on the commit says the merge
-# queue's run of it proved every suite (scripts/ci-queue-proof.sh, a release
-# candidate's rule), by its job "staging may deploy" green on its newest
-# attempt: skipped, it did not. Main's own runs are then not awaited.
+# queue's run of it proved every suite (scripts/ci-queue-proof.sh), by its job
+# "staging may deploy" green on its newest attempt: skipped, it did not.
+# Main's own runs are then not awaited.
 # lem-promote and releases never take this.
 #
 # lem_green_queue SHA RUNS.tsv JOBS_FN; exit 0: proven; 1: not; 2: a failed fetch.
