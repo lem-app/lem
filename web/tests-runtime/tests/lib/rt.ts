@@ -328,8 +328,9 @@ export async function activateFrame(page: Page, f: Frame, { tap = false } = {}):
 /** A press on the sidebar's edge, where nothing is focusable, takes the keys off every frame. */
 export async function pressChrome(page: Page): Promise<void> {
   // A phone's one pane goes to the edges: the Workspace takes the keys itself.
-  if (await page.getByTestId('phone-back').isVisible()) return workspace(page).focus();
-  await page.locator('aside:visible').click({ position: { x: 4, y: 4 } });
+  if (await page.getByTestId('phone-back').isVisible()) await workspace(page).focus();
+  else await page.locator('aside:visible').click({ position: { x: 4, y: 4 } });
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName), { message: 'a frame kept the keys' }).not.toBe('IFRAME');
 }
 
 export async function openConnection(page: Page, r: Res) {

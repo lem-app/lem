@@ -708,6 +708,13 @@ export function PaneHeader({
       </div>
       {tab !== null && <TabLines tab={tab} shown={shown} inert={lineInert} />}
       {tab !== null && <StatusMark tab={tab} />}
+      {compact && tab?.guest !== undefined && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-sky-500"
+          data-testid="share-edge"
+        />
+      )}
     </div>
   );
 }

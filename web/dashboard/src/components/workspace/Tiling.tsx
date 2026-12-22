@@ -701,7 +701,7 @@ export function Tiling({
             />
           );
         })}
-        {(compact || narrow) &&
+        {narrow &&
           full === null &&
           shownTiles.map((t) => {
             const tab = view.tabs.find((x) => x.id === t.key);

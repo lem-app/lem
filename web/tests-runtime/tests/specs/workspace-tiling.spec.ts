@@ -3,7 +3,8 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn, accountItem, menusSettled } from '../lib/rt.ts';
+import { openAsViewer, ownToo } from '../lib/viewer.ts';
+import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn, accountItem, menusSettled, pressChrome } from '../lib/rt.ts';
 
 const SETTLE_MS = 300;
 
@@ -213,6 +214,46 @@ test('Compact: one line between two panes, none around them, and a divider wider
   await expect.poll(async () => (await boxOf(page, slot(page, RES.a1))).x).toBe(above.x - 100);
 });
 
+test('Focus is drawn as Compact is, whatever the style kept under it', async ({ page }) => {
+  await setup(page);
+  await pickStyle(page, 'Comfortable');
+  await (await accountItem(page, 'Focus')).click();
+  const panes = workspace(page).getByTestId('panes');
+  await expect(panes).toHaveAttribute('data-style', 'focus');
+  await expect(panes).not.toHaveAttribute('data-settling', 'true');
+  expect(await boxOf(page, panes)).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+  const left = await boxOf(page, slot(page, RES.termA).locator('iframe').first());
+  const right = await boxOf(page, slot(page, RES.a1).locator('iframe').first());
+  expect([left.x, left.y + left.height, right.x + right.width], 'a gap at an edge').toEqual([0, 900, 1440]);
+  expect(right.x - (left.x + left.width), 'between two frames').toBe(1);
+});
+
+test("someone else's pane: in Compact its bar's top edge says so, with the keys and without, and no line is drawn round it", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAsViewer(page);
+  await ownToo(page);
+  await splitPane(page, RES.termA);
+  await open(page, RES.termB);
+  // Both are named "shell".
+  const bar = (r: Res) => workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
+  for (const keys of [RES.termB, RES.termA]) {
+    await pickStyle(page, 'Compact');
+    await activate(page, keys);
+    await expect(bar(keys)).toHaveAttribute('data-tone', 'active');
+    const edge = await boxOf(page, bar(RES.termA).getByTestId('share-edge'));
+    const b = await boxOf(page, bar(RES.termA));
+    expect(edge, 'not the top edge of the bar').toEqual({ ...b, height: 2 });
+    await expect(bar(RES.termB).getByTestId('share-edge'), "the user's own pane is marked").toHaveCount(0);
+    await expect(page.getByTestId('share-ring'), 'a second line beside the border').toHaveCount(0);
+    const sky = await bar(RES.termA).getByTestId('share-edge').evaluate((e) => getComputedStyle(e).backgroundColor);
+    await pickStyle(page, 'Comfortable');
+    await expect(page.getByTestId('share-edge')).toHaveCount(0);
+    await pressChrome(page);
+    await expect(bar(RES.termA)).toHaveAttribute('data-tone', 'plain');
+    await expect.poll(() => bar(RES.termA).evaluate((e) => getComputedStyle(e).borderTopColor), { message: 'Comfortable lost its ring' }).toBe(sky);
+  }
+});
+
 test('Comfortable: a divider takes the pointer over its whole hit area, and that area overlaps no frame', async ({ page }) => {
   await setup(page);
   await pickStyle(page, 'Comfortable');
@@ -233,8 +274,9 @@ test('Comfortable: a divider takes the pointer over its whole hit area, and that
 test.describe('touch', () => {
   test.use({ hasTouch: true });
 
-  test('a coarse pointer: the divider takes 24 px, still over no frame', async ({ page }) => {
+  test('a coarse pointer, Comfortable: the divider takes 24 px, still over no frame', async ({ page }) => {
     await setup(page);
+    await pickStyle(page, 'Comfortable');
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the pointer is coarse').toBe(true);
     const d = await boxOf(page, workspace(page).getByTestId('divider'));
     expect(d.width, 'the hit area is under 24 px on a coarse pointer').toBeGreaterThanOrEqual(24);
@@ -243,6 +285,16 @@ test.describe('touch', () => {
       const apart = f.x + f.width <= d.x + 0.5 || d.x + d.width <= f.x + 0.5;
       expect(apart, `the divider's hit area overlaps ${r.label}'s frame`).toBe(true);
     }
+  });
+
+  test('a coarse pointer, Compact: the divider takes 24 px, 11.5 of them over the frame at each side', async ({ page }) => {
+    await setup(page);
+    await pickStyle(page, 'Compact');
+    const d = await boxOf(page, workspace(page).getByTestId('divider'));
+    const left = await boxOf(page, slot(page, RES.termA).locator('iframe').first());
+    const right = await boxOf(page, slot(page, RES.a1).locator('iframe').first());
+    expect(right.x - (left.x + left.width)).toBe(1);
+    expect([d.width, left.x + left.width - d.x, d.x + d.width - right.x]).toEqual([24, 11.5, 11.5]);
   });
 
   test('a second finger on another handle starts nothing, and its release ends nothing', async ({ page, browserName }) => {

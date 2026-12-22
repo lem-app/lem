@@ -565,6 +565,7 @@ export async function closeTab(page: Page, r: Res): Promise<void> {
 /** A press on the sidebar's edge, where nothing is focusable, takes the keys off every frame. */
 export async function pressChrome(page: Page): Promise<void> {
   await page.locator('aside:visible').click({ position: { x: 4, y: 4 } });
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName), { message: 'a frame kept the keys' }).not.toBe('IFRAME');
 }
 
 /** The created resource stays open: the TURN mint limit per user does not cover a second

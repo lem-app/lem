@@ -6,6 +6,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, accountItem, activate, choosePane, menusSettled, open, paneHead, setTheme, signIn, splitPane, workspace, type Res } from '../lib/rt.ts';
+import { openAsViewer, ownToo } from '../lib/viewer.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -84,4 +85,23 @@ test.describe('Compact, edge to edge', () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await shot('phone');
     });
+
+  test("someone else's pane beside the user's own", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openAsViewer(page);
+    await ownToo(page);
+    await splitPane(page, RES.termA);
+    await open(page, RES.termB);
+    for (const style of ['Compact', 'Comfortable'])
+      for (const [who, r] of [
+        ['own', RES.termB],
+        ['guest', RES.termA],
+      ] as const) {
+        await view(page, style);
+        await activate(page, r);
+        await expect(paneHead(page, r)).toHaveAttribute('data-tone', 'active');
+        await page.waitForTimeout(500); // wait-ok: screenshots only
+        await page.screenshot({ path: `${OUT}/share-${style.toLowerCase()}-keys-in-${who}.png` });
+      }
+  });
 });
