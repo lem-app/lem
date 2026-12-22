@@ -24,6 +24,7 @@ import {
   workspace,
   since,
   type Res,
+  openConnection,
 } from '../lib/rt.ts';
 
 test.beforeEach(async ({ context }) => {
@@ -86,7 +87,7 @@ test('signaling lost and back: the same connection is taken back, the terminal k
   await page.keyboard.type('echo typed-during\r');
   await expect.poll(() => phases(first.cid), { timeout: 20_000 }).toEqual(['offer', 'answer', 'established']);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
-  await expect(workspace(page).getByRole('button', { name: 'Connection: shell', exact: true })).toContainText('Connected');
+  await expect(workspace(page).getByRole('button', { name: 'Connection: shell', exact: true })).toHaveCount(0);
   expect(await made(RES.termA)).toHaveLength(1);
   const after = await srd(f);
   expect(after.length).toBe(before.length + 1);
@@ -162,7 +163,7 @@ test('a restart taken but never established: Reconnecting… while it may, then 
     expect(Date.now() - t0).toBeLessThan(26_000);
     expect((await made(RES.termA))[1]?.replaces).toBe(first.cid);
     await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-    await expect(chip).not.toContainText('Reconnecting');
+    await expect(chip).toHaveCount(0);
   } finally {
     await hostApi('pong=take');
   }
@@ -242,7 +243,8 @@ test('a relay-only restart asks the browser for relay only', async ({ page }) =>
   expect((await made(RES.termA)).length, 'no new connection').toBe(2);
   const policies = await f.evaluate(() => (window as unknown as { __policies: string[] }).__policies);
   expect(policies, "the restart's configuration").toEqual(['relay']);
-  await expect(workspace(page).getByRole('button', { name: 'Connection: shell', exact: true })).toContainText('relay only');
+  await expect(await openConnection(page, RES.termA)).toContainText('Relay only');
+  await page.keyboard.press('Escape');
   await activateFrame(page, f);
   await f.locator('.xterm').click();
   await page.keyboard.type('echo marker-after\r');
@@ -371,10 +373,8 @@ test('online against an engine that cannot restart (beta, as v0.1.10): nothing c
   await page.waitForTimeout(6000);
   expect((await cpState()).restarts.filter((x) => x.cid === first.cid)).toEqual([expect.objectContaining({ outcome: 'refused' })]);
   expect(await made(RES.termB), 'no new connection').toHaveLength(1);
-  const chip = workspace(page).getByRole('button', { name: 'Connection: shell', exact: true });
-  await expect(chip).toContainText('Connected');
-  await chip.click();
-  const dialog = page.getByRole('dialog', { name: 'Connection' });
+  await expect(workspace(page).getByRole('button', { name: 'Connection: shell', exact: true })).toHaveCount(0);
+  const dialog = await openConnection(page, RES.termB);
   await expect(dialog.getByRole('button', { name: 'Reconnect (3)' }), 'no reconnect spent').toBeVisible();
   await page.keyboard.press('Escape');
   await activateFrame(page, f);

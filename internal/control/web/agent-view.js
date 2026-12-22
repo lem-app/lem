@@ -560,13 +560,24 @@ export class AgentView {
         this.giveKeys();
     }
 
-    // Asked for by the pane's own bar, outside the frame: a layout and no keys. The terminal has
-    // them at a press on its grid, as while the agent asks.
+    // The key that changes view, pressed in this frame: to the one the user is not in. While the
+    // agent asks in the terminal that is the terminal, with the keys to answer. Whoever presses it
+    // has a keyboard, so the view has the keys on a touch screen too.
+    flip() {
+        const agent = this.layout === 'terminal' || (this.layout === 'both' && !this.keys);
+        this.choose(agent ? 'agent' : 'terminal');
+        if (!agent) this.host.focusTerminal();
+        else if (!this.boxEl.contains(document.activeElement)) this.box.focus();
+    }
+
+    // Asked for by the pane's own bar, outside the frame: a layout and no keys. On a touch screen
+    // the terminal has them at a press on its grid, as while the agent asks. Elsewhere the press on
+    // that bar counts as one on this, so the keys the dashboard gives after it are the terminal's.
     turn(layout) {
         // Pressed where it is already: whoever types there goes on.
         if (this.layout === null || (layout === 'terminal' && this.layout === 'terminal')) return;
         this.turned = true;
-        this.taken = false;
+        this.taken = layout === 'terminal' && !matchMedia('(pointer: coarse)').matches;
         this.set(layout);
         this.lay();
         this.host.laid();
@@ -631,17 +642,17 @@ export class AgentView {
         this.showing();
     }
 
-    // On a phone the pane's bar can show the state and the switch, and the conversation has the
-    // room. This bar goes only once that one says it shows them, and is back before it goes.
+    // The pane's bar can show the state and the switch, and the conversation has the room. This bar
+    // goes only once that one says it shows them, and is back before it goes.
     tell() {
-        const small = this.layout !== null && innerWidth < 600 && matchMedia('(pointer: coarse)').matches;
-        const layout = !small ? 'none' : this.layout === 'terminal' ? 'terminal' : 'agent';
-        const state = !small ? 'none' : this.ended ? 'ended' : !this.stream.live ? 'reconnecting' : this.model.state?.status ?? 'none';
+        const shown = this.layout !== null;
+        const layout = !shown ? 'none' : this.layout === 'asking' ? 'agent' : this.layout;
+        const state = !shown ? 'none' : this.ended ? 'ended' : !this.stream.live ? 'reconnecting' : this.model.state?.status ?? 'none';
         if (`${state} ${layout}` !== this.told) {
             this.told = `${state} ${layout}`;
             this.host.tell(Object.hasOwn(STATUS_WORDS, state) || ['ended', 'reconnecting'].includes(state) ? state : 'none', layout);
         }
-        const there = small && this.there;
+        const there = shown && this.there;
         // Keys the bar had stay in the frame, and go to no one else with it.
         const had = there && document.hasFocus() && this.bar.contains(document.activeElement);
         this.bar.hidden = this.layout === null || there;

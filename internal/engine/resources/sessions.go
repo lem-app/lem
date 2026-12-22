@@ -62,10 +62,16 @@ type SessionsPage struct {
 	close   func()
 
 	// The last list sent, and when one was last made.
-	last []byte
-	at   time.Time
-	// The titles in it, by session.
-	titles map[string]title
+	last   []byte
+	at     time.Time
+	titles map[agentRun]title
+}
+
+// agentRun is a session in the process that has it. The one alone does not say which file a title
+// came from: a session taken up again has its old id in a new process.
+type agentRun struct {
+	pid int
+	id  string
 }
 
 type title struct {
@@ -152,13 +158,13 @@ func (p *SessionsPage) Next() ([]byte, error) {
 // line is the list as it goes to the page. A pane of a terminal multiplexer is in it by the
 // terminal that shows it, and in none while no terminal does.
 func (p *SessionsPage) line() []byte {
-	rows, titles := []SessionRow{}, map[string]title{}
+	rows, titles := []SessionRow{}, map[agentRun]title{}
 	for _, s := range p.m.agents.Live() {
 		if !p.m.ResourceExists(protocol.Ref{Kind: protocol.KindTerminal, ID: s.Terminal}) {
 			continue
 		}
 		t := p.title(s)
-		titles[s.ID] = t
+		titles[agentRun{s.PID, s.ID}] = t
 		rows = append(rows, sessionRow(s, t.text))
 	}
 	p.titles = titles
@@ -175,7 +181,7 @@ func (p *SessionsPage) title(s agent.Live) title {
 	if !torn {
 		return title{text, time.Now()}
 	}
-	if was := p.titles[s.ID]; time.Since(was.read) < titleKept {
+	if was := p.titles[agentRun{s.PID, s.ID}]; time.Since(was.read) < titleKept {
 		return was
 	}
 	return title{}
