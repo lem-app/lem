@@ -429,10 +429,10 @@ export function ConfirmPanel({
   const granteeId = share.grantee_id;
   const now = useMinute();
   const locked = underLock(view, share.machine_id);
+  const mustUnlock = locked && view.state !== 'open';
   const until = shareEnd(share.role, share.lifetime, now);
   // Under Lock the machine takes what this page signs, so a share swapped behind the panel is shown again
   // before it counts. With Lock off the control plane's own check does this.
-  const mustUnlock = locked && view.state !== 'open';
   const shown = useRef(termsKey(share));
   const risky = riskyAcceptance(share, now);
   const app = isAppShare(share);
