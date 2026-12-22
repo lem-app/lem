@@ -183,8 +183,11 @@ test("the bar's controls, by where the pointer is", async ({ page }) => {
       await page.screenshot({ path: `${OUT}/bar-${name}.png` });
     };
     const over = async (r: Res) => {
-      const b = await boxOf(page, page.getByTestId(`slot-${r.id}`));
-      await page.mouse.move(b.x + b.width / 2, b.y + b.height * 0.8);
+      // By its header: Playwright tells the page nothing of a move straight into another site's frame.
+      for (const at of [head(page, r), page.getByTestId(`slot-${r.id}`)]) {
+        const b = await boxOf(page, at);
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height * 0.8);
+      }
     };
     await over(RES.termA);
     await bar('1');
