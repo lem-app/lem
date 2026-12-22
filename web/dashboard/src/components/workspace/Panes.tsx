@@ -31,6 +31,7 @@ import {
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem, useLock } from '@/app-context';
+import { useAskAgain } from '@/components/lock/ask-again';
 import { AccountCard, UnlockCard } from '@/components/lock/UnlockCard';
 import { OWN_TAB, useOpenOwnTab } from '@/components/own-tab/OwnTab';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
@@ -443,6 +444,7 @@ function LockedPane({
   at: string;
   area?: CSSProperties;
 }) {
+  useAskAgain(card && stop === 'unlock');
   return (
     <div
       className={cn(at, 'flex overflow-y-auto bg-background p-1.5 sm:p-4')}

@@ -12,7 +12,10 @@ export class ReconnectLimiter {
   private readonly now: () => number;
   private readonly watchers = new Set<(key: string) => void>();
 
-  constructor(now: () => number = Date.now) {
+  constructor(
+    now: () => number = Date.now,
+    private readonly limit = RECONNECT_LIMIT,
+  ) {
     this.now = now;
   }
 
@@ -34,7 +37,7 @@ export class ReconnectLimiter {
 
   take(key: string): boolean {
     const list = this.recent(key);
-    if (list.length >= RECONNECT_LIMIT) return false;
+    if (list.length >= this.limit) return false;
     list.push(this.now());
     this.changed(key);
     return true;
@@ -49,12 +52,12 @@ export class ReconnectLimiter {
   // How long until one more may be taken; 0 when one may be taken now.
   freeIn(key: string): number {
     const list = this.recent(key);
-    if (list.length < RECONNECT_LIMIT) return 0;
+    if (list.length < this.limit) return 0;
     return Math.max(0, (list[0] ?? 0) + RECONNECT_WINDOW_MS - this.now());
   }
 
   left(key: string): number {
-    return RECONNECT_LIMIT - this.recent(key).length;
+    return this.limit - this.recent(key).length;
   }
 }
 
