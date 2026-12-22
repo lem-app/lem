@@ -284,18 +284,18 @@ gate_e2e_tier() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -qxF '      tier: $
 check "gate.yml: the e2e call passes the plan's tier" gate_e2e_tier "$GY"
 
 # gate.yml's Go job: no harness step (the harness job runs beside it), the
-# darwin cross-build skipped in the fast tier only; go.yml's job, the
+# darwin cross-build skipped on a pull request only, batch or not; go.yml's job, the
 # queue's for the engine, keeps both.
 gate_go_job() { awk '/^  go:$/ {p = 1; print; next} p && /^  [^ ]/ {exit} p' "$1"; }
 go_job_ok() {
   local j
   j="$(gate_go_job "$1")"
   [ -n "$j" ] && ! grep -q 'harness-test.sh' <<<"$j" &&
-    grep -qxF "          LEM_GO_TEST_DARWIN: \${{ needs.plan.outputs.tier == 'fast' && '0' || '1' }}" <<<"$j" &&
+    grep -qxF "          LEM_GO_TEST_DARWIN: \${{ (needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push') && '0' || '1' }}" <<<"$j" &&
     grep -qxF "    if: needs.plan.outputs.harness == 'true'" "$1"
 }
-check "gate.yml: the go job has no harness step, and skips darwin in the fast tier only" go_job_ok "$GY"
-sed "s/needs.plan.outputs.tier == 'fast' \&\& '0' || '1'/'0'/" "$GY" >"$GP/darwin.yml"
+check "gate.yml: the go job has no harness step, and skips darwin on a pull request only" go_job_ok "$GY"
+sed "s/(needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push') \&\& '0' || '1'/'0'/" "$GY" >"$GP/darwin.yml"
 check "gate.yml guard: darwin skipped in the queue too fails" not go_job_ok "$GP/darwin.yml"
 sed '/^          LEM_GO_TEST_DARWIN:/a\      - run: ./scripts/harness-test.sh' "$GY" >"$GP/go_harness.yml"
 check "gate.yml guard: the harness step back in the go job fails" not go_job_ok "$GP/go_harness.yml"

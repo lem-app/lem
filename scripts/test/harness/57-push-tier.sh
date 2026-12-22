@@ -110,6 +110,18 @@ check "tiers: a push keeps the burn-in of the specs it changes" bhas push "$FS/s
 check "tiers: ... beside CI's own paths too" bhas push "$FS/small.spec.ts" .github/workflows/gate.yml
 check "tiers: a push that cannot be planned has no plan" not bash -c 'CI_TIER=push bash scripts/ci-paths.sh no-such-base HEAD 2>/dev/null'
 
+# What a job itself does with the tier: a push's jobs do what a batch's do. The
+# tier goes to e2e.yml too, whose call no push plans.
+pt_jobs_read() { # gate.yml
+  local uses
+  uses="$(grep -E "outputs\.tier" "$1" | grep -vxE ' +tier: \$\{\{ (needs\.plan|steps\.paths)\.outputs\.tier \}\}')"
+  [ -n "$uses" ] && [ "$(grep -c "^      tier: \${{ needs.plan.outputs.tier }}\$" "$1")" = 1 ] && gate_e2e_tier "$1" &&
+    ! grep -vF "needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push'" <<<"$uses" | grep -q .
+}
+check "tiers: a job that asks for the tier takes a push for what a batch is" pt_jobs_read "$GY"
+sed "s/(needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push')/needs.plan.outputs.tier == 'fast'/" "$GY" >"$PT/fast-only.yml"
+check "tiers guard: a job that does more on a push than on a batch is caught" not pt_jobs_read "$PT/fast-only.yml"
+
 # gate.yml's plan step on a pull request's merge into main, as a runner has it:
 # two commits deep. The batch is one rollup.sh built.
 ru_world
@@ -131,11 +143,14 @@ pt_is() { [ "$(pt_step "${@:2}")" = "$1" ]; }
 pt_merge refs/pull/90/head batch
 pt_merge refs/pull/2/head alone
 pt_merge refs/heads/caught-up caught-up
+rg -C "$RU/origin.git" update-ref refs/heads/titled "$(rg -C "$RU/origin.git" commit-tree 'refs/pull/2/head^{tree}' -p refs/pull/2/head -m "Merge #2: by its title alone")"
+pt_merge refs/heads/titled titled
 check "plan: a batch rollup.sh built runs the whole fast tier, under any branch name" pt_is fast batch feat/x
 check "plan: ... the shards in it" grep -qx runtime=true "$PT/out"
 check "plan: a pull request of its own is a push" pt_is push alone feat/x
 check "plan: ... with no shard, and the plan says so" bash -c 'grep -qx runtime=false "$1" && grep -qx browsers_later=true "$1"' _ "$PT/out"
 check "plan: one that merged main into itself is a push" pt_is push caught-up feat/x
+check "plan: a commit with a batch's title that merges nothing is a push" pt_is push titled feat/x
 check "plan: a batch's branch runs the whole fast tier whatever its commit" pt_is fast alone land/rollup-1
 sed 's/--is-batch HEAD^2/--is-batch HEAD^9/' /tmp/gq-step.sh >"$PT/unread.sh"
 check "plan: a head that cannot be read runs the whole fast tier" pt_is fast alone feat/x "$PT/unread.sh"
@@ -151,7 +166,7 @@ pt_gate() { # event, browsers_later, [step]: as the gate ends; its summary in $P
   NEEDS="$(jq -c --arg l "$2" '.plan.outputs.browsers_later = $l' <<<"$SVG_NEEDS")" EVENT="$1" GITHUB_STEP_SUMMARY="$PT/summary" \
     PATH=/usr/bin:/bin bash -eo pipefail "${3:-$SVG}" >/dev/null 2>&1
 }
-pt_told() { pt_gate pull_request true "$@" && grep -q 'browser shards did not run here' "$PT/summary" && grep -qF '`scripts/gate.sh --quick`' "$PT/summary"; }
+pt_told() { pt_gate pull_request true "$@" && grep -q 'browser shards did not run here' "$PT/summary" && [ "$(grep -cE '^- .*`[^`]*scripts/(gate|go-test|e2e)\.sh' "$PT/summary")" = 3 ]; }
 check "gate: green on a push, it says the browser shards did not run" pt_told
 check "gate: ... and says nothing of them where they did" eval 'pt_gate pull_request false && [ ! -s "$PT/summary" ]'
 check "gate: the queue without its browser shards is red" not pt_gate merge_group true

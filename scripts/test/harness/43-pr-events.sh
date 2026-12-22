@@ -52,6 +52,7 @@ pn() { GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE="$1" ATTEMPT="${2:-
 ga_state true
 check "pr-now: full-ci on, run again: full_label=true" test "$(pn main 2)" = full_label=true
 check "pr-now: full-ci on, a push's own run: full_label=false" test "$(pn main 1)" = full_label=false
+check "pr-now: ... and it says what runs the full tier" eval 'GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 bash scripts/pr-now.sh 2>&1 >/dev/null | grep -qF "full-ci is on: \"Re-run all jobs\" runs the full tier"'
 check "pr-now: no attempt named: fails, no plan" not pn main 0
 echo false >"$GA/full"
 check "pr-now: full-ci off: full_label=false" test "$(pn main)" = full_label=false
