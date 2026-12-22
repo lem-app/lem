@@ -12,10 +12,10 @@ import {
   ShareNetworkIcon,
   WarningIcon,
 } from '@phosphor-icons/react';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { stepUpUrl } from '@/api/client';
 import type { ShareItem, ShareRole } from '@/api/types';
-import { useLem } from '@/app-context';
+import { useLem, useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Alert, FieldError, Input, Label, Select, Skeleton } from '@/components/ui/card';
 import {
@@ -28,7 +28,8 @@ import {
 } from '@/components/ui/dialog';
 import { engineHas, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
-import { useAppSharing, usePoll, useSharing, useSharingStore } from '@/lib/share-store';
+import { useAppSharing, usePoll, useSharingStore } from '@/lib/share-store';
+import { GUEST_LINE, underLock, type OnMachine } from '@/lock/shares';
 import {
   DEFAULT_LIFETIME,
   durationText,
@@ -60,6 +61,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { DialogProps } from '@/components/dialogs/controller';
 import { useLive } from '@/components/dialogs/use-live';
+import { useOwnedSeen, useReports } from './actions';
 import { Text, useStepFocus } from './bits';
 import { ConfirmPanel, EngineOutdated, OwnerShareRow } from './OwnerShares';
 
@@ -98,10 +100,12 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const { api, cfg } = useLem();
   const inv = useInventory();
   const store = useSharingStore();
-  const { owned } = useSharing();
+  const seen = useOwnedSeen();
   usePoll('owned');
   const live = useLive();
   const { machineId, resourceId, draft } = request;
+  const locked = underLock(useLock(), machineId);
+  useReports([machineId]);
   const isApp = isAppId(resourceId);
   const appsOn = useAppSharing();
   const firstRole: ShareRole = isApp ? 'app.user' : 'terminal.viewer';
@@ -133,7 +137,9 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
           (r) => r.ref.kind === (isApp ? 'app' : 'terminal') && r.ref.id === resourceId,
         )
       : undefined;
-  const all = owned.state === 'ok' ? owned.value : [];
+  const all = useMemo(() => (seen.state === 'ok' ? seen.value.map((x) => x.share) : []), [seen]);
+  const on = (s: ShareItem): OnMachine | undefined =>
+    seen.state === 'ok' ? seen.value.find((x) => x.share.id === s.id)?.on : undefined;
   const mine = all.filter((s) => s.machine_id === machineId && s.resource === resourceId);
   const mineOpen = mine.filter((s) => !isOver(s));
   const label = resource?.label ?? mine[0]?.resource_label ?? (isApp ? 'App' : 'Terminal');
@@ -144,7 +150,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
   const who = target === '' ? 'the person you send the link to' : target;
   const outdated = newerEngineNeeded(isApp ? 'appSharing' : 'sharing', machine?.engine_version) !== null;
   const unavailable = isApp && !appsOn;
-  const showForm = adding ?? (owned.state !== 'ok' || mineOpen.length === 0);
+  const showForm = adding ?? (seen.state !== 'ok' || mineOpen.length === 0);
   const blocked = limited !== null && limited === openKey(all);
   const where = { machineId, resourceId };
 
@@ -257,13 +263,13 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
 
   const renewed = useRef(false);
   useEffect(() => {
-    if (renewed.current || request.newLink === undefined || owned.state !== 'ok') return;
+    if (renewed.current || request.newLink === undefined || seen.state !== 'ok') return;
     renewed.current = true;
-    const s = owned.value.find((x) => x.id === request.newLink && x.state === 'invited');
+    const s = all.find((x) => x.id === request.newLink && x.state === 'invited');
     if (s !== undefined) void renew(s);
     // renew reads this render's state; it runs once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owned, request.newLink]);
+  }, [seen, request.newLink]);
 
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
@@ -318,7 +324,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
         </DialogDescription>
       </DialogHeader>
       {step.name === 'confirm' ? (
-        owned.state === 'loading' ? (
+        seen.state === 'loading' ? (
           <DialogBody className="pb-5">
             <Skeleton className="h-32" />
           </DialogBody>
@@ -348,6 +354,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
       ) : step.name === 'created' ? (
         <Created
           step={step}
+          locked={locked}
           onAnother={() => {
             setEmail('');
             setMode('email');
@@ -365,18 +372,19 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                 label={label}
                 alias={alias}
                 lifetime={lifetime}
-                byEmail={target !== ''}
+                byEmail={target !== '' && !locked}
                 resumed={draft !== undefined}
               />
             ) : (
               <>
-                {mineOpen.length > 0 || owned.state === 'loading' ? (
+                {mineOpen.length > 0 || seen.state === 'loading' ? (
                   <PeopleList
                     shares={mine}
                     isApp={isApp}
                     alias={alias}
                     port={port}
-                    loading={owned.state === 'loading'}
+                    loading={seen.state === 'loading'}
+                    on={on}
                     onReview={(s) => setStep({ name: 'confirm', shareId: s.id })}
                     onNewLink={(s) => void renew(s)}
                   />
@@ -410,6 +418,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                     setLifetime={setLifetime}
                     alias={alias}
                     app={isApp ? { label, port } : null}
+                    locked={locked}
                     busy={busy}
                     separated={mineOpen.length > 0}
                     autofocus={adding === null}
@@ -518,6 +527,7 @@ function ShareForm({
   setLifetime,
   alias,
   app,
+  locked,
   busy,
   separated,
   autofocus,
@@ -534,6 +544,7 @@ function ShareForm({
   setLifetime: (n: number) => void;
   alias: string;
   app: { label: string; port: number | undefined } | null;
+  locked: boolean;
   busy: boolean;
   separated: boolean;
   autofocus: boolean;
@@ -606,7 +617,8 @@ function ShareForm({
             <FieldError id={`${ids}-email-hint`}>{emailError}</FieldError>
           ) : (
             <p id={`${ids}-email-hint`} className="text-xs text-muted-foreground">
-              They must sign in to Lem with this address. They get access as soon as they accept.
+              They must sign in to Lem with this address.{' '}
+              {locked ? 'You give access after they accept.' : 'They get access as soon as they accept.'}
             </p>
           )}
         </div>
@@ -676,7 +688,7 @@ function ShareForm({
           ))}
         </Select>
         <p id={`${ids}-life-hint`} className="text-xs text-muted-foreground">
-          {expiryHint(role, mode === 'email')}
+          {expiryHint(role, mode === 'email', locked)}
         </p>
       </div>
       {app !== null && <AppShareNotice label={app.label} alias={alias} port={app.port} />}
@@ -782,10 +794,12 @@ function TypeWarning({
 
 function Created({
   step,
+  locked,
   onAnother,
   close,
 }: {
   step: { share: ShareItem; link: string };
+  locked: boolean;
   onAnother: () => void;
   close: () => void;
 }) {
@@ -850,7 +864,7 @@ function Created({
         </div>
         <p className="text-sm text-muted-foreground" data-testid="created-next">
           {step.share.email !== undefined
-            ? 'Only an account signed in with this address can accept it. They get access as soon as they accept, and you can stop sharing at any time.'
+            ? `Only an account signed in with this address can accept it. ${locked ? 'You give access after they accept' : 'They get access as soon as they accept'}, and you can stop sharing at any time.`
             : "When they accept, you'll see it on Home. You check it's them, then give access."}
         </p>
       </DialogBody>
@@ -897,6 +911,7 @@ function PeopleList({
   alias,
   port,
   loading,
+  on,
   onReview,
   onNewLink,
 }: {
@@ -905,6 +920,7 @@ function PeopleList({
   alias: string;
   port: number | undefined;
   loading: boolean;
+  on: (s: ShareItem) => OnMachine | undefined;
   onReview: (s: ShareItem) => void;
   onNewLink: (s: ShareItem) => void;
 }) {
@@ -927,12 +943,16 @@ function PeopleList({
             share={s}
             alias={alias}
             port={port}
+            on={on(s)}
             onReview={onReview}
             onNewLink={onNewLink}
           />
         ))}
       </ul>
       {loading && <Skeleton className="h-12" />}
+      {open.some((s) => on(s) === 'ended') && (
+        <p className="mt-1 text-xs text-muted-foreground">{GUEST_LINE}</p>
+      )}
       <p className="mt-1 text-xs text-muted-foreground">
         {isApp
           ? 'Everyone using a shared app sees who else is connected.'

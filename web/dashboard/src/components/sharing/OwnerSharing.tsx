@@ -22,6 +22,8 @@ import {
   toastName,
 } from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
+import { GUEST_LINE } from '@/lock/shares';
+import { useOwnedSeen, useReports } from './actions';
 import { Group } from './bits';
 import { OwnerShareRow } from './OwnerShares';
 import { canOpenShared, openShared } from './SharedPage';
@@ -95,15 +97,27 @@ export function SharingSection() {
 }
 
 function SharingList() {
-  const { owned, apps } = useSharing();
+  const { apps } = useSharing();
+  const owned = useOwnedSeen();
   usePoll('owned');
   const review = useReview();
-  const list = owned.state === 'ok' ? owned.value : [];
+  const all = owned.state === 'ok' ? owned.value : [];
+  const list = all.map((x) => x.share);
+  useReports(list.filter((s) => !isOver(s)).map((s) => s.machine_id));
   const waiting = list.filter((s) => s.state === 'accepted');
-  const active = list.filter((s) => s.state === 'active');
+  const stopped = all.filter((x) => x.on === 'ended').map((x) => x.share);
+  const active = list.filter((s) => s.state === 'active' && !stopped.includes(s));
   const invited = list.filter((s) => s.state === 'invited');
   const ended = list.filter(isOver).slice(0, 20);
-  const row = (s: ShareItem) => <OwnerShareRow key={s.id} share={s} showTerminal onReview={review} />;
+  const row = (s: ShareItem) => (
+    <OwnerShareRow
+      key={s.id}
+      share={s}
+      on={all.find((x) => x.share === s)?.on}
+      showTerminal
+      onReview={review}
+    />
+  );
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (new URLSearchParams(location.search).get('section') !== 'sharing') return;
@@ -130,7 +144,7 @@ function SharingList() {
       </div>
       {owned.state === 'loading' && <Skeleton className="h-16 rounded-xl" />}
       {owned.state === 'error' && <Alert variant="destructive">{owned.message}</Alert>}
-      {owned.state === 'ok' && waiting.length + active.length + invited.length === 0 && (
+      {owned.state === 'ok' && waiting.length + stopped.length + active.length + invited.length === 0 && (
         <p className="text-sm text-muted-foreground">You aren't sharing anything.</p>
       )}
       <Group level={3} title="Waiting for you" count={waiting.length}>
@@ -139,6 +153,10 @@ function SharingList() {
       <Group level={3} title="Shared" count={active.length}>
         {active.map(row)}
       </Group>
+      <Group level={3} title="Ended when Lock changed" count={stopped.length}>
+        {stopped.map(row)}
+      </Group>
+      {stopped.length > 0 && <p className="text-xs text-muted-foreground">{GUEST_LINE}</p>}
       <Group level={3} title="Invitations" count={invited.length}>
         {invited.map(row)}
       </Group>
