@@ -57,6 +57,8 @@ type content struct {
 	// The shares good under the lock ID and epoch in force, each until it ends, in milliseconds. A
 	// share that is not here admits nobody, whoever added it and whether Lock is on now or not.
 	Shares map[string]int64 `json:"shares,omitempty"`
+	// The secret's epoch when every share was last ended: a guest let in before it is out.
+	SharesFrom uint32 `json:"shares_from,omitempty"`
 	// What a browser with a pass signed about this machine's key, for browsers that never saw it.
 	Endorsement string `json:"endorsement,omitempty"`
 }
@@ -211,6 +213,9 @@ func changed(s lock.Signed) (lock.Trust, error) {
 	return c.Trust, err
 }
 
+// endShares goes with a new secret, once SecretEpoch is its epoch.
+func (c *content) endShares() { c.Shares, c.SharesFrom = nil, c.SecretEpoch }
+
 func (c *content) end(id string) {
 	if !slices.Contains(c.Ended, id) {
 		c.Ended = append(c.Ended, id)
@@ -261,7 +266,7 @@ func mark(d *devstate.Dir) error { return d.WriteFile(markerFile, []byte("1\n"))
 func guarded(d *devstate.Dir, f func() error) error {
 	g, err := os.OpenFile(d.Path()+"/"+guardFile, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
-		return err
+		return errors.Join(errWrite, err)
 	}
 	defer g.Close()
 	for {
@@ -270,9 +275,15 @@ func guarded(d *devstate.Dir, f func() error) error {
 		}
 	}
 	if err != nil {
-		return err
+		return errors.Join(errWrite, err)
 	}
 	return f()
+}
+
+// passing is a read that failed for want of something other than a good file, so it says nothing
+// about the file.
+func passing(err error) bool {
+	return errors.Is(err, unix.EMFILE) || errors.Is(err, unix.ENFILE) || errors.Is(err, unix.ENOMEM)
 }
 
 // The secret at or past the epoch the file asks for.

@@ -865,6 +865,17 @@ func TestNoWayBackPastALock(t *testing.T) {
 	if err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); !errors.Is(err, install.ErrRollbackFloor) || link(t, lib(m, "current")) != "0.2.0" {
 		t.Fatalf("back to an engine without Lock: %v", err)
 	}
+	for _, f := range []func() error{
+		func() error { return os.WriteFile(filepath.Join(m.L.StateDir(), "lock.exists"), []byte("1\n"), 0o600) },
+		func() error { return os.Remove(filepath.Join(m.L.StateDir(), "lock.json")) },
+	} {
+		if err := f(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); !errors.Is(err, install.ErrRollbackFloor) || link(t, lib(m, "current")) != "0.2.0" {
+		t.Fatalf("back with the lock's file gone and its marker there: %v", err)
+	}
 	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(locking("0.3.0"))}); err != nil {
 		t.Fatalf("on to the next: %v", err)
 	}

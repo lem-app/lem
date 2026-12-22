@@ -44,8 +44,10 @@ type Gate struct {
 	built   built
 	on      bool
 	// Set, the machine admits nobody.
-	broken error
-	used   used
+	broken *Refusal
+	// What broke may pass, a full disk say, so the next look tries again.
+	again bool
+	used  used
 
 	secret    protocol.MachineSecret
 	epoch     uint32
@@ -54,6 +56,8 @@ type Gate struct {
 
 	// Runs once a new lock is on disk and before anything acts on it; for tests of a crash there.
 	afterWrite func()
+	// Runs before a writer waits for its turn; for tests of another that has it first.
+	beforeTurn func()
 }
 
 // What tells one written File from another without reading it: each write makes a new file.
@@ -95,11 +99,33 @@ func (g *Gate) load() error {
 	// A machine that never had a lock gets no file of this package's.
 	if at, err := g.stamp(); err == nil && !at.there {
 		if _, err := g.cfg.Dir.ReadFile(markerFile, 64); errors.Is(err, devstate.ErrNotExist) {
-			g.seen, g.content, g.built, g.broken, g.on = at, content{}, built{}, nil, false
+			g.seen, g.content, g.built, g.on = at, content{}, built{}, false
+			g.broken, g.again = nil, false
 			return g.follow()
 		}
 	}
 	return guarded(g.cfg.Dir, g.loadGuarded)
+}
+
+// fail admits nobody until the disk does what it did not now.
+func (g *Gate) fail(err error) {
+	g.broken, g.again = &Refusal{Code: Unwritable, Detail: err.Error()}, true
+}
+
+// change runs f as the one writer, on the lock as it is on disk at that moment: lem unlock may have
+// had its turn while this one waited, and what it took off must not be written back.
+func (g *Gate) change(f func() error) error {
+	if g.beforeTurn != nil {
+		g.beforeTurn()
+	}
+	return guarded(g.cfg.Dir, func() error {
+		if !g.fresh() {
+			if err := g.loadGuarded(); err != nil {
+				return errors.Join(errWrite, err)
+			}
+		}
+		return f()
+	})
 }
 
 func (g *Gate) loadGuarded() error {
@@ -109,19 +135,35 @@ func (g *Gate) loadGuarded() error {
 		at = stamp{}
 	}
 	c, b, marked, err := read(g.cfg.Dir, g.cfg.Account)
-	g.seen, g.content, g.built, g.broken = at, c, b, err
+	g.seen, g.content, g.built = at, c, b
+	g.broken, g.again = nil, false
 	g.on = err == nil && c.on(b)
-	if err == nil && at.there && !marked {
-		g.broken = mark(g.cfg.Dir)
+	switch {
+	case passing(err):
+		g.fail(err)
+	case err != nil:
+		g.broken = &Refusal{Code: Unreadable, Detail: err.Error()}
+	case at.there && !marked:
+		if err := mark(g.cfg.Dir); err != nil {
+			g.fail(err)
+		}
 	}
 	if g.on {
 		// Without the list of what ran, every operation could be a copy of an old one. A new
 		// secret opens none of them.
-		if g.used, err = readUsed(g.cfg.Dir); err != nil {
-			g.content.SecretEpoch = max(g.content.SecretEpoch, g.lastEpoch()) + 1
+		if g.used, err = readUsed(g.cfg.Dir); passing(err) {
+			g.fail(err)
+		} else if err != nil {
+			raised := g.content
+			raised.SecretEpoch = max(raised.SecretEpoch, g.lastEpoch()) + 1
 			g.used = used{Keys: map[string]uint64{}}
-			if err := errors.Join(write(g.cfg.Dir, g.content), g.used.write(g.cfg.Dir)); err != nil {
-				g.broken = err
+			// In this order: the list there again is what says the secret was seen to.
+			if err := write(g.cfg.Dir, raised); err != nil {
+				g.fail(err)
+			} else if err := g.used.write(g.cfg.Dir); err != nil {
+				g.fail(err)
+			} else {
+				g.content = raised
 			}
 			if at, err := g.stamp(); err == nil {
 				g.seen = at
@@ -147,7 +189,7 @@ func (g *Gate) follow() error {
 		if g.key == nil {
 			return err
 		}
-		g.broken = err
+		g.fail(err)
 		return nil
 	}
 	if g.key != nil && epoch == g.epoch && s == g.secret {
@@ -175,13 +217,17 @@ func (g *Gate) Secret(f func(protocol.MachineSecret, uint32)) (protocol.MachineS
 
 // sync sees a file that lem unlock, or anybody else, changed under the engine.
 func (g *Gate) sync() {
-	at, err := g.stamp()
-	if err == nil && at.same(g.seen) {
+	if g.fresh() {
 		return
 	}
 	if err := g.load(); err != nil {
-		g.broken = err
+		g.fail(err)
 	}
+}
+
+func (g *Gate) fresh() bool {
+	at, err := g.stamp()
+	return err == nil && at.same(g.seen) && !g.again
 }
 
 // Off is whether the permit alone decides. It is the one way past the rest of this package.
@@ -196,10 +242,17 @@ func (g *Gate) off() bool {
 	return g.broken == nil && !g.on
 }
 
-// Problem is what is wrong with the lock file, or nil.
+// Problem is why this machine admits nobody at all, or nil.
 func (g *Gate) Problem() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.problem()
+}
+
+func (g *Gate) problem() error {
+	if g.broken == nil {
+		return nil
+	}
 	return g.broken
 }
 
@@ -207,7 +260,7 @@ func (g *Gate) Problem() error {
 func (g *Gate) shut() error {
 	switch {
 	case g.broken != nil:
-		return refuse(Unreadable, g.broken.Error())
+		return g.broken
 	case g.content.Joining != nil:
 		return refuse(MachineBehind, "this machine has not seen the lock it was added with")
 	}
@@ -340,8 +393,8 @@ func (g *Gate) Holds(a Admission) error {
 	defer g.mu.Unlock()
 	off := g.off()
 	if a.share != "" {
-		// The epoch too: a share proven again does not bring back the sessions its owner ended.
-		if g.shut() != nil || !g.shareGood(a.share) || a.epoch != g.epoch {
+		// A share proven again does not bring back the sessions its owner ended.
+		if g.shut() != nil || !g.shareGood(a.share) || a.epoch < g.content.SharesFrom {
 			return errShare
 		}
 		return nil

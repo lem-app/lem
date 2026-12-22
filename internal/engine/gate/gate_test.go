@@ -494,6 +494,107 @@ func TestACrashAfterTheWrite(t *testing.T) {
 		t.Fatal("a removal written before a crash was not carried out after it")
 	}
 	r.mustEnter(r.browser)
+
+	kept, err := r.dir.ReadFile(devstate.SecretFile, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old = r.g.secret
+	if err := Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.dir.WriteFile(devstate.SecretFile, kept); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	if !r.g.Off() || r.g.secret == old {
+		t.Fatal("lem unlock cut short left the secret from before it in use")
+	}
+}
+
+// lem unlock has its turn while the engine waits for its own: what the engine held in memory until
+// then is not what is on disk.
+func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	unlock := func() {
+		r.g.beforeTurn = nil
+		if err := Forget(r.dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raise := r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	r.g.beforeTurn = unlock
+	r.take(r.lock, refusedBad, raise)
+	if !r.g.Off() {
+		t.Fatal("a Change that waited turned Lock on again")
+	}
+	r.open()
+	if !r.g.Off() {
+		t.Fatal("Lock is on again after a restart")
+	}
+	r.turnOn()
+	same := *r.lock
+	r.g.beforeTurn = unlock
+	if err := r.start(&same); !errors.Is(err, ErrEnded) || !r.g.Off() {
+		t.Fatalf("the lock that lem unlock took off meanwhile, started again: %v", err)
+	}
+}
+
+// A disk that is full for a while: nobody is let in, nobody is sent to lem unlock, and it goes on
+// by itself.
+func TestAWriteThatFailsForAWhile(t *testing.T) {
+	for _, file := range []string{markerFile, devstate.SecretFile} {
+		r := newRig(t)
+		full := filepath.Join(r.dir.Path(), file+".tmp")
+		if err := os.Mkdir(full, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		l := r.newLock()
+		if err := r.start(l); err == nil || CodeOf(err) != "" {
+			t.Errorf("%s: lock.start answered %v", file, err)
+		}
+		r.lock = l
+		_, err := r.enter(r.browser)
+		r.want(err, Unwritable, file)
+		_, err = r.g.Connection(conn(), "", "")
+		r.want(err, Unwritable, file+", the permit alone")
+		if got := r.g.Take(locktest.Take(l.Head(), l.First)); got != string(Unwritable) {
+			t.Errorf("%s: Changes refused with %q", file, got)
+		}
+		if err := os.Remove(full); err != nil {
+			t.Fatal(err)
+		}
+		if r.g.Off() || r.g.Problem() != nil {
+			t.Fatalf("%s: it does not go on once the disk does: %v", file, r.g.Problem())
+		}
+		r.mustEnter(r.browser)
+	}
+	r := newRig(t)
+	r.turnOn()
+	full := filepath.Join(r.dir.Path(), File+".tmp")
+	if err := os.Mkdir(full, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	was := *r.lock
+	raise := r.lock.Change(r.passkey, locktest.RaiseEpoch)
+	r.take(r.lock, string(Unwritable), raise)
+	r.mustEnterAt(was)
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
+	}
+	r.take(r.lock, "", raise)
+}
+
+// Whoever turns Lock on writes the credential IDs in it.
+func TestAStrangersPasskeyHasAnotherName(t *testing.T) {
+	r := newRig(t)
+	owners := r.passkey.Entry().Name()
+	r.passkey = r.passkey.Impostor()
+	r.turnOn()
+	if by := r.g.Status().By; by == owners || by != r.passkey.Entry().Name() {
+		t.Fatalf("turned on by %q", by)
+	}
 }
 
 func TestALockIsWrittenOrNotTaken(t *testing.T) {
@@ -551,9 +652,13 @@ func TestATurnedOffLockStaysOff(t *testing.T) {
 	firstPass := r.browser.Pass
 	off := r.lock.Change(r.passkey, locktest.TurnOff)
 	a := r.mustEnterAt(first)
+	old := r.g.secret
 	r.take(r.lock, "", off)
 	if !r.g.Off() || r.g.Holds(a) != nil {
 		t.Fatal("the last Change did not turn Lock off, or ended a session")
+	}
+	if r.g.secret == old {
+		t.Error("whoever asks for the secret now can open what was sealed while Lock was on")
 	}
 	again := func(what string) {
 		t.Helper()

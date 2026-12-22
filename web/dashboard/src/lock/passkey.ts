@@ -44,6 +44,7 @@ export function createOptions(p: NewPasskey): PublicKeyCredentialCreationOptions
 }
 
 // For navigator.credentials.get({ publicKey }): any of this account's passkeys, or only those given.
+// An authenticator need not say which lock a passkey is of when it was asked for by name.
 export function getOptions(
   rpId: string,
   challenge: Uint8Array,
@@ -143,8 +144,9 @@ export interface Signed {
   signature: Uint8Array;
 }
 
+// From a copy: what was verified must stay so when the caller uses its buffer again.
 export function decodeSigned(b: Uint8Array): Signed {
-  const r = new Reader(b);
+  const r = new Reader(new Uint8Array(b));
   const s = {
     statement: r.bytes(),
     credentialId: r.bytes(),

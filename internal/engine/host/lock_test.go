@@ -473,6 +473,33 @@ func TestLockTurnedOnDuringAHandshake(t *testing.T) {
 	}
 }
 
+// The lock.start runs beside the answer: it comes on after the verdict and looks through the
+// sessions before this one is marked as let in.
+func TestLockTurnedOnBesideAVerdict(t *testing.T) {
+	parallel(t)
+	var turnOn atomic.Value
+	r := newLockRig(t, harnessOpts{hooks: hooks{afterVerdict: func() {
+		if f, ok := turnOn.Swap(func() {}).(func()); ok {
+			f()
+		}
+	}}})
+	done := make(chan error, 1)
+	turnOn.Store(func() {
+		l := locktest.New(r.cp.owner.Subject, r.passkey, r.browser, r.now(), time.Hour)
+		r.lock = l
+		o := r.op("lock-start", "lock.start", "{}")
+		done <- r.engine.gate.Start(l.StartArgs(), protocol.OpenedOperation{RequestHash: protocol.RequestHash(o.request), Key: o.key, NotAfter: o.end}, r.opProof(r.browser, o))
+		r.engine.recheckAll()
+	})
+	b := r.newBrowser(browserOpts{res: trmA, lock: knows})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if e := r.expectConnError(b.cid); e.Lock != "pass_required" || slices.Contains(r.sent(b.cid), "established") {
+		t.Fatalf("%+v %v", e, r.sent(b.cid))
+	}
+}
+
 func TestLockReport(t *testing.T) {
 	parallel(t)
 	r := newLockRig(t, harnessOpts{})
@@ -503,6 +530,9 @@ func TestLockReport(t *testing.T) {
 	}
 	if a := r.askRaw(raw, nil); a.Sealed != "" || a.Reason == "" {
 		t.Errorf("under another request's permit: %+v", a)
+	}
+	if a := r.askRaw(raw, func(c *protocol.OperationClaims) { bound(c); c.Action, c.Resource = protocol.ActShareGrant, trmA }); a.Sealed != "" || a.Reason != "scope" {
+		t.Errorf("under a permit for something else: %+v", a)
 	}
 }
 
@@ -551,16 +581,43 @@ func TestLockBelowItsVersion(t *testing.T) {
 // The control plane's own share.grant for the share in the tests, which holds nothing of the owner's.
 func (r *lockRig) clearGrant(role, sub string) *wire.OperationResult {
 	r.t.Helper()
+	return r.result(r.sendClearGrant(role, sub).ID)
+}
+
+func (r *lockRig) sendClearGrant(role, sub string) *wire.OperationRequestMsg {
+	r.t.Helper()
 	doc := fmt.Sprintf(`{"key":"key-c","not_after":%d,"kind":"share.grant","target":{"kind":"terminal","id":"%s"},"args":%s}`,
 		r.now().Add(time.Minute).UnixMilli(), trmA, r.grantArgs(role, sub))
 	m := &wire.OperationRequestMsg{Envelope: env(), Request: protocol.EncodeBase64URL([]byte(doc)), Permit: r.cp.opPermit(r.t, []byte(doc), "key-c",
 		func(c *protocol.OperationClaims) { c.Action, c.Resource = protocol.ActShareGrant, trmA })}
 	r.sendOp(m)
-	return r.result(m.ID)
+	return m
 }
 
 func (r *lockRig) grantArgs(role, sub string) string {
 	return fmt.Sprintf(`{"grant_id":"%s","grantee":{"kind":"user","sub":"%s"},"role":"%s","not_after":%d}`, shareID, sub, role, r.now().Add(time.Hour).UnixMilli())
+}
+
+// The control plane's grant is taken while Lock is off, and Lock comes on before it is written.
+func TestLockTurnedOnDuringAShareGrant(t *testing.T) {
+	parallel(t)
+	at, on := make(chan struct{}), make(chan struct{})
+	r := newLockRig(t, harnessOpts{cp: sharingCP, hooks: hooks{beforeOpPolicyCheck: func(g protocol.Grant) {
+		if g.Scopes[0].Actions[0] == protocol.ActShareGrant {
+			close(at)
+			<-on
+		}
+	}}})
+	r.barrier()
+	m := r.sendClearGrant("terminal.viewer", guestSub)
+	<-at
+	r.turnOn()
+	close(on)
+	if res := r.result(m.ID); res.State != "failed" {
+		t.Errorf("the control plane is told the share is good: %+v", res)
+	}
+	r.share(protocol.RoleTerminalViewer, time.Hour)
+	r.refused("a guest on it", browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)}, "")
 }
 
 // A share the owner proves lets its guest in until the owner's passkeys or passes are cut back, and

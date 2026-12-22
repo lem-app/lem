@@ -87,17 +87,19 @@ const RSA_ALGORITHM = [
   0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
 ];
 
-// The modulus's size, or 0 for a key that is not RSA, is far below 2048 bits, or has an even modulus
-// or another exponent than 65537. From about 2048 bits every length before the modulus takes two
-// bytes, so it always stands at the same place.
+// The modulus's size, or 0, or 0 for any bytes that are not the one encoding of an RSA key with an odd
+// modulus and the exponent 65537, or for one far below 2048 bits. From about 2048 bits every length
+// before the modulus takes two bytes, so all but the modulus follows from how long the whole is.
 function rsaBits(b: Uint8Array): number {
-  if (!startsWith(b, [0x30, 0x82]) || !startsWith(b, RSA_ALGORITHM, 4)) return 0;
-  if (!startsWith(b, [0x02, 0x82], 28)) return 0;
-  const length = ((b[30] ?? 0) << 8) | (b[31] ?? 0);
-  const end = 32 + length;
-  if (b.length !== end + 5 || !startsWith(b, [0x02, 0x03, 0x01, 0x00, 0x01], end)) return 0;
-  if (((b[end - 1] ?? 0) & 1) === 0) return 0;
-  return length * 8 - Math.clz32(b[32] ?? 0) + 24;
+  const n = b.length;
+  const to = (at: number) => [0x82, (n - at) >> 8, (n - at) & 0xff];
+  const before = [0x30, ...to(4), ...RSA_ALGORITHM, 0x03, ...to(23), 0x00, 0x30, ...to(28), 0x02, ...to(37)];
+  if (!startsWith(b, before) || !startsWith(b, [0x02, 0x03, 0x01, 0x00, 0x01], n - 5)) return 0;
+  const [first = 0, second = 0] = b.subarray(32);
+  // Negative, or with a zero in front that is not needed.
+  if (first > 0x7f || (first === 0 && second < 0x80)) return 0;
+  if (((b[n - 6] ?? 0) & 1) === 0) return 0;
+  return (n - 37) * 8 - Math.clz32(first) + 24;
 }
 
 // The key's shape, so that a passkey the machines would refuse is refused where it is made. The
@@ -319,6 +321,8 @@ export function decodeChangeWithPass(b: Uint8Array): { change: Trust; pass: Pass
   r.done();
   return { change: decodeChange(change), pass: decodePass(pass) };
 }
+
+export const isPass = (b: Uint8Array): boolean => new Reader(b).isTag(encodeDomain('lem-lock-pass-v1'));
 
 export const isChangeWithPass = (b: Uint8Array): boolean =>
   new Reader(b).isTag(encodeDomain('lem-lock-change-with-pass-v1'));

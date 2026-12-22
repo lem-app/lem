@@ -194,6 +194,9 @@ func TestSharesBelongToTheLockAndItsEpoch(t *testing.T) {
 		return a
 	}
 	a := good("a proven share")
+	if r.g.Holds(before) == nil {
+		t.Error("a session from before Lock was on came back with the share")
+	}
 	if _, err := r.g.Connection(conn(), "shr_01J00000000000000000000002", ""); err == nil {
 		t.Error("a guest on a share the owner did not prove")
 	}

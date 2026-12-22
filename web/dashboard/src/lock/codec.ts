@@ -94,8 +94,8 @@ export async function sha256(b: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', b));
 }
 
-// Reads the shape alone; whoever decodes checks the values. Views, not copies: nothing here writes
-// into what it was given.
+// Reads the shape alone; whoever decodes checks the values. Views, not copies: what is
+// kept after the call has to be read from bytes that are the reader's own.
 export class Reader {
   private at = 0;
   constructor(private readonly b: Uint8Array) {}

@@ -22,6 +22,8 @@ const (
 	Clock         Code = "clock"
 	AskAgain      Code = "ask_again"
 	Unreadable    Code = "unreadable"
+	// The disk took no write that Lock needs, or gave no read. It goes on by itself once it does.
+	Unwritable Code = "unwritable"
 )
 
 // Refusal is why this machine did not admit somebody. Detail is for the machine's own log.

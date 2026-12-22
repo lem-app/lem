@@ -67,8 +67,9 @@ ID, put its passkey beside the owner's real one, and sign that.
 
 Every passkey of a lock is made with the lock ID as its user ID, and hands it back at each touch. So
 a new browser learns which lock is the owner's from the passkey, and with the lock ID alone can tell
-the owner's chain from any other. Turning Lock on again takes new passkeys, since the old ones name
-the old lock.
+the owner's chain from any other. An authenticator is only sure to hand it back when the browser
+asked for any passkey, not for certain ones by credential ID. Turning Lock on again takes new
+passkeys, since the old ones name the old lock.
 
 ## A passkey's assertion
 
@@ -103,10 +104,15 @@ First or a Change, and:
 - it was issued at most 2 minutes ahead of the machine's clock, and
 - the machine's clock is before its end.
 
-A pass signed with a First or a Change stands alone. It is good on any state of its lock and epoch
-whose set holds its passkey, whether or not that Change was taken there. The 30 days run from the
-date its signer wrote, so a machine whose clock is right admits a pass for at most 30 days and 2
-minutes.
+A machine refuses a pass signed with a Change unless that Change is in its own chain. A browser does
+the same with the chain it holds. The rule is the same for the pass inside a delegation or an
+endorsement. Without it, a Change that was dropped would still admit its browser once another Change
+raised the epoch to the one it names. In the machine's library a state does not know its chain, so
+`VerifyPass`, and all that is checked through it, accepts such a pass on any state of its lock and
+epoch whose set holds its passkey: each caller applies the rule. In the browser's, `checkPass` does.
+
+The 30 days run from the date its signer wrote, so a machine whose clock is right admits a pass for
+at most 30 days and 2 minutes.
 
 With Lock off every pass is refused, as not locked. The refusal does not mean that a browser may not
 come in: with Lock off, passes decide nothing.
@@ -134,7 +140,7 @@ A Change names the whole new state. It is taken when a passkey in the _current_ 
 - its lock ID, account and RP ID are the state's,
 - its previous head is the head of the current state,
 - its sequence number is exactly one more, and
-- its epoch is the same or one more. A higher epoch cancels every pass.
+- its epoch is the same or one more. A higher epoch ends every pass made for an earlier one.
 
 Two Changes made for the same state are two branches, and a machine on one takes nothing from the
 other.
@@ -224,6 +230,30 @@ outlives Changes that do none of these, such as a new passkey. It opens nothing 
 the one way it names, and there is no such proof for an operation or for the operation secret. The
 tab holds the machine to the key in its delegation, as it cannot see the browser's pins.
 
+## What the browser must still do
+
+`join`, `newPass` and `sign` ask for a touch in the one safe order. A browser that knows no lock:
+
+1. opens the chain it is shown, by the lock ID the chain itself claims, and checks all of it,
+2. checks that the chain's account is the one signed in,
+3. asks for the touch, for any passkey, and
+4. requires that the lock ID the passkey hands back is the chain's.
+
+Before the last step it stores, sends and trusts nothing. The control plane can make a lock of its
+own and put the owner's real passkey in the set. The chain is then sound, and the owner's touch signs
+a pass that is good for it. Only the lock ID in the passkey tells the two apart.
+
+The library stores nothing and shows nothing. The browser also:
+
+- keeps its chain, and from then on only extends it or compares another with it. It never puts
+  another in its place.
+- treats a chain that is missing or withheld, where it knew one, as an error, and never as no Lock.
+- holds the machine, in the handshake, to the same key that it gave `checkMachine`.
+- endorses only a key it knows by its own pin or by an endorsement it checked.
+- delegates only for an opening the person started or confirms.
+- names the whole current set as `existing` when it makes a passkey. An authenticator that holds one
+  of the lock's passkeys would otherwise put the new one in its place, as they share a user ID.
+
 ## What the machine must still do
 
 The library reads no file, keeps no memory and closes nothing. The machine:
@@ -237,13 +267,16 @@ The library reads no file, keeps no memory and closes nothing. The machine:
 - builds its state again from that chain when it loads it, and compares. The state file alone
   carries no signature, and one flipped bit in it reads as Lock off.
 - asks whether Lock is on before it asks for a pass.
+- refuses a pass that was signed with a First or a Change which is not in its chain, also inside a
+  delegation or an endorsement.
 - requires a pass that admits its browser now, checked with the clock, before it turns Lock on.
 - ends live sessions whose pass no longer holds, after every Change and when a pass ends.
 - checks an endorsement before it keeps it, and shows its own to any browser that asks.
 - prints the fingerprint of its key on its own screen, for a person to compare with a browser's.
 - uses each connection ID and permit once, and runs each operation's key once.
 - takes the lock ID and the head from the owner's browser, over a channel the control plane cannot
-  alter.
+  alter, wherever there is one. The first time Lock is turned on there is none: until then the
+  control plane says who the owner's browser is.
 
 ## The engine
 
@@ -287,6 +320,7 @@ nobody: they are hints of what to do next, and the browser believes only a signe
 | `clock`          | and the machine disagree on the time                               |
 | `ask_again`      | sealed to a key from before: asks for the report, then tries again |
 | `unreadable`     | can do nothing: `lem unlock` on the machine                        |
+| `unwritable`     | waits: the machine's disk is full or fails. It tries again         |
 
 ### Shares
 
@@ -318,13 +352,13 @@ take (`more`).
 
 A Change counts by the passkey that signed it, so whoever hands one over needs no pass. One the
 machine has is passed over. `refused` says why none was taken: `fork` when the machine took another
-Change for the same state, `gap` when one before is missing, `refused` when it does not verify, and
-`unreadable`.
+Change for the same state, `gap` when one before is missing, `refused` when it does not verify,
+`unreadable`, and `unwritable` when its disk did not take them.
 
-A `lock_take` may also hold an endorsement: a browser with a pass signs one when the report has none, or
-one that is soon over. Of those that
-hold the machine keeps the one whose pass ends last, for they have no date and an old one can be brought
-back, and shows it for as long as it holds. `refused` is `endorsement` when it did not hold; the Changes beside it were taken all the same.
+A `lock_take` may also hold an endorsement: a browser with a pass signs one when the report has none,
+or one that is soon over. Of those that hold, the machine keeps the one whose pass ends last, for they
+have no date and an old one can be brought back. It shows it for as long as it holds. `refused` is
+`endorsement` when it did not hold; the Changes beside it were taken all the same.
 
 ### A machine added while Lock is on
 
@@ -335,6 +369,12 @@ control plane that brings a chain cut short could otherwise have it trust a pass
 removed. Its report says `joining`. Any browser of the owner's brings the chain: `first` and
 `genesis` with the first Changes, and the rest in as many parts as they take. An engine from before
 Lock does not read a reply that names a lock, and is not added.
+
+This is also the way back for a machine whose lock was taken off with `lem unlock`: that lock's ID does
+not start there again at anybody's word over the network, so the owner removes the machine and adds it
+again from a browser that has Lock. When a removed machine still has Lock on, or a lock that cannot
+be read, the installer says before it connects the machine again that Lock will be off unless a browser
+that has Lock adds it, and takes an empty answer for no.
 
 ### The seal
 
@@ -357,8 +397,14 @@ where the owner who turns Lock on is usually not. It is shown there instead: the
 `lem lock status` say when Lock came on, by the machine's own clock, and with which passkey, and
 `lem unlock` takes it off with no network.
 
+A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
+ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
+key's fingerprint. A lock ID and a head are shown by their own first 100 bits. The dashboard shows
+the same (`protocol/lock-names-v1.json`).
+
 Turning Lock on, a higher epoch and a removed passkey each make a new operation secret, and end every
-session from before. A session also ends when its pass does, by the machine's own clock, which is
+session from before. Turning Lock off makes a new secret too, so that nobody who asks for it then can
+open what was sealed while Lock was on. A session also ends when its pass does, by the machine's own clock, which is
 looked at once a minute. An added passkey ends nothing. Turning Lock off ends nothing and keeps the
 chain, for the owner's other machines.
 
@@ -390,19 +436,37 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
   signed.
 - A signed Change does not expire. It stays good for as long as the state it was made for is the
   machine's.
-- It does not protect a machine that has not started yet from a wrong lock ID.
+- It does not protect a machine that has not started yet from a wrong lock ID. The control plane can
+  turn Lock on, with a lock of its own, at a machine that has it off. The owner is then shut out of
+  that machine until Lock is taken off at the machine itself.
+- `lem unlock` does not keep it off: the control plane can turn Lock on again with another lock.
+- A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
+  passkey from a machine until a browser that has the Change opens that machine.
+- An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in
+  it again, until a browser brings the Changes after it.
+- It does not undo what was done at the machine before it came on: a program left running, a key
+  added to `authorized_keys`.
+- An engine from before Lock knows nothing of it and admits any browser. The installer does not go
+  back to one while there is a lock, but an older release's own installer does not know that rule.
+- A browser that has never seen a lock can be told that there is none.
 - A browser that has never seen a lock cannot tell an old part of its chain from all of it. Shown a
   chain that stops before a passkey was removed, it still believes that passkey. This takes the
   control plane and whoever holds the removed passkey together.
 - An app page served on the dashboard's own host, or below it, could ask for a touch of its own. The
   control plane offers no Lock where resource frames are served there.
+- The same two can take a machine that is behind onto a branch: while it has not seen the Change that
+  removed a passkey, it takes a Change signed by that passkey. From then on it refuses the owner's
+  chain.
 - Keys a browser pinned before Lock was on came from the control plane. An endorsement passes a
   wrong pin on to other browsers.
-- The old key of a machine that was removed, or given a new key, stays endorsed until the pass above
-  the endorsement ends or the epoch rises. Browsers that know the newer key version refuse it.
+- The old key of a machine that was removed, or given a new key, can stay endorsed without end. An
+  endorsement ends with its pass, but a browser that still has the old key as its pin believes that
+  key and signs a new endorsement for it, after a higher epoch too. Browsers that know the newer key
+  version refuse it. The others do so only once they drop the old pin.
 - A machine that no browser with a pass has opened for 30 days has no endorsement that holds. A
   browser that never knew it cannot open it, until one that does has opened it once, or a person has
   compared its key's fingerprint at the machine. The fingerprint is 100 bits: all of it must match.
-- Whoever takes a tab's key can open that one resource until the pass ends or the epoch rises.
+- Whoever takes a tab's key can open that one resource until the pass ends or the epoch rises, which
+  can be 30 days. If it is a terminal, that is the whole machine.
 - A browser with a pass can open every terminal and app on every machine of the lock. There is no
-  way to cancel one browser's pass alone: a higher epoch cancels them all.
+  way to cancel one browser's pass alone: a higher epoch ends them all.

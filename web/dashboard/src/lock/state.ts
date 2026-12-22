@@ -34,7 +34,7 @@ async function state(t: Trust): Promise<State> {
 }
 
 // Only for what this browser stored itself: the encoding carries no signature.
-export const decodeState = (b: Uint8Array): Promise<State> => state(decodeTrustState(b));
+export const decodeState = (b: Uint8Array): Promise<State> => state(decodeTrustState(new Uint8Array(b)));
 
 const checkSigned = (s: State, signed: Signed) => verifyAssertion(s.passkeys, s.rpId, s.origins, signed);
 
@@ -50,7 +50,7 @@ export async function start(lockId: Uint8Array, first: Uint8Array, genesis: Uint
   const signed = decodeSigned(first);
   const f = decodeFirst(signed.statement);
   if (!same(f.lockId, lockId)) throw new LockError('other-lock');
-  await checkGenesis(lockId, signed.statement, genesis);
+  await checkGenesis(f.lockId, signed.statement, genesis);
   const s = await state(firstState(f));
   await passOf(s, signed);
   return s;
@@ -108,7 +108,7 @@ const samePasskey = (p: Passkey, q: Passkey) =>
   same(p.aaguid, q.aaguid) &&
   p.syncable === q.syncable;
 
-const MAX_LIFE = 30 * 24 * 60 * 60;
+export const MAX_LIFE = 30 * 24 * 60 * 60;
 const MAX_AHEAD = 2 * 60;
 
 // Everything about a pass but the clock.
@@ -124,10 +124,12 @@ async function passOf(s: State, signed: Signed): Promise<Pass> {
   return p;
 }
 
-// now is in seconds. What it returns holds for now and this state alone.
+// now is in seconds. What it returns holds for now and this state alone. The state does not know which
+// Changes were taken: checkPass does.
 export async function verifyPass(s: State, pass: Uint8Array, now: number): Promise<Pass> {
   const p = await passOf(s, decodeSigned(pass));
-  if (p.issuedAt > now + MAX_AHEAD) throw new LockError('issued-ahead');
-  if (now >= p.notAfter) throw new LockError('expired');
+  // Written so that a clock that is no number refuses.
+  if (!(p.issuedAt <= now + MAX_AHEAD)) throw new LockError('issued-ahead');
+  if (!(now < p.notAfter)) throw new LockError('expired');
   return p;
 }
