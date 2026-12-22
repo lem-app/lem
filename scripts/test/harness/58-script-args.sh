@@ -7,6 +7,7 @@
 # noted here, and none may be made.
 AR=/tmp/ar
 mkdir -p "$AR/bin"
+cp scripts/lib/args.sh "$AR/"
 printf '#!/bin/sh\necho "$*" >>/tmp/ar/docker\nexit 1\n' >"$AR/bin/docker"
 chmod +x "$AR/bin/docker"
 ar_run() { # script, arguments: how it ends, with its docker calls in $AR/docker
@@ -14,10 +15,12 @@ ar_run() { # script, arguments: how it ends, with its docker calls in $AR/docker
   PATH="$AR/bin:$PATH" timeout 20 bash "$@" >"$AR/out" 2>"$AR/err" </dev/null
 }
 ar_help() { ar_run "$1" --help && [ ! -s "$AR/docker" ] && grep -q "$1" "$AR/out"; }
+ar_help_inside() { (cd scripts && ar_run "./${1#scripts/}" --help) && grep -q "$1" "$AR/out"; }
 ar_refused() { ar_run "$@"; [ $? = 2 ] && [ ! -s "$AR/docker" ] && grep -q "does not take" "$AR/err"; }
 AR_OURS="$(grep -lE '^lem_args ' scripts/*.sh)"
 check "arguments: the scripts that ask lem_args are found" test "$(wc -l <<<"$AR_OURS")" -ge 16
 for f in $AR_OURS; do check "arguments: $f --help prints its calls and starts nothing" ar_help "$f"; done
+for f in $AR_OURS; do check "arguments: $f --help prints the same from inside scripts/" ar_help_inside "$f"; done
 for f in $(grep -lE '^lem_args (none|files|probe) ' scripts/*.sh); do
   check "arguments: $f refuses an option it does not know, and starts nothing" ar_refused "$f" --nope
 done
@@ -35,4 +38,7 @@ for f in $(grep -lE '^\. .*lib/build\.sh"?$' scripts/*.sh); do
 done
 sed 's/^lem_args .*//' scripts/e2e.sh >scripts/ar-planted.sh
 check "arguments guard: an e2e.sh that does not ask is caught" not ar_refused scripts/ar-planted.sh --nope
+sed -i 's|"scripts/${0##\*/}"|"$0"|' scripts/lib/args.sh
+check "arguments guard: the usage read from the name as it was typed is caught" not ar_help_inside scripts/go-test.sh
+cp "$AR/args.sh" scripts/lib/args.sh
 rm -f scripts/ar-planted.sh

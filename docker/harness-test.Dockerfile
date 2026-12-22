@@ -17,6 +17,7 @@ COPY --chown=10001:10001 .github/workflows /work/repo/.github/workflows
 COPY --chown=10001:10001 web/tests-runtime/compose.yaml /work/carriers/web/tests-runtime/compose.yaml
 COPY --chown=10001:10001 web/tests-runtime/tests/playwright.config.ts /work/carriers/web/tests-runtime/tests/playwright.config.ts
 COPY --chown=10001:10001 web/tests-runtime/tests/lib/retry-reporter.ts /work/carriers/web/tests-runtime/tests/lib/retry-reporter.ts
+COPY --chown=10001:10001 deploy/test/world.yaml deploy/test/peers.yaml /work/carriers/deploy/test/
 COPY --chown=10001:10001 e2e/compose.yaml /work/carriers/e2e/compose.yaml
 COPY --chown=10001:10001 e2e/tests/playwright.config.ts /work/carriers/e2e/tests/playwright.config.ts
 COPY --chown=10001:10001 e2e/tests/lib/retry-reporter.ts /work/carriers/e2e/tests/lib/retry-reporter.ts

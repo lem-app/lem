@@ -25,6 +25,10 @@ case "$1 ${2:-}" in
     printf '{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"%s"}\n' "$d" ;;
   "pull -q") grep -qxF -- "$3" "$D/pullable" 2>/dev/null || exit 1 ;;
   "push "*)
+    # $D/push_fails: how many more pushes fail.
+    n="$(cat "$D/push_fails" 2>/dev/null || echo 0)"
+    echo "The push refers to repository [${!#}]"
+    [ "$n" = 0 ] || { echo $((n - 1)) >"$D/push_fails"; echo "unknown blob" >&2; exit 1; }
     d="sha256:$(printf '%s' "${!#}$RANDOM" | sha256sum | cut -c1-64)"
     echo "${!#} $d" >>"$D/registry"
     echo "$d" >"$D/pushed"
@@ -292,6 +296,15 @@ check "deps: the publisher builds, pushes and signs only the image not signed ye
 check "deps: ... signs the digest its push gave, bound to the hash" \
   bash -c 'grep -qx "cosign sign --yes -a lem-deps-hash=[0-9a-f]\{64\} $2@$(cat "$3")" "$1"' _ "$D/calls" "$REPO_DEPS" "$D/pushed"
 check "deps: ... and checks its signature as a job does" bash -c 'tail -1 "$1" | grep -q "^cosign verify --certificate-identity $2 .* -a lem-deps-hash=[0-9a-f]\{64\} "' _ "$D/calls" "$GOOD_ID"
+pub_pushes() { # how many pushes fail: how it ends, with what it said in $D/said
+  pub_setup
+  echo "$1" >"$D/push_fails"
+  deps_run COSIGN="$D/cosign" LEM_BUILD_BACKOFF=0 -- lem_deps_publish >"$D/said" 2>&1
+}
+check "deps: a push that ghcr.io fails once is made again, and that image signed" eval 'pub_pushes 1 && pub_count 1/2/1'
+check "deps: ... what each push says is shown" test "$(grep -c '^The push refers to' "$D/said")" = 2
+check "deps: a push that always fails fails the publisher after three, and nothing is signed" eval '! pub_pushes 9 && pub_count 1/3/0'
+rm -f "$D/push_fails"
 # Planted: a Dockerfile whose other stages start from a global ARG with no
 # default (e2e's coturn stage): the publisher passes deploy/pins.env's value.
 pub_setup
