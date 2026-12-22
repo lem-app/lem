@@ -11,6 +11,7 @@ import { SESSION, agent, layoutButton, result, says, showBoth, state, terminal, 
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 
+const HERE = { ...SESSION, cwd: `${SESSION.cwd}/web` };
 const OUT = './results/screens/preview';
 const WIDTHS = (process.env.RT_PREVIEW_WIDTHS || '390,1280').split(',').map(Number);
 
@@ -21,13 +22,13 @@ test.beforeEach(async () => {
 test.afterEach(() => agent.off());
 
 const change = (id: string, path: string, start: number, lines: string[]): Event[] => [
-  tool(id, 'Edit', { file_path: `${SESSION.cwd}/${path}`, old_string: 'a', new_string: 'b' }),
+  tool(id, 'Edit', { file_path: `${HERE.cwd}/${path}`, old_string: 'a', new_string: 'b' }),
   result(id, 'ok', { patch: [{ oldStart: start, oldLines: 1, newStart: start, newLines: 1, lines }] }),
 ];
 const some = (mark: string, n: number) => Array.from({ length: n }, (_, i) => `${mark}  step(${i});`);
 const WORK = [
   user('u1', 'The login test fails about one run in ten. Find out why and fix it.'),
-  ...['a', 'b', 'c', 'd'].flatMap((n) => [tool(`r${n}`, 'Read', { file_path: `${SESSION.cwd}/tests/${n}.ts` }), result(`r${n}`, 'x')]),
+  ...['a', 'b', 'c', 'd'].flatMap((n) => [tool(`r${n}`, 'Read', { file_path: `${HERE.cwd}/tests/${n}.ts` }), result(`r${n}`, 'x')]),
   says('a1', "The test presses `Sign in` and then waits a fixed 200 ms. On a slow run the session cookie is not there yet. I'll wait for the response instead."),
   // wait-ok: the text of a change, nothing waits.
   ...change('e1', 'tests/login.spec.ts', 21, [" test('signs in', async ({ page }) => {", "   await page.goto('/login');", "-  await page.click('#sign-in');", '-  await page.waitForTimeout(200);', "+  const done = page.waitForResponse('/session');", "+  await page.click('#sign-in');", '+  await done;', "   await expect(page).toHaveURL('/home');", ' });']),
@@ -88,22 +89,26 @@ for (const w of WIDTHS) {
         };
         const panel = (f: Frame) => f.locator('.lem-agent-panel');
         const press = (f: Frame, name: string | RegExp) => f.getByRole('button', { name, exact: typeof name === 'string' })[phone ? 'tap' : 'click']();
-        await hostFile('tests/login.spec.ts', LOGIN);
-        await hostFile('tests/timings.csv', TIMES);
-        await hostFile('docs/plan.md', PLAN);
+        await hostFile('web/tests/login.spec.ts', LOGIN);
+        await hostFile('web/tests/timings.csv', TIMES);
+        await hostFile('web/docs/plan.md', PLAN);
+        for (const name of ['public/index.html', 'src/app.tsx', 'tests/helpers/session.ts', 'tests/home.png', 'tests/logout.spec.ts', 'tests/signup.spec.ts', 'package.json', 'playwright.config.ts', 'README.md', 'tsconfig.json', '.env']) await hostFile(`web/${name}`, '');
         await signIn(page);
         await page.evaluate((t) => localStorage.setItem('lem.terminal.look.v1', JSON.stringify({ theme: t === 'light' ? 'lem-light' : 'lem-dark', agent: { theme: t === 'light' ? 'app' : 'terminal', size: 14, mono: false } })), theme);
-        await agent.session();
+        await agent.session(HERE);
         await agent.say(user('u0', 'What does this project do?'), says('a0', 'It is the web shop: a React front end in `src`, with its end-to-end tests in `tests`.'), state('idle'));
         const f = await terminal(page);
         await activateFrame(page, f, { tap: phone });
         if (!phone) await layoutButton(f, 'Agent').click();
         await paneItem(page, RES.termA, 'Files');
+        await expect(panel(f).getByRole('treeitem')).toHaveCount(8);
+        await shot('none');
+        await press(f, 'Edited in this session');
         await expect(panel(f)).toContainText('Nothing edited yet');
         await shot('empty');
         await press(f, 'Close files');
 
-        await agent.session({ ...SESSION, id: 'f3ffd625-0000-4000-8000-000000000001' });
+        await agent.session({ ...HERE, id: 'f3ffd625-0000-4000-8000-000000000001' });
         await agent.say(...WORK);
         await expect(f.locator('.lem-agent-end-said')).toHaveText('3 files changed+42−18');
         await press(f, /^Edited 3 files/);
@@ -112,7 +117,7 @@ for (const w of WIDTHS) {
         await expect(panel(f).locator('.lem-agent-panel-file')).toHaveCount(3);
         await shot('edits');
         await paneItem(page, RES.termA, 'Files');
-        await expect(panel(f).getByRole('heading')).toContainText('Edited in this session');
+        await expect(panel(f)).toContainText('Edited in this session');
         await shot('session');
         await press(f, 'Close files');
         await press(f, 'tests/login.spec.ts');
@@ -129,6 +134,18 @@ for (const w of WIDTHS) {
         await expect(panel(f).locator('.lem-viewer-text')).toContainText('stays signed in');
         await press(f, 'Close files');
         await shot('talk');
+        await paneItem(page, RES.termA, 'Files');
+        await press(f, 'Back to Edited in this reply');
+        await press(f, 'All files');
+        const node = (name: string) => panel(f).getByRole('treeitem').filter({ hasText: name })[phone ? 'tap' : 'click']();
+        await node('tests');
+        await expect(panel(f).getByRole('treeitem')).toHaveCount(14);
+        await shot('files');
+        await node('login.spec.ts');
+        await expect(panel(f).locator('.lem-viewer-text')).toContainText('stays signed in');
+        await press(f, 'Back to All files');
+        await shot('files-back');
+        await press(f, 'Close files');
         const path = (text: string) => f.getByRole('link', { name: text, exact: true })[phone ? 'tap' : 'click']();
         await path('tests/login.spec.ts:23');
         await expect(panel(f).locator('.lem-viewer-text')).toContainText('stays signed in');

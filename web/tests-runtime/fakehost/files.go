@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -187,7 +188,7 @@ func (s *session) openRead(id uint32, st *stream) {
 }
 
 // The engine's "list" stream, as the page sees it: a few fixed folders, by the path the page
-// asks for (none the terminal's folder, "~" home). The engine's own rules for listing are tested
+// asks for (none the terminal's folder, "~" home), and those of the files a spec gave. The engine's own rules for listing are tested
 // in internal/engine/resources.
 type fakeEntry struct {
 	Name  string `json:"name"`
@@ -200,6 +201,34 @@ type fakeEntry struct {
 const fakeNow, fakeLastYear = 1797590520, 1766054520
 
 func fakeList(path string) (abs string, entries []fakeEntry, more bool, unnamed int, code string) {
+	abs, entries, more, unnamed, code = fixedList(path)
+	if given := givenIn(abs); code == "not_found" && len(given) > 0 {
+		return abs, given, false, 0, ""
+	}
+	return abs, entries, more, unnamed, code
+}
+
+// What of the files a spec gave is in the folder dir.
+func givenIn(dir string) []fakeEntry {
+	var entries []fakeEntry
+	givenFiles.Range(func(k, v any) bool {
+		rest, in := strings.CutPrefix(k.(string), dir+"/")
+		if !in {
+			return true
+		}
+		e := fakeEntry{rest, "file", int64(len(v.([]byte))), fakeNow}
+		if name, _, deeper := strings.Cut(rest, "/"); deeper {
+			e = fakeEntry{name, "dir", 0, fakeNow}
+		}
+		if !slices.Contains(entries, e) {
+			entries = append(entries, e)
+		}
+		return true
+	})
+	return entries
+}
+
+func fixedList(path string) (abs string, entries []fakeEntry, more bool, unnamed int, code string) {
 	switch path {
 	case "":
 		abs = currentFolder()
@@ -225,9 +254,14 @@ func fakeList(path string) (abs string, entries []fakeEntry, more bool, unnamed 
 		return abs, []fakeEntry{d("src"), d("many"), f("README.md", 2048), f("logo.png", 10), f("blank.txt", 5<<20),
 			f("dump.bin", 142<<20), f("secret.txt", 9), f(".env", 12), {"out", "link", 0, fakeNow}, {"sock", "other", 0, fakeNow},
 			{"a-very-long-file-name-that-will-not-fit-in-a-narrow-panel-on-a-phone.log", "file", 81920, fakeLastYear}}, false, 2, ""
+	case fakeHome + "/many":
+		for i := 0; i < 7; i++ {
+			entries = append(entries, d(fmt.Sprintf("m%d", i)))
+		}
+		return abs, entries, false, 0, ""
 	case fakeFolder + "/src":
 		return abs, []fakeEntry{f("app.ts", 4321)}, false, 0, ""
-	case fakeFolder + "/many":
+	case fakeFolder + "/many", fakeHome + "/many/m0", fakeHome + "/many/m1", fakeHome + "/many/m2", fakeHome + "/many/m3", fakeHome + "/many/m4", fakeHome + "/many/m5", fakeHome + "/many/m6":
 		for i := 0; i < 2000; i++ {
 			entries = append(entries, f(fmt.Sprintf("f%04d.txt", i), int64(i)))
 		}
@@ -237,7 +271,7 @@ func fakeList(path string) (abs string, entries []fakeEntry, more bool, unnamed 
 	case fakeFolder + "/out":
 		return "", nil, false, 0, "unsupported"
 	}
-	return "", nil, false, 0, "not_found"
+	return abs, nil, false, 0, "not_found"
 }
 
 func (s *session) openList(id uint32, st *stream) {

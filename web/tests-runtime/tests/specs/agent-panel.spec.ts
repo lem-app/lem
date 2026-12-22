@@ -28,7 +28,8 @@ const TURN = [user('u1', 'Fix it'), ...change('e1', 'tests/login.spec.ts', 21, L
 const NEXT = [user('u2', 'More'), ...change('e3', 'src/next.ts', 1, ['+x']), says('a2', 'Done too.')];
 
 const panel = (f: Frame) => f.locator('.lem-agent-panel');
-const title = (f: Frame) => panel(f).getByRole('heading');
+/** What is shown: the list, or the one file. */
+const title = (f: Frame) => panel(f).getByRole('heading').or(panel(f).getByRole('group', { name: 'Files' }).getByRole('button', { pressed: true }));
 const files = (f: Frame) => panel(f).locator('.lem-agent-panel-file');
 const rows = (f: Frame) => panel(f).locator('.lem-agent-panel-change > div');
 const picked = (f: Frame) => panel(f).locator('.lem-agent-panel-picked');
@@ -128,6 +129,8 @@ test('opened by a key it has the keys, and closed by Esc or its own they are bac
 test('with nothing edited the menu says so; another session starts anew', async ({ page }) => {
   const f = await opened(page, user('u1', 'What is this?'), says('a1', 'A shop.'), state('idle'));
   await paneItem(page, RES.termA, 'Files');
+  await expect(title(f)).toHaveText('All files');
+  await panel(f).getByRole('button', { name: 'Edited in this session' }).click();
   await expect(title(f)).toHaveText('Edited in this session');
   await expect(body(f)).toHaveText('Nothing edited yet');
   await agent.say(...change('e', 'a.ts', 1, ['+x']));
@@ -136,10 +139,12 @@ test('with nothing edited the menu says so; another session starts anew', async 
   await expect(field(f)).toHaveValue('a.ts:1 ');
   await agent.session({ ...SESSION, id: 'f3ffd625-0000-4000-8000-000000000001' });
   await agent.say(user('v', 'Hello'), state('idle'));
-  await expect(body(f)).toHaveText('Nothing edited yet');
+  await expect(title(f)).toHaveText('All files');
   expect(await shown(f)).not.toContain('a.ts');
   // Its first file is unfolded, whatever was in the other.
   await agent.say(...change('e', 'b.ts', 1, ['+y']));
+  await expect(title(f)).toHaveText('All files');
+  await panel(f).getByRole('button', { name: 'Edited in this session' }).click();
   await expect(rows(f).locator('span')).toHaveText(['y']);
 });
 
@@ -300,7 +305,7 @@ test('live and loaded again it shows the same of the same events', async ({ page
     return shown(g);
   };
   const live = await look(f);
-  expect(live).toBe('Edited in this replyat least+4−1 new.ts +2 Open 1 one 2 two a.ts +2 −1 Open 4 x 5 y 5 z 9 w A file Shortened here. The terminal has all of it.');
+  expect(live).toBe('Edited in this reply at least +4 −1 All files new.ts +2 Open 1 one 2 two a.ts +2 −1 Open 4 x 5 y 5 z 9 w A file Shortened here. The terminal has all of it.');
   await page.reload();
   const g = await resourceFrame(page, RES.termA);
   await activateFrame(page, g);

@@ -17,6 +17,7 @@ import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { isIos, mountDictation } from './dictation.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { appHashError, appPathError, sanitizeText } from './lem-wire.js';
+import { childOf, folderNote, homeShort, otherKind, parentOf, seenEntries, sortedEntries } from './folder.js';
 import { nameFrom, quotePath } from './paths.js';
 import { READ, byteSize, createFileView, downloadName, sizeText, viewParts } from './viewer.js';
 
@@ -594,12 +595,6 @@ export function droppedFiles(dt) {
     return { files, folders };
 }
 
-// "~/dev/api" for a folder under home.
-export function homeShort(folder, home) {
-    if (folder === home) return '~';
-    return home !== '/' && folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
-}
-
 // What the user is told when a file did not arrive, by the engine's reset code.
 export function fileFailure(code, name, done) {
     switch (code) {
@@ -949,23 +944,6 @@ export function listDoc(text) {
         entries.push({ name: e.name, kind: e.kind, size: e.size, mtime: e.mtime });
     }
     return { path: v.path, home: v.home, entries, more: v.more, unnamed };
-}
-
-// Folders first, then by name as a person reads it: "f2" before "f10".
-const NAME_ORDER = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
-export function sortedEntries(entries) {
-    return [...entries].sort((a, b) => (a.kind === 'dir') !== (b.kind === 'dir') ? (a.kind === 'dir' ? -1 : 1) : NAME_ORDER.compare(a.name, b.name));
-}
-
-// The folder above path, null at the root.
-export function parentOf(path) {
-    if (path === '/' || !path.startsWith('/')) return null;
-    const at = path.replace(/\/+$/, '').lastIndexOf('/');
-    return at <= 0 ? '/' : path.slice(0, at);
-}
-
-export function childOf(dir, name) {
-    return dir === '/' ? `/${name}` : `${dir}/${name}`;
 }
 
 // The widths of a pane "Keep open" is remembered for, each its own; null is a phone's, or as
@@ -1530,7 +1508,7 @@ export const ROWS_FILES = ['./rows.js', './draw.js', './draw-cells.js', './draw-
     './draw-dom.js', './draw-text.js', './draw-input.js'];
 
 // The agent view's files, asked for at once, and only where the engine offers its stream.
-export const AGENT_FILES = ['./agent-view.js', './agent-diff.js', './agent-panel.js', './agent-file.js', './agent-stream.js', './agent-box.js', './agent-decide.js', './markdown.js'];
+export const AGENT_FILES = ['./agent-view.js', './agent-diff.js', './agent-panel.js', './agent-file.js', './agent-files.js', './agent-stream.js', './agent-box.js', './agent-decide.js', './markdown.js'];
 
 // Tag 4's payload: cols u16, rows u16.
 export function resizePayload(cols, rows) {
@@ -3793,6 +3771,11 @@ function terminal(frame, trip, early) {
         read: (path) => (readOn() ? reads.read(stream.swsp, path) : null),
         cancel: (id) => reads.cancel(id),
         why: readFailure,
+        list: (path) => (listOn() ? lister.list(stream.swsp, path) : null),
+        stopList: (id) => lister.cancel(id),
+        whyList: listFailure,
+        get hidden() { return choices.hidden; },
+        set hidden(on) { showHidden(on); },
         download: (path, size, progress) => download(path, size, 'agent', progress),
         copyPath,
         paths: pathLinks,
@@ -4033,7 +4016,7 @@ function terminal(frame, trip, early) {
         actionsRow = null;
         filesHidden.setAttribute('aria-pressed', String(choices.hidden));
         if (shownDir === null) return;
-        const seen = shownDir.entries.filter((e) => choices.hidden || !e.name.startsWith('.'));
+        const seen = seenEntries(shownDir.entries, choices.hidden);
         const rows = sortedEntries(seen).filter((e) => want === '' || e.name.toLowerCase().includes(want));
         const now = Date.now();
         for (const e of rows) {
@@ -4051,7 +4034,7 @@ function terminal(frame, trip, early) {
             const meta = document.createElement('span');
             meta.className = 'lem-files-meta';
             meta.textContent = e.kind === 'file' ? `${byteSize(e.size)} · ${whenText(e.mtime, now)}`
-                : e.kind === 'dir' ? whenText(e.mtime, now) : e.kind === 'link' ? 'link' : 'not a file';
+                : e.kind === 'dir' ? whenText(e.mtime, now) : otherKind(e);
             open.append(name, meta);
             // A link is not followed, and nothing but a file or a folder is opened.
             if (e.kind !== 'file' && e.kind !== 'dir') open.disabled = true;
@@ -4068,13 +4051,7 @@ function terminal(frame, trip, early) {
             row.append(open, more);
             filesList.append(row);
         }
-        const notes = [];
-        if (shownDir.entries.length === 0) notes.push('Empty folder');
-        else if (seen.length === 0) notes.push('Only hidden files');
-        else if (rows.length === 0) notes.push('Nothing matches');
-        if (shownDir.more) notes.push(`Showing the first ${shownDir.entries.length.toLocaleString('en-US')}: use the terminal for the rest`);
-        if (shownDir.unnamed > 0) notes.push(`${shownDir.unnamed} ${shownDir.unnamed === 1 ? 'name' : 'names'} cannot be shown`);
-        filesSay(notes.join('. '));
+        filesSay(folderNote(shownDir, seen.length, rows.length));
     };
     // Lists path (null the terminal's folder, '~' home) in place of what is shown.
     function listDir(path) {
@@ -4156,11 +4133,12 @@ function terminal(frame, trip, early) {
     });
     filesClose.addEventListener('click', () => closeFiles());
     filesFilter.addEventListener('input', () => drawList());
-    filesHidden.addEventListener('click', () => {
-        choices.hidden = !choices.hidden;
+    function showHidden(on) {
+        choices.hidden = on;
         keepChoices();
         drawList();
-    });
+    }
+    filesHidden.addEventListener('click', () => showHidden(!choices.hidden));
     filesKeep.addEventListener('click', () => {
         const size = paneSize(window.innerWidth);
         if (size === null) return;

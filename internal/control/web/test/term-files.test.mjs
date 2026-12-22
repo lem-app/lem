@@ -2,11 +2,12 @@
 // Copyright (c) 2025 Lem
 
 import assert from 'node:assert/strict';
+import { homeShort } from '../folder.js';
 import { quotePath } from '../paths.js';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import {
-    FILES, FileSender, droppedFiles, fileFailure, homeShort, insertedPath, noFilesNote, pastedPicture, synFiles, synFilesRestart,
+    FILES, FileSender, droppedFiles, fileFailure, insertedPath, noFilesNote, pastedPicture, synFiles, synFilesRestart,
     synFolderChecked, typeablePath, typedPaths,
 } from '../term.js';
 import { FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from '../connection.js';

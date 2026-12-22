@@ -2,15 +2,18 @@
 // Copyright (c) 2025 Lem
 
 // The panel beside the conversation: what the agent changed, as a list of files with their changes
-// in it, and one file alone, its changes or as it is on the machine (agent-file.js). It opens, closes and moves for the user only, and what
-// arrives while it is read moves nothing in sight.
+// in it; all files of the session's folder (agent-files.js); and one file alone, its changes or as it
+// is on the machine (agent-file.js). It opens, closes and moves for the user only, and what arrives
+// while it is read moves nothing in sight.
 // Everything drawn is hostile text (agent-view.js) and becomes text nodes only. A line pressed
 // writes the file's name and its number in the message, so a name goes there only when it reads as
 // what it is (nameRef). Names are kept with the panel alone; the browser stores its width, and its
 // history a number.
 
-import { CUT, arrange, button, countsInto, diffLines, diffRows, make, shortPath, shownText } from './agent-diff.js';
+import { CUT, arrange, button, diffLines, diffRows, linesInto, make, shortPath, shownText } from './agent-diff.js';
 import { PanelFile } from './agent-file.js';
+import { FileTree } from './agent-files.js';
+import { homeShort } from './folder.js';
 import { fullPath, nameFrom, quotePath, quoted } from './paths.js';
 import { drawnByName } from './viewer.js';
 
@@ -86,10 +89,11 @@ export function lastEdits(edits, cwd) {
     return last;
 }
 
-// Where the panel is: at the changes of one turn (its id) or of the whole session (null), in the
-// list (one: null) or at one file. open: the files unfolded in the list. rows: how many of a
+// Where the panel is: at the changes of one turn (its id) or of the whole session (null), in a list
+// (one: null) or at one file. all: whether that list, or the one the file came from, is All files,
+// null until one is shown. open: the files unfolded in the list. rows: how many of a
 // file's are drawn. list: how far it is scrolled.
-const newPlace = (turn) => ({ turn, one: null, open: null, rows: new Map(), list: 0 });
+const newPlace = (turn) => ({ turn, one: null, all: null, open: null, rows: new Map(), list: 0 });
 // One file: file as byFile keys it, or its path. face: 'changes', 'source' or 'preview'. line: the
 // one it was opened at, 0 for none. tops: how far each face is scrolled, once it has been.
 const newOne = (file, face, line = 0) => ({ file, face, line, tops: {} });
@@ -179,12 +183,6 @@ function nameInto(el, path, cwd) {
     el.title = shown;
 }
 
-// How many lines, and that there are more where a part was cut off on its way.
-function linesInto(el, { cut, added, removed }) {
-    if (cut && added + removed > 0) el.append(make('span', 'lem-agent-panel-least', 'at least'));
-    countsInto(el, { added, removed });
-}
-
 const coarse = () => matchMedia('(pointer: coarse)').matches;
 // A field's focus raises a phone's keyboard, which only a press on it may.
 const coarseField = (e) => coarse() && e.matches('textarea, input');
@@ -210,7 +208,7 @@ export class AgentPanel {
         this.asOf = new Map();
         this.frame = 0;
         this.from = null;
-        this.trail = new Trail(history, (step) => (step === null ? this.shut() : this.show(step.place, step.one)));
+        this.trail = new Trail(history, (step) => (step === null ? this.shut() : this.show(step.place, step.one, step.all)));
         this.sections = new Map();
         // The download on its way: { path, said }.
         this.saving = null;
@@ -251,19 +249,46 @@ export class AgentPanel {
         this.tabs = make('div', 'lem-agent-panel-faces');
         this.tabs.setAttribute('role', 'group');
         this.tabs.setAttribute('aria-label', 'Show');
-        head.append(shut, this.prev, named, this.percent, this.tabs);
+        this.lists = make('div', 'lem-agent-panel-lists');
+        this.lists.setAttribute('role', 'group');
+        this.lists.setAttribute('aria-label', 'Files');
+        this.edited = button('lem-agent-panel-list', undefined, () => this.list(false));
+        this.all = button('lem-agent-panel-list', 'All files', () => this.list(true));
+        this.lists.append(this.edited, this.all);
+        head.append(shut, this.prev, named, this.lists, this.percent, this.tabs);
+        this.tools = make('div', 'lem-agent-panel-tools');
+        this.folder = make('bdi');
+        this.dots = button('lem-agent-panel-dots', 'Hidden files', () => {
+            this.host.machine.hidden = !this.host.machine.hidden;
+            this.hold(() => this.fill());
+        });
+        this.tools.append(this.folder, this.dots);
+        this.named = named;
         this.body = make('div', 'lem-agent-panel-body');
         this.body.tabIndex = 0;
         this.body.setAttribute('role', 'region');
         this.note = make('p', 'lem-agent-panel-note');
-        this.element.append(this.divider(), head, this.body);
+        this.element.append(this.divider(), head, this.tools, this.body);
         this.file = new PanelFile(this.body, this.host.machine);
+        this.tree = new FileTree(this.host.machine, {
+            open: (path) => this.read(path),
+            changed: () => [...byFile(this.host.edits(null)).values()].filter((f) => f.path !== '').map((f) => ({ ...f, path: fullPath(f.path, this.cwd) })),
+            redraw: () => {
+                if (!this.open || this.place.one !== null || !this.place.all) return;
+                this.hold(() => this.fill());
+                this.tree.settle();
+            },
+            keys: () => document.activeElement === document.body || this.has(document.activeElement),
+        });
+        // Whoever goes elsewhere meanwhile is not brought to the file marked.
+        for (const type of ['wheel', 'pointerdown', 'keydown']) this.body.addEventListener(type, () => { this.tree.wanted = false; }, { passive: true, capture: true });
         addEventListener('popstate', (e) => this.trail.popped(e.state));
 
         this.body.addEventListener('scroll', () => {
             const { one } = this.place;
             if (!this.open) return;
-            if (one === null) this.place.list = this.body.scrollTop;
+            if (one === null && this.place.all) this.tree.top = this.body.scrollTop;
+            else if (one === null) this.place.list = this.body.scrollTop;
             else if (one.face === 'changes' || this.file.ready) one.tops[one.face] = this.body.scrollTop;
             this.file.scrolled();
         }, { passive: true });
@@ -355,20 +380,20 @@ export class AgentPanel {
 
     // What the turn changed.
     review(turn) {
-        this.go(this.at(turn), null);
+        this.go(this.at(turn), null, false);
     }
 
     // One change, in its file.
     edit(turn, id) {
         const file = [...byFile(this.host.edits(turn)).values()].find((f) => f.edits.some((e) => e.id === id));
-        if (file !== undefined) this.go(this.at(turn), newOne(file.key, 'changes'), id);
+        if (file !== undefined) this.go(this.at(turn), newOne(file.key, 'changes'), false, id);
     }
 
     // The file at a whole path, at that line of it.
     read(path, line = 0) {
         const cwd = this.cwd;
         const edited = [...byFile(this.host.edits(null)).values()].find((f) => f.path !== '' && fullPath(f.path, cwd) === path);
-        this.go(this.whole, this.asItIs(edited?.key ?? path, path, line));
+        this.go(this.whole, this.asItIs(edited?.key ?? path, path, line), true);
     }
 
     asItIs(key, path, line = 0) { return newOne(key, line === 0 && drawnByName(path) ? 'preview' : 'source', line); }
@@ -376,7 +401,7 @@ export class AgentPanel {
     // Where it was left; asked for while it is open, all that was changed in the session.
     files() {
         const place = this.open ? this.whole : this.place;
-        this.go(place, place.one);
+        this.go(place, place.one, place.all);
     }
 
     toggle() {
@@ -387,34 +412,58 @@ export class AgentPanel {
     at(turn) { return this.place.turn === turn ? this.place : turn === null ? this.whole : newPlace(turn); }
 
     // Shown for a press, and so a step that Back takes again.
-    go(place, one, id = null) {
-        this.show(place, one, id);
+    go(place, one, all, id = null) {
+        this.show(place, one, all, id);
         this.step(matchMedia(SHEET).matches);
     }
 
     step(on) {
         const { place } = this;
-        const step = { place, one: place.one };
+        const step = { place, one: place.one, all: place.all };
         const { now } = this.trail;
-        if (now?.place === step.place && now.one === step.one) return;
+        if (now?.place === step.place && now.one === step.one && now.all === step.all) return;
         if (on) this.trail.go(step);
         else this.trail.stay(step);
     }
 
-    show(place, one, id = null) {
+    show(place, one, all, id = null) {
         if (!this.has(document.activeElement)) this.from = document.activeElement;
         this.closeMenu();
+        const left = this.place.one !== null && one === null ? this.path : null;
         this.place = place;
         place.one = one;
+        place.all = all;
+        this.choose();
+        if (left !== null && place.all) {
+            this.root();
+            this.tree.mark(left);
+        }
         if (!this.open) this.host.lay(() => { this.element.hidden = false; });
         this.draw(id);
-        this.body.focus({ preventScroll: true });
+        if (!this.body.contains(document.activeElement)) this.body.focus({ preventScroll: true });
     }
 
     back() {
         const { file } = this.place.one;
-        this.show(this.place, null);
+        this.show(this.place, null, this.place.all);
         this.sections.get(file)?.row.focus();
+        this.step(false);
+    }
+
+    // The list shown first: All files where nothing is edited, and none but the edited for a guest.
+    choose() {
+        const { place, host } = this;
+        place.all = host.machine.readable && (place.all ?? host.edits(place.turn).length === 0);
+    }
+
+    root() {
+        const root = fullPath(this.cwd, '');
+        if (this.tree.root !== root) this.tree.of(root);
+    }
+
+    list(all) {
+        this.place.all = all;
+        this.draw();
         this.step(false);
     }
 
@@ -429,6 +478,7 @@ export class AgentPanel {
         const had = this.has(document.activeElement);
         this.host.lay(() => { this.element.hidden = true; });
         this.closeMenu();
+        this.tree.stop();
         this.clear();
         const { from } = this;
         this.from = null;
@@ -446,6 +496,7 @@ export class AgentPanel {
         this.whole = newPlace(null);
         this.place = this.whole;
         this.pick = null;
+        this.tree.of('');
         this.saving = null;
         this.closeMenu();
         this.trail.clear();
@@ -602,7 +653,13 @@ export class AgentPanel {
         if (!this.open || this.frame !== 0) return;
         this.frame = requestAnimationFrame(() => {
             this.frame = 0;
-            if (!this.host.loading()) this.hold(() => this.fill());
+            if (this.host.loading()) return;
+            if (this.place.all === null) {
+                this.choose();
+                if (this.place.all) this.draw();
+            }
+            if (this.place.one === null && this.place.all) this.tree.recount();
+            else this.hold(() => this.fill());
         });
     }
 
@@ -620,6 +677,14 @@ export class AgentPanel {
                 if (!this.path.startsWith('/') && this.file.ready) one.file = this.file.path;
                 this.turned(face);
             });
+            return;
+        }
+        if (one === null && place.all) {
+            this.root();
+            this.fill();
+            this.body.scrollTop = this.tree.top;
+            this.tree.settle();
+            this.tree.refresh();
             return;
         }
         const file = one?.file;
@@ -670,17 +735,31 @@ export class AgentPanel {
         this.element.classList.toggle('lem-agent-panel-one', alone);
         this.element.classList.toggle('lem-agent-panel-read', machine);
         this.tabs.hidden = this.percent.hidden = !alone;
+        const all = !alone && place.all;
+        this.tools.hidden = !all;
+        this.lists.hidden = alone || !host.machine.readable;
+        this.named.hidden = !this.lists.hidden;
         this.prev.hidden = !alone;
-        this.prev.setAttribute('aria-label', `Back to ${by}`);
+        this.prev.setAttribute('aria-label', `Back to ${place.all ? 'All files' : by}`);
         if (alone) this.head(files.has(one.file), cwd);
         else {
             const sum = (k) => [...files.values()].reduce((n, f) => n + f[k], 0);
-            this.title.replaceChildren(make('span', '', by));
-            this.title.removeAttribute('title');
-            linesInto(this.title, { cut: host.cut(place.turn) || [...files.values()].some((f) => f.cut), added: sum('added'), removed: sum('removed') });
+            const title = this.lists.hidden ? this.title : this.edited;
+            title.replaceChildren(make('span', '', by));
+            title.removeAttribute('title');
+            this.edited.setAttribute('aria-pressed', String(!all));
+            this.all.setAttribute('aria-pressed', String(all));
+            if (!all) linesInto(title, { cut: host.cut(place.turn) || [...files.values()].some((f) => f.cut), added: sum('added'), removed: sum('removed') });
             if (files.size > 0) place.open ??= new Set([files.keys().next().value]);
         }
-        this.body.setAttribute('aria-label', alone ? this.label.title : by);
+        this.body.setAttribute('aria-label', alone ? this.label.title : all ? 'All files' : by);
+        if (all) {
+            this.folder.textContent = this.tree.home === '' ? '' : homeShort(this.tree.root, this.tree.home);
+            this.dots.setAttribute('aria-pressed', String(host.machine.hidden));
+            this.tree.fill();
+            arrange(this.body, [this.tree.el]);
+            return [];
+        }
         if (machine) {
             if (this.overtaken) this.unpick();
             else if (nameRef(this.path, cwd) !== null) this.file.pickable(`Lines of ${this.label.title}`);
@@ -710,7 +789,7 @@ export class AgentPanel {
                 s.count = make('span', 'lem-agent-meta');
                 s.row.append(s.name, s.count);
                 s.line = make('div', 'lem-agent-panel-row');
-                s.open = button('lem-agent-panel-open', 'Open', () => this.go(place, this.asItIs(file.key, file.path)));
+                s.open = button('lem-agent-panel-open', 'Open', () => this.go(place, this.asItIs(file.key, file.path), false));
                 s.line.append(s.row, s.open);
             }
             this.sections.set(file.key, s);
@@ -892,7 +971,7 @@ export class AgentPanel {
 
     // Up and down go through the files and the lines that can be picked; anywhere else they scroll.
     key(e) {
-        if (e.ctrlKey || e.altKey || e.metaKey || e.target === this.body) return;
+        if (e.ctrlKey || e.altKey || e.metaKey || e.target === this.body || this.tree.el.contains(e.target)) return;
         const line = this.lineAt(e.target);
         const inFile = e.target === this.file.cursor;
         const spot = inFile ? this.lineSpot(this.file.at) : line === null ? null : this.rowSpot(line);

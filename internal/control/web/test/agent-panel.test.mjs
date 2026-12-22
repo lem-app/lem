@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { endPaths, endsInRef, refersTo, withRef } from '../agent-box.js';
 import { diffLines, diffRows } from '../agent-diff.js';
 import { meantPath } from '../agent-file.js';
+import { countsUnder } from '../agent-files.js';
 import { PANEL, Trail, byFile, lastEdits, lineRef, nameRef, panelKey, panelWidth, storedWidth } from '../agent-panel.js';
 import { pathsIn } from '../agent-view.js';
 import { fullPath, quotePath } from '../paths.js';
@@ -226,4 +227,16 @@ test('its steps are bounded, and a history that takes no more is none of its tro
     h.trail.go('last');
     assert.equal(h.trail.now, 'last');
     assert.equal(h.trail.at, PANEL.steps * 3);
+});
+
+test('a folder carries the sum of what changed in it, and only one under the session’s own', () => {
+    const f = (path, added, removed, cut = false) => ({ path, added, removed, cut });
+    const got = countsUnder([f(`${CWD}/a/b/x.ts`, 1, 2), f(`${CWD}/a/y.ts`, 3, 0, true), f(`${CWD}-old/a/z.ts`, 9, 9), f('~/a/q.ts', 9, 9), f('/etc/hosts', 9, 9)], CWD);
+    assert.deepEqual([...got].sort(([a], [b]) => (a < b ? -1 : 1)), [
+        [`${CWD}/a`, { added: 4, removed: 2, cut: true }],
+        [`${CWD}/a/b`, { added: 1, removed: 2, cut: false }],
+        [`${CWD}/a/b/x.ts`, { added: 1, removed: 2, cut: false }],
+        [`${CWD}/a/y.ts`, { added: 3, removed: 0, cut: true }],
+    ]);
+    assert.deepEqual([...countsUnder([f('/a/x', 1, 0)], '/').keys()], ['/a/x', '/a']);
 });

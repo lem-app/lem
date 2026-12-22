@@ -107,3 +107,9 @@ export function countsInto(el, { added, removed }) {
     if (added > 0) el.append(make('span', 'lem-agent-added', `+${added}`));
     if (removed > 0) el.append(make('span', 'lem-agent-removed', `−${removed}`));
 }
+
+// How many lines, and that there are more where a part was cut off on its way.
+export function linesInto(el, { cut, added, removed }) {
+    if (cut && added + removed > 0) el.append(make('span', 'lem-agent-panel-least', 'at least'));
+    countsInto(el, { added, removed });
+}

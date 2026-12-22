@@ -324,6 +324,38 @@ div.lem-agent-line { cursor: pointer; }
 @media (hover: hover) { .lem-agent-panel-picks .lem-agent-panel-change > [aria-selected]:hover i { color: var(--ag-fg); } }
 .lem-agent-panel-change > .lem-agent-panel-picked { box-shadow: inset 3px 0 0 var(--ag-ring); }
 .lem-agent-panel-change > .lem-agent-panel-picked:not(.lem-agent-add, .lem-agent-del) { background: var(--ag-fill); }
+.lem-agent-panel-lists { display: flex; min-width: 0; }
+.lem-agent-panel :is(.lem-agent-panel-lists, .lem-agent-panel-named, .lem-agent-panel-tools)[hidden] { display: none; }
+.lem-agent-panel .lem-agent-panel-list {
+    display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; height: 44px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ag-mute); white-space: nowrap;
+}
+.lem-agent-panel .lem-agent-panel-list:last-child { flex: none; }
+.lem-agent-panel .lem-agent-panel-list:hover { color: var(--ag-fg); }
+.lem-agent-panel .lem-agent-panel-list[aria-pressed="true"] { border-color: var(--ag-ring); color: var(--ag-fg); }
+.lem-agent-panel-list[aria-pressed="true"] > span:first-child, .lem-agent-panel-list[aria-pressed="true"]:last-child { font-weight: 600; }
+.lem-agent-panel-tools {
+    flex: none; display: flex; align-items: center; gap: 12px; height: 41px; box-sizing: border-box; padding: 0 8px 0 16px; border-bottom: 1px solid var(--ag-edge);
+}
+.lem-agent-panel-tools > bdi { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ag-mute); }
+.lem-agent-panel .lem-agent-panel-dots { flex: none; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--ag-mute); font-size: calc(var(--ag-size) - 1px); }
+.lem-agent-panel .lem-agent-panel-dots:is(:hover, [aria-pressed="true"]) { background: var(--ag-fill); color: var(--ag-fg); }
+.lem-agent-panel-tree { padding: 6px 0; }
+.lem-agent-panel-node {
+    display: flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 32px; padding: 0 16px 0 calc(32px + var(--at) * 18px); cursor: pointer; -webkit-user-select: none; user-select: none;
+}
+.lem-agent-panel-node > bdi { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lem-agent-panel-node[aria-expanded] { padding-left: calc(13px + var(--at) * 18px); }
+.lem-agent-panel-node[aria-expanded]::before {
+    content: ''; flex: none; box-sizing: border-box; width: 7px; height: 7px; margin: 0 4px 0 0; border: solid var(--ag-mute); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
+.lem-agent-panel-node[aria-expanded="true"]::before { transform: translateY(-2px) rotate(135deg); }
+.lem-agent-panel-node:focus { outline: none; }
+.lem-agent-panel-node:focus-visible { outline: 2px solid var(--ag-ring); outline-offset: -2px; }
+@media (hover: hover) { .lem-agent-panel-node:not([aria-disabled], [aria-current], .lem-agent-panel-aside):hover { background: var(--ag-fill); } }
+.lem-agent-panel-node[aria-current] { background: color-mix(in srgb, var(--ag-fg) 9%, var(--ag-bg)); }
+.lem-agent-panel-node[aria-disabled] > bdi { color: var(--ag-mute); }
+:is(.lem-agent-panel-node[aria-disabled], .lem-agent-panel-aside) { cursor: default; color: var(--ag-mute); }
+.lem-agent-panel-node .lem-agent-meta { font-size: calc(var(--ag-size) - 1px); }
 /* A file of the machine, as viewer.js draws it, in the view's own colours. */
 .lem-agent-panel-read .lem-agent-panel-body { overflow-x: auto; }
 body[data-agent-look="light"] .lem-agent-panel-read .lem-agent-panel-body { background: var(--ag-lift); }
@@ -359,7 +391,10 @@ body[data-agent-look="light"] .lem-agent-panel .lem-viewer-nums { background: va
     .lem-agent-panel-file { min-height: 49px; }
     .lem-agent-panel .lem-agent-panel-menu-name { height: 44px; margin: 3px 0; line-height: 44px; }
     .lem-agent-panel-menu button { min-height: 44px; }
-    .lem-agent-panel-face { height: 52px; }
+    .lem-agent-panel-face, .lem-agent-panel .lem-agent-panel-list { height: 52px; }
+    .lem-agent-panel-tools { height: 52px; }
+    .lem-agent-panel .lem-agent-panel-dots { height: 44px; }
+    .lem-agent-panel-node { min-height: 44px; }
     .lem-agent-panel-open { position: relative; height: 34px; }
     .lem-agent-panel-open::after { content: ''; position: absolute; inset: -6px; }
     .lem-agent-panel .lem-viewer-code { font-size: calc(var(--ag-size) - 1px); line-height: 1.75; }
@@ -368,7 +403,7 @@ body[data-agent-look="light"] .lem-agent-panel .lem-viewer-nums { background: va
 @media (pointer: coarse) and (max-width: 599px) {
     .lem-agent-panel { margin-top: 5px; border-top: 1px solid var(--ag-control); border-radius: 16px 16px 0 0; box-shadow: 0 -16px 0 11px var(--ag-edge); clip-path: inset(-6px 0 0 0); }
     .lem-agent-panel h2 { font-size: calc(var(--ag-size) + 2px); }
-    .lem-agent-panel-named { margin-right: auto; }
+    .lem-agent-panel-named, .lem-agent-panel-lists { margin-right: auto; }
     /* One button, for the face that is not shown. */
     .lem-agent-panel-face { height: 44px; padding: 0 10px; border: 1px solid var(--ag-edge); border-radius: 8px; background: var(--ag-lift, var(--ag-bg)); color: var(--ag-fg) !important; font-weight: 600 !important; }
     .lem-agent-panel-face:is([aria-pressed="true"], [aria-pressed="false"] + [aria-pressed="false"]) { display: none; }

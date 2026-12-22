@@ -20,7 +20,8 @@ test.afterEach(() => agent.off());
 
 const LINES = Array.from({ length: 200 }, (_, i) => `const line${i + 1} = ${i + 1};`);
 const panel = (f: Frame) => f.locator('.lem-agent-panel');
-const title = (f: Frame) => panel(f).getByRole('heading');
+/** What is shown: the list, or the one file. */
+const title = (f: Frame) => panel(f).getByRole('heading').or(panel(f).getByRole('group', { name: 'Files' }).getByRole('button', { pressed: true }));
 const body = (f: Frame) => panel(f).locator('.lem-agent-panel-body');
 const source = (f: Frame) => panel(f).locator('.lem-viewer-text');
 const field = (f: Frame) => f.locator('.lem-box-field');
@@ -29,7 +30,8 @@ const faces = (f: Frame) => panel(f).getByRole('group', { name: 'Show' }).getByR
 const path = (f: Frame, text: string) => f.locator('.lem-agent-list').getByRole('link', { name: text, exact: true });
 const menu = (f: Frame) => panel(f).getByRole('menu');
 const openRow = (f: Frame, name: string) => panel(f).getByRole('button', { name: `Open ${name}`, exact: true });
-const back = (f: Frame) => panel(f).getByRole('button', { name: /^Back to Edited in this/ });
+const back = (f: Frame) => panel(f).getByRole('button', { name: /^Back to / });
+const editedList = (f: Frame) => panel(f).getByRole('button', { name: /^Edited in this/ });
 
 async function opened(page: Page, words: string, ...events: Event[]): Promise<Frame> {
   await agent.session();
@@ -391,6 +393,7 @@ test.describe('on a phone', () => {
     await path(f, 'src/long.ts:9').tap();
     await expect(source(f)).toContainText('const line200');
     await back(f).tap();
+    await editedList(f).tap();
     await openRow(f, 'src/long.ts').tap();
     await expect(source(f)).toContainText('const line200');
     await panel(f).getByRole('button', { name: 'Close files' }).tap();
