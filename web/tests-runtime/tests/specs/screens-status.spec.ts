@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, notificationsOn, open, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, notificationsOn, open, resourceFrame, signIn, workspace, splitPane, paneItem } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 180_000 });
@@ -35,6 +35,9 @@ async function shootPage(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(400);
 }
 
+const head = (page: Page, r: typeof RES.termA | typeof RES.termB) =>
+  workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
+
 async function shell(page: Page, r: typeof RES.termA | typeof RES.termB): Promise<Frame> {
   await open(page, r);
   const f = await resourceFrame(page, r);
@@ -49,7 +52,7 @@ async function run(page: Page, f: Frame, cmd: string, done: string): Promise<voi
   await expect(f.locator('.lem-test-rows')).toContainText(done);
 }
 
-test('terminal status on the tabs', async ({ page }) => {
+test('terminal status in the header of a pane alone', async ({ page }) => {
   // A browser with notifications, asked nothing yet.
   await page.context().addInitScript((d) => {
     if (location.origin !== d) return;
@@ -70,24 +73,15 @@ test('terminal status on the tabs', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page);
   const a = await shell(page, RES.termA);
-  const b = await shell(page, RES.termB);
-  await run(page, b, 'title0', 'title0 done');
-  await tab(page, RES.termA).locator('button').first().click();
   await run(page, a, 'title', 'title done');
   await shoot(page, 'titles');
   await run(page, a, 'titlelong', 'titlelong done');
   await shoot(page, 'title-long');
   await run(page, a, 'title', 'title done');
 
-  await tab(page, RES.termB).locator('button').first().click();
-  await run(page, b, 'belllater', '$');
-  await tab(page, RES.termA).locator('button').first().click();
-  await expect(tab(page, RES.termB).getByTestId('term-attention')).toBeVisible({ timeout: 10_000 });
-  await shoot(page, 'attention');
-
   for (const s of ['working', 'blocked', 'done', 'error', 'idle']) {
     await run(page, a, `st-${s}`, `st-${s} done`);
-    await expect(tab(page, RES.termA).getByTestId('term-state')).toHaveAttribute('data-state', s);
+    await expect(head(page, RES.termA).getByTestId('term-state')).toHaveAttribute('data-state', s);
     await shoot(page, `state-${s}`);
   }
 
@@ -115,10 +109,8 @@ test('terminal status in the panes’ headers', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page, 'u1', '/workspaces');
   const settled = () => expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
-  const head = (r: typeof RES.termA | typeof RES.termB) =>
-    workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
   const a = await shell(page, RES.termA);
-  await head(RES.termA).getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termA);
   const b = await shell(page, RES.termB);
   await settled();
   await run(page, a, 'title', 'title done');
@@ -128,14 +120,17 @@ test('terminal status in the panes’ headers', async ({ page }) => {
   await notificationsOn(page);
   await page.mouse.move(640, 600);
   await shootPage(page, 'panes-headers');
+  // Shown, but without the keys, it rings.
+  await a.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
+  await expect(head(page, RES.termA).getByTestId('term-attention')).toBeVisible();
+  await shootPage(page, 'panes-attention');
   // termA alone in another workspace, ringing while not shown.
-  await head(RES.termA).getByRole('button', { name: 'More: shell' }).click();
-  await page.getByRole('menuitem', { name: 'Move', exact: true }).click();
+  await paneItem(page, RES.termA, 'Move');
   await page.getByRole('menuitem', { name: 'Move to new workspace' }).click();
   const entries = page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]');
   await expect(entries).toHaveCount(2);
   await entries.nth(0).getByRole('button').first().click();
-  await expect(head(RES.termA)).toHaveCount(0);
+  await expect(head(page, RES.termA)).toHaveCount(0);
   await settled();
   await a.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
   await expect(page.getByTestId('ws-attention').first()).toBeVisible();

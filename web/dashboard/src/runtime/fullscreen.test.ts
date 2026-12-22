@@ -10,6 +10,8 @@ import { Workspaces } from './workspace';
 // The connection itself is not under test: a frame is made, nothing dials.
 vi.mock('./connection', () => ({
   ResourceConnection: class {
+    snapshot = {};
+    subscribe = () => () => {};
     close = vi.fn();
   },
 }));

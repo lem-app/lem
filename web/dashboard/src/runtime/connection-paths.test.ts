@@ -267,9 +267,11 @@ describe("ResourceConnection: an 'auto' attempt not established falls back to th
     s.frame({ v: 1, t: 'answer', cid: lastOpen(s), sdp: sdpWith(FP) });
     await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 100);
     expect(s.creates.length, 'not before the checks had their time').toBe(1);
+    expect(s.conn.snapshot.needsRelay).toBeUndefined();
     await vi.advanceTimersByTimeAsync(200);
     await flush();
     expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
+    expect(s.conn.snapshot).toMatchObject({ status: 'connecting', needsRelay: true });
   });
 
   it('none without a relay, none for relay only, none while signaling is lost', async () => {

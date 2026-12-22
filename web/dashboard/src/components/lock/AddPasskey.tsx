@@ -29,8 +29,8 @@ const MOST = 8;
 
 export const ADD_TEXT = {
   full: `There are ${MOST} passkeys already, the most there can be. Remove one first.`,
-  here: 'This device already has one of your passkeys. Choose another device to make one on.',
-  unusable: 'Lem cannot use the passkey this device made. Choose another device.',
+  here: 'This device already has one of your passkeys. Choose another device to create one on.',
+  unusable: 'Lem cannot use the passkey this device created. Choose another device.',
   lost: 'Another browser changed your passkeys first, so this one was not added. Try again.',
 } as const;
 
@@ -163,15 +163,15 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogHeader>
-        <DialogTitle>{isMade ? 'Passkey made' : 'Add passkey'}</DialogTitle>
+        <DialogTitle>{isMade ? 'Passkey created' : 'Add passkey'}</DialogTitle>
         <DialogDescription role="status">
           {isMade
-            ? 'Now use a passkey you had before. The new one opens nothing until then.'
-            : 'Make one on this device, a phone or a security key. Then confirm it with a passkey you have.'}
+            ? 'Now confirm with a passkey you already had. The new one opens nothing until then.'
+            : 'Create one on this device, a phone or a security key. Then confirm with a passkey you already have.'}
         </DialogDescription>
       </DialogHeader>
       <DialogBody>
-        {step.s === 'checking' && <Busy>Asking your machines…</Busy>}
+        {step.s === 'checking' && <Busy>Checking your machines…</Busy>}
         {busy && <Busy>Waiting for your passkey…</Busy>}
         {step.s === 'stopped' && <Alert variant="warning">{step.why}</Alert>}
         {trouble !== null && (
@@ -212,7 +212,7 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
 
 const SIGNED = {
   in: ['Passkey added', 'It opens your machines from now on.'],
-  waiting: ['Passkey not added yet', 'It counts once one of your machines has taken it.'],
+  waiting: ['Passkey not added yet', 'It works as soon as one of your machines has it.'],
   lost: ['Passkey not added', ADD_TEXT.lost],
 } as const;
 
@@ -227,7 +227,7 @@ function Signed({ is, close }: { is: keyof typeof SIGNED; close: () => void }) {
       </DialogHeader>
       {is === 'waiting' && notTaken.length > 0 && (
         <DialogBody>
-          <MachineNames label="Not taken by" ids={notTaken} />
+          <MachineNames label="Waiting for" ids={notTaken} />
         </DialogBody>
       )}
       <DialogFooter>

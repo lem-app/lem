@@ -13,6 +13,9 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args files "$@"
 
 if [ "$#" -gt 0 ]; then
   files=("$@")

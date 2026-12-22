@@ -445,6 +445,8 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
 
   it('the Connection dialog opened from the pane with the keys gives them back as it closes; not from the keyboard, nor out of a field the user is in', async () => {
     const { shell } = await typing();
+    // The header leads to it while something is wrong.
+    act(() => fake(shell).set({ unresponsive: true }));
     const chip = () => screen.getByRole('button', { name: 'Connection: shell' });
     const closeDialog = () => {
       const d = screen.getByRole('dialog', { name: 'Connection' });
@@ -496,6 +498,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
 
   it('the Connection dialog gives the keys back only to a frame that had them by the dashboard’s give: one merely holding them at the press gets nothing', async () => {
     const { web } = await typing();
+    act(() => fake(web).set({ unresponsive: true }));
     const chip = screen.getByRole('button', { name: 'Connection: web' });
     // All in one act, so the press lands before the guard's next read.
     act(() => {
@@ -519,6 +522,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     press(cover(web));
     await wait(POLL_MS * 3);
     expect(document.activeElement).toBe(el(web));
+    act(() => fake(web).set({ unresponsive: true }));
     const chip = screen.getByRole('button', { name: 'Connection: web' });
     act(() => {
       fireEvent.pointerDown(chip);
@@ -629,6 +633,31 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
       expect(gone(), 'a frame left the DOM').toEqual([]);
       expect(ws.snapshot.tabs.map((t) => t.host?.el)).toEqual(frames);
       expect(ws.currentWorkspace, 'another device switched the workspace').toBe(l.workspaces[0]?.id);
+    });
+
+    it('Lock cuts off the terminal with the keys: the keys to the Workspace, and Enter presses nothing for HUSH_MS, each time', async () => {
+      const { shell, toasts } = await panesOn();
+      const stop = (lock?: 'unlock') =>
+        act(() =>
+          fake(shell).set(lock === undefined ? { status: 'open', lock } : { status: 'failed', lock }),
+        );
+      for (const time of ['first', 'second']) {
+        expect(document.activeElement, time).toBe(el(shell));
+        stop('unlock');
+        await wait(POLL_MS * 3);
+        expect(document.activeElement, `${time}: the terminal put away kept the keys`).toBe(region());
+        expect(enterOn('Type in web on alpha').defaultPrevented, `${time}: Enter pressed a button`).toBe(
+          true,
+        );
+        await wait(HUSH_MS);
+        expect(enterOn('Type in web on alpha').defaultPrevented).toBe(false);
+        stop();
+        await wait(POLL_MS * 3);
+        expect(document.activeElement, 'it took the keys back by itself').not.toBe(el(shell));
+        press(cover(shell));
+        await wait(POLL_MS * 3);
+      }
+      expect(toasts.getSnapshot(), 'the terminal was blamed').toEqual([]);
     });
 
     it('a pane not shown (another workspace) is under the cover too', async () => {

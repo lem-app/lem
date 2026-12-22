@@ -19,7 +19,7 @@
 #                                # runtime specs the change reaches
 #
 # Ctrl-C stops each check's whole process group so every harness's own
-# teardown runs. Check `df -h /` first: the suites' images need room.
+# teardown runs.
 
 set -uo pipefail
 
@@ -117,6 +117,23 @@ lib_users() {
     sed 's#.*/##; s#\.spec\.ts$##'
 }
 
+# What the change touches of what an independent review reads before it merges
+# (ci-paths.sh: its reviewed areas, and CI's own files), from paths on stdin.
+# REVIEW_TOO is read as well, though its changes need no more suites: the
+# dashboard's half of Lock, and of the wire format.
+REVIEW_TOO='^web/dashboard/src/(lock/|api/wire[.]ts$)'
+review_note() {
+  local list
+  list="$(mktemp)"
+  cat >"$list"
+  scripts/ci-paths.sh --classify "$list" | awk -v too="$REVIEW_TOO" '
+    { class = $1; sub(/^[a-z]+ /, "") }
+    class != "reviewed" && class != "ci" && $0 !~ too { next }
+    ++n <= 3 { s = s (n > 1 ? ", " : "") $0 }
+    END { if (n) print "==> an independent review reads this change before it merges: " s (n > 3 ? " and " n - 3 " more" : "") }'
+  rm -f "$list"
+}
+
 quick_plan() {
   local p m g s hit
   local -a globs
@@ -168,6 +185,7 @@ if [ "${1:-}" = --quick ]; then
     base="$(git merge-base origin/main HEAD)" || exit 1
     files="$(git diff --name-only --no-renames "$base" && git ls-files --others --exclude-standard)" || exit 1
   fi
+  review_note <<<"$files"
   qp="$(sort -u <<<"$files" | quick_plan)"
   GATE_QUICK_DEV="$(sed -n 's/^dev //p' <<<"$qp")"
   if grep -q '^all ' <<<"$qp"; then
@@ -230,6 +248,11 @@ else
   echo "==> gate ($tier tier): always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')"
   grep -E '^(runtime_full|e2e_full|go_full|bundle|installer|macos|macos_installer)=true$' <<<"$plan" |
     sed 's/=true$//; s/^/==> also in the merge queue, in the gate: /'
+  if [ "${#paths[@]}" -gt 0 ]; then
+    review_note <"${paths[1]}"
+  elif [ "$all" = 0 ]; then
+    { git diff --name-only --no-renames "$(git merge-base origin/main HEAD)" && git ls-files --others --exclude-standard; } | review_note
+  fi
   [ "$dry" = 1 ] && exit 0
 fi
 

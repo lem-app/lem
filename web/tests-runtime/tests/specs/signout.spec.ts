@@ -234,6 +234,49 @@ test('a clear that could not delete everything reports failure, and stays pendin
   await expect(told).toBeHidden();
 });
 
+// A version still starting cannot be named, so the origin is told as not cleared until it can be;
+// one that never ends its install is wiped as it is. WebKit never ends the install of a version that
+// a page asked for once that page is gone, as it is at a sign-out.
+for (const [next, by] of [['starting', 'the browser'], ['starting', 'the app'], ['installing', 'the app']] as const) {
+  test(`sign-out completes with a next worker that ${by} asked for still ${next}, and the origin is cleared in the end`, async ({ page }) => {
+    await signIn(page);
+    await open(page, RES.a1);
+    const app = await contentFrame(page, RES.a1);
+    await setGlobalHooks([`sw-next-${next}`]);
+    try {
+      await app.evaluate(
+        async ([n, who]) => {
+          const reg = await navigator.serviceWorker.getRegistration('/');
+          const starting = new Promise((resolve) => (new BroadcastChannel('rt-next').onmessage = resolve));
+          const installing = new Promise((resolve) => reg?.addEventListener('updatefound', resolve));
+          if (who === 'the app') void reg?.update().catch(() => {});
+          else {
+            // It looks for a new version itself when a page of the origin loads.
+            const f = document.createElement('iframe');
+            f.src = '/another-page';
+            document.body.append(f);
+          }
+          await (n === 'starting' ? starting : installing);
+        },
+        [next, by],
+      );
+      const logouts = (await cpState()).logouts.length;
+      await signOut(page);
+      await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
+      expect((await cpState()).logouts.length, 'the session was not ended').toBeGreaterThan(logouts);
+      expect(await page.evaluate(() => localStorage.getItem('lem.logout-pending.v1'))).toBeNull();
+      const told = page.getByText('is still in this browser');
+      if (next === 'starting') await expect(told, 'an origin not cleared was not told').toBeVisible({ timeout: 10_000 });
+      await expect
+        .poll(() => page.evaluate(() => localStorage.getItem('lem.clear-pending.v1')), { timeout: 40_000, message: 'no later try cleared the origin' })
+        .toBeNull();
+      await expect(told).toBeHidden();
+    } finally {
+      await setGlobalHooks([]);
+    }
+  });
+}
+
 // Retries wait while any tab has frames: the same user may be using an origin again.
 test('a signed-out page does not clear while another tab has frames open', async ({ page, context }) => {
   await signIn(page);

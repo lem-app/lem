@@ -43,10 +43,11 @@ import {
   type Tile,
   type Zone,
 } from '@/runtime/layout/tile';
-import { WorkspaceFull, accessEnded, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
+import { WorkspaceFull, frameAway, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
 import { useCardPane } from './conn';
 import { FrameSlot, PaneState, giveTab, type BesideAction } from './Panes';
-import { EmptyPane, PaneHeader, PhoneBar, type PaneActions, type PaneTone } from './PaneHeader';
+import { useViewKey } from './tiling/view-key';
+import { EmptyPane, PaneChips, PaneHeader, type PaneActions, type PaneTone } from './PaneHeader';
 import {
   DRAG_START,
   capture,
@@ -99,10 +100,12 @@ function useSize(el: RefObject<HTMLElement | null>): { w: number; h: number } {
   useLayoutEffect(() => {
     const e = el.current;
     if (e === null) return;
-    const read = () =>
-      setSize((s) =>
-        s.w === e.clientWidth && s.h === e.clientHeight ? s : { w: e.clientWidth, h: e.clientHeight },
-      );
+    const read = () => {
+      // Rounded down: a pane half a pixel taller than its box ends past the edge of the screen.
+      const { width, height } = e.getBoundingClientRect();
+      const [w, h] = [Math.floor(width), Math.floor(height)];
+      setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+    };
     read();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(read);
@@ -200,10 +203,12 @@ export function Tiling({
   const coarse = useMedia('(pointer: coarse)');
   const full = view.full === null ? null : (slots.find((t) => t.id === view.full) ?? null);
   const focusStyle = prefs.focus && !narrow;
-  const compact = prefs.style === 'compact' || focusStyle;
+  // A phone's one pane is drawn to the edges in either style.
+  const compact = !narrow && (prefs.style === 'compact' || focusStyle);
+  const edge = narrow || compact || full !== null;
   const gap = narrow ? 0 : compact ? 4 : 8;
   const hit = coarse ? 24 : 8;
-  const headDefault = compact ? 24 : 32;
+  const headDefault = narrow ? 44 : compact ? 24 : 32;
   const box = useRef<HTMLDivElement>(null);
   const size = useSize(box);
   const dragNow = useDragPhase();
@@ -250,7 +255,7 @@ export function Tiling({
     if (paneMode === null) return null;
     const t = chosen === '' ? null : (slots.find((x) => x.id === chosen) ?? undefined);
     return {
-      text: paneStatus(t, t != null && t.idle === null && !accessEnded(t)),
+      text: paneStatus(t, t != null && t.idle === null && !frameAway(t)),
       name: paneName(t),
       guest: t != null && t.guest !== undefined,
       level: paneMode.entry === 'd' ? ('full' as const) : ('limited' as const),
@@ -363,7 +368,7 @@ export function Tiling({
     const back = mayGiveBack({
       had: had.tab,
       shown: workspace.shownPanes(),
-      ended: accessEnded(tab),
+      ended: frameAway(tab),
       markThen: had.mark,
       markNow: workspace.autoMark,
     });
@@ -528,6 +533,11 @@ export function Tiling({
     const tab = slots.find((t) => t.id === key);
     if (tab?.idle === null) giveTab(tab, onGive);
   };
+  useViewKey({
+    visible,
+    tab: view.tabs.find((t) => t.id === (view.full ?? tiles.selected)) ?? null,
+    giveKeys,
+  });
 
   const others = tiles.workspaces.filter((w) => w.id !== tiles.current.id);
   const splitOk = canSplit(tiles.current) === null;
@@ -536,23 +546,20 @@ export function Tiling({
     const nudge: Partial<Record<Side, () => void>> = {};
     if (tab !== null && !narrow && tiles.zoom === null)
       for (const s of sides) if (workspace.canNudge(key, s)) nudge[s] = () => void workspace.nudge(key, s);
+    const at = shownTiles.find((t) => t.key === key)?.rect;
+    const longSide: Side = at !== undefined && at.h > at.w ? 'bottom' : 'right';
     const canSplitTo = (side: Side) =>
       splitOk && (one || fits(placed(model, null, { beside: key, side }), all, gap));
     return {
       canSplit: canSplitTo,
-      // Split and Zoom take no press within a menu's settle: a double
-      // click's second on an item lying over this header (no layout action
-      // is bound to a double click).
       split: (side) => {
-        if (tab !== null && menusSettled() && canSplitTo(side)) workspace.splitPane(tab.id, side);
+        if (tab !== null && canSplitTo(side)) workspace.splitPane(tab.id, side);
       },
       zoomed: tiles.zoom === key,
       zoom:
         tab === null || (!multi && tiles.zoom === null)
           ? null
-          : () => {
-              if (menusSettled()) workspace.zoom(tiles.zoom === key ? null : key);
-            },
+          : () => workspace.zoom(tiles.zoom === key ? null : key),
       close: () => void workspace.closeLeaf(key),
       even: !narrow && parentOf(model, key) !== null ? () => void workspace.evenSizes(key) : null,
       nudge,
@@ -566,6 +573,7 @@ export function Tiling({
       moveNew: tab === null || !multi ? null : () => void workspace.movePane(key, { newWorkspace: true }),
       full: tab === null ? null : () => onFull(tab),
       beside: tab === null || tab.guest !== undefined ? null : beside(tab),
+      longSide,
     };
   };
   const topRight = focusStyle
@@ -581,12 +589,12 @@ export function Tiling({
   const src = grab === null ? null : 'pane' in grab.src ? grab.src.pane : null;
   return (
     <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', full !== null && 'p-0')}>
-      {(narrow || cramped) && full === null && tiles.zoom === null && !typing && (
-        <PhoneBar tiles={tiles} menus={narrow} settling={settling} />
+      {!narrow && cramped && full === null && tiles.zoom === null && !typing && (
+        <PaneChips tiles={tiles} settling={settling} />
       )}
       <div
         ref={box}
-        className={cn('relative min-h-0 flex-1', compact && !narrow && full === null && 'bg-border')}
+        className={cn('relative min-h-0 flex-1', compact && full === null && 'bg-border')}
         data-testid="panes"
         data-style={focusStyle ? 'focus' : prefs.style}
         data-dragging={dragNow ?? undefined}
@@ -607,25 +615,28 @@ export function Tiling({
                 narrow={narrow}
                 keyed={tab !== null && tab.id === keys}
                 tone={toneOf(t.key)}
+                on={shownTiles.length === 1 || t.key === tiles.selected}
                 paneStatus={t.key === chosen ? status : null}
                 tried={tab !== null && tab.id === tried}
                 shown={visible}
                 width={t.rect.w}
+                frameWidth={frameRect(t).w - (edge ? 0 : 2)}
                 inert={headOff}
                 exitFocus={
                   topRight !== null && topRight.key === t.key ? () => setPrefs({ focus: false }) : null
                 }
                 onHeight={(h) => setHeads((m) => (m.get(t.key) === h ? m : new Map(m).set(t.key, h)))}
                 onEnter={() => giveKeys(t.key)}
-                onPress={(e) => {
+                onPress={(e, menu) => {
                   // A press that closes a menu, or a double click's second
                   // landing where one was: not a press on this header.
                   if (!menusSettled()) return;
+                  const click = menu ?? (() => giveKeys(t.key));
                   if (narrow || tab === null) {
-                    tapGive(e, () => giveKeys(t.key));
+                    tapGive(e, click, menu !== null);
                     return;
                   }
-                  startGrab(e, { pane: t.key }, tab.label, () => giveKeys(t.key));
+                  startGrab(e, { pane: t.key }, tab.label, click);
                 }}
               />
             );
@@ -667,7 +678,7 @@ export function Tiling({
                   paddingRight: b.x + b.w - (f.x + f.w),
                   paddingBottom: b.y + b.h - (f.y + f.h),
                 },
-                edge: compact || full !== null,
+                edge,
                 share: tab.guest !== undefined,
                 active: toneOf(tab.id) === 'active',
                 off: slotsOff,
@@ -676,7 +687,7 @@ export function Tiling({
             />
           );
         })}
-        {compact &&
+        {(compact || narrow) &&
           full === null &&
           shownTiles.map((t) => {
             const tab = view.tabs.find((x) => x.id === t.key);
@@ -701,7 +712,7 @@ export function Tiling({
               <EmptyPane
                 key="empty"
                 style={px(bodyRect(t))}
-                compact={compact}
+                compact={edge}
                 onDrag={(e, machine, item) => {
                   // A press within a menu's or the layout's settle would open the resource and give
                   // it the keys.

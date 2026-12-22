@@ -61,3 +61,13 @@ check "e2e shards: Playwright's arguments, a file or a file:line" args_ok
 sed '/:52:/d' "$SL/split" >"$SL/split-short"
 check "e2e shards: a split spec's test not read fails, not dropped" unread "$SL/split-short"
 check "e2e shards: the Chromium lane deals own-tabs test by test" grep -qx 'SPEC_SPLIT_chromium="own-tabs"' scripts/e2e.sh
+
+# The lanes a run starts, from the script itself.
+eval "$(sed -n '/^lanes_dealt() {/,/^}/p' scripts/e2e.sh)"
+lanes_are() { [ "$(lanes_dealt "${@:2}")" = "$1 " ]; }
+check "e2e shards: a whole probe lane is two topologies" lanes_are "chromium probe:1/2 probe:2/2 allowance" "chromium probe allowance"
+check "e2e shards: ... a part of it, or its chosen tests, one" lanes_are "probe:1/4" "probe:1/4"
+check "e2e shards: ... (chosen tests)" lanes_are "probe samesite" "probe samesite" -test.run '^TestApp$'
+full_only() { local E2E_FULL_ONLY=1; lanes_are "probe samesite" "probe samesite"; }
+check "e2e shards: ... and so are the full-size tests alone" full_only
+check "e2e shards: the lanes started are those" grep -qxF '  for tok in $(lanes_dealt "$LANES" "$@"); do' scripts/e2e.sh

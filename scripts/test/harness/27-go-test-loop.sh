@@ -52,10 +52,15 @@ gorun ./internal/control/web/test/...
 check "go-test: their directory with /...: the same tests, not a Go pattern that matches nothing" \
   node_only "node --test internal/control/web/test/*.test.mjs"
 # Each of these ends well in node with no test run, or takes the file's name for its value.
-for a in -v --version -h --help --test-only --test-name-pattern --test-name-pattern= -p other.mjs; do
+for a in -v --version --test-only --test-name-pattern --test-name-pattern= -p other.mjs; do
   rc=0; gorun "$a" ./internal/control/web/test/label-sw.test.mjs || rc=$?
   check "go-test: $a with those tests: refused by name, and nothing is built or run" \
     eval '[ "$rc" = 2 ] && grep -qF -- "go-test: $a does not go with" /tmp/gorun.out && not_called "node --test" && not_called "buildx build"'
+done
+for a in -h --help; do
+  rc=0; gorun "$a" ./internal/control/web/test/label-sw.test.mjs || rc=$?
+  check "go-test: $a with those tests: the calls, and nothing is built or run" \
+    eval '[ "$rc" = 0 ] && grep -qF "go-test.sh" /tmp/gorun.out && not_called "node --test" && not_called "buildx build"'
 done
 rc=0; gorun ./internal/control/web/test ./internal/cp/ || rc=$?
 check "go-test: Go tests and those in one run: refused" eval '[ "$rc" = 2 ] && not_called "node --test" && not_called "go test"'

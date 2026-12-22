@@ -5,14 +5,21 @@
 # The guards of scripts/e2e-clean.sh against the real Docker, each with
 # E2E_CLEAN_NOOP=1 so that even a broken guard removes nothing. Needs a Lem
 # harness image (run a harness first) and Lem's builder.
+#
+#   scripts/e2e-clean-test.sh
 
 set -uo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+# shellcheck source=lib/args.sh
+. scripts/lib/args.sh
+lem_args none "$@"
 # Lem's builder even on a CI runner, which otherwise builds on the daemon's
 # own: its guards are what this tests.
 export LEM_BUILDER_OWN=1
+# Nor does what a runner has free on its disk decide them.
+export LEM_DISK_MIN=0
 # No release is built on it, so on a runner it may use the cache of Docker Hub.
 export LEM_HUB_MIRROR=1
 # shellcheck source=lib/build.sh
