@@ -37,7 +37,7 @@ jobs_of() {
       printf 'runtime-full / runtime-e2e (firefox %s/4)\n' 1 2 3 4 ;;
     go) printf 'go-full / %s\n' 'go' 'go -race (control plane, protocol)' 'go -race (engine, installer)' 'go -race (terminal holder, screen)' 'go (harness tests)' ;;
     bundle) printf 'bundle / bundle (part %s)\n' 1 2 3 4 5 ;;
-    installer) printf 'installer / %s\n' 'installer (debian12)' 'installer (ubuntu2204)' 'installer (alma9)' 'release pipeline' ;;
+    installer) printf 'installer / %s\n' 'installer (debian12, ubuntu2204, alma9)' 'release pipeline' ;;
     macos) printf '%s\n' 'macos / darwin unit tests (macos-15 arm64)' ;;
     macos_installer)
       printf 'macos-installer / %s\n' 'test releases with the darwin tarball (ubuntu)' 'install, both LaunchAgents, uninstall (macos-15 arm64)' \

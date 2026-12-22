@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Seconds on a CI runner of the tests that take over 15 there, for lib/deal.mjs:
+# "<seconds> [engine] › file › title". Every other test counts as its engine's
+# usual test. A line out of date costs balance, never a test: the deal is over the
+# tests Playwright lists, and a line that names none of them is not read.
+23 [chromium] › agent-ask.spec.ts › a connection that drops on the way says so, and shows what is there once it is back
+22 [chromium] › agent-ask.spec.ts › the end of the offer takes no keys from another terminal
+42 [chromium] › app-burst.spec.ts › on a slow link, requests that wait past 30 s for a stream are answered, none given up
+19 [chromium] › copy.spec.ts › Allow long after the ask writes nothing: the held copy has lapsed
+16 [chromium] › keyboard-tab.spec.ts › the keyboard readout in the tab: drawn when the page was loaded with ?readout=keyboard, and the ask goes no further than the load
+40 [chromium] › liveness.spec.ts › a pane whose frame process is killed says Not responding, is loaded again 10 s after its first unanswered ping, and connects anew
+16 [chromium] › own-tab-shell-session.spec.ts › a bounce the browser never finishes is asked for again, to the dashboard and to the land page, and spends nothing
+16 [chromium] › own-tab-shell-session.spec.ts › an open in another window re-keys the tab session; a superseded key opens again and never clears
+18 [chromium] › own-tab.spec.ts › a reserved, fragment, dotted or foreign init.path from the tab shell opens nothing
+17 [chromium] › own-tab.spec.ts › own tabs on, a parent on another core, another label kind or another site is not admitted
+17 [chromium] › own-tab.spec.ts › own tabs on, frame-ancestors name exactly t<own core>: start, term and clear render under it only
+18 [chromium] › own-tab.spec.ts › under the tab shell, an allow long after the frame asked is no answer: Ask first stays
+18 [chromium] › pane-caps.spec.ts › sign-out with panes suspended, waiting and resuming asks for no permit afterwards
+39 [chromium] › pane-pacing.spec.ts › a reload with 20 panes starts them a few at a time, inside the limits, says which wait, and connects them all
+81 [chromium] › renderer.spec.ts › on a GPU (the software GL passed off as one) › the WebGL glyph atlas starts again from one page once its pages pass SLOW_GPU.atlasArea, so a flood of new glyphs cannot grow it without bound
+38 [chromium] › signout.spec.ts › a signed-out page does not clear while another tab has frames open
+22 [chromium] › snapshot.spec.ts › a notice's own words are always whole: a long name is cut inside its box, and a notice that cannot fit with its names is said without them
+17 [chromium] › snapshot.spec.ts › a notice: the engine's kinds in the frame's own words, outside the grid, a status and no control, for 5 seconds; the next one 5 seconds later, and only the latest of those that came meanwhile
+16 [chromium] › viewer-markdown.spec.ts › an Enter held on a link to an app never reaches the app
+22 [firefox] › agent-ask.spec.ts › a connection that drops on the way says so, and shows what is there once it is back
+21 [firefox] › agent-ask.spec.ts › the end of the offer takes no keys from another terminal
+42 [firefox] › app-burst.spec.ts › on a slow link, requests that wait past 30 s for a stream are answered, none given up
+19 [firefox] › copy.spec.ts › Allow long after the ask writes nothing: the held copy has lapsed
+16 [firefox] › own-tab-shell-session.spec.ts › a bounce the browser never finishes is asked for again, to the dashboard and to the land page, and spends nothing
+21 [firefox] › own-tab-shell-session.spec.ts › an open in another window re-keys the tab session; a superseded key opens again and never clears
+20 [firefox] › own-tab.spec.ts › a reserved, fragment, dotted or foreign init.path from the tab shell opens nothing
+18 [firefox] › own-tab.spec.ts › own tabs on, a parent on another core, another label kind or another site is not admitted
+19 [firefox] › own-tab.spec.ts › own tabs on, frame-ancestors name exactly t<own core>: start, term and clear render under it only
+18 [firefox] › own-tab.spec.ts › under the tab shell, an allow long after the frame asked is no answer: Ask first stays
+19 [firefox] › pane-caps.spec.ts › sign-out with panes suspended, waiting and resuming asks for no permit afterwards
+39 [firefox] › pane-pacing.spec.ts › a reload with 20 panes starts them a few at a time, inside the limits, says which wait, and connects them all
+41 [firefox] › signout.spec.ts › a signed-out page does not clear while another tab has frames open
+21 [firefox] › snapshot.spec.ts › a notice's own words are always whole: a long name is cut inside its box, and a notice that cannot fit with its names is said without them
+17 [firefox] › snapshot.spec.ts › a notice: the engine's kinds in the frame's own words, outside the grid, a status and no control, for 5 seconds; the next one 5 seconds later, and only the latest of those that came meanwhile
+16 [firefox] › viewer-markdown.spec.ts › an Enter held on a link to an app never reaches the app
+25 [webkit] › agent-ask.spec.ts › a connection that drops on the way says so, and shows what is there once it is back
+25 [webkit] › agent-ask.spec.ts › the end of the offer takes no keys from another terminal
+26 [webkit] › agent-box.spec.ts › a long paste goes whole, one past the limit stays in the field
+26 [webkit] › agent-view.spec.ts › a conversation of 4,000 items opens at once, drawing only what is near
+27 [webkit] › agent-view.spec.ts › thinking with nothing said takes no place and is not counted
+43 [webkit] › app-burst.spec.ts › on a slow link, requests that wait past 30 s for a stream are answered, none given up
+21 [webkit] › copy.spec.ts › Allow long after the ask writes nothing: the held copy has lapsed
+15 [webkit] › established-open.spec.ts › established but never open (open-dropped): the relay replaces it and the tab opens
+60 [webkit] › first-load.spec.ts › a worker WebKit cannot start: the app shows once WebKit gives up on it, though Reload was pressed twice meanwhile
+18 [webkit] › focus-guard.spec.ts › what the user does still works › leaving an app pressed into in a frame in its page, again and again: no note, the app stays open
+20 [webkit] › focus-guard.spec.ts › what the user does still works › leaving an app pressed into in a page it isolates with a CSP sandbox, again and again: no note, the app stays open
+19 [webkit] › focus-guard.spec.ts › what the user does still works › leaving an app pressed into in a sandboxed frame in its page, again and again: no note, the app stays open
+18 [webkit] › focus-guard.spec.ts › what the user does still works › leaving an app pressed into in its page, again and again: no note, the app stays open
+15 [webkit] › focus-guard.spec.ts › what the user does still works › presses on panes, a tab switch: the cover goes from the pane given the keys only; no note, the ring follows
+16 [webkit] › follow.spec.ts › two windows typing in one terminal: the one not in use draws the terminal at its size, whole, until it is typed in
+18 [webkit] › keyboard-tab.spec.ts › the keyboard readout in the tab: drawn when the page was loaded with ?readout=keyboard, and the ask goes no further than the load
+19 [webkit] › own-tab-shell-session.spec.ts › a bounce the browser never finishes is asked for again, to the dashboard and to the land page, and spends nothing
+19 [webkit] › own-tab-shell-session.spec.ts › an open in another window re-keys the tab session; a superseded key opens again and never clears
+21 [webkit] › own-tab.spec.ts › a reserved, fragment, dotted or foreign init.path from the tab shell opens nothing
+19 [webkit] › own-tab.spec.ts › own tabs on, a parent on another core, another label kind or another site is not admitted
+20 [webkit] › own-tab.spec.ts › own tabs on, frame-ancestors name exactly t<own core>: start, term and clear render under it only
+20 [webkit] › own-tab.spec.ts › under the tab shell, an allow long after the frame asked is no answer: Ask first stays
+37 [webkit] › pane-caps.spec.ts › a 21st pane suspends the one shown longest ago, showing it resumes it, and going back and forth suspends and resumes nothing
+17 [webkit] › pane-caps.spec.ts › a share revoked while its pane is away: the pane is suspended, and showing it resumes nothing
+40 [webkit] › pane-caps.spec.ts › showing panes as fast as the page can never puts more than 20 frames on it
+31 [webkit] › pane-caps.spec.ts › sign-out with panes suspended, waiting and resuming asks for no permit afterwards
+41 [webkit] › pane-pacing.spec.ts › a reload with 20 panes starts them a few at a time, inside the limits, says which wait, and connects them all
+29 [webkit] › renderer.spec.ts › on a GPU (the software GL passed off as one) › the WebGL glyph atlas starts again from one page once its pages pass SLOW_GPU.atlasArea, so a flood of new glyphs cannot grow it without bound
+15 [webkit] › restart.spec.ts › a restart taken but never established: Reconnecting… while it may, then one new connection
+46 [webkit] › signout.spec.ts › a signed-out page does not clear while another tab has frames open
+24 [webkit] › snapshot.spec.ts › a notice's own words are always whole: a long name is cut inside its box, and a notice that cannot fit with its names is said without them
+19 [webkit] › snapshot.spec.ts › a notice: the engine's kinds in the frame's own words, outside the grid, a status and no control, for 5 seconds; the next one 5 seconds later, and only the latest of those that came meanwhile
+15 [webkit] › two-tabs.spec.ts › two tabs on one app: a request of a tab whose frame answers the worker late outlives the other
+19 [webkit] › viewer-markdown.spec.ts › an Enter held on a link to an app never reaches the app
+15 [webkit] › workspace-kept.spec.ts › a reload brings the workspace back as it was left, and connects only the panes shown

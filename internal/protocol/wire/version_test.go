@@ -72,8 +72,8 @@ func TestControlVersions(t *testing.T) {
 	if err := CheckVersion(ack, VersionSharing); err != nil {
 		t.Errorf("hello_ack on a v2 session: %v", err)
 	}
-	if _, err := Decode(ChanControl, "", []byte(`{"v":12,"type":"heartbeat","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","ts":1}`)); err == nil {
-		t.Error("v 12 accepted")
+	if _, err := Decode(ChanControl, "", []byte(`{"v":13,"type":"heartbeat","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","ts":1}`)); err == nil {
+		t.Error("v 13 accepted")
 	}
 	// A reply is sealed at the sealed size, or not sealed at all.
 	sig := strings.Repeat("A", 86)

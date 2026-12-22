@@ -601,8 +601,14 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
         run: |
-          result() { jq -r --arg j "$1" '.[$j].result // "missing"' <<<"$NEEDS"; }
-          out() { jq -r --arg k "$1" '.plan.outputs[$k] // "missing"' <<<"$NEEDS"; }
+          # Read once. What is not there is "missing", which is red below, and so
+          # is all of it when it cannot be read.
+          declare -A needs
+          while IFS=$'\t' read -r kind name value; do needs["$kind $name"]="$value"; done < <(jq -r '
+            (to_entries[] | ["result", .key, .value.result // "missing"], ["jobs", .key, .value.outputs.jobs // ""]),
+            (.plan.outputs // {} | to_entries[] | ["out", .key, .value // "missing"]) | @tsv' <<<"$NEEDS")
+          result() { echo "${needs["result $1"]-missing}"; }
+          out() { echo "${needs["out $1"]-missing}"; }
           fail=0
           no() { echo "gate: $*" >&2; fail=1; }
           [ "$(result plan)" = success ] || no "plan: $(result plan)"
@@ -632,7 +638,7 @@ jobs:
           case "$EVENT" in pull_request | merge_group) full_size=skipped ;; *) full_size=success ;; esac
           for j in e2e runtime-full go-full bundle installer macos-installer; do
             [ "$(result "$j")" = skipped ] && continue
-            jobs="$(jq -r --arg j "$j" '.[$j].outputs.jobs // ""' <<<"$NEEDS")"
+            jobs="${needs["jobs $j"]-}"
             echo "$j: ${jobs:-no jobs}"
             case "$j" in
               e2e) ids="e2e e2e-full" ;;

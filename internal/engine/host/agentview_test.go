@@ -13,7 +13,7 @@ import (
 func TestAgentViewHeldFromTheLastWord(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{backoffMin: 300 * time.Millisecond,
-		cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }})
+		cp: func(cp *fakeCP) { cp.helloAckProto = engineVersion }})
 	on := func() bool { return h.engine.AgentView() }
 	off := func() bool { return !on() }
 	// Ends the session and returns once the engine has no session, then once it has the next.
@@ -45,7 +45,7 @@ func TestAgentViewHeldFromTheLastWord(t *testing.T) {
 	}
 	h.session().send(&wire.AgentView{Envelope: env(), On: true})
 	waitUntil(t, "on", on)
-	reconnect(wire.MaxVersion)
+	reconnect(engineVersion)
 	if !on() {
 		t.Fatal("a reconnect turned it off before the control plane spoke")
 	}

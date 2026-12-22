@@ -15,7 +15,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-func appSharingCP(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }
+func appSharingCP(cp *fakeCP) { cp.helloAckProto = engineVersion }
 
 func (h *harness) shareApp(life time.Duration) {
 	h.res.setShare(protocol.Share{ID: shareID, Subject: guestSub, Resource: protocol.Ref{Kind: protocol.KindApp, ID: appA},
