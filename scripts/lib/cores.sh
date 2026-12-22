@@ -27,7 +27,8 @@
 #
 # A run that waits holds nothing another one waits for: it takes its cores
 # before its place on the network, and gives them back while the network has
-# no room (lem_host_enter).
+# no room (lem_host_enter). Of a run's many topologies only those that may
+# start at once ask for any.
 #
 # Where the count cannot be kept, a run goes on at its smallest and says so.
 # On a CI runner, whose one job has all of it, nothing is counted.
@@ -143,8 +144,9 @@ lem_cores_give() { # [SHARE]
 lem_cores_has() { grep -qsF "|${LEM_CORES_RUN:-$LEM_RUN}|" < <(grep -hs '^held|' "$1"/part.*); }
 
 # lem_cores_deal DIR [FILE [LINE]]: one count of the machine, under the lock,
-# after LINE is written to FILE, or without one FILE is removed. Files of gone processes are removed, and what
-# is free goes to those next in line. Exit 2: that could not be done.
+# after LINE is written to FILE, or without one FILE is removed. Files of gone
+# processes are removed, and what is free goes to those next in line. Exit 2:
+# that could not be done.
 lem_cores_deal() {
   local d="$1" f id state ticket want least run what checkout best k n limit total=0
   local -A held=() line=()

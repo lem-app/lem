@@ -229,6 +229,25 @@ co_room() {
 }
 check "cores: a run without room on the network gives its cores back, and has them again before it starts" co_room
 
+# Of eight topologies whose starts wait for others', three hold cores.
+CO_TOPOLOGY="$(awk '/^topology\(\) \{/,/^}/' scripts/runtime-e2e.sh)"
+co_line() {
+  local i
+  co_reset
+  for i in 1 2 3; do flock --no-fork "$CD/dir/start.$i" /bin/sleep 120 & CO_PIDS+=("$!"); done
+  for i in 1 2 3; do co_until eval '! flock -n "$CD/dir/start.'"$i"'" true' || return 1; done
+  # The last to ask says so; each is a run's part, and its docker does nothing.
+  co_run a 'LEM_CORES_ALL=100 STATE="$CD/state"; mkdir "$STATE"
+    pick_net() { :; }; check_images() { :; }; check_containment() { exit 0; }; rt() { echo up >>"$CD/ups"; }
+    '"$CO_TOPOLOGY"'
+    for i in 1 2 3 4 5 6 7 8; do topology "$i" & done; wait'
+  co_until co_turned a 100 && [ "$(grep -ls "^held|" "$CD/dir"/part.* | wc -l)" = 3 ] || return 1
+  # And each has its turn.
+  kill "${CO_PIDS[@]:0:3}"
+  co_has a && [ "$(wc -l <"$CD/ups")" = 8 ]
+}
+check "cores: of a run's topologies only as many hold cores as may start at once" co_line
+
 # Where they cannot be counted: at the smallest size, and said once.
 co_uncounted() {
   co_reset
@@ -316,6 +335,8 @@ co_plant "counting without the lock" cores.sh 's/^  flock --timeout 10 8 ||.*//;
 co_plant "the lock left open" cores.sh 's/^  exec 8>&-$//' co_closed
 co_plant "cores held while there is no room" build.sh 's/^      lem_cores_give$//' co_room
 co_plant "not taken again" build.sh 's/^      LEM_CORES_TICKET=.*lem_cores_take.*//' co_room
+co_unlined() { local CO_TOPOLOGY; CO_TOPOLOGY="$(awk '/^topology\(\) \{/,/^}/' scripts/runtime-e2e.sh | sed 's/^    flock 9$//')"; co_line; }
+check "cores guard: every topology asking at once fails" not co_unlined
 co_plant "a count that fails unnoticed" cores.sh 's/LEM_CORES_GOT="\$least"; return 0/return 0/' co_uncounted
 co_plant "waiting for good" cores.sh 's/^    if \[ "\$waited" -ge "\$LEM_HOST_WAIT" \].*//' co_never
 co_plant "a CI runner counting too" build.sh 's/ && \[ "\${GITHUB_ACTIONS:-}" != true \] || return 1/ || return 1/' co_ci
