@@ -184,7 +184,7 @@ for i in $(seq 1 "$shards"); do
   logs+=("$!")
   tail -n +1 -F "$OUT/box-$i.log" 2>/dev/null |
     grep --line-buffered -E '^ +(✓|✘|-) +[0-9]+ ' | sed -u "s/^/[$i]/" &
-  { docker wait "$b" >"$OUT/box-$i.code"; lem_cores_give "$LEM_CORES_SHARE"; } &
+  { docker wait "$b" >"$OUT/box-$i.code" || true; lem_cores_give "$LEM_CORES_SHARE"; } &
   waits+=("$!")
 done
 

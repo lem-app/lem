@@ -409,6 +409,8 @@ run_lanes() {
 }
 
 if [ -z "${E2E_LANE:-}" ] && [ -z "${E2E_PHASES:-}" ] && [ -z "${E2E_PROJECTS:-}" ]; then
+  # So that it knows when they cannot be counted.
+  lem_cores_on || true
   run_lanes "$@"
   exit
 fi

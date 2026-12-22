@@ -157,7 +157,7 @@ co_workers() {
   co_reset
   co_run a 'LEM_CORES_ALL=20; lem_cores_take topology 8 8'
   co_has a || return 1
-  co_run b 'LEM_CORES_ALL=20; lem_dashboard_run img'
+  co_run b 'LEM_CORES=16 LEM_CORES_ALL=20; lem_dashboard_run img'
   co_has b && grep -qE -- '^run .*--env VITEST_MAX_WORKERS=11 img$' "$CD/log" && [ "$(ls "$CD/dir" | grep -c '^part\.')" = 1 ]
 }
 check "cores: the dashboard's check has as many test workers as it got cores, and gives them back" co_workers
@@ -253,6 +253,16 @@ co_room() {
   : >"$CD/on.go"; co_has a && grep -qx "compose up" "$CD/log" && grep -qs '^held|[0-9]*|8|' "$CD/dir"/part.*
 }
 check "cores: a run without room on the network gives its cores back, and has them again before it starts" co_room
+co_again() { # a run held to what it got first asks for just that again
+  co_reset
+  co_run c 'lem_cores_take topology 3 3'
+  co_has c || return 1
+  co_run a 'LEM_HOST_IFACES=2; lem_cores_take go-test; docker compose up'
+  co_until test -s "$CD/a.tries" && co_kill c || return 1
+  rm "$CD/net/eth0"
+  co_has a && grep -qs '^held|[0-9]*|5|' "$CD/dir"/part.*
+}
+check "cores: ... the same number, which its container is held to" co_again
 
 # Of eight topologies whose starts wait for others', three hold cores.
 CO_TOPOLOGY="$(awk '/^topology\(\) \{/,/^}/' scripts/runtime-e2e.sh)"
@@ -342,6 +352,13 @@ co_takes() {
   grep -q '^lem_dashboard_run ' scripts/dev.sh && grep -q '^        lem_dashboard_run ' scripts/gate.sh
 }
 check "cores: every suite takes what it starts" co_takes
+co_told() { # the script that decides how many start, before it does
+  local s
+  for s in "gate.sh RT_SPLIT=" "rt-box.sh ^DEFAULT_SHARDS=" "e2e.sh ^  run_lanes "; do
+    grep -A2 '^ *lem_cores_on || true$' "scripts/${s%% *}" | grep -q -- "${s#* }" || { echo "$s" >&2; return 1; }
+  done
+}
+check "cores: what starts several asks first whether they can be counted" co_told
 
 # Without its rule each fails. The planted library is what the runs source.
 # Some would wait for good; with the rule each is through in two seconds.
@@ -368,6 +385,7 @@ co_plant "counting without the lock" cores.sh 's/^  flock --timeout 10 8 ||.*//'
 co_plant "the lock left open" cores.sh 's/^  exec 8>&-$//' co_closed
 co_plant "cores held while there is no room" build.sh 's/^      lem_cores_give$//' co_room
 co_plant "not taken again" build.sh 's/^      LEM_CORES_TICKET=.*lem_cores_take.*//' co_room
+co_plant "asking for the first number again" cores.sh 's/ LEM_CORES_ASKED=("\$what" "\$n" "\$n")$//' co_again
 co_unlined() { local CO_TOPOLOGY; CO_TOPOLOGY="$(awk '/^topology\(\) \{/,/^}/' scripts/runtime-e2e.sh | sed 's/^    flock 9$//')"; co_line; }
 check "cores guard: every topology asking at once fails" not co_unlined
 co_plant "a count that fails unnoticed" cores.sh 's/LEM_CORES_GOT="\$least"; return 0/return 0/' co_uncounted

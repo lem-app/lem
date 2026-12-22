@@ -109,7 +109,8 @@ lem_cores_take() {
     echo "lem: $what: going on uncounted, with $least cores: $why" >&2
     return 0
   fi
-  LEM_CORES_GOT="$n"
+  # What it is held to from here on, and so what it asks for again.
+  LEM_CORES_GOT="$n" LEM_CORES_ASKED=("$what" "$n" "$n")
   [ "$say" = 5 ] || echo "==> $what: has $n cores after $((SECONDS - asked)) s" >&2
 }
 
