@@ -85,6 +85,11 @@ const (
 	restartWindow = time.Minute
 	// The longest a terminal rests.
 	restMax = 5 * time.Minute
+	// How long a terminal is waited for that has to give room and is busy, by whoever opens
+	// another or makes one larger. What keeps a terminal busy is a piece of output, a snapshot
+	// or a copy, each of some tens of milliseconds, and the turns before it; past a second the
+	// person is better told than kept waiting.
+	busyWait = time.Second
 	// A side of a screen is at most this many cells.
 	sideMax = 1000
 	// No string the library buffers may be longer.
@@ -279,11 +284,17 @@ func (p *Pool) New(cols, rows uint16) (*Screen, error) {
 		return nil, err
 	}
 	need := p.estimate(int(cols), int(rows))
-	if p.Memory()+need > p.high() {
-		p.fit(nil, need)
-		if p.Memory()+need > p.high() {
-			return nil, ErrFull
+	if err := p.withRoom(func() ([]*Screen, error) {
+		if p.Memory()+need <= p.high() {
+			return nil, nil
 		}
+		busy := p.fit(nil, need)
+		if p.Memory()+need > p.high() {
+			return busy, ErrFull
+		}
+		return nil, nil
+	}); err != nil {
+		return nil, err
 	}
 	if !p.take(besideMax) {
 		return nil, ErrFull
@@ -324,8 +335,9 @@ func (p *Pool) high() uint64 { return p.lim.Machine - max(p.lim.Machine/16, p.li
 // of the machine's limit under where cutting begins: the screens written to
 // longest ago first,
 // the one being written to last. cur's lock is held by the caller; a screen
-// that is busy is passed over.
-func (p *Pool) fit(cur *Screen, room uint64) {
+// that is busy is passed over. When no more can be cut, busy is those passed
+// over in the last round: they may have had room to give.
+func (p *Pool) fit(cur *Screen, room uint64) (busy []*Screen) {
 	p.mu.Lock()
 	list := make([]*Screen, 0, len(p.screens))
 	for s := range p.screens {
@@ -346,33 +358,90 @@ func (p *Pool) fit(cur *Screen, room uint64) {
 	want := p.high() - p.lim.Machine/16
 	for p.Memory()+room > want {
 		cut := false
+		busy = nil
 		for _, s := range list {
 			if p.Memory()+room <= want {
-				return
+				return nil
 			}
-			if p.shrunk(s, s != cur) {
-				cut = true
+			switch {
+			case s == cur:
+				cut = s.shrink() || cut
+			case s.mu.TryLock():
+				cut = p.shrunk(s) || cut
+			default:
+				busy = append(busy, s)
 			}
 		}
 		if !cut {
-			return
+			return busy
+		}
+	}
+	return nil
+}
+
+// shrunk cuts the scrollback of another terminal once. Its lock is held by
+// the caller and is given back however the cut ends, and a failure in it is
+// that terminal's: it ends there, and neither holds its lock for good nor
+// ends the terminal that asked for room.
+func (p *Pool) shrunk(s *Screen) bool {
+	defer s.mu.Unlock()
+	defer func() { s.rescue(recover()) }()
+	return s.shrink()
+}
+
+// withRoom is do, which gives ErrFull and the terminals it passed over
+// because they were busy, done again each time one of them has given room.
+// No terminal's lock is held by the caller, nor by do once it has returned:
+// two terminals that each wait for the other's would wait for good.
+func (p *Pool) withRoom(do func() (busy []*Screen, err error)) error {
+	var over <-chan time.Time
+	for {
+		busy, err := do()
+		if !errors.Is(err, ErrFull) || len(busy) == 0 {
+			return err
+		}
+		if over == nil {
+			over = time.After(busyWait)
+		}
+		if !p.cutWhenFree(busy, over) {
+			// Others may have given room meanwhile, or have ended.
+			_, err = do()
+			return err
 		}
 	}
 }
 
-// shrunk cuts s's scrollback once. Another terminal's screen is locked for
-// it, and passed over when it is busy. However the cut ends the lock is
-// given back, and a failure in it is that terminal's: it ends there, and
-// neither holds its lock for good nor ends the terminal that asked for room.
-func (p *Pool) shrunk(s *Screen, other bool) bool {
-	if other {
-		if !s.mu.TryLock() {
+// cutWhenFree cuts the first of these terminals that gives room, each as soon
+// as it is no longer busy. It reports false when every one was asked and gave
+// none, or the time is over.
+//
+// Their locks are waited for, not tried: a terminal under a flood of output
+// is free for an instant between two writes, which a try would seldom meet.
+func (p *Pool) cutWhenFree(busy []*Screen, over <-chan time.Time) bool {
+	free, done := make(chan *Screen), make(chan struct{})
+	p.plant("busy", nil)
+	defer close(done)
+	for _, s := range busy {
+		go func() {
+			s.mu.Lock()
+			select {
+			case free <- s:
+			case <-done:
+				s.mu.Unlock()
+			}
+		}()
+	}
+	for range busy {
+		select {
+		case s := <-free:
+			if p.shrunk(s) {
+				return true
+			}
+		case <-over:
 			return false
 		}
-		defer s.mu.Unlock()
-		defer func() { s.rescue(recover()) }()
 	}
-	return s.shrink()
+	return false
 }
 
 // Effects is what a program's output asked of the terminal beyond drawing.
@@ -1124,7 +1193,16 @@ func (s *Screen) setRegion(region []byte) {
 // is then as it was, contents and size. A terminal near its limit may lose
 // the oldest of its scrollback to a resize that is taken, never all of it
 // and never its screens.
-func (s *Screen) Resize(cols, rows uint16) (err error) {
+func (s *Screen) Resize(cols, rows uint16) error {
+	return s.p.withRoom(func() (busy []*Screen, err error) {
+		err = s.resize(cols, rows, &busy)
+		return busy, err
+	})
+}
+
+// resize is Resize without waiting for a terminal that is busy: those are in
+// busy.
+func (s *Screen) resize(cols, rows uint16, busy *[]*Screen) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -1144,7 +1222,7 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 	}
 	if to, from := cells(int(cols), int(rows)), cells(s.cols, s.rows); to > from {
 		if s.p.Memory()+to-from > s.p.high() {
-			s.p.fit(s, to-from)
+			*busy = s.p.fit(s, to-from)
 		}
 		if s.p.Memory()+to-from > s.p.lim.Machine {
 			return ErrFull

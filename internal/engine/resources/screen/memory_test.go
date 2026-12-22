@@ -337,7 +337,8 @@ func TestFailedCutGivesItsRoomBack(t *testing.T) {
 			}
 			s.Write(text)
 			hits := p.FailAt("cut", 1, library)
-			p.shrunk(s, true)
+			s.mu.Lock()
+			p.shrunk(s)
 			if hits() != 1 {
 				t.Fatalf("round %d: the cut did not come to the planted fault", round)
 			}
@@ -422,7 +423,10 @@ func TestCutWaitingForItsTurnHoldsNoRoom(t *testing.T) {
 	cutInTurn := func() bool {
 		t.Helper()
 		cut := make(chan bool, 1)
-		go func() { cut <- p.shrunk(s, true) }()
+		go func() {
+			s.mu.Lock()
+			cut <- p.shrunk(s)
+		}()
 		select {
 		case <-p.copying:
 		case <-cut:
@@ -444,6 +448,152 @@ func TestCutWaitingForItsTurnHoldsNoRoom(t *testing.T) {
 	}
 	if n := unaccounted(p, []*Screen{s}); n != 0 {
 		t.Errorf("%d bytes are counted that no screen holds", n)
+	}
+}
+
+// fullOfText is a terminal with all the scrollback it may have.
+func fullOfText(t *testing.T, p *Pool) *Screen {
+	t.Helper()
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Write(logLines(40000))
+	return s
+}
+
+// leave takes of the pool what is left of it, but for free bytes under most.
+func leave(t *testing.T, p *Pool, most, free uint64) {
+	t.Helper()
+	if !p.take(most - free - p.Memory()) {
+		t.Fatal("the rest of the pool could not be taken")
+	}
+}
+
+// busy takes s's lock, which free gives back, once.
+func busy(t *testing.T, s *Screen) (free func()) {
+	s.mu.Lock()
+	free = sync.OnceFunc(s.mu.Unlock)
+	t.Cleanup(free)
+	return free
+}
+
+// whenBusy has the pool do f the first time it comes to wait for a terminal
+// that is busy, before it waits.
+func whenBusy(p *Pool, f func()) (waited func() bool) {
+	var first atomic.Bool
+	p.plantNow(func(at string, _ *term) {
+		if at == "busy" && first.CompareAndSwap(false, true) {
+			f()
+		}
+	})
+	return first.Load
+}
+
+// The planted fault: the only terminal with room to give is busy as another
+// is opened, or made larger, and is free a moment later. The control: it is
+// waited for. A pool is full when nobody has room to give, not when nobody
+// could be asked.
+func TestBusyTerminalIsWaitedForBeforeThePoolIsFull(t *testing.T) {
+	lim := Limits{Terminal: 16 << 20, Machine: 64 << 20}
+	t.Run("another is opened", func(t *testing.T) {
+		p := livePool(t, lim)
+		s := fullOfText(t, p)
+		leave(t, p, p.high(), 1<<20)
+		waited := whenBusy(p, busy(t, s))
+		if _, err := p.New(80, 24); err != nil || !waited() {
+			t.Errorf("a terminal opened while the one to cut is busy: %v; waited for: %v", err, waited())
+		}
+	})
+	t.Run("it has none to give, and room comes from elsewhere", func(t *testing.T) {
+		p := livePool(t, lim)
+		s := fullOfText(t, p)
+		leave(t, p, p.high(), 1<<20)
+		free := busy(t, s)
+		waited := whenBusy(p, func() {
+			s.spent = true
+			p.give(8 << 20)
+			free()
+		})
+		if _, err := p.New(80, 24); err != nil || !waited() {
+			t.Errorf("a terminal opened with room for it: %v; waited for the busy one: %v", err, waited())
+		}
+	})
+	t.Run("another is made larger", func(t *testing.T) {
+		p := livePool(t, lim)
+		a, err := p.New(80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := fullOfText(t, p)
+		leave(t, p, lim.Machine, 9<<20)
+		waited := whenBusy(p, busy(t, s))
+		if err := a.Resize(500, 480); err != nil || !waited() {
+			t.Errorf("a terminal made larger while the one to cut is busy: %v; waited for: %v", err, waited())
+		}
+	})
+}
+
+// The planted fault: the only terminal with room to give stays busy. The
+// control: the new terminal is refused once busyWait is over, and the busy
+// one goes on.
+func TestTerminalThatStaysBusyIsNotWaitedForForGood(t *testing.T) {
+	p := livePool(t, Limits{Terminal: 16 << 20, Machine: 64 << 20})
+	s := fullOfText(t, p)
+	leave(t, p, p.high(), 1<<20)
+	free := busy(t, s)
+	refused := make(chan error, 1)
+	go func() {
+		_, err := p.New(80, 24)
+		refused <- err
+	}()
+	select {
+	case err := <-refused:
+		if !errors.Is(err, ErrFull) {
+			t.Errorf("a terminal opened with no room: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Error("the new terminal still waits")
+	}
+	free()
+	// Often enough that whoever still waited for its lock has had it.
+	on := make(chan struct{})
+	go func() {
+		defer close(on)
+		for range 5000 {
+			s.Write([]byte("on"))
+		}
+	}()
+	select {
+	case <-on:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the busy terminal did not go on: its lock is not given back")
+	}
+	if s.Fault() != nil {
+		t.Error(s.Fault())
+	}
+}
+
+// The planted fault: while a waits for b to give it room, b is made larger
+// too and has only a to have room from. The control: a terminal that waits
+// holds no lock, its own neither, so b has its room from a and a then has
+// what it asked for. With its own held, each would wait for the other.
+func TestTerminalsMadeLargerDoNotWaitForEachOther(t *testing.T) {
+	p := livePool(t, Limits{Terminal: 16 << 20, Machine: 64 << 20})
+	a, b := fullOfText(t, p), fullOfText(t, p)
+	leave(t, p, p.lim.Machine, 9<<20)
+	// Neither has room to give itself.
+	a.spent = true
+	free := busy(t, b)
+	var second error
+	waited := whenBusy(p, func() {
+		a.spent, b.spent = false, true
+		free()
+		second = b.Resize(500, 480)
+	})
+	first := a.Resize(500, 480)
+	if first != nil || second != nil || !waited() {
+		t.Errorf("made larger: %v and %v; waited for: %v", first, second, waited())
 	}
 }
 
@@ -472,7 +622,8 @@ func TestClearedTerminalIsCutWithLittleRoom(t *testing.T) {
 		t.Fatal("the rest of the pool could not be taken")
 	}
 	defer p.give(held)
-	if !p.shrunk(s, true) {
+	s.mu.Lock()
+	if !p.shrunk(s) {
 		t.Errorf("a cleared terminal of %d bytes was not cut with %d bytes free", big, free)
 	}
 	if now := s.Memory(); now > big/2 {
