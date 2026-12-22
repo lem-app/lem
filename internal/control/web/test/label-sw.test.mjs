@@ -626,6 +626,19 @@ test("a wipe leaves nothing of the kept list of documents, in what a sign-out re
     assert.deepEqual([...w.store.keys()], []);
 });
 
+test('a write asked for before a wipe, whose turn comes after it, does not begin', async () => {
+    const w = load();
+    let land;
+    w.disk.held = new Promise((r) => { land = r; });
+    tabFrame(w, 'conn-1').tell('doc-1');
+    const answered = wipe(w);
+    await settle();
+    assert.equal(answered(), true);
+    land();
+    await settle();
+    assert.deepEqual([...w.store.keys()], []);
+});
+
 test("an app's answer that sets a cookie after the wipe writes nothing", async () => {
     const w = load();
     page(w, '/');

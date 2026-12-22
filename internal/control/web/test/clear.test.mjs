@@ -26,7 +26,7 @@ after(() => { for (const c of channels) c.port1.close(); });
  * each word sent on a channel, and the caches there were then. */
 async function clear({
     worker = null, waiting = null, installing = null, late = null, second = null, leftover = [], slow = false,
-    refused = false, removing = async () => true,
+    refused = false, channels = true, removing = async () => true,
 } = {}) {
     const stored = new Set(['bitbang-cookies']);
     const listeners = {};
@@ -61,7 +61,7 @@ async function clear({
             caches: { keys: async () => [...stored, ...leftover], delete: async (n) => stored.delete(n) },
             indexedDB: { databases: async () => [] },
             MessageChannel: KeptChannel, BroadcastChannel: class {
-                constructor(on) { this.on = on; }
+                constructor(on) { if (!channels) throw new Error('SecurityError'); this.on = on; }
                 postMessage() { told.push({ on: this.on, left: [...stored] }); }
                 close() {}
             }, setTimeout: (fn) => setTimeout(fn, 20), console,
@@ -123,6 +123,17 @@ test('a registration that is not known to be gone leaves the origin uncleared', 
     for (const [how, removing] of Object.entries(ends)) {
         assert.equal((await clear({ worker: 'answers', removing })).answer, 'clear_failed', how);
     }
+});
+
+test('an install that holds up the unregistration leaves the origin cleared, once its worker has answered', async () => {
+    const removing = () => new Promise(() => {});
+    assert.equal((await clear({ worker: 'answers', installing: 'answers', removing })).answer, 'cleared');
+    assert.equal((await clear({ worker: 'answers', installing: 'silent', removing })).answer, 'clear_failed');
+    assert.equal((await clear({ worker: 'answers', waiting: 'answers', removing })).answer, 'clear_failed', 'nothing installs');
+});
+
+test('workers that cannot be told leave the origin uncleared', async () => {
+    assert.equal((await clear({ worker: 'answers', channels: false })).answer, 'clear_failed');
 });
 
 test('workers the browser does not name are told once the caches are gone', async () => {

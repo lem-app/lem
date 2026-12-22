@@ -108,8 +108,7 @@ for (const state of ['installing', 'waiting'] as const) {
         }, state),
       )
       .toBe(true);
-    // An install that does not end holds up the unregistration: the worker is wiped, not gone.
-    expect(await clear(page)).toBe(state === 'installing' ? 'clear_failed' : 'cleared');
+    expect(await clear(page)).toBe('cleared');
     expect(await cachesAfterCookie(app), 'the next worker wrote after the clear').toEqual([]);
   });
 }

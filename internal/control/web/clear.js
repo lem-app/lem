@@ -42,14 +42,15 @@ async function wipe() {
         answered = await within(navigator.serviceWorker.getRegistrations().then((r) => { regs = r; }), 1000);
     } catch (e) { /* no workers here */ }
     await wipeWorkers();
-    // It waits for a new version that is still starting or installing, and the origin is not
-    // cleared while a registration may be there.
     const gone = await Promise.all(regs.map((r) => within(r.unregister().then((found) => {
         if (!found) throw new Error('not found');
     }), 1000)));
-    if (gone.includes(false)) answered = false;
     // Going to this page makes the browser look for a new version, which can have come meanwhile.
     await wipeWorkers();
+    // A registration that stays may have a version still starting, which has no name yet. Not while
+    // it has one installing: the browser takes them in turn. That one is wiped, and can hold its
+    // registration for good, as in WebKit when the page that asked for the update has gone.
+    if (regs.some((r, i) => !gone[i] && !asked.has(r.installing))) answered = false;
     // Bounded as a whole: an app can create caches without end.
     let complete = await within((async () => {
         const names = await caches.keys();
