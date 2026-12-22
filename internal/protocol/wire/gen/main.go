@@ -15,6 +15,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -1553,6 +1554,13 @@ func examples() map[string][]example {
 		"frame/agent_bar":    {ex("on", wire.FrameAgentBar{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentBar{FrameEnvelope: fenv()})},
 		"frame/agent_others": {ex("on", wire.FrameAgentOthers{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentOthers{FrameEnvelope: fenv()})},
 		"frame/agent_layout": {ex("agent", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "agent"}), ex("terminal", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "terminal"})},
+		"frame/sessions_ask": {ex("on", wire.FrameSessionsAsk{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameSessionsAsk{FrameEnvelope: fenv()})},
+		"frame/sessions": {ex("ok", frameSessions(false, wire.FrameSession{Terminal: termID, Title: "Fix the login redirect", Folder: "/home/u/shop", State: "blocked", Since: 1797888789000})),
+			ex("none", frameSessions(false)),
+			ex("longest", frameSessions(false, wire.FrameSession{Terminal: termID, Title: strings.Repeat("é", 60), Folder: "/" + strings.Repeat("a", 511), State: "working", Since: 1797888789000})),
+			ex("most", frameSessions(true, slices.Repeat([]wire.FrameSession{{Terminal: termID, Title: "a", Folder: "/a", State: "idle", Since: 1}}, 64)...)),
+			ex("untitled", frameSessions(false, wire.FrameSession{Terminal: termID, State: "idle"})),
+			ex("cannot", wire.FrameSessions{FrameEnvelope: fenv(), S: "cannot"}), ex("ended", wire.FrameSessions{FrameEnvelope: fenv(), S: "ended"})},
 		"frame/agent_push":   {ex("ok", wire.FrameAgentPush{FrameEnvelope: fenv(), Endpoint: pushEndpoint, P256DH: pushP256DH, Auth: pushAuth, Key: pushSigning})},
 		"frame/agent_unpush": {ex("ok", wire.FrameAgentUnpush{FrameEnvelope: fenv(), Endpoint: pushEndpoint})},
 		"frame/timings_ask":  {ex("ok", wire.FrameTimingsAsk{FrameEnvelope: fenv()}), ex("reset", wire.FrameTimingsAsk{FrameEnvelope: fenv(), Reset: ptr(true)})},
@@ -1629,6 +1637,13 @@ func rjV(version int, id, name, text, note string) Case {
 	c := rj(id, name, text, note)
 	c.Version = version
 	return c
+}
+
+func frameSessions(more bool, rows ...wire.FrameSession) wire.FrameSessions {
+	if rows == nil {
+		rows = []wire.FrameSession{}
+	}
+	return wire.FrameSessions{FrameEnvelope: fenv(), S: "list", Sessions: &rows, More: &more}
 }
 
 func lookExample() *wire.TermLook {
@@ -1938,6 +1953,39 @@ func handRejects(channel string) []Case {
 			rj("title-zero-width", "title", `{"v":1,"t":"title","s":"a\u200bb"}`, "no invisible characters in a title"),
 			rj("title-number", "title", `{"v":1,"t":"title","s":7}`, "s is a string"),
 			rj("title-html", "title", `{"v":1,"t":"title","s":"x","html":"<b>x</b>"}`, "a title carries text only"),
+			rj("sessions-title-over-cap", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"`+strings.Repeat("a", 121)+`","folder":"/a","state":"idle","since":1}],"more":false}`, "a title is at most 120 bytes"),
+			rj("sessions-title-over-cap-multibyte", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"`+strings.Repeat("é", 61)+`","folder":"/a","state":"idle","since":1}],"more":false}`, "120 bytes, not characters"),
+			rj("sessions-folder-over-cap", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"`+strings.Repeat("/", 513)+`","state":"idle","since":1}],"more":false}`, "a folder is at most 512 bytes"),
+			rj("sessions-title-control", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\u001b[31mb","folder":"/a","state":"idle","since":1}],"more":false}`, "no control characters in a title"),
+			rj("sessions-folder-control", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\u001b[31mb","state":"idle","since":1}],"more":false}`, "no control characters in a folder"),
+			rj("sessions-title-newline", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\nb","folder":"/a","state":"idle","since":1}],"more":false}`, "one line in a title"),
+			rj("sessions-folder-newline", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\nb","state":"idle","since":1}],"more":false}`, "one line in a folder"),
+			rj("sessions-title-bidi", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\u202edcb","folder":"/a","state":"idle","since":1}],"more":false}`, "no bidi overrides in a title"),
+			rj("sessions-folder-bidi", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\u202edcb","state":"idle","since":1}],"more":false}`, "no bidi overrides in a folder"),
+			rj("sessions-title-isolate", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\u2067b","folder":"/a","state":"idle","since":1}],"more":false}`, "no bidi isolates in a title"),
+			rj("sessions-folder-isolate", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\u2067b","state":"idle","since":1}],"more":false}`, "no bidi isolates in a folder"),
+			rj("sessions-title-zero-width", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\u200bb","folder":"/a","state":"idle","since":1}],"more":false}`, "no invisible characters in a title"),
+			rj("sessions-folder-zero-width", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\u200bb","state":"idle","since":1}],"more":false}`, "no invisible characters in a folder"),
+			rj("sessions-title-tag", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\udb40\udc41b","folder":"/a","state":"idle","since":1}],"more":false}`, "no tag characters in a title"),
+			rj("sessions-folder-tag", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\udb40\udc41b","state":"idle","since":1}],"more":false}`, "no tag characters in a folder"),
+			rj("sessions-title-number", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":7,"folder":"/a","state":"idle","since":1}],"more":false}`, "a title is a string"),
+			rj("sessions-title-html", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":1,"html":"<b>a</b>"}],"more":false}`, "a row carries text only, and no other member"),
+			rj("sessions-asked", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":1,"prompt":"rm -rf"}],"more":false}`, "nothing the agent asked or said"),
+			rj("sessions-no-title", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","folder":"/a","state":"idle","since":1}],"more":false}`, "a row has every member"),
+			rj("sessions-state-other", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a","state":"Allow?","since":1}],"more":false}`, "state is one of its words"),
+			rj("sessions-since-text", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":"now"}],"more":false}`, "since is a number"),
+			rj("sessions-since-negative", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":-1}],"more":false}`, "since is no less than 0"),
+			rj("sessions-app", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+appID+`","title":"a","folder":"/a","state":"idle","since":1}],"more":false}`, "a row is of a terminal"),
+			rj("sessions-no-terminal-id", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"../../settings","title":"a","folder":"/a","state":"idle","since":1}],"more":false}`, "a terminal is named by its id"),
+			rj("sessions-65", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[`+strings.Repeat(`{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":1},`, 64)+`{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":1}],"more":false}`, "at most 64 rows"),
+			rj("sessions-row-null", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[null],"more":false}`, "a row is an object"),
+			rj("sessions-no-more", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[]}`, "whether there are others is always said"),
+			rj("sessions-no-list", "sessions", `{"v":1,"t":"sessions","s":"list","more":false}`, "a list has its rows"),
+			rj("sessions-cannot-with-list", "sessions", `{"v":1,"t":"sessions","s":"cannot","sessions":[],"more":false}`, "cannot is not an empty list"),
+			rj("sessions-s-other", "sessions", `{"v":1,"t":"sessions","s":"not_found"}`, "s is one of its words, never the engine's"),
+			rj("sessions-machine", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[],"more":false,"machine_id":"m"}`, "a frame does not say which machine it speaks for"),
+			rj("sessions-ask-machine", "sessions_ask", `{"v":1,"t":"sessions_ask","on":true,"machine_id":"m"}`, "whether to tell them, and nothing else"),
+			rj("sessions-ask-number", "sessions_ask", `{"v":1,"t":"sessions_ask","on":1}`, "on is a boolean"),
 			rj("agent-state", "agent", `{"v":1,"t":"agent","state":"Allow?","layout":"agent"}`, "state is one of its words"),
 			rj("agent-layout", "agent", `{"v":1,"t":"agent","state":"idle","layout":"both"}`, "layout is one of its words"),
 			rj("agent-text", "agent", `{"v":1,"t":"agent","state":"idle","layout":"agent","s":"Claude"}`, "agent carries no text"),

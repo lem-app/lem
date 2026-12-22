@@ -384,6 +384,72 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "an ICE restart of the frame's open connection: the host's new offer for cid, after D verified HP again and that its fp_H is the original offer's, with the fresh ice_servers of signaling connection.restarting. The frame takes it only for its own cid, with its session open and no restart of its own in flight, and only when the offer's fp_H (strict grammar) is the one of the offer it opened the connection with; anything else ends the connection. It keeps its certificate and its ICE transport policy (relay only stays relay only, and its candidate filter applies), takes the fresh servers, and answers with answer (fp_b unchanged) and ice, at most 100 candidates each way again. Then it answers the host's stream-0 session.ping once with session.pong"
         },
+        "sessions": {
+          "dir": "frame→D",
+          "fields": {},
+          "variants": [
+            {
+              "fields": {
+                "more": {
+                  "type": "boolean"
+                },
+                "s": {
+                  "const": "list"
+                },
+                "sessions": {
+                  "items": {
+                    "fields": {
+                      "folder": {
+                        "format": "text",
+                        "max_len": 512,
+                        "type": "string"
+                      },
+                      "since": "unix_ms",
+                      "state": {
+                        "enum": [
+                          "idle",
+                          "working",
+                          "blocked"
+                        ],
+                        "type": "string"
+                      },
+                      "terminal": "terminal_id",
+                      "title": {
+                        "format": "text",
+                        "max_len": 120,
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "max_items": 64,
+                  "type": "array"
+                }
+              }
+            },
+            {
+              "fields": {
+                "s": {
+                  "enum": [
+                    "cannot",
+                    "ended"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          ],
+          "when": "answer to sessions_ask on, and again whenever it changes, at most 4 a second (the frame keeps the last): the machine's live agent sessions. s list: the whole list, in place of the one before; more, there are others. cannot: the machine gives no list on this connection (an engine without the stream, or one that refuses it, before it answered or after), which is not that it has no sessions. ended: the terminal the connection was opened through has ended, so the list has to be asked for through another. Display text from another machine: title is what the agent calls its session and folder where it began, at most 120 and 512 bytes, from which the frame drops every character the text format refuses; D takes the message only from a frame it asked, of the user's own machine, at most 4 a second per frame (the newest kept), cleans both again for its chrome, shows them as text only, and shows a row only by a terminal that machine has. They may tell what a conversation is about: D keeps them in memory alone, never as a terminal's name, in a stored layout, an address, a log or a request. Nothing the agent asked or said is in it. since is the machine's clock. It grants nothing"
+        },
+        "sessions_ask": {
+          "dir": "D→frame",
+          "fields": {
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "when": "a terminal's, or the page without a terminal that a machine's own connection is made in (/__bb/sessions): on true, the frame opens the machine's sessions stream on its connection, now or once there is one, and tells D what comes in sessions; on false it ends the stream and says no more. D sends it only into a frame of the user's own machine that the user opened as its owner, into one frame a machine, and only while the account has the agent view on and something in D shows the list. It grants nothing: the engine admits the stream by the permit the connection already has"
+        },
         "state": {
           "dir": "frame→D",
           "fields": {
@@ -821,6 +887,12 @@ export const FRAME_CONTRACT = Object.freeze({
         "relay"
       ],
       "type": "string"
+    },
+    "unix_ms": {
+      "doc": "Unix time in milliseconds",
+      "max": 9007199254740991,
+      "min": 0,
+      "type": "integer"
     }
   },
   "version": 1

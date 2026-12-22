@@ -903,6 +903,57 @@
       "ok": true
     },
     {
+      "id": "sessions_ask-on",
+      "name": "sessions_ask",
+      "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":true}",
+      "ok": true
+    },
+    {
+      "id": "sessions_ask-unknown-member",
+      "name": "sessions_ask",
+      "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":true,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "sessions_ask-missing-v",
+      "name": "sessions_ask",
+      "json": "{\"t\":\"sessions_ask\",\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "sessions_ask-missing-t",
+      "name": "sessions_ask",
+      "json": "{\"v\":1,\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "sessions_ask-missing-on",
+      "name": "sessions_ask",
+      "json": "{\"v\":1,\"t\":\"sessions_ask\"}",
+      "ok": false
+    },
+    {
+      "id": "sessions_ask-case-folded-duplicate",
+      "name": "sessions_ask",
+      "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":true,\"On\":true}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "sessions_ask-other-version",
+      "name": "sessions_ask",
+      "json": "{\"v\":2,\"t\":\"sessions_ask\",\"on\":true}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "sessions_ask-off",
+      "name": "sessions_ask",
+      "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":false}",
+      "ok": true
+    },
+    {
       "id": "agent_layout-agent",
       "name": "agent_layout",
       "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"agent\"}",
@@ -1899,6 +1950,99 @@
       "id": "at-hash",
       "name": "at",
       "json": "{\"v\":1,\"t\":\"at\",\"path\":\"/chat\",\"hash\":\"#msg-42\"}",
+      "ok": true
+    },
+    {
+      "id": "sessions-ok",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"Fix the login redirect\",\"folder\":\"/home/u/shop\",\"state\":\"blocked\",\"since\":1797888789000}],\"more\":false}",
+      "ok": true
+    },
+    {
+      "id": "sessions-unknown-member",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"Fix the login redirect\",\"folder\":\"/home/u/shop\",\"state\":\"blocked\",\"since\":1797888789000}],\"more\":false,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "sessions-missing-v",
+      "name": "sessions",
+      "json": "{\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"Fix the login redirect\",\"folder\":\"/home/u/shop\",\"state\":\"blocked\",\"since\":1797888789000}],\"more\":false}",
+      "ok": false
+    },
+    {
+      "id": "sessions-missing-t",
+      "name": "sessions",
+      "json": "{\"v\":1,\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"Fix the login redirect\",\"folder\":\"/home/u/shop\",\"state\":\"blocked\",\"since\":1797888789000}],\"more\":false}",
+      "ok": false
+    },
+    {
+      "id": "sessions-missing-s",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"Fix the login redirect\",\"folder\":\"/home/u/shop\",\"state\":\"blocked\",\"since\":1797888789000}],\"more\":false}",
+      "ok": false
+    },
+    {
+      "id": "sessions-missing-sessions",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"more\":false}",
+      "ok": false
+    },
+    {
+      "id": "sessions-missing-more",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"Fix the login redirect\",\"folder\":\"/home/u/shop\",\"state\":\"blocked\",\"since\":1797888789000}]}",
+      "ok": false
+    },
+    {
+      "id": "sessions-case-folded-duplicate",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"Fix the login redirect\",\"folder\":\"/home/u/shop\",\"state\":\"blocked\",\"since\":1797888789000}],\"more\":false,\"More\":false}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "sessions-other-version",
+      "name": "sessions",
+      "json": "{\"v\":2,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"Fix the login redirect\",\"folder\":\"/home/u/shop\",\"state\":\"blocked\",\"since\":1797888789000}],\"more\":false}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "sessions-none",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[],\"more\":false}",
+      "ok": true
+    },
+    {
+      "id": "sessions-longest",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"folder\":\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"state\":\"working\",\"since\":1797888789000}],\"more\":false}",
+      "ok": true
+    },
+    {
+      "id": "sessions-most",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":true}",
+      "ok": true
+    },
+    {
+      "id": "sessions-untitled",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"\",\"folder\":\"\",\"state\":\"idle\",\"since\":0}],\"more\":false}",
+      "ok": true
+    },
+    {
+      "id": "sessions-cannot",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"cannot\"}",
+      "ok": true
+    },
+    {
+      "id": "sessions-ended",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"ended\"}",
       "ok": true
     },
     {
@@ -3012,6 +3156,237 @@
       "json": "{\"v\":1,\"t\":\"title\",\"s\":\"x\",\"html\":\"<b>x</b>\"}",
       "ok": false,
       "note": "a title carries text only"
+    },
+    {
+      "id": "sessions-title-over-cap",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "a title is at most 120 bytes"
+    },
+    {
+      "id": "sessions-title-over-cap-multibyte",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "120 bytes, not characters"
+    },
+    {
+      "id": "sessions-folder-over-cap",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "a folder is at most 512 bytes"
+    },
+    {
+      "id": "sessions-title-control",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\\u001b[31mb\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "no control characters in a title"
+    },
+    {
+      "id": "sessions-folder-control",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\\u001b[31mb\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "no control characters in a folder"
+    },
+    {
+      "id": "sessions-title-newline",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\\nb\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "one line in a title"
+    },
+    {
+      "id": "sessions-folder-newline",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\\nb\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "one line in a folder"
+    },
+    {
+      "id": "sessions-title-bidi",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\\u202edcb\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "no bidi overrides in a title"
+    },
+    {
+      "id": "sessions-folder-bidi",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\\u202edcb\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "no bidi overrides in a folder"
+    },
+    {
+      "id": "sessions-title-isolate",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\\u2067b\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "no bidi isolates in a title"
+    },
+    {
+      "id": "sessions-folder-isolate",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\\u2067b\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "no bidi isolates in a folder"
+    },
+    {
+      "id": "sessions-title-zero-width",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\\u200bb\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "no invisible characters in a title"
+    },
+    {
+      "id": "sessions-folder-zero-width",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\\u200bb\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "no invisible characters in a folder"
+    },
+    {
+      "id": "sessions-title-tag",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\\udb40\\udc41b\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "no tag characters in a title"
+    },
+    {
+      "id": "sessions-folder-tag",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\\udb40\\udc41b\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "no tag characters in a folder"
+    },
+    {
+      "id": "sessions-title-number",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":7,\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "a title is a string"
+    },
+    {
+      "id": "sessions-title-html",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1,\"html\":\"<b>a</b>\"}],\"more\":false}",
+      "ok": false,
+      "note": "a row carries text only, and no other member"
+    },
+    {
+      "id": "sessions-asked",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1,\"prompt\":\"rm -rf\"}],\"more\":false}",
+      "ok": false,
+      "note": "nothing the agent asked or said"
+    },
+    {
+      "id": "sessions-no-title",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "a row has every member"
+    },
+    {
+      "id": "sessions-state-other",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"Allow?\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "state is one of its words"
+    },
+    {
+      "id": "sessions-since-text",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":\"now\"}],\"more\":false}",
+      "ok": false,
+      "note": "since is a number"
+    },
+    {
+      "id": "sessions-since-negative",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":-1}],\"more\":false}",
+      "ok": false,
+      "note": "since is no less than 0"
+    },
+    {
+      "id": "sessions-app",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "a row is of a terminal"
+    },
+    {
+      "id": "sessions-no-terminal-id",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"../../settings\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "a terminal is named by its id"
+    },
+    {
+      "id": "sessions-65",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1},{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1}],\"more\":false}",
+      "ok": false,
+      "note": "at most 64 rows"
+    },
+    {
+      "id": "sessions-row-null",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[null],\"more\":false}",
+      "ok": false,
+      "note": "a row is an object"
+    },
+    {
+      "id": "sessions-no-more",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[]}",
+      "ok": false,
+      "note": "whether there are others is always said"
+    },
+    {
+      "id": "sessions-no-list",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"more\":false}",
+      "ok": false,
+      "note": "a list has its rows"
+    },
+    {
+      "id": "sessions-cannot-with-list",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"cannot\",\"sessions\":[],\"more\":false}",
+      "ok": false,
+      "note": "cannot is not an empty list"
+    },
+    {
+      "id": "sessions-s-other",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"not_found\"}",
+      "ok": false,
+      "note": "s is one of its words, never the engine's"
+    },
+    {
+      "id": "sessions-machine",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[],\"more\":false,\"machine_id\":\"m\"}",
+      "ok": false,
+      "note": "a frame does not say which machine it speaks for"
+    },
+    {
+      "id": "sessions-ask-machine",
+      "name": "sessions_ask",
+      "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":true,\"machine_id\":\"m\"}",
+      "ok": false,
+      "note": "whether to tell them, and nothing else"
+    },
+    {
+      "id": "sessions-ask-number",
+      "name": "sessions_ask",
+      "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":1}",
+      "ok": false,
+      "note": "on is a boolean"
     },
     {
       "id": "agent-state",
