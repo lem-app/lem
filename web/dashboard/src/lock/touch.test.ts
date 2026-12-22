@@ -301,7 +301,8 @@ describe('a Change that may be lost', () => {
     const laptop = await authenticator(lock.lockId);
     const add = { passkeys: [phone.entry, laptop.entry] };
     const two = await extend(chain, [await newChange(chain, add, who, now, phone.touch)]);
-    expect(phone.asked.at(-1)).toEqual([]);
+    // By name: the one that is being added is of this lock too, and could answer in its place.
+    expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
     const remove = { passkeys: [phone.entry] };
     const by = (touch: Touch) => refusal(() => newChange(two, remove, who, now, touch));
     expect(await by(phone.touch)).toBe('');

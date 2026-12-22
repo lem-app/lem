@@ -20,7 +20,8 @@
 #     HTTP/1.1 and HTTP/2;
 #   - Cookie stripped on label hosts;
 #   - response headers unchanged but for HSTS (no X-Frame-Options, no
-#     caching added), and no query string in the access log (nginx.conf).
+#     caching added), and no query string in the access log (nginx.conf);
+#   - no path of a label host in any log.
 # scripts/bundle-test.sh checks each through this file, with lem-control
 # replaced by an echo backend.
 
@@ -113,6 +114,8 @@ limit_conn_status 429;
 server {
     listen 80 default_server;
     server_name _;
+    # An app's address typed without https:// comes here first.
+    access_log /dev/stdout lem_label;
     return 444;
 }
 server {
@@ -190,6 +193,11 @@ server {
     listen 443 ssl;
     http2 on;
     server_name *.${LEM_ORIGIN_SUFFIX};
+    # An app's address is never written down: no path in the access log, and
+    # no error log, whose lines hold the whole request line and cannot be
+    # made to leave it out. An error's status is in the access log.
+    access_log /dev/stdout lem_label;
+    error_log /dev/null crit;
     limit_conn lem_h1 64;
     limit_conn lem_h2 512;
     add_header Strict-Transport-Security "max-age=31536000" always;

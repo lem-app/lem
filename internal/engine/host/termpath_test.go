@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/agentsetup"
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/engine/resources/holdertest"
@@ -49,6 +50,9 @@ func (h *harness) realResources(store *state.Store, opened state.Opened) Resourc
 		// As the engine program wires it: the manager is there before the engine is.
 		cfg.AgentView = func() bool { a := h.running.Load(); return a != nil && a.AgentView() }
 		cfg.AgentSocket = filepath.Join(filepath.Dir(hold.Client.Socket), "agents", "agent.sock")
+		if h.o.claude != "" {
+			cfg.AgentSetup = &agentsetup.Setup{ConfigDir: h.o.claude}
+		}
 	}
 	m, err := resources.New(context.Background(), cfg)
 	if err != nil {

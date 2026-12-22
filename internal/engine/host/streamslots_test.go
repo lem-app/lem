@@ -113,9 +113,14 @@ func (p *slotsPage) starve(id uint32) {
 	p.b.send(id, swsp.FlagFIN, nil)
 }
 
-// slotsHarness is a real terminal with a program writing to it without end, shared with the
-// guest as role, its terminal's stream slots and its guests' cut down so that the attack is
+// slotsHarness is a real terminal that takes more than a stream's window to describe, shared with
+// the guest as role, its terminal's stream slots and its guests' cut down so that the attack is
 // quick: owner is the terminal's own budget.
+//
+// What fills a stream's window is its attachment's first snapshot, which is sent whole at
+// whatever pace it is taken. Output a program goes on writing would not do: an attachment that
+// falls behind it is sent the screen alone in its place, a guest's once a second, so how soon
+// a window of it had gone would be the pace of the machine and nothing else.
 func slotsHarness(t *testing.T, role protocol.Role, budgets bool) (h *harness, id string, owner *session.Budget) {
 	owner = session.NewBudget(16, session.ResourceMaxQueuedBytes)
 	h = newHarness(t, harnessOpts{real: true, agents: true, cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion },
@@ -133,7 +138,13 @@ func slotsHarness(t *testing.T, role protocol.Role, budgets bool) (h *harness, i
 	if ok, ended := start.open(1, terminalSYN(id)); !ok {
 		t.Fatalf("the owner's first stream: %s", ended)
 	}
-	start.b.send(1, swsp.FlagDAT, stdin("while :; do head -c 262144 /dev/zero | tr '\\0' x; sleep 0.05; done\n"))
+	// Rows of plain text, nearly all of them scrolled off the screen: a snapshot a quarter longer
+	// than a window, and quick to make, which counts because a guest's next one waits three
+	// times as long as the last took. The shell says it is done in a file: all of it is then in
+	// the terminal but what the line to it still holds, far less than that quarter.
+	done := filepath.Join(t.TempDir(), "painted")
+	start.b.send(1, swsp.FlagDAT, stdin(`yes "$(printf '%079d' 0)" | head -n 16000; touch `+done+"\n"))
+	waitUntil(t, "the terminal to be painted", func() bool { _, err := os.Stat(done); return err == nil })
 	start.b.send(1, swsp.FlagFIN, nil)
 	waitUntil(t, "the owner's first stream to end", func() bool { _, ended, _ := start.state(1); return ended != "" })
 	return h, id, owner

@@ -12,6 +12,7 @@
 !e2e/tests/specs/
 !e2e/tests/lib/
 !e2e/**/*.go
+!e2e/installer/cases.sh
 !web/dashboard/scripts/check-rules.mjs
 !docker/go.Dockerfile
 !docker/go.Dockerfile.dockerignore
