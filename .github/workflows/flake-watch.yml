@@ -113,7 +113,9 @@ jobs:
           set -uo pipefail
           mkdir -p "$DEST"
           rc=0
-          ./scripts/go-test.sh 2>&1 | tee "$DEST/log.txt" || rc=$?
+          # Below the job's own limit, so that a hang ends with the names of the
+          # tests that were running and not with the job.
+          ./scripts/go-test.sh -timeout 15m 2>&1 | tee "$DEST/log.txt" || rc=$?
           # Only a run that came to its end has it.
           echo "$rc" >"$DEST/exit.txt"
           exit "$rc"

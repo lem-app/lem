@@ -3,7 +3,7 @@
 # Copyright (c) 2025 Lem
 #
 # The Go failures of a night's repeated runs of scripts/go-test.sh, as one
-# Markdown table: a row for each test of a package in a pass, with the number of
+# Markdown table, its cells in code spans since a log can hold anything: a row for each test of a package in a pass, with the number of
 # rounds it failed in.
 #
 #   scripts/go-flake-report.sh --rounds <n> --passes <n> --result <job result> <dir>
@@ -37,7 +37,10 @@ done
 # names none.
 # shellcheck disable=SC2016
 failures='
-function add(n) { if (!(n in seen)) { seen[n] = 1; names[++k] = n } }
+# From here on a name is a cell of the table: no backquote, which would end its
+# code span, and no control character.
+function clean(s) { gsub(/[`[:cntrl:]]/, "", s); return substr(s, 1, 200) }
+function add(n) { n = clean(n); if (n != "" && !(n in seen)) { seen[n] = 1; names[++k] = n } }
 function clear() { split("", seen); split("", names); k = 0; running = 0 }
 { sub(/\r$/, "") }
 /^--- FAIL: / { add($3); running = 0; next }
@@ -48,6 +51,7 @@ running && /^[ \t]+[^ \t]+ \([^)]*\)$/ { n = $1; sub(/\/.*/, "", n); add(n " (ru
 /^FAIL\t/ {
   split($0, f, "\t"); p = f[2]; why = "no test named"
   if (match(p, / \[[a-z ]+\]$/)) { why = substr(p, RSTART + 2, RLENGTH - 3); p = substr(p, 1, RSTART - 1) }
+  p = clean(p)
   if (k == 0) print "(" why ")\t" p
   for (i = 1; i <= k; i++) print names[i] "\t" p
   clear()
@@ -80,7 +84,7 @@ else
   echo "| test | package | pass | failed rounds of $rounds |"
   echo "| --- | --- | --- | --- |"
   printf '%s' "$rows" | sort | uniq -c | sort -k1,1nr -k2 |
-    sed -E 's/^ *([0-9]+) ([^\t]*)\t([^\t]*)\t(.*)$/| \3 | \4 | \2 | \1 |/'
+    sed -E 's/\|/\\|/g; s/^ *([0-9]+) ([^\t]*)\t([^\t]*)\t(.*)$/| `\3` | `\4` | `\2` | \1 |/'
 fi
 if [ "$logs" != "$want" ]; then
   echo

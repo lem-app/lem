@@ -41,10 +41,22 @@ node_only() { called "$1" && not_called "network create" && not_called "go test"
 gorun ./internal/control/web/test/label-sw.test.mjs
 check "go-test: a file of the runtime's unit tests: node on it alone, with no network" \
   node_only "node --test internal/control/web/test/label-sw.test.mjs"
-check "go-test: ... in a container with none" called "--network none"
+check "go-test: ... in a container with none, held to the run's CPUs and memory" \
+  grep -qE -- "^run .*--network none .*--cpus [0-9]+ .*GOMAXPROCS=.* node --test" "$FAKE/calls"
 gorun --test-name-pattern=wipe internal/control/web/test/
 check "go-test: their directory: node on all of them, its own arguments passed on" \
   node_only "node --test --test-name-pattern=wipe internal/control/web/test/*.test.mjs"
+check "go-test: ... and shown in the line that says what runs" \
+  grep -qF "==> node --test --test-name-pattern=wipe internal/control/web/test/" /tmp/gorun.out
+gorun ./internal/control/web/test/...
+check "go-test: their directory with /...: the same tests, not a Go pattern that matches nothing" \
+  node_only "node --test internal/control/web/test/*.test.mjs"
+# Each of these ends well in node with no test run, or takes the file's name for its value.
+for a in -v --version -h --help --test-only --test-name-pattern --test-name-pattern= -p other.mjs; do
+  rc=0; gorun "$a" ./internal/control/web/test/label-sw.test.mjs || rc=$?
+  check "go-test: $a with those tests: refused by name, and nothing is built or run" \
+    eval '[ "$rc" = 2 ] && grep -qF -- "go-test: $a does not go with" /tmp/gorun.out && not_called "node --test" && not_called "buildx build"'
+done
 rc=0; gorun ./internal/control/web/test ./internal/cp/ || rc=$?
 check "go-test: Go tests and those in one run: refused" eval '[ "$rc" = 2 ] && not_called "node --test" && not_called "go test"'
 

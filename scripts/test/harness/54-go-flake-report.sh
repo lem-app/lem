@@ -13,7 +13,9 @@ grun() { # pass, round, exit status or empty; the log on stdin
 greport() { # rounds, passes, the jobs' result: the report's status, its text in $GR/md
   bash scripts/go-flake-report.sh --rounds "$1" --passes "$2" --result "$3" "$GR/d" >"$GR/md" 2>/dev/null
 }
-grow() { grep -qxF "$1" "$GR/md"; }
+grow() { # test, package, pass, rounds: a row of the table
+  grep -qxF "| \`$1\` | \`$2\` | \`$3\` | $4 |" "$GR/md"
+}
 
 printf 'ok  \tlem/a\t1.2s\n' | grun cp 1 0
 printf 'ok  \tlem/a\t1.2s\n' | grun cp 2 0
@@ -22,10 +24,10 @@ check "go-flake-report: ... a job that did not succeed: red" not greport 2 1 fai
 check "go-flake-report: ... a job left out of the counts: red, and said" eval '! greport 3 1 success && grep -qF "2 of 3 runs left a log" "$GR/md"'
 grun cp 2 '' <<<'==> go test'
 check "go-flake-report: a run stopped before its end: red, and said" \
-  eval '! greport 2 1 success && grow "| (the run was stopped before its end) | - | cp | 1 |"'
+  eval '! greport 2 1 success && grow "(the run was stopped before its end)" "-" cp 1'
 grun cp 2 1 <<<'vet: a.go:1: no'
 check "go-flake-report: a run that failed with no package named: said" \
-  eval '! greport 2 1 failure && grow "| (the run failed and named no package: see its log) | - | cp | 1 |"'
+  eval '! greport 2 1 failure && grow "(the run failed and named no package: see its log)" "-" cp 1'
 
 # One name in two packages and two passes; a subtest; a name twice in a run.
 printf -- '--- FAIL: TestX (0.1s)\n    --- FAIL: TestX/sub (0.1s)\nFAIL\nFAIL\tlem/a\t1.2s\nok  \tlem/c\t1s\n--- FAIL: TestX (1s)\nFAIL\nFAIL\tlem/b\t2s\nFAIL\n' >"$GR/x"
@@ -35,13 +37,17 @@ grun engine 1 1 <"$GR/x"
 printf 'panic: test timed out after 15m0s\n\trunning tests:\n\t\tTestSlow (14m)\n\t\tTestSub/one (3s)\n\ngoroutine 38 [running]:\nmain.f (0x1)\nFAIL\tlem/a\t900s\npanic: boom\n\ngoroutine 9 [running]:\nFAIL\tlem/b\t2s\nFAIL\tlem/c [build failed]\n--- FAIL: TestCut (1s)\n' | grun engine 2 1
 check "go-flake-report: failures are red" not greport 2 2 failure
 check "go-flake-report: a test's rounds are counted for its own package and pass, once a round" \
-  eval 'grow "| TestX | lem/a | cp | 2 |" && grow "| TestX | lem/b | cp | 2 |" && grow "| TestX | lem/a | engine | 1 |" && [ "$(grep -c "| TestX |" "$GR/md")" = 4 ]'
-check "go-flake-report: no row for a subtest or a package that passed" not grep -qE 'TestX/|lem/c \| cp' "$GR/md"
+  eval 'grow "TestX" "lem/a" cp 2 && grow "TestX" "lem/b" cp 2 && grow "TestX" "lem/a" engine 1 && [ "$(grep -c "TestX" "$GR/md")" = 4 ]'
+check "go-flake-report: no row for a subtest or a package that passed" not grep -qE 'TestX/|lem/c` \| `cp' "$GR/md"
 check "go-flake-report: a time limit names the tests that were running" \
-  eval 'grow "| TestSlow (running at the time limit) | lem/a | engine | 1 |" && grow "| TestSub (running at the time limit) | lem/a | engine | 1 |"'
+  eval 'grow "TestSlow (running at the time limit)" "lem/a" engine 1 && grow "TestSub (running at the time limit)" "lem/a" engine 1'
 check "go-flake-report: a panic outside a test and a build error name the package" \
-  eval 'grow "| (no test named) | lem/b | engine | 1 |" && grow "| (build failed) | lem/c | engine | 1 |"'
-check "go-flake-report: a name whose package never came is kept" grow "| TestCut | (unknown) | engine | 1 |"
+  eval 'grow "(no test named)" "lem/b" engine 1 && grow "(build failed)" "lem/c" engine 1'
+check "go-flake-report: a name whose package never came is kept" grow 'TestCut' '(unknown)' engine 1
+# What a test prints is text to the table, whatever it holds.
+printf -- '--- FAIL: @someone (0.1s)\n--- FAIL: a|b`<img src=x> (0.1s)\n--- FAIL: \nFAIL\tlem/[x](y)|`z\t1s\n' | grun engine 2 1
+check "go-flake-report: pipes, backquotes and markup in a log stay inside their cell" \
+  eval '! greport 2 2 failure && grow "@someone" "lem/[x](y)\\|z" engine 1 && grow "a\\|b<img" "lem/[x](y)\\|z" engine 1 && [ "$(grep -c "lem/\[x\]" "$GR/md")" = 2 ]'
 mkdir -p "$GR/d/other" && echo x >"$GR/d/other/log.txt"
 check "go-flake-report: a log under no run's name exits 2" eval 'greport 2 2 success; [ $? = 2 ]'
 check "go-flake-report: no counts given exits 2" bash -c 'bash scripts/go-flake-report.sh "$1" >/dev/null 2>&1; [ $? = 2 ]' _ "$GR/d"
@@ -74,6 +80,18 @@ check "flake-watch.yml guard: go out of the report's needs fails" gplant 's/^   
 check "flake-watch.yml guard: the jobs' result not passed on fails" gplant 's/--result "\$GO"/--result success/'
 check "flake-watch.yml guard: the report's status dropped fails" gplant 's/^            tee -a "\$OUT\/report.md" >>"\$GITHUB_STEP_SUMMARY"$/& || true/'
 check "flake-watch.yml guard: a round added to the jobs alone fails" gplant '/^  go:$/,/^  report:$/s/round: \[1, 2, 3, 4, 5\]/round: [1, 2, 3, 4, 5, 6]/'
+# go test's limit ends a hang with the names of the tests that were running, if
+# it comes before the job's, with room for the build and the packages before it.
+glimit() { # workflow file
+  local job test
+  job="$(sed -n '/^  go:$/,/^  report:$/p' "$1" | sed -nE 's/^    timeout-minutes: ([0-9]+)$/\1/p')"
+  test="$(gstep "$1" 'Run the Go tests' | sed -nE 's/^.*go-test\.sh -timeout ([0-9]+)m .*$/\1/p')"
+  [ -n "$job" ] && [ -n "$test" ] && [ "$((test + 10))" -le "$job" ]
+}
+check "flake-watch.yml: a Go test's limit comes well before its job's" glimit "$FW"
+glplant() { sed "$1" "$FW" >"$GR/fw.yml" && ! cmp -s "$FW" "$GR/fw.yml" && ! glimit "$GR/fw.yml"; }
+check "flake-watch.yml guard: go-test.sh left to its own limit fails" glplant 's/go-test\.sh -timeout 15m/go-test.sh/'
+check "flake-watch.yml guard: a limit as long as the job's fails" glplant 's/-timeout 15m/-timeout 30m/'
 # The run's own step: its status is kept, and written only at its end.
 gstep "$FW" 'Run the Go tests' >"$GR/run.sh"
 mkdir -p "$GR/w/scripts"

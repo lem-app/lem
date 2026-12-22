@@ -64,7 +64,7 @@ check "go-test --gofmt: a container that cannot start is no \"nothing to format\
 check "go-test --gofmt: a container gone with its input unread is none either" ge_ends_said 0 141 --gofmt
 rm -f "$REPO/zz_ends.go"
 
-ge_init() { # SCRIPT: every test container it starts, race passes, whole run and selection
+ge_init() { # SCRIPT: every test container it starts, race passes, whole run and selections
   local r
   for r in cp engine holder 0 1 select; do
     fake_reset
@@ -72,9 +72,12 @@ ge_init() { # SCRIPT: every test container it starts, race passes, whole run and
     if [ "$r" = select ]; then bash "$1" -run TestFoo; else LEM_GO_TEST_RACE="$r" bash "$1"; fi >/tmp/ge.out 2>&1
     grep '^run .*--name lem-go-test-' "$FAKE/calls" | grep -q -- ' --init ' || return 1
   done
+  fake_reset
+  bash "$1" ./internal/control/web/test/ >/tmp/ge.out 2>&1
+  grep '^run .* node --test ' "$FAKE/calls" | grep -q -- ' --init '
 }
 check "go-test: every test container runs under an init, which a kill reaches" ge_init scripts/go-test.sh
-for n in 1 2 3; do
+for n in 1 2 3 4; do
   awk -v n="$n" '/docker run --rm --init/ && ++k == n {sub(/ --init/, "")} {print}' scripts/go-test.sh >scripts/go-test-planted.sh
   check "go-test guard: container $n without it fails" eval '! cmp -s scripts/go-test.sh scripts/go-test-planted.sh && ! ge_init scripts/go-test-planted.sh'
 done
