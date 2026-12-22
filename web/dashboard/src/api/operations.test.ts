@@ -300,10 +300,13 @@ async function harness(
   };
 }
 
-const problem = (status: number, code: 'not_found' | 'unavailable' | 'unauthenticated' | 'engine_outdated') =>
-  new ProblemError({ type: 'about:blank', title: code, status, code });
+const problem = (
+  status: number,
+  code: 'not_found' | 'unavailable' | 'unauthenticated' | 'engine_outdated' | 'rate_limited',
+) => new ProblemError({ type: 'about:blank', title: code, status, code });
 const notFound = problem(404, 'not_found');
 const offline = problem(503, 'unavailable');
+const limited = problem(429, 'rate_limited');
 const fast = { timing: { timeoutMs: 2_000, resendMs: 30, minGapMs: 0 } };
 const short = { timing: { timeoutMs: 150, resendMs: 20, minGapMs: 0 } };
 const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1';
@@ -752,6 +755,40 @@ describe('runOperation: the secret', () => {
       await expect(out).rejects.toMatchObject({ sent: false, code });
       expect(h.requests).toHaveLength(0);
     }
+  });
+
+  describe("refused for the user's allowance, which everything they do shares", () => {
+    const turns = { ...fast, turnMs: 100 };
+    const run = (h: Awaited<ReturnType<typeof harness>>, o: OperationOptions) =>
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(o));
+
+    it('waits its turn, for the secret and for the operation, which stays the same one', async () => {
+      const taken = (n: number) => (n < 3 ? limited : null);
+      const h = await harness(() => ['succeeded'], undefined, { refuseSecret: taken, refuse: taken });
+      expect(await run(h, turns)).toMatchObject({ ok: true });
+      expect([h.secrets.length, h.requests.length, h.sent.length]).toEqual([4, 4, 1]);
+      expect(new Set(h.requests).size).toBe(1);
+      for (let i = 1; i < 4; i++) expect(must(h.times[i]) - must(h.times[i - 1])).toBe(100);
+    });
+
+    it('ends by its deadline, and at once on another refusal', async () => {
+      const h = await harness(() => [], undefined, { refuseSecret: () => limited });
+      await expect(run(h, turns)).rejects.toThrow(OPERATION_TEXT.notSent);
+      expect(h.secrets).toHaveLength(20);
+      const refuse = (n: number) => (n === 0 ? limited : notFound);
+      for (const opts of [{ refuse }, { refuseSecret: refuse }]) {
+        const other = await harness(() => [], undefined, opts);
+        await expect(run(other, turns)).rejects.toMatchObject({ code: 'not_found' });
+      }
+    });
+
+    it('is told at once to a caller that does not wait', async () => {
+      for (const opts of [{ refuse: () => limited }, { refuseSecret: () => limited }]) {
+        const h = await harness(() => [], undefined, opts);
+        await expect(run(h, fast)).rejects.toMatchObject({ code: 'rate_limited' });
+        expect(h.secrets).toHaveLength(1);
+      }
+    });
   });
 
   it('signed by a key other than the one the control plane named for the asking: not taken', async () => {

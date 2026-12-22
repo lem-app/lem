@@ -111,6 +111,13 @@ export const OPERATION_TIMING: OperationTiming = { timeoutMs: 60_000, resendMs: 
 // its allowance for clocks that differ a little): a request held back longer does not run.
 export const NOT_AFTER_SLACK_MS = 120_000;
 
+// The control plane counts all of a user's requests together, whichever browser and purpose they are
+// for. What a person asked for waits its turn, trying again this often.
+export const TURN_MS = 5_000;
+
+export const isLimited = (e: unknown): boolean =>
+  e instanceof ProblemError && e.problem.code === 'rate_limited';
+
 // An operation that ended on the control plane's word: never an outcome. sent: whether the
 // request had gone out, so that it may have run; code: what the control plane said.
 export class OperationUnsettled extends Error {
@@ -145,6 +152,8 @@ export interface OperationOptions {
   // Nothing is sent after it aborts, so a document never goes under another sign-in's cookie.
   signal?: AbortSignal;
   timing?: OperationTiming;
+  // Set: refused for the user's allowance, it is tried again this often until its deadline.
+  turnMs?: number;
   // The page's clock and its timers; tests move them.
   now?: () => number;
   timers?: Timers;
@@ -228,6 +237,7 @@ interface Asking {
   operator: Pick<Operator, 'cpOrigin' | 'lock'>;
   machineId: string;
   timing: Pick<OperationTiming, 'resendMs'>;
+  turnMs?: number;
   timers: Timers;
   over: () => boolean;
   onEnd: (off: () => void) => void;
@@ -242,7 +252,7 @@ interface Asking {
 // plane named for that asking. Rejects with engine_outdated's refusal for an engine too old to
 // seal.
 function askMachine(a: Asking): Promise<HeldSecret> {
-  const { api, signaling, machineId, timing, timers, over, onEnd, heed, refused } = a;
+  const { api, signaling, machineId, timing, turnMs, timers, over, onEnd, heed, refused } = a;
   const { cpOrigin, lock } = a.operator;
   return new Promise<HeldSecret>((resolve, reject) => {
     const key = opKey();
@@ -321,6 +331,11 @@ function askMachine(a: Asking): Promise<HeldSecret> {
           reject(e);
           return;
         }
+        if (turnMs !== undefined && isLimited(e)) {
+          timers.clear(timer);
+          timer = timers.set(() => void ask(first), turnMs);
+          return;
+        }
         refused?.(e, first);
       }
     }
@@ -395,7 +410,7 @@ export async function runOperation(
   machineId: string,
   doc: OperationDoc,
   onProgress?: (state: OperationReply['state']) => void,
-  { signal, timing = OPERATION_TIMING, now = Date.now, timers = TIMERS }: OperationOptions = {},
+  { signal, timing = OPERATION_TIMING, turnMs, now = Date.now, timers = TIMERS }: OperationOptions = {},
 ): Promise<OperationOutcome> {
   if (signal?.aborted) throw new Error('the operation was cancelled');
   const { secrets, lock } = operator;
@@ -419,6 +434,8 @@ export async function runOperation(
     // The control plane said the engine is too old for a sealed machine.update: sent in the clear
     // next, as a first sending.
     let inClear = false;
+    // Refused for the allowance: sent again in a while, as the first sending if it was that.
+    let turn: { first: boolean } | null = null;
     // This machine is known to be under a lock, by this browser's own store.
     let pinned = false;
     // It refused for Lock once, and was asked again.
@@ -469,6 +486,12 @@ export async function runOperation(
         prepared = clearUpdate();
         again = false;
         resend(true);
+      } else if (turn !== null) {
+        const { first } = turn;
+        turn = null;
+        again = false;
+        timers.clear(quiet);
+        if (!done) quiet = timers.set(() => resend(first), turnMs ?? 0);
       } else if (again) {
         again = false;
         resend();
@@ -483,6 +506,10 @@ export async function runOperation(
     function refused(e: unknown, first: boolean): void {
       if (!(e instanceof ProblemError)) return;
       const code = e.problem.code;
+      if (turnMs !== undefined && isLimited(e)) {
+        turn = { first };
+        return;
+      }
       if (
         first &&
         !pinned &&
@@ -548,7 +575,7 @@ export async function runOperation(
         over: () => done,
         onEnd: (off) => offs.push(off),
         heed,
-        ...(once ? {} : { refused }),
+        ...(once ? {} : { refused, turnMs }),
       });
 
     function clearUpdate(): Prepared {

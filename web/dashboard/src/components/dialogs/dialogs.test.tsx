@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverApps, type DiscoveredListener } from '@/api/discover';
-import { awaitInventory, runOperation } from '@/api/operations';
+import { awaitInventory, runOperation, TURN_MS } from '@/api/operations';
 import type { AppItem, InventoryItem, MachineSummary, OperationDoc, TerminalItem } from '@/api/types';
 import { list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { useDialogs, type DialogRequest } from './controller';
@@ -130,6 +130,7 @@ describe('New terminal', () => {
     fireEvent.click(button);
     await waitFor(() => expect(docs()).toHaveLength(1));
     expect(docs()[0]).toMatchObject({ target: { id: 'm_b' }, args: { label: 'build 2' } });
+    expect(ran.mock.calls[0]?.[6]).toMatchObject({ turnMs: TURN_MS });
   });
 
   it("the machine's list not read yet: nothing is refused", async () => {

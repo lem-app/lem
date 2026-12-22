@@ -4,7 +4,7 @@
 // @vitest-environment node
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { HttpApi } from '@/api/client';
+import { HttpApi, ProblemError } from '@/api/client';
 import { MachineSecrets, type HeldSecret } from '@/api/operations';
 import type { ResourceListResponse, TerminalItem } from '@/api/types';
 import { InventoryStore } from '@/lib/inventory';
@@ -307,6 +307,27 @@ describe('the names a machine sealed', () => {
     may = true;
     names.retry();
     expect(told).toEqual([id]);
+  });
+
+  it("refused for the user's allowance: asked again by itself, for no other failure", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const refused = new ProblemError({ type: 'about:blank', title: '', status: 429, code: 'rate_limited' });
+      ask.mockRejectedValueOnce(refused).mockRejectedValueOnce(new Error('no answer'));
+      const { names, told } = page();
+      const r = await report(m, { [A]: 'build' });
+      await names.open(r);
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS - 1);
+      expect(told).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(told).toEqual([id]);
+      await names.open(r);
+      await vi.advanceTimersByTimeAsync(10 * ASK_AGAIN_MS);
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(told).toEqual([id]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a sign-in that ended keeps no key, and gives none', async () => {

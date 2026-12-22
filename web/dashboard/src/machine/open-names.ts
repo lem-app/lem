@@ -5,7 +5,7 @@
 // list comes in. The key comes from the machine's secret, so a machine is asked once per browser and
 // secret, and its names show while it is off.
 
-import type { HeldSecret, MachineSecrets } from '@/api/operations';
+import { isLimited, type HeldSecret, type MachineSecrets } from '@/api/operations';
 import type { InventoryItem, ResourceListResponse } from '@/api/types';
 import type { AccountStore } from './names-store';
 import { nameKeyOf, openName, placeholder, type Account, type HeldNameKey } from './names';
@@ -153,8 +153,14 @@ export class Names {
       if ((await this.take(machineId, secret, turn)) === null) return;
       this.answered.set(machineId, report);
       this.tell(machineId);
-    } catch {
+    } catch (e) {
       this.notBefore.set(machineId, now() + ASK_AGAIN_MS);
+      // Every other failure waits for a list that is read anyway. This one ends by itself, and soon.
+      if (isLimited(e))
+        setTimeout(() => {
+          this.notBefore.delete(machineId);
+          this.tell(machineId);
+        }, ASK_AGAIN_MS);
       if (!this.d.mayAsk()) this.waiting.add(machineId);
     } finally {
       this.asking.delete(machineId);
