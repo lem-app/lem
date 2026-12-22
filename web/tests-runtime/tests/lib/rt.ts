@@ -122,6 +122,29 @@ export async function hostSink(r: Res): Promise<HostSink> {
   return (await res.json()) as HostSink;
 }
 
+/** One row of a machine's sessions stream, as its engine sends it. */
+export interface HostSession {
+  terminal: string;
+  title: string;
+  folder: string;
+  state: 'idle' | 'working' | 'blocked';
+  since: number;
+}
+
+/** What r's machine says on its sessions stream from now on: these sessions; 'refuse', which every
+ * machine does until told otherwise; or 'end', once, as when the terminal it was asked through has
+ * ended. raw is sent as it is. */
+export async function hostSessions(r: { machine: string }, say: HostSession[] | 'refuse' | 'end' | { raw: string }, more = false): Promise<void> {
+  const body = Array.isArray(say) ? `${JSON.stringify({ sessions: say, more })}\n` : typeof say === 'string' ? '' : say.raw;
+  const res = await fetch(`${HOST_API}/sessions?machine=${r.machine}&do=${typeof say === 'string' ? say : 'say'}`, { method: 'POST', body });
+  expect(res.status).toBe(204);
+}
+
+/** The machines a sessions stream is open to now, one entry a stream. */
+export async function hostSessionsOpen(): Promise<string[]> {
+  return (await (await fetch(`${HOST_API}/sessions`)).json()) as string[];
+}
+
 let emptied: string | null = null;
 
 /** The first sign-in of each test attempt empties every user's workspace on

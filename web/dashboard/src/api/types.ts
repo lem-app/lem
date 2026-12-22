@@ -671,6 +671,16 @@ export interface AgentBar {
   layout: AgentLayout;
 }
 
+// A machine's live agent sessions as its frame tells them, or why it has none to tell.
+export interface SessionRow {
+  terminal: string;
+  title: string;
+  folder: string;
+  state: 'idle' | 'working' | 'blocked';
+  since: number;
+}
+export type SessionsSaid = { s: 'list'; sessions: SessionRow[]; more: boolean } | { s: 'cannot' | 'ended' };
+
 export type FrameInit =
   | {
       v: 1;
@@ -746,6 +756,7 @@ export type FrameOut =
   | { v: 1; t: 'agent_ask' }
   | { v: 1; t: 'agent_bar'; on: boolean }
   | { v: 1; t: 'agent_others'; on: boolean }
+  | { v: 1; t: 'sessions_ask'; on: boolean }
   | { v: 1; t: 'agent_push'; endpoint: string; p256dh: string; auth: string; key: string }
   | { v: 1; t: 'agent_unpush'; endpoint: string }
   | { v: 1; t: 'go'; path: string; hash?: string }
