@@ -775,6 +775,8 @@ test.describe('the passkeys', () => {
     await expect(other.page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 60_000 });
     await signIn(other.page, owner);
     await openFromMachine(other.page, t);
+    // It is still marked as open in its own tab.
+    await other.page.getByRole('button', { name: 'Use here' }).click();
     await expect(unlockCard(other.page)).toBeVisible({ timeout: 60_000 });
     await expect(tab(other.page, t)).not.toHaveAttribute('data-status', 'open');
     // Nor does the sign-in alone bring the tab back: it has lost its own leave.
@@ -885,6 +887,8 @@ test.describe('every passkey lost', () => {
 
     expect((await unlockAt('a')).code).toBe(0);
     expect(await lockOf('a')).toBe('off');
+    // A terminal refused before that asks its machine again only once the page is loaded again.
+    await next.page.reload();
     await open(next.page, t);
     expect(await lockOf('b')).toBe('on');
     expect(await lockOf('c')).toBe('on');
