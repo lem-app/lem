@@ -192,8 +192,9 @@ async function verify(page: Page, m: MachineName, { wrong }: { wrong: MachineNam
   const code = await codeOf(m);
   expect(code).not.toBe('');
   await lockRow(page, m)
-    .getByRole('button', { name: /^Verify/ })
+    .getByRole('button', { name: /^More: / })
     .click();
+  await page.getByRole('menuitem', { name: 'Verify', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: /^Verify/ });
   await expect(dialog).toContainText('lem lock status');
   await picture(page, 'verify');
