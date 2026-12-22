@@ -44,6 +44,8 @@ LOGS="$(mktemp -d)"
 shown=0
 finish() {
   local i
+  # A second signal must not end this half way, with containers left running.
+  trap '' INT TERM HUP
   for ((i = shown + 1; i <= PARTS; i++)); do
     docker rm -f "$NAME-$i" >/dev/null 2>&1 || true
     [ ! -s "$LOGS/$i" ] || { echo "== part $i of $PARTS, not finished"; cat "$LOGS/$i"; }
@@ -82,7 +84,7 @@ echo "harness-test: $took s in $PARTS parts"
 # The job that runs this has a time limit; this is its warning. A slow runner
 # must not put a queue out, so only a pull request's run is given a budget.
 if [ -n "${LEM_HARNESS_BUDGET:-}" ] && [ "$took" -gt "$LEM_HARNESS_BUDGET" ]; then
-  echo "harness-test: over its budget of $LEM_HARNESS_BUDGET s: make the slowest sections above cheaper (one jq for a list, not one for each entry), or deal them better (SECONDS_OF in scripts/test/harness-test.sh)" >&2
+  echo "harness-test: over its budget of $LEM_HARNESS_BUDGET s. A runner can be slow: run the job again once. Red again, make the slowest section above cheaper; no part ends before it, however they are dealt" >&2
   rc=1
 fi
 exit "$rc"
