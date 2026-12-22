@@ -1,7 +1,7 @@
 # Staging, and promoting to production
 
 Staging is a second control-plane instance that deploys, by itself, within minutes, the newest commit
-of main that the merge queue's run proved on every suite (by a release candidate's rule; `publish-main.yml`
+of main that the merge queue's run proved on every suite (a change to CI itself included; `publish-main.yml`
 records it) or whose full tier is green on main. Main's own runs do not hold back a commit the queue
 proved; a red one opens the issue "main is red". Production changes only when a person runs
 `lem-promote` on it, and then takes exactly an image staging ran healthy for its soak.

@@ -40,6 +40,7 @@ volumes:
   fw: {}
 
 x-hardening: &hardening
+  ulimits: { core: 0 }
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -98,6 +99,7 @@ services:
   # namespace: its output rules match coturn's uid there as on the host.
   fw:
     image: lem-e2e/btools:${BUNDLE_TAG:?}
+    ulimits: { core: 0 }
     profiles: [run]
     network_mode: service:coturn
     read_only: true
