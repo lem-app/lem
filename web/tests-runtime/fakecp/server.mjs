@@ -48,7 +48,7 @@ const RELAY = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
 // What a connection that never uses the relay is given.
 const NO_RELAY = [{ urls: [TURN.replace(/^turn:/, 'stun:').replace(/\?.*$/, '')] }];
 // The relay-anyway hook plays a control plane that gives a page its relay whatever it asked for.
-const iceFor = (direct, s) => (direct && !s.hooks.has('relay-anyway') ? NO_RELAY : RELAY);
+const iceFor = (direct, s) => (!direct ? RELAY : s.hooks.has('relay-anyway') ? [...NO_RELAY, ...RELAY] : NO_RELAY);
 const HOST_API = process.env.HOST_API ?? 'http://fakehost:8091';
 
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',

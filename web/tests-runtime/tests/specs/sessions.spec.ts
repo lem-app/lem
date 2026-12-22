@@ -198,17 +198,21 @@ for (const lies of [false, true])
     const t1 = Date.now();
     await dropSignaling();
     const again = async () => (await cpState()).restarts.filter((r) => r.at >= t1 && r.outcome === 'restarting').length;
-    await expect.poll(again, { timeout: 30_000 }).toBe(4);
+    // One of the two machines restarts what each page has; the other's engine is older and gets a
+    // new connection.
+    await expect.poll(again, { timeout: 30_000 }).toBe(2);
     await settled(page);
+    await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(four);
     await none('after a restart');
-    expect((await hostSessionsOpen()).sort()).toEqual(four);
+    expect((await cpState()).connections.filter((c) => c.at >= t1).map((c) => c.direct)).toEqual([true, true]);
+    const t2 = Date.now();
 
     // A pane that was asked for has the relay as ever, which also shows that the count counts.
     await open(page, RES.termA);
     const [pane] = await icesOf(page, '/__bb/term');
     expect(pane?.urls.filter((u) => u.startsWith('turn:')).length).toBe(1);
     await expect.poll(() => relayed(t0)).toBeGreaterThan(0);
-    expect((await cpState()).connections.filter((c) => c.at >= t1).map((c) => c.direct)).toEqual([false]);
+    expect((await cpState()).connections.filter((c) => c.at >= t2).map((c) => c.direct)).toEqual([false]);
   });
 
 test('with no direct path nothing is made by the relay for the list, which comes over a pane that is', async ({ page, context }) => {
