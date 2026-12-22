@@ -5,25 +5,36 @@
 # The tests that passed only on their retry where that is reported, not
 # fatal, as one Markdown table from scripts/retried-collect.sh's records.
 #
-#   scripts/retried-report.sh [--title <t>] [--json <file>] <dir>
+#   scripts/retried-report.sh [--title <t>] [--json <file>] [--told <file>] <dir>
 #
-# Exits 1 if any test is listed, 0 if none, 2 if a record cannot be read.
+# --told names the list (--json) of the report before this one. A test all of
+# whose runs are in it is listed apart and is no news: it may be fixed since,
+# and if it is not, its next retried pass is a run not told of. --json holds
+# them all.
+#
+# Exits 1 if any test is news, 0 if none, 2 if a record cannot be read.
 
 set -euo pipefail
 shopt -s inherit_errexit
 
-title="Passed only on retry in the merge queue and on main" json=""
+title="Passed only on retry in the merge queue and on main" json="" told=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --title) title="${2:?}"; shift 2 ;;
     --json) json="${2:?}"; shift 2 ;;
+    --told) told="${2:?}"; shift 2 ;;
     --) shift; break ;;
-    -*) echo "retried-report: unknown option $1 (--title, --json)" >&2; exit 2 ;;
+    -*) echo "retried-report: unknown option $1 (--title, --json, --told)" >&2; exit 2 ;;
     *) break ;;
   esac
 done
 [ "$#" = 1 ] && [ -d "$1" ] || { echo "retried-report: name the directory of runs" >&2; exit 2; }
 dir="$1"
+before='[]'
+if [ -n "$told" ]; then
+  before="$(jq -c 'if type == "array" and all(.[]; (.test | type) == "string" and (.engine | type) == "string" and (.run_ids | type) == "array") then . else error("not a list") end' "$told" 2>/dev/null)" && [ -n "$before" ] ||
+    { echo "retried-report: $told is not a list this script wrote" >&2; exit 2; }
+fi
 
 rows='[]'
 while IFS= read -r -d '' f; do
@@ -42,16 +53,27 @@ rows="$(jq -c 'group_by([.test, .engine])
   | sort_by(-.failures, .engine, .test)' <<<"$rows")"
 [ -z "$json" ] || jq '.' <<<"$rows" >"$json"
 
-n="$(jq 'length' <<<"$rows")"
+split="$(jq -c --argjson before "$before" '
+  map(. as $r | . + {news: (.run_ids - [$before[] | select(.test == $r.test and .engine == $r.engine) | .run_ids[]] != [])})
+  | {news: map(select(.news)), old: map(select(.news | not))}' <<<"$rows")"
+table() { # news or old
+  echo "| test | engine | passed only on retry | runs |"
+  echo "| --- | --- | --- | --- |"
+  jq -r --arg k "$1" '.[$k][] | "| \(.test | gsub("\\|"; "\\|")) | \(.engine) | \(.passed_on_retry) | \(.run_ids | join(" ")) |"' <<<"$split"
+}
+n="$(jq '.news | length' <<<"$split")" old="$(jq '.old | length' <<<"$split")"
 {
   echo "### $title"
   echo
-  if [ "$n" = 0 ]; then
-    echo "No test passed only on its retry there."
-  else
-    echo "| test | engine | passed only on retry | runs |"
-    echo "| --- | --- | --- | --- |"
-    jq -r '.[] | "| \(.test | gsub("\\|"; "\\|")) | \(.engine) | \(.passed_on_retry) | \(.run_ids | join(" ")) |"' <<<"$rows"
+  if [ "$n" != 0 ]; then table news
+  elif [ "$old" = 0 ]; then echo "No test passed only on its retry there."
+  else echo "No test passed only on its retry there since the last report."
+  fi
+  if [ "$old" != 0 ]; then
+    echo
+    echo "In the last report already:"
+    echo
+    table old
   fi
 }
 [ "$n" = 0 ]
