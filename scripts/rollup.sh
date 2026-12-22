@@ -14,15 +14,19 @@
 #   scripts/rollup.sh --check BATCH COMMIT    # its members are as they were merged (queue.sh asks)
 #   --with-ci-paths                           # changes to CI and others in one batch
 #
-# COMMIT is the one the review read, seven digits or more. That a pull
-# request was reviewed is for whoever runs this to know. Refused: a member
+# COMMIT is the one the review read, all 40 digits: fewer could be made to
+# match another. That a pull request was reviewed is for whoever runs this to
+# know. Refused: a member
 # that is not open, is a draft, has another head than COMMIT, or stands on a
 # branch no earlier member brings; and changes to CI beside others, as in
 # scripts/queue.sh. Merges are made without a checkout; a conflict stops it.
 # Once the batch is open, the members' own Gates of those commits are cancelled.
 #
 # The branch is the record of its members: each commit on it is the merge of
-# one, `Merge #N: title`, with the member's commit as second parent.
+# one, `Merge #N: title`, with the member's commit as second parent. Its name
+# is the record of the commit this script built, land/rollup-COMMIT: a batch
+# with any other head, however well formed, holds what nobody vouched for, and
+# is neither queued nor built again. So is one put together by hand.
 
 set -euo pipefail
 
@@ -36,7 +40,7 @@ usage() { sed -n 's/^#   scripts/usage: scripts/p' "$0" >&2; exit 2; }
 die() { echo "rollup: $*" >&2; exit 1; }
 
 mode=build with_ci=""
-drop=() args=()
+drop=() gone=() args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --drop) [[ "${2:-}" =~ ^[0-9]+$ ]] || usage; mode=drop; drop+=("$2"); shift ;;
@@ -50,7 +54,10 @@ while [ $# -gt 0 ]; do
 done
 case "$mode" in
   build) [ "${#args[@]}" -gt 0 ] || usage
-    for a in "${args[@]}"; do [[ "$a" =~ ^[0-9]+@[0-9a-f]{7,40}$ ]] || usage; done ;;
+    for a in "${args[@]}"; do
+      [[ "$a" =~ ^#?[0-9]+(@[0-9a-f]*)?$ ]] || usage
+      [[ "$a" =~ ^[0-9]+@[0-9a-f]{40}$ ]] || { echo "rollup: $a names no whole commit: N@COMMIT, with the 40 digits the review read" >&2; exit 2; }
+    done ;;
   check) [ "${#args[@]}" = 2 ] && [[ "${args[0]}" =~ ^[0-9]+$ && "${args[1]}" =~ ^[0-9a-f]{40}$ ]] || usage ;;
   *) [ "${#args[@]}" = 1 ] && [[ "${args[0]}" =~ ^[0-9]+$ ]] || usage ;;
 esac
@@ -84,18 +91,29 @@ members() {
   done
 }
 
+# as_built BATCH: P_* are the batch's, and its head is the commit its branch
+# was named for.
+as_built() {
+  [[ "$P_BRANCH" == land/rollup-* ]] || die "#$1 is no batch (its branch is $P_BRANCH)"
+  [ "$P_BRANCH" = "land/rollup-$P_HEAD" ] ||
+    die "#$1's head ${P_HEAD:0:8} is not the commit scripts/rollup.sh built for $P_BRANCH: pushed to since, or made by hand. Build a batch from the members, each at the commit its review read"
+}
+
 files_of() { git diff --name-only --no-renames "$(git merge-base "$MAIN" "$1")" "$1"; }
 
 check_batch() { # BATCH COMMIT
   local n c bad=0 list
   pr "$1"
   [ "$P_HEAD" = "$2" ] || die "#$1's head is ${P_HEAD:0:8}, not ${2:0:8}"
+  as_built "$1"
   fetch "refs/pull/$1/head"
   list="$(members "$2")" || die "#$1 is refused: rebuild it from its members"
   while read -r n c; do
     pr "$n"
     if [ "$P_STATE" != OPEN ]; then
       echo "rollup: #$n is $P_STATE since #$1 was built" >&2; bad=1
+    elif [ "$P_DRAFT" = true ]; then
+      echo "rollup: #$n is a draft since #$1 was built" >&2; bad=1
     elif [ "$P_HEAD" != "$c" ]; then
       echo "rollup: #$n was pushed to since #$1 was built: its head is ${P_HEAD:0:8}, and the batch holds ${c:0:8}" >&2; bad=1
     fi
@@ -107,7 +125,7 @@ check_batch() { # BATCH COMMIT
 # its own, and beside each the members that likely broke it: those whose own
 # files the failure names, else those whose paths make the job run.
 blame() { # BATCH
-  local batch="$1" head list run id url tier jobs job n c own reach key
+  local batch="$1" head list run id url tier jobs job n c own reach known key
   pr "$batch"
   head="$P_HEAD"
   fetch "refs/pull/$batch/head"
@@ -135,13 +153,15 @@ blame() { # BATCH
     awk -F'\t' -v j="$job" '$1 == j {sub(/^[^\t]*\t[^\t]*\t/, ""); print}' "$SCRATCH/log" |
       grep -E -e '--- FAIL: |FAIL[[:space:]]|✘|[0-9]+\) \[[a-z]+\] › ' | grep -oE '[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+' | sort -u >"$SCRATCH/named" || true
     key="$(sed -E 's/[ (/].*//; s/-/_/g; s/^e2e$/e2e(_cp)?/' <<<"$job")"
-    own="" reach=""
+    own="" reach="" known=""
     while read -r n _; do
       if names_own "$SCRATCH/files.$n"; then own+=" #$n"; fi
+      ! grep -qE "^$key=" "$SCRATCH/plan.$n" || known=1
       ! grep -qxE "$key=true" "$SCRATCH/plan.$n" || reach+=" #$n"
     done <<<"$list"
     if [ -n "$own" ]; then echo "  $job: likely$own (the failure names its files)"
     elif [ -n "$reach" ]; then echo "  $job: of$reach (whose paths make it run)"
+    elif [ -z "$known" ]; then echo "  $job: cannot tell whose (the plan does not decide it)"
     else echo "  $job: no member's paths make it run: a flake, or main itself"
     fi
   done <<<"$jobs"
@@ -157,8 +177,9 @@ names_own() { # FILES: one of $SCRATCH/named is a file of them, or the package o
   return 1
 }
 
-# Members in MN (numbers), MC (commits), MT (titles): validated, then merged.
-MN=() MC=() MT=()
+# Members in MN (numbers), MC (commits), MT (titles), MB (branches): validated,
+# then merged.
+MN=() MC=() MT=() MB=()
 validate() { # N@COMMIT...
   local a n c i bad=0 refs=() kinds="" k ci="" other="" branches=" main "
   for a in "$@"; do refs+=("refs/pull/${a%%@*}/head"); done
@@ -170,7 +191,7 @@ validate() { # N@COMMIT...
     pr "$n"
     if [ "$P_STATE" != OPEN ]; then say "#$n is $P_STATE"
     elif [ "$P_DRAFT" = true ]; then say "#$n is a draft"
-    elif [[ "$P_HEAD" != "$c"* ]]; then say "#$n's head is ${P_HEAD:0:8}, not the ${c:0:8} given for it"
+    elif [ "$P_HEAD" != "$c" ]; then say "#$n's head is $P_HEAD, not the $c given for it"
     elif [[ "$branches" != *" $P_BASE "* ]]; then say "#$n stands on $P_BASE, not on main: name that branch's pull request before it"
     elif ! git cat-file -e "$P_HEAD^{commit}" 2>/dev/null; then say "#$n's commit ${P_HEAD:0:8} could not be fetched"
     elif git merge-base --is-ancestor "$P_HEAD" "$MAIN"; then say "#$n is on main already"
@@ -184,7 +205,7 @@ validate() { # N@COMMIT...
       k="$(bash "$REPO_ROOT/scripts/ci-paths.sh" --classify "$SCRATCH/f")" || die "scripts/ci-paths.sh --classify failed"
       if grep -q '^ci ' <<<"$k"; then ci+=" #$n"; else other+=" #$n"; fi
       branches+="$P_BRANCH "
-      MN+=("$n") MC+=("$P_HEAD") MT+=("$P_TITLE")
+      MN+=("$n") MC+=("$P_HEAD") MT+=("$P_TITLE") MB+=("$P_BRANCH")
     fi
   done
   if [ -n "$ci" ] && [ -n "$other" ] && [ -z "$with_ci" ]; then
@@ -221,9 +242,24 @@ merge_all() { # sets TIP
   members "$TIP" >"$SCRATCH/members" || die "the batch does not read back as its members"
 }
 
+# A member built on a dropped one brings its commits back, whatever branch it
+# names as its base. Those the dropped one has from a member still here are
+# that member's.
+none_of_dropped() { # N@COMMIT of each one dropped
+  local d c i kept
+  for d in "$@"; do
+    c="${d#*@}" kept=()
+    for i in "${!MN[@]}"; do ! git merge-base --is-ancestor "${MC[$i]}" "$c" || kept+=("^${MC[$i]}"); done
+    for i in "${!MN[@]}"; do
+      [ "$(git rev-list --count "$c" "^$MAIN" "${kept[@]}")" = "$(git rev-list --count "$c" "^$MAIN" "${kept[@]}" "^${MC[$i]}")" ] ||
+        die "#${MN[$i]} carries commits of #${d%%@*}, which was to be dropped: drop it too, or have it rebuilt without them"
+    done
+  done
+}
+
 open_batch() { # sets BATCH
   local i branch url numbers
-  branch="land/rollup-${TIP:0:8}"
+  branch="land/rollup-$TIP"
   numbers="$(printf '#%s, ' "${MN[@]}")"
   {
     echo "Reviewed pull requests, each merged in unchanged at the commit its review read, so that Gate and the merge queue run once for all of them."
@@ -244,12 +280,13 @@ open_batch() { # sets BATCH
 }
 
 # The batch's Gate tests what a member's own would: one still going on the very
-# commit the batch carries is cancelled. Never a queue run, nor another commit's.
+# commit the batch carries is cancelled. Never a queue run, nor another commit's,
+# nor another pull request's of the same commit.
 cancel_gates() {
   local i id
   for i in "${!MN[@]}"; do
-    gh run list --workflow gate.yml --event pull_request --commit "${MC[$i]}" --limit 100 --json databaseId,event,headSha,status \
-      -q ".[] | select(.event == \"pull_request\" and .headSha == \"${MC[$i]}\" and .status != \"completed\") | .databaseId" >"$SCRATCH/gates" ||
+    gh run list --workflow gate.yml --event pull_request --commit "${MC[$i]}" --limit 100 --json databaseId,event,headBranch,headSha,status \
+      -q ".[] | select(.event == \"pull_request\" and .headSha == \"${MC[$i]}\" and .headBranch == \"${MB[$i]}\" and .status != \"completed\") | .databaseId" >"$SCRATCH/gates" ||
       { echo "rollup: the Gate runs of #${MN[$i]} could not be read: none cancelled" >&2; continue; }
     while read -r id; do
       if gh run cancel "$id" >/dev/null; then
@@ -287,6 +324,7 @@ settle() {
 land() { # N@COMMIT...
   validate "$@"
   merge_all
+  none_of_dropped "${gone[@]}"
   open_batch
   cancel_gates
 }
@@ -308,12 +346,14 @@ case "$mode" in
     old="${args[0]}"
     pr "$old"
     [ "$P_STATE" = OPEN ] || die "#$old is $P_STATE"
-    [[ "$P_BRANCH" == land/rollup-* ]] || die "#$old is no batch (its branch is $P_BRANCH)"
+    as_built "$old"
     fetch "refs/pull/$old/head"
     list="$(members "$P_HEAD")" || die "#$old's members could not be read"
     rest=()
     for d in "${drop[@]}"; do grep -q "^$d " <<<"$list" || die "#$d is not in #$old"; done
-    while read -r n c; do [[ " ${drop[*]} " == *" $n "* ]] || rest+=("$n@$c"); done <<<"$list"
+    while read -r n c; do
+      if [[ " ${drop[*]} " == *" $n "* ]]; then gone+=("$n@$c"); else rest+=("$n@$c"); fi
+    done <<<"$list"
     [ "${#rest[@]}" -gt 0 ] || die "nothing is left of #$old"
     land "${rest[@]}"
     gh pr close "$old" --comment "Built again as #$BATCH without $(printf '#%s ' "${drop[@]}")" >/dev/null || echo "rollup: close #$old by hand" >&2

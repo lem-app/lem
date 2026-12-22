@@ -35,7 +35,7 @@ q="" n="$3"
 a=("$@")
 for ((i = 0; i < $#; i++)); do case "${a[$i]}" in -q) q="${a[$((i + 1))]}" ;; --head) head="${a[$((i + 1))]}" ;; --body-file) body="${a[$((i + 1))]}" ;; --title) title="${a[$((i + 1))]}" ;; esac; done
 case "$1 $2" in
-  "pr view") jq -r "$q" "$RU/pr/$n.json" ;;
+  "pr view") [ ! -f "$RU/unread" ] || { cat "$RU/unread"; [ -s "$RU/unread" ]; exit; }; jq -r "$q" "$RU/pr/$n.json" ;;
   "pr create")
     n=90; while [ -f "$RU/pr/$n.json" ]; do n=$((n + 1)); done
     oid="$(/usr/bin/git -C "$RU/origin.git" rev-parse "refs/heads/$head")" || exit 1
@@ -55,6 +55,8 @@ EOF
   cat >"$RU/queue.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$RU/queued"
+[ -z "${RU_IDLE:-}" ] || exit 0
+[ -z "${RU_THEN:-}" ] || eval "$RU_THEN"
 [ -z "${RU_RED:-}" ] || exit 1
 for n in "$@"; do :; done
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
@@ -107,7 +109,15 @@ check "rollup: its body names each member with the commit" ru_table
 check "rollup: a title cannot end its cell of the table" not grep -qF '`a` | b' "$RU/body"
 
 ru_world
-check "rollup: a head that is not the commit given is refused" ru_no "#1's head is" "1@1234567" "$(ru_at 2)"
+RU_OTHER="$(printf 'a%.0s' {1..40})"
+check "rollup: a head that is not the commit given is refused" ru_no "not the $RU_OTHER given for it" "1@$RU_OTHER" "$(ru_at 2)"
+RU_SHORT="$(ru_at 1)"
+check "rollup: a commit cut short is refused, though it is the head's" ru_no "names no whole commit" "${RU_SHORT:0:20}" "$(ru_at 2)"
+check "rollup: ... and one digit short too" ru_no "names no whole commit" "${RU_SHORT:0:41}" "$(ru_at 2)"
+check "rollup: a member without its commit is told so" ru_no "1 names no whole commit" 1
+check "rollup: GitHub unreadable: refused" eval ': >"$RU/unread"; ru_no "#1 could not be read" "$(ru_at 1)"'
+check "rollup: an answer that names no commit: refused" eval 'echo "OPEN	false	main	doc		x" >"$RU/unread"; ru_no "#1 could not be read" "$RU_SHORT"'
+rm -f "$RU/unread"
 check "rollup: a pull request that is closed is refused" eval 'ru_set 1 ".state = \"CLOSED\"" && ru_no "#1 is CLOSED" "$(ru_at 1)" "$(ru_at 2)"'
 ru_world
 check "rollup: a draft is refused" eval 'ru_set 1 ".isDraft = true" && ru_no "#1 is a draft" "$(ru_at 1)" "$(ru_at 2)"'
@@ -137,14 +147,15 @@ check "rollup: a stacked one goes in after its base; left open by GitHub, it is 
   RU_MARKS=2 ru "$(ru_at 2)" "$(ru_at 5)" && ru_says "#5 is on main and GitHub had left it open: closed" && [ "$(cat "$RU/closed")" = 5 ]'
 
 ru_world
-ru_gates() { # id, commit, event, status: a Gate run
-  jq --argjson i "$1" --arg c "$2" --arg e "$3" --arg s "$4" '. + [{databaseId: $i, headSha: $c, event: $e, status: $s}]' "$RU/gates" >"$RU/x" && mv "$RU/x" "$RU/gates"
+ru_gates() { # id, commit, event, status, [branch]: a Gate run
+  jq --argjson i "$1" --arg c "$2" --arg e "$3" --arg s "$4" --arg b "${5:-doc}" '. + [{databaseId: $i, headSha: $c, event: $e, status: $s, headBranch: $b}]' "$RU/gates" >"$RU/x" && mv "$RU/x" "$RU/gates"
 }
 ru_cancels() {
   local c1 c2
   c1="$(jq -r .headRefOid "$RU/pr/1.json")" c2="$(jq -r .headRefOid "$RU/pr/2.json")"
-  ru_gates 11 "$c1" pull_request in_progress; ru_gates 12 "$c2" pull_request queued; ru_gates 13 "$c1" pull_request completed
-  ru_gates 14 "$c1" merge_group in_progress; ru_gates 15 "$(printf 'a%.0s' {1..40})" pull_request in_progress
+  ru_gates 11 "$c1" pull_request in_progress; ru_gates 12 "$c2" pull_request queued engine; ru_gates 13 "$c1" pull_request completed
+  ru_gates 14 "$c1" merge_group in_progress; ru_gates 15 "$RU_OTHER" pull_request in_progress
+  ru_gates 16 "$c1" pull_request in_progress another
   RU_MARKS="1 2" ru "$(ru_at 1)" "$(ru_at 2)" && [ "$(sort "$RU/cancelled" | paste -sd' ')" = "11 12" ] && ru_says "cancelled Gate run 11 of #1"
 }
 check "rollup: the members' own Gates of the commits it carries are cancelled, and no other run" ru_cancels
@@ -166,14 +177,32 @@ ru_extra() { # what is put on top of the batch in place of its head
     rg rev-parse HEAD >"$RU/extra"; rg checkout -q main) 2>/dev/null
   ru_set 90 ".headRefOid = \"$(cat "$RU/extra")\""
 }
+# Its branch named for the head it has now: what is on it is looked at by itself.
+ru_renamed() { ru_set 90 ".headRefName = \"land/rollup-$(cat "$RU/extra")\""; }
 ru_world
 RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)" || true
 ru_extra 'echo z >z && rg add z && rg commit -q -m "a fix on the way"'
+ru_renamed
 check "rollup --check: a commit that is no member's merge is refused" eval '! ru --check 90 "$(ru_head)" && ru_says "(a fix on the way) is not the merge of a member"'
 ru_world
 RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)" || true
 ru_extra 'echo z >z && rg add z && rg commit -q --amend --no-edit'
+ru_renamed
 check "rollup --check: a merge that carries more than its member is refused" eval '! ru --check 90 "$(ru_head)" && ru_says "holds more than the merge of #2"'
+ru_world
+RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)" || true
+ru_set 1 '.isDraft = true'
+check "rollup --check: a member turned back into a draft is refused" eval '! ru --check 90 "$(ru_head)" && ru_says "#1 is a draft since #90 was built"'
+# A merge as well formed as the script's own, of a pull request nobody named.
+ru_world
+RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)" || true
+ru_extra 'rg fetch -q origin refs/pull/6/head && rg merge -q --no-ff -m "Merge #6: dash" FETCH_HEAD'
+check "rollup --check: a clean merge of another one, pushed on, is refused" eval '! ru --check 90 "$(ru_head)" && ru_says "is not the commit scripts/rollup.sh built"'
+check "rollup --drop: ... and is not carried on" eval '! ru --drop 2 90 && ru_says "is not the commit scripts/rollup.sh built" && [ "$(ru_heads)" = 1 ]'
+ru_world
+RU_RED=1 ru "$(ru_at 1)" || true
+ru_set 90 '.headRefName = "land/rollup-1"'
+check "rollup --check: a batch put together by hand is refused" eval '! ru --check 90 "$(ru_head)" && ru_says "made by hand"'
 ru_asked() { # queue.sh, with a batch and then with any other branch
   local b
   for b in land/rollup-x feat/x; do
@@ -187,6 +216,19 @@ ru_asked() { # queue.sh, with a batch and then with any other branch
 rm -f "$RU/bin/git"
 check "queue.sh: a batch whose members cannot be shown unchanged is not queued; any other branch is" ru_asked
 
+# After the queue: nothing is closed that main does not hold, or that holds more.
+ru_world
+check "rollup: the queue done but main without the batch: said, and nothing closed" eval '
+  ! RU_IDLE=1 ru "$(ru_at 1)" "$(ru_at 2)" && ru_says "main does not hold it" && [ ! -f "$RU/closed" ]'
+ru_world
+check "rollup: the queue failed: nothing is closed" eval '! RU_RED=1 ru "$(ru_at 2)" "$(ru_at 5)" && [ ! -f "$RU/closed" ] && ! ru_says "merged"'
+ru_world
+ru_grew() { # #5, which GitHub leaves open, is pushed to while the batch is in the queue
+  jq --arg o "$RU_OTHER" '.headRefOid = $o' "$RU/pr/5.json" >"$RU/grown"
+  ! RU_THEN='cp "$RU/grown" "$RU/pr/5.json"' RU_MARKS=2 ru "$(ru_at 2)" "$(ru_at 5)" && ru_says "look at what is left" && [ ! -f "$RU/closed" ]
+}
+check "rollup: a member pushed to meanwhile is not closed" ru_grew
+
 # A red batch: whose it likely is, and the rest without it.
 ru_red() { # job, a line of its log
   ru_world
@@ -198,6 +240,7 @@ ru_red() { # job, a line of its log
 }
 check "rollup --blame: a failing package is the member's that changed it" eval 'ru_red "go-full / go" "FAIL\tgithub.com/x/y/internal/engine\t4.1s" && ru_says "go-full / go: likely #2 (the failure names its files)"'
 check "rollup --blame: else those whose paths make the job run, and no other" eval 'ru_red "bundle / bundle (part 1)" "it broke" && ru_says "bundle / bundle (part 1): of #2 (whose paths make it run)" && ru_red dashboard "it broke" && ru_says "dashboard: of #2 #6 (whose paths make it run)"'
+check "rollup --blame: a job every change runs is not to be told apart" eval 'ru_red "license-headers" "it broke" && ru_says "license-headers: cannot tell whose"'
 check "rollup: a batch the queue put out says whose it is and fails" eval '
   ru_world; ! RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)" && ru_says "#90 has no finished Gate run"'
 ru_dropped() {
@@ -208,3 +251,19 @@ ru_dropped() {
 check "rollup --drop: builds, opens and queues the rest, and closes the batch it replaces" ru_dropped
 check "rollup --drop: one that is not in the batch is refused" eval 'ru_world; RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)"; ! ru --drop 6 90 && ru_says "#6 is not in #90" && [ "$(ru_heads)" = 1 ]'
 check "rollup --drop: a pull request that is no batch is refused" eval 'ru_world; ! ru --drop 1 2 && ru_says "#2 is no batch"'
+check "rollup --drop: a batch no longer open is refused" eval '
+  ru_world; RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)"; ru_set 90 ".state = \"CLOSED\""; ! ru --drop 2 90 && ru_says "#90 is CLOSED" && [ "$(ru_heads)" = 1 ]'
+# A member that names main as its base but was built on another's commits.
+ru_on_engine() { ru_pr 7 engine onengine docs/b.md 'on it' && ru_set 7 '.baseRefName = "main"'; }
+ru_brings_back() {
+  RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)" "$(ru_at 7)"
+  ! ru --drop 2 90 && ru_says "#7 carries commits of #2" && [ "$(ru_heads)" = 1 ] && [ ! -f "$RU/closed" ]
+}
+ru_world; ru_on_engine
+check "rollup --drop: refused when a member left brings the dropped one's commits" ru_brings_back
+ru_world; ru_on_engine
+(cd "$RU/work" && rg checkout -q engine && echo more >docs/c.md && rg add -A && rg commit -q -m more && rg push -q origin +HEAD:refs/pull/2/head && rg rev-parse HEAD >"$RU/x2"; rg checkout -q main)
+ru_set 2 ".headRefOid = \"$(cat "$RU/x2")\""
+check "rollup --drop: ... or only the first of them" ru_brings_back
+check "rollup --drop: one that stands on a member left is dropped alone" eval '
+  ru_world; RU_RED=1 ru "$(ru_at 2)" "$(ru_at 5)"; RU_MARKS=2 ru --drop 5 90 && ru_says "#91 carries #2"'
