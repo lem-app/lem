@@ -29,11 +29,11 @@ ip_plant() { # NAME SED FILE-OF(test|cases)
   if [ "$3" = test ]; then t=/tmp/ip.sh; else c=/tmp/ip.sh; fi
   check "installer parts guard: $1 fails" eval '! ip_ok "$t" "$c"'
 }
-ip_plant "a section dropped" 's/"legacy tmuxera rc prod"/"legacy tmuxera rc"/' test
-ip_plant "a section run twice" 's/"legacy tmuxera rc prod"/"legacy tmuxera rc prod lifecycle"/' test
+ip_plant "a section dropped" 's/"tmuxera rc prod"/"tmuxera rc"/' test
+ip_plant "a section run twice" 's/"tmuxera rc prod"/"tmuxera rc prod lifecycle"/' test
 ip_plant "a part never started" 's/parts=(lifecycle upgrades)$/parts=(lifecycle)/' test
 ip_plant "the bootstrap phase gone from the whole run" 's/^phases=(bootstrap lifecycle)$/phases=(lifecycle)/' test
-ip_plant "a new section no container runs" 's/^    legacy) .*/&\n    fresh) case_fresh ;;/' cases
+ip_plant "a new section no container runs" 's/^    tmuxera) .*/&\n    fresh) case_fresh ;;/' cases
 ip_ci() { [ "$(grep -E 'installer-test\.sh' "$1" | grep -E '^ +run: ')" = '        run: ./scripts/installer-test.sh ${{ matrix.distro }}' ]; }
 check "installer parts: installer.yml runs the whole script, once a distribution" ip_ci .github/workflows/installer.yml
 sed 's/installer-test.sh \${{ matrix.distro }}/installer-test.sh --bootstrap-only ${{ matrix.distro }}/' .github/workflows/installer.yml >/tmp/ip.yml
