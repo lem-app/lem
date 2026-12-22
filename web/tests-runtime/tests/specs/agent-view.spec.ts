@@ -748,6 +748,23 @@ test('thinking with nothing said takes no place and is not counted', async ({ pa
   await expect(f.locator('.lem-agent-down')).toHaveText('1 new');
 });
 
+test('6,000 messages at once are taken without the page standing still, and only the last are drawn', async ({ page }) => {
+  await agent.session();
+  await agent.say(user('u', 'Count'));
+  const f = await opened(page);
+  await expect(units(f)).toHaveText(['Count']);
+  await f.evaluate(() => {
+    const w = window as Window & { rtDrawn?: number };
+    w.rtDrawn = 0;
+    new MutationObserver((all) => { for (const m of all) w.rtDrawn! += m.addedNodes.length; }).observe(document.querySelector('.lem-agent-units')!, { childList: true });
+  });
+  await agent.say(...Array.from({ length: 6000 }, (_, i) => says(`m${i}`, `m ${i}`)));
+  await expect(units(f).last()).toHaveText('m 5999');
+  await expect(units(f).last()).toBeInViewport();
+  // One go at a time, however the burst was cut on its way: never the most of it.
+  expect(await f.evaluate(() => (window as Window & { rtDrawn?: number }).rtDrawn)).toBeLessThan(3000);
+});
+
 test('a subagent goes on past the call that started it, dropped as too old', async ({ page }) => {
   await agent.session();
   const many = Array.from({ length: 4600 }, (_, i) => says(`m${i}`, `m ${i}`));

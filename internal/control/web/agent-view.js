@@ -1265,6 +1265,13 @@ export class AgentView {
             return;
         }
         const units = this.main.units;
+        // More than one go draws: those out of sight would be drawn and measured only to be taken away.
+        if (this.stick && units.length - this.b > VIEW.more) {
+            const had = this.unitsEl.contains(document.activeElement);
+            this.openAt(units.length);
+            if (had && document.hasFocus()) this.scroller.focus({ preventScroll: true });
+            return;
+        }
         const draw = () => {
             const later = [];
             for (const u of this.dirty) {
