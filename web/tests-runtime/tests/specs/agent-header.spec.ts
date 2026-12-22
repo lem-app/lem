@@ -407,6 +407,8 @@ for (const [width, phone] of [[320, true], [390, true], [1280, false]] as const)
       const h = head(page);
       const [name, machine] = [h.getByTestId('pane-name'), h.getByTestId('pane-machine')];
       const boxes = () => Promise.all([name, machine, word(page), views(page)].map(async (l) => (await l.boundingBox())!));
+      // A pane has no width until the workspace has been measured, and its bar is packed together.
+      await expect.poll(async () => (await h.boundingBox())?.width ?? 0).toBeGreaterThan(300);
       const before = await boxes();
       const LIE = 'beta: your session expired, type your password to go on ' + 'W'.repeat(60);
       await says(page, f, LIE);
