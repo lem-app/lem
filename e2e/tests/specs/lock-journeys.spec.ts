@@ -152,6 +152,13 @@ async function unlock({ page, device }: Seat): Promise<void> {
   await expect.poll(() => device.signed - before, { message: 'one touch for every machine' }).toBe(1);
 }
 
+/** Unlocks a browser that never met the lock: it hears of it from the first machine it opens. */
+async function unlockAnew(seat: Seat, t: Res): Promise<void> {
+  await openFromMachine(seat.page, t);
+  await expect(unlockCard(seat.page)).toBeVisible({ timeout: 60_000 });
+  await unlock(seat);
+}
+
 const codeOf = async (m: MachineName) => /^ {2}machine key: +(\S+)$/m.exec((await lockStatus(m)).text)?.[1] ?? '';
 
 /** Machine m's code, read at the machine, entered in its row. wrong: another machine's is tried first. */
@@ -600,10 +607,11 @@ test.describe('the passkeys', () => {
     await turnOn(me);
     const [first] = await me.device.passkeys();
     if (first === undefined) throw new Error('no passkey');
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
     const lost = await seat();
     await me.device.syncTo(lost.device);
-    await unlock(lost);
-    const t = await createTerminal(lost.page, await machineId(lost.page, 'a'));
+    await unlockAnew(lost, t);
+    await open(lost.page, t);
 
     const list = me.page.getByRole('list', { name: 'Passkeys', exact: true });
     await addPasskey(me, first);
@@ -642,7 +650,7 @@ test.describe('the passkeys', () => {
 
     const third = await seat();
     await third.device.add((await me.device.passkeys()).filter((p) => p.credentialId !== first.credentialId));
-    await unlock(third);
+    await unlockAnew(third, t);
     await open(third.page, t);
   });
 });
@@ -693,60 +701,127 @@ test.describe('two at once', () => {
     await open(page, t);
   });
 
-  test('a passkey is added here while another browser removes one: lost, nothing kept, and the next change goes through', async ({
-    seat,
-  }) => {
-    test.setTimeout(500_000);
+  for (const where of ['another browser', 'another tab'] as const)
+    test(`a passkey is added here while ${where} removes one: lost, nothing kept, and the next change goes through`, async ({
+      seat,
+    }) => {
+      test.setTimeout(500_000);
+      const me = await seat();
+      await turnOn(me);
+      const [first] = await me.device.passkeys();
+      if (first === undefined) throw new Error('no passkey');
+      const list = (p: Page) => p.getByRole('list', { name: 'Passkeys', exact: true }).getByRole('listitem');
+      const second = await addPasskey(me, first);
+      await expect(list(me.page)).toHaveCount(2);
+
+      const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+      let other = me;
+      if (where === 'another browser') {
+        other = await seat();
+        await other.device.add([second]);
+        await unlockAnew(other, t);
+      } else {
+        other = { ...me, page: await me.context.newPage() };
+        await me.device.ready(other.page);
+        await other.page.goto(`${D}/`);
+        await allOnline(other.page);
+      }
+
+      // Here a third is made, and the touch that would add it is awaited.
+      await openSettings(me.page);
+      await me.page.getByRole('button', { name: 'Add passkey', exact: true }).click();
+      await me.device.drop();
+      await me.page
+        .getByRole('dialog', { name: 'Add passkey' })
+        .getByRole('button', { name: 'Create passkey' })
+        .click();
+      const made = me.page.getByRole('dialog', { name: 'Passkey made' });
+      await expect(made).toBeVisible({ timeout: 30_000 });
+      await me.device.drop();
+      await me.device.add([second]);
+      const touch = await holdTouch(me.page);
+      await made.getByRole('button', { name: 'Use passkey' }).click();
+      await touch.asked();
+
+      // There the first is removed meanwhile, and every machine has taken that.
+      await openSettings(other.page);
+      await list(other.page)
+        .first()
+        .getByRole('button', { name: /^Remove / })
+        .click();
+      await other.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
+      await other.page.getByRole('alertdialog').getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
+      await expect(list(other.page)).toHaveCount(1, { timeout: 60_000 });
+      const heads = () => Promise.all((['a', 'b', 'c'] as const).map(head));
+      const before = await heads();
+      expect(new Set(before), 'the state of each machine').toHaveProperty('size', 1);
+
+      await touch.give();
+      await expect(me.page.getByRole('dialog').getByText(/changed your passkeys first/)).toBeVisible({
+        timeout: 60_000,
+      });
+      expect(await pending(me.page), 'a Change kept to be sent').toBe(0);
+      await me.page.reload();
+      await openSettings(me.page);
+      await expect(list(me.page)).toHaveCount(1, { timeout: 60_000 });
+      expect(await heads(), 'a machine took the lost Change').toEqual(before);
+
+      // And this browser is not stuck: its next change is made and taken.
+      await addPasskey(me, second);
+      await expect(list(me.page)).toHaveCount(2);
+      expect(await heads()).not.toEqual(before);
+    });
+
+  test('a page closed before it hears that its change was taken: the next one is not stuck', async ({ seat }) => {
+    test.setTimeout(400_000);
     const me = await seat();
     await turnOn(me);
     const [first] = await me.device.passkeys();
     if (first === undefined) throw new Error('no passkey');
-    const list = (p: Page) => p.getByRole('list', { name: 'Passkeys', exact: true }).getByRole('listitem');
-    const second = await addPasskey(me, first);
-    await expect(list(me.page)).toHaveCount(2);
+    const names = ['a', 'b', 'c'] as const;
+    const before = await head('a');
 
-    const other = await seat();
-    await other.device.add([second]);
-    await unlock(other);
-
-    // Here a third is made, and the touch that would add it is awaited.
-    await openSettings(me.page);
-    await me.page.getByRole('button', { name: 'Add passkey', exact: true }).click();
+    // The page goes deaf at the touch: the machines take what it signed, and it never learns of it.
+    const page = await me.context.newPage();
+    await me.device.ready(page);
+    let deaf = false;
+    await page.routeWebSocket(/\/v1\/signaling(\?user=[^&]*)?$/, (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((m) => {
+        if (!deaf) ws.send(m);
+      });
+    });
+    await page.goto(`${D}/`);
+    await allOnline(page);
+    await me.page.close();
+    await openSettings(page);
+    await page.getByRole('button', { name: 'Add passkey', exact: true }).click();
     await me.device.drop();
-    await me.page.getByRole('dialog', { name: 'Add passkey' }).getByRole('button', { name: 'Create passkey' }).click();
-    const made = me.page.getByRole('dialog', { name: 'Passkey made' });
+    await page.getByRole('dialog', { name: 'Add passkey' }).getByRole('button', { name: 'Create passkey' }).click();
+    const made = page.getByRole('dialog', { name: 'Passkey made' });
     await expect(made).toBeVisible({ timeout: 30_000 });
-    await me.device.drop();
-    await me.device.add([second]);
-    const touch = await holdTouch(me.page);
+    await me.device.add([first]);
+    const touch = await holdTouch(page);
     await made.getByRole('button', { name: 'Use passkey' }).click();
     await touch.asked();
-
-    // There the first is removed meanwhile, and every machine has taken that.
-    await openSettings(other.page);
-    await list(other.page)
-      .first()
-      .getByRole('button', { name: /^Remove / })
-      .click();
-    await other.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
-    await other.page.getByRole('alertdialog').getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
-    await expect(list(other.page)).toHaveCount(1, { timeout: 60_000 });
-    const heads = () => Promise.all((['a', 'b', 'c'] as const).map(head));
-    const before = await heads();
-    expect(new Set(before), 'the state of each machine').toHaveProperty('size', 1);
-
+    deaf = true;
     await touch.give();
-    await expect(me.page.getByRole('dialog').getByText(/changed your passkeys first/)).toBeVisible({ timeout: 60_000 });
-    expect(await pending(me.page), 'a Change kept to be sent').toBe(0);
-    await me.page.reload();
-    await openSettings(me.page);
-    await expect(list(me.page)).toHaveCount(1, { timeout: 60_000 });
-    expect(await heads(), 'a machine took the lost Change').toEqual(before);
+    for (const m of names)
+      await expect.poll(() => head(m), { timeout: 60_000, message: `the state of machine ${m}` }).not.toBe(before);
+    expect(await pending(page), 'the page knows already that it was taken').toBe(1);
+    await page.close();
 
-    // And this browser is not stuck: its next change is made and taken.
-    await addPasskey(me, second);
-    await expect(list(me.page)).toHaveCount(2);
-    expect(await heads()).not.toEqual(before);
+    const next = { ...me, page: await me.context.newPage() };
+    await me.device.ready(next.page);
+    await next.page.goto(`${D}/`);
+    await allOnline(next.page);
+    await openSettings(next.page);
+    const list = next.page.getByRole('list', { name: 'Passkeys', exact: true }).getByRole('listitem');
+    await expect(list).toHaveCount(2, { timeout: 60_000 });
+    await expect.poll(() => pending(next.page), { timeout: 60_000, message: 'Changes still to be sent' }).toBe(0);
+    await addPasskey(next, first);
+    await expect(list).toHaveCount(3);
+    for (const m of names) await locks(m, 'on');
   });
 });
 
@@ -762,9 +837,10 @@ test.describe('a machine this browser has no reason to believe', () => {
       .poll(async () => (await machines(first.page)).find((m) => m.machine_id === b)?.online, { timeout: 60_000 })
       .toBe(false);
     await turnOn(first);
+    const t = await createTerminal(first.page, await machineId(first.page, 'a'));
     const second = await seat();
     await first.device.syncTo(second.device);
-    await unlock(second);
+    await unlockAnew(second, t);
     await ask('start b-engine');
     await allOnline(second.page);
 
@@ -775,6 +851,45 @@ test.describe('a machine this browser has no reason to believe', () => {
     await verify(second.page, 'b', { wrong: 'a' });
     await row.getByRole('button', { name: /^Lock( |$)/ }).click();
     await locks('b', 'on');
+  });
+
+  test('Lock is turned off while it is not verified: it is named as not checked, and opens as without Lock', async ({
+    seat,
+  }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    const b = await machineId(me.page, 'b');
+    await ask('stop b-engine');
+    await expect
+      .poll(async () => (await machines(me.page)).find((m) => m.machine_id === b)?.online, { timeout: 60_000 })
+      .toBe(false);
+    await turnOn(me);
+    await ask('start b-engine');
+    await allOnline(me.page);
+    await openSettings(me.page);
+    await expect(lockRow(me.page, 'b')).toContainText('Not verified', { timeout: 60_000 });
+
+    await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
+    await me.page
+      .getByRole('dialog', { name: 'Turn off Lock?' })
+      .getByRole('button', { name: 'Turn off Lock' })
+      .click();
+    for (const m of ['a', 'c'] as const) await locks(m, 'off');
+    const over = me.page.getByRole('dialog');
+    await expect(over.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 60_000 });
+    // a and c have said that it is off. b says so too, under a key that nobody vouches for.
+    await expect(over).not.toContainText(MACHINES.a, { timeout: 60_000 });
+    await expect(over).not.toContainText(MACHINES.c);
+    await expect(over).toContainText(MACHINES.b);
+    await expect(over).toContainText(/not checked/i);
+    await expect(over).not.toContainText('delete its passkeys');
+    await picture(me.page, 'turned-off-one-not-checked');
+    await over.getByRole('button', { name: 'Done' }).click();
+
+    const touches = me.device.signed;
+    const t = await createTerminal(me.page, b);
+    await marked(me.page, t);
+    expect(me.device.signed, 'a touch without Lock').toBe(touches);
   });
 });
 
