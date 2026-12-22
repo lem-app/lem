@@ -1215,12 +1215,7 @@ export class LockKeeper implements Lock {
   // so that what became of it is known before the others hear of it.
   private async send(there: readonly string[]): Promise<void> {
     const hand = async (id: string) => {
-      const lacks = () => this.pending !== null || this.where(id) === 'behind';
-      // The machine checks what it is handed, so one that was heard is asked anew only where that did not do.
-      if (this.answers.get(id) === true) await this.brought(id);
-      else if ((await this.consult(id)) !== null) await this.brought(id);
-      if (this.answers.get(id) === true && lacks() && (await this.consult(id)) !== null)
-        await this.brought(id);
+      if ((await this.consult(id)) !== null) await this.brought(id);
     };
     let n = 0;
     while (n < there.length && this.pending !== null) await hand(there[n++] ?? '').catch(() => {});
@@ -1422,8 +1417,6 @@ export class LockKeeper implements Lock {
       await this.judge(machineId, s);
       await this.refresh();
     });
-    // Believed from now on, so it is given what it lacks: a removal it missed, or the lock's end.
-    this.brought(machineId).catch(() => {});
     return true;
   }
 
