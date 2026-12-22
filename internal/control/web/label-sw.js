@@ -136,7 +136,7 @@ self.addEventListener('message', async (event) => {
         return;
     }
     if (type === 'documents') {
-        noteDocuments(event.source?.id, event.data.documents);
+        noteDocuments(event.source?.id, event.data);
         return;
     }
     if (type === 'alive') {
@@ -523,9 +523,12 @@ function claimed(id) {
     return claim.named;
 }
 
-function noteDocuments(frameId, ids) {
+function noteDocuments(frameId, word) {
+    const ids = word?.documents;
     if (typeof frameId !== 'string' || !Array.isArray(ids)) return;
-    documents.set(frameId, new Set(ids));
+    // An answer from before a page came would take that page's requests from its own tab.
+    if (word.nth < documents.get(frameId)?.nth) return;
+    documents.set(frameId, { nth: word.nth, ids: new Set(ids) });
     for (const id of ids) {
         unclaimed.get(id)?.resolve();
         unclaimed.delete(id);
@@ -533,7 +536,7 @@ function noteDocuments(frameId, ids) {
 }
 
 function ownerOf(id, frames) {
-    const named = id ? frames.filter((c) => documents.get(c.id)?.has(id)) : [];
+    const named = id ? frames.filter((c) => documents.get(c.id)?.ids.has(id)) : [];
     return named.length === 1 ? named[0] : null;
 }
 
@@ -570,7 +573,7 @@ function askState(client) {
         const timer = setTimeout(() => resolve(none), 300);
         ch.port1.onmessage = (e) => {
             clearTimeout(timer);
-            noteDocuments(client.id, e.data?.documents);
+            noteDocuments(client.id, e.data);
             resolve({ connected: !!e.data?.connected });
         };
         try {

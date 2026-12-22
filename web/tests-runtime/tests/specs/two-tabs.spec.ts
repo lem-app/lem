@@ -133,6 +133,7 @@ test('two tabs on one app, both focused: a request outlives the other tab after 
 
 // A slow machine, or a page busy with its own script: past 300 ms the worker stops waiting for the
 // frame's word on its connection.
+type Late = { late: number };
 test('two tabs on one app: a request of a tab whose frame answers the worker late outlives the other', async ({ context }) => {
   const t1 = await openTab(context);
   const t2 = await openTab(context);
@@ -142,12 +143,21 @@ test('two tabs on one app: a request of a tab whose frame answers the worker lat
   await (await resourceFrame(t1, RES.a1)).evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const post = MessagePort.prototype.postMessage as (this: MessagePort, m: unknown) => void;
+    const w = window as unknown as Late;
+    w.late = 0;
     MessagePort.prototype.postMessage = function (this: MessagePort, m: { type?: string }) {
-      setTimeout(() => post.call(this, m), m.type === 'connection_state' ? 1000 : 0);
+      if (m.type !== 'connection_state') return post.call(this, m);
+      w.late++;
+      setTimeout(() => {
+        post.call(this, m);
+        w.late--;
+      }, 1000);
     };
   });
-  // No answer in time has named this document: only the word its preamble had the frame send.
+  // No answer in time has named this document: only the word its preamble had the frame send. The
+  // answer to the question its own navigation raised, from before it was there, comes after that.
   await link(t1);
+  await expect.poll(async () => (await resourceFrame(t1, RES.a1)).evaluate(() => (window as unknown as Late).late)).toBe(0);
   await outlives(await content(t1), t1, t2);
 });
 
