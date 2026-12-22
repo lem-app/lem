@@ -150,6 +150,14 @@ jobs:
           path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried.json
           retention-days: 14
           if-no-files-found: ignore
+      - name: Upload the retried tests' first attempts
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-traces-e2e-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried/
+          retention-days: 14
+          if-no-files-found: ignore
 
       # Named by the lane, not by a matrix include: GitHub applies includes
       # after the exclude, so one would bring the excluded lane back.
