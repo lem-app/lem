@@ -9,7 +9,7 @@
 import { edited, extend, openChain, type Chain, type Edit, type History } from './chain';
 import { LockError, same } from './codec';
 import { decodeSigned, getOptions, lockOf, signedStatement, type Asserted } from './passkey';
-import { MAX_LIFE, verifyPass, type State } from './state';
+import { keepsAll, MAX_LIFE, verifyPass, type State } from './state';
 import {
   challenge,
   decodeFirst,
@@ -17,6 +17,7 @@ import {
   encodeChangeWithPass,
   encodePass,
   type Pass,
+  type Passkey,
 } from './statements';
 
 // navigator.credentials.get({ publicKey }), and what it answers.
@@ -25,16 +26,21 @@ export type Touch = (
 ) => Promise<Asserted & Parameters<typeof lockOf>[0]>;
 
 // A statement signed by one of this lock's passkeys. Any may answer, for only a passkey that was not
-// asked for by name is sure to say which lock it is of. other-passkey: the person chose one of another lock, such as one
-// they turned off, and may try again with another.
+// asked for by name is sure to say which lock it is of. other-passkey: the person chose one of another
+// lock, such as one they turned off, and may try again with another.
+//
+// only: for a chain this browser held before, whose lock needs no proof, when some of its passkeys
+// would not do. One of these that does not say its lock is then believed; one that names another is not.
 export async function sign(
   lockId: Uint8Array,
   rpId: string,
   statement: Uint8Array,
   touch: Touch,
+  only: readonly Passkey[] = [],
 ): Promise<Uint8Array> {
-  const a = await touch(getOptions(rpId, await challenge(statement)));
-  if (!same(lockOf(a), lockId)) throw new LockError('other-passkey');
+  const a = await touch(getOptions(rpId, await challenge(statement), only));
+  const silent = only.length > 0 && !a.response.userHandle;
+  if (!silent && !same(lockOf(a), lockId)) throw new LockError('other-passkey');
   return signedStatement(statement, a);
 }
 
@@ -71,7 +77,7 @@ export async function newPass(c: Chain, who: Holder, from: number, touch: Touch)
 }
 
 // One touch for a Change and, unless it turns Lock off, for this browser's pass under it. What it
-// returns is pending: settle says when it counts.
+// returns is pending: settle says when it counts. The chain is one this browser holds.
 export async function newChange(
   c: Chain,
   e: Edit,
@@ -81,8 +87,19 @@ export async function newChange(
 ): Promise<Uint8Array> {
   checkHolder(c.state, who);
   const next = await edited(c.state, e);
+  // A passkey that the Change removes cannot sign the pass that goes with it, and the person would
+  // learn that only after the touch.
+  const { passkeys } = c.state;
+  const stay = passkeys.filter((p) => !next.locked || keepsAll({ passkeys: [p] }, next.passkeys));
+  if (stay.length === 0) throw new LockError('no-passkey-stays');
   const statement = next.locked ? encodeChangeWithPass(next, passFor(next, who, from)) : encodeChange(next);
-  const signed = await sign(next.lockId, next.rpId, statement, touch);
+  const signed = await sign(
+    next.lockId,
+    next.rpId,
+    statement,
+    touch,
+    stay.length < passkeys.length ? stay : [],
+  );
   await extend(c, [signed]);
   return signed;
 }

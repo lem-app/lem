@@ -102,7 +102,7 @@ function roomFor(s: Trust, next: Trust): boolean {
 }
 
 // Whether each passkey is still in the next set, with the key it had. Labels may differ.
-export const keepsAll = (s: Trust, next: readonly Passkey[]): boolean =>
+export const keepsAll = (s: Pick<Trust, 'passkeys'>, next: readonly Passkey[]): boolean =>
   s.passkeys.every((p) => next.some((q) => sameKey(p, q)));
 
 const sameKey = (p: Passkey, q: Passkey) =>

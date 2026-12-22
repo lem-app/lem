@@ -69,9 +69,9 @@ export interface Edit {
   origins?: Trust['origins'];
   // Turns Lock off.
   off?: boolean;
-  // Ends every pass there is, as an edit that removes a passkey does anyway. The epoch is made here and is nobody's to choose: two browsers that
-  // sign out the others from one state must not make the same one, for the control plane can drop one
-  // of the two and keep the pass that came with it.
+  // Ends every pass there is, as an edit that removes a passkey does anyway. The epoch is made here
+  // and is nobody's to choose: two browsers that sign out the others from one state must not make the
+  // same one, for the control plane can drop one of the two and keep the pass that came with it.
   signOut?: boolean;
 }
 

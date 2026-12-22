@@ -149,8 +149,16 @@ like any other of that epoch, until the next new one.
 A Change that takes a passkey out of the set, or gives its credential ID another key, is refused
 unless it takes a new epoch. So nothing that was given out under the lock and epoch outlasts the
 removal, and nothing comes back when the same passkey is added again. The browser's library makes the
-new epoch for such a Change by itself. Every browser then needs a touch. Labels and order may change
-in the same epoch.
+new epoch for such a Change by itself. Labels and order may change in the same epoch.
+
+A new epoch, and so each removal, ends every pass but the one signed with it, and all that stands
+under a pass: every endorsement, every delegation and every live session. Every other browser needs
+a touch, and each tab a new delegation.
+
+A machine checks that an epoch differs from the one before. It does not check that it was never used.
+A Change back to an earlier epoch makes the passes of that epoch good again. This is no attack:
+whoever can sign that Change can sign anything. An origin that is taken out and put back within one
+epoch brings back the passes that were made there.
 
 Two Changes made for the same state are two branches, and a machine on one takes nothing from the
 other.
@@ -263,6 +271,16 @@ The library stores nothing and shows nothing. The browser also:
   Change again and never signs a new one. `settle` says which it is. This is no protection against a
   break-in. It is there so that one lost message does not leave an honest browser alone on a branch,
   which it could not leave, as it never replaces its chain.
+- takes a Change for lost when `settle` says `lost`, and tells the person. It tells them too while a
+  Change stays pending, and names the machines where a removal has not happened yet.
+- on `send`, first gives a machine that is behind its chain the Changes the machine lacks, and then
+  the pending one.
+- brings its chain up to the machine's signed report before it asks for a pass because a machine
+  required one. A pass for the old epoch would be refused, and the touch wasted.
+- asks for a removal with a passkey that stays. `newChange` names those that do, and refuses with
+  `no-passkey-stays`, before the touch, when there is none. A passkey asked for by name that does not
+  hand back its lock ID is believed there, as the browser holds the chain already. One that hands
+  back another is refused.
 - dates a pass a few minutes back, so that a machine does not refuse it when the browser's clock is
   fast.
 - treats a chain that is missing or withheld, where it knew one, as an error, and never as no Lock.

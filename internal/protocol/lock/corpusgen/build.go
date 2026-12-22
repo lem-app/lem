@@ -203,7 +203,8 @@ func changeWithPass(t trust, p passFields) []byte {
 	return cat(tag("lem-lock-change-with-pass-v1"), lp(t.change()), lp(p.encode()))
 }
 
-// The first state, which is always at sequence 1, epoch 1 and locked, and the pass signed with it.
+// The first state, always at sequence 1 and locked, with the lock ID for its epoch, and the pass signed
+// with it.
 func (t trust) first(p passFields) []byte {
 	return cat(tag("lem-lock-first-v1"), unb64(t.LockID), lp([]byte(t.AccountID)), t.set(), lp(p.encode()))
 }
@@ -303,6 +304,13 @@ var (
 // An epoch some browser chose.
 func epoch(label string) string { return b64(stream("epoch "+label, 32)) }
 
+// The same but for the last bit.
+func almost(epoch string) string {
+	b := unb64(epoch)
+	b[31] ^= 1
+	return b64(b)
+}
+
 func rawSign(k *ecdsa.PrivateKey, msg []byte) ecdsaSig {
 	return parseDER(must(k.Sign(nil, hash(msg), crypto.SHA256))).half(false)
 }
@@ -369,6 +377,7 @@ func statements(c *corpus, pass passFields, base trust) {
 	p("pass-key-compressed", "browser-key", false, func(f *passFields) { f.BrowserKey = b64(cat([]byte{2 + key[64]&1}, key[1:33])) })
 	p("pass-key-off-curve", "browser-key", true, func(f *passFields) { f.BrowserKey = b64(cat(key[:64], []byte{key[64] ^ 1})) })
 	p("pass-epoch-zero", "epoch", false, func(f *passFields) { f.Epoch = none })
+	p("pass-epoch-zero-but-for-the-last-bit", "", false, func(f *passFields) { f.Epoch = almost(none) })
 	p("pass-issued-too-large", "number", false, func(f *passFields) { f.IssuedAt = maxSafe + 1 })
 	p("pass-not-after-too-large", "number", false, func(f *passFields) { f.NotAfter = maxSafe + 1 })
 
@@ -647,6 +656,7 @@ func passCases(c *corpus, pass passFields, next trust, phone, laptop, windows au
 	fields("last-second", "", func(f *passFields) { f.NotAfter = now + 1 })
 	fields("expired-this-second", "expired", func(f *passFields) { f.NotAfter = now })
 	fields("of-another-epoch", "epoch", func(f *passFields) { f.Epoch = epoch("another") })
+	fields("of-almost-the-epoch", "epoch", func(f *passFields) { f.Epoch = almost(f.Epoch) })
 	fields("of-the-first-epoch", "epoch", func(f *passFields) { f.Epoch = lockID })
 	fields("other-account", "other-account", func(f *passFields) { f.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC" })
 	fields("other-lock", "other-lock", func(f *passFields) { f.LockID = otherLockID })
@@ -726,6 +736,8 @@ func changeCases(c *corpus, pass passFields, base trust, phone, laptop, windows 
 	otherKey := func(f *trust) { f.Passkeys[1].Alg, f.Passkeys[1].Key = -7, laptop.entry().Key }
 	change("other-key-under-the-same-credential-in-the-same-epoch", "epoch", phone, otherKey)
 	change("other-key-under-the-same-credential", "", phone, func(f *trust) { otherKey(f); f.Epoch = epoch("next") })
+	change("other-key-of-the-same-kind-under-the-same-credential-in-the-same-epoch", "epoch", windows, func(f *trust) { f.Passkeys[0].Key = laptop.entry().Key })
+	change("remove-passkey-and-almost-the-same-epoch", "", phone, func(f *trust) { f.Passkeys, f.Epoch = f.Passkeys[:1], almost(f.Epoch) })
 	change("other-credential-for-the-same-key-in-the-same-epoch", "epoch", phone, func(f *trust) { f.Passkeys[1].ID = b64(stream("another id", 32)) })
 	change("remove-passkey-and-add-another-in-the-same-epoch", "epoch", phone, func(f *trust) { f.Passkeys[1] = laptop.entry() })
 	change("remove-passkey-and-lock-off-in-the-same-epoch", "epoch", phone, func(f *trust) { f.Passkeys, f.Locked = f.Passkeys[:1], false })
@@ -766,6 +778,7 @@ func changeCases(c *corpus, pass passFields, base trust, phone, laptop, windows 
 	full("nothing", "chain-full", nil)
 	full("remove-passkey", "", func(f *trust) { f.Epoch, f.Passkeys = epoch("next"), f.Passkeys[1:] })
 	full("remove-passkey-in-the-same-epoch", "epoch", func(f *trust) { f.Passkeys = f.Passkeys[1:] })
+	full("almost-the-same-epoch", "", func(f *trust) { f.Epoch = almost(f.Epoch) })
 	full("raise-epoch", "", func(f *trust) { f.Epoch = epoch("next") })
 	full("lock-off", "", func(f *trust) { f.Locked = false })
 	full("raise-epoch-and-replace-passkey", "chain-full", func(f *trust) { f.Epoch, f.Passkeys = epoch("next"), append(f.Passkeys[1:], es256("another").entry()) })
@@ -1010,6 +1023,8 @@ func fileCases(c *corpus, base trust) {
 	other := base
 	other.Seq, other.Prev = 1, none
 	add("state-first-with-another-epoch", "state", "epoch", other.state(), nil)
+	other.Epoch = almost(other.LockID)
+	add("state-first-with-almost-its-epoch", "state", "epoch", other.state(), nil)
 	add("state-empty-file", "state", "kind", nil, nil)
 	add("state-is-a-change", "state", "kind", base.change(), nil)
 	add("state-truncated", "state", "encoding", s[:len(s)-1], nil)
