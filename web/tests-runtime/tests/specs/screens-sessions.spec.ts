@@ -142,6 +142,21 @@ test('a machine offline and one too old, beside one that lists', async ({ page }
   await shoot(page, 'offline-and-old');
 });
 
+test('machines with no direct path', async ({ page, context }) => {
+  await context.addInitScript(() => {
+    window.RTCPeerConnection = class extends window.RTCPeerConnection {
+      constructor(c?: RTCConfiguration) {
+        super({ ...c, iceTransportPolicy: 'relay' });
+      }
+    };
+  });
+  await hostSessions(RES.termA, ALPHA);
+  await hostSessions(RES.termB, BETA);
+  await world(page);
+  await expect(section(page)).toContainText('Open a terminal on alpha and beta to see their sessions.', { timeout: 90_000 });
+  await shoot(page, 'no-direct-path');
+});
+
 test('every machine offline', async ({ page }) => {
   await world(page, { offline: ['alpha', 'beta'] });
   await expect(section(page)).toContainText('alpha and beta are offline.');
