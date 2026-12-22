@@ -31,7 +31,8 @@ export interface Pass {
   browserKey: Uint8Array;
   issuedAt: number;
   notAfter: number;
-  epoch: number;
+  // The state's when it was signed.
+  epoch: Uint8Array;
 }
 
 // Everything a machine holds about Lock at one moment: a change and a state each say a whole one.
@@ -40,7 +41,8 @@ export interface Trust {
   lockId: Uint8Array;
   accountId: string;
   seq: number;
-  epoch: number;
+  // 32 random bytes, and other ones end every pass made for these. The first state's are the lock ID.
+  epoch: Uint8Array;
   // The head of the state before; zeros for the first of all.
   prev: Uint8Array;
   locked: boolean;
@@ -62,6 +64,11 @@ const isZero = (b: Uint8Array) => b.every((v) => v === 0);
 function lock(id: Uint8Array): Uint8Array {
   if (id.length !== 32 || isZero(id)) throw new LockError('lock-id');
   return id;
+}
+
+function era(epoch: Uint8Array): Uint8Array {
+  if (epoch.length !== 32 || isZero(epoch)) throw new LockError('epoch');
+  return epoch;
 }
 
 function time(n: number): Uint8Array {
@@ -87,7 +94,7 @@ const RSA_ALGORITHM = [
   0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
 ];
 
-// The modulus's size, or 0, or 0 for any bytes that are not the one encoding of an RSA key with an odd
+// The modulus's size, or 0 for any bytes that are not the one encoding of an RSA key with an odd
 // modulus and the exponent 65537, or for one far below 2048 bits. From about 2048 bits every length
 // before the modulus takes two bytes, so all but the modulus follows from how long the whole is.
 function rsaBits(b: Uint8Array): number {
@@ -175,9 +182,9 @@ function encode(tag: string, f: Trust): Uint8Array {
   const id = lock(f.lockId);
   const accountId = account(f.accountId);
   const seq = count(f.seq);
-  const epoch = count(f.epoch);
-  // The epoch starts with the sequence and rises by at most one with it.
-  if (f.seq > MAX_SEQ || f.epoch > f.seq) throw new LockError('number');
+  if (f.seq > MAX_SEQ) throw new LockError('number');
+  const epoch = era(f.epoch);
+  if (f.seq === 1 && !same(epoch, id)) throw new LockError('epoch');
   if (f.prev.length !== 32 || (f.seq === 1) !== isZero(f.prev)) throw new LockError('previous');
   return concat(
     encodeDomain(tag),
@@ -202,7 +209,7 @@ export function encodePass(p: Pass): Uint8Array {
     prefixed(p.browserKey),
     time(p.issuedAt),
     time(p.notAfter),
-    count(p.epoch),
+    era(p.epoch),
   );
 }
 
@@ -228,7 +235,7 @@ export const firstState = ({ lockId, accountId, rpId, origins, passkeys }: Omit<
   lockId,
   accountId,
   seq: 1,
-  epoch: 1,
+  epoch: lockId,
   prev: new Uint8Array(32),
   locked: true,
   rpId,
@@ -276,7 +283,7 @@ export function decodePass(b: Uint8Array): Pass {
     browserKey: r.bytes(),
     issuedAt: r.u64(),
     notAfter: r.u64(),
-    epoch: r.u32(),
+    epoch: r.take(32),
   };
   r.done();
   encodePass(p);
@@ -290,7 +297,7 @@ function decodeTrust(tag: string, b: Uint8Array): Trust {
     lockId: r.take(32),
     accountId: r.text(),
     seq: r.u32(),
-    epoch: r.u32(),
+    epoch: r.take(32),
     prev: r.take(32),
     locked: r.flag(),
     ...readSet(r),
@@ -321,8 +328,6 @@ export function decodeChangeWithPass(b: Uint8Array): { change: Trust; pass: Pass
   r.done();
   return { change: decodeChange(change), pass: decodePass(pass) };
 }
-
-export const isPass = (b: Uint8Array): boolean => new Reader(b).isTag(encodeDomain('lem-lock-pass-v1'));
 
 export const isChangeWithPass = (b: Uint8Array): boolean =>
   new Reader(b).isTag(encodeDomain('lem-lock-change-with-pass-v1'));
