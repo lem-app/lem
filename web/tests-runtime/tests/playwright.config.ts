@@ -17,7 +17,7 @@ const chromiumArgs = [
 // every spec on them.
 const otherEngines = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|baseline|focus-guard|app-first-keys|app-cold-address|two-tabs|viewer-svg)\.spec\.ts$/;
 const webkitSpecs =
-  process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|baseline|dictation|touch-paste|touch-keys|keybar|layout|first-load|focus-guard|app-first-keys|app-cold-address|app-burst|two-tabs|viewer-svg)\.spec\.ts$/;
+  process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|agent-decide|baseline|dictation|touch-paste|touch-keys|keybar|layout|first-load|focus-guard|app-first-keys|app-cold-address|app-burst|two-tabs|viewer-svg)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: './specs',
