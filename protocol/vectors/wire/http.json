@@ -1047,6 +1047,12 @@
       "ok": true
     },
     {
+      "id": "auth.logout_others.request-ok",
+      "name": "auth.logout_others.request",
+      "json": "",
+      "ok": true
+    },
+    {
       "id": "session.list.response-ok",
       "name": "session.list.response",
       "json": "{\"provider\":\"Google\",\"sessions\":[{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"signed_in_at\":1795800010000,\"network\":\"203.0.113.0/24\",\"agent\":\"Firefox on Linux\",\"current\":true},{\"session_id\":\"sd_AAAAAAAAAAAAAAAAAAAA\",\"signed_in_at\":1795796410000,\"current\":false}]}",
@@ -2576,6 +2582,13 @@
       "json": "{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\"}",
       "ok": false,
       "note": "sign out everywhere names no session; the body is empty"
+    },
+    {
+      "id": "logout-others-with-body",
+      "name": "auth.logout_others.request",
+      "json": "{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\"}",
+      "ok": false,
+      "note": "it spares the session that asks and no other; the body is empty"
     },
     {
       "id": "sessions-with-sid",

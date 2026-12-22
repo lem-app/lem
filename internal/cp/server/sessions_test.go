@@ -149,6 +149,59 @@ func TestLogoutAllChecks(t *testing.T) {
 	}
 }
 
+func TestLogoutOthersChecks(t *testing.T) {
+	h := cptest.New(t)
+	a1, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	a2, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	a3, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+	bob, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
+	const path = "/auth/logout-others"
+	for name, hdr := range map[string]http.Header{
+		"no Origin":    {},
+		"app origin":   {"Origin": {cptest.AppOrigin}},
+		"cross-site":   {"Origin": {cptest.Origin}, "Sec-Fetch-Site": {"cross-site"}},
+		"foreign site": {"Origin": {"https://evil.test"}},
+	} {
+		if r := a1.DoHeader(http.MethodPost, path, nil, hdr); r.Status != http.StatusForbidden {
+			t.Fatalf("%s: %d %s", name, r.Status, r.Body)
+		}
+	}
+	// Whom it spares is never the caller's to name.
+	if r := a1.Do(http.MethodPost, path, map[string]string{"session_id": meOf(t, a2).SessionID}); r.Status != http.StatusBadRequest {
+		t.Fatalf("a body: %d %s", r.Status, r.Body)
+	}
+	if r := h.NewBrowser().Do(http.MethodPost, path, nil); r.Error() != "unauthenticated" {
+		t.Fatalf("signed out: %d %s", r.Status, r.Body)
+	}
+	if st, _, _ := a2.Me(); st != http.StatusOK {
+		t.Fatal("a refused logout-others revoked a session")
+	}
+	r := a1.Do(http.MethodPost, path, nil)
+	if r.Status != http.StatusNoContent || r.Header.Get("Set-Cookie") != "" {
+		t.Fatalf("logout-others: %d %q", r.Status, r.Header.Get("Set-Cookie"))
+	}
+	for name, b := range map[string]*cptest.Browser{"her second": a2, "her third": a3} {
+		if st, _, _ := b.Me(); st != http.StatusUnauthorized {
+			t.Errorf("%s session survived logout-others: %d", name, st)
+		}
+	}
+	for name, b := range map[string]*cptest.Browser{"the one that asked": a1, "Bob's": bob} {
+		if st, _, _ := b.Me(); st != http.StatusOK {
+			t.Errorf("logout-others ended %s: %d", name, st)
+		}
+	}
+	evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.SessionRevoked)
+	if len(evs) != 2 || evs[0].Reason != "sign_out_others" {
+		t.Fatalf("audit %+v", evs)
+	}
+	if r := a2.Do(http.MethodPost, path, nil); r.Error() != "unauthenticated" {
+		t.Fatalf("from an ended session: %d %s", r.Status, r.Body)
+	}
+	if st, _, _ := a1.Me(); st != http.StatusOK {
+		t.Fatal("an ended session ended the one that ended it")
+	}
+}
+
 func TestMachineNotices(t *testing.T) {
 	h := cptest.New(t)
 	approver, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)

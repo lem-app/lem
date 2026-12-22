@@ -160,6 +160,34 @@ func TestTabEndsWithParent(t *testing.T) {
 	if st, _ := w.db.TabByID(ctx, "tab_d"); st.EndReason != store.TabSignedOut {
 		t.Fatalf("revoke user: %+v", st)
 	}
+	for _, sid := range []string{"sid_mine", "sid_other"} {
+		w.session(t, sid)
+		if _, _, _, err := w.open(t, "tab_"+sid, sid, sid+".h", "k"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ended, err := w.db.RevokeOtherSessions(ctx, w.user, "sid_mine", w.now, audit.Event{Type: audit.SessionRevoked})
+	if err != nil || len(ended) != 1 || ended[0].SID != "sid_other" {
+		t.Fatalf("others: %+v %v", ended, err)
+	}
+	if st, _ := w.db.TabByID(ctx, "tab_sid_other"); st.EndReason != store.TabSignedOut {
+		t.Fatalf("another session's tab: %+v", st)
+	}
+	if st, _ := w.db.TabByID(ctx, "tab_sid_mine"); st.EndReason != "" {
+		t.Fatalf("a tab of the session that asked ended: %+v", st)
+	}
+	// The ended session's own request was already past the cookie check, or is over, or is nobody's.
+	for _, keep := range []string{"sid_other", "sid_none", ""} {
+		if ended, err := w.db.RevokeOtherSessions(ctx, w.user, keep, w.now, audit.Event{Type: audit.SessionRevoked}); !errors.Is(err, store.ErrNotFound) || len(ended) != 0 {
+			t.Fatalf("asked by %q: %+v %v", keep, ended, err)
+		}
+	}
+	if ended, err := w.db.RevokeOtherSessions(ctx, "u_nobody", "sid_mine", w.now, audit.Event{Type: audit.SessionRevoked}); !errors.Is(err, store.ErrNotFound) || len(ended) != 0 {
+		t.Fatalf("another user's session: %+v %v", ended, err)
+	}
+	if ended, err := w.db.RevokeOtherSessions(ctx, w.user, "sid_mine", w.now, audit.Event{Type: audit.SessionRevoked}); err != nil || len(ended) != 0 {
+		t.Fatalf("the session that asked did not outlive the refusals: %+v %v", ended, err)
+	}
 	w.session(t, "sid_e")
 	if _, _, _, err := w.open(t, "tab_e", "sid_e", "te.h", "k"); err != nil {
 		t.Fatal(err)

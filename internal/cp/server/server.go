@@ -309,6 +309,11 @@ func (c *Core) routes() {
 			c.Auth.LogoutAll(w, r, p)
 		}
 	})
+	c.HandleCookie("POST /auth/logout-others", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if httpx.EmptyBody(w, r, "auth.logout_others.request") {
+			c.Auth.LogoutOthers(w, r, p)
+		}
+	})
 	c.HandleCookie("GET /v1/sessions", c.Auth.Sessions)
 	c.HandleCookie("POST /v1/identities/{provider}/disconnect", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		if httpx.EmptyBody(w, r, "identity.disconnect.request") {
