@@ -6,6 +6,7 @@ import type { TerminalItem } from '@/api/types';
 import { useLock } from '@/app-context';
 import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
+import { Reminder } from '@/components/lock/Reminder';
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { AddFirstMachine, MachinesSection } from '@/components/MachineList';
 import { Button } from '@/components/ui/button';
@@ -55,6 +56,7 @@ export function HomePage() {
   return (
     <div className="flex flex-col gap-8">
       {lock.state === 'locked' && <UnlockCard className="self-center" />}
+      <Reminder />
       <PageHeader title="Your environment" description="Open your apps or pick up where you left off." />
       {none ? (
         <AddFirstMachine />

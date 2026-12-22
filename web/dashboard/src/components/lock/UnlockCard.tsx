@@ -11,7 +11,9 @@ import { useArming } from '@/lib/arming';
 import { plain } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { passkeys } from '@/lock/keeper';
-import { failure, useAttempt } from './attempt';
+import { AllLost } from './AllLost';
+import { failure, useAttempt, type Ended } from './attempt';
+import { PhoneHelp } from './PhoneHelp';
 
 function Frame({
   title,
@@ -67,14 +69,17 @@ export interface UnlockCardProps {
   // Only a press and a touch on this card call it, even if the card is gone by then. A pass that came
   // another way shows in the view alone.
   onUnlocked?: () => void;
+  // A press elsewhere that failed, where the card takes over from it.
+  last?: Ended;
   // Inside something that has a border of its own.
   bare?: boolean;
   className?: string;
 }
 
-export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: UnlockCardProps) {
+export function UnlockCard({ opens, machineId, onUnlocked, last, bare, className }: UnlockCardProps) {
   const { lock } = useLem();
-  const { busy, failed, run } = useAttempt();
+  const { busy, failed, outcome, run } = useAttempt(last);
+  const [lost, setLost] = useState(false);
   const shown = [machineId, opens?.name, opens?.machine].map((s) => plain(s ?? '')).join('\n');
   const { armed, guard, say } = useArming(shown);
   const unlock = () => {
@@ -82,6 +87,7 @@ export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: Un
       if (out === 'done') onUnlocked?.();
     });
   };
+  if (lost) return <AllLost onBack={() => setLost(false)} bare={bare} className={className} />;
   return (
     <Frame title="Unlock this browser" bare={bare} className={className} testid="unlock-card">
       <div className="flex flex-col gap-2 text-sm text-muted-foreground">
@@ -99,6 +105,7 @@ export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: Un
         {opens?.note}
       </div>
       <Failed text={failed} />
+      {outcome === 'declined' && <PhoneHelp />}
       <Button
         size="lg"
         className="w-full"
@@ -114,6 +121,11 @@ export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: Un
           </span>,
         )}
       </Button>
+      {failed !== null && (
+        <Button variant="link" size="sm" onClick={() => setLost(true)}>
+          I lost my passkeys
+        </Button>
+      )}
     </Frame>
   );
 }
