@@ -221,9 +221,11 @@ func (s State) ApplyRun(run []Signed, head [32]byte) (State, error) {
 // again after a Change and once NotAfter has come. With Lock off it admits nobody, so a caller that
 // forgot to ask Locked is refused, not let in.
 //
-// A pass signed together with a Change stands alone: it is good on any state of its lock and epoch
-// whose set holds its passkey, whether that Change was taken there or not. Its 30 days run from the
-// date its signer wrote.
+// A pass signed together with a Change is good here on any state of its lock and epoch whose set
+// holds its passkey, for a State does not know its chain. A machine refuses such a pass unless the
+// Change is in its own chain, and every caller must apply that rule, to the pass inside a delegation
+// or an endorsement too. Without it a Change that was dropped admits its browser once another Change
+// raises the epoch to the one it names. The 30 days run from the date its signer wrote.
 func (s State) VerifyPass(signed Signed, now time.Time) (Pass, error) {
 	p, err := s.passOf(signed)
 	if err != nil {

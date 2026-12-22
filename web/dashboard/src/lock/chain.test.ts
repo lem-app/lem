@@ -5,10 +5,10 @@
 
 import { readFileSync } from 'node:fs';
 import { decodeBase64Url as bytes, encodeBase64Url as b64 } from '@lem/runtime/lem-protocol.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { compare, extend, newLock, openChain, type Chain } from './chain';
 import { concat, LockError } from './codec';
-import { apply, decodeState, verifyPass, type State } from './state';
+import { apply, decodeState, genesisMessage, lockIdOf, verifyPass, type State } from './state';
 import {
   decodeChange,
   decodeChangeWithPass,
@@ -142,14 +142,7 @@ describe('a lock as a machine sees it (protocol/lock-corpus-v1.json)', () => {
   });
 
   it.each(corpus.runs.map((c) => [c.id, c] as const))('%s', async (_, c) => {
-    const state = await stateOf(c.state);
-    const from: Chain = {
-      first: new Uint8Array(),
-      genesis: new Uint8Array(),
-      changes: [],
-      state,
-      heads: [await head(state)],
-    };
+    const from = await heldAs(c.state);
     let end: Chain | undefined;
     const why = await refusal(async () => (end = await extend(from, c.changes.map(bytes))));
     // A browser is given no head to reach: it works out its own, and compares.
@@ -218,8 +211,8 @@ describe('histories', () => {
     expect(a.lockId).not.toEqual(b.lockId);
     const first = bytes('Zmlyc3Q');
     const made = await a.genesis(first);
+    expect(await refusal(() => a.genesis(first))).toBe('genesis');
     expect(made.length).toBe(129);
-    const { genesisMessage, lockIdOf } = await import('./state');
     expect(await lockIdOf(made.subarray(0, 65))).toEqual(a.lockId);
     expect(await verifyBrowser(made.subarray(0, 65), await genesisMessage(first), made.subarray(65))).toBe(
       true,
@@ -227,6 +220,44 @@ describe('histories', () => {
     expect(await verifyBrowser(made.subarray(0, 65), await genesisMessage(a.lockId), made.subarray(65))).toBe(
       false,
     );
+  });
+
+  it('makes that key so that nothing can take it out', async () => {
+    const made = vi.spyOn(crypto.subtle, 'generateKey');
+    await newLock();
+    const pair = (await made.mock.results[0]?.value) as CryptoKeyPair;
+    made.mockRestore();
+    expect(pair.privateKey.extractable).toBe(false);
+  });
+
+  it('keeps what it verified when the caller uses its buffers again', async () => {
+    const h = history(later);
+    const chain = await openChain(lockId, h);
+    const was = [b64(encodeState(chain.state)), chain.first, chain.genesis, ...chain.changes].map(String);
+    for (const b of [h.first, h.genesis, ...h.changes]) b.fill(0);
+    expect([b64(encodeState(chain.state)), chain.first, chain.genesis, ...chain.changes].map(String)).toEqual(
+      was,
+    );
+    const stored = bytes(corpus.states.base ?? '');
+    const s = await decodeState(stored);
+    stored.fill(0);
+    expect(b64(encodeState(s))).toBe(corpus.states.base);
+  });
+
+  it('takes a clock that is no number for one that refuses', async () => {
+    const c = named(corpus.vouches, 'endorsement-valid');
+    const s = await stateOf(c.state);
+    expect(await refusal(() => verifyPass(s, bytes(c.pass), NaN))).toBe('issued-ahead');
+    expect(await refusal(() => verifyPass(s, bytes(c.pass), Infinity))).toBe('expired');
+  });
+
+  it('takes no signature of another length, whatever WebCrypto says', async () => {
+    const verify = vi.spyOn(crypto.subtle, 'verify').mockResolvedValue(true);
+    const key = bytes(named(corpus.vouches, 'tab-valid').fields.tab_key ?? '');
+    const said = [];
+    for (const n of [63, 64, 65]) said.push(await verifyBrowser(key, new Uint8Array(1), new Uint8Array(n)));
+    verify.mockRestore();
+    expect(said).toEqual([false, true, false]);
   });
 });
 
@@ -248,6 +279,17 @@ const connection = (c: VouchCase) => ({
   browserFingerprint: bytes(c.fields.browser_fingerprint ?? ''),
 });
 
+const heldAs = async (name: string): Promise<Chain> => {
+  const s = await stateOf(name);
+  return {
+    first: new Uint8Array(),
+    genesis: new Uint8Array(),
+    changes: [],
+    state: s,
+    heads: [await head(s)],
+  };
+};
+
 describe('vouching', () => {
   const endorsements = corpus.vouches.filter((c) => c.do === 'endorsement');
   const tabs = corpus.vouches.filter((c) => c.do === 'tab');
@@ -255,7 +297,7 @@ describe('vouching', () => {
   const tab = named(tabs, 'tab-valid');
 
   it.each(endorsements.map((c) => [c.id, c] as const))('%s', async (_, c) => {
-    const s = await stateOf(c.state);
+    const s = await heldAs(c.state);
     const [m, pass] = [delegation(c), bytes(c.pass)];
     if (c.want !== 'binding') expect(b64(await endorsementMessage(m, pass))).toBe(c.vouch);
     expect(await refusal(() => verifyEndorsement(s, bytes(c.blob), m, c.now))).toBe(c.want);
@@ -272,7 +314,7 @@ describe('vouching', () => {
   });
 
   it('refuses an endorsement for another account, one too long, and a tab key of another form', async () => {
-    const s = await stateOf('base');
+    const s = await heldAs('base');
     const m = delegation(good);
     const other = { ...m, accountId: 'u_other' };
     expect(await refusal(() => verifyEndorsement(s, bytes(good.blob), other, good.now))).toBe('not-endorsed');
@@ -300,7 +342,7 @@ describe('vouching', () => {
   });
 
   it('knows a machine by its pin, or by an endorsement of a newer key', async () => {
-    const s = await stateOf('base');
+    const s = await heldAs('base');
     const m = delegation(good);
     const blob = bytes(good.blob);
     const check = (pin: { machineKey: Uint8Array; keyVersion: number } | null, e: Uint8Array | null) =>
