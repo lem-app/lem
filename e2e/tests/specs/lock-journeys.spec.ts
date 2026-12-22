@@ -65,8 +65,8 @@ const test = base.extend<{ seat: (who?: Person) => Promise<Seat>; clean: void }>
 const locks = (m: MachineName, want: Awaited<ReturnType<typeof lockOf>>) =>
   expect.poll(() => lockOf(m), { timeout: 60_000, message: `the lock of machine ${m}` }).toBe(want);
 
-/** Machine m's row in Lock's section of Settings. */
-const lockRow = (page: Page, m: MachineName): Locator => lockSection(page).getByRole('listitem').filter({ hasText: MACHINES[m] });
+/** Machine m's row in Settings, with where its lock stands. */
+const lockRow = (page: Page, m: MachineName): Locator => page.getByRole('list', { name: 'Machines and Lock' }).getByRole('listitem').filter({ hasText: MACHINES[m] });
 
 const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'Lock', exact: true });
 
@@ -373,19 +373,27 @@ test.describe('the passkeys', () => {
     await turnOn(me);
     const [first] = await me.device.passkeys();
     if (first === undefined) throw new Error('no passkey');
-    // The second is made on a security key, say: the device that holds the first makes no other.
     const lost = await seat();
     await me.device.syncTo(lost.device);
     await unlock(lost);
     const t = await createTerminal(lost.page, await machineId(lost.page, 'a'));
 
-    const list = lockSection(me.page).getByRole('list', { name: 'Passkeys' });
+    const list = me.page.getByRole('list', { name: 'Passkeys', exact: true });
     await openSettings(me.page);
-    await lockSection(me.page).getByRole('button', { name: 'Add passkey' }).click();
-    await expect(list.getByRole('listitem')).toHaveCount(2, { timeout: 60_000 });
-    await list.getByRole('listitem').first().getByRole('button', { name: 'Remove' }).click();
+    await me.page.getByRole('button', { name: 'Add passkey', exact: true }).click();
+    // A device that holds one of the lock's passkeys makes no other, and only one of them can add the
+    // second: the first is away while the second is made, and back for the touch after.
+    await me.device.drop(first.credentialId);
+    await me.page.getByRole('dialog', { name: 'Add passkey' }).getByRole('button', { name: 'Create passkey' }).click();
+    const made = me.page.getByRole('dialog', { name: 'Passkey made' });
+    await expect(made).toBeVisible({ timeout: 30_000 });
+    await me.device.add([first]);
+    await made.getByRole('button', { name: 'Use passkey' }).click();
+    await me.page.getByRole('dialog', { name: 'Passkey added' }).getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
+    await expect(list.getByRole('listitem')).toHaveCount(2);
+    await list.getByRole('listitem').first().getByRole('button', { name: /^Remove / }).click();
     await me.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
-    await expect(list.getByRole('listitem')).toHaveCount(1, { timeout: 60_000 });
+    await me.page.getByRole('alertdialog', { name: 'Passkey removed' }).getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
 
     await expect(tab(lost.page, t), "the lost device's session outlived its passkey").not.toHaveAttribute('data-status', 'open', { timeout: 30_000 });
     const a = door('a');
@@ -423,16 +431,16 @@ test.describe('a machine this browser has no reason to believe', () => {
     const codeOf = async (m: MachineName) => /^ {2}machine key: +(\S+)$/m.exec((await lockStatus(m)).text)?.[1] ?? '';
     const code = await codeOf('b');
     expect(code).not.toBe('');
-    await row.getByRole('button', { name: 'Verify' }).click();
+    await row.getByRole('button', { name: /^Verify / }).click();
     const dialog = second.page.getByRole('dialog', { name: /^Verify/ });
     await expect(dialog).toContainText('lem lock status');
     expect(await dialog.innerText(), 'the page shows the code it expects').not.toContain(code);
     // Another machine's code is not this one's.
-    await dialog.getByRole('textbox').fill(await codeOf('a'));
+    await dialog.getByLabel('Code', { exact: true }).fill(await codeOf('a'));
     await dialog.getByRole('button', { name: 'Verify' }).click();
     await expect(dialog).toBeVisible();
     await expect(row).toContainText('Not verified');
-    await dialog.getByRole('textbox').fill(code);
+    await dialog.getByLabel('Code', { exact: true }).fill(code);
     await dialog.getByRole('button', { name: 'Verify' }).click();
     await expect(dialog).toBeHidden({ timeout: 30_000 });
     await row.getByRole('button', { name: /^Lock( |$)/ }).click();
