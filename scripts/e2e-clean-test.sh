@@ -47,7 +47,7 @@ pass() { echo "clean-test: $1: ok"; }
 fail() { echo "clean-test: $1: FAILED" >&2; rc=1; }
 clean() { E2E_CLEAN_NOOP=1 scripts/e2e-clean.sh "$@" </dev/null 2>&1; }
 
-real_docker="$(command -v docker)"
+real_docker="$(type -P docker)"
 shim="$(mktemp -d)"
 cat >"$shim/docker" <<EOF
 #!/usr/bin/env bash
