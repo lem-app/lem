@@ -16,6 +16,7 @@ import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { NoticesStore } from '@/lib/notices';
 import { SharingContext, type SharingStore } from '@/lib/share-store';
 import { ProgramCopy } from '@/runtime/program-copy';
+import { SessionsContext, type SessionsSource } from '@/runtime/sessions';
 import { PaneHeader, type PaneActions } from '@/components/workspace/PaneHeader';
 import type { BesideAction } from '@/components/workspace/Panes';
 import type { Tab } from '@/runtime/workspace';
@@ -66,12 +67,14 @@ export function renderSignedIn(
     sharing,
     presence,
     toasts,
+    sessions,
   }: {
     api: Partial<Api>;
     lem?: Partial<Lem>;
     sharing?: SharingStore;
     presence?: PresenceStore;
     toasts?: ToastStore;
+    sessions?: SessionsSource;
   },
 ) {
   const workspace = fakeWorkspace();
@@ -94,10 +97,12 @@ export function renderSignedIn(
         <SharingContext.Provider value={sharing ?? null}>
           <PresenceContext.Provider value={presence ?? null}>
             <ToastContext.Provider value={toasts ?? null}>
-              <DialogsProvider>
-                {ui}
-                {toasts !== undefined && <Toasts />}
-              </DialogsProvider>
+              <SessionsContext.Provider value={sessions ?? null}>
+                <DialogsProvider>
+                  {ui}
+                  {toasts !== undefined && <Toasts />}
+                </DialogsProvider>
+              </SessionsContext.Provider>
             </ToastContext.Provider>
           </PresenceContext.Provider>
         </SharingContext.Provider>
