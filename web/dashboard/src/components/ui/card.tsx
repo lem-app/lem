@@ -3,7 +3,7 @@
 
 import { cva, type VariantProps } from 'class-variance-authority';
 import { CheckCircleIcon, InfoIcon, WarningCircleIcon, WarningIcon, type Icon } from '@phosphor-icons/react';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 export function Card({ className, ...props }: ComponentProps<'section'>) {
@@ -128,6 +128,16 @@ export function Alert({
     >
       {Icon !== null && <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
       <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+/** An alert's sentence with its buttons: beside it, or under it where that would leave it a narrow column. */
+export function AlertRow({ actions, children }: { actions: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <p className="min-w-0 grow basis-64">{children}</p>
+      <div className="ml-auto flex shrink-0 gap-1.5">{actions}</div>
     </div>
   );
 }
