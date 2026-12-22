@@ -44,8 +44,6 @@ LOGS="$(mktemp -d)"
 shown=0
 finish() {
   local i left=()
-  # A second signal must not end this half way, with containers left running.
-  trap '' INT TERM HUP
   for ((i = shown + 1; i <= PARTS; i++)); do left+=("$NAME-$i"); done
   # Its end is bounded, since no signal ends it: one that does not answer is
   # killed, as it inherits their being ignored. `timeout` starts the program and
@@ -57,9 +55,9 @@ finish() {
   rm -rf "$LOGS"
 }
 trap finish EXIT
-# Without this, the same signal twice at once ends bash before its EXIT trap: a
-# signal to the group and `timeout`'s own do that.
-trap 'exit 143' INT TERM HUP
+# The first signal has the others ignored before anything else, since they come
+# in twos: one more, while this leaves, would end it with containers running.
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 pids=() rc=0 began=$SECONDS
 for ((i = 1; i <= PARTS; i++)); do
   run "$NAME-$i" --part "$i/$PARTS" >"$LOGS/$i" 2>&1 &

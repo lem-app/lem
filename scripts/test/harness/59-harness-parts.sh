@@ -128,25 +128,39 @@ hp_named() { # the script with a section's name: that run's own end
 check "harness parts: a run of one section is one container, and ends as it does" eval 'hp_named x && [ "$(wc -l <"$HP/runs")" = 1 ] && ! hp_named 12-'
 hp_until() { local i; for ((i = 0; i < 1000; i++)); do "$@" && return; /bin/sleep 0.02; done; return 1; }
 hp_up() { [ "$(grep -c -- '--part [1-4]/4$' "$HP/runs")" = 4 ]; }
-hp_stopped() { # signal, let: stopped half way by one signal, and by another in its clean-up; let: which then goes on
-  local p rc=0
+hp_cleaning() { grep -q '^REMOVAL: rm -f ' "$FAKE/calls"; }
+hp_struck() { local i; for ((i = 0; i < 20; i++)); do kill "-$1" "$2" 2>/dev/null; done; hp_cleaning; }
+hp_stopped() { # signal, how: one and another in the clean-up; many: one after another until it cleans up; never: no removal answers
+  local p w rc=0
   fake_reset; echo 'Driver: docker' >"$FAKE/driver"; : >"$HP/runs"; : >"$HP/hold"
-  env -u LEM_BUILDER GITHUB_ACTIONS=true HP_SLEEP=30 HP_LIMIT="$([ -n "$2" ] || echo 1)" PATH="$HP/bin:$PATH" \
-    /usr/bin/timeout -s KILL 25 bash scripts/harness-test.sh >/dev/null 2>&1 &
-  # `timeout` passes a signal on twice: to the script, and to its group.
+  env -u LEM_BUILDER GITHUB_ACTIONS=true HP_SLEEP=30 HP_LIMIT="$([ "$2" != never ] || echo 1)" PATH="$HP/bin:$PATH" \
+    bash scripts/harness-test.sh >/dev/null 2>&1 &
   p=$!
-  hp_until hp_up || { kill -KILL "$p"; rm -f "$HP/hold"; return 1; }
-  kill "-$1" "$p"
-  hp_until grep -q '^REMOVAL: rm -f ' "$FAKE/calls" && kill "-$1" "$p"
-  [ -z "$2" ] || { /bin/sleep 0.2; rm -f "$HP/hold"; }
+  (/bin/sleep 25; kill -KILL "$p") 2>/dev/null &
+  w=$!
+  if hp_until hp_up; then
+    if [ "$2" = many ]; then
+      hp_until hp_struck "$1" "$p"
+    else
+      kill "-$1" "$p"
+      hp_until hp_cleaning
+      kill "-$1" "$p"
+    fi
+  fi
+  # Time for the signal to end what does not ignore it.
+  [ "$2" = never ] || { /bin/sleep 0.2; rm -f "$HP/hold"; }
   wait "$p" || rc=$?
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
   rm -f "$HP/hold"
   [ "$rc" = 143 ] && [ "$(sed -n 's/^limit //p' "$HP/runs")" = "-s KILL 30" ] &&
-    [ "$(sed -n 's/^REMOVAL: rm -f //p' "$FAKE/calls" | tr ' ' '\n' | grep -oE '^lem-harness-test-.*-[1-4]$' | sort -u | wc -l)" = 4 ]
+    [ "$(sed -n 's/^REMOVAL: rm -f //p' "$FAKE/calls" | tr ' ' '\n' | grep -oE '^lem-harness-test-.*-[1-4]$' | sort -u | wc -l)" = 4 ] &&
+    { [ "$2" = never ] || [ "$(grep -c '^removed ' "$HP/runs")" = 1 ]; }
 }
-hp_removed() { [ "$(grep -c '^removed ' "$HP/runs")" = 1 ]; }
-for s in TERM HUP; do check "harness parts: a run stopped by $s removes its containers, whatever signal follows" eval "hp_stopped $s let && hp_removed"; done
-check "harness parts: ... and ends when a removal never answers" hp_stopped TERM ""
+for s in TERM HUP; do
+  check "harness parts: a run stopped by $s removes its containers, though another follows" hp_stopped $s one
+  check "harness parts: ... and though many come at once" hp_stopped $s many
+done
+check "harness parts: ... and ends when a removal never answers" hp_stopped TERM never
 # The budget is under the job's limit, and the merge queue has none.
 hp_budget() { # gate.yml
   local j b t
