@@ -139,9 +139,42 @@ func TestNamesAreSealedForTheOwner(t *testing.T) {
 	if first.Resources[0].Name != second.Resources[0].Name || first.Resources[2].Name != second.Resources[2].Name {
 		t.Error("a name that did not change was sealed again")
 	}
+	// The same key and the same name after a restart, and nothing is repeated: neither what the names
+	// were sealed with nor what came of it.
+	h.restart()
+	third := h.report(terminalItem(trmA, "build"), terminalItem(trmB, "traces"), app)
+	if got := h.namesIn(third); !slices.Equal(got, []string{"build", "traces", "shop"}) {
+		t.Fatalf("after a restart the owner reads %q", got)
+	}
+	nonces := map[string]bool{}
+	for _, it := range slices.Concat(first.Resources, second.Resources[1:2], third.Resources) {
+		b, err := protocol.DecodeBase64URL(it.Name)
+		if err != nil || nonces[string(b[:12])] {
+			t.Fatalf("two names were sealed with one nonce: %v %v", it, err)
+		}
+		nonces[string(b[:12])] = true
+	}
 	// A name no browser would take keeps nothing else from being reported.
 	if got := h.namesIn(h.report(terminalItem(trmA, "a\U000e0002b"), terminalItem(trmB, "traces"))); !slices.Equal(got, []string{"", "traces"}) {
 		t.Errorf("beside a name that cannot be sealed the owner reads %q", got)
+	}
+}
+
+// A new secret that makes no key is not answered with the one before, which it was to end.
+func TestNoNameWithoutAKey(t *testing.T) {
+	s := newSealedNames("https://lem.test", "u_owner", testMachine, 1)
+	items := []wire.InventoryItem{terminalItem(trmA, "build")}
+	if err := s.setSecret(protocol.MachineSecret{1}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if s.seal(items); items[0].Name == "" {
+		t.Fatal("not sealed")
+	}
+	if err := s.setSecret(protocol.MachineSecret{2}, 0); err == nil {
+		t.Fatal("no secret has epoch 0")
+	}
+	if s.seal(items); items[0].Name != "" {
+		t.Error("sealed under the secret from before")
 	}
 }
 
@@ -187,12 +220,12 @@ func TestNamesFitTheReport(t *testing.T) {
 		out := make([]wire.InventoryItem, n)
 		for i := range out {
 			out[i] = terminalItem(fmt.Sprintf("trm_01J%023d", i), fmt.Sprintf("work %d", i))
-			out[i].CreatedAt, out[i].UpdatedAt = 1766000000000, 1766000000000+int64(i)
+			out[i].CreatedAt, out[i].UpdatedAt = 1766000000000, 1766000000000+int64(n-i)
 			if i < longer {
 				out[i].Attached = &ten
 			}
 		}
-		// Neither first in the list nor longest unchanged.
+		// The last in the list was left alone longest; these two were not, and ended.
 		for _, i := range []int{7, 5} {
 			out[i].State = "exited"
 		}
@@ -224,20 +257,23 @@ func TestNamesFitTheReport(t *testing.T) {
 	if got := unnamed(most, room); len(got) != 0 {
 		t.Errorf("%d fit to the byte, and %v have no name", most, got)
 	}
-	if got := unnamed(most, room+1); !slices.Equal(got, []int{5}) {
+	if got := unnamed(most, room+1); !slices.Equal(got, []int{7}) {
 		t.Errorf("a byte too many: %v have no name, want the one that ended first", got)
 	}
 	// The two that ended, the longest ago first, and then the longest unchanged.
-	order := []int{5, 7}
-	for i := range all {
-		if i != 5 && i != 7 {
-			order = append(order, i)
+	order := func(n int) []int {
+		out := []int{7, 5}
+		for i := n - 1; i >= 0; i-- {
+			if i != 5 && i != 7 {
+				out = append(out, i)
+			}
 		}
+		return out
 	}
 	var got []int
 	for _, n := range []int{most + 1, all} {
 		got = unnamed(n, 0)
-		want := slices.Sorted(slices.Values(order[:len(got)]))
+		want := slices.Sorted(slices.Values(order(n)[:len(got)]))
 		if len(got) == 0 || !slices.Equal(got, want) {
 			t.Errorf("%d resources: %v have no name, want %v", n, got, want)
 		}
