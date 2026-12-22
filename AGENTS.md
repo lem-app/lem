@@ -72,10 +72,9 @@ Docker globally. Several agents at once: one worktree and one scratch folder eac
 ## Pull requests
 
 - A pull request runs the short checks and, on three engines, the runtime specs it changes. The
-  browser shards run on the batch that lands it (`scripts/rollup.sh N@COMMIT`, a single one too), the
-  full tier once, in the merge queue. One queued by itself meets them there for the first time, where
-  a pass on retry is not red. For the full tier on a pull request's commit: the `full-ci` label, then
-  "Re-run all jobs".
+  browser shards run on the batch that lands it, the full tier once, in the merge queue. So land such a
+  change with `scripts/rollup.sh N@COMMIT`, a single one too: `scripts/queue.sh` refuses it alone. For
+  the full tier on a pull request's commit: the `full-ci` label, then "Re-run all jobs".
 - The wire format, permits, frame isolation, the focus guard, the engine, sign-in, CI and releases
   get an independent review. Layout and copy changes get one test and `scripts/preview.sh`
   screenshots.

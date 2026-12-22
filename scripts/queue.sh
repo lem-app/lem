@@ -15,7 +15,10 @@
 # A change to CI (.github/ or scripts/, ci-reuse.sh's test) in a queue group
 # makes main run everything again and a release candidate wait for it, so such
 # a pull request is not queued beside one that changes no CI path, nor the
-# reverse. Several numbers are queued in the order that costs least when one
+# reverse. Nor is one queued alone whose Gate left the browser shards to a batch
+# (gate.yml's plan): it would meet them in the queue for the first time, where a
+# test that passes on its retry is not red. It lands as a batch of one or more,
+# scripts/rollup.sh N@COMMIT, whose own Gate runs them. Several numbers are queued in the order that costs least when one
 # fails, since every entry behind a failed one is built again: the two kinds
 # apart, then docs, tests, code, reviewed areas (ci-paths.sh --classify), as
 # given otherwise. One that leaves the queue is reported with its run, job,
@@ -81,6 +84,7 @@ api() {
 # is a verdict still to come.
 gate() {
   local out runs live
+  run=""
   out="$(api gh pr checks "$n" --json name,bucket,event,link \
     -q '.[] | select(.name == "gate" and .event == "pull_request")
       | .bucket + " " + ((.link // "") | sub(".*/actions/runs/"; "") | sub("/.*"; ""))' 2>"$SCRATCH/cerr")" || {
@@ -92,6 +96,7 @@ gate() {
   ! awk 'NF && $2 != "completed" {f = 1} END {exit !f}' <<<"$runs" || return 0
   live="$(awk 'NF && $3 != "cancelled" && $1 + 0 > m {m = $1 + 0; id = $1} END {print id}' <<<"$runs")"
   [ -n "$live" ] || return 0
+  run="$live"
   out="$(awk -v r="$live" '$2 == r {print $1}' <<<"$out")"
   if grep -qvxE 'pass|pending|cancel' <<<"${out:-pending}"; then
     verdict=fail
@@ -185,7 +190,6 @@ report_exit() { # N
   local run id jobs log tests plan where=unrelated t f j u k
   echo "queue: #$1 left the queue without merging; it is not queued again."
   [ -z "${REASON:-}" ] || echo "  GitHub's reason: $REASON"
-  [ "${REASON:-}" != invalid_merge_commit ] || [ -z "${NO_RUN:-}" ] || echo "  it could not make the merge commit. Those queued again some minutes later went in unchanged: do that by hand"
   run="$(api gh run list --workflow gate.yml --event merge_group --limit 100 --json databaseId,headBranch,url \
     -q "[.[] | select(.headBranch | startswith(\"gh-readonly-queue/main/pr-$1-\"))][0] | \"\\(.databaseId) \\(.url)\"" 2>/dev/null)" || run=""
   if [ -z "$run" ] || [ "$run" = "null null" ]; then
@@ -267,7 +271,7 @@ again() { # N
 # watching; one out of the queue is read once more before it is reported.
 watch() { # N...
   local left=("$@") st n2 rest rc=0 r
-  local -A second=() # by number: waiting to be queued again, or done
+  local -A second=() # by number: waiting to be queued again, queued again, or done
   while [ "${#left[@]}" -gt 0 ]; do
     rest=()
     for n2 in "${left[@]}"; do
@@ -281,7 +285,7 @@ watch() { # N...
           r=0
           (again "$n2") || r=$?
           case "$r" in
-            0) second[$n2]="done" rest+=("$n2"); continue ;;
+            0) second[$n2]=queued rest+=("$n2"); continue ;;
             3) rest+=("$n2"); continue ;;
           esac
           st="$(pr_state "$n2")"
@@ -302,6 +306,9 @@ watch() { # N...
             continue
           fi
           report_exit "$n2"; rc=1
+          if [ "${second[$n2]:-}" = queued ] && [ "$REASON" = invalid_merge_commit ] && [ -n "$NO_RUN" ]; then
+            echo "  dropped the same way twice. Those queued again some minutes later went in unchanged: do that by hand"
+          fi
           ;;
         *) rest+=("$n2") ;;
       esac
@@ -322,13 +329,33 @@ watch() { # N...
   return "$rc"
 }
 
+# Whether the green run of #n was the whole of its pull request's tier, by what
+# that run's own plan says: planned anew here, the two could disagree. A run
+# that does not say has not shown it.
+whole_gate() {
+  local c
+  c="$(api gh api "repos/{owner}/{repo}/actions/runs/$run/jobs?per_page=100" \
+    -q '.jobs[] | select(.name == "plan") | .steps[] | select(.name == "The browser shards are left to a batch") | .conclusion')" || return 1
+  case "$c" in
+    skipped) return 0 ;;
+    success) echo "queue: #$n is not queued alone: this change needs the browser shards, and its gate left them to a batch" >&2 ;;
+    *) echo "queue: #$n is not queued alone: its Gate run $run does not say whether it left the browser shards to a batch" >&2 ;;
+  esac
+  echo "  land it with: scripts/rollup.sh $n@$head   (others can be named beside it)" >&2
+  echo "  a dependency bot's pull request too: read that commit first, and name the new one if the bot has rebased it" >&2
+  return 1
+}
+
 # Queues pull request N once its gate is green and nothing of the other kind is
 # in the queue; returns 1, having said why, when it does not.
 enqueue() { # N
-  local branch pos
+  local branch="" pos
   n="$1"
   while :; do
     wait_gate || return "$?"
+    # Before any wait for the queue: a refusal is not worth one.
+    [ -n "$branch" ] || branch="$(api gh pr view "$n" --json headRefName -q .headRefName)" || return 1
+    [[ "$branch" == land/rollup-* ]] || whole_gate || return 1
     [ -z "$with_ci" ] || break
     others_in_queue "$n" "${kind[$n]}"
     [ -n "$OTHERS" ] || break
@@ -348,7 +375,6 @@ enqueue() { # N
   # A batch (scripts/rollup.sh) lands only as that script built it, and while
   # every member is as it was merged into it: one closed or pushed to since may
   # have been withdrawn.
-  branch="$(api gh pr view "$n" --json headRefName -q .headRefName)" || return 1
   if [[ "$branch" == land/rollup-* ]]; then
     bash "$REPO_ROOT/scripts/rollup.sh" --check "$n" "$head" || return 1
   fi

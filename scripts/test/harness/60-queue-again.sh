@@ -31,13 +31,14 @@ case "$*" in
   "pr view"*mergeable*) v="$(next mergeable MERGEABLE)" || exit 1; echo "$n $v" >>"$QG/log"; echo "$v" ;;
   "pr view"*"--json headRefName"*) next branch feat/x ;;
   "pr view"*) v="$(next head "OPEN $QG_A")" || exit 1; echo "$v $n" ;;
-  "pr checks"*) echo "$(next gate pass) 1" ;;
-  "run list"*"--event pull_request"*) echo "1 completed success" ;;
+  "pr checks"*) printf '%b\n' "$(next checks "$(next gate pass) 1")" ;;
+  "run list"*"--event pull_request"*) n=7; printf '%b\n' "$(next gates "1 completed success")" ;;
   "run list"*createdAt*) n=7; v="$(next runs '[]')" || exit 1; jq -r "$q" <<<"$v" ;;
   "api graphql"*timelineItems*) v="$(next timeline "$QG_INVALID")" || exit 1; jq -r "$q" <<<"$v" ;;
   "api graphql"*'mergeQueue(branch'*) n=main; next queue "" ;;
   "api graphql"*mergeQueueEntry\{state*) next states "MERGED none" ;;
   "api graphql"*enqueuePullRequest*) next enqueue 1 >"$QG/x" || exit 1; echo "$n queued ${oid:0:1}" >>"$QG/log"; cat "$QG/x" ;;
+  "api repos/"*/actions/runs/*/jobs*) n="${2#*/actions/runs/}"; n="${n%%/*}"; v="$(next plan "$QG_WHOLE")" || exit 1; jq -r "$q" <<<"$v" ;;
   "api repos/"*) case "$2" in */99/files) echo .github/x.yml ;; *) echo docs/a.md ;; esac ;;
 esac
 EOF
@@ -46,7 +47,9 @@ qg_left() { # reason: the timeline of an entry added at 01:46 that left for it
   jq -nc --arg r "$1" '{data: {repository: {pullRequest: {timelineItems: {nodes: [{added: "2026-01-01T01:46:02Z"}, {reason: $r}]}}}}}'
 }
 QG_INVALID="$(qg_left invalid_merge_commit)"
-export QG QG_A QG_INVALID
+# The jobs of a Gate run that left nothing to a batch.
+QG_WHOLE='{"jobs": [{"name": "plan", "steps": [{"name": "The browser shards are left to a batch", "conclusion": "skipped"}]}]}'
+export QG QG_A QG_INVALID QG_WHOLE
 qg_run() { # when, the pull request: a queue run
   jq -nc --arg at "$1" --arg n "$2" '[{headBranch: "gh-readonly-queue/main/pr-\($n)-abc", createdAt: $at}]'
 }
@@ -64,7 +67,7 @@ qg_ok() { qg && [ "$(qg_log)" = "$1" ] && qg_says "queue: #7 merged" && ! qg_say
 qg_once() { # what it says: queued one time, reported, and red
   local rc=0
   qg || rc=$?
-  [ "$rc" = 1 ] && [ "$(grep -c '^7 queued' "$QG/log")" = 1 ] && qg_says "#7 left the queue without merging" && qg_says "$1"
+  [ "$rc" = 1 ] && [ "$(grep -c '^7 queued' "$QG/log")" = 1 ] && qg_says "#7 left the queue without merging" && qg_says "$1" && ! qg_says "do that by hand"
 }
 
 qg_world; qg_set mergeable.7 UNKNOWN MERGEABLE; qg_set states.7 "OPEN none" "OPEN none" "OPEN none" "OPEN none" "OPEN QUEUED" "MERGED none"
@@ -128,6 +131,9 @@ qg_world; qg_set states.7 "OPEN none"; qg_set mergeable.7 UNKNOWN
 qg_set states.8 "OPEN QUEUED" "OPEN none"; qg_left failed_checks >"$QG/timeline.8"
 qg_both() { ! QG_MAX=4 qg 7 8 && qg_says "#8 left the queue" && qg_says "GitHub's reason: failed_checks" && qg_says "$1" && ! qg_says "no longer watched"; }
 check "queue again: another is watched and reported while one waits to be mergeable, for as long as the wait" qg_both "#7: the wait is over and it is not queued again"
+qg_world; qg_set states.7 "OPEN none"; qg_set gate.7 pass pending
+qg_set states.8 "OPEN QUEUED" "OPEN none"; qg_left failed_checks >"$QG/timeline.8"
+check "queue again: ... and while one waits for its gate" qg_both "#7: the wait is over and it is not queued again"
 qg_world; qg_set head.7 "OPEN $QG_A" "ERR HTTP 401: Bad credentials"
 qg_set states.7 "OPEN none"; qg_set states.8 "OPEN QUEUED" "OPEN QUEUED" "OPEN QUEUED" "OPEN none"; qg_left failed_checks >"$QG/timeline.8"
 check "queue again: a read that fails in one's second try ends that one's alone" qg_both "#7 left the queue"

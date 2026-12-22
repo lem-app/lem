@@ -315,7 +315,7 @@ cancel_gates() {
       { echo "rollup: the Gate runs of #${MN[$i]} could not be read: none cancelled" >&2; continue; }
     while read -r id; do
       if gh run cancel "$id" >/dev/null; then
-        echo "rollup: cancelled Gate run $id of #${MN[$i]} at ${MC[$i]:0:8}, which #$BATCH carries (to land it alone: Re-run all jobs)"
+        echo "rollup: cancelled Gate run $id of #${MN[$i]} at ${MC[$i]:0:8}, which #$BATCH carries (to land it alone after all: scripts/rollup.sh ${MN[$i]}@${MC[$i]})"
       else
         echo "rollup: Gate run $id of #${MN[$i]} could not be cancelled" >&2
       fi
