@@ -695,10 +695,10 @@ test.describe('the passkeys', () => {
     await picture(me.page, 'passkey-remove');
     await me.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
     await me.page
-      .getByRole('alertdialog', { name: 'Not removed everywhere yet' })
+      .getByRole('dialog', { name: 'Not removed everywhere yet' })
       .getByRole('button', { name: 'Done' })
       .click({ timeout: 60_000 });
-    const stillOpens = list.getByText(/still (opens|to be taken by)/);
+    const stillOpens = list.getByRole('listitem').filter({ hasText: /still opens/i });
     await expect(stillOpens).toContainText(MACHINES.b, { timeout: 60_000 });
     await picture(me.page, 'passkeys-removal-pending', { tall: true });
     await ask('start b-engine');
@@ -866,7 +866,7 @@ test.describe('two at once', () => {
         .getByRole('button', { name: /^Remove / })
         .click();
       await other.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
-      await other.page.getByRole('alertdialog').getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
+      await other.page.getByRole('dialog').getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
       await expect(list(other.page)).toHaveCount(1, { timeout: 60_000 });
       const heads = () => Promise.all((['a', 'b', 'c'] as const).map(head));
       const before = await heads();
