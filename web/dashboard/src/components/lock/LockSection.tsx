@@ -67,7 +67,7 @@ export function LockSection() {
       description={off ? WHAT : undefined}
       action={open && <TurnOff />}
     >
-      {!off && <UnlockHere />}
+      {!off && <UnlockHere className="self-center" />}
       {view.offered && (off || (!open && view.mayRetire)) && (
         <div>
           <TurnOn />
