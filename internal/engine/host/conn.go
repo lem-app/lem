@@ -23,6 +23,7 @@ import (
 	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 
+	"github.com/lem-app/lem/internal/engine/gate"
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/protocol"
@@ -58,6 +59,8 @@ const (
 type closeReason struct {
 	wire  string
 	audit protocol.Reason
+	// Set when Lock ended it.
+	lock gate.Code
 }
 
 var (
@@ -109,6 +112,12 @@ type hostConn struct {
 	pcUse sync.Mutex
 
 	asGuest bool
+
+	// What the gate let the browser in on, once it did, and whether the browser reads a lock_code.
+	admission   gate.Admission
+	admitted    bool
+	readsLock   bool
+	stopRecheck func() bool
 
 	tier      int
 	relayWait chan bool
@@ -508,6 +517,14 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 		hc.close(closeLease)
 		return
 	}
+	// A restart keeps both certificates, so it is the browser let in before.
+	if !restart {
+		if err := hc.judge(m.Lock); err != nil {
+			a.logf("connection %s: answer refused: %v", m.CID, err)
+			hc.close(lockClose(err))
+			return
+		}
+	}
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: m.SDP}); err != nil {
 		a.logf("connection %s: remote description: %v", m.CID, err)
 		hc.close(closeFailed)
@@ -711,6 +728,11 @@ func (hc *hostConn) checkCertificate() {
 			hc.close(closeLease)
 			return
 		}
+		// The lock may have changed during the handshake, and a connection nobody judged has
+		// nothing to hold on to.
+		if hc.recheck(); hc.ended() != nil {
+			return
+		}
 		hc.mu.Lock()
 		hc.established, hc.grant = true, g
 		hc.mu.Unlock()
@@ -813,11 +835,18 @@ func (hc *hostConn) close(r closeReason) {
 	}
 	hc.closed = true
 	s, pc, est, res, gk := hc.sess, hc.pc, hc.established, hc.resourceID, hc.guestKeys
+	stopRecheck, code := hc.stopRecheck, ""
+	if hc.readsLock {
+		code = string(r.lock)
+	}
 	if hc.done != nil {
 		close(hc.done)
 	}
 	hc.mu.Unlock()
 	hc.closeRetired(nil)
+	if stopRecheck != nil {
+		stopRecheck()
+	}
 
 	hc.lease.Close()
 	if s != nil {
@@ -848,9 +877,9 @@ func (hc *hostConn) close(r closeReason) {
 	}
 	a.mu.Unlock()
 	if est {
-		a.sendClosed(&wire.ConnectionClosed{Envelope: env(), CID: hc.cid, Reason: r.wire})
+		a.sendClosed(&wire.ConnectionClosed{Envelope: env(), CID: hc.cid, Reason: r.wire, Lock: code})
 	} else {
-		a.sendConnError(hc.cid, r.audit)
+		a.send(&wire.EngineConnectionError{Envelope: env(), CID: hc.cid, Code: "rejected", Reason: string(r.audit), Lock: code})
 	}
 }
 

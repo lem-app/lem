@@ -159,7 +159,7 @@ func Catalogue() []byte {
 	w("  not list closes %d too.\n", CloseVersion)
 	w("- A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.\n")
 	w("  What is marked \"from vN\" is refused, like an unknown member, in a message of an earlier version.\n")
-	w("- Versions are cumulative, and the CP offers 1 to %d and %d: %d and %d are retired, offered by\n", VersionAgentView, MaxVersion, VersionAgentView+1, MaxVersion-1)
+	w("- Versions are cumulative, and the CP offers 1 to %d and %d to %d: %d and %d are retired, offered by\n", VersionAgentView, VersionSealed, MaxVersion, VersionAgentView+1, VersionSealed-1)
 	w("  nobody. Below %d the CP sends no sealed operation and no `secret.request`: only `machine.update`,\n", VersionSealed)
 	w("  in the clear, so an engine that cannot read a sealed one can still be updated from the dashboard;\n")
 	w("  any other operation asked of it is 409 `engine_outdated`.\n")
@@ -225,6 +225,14 @@ func Catalogue() []byte {
 	w("  machine key did not sign for a request it sent.\n")
 	w("- The CP's own `share.grant` comes in the clear under act `share.grant`, and is answered in the clear.\n")
 	w("- Vectors: `protocol/sealed-v1-vectors.json`, `operation` and `secret`.\n")
+
+	w("\n## Lock (control v%d)\n\n", VersionLock)
+	w("A machine with Lock on admits a browser by a pass and a proof, `lock_shown`, and the CP's word\n")
+	w("admits nobody. What is in it, and what the machine checks, is docs/protocol/lock.md. The CP\n")
+	w("relays it, keeps none of it and learns no more from it than that it is there; a `lock_code` tells\n")
+	w("it, as it tells the browser, why a machine refused.\n\n")
+	w("- A machine with Lock off reads no `lock` and behaves as if it were not there.\n")
+	w("- An older browser sends no `lock` and is told no code: it gets the plain refusal at once.\n")
 
 	w("\n## Adding a machine\n\n")
 	w("A machine is installed and enrolled in one ceremony. Either side makes `rid[16]` and `s[16]` and\n")
@@ -897,6 +905,7 @@ var versionNames = map[int]string{
 	VersionUpdate:     "updating the engine from the dashboard",
 	VersionAgentView:  "the agent view",
 	VersionSealed:     "sealed operations: the control plane relays operations it holds no key to, answered under the machine's signature",
+	VersionLock:       "Lock: what a browser shows a machine that asks for a pass, why it was refused, and the machine's lock",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.

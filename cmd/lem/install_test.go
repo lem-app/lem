@@ -215,12 +215,12 @@ func TestVersion(t *testing.T) {
 	_, formats, _ := lem(t, "version", "--formats")
 	// state stays 1, what every engine writes and the consent compares;
 	// statereads is 3 (an app share), what the rollback floor reads.
-	if formats != "format enrollment 1\nformat install 1\nformat state 1\nformat statereads 3\n" {
+	if formats != "format enrollment 1\nformat install 1\nformat lock 1\nformat state 1\nformat statereads 3\n" {
 		t.Fatalf("--formats %q", formats)
 	}
 	m, err := release.ParseManifest([]byte("lem-release v2\nversion 0.1.0\ncommit " + strings.Repeat("a", 40) + "\ndate 2026-11-28\n" + formats +
 		"file " + strings.Repeat("0", 64) + " 1 lem_0.1.0_linux_amd64.tar.gz\n"))
-	if err != nil || len(m.Formats) != 4 {
+	if err != nil || len(m.Formats) != 5 {
 		t.Fatalf("the format lines do not parse: %v", err)
 	}
 	if n, _ := m.Schema("state"); n != 1 {

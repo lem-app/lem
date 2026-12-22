@@ -161,6 +161,7 @@ type fakeResources struct {
 	sharesChanged func()
 	grants        []wire.ShareItem
 	attached      []wire.Attachment
+	noLog         bool // Ran knows no operation, as for those the log does not keep
 	// Set, a terminal's input waits for it to close, as a terminal that takes none.
 	holdInput chan struct{}
 }
@@ -317,6 +318,13 @@ func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOp
 	}
 	r.opsDone <- op
 	return wire.OperationReply{Key: doc.Key, OpID: "op_01J0000000000000000000000E", State: "succeeded", Target: &wire.Ref{Kind: "terminal", ID: trmB}}
+}
+
+// As the operation log would: an operation this fake ran under the same key.
+func (r *fakeResources) Ran(op protocol.VerifiedOperation) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.noLog && slices.ContainsFunc(r.ops, func(o protocol.VerifiedOperation) bool { return o.Document().Key == op.Document().Key })
 }
 
 func (r *fakeResources) lastTerm() *echoTerminal {
@@ -1305,6 +1313,8 @@ type browserOpts struct {
 	noAnswer        bool                  // never answer
 	relayOnly       bool                  // the browser gathers relay only
 	mangleCandidate func(string) string
+	// What the browser shows for Lock with its answer to this offer.
+	lock func(b *browser, offerSDP string) string
 }
 
 type browser struct {
@@ -1454,7 +1464,11 @@ func (b *browser) answer(sdp string) {
 	if b.o.mangleAnswer != nil {
 		asdp = b.o.mangleAnswer(asdp)
 	}
-	h.session().send(&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp})
+	shown := ""
+	if b.o.lock != nil {
+		shown = b.o.lock(b, sdp)
+	}
+	h.session().send(&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp, Lock: shown})
 	b.mu.Lock()
 	b.answers++
 	first := b.answers == 1

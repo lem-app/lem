@@ -58,6 +58,8 @@ type Resources interface {
 
 	// The one answer to the operation, to be sealed for the browser that asked.
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int) wire.OperationReply
+	// Whether the operation log has one under this key, which ApplyOperation then answers with.
+	Ran(op protocol.VerifiedOperation) bool
 }
 
 // A stream is read either as DATs it makes itself (NextDAT) or as plain output (io.Reader).
@@ -192,6 +194,8 @@ func (r managerResources) OpenAppStream(ctx context.Context, l *protocol.Connect
 	}
 	return u, nil
 }
+
+func (r managerResources) Ran(op protocol.VerifiedOperation) bool { return r.m.Ran(op) }
 
 func (r managerResources) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int) wire.OperationReply {
 	return r.m.ApplyOperation(ctx, op, version).Reply()

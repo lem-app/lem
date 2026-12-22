@@ -150,7 +150,7 @@ func (in *Installer) formatChanges(old, new *release.Manifest) []string {
 	enrolled = enrolled || err != nil
 	var out []string
 	for _, k := range stateKinds {
-		if _, present, err := in.diskSchema(k.file); err == nil && !present && !enrolled {
+		if _, present, err := in.diskSchema(k.file); err == nil && !present && (k.optional || !enrolled) {
 			continue
 		}
 		a, aok := old.Schema(k.kind)

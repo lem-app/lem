@@ -31,6 +31,8 @@ type OperationRequest struct {
 	// A browser's request for its machine's secret: the permit binds its one-time key, which is
 	// all of the request there is.
 	SecretKey []byte
+	// Set, the permit is for a lock.request, whose bytes it binds.
+	Lock []byte
 }
 
 type Issued struct {
@@ -158,17 +160,27 @@ func (s *FileSigner) IssueOperation(ctx context.Context, p auth.Principal, t aut
 	if err != nil {
 		return Issued{}, err
 	}
-	secret := req.SecretKey != nil
-	if !opActions[req.Action] || (secret && (req.Request != nil || len(req.SecretKey) != protocol.SecretKeyLen || req.Action != protocol.ActMachineOperate)) ||
-		(!secret && (len(req.Request) == 0 || len(req.Request) > protocol.MaxOperationRequestBytes)) {
-		return Issued{}, ErrNotAllowed
+	var rqh [32]byte
+	operate := req.Action == protocol.ActMachineOperate
+	switch {
+	case req.SecretKey != nil:
+		if req.Request != nil || req.Lock != nil || len(req.SecretKey) != protocol.SecretKeyLen || !operate {
+			return Issued{}, ErrNotAllowed
+		}
+		rqh = protocol.SecretRequestHash(req.SecretKey)
+	case req.Lock != nil:
+		if _, err := protocol.ParseLockRequest(req.Lock); err != nil || req.Request != nil || !operate {
+			return Issued{}, ErrNotAllowed
+		}
+		rqh = protocol.LockRequestHash(req.Lock)
+	default:
+		if len(req.Request) == 0 || len(req.Request) > protocol.MaxOperationRequestBytes || !opActions[req.Action] {
+			return Issued{}, ErrNotAllowed
+		}
+		rqh = protocol.RequestHash(req.Request)
 	}
 	if (req.Action == protocol.ActMachineOperate || req.Action == protocol.ActMachineUpdate) && req.Resource != t.Machine.ID {
 		return Issued{}, ErrNotAllowed
-	}
-	rqh := protocol.RequestHash(req.Request)
-	if secret {
-		rqh = protocol.SecretRequestHash(req.SecretKey)
 	}
 	c.Resource, c.Action = req.Resource, req.Action
 	permit, err := s.signOperation(protocol.OperationClaims{
