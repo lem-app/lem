@@ -1074,6 +1074,8 @@ type SessionInfo struct {
 
 type LogoutAllRequest struct{}
 
+type LogoutOthersRequest struct{}
+
 type IdentityDisconnectRequest struct{}
 
 type MachineListResponse struct {

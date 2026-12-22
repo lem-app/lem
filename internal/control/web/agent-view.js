@@ -61,6 +61,15 @@ export function toolLabel({ name, input }, cwd = '') {
     return `${oneLine(name, 80)}${what === '' ? '' : `: ${what}`}`;
 }
 
+// What the agent asked, in a line, where it is asked elsewhere.
+export function askedLabel(item) {
+    if (item.kind === 'question') return item.questions.length === 1 ? 'Asked a question' : `Asked ${item.questions.length} questions`;
+    if (item.plan !== null) return 'Asked to approve a plan';
+    if (item.name === 'Bash' && member(item.input, 'command') !== '') return 'Asked to run a command';
+    if (CHANGES.has(item.name)) return `Asked to ${item.name === 'Write' ? 'write' : 'edit'} a file`;
+    return `Asked to use ${oneLine(item.name, 80)}`;
+}
+
 // Several reads and searches in a row, in a line.
 export function quietLabel(items, cwd = '') {
     if (items.length === 1) return toolLabel(items[0], cwd);
@@ -234,88 +243,6 @@ class Lane {
 //   laid()                the layout changed
 //   tell(state, layout)   what the pane's own bar is to show, each of the schema's fixed words
 //   mark(status)          the session's state for the terminal's tab, one of a program status's words
-/*
- * A diagnostic, to be removed once a phone's keyboard is understood: this page's own numbers for
- * where the keyboard leaves the message box, drawn over the conversation. Off until five presses
- * on the conversation within two seconds, and off again at five more. Nothing of it is kept,
- * sent or told to another page.
- */
-function keyboardReadout(pane, scroller, box) {
-    let presses = [];
-    let out = null;
-    let timer = 0;
-    let frame = 0;
-    // Each number with the least and the most it has been in the last five to ten seconds, looked
-    // at every frame: a box that shows for one key press moves or hides between two looks at a
-    // clock, and what the keyboard did as it came up is forgotten by the time a key is pressed.
-    let seen = new Map();
-    let turned = 0;
-    const look = (at) => {
-        const v = window.visualViewport;
-        const p = pane.getBoundingClientRect();
-        const b = box.getBoundingClientRect();
-        const now = {
-            inner: innerHeight, scroll: scrollY, vvh: v?.height ?? NaN, vvtop: v?.offsetTop ?? NaN,
-            pane: p.bottom, top: b.top, end: b.bottom, below: parseInt(pane.style.getPropertyValue('--lem-agent-below'), 10) || 0,
-        };
-        const turn = at - turned >= 5000;
-        if (turn) turned = at;
-        for (const [k, raw] of Object.entries(now)) {
-            if (Number.isNaN(raw)) continue;
-            const n = Math.round(raw);
-            const was = seen.get(k) ?? { old: [n, n], cur: [n, n] };
-            const old = turn ? was.cur : was.old;
-            const cur = turn ? [n, n] : [Math.min(n, was.cur[0]), Math.max(n, was.cur[1])];
-            seen.set(k, { now: n, old, cur });
-        }
-        frame = requestAnimationFrame(look);
-    };
-    const n = (k) => {
-        const s = seen.get(k);
-        if (s === undefined) return '?';
-        const min = Math.min(s.old[0], s.cur[0]);
-        const max = Math.max(s.old[1], s.cur[1]);
-        return min === max ? `${s.now}` : `${s.now} (${min}..${max})`;
-    };
-    const draw = () => {
-        const b = box.getBoundingClientRect();
-        // What a press in the middle of the box would land on: something lying over it shows here.
-        const over = b.height === 0 ? null : document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-        out.textContent = [
-            `frame inner ${n('inner')} scroll ${n('scroll')}`,
-            `vv h ${n('vvh')} top ${n('vvtop')} scale ${(window.visualViewport?.scale ?? 1).toFixed(2)}`,
-            `pane end ${n('pane')}`,
-            `box ${n('top')} to ${n('end')}`,
-            `below ${n('below')} room ${pane.style.getPropertyValue('--lem-agent-room')}`,
-            `layout ${document.body.dataset.agent ?? 'none'} focus ${document.activeElement?.tagName ?? 'none'}`,
-            `over ${over === null ? 'nothing' : `${over.tagName}.${over.classList[0] ?? ''}`}`,
-        ].join('\n');
-    };
-    scroller.addEventListener('pointerdown', (e) => {
-        if (!e.isTrusted) return;
-        const at = performance.now();
-        presses = [...presses.filter((t) => at - t < 2000), at];
-        if (presses.length < 5) return;
-        presses = [];
-        if (out !== null) {
-            clearInterval(timer);
-            cancelAnimationFrame(frame);
-            out.remove();
-            out = null;
-            return;
-        }
-        out = document.createElement('pre');
-        out.className = 'lem-agent-readout';
-        out.style.cssText = 'position:fixed;top:48px;left:8px;z-index:20;margin:0;padding:4px 6px;border-radius:4px;'
-            + 'background:rgba(0,0,0,.8);color:#fff;font:11px/1.3 ui-monospace,Menlo,monospace;pointer-events:none;white-space:pre';
-        document.body.append(out);
-        seen = new Map();
-        turned = performance.now();
-        look(turned);
-        draw();
-        timer = setInterval(draw, 250);
-    });
-}
 
 export class AgentView {
     constructor({ host }) {
@@ -435,11 +362,21 @@ export class AgentView {
             act: (action) => this.stream.act(action),
             body: (el, item) => this.approvalBody(el, item),
             words: (el, text) => { el.textContent = proseText(text); },
+            own: {
+                element: this.boxEl,
+                words: () => this.box.words,
+                empty: () => this.box.empty,
+                take: () => this.box.take(),
+                put: (held) => this.box.put(held),
+                focus: () => this.box.focus(),
+            },
         });
+        // Whether what the agent asks is asked on the box, and so only told of in the conversation.
+        this.decides = false;
         // Over the whole conversation while files are dragged on it, where they may go with a message.
         this.dropping = make('div', 'lem-agent-drop', 'Drop files to attach');
         this.dropping.hidden = true;
-        this.pane.append(this.workingSaid, this.scroller, foot, this.ask, this.decide.element, this.boxEl, this.dropping);
+        this.pane.append(this.workingSaid, this.scroller, foot, this.ask, this.decide.said, this.decide.element, this.boxEl, this.dropping);
         document.body.append(this.bar, this.pane);
         this.drops();
 
@@ -473,7 +410,6 @@ export class AgentView {
         window.visualViewport?.addEventListener('resize', room);
         window.visualViewport?.addEventListener('scroll', room);
         room();
-        keyboardReadout(this.pane, this.scroller, this.boxEl);
         this.box = createBox({
             act: (action, sent, files = []) => {
                 const rec = typeof action?.text === 'string'
@@ -503,6 +439,7 @@ export class AgentView {
                     return o;
                 });
             },
+            wrote: () => this.decide.wrote(),
             // Its row let go of (Dismiss, Edit, Send again, which sends anew): it is no longer this page's.
             dropped: (id) => this.forgetSent(this.sending.find((r) => r.id === id && !r.landed)),
             files: this.host.files ?? null,
@@ -741,6 +678,7 @@ export class AgentView {
         this.unitsEl.replaceChildren();
         // What the user wrote there is theirs, and stays.
         this.box.update({ can: [], state: null, commands: [], choices: null, session: null, epoch: null });
+        this.tellDecide();
         this.lay();
         this.mark();
     }
@@ -781,9 +719,7 @@ export class AgentView {
         this.asked();
         if (!this.model.loading) this.soon();
         if (typeof what === 'string' && what !== 'link' && !this.model.loading) this.tellBox();
-        this.decide.update({ model: this.model, can: this.ended ? [] : this.model.can, epoch: this.stream.epoch });
-        // The card answered from the panel is not asked twice: in the conversation it is folded.
-        this.pane.classList.toggle('lem-agent-deciding', !this.decide.element.hidden);
+        this.tellDecide();
         this.mark();
     }
 
@@ -826,6 +762,29 @@ export class AgentView {
     tellBox() {
         const { can, state, commands, choices, session } = this.model;
         this.box.update({ can: this.ended ? [] : can, state, commands, choices, session, epoch: this.stream.epoch });
+    }
+
+    // What is asked is on the box or, where this page cannot answer, in the conversation: never both.
+    tellDecide() {
+        const can = this.ended ? [] : this.model.can;
+        const { epoch } = this.stream;
+        const decides = can.includes('decide') && typeof epoch === 'string';
+        if (decides !== this.decides) {
+            this.decides = decides;
+            for (const id of this.model.open) this.touch(this.at.get(id));
+            this.soon();
+        }
+        const panel = this.decide.element;
+        const inside = panel.contains(document.activeElement);
+        const was = panel.hidden;
+        this.decide.update({ model: this.model, can, epoch });
+        if (panel.hidden !== was) {
+            this.box.update({ asked: !panel.hidden });
+            // The box folded for the card: its wait is from here, or the first press would find it moved.
+            this.decide.moved();
+        }
+        // The card that had the keys is gone. Not to the box: a second Enter would send its draft.
+        if (inside && !panel.contains(document.activeElement) && document.hasFocus()) this.scroller.focus({ preventScroll: true });
     }
 
     ready() {
@@ -1426,14 +1385,17 @@ export class AgentView {
         return box;
     }
 
-    // A question or an approval: whole while it is open, a line once it is not.
+    // A question or an approval: a line while it is asked on the box and once it is answered. Whole
+    // only while it is open and this page cannot answer it: then it is asked here alone.
     card(unit, item) {
         const inside = unit.el.contains(document.activeElement);
         unit.form = {};
         unit.el.replaceChildren();
-        unit.el.dataset.state = item.state;
+        const told = item.state === 'open' && this.decides;
+        unit.el.dataset.state = told ? 'told' : item.state;
         const cwd = this.model.session?.cwd ?? '';
-        if (item.kind === 'question') {
+        if (told) unit.el.append(make('div', 'lem-agent-answer', askedLabel(item)));
+        else if (item.kind === 'question') {
             for (const q of item.questions) {
                 if (q.header !== '') unit.el.append(make('div', 'lem-agent-who', proseText(q.header)));
                 unit.el.append(make('div', 'lem-agent-asked', proseText(q.question)));
@@ -1454,7 +1416,7 @@ export class AgentView {
                 unit.el.append(make('div', 'lem-agent-answer', word + (item.plan !== null ? 'the plan' : command !== '' ? oneLine(command) : toolLabel(item, cwd))));
             } else this.approvalBody(unit.el, item);
         }
-        if (item.state === 'open') unit.el.append(button('lem-agent-answer-there', 'Answer in the terminal', () => this.peekTerminal()));
+        if (item.state === 'open' && !told) unit.el.append(button('lem-agent-answer-there', 'Answer in the terminal', () => this.peekTerminal()));
         if (inside && document.hasFocus()) this.scroller.focus({ preventScroll: true });
     }
 
@@ -1465,7 +1427,7 @@ export class AgentView {
         const command = item.name === 'Bash' ? member(item.input, 'command') : '';
         const about = command !== '' ? member(item.input, 'description') : '';
         const change = CHANGES.has(item.name);
-        const asks = item.plan !== null ? 'Go ahead with this plan?' : command !== '' ? 'Run this command?'
+        const asks = item.plan !== null ? 'Approve this plan?' : command !== '' ? 'Run this command?'
             : change ? `${item.name === 'Write' ? 'Write' : 'Edit'} ${oneLine(shortPath(pathOf(item.input), cwd)) || 'a file'}?` : `Use ${oneLine(item.name, 80)}?`;
         el.append(make('div', 'lem-agent-asked', asks));
         if (item.reason !== '') el.append(make('div', 'lem-agent-cut', proseText(item.reason)));
@@ -1482,8 +1444,8 @@ export class AgentView {
             // The renderer shortens a line past its bound without saying so.
             drawn = !w.cut && !item.plan.split(/\r?\n/).some((l) => l.length > MD.line);
         } else if (command !== '') {
-            if (about !== '') el.append(make('div', 'lem-agent-cut', shownText(about)));
             whole(command);
+            if (about !== '') el.append(make('div', 'lem-agent-cut', shownText(about)));
         }
         const rest = inputText(item.input, item.plan !== null ? ['plan'] : command !== '' ? ['command', ...(about !== '' ? ['description'] : [])] : [], true);
         if (rest !== '') whole(rest);
