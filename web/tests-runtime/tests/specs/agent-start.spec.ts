@@ -7,7 +7,7 @@
 import type { Page } from '@playwright/test';
 import { SESSION, agent, host, sent, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, cpSaw, hostLog, hostPrint, hostSessions, menusSettled, needle, resourceFrame, setHooks, signIn } from '../lib/rt.ts';
+import { D, RES, activateFrame, cpSaw, hostLog, hostPrint, hostSessions, menusSettled, needle, resourceFrame, setHooks, signIn } from '../lib/rt.ts';
 import { FRESH, box, press, setup } from '../lib/setup.ts';
 import { links, made, sessionDialog, shell, strip, told, typed } from '../lib/shell.ts';
 
@@ -106,7 +106,9 @@ test('once the user has typed, a prompt starts nothing after their words', async
   await d.getByRole('button', { name: 'Send' }).click();
   const { res, f } = await made(page, t0);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await activateFrame(page, f);
   await page.keyboard.type('rm ');
+  await expect.poll(() => typed(res)).toBe('rm ');
   await expect(strip(f)).toContainText('Claude was not started');
   await expect(strip(f).getByRole('button', { name: 'Start Claude' })).toBeHidden();
   await hostPrint(res, '\x1b[?2004h$ at a prompt');
