@@ -104,6 +104,16 @@ co_give() {
   co_waits b && : >"$CD/on.go" && co_has b
 }
 check "cores: a part that ends gives its cores to the next" co_give
+co_disk() { # the disk is full as they are handed on: the next count does it
+  co_reset
+  co_run a 'lem_cores_take topology 8 8; echo in >"$CO_OUT.in"; on go; (trap "" XFSZ; ulimit -f 0; lem_cores_give)'
+  co_until test -e "$CD/a.in" || return 1
+  co_run b 'LEM_CORES_LOOK=1000; lem_cores_take topology'
+  co_waits b && : >"$CD/on.go" && co_has a && co_waits b || return 1
+  co_run c 'lem_cores_take topology'
+  co_has c && co_has b
+}
+check "cores: a disk that is full as cores are handed on loses nobody's place" co_disk
 # A part of a process number that came round again is nobody's.
 co_reused() {
   local f
@@ -348,6 +358,7 @@ co_plant() { # NAME FILE SED TEST
 co_plant "a part outliving its process" cores.sh 's/ || lem_run_gone "\${id\[1\]}.*"; then/; then/' co_dead
 co_plant "the start time not compared" build.sh 's/ || \[ "\$REPLY" != "\$start" \]$//' co_reused
 co_plant "one that ends handing nothing on" cores.sh 's/^  lem_cores_deal "\${f%\/\*}" "\$f" || rm/  rm/' co_give
+co_plant "a hand-out written over the old line" cores.sh 's/ >"\$d\/cores.new" \&\& mv .*; } 2/ >"$f"; } 2/' co_disk
 co_plant "a Go run asking for all or nothing" cores.sh 's/go-test) REPLY="16 4"/go-test) REPLY="16 16"/' co_fewer
 co_plant "workers whatever it got" cores.sh 's/ --env VITEST_MAX_WORKERS=.*" "\$@"/ "$@"/' co_workers
 co_plant "passing the one in front" cores.sh "s/^      \[ \"\\\$total\" = 0 \] || break\$/      [ \"\$total\" = 0 ] || { unset 'line[\$f]'; continue; }/" co_fair

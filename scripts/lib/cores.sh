@@ -172,7 +172,8 @@ lem_cores_deal() {
       [ "$total" = 0 ] || break
       n="$least"
     fi
-    { printf '%s\n' "held|${EPOCHREALTIME//[!0-9]/}|$n|$least|$run|$what|$checkout" >"$f"; } 2>/dev/null || break
+    # Not over the old line: a full disk would leave neither.
+    { printf '%s\n' "held|${EPOCHREALTIME//[!0-9]/}|$n|$least|$run|$what|$checkout" >"$d/cores.new" && mv -- "$d/cores.new" "$f" 8>&-; } 2>/dev/null || break
     total=$((total + n)) held[$run]=1
     unset 'line[$f]'
   done

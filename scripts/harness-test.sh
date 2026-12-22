@@ -61,18 +61,22 @@ trap finish EXIT
 # The first signal has the others ignored before anything else, since they come
 # in twos: one more, while this leaves, would end it with containers running.
 trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
-pids=() cores=() rc=0 began=$SECONDS
+pids=() rc=0 began=$SECONDS
 for ((i = 1; i <= PARTS; i++)); do
   # Here and not in the part's own process, which would outlive a run stopped
   # while it waits and then start.
   lem_cores_take harness-test
-  cores+=("$LEM_CORES_SHARE")
-  run "$NAME-$i" --part "$i/$PARTS" >"$LOGS/$i" 2>&1 &
+  {
+    part=0
+    run "$NAME-$i" --part "$i/$PARTS" >"$LOGS/$i" 2>&1 || part=$?
+    # The next part may be waiting for these.
+    lem_cores_give
+    exit "$part"
+  } &
   pids+=("$!")
 done
 for ((i = 1; i <= PARTS; i++)); do
   wait "${pids[$((i - 1))]}" || rc=1
-  lem_cores_give "${cores[$((i - 1))]}"
   echo "== part $i of $PARTS"
   cat "$LOGS/$i"
   shown=$i
