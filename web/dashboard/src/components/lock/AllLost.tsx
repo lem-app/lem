@@ -9,8 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
-import { STANDING_TEXT } from '@/lock/keeper';
-import { isOff, lockRows, standingText, untold, type LockRow } from './standing';
+import { isOff, lockRows, standingText, untold } from './standing';
 
 const AGAIN_MS = 5000;
 
@@ -114,9 +113,6 @@ function Machines() {
   if (untold(view)) return null;
   const rows = lockRows(view, active);
   if (!rows.some((r) => r.reached && r.stands !== 'key' && r.stands !== 'unknown')) return null;
-  // Where Lock can be turned on without it, a machine that is not believed is one nobody has checked.
-  const says = (r: LockRow): string =>
-    view.mayRetire && r.stands === 'key' ? STANDING_TEXT.unknown : standingText(r);
   const left = rows.some((r) => !isOff(r));
   return (
     <div className="flex flex-col gap-2">
@@ -124,7 +120,7 @@ function Machines() {
         {rows.map((r) => (
           <li key={r.id} className="flex items-center justify-between gap-3 px-3 py-2">
             <span className="min-w-0 truncate">{r.name}</span>
-            <span className="shrink-0 text-secondary-foreground">{says(r)}</span>
+            <span className="shrink-0 text-secondary-foreground">{standingText(r)}</span>
           </li>
         ))}
       </ul>

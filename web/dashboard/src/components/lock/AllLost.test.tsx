@@ -106,8 +106,8 @@ describe('every passkey lost', () => {
       'studioNot locked',
       'macbookLocked',
       SILENT,
-      'atticNot verified',
-      'newNot checked',
+      'atticNot checked',
+      'newDid not answer',
     ]);
   });
 
@@ -126,14 +126,11 @@ describe('every passkey lost', () => {
     expect(left()).toBeUndefined();
   });
 
-  it('where Lock can come on, tells a machine that is silent from one that is not believed', async () => {
+  it('tells a machine that is silent from one that is not believed', async () => {
     const machines = { m_1: stands('unlocked'), m_2: stands('locked', false), m_3: stands('key', false) };
     const names = { m_1: 'studio', m_2: 'nas', m_3: 'attic' };
     await show(machines, names, true);
     expect(rows()).toEqual(['studioNot locked', SILENT, 'atticNot checked']);
-    cleanup();
-    await show(machines, names);
-    expect(rows()).toEqual(['studioNot locked', SILENT, 'atticNot verified']);
   });
 
   it('still lists a machine that the control plane leaves out', async () => {
