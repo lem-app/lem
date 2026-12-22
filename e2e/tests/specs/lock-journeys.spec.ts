@@ -9,7 +9,7 @@
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 import { test as base, expect } from '../lib/fixtures.ts';
 import {
-  D, allOnline, ask, asPage, createTerminal, go, log, machineId, machines, open, openFromMachine, openSettings, originOf, paneMenuItem, resourceFrame,
+  D, allOnline, ask, asPage, createTerminal, go, log, machineId, machines, open, openActivity, openFromMachine, openSettings, originOf, paneMenuItem, resourceFrame,
   showPane, signIn, signOut, tab, typeIn, uniq, workspace, MACHINES,
   type MachineName, type Person, type Res,
 } from '../lib/lem.ts';
@@ -349,7 +349,19 @@ test.describe('a share', () => {
     const guest = await seat('bob');
     await guest.page.goto(link);
     await guest.page.getByRole('button', { name: 'Accept', exact: true }).click();
-    await expect(guest.page.getByRole('heading', { name: 'You accepted. You have access now.' })).toBeVisible({ timeout: 30_000 });
+    // Under Lock an acceptance gives nothing yet: the owner's browser has to prove the share.
+    await expect(guest.page.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0, { timeout: 30_000 });
+    await go(owner.page, '/');
+    await (await openActivity(owner.page))
+      .getByRole('list', { name: 'Needs you' })
+      .getByRole('listitem')
+      .filter({ hasText: `Bob accepted your invitation to ${t.label}` })
+      .getByRole('button', { name: 'Review' })
+      .click({ timeout: 30_000 });
+    const give = owner.page.getByRole('dialog', { name: 'Give access?' });
+    await expect(give.getByTestId('guest-line')).toBeVisible();
+    await give.getByTestId('give-access').click();
+    await expect(owner.page.getByTestId('access-given')).toBeVisible({ timeout: 30_000 });
     await go(guest.page, '/shared');
     await guest.page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${t.label}` }).click({ timeout: 30_000 });
     await expect(tab(guest.page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });

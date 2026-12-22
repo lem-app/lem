@@ -4,6 +4,7 @@
 // What Lock stands on, without its screens: Chromium's passkeys on the dashboard's own origin, under
 // the headers the control plane serves, and lem's own commands on a machine.
 
+import { createHash } from 'node:crypto';
 import type { Frame, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import {
@@ -165,16 +166,29 @@ test("an app's page cannot ask for the dashboard's passkey, framed or in a tab o
   await expect.poll(() => device.signed, { message: 'touches that signed' }).toBe(1);
 });
 
-test('lem lock status says that Lock is off, with the key to compare; lem unlock then changes nothing', async () => {
+/** A machine's key as lem prints it for a person to compare, worked out here from the key itself. */
+function keyCode(pub: string): string {
+  const bits = [...createHash('sha256').update(Buffer.from(pub, 'base64url')).digest()].map((b) => b.toString(2).padStart(8, '0')).join('');
+  const letter = (i: number) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[parseInt(bits.slice(i * 5, i * 5 + 5), 2)] ?? '';
+  return [0, 4, 8, 12, 16].map((at) => [0, 1, 2, 3].map((n) => letter(at + n)).join('')).join('-');
+}
+
+test('lem lock status says that Lock is off, with the key browsers know the machine by; lem unlock then changes nothing', async ({ page }) => {
+  await signIn(page);
   for (const m of ['a', 'b', 'c'] as const) {
+    const answered = page.waitForResponse((r) => r.url() === `${D}/v1/connections` && r.status() === 201, { timeout: 60_000 });
+    await createTerminal(page, await machineId(page, m));
+    const { host_key } = (await (await answered).json()) as { host_key: { pub: string } };
     const s = await lockStatus(m);
     expect(s.text).toMatch(/^lock: off$/m);
-    expect(s.text).toMatch(/^ {2}machine key: +\S+/m);
+    expect(/^ {2}machine key: +(\S+)$/m.exec(s.text)?.[1], `the key machine ${m} shows`).toBe(keyCode(host_key.pub));
     expect(s.code).toBe(0);
   }
+  const before = await lockStatus('a');
   const u = await unlockAt('a');
   expect(u.text).toContain('Lock is not on for this machine. Nothing changed.');
   expect(u.code).toBe(0);
+  expect(await lockStatus('a'), 'after a lem unlock with nothing to unlock').toEqual(before);
 });
 
 // The attack: whoever can damage the file hopes that a machine that cannot read its lock takes it
