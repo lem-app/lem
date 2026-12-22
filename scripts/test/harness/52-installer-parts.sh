@@ -34,10 +34,28 @@ ip_plant "a section run twice" 's/"legacy tmuxera rc prod"/"legacy tmuxera rc pr
 ip_plant "a part never started" 's/parts=(lifecycle upgrades)$/parts=(lifecycle)/' test
 ip_plant "the bootstrap phase gone from the whole run" 's/^phases=(bootstrap lifecycle)$/phases=(lifecycle)/' test
 ip_plant "a new section no container runs" 's/^    legacy) .*/&\n    fresh) case_fresh ;;/' cases
-ip_ci() { [ "$(grep -E 'installer-test\.sh' "$1" | grep -E '^ +run: ')" = '        run: ./scripts/installer-test.sh ${{ matrix.distro }}' ]; }
-check "installer parts: installer.yml runs the whole script, once a distribution" ip_ci .github/workflows/installer.yml
-sed 's/installer-test.sh \${{ matrix.distro }}/installer-test.sh --bootstrap-only ${{ matrix.distro }}/' .github/workflows/installer.yml >/tmp/ip.yml
-check "installer parts guard: installer.yml running the bootstrap alone fails" eval '! ip_ci /tmp/ip.yml'
+ip_all() { [ "$(sed -nE 's/^\[ "\$\{#distros\[@\]\}" -gt 0 \] \|\| distros=\((.*)\)$/\1/p' "$1" | tr ' ' '\n' | sort)" = "$(sed -n '/^declare -A BASES=($/,/^)$/p' "$1" | sed -nE 's/^  \[([a-z0-9]+)\]=.*/\1/p' | sort)" ]; }
+check "installer parts: with none named, the script runs every distribution it knows" ip_all scripts/installer-test.sh
+sed 's/ || distros=(debian12 ubuntu2204 alma9)$/ || distros=(debian12 alma9)/' scripts/installer-test.sh >/tmp/ip.sh
+check "installer parts guard: a distribution left out fails" eval '! ip_all /tmp/ip.sh'
+ip_ci() { [ "$(grep -E 'installer-test\.sh' "$1" | grep -E '^ +run: ')" = '        run: ./scripts/installer-test.sh' ]; }
+check "installer parts: installer.yml runs the whole script on every distribution" ip_ci .github/workflows/installer.yml
+for a in --bootstrap-only debian12; do
+  sed "s/installer-test.sh\$/installer-test.sh $a/" .github/workflows/installer.yml >/tmp/ip.yml
+  check "installer parts guard: installer.yml running $a alone fails" eval '! ip_ci /tmp/ip.yml'
+done
+# The entry's guard is each image's: every distribution has it tried.
+ip_guards() ( # installer-test.sh: guards(), a distribution's failing or none
+  containers=() LEM_CHECKOUT_ID=x g=0 distros=(debian12 ubuntu2204 alma9) d0=debian12
+  g1() { echo "$d0" >>/tmp/ip.guards; [ "$d0" != "$BAD" ] || g=1; }
+  BAD="$2"
+  : >/tmp/ip.guards
+  eval "$(sed -n '/^guards() {/,/^}$/p' "$1")"
+  guards lifecycle >/dev/null 2>&1
+  [ "$(sort /tmp/ip.guards | paste -sd' ')" = "alma9 debian12 ubuntu2204" ] && [ "$g" = 0 ]
+)
+check "installer parts: the entry's guard is tried on every distribution" ip_guards scripts/installer-test.sh none
+check "installer parts: ... and one that does not refuse, on the last alone, fails the run" not ip_guards scripts/installer-test.sh alma9
 echo e2e/installer/cases.sh >/tmp/ip.files
 check "installer parts: a change to cases.sh alone runs these tests on its pull request" \
   grep -qx "harness=true" <(CI_TIER=fast bash scripts/ci-paths.sh --files /tmp/ip.files)

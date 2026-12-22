@@ -538,13 +538,33 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 		httpx.Internal(w, r, err)
 		return
 	}
+	items := json.RawMessage(inv.Resources)
+	if r.URL.Query().Get("names") != "1" {
+		if items, err = withoutNames(items); err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+	}
 	httpx.Reply(w, r, http.StatusOK, "resource.list.response", struct {
 		MachineID string          `json:"machine_id"`
 		StateID   string          `json:"state_id"`
 		Seq       uint64          `json:"seq"`
 		Resources json.RawMessage `json:"resources"`
 		Unknown   json.RawMessage `json:"unknown"`
-	}{id, inv.StateID, inv.Seq, inv.Resources, inv.Unknown})
+	}{id, inv.StateID, inv.Seq, items, inv.Unknown})
+}
+
+// For a page that did not ask: one loaded before there were sealed names refuses the whole list
+// over a member it does not know.
+func withoutNames(raw json.RawMessage) (json.RawMessage, error) {
+	var items []wire.InventoryItem
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].Name = ""
+	}
+	return json.Marshal(items)
 }
 
 // No step-up: containment stays one click away.

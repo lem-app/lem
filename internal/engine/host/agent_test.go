@@ -150,7 +150,7 @@ func newAgentHarness(t *testing.T, log io.Writer) *harness { return newAgentHarn
 // newAgentHarnessOf has claude, unless it is "", as the folder of the user's Claude Code.
 func newAgentHarnessOf(t *testing.T, log io.Writer, claude string) *harness {
 	h := newHarness(t, harnessOpts{real: true, agents: true, logTo: log, claude: claude,
-		cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }})
+		cp: func(cp *fakeCP) { cp.helloAckProto = engineVersion }})
 	h.agentView(true)
 	return h
 }
@@ -297,7 +297,7 @@ func TestAgentIsForThoseWhoType(t *testing.T) {
 // with a link and a stream open.
 func TestAgentSwitchedOff(t *testing.T) {
 	parallel(t)
-	h := newHarness(t, harnessOpts{real: true, agents: true, cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }})
+	h := newHarness(t, harnessOpts{real: true, agents: true, cp: func(cp *fakeCP) { cp.helloAckProto = engineVersion }})
 	id := h.realTerminal()
 	off := func() {
 		t.Helper()
