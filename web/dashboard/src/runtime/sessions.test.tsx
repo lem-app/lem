@@ -230,6 +230,21 @@ describe('SessionsStore', () => {
     expect(x.is(A)).toEqual({ state: 'unavailable', why: 'failed' });
   });
 
+  it('says that a machine is locked, until the passkey was used', async () => {
+    const x = await asking([[A, [aTerminal('1')]]]);
+    x.link(A).set('failed', { lock: 'unlock' });
+    expect(x.is(A)).toEqual({ state: 'unavailable', why: 'locked' });
+    await later(RETRY_MS);
+    expect(x.is(A)).toEqual({ state: 'unavailable', why: 'locked' });
+    x.made[0]?.stopped?.righted();
+    await later(0);
+    expect(x.is(A)).toEqual({ state: 'asking' });
+    x.link(A).set('failed', { lock: 'identity' });
+    expect(x.is(A), 'a passkey does not put this right').toEqual({ state: 'unavailable', why: 'failed' });
+    await later(RETRY_MS);
+    expect(x.is(A)).toEqual({ state: 'unavailable', why: 'failed' });
+  });
+
   // Planted: a host that is not who it says it is, on a machine that goes away and comes back. The
   // list asks for such a machine anew each time.
   it('never goes back by itself to a machine whose identity check failed', async () => {

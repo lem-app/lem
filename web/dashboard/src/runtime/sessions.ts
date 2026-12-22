@@ -44,8 +44,9 @@ export type MachineSessions =
   // Its engine is older than the list; needs is the first version with it.
   | { readonly state: 'old'; readonly needs: string }
   // Online, and there is no list to show. refused: it gives none. failed: no connection to it.
-  // limit: not asked, since the dashboard is connected to as many machines as it may be.
-  | { readonly state: 'unavailable'; readonly why: 'refused' | 'failed' | 'limit' };
+  // locked: it wants the passkey first. limit: not asked, since the dashboard is connected to as many
+  // machines as it may be.
+  | { readonly state: 'unavailable'; readonly why: 'refused' | 'failed' | 'locked' | 'limit' };
 
 export interface SessionsSnapshot {
   // Of every machine together: those that need the user, the one waiting longest first; then
@@ -260,7 +261,7 @@ export class SessionsStore implements SessionsSource {
     if (needs !== null) return { state: 'old', needs };
     if (this.refused.has(m.machine_id)) return { state: 'unavailable', why: 'refused' };
     if (a !== undefined)
-      return a.channel === 'failed' || a.channel === 'limit'
+      return a.channel === 'failed' || a.channel === 'locked' || a.channel === 'limit'
         ? { state: 'unavailable', why: a.channel }
         : { state: 'asking' };
     const read = inv.resources[m.machine_id];

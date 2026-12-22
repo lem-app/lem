@@ -33,8 +33,9 @@ const GOOD_MS = 60_000;
 export const ENDED_MS = 10 * 60_000;
 
 // waiting: no connection yet, or none at the moment. failed: one could not be made, and another is
-// tried later. limit: none is made while as many as may be are open.
-export type ChannelState = 'waiting' | 'open' | 'failed' | 'limit';
+// tried later. locked: the machine wants the passkey first. limit: none is made while as many as may be are
+// open.
+export type ChannelState = 'waiting' | 'open' | 'failed' | 'locked' | 'limit';
 
 export interface Asker<K extends MachineKind> {
   // In the order the machine said it; what was said last, at once, where another has asked before.
@@ -95,7 +96,7 @@ export class MachineChannels {
   // asker, and a machine that goes away and comes back is asked for anew.
   private readonly never = new Set<string>();
   // The machines Lock keeps this from, each with what ends the wait for that to be put right.
-  private readonly held = new Map<string, () => void>();
+  private readonly held = new Map<string, { was: Stop; off: () => void }>();
   private readonly paneOffs = new Map<ResourceConnection, () => void>();
   private readonly offs: (() => void)[] = [];
   private readonly startAt = Date.now() + START_MS;
@@ -168,7 +169,7 @@ export class MachineChannels {
     this.paneOffs.clear();
     if (this.timer !== null) clearTimeout(this.timer);
     if (this.hideTimer !== null) clearTimeout(this.hideTimer);
-    for (const off of this.held.values()) off();
+    for (const { off } of this.held.values()) off();
     this.held.clear();
     for (const line of this.lines.values()) this.drop(line, 'signout');
     this.lines.clear();
@@ -362,11 +363,11 @@ export class MachineChannels {
     line.retryMs = Math.min(line.retryMs * 2, RETRY_MAX_MS);
     line.failed = true;
     this.drop(line);
-    this.is(line, 'failed');
+    this.is(line, lock === 'unlock' ? 'locked' : 'failed');
   }
 
   private hold(machineId: string, was: Stop, c: Carrier): void {
-    this.held.get(machineId)?.();
+    this.held.get(machineId)?.off();
     const off = c.lock?.changed?.(was, () => {
       this.held.delete(machineId);
       const line = this.lines.get(machineId);
@@ -377,7 +378,7 @@ export class MachineChannels {
       }
       this.settle();
     });
-    this.held.set(machineId, off ?? (() => undefined));
+    this.held.set(machineId, { was, off: off ?? (() => undefined) });
   }
 
   private make(line: Line, paneComing: boolean, now: number): ChannelState {
@@ -390,7 +391,9 @@ export class MachineChannels {
       return 'waiting';
     }
     if (paneComing) return 'waiting';
-    if (this.never.has(line.machineId) || this.held.has(line.machineId)) return 'failed';
+    const held = this.held.get(line.machineId);
+    if (held?.was === 'unlock') return 'locked';
+    if (held !== undefined || this.never.has(line.machineId)) return 'failed';
     const notYet = line.failed ? 'failed' : 'waiting';
     if (line.making || now < this.startAt || now < line.retryAt) return notYet;
     const terminal = this.terminalOf(line);
