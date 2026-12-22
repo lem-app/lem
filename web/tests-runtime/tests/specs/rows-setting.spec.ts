@@ -7,26 +7,11 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { ROWS_ON } from '../lib/screen.ts';
+import { RENDERER_KEY as KEY, asStaging } from '../lib/staging.ts';
 
 test.skip(ROWS_ON, 'the developers\' switch draws the rows whatever the setting says');
-
-const KEY = 'lem.terminal.renderer.v1';
-
-/** The dashboard's page says what a staging deployment's does, before the dashboard reads it. */
-async function asStaging(page: Page) {
-  await page.addInitScript((origin) => {
-    if (location.origin !== origin) return;
-    const seen = new MutationObserver(() => {
-      const m = document.querySelector('meta[name="lem-staging"]');
-      if (m === null) return;
-      seen.disconnect();
-      m.setAttribute('content', 'unknown unknown 2026-12-09T10:00:00Z');
-    });
-    seen.observe(document, { childList: true, subtree: true });
-  }, D);
-}
 
 async function openWith(page: Page, value: string | null) {
   await signIn(page);

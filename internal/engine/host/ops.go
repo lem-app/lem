@@ -26,9 +26,21 @@ import (
 // The control plane's own share.grant comes in the clear and is answered in the clear.
 func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	raw := requestBytes(m)
+	// Asked twice: the first look takes up a secret the lock file asks for, and the second judges
+	// after the secret was taken, so nothing is judged by a lock older than its secret.
+	a.gate.Off()
 	sl := a.verifier.Sealing()
+	off := a.gate.Off()
 	rh := protocol.RequestHash(raw)
-	op, err := a.verifier.VerifyOperationRequest([]byte(m.Permit), raw)
+	var admit func(protocol.OpenedOperation) error
+	if !off {
+		admit = func(o protocol.OpenedOperation) error { return a.gate.Operation(o, m.Lock) }
+	}
+	op, err := a.verifier.VerifyOperation(sl, []byte(m.Permit), raw, admit)
+	if isLocked(err) {
+		a.refuseLocked(m, err)
+		return
+	}
 	if errors.Is(err, protocol.ErrRepeat) {
 		a.answerAgain(m, rh)
 		return
@@ -56,6 +68,16 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	if !grant && !a.replies.begin(rh) {
 		a.answerAgain(m, rh)
 		return
+	}
+	if op.Document().Kind == protocol.ActLockStart {
+		a.startLock(m, sl, raw, op, version)
+		return
+	}
+	if !off {
+		if e := a.ranBefore(op); e != nil {
+			a.answerSealed(m, sl, raw, wire.OperationReply{Key: op.Document().Key, State: string(resource.OpFailed), Error: e.Wire()})
+			return
+		}
 	}
 	if h := a.cfg.hooks.beforeOpPolicyCheck; h != nil {
 		h(op.Grant())

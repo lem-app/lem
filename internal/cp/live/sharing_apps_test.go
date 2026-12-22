@@ -56,7 +56,7 @@ func (w *sworld) connect(proto int) {
 		w.m.Discovery()
 	case wire.VersionAppSharing:
 		w.m.AppSharing()
-	case wire.VersionRestart:
+	case wire.VersionRestart, wire.VersionLock:
 		// Every version: an owner's connection needs the newest.
 		w.m.Proto = nil
 	default:
@@ -185,7 +185,7 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 			t.Fatalf("apps off %v: me %+v", off, me)
 		}
 	}
-	if !slices.Equal(live.SupportedProto, []int{1, 2, 3, 4, 5, 6, 7, 10}) {
+	if !slices.Equal(live.SupportedProto, []int{1, 2, 3, 4, 5, 6, 7, 10, 11}) {
 		t.Fatalf("offered %v", live.SupportedProto)
 	}
 }

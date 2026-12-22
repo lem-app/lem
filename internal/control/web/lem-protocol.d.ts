@@ -23,6 +23,7 @@ export declare function encodeHostProof(m: {
     hostFingerprint: Uint8Array;
 }): Uint8Array;
 export declare function verifyEd25519(pub: Uint8Array, msg: Uint8Array, sig: Uint8Array): Promise<boolean>;
+export declare function isStrictPoint(b: Uint8Array): boolean;
 export declare function humanFingerprint(pub: Uint8Array): Promise<string>;
 
 export interface OfferCheck {

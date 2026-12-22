@@ -301,6 +301,8 @@ func typed(s string) string {
 
 // link is the way down to one plugin. All but out under the hub's lock.
 type link struct {
+	// The agent's own process.
+	pid  int
 	out  chan []byte
 	seen map[string]struct{}
 	// In order, to forget the oldest.
