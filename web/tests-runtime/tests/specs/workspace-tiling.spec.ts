@@ -3,7 +3,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn } from '../lib/rt.ts';
+import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn, accountItem, menusSettled } from '../lib/rt.ts';
 
 const SETTLE_MS = 300;
 
@@ -146,8 +146,76 @@ test.describe('the cover', () => {
   });
 });
 
-test('a divider takes the pointer over its whole hit area, and that area overlaps no frame', async ({ page }) => {
+async function pickStyle(page: Page, style: 'Comfortable' | 'Compact') {
+  await (await accountItem(page, style)).click();
+  await page.keyboard.press('Escape');
+  await expect(workspace(page).getByTestId('panes')).toHaveAttribute('data-style', style.toLowerCase());
+  await menusSettled(page);
+}
+
+test('Compact: one line between two panes, none around them, and a divider wider than the line it draws', async ({ page }) => {
   await setup(page);
+  await pickStyle(page, 'Compact');
+  await splitPane(page, RES.a1, 'Split down');
+  await open(page, RES.a2);
+  const panes = workspace(page).getByTestId('panes');
+  await expect(panes).not.toHaveAttribute('data-settling', 'true');
+  const box = await boxOf(page, panes);
+  const beside = await boxOf(page, page.getByTestId('workspace-list-sidebar').locator('xpath=ancestor::aside'));
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  expect(box, 'the panes are inset from the edges of their area').toEqual({
+    x: beside.x + beside.width,
+    y: 0,
+    width: width - beside.width,
+    height,
+  });
+  const [left, above, below] = [
+    await boxOf(page, slot(page, RES.termA).locator('iframe').first()),
+    await boxOf(page, slot(page, RES.a1).locator('iframe').first()),
+    await boxOf(page, slot(page, RES.a2).locator('iframe').first()),
+  ];
+  const under = await boxOf(page, head(page, RES.a2));
+  expect(left.x, 'a gap at the left edge').toBe(box.x);
+  expect(above.x - (left.x + left.width), 'between two frames side by side').toBe(1);
+  expect(under.y - (above.y + above.height), 'between a frame and the bar under it').toBe(1);
+  expect([above.x + above.width, below.x + below.width], 'a gap at the right edge').toEqual([width, width]);
+  expect([left.y + left.height, below.y + below.height], 'a gap at the bottom edge').toEqual([height, height]);
+  // What shows through the 1 px is the panes' own colour, the border's.
+  expect(
+    await panes.evaluate((e) => getComputedStyle(e).backgroundColor === getComputedStyle(e).borderTopColor),
+    'the line is not of the border colour',
+  ).toBe(true);
+  for (const r of [RES.termA, RES.a1, RES.a2])
+    for (const part of [head(page, r), slot(page, r)])
+      expect(
+        await part.evaluate((e) => {
+          const s = getComputedStyle(e);
+          return [s.borderRadius, s.borderWidth, s.padding];
+        }),
+        `${r.label} draws an edge of its own`,
+      ).toEqual(['0px', '0px', '0px']);
+  // The pane with the keys is told by its bar: a ring would be a second line beside the border.
+  await expect(head(page, RES.a2)).toHaveAttribute('data-tone', 'active');
+  const bar = (r: Res) => head(page, r).evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(await bar(RES.a2), 'its bar is as the others').not.toBe(await bar(RES.a1));
+  expect(
+    await panes.locator(':scope > *').evaluateAll((els) => els.filter((e) => getComputedStyle(e).boxShadow !== 'none').length),
+    'a ring is drawn over a pane',
+  ).toBe(0);
+  const upright = workspace(page).locator('[data-testid="divider"][aria-orientation="vertical"]');
+  const y = left.y + left.height / 2;
+  for (const x of [above.x - 4, above.x + 3])
+    expect(
+      await upright.evaluate((e, at) => e === document.elementFromPoint(at.x, at.y), { x, y }),
+      'the divider is no wider than its line',
+    ).toBe(true);
+  await drag(page, { x: above.x + 2.5, y }, [{ x: above.x - 97.5, y }]);
+  await expect.poll(async () => (await boxOf(page, slot(page, RES.a1))).x).toBe(above.x - 100);
+});
+
+test('Comfortable: a divider takes the pointer over its whole hit area, and that area overlaps no frame', async ({ page }) => {
+  await setup(page);
+  await pickStyle(page, 'Comfortable');
   const d = await boxOf(page, workspace(page).getByTestId('divider'));
   expect(d.width, 'the hit area is 8 px on a fine pointer').toBeGreaterThanOrEqual(8);
   for (const r of [RES.termA, RES.a1]) {

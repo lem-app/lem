@@ -562,9 +562,9 @@ export async function closeTab(page: Page, r: Res): Promise<void> {
   await expect(tab(page, r)).toHaveCount(0);
 }
 
-/** A press in the margin around the panes, where nothing is focusable, takes the keys off every frame. */
+/** A press on the sidebar's edge, where nothing is focusable, takes the keys off every frame. */
 export async function pressChrome(page: Page): Promise<void> {
-  await page.locator('main').click({ position: { x: 2, y: 2 } });
+  await page.locator('aside:visible').click({ position: { x: 4, y: 4 } });
 }
 
 /** The created resource stays open: the TURN mint limit per user does not cover a second
