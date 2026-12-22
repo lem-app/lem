@@ -42,7 +42,7 @@ export interface CpState {
   shims: { at: number; host: string; name: string; referer: string }[];
   /** When the fake CP sent a file a hold-xterm-<ms> hook held back. */
   held: { at: number; name: string }[];
-  connections: { at: number; cid: string; user: string; resource: string; fp_b: string; transport: string; direct: boolean; replaces: string | null }[];
+  connections: { at: number; cid: string; user: string; resource: string; fp_b: string; transport: string; replaces: string | null }[];
   restarts: { at: number; cid: string; user: string; outcome: 'restarting' | 'refused'; why?: string }[];
   logouts: { at: number; had_session: boolean }[];
   client_errors: { cid: string; code: string }[];
@@ -109,7 +109,7 @@ export async function hostFile(name: string, text: string): Promise<void> {
   expect(res.status).toBe(204);
 }
 
-export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts' | 'dropped' | 'frames' | 'colours' | 'file' | 'read' | 'list' | 'agent' | 'setup' | 'relay'): Promise<HostLine[]> {
+export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts' | 'dropped' | 'frames' | 'colours' | 'file' | 'read' | 'list' | 'agent' | 'setup'): Promise<HostLine[]> {
   const r = await fetch(`${HOST_API}/log?kind=${kind}`);
   return (await r.json()) as HostLine[];
 }
@@ -164,7 +164,8 @@ export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/')
     expect((await page.request.post(`${D}/__rt/names/reset`)).status()).toBe(204);
   }
   await page.goto(`${D}/auth/login?as=${as}&return_to=${encodeURIComponent(returnTo)}`);
-  await expect(accountMenu(page)).toBeVisible();
+  // A phone's workspace has the way Home in its place.
+  await expect(accountMenu(page).or(page.getByTestId('phone-back')).first()).toBeVisible();
 }
 
 /** Its name is "Account menu, <name>", with ", N new" while Activity has something. */
@@ -327,11 +328,22 @@ export async function activateFrame(page: Page, f: Frame, { tap = false } = {}):
 /** A press in the Workspaces view's margin, where nothing is focusable, takes
  * the keys off every frame. */
 export async function pressChrome(page: Page): Promise<void> {
+  // A phone's one pane goes to the edges: the Workspace takes the keys itself.
+  if (await page.getByTestId('phone-back').isVisible()) return workspace(page).focus();
   await page.locator('main').click({ position: { x: 2, y: 2 } });
 }
 
 export async function openConnection(page: Page, r: Res) {
-  await workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true }).click();
+  // Left out of the header where there is nothing wrong with it to say: then it is in Details.
+  const chip = workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true });
+  if (await chip.isVisible()) await chip.click();
+  else {
+    await paneItem(page, r, 'Details');
+    // A guest's Details are the connection's.
+    const more = page.getByRole('dialog').getByRole('button', { name: 'Connection', exact: true });
+    await expect(more.or(page.getByRole('dialog', { name: 'Connection' })).first()).toBeVisible();
+    if (await more.isVisible()) await more.click();
+  }
   const dialog = page.getByRole('dialog', { name: 'Connection' });
   await expect(dialog).toBeVisible();
   return dialog;
@@ -354,21 +366,92 @@ export function paneHead(page: Page, r: Res): Locator {
   return workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
 }
 
+/** A resource as a list names it: two machines may each have a "shell". */
+export const nameOn = (r: Res): string => `${r.label} on ${r.machine === RES.termA.machine ? 'alpha' : 'beta'}`;
+
+export const paneName = (page: Page, r: Res): Locator => paneHead(page, r).getByTestId('pane-name');
+
+/**
+ * A press on a pane's name, which acts on the press itself and not on the click after it. On a touch
+ * page it is a finger's: Firefox sends no pointer events there for a mouse, only the click.
+ */
+async function pressName(page: Page, name: Locator): Promise<void> {
+  if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) await name.tap();
+  else await name.click();
+}
+
+/** Makes r's pane the one the user is in, by a press on its header: only that one has controls. */
+export async function choosePane(page: Page, r: Res): Promise<void> {
+  if ((await paneHead(page, r).getAttribute('data-on')) !== 'true') {
+    // The bar takes no press within a menu's settle.
+    await menusSettled(page);
+    await pressName(page, paneName(page, r));
+  }
+  await expect(paneHead(page, r)).toHaveAttribute('data-on', 'true');
+}
+
+/** The menu under a pane's name, open. */
+export async function paneMenu(page: Page, r: Res): Promise<Locator> {
+  await choosePane(page, r);
+  // A header takes no press within a menu's settle or the layout's.
+  await menusSettled(page);
+  await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+  await pressName(page, paneName(page, r));
+  const menu = page.getByRole('menu').first();
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+export async function paneItem(page: Page, r: Res, name: string): Promise<void> {
+  const item = (await paneMenu(page, r)).getByRole('menuitem', { name, exact: true });
+  const opens = (await item.getAttribute('aria-haspopup')) !== null;
+  await item.click();
+  // What is pressed next on the bar would be a press within the menu's settle.
+  if (!opens) await menusSettled(page);
+}
+
+export type Split = 'Split right' | 'Split down';
+
+/** Leaves an empty pane beside r's. */
+export async function splitPane(page: Page, r: Res, how: Split = 'Split right'): Promise<void> {
+  await paneItem(page, r, 'Move');
+  await page.getByRole('menuitem', { name: how, exact: true }).click();
+  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await menusSettled(page);
+}
+
+export async function closePane(page: Page, r: Res): Promise<void> {
+  await choosePane(page, r);
+  await menusSettled(page);
+  await paneHead(page, r).getByRole('button', { name: 'Close pane' }).click();
+}
+
+/** On a phone, the name of the one pane shown: its other panes and the workspaces are in its menu. */
+export const phoneMore = (page: Page): Locator =>
+  workspace(page).getByTestId('pane-head').getByTestId('pane-name');
+
+/** On a phone, shows another pane of the workspace as a user does. */
+export async function phoneShow(page: Page, r: Res): Promise<void> {
+  // A header takes no press within the layout's settle.
+  await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+  await pressName(page, phoneMore(page));
+  await page.getByRole('menuitem', { name: new RegExp(`^${nameOn(r)}`) }).click();
+  await expect(paneHead(page, r)).toBeVisible();
+}
+
 export async function splitOpen(
   page: Page,
   r: Res,
   then: Res,
-  { how = 'Split right', expectOpen = true }: { how?: 'Split right' | 'Split down'; expectOpen?: boolean } = {},
+  { how = 'Split right', expectOpen = true }: { how?: Split; expectOpen?: boolean } = {},
 ): Promise<void> {
-  await paneHead(page, r).getByRole('button', { name: how }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await splitPane(page, r, how);
   await open(page, then, { expectOpen });
   await expect(paneHead(page, then)).toHaveCount(1);
 }
 
 export async function fullScreen(page: Page, r: Res): Promise<void> {
-  await paneHead(page, r).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Full screen', exact: true }).click();
+  await paneItem(page, r, 'Full screen');
 }
 
 /** In-app navigation: a page load would drop the open frames. */
@@ -382,6 +465,14 @@ export async function go(page: Page, path: string): Promise<void> {
     dispatchEvent(new PopStateEvent('popstate'));
   }, path);
   await drawn(page);
+}
+
+/** The terminals' theme, chosen in Settings with the workspace kept behind it; then back to it. */
+export async function setTheme(page: Page, label: string): Promise<void> {
+  await go(page, '/settings');
+  // The Agent view's section, after it, has a Theme too.
+  await page.getByLabel('Theme', { exact: true }).first().selectOption({ label });
+  await go(page, '/workspaces');
 }
 
 /** Chromium routes a press into an out-of-process frame by the regions it last

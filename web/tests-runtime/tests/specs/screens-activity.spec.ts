@@ -60,7 +60,6 @@ async function answers(page: Page, mode: 'empty' | 'recent' | 'busy'): Promise<v
         {
           id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW',
           machine_id: 'm_bob',
-          machine_alias: 'studio',
           resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ',
           resource_label: 'deploy',
           role: 'terminal.viewer',

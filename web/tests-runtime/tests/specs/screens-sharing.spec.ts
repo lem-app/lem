@@ -7,7 +7,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, type Res, U1, U2, accountMenu, activityDialog, go, open, screenshotPage, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, type Res, U1, U2, accountMenu, activityDialog, go, open, screenshotPage, signIn, tab, workspace, paneMenu, splitPane } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -67,7 +67,8 @@ function share(n: number, over: Share = {}): Share {
   return {
     id: sid(n),
     machine_id: RES.termA.machine,
-    machine_alias: 'alpha',
+    // Only the owner is told what the machine is called.
+    ...(over.owner_id === undefined ? { machine_alias: 'alpha' } : {}),
     resource: RES.termA.id,
     resource_label: RES.termA.label,
     role: 'terminal.viewer',
@@ -344,9 +345,9 @@ test('sharing: the owner sees who is connected', async ({ page }) => {
   await expect(workspace(page).getByTestId('shared-line')).toContainText('Carol Nguyen');
   await expect(page.getByTestId('toast').filter({ hasText: '"Bob Smith" joined' })).toBeVisible({ timeout: 15_000 });
   await shot(page, '30-workspace-owner-presence', { full: false });
-  await expect(tab(page, RES.termA).getByTestId('tab-presence')).toBeVisible();
+  await expect(workspace(page).getByTestId('shared-line')).toContainText('Bob Smith');
   await page.getByTestId('toasts').getByRole('button', { name: 'Dismiss' }).first().click();
-  await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+  await paneMenu(page, RES.termA);
   await shot(page, '31-workspace-owner-menu', { full: false });
   await page.keyboard.press('Escape');
   await workspace(page).getByRole('button', { name: 'Bob Smith (can type): actions' }).click();
@@ -354,7 +355,8 @@ test('sharing: the owner sees who is connected', async ({ page }) => {
   await page.keyboard.press('Escape');
 
   const full = async () => {
-    await workspace(page).getByRole('button', { name: `Full screen: ${RES.termA.label}` }).click();
+    await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Full screen' }).click();
     await expect(page.getByTestId('presence-pill')).toBeVisible();
   };
   await fullScreenShot(page, '33-workspace-full-screen-presence', full);
@@ -371,7 +373,7 @@ test('sharing: the owner sees who is connected', async ({ page }) => {
 
 const ALICE = { owner_id: 'u_alice', owner_name: 'Alice Martin', owner_email: 'alice@example.com', owner_provider: 'Google' };
 const MINE = [
-  share(1, { ...ALICE, state: 'invited', resource_label: 'deploy', machine_alias: 'build-server' }),
+  share(1, { ...ALICE, state: 'invited', resource_label: 'deploy' }),
   share(2, { owner_id: 'u_dave', owner_name: 'Dave', owner_provider: 'GitHub', state: 'accepted', resource_label: 'logs' }),
   share(3, { ...ALICE, state: 'active', role: 'terminal.typist', lifetime: day / 1000, not_after: Date.now() + 20 * hour }),
   share(4, { owner_id: 'u_erin', owner_name: 'Erin <img src=x onerror=alert(1)>', owner_provider: 'Google', state: 'active', role: 'terminal.viewer', resource_label: 'notes', lifetime: 7 * day / 1000, not_after: Date.now() + 6 * day }),
@@ -459,7 +461,8 @@ test('sharing: a guest in a terminal shared with them', async ({ page }) => {
   await expect(workspace(page).getByTestId('shared-line')).toContainText('Alice Martin (owner)');
   await shot(page, '50-guest-workspace', { full: false });
   await fullScreenShot(page, '50b-guest-full-screen', async () => {
-    await workspace(page).getByRole('button', { name: `Full screen: ${RES.termA.label}` }).click();
+    await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Full screen' }).click();
     await expect(page.getByTestId('presence-pill')).toBeVisible();
   });
 
@@ -584,7 +587,7 @@ test('sharing: a blank pane offers what is Shared with me', async ({ page }) => 
     if (!res.ok()) return r.fulfill({ response: res });
     return json(r, res.status(), { ...((await res.json()) as Record<string, unknown>), sharing: true, app_sharing: true });
   });
-  const ALICE_OWNS = { owner_id: 'u_alice', owner_name: 'Alice Martin', owner_provider: 'Google', machine_alias: 'studio' };
+  const ALICE_OWNS = { owner_id: 'u_alice', owner_name: 'Alice Martin', owner_provider: 'Google' };
   await grantee(page, [
     share(1, { ...ALICE_OWNS, state: 'active', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZA', resource_label: 'deploy' }),
     share(2, { ...ALICE_OWNS, state: 'active', role: 'app.user', resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9ZB', resource_label: 'grafana' }),
@@ -592,7 +595,7 @@ test('sharing: a blank pane offers what is Shared with me', async ({ page }) => 
   ]);
   await signIn(page, 'u1', '/workspaces');
   await open(page, RES.termA);
-  await workspace(page).getByTestId('pane-head').first().getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termA);
   const blank = workspace(page).getByTestId('empty-pane');
   await expect(blank.getByRole('list', { name: 'Shared with me' })).toBeVisible();
   for (const width of [1280, 320]) {
@@ -607,7 +610,7 @@ test('sharing: a share chosen in a blank pane opens in that pane', async ({ page
   await grantee(page, [
     share(1, {
       owner_id: 'u_alice', owner_name: 'Alice Martin', owner_provider: 'Google', state: 'active', role: 'terminal.typist',
-      machine_id: RES.termB.machine, machine_alias: 'studio', resource: RES.termB.id, resource_label: 'deploy',
+      machine_id: RES.termB.machine, resource: RES.termB.id, resource_label: 'deploy',
     }),
   ]);
   // Sent on to the fake's own terminal without the share, answered with its mode.
@@ -623,10 +626,10 @@ test('sharing: a share chosen in a blank pane opens in that pane', async ({ page
   await open(page, RES.termA);
   const heads = workspace(page).getByTestId('pane-head');
   const blank = workspace(page).getByTestId('empty-pane');
-  await heads.filter({ has: tab(page, RES.termA) }).getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termA);
   await open(page, RES.a1);
   // The blank pane between the two, not the last.
-  await heads.filter({ has: tab(page, RES.termA) }).getByRole('button', { name: 'Split right' }).click();
+  await splitPane(page, RES.termA);
   await expect(blank).toBeVisible();
   const spot = await blank.boundingBox();
   // By keyboard, as the user's own rows open.

@@ -9,8 +9,9 @@
 #
 # The window is 48 hours, twice the nightly interval, so a run still going, a
 # later attempt or a late cron start falls in the next night's window. What the
-# newest watch before this one already listed goes to <dest>/told.json, so the
-# overlap is not reported as news twice. Fails closed. NOW (a date(1) time) moves the clock, for the harness tests.
+# newest nightly or manual watch before this one already listed goes to
+# <dest>/told.json, so the overlap is not reported as news twice. A cancelled
+# watch may have told nobody. Fails closed. NOW (a date(1) time) moves the clock, for the harness tests.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -58,7 +59,7 @@ done <"$dest/runs.txt"
 # it counts. None in the window: nothing was told.
 echo '[]' >"$dest/told.json"
 watches="$(gh api --paginate "repos/$REPO/actions/workflows/flake-watch.yml/runs?branch=main&status=completed&created=%3E%3D$since&per_page=100" \
-  --jq '.workflow_runs[] | select(.status == "completed" and .head_branch == "main") | .id')" ||
+  --jq '.workflow_runs[] | select(.status == "completed" and .head_branch == "main" and .conclusion != "cancelled" and (.event == "schedule" or .event == "workflow_dispatch")) | .id')" ||
   { echo "retried-collect: cannot list the runs of flake-watch.yml" >&2; exit 1; }
 if [ -n "$watches" ] && grep -vqE '^[0-9]+$' <<<"$watches"; then
   echo "retried-collect: a listing of flake-watch.yml's runs that is not ids" >&2

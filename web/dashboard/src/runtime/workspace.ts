@@ -924,6 +924,7 @@ export class Workspaces {
     machineAlias: string,
     resource: InventoryItem,
     page?: AppPage,
+    side: Side = 'right',
   ): Promise<string> {
     const inFlight = this.besides.get(tabId);
     if (inFlight) return inFlight;
@@ -937,7 +938,7 @@ export class Workspaces {
       'auto',
       tabId,
       undefined,
-      undefined,
+      { beside: tabId, side },
       page,
     ).finally(() => this.besides.delete(tabId));
     this.besides.set(tabId, p);
@@ -1107,10 +1108,7 @@ export class Workspaces {
     if (this.v2) {
       // Placed in the model in the same update as the tab, so no tab is ever drawn without its
       // pane.
-      const placed = this.place(
-        tab,
-        place ?? (after === undefined ? undefined : { beside: after, side: 'right' }),
-      );
+      const placed = this.place(tab, place);
       if (!placed.ok) {
         framed.conn.close('user');
         if (!this.hasFrames()) this.dropLock();
@@ -1230,8 +1228,7 @@ export class Workspaces {
 
   // A connection to a machine of the user's own in which none of its terminals is open, for what
   // the machine itself is asked (runtime/machine-channel.ts). It is made on the permit of
-  // terminal, as the user's own pane of it is, and attaches to nothing. The user did not ask for it,
-  // so it never uses the relay: with no direct path there is none. It keeps nothing in the
+  // terminal, as the user's own pane of it is, and attaches to nothing. It keeps nothing in the
   // browser, so sign-out has nothing of it to clear and it takes no part in the frames' lock.
   async machineConnection(
     machineId: string,
@@ -1259,7 +1256,6 @@ export class Workspaces {
       host,
       limiter: this.machineLimiter,
       transport: 'auto',
-      direct: true,
       queue: this.queue,
       shown: () => false,
       revive,

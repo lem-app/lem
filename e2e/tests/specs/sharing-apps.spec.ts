@@ -32,14 +32,15 @@ import {
   uniq,
   workspace,
   type Res,
+  openPaneMenu,
+  paneMenuItem,
 } from '../lib/lem.ts';
 
 const SHARED_ONLY = 'app sharing is off where the frames are same-site with the dashboard (control-samesite.json)';
 
 async function shareDialog(owner: Page, r: Res, shared = false): Promise<Locator> {
   await go(owner, '/workspace');
-  await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-  await owner.getByRole('menuitem', { name: 'Share…' }).click();
+  await (await paneMenuItem(owner, r, 'Share…')).click();
   const d = owner.getByRole('dialog', { name: `Share "${r.label}"` });
   await expect(d).toBeVisible();
   if (shared) await d.getByRole('button', { name: 'Add people' }).click();
@@ -256,8 +257,7 @@ test("an app shared Can use by email: the guest uses it on his own label, as a h
   await plant(theirs, guestTag);
   const before = permits.length;
   expect(before, "precondition: the guest's tab asked for permits").toBeGreaterThan(0);
-  await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-  await owner.getByRole('menuitem', { name: 'Stop sharing' }).click();
+  await (await paneMenuItem(owner, r, 'Stop sharing')).click();
   const state = workspace(grantee).getByTestId('app-guest-state');
   await expect(state).toHaveAttribute('data-over', 'true', { timeout: 30_000 });
   await expect(state.getByRole('status')).toContainText('Access ended');
@@ -435,12 +435,12 @@ test('where the frames are same-site with the dashboard, an app has no Share, an
   const a = await machineId(owner, 'a');
   const t = await createTerminal(owner, a, uniq('gate'));
   const r = await connectApp(owner, a, uniq('gate'));
-  await workspace(owner).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
+  await openPaneMenu(owner, r);
   await expect(owner.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
   await expect(owner.getByRole('menuitem', { name: 'Share…' }), "an app's Share… on a same-site deployment").toHaveCount(0);
   await owner.keyboard.press('Escape');
   await showPane(owner, t);
-  await workspace(owner).getByRole('button', { name: `More: ${t.label}`, exact: true }).click();
+  await openPaneMenu(owner, t);
   await expect(owner.getByRole('menuitem', { name: 'Share…' }), "precondition: a terminal's Share…").toBeVisible();
   await owner.keyboard.press('Escape');
   const post = async (resource: string, role: string) =>

@@ -51,13 +51,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('A pane whose frame is silent', () => {
-  it('one ping unanswered: the header says Not responding in words, also where it otherwise shows the dot alone', async () => {
+  it('one ping unanswered: the header says Not responding in words, and nothing of a connection that is well', async () => {
     const ws = setup();
     const t = await open(ws, SHELL);
-    expect(words().textContent).toBe('Connected · direct');
-    expect(classes(words()), 'this header shows words for every state: the test shows nothing').toContain(
-      'sr-only',
-    );
+    const gone = () => screen.queryByRole('button', { name: 'Connection: shell' });
+    expect(gone()).toBeNull();
     act(() => fake(t).set({ unresponsive: true }));
     expect(words().textContent).toBe('Not responding');
     expect(classes(words())).not.toContain('sr-only');
@@ -65,7 +63,7 @@ describe('A pane whose frame is silent', () => {
     expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     act(() => fake(t).set({ unresponsive: undefined }));
-    expect(words().textContent).toBe('Connected · direct');
+    expect(gone()).toBeNull();
   });
 
   it('loaded again by the dashboard: the pane says so, as a status, while it connects and after', async () => {

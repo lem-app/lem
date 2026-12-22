@@ -128,7 +128,9 @@ case "$key" in
   *) ;;
 esac
 EOF
-chmod +x "$BIN/git" "$BIN/docker"
+# Lists the machine's addresses at once: where nothing can, no start is let go.
+printf '#!/bin/sh\n' >"$BIN/ip"
+chmod +x "$BIN/git" "$BIN/docker" "$BIN/ip"
 export PATH="$BIN:$PATH"
 
 fake_reset() {

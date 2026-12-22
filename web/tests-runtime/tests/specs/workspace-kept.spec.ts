@@ -23,6 +23,9 @@ import {
   tab,
   workspace,
   type Res,
+  splitPane,
+  paneItem,
+  closePane,
 } from '../lib/rt.ts';
 
 async function made(...rs: Res[]): Promise<number[]> {
@@ -97,13 +100,7 @@ const shown = (page: Page) =>
     );
 
 async function splitRight(page: Page, r: Res): Promise<void> {
-  await head(page, r).getByRole('button', { name: 'Split right' }).click();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
-}
-
-async function closePane(page: Page, r: Res): Promise<void> {
-  await workspace(page).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
-  await page.getByRole('menu', { name: `More: ${r.label}` }).getByRole('menuitem', { name: 'Close pane' }).click();
+  await splitPane(page, r);
 }
 
 async function framesOf(page: Page, r: Res): Promise<number> {
@@ -448,15 +445,14 @@ test('the empty pane: a list of what there is; what is open is marked, and chose
   await expect(page.getByRole('dialog', { name: 'New terminal' })).toBeVisible();
 });
 
-test("a pane's \"Open in another tab\" opens a second tab onto the app: two frames, both serve, one closed leaves the other", async ({ page, browserName }) => {
+test("a pane's Duplicate opens a second pane onto the app: two frames, both serve, one closed leaves the other", async ({ page, browserName }) => {
   test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await open(page, RES.a1);
   const before = await made(RES.a1);
   await splitRight(page, RES.a1);
-  await workspace(page).getByRole('button', { name: `More: ${RES.a1.label}`, exact: true }).click();
-  await page.getByRole('menu', { name: `More: ${RES.a1.label}` }).getByRole('menuitem', { name: `Open ${RES.a1.label} in another tab` }).click();
+  await paneItem(page, RES.a1, 'Duplicate');
   // The resource's marks and slots share its data-testid; each tab is told
   // apart by its own ID: its pane's data-pane, its slot's data-tab.
   await expect(tab(page, RES.a1)).toHaveCount(2);
@@ -479,8 +475,9 @@ test("a pane's \"Open in another tab\" opens a second tab onto the app: two fram
     await expect.poll(() => app.evaluate(() => document.getElementById('app')?.textContent ?? '')).toBe(RES.a1.id);
     expect(await app.evaluate(async () => (await fetch('/whoami?both')).status)).toBe(200);
   }
-  await headOf(first).getByRole('button', { name: `More: ${RES.a1.label}`, exact: true }).click();
-  await page.getByRole('menu', { name: `More: ${RES.a1.label}` }).getByRole('menuitem', { name: 'Close pane' }).click();
+  // The one chosen has the controls: the last opened is.
+  if ((await headOf(first).getAttribute('data-on')) !== 'true') await headOf(first).getByTestId('pane-name').click();
+  await headOf(first).getByRole('button', { name: 'Close pane' }).click();
   await expect(tabOf(first)).toHaveCount(0);
   await expect(tabOf(second)).toHaveAttribute('data-status', 'open');
   await expect.poll(() => conns().length).toBe(1);
