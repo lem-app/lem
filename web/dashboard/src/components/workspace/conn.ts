@@ -118,6 +118,9 @@ export const reconnecting = (s: TabSnapshot): boolean => s.status === 'open' && 
 // The frame left a ping unanswered (runtime/liveness.ts); its connection may be as good as ever.
 export const unresponsive = (s: TabSnapshot): boolean => s.status === 'open' && s.unresponsive === true;
 
+// Nothing about the connection that the user need be told.
+export const fine = (s: TabSnapshot): boolean => s.status === 'open' && !reconnecting(s) && !unresponsive(s);
+
 export const HELD_TEXT = 'The dashboard stopped unexpectedly; shared apps were not restarted';
 
 // The stops that a press in a card of the dashboard's own can end.
@@ -192,7 +195,7 @@ export function statusLabel(s: TabSnapshot): string {
   if (inQueue(s)) return WAIT_TEXT.title;
   if (connecting(s)) return 'Connecting…';
   if (s.reauth === true) return 'Sign-in needed';
-  if (s.lock === 'unlock') return 'Unlock needed';
+  if (s.lock === 'unlock') return 'Passkey needed';
   if (s.status === 'failed') return "Couldn't connect";
   if (s.status === 'closed') return 'Disconnected';
   if (s.status === 'identity_failed') return 'Host identity check failed';

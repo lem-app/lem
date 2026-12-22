@@ -572,7 +572,7 @@ export function shareTrouble(e: unknown, app: boolean): string {
   if (e instanceof ShareError)
     switch (e.what) {
       case 'unrecorded':
-        return "The machine took it, and the guest may have access. Lem hasn't recorded it yet: try again.";
+        return "The machine has this share, and the guest may have access. Lem hasn't recorded it yet: try again.";
       case 'unconfirmed':
         return UNCONFIRMED;
       case 'changed':
@@ -604,4 +604,4 @@ export const isSilent = (e: unknown): boolean => e instanceof LockStop && e.what
 export const NOT_ENDED = "The machine hasn't confirmed that this share ended.";
 export const UNCONFIRMED = "The machine hasn't confirmed this share.";
 
-export const GUEST_LINE = 'Until this share ends, your machine relies on Lem to say who the guest is.';
+export const GUEST_LINE = 'Lem signs your guest in, and your machine goes by that until this share ends.';

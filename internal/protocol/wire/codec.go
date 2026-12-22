@@ -47,8 +47,19 @@ const (
 	VersionSealed = 10
 	// What a browser shows a machine with Lock on, and the lock.* messages.
 	VersionLock = 11
-	MaxVersion  = VersionLock
+	// Names sealed by the machine: an inventory item's name, beside a label that says only what it is.
+	VersionNames = 12
+	MaxVersion   = VersionNames
 )
+
+// What a sealed name's item has as its label. A dashboard loaded before there were sealed names
+// takes no item without one, and the schema has a first version for a member but no last.
+func ConstantLabel(kind string) string {
+	if kind == "app" {
+		return "App"
+	}
+	return "Terminal"
+}
 
 const (
 	HeldListenerChanged = "listener_changed"
@@ -173,7 +184,7 @@ func init() {
 		{"clear_failed", FrameClearFailed{}}, {"copy", FrameCopy{}}, {"focus", FrameFocus{}}, {"copy_ask", FrameCopyAsk{}},
 		{"keys", FrameKeys{}}, {"focus_out", FrameFocusOut{}}, {"copy_supported", FrameCopySupported{}}, {"view_size", FrameViewSize{}}, {"stream_end", FrameStreamEnd{}},
 		{"content", FrameContent{}}, {"title", FrameTitle{}}, {"bell", FrameBell{}}, {"link", FrameLink{}}, {"go", FrameGo{}}, {"at", FrameAt{}}, {"status", FrameStatus{}},
-		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"agent_ask", FrameAgentAsk{}}, {"agent_setup", FrameAgentSetup{}}, {"agent", FrameAgent{}}, {"agent_bar", FrameAgentBar{}}, {"agent_others", FrameAgentOthers{}}, {"agent_layout", FrameAgentLayout{}}, {"agent_push", FrameAgentPush{}}, {"agent_unpush", FrameAgentUnpush{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"look", FrameLook{}},
+		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"agent_ask", FrameAgentAsk{}}, {"agent_setup", FrameAgentSetup{}}, {"agent", FrameAgent{}}, {"agent_bar", FrameAgentBar{}}, {"agent_others", FrameAgentOthers{}}, {"agent_layout", FrameAgentLayout{}}, {"sessions_ask", FrameSessionsAsk{}}, {"sessions", FrameSessions{}}, {"agent_push", FrameAgentPush{}}, {"agent_unpush", FrameAgentUnpush{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"look", FrameLook{}},
 	} {
 		reg(ChanFrame, r.name, r.v)
 	}

@@ -79,10 +79,70 @@ release() { # VERSION NAME [source patch command]
   sign "$OUT/$name" "$v"
 }
 echo "==> test releases (lem_testkeys, signed by test key A)"
+# The first alone: it compiles what the rest find in Go's cache. The rest at
+# once: each packs a source tree of its own, most of it on one core.
 release 0.1.0 v0.1.0
-release 0.2.0 v0.2.0
+making=()
+release 0.2.0 v0.2.0 &
+making+=("$!")
 release 0.3.0 v0.3.0 \
-  'printf "%s\n" "# Installer harness: this release changed its engine unit." >>internal/units/lem-engine.service'
+  'printf "%s\n" "# Installer harness: this release changed its engine unit." >>internal/units/lem-engine.service' &
+making+=("$!")
+
+# ---- the last release before the rename (the "legacy" cases) -----------------------
+legacy() { # SRC
+  mkdir "$W/legacy" "$OUT/legacy-0.0.3"
+  tar -xzf "$1" -C "$W/legacy"
+  lsrc="$(find "$W/legacy" -mindepth 1 -maxdepth 1 -type d)"
+  bash "$lsrc/scripts/release/package.sh" "$lsrc" "$OUT/legacy-0.0.3" 0.0.3 "$(printf '%040x' 3)" "$DATE" "$EPOCH" \
+    >"$W/legacy.log" 2>&1 || { cat "$W/legacy.log" >&2; exit 1; }
+  rm -rf "$OUT/legacy-0.0.3/SHA256SUMS" "$OUT/legacy-0.0.3/lem-0.0.3-src.tar.gz" "$OUT/legacy-0.0.3/unreleased"
+  head -n 1 "$OUT/legacy-0.0.3/lem-release.txt" | grep -qx 'lem-release v1' || { echo "the legacy release is not grammar v1" >&2; exit 1; }
+  minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/lem-release.txt" -t "lem-release v1 0.0.3" >/dev/null
+  minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/install.sh" -t "lem install.sh v1 0.0.3" >/dev/null
+}
+
+# ---- the last release that kept its terminals in tmux (the "tmuxera" cases) -------------
+tmuxera() { # SRC
+  mkdir "$W/tmuxera" "$OUT/tmux-0.0.11"
+  tar -xzf "$1" -C "$W/tmuxera"
+  tsrc="$(find "$W/tmuxera" -mindepth 1 -maxdepth 1 -type d)"
+  bash "$tsrc/scripts/release/package.sh" "$tsrc" "$OUT/tmux-0.0.11" 0.0.11 "$(printf '%040x' 11)" "$DATE" "$EPOCH" \
+    >"$W/tmuxera.log" 2>&1 || { cat "$W/tmuxera.log" >&2; exit 1; }
+  rm -rf "$OUT/tmux-0.0.11/SHA256SUMS" "$OUT/tmux-0.0.11/lem-0.0.11-src.tar.gz" "$OUT/tmux-0.0.11/unreleased"
+  head -n 1 "$OUT/tmux-0.0.11/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the tmux-era release is not grammar v2" >&2; exit 1; }
+  sign "$OUT/tmux-0.0.11" 0.0.11
+}
+
+# ---- the first release with the holder, which still shipped the tmux unit ---------------
+rc() { # SRC
+  mkdir "$W/rc" "$OUT/rc-0.0.12"
+  tar -xzf "$1" -C "$W/rc"
+  rsrc="$(find "$W/rc" -mindepth 1 -maxdepth 1 -type d)"
+  bash "$rsrc/scripts/release/package.sh" "$rsrc" "$OUT/rc-0.0.12" 0.0.12 "$(printf '%040x' 12)" "$DATE" "$EPOCH" \
+    >"$W/rc.log" 2>&1 || { cat "$W/rc.log" >&2; exit 1; }
+  rm -rf "$OUT/rc-0.0.12/SHA256SUMS" "$OUT/rc-0.0.12/lem-0.0.12-src.tar.gz" "$OUT/rc-0.0.12/unreleased"
+  head -n 1 "$OUT/rc-0.0.12/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the rc release is not grammar v2" >&2; exit 1; }
+  sign "$OUT/rc-0.0.12" 0.0.12
+}
+
+# ---- the last release before operations were sealed --------------------------------------
+prod() { # SRC
+  mkdir "$W/prod" "$OUT/prod-0.0.13"
+  tar -xzf "$1" -C "$W/prod"
+  psrc="$(find "$W/prod" -mindepth 1 -maxdepth 1 -type d)"
+  bash "$psrc/scripts/release/package.sh" "$psrc" "$OUT/prod-0.0.13" 0.0.13 "$(printf '%040x' 13)" "$DATE" "$EPOCH" \
+    >"$W/prod.log" 2>&1 || { cat "$W/prod.log" >&2; exit 1; }
+  rm -rf "$OUT/prod-0.0.13/SHA256SUMS" "$OUT/prod-0.0.13/lem-0.0.13-src.tar.gz" "$OUT/prod-0.0.13/unreleased"
+  sign "$OUT/prod-0.0.13" 0.0.13
+}
+
+if [ -n "${3:-}" ]; then legacy "$3" & making+=("$!"); fi
+if [ -n "${4:-}" ]; then tmuxera "$4" & making+=("$!"); fi
+if [ -n "${5:-}" ]; then rc "$5" & making+=("$!"); fi
+if [ -n "${6:-}" ]; then prod "$6" & making+=("$!"); fi
+# Each by its own number: a bare wait would pass whatever they ended with.
+for pid in "${making[@]}"; do wait "$pid"; done
 
 # variant NAME VERSION MODE FORMAT-STATE FORMATS: a release whose lem is
 # fakelem (mode MODE, writing state.json in schema FORMAT-STATE), packed
@@ -122,54 +182,6 @@ variant v0.4.0-crash 0.4.0 crash "$state_format" "$tree_formats"
 variant v0.4.1-shared 0.4.1 shared "$state_reads" "$tree_formats"
 variant v0.5.0-format 0.5.0 format "$((state_reads + 1))" \
   "$(printf 'format enrollment 1\nformat install 1\nformat state %s' "$((state_reads + 1))")"
-
-# ---- the last release before the rename (the "legacy" cases) -----------------------
-if [ -n "${3:-}" ]; then
-  mkdir "$W/legacy" "$OUT/legacy-0.0.3"
-  tar -xzf "$3" -C "$W/legacy"
-  lsrc="$(find "$W/legacy" -mindepth 1 -maxdepth 1 -type d)"
-  bash "$lsrc/scripts/release/package.sh" "$lsrc" "$OUT/legacy-0.0.3" 0.0.3 "$(printf '%040x' 3)" "$DATE" "$EPOCH" \
-    >"$W/legacy.log" 2>&1 || { cat "$W/legacy.log" >&2; exit 1; }
-  rm -rf "$OUT/legacy-0.0.3/SHA256SUMS" "$OUT/legacy-0.0.3/lem-0.0.3-src.tar.gz" "$OUT/legacy-0.0.3/unreleased"
-  head -n 1 "$OUT/legacy-0.0.3/lem-release.txt" | grep -qx 'lem-release v1' || { echo "the legacy release is not grammar v1" >&2; exit 1; }
-  minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/lem-release.txt" -t "lem-release v1 0.0.3" >/dev/null
-  minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/install.sh" -t "lem install.sh v1 0.0.3" >/dev/null
-fi
-
-# ---- the last release that kept its terminals in tmux (the "tmuxera" cases) -------------
-if [ -n "${4:-}" ]; then
-  mkdir "$W/tmuxera" "$OUT/tmux-0.0.11"
-  tar -xzf "$4" -C "$W/tmuxera"
-  tsrc="$(find "$W/tmuxera" -mindepth 1 -maxdepth 1 -type d)"
-  bash "$tsrc/scripts/release/package.sh" "$tsrc" "$OUT/tmux-0.0.11" 0.0.11 "$(printf '%040x' 11)" "$DATE" "$EPOCH" \
-    >"$W/tmuxera.log" 2>&1 || { cat "$W/tmuxera.log" >&2; exit 1; }
-  rm -rf "$OUT/tmux-0.0.11/SHA256SUMS" "$OUT/tmux-0.0.11/lem-0.0.11-src.tar.gz" "$OUT/tmux-0.0.11/unreleased"
-  head -n 1 "$OUT/tmux-0.0.11/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the tmux-era release is not grammar v2" >&2; exit 1; }
-  sign "$OUT/tmux-0.0.11" 0.0.11
-fi
-
-# ---- the first release with the holder, which still shipped the tmux unit ---------------
-if [ -n "${5:-}" ]; then
-  mkdir "$W/rc" "$OUT/rc-0.0.12"
-  tar -xzf "$5" -C "$W/rc"
-  rsrc="$(find "$W/rc" -mindepth 1 -maxdepth 1 -type d)"
-  bash "$rsrc/scripts/release/package.sh" "$rsrc" "$OUT/rc-0.0.12" 0.0.12 "$(printf '%040x' 12)" "$DATE" "$EPOCH" \
-    >"$W/rc.log" 2>&1 || { cat "$W/rc.log" >&2; exit 1; }
-  rm -rf "$OUT/rc-0.0.12/SHA256SUMS" "$OUT/rc-0.0.12/lem-0.0.12-src.tar.gz" "$OUT/rc-0.0.12/unreleased"
-  head -n 1 "$OUT/rc-0.0.12/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the rc release is not grammar v2" >&2; exit 1; }
-  sign "$OUT/rc-0.0.12" 0.0.12
-fi
-
-# ---- the last release before operations were sealed --------------------------------------
-if [ -n "${6:-}" ]; then
-  mkdir "$W/prod" "$OUT/prod-0.0.13"
-  tar -xzf "$6" -C "$W/prod"
-  psrc="$(find "$W/prod" -mindepth 1 -maxdepth 1 -type d)"
-  bash "$psrc/scripts/release/package.sh" "$psrc" "$OUT/prod-0.0.13" 0.0.13 "$(printf '%040x' 13)" "$DATE" "$EPOCH" \
-    >"$W/prod.log" 2>&1 || { cat "$W/prod.log" >&2; exit 1; }
-  rm -rf "$OUT/prod-0.0.13/SHA256SUMS" "$OUT/prod-0.0.13/lem-0.0.13-src.tar.gz" "$OUT/prod-0.0.13/unreleased"
-  sign "$OUT/prod-0.0.13" 0.0.13
-fi
 
 # ---- hostile downloads for install.sh ------------------------------------------------
 hostile() { # NAME: a copy of v0.1.0 to spoil

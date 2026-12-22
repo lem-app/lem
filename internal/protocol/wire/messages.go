@@ -95,8 +95,10 @@ type Upstream struct {
 }
 
 type InventoryItem struct {
-	Ref            Ref       `json:"ref"`
-	Label          string    `json:"label"`
+	Ref   Ref    `json:"ref"`
+	Label string `json:"label"`
+	// Sealed by the machine; Label is then ConstantLabel.
+	Name           string    `json:"name,omitempty"`
 	Recovered      *bool     `json:"recovered,omitempty"`
 	CreatedAt      int64     `json:"created_at"`
 	UpdatedAt      int64     `json:"updated_at"`
@@ -1259,6 +1261,28 @@ type FrameAgentBar struct {
 type FrameAgentOthers struct {
 	FrameEnvelope
 	On bool `json:"on"`
+}
+
+type FrameSessionsAsk struct {
+	FrameEnvelope
+	On bool `json:"on"`
+}
+
+// FrameSessions is a machine's live agent sessions, or why the frame has none to tell.
+type FrameSessions struct {
+	FrameEnvelope
+	S string `json:"s"`
+	// With "list" only; never nil there.
+	Sessions *[]FrameSession `json:"sessions,omitempty"`
+	More     *bool           `json:"more,omitempty"`
+}
+
+type FrameSession struct {
+	Terminal string `json:"terminal"`
+	Title    string `json:"title"`
+	Folder   string `json:"folder"`
+	State    string `json:"state"`
+	Since    int64  `json:"since"`
 }
 
 type FrameAgentLayout struct {

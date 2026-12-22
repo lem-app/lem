@@ -756,6 +756,37 @@ func bytesOf(label string, n int) []byte {
 	return out[:n]
 }
 
+var sealedName = b64(bytesOf("terminal name", protocol.SealedNameLen))
+
+// A terminal's item and an app's are two forms in the schema, so each says it of its own name.
+func sealedNameRejects() []Case {
+	var out []Case
+	for _, k := range []struct{ id, ref, label, rest string }{
+		{"terminal", termID, "Terminal", `"state":"running","attached":0`},
+		{"app", appID, "App", `"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"`},
+	} {
+		label := `"label":"` + k.label + `",`
+		for _, c := range []struct {
+			id      string
+			version int
+			names   string
+			note    string
+		}{
+			{"at-v11", wire.VersionLock, label + `"name":"` + sealedName + `"`, "a member of version 12 in a version 11 message"},
+			{"clear", wire.VersionNames, label + `"name":"build"`, "a name is sealed, never in the clear"},
+			{"short", wire.VersionNames, label + `"name":"` + sealedName[:122] + `"`, "every sealed name is one size, which tells nothing of the name's"},
+			{"long", wire.VersionNames, label + `"name":"` + sealedName + `A"`, "every sealed name is one size"},
+			{"not-base64url", wire.VersionNames, label + `"name":"` + sealedName[:60] + "+" + sealedName[61:] + `"`, "the right size, with a character base64url has not"},
+			{"no-label", wire.VersionNames, `"name":"` + sealedName + `"`, "the constant label stays"},
+		} {
+			out = append(out, rjV(c.version, "item-"+k.id+"-name-"+c.id, "inventory.snapshot", fmt.Sprintf(
+				`{"type":"inventory.snapshot","v":%d,"id":"%s","state_id":"%s","seq":1,"resources":[{"ref":{"kind":"%s","id":"%s"},%s,"created_at":1,"updated_at":1,%s}]}`,
+				c.version, msgID, id16("state"), k.id, k.ref, c.names, k.rest), c.note))
+		}
+	}
+	return out
+}
+
 func id16(label string) string { return b64(bytesOf(label, 16)) }
 func b32(label string) string  { return b64(bytesOf(label, 32)) }
 
@@ -1262,6 +1293,14 @@ func examples() map[string][]example {
 		Ref: wire.Ref{Kind: "app", ID: appID}, Label: "vite dev ☃", CreatedAt: now - 60000, UpdatedAt: now,
 		Upstream: &wire.Upstream{Kind: "loopback", Port: 5173, Family: "v4"}, Published: ptr(true), Reachability: "reachable",
 	}
+	named := func(it wire.InventoryItem, what string) wire.InventoryItem {
+		it.Label = wire.ConstantLabel(it.Ref.Kind)
+		if what != "" {
+			it.Name = b64(bytesOf(what, protocol.SealedNameLen))
+		}
+		return it
+	}
+	sealedTerm, sealedApp, unnamed := named(termItem, "terminal name"), named(appItem, "app name"), named(exited, "")
 	platform := wire.Platform{OS: "linux", EngineVersion: "0.1.0"}
 	return map[string][]example{
 		"control/auth.challenge": {ex("ok", wire.AuthChallenge{Envelope: env(), Challenge: b32("challenge")})},
@@ -1300,7 +1339,9 @@ func examples() map[string][]example {
 					Grants: []wire.ShareItem{{ID: shareID, Resource: termID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000},
 						{ID: appShare, Resource: appID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000, Held: wire.HeldListenerChanged}},
 					AttachedBy: []wire.Attachment{{Resource: termID, Sub: userID, Mode: "control"}, {Resource: appID, Sub: userID, Mode: wire.ModeUse},
-						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}}},
+						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}},
+			{id: "names-v12", version: wire.VersionNames, note: "each name sealed, beside a label that is a constant; an item without one is one the machine could not seal or fit",
+				v: wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 13, Resources: []wire.InventoryItem{sealedTerm, sealedApp, unnamed}}}},
 		"control/inventory.ack": {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
 		"control/operation.request": {exV(wire.VersionSealed, "ok", wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit}),
 			{id: "share-grant", note: "the CP's own share.grant, in the clear under act share.grant, at every version from 2", version: wire.VersionSharing,
@@ -1481,7 +1522,9 @@ func examples() map[string][]example {
 				LastSeen: ptr(int64(now - 86400000)), EngineVersion: "lem-dev"},
 		}})},
 		"http/resource.list.response": {ex("ok", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 8,
-			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}})},
+			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}}),
+			ex("names", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 13,
+				Resources: []wire.InventoryItem{sealedTerm, sealedApp, unnamed}, Unknown: []wire.Ref{}})},
 		"http/me.response": {
 			ex("ok", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Email: "ada@example.com", Name: "Ada Lovelace"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin}),
@@ -1618,10 +1661,17 @@ func examples() map[string][]example {
 		"frame/files":        {ex("ok", wire.FrameFiles{FrameEnvelope: fenv()})},
 		"frame/agent_ask":    {ex("ok", wire.FrameAgentAsk{FrameEnvelope: fenv()})},
 		"frame/agent_setup":  {ex("on", wire.FrameAgentSetup{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentSetup{FrameEnvelope: fenv()})},
-		"frame/agent":        {ex("idle", wire.FrameAgent{FrameEnvelope: fenv(), State: "idle", Layout: "agent"}), ex("waiting", wire.FrameAgent{FrameEnvelope: fenv(), State: "waiting", Layout: "terminal"}), ex("none", wire.FrameAgent{FrameEnvelope: fenv(), State: "none", Layout: "none"})},
+		"frame/agent":        {ex("idle", wire.FrameAgent{FrameEnvelope: fenv(), State: "idle", Layout: "agent"}), ex("waiting", wire.FrameAgent{FrameEnvelope: fenv(), State: "waiting", Layout: "terminal"}), ex("both", wire.FrameAgent{FrameEnvelope: fenv(), State: "busy", Layout: "both"}), ex("none", wire.FrameAgent{FrameEnvelope: fenv(), State: "none", Layout: "none"})},
 		"frame/agent_bar":    {ex("on", wire.FrameAgentBar{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentBar{FrameEnvelope: fenv()})},
 		"frame/agent_others": {ex("on", wire.FrameAgentOthers{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentOthers{FrameEnvelope: fenv()})},
-		"frame/agent_layout": {ex("agent", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "agent"}), ex("terminal", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "terminal"})},
+		"frame/sessions_ask": {ex("on", wire.FrameSessionsAsk{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameSessionsAsk{FrameEnvelope: fenv()})},
+		"frame/sessions": {ex("ok", frameSessions(false, wire.FrameSession{Terminal: termID, Title: "Fix the login redirect", Folder: "/home/u/shop", State: "blocked", Since: 1797888789000})),
+			ex("none", frameSessions(false)),
+			ex("longest", frameSessions(false, wire.FrameSession{Terminal: termID, Title: strings.Repeat("é", 60), Folder: "/" + strings.Repeat("a", 511), State: "working", Since: 1797888789000})),
+			ex("most", frameSessions(true, slices.Repeat([]wire.FrameSession{{Terminal: termID, Title: "a", Folder: "/a", State: "idle", Since: 1}}, 64)...)),
+			ex("untitled", frameSessions(false, wire.FrameSession{Terminal: termID, State: "idle"})),
+			ex("cannot", wire.FrameSessions{FrameEnvelope: fenv(), S: "cannot"}), ex("ended", wire.FrameSessions{FrameEnvelope: fenv(), S: "ended"})},
+		"frame/agent_layout": {ex("agent", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "agent"}), ex("terminal", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "terminal"}), ex("both", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "both"})},
 		"frame/agent_push":   {ex("ok", wire.FrameAgentPush{FrameEnvelope: fenv(), Endpoint: pushEndpoint, P256DH: pushP256DH, Auth: pushAuth, Key: pushSigning})},
 		"frame/agent_unpush": {ex("ok", wire.FrameAgentUnpush{FrameEnvelope: fenv(), Endpoint: pushEndpoint})},
 		"frame/timings_ask":  {ex("ok", wire.FrameTimingsAsk{FrameEnvelope: fenv()}), ex("reset", wire.FrameTimingsAsk{FrameEnvelope: fenv(), Reset: ptr(true)})},
@@ -1702,6 +1752,13 @@ func rjV(version int, id, name, text, note string) Case {
 	return c
 }
 
+func frameSessions(more bool, rows ...wire.FrameSession) wire.FrameSessions {
+	if rows == nil {
+		rows = []wire.FrameSession{}
+	}
+	return wire.FrameSessions{FrameEnvelope: fenv(), S: "list", Sessions: &rows, More: &more}
+}
+
 func lookExample() *wire.TermLook {
 	return &wire.TermLook{BG: "#000000", FG: "#ffffff", Cursor: "#ffffff", Sel: "#44475a",
 		ANSI: []string{"#2e3436", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#d3d7cf",
@@ -1714,7 +1771,7 @@ func handRejects(channel string) []Case {
 	switch channel {
 	case wire.ChanControl:
 		big := `{"type":"heartbeat",` + e + `,"ts":1,"pad":"` + strings.Repeat("x", 262144) + `"}`
-		return []Case{
+		return append(sealedNameRejects(),
 			rj("unknown-type", "", `{"type":"auth.bypass",`+e+`}`, "unknown message types are refused"),
 			rj("no-type", "", `{`+e+`,"ts":1}`, ""),
 			rj("type-case", "", `{"type":"Heartbeat",`+e+`,"ts":1}`, "names are exact"),
@@ -1785,7 +1842,7 @@ func handRejects(channel string) []Case {
 			rj("restart-at-v4", "connection.restart", `{"type":"connection.restart","v":4,"id":"`+msgID+`","cid":"`+cid+`","ice_servers":[]}`, "connection.restart is version 5"),
 			rj("disconnected-at-v4", "connection.disconnected", `{"type":"connection.disconnected","v":4,"id":"`+msgID+`","cid":"`+cid+`"}`, "connection.disconnected is version 5"),
 			rj("restart-nine-servers", "connection.restart", `{"type":"connection.restart","v":5,"id":"`+msgID+`","cid":"`+cid+`","ice_servers":[`+strings.TrimSuffix(strings.Repeat(`{"urls":["stun:turn.lem.example:3478"]},`, 9), ",")+`]}`, "at most 8 ICE servers"),
-		}
+		)
 	case wire.ChanSignaling:
 		return []Case{
 			rj("unknown-type", "", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"`+permit+`","ice_servers":[]}`, "a control-channel message on the browser channel"),
@@ -2010,10 +2067,43 @@ func handRejects(channel string) []Case {
 			rj("title-zero-width", "title", `{"v":1,"t":"title","s":"a\u200bb"}`, "no invisible characters in a title"),
 			rj("title-number", "title", `{"v":1,"t":"title","s":7}`, "s is a string"),
 			rj("title-html", "title", `{"v":1,"t":"title","s":"x","html":"<b>x</b>"}`, "a title carries text only"),
+			rj("sessions-title-over-cap", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"`+strings.Repeat("a", 121)+`","folder":"/a","state":"idle","since":1}],"more":false}`, "a title is at most 120 bytes"),
+			rj("sessions-title-over-cap-multibyte", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"`+strings.Repeat("é", 61)+`","folder":"/a","state":"idle","since":1}],"more":false}`, "120 bytes, not characters"),
+			rj("sessions-folder-over-cap", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"`+strings.Repeat("/", 513)+`","state":"idle","since":1}],"more":false}`, "a folder is at most 512 bytes"),
+			rj("sessions-title-control", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\u001b[31mb","folder":"/a","state":"idle","since":1}],"more":false}`, "no control characters in a title"),
+			rj("sessions-folder-control", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\u001b[31mb","state":"idle","since":1}],"more":false}`, "no control characters in a folder"),
+			rj("sessions-title-newline", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\nb","folder":"/a","state":"idle","since":1}],"more":false}`, "one line in a title"),
+			rj("sessions-folder-newline", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\nb","state":"idle","since":1}],"more":false}`, "one line in a folder"),
+			rj("sessions-title-bidi", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\u202edcb","folder":"/a","state":"idle","since":1}],"more":false}`, "no bidi overrides in a title"),
+			rj("sessions-folder-bidi", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\u202edcb","state":"idle","since":1}],"more":false}`, "no bidi overrides in a folder"),
+			rj("sessions-title-isolate", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\u2067b","folder":"/a","state":"idle","since":1}],"more":false}`, "no bidi isolates in a title"),
+			rj("sessions-folder-isolate", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\u2067b","state":"idle","since":1}],"more":false}`, "no bidi isolates in a folder"),
+			rj("sessions-title-zero-width", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\u200bb","folder":"/a","state":"idle","since":1}],"more":false}`, "no invisible characters in a title"),
+			rj("sessions-folder-zero-width", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\u200bb","state":"idle","since":1}],"more":false}`, "no invisible characters in a folder"),
+			rj("sessions-title-tag", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a\udb40\udc41b","folder":"/a","state":"idle","since":1}],"more":false}`, "no tag characters in a title"),
+			rj("sessions-folder-tag", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a\udb40\udc41b","state":"idle","since":1}],"more":false}`, "no tag characters in a folder"),
+			rj("sessions-title-number", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":7,"folder":"/a","state":"idle","since":1}],"more":false}`, "a title is a string"),
+			rj("sessions-title-html", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":1,"html":"<b>a</b>"}],"more":false}`, "a row carries text only, and no other member"),
+			rj("sessions-asked", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":1,"prompt":"rm -rf"}],"more":false}`, "nothing the agent asked or said"),
+			rj("sessions-no-title", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","folder":"/a","state":"idle","since":1}],"more":false}`, "a row has every member"),
+			rj("sessions-state-other", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a","state":"Allow?","since":1}],"more":false}`, "state is one of its words"),
+			rj("sessions-since-text", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":"now"}],"more":false}`, "since is a number"),
+			rj("sessions-since-negative", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":-1}],"more":false}`, "since is no less than 0"),
+			rj("sessions-app", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"`+appID+`","title":"a","folder":"/a","state":"idle","since":1}],"more":false}`, "a row is of a terminal"),
+			rj("sessions-no-terminal-id", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[{"terminal":"../../settings","title":"a","folder":"/a","state":"idle","since":1}],"more":false}`, "a terminal is named by its id"),
+			rj("sessions-65", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[`+strings.Repeat(`{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":1},`, 64)+`{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":1}],"more":false}`, "at most 64 rows"),
+			rj("sessions-row-null", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[null],"more":false}`, "a row is an object"),
+			rj("sessions-no-more", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[]}`, "whether there are others is always said"),
+			rj("sessions-no-list", "sessions", `{"v":1,"t":"sessions","s":"list","more":false}`, "a list has its rows"),
+			rj("sessions-cannot-with-list", "sessions", `{"v":1,"t":"sessions","s":"cannot","sessions":[],"more":false}`, "cannot is not an empty list"),
+			rj("sessions-s-other", "sessions", `{"v":1,"t":"sessions","s":"not_found"}`, "s is one of its words, never the engine's"),
+			rj("sessions-machine", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[],"more":false,"machine_id":"m"}`, "a frame does not say which machine it speaks for"),
+			rj("sessions-ask-machine", "sessions_ask", `{"v":1,"t":"sessions_ask","on":true,"machine_id":"m"}`, "whether to tell them, and nothing else"),
+			rj("sessions-ask-number", "sessions_ask", `{"v":1,"t":"sessions_ask","on":1}`, "on is a boolean"),
 			rj("agent-state", "agent", `{"v":1,"t":"agent","state":"Allow?","layout":"agent"}`, "state is one of its words"),
-			rj("agent-layout", "agent", `{"v":1,"t":"agent","state":"idle","layout":"both"}`, "layout is one of its words"),
+			rj("agent-layout", "agent", `{"v":1,"t":"agent","state":"idle","layout":"asking"}`, "layout is one of its words"),
 			rj("agent-text", "agent", `{"v":1,"t":"agent","state":"idle","layout":"agent","s":"Claude"}`, "agent carries no text"),
-			rj("agent-layout-none", "agent_layout", `{"v":1,"t":"agent_layout","layout":"none"}`, "the pane's bar asks for one of the two"),
+			rj("agent-layout-none", "agent_layout", `{"v":1,"t":"agent_layout","layout":"none"}`, "the pane's bar asks for one of the three"),
 			rj("agent-layout-keys", "agent_layout", `{"v":1,"t":"agent_layout","layout":"terminal","keys":true}`, "agent_layout gives no keys"),
 			rj("bell-text", "bell", `{"v":1,"t":"bell","s":"ding"}`, "bell carries nothing"),
 			rj("bell-count", "bell", `{"v":1,"t":"bell","n":5}`, "bell carries nothing"),

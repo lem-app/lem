@@ -143,6 +143,15 @@ export function chromeTitle(s: unknown): string {
   return sanitizeText(t, TITLE_MAX).trim();
 }
 
+// A folder's path. It may hold signs a title may not, but nothing unseen and nothing that turns
+// the text around it.
+export const FOLDER_MAX = 512;
+export function chromeFolder(s: unknown): string {
+  if (typeof s !== 'string') return '';
+  const t = s.slice(0, 2 * FOLDER_MAX).replace(/[\t\n\v\f\r\u0085\u2028\u2029]/g, ' ');
+  return sanitizeText(capMarks(t.replace(INVISIBLE, '')), FOLDER_MAX);
+}
+
 export class SignalStore {
   private snap: Signals = NO_SIGNALS;
   private readonly title: LatestGate<string>;

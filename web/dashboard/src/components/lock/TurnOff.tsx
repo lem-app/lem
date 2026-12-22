@@ -83,7 +83,8 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
           <DialogHeader>
             <DialogTitle>Turn off Lock?</DialogTitle>
             <DialogDescription>
-              Any browser signed in to your account can then open your machines, without a passkey.
+              Any browser signed in to your account can then open your machines, without a passkey. Confirm
+              with your passkey.
             </DialogDescription>
           </DialogHeader>
           <DialogBody>
@@ -134,13 +135,15 @@ function Over({ close }: { close: () => void }) {
             ? STOP_TEXT.storage
             : // A list that was not read may hold a machine this browser does not know.
               inv.machines.state === 'ok' && rows.length > 0 && left.length === 0
-              ? 'You can delete its passkeys from your password manager.'
-              : 'Keep your passkey until it is off on every machine.'}
+              ? 'You can now delete the passkeys for Lock from your password manager.'
+              : 'Keep your passkey until Lock is off on every machine.'}
         </DialogDescription>
       </DialogHeader>
       {left.length > 0 && !untold(view) && (
         <DialogBody>
-          <p className="text-sm">Not off yet. Open Lem here once they are online:</p>
+          <p className="text-sm">
+            Waiting for these machines. Open Lem in this browser once they are online:
+          </p>
           <ul className="flex list-disc flex-col gap-1 pl-5 text-sm" aria-label="Not off yet">
             {left.map((r) => (
               <li key={r.id}>

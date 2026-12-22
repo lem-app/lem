@@ -21,7 +21,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-func restartCP(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }
+func restartCP(cp *fakeCP) { cp.helloAckProto = engineVersion }
 
 func (h *harness) askRestart(b *browser, ice []wire.ICEServer) {
 	if ice == nil {
