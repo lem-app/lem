@@ -67,6 +67,16 @@ const (
 
 // The part all proofs share. The account and the pass are the ones just verified.
 func proofMessage(domain string, m Machine, account string, head, pass [32]byte) (writer, error) {
+	w, err := machineMessage(domain, m, account)
+	if err != nil {
+		return w, err
+	}
+	w.fixed(head)
+	w.fixed(pass)
+	return w, nil
+}
+
+func machineMessage(domain string, m Machine, account string) (writer, error) {
 	var w writer
 	if protocol.ValidateOrigin(m.CPOrigin) != nil || !isID(m.MachineID) || m.KeyVersion == 0 {
 		return w, ErrBinding
@@ -76,8 +86,6 @@ func proofMessage(domain string, m Machine, account string, head, pass [32]byte)
 	w.bytes([]byte(account))
 	w.bytes([]byte(m.MachineID))
 	w.u32(m.KeyVersion)
-	w.fixed(head)
-	w.fixed(pass)
 	return w, nil
 }
 

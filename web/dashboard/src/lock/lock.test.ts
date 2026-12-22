@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { decodeBase64Url as bytes, encodeBase64Url as b64 } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
 import { LockError } from './codec';
-import { createdPasskey, createOptions, getOptions, signedStatement, type Asserted } from './passkey';
+import { createdPasskey, createOptions, getOptions, lockOf, signedStatement, type Asserted } from './passkey';
 import {
   connectionMessage,
   lowS,
@@ -27,7 +27,6 @@ import {
   encodePass,
   encodeState,
   head,
-  newLockId,
   type Pass,
   type Trust,
 } from './statements';
@@ -184,7 +183,7 @@ describe('statements (protocol/lock-corpus-v1.json)', () => {
   it('names the state a first one makes', () => {
     const f = corpus.statements.find((c) => c.id === 'first')?.fields;
     if (!f?.pass) throw new Error('the corpus has no first state');
-    expect(firstState({ ...trust(f), pass: pass(f.pass) })).toEqual(trust(f));
+    expect(firstState(trust(f))).toEqual(trust(f));
   });
 
   it('refuses a label of another length', () => {
@@ -193,11 +192,6 @@ describe('statements (protocol/lock-corpus-v1.json)', () => {
     const t = trust(f);
     const passkeys = t.passkeys.map((p) => ({ ...p, aaguid: new Uint8Array(15) }));
     expect(refusal(() => encodeState({ ...t, passkeys }))).toBe('passkeys');
-  });
-
-  it('makes a new lock ID each time', () => {
-    expect(newLockId().length).toBe(32);
-    expect(newLockId()).not.toEqual(newLockId());
   });
 });
 
@@ -225,9 +219,10 @@ describe('asking a passkey', () => {
     expect(refusal(() => signedStatement(s, { ...a, response }))).toBe('size');
   });
 
-  it('asks for a discoverable passkey with the person verified, in a kind the machines take', async () => {
-    const make = { rpId: 'lem.example', accountId: 'u_1', name: 'someone', existing: [{ credentialId: id }] };
-    const o = await createOptions(make);
+  it('asks for a discoverable passkey with the person verified, in a kind the machines take', () => {
+    const lockId = new Uint8Array(32).fill(7);
+    const make = { rpId: 'lem.example', lockId, name: 'someone', existing: [{ credentialId: id }] };
+    const o = createOptions(make);
     expect(o.rp.id).toBe('lem.example');
     expect(o.pubKeyCredParams.map((p) => p.alg)).toEqual([-7, -257]);
     expect(o.attestation).toBe('none');
@@ -238,10 +233,13 @@ describe('asking a passkey', () => {
     });
     expect(o.excludeCredentials).toEqual([{ type: 'public-key', id }]);
     expect((o.challenge as Uint8Array).length).toBe(32);
-    const again = await createOptions(make);
-    expect(again.user.id).toEqual(o.user.id);
-    expect(again.challenge).not.toEqual(o.challenge);
-    expect((await createOptions({ ...make, accountId: 'u_2' })).user.id).not.toEqual(o.user.id);
+    expect(createOptions(make).challenge).not.toEqual(o.challenge);
+    // The passkey carries the lock's ID and gives it back at every touch.
+    expect(o.user.id).toEqual(lockId);
+    expect(lockOf({ response: { userHandle: buffer(o.user.id as Uint8Array) } })).toEqual(lockId);
+    expect(refusal(() => lockOf({ response: { userHandle: null } }))).toBe('lock-id');
+    expect(refusal(() => lockOf({ response: { userHandle: new ArrayBuffer(31) } }))).toBe('lock-id');
+    expect(refusal(() => createOptions({ ...make, lockId: new Uint8Array(31) }))).toBe('lock-id');
   });
 
   it('asks for a signature over the statement with the person verified', async () => {

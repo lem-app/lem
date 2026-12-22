@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
+# needs: 16-
+# needs: 29-
 # Sourced by scripts/test/harness-test.sh after the sections it uses: 12
 # (not), 13 (is_all, for 16), 16 (cr_* and proven/unproven, its fake
 # GitHub) and 29 (sv_expand, sv_reuse_jobs). Run alone:

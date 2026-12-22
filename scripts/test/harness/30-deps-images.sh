@@ -261,7 +261,7 @@ publish $E2E go-deps $DG1
 publish $E2E playwright-deps $DG2
 printf '{"target":{"control":{"context":"%s","dockerfile":"e2e/images/Dockerfile"},"playwright":{"context":"%s/e2e","dockerfile":"../e2e/images/Dockerfile"},"rt":{"context":"%s","dockerfile":"web/tests-runtime/images/Dockerfile"}}}\n' \
   "$TREE" "$TREE" "$TREE" >"$D/def"
-deps_run -- lem_compose_build docker compose >/dev/null
+deps_run LEM_BUILD_BACKOFF=0 -- lem_compose_build docker compose >/dev/null
 bake="$(grep '^docker buildx bake' "$D/calls")"
 check "deps: the compose build's control target takes the published stages" \
   bash -c '[[ "$1" == *"--set control.contexts.go-deps=docker-image://$2@$3"* && "$1" == *"--set control.contexts.playwright-deps=docker-image://$2@$4"* ]]' \

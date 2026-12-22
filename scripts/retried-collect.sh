@@ -8,8 +8,10 @@
 #   REPO=<owner/name> GH_TOKEN=... scripts/retried-collect.sh <dest>
 #
 # The window is 48 hours, twice the nightly interval, so a run still going, a
-# later attempt or a late cron start falls in the next night's window. Fails
-# closed. NOW (a date(1) time) moves the clock, for the harness tests.
+# later attempt or a late cron start falls in the next night's window. What the
+# newest nightly or manual watch before this one already listed goes to
+# <dest>/told.json, so the overlap is not reported as news twice. A cancelled
+# watch may have told nobody. Fails closed. NOW (a date(1) time) moves the clock, for the harness tests.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -53,4 +55,27 @@ while read -r id _; do
     n=$((n + 1))
   done <<<"$names"
 done <"$dest/runs.txt"
+# A watch that could not collect left a report without the list: the one before
+# it counts. None in the window: nothing was told.
+echo '[]' >"$dest/told.json"
+watches="$(gh api --paginate "repos/$REPO/actions/workflows/flake-watch.yml/runs?branch=main&status=completed&created=%3E%3D$since&per_page=100" \
+  --jq '.workflow_runs[] | select(.status == "completed" and .head_branch == "main" and .conclusion != "cancelled" and (.event == "schedule" or .event == "workflow_dispatch")) | .id')" ||
+  { echo "retried-collect: cannot list the runs of flake-watch.yml" >&2; exit 1; }
+if [ -n "$watches" ] && grep -vqE '^[0-9]+$' <<<"$watches"; then
+  echo "retried-collect: a listing of flake-watch.yml's runs that is not ids" >&2
+  exit 1
+fi
+while read -r id; do
+  [ -n "$id" ] || continue
+  has="$(gh api --paginate "repos/$REPO/actions/runs/$id/artifacts?per_page=100" \
+    --jq '.artifacts[] | select(.expired | not) | select(.name == "flake-watch-report") | .name')" ||
+    { echo "retried-collect: cannot list the artifacts of run $id" >&2; exit 1; }
+  [ -n "$has" ] || continue
+  gh run download "$id" --repo "$REPO" --name flake-watch-report --dir "$dest/watch/$id" ||
+    { echo "retried-collect: cannot download the report of run $id" >&2; exit 1; }
+  if [ -s "$dest/watch/$id/queue-retries.json" ]; then
+    cp "$dest/watch/$id/queue-retries.json" "$dest/told.json"
+    break
+  fi
+done < <(sort -rn <<<"$watches")
 echo "retried-collect: $(wc -l <"$dest/runs.txt") completed run(s) since $since, $n record(s)"

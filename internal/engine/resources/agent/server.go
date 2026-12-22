@@ -304,7 +304,7 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn, at uint64) {
 	}
 	s.cfg.Logf("agent: linked in terminal %s", term)
 	why := "closed"
-	if err := s.read(c, in, term, same); err != nil {
+	if err := s.read(c, in, term, agent.pid, same); err != nil {
 		why = err.Error()
 	}
 	s.cfg.Logf("agent: link in terminal %s ended: %s", term, why)
@@ -369,10 +369,11 @@ var (
 )
 
 // read takes a link's lines. Its errors are fixed texts: none holds anything the link said.
-func (s *server) read(c net.Conn, in *bufio.Scanner, term string, same func() bool) error {
+func (s *server) read(c net.Conn, in *bufio.Scanner, term string, pid int, same func() bool) error {
 	// next is the account whose history is on its way, while cur is still the one shown.
 	var cur, next *session
 	down := newLink()
+	down.pid = pid
 	ended := make(chan struct{})
 	defer close(ended)
 	go s.act(c, down, same, ended)
