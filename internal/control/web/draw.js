@@ -678,8 +678,8 @@ export class RowRenderer {
     }
 
     // A link opens as xterm.js opens one: pressed and let go over the same link, whichever
-    // button, the handler deciding by the keys held. Also over a program that reads the mouse,
-    // which is sent the press and release besides (term-rows.js calls these then).
+    // button, the handler deciding by the keys held. Also over a program that reads the mouse
+    // (term-rows.js calls these then, and says which presses the program is sent).
     linkPress(e) {
         this.linkDown = null;
         if (this.view.seq === 0 || e.pointerType === 'touch') return;
