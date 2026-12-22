@@ -27,12 +27,12 @@ const CARDS: [string, Event][] = [
   ['command', { kind: 'approval', id: 'p1', at: 1, tool: 't1', name: 'Bash', input: { command: 'npm run build && npm test -- --coverage', description: 'Build and test' }, reason: '', state: 'open', choices: ['allow', 'deny'] }],
   ['long', { kind: 'approval', id: 'p2', at: 1, tool: 't2', name: 'Bash', input: { command: Array.from({ length: 60 }, (_, i) => `rm -rf build/part-${i}`).join('\n') }, reason: '', state: 'open', choices: ['allow', 'deny'] }],
   ['plan', { kind: 'approval', id: 'p3', at: 1, tool: 't3', name: 'ExitPlanMode', input: { plan: '# Fix the flaky test\n1. Wait for the session write\n2. Read the redirect after it' }, plan: '# Fix the flaky test\n1. Wait for the session write\n2. Read the redirect after it', reason: '', state: 'open', choices: ['allow', 'deny'] }],
-  ['questions', QUESTIONS],
   ['question', { kind: 'question', id: 'q1', at: 1, tool: 't4', state: 'open', questions: [{ question: 'Which database should the tests use?', header: 'Database', multi: false, options: [{ label: 'SQLite', description: 'In memory, fastest' }, { label: 'Postgres', description: 'As in production' }] }] }],
+  ['questions', QUESTIONS],
 ];
 
 // What each card says that the one before it does not.
-const WORDS: Record<string, string> = { command: 'coverage', long: 'part-59', plan: 'Fix the flaky test', 'questions-chosen': 'Which suites?', questions: 'Which suites?', question: 'As in production' };
+const WORDS: Record<string, string> = { command: 'coverage', long: 'part-59', plan: 'Fix the flaky test', 'questions-chosen': 'Which suites?', question: 'As in production', questions: 'Which suites?' };
 
 for (const [size, width, height, phone] of SIZES) {
   test.describe(size, () => {

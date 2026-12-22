@@ -171,6 +171,7 @@ test('where the session does not take decide from this page, the card has no but
 });
 
 test.describe('on a phone', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Firefox is no phone here: it has no isMobile');
   test.use({ viewport: { width: 390, height: 664 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
 
   test('the question stays in sight above the box, and the box below it', async ({ page }) => {
@@ -288,21 +289,31 @@ test('a plan drawn only in part, a long name, and a text of many lines are shown
 interface Alone {
   acts: object[];
   tell(epoch: string, id?: string, command?: string): void;
+  /** Moves the panel's clock, where the test has it. */
+  pass(ms: number): void;
   down(on: string): void;
   click(on: string): void;
   reader(name: string): void;
 }
-async function alone(page: Page): Promise<void> {
+async function alone(page: Page, byHand = false): Promise<void> {
   const origin = await originOf(RES.termA);
   await page.route(`${origin}/decide`, (r) => r.fulfill({
     contentType: 'text/html',
     headers: { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'" },
-    body: '<!doctype html><p id="beside">Beside</p><div id="at"></div>',
+    body: '<!doctype html><p id="beside">Beside</p><div id="at"></div><div id="box" style="height:100px"></div>',
   }));
   await page.goto(`${origin}/decide`);
-  await page.evaluate(async () => {
+  await page.evaluate(async (byHand) => {
     const w = window as unknown as Alone;
     w.acts = [];
+    let t = 0;
+    let timers: [number, () => void][] = [];
+    w.pass = (ms) => {
+      t += ms;
+      const due = timers.filter(([at]) => at <= t);
+      timers = timers.filter(([at]) => at > t);
+      for (const [, fn] of due) fn();
+    };
     // What the panel does with a click, by its button: no browser sends one from a script that
     // counts as a person's.
     const clicks = new Map<EventTarget, (e: object) => void>();
@@ -319,7 +330,8 @@ async function alone(page: Page): Promise<void> {
         return true;
       },
       words: (el: HTMLElement, t: string) => { el.textContent = t; },
-      own: { words: () => '', empty: () => true, take: () => '', put: () => {}, focus: () => {} },
+      own: { element: document.getElementById('box'), words: () => '', empty: () => true, take: () => '', put: () => {}, focus: () => {} },
+      ...(byHand ? { now: () => t, later: (fn: () => void, ms: number) => void timers.push([t + ms, fn]) } : {}),
     });
     document.getElementById('at')!.append(d.element);
     w.tell = (epoch, id = 'ask-1-1', command = 'npm test') => {
@@ -331,7 +343,7 @@ async function alone(page: Page): Promise<void> {
     w.click = (on) => { named(on).dispatchEvent(new MouseEvent('click', { bubbles: true })); };
     w.reader = (name) => { clicks.get(named(name))!({ isTrusted: true }); };
     w.tell('e1');
-  });
+  }, byHand);
 }
 
 test('a card shown for one session is never answered as another’s', async ({ page }) => {
@@ -373,6 +385,37 @@ test('a finger that went down on another card, or beside the panel, is no press;
   await w('click', 'beside');
   await w('reader', 'Deny');
   expect(await acts()).toEqual([{ do: 'decide', approval: 'ask-1-2', allow: false, epoch: 'e1' }]);
+});
+
+// Planted: the box beneath changes its height, and so moves what a finger is tapping on.
+test('the panel moved by the box takes a press only after a moment, however soon the press comes', async ({ page }) => {
+  await alone(page, true);
+  const deny = page.getByRole('button', { name: 'Deny', exact: true });
+  const acts = () => page.evaluate(() => (window as unknown as Alone).acts);
+  const pass = (ms: number) => page.evaluate((ms) => (window as unknown as Alone).pass(ms), ms);
+  // Its wait begins once the browser has said that it is on the screen.
+  await expect.poll(async () => { await pass(1000); return deny.isEnabled(); }).toBe(true);
+  // In one go: nothing was drawn between the change and the press.
+  await page.evaluate(() => {
+    const w = window as unknown as Alone;
+    document.getElementById('box')!.style.height = '44px';
+    w.down('Deny');
+    w.reader('Deny');
+  });
+  expect(await acts()).toEqual([]);
+  await pass(1000);
+  await expect(deny).toBeEnabled();
+  // With no press at all it waits from when it moved, not from the next press on.
+  await page.evaluate(() => { document.getElementById('box')!.style.height = '100px'; });
+  await expect(deny).toBeDisabled();
+  await pass(1000);
+  await expect(deny).toBeEnabled();
+  await page.evaluate(() => {
+    const w = window as unknown as Alone;
+    w.down('Deny');
+    w.reader('Deny');
+  });
+  expect(await acts()).toEqual([{ do: 'decide', approval: 'ask-1-1', allow: false, epoch: 'e1' }]);
 });
 
 // Planted: the card came while the panel was not on the screen, and its wait ran out unseen.
@@ -458,6 +501,7 @@ test('nothing of a plan is out of sight sideways, and a line too long to draw of
 });
 
 test.describe('on a phone, once', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Firefox is no phone here: it has no isMobile');
   test.use({ viewport: { width: 390, height: 664 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
 
   test('the answer is one row, a field is not under it, and the card is not shown twice', async ({ page }) => {
@@ -624,6 +668,46 @@ test('one question with several choices has its rows, the box’s words as one o
   await expect(field(f)).toHaveValue('');
 });
 
+// Planted: a double tap on a file's remove button. The first takes the row of files away, and the
+// answer comes down to where the button was.
+for (const [width, height, plan] of [[390, 844, false], [360, 780, false], [320, 640, true]] as const) {
+  test.describe(`a double tap at ${width} px`, () => {
+    test.skip(({ browserName }) => browserName === 'firefox', 'Firefox is no phone here: it has no isMobile');
+    test.use({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+
+    test(`on what removes a file ${plan ? 'approves no plan' : 'allows no command'}`, async ({ page }) => {
+      await agent.can('send', 'queue', 'interrupt', 'decide', 'attach');
+      await agent.session();
+      await agent.say(user('u1', 'Clean the build'), state('busy'));
+      const f = await terminal(page);
+      await expect(view(f)).toBeVisible();
+      const box = f.locator('.lem-agent-box');
+      const name = 'a-long-name-for-one-file-of-the-project.txt';
+      const chooser = page.waitForEvent('filechooser');
+      await box.getByRole('button', { name: 'Attach' }).tap();
+      await (await chooser).setFiles([{ name, mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+      const remove = box.getByRole('button', { name: `Remove ${name}` });
+      await expect(remove).toBeVisible();
+      const t0 = Date.now();
+      await agent.say(plan ? approval({ name: 'ExitPlanMode', input: { plan: 'Do it' }, plan: 'Do it', reason: '' }) : approval({ input: { command: 'make clean' }, reason: '' }), waiting);
+      const [yes, no] = plan ? ['Approve', 'Keep planning'] : ['Allow', 'Deny'];
+      await expect(press(f, no)).toBeEnabled();
+      if (!plan) await expect(press(f, yes)).toBeEnabled();
+      // High on the button: the answer comes down to its upper half.
+      const x = (await remove.boundingBox())!;
+      const at = { x: x.x + x.width / 2, y: x.y + x.height / 4 };
+      await page.touchscreen.tap(at.x, at.y);
+      await page.touchscreen.tap(at.x, at.y);
+      await expect(remove).toHaveCount(0);
+      // The second was on the yes: else this shows nothing.
+      const b = (await press(f, yes).boundingBox())!;
+      expect(at.x > b.x && at.x < b.x + b.width && at.y > b.y && at.y < b.y + b.height, JSON.stringify({ at, b })).toBe(true);
+      await press(f, no).tap();
+      await expect.poll(() => decisions(t0)).toEqual([{ do: 'decide', approval: 'p1', allow: false }]);
+    });
+  });
+}
+
 test('a file in the box holds back a plan’s Approve, and the panel says so', async ({ page }) => {
   const f = await opened(page, ['send', 'queue', 'interrupt', 'decide', 'attach']);
   const box = f.locator('.lem-agent-box');
@@ -710,6 +794,7 @@ test('what the agent names an option is text, and hides nothing', async ({ page 
 });
 
 test.describe('on a tall phone', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Firefox is no phone here: it has no isMobile');
   test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
 
   test('over an open keyboard the question and the box both fit, and one’s own answer is in reach', async ({ page }) => {

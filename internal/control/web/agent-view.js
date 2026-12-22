@@ -363,6 +363,7 @@ export class AgentView {
             body: (el, item) => this.approvalBody(el, item),
             words: (el, text) => { el.textContent = proseText(text); },
             own: {
+                element: this.boxEl,
                 words: () => this.box.words,
                 empty: () => this.box.empty,
                 take: () => this.box.take(),
@@ -777,7 +778,11 @@ export class AgentView {
         const inside = panel.contains(document.activeElement);
         const was = panel.hidden;
         this.decide.update({ model: this.model, can, epoch });
-        if (panel.hidden !== was) this.box.update({ asked: !panel.hidden });
+        if (panel.hidden !== was) {
+            this.box.update({ asked: !panel.hidden });
+            // The box folded for the card: its wait is from here, or the first press would find it moved.
+            this.decide.moved();
+        }
         // The card that had the keys is gone. Not to the box: a second Enter would send its draft.
         if (inside && !panel.contains(document.activeElement) && document.hasFocus()) this.scroller.focus({ preventScroll: true });
     }

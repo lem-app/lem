@@ -42,9 +42,9 @@ let ids = 0;
 
 // act(action): the stream's, resolving to the outcome. body(el, item): draws what an approval
 // asks, and says whether all of it could be drawn. words(el, text): a question's words as text.
-// own: the message box, whose words go with an answer. words() what would go, '' for none; empty()
-// whether nothing at all is held there; take() empties it and returns what put() puts back;
-// focus() gives it the keys, after a press.
+// own: the message box beneath the panel, whose words go with an answer. element is where it
+// stands; words() what would go, '' for none; empty() whether nothing at all is held there; take()
+// empties it and returns what put() puts back; focus() gives it the keys, after a press.
 export function createDecide({ act, body, words, own, now = () => performance.now(), later = (fn, ms) => setTimeout(fn, ms) }) {
     const root = make('div', 'lem-agent-decide');
     root.hidden = true;
@@ -88,6 +88,7 @@ export function createDecide({ act, body, words, own, now = () => performance.no
     // The control of the panel a press is on, null anywhere else.
     const under = (t) => (t instanceof Element && root.contains(t) ? t.closest('button') : null);
     const begin = (e) => {
+        moved();
         const b = under(e.target);
         begun = { b, on: b !== null && armed() && open(b) };
     };
@@ -173,15 +174,26 @@ export function createDecide({ act, body, words, own, now = () => performance.no
     }
 
     let round = 0;
+    // The box's height as the wait began.
+    let tall = 0;
     // Nothing takes a press for a moment.
     function wait() {
         const my = ++round;
         for (const b of root.querySelectorAll('button')) allow(b, false);
+        tall = own.element.offsetHeight;
         armedAt = now() + DECIDE.arm;
         later(() => {
             if (my === round && !busy) ready();
         }, DECIDE.arm);
     }
+
+    // The panel stands on the box: one that changed its height, as when its files go, moved every
+    // control under a finger that was tapping something else. Seen when it is drawn, and again as a
+    // press begins, which can come sooner.
+    function moved() {
+        if (shown !== null && armedAt !== Infinity && !busy && own.element.offsetHeight !== tall) wait();
+    }
+    if (typeof ResizeObserver === 'function') new ResizeObserver(moved).observe(own.element);
 
     // Nothing takes one until the next wait.
     function never() {
@@ -399,6 +411,7 @@ export function createDecide({ act, body, words, own, now = () => performance.no
     return {
         element: root,
         said,
+        moved,
         // What the box holds changed.
         wrote() {
             if (shown === null) return;
