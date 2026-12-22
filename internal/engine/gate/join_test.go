@@ -4,11 +4,17 @@
 package gate
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,11 +26,24 @@ import (
 
 func (r *rig) report(from uint32, shares ...string) (rep wire.LockReport) {
 	r.t.Helper()
-	b, err := r.g.Report(from, "", shares)
+	held := []wire.LockShare{}
+	for _, id := range shares {
+		held = append(held, wire.LockShare{ID: id, Resource: "trm_01J00000000000000000000001", Grantee: "u_guest", Role: "terminal.viewer", NotAfter: 1})
+	}
+	b, err := r.g.Report(from, "", held)
 	if err != nil || json.Unmarshal(b, &rep) != nil {
 		r.t.Fatalf("report: %s %v", b, err)
 	}
 	return rep
+}
+
+func endedIn(rep wire.LockReport) (ids []string) {
+	for _, s := range rep.Shares {
+		if s.Ended {
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids
 }
 
 func (r *rig) join(l *locktest.Lock) {
@@ -173,7 +192,7 @@ func TestSharesBelongToTheLockAndItsEpoch(t *testing.T) {
 		if err := r.guest(); err == nil || CodeOf(err) != "" {
 			t.Errorf("%s: a guest comes in: %v", what, err)
 		}
-		if got := r.report(200, share).SharesEnded; len(got) != 1 || got[0] != share {
+		if got := endedIn(r.report(200, share)); len(got) != 1 || got[0] != share {
 			t.Errorf("%s: the owner is told of %v", what, got)
 		}
 	}
@@ -192,8 +211,8 @@ func TestSharesBelongToTheLockAndItsEpoch(t *testing.T) {
 		if err != nil || r.g.Holds(a) != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		if rep := r.report(200, share); len(rep.SharesEnded) != 0 {
-			t.Errorf("%s: %v ended", what, rep.SharesEnded)
+		if rep := r.report(200, share); len(rep.Shares) != 1 || len(endedIn(rep)) != 0 {
+			t.Errorf("%s: %+v", what, rep.Shares)
 		}
 		return a
 	}
@@ -346,11 +365,183 @@ func TestTheReportsLastPart(t *testing.T) {
 		r.take(r.lock, "", r.lock.Change(r.passkey, func(*lock.Trust) {}))
 	}
 	rep := r.report(0, share)
-	if rep.Endorsement != "" || rep.SharesEnded != nil {
+	if rep.Endorsement != "" || rep.Shares != nil {
 		t.Errorf("more to come, and the last part's members are in this one")
 	}
-	if rep = r.report(1+uint32(len(rep.Changes)), share); rep.More || rep.Endorsement == "" || len(rep.SharesEnded) != 1 {
-		t.Errorf("the last part: %d changes, more %v, %v", len(rep.Changes), rep.More, rep.SharesEnded)
+	if rep = r.report(1+uint32(len(rep.Changes)), share); rep.More || rep.Endorsement == "" || len(endedIn(rep)) != 1 {
+		t.Errorf("the last part: %d changes, more %v, %v", len(rep.Changes), rep.More, rep.Shares)
+	}
+}
+
+// As many as a machine keeps, with user IDs as long as told.
+func manyShares(grantee int) []wire.LockShare {
+	out := []wire.LockShare{}
+	for i := range 256 {
+		out = append(out, wire.LockShare{ID: fmt.Sprintf("shr_01J00000000000000000000%03d", i), Resource: "app_01J00000000000000000000001",
+			Grantee: strings.Repeat("u", grantee), Role: "terminal.viewer", NotAfter: 1795800070123, Held: "listener_changed"})
+	}
+	return out
+}
+
+// everything reads the lock as a browser does: from the last it got, for as long as there is more.
+func (r *rig) everything(shares []wire.LockShare) wire.LockReport {
+	r.t.Helper()
+	from := uint32(0)
+	for range 2000 {
+		var rep wire.LockReport
+		b, err := r.g.Report(from, "", shares)
+		if err != nil || json.Unmarshal(b, &rep) != nil {
+			r.t.Fatalf("report: %v", err)
+		}
+		if len(b) > maxReport {
+			r.t.Fatalf("a part of %d bytes", len(b))
+		}
+		if !rep.More {
+			return rep
+		}
+		from = max(from, 1) + uint32(len(rep.Changes))
+	}
+	r.t.Fatal("the report has no end")
+	return wire.LockReport{}
+}
+
+// A pass signed with a Change carries all of that Change, and an endorsement all of the pass.
+func (r *rig) largeEndorsement() string {
+	r.t.Helper()
+	change := r.lock.NextWithPass(r.passkey, r.browser, r.now, 30*24*time.Hour, func(t *lock.Trust) {
+		t.Passkeys = t.Passkeys[:1]
+		locktest.NewEpoch(t)
+		for i := range 7 {
+			label := strings.Repeat(string(rune('a'+i)), 60)
+			t.Origins = append(t.Origins, "https://"+strings.Repeat(label+".", 3)+locktest.RPID)
+			n := new(big.Int).SetBit(big.NewInt(int64(2*i+1)), 4095, 1)
+			key, err := x509.MarshalPKIXPublicKey(&rsa.PublicKey{N: n, E: 65537})
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			t.Passkeys = append(t.Passkeys, lock.Passkey{CredentialID: bytes.Repeat([]byte{byte(i + 1)}, 1023), Algorithm: -257, PublicKey: key})
+		}
+	})
+	r.lock.Adopt(change)
+	take := locktest.Take(r.lock.Head(), change)
+	take.Endorsement = protocol.EncodeBase64URL(r.lock.Endorse(r.browser, identity()))
+	if got := r.g.Take(take); got != "" {
+		r.t.Fatalf("a large endorsement: %q", got)
+	}
+	return take.Endorsement
+}
+
+func TestTheReportCarriesEveryShare(t *testing.T) {
+	r := newRig(t)
+	if rep := r.everything(manyShares(28)); rep.State != "off" || len(rep.Shares) != 256 || rep.SharesCut || len(endedIn(rep)) != 0 {
+		t.Errorf("with Lock never on: %d shares, cut %v, %d ended", len(rep.Shares), rep.SharesCut, len(endedIn(rep)))
+	}
+	r.turnOn()
+	take := locktest.Take(r.lock.Head())
+	take.Endorsement = protocol.EncodeBase64URL(r.lock.Endorse(r.browser, identity()))
+	if got := r.g.Take(take); got != "" {
+		t.Fatal(got)
+	}
+	rep := r.everything(manyShares(28))
+	if len(rep.Shares) != 256 || rep.SharesCut || len(endedIn(rep)) != 256 || rep.Endorsement == "" {
+		t.Errorf("with Lock on: %d shares, cut %v, %d ended", len(rep.Shares), rep.SharesCut, len(endedIn(rep)))
+	}
+	want := manyShares(28)[0]
+	want.Ended = true
+	if rep.Shares[0] != want {
+		t.Errorf("%+v, want %+v", rep.Shares[0], want)
+	}
+	if rep := r.everything([]wire.LockShare{}); rep.Shares == nil {
+		t.Error("no shares reads as shares it could not read")
+	}
+	if rep := r.everything(nil); rep.Shares != nil {
+		t.Error("shares it could not read read as none")
+	}
+	if err := r.dir.WriteFile(File, []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	if rep := r.everything(manyShares(28)); rep.State != "unreadable" || len(endedIn(rep)) != 256 {
+		t.Errorf("a machine that lets nobody in: %s, %d ended", rep.State, len(endedIn(rep)))
+	}
+}
+
+// The end a report gives a share that lets somebody in is the one the gate goes by, whatever the list
+// of shares has.
+func TestTheReportGivesTheGatesEnd(t *testing.T) {
+	r := newRig(t)
+	listed := manyShares(28)[:2]
+	if got := r.everything(listed).Shares; got[0] != listed[0] || got[1] != listed[1] {
+		t.Errorf("with Lock never on: %+v", got)
+	}
+	r.turnOn()
+	proven := r.now.Add(48 * time.Hour).UnixMilli()
+	if err := r.g.Shared(listed[0].ID, proven, r.g.epoch); err != nil {
+		t.Fatal(err)
+	}
+	got := r.everything(listed).Shares
+	if got[0].NotAfter != proven || got[0].Ended {
+		t.Errorf("proven until %d, and reported as %+v", proven, got[0])
+	}
+	if got[1].NotAfter != listed[1].NotAfter || !got[1].Ended {
+		t.Errorf("one nobody proved: %+v", got[1])
+	}
+}
+
+// Shorten only ever brings an end forward, and gives nobody a share.
+func TestShorten(t *testing.T) {
+	r := newRig(t)
+	at := func(d time.Duration) int64 { return r.now.Add(d).UnixMilli() }
+	shorten := func(end int64) {
+		t.Helper()
+		if err := r.g.Shorten(share, end); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.turnOn()
+	shorten(at(time.Hour))
+	if r.g.ShareGood(share) {
+		t.Fatal("a share nobody proved was made")
+	}
+	if err := r.g.Shared(share, at(48*time.Hour), r.g.epoch); err != nil {
+		t.Fatal(err)
+	}
+	shorten(at(72 * time.Hour))
+	if s := r.report(1, share).Shares[0]; s.NotAfter != at(48*time.Hour) {
+		t.Errorf("a later end was taken: %+v", s)
+	}
+	shorten(at(time.Hour))
+	if s := r.report(1, share).Shares[0]; s.NotAfter != at(time.Hour) || s.Ended {
+		t.Errorf("the earlier end was not: %+v", s)
+	}
+	r.open()
+	r.now = r.now.Add(time.Hour)
+	if r.g.ShareGood(share) {
+		t.Error("after a restart its guest comes in past the earlier end")
+	}
+}
+
+// What does not fit is left out and said to be, and whoever can come in is not among it.
+func TestTheReportEndsAndCutsTheEndedSharesFirst(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	e := r.largeEndorsement()
+	if len(e) < 18000 {
+		t.Fatalf("an endorsement of %d characters proves nothing here", len(e))
+	}
+	shares := manyShares(255)
+	last := shares[len(shares)-1].ID
+	if err := r.g.Shared(last, r.now.Add(time.Hour).UnixMilli(), r.g.epoch); err != nil {
+		t.Fatal(err)
+	}
+	rep := r.everything(shares)
+	if rep.Endorsement != e {
+		t.Error("the endorsement was left out")
+	}
+	if !rep.SharesCut || len(rep.Shares) == 0 || len(rep.Shares) >= 256 {
+		t.Fatalf("%d shares, cut %v", len(rep.Shares), rep.SharesCut)
+	}
+	if first := rep.Shares[0]; first.ID != last || first.Ended {
+		t.Errorf("the one share that lets somebody in is not first: %+v", first)
 	}
 }
 

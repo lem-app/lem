@@ -18,7 +18,6 @@ const json = (route: Route, status: number, body: unknown) =>
 export const VIEW_SHARE = {
   id: SHARE_ID,
   machine_id: T.machine,
-  machine_alias: 'alpha',
   resource: T.id,
   resource_label: T.label,
   role: 'terminal.viewer',

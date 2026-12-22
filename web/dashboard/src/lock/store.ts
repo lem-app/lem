@@ -32,12 +32,10 @@ export interface KnownMachine {
   // Its pin: the key this browser holds the machine to, whatever it is told.
   machineKey: Uint8Array;
   keyVersion: number;
-  // What its last report said: the key to seal to, whether Lock is on there, and until when, in Unix
-  // seconds, a browser that never met the machine can know it by an endorsement. No lock key: it has
-  // not been asked yet.
+  // What its last report said: the key to seal to, and whether Lock is on there. No lock key: it has not
+  // been asked yet.
   lockKey: Uint8Array | null;
   state: 'off' | 'on' | 'joining' | 'unreadable' | 'unwritable';
-  endorsedUntil: number;
   // The lock it has, or had when it was last seen with one.
   lockId: Uint8Array | null;
   // The head it signed for, and so what it accepts. Null: it has no lock.
@@ -45,6 +43,8 @@ export interface KnownMachine {
   // When that report came, in Unix seconds.
   at: number;
 }
+
+type Kept = Pick<KeptChain, 'lockId' | 'changes'>;
 
 export interface LockStore {
   chain(account: string): Promise<KeptChain | null>;
@@ -64,13 +64,17 @@ export interface LockStore {
   // knew of: another tab may have made or joined one meanwhile. Gives back what is kept now.
   replaceChain(c: KeptChain, over: Uint8Array | null): Promise<KeptChain>;
   dropMachine(account: string, machineId: string): Promise<void>;
-  // Calls when another page of this browser has written here.
+  // Calls when another page of this browser has written here. Every write below tells the other pages once
+  // it is on the disk. The flag beside the database tells nobody: a page that needs it reads it.
   watch(fn: () => void): () => void;
   // These two give back what is kept now, which is not always what was asked for.
   keepChain(c: KeptChain): Promise<KeptChain>;
   keepMachine(m: KnownMachine): Promise<KnownMachine>;
-  // One at a time: false where another tab's is still on its way. Only the one that was settled is dropped.
-  keepPending(account: string, change: Uint8Array): Promise<boolean>;
+  // One at a time: 'other' where another tab's is still on its way. on: the history it was made on. 'over'
+  // where the one kept has gone on since: another tab may have moved it during the touch, and no machine
+  // would take the Change. Looked at in one transaction with the write.
+  keepPending(account: string, change: Uint8Array, on: Kept): Promise<'kept' | 'other' | 'over'>;
+  // Only the one that was settled. What is over stays so, so this needs no look at the history.
   dropPending(account: string, change: Uint8Array): Promise<void>;
   keepMe(account: string, me: Me): Promise<void>;
   // Every account's key and pass. Chains and pins stay: they are no secret and let nobody in, and
@@ -79,6 +83,12 @@ export interface LockStore {
   // passkey and signed out believes it gone.
   forgetMe(): Promise<void>;
 }
+
+export const sameHistory = (a: Kept | null, b: Kept): boolean =>
+  a !== null &&
+  same(a.lockId, b.lockId) &&
+  a.changes.length === b.changes.length &&
+  a.changes.every((c, i) => same(c, b.changes[i] ?? new Uint8Array()));
 
 export function longer(kept: KeptChain | null, next: KeptChain): KeptChain {
   if (kept === null) return next;
@@ -241,18 +251,20 @@ export class IdbLockStore implements LockStore {
     });
   }
 
-  keepPending(account: string, change: Uint8Array): Promise<boolean> {
+  keepPending(account: string, change: Uint8Array, on: Kept): Promise<'kept' | 'other' | 'over'> {
     // On the disk before it goes to any machine.
     const strict = { durability: 'strict' } as const;
     return this.runAll(
-      [PENDING],
+      [CHAINS, PENDING],
       'readwrite',
       async (tx) => {
+        const chain = (await request(tx.objectStore(CHAINS).get(account))) as KeptChain | undefined;
+        if (!sameHistory(chain ?? null, on)) return 'over';
         const s = tx.objectStore(PENDING);
         const kept = (await request(s.get(account))) as Uint8Array | undefined;
-        if (kept !== undefined) return same(kept, change);
+        if (kept !== undefined) return same(kept, change) ? 'kept' : 'other';
         await request(s.put(change, account));
-        return true;
+        return 'kept';
       },
       strict,
     );

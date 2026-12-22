@@ -1015,7 +1015,6 @@ export class ResourceConnection {
   private letIn(a: Attempt): void {
     if (!a.established || !a.opened) return;
     this.lockTried = false;
-    this.d.lock?.letIn?.();
   }
 
   private stopFallback(a: Attempt): void {
