@@ -742,9 +742,6 @@ test.describe('the passkeys', () => {
     );
     const a = door('a');
     await go(lost.page, '/');
-    // The focus was in the terminal that the machine cut off, and the page has none until a person
-    // presses somewhere on it: the button to unlock waits for that.
-    await unlockCard(lost.page).click({ position: { x: 5, y: 5 } });
     await unlockFails(lost.page);
     a.letNobodyIn();
 
@@ -752,6 +749,73 @@ test.describe('the passkeys', () => {
     await third.device.add([second]);
     await unlockAnew(third, t);
     await open(third.page, t);
+  });
+
+  test('a terminal is cut off while the person types: nothing they type presses anything, and one press asks for the passkey', async ({
+    seat,
+  }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await turnOn(me);
+    const [first] = await me.device.passkeys();
+    if (first === undefined) throw new Error('no passkey');
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    const other = await seat();
+    await me.device.syncTo(other.device);
+    await unlockAnew(other, t);
+    await open(other.page, t);
+
+    const second = await addPasskey(me, first);
+    for (const d of [me.device, other.device]) {
+      await d.drop();
+      await d.add([second]);
+    }
+    await marked(other.page, t);
+    const pressed = await other.page.evaluateHandle(() => {
+      const seen = { clicks: 0, asked: 0 };
+      addEventListener('click', () => seen.clicks++, true);
+      const real = navigator.credentials.get.bind(navigator.credentials);
+      navigator.credentials.get = (options) => {
+        seen.asked++;
+        return real(options);
+      };
+      return seen;
+    });
+    const button = unlockButton(other.page);
+    const nothingPressed = async () => {
+      expect(await pressed.jsonValue(), 'what the keys pressed').toEqual({ clicks: 0, asked: 0 });
+      await expect(button).toBeVisible();
+      await expect(button).not.toBeFocused();
+    };
+
+    await me.page
+      .getByRole('list', { name: 'Passkeys', exact: true })
+      .getByRole('listitem')
+      .first()
+      .getByRole('button', { name: /^Remove / })
+      .click();
+    await expect(me.page.getByTestId('passkey-code')).toBeVisible();
+    await me.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
+
+    await expect(button).toBeVisible({ timeout: 60_000 });
+    const keys = other.page.keyboard;
+    // No Tab among them: it takes the focus out of the terminal's frame, so the button would get ready even
+    // on a page that leaves the keys there.
+    await keys.type('cd fo');
+    await keys.press('Enter');
+    await keys.type('l');
+    await keys.press('Enter');
+    await keys.press('Space');
+    await nothingPressed();
+
+    await expect(button, 'ready with nothing pressed before').not.toHaveAttribute('aria-disabled', 'true');
+    await keys.press('Enter');
+    await keys.press('Space');
+    await nothingPressed();
+
+    await button.click();
+    await open(other.page, t);
+    expect((await pressed.jsonValue()).asked, 'asked for the passkey').toBe(1);
   });
 
   test('the other browsers signed out: their terminal and its own tab end, and they need the passkey again', async ({
@@ -922,8 +986,6 @@ test.describe('every passkey lost', () => {
     expect(await lockOf('c')).toBe('on');
     for (const m of ['b', 'c'] as const) expect((await unlockAt(m)).code).toBe(0);
 
-    // With every machine unlocked, Settings says that Lock is on until the page is loaded again.
-    await next.page.reload();
     await turnOn(next);
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');
     expect((await next.device.passkeys())[0]?.credentialId, 'a new passkey').not.toBe(old?.credentialId);
