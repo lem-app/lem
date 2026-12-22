@@ -5,7 +5,7 @@
 // view on phones and a desktop, in a dark and a light look.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { D, activateFrame, drawn, hostPrint, paneHead, phoneMore, RES, resourceFrame, signIn, splitOpen } from '../lib/rt.ts';
+import { D, activateFrame, drawn, hostPrint, nameOn, paneHead, phoneMore, RES, resourceFrame, signIn, splitOpen } from '../lib/rt.ts';
 import { STORY, agent, layoutButton, says, sent, state, terminal, units, view } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -107,7 +107,7 @@ test.describe('the header row without an agent', () => {
       await page.waitForTimeout(500);
       for (const [r, name] of [[RES.termB, 'terminal'], [RES.termA, 'agent']] as const) {
         await phoneMore(page).click();
-        await page.getByRole('menuitem', { name: new RegExp(`^${r.label} on `) }).click();
+        await page.getByRole('menuitem', { name: new RegExp(`^${nameOn(r)}`) }).click();
         await expect(paneHead(page, r)).toBeVisible();
         await page.waitForTimeout(600);
         await shot(name);

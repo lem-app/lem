@@ -6,15 +6,18 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, hostLog, paneHead, phoneMore, signIn, splitOpen, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, hostLog, paneHead, phoneMore, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
 import { STORY, agent, state, terminal, view } from '../lib/agent.ts';
-import { live, shellAt } from '../lib/tab-shell.ts';
+import { live, shellAt, tabRt } from '../lib/tab-shell.ts';
 
 test.beforeEach(async () => {
   await agent.on();
   await agent.can('send', 'queue', 'interrupt');
 });
-test.afterEach(() => agent.off());
+test.afterEach(async () => {
+  await setGlobalHooks([]);
+  await agent.off();
+});
 
 const head = (page: Page) => paneHead(page, RES.termA);
 const layouts = (page: Page) => head(page).getByRole('group', { name: 'Layout' });
@@ -267,6 +270,8 @@ test.describe('on a desktop', () => {
 });
 
 test('a tab of its own keeps the bar in its frame, with every layout there is room for', async ({ page, context }) => {
+  await setGlobalHooks(['own-tab', 'lem-shell']);
+  await tabRt('reset');
   await agent.session();
   await agent.say(...STORY);
   await signIn(page);

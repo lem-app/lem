@@ -204,7 +204,7 @@ export function Tiling({
   const edge = narrow || compact || full !== null;
   const gap = narrow ? 0 : compact ? 4 : 8;
   const hit = coarse ? 24 : 8;
-  const headDefault = narrow ? (typing ? 36 : 44) : compact ? 24 : 32;
+  const headDefault = narrow ? 44 : compact ? 24 : 32;
   const box = useRef<HTMLDivElement>(null);
   const size = useSize(box);
   const dragNow = useDragPhase();
@@ -608,7 +608,6 @@ export function Tiling({
                 tried={tab !== null && tab.id === tried}
                 shown={visible}
                 width={t.rect.w}
-                typing={typing}
                 frameWidth={frameRect(t).w - (edge ? 0 : 2)}
                 inert={headOff}
                 exitFocus={

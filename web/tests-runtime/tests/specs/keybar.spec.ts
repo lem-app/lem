@@ -137,7 +137,6 @@ async function hold(page: Page, browserName: string, loc: Locator, ms: number, m
   await page.mouse.up();
 }
 
-const headHeight = async (page: Page) => (await workspace(page).getByTestId('pane-head').boundingBox())?.height ?? 0;
 const countOf = (s: string, part: string) => s.split(part).length - 1;
 
 test.describe('key bar, touch', () => {
@@ -158,7 +157,6 @@ test.describe('key bar, touch', () => {
     // The chrome steps aside in the same pass: the frame is shorter by less
     // than the keyboard took, and the bar shows all the same.
     await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
-    await expect.poll(() => headHeight(page)).toBeLessThanOrEqual(37);
     await expect(toolbar(f)).toBeVisible();
     await expect.poll(() => f.evaluate(() => {
       const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
@@ -207,7 +205,6 @@ test.describe('key bar, touch', () => {
     await keyboardDown(page, PHONE);
     await expect(toolbar(f)).toBeHidden();
     await expect(workspace(page)).not.toHaveAttribute('data-typing', /./);
-    await expect.poll(() => headHeight(page)).toBeGreaterThanOrEqual(44);
     await expect.poll(() => f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length)).toBe(rowsBefore);
     // Without the focus a shorter frame alone is no keyboard.
     await f.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -216,7 +213,7 @@ test.describe('key bar, touch', () => {
     await expect(toolbar(f)).toBeHidden();
   });
 
-  test('panes on a phone: typing, the header is lower; a terminal chosen while the keyboard is up has the bar', async ({ page, browserName }) => {
+  test('panes on a phone: typing, the header stays; a terminal chosen while the keyboard is up has the bar', async ({ page, browserName }) => {
     // CDP's capture: Playwright's screenshot took the frame's focus.
     const screens = process.env.RT_SCREENS === '1' && browserName === 'chromium';
     const shot = async (name: string) => {
@@ -236,8 +233,6 @@ test.describe('key bar, touch', () => {
     await open(page, RES.termB);
     await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
     await page.setViewportSize(PHONE.viewport);
-    const low = () => expect.poll(() => headHeight(page)).toBeLessThanOrEqual(37);
-    const full = () => expect.poll(() => headHeight(page)).toBeGreaterThanOrEqual(44);
     const fA = await resourceFrame(page, RES.termA);
     const fB = await resourceFrame(page, RES.termB);
     if ((await paneHead(page, RES.termB).count()) === 0) await phoneShow(page, RES.termB);
@@ -250,7 +245,6 @@ test.describe('key bar, touch', () => {
 
     await keyboardUp(page, PHONE);
     await expect(toolbar(fA)).toBeVisible();
-    await low();
     await expect(workspace(page).getByTestId('pane-head')).toBeVisible();
     await expect.poll(() => fA.evaluate(() => {
       const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
@@ -263,28 +257,23 @@ test.describe('key bar, touch', () => {
     // the focus leaves the frame. Whether termB's frame sees its new size
     // before or after the focus is a race; the next step fixes the order.
     await workspace(page).focus();
-    await full();
     await expect(toolbar(fA)).toBeHidden();
     await phoneShow(page, RES.termB);
     await expect.poll(() => focusIs(fB)).toBe('xterm');
     await shot('3-chosen-keyboard-up');
     await expect(toolbar(fB)).toBeVisible();
     await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
-    await low();
     // Size first, then focus: termB loses the keys with the keyboard still
     // up, then is tapped.
     await workspace(page).focus();
-    await full();
     await expect(toolbar(fB)).toBeHidden();
     await activateFrame(page, fB, { tap: true });
     await fB.locator('.xterm').tap();
     expect(await focusIs(fB)).toBe('xterm');
     await expect(toolbar(fB)).toBeVisible();
-    await low();
 
     await keyboardDown(page, PHONE);
     await expect(toolbar(fB)).toBeHidden();
-    await full();
     await expect(workspace(page)).not.toHaveAttribute('data-typing', /./);
   });
 

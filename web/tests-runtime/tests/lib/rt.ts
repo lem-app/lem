@@ -334,6 +334,9 @@ export function paneHead(page: Page, r: Res): Locator {
   return workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
 }
 
+/** A resource as a list names it: two machines may each have a "shell". */
+export const nameOn = (r: Res): string => `${r.label} on ${r.machine === RES.termA.machine ? 'alpha' : 'beta'}`;
+
 /** On a phone, the menu of the one pane shown: its other panes and the workspaces are in it. */
 export const phoneMore = (page: Page): Locator =>
   workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ });
@@ -343,7 +346,7 @@ export async function phoneShow(page: Page, r: Res): Promise<void> {
   // A header takes no press within the layout's settle.
   await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
   await phoneMore(page).click();
-  await page.getByRole('menuitem', { name: new RegExp(`^${r.label} on `) }).click();
+  await page.getByRole('menuitem', { name: new RegExp(`^${nameOn(r)}`) }).click();
   await expect(paneHead(page, r)).toBeVisible();
 }
 

@@ -618,7 +618,13 @@ export async function open(page: Page, r: Res, { expectOpen = true } = {}): Prom
 }
 
 export async function openConnection(page: Page, r: Res): Promise<Locator> {
-  await workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true }).click();
+  // Left out of the header where there is nothing wrong with it to say: then it is in the menu.
+  const chip = workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true });
+  if (await chip.isVisible()) await chip.click();
+  else {
+    await workspace(page).getByRole('button', { name: `More: ${r.label}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Connection', exact: true }).click();
+  }
   const dialog = page.getByRole('dialog', { name: 'Connection' });
   await expect(dialog).toBeVisible();
   return dialog;

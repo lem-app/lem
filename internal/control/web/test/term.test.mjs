@@ -1420,6 +1420,18 @@ test('EarlyHooks: what comes before the terminal binds reaches it in order, offe
     assert.deepEqual(got.at(-1), ['onFocus']);
 });
 
+test('EarlyHooks: that the pane has the bar is told before the terminal is built, and reaches it, the latest only', () => {
+    const e = new EarlyHooks();
+    e.hooks.onInit({});
+    e.hooks.onAgentBar(false);
+    e.hooks.onAgentBar(true);
+    const got = [];
+    e.bind({ onAgentBar: (on) => got.push(on) }, () => true);
+    assert.deepEqual(got, [true]);
+    e.hooks.onAgentBar(false);
+    assert.deepEqual(got, [true, false]);
+});
+
 test('EarlyHooks: a session that ended before the bind is not given to the terminal', () => {
     const e = new EarlyHooks();
     e.hooks.onInit({});

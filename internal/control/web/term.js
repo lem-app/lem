@@ -2530,9 +2530,9 @@ export class EarlyHooks {
             // Not held: a panel asked for before the terminal is drawn has nothing to list from.
             onFiles: (...args) => this.real?.onFiles?.(...args),
             onAgentAsk: (...args) => this.real?.onAgentAsk?.(...args),
-            onAgentBar: (...args) => this.real?.onAgentBar?.(...args),
             onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
-            // A setting: it may come right after init, before the terminal is built.
+            // Settings: they may come right after init, before the terminal is built.
+            onAgentBar: hold('onAgentBar'),
             onAgentOthers: hold('onAgentOthers'),
             onAgentPush: hold('onAgentPush'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.

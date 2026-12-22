@@ -20,6 +20,15 @@ const resizes = async (t0: number) => (await hostLog('resize')).filter((l) => l.
 const FIND_KEY = process.platform === 'darwin' ? 'Meta+F' : 'Control+Shift+F';
 const scroller = (f: Frame) => f.locator('.lem-agent-scroll');
 
+// The frame with a bar of its own, as where there is no pane's: a press on it is one in the frame
+// and on neither the grid nor the conversation.
+const ownBar = (page: Page) =>
+  page.addInitScript(() => {
+    window.addEventListener('message', (e) => {
+      if ((e.data as { t?: string } | null)?.t === 'agent_bar') e.stopImmediatePropagation();
+    }, true);
+  });
+
 async function opened(page: Page): Promise<Frame> {
   const f = await terminal(page);
   await activateFrame(page, f);
@@ -595,6 +604,7 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
     return f;
   },
   'asking, with the history scrolled back and pressed': async (page) => {
+    await ownBar(page);
     const f = await terminal(page);
     await activateFrame(page, f);
     await f.locator('.xterm').click();
@@ -606,7 +616,7 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
     await page.mouse.wheel(0, -600);
     await expect(f.locator('.lem-history')).toBeVisible();
     await f.locator('.lem-history').click({ position: { x: 200, y: 200 } });
-    await f.getByText('Claude is asking something in the terminal').click();
+    await f.locator('.lem-agent-title').click();
     return f;
   },
   // The grid had the keys when the dashboard took them, and the session came back meanwhile.
@@ -703,6 +713,7 @@ test('behind the conversation, Insert path types nothing and says so; an Enter h
 });
 
 test('a program is told that the terminal lost the focus, though the keys are held by then', async ({ page }) => {
+  await ownBar(page);
   await agent.session();
   await agent.say(...STORY);
   const f = await opened(page);
@@ -711,7 +722,7 @@ test('a program is told that the terminal lost the focus, though the keys are he
   await hostPrint(RES.termA, '\x1b[?1004h ready');
   await expect(f.locator('.lem-test-rows')).toContainText('ready');
   const t0 = Date.now();
-  await f.getByText('Claude is asking something in the terminal').click();
+  await f.locator('.lem-agent-title').click();
   await f.evaluate(() => (document.activeElement as HTMLElement).blur());
   await expect.poll(() => typed(t0)).toBe('\x1b[O');
 });

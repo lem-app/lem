@@ -148,6 +148,7 @@ function PaneName({
   tab,
   agent,
   phone,
+  machine,
   compact,
   dim,
   title,
@@ -156,6 +157,8 @@ function PaneName({
   tab: Tab;
   agent: boolean;
   phone: boolean;
+  // Room for the machine beside a title: cut to two letters it says nothing.
+  machine: boolean;
   compact: boolean;
   dim: boolean;
   title: string;
@@ -192,7 +195,7 @@ function PaneName({
             <bdi className="min-w-0 truncate">{title}</bdi>
             <span aria-hidden="true">”</span>
           </span>
-          {!phone && (
+          {machine && (
             <span className="min-w-0 shrink-[4] truncate text-muted-foreground">{tab.machineAlias}</span>
           )}
         </>
@@ -288,7 +291,9 @@ function AgentSwitch({
         <Button
           size={phone ? 'sm' : 'xs'}
           variant="outline"
-          className={cn(phone ? 'relative before:absolute before:inset-x-0 before:-inset-y-1.5' : 'h-6 px-2')}
+          className={cn(
+            phone ? 'relative before:absolute before:inset-x-0 before:-inset-y-1.5' : 'h-5 px-2 text-[11px]',
+          )}
           {...press(other)}
         >
           {other === 'agent' ? 'Agent' : 'Terminal'}
@@ -520,6 +525,7 @@ function TabWords({
         tab={tab}
         agent={agent !== null}
         phone={phone}
+        machine={!phone && width >= 560}
         compact={compact}
         dim={dim}
         title={sig.title}
@@ -551,7 +557,6 @@ export function PaneHeader({
   shown,
   width,
   frameWidth,
-  typing = false,
   onPress,
   onEnter,
   onHeight,
@@ -571,8 +576,6 @@ export function PaneHeader({
   width: number;
   // The terminal's own, less what the pane keeps around it.
   frameWidth: number;
-  // On a phone, with its keyboard up: the row is lower, and the rows it leaves are the terminal's.
-  typing?: boolean;
   onPress: (e: ReactPointerEvent<HTMLDivElement>) => void;
   onEnter: () => void;
   onHeight: (h: number) => void;
@@ -647,7 +650,7 @@ export function PaneHeader({
       <div
         className={cn(
           'flex min-w-0 items-center gap-1.5',
-          narrow ? (typing ? 'h-9' : 'h-11') : compact ? 'h-6 px-1.5' : 'h-8 px-2',
+          narrow ? 'h-11' : compact ? 'h-6 px-1.5' : 'h-8 px-2',
         )}
       >
         {keyed && <span className="sr-only">Has the keyboard.</span>}

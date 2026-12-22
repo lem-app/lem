@@ -3,7 +3,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace, phoneMore } from '../lib/rt.ts';
+import { D, HOST_API, RES, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace, nameOn, phoneMore } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 type Term = typeof RES.termA | typeof RES.termB;
@@ -221,7 +221,7 @@ test("on a phone, a pane not shown whose terminal rings is counted beside the wa
   await expect(back).toHaveAccessibleName('Home, 1 other needs you');
   await expect(back.getByTestId('needs-count')).toHaveText('1');
   await phoneMore(page).click();
-  await page.getByRole('menuitem', { name: `${hidden.label} on alpha · Needs you` }).click();
+  await page.getByRole('menuitem', { name: `${nameOn(hidden)} · Needs you` }).click();
   await expect(head(page, hidden)).toBeVisible();
   await expect(back).toHaveAccessibleName('Home');
 });
