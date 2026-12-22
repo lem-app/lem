@@ -9,10 +9,10 @@
 // own terminal shows, with the sessions that one started (heard). What is asked for in Lem is done
 // to that session, and an answer goes to a card this plugin made of it, or nowhere.
 
-import { basename } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
-  MAX_HISTORY_EVENTS, approval, attached, bytes, choice, field, hunks, itemID, message, named, openLink, quiet, renamed, result, tool,
+  MAX_HISTORY_EVENTS, approval, attached, bytes, choice, drawn, field, hunks, isObject, itemID, message, named, openLink, plain, quiet, result, tool,
 } from './link.js'
 
 const MIN_VERSION = [2, 6, 7]
@@ -23,7 +23,7 @@ const NEEDS = [
   'data.session.permission.list', 'data.session.permission.sync', 'data.session.form.list', 'data.session.form.sync',
   'data.location.default', 'data.location.command.list', 'data.location.command.sync', 'data.location.skill.list', 'data.location.skill.sync',
   'data.location.model.list', 'data.location.model.sync', 'data.location.provider.list', 'data.location.provider.sync',
-  'client.message.list', 'client.permission.reply', 'client.session.create', 'client.session.prompt', 'client.session.interrupt',
+  'client.message.list', 'client.permission.reply', 'client.session.create', 'client.session.remove', 'client.session.prompt', 'client.session.interrupt',
   'client.session.command', 'client.session.switchModel', 'client.session.environment', 'client.session.message.get',
   'client.session.form.reply', 'client.session.inbox.update',
   'ui.router.current', 'ui.router.navigate', 'ui.model.current',
@@ -52,44 +52,50 @@ const SOON = 500
 // The outcome comes when the message's turn does.
 const LATER = Symbol('later')
 
-// OpenCode's tools in the page's words: the name, and what its members are called there.
+// OpenCode's tools in the page's words: the name, and what the members each acts on are called there.
 const TOOLS = {
-  shell: ['Bash', {}],
+  shell: ['Bash', { command: 'command', description: 'description' }],
   edit: ['Edit', { path: 'file_path', oldString: 'old_string', newString: 'new_string' }],
-  write: ['Write', { path: 'file_path' }],
+  write: ['Write', { path: 'file_path', content: 'content' }],
   read: ['Read', { path: 'file_path' }],
-  glob: ['Glob', {}],
-  grep: ['Grep', {}],
-  webfetch: ['WebFetch', {}],
-  websearch: ['WebSearch', {}],
-  subagent: ['Agent', {}],
+  glob: ['Glob', { pattern: 'pattern' }],
+  grep: ['Grep', { pattern: 'pattern' }],
+  webfetch: ['WebFetch', { url: 'url' }],
+  websearch: ['WebSearch', { query: 'query' }],
+  subagent: ['Agent', { description: 'description', prompt: 'prompt' }],
 }
 // What a tool asks leave for where that is not the tool's own name.
 const ACTIONS = { write: 'edit', patch: 'edit' }
+// Whether a call's input says that a resource is what it touches.
+const sameFile = (r, { path }, directory) => typeof path === 'string' && resolve(directory, r) === resolve(directory, path)
+const SAYS = {
+  shell: (r, { command }) => typeof command === 'string' && command.includes(r),
+  edit: sameFile, write: sameFile, read: sameFile,
+  glob: (r, { pattern }) => r === pattern, grep: (r, { pattern }) => r === pattern,
+  webfetch: (r, { url }) => r === url, websearch: (r, { query }) => r === query, subagent: (r, { agent }) => r === agent,
+}
 
 export function translate(name, input) {
-  if (name === 'patch') {
-    const files = touched(input && input.patchText)
-    if (files.length === 1 && !Object.hasOwn(input, 'file_path')) return { name: 'Edit', input: { file_path: files[0], ...input } }
-    return { name: 'Patch', input: input && files.length && !Object.hasOwn(input, 'files') ? { files, ...input } : input }
-  }
-  const [to, words] = Object.hasOwn(TOOLS, name) ? TOOLS[name] : [name, {}]
-  return { name: to, input: renamed(input, words) }
+  if (!Object.hasOwn(TOOLS, name)) return { name: name === 'patch' ? 'Patch' : plain(name), input }
+  const [to, words] = TOOLS[name]
+  return drawn({ name, to, words, input })
 }
 
-// The files a patch says it adds, updates, deletes or moves to.
-function touched(patchText) {
-  if (typeof patchText !== 'string') return []
-  return [...new Set([...patchText.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map(m => m[1].trim()))]
-}
-
-// asked is what a request asks for as its card shows it: the whole call it came from, and, where the
-// request is for something else than the call itself, what that is.
-export function asked(request, call) {
-  const own = call && (ACTIONS[call.name] ?? call.name) === request.action && (call.name === 'patch' || Object.hasOwn(TOOLS, call.name) || String(request.resources) === '*')
-  if (own) return translate(call.name, call.input)
+// asked is what a request asks for as its card shows it. The call is drawn as itself only where its
+// input says all that the request's own resources do: a call may have been changed since, or be asked
+// about for something else, and the resources are what is allowed.
+export function asked(request, call, directory) {
   const { action, resources, metadata } = request
-  return { name: action, input: { action, resources, metadata, tool: call && call.name, input: call && call.input } }
+  const input = call && call.input
+  if (isObject(input) && !Object.hasOwn(input, 'resources') && (ACTIONS[call.name] ?? call.name) === action) {
+    if (call.name === 'patch') return { name: 'Patch', input: { resources, ...input } }
+    const t = translate(call.name, input)
+    if (Object.hasOwn(SAYS, call.name) && t.name === TOOLS[call.name][0] && resources.every(r => SAYS[call.name](r, input, directory))) {
+      const whole = resources.length === 1 && (call.name !== 'shell' || resources[0] === input.command.trim())
+      return whole ? t : { name: t.name, input: { ...t.input, resources } }
+    }
+  }
+  return { name: plain(action), input: { action, resources, metadata, tool: call && call.name, input } }
 }
 
 // questions is a form as a question card has it, null for one that only the terminal can show.
@@ -219,7 +225,8 @@ function adapter(context) {
   // heard passes on what happens in the conversation shown, and nothing else. An event of a session
   // not known yet waits until that is asked for, once, and then counts as any other.
   function heard(e) {
-    if (e.type === 'server.connected') return begin()
+    // The home screen has nothing that a lost connection could have changed.
+    if (e.type === 'server.connected') return root === HOME && link.live() ? tell() : begin()
     if (/^(command|skill|model|provider)\.updated$/.test(e.type)) return later()
     const id = sessionOf(e)
     if (id === undefined || !link.live() || root === null || root === HOME) return
@@ -267,16 +274,27 @@ function adapter(context) {
     const top = shown === HOME ? HOME : await findRoot(shown).catch(() => null)
     if (now !== run) return
     if (top === null) {
-      setTimeout(() => { if (look.at === shown) look.at = undefined }, AGAIN).unref()
+      lookAgain(shown)
       return
     }
     root = top
     return begin()
   }
 
-  // leave forgets all that belongs to the conversation before: no answer reaches it any more.
+  function lookAgain(shown) {
+    const now = run
+    setTimeout(() => {
+      if (now !== run) return
+      root = null
+      look.at = undefined
+    }, AGAIN).unref()
+  }
+
+  // leave forgets all that belongs to the telling before: no answer reaches it any more, and nothing
+  // is added to it. What happens until the next is read from OpenCode's own store by then.
   function leave() {
     run++
+    link.still()
     for (const r of requests.values()) clearTimeout(r.timer)
     open = new Map()
     running = new Map()
@@ -312,7 +330,8 @@ function adapter(context) {
     const read = { rows: new Map(), cut: false }
     await readRows(read, id, 0)
     const info = data.session.get(id)
-    if (now !== run || !link.linked() || !info) return
+    if (now !== run || !link.linked()) return
+    if (!info) return lookAgain(id)
 
     // From here on nothing waits: what OpenCode holds is read at one moment, and every event after
     // it is taken as it comes.
@@ -591,10 +610,16 @@ function adapter(context) {
 
   const kindOf = e => (e.type.startsWith('session.text.') ? 'text' : 'reasoning')
 
-  // The call an event is about, as OpenCode holds it.
+  // The call an event is about, as OpenCode holds it. A model may give two calls of one answer the same
+  // id: which is meant is then not known.
   function callIn(id, messageID, call) {
     const row = data.session.message.list(id).find(m => m.id === messageID)
-    return row && row.content && row.content.find(p => p.type === 'tool' && p.id === call)
+    return row && partOf(row, call)
+  }
+
+  function partOf(row, call) {
+    const parts = (row.content ?? []).filter(p => p.type === 'tool' && p.id === call)
+    return parts.length === 1 ? parts[0] : undefined
   }
 
   function begins(d, e, id, agent) {
@@ -686,11 +711,11 @@ function adapter(context) {
     request.timer = setTimeout(() => quiet(async () => {
       const found = await call
       if (now !== run || requests.get(r.id) !== request) return
-      const { name, input } = asked(r, found)
+      const { name, input } = asked(r, found, (data.session.get(r.sessionID)?.location ?? at).directory)
       if (named(name)) {
         const why = [r.message, r.metadata && r.metadata.reason].filter(s => typeof s === 'string').join('\n')
         request.card = approval({
-          id: r.id, tool: r.source ? callID(r.source.messageID, r.source.id) : r.id, name, input, reason: why, at: Date.now(), known: found !== undefined,
+          id: r.id, tool: r.source ? callID(r.source.messageID, r.source.id) : r.id, name, input, reason: why, at: Date.now(), known: found !== undefined && isObject(found.input),
         })
         link.emit(request.card)
       } else request.dialog = true
@@ -704,7 +729,7 @@ function adapter(context) {
     let part = callIn(r.sessionID, r.source.messageID, r.source.id)
     if (!part || part.state.status === 'streaming') {
       const row = await context.client.session.message.get({ sessionID: r.sessionID, messageID: r.source.messageID })
-      part = (row.content ?? []).find(p => p.type === 'tool' && p.id === r.source.id)
+      part = partOf(row, r.source.id)
     }
     return part && part.state.status !== 'streaming' ? { name: part.name, input: part.state.input } : undefined
   }
@@ -919,17 +944,24 @@ function adapter(context) {
     }
   }
 
+  const atHome = () => root === HOME && ui.router.current().type === 'home'
+
   // first makes the session that the home screen has not, for its first message, as the terminal does
   // for one typed there.
   async function first(a) {
     if (a.do !== 'send' || (a.files && a.files.length)) return 'unsupported'
     if (creating) return 'busy'
+    if (!atHome()) return 'gone'
     creating = true
     try {
       const { session } = context.client
       const m = ui.model.current()
       const made = await session.create({ location: { directory: at.directory }, model: m && { id: m.modelID, providerID: m.providerID, variant: m.variant } })
       if (!remote) await session.environment({ sessionID: made.id, variables: { ...process.env } })
+      if (!atHome()) {
+        await session.remove({ sessionID: made.id }).catch(() => {})
+        return 'gone'
+      }
       await session.prompt({ sessionID: made.id, text: a.text, metadata: { lem: a.id }, delivery: 'steer' })
       a.made = made.id
     } finally {
@@ -938,7 +970,7 @@ function adapter(context) {
   }
 
   function show(id) {
-    if (ui.router.current().type === 'home') ui.router.navigate({ type: 'session', sessionID: id })
+    if (atHome()) ui.router.navigate({ type: 'session', sessionID: id })
     return look()
   }
 

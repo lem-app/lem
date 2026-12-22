@@ -5,10 +5,5 @@
   "license": "AGPL-3.0-or-later",
   "dependencies": {
     "@opencode/cli": "2.6.7"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "@opencode/cli"
-    ]
   }
 }

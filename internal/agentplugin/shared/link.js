@@ -157,6 +157,10 @@ export function openLink({ begin, act }) {
     emit(event) {
       if (live) send({ t: 'event', event })
     },
+    // still ends the telling: nothing more of it is said until the next is whole.
+    still() {
+      live = false
+    },
     title(text) {
       if (live) send({ t: 'title', title: cutBytes(text, MAX_TITLE) })
     },
@@ -203,10 +207,11 @@ export function field(s, empty) {
   return typeof s === 'string' && (empty || s.trim() !== '') && bytes(s) <= MAX_FIELD
 }
 
-// choice is whether an option's words can come back as an answer: the engine takes control
-// characters out of one, all but a tab and a line's end.
+// choice is whether an option's words can come back as an answer. The engine ends a link that offers
+// one it could not take: blank, or with a control character other than a tab and a line's end. Half a
+// character becomes another on the way there, and so two labels might become one.
 export function choice(s) {
-  return field(s) && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(s)
+  return field(s) && s.isWellFormed() && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(s)
 }
 
 // --- events ---
@@ -254,12 +259,32 @@ function depthOf(v, d = 0) {
   return most
 }
 
-// renamed is an input in the page's words. A member with no word there keeps its own name, and so
-// does one whose new name the input has already: what is shown is all there is.
-export function renamed(input, words) {
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) return input
-  return Object.fromEntries(Object.entries(input).map(([k, v]) => [Object.hasOwn(words, k) && !Object.hasOwn(input, words[k]) ? words[k] : k, v]))
+// What the Agent view reads of a call to draw it by name, for each name it draws. Any other call it
+// shows as it is, all of it.
+const FILE = ['file_path', 'notebook_path', 'path']
+const EDIT = [...FILE, 'old_string', 'new_string', 'new_source', 'edits']
+export const DRAWN = {
+  Bash: ['command', 'description'], Edit: EDIT, MultiEdit: EDIT, NotebookEdit: EDIT, Write: [...FILE, 'content'],
+  Read: FILE, NotebookRead: FILE, LS: FILE, WebFetch: ['url'],
+  Glob: ['pattern', 'query'], Grep: ['pattern', 'query'], WebSearch: ['pattern', 'query'], ToolSearch: ['pattern', 'query'],
+  Agent: ['description', 'prompt'], Task: ['description', 'prompt'],
 }
+
+// drawn is a call in the page's words: to is its name there, and words the name there of each member
+// the program acts on. Where the input has anything else the page would read, a drawing could show
+// what is not done, and the call is shown under the agent's own name for it.
+export function drawn({ name, to, words, input }) {
+  if (input === undefined) return { name: to, input }
+  if (!isObject(input) || Object.keys(input).some(k => !Object.hasOwn(words, k) && DRAWN[to].includes(k))) return { name: plain(name), input }
+  return { name: to, input: Object.fromEntries(Object.entries(input).map(([k, v]) => [Object.hasOwn(words, k) ? words[k] : k, v])) }
+}
+
+// plain is a name the page has no drawing for.
+export function plain(name) {
+  return Object.hasOwn(DRAWN, name) ? `the tool ${name}` : name
+}
+
+export const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 // --- files ---
 
