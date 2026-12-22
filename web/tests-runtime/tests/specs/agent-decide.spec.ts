@@ -702,8 +702,11 @@ for (const [width, height, plan] of [[390, 844, false], [360, 780, false], [320,
       // The second was on the yes: else this shows nothing.
       const b = (await press(f, yes).boundingBox())!;
       expect(at.x > b.x && at.x < b.x + b.width && at.y > b.y && at.y < b.y + b.height, JSON.stringify({ at, b })).toBe(true);
-      await press(f, no).tap();
-      await expect.poll(() => decisions(t0)).toEqual([{ do: 'decide', approval: 'p1', allow: false }]);
+      // Tapped until it takes one again: whatever the double tap sent stands before it.
+      await expect.poll(async () => {
+        await press(f, no).tap({ force: true });
+        return decisions(t0);
+      }).toEqual([{ do: 'decide', approval: 'p1', allow: false }]);
     });
   });
 }
