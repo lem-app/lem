@@ -18,9 +18,7 @@ describe('The heading', () => {
     expect(lockTitle([])).toBe('Locked on 0 of 0 machines');
     const off = (m_b: MachineView) => offTitle(rows(known({ m_a: at('unlocked'), m_b })));
     expect(off(at('unlocked', { off: false })), 'too old for Lock').toBe('Lock is off');
-    // It signed for the end, and has gone offline since.
-    expect(off(at('offline', { off: true }))).toBe('Lock is off');
-    for (const m of [at('locked'), at('offline')])
+    for (const m of [at('locked'), at('offline'), at('offline', { off: true })])
       expect(off(m), m.stands).toBe('Lock is off on 1 of 2 machines');
   });
 
