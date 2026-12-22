@@ -11,6 +11,7 @@ export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   'other-passkey': 'That passkey belongs to another lock. Choose a different one.',
   removed: 'That passkey was removed from Lock. Choose a different one.',
   unsupported: 'This browser cannot use passkeys. Open Lem in another browser.',
+  lost: 'Another change to Lock was made first. Check what there is now, then try again.',
   pending: 'An earlier change to Lock is still on its way to your machines. Try again once one is online.',
   'no-machine': 'None of your machines answered. One of them has to be online.',
   locked: 'Lock is on already. Unlock this browser instead.',
@@ -19,6 +20,9 @@ export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
 };
 
 export const FAILED = 'That did not work. Try again.';
+
+// Lock's own stops have words of their own; any other error gives no detail away.
+export const failure = (e: unknown): string => (e instanceof LockStop ? e.message : FAILED);
 
 export interface Attempt {
   busy: boolean;
@@ -52,7 +56,7 @@ export function useAttempt(): Attempt {
       if (out !== 'done') setFailed(OUTCOME_TEXT[out]);
       return out;
     } catch (e) {
-      setFailed(e instanceof LockStop ? e.message : FAILED);
+      setFailed(failure(e));
       return null;
     } finally {
       now.current = null;

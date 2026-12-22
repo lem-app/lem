@@ -7,6 +7,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { grantMark } from '@/runtime/focus-guard';
 import type { ShareItem } from '@/api/types';
 import { endText, isOver, plain, stateText, toastName } from '@/lib/sharing';
+import type { Stop } from '@/lock/keeper';
 import { GUEST_TEXT, VIEW_TEXT, type ConnSnapshot, type ConnStatus } from '@/runtime/connection';
 import type { Idle, Tab } from '@/runtime/workspace';
 
@@ -69,11 +70,24 @@ const SUSPENDED: TabSnapshot = {
 
 const noSubscription = () => () => {};
 
-export function useConn(tab: Pick<Tab, 'conn' | 'idle' | 'elsewhere' | 'suspended'>): TabSnapshot {
+// Somebody else's machine is no part of this browser's lock: whatever stop a guest's connection is
+// given, its pane neither says "Locked" nor asks for this person's passkey. Kept per snapshot, since
+// a store has to give the same object until it changes.
+const guests = new WeakMap<ConnSnapshot, ConnSnapshot>();
+function connSnapshot(tab: Pick<Tab, 'guest'>, s: ConnSnapshot): ConnSnapshot {
+  if (tab.guest === undefined || s.lock === undefined) return s;
+  let own = guests.get(s);
+  if (own === undefined) guests.set(s, (own = { ...s, lock: undefined }));
+  return own;
+}
+
+export function useConn(
+  tab: Pick<Tab, 'conn' | 'idle' | 'elsewhere' | 'suspended'> & Partial<Pick<Tab, 'guest'>>,
+): TabSnapshot {
   const { conn, idle, elsewhere } = tab;
   return useSyncExternalStore(conn === null ? noSubscription : (fn) => conn.subscribe(fn), () =>
     conn !== null
-      ? conn.snapshot
+      ? connSnapshot(tab, conn.snapshot)
       : elsewhere === true
         ? ELSEWHERE
         : idle === 'ready' && tab.suspended !== undefined
@@ -106,7 +120,32 @@ export const unresponsive = (s: TabSnapshot): boolean => s.status === 'open' && 
 
 export const HELD_TEXT = 'The dashboard stopped unexpectedly; shared apps were not restarted';
 
+// The stops that a press in a card of the dashboard's own can end.
+export type CardStop = Extract<Stop, 'unlock' | 'other' | 'account'>;
+
+export function cardStop(s: TabSnapshot): CardStop | null {
+  return s.lock === 'unlock' || s.lock === 'other' || s.lock === 'account' ? s.lock : null;
+}
+
+// Which pane has the card: the chosen one, else the first that needs it. One at a time, as one press
+// ends the stop in every pane.
+export function useCardPane(tabs: readonly Tab[], selected: string): string | null {
+  return useSyncExternalStore(
+    (fn) => {
+      const offs = tabs.map((t) => t.conn?.subscribe(fn));
+      return () => {
+        for (const off of offs) off?.();
+      };
+    },
+    () => {
+      const need = tabs.filter((t) => t.conn !== null && cardStop(connSnapshot(t, t.conn.snapshot)) !== null);
+      return (need.find((t) => t.id === selected) ?? need[0])?.id ?? null;
+    },
+  );
+}
+
 export function tone(s: TabSnapshot): Tone {
+  if (s.lock === 'unlock') return 'amber';
   if (s.reauth === true) return 'amber';
   if (reconnecting(s) || unresponsive(s)) return 'amber';
   switch (s.status) {
@@ -153,6 +192,7 @@ export function statusLabel(s: TabSnapshot): string {
   if (inQueue(s)) return WAIT_TEXT.title;
   if (connecting(s)) return 'Connecting…';
   if (s.reauth === true) return 'Sign-in needed';
+  if (s.lock === 'unlock') return 'Locked';
   if (s.status === 'failed') return "Couldn't connect";
   if (s.status === 'closed') return 'Disconnected';
   if (s.status === 'identity_failed') return 'Host identity check failed';

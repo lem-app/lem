@@ -30,7 +30,8 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
-import { useLem } from '@/app-context';
+import { useLem, useLock } from '@/app-context';
+import { AccountCard, UnlockCard } from '@/components/lock/UnlockCard';
 import { OWN_TAB, useOpenOwnTab } from '@/components/own-tab/OwnTab';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
 import { FullPresence, GuestBar, useSharedByMe } from '@/components/sharing/Presence';
@@ -43,6 +44,7 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
+import { STOP_TEXT } from '@/lock/keeper';
 import { RESTARTED_TEXT } from '@/runtime/connection';
 import type { FramedTab, Tab } from '@/runtime/workspace';
 import {
@@ -50,6 +52,7 @@ import {
   HELD_TEXT,
   IDLE_DETAIL,
   WAIT_TEXT,
+  cardStop,
   connecting,
   inQueue,
   overText,
@@ -59,6 +62,7 @@ import {
   useConn,
   viewEndText,
   waitTime,
+  type CardStop,
   type TabStatus,
 } from './conn';
 import { CopyAsk } from './CopyAsk';
@@ -426,8 +430,56 @@ function Elsewhere({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperti
   );
 }
 
-export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string; area?: CSSProperties }) {
+// Opaque, over a frame that FrameSlot has put away: a page that could still draw around the card could
+// give the touch another meaning.
+function LockedPane({
+  tab,
+  stop,
+  card,
+  at,
+  area,
+}: {
+  tab: Tab;
+  stop: CardStop;
+  card: boolean;
+  at: string;
+  area?: CSSProperties;
+}) {
+  return (
+    <div
+      className={cn(at, 'flex overflow-y-auto bg-background p-1.5 sm:p-4')}
+      style={area}
+      data-testid="pane-locked"
+    >
+      <div className="m-auto flex w-full justify-center">
+        {!card ? (
+          <p role="status" className="text-center text-sm text-muted-foreground">
+            {STOP_TEXT[stop]}
+          </p>
+        ) : stop === 'account' ? (
+          <AccountCard />
+        ) : (
+          <UnlockCard {...(stop === 'other' ? { machineId: tab.machineId } : {})} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function PaneState({
+  tab,
+  place = '',
+  area,
+  card = true,
+}: {
+  tab: Tab;
+  place?: string;
+  area?: CSSProperties;
+  // Whether this is the pane that has Lock's card.
+  card?: boolean;
+}) {
   const s = useConn(tab);
+  const lock = useLock();
   const inv = useInventory();
   const { workspace } = useLem();
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
@@ -470,6 +522,17 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
     );
   if (tab.guest !== undefined && (tab.ref.kind === 'app' || tab.idle === 'ended' || tab.idle === 'pending'))
     return <AppGuestState tab={tab} at={at} area={area} />;
+  const stop = cardStop(s);
+  // Only while the view says so too: a press where this browser has a pass, or no lock to ask one for,
+  // would be a touch for nothing.
+  if (stop !== null && (stop !== 'unlock' || lock.state === 'locked'))
+    return <LockedPane tab={tab} stop={stop} card={card} at={at} area={area} />;
+  if (stop === 'unlock' && lock.state === 'open')
+    return (
+      <Waiting at={at} area={area}>
+        {`Connecting to ${where}…`}
+      </Waiting>
+    );
   const signIn = s.reauth === true && tab.guest !== undefined;
   const Icon = signIn ? KeyIcon : (STATE_ICON[s.status] ?? PlugsIcon);
   const conn = tab.conn;
@@ -499,9 +562,11 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
               ? `Sign in again to type in ${plain(tab.guest.ownerName)}'s terminal. You'll come back here.`
               : tab.idle === 'offline'
                 ? `${tab.machineAlias} is offline. ${tab.label} connects once it is back.`
-                : s.detail !== ''
-                  ? s.detail
-                  : `${where} is not connected.`}
+                : s.lock !== undefined && tab.guest === undefined
+                  ? STOP_TEXT[s.lock]
+                  : s.detail !== ''
+                    ? s.detail
+                    : `${where} is not connected.`}
           </p>
         </div>
         {conn === null ? (
@@ -688,6 +753,7 @@ export function FrameSlot({
   }, [tab]);
   const [held, press] = usePress();
   const cover = covered || held;
+  const locked = cardStop(useConn(tab)) !== null;
   const t = tiled;
   // A menu may lie or have lain over this frame: its item's click, the closing press or a double
   // click's second is not the frame's.
@@ -720,7 +786,7 @@ export function FrameSlot({
         Before the frame: Tab from one frame to the next passes through the dashboard, never
         straight across.
       */}
-      {tab.idle === null && <TypeIn tab={tab} onGive={onGive} />}
+      {tab.idle === null && !locked && <TypeIn tab={tab} onGive={onGive} />}
       {/*
         Covered: no pointer (a cover alone does not stop one on Chromium), and out of the
         accessibility tree:
@@ -728,17 +794,17 @@ export function FrameSlot({
       */}
       <div
         ref={ref}
-        className={cn('min-h-0 flex-1', cover && 'pointer-events-none')}
+        className={cn('min-h-0 flex-1', cover && 'pointer-events-none', locked && 'hidden')}
         // Held at its size while a divider moves: its engine is told once the pointer rests.
         style={t?.held == null ? undefined : { width: t.held.w, height: t.held.h, flex: 'none' }}
         aria-hidden={cover ? 'true' : undefined}
       />
-      {tab.idle === null && cover && <Cover tab={tab} onPress={press} onGive={onGive} />}
+      {tab.idle === null && !locked && cover && <Cover tab={tab} onPress={press} onGive={onGive} />}
       {/* A guest's terminal never takes program copies: no question. */}
-      {tab.ref.kind === 'terminal' && tab.guest === undefined && <CopyAsk tab={tab} />}
+      {tab.ref.kind === 'terminal' && tab.guest === undefined && !locked && <CopyAsk tab={tab} />}
       {/* It refuses a guest's links itself: a share of a terminal shares no ports. */}
-      {tab.ref.kind === 'terminal' && <LinkAsk tab={tab} />}
-      {tab.ref.kind === 'terminal' && <AgentOthers tab={tab} />}
+      {tab.ref.kind === 'terminal' && !locked && <LinkAsk tab={tab} />}
+      {tab.ref.kind === 'terminal' && !locked && <AgentOthers tab={tab} />}
     </div>
   );
 }

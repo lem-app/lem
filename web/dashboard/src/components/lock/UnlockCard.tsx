@@ -11,7 +11,7 @@ import { useArming } from '@/lib/arming';
 import { plain } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { passkeys } from '@/lock/keeper';
-import { FAILED, useAttempt } from './attempt';
+import { failure, useAttempt } from './attempt';
 
 function Frame({
   title,
@@ -106,8 +106,13 @@ export function UnlockCard({ opens, machineId, onUnlocked, bare, className }: Un
         aria-disabled={!armed || busy}
         onClick={guard('unlock', unlock)}
       >
-        <FingerprintIcon aria-hidden="true" />
-        {say('unlock', opens === undefined ? 'Unlock' : 'Unlock and open')}
+        {say(
+          'unlock',
+          <span className="flex items-center gap-2">
+            <FingerprintIcon aria-hidden="true" />
+            {opens === undefined ? 'Unlock' : 'Unlock and open'}
+          </span>,
+        )}
       </Button>
     </Frame>
   );
@@ -127,7 +132,7 @@ export function AccountCard({ className }: { className?: string }) {
     setFailed(null);
     lock
       .accept()
-      .catch(() => setFailed(FAILED))
+      .catch((e: unknown) => setFailed(failure(e)))
       .finally(() => setBusy(false));
   };
   return (
