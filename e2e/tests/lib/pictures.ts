@@ -10,16 +10,18 @@ import type { Page } from '@playwright/test';
 // The narrowest phone and a desktop.
 const WIDTHS = [320, 1280];
 
-/** Call it once the state is on screen. They land in results/lock-screens as lock-<state>-<width>.png. */
-export async function picture(page: Page, state: string): Promise<void> {
+/**
+ * Call it once the state is on screen. They land in results/lock-screens as lock-<state>-<width>.png.
+ * tall: a page of several screens, whole: the dashboard scrolls inside itself, so fullPage sees one.
+ */
+export async function picture(page: Page, state: string, { tall = false } = {}): Promise<void> {
   const was = page.viewportSize();
   try {
     for (const width of WIDTHS) {
-      await page.setViewportSize({ width, height: 800 });
+      await page.setViewportSize({ width, height: tall ? 3000 : 800 });
       await page.screenshot({
         path: path.resolve('results/lock-screens', `lock-${state}-${width}.png`),
         animations: 'disabled',
-        fullPage: true,
         timeout: 10_000,
       });
     }

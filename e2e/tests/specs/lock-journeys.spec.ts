@@ -58,6 +58,11 @@ interface Seat {
   device: Device;
 }
 
+// The control plane takes 60 requests for machines a minute from one user, and turning Lock on uses a
+// good part of them: a person does it once, these tests one after another.
+const asked: number[] = [];
+const spent = () => asked.filter((t) => Date.now() - t < 60_000).length;
+
 const test = base.extend<{ seat: (who?: Person) => Promise<Seat>; clean: void }>({
   // A browser of its own, signed in, on a device with no passkey yet.
   seat: async ({ browser }: { browser: Browser }, use) => {
@@ -65,6 +70,10 @@ const test = base.extend<{ seat: (who?: Person) => Promise<Seat>; clean: void }>
     await use(async (who = 'alice') => {
       const context = await browser.newContext();
       made.push(context);
+      if (who === 'alice')
+        context.on('request', (q) => {
+          if (q.method() === 'POST' && /\/v1\/(locks|secrets|operations)$/.test(q.url())) asked.push(Date.now());
+        });
       await hookContext(context);
       const page = await context.newPage();
       const device = await Device.of(context);
@@ -77,6 +86,7 @@ const test = base.extend<{ seat: (who?: Person) => Promise<Seat>; clean: void }>
   // unlocked by hand takes another lock, though never the same one again.
   clean: [
     async ({ page }, use) => {
+      await expect.poll(spent, { timeout: 70_000, message: 'requests in the last minute' }).toBeLessThan(10);
       await ask('start b-engine');
       await signIn(page);
       await allOnline(page);
@@ -101,10 +111,10 @@ const lockSection = (page: Page): Locator => page.getByRole('region', { name: 'L
 
 /** pictured: takes the pictures of the way there too. */
 async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promise<void> {
-  const shoot = (state: string) => (pictured ? picture(page, state) : undefined);
+  const shoot = (state: string, tall = false) => (pictured ? picture(page, state, { tall }) : undefined);
   await openSettings(page);
   await expect(lockSection(page).getByRole('button', { name: 'Turn on Lock' })).toBeVisible();
-  await shoot('settings-off');
+  await shoot('settings-off', true);
   await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
   await expect(page.getByRole('region', { name: 'Machines to lock' })).toBeVisible({ timeout: 60_000 });
   await shoot('turn-on-machines');
@@ -139,6 +149,29 @@ async function unlock({ page, device }: Seat): Promise<void> {
   await expect.poll(() => device.signed - before, { message: 'one touch for every machine' }).toBe(1);
 }
 
+const codeOf = async (m: MachineName) => /^ {2}machine key: +(\S+)$/m.exec((await lockStatus(m)).text)?.[1] ?? '';
+
+/** Machine m's code, read at the machine, entered in its row. wrong: another machine's is tried first. */
+async function verify(page: Page, m: MachineName, { wrong }: { wrong?: MachineName } = {}): Promise<void> {
+  const row = lockRow(page, m);
+  const code = await codeOf(m);
+  expect(code).not.toBe('');
+  await row.getByRole('button', { name: /^Verify / }).click();
+  const dialog = page.getByRole('dialog', { name: /^Verify/ });
+  await expect(dialog).toContainText('lem lock status');
+  await picture(page, 'verify');
+  expect(await dialog.innerText(), 'the page shows the code it expects').not.toContain(code);
+  if (wrong !== undefined) {
+    await dialog.getByLabel('Machine key', { exact: true }).fill(await codeOf(wrong));
+    await dialog.getByRole('button', { name: 'Verify' }).click();
+    await expect(dialog).toBeVisible();
+    await expect(row).toContainText('Not verified');
+  }
+  await dialog.getByLabel('Machine key', { exact: true }).fill(code);
+  await dialog.getByRole('button', { name: 'Verify' }).click();
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+}
+
 /** What machine m's engine has let in or refused from now on. */
 function door(m: MachineName) {
   const from = log(`${m}-engine.log`).length;
@@ -161,7 +194,7 @@ const marked = async (page: Page, r: Res): Promise<string> => {
 test.describe('the screens', () => {
   test.skip(!THERE.screens, WAITS.screens);
 
-  test('turned on with a machine off: the others lock at once, that one by a press once it is back, and the browser works on', async ({
+  test('turned on with a machine off: the others lock at once, that one once it is back and verified, and the browser works on', async ({
     seat,
   }) => {
     test.setTimeout(300_000);
@@ -176,9 +209,14 @@ test.describe('the screens', () => {
     await locks('c', 'on');
     for (const m of ['a', 'c'] as const) await expect(lockRow(me.page, m)).toContainText(LOCKED, { timeout: 60_000 });
     await expect(lockRow(me.page, 'b')).not.toContainText('Locked');
-    await picture(me.page, 'settings-on-one-machine-silent');
+    await picture(me.page, 'settings-on-one-machine-silent', { tall: true });
     const touches = me.device.signed;
     await ask('start b-engine');
+    // It gave no answer when Lock came on, so this browser has only the control plane's word for its
+    // key: the person compares it at the machine before anything is locked with it.
+    await expect(lockRow(me.page, 'b')).toContainText('Not verified', { timeout: 60_000 });
+    await expect(lockRow(me.page, 'b').getByRole('button', { name: /^Lock( |$)/ })).toHaveCount(0);
+    await verify(me.page, 'b');
     await expect(lockRow(me.page, 'b')).toContainText('Not locked', { timeout: 60_000 });
     expect(await lockOf('b')).toBe('off');
     await lockRow(me.page, 'b')
@@ -186,7 +224,7 @@ test.describe('the screens', () => {
       .click();
     await locks('b', 'on');
     await expect(lockRow(me.page, 'b')).toContainText(LOCKED, { timeout: 60_000 });
-    await picture(me.page, 'settings-on');
+    await picture(me.page, 'settings-on', { tall: true });
     for (const m of ['a', 'b'] as const)
       await marked(me.page, await createTerminal(me.page, await machineId(me.page, m)));
     expect(me.device.signed, 'a touch for a terminal, after the one that turned Lock on').toBe(touches);
@@ -487,7 +525,7 @@ test.describe('the passkeys', () => {
       .getByRole('button', { name: 'Done' })
       .click({ timeout: 60_000 });
     await expect(list.getByRole('listitem')).toHaveCount(2);
-    await picture(me.page, 'passkeys-two');
+    await picture(me.page, 'passkeys-two', { tall: true });
     // A machine that is off when the passkey goes still takes it, until it is back and has the news.
     await ask('stop b-engine');
     await list
@@ -504,10 +542,10 @@ test.describe('the passkeys', () => {
       .click({ timeout: 60_000 });
     const stillOpens = list.getByText(/still (opens|to be taken by)/);
     await expect(stillOpens).toContainText(MACHINES.b, { timeout: 60_000 });
-    await picture(me.page, 'passkeys-removal-pending');
+    await picture(me.page, 'passkeys-removal-pending', { tall: true });
     await ask('start b-engine');
     await expect(stillOpens).toHaveCount(0, { timeout: 60_000 });
-    await picture(me.page, 'passkeys-removal-taken');
+    await picture(me.page, 'passkeys-removal-taken', { tall: true });
 
     await expect(tab(lost.page, t), "the lost device's session outlived its passkey").not.toHaveAttribute(
       'data-status',
@@ -548,22 +586,7 @@ test.describe('a machine this browser has no reason to believe', () => {
     const row = lockRow(second.page, 'b');
     await expect(row).toContainText('Not verified', { timeout: 60_000 });
     await expect(row.getByRole('button', { name: /^Lock( |$)/ })).toHaveCount(0);
-    const codeOf = async (m: MachineName) => /^ {2}machine key: +(\S+)$/m.exec((await lockStatus(m)).text)?.[1] ?? '';
-    const code = await codeOf('b');
-    expect(code).not.toBe('');
-    await row.getByRole('button', { name: /^Verify / }).click();
-    const dialog = second.page.getByRole('dialog', { name: /^Verify/ });
-    await expect(dialog).toContainText('lem lock status');
-    await picture(second.page, 'verify');
-    expect(await dialog.innerText(), 'the page shows the code it expects').not.toContain(code);
-    // Another machine's code is not this one's.
-    await dialog.getByLabel('Machine key', { exact: true }).fill(await codeOf('a'));
-    await dialog.getByRole('button', { name: 'Verify' }).click();
-    await expect(dialog).toBeVisible();
-    await expect(row).toContainText('Not verified');
-    await dialog.getByLabel('Machine key', { exact: true }).fill(code);
-    await dialog.getByRole('button', { name: 'Verify' }).click();
-    await expect(dialog).toBeHidden({ timeout: 30_000 });
+    await verify(second.page, 'b', { wrong: 'a' });
     await row.getByRole('button', { name: /^Lock( |$)/ }).click();
     await locks('b', 'on');
   });
