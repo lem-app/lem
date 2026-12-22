@@ -106,6 +106,8 @@ it('a machine that is not locked: the others are not locked out of it', async ()
   act(() => lock.show(known({ m_a: at('locked'), m_b: at('unlocked', { off: true }) })));
   expect(title()).toBe('Not everywhere yet');
   expect(names()).toEqual(['beta']);
+  act(() => lock.show(known({ m_a: at('locked'), m_b: at('offline', { off: true }) })));
+  expect(names()).toEqual(['beta']);
 });
 
 it('what this browser keeps can no longer be read: nobody is called locked out', async () => {

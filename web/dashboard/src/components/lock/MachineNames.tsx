@@ -34,8 +34,9 @@ export function useNotTaken(orNotLocked = false): string[] {
   const { machines, pending } = useLock();
   return useLockRows()
     .filter((r) => {
-      if (r.off || r.stands === 'unlocked') return orNotLocked;
-      return pending !== null || machines.get(r.id)?.behind === true;
+      const m = machines.get(r.id);
+      if (m?.off === true || r.stands === 'unlocked') return orNotLocked;
+      return pending !== null || m?.behind === true;
     })
     .map((r) => r.id);
 }

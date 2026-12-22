@@ -95,8 +95,15 @@ describe('the passkeys of the lock', () => {
     // Online and not asked yet, or away: named, and nothing is said to be waited for.
     expect(rows()[1]?.textContent).toContain('Not removed yet');
     expect(names('Not taken by')).toEqual(['alpha', 'beta']);
+    // Off when last heard: it takes no Change.
+    act(() => lock.show(known({ m_a: at('locked'), m_b: at('offline', { off: true }) })));
+    expect(names('Not taken by')).toEqual(['alpha']);
     act(() =>
-      lock.show({ pending: null, passkeys: [key(1), key(2, { state: 'removed', acceptedBy: ['m_b'] })] }),
+      lock.show({
+        ...both,
+        pending: null,
+        passkeys: [key(1), key(2, { state: 'removed', acceptedBy: ['m_b'] })],
+      }),
     );
     expect(rows()[1]?.textContent).toContain('Not removed everywhere yet');
     expect(names('Still opens')).toEqual(['beta']);
