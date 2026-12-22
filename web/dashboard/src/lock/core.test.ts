@@ -131,6 +131,8 @@ describe('with Lock off', () => {
       },
     });
     const lock = lockPage(cp, { store: watched, clock, offered: is === 'offered' });
+    // From the first render on.
+    expect(lock.view.offered).toBe(is === 'offered');
     const key = { pub: encodeBase64Url(new Uint8Array(32)), key_version: 1 };
     expect(await lock.machine('mch_1', null)).toBeNull();
     // Whatever key the control plane names: the page goes by it as it always has.
@@ -911,6 +913,33 @@ describe('a Change', () => {
     c.lock.online(all);
     await vi.waitFor(() => expect(gone()).toBeUndefined());
     expect(two.chain?.state.passkeys).toHaveLength(1);
+    // One too old for Lock takes no passkey at all.
+    cp.refuse = (q) => (q.machine_id === 'mch_3' ? 'engine_outdated' : null);
+    c.lock.online([...all, ...listed('mch_3')]);
+    await vi.waitFor(() => expect(where(c.lock, 'mch_3')).toBe('unlocked'));
+    expect(gone()).toBeUndefined();
+  });
+
+  it('is not waited for by an answer that was under way before', async () => {
+    const { b, cp, m, all } = await locked();
+    m.shares = [given];
+    let held = false;
+    let pass = () => {};
+    const passed = new Promise<void>((resolve) => (pass = resolve));
+    cp.relay = async (r) => {
+      if (!held) {
+        held = true;
+        await passed;
+      }
+      return [r];
+    };
+    const look = b.lock.look(all);
+    await vi.waitFor(() => expect(held).toBe(true));
+    m.shares = [{ ...given, ended: true }];
+    const taken = b.lock.taken('mch_1');
+    pass();
+    await Promise.all([look, taken]);
+    expect(b.lock.view.machines.get('mch_1')?.shares).toMatchObject([{ ended: true }]);
   });
 
   it('whose answer is lost is no reason to send a person to the machine', async () => {
@@ -1025,6 +1054,20 @@ describe('a lock that was taken off at the machines', () => {
     expect(page.view.state).toBe('locked');
     expect(await page.unlock(next)).toBe('done');
     expect(page.view.state).toBe('open');
+  });
+
+  it('is not the one a machine showed before a Change that this browser has since', async () => {
+    const { cp, all, phone, m } = await locked('mch_1', 'mch_2');
+    const c = new Browser(cp);
+    expect(await c.lock.look(all)).toBe('locked');
+    await vi.waitFor(() => expect(c.lock.view.asking).toBe(false));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    cp.machines.delete('mch_2');
+    expect(await c.lock.change({ signOut: true }, phone, all)).toBe('done');
+    now += MAX_LIFE + 1000;
+    expect(await c.lock.unlock(phone, 'mch_2')).toBe('done');
+    expect(c.lock.forNew()?.head).toEqual(m.chain?.heads.at(-1));
+    expect(m.chain?.changes).toHaveLength(1);
   });
 
   it('and made anew at one machine is not gone over to while another has the one kept here', async () => {
@@ -1375,6 +1418,11 @@ describe('two locks are never made where there is one', () => {
     expect(await silent.look(all)).toBe('silent');
     expect(await silent.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toBe('locked');
     expect(() => silent.forNew()).toThrow(LockStop);
+    // Nor is a machine that cannot read its own.
+    const broken = await LockedMachine.make('mch_1');
+    broken.state = 'unreadable';
+    cp.machines.set('mch_1', broken);
+    expect(await stop(b.page({ store: new MemoryLockStore() }).taken('mch_1'))).toBe('unlock');
     cp.machines.set('mch_1', one).set('mch_2', two);
     one.unlock();
     await silent.look(all);
@@ -1386,6 +1434,7 @@ describe('two locks are never made where there is one', () => {
     expect(await next.look(all)).toBe('none');
     expect(next.view.mayRetire).toBe(true);
     expect(next.forNew()).toBeNull();
+    expect(await next.machine('mch_1', one.hostKey)).toMatchObject({ state: 'off' });
     expect(await next.turnOn(phone, 'Lem', all, go)).toMatchObject({ notLocked: [] });
   });
 });
