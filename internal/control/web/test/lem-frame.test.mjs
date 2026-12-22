@@ -325,6 +325,31 @@ test('timings_ask: a terminal answers each with its figures, after init, from it
     }
 });
 
+// Planted: an app's frame told to ask. Its realm is app script's, which would be given the title
+// and folder of every session on the machine.
+test('sessions_ask: a terminal takes a boolean after init, from its origin only; an app never', async () => {
+    for (const kind of ['terminal', 'app']) {
+        const got = [];
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onSessionsAsk: (on) => got.push(on) } });
+        s.send({ v: 1, t: 'sessions_ask', on: true });
+        await settle();
+        assert.deepEqual(got, [], 'before init');
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        s.send({ v: 1, t: 'sessions_ask', on: true }, { origin: 'https://evil.test' });
+        s.send({ v: 1, t: 'sessions_ask', on: true }, { source: { postMessage() {} } });
+        s.send({ v: 1, t: 'sessions_ask' });
+        s.send({ v: 1, t: 'sessions_ask', on: 1 });
+        s.send({ v: 1, t: 'sessions_ask', on: true, machine_id: 'm' });
+        await settle();
+        assert.deepEqual(got, [], 'another origin, another source, or not in the schema');
+        s.send({ v: 1, t: 'sessions_ask', on: true });
+        s.send({ v: 1, t: 'sessions_ask', on: false });
+        await settle();
+        assert.deepEqual(got, kind === 'app' ? [] : [true, false]);
+    }
+});
+
 test('agent_others: a terminal takes a boolean after init, from its origin only; any other value is refused', async () => {
     for (const kind of ['terminal', 'app']) {
         const got = [];

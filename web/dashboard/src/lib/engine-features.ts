@@ -11,6 +11,8 @@ export const ENGINE_FEATURES = {
   appSharing: 'v0.1.9',
   // machine.update: the dashboard asks the machine to update itself.
   selfUpdate: 'v0.2.2',
+  // The stream of a machine's live agent sessions.
+  sessions: 'v0.3.0',
 } as const;
 
 export type EngineFeature = keyof typeof ENGINE_FEATURES;

@@ -128,6 +128,15 @@ function capMarks(s: string): string {
 }
 
 // Some Indic syllables carry three marks and lose the third.
+// A folder's path. It may hold signs a title may not, but nothing unseen and nothing that turns
+// the text around it.
+export const FOLDER_MAX = 512;
+export function chromeFolder(s: unknown): string {
+  if (typeof s !== 'string') return '';
+  const t = s.slice(0, 2 * FOLDER_MAX).replace(/[\t\n\v\f\r\u0085\u2028\u2029]/g, ' ');
+  return sanitizeText(capMarks(t.replace(INVISIBLE, '')), FOLDER_MAX);
+}
+
 export function chromeTitle(s: unknown): string {
   if (typeof s !== 'string') return '';
   const t = capMarks(

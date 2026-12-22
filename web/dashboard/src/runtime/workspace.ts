@@ -15,6 +15,7 @@ import type {
   ShareItem,
   ShareRole,
   Transport,
+  TerminalItem,
 } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import { MachineSecrets } from '@/api/operations';
@@ -180,6 +181,11 @@ export interface FramedTab extends TabBase {
   host: FrameHost;
 }
 
+export interface MachineConnection {
+  conn: ResourceConnection;
+  host: FrameHost;
+}
+
 export type Idle = 'unchecked' | 'ready' | 'offline' | 'unknown' | 'ended' | 'pending';
 
 export function accessEnded(t: Tab): boolean {
@@ -295,6 +301,8 @@ export class Workspaces {
   private readonly activating = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private readonly limiter = new ReconnectLimiter();
+  // Their own count: a pane's few reconnects are never spent by a connection nobody sees.
+  private readonly machineLimiter = new ReconnectLimiter();
   private releaseLock: (() => void) | null = null;
   private locked: Promise<void> | null = null;
   private framing = 0;
@@ -1216,6 +1224,43 @@ export class Workspaces {
     } finally {
       this.framing--;
     }
+  }
+
+  // A connection to a machine of the user's own in which none of its terminals is open, for what
+  // the machine itself is asked (runtime/machine-channel.ts). It is made on the permit of
+  // terminal, as the user's own pane of it is, and attaches to nothing. It keeps nothing in the
+  // browser, so sign-out has nothing of it to clear and it takes no part in the frames' lock.
+  async machineConnection(
+    machineId: string,
+    terminal: TerminalItem,
+    revive: () => boolean,
+  ): Promise<MachineConnection | null> {
+    const ids = {
+      cpOrigin: this.cfg.cpOrigin,
+      userId: this.userId,
+      machineId,
+      resourceId: terminal.ref.id,
+    };
+    const origin = await resourceOrigin(ids, this.cfg.originSuffix, this.cfg.originPort);
+    if (this.signal.aborted) return null;
+    const host = new FrameHost('machine', origin, FrameHost.title('machine', ''));
+    const conn = new ResourceConnection({
+      cpOrigin: this.cfg.cpOrigin,
+      build: this.cfg.build,
+      userId: this.userId,
+      machineId,
+      engineVersion: this.engineOf?.(machineId),
+      resource: terminal,
+      api: this.api,
+      signaling: this.signaling,
+      host,
+      limiter: this.machineLimiter,
+      transport: 'auto',
+      queue: this.queue,
+      shown: () => false,
+      revive,
+    });
+    return { conn, host };
   }
 
   wantsKeys(now: number = performance.now()): string | null {
