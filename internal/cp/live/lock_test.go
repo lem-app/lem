@@ -160,3 +160,29 @@ func TestLockCodesReachWhoReadsThem(t *testing.T) {
 		}
 	}
 }
+
+// A machine with Lock on takes no share on the control plane's word. The share stays accepted: the
+// terminal is not gone, and the owner can still give it.
+func TestALockedMachineLeavesTheShareAccepted(t *testing.T) {
+	parallel(t)
+	w := appSetup(t, wire.VersionLock, false)
+	sv, tok := w.invite(trm, "terminal.viewer", "")
+	w.accept(w.bob, tok)
+	confirm := func(answer func(*wire.OperationRequestMsg) *wire.OperationResult) *cptest.Response {
+		done := make(chan *cptest.Response, 1)
+		go func() { done <- w.alice.Do(http.MethodPost, "/v1/shares/"+sv.ID+"/confirm", w.terms(sv.ID)) }()
+		req := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
+		res := answer(req)
+		res.Envelope, res.RequestID = cptest.Env(), req.ID
+		w.ctl.Send(res)
+		return <-done
+	}
+	if r := confirm(func(*wire.OperationRequestMsg) *wire.OperationResult {
+		return &wire.OperationResult{State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found"}, Reason: "principal", Lock: "pass_required"}
+	}); r.Status != http.StatusConflict {
+		t.Fatalf("with Lock on: %d %s", r.Status, r.Body)
+	}
+	if r := confirm(func(req *wire.OperationRequestMsg) *wire.OperationResult { return succeeded(grantDoc(t, req)) }); r.Status != http.StatusOK {
+		t.Fatalf("given after: %d %s", r.Status, r.Body)
+	}
+}

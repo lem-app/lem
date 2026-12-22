@@ -60,6 +60,9 @@ type chain struct {
 	First   string   `json:"first"`
 	Changes []string `json:"changes"`
 	Head    string   `json:"head"`
+	// When this machine took the lock, in Unix seconds by its own clock, for a person at the machine
+	// to tell whether that was their doing. Nothing is decided on it.
+	Since int64 `json:"since"`
 }
 
 func seal(v any) ([]byte, error) {

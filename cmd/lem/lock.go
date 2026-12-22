@@ -55,8 +55,12 @@ func runLockStatus(stdout, stderr io.Writer) int {
 		}
 		sayTo(stdout, "lock: %s\n  lock:           %s\n  state:          %s (number %d, epoch %d)\n", on,
 			short(st.Trust.LockID), short(st.Head), st.Trust.Seq, st.Trust.Epoch)
+		sayTo(stdout, "  turned on:      %s by this machine's clock, with passkey %s\n", st.Since.Format("2006-01-02 15:04 MST"), st.By)
 		for _, p := range st.Trust.Passkeys {
 			sayTo(stdout, "  passkey:        %s\n", passkeyLine(p))
+		}
+		if st.On {
+			sayTo(stdout, "  Not your doing? Take Lock off this machine: lem unlock\n")
 		}
 	}
 	// What the dashboard shows for this machine: the same check, so a person can compare them.
@@ -78,7 +82,7 @@ func passkeyLine(p lock.Passkey) string {
 	if p.Syncable {
 		where = "can sync between devices"
 	}
-	return "added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
+	return gate.PasskeyID(p.CredentialID) + ", added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
 }
 
 // Only a person at this machine takes Lock off without a passkey, and only by saying so in a

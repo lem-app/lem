@@ -56,7 +56,7 @@ func (w *sworld) connect(proto int) {
 		w.m.Discovery()
 	case wire.VersionAppSharing:
 		w.m.AppSharing()
-	case wire.VersionRestart:
+	case wire.VersionRestart, wire.VersionLock:
 		// Every version: an owner's connection needs the newest.
 		w.m.Proto = nil
 	default:

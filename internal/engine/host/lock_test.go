@@ -309,7 +309,7 @@ func TestLockedMachineTakesNoGuest(t *testing.T) {
 	m := &wire.OperationRequestMsg{Request: protocol.EncodeBase64URL([]byte(doc)), Permit: r.cp.opPermit(t, []byte(doc), "key-g",
 		func(c *protocol.OperationClaims) { c.Action, c.Resource = protocol.ActShareGrant, trmA })}
 	r.sendOp(m)
-	if res := r.result(m.ID); !r.refusedClear(res) || res.Lock != "" || r.ran() != before {
+	if res := r.result(m.ID); !r.refusedClear(res) || res.Lock != "pass_required" || r.ran() != before {
 		t.Errorf("the control plane's own share.grant: %+v", res)
 	}
 }

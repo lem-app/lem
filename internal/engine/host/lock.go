@@ -105,6 +105,9 @@ func (a *Engine) refuseLocked(m *wire.OperationRequestMsg, err error) {
 
 func (a *Engine) lockCode(err error, shown string) string {
 	switch {
+	case errors.Is(err, protocol.ErrGrantUnproven):
+		// To the control plane, which sent it and would else take the terminal or app for gone.
+		return string(gate.PassRequired)
 	case shown == "":
 		return ""
 	case a.gate.Problem() != nil:
@@ -117,7 +120,7 @@ func (a *Engine) lockCode(err error, shown string) string {
 
 func isLocked(err error) bool {
 	var r *gate.Refusal
-	return errors.As(err, &r) || errors.Is(err, protocol.ErrOpSealed)
+	return errors.As(err, &r) || errors.Is(err, protocol.ErrOpSealed) || errors.Is(err, protocol.ErrGrantUnproven)
 }
 
 // startLock turns Lock on. The answer is sealed under the secret the request came under, which is
@@ -160,7 +163,10 @@ func (a *Engine) startLock(m *wire.OperationRequestMsg, sl protocol.Sealing, raw
 		fail(resource.ErrStateUnavailable, "the lock could not be written")
 		return
 	}
-	a.logf("lock: on")
+	st := a.gate.Status()
+	// In the machine's own journal: a control plane could have asked for this, and this is where
+	// the owner finds out.
+	a.logf("lock: on, turned on with passkey %s; to take it off this machine: lem unlock", st.By)
 	a.recheckAll()
 	target := wire.Ref{Kind: string(doc.Target.Kind), ID: doc.Target.ID}
 	a.answerSealed(m, sl, raw, wire.OperationReply{Key: doc.Key, State: string(resource.OpSucceeded), Target: &target})
@@ -210,6 +216,9 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 		} else {
 			refused = a.gate.Take(t)
 			a.recheckAll()
+			if st := a.gate.Status(); refused == "" && st.Trust != nil {
+				a.logf("lock: state %d, epoch %d, on %t, %d passkeys", st.Trust.Seq, st.Trust.Epoch, st.On, len(st.Trust.Passkeys))
+			}
 		}
 		a.logf("lock request %s: changes taken: %t %s", m.ID, refused == "", refused)
 	}

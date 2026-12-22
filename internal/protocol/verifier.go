@@ -7,6 +7,7 @@ import (
 	"crypto/ecdh"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 )
@@ -391,6 +392,9 @@ func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte) (Verifie
 	return v.VerifyOperation(v.Sealing(), permit, request, nil)
 }
 
+// ErrGrantUnproven is the control plane's share.grant to a machine that admits nobody on its word.
+var ErrGrantUnproven = errors.New("protocol: a share.grant in the clear, which nobody proved")
+
 // OpenedOperation is what a sealed request says of itself once opened.
 type OpenedOperation struct {
 	RequestHash [32]byte
@@ -416,7 +420,7 @@ func (v *PermitVerifier) VerifyOperation(sl Sealing, permit, request []byte, adm
 	}
 	if g.Scopes[0].Actions[0] == ActShareGrant {
 		if admit != nil {
-			return VerifiedOperation{}, reject(ReasonPrincipal, "share.grant in the clear, which nobody proved")
+			return VerifiedOperation{}, ErrGrantUnproven
 		}
 		return v.verifyGrant(g, opk, request)
 	}

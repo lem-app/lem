@@ -5,9 +5,12 @@ package gate
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/protocol"
@@ -56,7 +59,8 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 		if err != nil {
 			return refuse(PassRequired, err.Error())
 		}
-		c := &chain{LockID: a.LockID, Genesis: a.Genesis, First: protocol.EncodeBase64URL(first), Changes: []string{}, Head: a.Head}
+		c := &chain{LockID: a.LockID, Genesis: a.Genesis, First: protocol.EncodeBase64URL(first), Changes: []string{}, Head: a.Head,
+			Since: g.cfg.Now().Unix()}
 		b, err := c.build()
 		if err != nil {
 			return errors.Join(ErrNotGood, err)
@@ -230,6 +234,9 @@ type Status struct {
 	Trust *lock.Trust
 	On    bool
 	Head  [32]byte
+	// When this machine took the lock, by its own clock, and the passkey that turned it on.
+	Since time.Time
+	By    string
 }
 
 // Inspect reads the lock and changes nothing, whatever it finds.
@@ -238,8 +245,32 @@ func Inspect(d *devstate.Dir, account string) (Status, error) {
 	if err != nil || c.Chain == nil {
 		return Status{}, err
 	}
+	return status(c, b), nil
+}
+
+func status(c content, b built) Status {
 	t := b.state.Trust()
-	return Status{Trust: &t, On: t.Locked, Head: b.head()}, nil
+	st := Status{Trust: &t, On: t.Locked, Head: b.head(), Since: time.Unix(c.Chain.Since, 0)}
+	if first, err := signedOf(c.Chain.First); err == nil {
+		st.By = PasskeyID(first.Assertion.CredentialID)
+	}
+	return st
+}
+
+// PasskeyID names a passkey to a person: short, and the same wherever it is shown.
+func PasskeyID(credential []byte) string {
+	h := sha256.Sum256(credential)
+	return hex.EncodeToString(h[:6])
+}
+
+// Status is the lock in force, for the engine's log.
+func (g *Gate) Status() Status {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.broken != nil || g.content.Chain == nil {
+		return Status{}
+	}
+	return status(g.content, g.built)
 }
 
 // Forget takes the lock off this machine alone, at the word of a person who is at it: the way back

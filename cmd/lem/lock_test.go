@@ -100,7 +100,12 @@ func TestLockStatus(t *testing.T) {
 		t.Errorf("never on: exit %d\n%s", code, out)
 	}
 	d = lockHome(t, true)
-	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on\n") || strings.Count(out, "passkey: ") != 1 {
+	st, err := gate.Inspect(d, "u_owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out := lockStatus(t); code != 0 || !strings.HasPrefix(out, "lock: on\n") || strings.Count(out, "passkey: ") != 1 ||
+		!strings.Contains(out, "turned on:      "+st.Since.Format("2006-01-02 15:04 MST")+" by this machine's clock, with passkey "+st.By+"\n") || !strings.Contains(out, "lem unlock") {
 		t.Errorf("on: exit %d\n%s", code, out)
 	}
 	if err := d.WriteFile(gate.File, []byte("{")); err != nil {

@@ -308,6 +308,13 @@ nothing is admitted on its strength.
 state that First makes, so a machine never locks behind a pass that does not work or that nobody
 there holds the key of.
 
+A machine with Lock off believes the control plane about who its owner is, so whoever runs the
+control plane can turn Lock on there with a passkey of their own, and shut the owner out. That is no
+more than they can do already to a machine without Lock, and it is not asked about at the machine,
+where the owner who turns Lock on is usually not. It is shown there instead: the engine's log and
+`lem lock status` say when Lock came on, by the machine's own clock, and with which passkey, and
+`lem unlock` takes it off with no network.
+
 Turning Lock on, a higher epoch and a removed passkey each make a new operation secret, and end every
 session from before. A session also ends when its pass does, by the machine's own clock, which is
 looked at once a minute. An added passkey ends nothing. Turning Lock off ends nothing and keeps the
@@ -317,7 +324,7 @@ chain, for the owner's other machines.
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes and head; every lock ID turned off; the least epoch of the secret       |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
 
@@ -334,6 +341,8 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 
 ## What Lock does not do
 
+- It does not keep a control plane from turning it on at a machine where it is off, with a passkey
+  that is not the owner's. `lem unlock` at the machine undoes it.
 - The page that asks for a touch is served by the control plane. A touch on a page that lies can
   sign any statement, turning Lock off included: the passkey's own prompt does not show what is
   signed.
