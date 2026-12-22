@@ -470,8 +470,8 @@ from which session; its size as one of six steps; when a name is sealed anew.
 read, not that they could not be. It could:
 
 - serve a page that hands over the keys: it serves the page that does the opening;
-- name a key of its own in the permit K_m is sealed to, obtain K_m and open everything here. A machine that asked for its
-  owner's passkey first would stop this one, and none does yet;
+- name a key of its own in the permit K_m is sealed to, obtain K_m and open everything here. A machine with Lock on stops
+  this one: it seals K_m only to a key that a browser with its owner's pass signed for;
 - enrol a machine of its own in the account: browsers give every machine they meet a wrap, so that one gets the real A;
 - serve a set of a later generation whose A it knows, wrapped for a machine whose K_m it knows. That a K_m opened a set
   proves only that its maker knew one, and what a browser then writes is under that A;

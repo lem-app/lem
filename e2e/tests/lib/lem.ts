@@ -480,12 +480,6 @@ export interface Res {
   kind: 'terminal' | 'app';
 }
 
-async function inventory(page: Page, machine: string): Promise<{ ref: { kind: string; id: string }; label: string; state?: string }[]> {
-  const r = await page.request.get(`${D}/v1/machines/${machine}/resources`, { headers: await asPage(page) });
-  if (r.status() !== 200) return [];
-  return ((await r.json()) as { resources: { ref: { kind: string; id: string }; label: string; state?: string }[] }).resources;
-}
-
 export function workspace(page: Page) {
   return page.getByRole('region', { name: 'Workspace' });
 }
@@ -540,6 +534,20 @@ export interface Making {
   wait?: boolean;
 }
 
+/** The id of what the pane with this name shows. The control plane's list has no names to find it by. */
+async function paneNamed(page: Page, kind: Res['kind'], name: string): Promise<string> {
+  const heads = workspace(page).getByTestId('pane-head');
+  const named = heads.filter({ has: page.getByRole('button', { name: new RegExp(`^${name} on `) }) });
+  const mark = named.locator('[data-status][data-testid^="tab-"]');
+  try {
+    await expect(mark).toHaveCount(1, { timeout: 20_000 });
+  } catch {
+    const seen = await heads.getByTestId('pane-name').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+    throw new Error(`the new ${kind} has no pane: looked for one pane head named "${name} on …", found ${await mark.count()} among ${JSON.stringify(seen)}`);
+  }
+  return ((await mark.getAttribute('data-testid')) ?? '').slice('tab-'.length);
+}
+
 async function created(page: Page, machine: string, dialog: Locator, kind: Res['kind'], name: string, { wait = true }: Making): Promise<Res> {
   try {
     await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`), { timeout: 45_000 });
@@ -547,9 +555,7 @@ async function created(page: Page, machine: string, dialog: Locator, kind: Res['
     const said = await dialog.innerText().catch(() => '');
     throw new Error(`${(e as Error).message}\nthe dialog says: ${said}`);
   }
-  const it = (await inventory(page, machine)).find((x) => x.label === name);
-  if (!it) throw new Error(`${kind} ${name} not in the inventory`);
-  const r: Res = { machine, id: it.ref.id, label: name, kind };
+  const r: Res = { machine, id: await paneNamed(page, kind, name), label: name, kind };
   if (!wait) {
     await expect(tab(page, r)).toHaveCount(1);
     return r;

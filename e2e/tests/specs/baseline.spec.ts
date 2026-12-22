@@ -142,16 +142,21 @@ test('a final operation result lost to a signaling reconnect: the page resends a
     if (r.method() === 'POST' && r.url() === `${D}/v1/operations`) posts.push(r.postData() ?? '');
   });
   await signIn(page);
-  const t = await createTerminal(page, await machineId(page, 'a'));
+  const a = await machineId(page, 'a');
+  const listed = async () => {
+    const r = await page.request.get(`${D}/v1/machines/${a}/resources`, { headers: await asPage(page) });
+    return ((await r.json()) as { resources: { ref: { id: string } }[] }).resources.map((x) => x.ref.id);
+  };
+  const before = await listed();
+  const t = await createTerminal(page, a);
   expect(dropped, 'the final result was withheld once').toBe(1);
   expect(sockets, 'signaling reopened').toBeGreaterThanOrEqual(2);
   expect(posts.length, 'the document was sent again').toBeGreaterThanOrEqual(2);
   // The machine answers the repeat from what it ran, so the page sends the same sealed bytes.
   expect(new Set(posts).size, 'a resend is the same bytes').toBe(1);
   await expect(tab(page, t)).toHaveAttribute('data-status', 'open');
-  const r = await page.request.get(`${D}/v1/machines/${t.machine}/resources`, { headers: await asPage(page) });
-  const same = ((await r.json()) as { resources: { label: string }[] }).resources.filter((x) => x.label === t.label);
-  expect(same, 'the resend created nothing more').toHaveLength(1);
+  const made = (await listed()).filter((id) => !before.includes(id));
+  expect(made, 'the resend created nothing more').toEqual([t.id]);
 });
 
 test('the engine restarts: the terminal reattaches to the same shell', async ({ page, browserName }) => {
