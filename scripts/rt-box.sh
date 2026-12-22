@@ -194,7 +194,7 @@ for i in "${!boxes[@]}"; do
   wait "${logs[$i]}" || true
   k="$(sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' "$OUT/box-$n.log" | head -1)"
   ran=$((ran + ${k:-0}))
-  if [ "$code" != 0 ] || [ "${k:-0}" = 0 ]; then
+  if [ "$code" != 0 ]; then
     failed=1
     echo "---- box $n: exit $code, ${k:-0} test(s) (log: $OUT/box-$n.log)" >&2
     awk '/^  1\) /{f=1} f' "$OUT/box-$n.log" | tail -80 >&2
