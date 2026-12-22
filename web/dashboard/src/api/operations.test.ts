@@ -157,7 +157,7 @@ async function harness(
   } = {},
 ) {
   const clock = new Clock();
-  const machine = await FakeMachine.make('m_1', undefined, opts.epoch);
+  let machine = await FakeMachine.make('m_1', undefined, opts.epoch);
   const secretsHeld = new MachineSecrets();
   const op: Operator = { secrets: secretsHeld, cpOrigin: machine.b.cpOrigin };
   const handlers = new Map<string, (m: OperationResult) => void>();
@@ -241,7 +241,9 @@ async function harness(
       times.push(clock.now());
       const refused = opts.refuse?.(n) ?? null;
       if (refused !== null) throw refused;
-      const doc = await machine.open(req.request);
+      const doc = await machine.open(req.request).catch(() => null);
+      // Sealed to another secret than it has: it cannot tell for whom, and nobody answers.
+      if (doc === null) return { key: req.key };
       sent.push(doc);
       later(async () => {
         for (const a of results(doc, n)) {
@@ -283,6 +285,8 @@ async function harness(
     op,
     secretsHeld,
     machine,
+    /** The machine makes a new secret, and tells nobody. */
+    renew: () => void (machine = machine.renewed()),
     sent,
     requests,
     bodies,
@@ -757,6 +761,54 @@ describe('runOperation: the secret', () => {
     ).rejects.toThrow(OPERATION_TEXT.notSent);
     expect(h.secretsHeld.get('m_1')).toBeNull();
     expect(h.bodies).toHaveLength(0);
+  });
+
+  describe('replaced on the machine, which nobody told this page of', () => {
+    const run = (h: Awaited<ReturnType<typeof harness>>, o: OperationOptions = fast) =>
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(o));
+
+    it('makes an operation slow, not a failure, and the same one goes out again under its own key', async () => {
+      const h = await harness(() => ['succeeded']);
+      await run(h);
+      h.renew();
+      const n = h.requests.length;
+      expect(await run(h)).toMatchObject({ ok: true });
+      expect(h.secrets).toHaveLength(2);
+      expect(h.sent).toHaveLength(2);
+      const keys = new Set(h.bodies.slice(n).map((b) => b.key));
+      expect([...keys]).toEqual([h.sent[1]?.key]);
+      expect(must(h.times.at(-1)) - must(h.times[n])).toBeLessThan(4 * fast.timing.resendMs);
+      // And the next has the new one from the start.
+      expect(await run(h)).toMatchObject({ ok: true });
+      expect(h.secrets).toHaveLength(2);
+    });
+
+    it('is asked for once, and a machine that says nothing with the same secret gets the same bytes', async () => {
+      const h = await harness((_, n) => (n === 0 ? ['succeeded'] : []));
+      await run(h);
+      await expect(run(h)).rejects.toThrow(OPERATION_TEXT.noAnswer);
+      expect(h.secrets).toHaveLength(2);
+      expect(h.requests.length).toBeGreaterThan(3);
+      expect(new Set(h.requests.slice(1)).size).toBe(1);
+    });
+
+    it('is not asked for once the machine has opened the operation, nor by one that just got it', async () => {
+      const h = await harness((_, n) => (n === 1 ? ['running'] : n === 0 || n > 3 ? ['succeeded'] : []));
+      await run(h);
+      expect(await run(h)).toMatchObject({ ok: true });
+      expect(h.secrets).toHaveLength(1);
+      const quiet = await harness(() => []);
+      await expect(run(quiet)).rejects.toThrow(OPERATION_TEXT.noAnswer);
+      expect(quiet.secrets).toHaveLength(1);
+    });
+
+    it('ends no operation where the control plane refuses to ask for it', async () => {
+      const refuseSecret = (n: number) => (n === 1 ? problem(401, 'unauthenticated') : null);
+      const h = await harness((_, n) => (n === 0 || n > 3 ? ['succeeded'] : []), undefined, { refuseSecret });
+      await run(h);
+      expect(await run(h)).toMatchObject({ ok: true });
+      expect(h.secrets).toHaveLength(2);
+    });
   });
 
   it('held in page memory only: a new page asks the machine again', async () => {

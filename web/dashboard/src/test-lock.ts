@@ -189,7 +189,7 @@ export class LockedMachine {
     readonly keyVersion: number,
     private readonly signer: CryptoKey,
     readonly machineKey: Uint8Array,
-    private readonly box: { priv: CryptoKey; pub: Uint8Array },
+    private box: { priv: CryptoKey; pub: Uint8Array },
   ) {}
 
   static async make(
@@ -206,6 +206,15 @@ export class LockedMachine {
 
   get lockKey(): Uint8Array {
     return this.box.pub;
+  }
+
+  /** Counts its secrets: an operation sealed to one before this opens nothing here. */
+  epoch = 1;
+
+  // Lock going on or off, or every pass ending, makes a new secret, and the lock key is made from it.
+  private async renew(): Promise<void> {
+    this.epoch++;
+    this.box = await onceKey();
   }
 
   /** The same machine after it made its lock key anew. */
@@ -309,7 +318,8 @@ export class LockedMachine {
         this.offered = next;
         return undefined;
       }
-      if (this.chain !== null && !same(next.state.epoch, this.chain.state.epoch)) this.endorsement = null;
+      const anew = this.chain !== null && !same(next.state.epoch, this.chain.state.epoch);
+      if (anew) this.endorsement = null;
       this.chain = next;
       const { waits } = this;
       if (waits !== null && next.heads.some((h) => same(h, waits.head))) {
@@ -317,6 +327,7 @@ export class LockedMachine {
         this.state = 'on';
       }
       if (!next.state.locked) this.state = 'off';
+      if (anew || !next.state.locked) await this.renew();
     } catch {
       return 'refused';
     }
@@ -343,6 +354,7 @@ export class LockedMachine {
       return false;
     this.chain = chain;
     this.state = 'on';
+    await this.renew();
     return true;
   }
 
@@ -463,6 +475,8 @@ export function lockPage(
     take?: (n: number) => boolean;
   },
 ): LockKeeper {
+  // The machines' secrets, as the page keeps them.
+  const secrets = new Map<string, number>();
   const lock: LockKeeper = new LockKeeper({
     api: cp.api,
     signaling: cp.signaling,
@@ -475,12 +489,17 @@ export function lockPage(
     run: async (id, doc): Promise<OperationOutcome> => {
       if (take?.(2) === false) throw new OperationUnsettled('Too many requests', false, 'rate_limited');
       const m = cp.machines.get(id);
+      const held = secrets.get(id) ?? m?.epoch ?? 0;
+      secrets.set(id, held);
+      // It does not open there, and the machine cannot say so.
+      if (held !== m?.epoch) throw new Error('no answer');
       const shown = await lock.operation(id, { requestHash: new Uint8Array(32), key: doc.key, notAfter: 1 });
       const plain = shown === undefined ? null : await m?.shown(shown);
       if (doc.kind !== 'lock.start' || plain == null || !(await m?.start(doc.args, plain)))
         return { ok: false, error: { code: 'permission_denied', message: 'refused', retryable: false } };
       return { ok: true };
     },
+    renewed: (id) => void secrets.delete(id),
     ...o,
   });
   return lock;

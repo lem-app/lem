@@ -184,6 +184,9 @@ export interface LockView {
   // no more, and none that is reached has it, or any other. turnOn() then makes another in its place. The
   // machines not reached may still be on: name them, as not checked where stands is 'key'.
   mayRetire: boolean;
+  // A machine on the page's list lacks something this browser holds, or was not heard since Lock came on,
+  // and is asked once it is there. No event tells that it is: LockDelivery reads the list again meanwhile.
+  awaits: boolean;
   // Every machine this browser knows, by ID, whether or not the control plane lists it.
   machines: ReadonlyMap<string, MachineView>;
 }
@@ -216,6 +219,11 @@ export interface KeeperDeps extends AskDeps {
   // A passkey this browser removed is gone from the lock, by a machine's word: the password manager may
   // hide it.
   gone?: (credentialId: Uint8Array) => void;
+  // The machine has another secret than when it was last heard, so what this page kept of the old one opens
+  // nothing there, and the machine cannot say so: it would only stay silent. Seen by the lock key in its
+  // report, a public key made from the secret, which is 32 random bytes: whoever reads it can test no
+  // guess, and learns only that the secret changed, as the epoch beside every sealed secret says already.
+  renewed?: (machineId: string) => void;
   // In milliseconds, this browser's own clock. Never a time that the control plane gave.
   now?: () => number;
 }
@@ -270,7 +278,9 @@ export interface Lock {
   // Asks this machine anew, hands it what it lacks, and resolves once it has signed that it stands where
   // this browser does: what waits for a Change to arrive, such as proving a share again, goes on from
   // there. With Lock over or never on, once it has signed that it is off. Rejects with the stop where it
-  // stands elsewhere, with 'key' for one that stands 'unmet'. While it does not answer this waits.
+  // stands elsewhere, with 'key' for one that stands 'unmet'. While it does not answer this waits, and
+  // where many were asked in this minute it waits for room too. Not needed after turnOn(): each machine it
+  // names as locked has signed that since, and its shares ended with that.
   taken(machineId: string): Promise<void>;
   // Locks a machine that is not, such as one that was off when Lock came on, or tries again where it
   // failed. No touch. Throws a LockStop: 'key' where the person has to compare its code first.
@@ -338,6 +348,7 @@ export const OFF: LockView = {
   account: false,
   known: false,
   mayRetire: false,
+  awaits: false,
   machines: new Map(),
 };
 

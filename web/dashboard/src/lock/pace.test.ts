@@ -158,7 +158,7 @@ describe('the control plane takes 60 requests a minute', () => {
     const store = new MemoryLockStore();
     const page = () => lockPage(cp, { store, clock: () => c.now, timers: c.timers, api, take });
     const all = ids.map((machine_id) => ({ machine_id, online: true })) as MachineSummary[];
-    return { cp, lock: page(), page, all, at, spend, refusals: () => refusals };
+    return { cp, machines, lock: page(), page, all, at, spend, refusals: () => refusals };
   }
   const go = (again: () => void) => again();
   // Lets time go on for as long as it is waited for.
@@ -201,6 +201,25 @@ describe('the control plane takes 60 requests a minute', () => {
     for (const t of at) expect(at.filter((x) => x >= t && x < t + 60).length).toBeLessThanOrEqual(50);
   }, 60_000);
 
+  it('and holds with a page that also asks each machine twice, as one that shares does', async () => {
+    const { lock, all, at, refusals } = await world(20);
+    expect(await lock.look(all)).toBe('none');
+    const each = () => Promise.all(all.map((m) => lock.taken(m.machine_id)));
+    // Once as soon as there is a lock, and once when it is on.
+    let first: Promise<unknown> | null = null;
+    lock.subscribe(() => {
+      // Which finds machines that are not locked yet.
+      if (lock.view.state === 'open') first ??= each().catch(() => {});
+    });
+    const { out, took } = await until(lock.turnOn(new FakeAuthenticator(), 'Lem', all, go));
+    expect(out).toMatchObject({ notLocked: [] });
+    await until(Promise.all([first, each()]));
+    expect(at).toHaveLength(8 * 20);
+    expect(refusals()).toBe(0);
+    expect(took).toBeLessThanOrEqual(300);
+    for (const t of at) expect(at.filter((x) => x >= t && x < t + 60).length).toBeLessThanOrEqual(50);
+  }, 90_000);
+
   it('so machines that met the limit all the same are locked once it takes more', async () => {
     const { lock, all, spend, refusals } = await world(3);
     expect(await lock.look(all)).toBe('none');
@@ -210,6 +229,44 @@ describe('the control plane takes 60 requests a minute', () => {
     expect(refusals()).toBeGreaterThan(0);
   }, 60_000);
 
+  it.each([
+    ['its start', 57],
+    ['the endorsement after it', 55],
+  ])(
+    'so a machine is locked in full though %s was the one too many',
+    async (_, before) => {
+      const { lock, machines, all, spend, refusals } = await world(1);
+      expect(await lock.look(all)).toBe('none');
+      spend(before);
+      const { out } = await until(lock.turnOn(new FakeAuthenticator(), 'Lem', all, go));
+      expect(refusals()).toBeGreaterThan(0);
+      expect(out).toMatchObject({ locked: ['mch_1'], notLocked: [] });
+      expect(machines[0]?.endorsement).not.toBeNull();
+    },
+    60_000,
+  );
+
+  it('so a machine that came back is asked by the page once there is room, and once', async () => {
+    const { cp, lock, all, at } = await world(2);
+    const late = cp.machines.get('mch_2');
+    if (late === undefined) throw new Error('no machine');
+    cp.machines.delete('mch_2');
+    await until(lock.turnOn(new FakeAuthenticator(), 'Lem', all.slice(0, 1), go));
+    c.pass(120);
+    cp.machines.set('mch_2', late);
+    lock['pace'].spend(20);
+    const was = at.length;
+    lock.online(all);
+    lock.online(all);
+    await settle();
+    expect(at).toHaveLength(was);
+    c.pass(60);
+    await settle();
+    await settle();
+    expect(at).toHaveLength(was + 1);
+    expect(lock.view.machines.get('mch_2')?.stands).toBe('key');
+  }, 20_000);
+
   it('and past them a press is told to try again, while no machine stands otherwise', async () => {
     const { lock, all, spend } = await world(1);
     const phone = new FakeAuthenticator();
@@ -217,6 +274,8 @@ describe('the control plane takes 60 requests a minute', () => {
     const before = lock.view.machines.get('mch_1');
     expect(before).toMatchObject({ stands: 'locked', reached: true });
     spend(60);
+    expect(await stop(lock.look(all))).toBe('busy');
+    // At once, and not after a minute.
     expect(await stop(lock.look(all))).toBe('busy');
     expect(await stop(lock.change({ signOut: true }, phone, all))).toBe('busy');
     expect(lock.view.machines.get('mch_1')).toEqual(before);

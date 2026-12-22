@@ -148,6 +148,8 @@ export class LockKeeper implements Lock {
   private readonly asking = new Map<string, Promise<Seen | null>>();
   private readonly bringing = new Map<string, Promise<unknown>>();
   private readonly pace: Pace;
+  // Every machine on the page's list, there or not.
+  private listed: ReadonlySet<string> = new Set();
   // Machines that online() is about to ask, which can take a while where there is no room.
   private readonly queued = new Set<string>();
   // When each was last asked, and which the control plane last called online.
@@ -356,6 +358,7 @@ export class LockKeeper implements Lock {
       account: this.stranger,
       known: knewLock(this.d.accountId),
       mayRetire: this.mayRetire,
+      awaits: this.wanted(this.listed).length > 0,
       machines,
     };
     for (const fn of [...this.listeners]) fn();
@@ -436,6 +439,12 @@ export class LockKeeper implements Lock {
   private identity(machineId: string, s: Pick<Seen, 'machineKey' | 'keyVersion'>): MachineIdentity {
     const { cpOrigin, accountId } = this.d;
     return { cpOrigin, accountId, machineId, machineKey: s.machineKey, keyVersion: s.keyVersion };
+  }
+
+  // For what has only just changed: an answer under way may be from before that.
+  private async anew(machineId: string): Promise<Seen | null> {
+    await this.asking.get(machineId)?.catch(() => {});
+    return this.consult(machineId);
   }
 
   // One asking at a time for each machine; whoever comes meanwhile gets its answer.
@@ -650,7 +659,10 @@ export class LockKeeper implements Lock {
   }
 
   private async keep(m: KnownMachine): Promise<void> {
+    const was = this.known.get(m.machineId)?.lockKey ?? null;
     this.known.set(m.machineId, await this.d.store.keepMachine(m));
+    // It makes its lock key from its secret, so a new one means a new secret.
+    if (m.lockKey !== null && (was === null || !same(was, m.lockKey))) this.d.renewed?.(m.machineId);
   }
 
   private get isIn(): boolean {
@@ -1115,7 +1127,7 @@ export class LockKeeper implements Lock {
     if (stands === 'never') {
       await this.start(machineId);
       // Its answer may be lost: by then the machine has a new secret. What it reports is what counts.
-      if ((await this.consult(machineId)) === null) throw new LockStop('silent');
+      if ((await this.anew(machineId)) === null) throw new LockStop('silent');
       stands = this.stands(machineId);
     }
     if (stands !== 'locked') throw new LockStop(STOPS[stands]);
@@ -1240,9 +1252,8 @@ export class LockKeeper implements Lock {
 
   async taken(machineId: string): Promise<void> {
     await this.ready();
-    // An answer under way may be from before what the caller waits for.
-    await this.asking.get(machineId);
-    const answered = (await this.consult(machineId)) !== null;
+    const room = await this.pace.room('press', 1);
+    const answered = (await this.anew(machineId).finally(room)) !== null;
     if (answered && this.chain === null) {
       // It lost what it knew, and cannot tell what the machine has.
       if (this.mislaid || this.shown.length > 0) throw new LockStop('unlock');
@@ -1377,10 +1388,12 @@ export class LockKeeper implements Lock {
     const up = new Set(machines.filter((m) => m.online).map((m) => m.machine_id));
     const were = this.up;
     this.up = up;
+    this.listed = new Set(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id));
     const run = async () => {
       await this.loaded;
       if (this.over) return;
       this.away(up);
+      if (this.snap.awaits !== this.wanted(this.listed).length > 0) this.draw();
       const due = (id: string) => !were.has(id) || this.now() - (this.asked.get(id) ?? 0) >= AGAIN_S;
       const next = this.wanted(up).filter((id) => due(id) && !this.queued.has(id));
       for (const id of next) this.queued.add(id);
@@ -1394,9 +1407,9 @@ export class LockKeeper implements Lock {
   // Of the machines that are there: those that have not signed for everything this browser holds signed,
   // those it has heard nothing from since Lock is on, such as one that was off at the time; and all it
   // knows while a Change is on its way, or while a person may press Unlock and none has answered yet.
-  private wanted(up: ReadonlySet<string>): string[] {
+  private wanted(ids: ReadonlySet<string>): string[] {
     const all = this.pending !== null || (this.on && !this.live && !this.checked);
-    return [...up].filter((id) => {
+    return [...ids].filter((id) => {
       if (all && this.known.has(id)) return true;
       const stands = this.chain === null ? null : this.stands(id);
       return stands === 'behind' || (this.on && stands === 'unknown');

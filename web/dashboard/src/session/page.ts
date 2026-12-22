@@ -55,6 +55,7 @@ export class PageSignIn {
       store: new IdbLockStore(),
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
       gone: signalGone(rpId),
+      renewed: (machineId) => this.workspace.secrets.drop(machineId),
     });
     this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, { lock: this.lock });
     const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {

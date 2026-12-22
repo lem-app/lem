@@ -186,6 +186,64 @@ describe('turning Lock on', () => {
     expect(await stop(b.lock.machine('mch_2', null))).toBe('key');
   });
 
+  it('goes by what a machine says after the start, though an answer from before it is still under way', async () => {
+    const { cp, m } = await world();
+    const b = new Browser(cp);
+    const all = listed('mch_1');
+    let slow = false;
+    b.lock.subscribe(() => {
+      if (b.lock.view.state !== 'open' || slow) return;
+      slow = true;
+      void b.lock.look(all);
+    });
+    cp.relay = async (r) => {
+      // Signed before the start, and handed over after it.
+      if (slow && m.state === 'off') await vi.waitFor(() => expect(m.state).toBe('on'));
+      return [r];
+    };
+    expect(await b.lock.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toEqual({
+      locked: ['mch_1'],
+      notLocked: [],
+    });
+    expect(slow).toBe(true);
+  });
+
+  it('works again right after it was turned off, though the machines have new secrets by then', async () => {
+    const { b, machines, phone: first, all } = await locked('mch_1', 'mch_2');
+    let phone = first;
+    for (let i = 0; i < 2; i++) {
+      expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+      await vi.waitFor(() => expect(machines.map((m) => m.state)).toEqual(['off', 'off']));
+      phone = new FakeAuthenticator();
+      expect(await b.lock.turnOn(phone, 'Lem', all, go)).toEqual({
+        locked: ['mch_1', 'mch_2'],
+        notLocked: [],
+      });
+    }
+  });
+
+  it('tells the page each time a machine has a new secret, and not otherwise', async () => {
+    const { cp } = await world();
+    const told: string[] = [];
+    const b = new Browser(cp, { renewed: (id) => void told.push(id) });
+    const all = listed('mch_1');
+    const phone = new FakeAuthenticator();
+    const since = () => told.splice(0).length;
+    await b.lock.turnOn(phone, 'Lem', all, go);
+    // Once when it was first heard, and once for the start.
+    expect(since()).toBe(2);
+    await b.lock.look(all);
+    expect(since()).toBe(0);
+    // One that another browser caused.
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    expect(await c.lock.change({ signOut: true }, phone, all)).toBe('done');
+    b.here();
+    await b.lock.look(all);
+    expect(since()).toBe(1);
+  });
+
   it('asks a machine that was off once it is there, and locks it only when its code was compared', async () => {
     const { cp, machines } = await world('mch_1', 'mch_2');
     const late = machines[1];
@@ -211,6 +269,19 @@ describe('turning Lock on', () => {
     expect(stands()).toBe('never');
     await b.lock.lockMachine('mch_2');
     expect(stands()).toBe('locked');
+  });
+
+  it('that is over is not waited for at a known machine which never had it', async () => {
+    const { b, cp, phone } = await locked();
+    const late = await LockedMachine.make('mch_2');
+    cp.machines.set('mch_2', late);
+    const all = listed('mch_1', 'mch_2');
+    b.lock.online(all);
+    await vi.waitFor(() => expect(b.lock.view.machines.get('mch_2')?.stands).toBe('key'));
+    expect(await b.lock.trust('mch_2', await humanFingerprint(late.machineKey))).toBe(true);
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    expect(b.lock.view.machines.get('mch_2')?.stands).toBe('never');
+    await b.lock.taken('mch_2');
   });
 
   it('is off again at a machine that lost its lock, and never by the word of another key', async () => {
@@ -509,6 +580,16 @@ describe('a Change', () => {
       expect(m.chain?.changes).toHaveLength(1);
       expect(b.lock.view.machines.get('mch_1')?.stands).toBe('locked');
     }
+  });
+
+  it('raises no dialog for a second one while the first is on its way', async () => {
+    const { b, cp, phone, all } = await locked();
+    cp.drop = handed;
+    expect(await b.lock.change({ signOut: true }, phone, all)).toBe('done');
+    expect(b.lock.view.pending).toBe('signOut');
+    const { touches } = phone;
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('pending');
+    expect(phone.touches).toBe(touches);
   });
 
   it('that another one overtook during the touch is lost, and does not stop the next', async () => {
@@ -869,6 +950,22 @@ describe('two locks are never made where there is one', () => {
     }
   });
 
+  it('nor signed for where the machine says nothing any more once the passkey is made', async () => {
+    const { cp } = await world();
+    const b = new Browser(cp);
+    const all = listed('mch_1');
+    const phone = new FakeAuthenticator();
+    const create = (o: PublicKeyCredentialCreationOptions) => {
+      cp.machines.delete('mch_1');
+      return phone.create(o);
+    };
+    const k = { create, touch: (o: Parameters<FakeAuthenticator['touch']>[0]) => phone.touch(o) };
+    expect(await b.lock.look(all)).toBe('none');
+    expect(await b.lock.turnOn(k, 'Lem', all, go)).toBe('no-machine');
+    expect(phone.touches).toBe(0);
+    expect(b.lock.view.kept).toBe('none');
+  });
+
   it('though another tab makes it during the second touch, and this one has heard of it', async () => {
     const { cp } = await world();
     const c = new Browser(cp);
@@ -916,6 +1013,30 @@ describe('two locks are never made where there is one', () => {
     await vi.waitFor(() => expect(b.lock.view.kept).toBe('over'));
     expect(b.lock.view.machines.get('mch_2')?.stands).toBe('behind');
     expect(b.lock.forNew()).toBeNull();
+  });
+
+  it('and a machine compared just before it goes away shows its lock and when it was heard', async () => {
+    const { b, cp, phone, all } = await locked();
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    const c = new Browser(cp);
+    expect(await c.lock.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toHaveProperty('locked');
+    b.here();
+    const m = cp.machines.get('mch_1');
+    if (m === undefined) throw new Error('no machine');
+    await b.lock.look(all);
+    cp.machines.set('mch_1', await LockedMachine.make('mch_1'));
+    await b.lock.look(all);
+    const row = () => b.lock.view.machines.get('mch_1');
+    expect(row()).toMatchObject({ stands: 'key', at: now });
+    cp.machines.set('mch_1', m);
+    // Whatever is seen of it, it never stands under a lock with no time to it.
+    const seen: unknown[] = [];
+    b.lock.subscribe(() => seen.push([row()?.stands, row()?.at]));
+    expect(await b.lock.trust('mch_1', await humanFingerprint(m.machineKey))).toBe(true);
+    cp.machines.delete('mch_1');
+    expect(row()).toMatchObject({ stands: 'other', at: now });
+    expect(seen).not.toContainEqual(['other', null]);
+    expect(() => b.lock.forNew()).toThrow(LockStop);
   });
 
   it('and one that never answers again is forgotten, or its lock joined, before a machine is added', async () => {
@@ -1079,6 +1200,8 @@ describe('what is kept here', () => {
     cp.machines.set('mch_2', await LockedMachine.make('mch_2'));
     await b.lock.look(listed('mch_1', 'mch_2'));
     expect(b.lock.view.machines.get('mch_2')).toMatchObject({ stands: 'unmet', reached: false });
+    // Its refusal is worth one more try, as from a machine without a lock.
+    await b.lock.heed('mch_2', 'pass_required');
     // Nor does anything else rest on that "off".
     expect(await stop(b.lock.taken('mch_2'))).toBe('key');
     expect(
