@@ -114,10 +114,10 @@ jobs:
           mkdir -p "$DEST"
           rc=0
           ./scripts/go-test.sh 2>&1 | tee "$DEST/log.txt" || rc=$?
-          # The tests by name, without their subtests, which are indented.
-          sed -nE 's/^--- FAIL: ([^ ]+).*/\1/p' "$DEST/log.txt" | sort -u >"$DEST/failed.txt"
+          # Only a run that came to its end has it.
+          echo "$rc" >"$DEST/exit.txt"
           exit "$rc"
-      - name: Upload the failed tests' names and the log
+      - name: Upload the log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -171,7 +171,7 @@ jobs:
         with:
           pattern: flake-watch-go-*
           path: ${{ runner.temp }}/go
-      - name: The Go tests that failed
+      - name: The Go tests that failed (scripts/go-flake-report.sh)
         if: always()
         shell: bash
         env:
@@ -181,13 +181,8 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p "$OUT" "$DEST"
-          {
-            printf '\n### Go tests that failed, of five rounds of each pass (%s of 20 runners left a log)\n\n' "$(find "$DEST" -name failed.txt | wc -l)"
-            find "$DEST" -name failed.txt -exec cat {} + | sort | uniq -c | sort -rn | sed -E 's/^ *([0-9]+) (.*)/- `\2`: \1/' | grep . || echo "None by name."
-            echo
-            echo "The jobs ended: $GO."
-          } | tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
-          [ "$GO" = success ]
+          { echo; bash scripts/go-flake-report.sh --rounds 5 --passes 4 --result "$GO" "$DEST"; } |
+            tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
       # Any test the run before this one did not list, or a listing or download
       # that fails, makes this run red.
       - name: Retried in the queue and on main (scripts/retried-collect.sh, scripts/retried-report.sh)
