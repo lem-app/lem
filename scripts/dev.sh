@@ -41,6 +41,8 @@ echo "==> ${#rel[@]} file(s): ${rel[*]}"
 # checkout's build moves it.
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 id="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)"
-exec docker run --rm --network none "$id" sh scripts/check.sh --quick "${rel[@]}"
+lem_dashboard_run "$id" sh scripts/check.sh --quick "${rel[@]}"

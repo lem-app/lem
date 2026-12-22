@@ -24,6 +24,8 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 
 export RT_TAG="${RT_TAG:-local-$LEM_CHECKOUT_ID}"
 PROJECT="${RT_COMPOSE_PROJECT:-lem-rt-$LEM_CHECKOUT_ID-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}"
@@ -162,8 +164,10 @@ topology() { # TOPOLOGY PLAYWRIGHT-ARGS...
   shift
   # A command in the foreground, such as `up`, is finished first.
   trap 'exit 143' TERM
-  lem_host_enter || return 1
+  lem_cores_take topology || return 1
   # One that did not start fails the run: no more are started.
+  [ ! -e "$STATE/failed" ] || return 1
+  lem_host_enter || return 1
   [ ! -e "$STATE/failed" ] || return 1
   [ "$i" = 1 ] || pick_net "$i" || return 1
   check_images "$i" up || return 1
@@ -190,6 +194,7 @@ topology() { # TOPOLOGY PLAYWRIGHT-ARGS...
   fi
   docker wait "$(runner_of "$i")" >"$STATE/$i.code" &
   wait "$!" || return 1
+  lem_cores_give
   wait
   collect "$i" "$(cat "$STATE/$i.code")"
 }

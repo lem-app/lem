@@ -301,7 +301,11 @@ check_suite() { # SEGMENT SCRIPT-AS-TYPED ARGS...
   root="${root%/scripts/*}"
   lib="$root/scripts/lib/build.sh"
   [ -f "$lib" ] || return 0
-  for merged in "${SUITE_MERGED[@]}"; do [[ "$merged/" != "$root/"* ]] || return 0; done
+  for merged in "${SUITE_MERGED[@]}"; do
+    # The checkout it is in, not one around that.
+    while [ -n "$merged" ] && [ ! -e "$merged/.git" ]; do merged="${merged%/*}"; done
+    [ "$merged" != "$root" ] || return 0
+  done
   ! grep -q '^lem_host_enter() {' "$lib" 2>/dev/null || return 0
   refuse "the scripts of $root are older than the limit on Docker networks that keeps this machine usable: merge main there first (git fetch origin && git merge origin/main), then run it again. A copy that cannot take main, such as a review of someone's branch: read what CI found (gh pr checks <number>), or run scripts/go-test.sh, which makes one network and is not refused" "$seg"
 }

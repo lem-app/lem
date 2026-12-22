@@ -16,6 +16,8 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 
 IMAGE="lem-harness-test:local-$LEM_CHECKOUT_ID"
 IIDFILE="$(mktemp)"
@@ -26,6 +28,8 @@ lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --progress q
 IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"
 lem_after_build
+
+lem_cores_take harness-test
 
 docker run --rm --network none --security-opt no-new-privileges \
   --label "$LEM_LABEL=harness-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$IMAGE_ID" bash scripts/test/harness-test.sh "$@"

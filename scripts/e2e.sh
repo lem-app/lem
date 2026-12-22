@@ -21,6 +21,8 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
+# shellcheck source=lib/cores.sh
+. "$REPO_ROOT/scripts/lib/cores.sh"
 set -a
 # shellcheck source=../deploy/pins.env
 . "$REPO_ROOT/deploy/pins.env"
@@ -153,6 +155,8 @@ cleanup() {
   local rc=$?
   set +e
   trap '' INT TERM
+  # What is left to do needs few: the next lane may start.
+  lem_cores_give
   say "collecting logs into $OUT"
   timeout 60 "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose.log" 2>&1
   timeout 60 "${COMPOSE[@]}" cp dns:/logs "$OUT/logs" >/dev/null 2>&1
@@ -387,8 +391,10 @@ run_lanes() {
     say "lane $name: $phases on $net.0/24 (machine c behind NAT on $lan.0/24)"
     E2E_LANE="$l" E2E_SHARD="$shard" E2E_PROJECT="$E2E_PROJECT-$name" E2E_NET="$net" E2E_LAN="$lan" E2E_OUT="$OUT/$name" \
       E2E_PHASES="$phases" E2E_PROJECTS="$projects" PW_ARGS="$pw" E2E_SKIP_BUILD=1 E2E_CONTROL_CONFIG="$cfg" E2E_PROBE_RUN="$run" E2E_SUFFIX="$suffix" \
-      bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$name.log" 2>&1 &
+      LEM_CORES_RUN="$LEM_RUN" bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$name.log" 2>&1 &
     pids+=("$!")
+    # Not counted, so one after the other.
+    [ "${LEM_CORES_OFF:-}" != 1 ] || wait "$!" || true
     names+=("$name")
   done
   for i in "${!pids[@]}"; do
@@ -417,6 +423,7 @@ trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 start_reaper
 
+lem_cores_take lane
 say "starting the topology"
 check_images up
 "${COMPOSE[@]}" up --detach --quiet-pull
