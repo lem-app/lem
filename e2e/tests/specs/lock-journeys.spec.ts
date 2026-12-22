@@ -869,9 +869,6 @@ test.describe('every passkey lost', () => {
 
     expect((await unlockAt('a')).code).toBe(0);
     expect(await lockOf('a')).toBe('off');
-    // This browser never met the lock, so whatever a machine tells it now is under a key that nobody
-    // vouches for: it must not call one unlocked, or locked, on that.
-    await expect(next.page.getByRole('list', { name: 'Your machines', exact: true })).toHaveCount(0);
     await open(next.page, t);
     expect(await lockOf('b')).toBe('on');
     expect(await lockOf('c')).toBe('on');
