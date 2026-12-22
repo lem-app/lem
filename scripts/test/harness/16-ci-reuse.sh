@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
+# needs: 13-
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 # A fake gh answers each API path (its last argument) from a file; a missing
@@ -103,6 +104,8 @@ secure() { # name, check, then the scenario's setup command: refused with the ch
   check "ci-reuse: $name: runs" unproven go
   check "ci-reuse: ... and with check:$chk taken out it would be reused" without "$chk"
 }
+# The end of what other sections need of this one.
+[ -z "$HT_HELPERS" ] || return 0
 CR_SUITES="runtime go bundle installer macos macos_installer"
 # Every check the script marks has a forged case below.
 checks_covered() {

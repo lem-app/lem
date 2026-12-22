@@ -468,6 +468,10 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
             used();
             return true;
         },
+        armed() {
+            const m = on();
+            return m.ctrl || m.alt;
+        },
         typed(data) {
             if (sending || pasting) return data;
             const r = typedWithMods(data, on());

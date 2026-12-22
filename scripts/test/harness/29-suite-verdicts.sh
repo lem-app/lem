@@ -130,8 +130,8 @@ sv_gate_suite() { # the step's script, call:file: red on every way this suite ca
   done
   ! sv_gate "$1" "del(.[\"$j\"])" || { echo "gate green without $j" >&2; return 1; }
 }
-sv_gate_ok() { # the step's script
-  local e p bad=0 pids=()
+sv_gate_ok() ( # the step's script; a shell of its own, whose children are the suites below alone
+  local e pids=()
   [ "$(wc -w <<<"$SVG_SUITES")" = 6 ] || return 1
   sv_gate "$1" . && sv_gate "$1" . pull_request && sv_gate "$1" . workflow_dispatch "$SVG_BY_HAND" || { echo "gate red with everything green" >&2; return 1; }
   # By hand Gate runs e2e's full size too.
@@ -139,18 +139,22 @@ sv_gate_ok() { # the step's script
   # A suite the plan did not ask for has no jobs to tell of; one that ran is red.
   sv_gate "$1" '.bundle = {result: "skipped", outputs: {}} | .plan.outputs.bundle = "false"' || { echo "gate red on a suite not planned" >&2; return 1; }
   ! sv_gate "$1" '.plan.outputs.bundle = "false"' || { echo "gate green on a suite that ran unplanned" >&2; return 1; }
-  for e in $SVG_SUITES; do sv_gate_suite "$1" "$e" & pids+=($!); done
-  for p in "${pids[@]}"; do wait "$p" || bad=1; done
-  [ "$bad" = 0 ]
-}
+  for e in $SVG_SUITES; do sv_gate_suite "$1" "$e" & pids+=("$!"); done
+  # One suite wrong is the answer: the others need not finish.
+  for e in "${pids[@]}"; do wait -n || { kill "${pids[@]}" 2>/dev/null; wait; return 1; }; done
+)
 check "suite results: gate.yml is green only on each suite's call and every one of its jobs green" sv_gate_ok "$SVG"
-svgmut() { sed "$1" "$SVG" >/tmp/sv-gmut.sh && ! cmp -s "$SVG" /tmp/sv-gmut.sh && ! sv_gate_ok /tmp/sv-gmut.sh 2>/dev/null; }
-check "suite results: a gate that takes a job ended any way fails" svgmut 's/^      \*) no "\$j: \$r" ;;$/      *) ;;/'
-check "suite results: a gate that takes a suite with no list of its jobs fails" svgmut 's/^  \[\[ " \$jobs " == .*/  :/'
-check "suite results: a gate that takes a reuse job's word fails" svgmut 's/^      reuse=\* | e2e-full=\*) .*/      reuse=*) ;; e2e-full=*) no "$j: $r" ;;/; s/^  \[\[ " \$jobs " == \*" reuse=skipped "\* \&\& /  [[ /'
+svgmut() { # sed script, [a job that calls a suite]: caught by that suite's cases alone, else by any
+  sed "$1" "$SVG" >/tmp/sv-gmut.sh && ! cmp -s "$SVG" /tmp/sv-gmut.sh || return 1
+  if [ -z "${2:-}" ]; then ! sv_gate_ok /tmp/sv-gmut.sh 2>/dev/null; return; fi
+  [[ " $SVG_SUITES" =~ \ ($2:[a-z0-9-]+\.yml)\  ]] && ! sv_gate_suite /tmp/sv-gmut.sh "${BASH_REMATCH[1]}" 2>/dev/null
+}
+check "suite results: a gate that takes a job ended any way fails" svgmut 's/^      \*) no "\$j: \$r" ;;$/      *) ;;/' go-full
+check "suite results: a gate that takes a suite with no list of its jobs fails" svgmut 's/^  \[\[ " \$jobs " == .*/  :/' bundle
+check "suite results: a gate that takes a reuse job's word fails" svgmut 's/^      reuse=\* | e2e-full=\*) .*/      reuse=*) ;; e2e-full=*) no "$j: $r" ;;/; s/^  \[\[ " \$jobs " == \*" reuse=skipped "\* \&\& /  [[ /' installer
 check "suite results: a gate that takes e2e's full size skipped by hand fails" svgmut 's/^case "\$EVENT" in .*/full_size=skipped/'
-check "suite results: a gate that leaves one suite's jobs out fails" svgmut 's/^for j in e2e runtime-full /for j in e2e /'
-check "suite results: a gate that reads the jobs and not the call's own result fails" svgmut 's/^    true) \[ "\$got" = success \] || no .*/    true) ;;/'
+check "suite results: a gate that leaves one suite's jobs out fails" svgmut 's/^for j in e2e runtime-full /for j in e2e /' runtime-full
+check "suite results: a gate that reads the jobs and not the call's own result fails" svgmut 's/^    true) \[ "\$got" = success \] || no .*/    true) ;;/' go-full
 
 # The step's logic, on needs as GitHub gives them (toJSON(needs)).
 SVS=/tmp/sv-step.sh

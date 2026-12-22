@@ -419,3 +419,10 @@ body:has(.lem-files:not([hidden])) .lem-note { z-index: 19; }
     .lem-files .lem-files-word { height: 44px; }
     .lem-files-filter { height: 40px; }
 }
+
+/* Words dictated and not typed yet, in xterm.js's own place for a composition: from the cursor on, over
+   as many rows as they take, as the terminal would draw them. */
+.xterm .composition-view.lem-dictated {
+    left: 0; background: none; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none;
+}
+.lem-dictated > span { background: #000; text-decoration: underline; }

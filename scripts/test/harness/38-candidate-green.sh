@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
+# needs: 16-
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 # A release candidate's release check passes on the merge queue's run of the

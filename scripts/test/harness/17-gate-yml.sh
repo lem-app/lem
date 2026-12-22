@@ -115,13 +115,14 @@ stall_ok() {
   pid=$!
   for i in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/18391) 2>/dev/null && { up=1; break; }; sleep 0.1; done
   t=$SECONDS
-  timeout 60 bash -c "$(declare -f queue_step); queue_step \"\$1\" http://127.0.0.1:18391/r.git \"\$2\"" _ "$QL_RUN" "$GS_LIVE" || rc=$?
+  timeout 60 bash -c "$(declare -f queue_step); queue_step \"\$1\" http://127.0.0.1:18391/r.git \"\$2\"" _ "$1" "$GS_LIVE" || rc=$?
   t=$((SECONDS - t))
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
   # Listening, and the lookup did stall (not refused) before it went on.
-  [ "$up" = 1 ] && [ "$t" -ge 20 ] && [ "$rc" = 0 ]
+  [ "$up" = 1 ] && [ "$t" -ge 2 ] && [ "$rc" = 0 ]
 }
-check "queue: a stalled lookup goes on within the low-speed time" stall_ok
+# With 3 s for the 30 that the check above holds the step to.
+check "queue: a stalled lookup goes on within the low-speed time" stall_ok "${QL_RUN/lowSpeedTime=30/lowSpeedTime=3}"
 
 
 # The step's script, taken from gate.yml, in a repository whose history is a

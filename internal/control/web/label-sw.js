@@ -43,6 +43,20 @@ function isReserved(pathname) {
 
 let wiped = false;
 
+// Every write to Cache Storage goes through here. None begins after a wipe, and the wipe waits for
+// those begun before it: opening a cache makes it anew, and the app's cookies would stay in the
+// browser after a sign-out.
+const writing = new Set();
+function store(cacheName, key, body, options) {
+    if (wiped) return Promise.resolve();
+    const write = caches.open(cacheName)
+        .then((cache) => cache.put(key, new Response(body(), options)))
+        .catch(() => {})
+        .finally(() => writing.delete(write));
+    writing.add(write);
+    return write;
+}
+
 // Every save writes a full snapshot, so writes are chained, each taking its snapshot when its turn
 // comes.
 // The chain starts behind the load, and the load never overwrites an entry set while it ran. save
@@ -52,8 +66,7 @@ function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v } 
     const map = new Map();
     const ready = (async () => {
         try {
-            const cache = await caches.open(cacheName);
-            const resp = await cache.match(key);
+            const resp = await caches.match(key, { cacheName });
             if (!resp) return;
             const data = await resp.json();
             if (!data || typeof data !== 'object') return;
@@ -74,12 +87,7 @@ function persistedMap(cacheName, key, { revive = (v) => v, forSave = (v) => v } 
     }
     let chain = ready;
     function save() {
-        chain = chain
-            .then(() => caches.open(cacheName))
-            .then(cache => cache.put(key, new Response(snapshot(), {
-                headers: { 'Content-Type': 'application/json' },
-            })))
-            .catch(() => {});
+        chain = chain.then(() => store(cacheName, key, snapshot, { headers: { 'Content-Type': 'application/json' } }));
         return chain;
     }
     return { map, ready, save };
@@ -118,6 +126,7 @@ self.addEventListener('message', async (event) => {
         cookieJar.clear();
         sandboxed.clear();
         keepAlive(event, (async () => {
+            await Promise.all(writing);
             for (const name of await caches.keys()) await caches.delete(name);
         })().catch(() => {}).then(() => event.ports?.[0]?.postMessage({ wiped: true })));
         return;
@@ -136,7 +145,7 @@ self.addEventListener('message', async (event) => {
         return;
     }
     if (type === 'documents') {
-        noteDocuments(event.source?.id, event.data.documents);
+        noteDocuments(event.source?.id, event.data);
         return;
     }
     if (type === 'alive') {
@@ -471,14 +480,12 @@ const ALIVE_CACHE = 'bitbang-cookies';
 const ALIVE_KEY = '/__bitbang__/alive';
 
 function noteAlive() {
-    return caches.open(ALIVE_CACHE)
-        .then(c => c.put(ALIVE_KEY, new Response(String(Date.now()))))
-        .catch(() => {});
+    return store(ALIVE_CACHE, ALIVE_KEY, () => String(Date.now()));
 }
 
 async function lastAlive() {
     try {
-        const r = await (await caches.open(ALIVE_CACHE)).match(ALIVE_KEY);
+        const r = await caches.match(ALIVE_KEY, { cacheName: ALIVE_CACHE });
         return r ? Number(await r.text()) || 0 : 0;
     } catch {
         return 0;
@@ -523,9 +530,12 @@ function claimed(id) {
     return claim.named;
 }
 
-function noteDocuments(frameId, ids) {
+function noteDocuments(frameId, word) {
+    const ids = word?.documents;
     if (typeof frameId !== 'string' || !Array.isArray(ids)) return;
-    documents.set(frameId, new Set(ids));
+    // An answer from before a page came would take that page's requests from its own tab.
+    if (word.nth < documents.get(frameId)?.nth) return;
+    documents.set(frameId, { nth: word.nth, ids: new Set(ids) });
     for (const id of ids) {
         unclaimed.get(id)?.resolve();
         unclaimed.delete(id);
@@ -533,7 +543,7 @@ function noteDocuments(frameId, ids) {
 }
 
 function ownerOf(id, frames) {
-    const named = id ? frames.filter((c) => documents.get(c.id)?.has(id)) : [];
+    const named = id ? frames.filter((c) => documents.get(c.id)?.ids.has(id)) : [];
     return named.length === 1 ? named[0] : null;
 }
 
@@ -570,7 +580,7 @@ function askState(client) {
         const timer = setTimeout(() => resolve(none), 300);
         ch.port1.onmessage = (e) => {
             clearTimeout(timer);
-            noteDocuments(client.id, e.data?.documents);
+            noteDocuments(client.id, e.data);
             resolve({ connected: !!e.data?.connected });
         };
         try {

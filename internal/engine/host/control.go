@@ -32,7 +32,7 @@ const (
 // Only the versions this engine serves: it runs no operation that is not sealed but the control
 // plane's share.grant, which every version from 2 carries, and below 10 no sealed one can come.
 // 1 is listed because hello must hold it; the frozen hello also takes at most 8 entries.
-var supportedProto = []int{wire.Version, wire.VersionSealed}
+var supportedProto = []int{wire.Version, wire.VersionSealed, wire.VersionLock}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -334,6 +334,17 @@ func (c *ctrl) dispatch(v any) error {
 			// Unanswered: the browser asks again.
 			a.logf("secret request %s: busy", m.ID)
 		}
+	case *wire.LockRequestMsg:
+		select {
+		case a.opSlots <- struct{}{}:
+			go func() {
+				defer func() { <-a.opSlots }()
+				a.onLockRequest(m)
+			}()
+		default:
+			// Unanswered: the browser asks again.
+			a.logf("lock request %s: busy", m.ID)
+		}
 	case *wire.OperationRequestMsg:
 		select {
 		case a.opSlots <- struct{}{}:
@@ -400,6 +411,9 @@ func (c *ctrl) send(msg any) error {
 	v := c.version()
 	if v == 0 {
 		v = wire.Version
+	}
+	if v < wire.VersionLock {
+		belowLock(msg)
 	}
 	b, err := wire.EncodeV(wire.ChanControl, v, msg)
 	if err != nil {
