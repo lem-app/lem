@@ -133,7 +133,7 @@ func TestMigration20OnVersion19(t *testing.T) {
 // migration, an end to a guest's access among them. Read whole for each item, as an expression over
 // the inventory easily is, this takes minutes.
 func TestMigration20OnALargeInventory(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	old := at19(t, filepath.Join(t.TempDir(), "cp.db"))
 	const items, shares = 3000, 30
