@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
+# needs: 16-
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 # A release candidate's release check passes on the merge queue's run of the
@@ -51,7 +52,12 @@ cg_concl() { # the queue run's conclusion
 }
 # The job names of a real queue run that ran every suite; the called
 # workflows' reuse jobs skipped, as they are in the queue.
-CG_JOBLIST='plan;license-headers;dashboard;gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e verdict;e2e / e2e (chromium:1/6);e2e / e2e (cut);e2e / e2e verdict;go-full / go;go-full / go -race (engine, installer);go-full / go verdict;bundle / bundle (part 1);bundle / bundle verdict;installer / installer (debian12);installer / installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / macos-installer verdict;e2e (smoke);go (gate);harness tests'
+CG_JOBLIST="$({
+  printf '%s\n' plan gate 'e2e (smoke)' 'go (gate)' 'harness tests'
+  for s in $(bash scripts/ci-full-green.sh --candidate-suites | cut -d'|' -f2); do
+    CANDIDATE=1 bash -c '. <(sed -n "/^jobs_of() {\$/,/^}\$/p" scripts/ci-reuse.sh) && jobs_of "$1"' _ "$s"
+  done
+} | paste -sd';')"
 CG_SKIPPED=';e2e (smoke);go (gate);harness tests;'
 cg_jobs() {
   local j c
@@ -163,11 +169,11 @@ running() { cg_run merge_group "$CG_R" in_progress; }
 refused "the queue's run is still going" running e2e running
 queued() { cg_run merge_group "$CG_R" queued; }
 refused "the queue's run is queued" running e2e queued
-e2e_skipped() { cg_set 'e2e / e2e verdict' skipped; }
+e2e_skipped() { cg_set 'e2e / e2e (cut)' skipped; }
 refused "the queue skipped the e2e suite (the plan did not ask for it)" suite e2e e2e_skipped
 dash_skipped() { cg_set dashboard skipped; }
 refused "the queue skipped the dashboard check" suite dashboard dash_skipped
-reused() { cg_set 'go-full / reuse / tested on its pull request? (go)' success; cg_set 'go-full / go' skipped; cg_set 'go-full / go -race (engine, installer)' skipped; }
+reused() { cg_set 'go-full / reuse / tested on its pull request? (go)' success; }
 refused "the queue's go suite took a reuse job's word and ran nothing" not-reused go reused
 outside() { cg_push pr_merge; }
 refused "the commit came to main outside the queue" queue-push e2e outside

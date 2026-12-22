@@ -3,7 +3,7 @@
 
 import { act, cleanup, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { STOP_TEXT, type LockView } from '@/lock/keeper';
+import { STOP_TEXT, type LockView, type PasskeyView } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
 import { ALPHA, armedPage, at, BETA, count, flush, known, showLocked } from '@/test-lock-screens';
 import { LockSection } from './LockSection';
@@ -15,7 +15,21 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const KNOWN = { kept: 'known', ...known({ m_a: at('locked'), m_b: at('offline') }) } as const;
+const PASSKEY: PasskeyView = {
+  credentialId: new Uint8Array(16).fill(1),
+  algorithm: -7,
+  publicKey: new Uint8Array(91).fill(1),
+  addedAt: 1_790_000_000,
+  aaguid: new Uint8Array(16),
+  syncable: true,
+  state: 'in',
+  acceptedBy: [],
+};
+const KNOWN = {
+  kept: 'known',
+  passkeys: [PASSKEY],
+  ...known({ m_a: at('locked'), m_b: at('offline') }),
+} as const;
 
 async function show(view: Partial<LockView>) {
   const lock = fakeLock(view);
@@ -55,6 +69,8 @@ describe('Lock in Settings', () => {
     expect(has('Turn off')).toBe(true);
     expect(screen.queryByTestId('unlock-card')).toBeNull();
     expect(screen.getByRole('list', { name: 'Machines and Lock' })).toBeTruthy();
+    // The only place to remove a passkey that was stolen.
+    expect(screen.getByRole('list', { name: 'Passkeys' })).toBeTruthy();
   });
 
   it('asks the machines once each time it is opened', async () => {

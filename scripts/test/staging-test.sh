@@ -503,6 +503,13 @@ verdict "$GO" skipped skipped
 check "verdicts: go.yml's verdict skipped with its shards on a proven reuse is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
 verdict "$RT" skipped
 check "verdicts: runtime-e2e.yml's verdict skipped, every shard green, is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
+for f in runtime-e2e e2e go bundle installer macos-installer; do
+  for r in skipped cancelled; do
+    verdict "$(key_of "$f.yml")" "$r"
+    check "verdicts: $f.yml's verdict $r (a cancelled run), every shard green, is not green" \
+      eval '! cmp -s "$T/jobs.tsv" "$T/jobs.v" && fails_with lgx "$T/jobs.v" "$T/runs.tsv"'
+  done
+done
 verdict "$GO" failure
 check "verdicts: go.yml's verdict failed, every shard green, is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
 verdict "$GO" cancelled

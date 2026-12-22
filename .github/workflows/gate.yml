@@ -15,8 +15,9 @@
 # newest Gate run on a head, so every run holds the whole gate; an event that
 # tests nothing new must start none, and a label or an edit starts none. The
 # plan reads the full-ci label and the title when it runs (scripts/pr-now.sh):
-# a label or title changed later counts from the next push or "Re-run all
-# jobs" (a re-run of failed jobs keeps a green plan). The queue checks the
+# a title changed later counts from the next push or "Re-run all jobs", the
+# label from "Re-run all jobs" alone, never from a push (a re-run of failed
+# jobs keeps a green plan). The queue checks the
 # message main gets, and refuses an entry whose pull request run was created
 # before its last change of base (scripts/queue-entries.sh); a run created
 # after it, with the old base in its event, fails its plan (pr-now.sh). A
@@ -69,6 +70,7 @@ jobs:
       macos_installer: ${{ steps.paths.outputs.macos_installer }}
       full: ${{ steps.paths.outputs.full }}
       burn_in: ${{ steps.paths.outputs.burn_in }}
+      browsers_later: ${{ steps.paths.outputs.browsers_later }}
       tier: ${{ steps.paths.outputs.tier }}
       plan_ok: ${{ steps.paths.outputs.plan_ok }}
       tree: ${{ steps.tree.outputs.tree }}
@@ -99,6 +101,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+          ATTEMPT: ${{ github.run_attempt }}
         run: scripts/pr-now.sh | tee -a "$GITHUB_OUTPUT"
       # What this attempt planned, on the run's page and in the jobs API.
       - name: The full-ci label is on
@@ -111,12 +114,20 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           FULL_LABEL: ${{ github.event_name == 'pull_request' && steps.now.outputs.full_label == 'true' }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
           QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
           QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = pull_request ] && [ "$FULL_LABEL" != true ]; then
-            CI_TIER=fast scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+            # A batch by what its head commit is, or by its branch: either will do,
+            # and so does a commit that cannot be read, since a mistake here must
+            # run more. Any other one leaves the browser shards to its batch and
+            # the queue.
+            tier=fast rc=0
+            scripts/rollup.sh --is-batch HEAD^2 || rc=$?
+            if [ "$rc" = 1 ] && [[ "$HEAD_BRANCH" != land/rollup-* ]]; then tier=push; fi
+            CI_TIER="$tier" scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
           elif [ "$EVENT" = merge_group ]; then
             # The merge base with the base branch, not the event's base_sha
             # (the previous entry's head): every earlier entry included.
@@ -134,6 +145,12 @@ jobs:
           else
             CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
           fi
+
+      # Skipped or not, it is this run's own answer in the jobs API, and
+      # scripts/queue.sh takes no pull request alone for which it ran.
+      - name: The browser shards are left to a batch
+        if: steps.paths.outputs.browsers_later == 'true'
+        run: echo "scripts/rollup.sh lands this change, alone or with others"
 
       # The base each entry's pull request run tested, from GitHub's records
       # (the run's creation and the pull request's base changes), never from
@@ -313,12 +330,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The race pass is go-race-cp's and go.yml's. A pull request skips the
-      # darwin cross-build: every Go change's queue run has it.
+      # The race pass is go-race-cp's and go.yml's. A pull request, batch or
+      # not, skips the darwin cross-build: every Go change's queue run has it.
       - name: Build, vet and test in Docker (scripts/go-test.sh)
         env:
           LEM_GO_TEST_RACE: "0"
-          LEM_GO_TEST_DARWIN: ${{ needs.plan.outputs.tier == 'fast' && '0' || '1' }}
+          LEM_GO_TEST_DARWIN: ${{ (needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push') && '0' || '1' }}
         run: ./scripts/go-test.sh
 
   harness:
@@ -342,6 +359,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Harness script tests (scripts/harness-test.sh)
+        env:
+          # Well under this job's limit, on a pull request alone: a slow runner
+          # must not put a queue out. 360 s is 1.8 times the 200 s it takes on
+          # most runners; the slowest take 1.3 times.
+          LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '360' || '' }}
         run: ./scripts/harness-test.sh
 
   go-race-cp:
@@ -577,6 +599,7 @@ jobs:
         shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
         run: |
           result() { jq -r --arg j "$1" '.[$j].result // "missing"' <<<"$NEEDS"; }
           out() { jq -r --arg k "$1" '.plan.outputs[$k] // "missing"' <<<"$NEEDS"; }
@@ -585,9 +608,11 @@ jobs:
           [ "$(result plan)" = success ] || no "plan: $(result plan)"
           [ "$(out plan_ok)" = true ] || no "plan: no plan_ok=true (an empty or cut-short plan)"
           [ "$(result license-headers)" = success ] || no "license-headers: $(result license-headers)"
-          for k in risky e2e_full full; do
+          for k in risky e2e_full full browsers_later; do
             case "$(out "$k")" in true | false) ;; *) no "plan output $k is '$(out "$k")', not true or false" ;; esac
           done
+          # Nothing comes after the queue to run them in its place.
+          [ "$EVENT" = pull_request ] || [ "$(out browsers_later)" = false ] || no "the browser shards were left out of a $EVENT run"
           # job:plan output
           for p in dashboard:dashboard go:go harness:harness go-race-cp:go_race_cp runtime:runtime e2e-smoke:e2e e2e:e2e_cp runtime-full:runtime_full \
             go-full:go_full bundle:bundle installer:installer macos:macos macos-installer:macos_installer burn-in:burn_in; do
@@ -599,5 +624,40 @@ jobs:
               *) no "plan output $k is '$want', not true or false" ;;
             esac
           done
+          # What a call ended as leaves out a job that was skipped: in a cancelled
+          # run the rest of a suite may be called a success. So each job counts,
+          # as the suite's workflow hands them over (id=result ...). It is held to
+          # the ids here: a list that lacks one is no word on it. None ran a reuse
+          # job; e2e's full size runs only when Gate is started by hand.
+          case "$EVENT" in pull_request | merge_group) full_size=skipped ;; *) full_size=success ;; esac
+          for j in e2e runtime-full go-full bundle installer macos-installer; do
+            [ "$(result "$j")" = skipped ] && continue
+            jobs="$(jq -r --arg j "$j" '.[$j].outputs.jobs // ""' <<<"$NEEDS")"
+            echo "$j: ${jobs:-no jobs}"
+            case "$j" in
+              e2e) ids="e2e e2e-full" ;;
+              runtime-full) ids="runtime-e2e" ;;
+              go-full) ids="go go-race-cp go-race-engine go-race-holder go-harness" ;;
+              bundle) ids="bundle" ;;
+              installer) ids="installer release" ;;
+              macos-installer) ids="release macos shipped" ;;
+            esac
+            [ "$(for r in $jobs; do echo "${r%%=*}"; done | sort)" = "$(printf '%s\n' reuse $ids | sort)" ] || no "$j: its list of jobs is not reuse $ids"
+            for r in $jobs; do
+              case "$r" in
+                reuse=skipped | "e2e-full=$full_size") ;;
+                reuse=* | e2e-full=*) no "$j: $r" ;;
+                *=success) ;;
+                *) no "$j: $r" ;;
+              esac
+            done
+          done
+          if [ "$(out browsers_later)" = true ]; then
+            { echo "### The browser shards did not run here"; echo
+              echo "This change needs them, and a green gate on this pull request does not cover them. They run on the batch that lands it and in the merge queue. To run what it reaches on your machine:"; echo
+              echo "- the dashboard or the browser runtime: \`scripts/gate.sh --quick\`"
+              echo "- the engine or the control plane: \`scripts/go-test.sh -run TestName ./internal/...\`, and for the browser's side \`E2E_LANES=chromium:1/6 scripts/e2e.sh\` (six shards)"
+              echo "- an end-to-end spec: \`E2E_LANES=smoke scripts/e2e.sh\`, or the lane that has it"; } >>"$GITHUB_STEP_SUMMARY"
+          fi
           [ "$fail" = 0 ] && echo "gate: green"
           exit "$fail"
