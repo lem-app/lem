@@ -277,8 +277,9 @@ The library stores nothing and shows nothing. The browser also:
   the pending one.
 - brings its chain up to the machine's signed report before it asks for a pass because a machine
   required one. A pass for the old epoch would be refused, and the touch wasted.
-- asks for a removal with a passkey that stays. `newChange` names those that do, and refuses with
-  `no-passkey-stays`, before the touch, when there is none. A passkey asked for by name that does not
+- asks for a removal with a passkey that stays, and for an addition with one that is already there.
+  `newChange` always names those that may sign, and refuses with `no-passkey-stays`, before the touch,
+  when there is none. A passkey asked for by name that does not
   hand back its lock ID is believed there, as the browser holds the chain already. One that hands
   back another is refused.
 - uses `loadChain` only for a chain from its own store or a lock it has just made. `join` and

@@ -166,7 +166,8 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   forgetNotifications();
   // While the frames are still there to tell the machines through.
   forgetPush();
-  // From here on no page takes the pass for good, even should deleting it fail.
+  // Counted before anything is awaited: from here on no page takes the pass for good, even should
+  // deleting it fail or never end.
   forgetPasses().catch(() => {});
   const sent = attempt(deps, marker);
   deps.broadcast();
@@ -174,7 +175,7 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   await deps.waitForTabs();
   await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });
   forgetWorkspaces(deps.storage);
-  await forgetPasses().catch(() => {});
+  forgetPasses().catch(() => {});
   return sent;
 }
 
@@ -374,7 +375,7 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
   if (signedOut) {
     forgetWorkspaces(deps.storage);
     forgetNotifications();
-    await forgetPasses().catch(() => {});
+    forgetPasses().catch(() => {});
     deps.broadcast();
     deps.teardownLocal();
   }

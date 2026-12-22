@@ -6,6 +6,7 @@ import { railKey } from '@/runtime/persist';
 
 // The prefix of every workspace key in this browser; only the rail's state is kept.
 const WORKSPACE_KEY = 'lem.workspace';
+import { flagOf, setFlag, signOuts } from '@/lock/store';
 import { ORIGINS_KEY, readOrigins, recordOrigin, type OriginEntry } from './origins';
 import {
   BACKOFF_KEY,
@@ -100,6 +101,28 @@ describe('sign-out', () => {
     await done;
     expect(Object.keys(localStorage).filter((k) => k.startsWith(WORKSPACE_KEY))).toEqual([]);
     expect(localStorage.getItem('lem.other')).toBe('kept');
+  });
+
+  it('a pass of Lock counts for nothing from the first moment, and what this browser knows of a lock stays', async () => {
+    setFlag('u1', 'on');
+    const before = signOuts();
+    const done = signOut(deps([]), 's1');
+    expect(signOuts()).not.toBe(before);
+    const during = signOuts();
+    await done;
+    // Again at the end: a touch may have ended in another tab before it heard.
+    expect(signOuts()).not.toBe(during);
+    expect(flagOf('u1')).toBe('on');
+  });
+
+  it('a session that ended by itself takes no pass away; a sign-out finished on a later load does', async () => {
+    const before = signOuts();
+    await resumeSignOut(deps([], { session: { kind: 'none' } }));
+    expect(signOuts()).toBe(before);
+    await signOut(deps([], { status: null }), 's1');
+    const signedOut = signOuts();
+    await resumeSignOut(deps([], { status: 204 }));
+    expect(signOuts()).not.toBe(signedOut);
   });
 
   it('a sign-out finished on a later load removes the workspace state', async () => {
