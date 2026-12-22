@@ -110,6 +110,8 @@ hl_slow() {
 }
 check "host limit: a start waits while listing the machine's addresses is slow" hl_slow
 HL_FAST='sleep() { SECONDS=$((SECONDS + 50)); command sleep 0; };' # a clock that runs with the tries
+# One that runs for its first six tries: a wait to tell of, and never its end.
+HL_MINUTE='tries=0; sleep() { case $((tries += 1)) in [1-6]) SECONDS=$((SECONDS + 10)) ;; esac; command sleep 0; };'
 hl_says() {
   hl_reset; hl_ifaces 230
   hl_run a "$HL_FAST docker network create n"
@@ -234,7 +236,7 @@ hl_told() {
   local i
   hl_reset; hl_ifaces 230; mkdir "$HD/waits"
   export LEM_WAITS="$HD/waits"
-  for i in 1 2; do hl_run "w$i" 'sleep() { [ "$SECONDS" -gt 60 ] || SECONDS=$((SECONDS + 10)); command sleep 0; }; E2E_LANE=smoke; docker network create n'; done
+  for i in 1 2; do hl_run "w$i" "$HL_MINUTE E2E_LANE=smoke; docker network create n"; done
   unset LEM_WAITS
   hl_sees w1 test -e "$HD/waits/${HL_PID[w1]}" && hl_sees w2 test -e "$HD/waits/${HL_PID[w2]}" || return 1
   hl_run gate 'exec 2>&1 >"$HD/gate.out"; lem_waits "$HD/waits"; until [ -e "$HD/stop" ]; do /bin/sleep 0.05; done; kill "$LEM_WAITS_PID"'
