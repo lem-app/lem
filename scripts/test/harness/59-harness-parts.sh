@@ -18,7 +18,7 @@ check "harness parts: --parts and --part refuse what is not a count" \
 
 # A harness of its own, with a library that only counts.
 HP=/tmp/hp
-mkdir -p "$HP/harness"
+rm -rf "$HP" && mkdir -p "$HP/harness"
 cp scripts/test/harness-test.sh "$HP/"
 cat >"$HP/harness/lib.sh" <<'EOF'
 fails=0
