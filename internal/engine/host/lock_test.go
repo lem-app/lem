@@ -9,6 +9,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -534,6 +536,35 @@ func TestLockReport(t *testing.T) {
 	if a := r.askRaw(raw, func(c *protocol.OperationClaims) { bound(c); c.Action, c.Resource = protocol.ActShareGrant, trmA }); a.Sealed != "" || a.Reason != "scope" {
 		t.Errorf("under a permit for something else: %+v", a)
 	}
+}
+
+// The lock is on disk and the write after it fails: it will be in force, so the machine's journal
+// says who turned it on, whatever the browser is told.
+func TestLockHalfWrittenIsLogged(t *testing.T) {
+	parallel(t)
+	var logs syncBuffer
+	r := newLockRig(t, harnessOpts{logTo: &logs})
+	full := filepath.Join(r.dir.Path(), "lock.exists.tmp")
+	if err := os.Mkdir(full, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.lock = locktest.New(r.cp.owner.Subject, r.passkey, r.browser, r.now(), time.Hour)
+	args, err := json.Marshal(r.lock.StartArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := r.op("lock-start", "lock.start", string(args))
+	if _, res := r.operate(o, r.opProof(r.browser, o)); res.Sealed == "" || res.Lock != "" {
+		t.Fatalf("lock.start: %+v", res)
+	}
+	if want := "turned on with passkey " + r.passkey.Entry().Name(); !strings.Contains(logs.String(), want) {
+		t.Errorf("not in the log: %s", want)
+	}
+	r.refused("while the disk is full", browserOpts{lock: knows}, "unwritable")
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
+	}
+	r.refused("once it is not", browserOpts{lock: knows}, "pass_required")
 }
 
 // The person at the machine, while the engine runs.

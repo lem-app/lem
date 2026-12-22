@@ -16,11 +16,11 @@ type names struct {
 }
 
 type nameCase struct {
-	ID        string `json:"id"`
+	ID         string `json:"id"`
 	Credential string `json:"credential_id"`
-	Alg       int32  `json:"algorithm"`
-	Key       string `json:"public_key"`
-	Name      string `json:"name"`
+	Alg        int32  `json:"algorithm"`
+	Key        string `json:"public_key"`
+	Name       string `json:"name"`
 }
 
 type hashCase struct {

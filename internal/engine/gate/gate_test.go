@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -548,6 +549,9 @@ func TestAWriteThatFailsForAWhile(t *testing.T) {
 		if got := r.g.Take(locktest.Take(l.Head(), l.First)); got != string(Unwritable) {
 			t.Errorf("%s: Changes refused with %q", file, got)
 		}
+		r.open()
+		_, err = r.enter(r.browser)
+		r.want(err, Unwritable, file+", after a restart")
 		if err := os.Remove(full); err != nil {
 			t.Fatal(err)
 		}
@@ -570,6 +574,70 @@ func TestAWriteThatFailsForAWhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.take(r.lock, "", raise)
+}
+
+// With one descriptor free the file cannot be read. That is not "off", which a browser would believe
+// of a signed report.
+func TestAReportWithNoDescriptorsLeft(t *testing.T) {
+	r := newRig(t)
+	never := r.g
+	r.open()
+	r.turnOn()
+	raw, err := r.dir.ReadFile(File, maxFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.dir.WriteFile(File, raw); err != nil {
+		t.Fatal(err)
+	}
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	low := limit
+	low.Cur = 128
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &low); err != nil {
+		t.Fatal(err)
+	}
+	var held []*os.File
+	free := func() {
+		for _, f := range held {
+			f.Close()
+		}
+		held = nil
+		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
+			t.Error(err)
+		}
+	}
+	defer free()
+	for {
+		f, err := os.Open(os.DevNull)
+		if err != nil {
+			break
+		}
+		held = append(held, f)
+	}
+	held[0].Close()
+	held = held[1:]
+	state := func(g *Gate) string {
+		var rep wire.LockReport
+		b, err := g.Report(0, "")
+		if err != nil || json.Unmarshal(b, &rep) != nil {
+			t.Errorf("report: %s %v", b, err)
+		}
+		return rep.State
+	}
+	knows, does := state(never), state(r.g)
+	_, err = r.g.Connection(conn(), false, "")
+	free()
+	if knows != string(Unwritable) || does != "on" {
+		t.Errorf("a machine that has not read its lock says %q, and one that has %q", knows, does)
+	}
+	r.want(err, Unwritable, "with no descriptors")
+	r.mustEnter(r.browser)
+	if never.Off() {
+		t.Error("it did not read the lock once it could")
+	}
 }
 
 // Whoever turns Lock on writes the credential IDs in it.

@@ -328,6 +328,9 @@ machine has is passed over. `refused` says why none was taken: `fork` when the m
 Change for the same state, `gap` when one before is missing, `refused` when it does not verify,
 `unreadable`, and `unwritable` when its disk did not take them.
 
+A machine that cannot read its lock never reports `off`. It reports `unreadable` when the file is
+damaged, and `unwritable` when its disk or memory fails and it has not read the lock before.
+
 ### The seal
 
 The lock key is a P-256 key made from the operation secret (HKDF, `lem-lock-key-v1`), so a new

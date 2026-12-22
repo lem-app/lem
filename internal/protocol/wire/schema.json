@@ -143,7 +143,7 @@
     "lock_signed": {"type": "string", "format": "base64url", "min_len": 14, "max_len": 30732, "doc": "a statement one of the owner's passkeys signed, in the encoding of docs/protocol/lock.md"},
     "lock_take": {"type": "object", "fields": {"head": "b64_32", "changes": {"type": "array", "items": "lock_signed", "min_items": 1, "max_items": 64}}, "doc": "the plaintext a browser seals to a machine's lock key to hand it Changes it missed: all of them are taken or none, and the last must make head. A long run goes in several, each naming the head it ends at"},
     "lock_report": {"type": "object", "fields": {
-      "state": {"type": "string", "enum": ["off", "on", "unreadable"]},
+      "state": {"type": "string", "enum": ["off", "on", "unreadable", "unwritable"]},
       "key": "p256_pub",
       "lock_id": "b64_32",
       "head": "b64_32",
@@ -153,7 +153,7 @@
       "changes": {"type": "array", "items": "lock_signed", "max_items": 1280},
       "more": {"const": true},
       "refused": {"type": "string", "enum": ["fork", "gap", "refused", "unreadable", "unwritable"]}
-    }, "optional": ["lock_id", "head", "seq", "first", "genesis", "changes", "more", "refused"], "doc": "the plaintext of lock.result: what the machine holds of Lock. key is the P-256 key to seal lock_shown and lock_take to, a new one with each new operation secret. With a chain, on or turned off: its lock ID, head and sequence number, and the Changes after the one the request named, first and genesis with them when it named none; more, when they did not fit, so the browser asks again from the last it got. refused says why Changes handed over were not taken: fork, the machine took another Change for the same state; gap, they start at a state the machine has not reached; refused, they are not good; unwritable, its disk did not take them"},
+    }, "optional": ["lock_id", "head", "seq", "first", "genesis", "changes", "more", "refused"], "doc": "the plaintext of lock.result: what the machine holds of Lock. state unreadable: its lock file is damaged; unwritable: its disk or memory fails and it does not know its lock, so it says neither on nor off. key is the P-256 key to seal lock_shown and lock_take to, a new one with each new operation secret. With a chain, on or turned off: its lock ID, head and sequence number, and the Changes after the one the request named, first and genesis with them when it named none; more, when they did not fit, so the browser asks again from the last it got. refused says why Changes handed over were not taken: fork, the machine took another Change for the same state; gap, they start at a state the machine has not reached; refused, they are not good; unwritable, its disk did not take them"},
     "audit_reason": {"type": "string", "enum": ["size", "malformed", "header", "signature", "claims", "binding", "time", "epoch", "revoked", "replay", "scope", "resource", "principal", "operation", "lease", "device"], "doc": "the permit check's reason codes, for the CP's audit only and never relayed to a browser"},
     "proto_version": {"type": "integer", "min": 1, "max": 65535},
     "release_version": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(-rc\\.[1-9][0-9]{0,8})?$", "doc": "a release version without its v: X.Y.Z, or X.Y.Z-rc.N for a release candidate"},

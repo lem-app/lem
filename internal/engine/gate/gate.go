@@ -133,12 +133,15 @@ func (g *Gate) loadGuarded() error {
 		at = stamp{}
 	}
 	c, b, marked, err := read(g.cfg.Dir, g.cfg.Account)
+	if passing(err) {
+		// It says nothing about the file, so what is known of the lock stays known.
+		g.fail(err)
+		return g.follow()
+	}
 	g.seen, g.content, g.built = at, c, b
 	g.broken, g.again = nil, false
 	g.on = err == nil && c.Chain != nil && b.state.Locked()
 	switch {
-	case passing(err):
-		g.fail(err)
 	case err != nil:
 		g.broken = &Refusal{Code: Unreadable, Detail: err.Error()}
 	case at.there && !marked:
@@ -184,11 +187,14 @@ func (g *Gate) lastEpoch() uint32 {
 func (g *Gate) follow() error {
 	s, epoch, err := secretFrom(g.cfg.Dir, g.content.SecretEpoch)
 	if err != nil {
-		if g.key == nil {
+		g.fail(err)
+		if g.key != nil {
+			return nil
+		}
+		// At the start, the secret from before is enough to say that nobody is let in.
+		if s, epoch, err = g.cfg.Dir.MachineSecret(); err != nil {
 			return err
 		}
-		g.fail(err)
-		return nil
 	}
 	if g.key != nil && epoch == g.epoch && s == g.secret {
 		return nil
