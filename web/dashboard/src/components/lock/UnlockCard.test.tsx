@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, useLem } from '@/app-context';
 import { LockStop, type Outcome } from '@/lock/keeper';
 import { dismissed, fakeLock } from '@/test-lock';
-import { armedPage, button, count, flush, press, showLocked, wait } from '@/test-lock-screens';
+import { armedPage, at, button, count, flush, known, press, showLocked, wait } from '@/test-lock-screens';
 import { AccountCard, UnlockCard } from './UnlockCard';
 
 beforeEach(armedPage);
@@ -57,7 +57,7 @@ describe('The unlock card', () => {
     ['other-passkey', 'That passkey belongs to another lock. Choose a different one.'],
     ['removed', 'That passkey was removed from Lock. Choose a different one.'],
     ['unsupported', 'This browser cannot use passkeys. Open Lem in another browser.'],
-    ['no-machine', 'No answer from any of your machines yet. One of them has to be online.'],
+    ['no-machine', 'Your machines are offline. One of them has to be online.'],
   ] as const)('%s: says so, opens nothing, and takes another press', async (out, words) => {
     const lock = fakeLock({ state: 'locked' });
     lock.answer('unlock', async () => out);
@@ -146,6 +146,9 @@ describe('The unlock card', () => {
   it("asks for the passkey of the machine's own lock where that is another", async () => {
     const lock = fakeLock({ state: 'open' });
     showLocked(<UnlockCard machineId="m_a" />, lock);
+    expect(screen.queryByText(/has another lock/)).toBeNull();
+    act(() => lock.show(known({ m_a: at('locked', { other: true }) })));
+    expect(screen.getByText(/has another lock/)).toBeTruthy();
     await press('Unlock');
     expect(lock.calls[0]?.args[1]).toBe('m_a');
   });

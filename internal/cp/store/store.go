@@ -664,35 +664,68 @@ func (d *DB) LiveSessionsOfUser(ctx context.Context, userID string, now time.Tim
 
 func (d *DB) RevokeUserSessions(ctx context.Context, userID string, now time.Time, e audit.Event) ([]Session, error) {
 	var out []Session
+	err := d.tx(ctx, func(tx *sql.Tx) (err error) {
+		out, err = revokeSessionsBut(ctx, tx, userID, "", now, e)
+		return err
+	})
+	return out, err
+}
+
+// Set by tests only: runs between RevokeOtherSessions' check and its write.
+var othersRace func()
+
+// RevokeOtherSessions ends every live session of the user but keep, or none and ErrNotFound when keep
+// is not a live one of theirs: a request that was let in just before its own session was ended must
+// not end the session that ended it.
+func (d *DB) RevokeOtherSessions(ctx context.Context, userID, keep string, now time.Time, e audit.Event) ([]Session, error) {
+	var out []Session
 	err := d.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `UPDATE sessions SET revoked_at = ?
-			WHERE user_id = ? AND revoked_at IS NULL RETURNING `+sessionCols, unix(now), userID)
+		var live int
+		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE sid = ? AND user_id = ? AND revoked_at IS NULL
+			AND idle_expires_at > ? AND absolute_expires_at > ?`, keep, userID, unix(now), unix(now)).Scan(&live)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			s, err := scanSession(rows)
-			if err != nil {
-				rows.Close()
-				return err
-			}
-			out = append(out, s)
+		if live != 1 {
+			return ErrNotFound
 		}
-		if err := rows.Close(); err != nil {
-			return err
+		if othersRace != nil {
+			othersRace()
 		}
-		tabs := map[string]string{}
-		for _, s := range out {
-			ev := e
-			ev.SessionSID, ev.ActorID = s.SID, s.UserID
-			if err := insertAudit(ctx, tx, now, ev); err != nil {
-				return err
-			}
-			tabs[s.SID] = TabSignedOut
-		}
-		return endTabsOfSessions(ctx, tx, now, tabs)
+		out, err = revokeSessionsBut(ctx, tx, userID, keep, now, e)
+		return err
 	})
 	return out, err
+}
+
+func revokeSessionsBut(ctx context.Context, tx *sql.Tx, userID, keep string, now time.Time, e audit.Event) ([]Session, error) {
+	rows, err := tx.QueryContext(ctx, `UPDATE sessions SET revoked_at = ?
+		WHERE user_id = ? AND sid <> ? AND revoked_at IS NULL RETURNING `+sessionCols, unix(now), userID, keep)
+	if err != nil {
+		return nil, err
+	}
+	var out []Session
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	tabs := map[string]string{}
+	for _, s := range out {
+		ev := e
+		ev.SessionSID, ev.ActorID = s.SID, s.UserID
+		if err := insertAudit(ctx, tx, now, ev); err != nil {
+			return nil, err
+		}
+		tabs[s.SID] = TabSignedOut
+	}
+	return out, endTabsOfSessions(ctx, tx, now, tabs)
 }
 
 type Machine struct {
@@ -787,6 +820,9 @@ func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev aud
 			return err
 		}
 		changed = true
+		if err := dropWraps(ctx, tx, id, now); err != nil {
+			return err
+		}
 		ev.MachineID = id
 		return insertAudit(ctx, tx, now, ev)
 	})

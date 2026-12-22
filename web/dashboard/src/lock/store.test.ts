@@ -21,7 +21,6 @@ const machine = (key: number, keyVersion: number): KnownMachine => ({
   keyVersion,
   lockKey: null,
   state: 'off',
-  endorsedUntil: 0,
   lockId: null,
   head: null,
   at: 0,

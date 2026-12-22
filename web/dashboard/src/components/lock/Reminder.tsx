@@ -10,6 +10,7 @@ import { useInventory } from '@/lib/inventory';
 import { passkeys } from '@/lock/keeper';
 import { AllLost } from './AllLost';
 import { useAttempt } from './attempt';
+import { useLost } from './lost';
 import { UnlockCard } from './UnlockCard';
 
 interface Place {
@@ -62,10 +63,10 @@ function useNow(until: number | null): number {
 }
 
 // The one place on a page for unlocking this browser: the card without a pass, the reminder in its last
-// days. The way back stays until the person leaves it, though the pass may end meanwhile.
+// days. The way back stays though the pass may end meanwhile.
 export function UnlockHere({ className }: { className?: string }) {
   const { state } = useLock();
-  const [lost, setLost] = useState(false);
+  const [lost, setLost] = useLost();
   if (lost) return <AllLost onBack={() => setLost(false)} className={className} />;
   const onLost = () => setLost(true);
   if (state === 'locked') return <UnlockCard onLost={onLost} className={className} />;

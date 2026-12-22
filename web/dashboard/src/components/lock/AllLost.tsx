@@ -9,9 +9,10 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
-import { isOff, lockRows, standingText, untold } from './standing';
+import { STANDING_TEXT } from '@/lock/keeper';
+import { isOff, lockRows, untold } from './standing';
 
-const AGAIN_MS = 5000;
+const AGAIN_MS = 15_000;
 
 // Nothing here acts on a machine or on the lock: the way back is at the machines, and a page that
 // offered another would be the way in that Lock closes.
@@ -79,8 +80,8 @@ export function AllLost({
   );
 }
 
-// Which machines still need the command, by their own signed reports. The names are the control
-// plane's. Without one report to go by it would say "Not checked" of each, so it says nothing.
+// Which machines still need the command, by their own signed reports. The names are the control plane's.
+// Before one has answered here every row would be a guess.
 function Machines() {
   const { lock } = useLem();
   const view = useLock();
@@ -110,26 +111,23 @@ function Machines() {
       document.removeEventListener('visibilitychange', ask);
     };
   }, [lock, ids]);
-  if (untold(view)) return null;
+  if (untold(view) || !view.checked) return null;
   const rows = lockRows(view, active);
-  if (!rows.some((r) => r.reached && r.stands !== 'key' && r.stands !== 'unknown')) return null;
-  const left = rows.some((r) => !isOff(r));
   return (
     <div className="flex flex-col gap-2">
       <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Your machines">
         {rows.map((r) => (
-          <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-3 px-3 py-2">
-            <span className="max-w-full truncate">{r.name}</span>
-            <span className="text-secondary-foreground">{standingText(r)}</span>
+          <li key={r.id} className="flex items-center justify-between gap-3 px-3 py-2">
+            <span className="min-w-0 truncate">{r.name}</span>
+            <span className="shrink-0 text-secondary-foreground">{STANDING_TEXT[r.stands]}</span>
           </li>
         ))}
       </ul>
-      {left && (
+      {view.mayRetire && (
         // No name in it: a name is the control plane's word, and could go on in Lem's.
-        <p data-testid="machines-left">
-          {view.mayRetire
-            ? 'You can turn on Lock again now, but not every machine above has said that the old one is off.'
-            : 'Not every machine above has said that Lock is off.'}
+        <p data-testid="may-turn-on">
+          You can turn on Lock again now.
+          {!rows.every(isOff) && ' Every machine that is not off yet still needs lem unlock.'}
         </p>
       )}
     </div>

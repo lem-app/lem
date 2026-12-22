@@ -6,13 +6,14 @@
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { parseStrictJSON, validateType } from '@lem/runtime/lem-wire.js';
-import type { Api } from '@/api/client';
+import { ProblemError, type Api } from '@/api/client';
 import { TIMERS, type Timers } from '@/api/operations';
 import type { LockResult, Signaling } from '@/api/signaling';
 import type { LockReport, LockTake } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
 import { opKey } from '@/lib/ids';
 import { lockRequest, onceKey, openReport, sealBox } from './box';
+import { LockStop } from './stop';
 
 export const ASK_MS = 10_000;
 
@@ -38,14 +39,18 @@ export interface Hand {
   take: LockTake;
 }
 
-// Null when no answer came that the named key signed for this request. from is the last sequence
-// number this browser holds, 0 for none.
+// The control plane's word that the machine's engine is from before Lock, and could sign no answer.
+export const OUTDATED = 'outdated';
+
+// Null when no answer came that the named key signed for this request. Throws the 'busy' stop where the
+// control plane took it for one too many: the machine was not asked. from is the last sequence number this
+// browser holds, 0 for none.
 export async function askLock(
   d: AskDeps,
   machineId: string,
   from: number,
   hand?: Hand,
-): Promise<Answer | null> {
+): Promise<Answer | typeof OUTDATED | null> {
   const timers = d.timers ?? TIMERS;
   const key = opKey();
   const once = await onceKey();
@@ -96,8 +101,10 @@ export async function askLock(
       return null;
     };
     return await Promise.race([answer(), late]);
-  } catch {
-    return null;
+  } catch (e) {
+    const code = e instanceof ProblemError ? e.problem.code : '';
+    if (code === 'rate_limited') throw new LockStop('busy');
+    return code === 'engine_outdated' ? OUTDATED : null;
   } finally {
     over = true;
     timers.clear(timer);

@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { passkeys, type Outcome } from '@/lock/keeper';
 import { AllLost } from './AllLost';
 import { failure, useAttempt, type Ended } from './attempt';
+import { useLost } from './lost';
 import { Names } from './Names';
 import { PhoneHelp } from './PhoneHelp';
 
@@ -64,7 +65,8 @@ export interface UnlockCardProps {
   // What the same press opens, where the card stands in for a question to open it. Names are the
   // control plane's word.
   opens?: { name: string; machine: string; note?: ReactNode };
-  // The machine that has another lock: the passkey is asked for that one.
+  // The machine that asked for it: it may have another lock than the rest, and the passkey is then
+  // asked for that one.
   machineId?: string;
   // Only a press and a touch on this card call it, even if the card is gone by then. A pass that came
   // another way shows in the view alone.
@@ -86,8 +88,9 @@ export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, c
   const { lock } = useLem();
   const view = useLock();
   const { busy, failed, outcome, run } = useAttempt(last);
-  const [lost, setLost] = useState(false);
-  const shown = [machineId, opens?.name, opens?.machine].map((s) => plain(s ?? '')).join('\n');
+  const [lost, setLost] = useLost();
+  const other = machineId !== undefined && view.machines.get(machineId)?.other === true;
+  const shown = [machineId, other, plain(opens?.name ?? ''), plain(opens?.machine ?? '')].join('\n');
   const { armed, guard, say } = useArming(shown);
   const unlock = () => {
     void run((signal) => lock.unlock(passkeys(signal), machineId)).then((out) => {
@@ -99,9 +102,9 @@ export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, c
     <Frame title="Unlock this browser" bare={bare} className={className} testid="unlock-card">
       <div className="flex flex-col gap-2 text-sm text-muted-foreground">
         <p>
-          {machineId === undefined
-            ? 'Your passkey lets it open your machines for 30 days.'
-            : 'This machine has another lock. If you turned Lock on again, use the passkey you made then.'}
+          {other
+            ? 'This machine has another lock. If you turned Lock on again, use the passkey you made then.'
+            : 'Your passkey lets it open your machines for 30 days.'}
         </p>
         {opens !== undefined && (
           <div className="mx-auto max-w-full">

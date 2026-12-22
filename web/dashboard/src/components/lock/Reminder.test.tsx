@@ -173,6 +173,23 @@ describe('every passkey lost, from the reminder', () => {
     expect(card()).not.toBeNull();
   });
 
+  it.each([
+    ['the pass is renewed elsewhere', { state: 'open', until: at(30 * DAY) }],
+    ['Lock goes off', { state: 'off', until: null }],
+  ] as const)('closes when %s, and does not come back by itself', async (_, then) => {
+    const { lock } = await show(pass(HOUR));
+    lock.answer('unlock', async () => 'declined');
+    await armed();
+    await press();
+    fireEvent.click(screen.getByRole('button', { name: 'I lost my passkeys' }));
+    expect(screen.getByTestId('all-lost')).toBeTruthy();
+    act(() => lock.show(then));
+    expect(screen.queryByTestId('all-lost')).toBeNull();
+    act(() => lock.show({ state: 'locked', until: null }));
+    expect(screen.queryByTestId('all-lost')).toBeNull();
+    expect(card()).not.toBeNull();
+  });
+
   it('is not offered where withheld reports kept the passkey from being asked for', async () => {
     const lock = fakeLock(pass(HOUR, { checked: false }));
     lock.answer('unlock', async () => 'no-machine');
