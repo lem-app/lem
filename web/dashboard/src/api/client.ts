@@ -73,6 +73,8 @@ export interface Api {
   renameMachine(machineId: string, alias: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
   logoutAll(): Promise<void>;
+  // Every session of the user but this one.
+  logoutOthers(): Promise<void>;
   disconnectIdentity(provider: string): Promise<void>;
   ackNotices(seq: number): Promise<void>;
   relayUsage(): Promise<RelayUsageResponse | null>;
@@ -309,6 +311,10 @@ export class HttpApi implements Api {
 
   async logoutAll(): Promise<void> {
     await this.call('POST', '/auth/logout-all', null, 204);
+  }
+
+  async logoutOthers(): Promise<void> {
+    await this.call('POST', '/auth/logout-others', null, 204);
   }
 
   async disconnectIdentity(provider: string): Promise<void> {

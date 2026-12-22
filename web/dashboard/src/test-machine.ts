@@ -312,8 +312,14 @@ export async function machineReadsEnrolReply(
   const o = JSON.parse(text) as Record<string, unknown>;
   if (Object.keys(o).join() !== 'name,enrol' || typeof o.name !== 'string') return null;
   const e = o.enrol as Record<string, unknown>;
-  if (typeof e !== 'object' || e === null || Object.keys(e).join() !== 'machine_id,key_version,owner,tenant')
-    return null;
+  if (typeof e !== 'object' || e === null) return null;
+  const members = 'machine_id,key_version,owner,tenant';
+  if (![members, `${members},lock`].includes(Object.keys(e).join())) return null;
+  if ('lock' in e) {
+    const l = e.lock as Record<string, unknown>;
+    if (Object.keys(l).join() !== 'lock_id,head') return null;
+    for (const v of Object.values(l)) if (typeof v !== 'string' || v.length !== 43) return null;
+  }
   const enrol = e as unknown as LinkEnrol;
   if (
     typeof enrol.machine_id !== 'string' ||

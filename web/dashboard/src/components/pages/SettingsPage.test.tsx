@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, ProblemError, type Api } from '@/api/client';
@@ -11,6 +11,7 @@ import { noticeText } from '@/components/MachineNotices';
 import { leavePage } from '@/lib/sharing';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
+import { fakeLock, type FakeLock } from '@/test-lock';
 import { fakeApi } from '@/test-notify';
 import { SettingsPage } from './SettingsPage';
 
@@ -55,6 +56,7 @@ function renderWith({
   disconnectIdentity = async () => {},
   fresh = true,
   agentView = false,
+  lock = fakeLock(),
 }: {
   sessions?: () => Promise<SessionListResponse>;
   relayUsage?: () => Promise<RelayUsageResponse | null>;
@@ -65,6 +67,7 @@ function renderWith({
   disconnectIdentity?: (provider: string) => Promise<void>;
   fresh?: boolean;
   agentView?: boolean;
+  lock?: FakeLock;
 } = {}) {
   const lem = {
     api: { sessions, relayUsage, disconnectIdentity } as unknown as Api,
@@ -88,6 +91,7 @@ function renderWith({
     },
     signOut,
     signOutEverywhere,
+    lock,
   } as unknown as Lem;
   return render(
     <LemContext.Provider value={lem}>
@@ -217,6 +221,16 @@ describe('Settings & security', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Sign out of every session' }));
     await waitFor(() => expect(calls).toEqual(['everywhere']));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('failed: 500'));
+  });
+
+  it('under Lock an unlocked browser signs out the others and stays; any other signs out everywhere', () => {
+    const lock = fakeLock({ state: 'locked' });
+    renderWith({ lock });
+    expect(screen.getByRole('button', { name: 'Sign out everywhere' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sign out other browsers' })).toBeNull();
+    act(() => lock.show({ state: 'open' }));
+    expect(screen.getByRole('button', { name: 'Sign out other browsers' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sign out everywhere' })).toBeNull();
   });
 
   it('lists every machine change, dismissed or not, and what to do if it was not you', async () => {

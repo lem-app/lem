@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import { awaitInventory, runOperation } from '@/api/operations';
 import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
+import { fakeLock } from '@/test-lock';
 import { MachineView } from './MachineView';
 
 // Only the round trip to the machine is replaced; the documents are real.
@@ -87,6 +88,33 @@ describe('removing the machine', () => {
     fireEvent.click(within(ask).getByRole('button', { name: 'Remove alpha' }));
     expect(await within(ask).findByText('Sign in again to do that.')).toBeTruthy();
     expect(location.pathname).toBe('/machines/m_1');
+  });
+
+  it('what this browser knows of it for Lock goes with it, and only once it is removed', async () => {
+    const order: string[] = [];
+    let fail = true;
+    const lock = fakeLock();
+    lock.answer('forget', async (id) => void order.push(`forget ${id}`));
+    const revokeMachine = async () => {
+      if (fail) throw new Error('no');
+      order.push('revoked');
+    };
+    renderSignedIn(<MachineView machineId="m_1" />, {
+      api: {
+        machines: async () => ({ machines: [machine('m_1', 'alpha')] }),
+        resources: async () => list('m_1', []),
+        revokeMachine,
+      },
+      lem: { lock },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove machine' }));
+    const remove = () => fireEvent.click(screen.getByRole('button', { name: 'Remove alpha' }));
+    remove();
+    expect(await screen.findByText('no')).toBeTruthy();
+    expect(order).toEqual([]);
+    fail = false;
+    remove();
+    await waitFor(() => expect(order).toEqual(['revoked', 'forget m_1']));
   });
 });
 
