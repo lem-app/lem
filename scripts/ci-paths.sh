@@ -37,7 +37,7 @@ TIER="${CI_TIER:-queue}"
 case "$TIER" in push | fast | queue) ;; *) echo "ci-paths: CI_TIER is '$TIER', not push, fast or queue" >&2; exit 2 ;; esac
 # The fast tier's own answer with the shards taken out, so that the two cannot
 # drift apart in anything else.
-if [ "$TIER" = push ] && [ "${1:-}" != --classify ]; then
+if [ "$TIER" = push ]; then
   plan="$(CI_TIER=fast bash "$0" "$@")"
   later=false
   if grep -qE '^(runtime|e2e|e2e_cp)=true$' <<<"$plan"; then later=true; fi

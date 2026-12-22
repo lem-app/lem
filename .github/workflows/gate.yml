@@ -15,8 +15,9 @@
 # newest Gate run on a head, so every run holds the whole gate; an event that
 # tests nothing new must start none, and a label or an edit starts none. The
 # plan reads the full-ci label and the title when it runs (scripts/pr-now.sh):
-# a label or title changed later counts from the next push or "Re-run all
-# jobs" (a re-run of failed jobs keeps a green plan). The queue checks the
+# a title changed later counts from the next push or "Re-run all jobs", the
+# label from "Re-run all jobs" alone, never from a push (a re-run of failed
+# jobs keeps a green plan). The queue checks the
 # message main gets, and refuses an entry whose pull request run was created
 # before its last change of base (scripts/queue-entries.sh); a run created
 # after it, with the old base in its event, fails its plan (pr-now.sh). A
@@ -328,12 +329,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The race pass is go-race-cp's and go.yml's. A pull request skips the
-      # darwin cross-build: every Go change's queue run has it.
+      # The race pass is go-race-cp's and go.yml's. A pull request, batch or
+      # not, skips the darwin cross-build: every Go change's queue run has it.
       - name: Build, vet and test in Docker (scripts/go-test.sh)
         env:
           LEM_GO_TEST_RACE: "0"
-          LEM_GO_TEST_DARWIN: ${{ needs.plan.outputs.tier == 'fast' && '0' || '1' }}
+          LEM_GO_TEST_DARWIN: ${{ (needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push') && '0' || '1' }}
         run: ./scripts/go-test.sh
 
   harness:
@@ -358,9 +359,10 @@ jobs:
           persist-credentials: false
       - name: Harness script tests (scripts/harness-test.sh)
         env:
-          # Half this job's limit, on a pull request alone: a slow runner must
-          # not put a queue out.
-          LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '300' || '' }}
+          # Well under this job's limit, on a pull request alone: a slow runner
+          # must not put a queue out. The slowest runners take a third more
+          # than most, so this is that much and a half over what they take.
+          LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '360' || '' }}
         run: ./scripts/harness-test.sh
 
   go-race-cp:
@@ -623,14 +625,23 @@ jobs:
           done
           # What a call ended as leaves out a job that was skipped: in a cancelled
           # run the rest of a suite may be called a success. So each job counts,
-          # as the suite's workflow hands them over (id=result ...). None ran a
-          # reuse job; e2e's full size runs only when Gate is started by hand.
+          # as the suite's workflow hands them over (id=result ...). It is held to
+          # the ids here: a list that lacks one is no word on it. None ran a reuse
+          # job; e2e's full size runs only when Gate is started by hand.
           case "$EVENT" in pull_request | merge_group) full_size=skipped ;; *) full_size=success ;; esac
           for j in e2e runtime-full go-full bundle installer macos-installer; do
             [ "$(result "$j")" = skipped ] && continue
             jobs="$(jq -r --arg j "$j" '.[$j].outputs.jobs // ""' <<<"$NEEDS")"
             echo "$j: ${jobs:-no jobs}"
-            [[ " $jobs " == *" reuse=skipped "* && "$jobs" == *=success* ]] || no "$j: no list of its jobs, or it ran its reuse job"
+            case "$j" in
+              e2e) ids="e2e e2e-full" ;;
+              runtime-full) ids="runtime-e2e" ;;
+              go-full) ids="go go-race-cp go-race-engine go-race-holder go-harness" ;;
+              bundle) ids="bundle" ;;
+              installer) ids="installer release" ;;
+              macos-installer) ids="release macos shipped" ;;
+            esac
+            [ "$(for r in $jobs; do echo "${r%%=*}"; done | sort)" = "$(printf '%s\n' reuse $ids | sort)" ] || no "$j: its list of jobs is not reuse $ids"
             for r in $jobs; do
               case "$r" in
                 reuse=skipped | "e2e-full=$full_size") ;;
@@ -642,7 +653,10 @@ jobs:
           done
           if [ "$(out browsers_later)" = true ]; then
             { echo "### The browser shards did not run here"; echo
-              echo "This change needs them, and a green gate on this pull request does not cover them. They run on the batch that lands it and in the merge queue. On your machine, \`scripts/gate.sh --quick\` runs the runtime specs it reaches."; } >>"$GITHUB_STEP_SUMMARY"
+              echo "This change needs them, and a green gate on this pull request does not cover them. They run on the batch that lands it and in the merge queue. To run what it reaches on your machine:"; echo
+              echo "- the dashboard or the browser runtime: \`scripts/gate.sh --quick\`"
+              echo "- the engine or the control plane: \`scripts/go-test.sh -run TestName ./internal/...\`, and for the browser's side \`E2E_LANES=chromium:1/6 scripts/e2e.sh\` (six shards)"
+              echo "- an end-to-end spec: \`E2E_LANES=smoke scripts/e2e.sh\`, or the lane that has it"; } >>"$GITHUB_STEP_SUMMARY"
           fi
           [ "$fail" = 0 ] && echo "gate: green"
           exit "$fail"

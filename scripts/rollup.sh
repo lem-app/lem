@@ -157,7 +157,7 @@ blame() { # BATCH
   echo "rollup: #$batch, run $url"
   jobs="$(gh run view "$id" --json jobs -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name')" ||
     die "run $id's jobs could not be read"
-  jobs="$(grep -vxE 'gate|.* verdict' <<<"$jobs" || true)"
+  jobs="$(grep -vx gate <<<"$jobs" || true)"
   [ -n "$jobs" ] || { echo "  no failed job"; return; }
   gh run view "$id" --log-failed >"$SCRATCH/log" 2>/dev/null || : >"$SCRATCH/log"
   while read -r n c; do
