@@ -13,7 +13,7 @@ scripts/runtime-e2e.sh --project=chromium -g 'an app URL opened top-level'
 RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots of every page and dialog: out/playwright/screens/
 RT_TERM_RENDERER=dom scripts/runtime-e2e.sh --project=chromium     # WebGL taken away: xterm's DOM renderer throughout
 RT_TERM_RENDERER=webgl scripts/runtime-e2e.sh --project=chromium   # the software GL passed off as a GPU: WebGL throughout
-RT_SHARD=2/4 RT_PROJECT=chromium scripts/runtime-e2e.sh  # Playwright's shard 2 of 4 (CI's matrix)
+RT_SHARD=2/4 RT_PROJECT=chromium scripts/runtime-e2e.sh  # part 2 of 4, dealt by seconds (CI's matrix)
 RT_SPLIT=8 scripts/runtime-e2e.sh --fully-parallel       # eight runners here, each against a topology of its own
 RT_CPUS=1 RT_ALL_ENGINES=1 RT_PROJECT=webkit scripts/runtime-e2e.sh -g flick --repeat-each=10   # the browsers on one CPU: a loaded CI runner
 scripts/rt-box.sh own-tab-shell keybar                   # the inner loop: in sealed boxes at once
