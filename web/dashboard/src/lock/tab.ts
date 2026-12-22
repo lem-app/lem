@@ -32,8 +32,6 @@ export interface ConnectionLock {
   refused(code: LockCode): Promise<void>;
   // Calls once, when what kept it from connecting has been put right. What it returns ends that.
   changed?(was: Stop, fn: () => void): () => void;
-  // It connected and showed the resource.
-  letIn?(): void;
 }
 
 // The parts of a connection that the proof names. Resource and action are what the page asked for and
@@ -133,7 +131,7 @@ export const tabLock = (h: Handover | null, key: CryptoKey | null): ConnectionLo
   check: async (named) => {
     if (h === null) return;
     if (named.key_version !== h.keyVersion || !same(decodeBase64Url(named.pub), h.machineKey))
-      throw new LockStop('key');
+      throw new LockStop('identity');
   },
   answer: async (a) => {
     if (h === null || h.lockKey === null || h.delegation === null || key === null) return NOTHING;

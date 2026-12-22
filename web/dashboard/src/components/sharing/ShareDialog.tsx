@@ -29,7 +29,7 @@ import {
 import { engineHas, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { useAppSharing, usePoll, useSharingStore } from '@/lib/share-store';
-import { GUEST_LINE, underLock, type OnMachine } from '@/lock/shares';
+import { GUEST_LINE, underLock, type Seen } from '@/lock/shares';
 import {
   DEFAULT_LIFETIME,
   durationText,
@@ -63,7 +63,7 @@ import type { DialogProps } from '@/components/dialogs/controller';
 import { useLive } from '@/components/dialogs/use-live';
 import { useOwnedSeen, useReports } from './actions';
 import { Text, useStepFocus } from './bits';
-import { ConfirmPanel, EngineOutdated, OwnerShareRow } from './OwnerShares';
+import { ConfirmPanel, EngineOutdated, Gone, OwnerShareRow } from './OwnerShares';
 
 const RECENT_MS = 14 * 24 * 3600 * 1000;
 
@@ -138,8 +138,8 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
         )
       : undefined;
   const all = useMemo(() => (seen.state === 'ok' ? seen.value.map((x) => x.share) : []), [seen]);
-  const on = (s: ShareItem): OnMachine | undefined =>
-    seen.state === 'ok' ? seen.value.find((x) => x.share.id === s.id)?.on : undefined;
+  const word = (s: ShareItem): Seen | undefined =>
+    seen.state === 'ok' ? seen.value.find((x) => x.share === s) : undefined;
   const mine = all.filter((s) => s.machine_id === machineId && s.resource === resourceId);
   const mineOpen = mine.filter((s) => !isOver(s));
   const label = resource?.label ?? mine[0]?.resource_label ?? (isApp ? 'App' : 'Terminal');
@@ -286,7 +286,16 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     } else void create({ email: e, role, lifetime });
   };
 
-  const confirming = step.name === 'confirm' ? all.find((s) => s.id === step.shareId) : undefined;
+  const shareId = step.name === 'confirm' ? step.shareId : undefined;
+  const found = seen.state === 'ok' ? seen.value.find((x) => x.share.id === shareId) : undefined;
+  const confirming = shareId === undefined ? undefined : (found?.waits ?? found?.share);
+  // The dialog names one machine and one terminal or app, and access is given to that alone. A share that
+  // was ever seen here for another is not offered here again, whatever it says next.
+  const elsewhere =
+    confirming !== undefined && (confirming.machine_id !== machineId || confirming.resource !== resourceId);
+  const [strays, setStrays] = useState<ReadonlySet<string>>(new Set());
+  if (elsewhere && shareId !== undefined && !strays.has(shareId)) setStrays(new Set(strays).add(shareId));
+  const moved = elsewhere || (shareId !== undefined && strays.has(shareId));
   const quoted = `"${plain(label)}"`;
   const title =
     step.name === 'created'
@@ -306,7 +315,12 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
     (step.name === 'form' && showForm && email.trim() !== '');
 
   return (
-    <Dialog open onOpenChange={(o) => !o && close()} dismissOnBackdrop={!keep}>
+    <Dialog
+      open
+      onOpenChange={(o) => !o && close()}
+      dismissOnBackdrop={!keep}
+      className={step.name === 'confirm' ? '[@media(max-height:480px)]:overflow-y-auto' : undefined}
+    >
       <DialogHeader>
         <DialogTitle
           ref={heading}
@@ -328,10 +342,16 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
           <DialogBody className="pb-5">
             <Skeleton className="h-32" />
           </DialogBody>
-        ) : confirming === undefined ? (
+        ) : confirming === undefined || moved ? (
           <>
             <DialogBody className="pb-5">
-              <Alert>This invitation was cancelled, declined or has expired. Nothing was shared.</Alert>
+              <Alert>
+                {moved ? (
+                  'This invitation is not for what you opened. Nothing was given here. Close this, then review it from your sharing list.'
+                ) : (
+                  <Gone machineId={machineId} shareId={shareId ?? ''} />
+                )}
+              </Alert>
             </DialogBody>
             <DialogFooter>
               <Button variant="outline" onClick={close}>
@@ -342,7 +362,6 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
         ) : (
           <ConfirmPanel
             share={confirming}
-            machine={machine}
             signedIn={request.signedIn === true}
             onDone={(s) => setStep({ name: 'given', share: s })}
             onBack={() => setStep({ name: 'form' })}
@@ -384,7 +403,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
                     alias={alias}
                     port={port}
                     loading={seen.state === 'loading'}
-                    on={on}
+                    word={word}
                     onReview={(s) => setStep({ name: 'confirm', shareId: s.id })}
                     onNewLink={(s) => void renew(s)}
                   />
@@ -911,7 +930,7 @@ function PeopleList({
   alias,
   port,
   loading,
-  on,
+  word,
   onReview,
   onNewLink,
 }: {
@@ -920,7 +939,7 @@ function PeopleList({
   alias: string;
   port: number | undefined;
   loading: boolean;
-  on: (s: ShareItem) => OnMachine | undefined;
+  word: (s: ShareItem) => Seen | undefined;
   onReview: (s: ShareItem) => void;
   onNewLink: (s: ShareItem) => void;
 }) {
@@ -943,14 +962,15 @@ function PeopleList({
             share={s}
             alias={alias}
             port={port}
-            on={on(s)}
+            on={word(s)?.on}
+            waits={word(s)?.waits}
             onReview={onReview}
             onNewLink={onNewLink}
           />
         ))}
       </ul>
       {loading && <Skeleton className="h-12" />}
-      {open.some((s) => on(s) === 'ended') && (
+      {open.some((s) => word(s)?.on === 'ended') && (
         <p className="mt-1 text-xs text-muted-foreground">{GUEST_LINE}</p>
       )}
       <p className="mt-1 text-xs text-muted-foreground">

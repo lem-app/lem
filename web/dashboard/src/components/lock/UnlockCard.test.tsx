@@ -2,10 +2,12 @@
 // Copyright (c) 2025 Lem
 
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LemContext, useLem } from '@/app-context';
 import { LockStop, type Outcome } from '@/lock/keeper';
 import { dismissed, fakeLock } from '@/test-lock';
-import { armedPage, button, count, flush, press, showLocked, wait } from '@/test-lock-screens';
+import { armedPage, at, button, count, flush, known, press, showLocked, wait } from '@/test-lock-screens';
 import { AccountCard, UnlockCard } from './UnlockCard';
 
 beforeEach(armedPage);
@@ -55,7 +57,7 @@ describe('The unlock card', () => {
     ['other-passkey', 'That passkey belongs to another lock. Choose a different one.'],
     ['removed', 'That passkey was removed from Lock. Choose a different one.'],
     ['unsupported', 'This browser cannot use passkeys. Open Lem in another browser.'],
-    ['no-machine', 'None of your machines answered. One of them has to be online.'],
+    ['no-machine', 'Your machines are offline. One of them has to be online.'],
   ] as const)('%s: says so, opens nothing, and takes another press', async (out, words) => {
     const lock = fakeLock({ state: 'locked' });
     lock.answer('unlock', async () => out);
@@ -105,31 +107,81 @@ describe('The unlock card', () => {
     expect(signal?.aborted).toBe(true);
   });
 
-  it('names what the same press opens, cleaned, and a changed name takes the press back', async () => {
+  it('names what the same press opens, cleaned, each name in a row of its own', async () => {
     const lock = fakeLock({ state: 'locked' });
     const opens = { name: 'sh\u202eell', machine: 'alpha', note: <p>It costs one connection.</p> };
     showLocked(<UnlockCard opens={opens} />, lock);
-    expect(screen.getByText(/^Then/).textContent).toBe('Then shell on alpha opens.');
+    expect(screen.getAllByRole('definition').map((d) => d.textContent)).toEqual(['shell', 'alpha']);
     expect(screen.getByText('It costs one connection.')).toBeTruthy();
     await press('Unlock and open');
     expect(count(lock, 'unlock')).toBe(1);
   });
 
+  it('says that it asks the machines first, where it does', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    lock.answer('unlock', () => new Promise(() => {}));
+    showLocked(<UnlockCard />, lock);
+    await press('Unlock');
+    expect(screen.queryByText('Asking your machines…')).toBeNull();
+    act(() => lock.show({ asking: true }));
+    expect(screen.getByText('Asking your machines…')).toBeTruthy();
+  });
+
+  it('takes no press that began under another name', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    let rename: (n: string) => void = () => {};
+    function Renamed() {
+      const [name, setName] = useState('shell');
+      rename = setName;
+      return <UnlockCard opens={{ name, machine: 'alpha' }} />;
+    }
+    showLocked(<Renamed />, lock);
+    await wait();
+    fireEvent.pointerDown(button('Unlock and open'));
+    act(() => rename('other'));
+    fireEvent.click(button('Unlock and open'), { detail: 1 });
+    expect(count(lock, 'unlock')).toBe(0);
+  });
+
   it("asks for the passkey of the machine's own lock where that is another", async () => {
     const lock = fakeLock({ state: 'open' });
     showLocked(<UnlockCard machineId="m_a" />, lock);
+    expect(screen.queryByText(/has another lock/)).toBeNull();
+    act(() => lock.show(known({ m_a: at('locked', { other: true }) })));
+    expect(screen.getByText(/has another lock/)).toBeTruthy();
     await press('Unlock');
     expect(lock.calls[0]?.args[1]).toBe('m_a');
   });
 });
 
 describe('The card for another account', () => {
+  it('takes no press that began under another name', async () => {
+    const lock = fakeLock();
+    let rename: (n: string) => void = () => {};
+    function Renamed() {
+      const lem = useLem();
+      const [name, setName] = useState('Ada');
+      rename = setName;
+      const session = { ...lem.session, user: { ...lem.session.user, email: undefined, name } };
+      return (
+        <LemContext.Provider value={{ ...lem, session }}>
+          <AccountCard />
+        </LemContext.Provider>
+      );
+    }
+    showLocked(<Renamed />, lock);
+    await wait();
+    fireEvent.pointerDown(button('I changed accounts'));
+    act(() => rename('Eve'));
+    fireEvent.click(button('I changed accounts'), { detail: 1 });
+    expect(count(lock, 'accept')).toBe(0);
+  });
+
   it('names who is signed in and goes on only at a press on it', async () => {
     const lock = fakeLock();
     showLocked(<AccountCard />, lock);
-    expect(screen.getByRole('region', { name: 'Did you change accounts?' }).textContent).toContain(
-      'You are signed in as Ada.',
-    );
+    expect(screen.getByRole('region', { name: 'Did you change accounts?' })).toBeTruthy();
+    expect(screen.getByRole('definition').textContent).toBe('Ada');
     fireEvent.pointerDown(button('I changed accounts'));
     fireEvent.click(button('I changed accounts'), { detail: 1 });
     expect(count(lock, 'accept')).toBe(0);

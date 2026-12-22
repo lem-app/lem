@@ -9,9 +9,9 @@ import { useLem, useLock, type Loaded } from '@/app-context';
 import type { ShareItem } from '@/api/types';
 import { useInventory } from '@/lib/inventory';
 import { useSharing, useSharingStore } from '@/lib/share-store';
-import { failText, granteeQuoted, machineName, resourceName, toastName } from '@/lib/sharing';
+import { failText, granteeQuoted, resourceName, toastName } from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
-import { machineEnded, report, seenAll, underLock, type Seen } from '@/lock/shares';
+import { machineEnded, NOT_ENDED, report, seenAll, underLock, type Seen } from '@/lock/shares';
 
 export function useActiveShares(machineId: string, resourceId: string, mine: boolean): ShareItem[] {
   const { owned } = useSharing();
@@ -42,7 +42,8 @@ export function useReports(machineIds: readonly string[]): void {
   const { lock } = useLem();
   const view = useLock();
   const ids = [...new Set(machineIds)]
-    .filter((id) => underLock(view, id))
+    // With Lock on, one that had no lock may have been given it from another browser since.
+    .filter((id) => view.kept === 'known' || underLock(view, id))
     .sort()
     .join(' ');
   useEffect(() => {
@@ -57,7 +58,6 @@ export function useStopSharing(): (s: ShareItem) => Promise<boolean> {
   const toast = useToast();
   return async (s) => {
     const who = granteeQuoted(s);
-    const since = Date.now();
     try {
       await api.revokeShare(s.id);
     } catch (e) {
@@ -65,11 +65,8 @@ export function useStopSharing(): (s: ShareItem) => Promise<boolean> {
       return false;
     }
     void store?.refresh('owned');
-    if (underLock(lock.view, s.machine_id) && !(await machineEnded(lock, s.machine_id, s.id, since))) {
-      toast({
-        text: `${toastName(machineName(s))} hasn't confirmed that it stopped sharing ${toastName(resourceName(s))} with ${who}.`,
-        tone: 'warning',
-      });
+    if (underLock(lock.view, s.machine_id) && !(await machineEnded(lock, s.machine_id, s.id))) {
+      toast({ text: NOT_ENDED, tone: 'warning' });
       return true;
     }
     toast({ text: `Stopped sharing ${toastName(resourceName(s))} with ${who}. They were disconnected.` });

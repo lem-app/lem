@@ -27,6 +27,7 @@ import { GuestOriginTidy, SharedPage } from '@/components/sharing/SharedPage';
 import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { hasAccess } from '@/lock/shares';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
+import { LockDelivery } from '@/components/lock/LockDelivery';
 import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -247,6 +248,7 @@ export function AppShell({ lem }: { lem: Lem }) {
                 <PresenceAnnouncer />
                 <GuestOriginTidy />
                 <OwnTabCopySync />
+                <LockDelivery />
                 <Layout />
                 <Toasts />
               </DialogsProvider>

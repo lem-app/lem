@@ -6,51 +6,40 @@
 
 import type { MachineSummary } from '@/api/types';
 import { plain } from '@/lib/sharing';
-import { STANDING_TEXT, type LockView, type Standing } from '@/lock/keeper';
+import type { LockView, Standing } from '@/lock/keeper';
 
 export interface LockRow {
   id: string;
   // The control plane's word, cleaned: a text node only.
   name: string;
   stands: Standing;
-  // It answered when it was last asked, since this page opened. Without that, stands is what it signed
-  // in an earlier session at best.
-  reached: boolean;
 }
 
 export const rowName = (m: Pick<MachineSummary, 'alias'>): string => plain(m.alias, 64) || 'Unnamed machine';
 
 export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly MachineSummary[]): LockRow[] {
+  const row = (id: string, name: string): LockRow => {
+    const m = view.machines.get(id);
+    return { id, name, stands: m?.stands ?? 'offline' };
+  };
   const listed = machines.filter((m) => m.status === 'active' || view.machines.has(m.machine_id));
   const ids = new Set(listed.map((m) => m.machine_id));
   return [
-    ...listed.map((m) => ({
-      id: m.machine_id,
-      name: rowName(m),
-      stands: view.machines.get(m.machine_id)?.stands ?? ('unknown' as const),
-      reached: view.machines.get(m.machine_id)?.reached ?? false,
-    })),
-    ...[...view.machines]
-      .filter(([id]) => !ids.has(id))
-      .map(([id, m]) => ({
-        id,
-        name: `Not in your list (${id.slice(-6)})`,
-        stands: m.stands,
-        reached: m.reached,
-      })),
+    ...listed.map((m) => row(m.machine_id, rowName(m))),
+    ...[...view.machines.keys()]
+      .filter((id) => !ids.has(id))
+      .map((id) => row(id, `Not in your list (${id.slice(-6)})`)),
   ];
 }
 
-// The words for a row. A silent machine is never plainly Locked: it may have been unlocked since.
-export const standingText = (r: LockRow): string =>
-  r.reached || r.stands === 'unknown' || r.stands === 'key'
-    ? STANDING_TEXT[r.stands]
-    : `No answer. Before: ${STANDING_TEXT[r.stands]}`;
+// This browser's own store has not told, so nothing may be stated of Lock, on or off.
+export const untold = (v: Pick<LockView, 'kept'>): boolean => v.kept === 'loading' || v.kept === 'unreadable';
+export const UNTOLD = 'Lock could not be checked';
 
-export const isOn = (r: LockRow) => r.stands === 'locked' && r.reached;
-// Not locked by its own signed word. Silence is not that, and another browser may have locked one that
-// never was since it last answered.
-export const isOff = (r: LockRow) => r.stands === 'unlocked' || (r.stands === 'never' && r.reached);
+export const isOn = (r: LockRow) => r.stands === 'locked';
+// An "off" from before a machine went offline does not count: another browser may have locked it since,
+// and the passkeys that open it would then be called ones to delete.
+export const isOff = (r: LockRow) => r.stands === 'unlocked';
 
 function counted(rows: readonly LockRow[], is: (r: LockRow) => boolean, all: string, some: string): string {
   const n = rows.filter(is).length;

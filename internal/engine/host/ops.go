@@ -92,6 +92,11 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 			a.answerSealed(m, sl, raw, wire.OperationReply{Key: op.Document().Key, State: string(resource.OpFailed), Error: e.Wire()})
 			return
 		}
+		if share && a.shorten(op) != nil {
+			e := resource.Errorf(resource.ErrStateUnavailable, "the machine could not write the share's earlier end, so nothing changed", "")
+			a.answerSealed(m, sl, raw, wire.OperationReply{Key: op.Document().Key, State: string(resource.OpFailed), Error: e.Wire()})
+			return
+		}
 	}
 	if h := a.cfg.hooks.beforeOpPolicyCheck; h != nil {
 		h(op.Grant())
@@ -103,7 +108,7 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	r := a.cfg.Resources.ApplyOperation(ctx, op, version)
 	if share && r.State == string(resource.OpSucceeded) && a.shared(op, sl.Binding.Epoch) != nil {
 		r.State, r.OpID, r.Target = string(resource.OpFailed), "", nil
-		r.Error = resource.Errorf(resource.ErrStateUnavailable, "the share was kept but lets nobody in until it is given again", "").Wire()
+		r.Error = resource.Errorf(resource.ErrStateUnavailable, "the machine could not write the share down: a new one lets nobody in, and one it had ends when it did; give it again", "").Wire()
 	}
 	if grant {
 		a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, Key: r.Key, OpID: r.OpID, State: r.State,

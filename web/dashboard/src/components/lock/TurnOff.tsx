@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLem, useLock } from '@/app-context';
 import { useDialogs, type DialogProps } from '@/components/dialogs/controller';
 import { Text } from '@/components/sharing/bits';
@@ -17,9 +17,9 @@ import {
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
-import { passkeys } from '@/lock/keeper';
+import { passkeys, STOP_TEXT } from '@/lock/keeper';
 import { OUTCOME_TEXT, useAttempt } from './attempt';
-import { isOff, lockRows, offTitle } from './standing';
+import { isOff, lockRows, offTitle, untold, UNTOLD } from './standing';
 import { UnlockCard } from './UnlockCard';
 
 export function TurnOff() {
@@ -42,11 +42,23 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
 
   // Signed, and then another Change took its place: nothing of it happened.
   const lost = signed && view.lost === 'off';
+  // From the moment it is signed, by this press or anywhere else, and not only once every machine was
+  // asked: one that took it is open to any signed-in browser already, and cancelling stops nothing.
+  const over = (signed && !lost) || view.pending === 'off' || (view.kept === 'known' && view.state === 'off');
+
+  const listed = inv.machines;
+  // Asked while the person reads, so that a silent machine does not hold up the passkey dialog after the
+  // press. What they say comes in the view, and turning off asks for itself, so a failure here is none.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current || listed.state !== 'ok') return;
+    asked.current = true;
+    lock.look(listed.value.filter((m) => m.status === 'active')).catch(() => {});
+  }, [lock, listed]);
 
   const off = () => {
     setSigned(false);
-    const listed = inv.machines.state === 'ok' ? inv.machines.value : [];
-    const active = listed.filter((m) => m.status === 'active');
+    const active = listed.state === 'ok' ? listed.value.filter((m) => m.status === 'active') : [];
     void run((signal) => lock.change({ off: true }, passkeys(signal), active)).then((out) => {
       if (out === 'done') setSigned(true);
       if (out === 'needs-unlock') setUnlockFirst(true);
@@ -55,7 +67,7 @@ export function TurnOffDialog({ close }: DialogProps<'lock-off'>) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      {(signed && !lost) || view.pending === 'off' ? (
+      {over ? (
         <Over close={close} />
       ) : unlockFirst && view.state !== 'open' ? (
         <>
@@ -116,16 +128,19 @@ function Over({ close }: { close: () => void }) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{offTitle(rows)}</DialogTitle>
+        <DialogTitle>{untold(view) ? UNTOLD : offTitle(rows)}</DialogTitle>
         <DialogDescription role="status">
-          {rows.length > 0 && left.length === 0
-            ? 'You can delete its passkeys from your password manager.'
-            : 'Keep your passkey until it is off on every machine.'}
+          {untold(view)
+            ? STOP_TEXT.storage
+            : // A list that was not read may hold a machine this browser does not know.
+              inv.machines.state === 'ok' && rows.length > 0 && left.length === 0
+              ? 'You can delete its passkeys from your password manager.'
+              : 'Keep your passkey until it is off on every machine.'}
         </DialogDescription>
       </DialogHeader>
-      {left.length > 0 && (
+      {left.length > 0 && !untold(view) && (
         <DialogBody>
-          <p className="text-sm">These have not said that it is off. Open Lem here once they are online:</p>
+          <p className="text-sm">Not off yet. Open Lem here once they are online:</p>
           <ul className="flex list-disc flex-col gap-1 pl-5 text-sm" aria-label="Not off yet">
             {left.map((r) => (
               <li key={r.id}>

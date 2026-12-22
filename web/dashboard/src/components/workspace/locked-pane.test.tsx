@@ -10,10 +10,15 @@ import type { DashboardConfig } from '@/lib/config';
 import { STOP_TEXT, type LockView, type Stop } from '@/lock/keeper';
 import { Workspaces, type Tab } from '@/runtime/workspace';
 import { fakeLock } from '@/test-lock';
+import { at, known } from '@/test-lock-screens';
 import { list, renderSignedIn } from '@/test-utils';
 import { ALPHA, BUILD, CFG, fake, open, SHELL } from '@/test-workspace';
 import { PaneState } from './Panes';
 
+// What a program can put over its terminal, as marks: each has tests of its own.
+vi.mock('./CopyAsk', () => ({ CopyAsk: () => <i data-testid="over-frame">copy</i> }));
+vi.mock('./LinkAsk', () => ({ LinkAsk: () => <i data-testid="over-frame">link</i> }));
+vi.mock('./AgentOthers', () => ({ AgentOthers: () => <i data-testid="over-frame">agents</i> }));
 vi.mock('@/runtime/connection', async () => ({
   ResourceConnection: (await import('@/test-fake-conn')).FakeConn,
 }));
@@ -55,8 +60,10 @@ const frameBox = (id: string) => screen.getByTestId(`slot-${id}`).querySelector(
 describe('A pane that Lock kept from connecting', () => {
   it('has the card, with its frame put away and nothing of it to press', async () => {
     const { tabs, lock } = await setup('locked');
+    expect(screen.getAllByTestId('over-frame').map((e) => e.textContent)).toEqual(['copy', 'link', 'agents']);
     stop(tabs[0], 'unlock');
     expect(screen.getByTestId('unlock-card')).toBeTruthy();
+    expect(screen.queryAllByTestId('over-frame')).toEqual([]);
     expect(frameBox('trm_1')?.className.split(/\s+/)).toContain('hidden');
     expect(screen.queryByRole('button', { name: 'Type in shell on alpha' })).toBeNull();
     expect(screen.queryByTestId('cover-trm_1')).toBeNull();
@@ -93,7 +100,8 @@ describe('A pane that Lock kept from connecting', () => {
   it("asks for the machine's own lock where it has another", async () => {
     const { tabs, lock } = await setup('open');
     vi.useFakeTimers();
-    stop(tabs[0], 'other');
+    act(() => lock.show(known({ [ALPHA.machine_id]: at('locked', { other: true }) })));
+    stop(tabs[0], 'unlock');
     act(() => vi.advanceTimersByTime(ARM_MS));
     const b = screen.getByRole('button', { name: 'Unlock' });
     fireEvent.pointerDown(b);
@@ -107,24 +115,16 @@ describe('A pane that Lock kept from connecting', () => {
     expect(screen.getByTestId('account-card')).toBeTruthy();
   });
 
-  it.each([
-    'key',
-    'behind',
-    'fork',
-    'clock',
-    'unreadable',
-    'unwritable',
-    'silent',
-    'refused',
-    'ended',
-    'storage',
-  ] as const)("%s: Lock's fixed words, no card", async (why) => {
-    const { tabs } = await setup('open');
-    stop(tabs[0], why);
-    expect(screen.getByText(STOP_TEXT[why])).toBeTruthy();
-    expect(screen.queryByText('raw')).toBeNull();
-    expect(screen.queryByTestId('unlock-card')).toBeNull();
-  });
+  it.each(['identity', 'stuck', 'ended', 'old', 'clock', 'silent', 'busy', 'refused', 'storage'] as const)(
+    "%s: Lock's fixed words, no card",
+    async (why) => {
+      const { tabs } = await setup('open');
+      stop(tabs[0], why);
+      expect(screen.getByText(STOP_TEXT[why])).toBeTruthy();
+      expect(screen.queryByText('raw')).toBeNull();
+      expect(screen.queryByTestId('unlock-card')).toBeNull();
+    },
+  );
 });
 
 it("a guest's pane never has the card, whatever stop it is given", async () => {
@@ -139,6 +139,6 @@ it("a guest's pane never has the card, whatever stop it is given", async () => {
     lem: { lock: fakeLock({ state: 'locked' }) },
   });
   await waitFor(() => expect(screen.getByText("Couldn't connect")).toBeTruthy());
-  expect(screen.queryByText('Locked')).toBeNull();
+  expect(screen.queryByText('Unlock needed')).toBeNull();
   expect(screen.queryByTestId('unlock-card')).toBeNull();
 });

@@ -17,6 +17,9 @@ import {
   type Trust,
 } from './statements';
 
+// The head of the state it was made on.
+export const madeOn = (signed: Uint8Array): Uint8Array => changeIn(signed).prev;
+
 export const hasPass = (signed: Uint8Array): boolean => isChangeWithPass(decodeSigned(signed).statement);
 
 export function changeIn(signed: Uint8Array): Trust {

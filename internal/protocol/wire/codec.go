@@ -139,11 +139,14 @@ func init() {
 		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
 		{"machine.rename.request", MachineRenameRequest{}},
-		{"auth.logout_all.request", LogoutAllRequest{}}, {"session.list.response", SessionListResponse{}},
+		{"auth.logout_all.request", LogoutAllRequest{}}, {"auth.logout_others.request", LogoutOthersRequest{}},
+		{"session.list.response", SessionListResponse{}},
 		{"identity.disconnect.request", IdentityDisconnectRequest{}},
 		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
 		{"workspace.response", WorkspaceResponse{}}, {"workspace.put.request", WorkspacePutRequest{}},
 		{"workspace.put.response", WorkspacePutResponse{}}, {"workspace.conflict", WorkspaceConflict{}},
+		{"sealed.response", SealedResponse{}}, {"sealed.put.request", SealedPutRequest{}},
+		{"sealed.put.response", SealedPutResponse{}}, {"sealed.conflict", SealedConflict{}},
 		{"share.create.request", ShareCreateRequest{}}, {"share.create.response", ShareCreateResponse{}},
 		{"share.response", ShareResponse{}}, {"share.list.response", ShareListResponse{}},
 		{"shared.list.response", SharedListResponse{}}, {"share.confirm.request", ShareConfirmRequest{}},
@@ -360,12 +363,17 @@ func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDe
 func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LogoutAllRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*LogoutOthersRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*IdentityDisconnectRequest) UnmarshalJSON([]byte) error  { return ErrUseDecode }
 func (*NoticeAckRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*WorkspaceResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*WorkspacePutRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*WorkspacePutResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*WorkspaceConflict) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*SealedResponse) UnmarshalJSON([]byte) error             { return ErrUseDecode }
+func (*SealedPutRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*SealedPutResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*SealedConflict) UnmarshalJSON([]byte) error             { return ErrUseDecode }
 func (*SessionListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }

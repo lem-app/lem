@@ -109,11 +109,13 @@ function SharingList() {
   const active = list.filter((s) => s.state === 'active' && !stopped.includes(s));
   const invited = list.filter((s) => s.state === 'invited');
   const ended = list.filter(isOver).slice(0, 20);
+  const word = (s: ShareItem) => all.find((x) => x.share === s);
   const row = (s: ShareItem) => (
     <OwnerShareRow
-      key={s.id}
+      key={`${s.machine_id} ${s.id}`}
       share={s}
-      on={all.find((x) => x.share === s)?.on}
+      on={word(s)?.on}
+      waits={word(s)?.waits}
       showTerminal
       onReview={review}
     />

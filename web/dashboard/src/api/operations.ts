@@ -257,6 +257,8 @@ export async function runOperation(
     let pinned = false;
     // It refused for Lock once, and was asked again.
     let heeded = false;
+    // Sealed to a secret this page kept from before, and nothing the machine sealed has come back.
+    let doubtful = false;
     const deadline = timers.set(() => {
       if (posted) {
         // Perhaps a secret the machine replaced: the next operation asks the machine again.
@@ -280,6 +282,10 @@ export async function runOperation(
       quiet = timers.set(() => {
         quietMs = Math.min(quietMs * 2, 2 * timing.resendMs);
         resend();
+        if (doubtful) {
+          doubtful = false;
+          freshen().catch(() => {});
+        }
       }, quietMs);
     }
     // The same body every time.
@@ -353,7 +359,7 @@ export async function runOperation(
         await lock.heed(machineId, code);
       } catch (e) {
         if (e instanceof LockStop && e.what === 'silent') heeded = false;
-        else fail(e);
+        else fail(e instanceof LockStop && posted ? new LockStop(e.what, true) : e);
         return false;
       }
       return !done;
@@ -368,7 +374,8 @@ export async function runOperation(
     // answer comes; an answer counts only for one of them, signed by the machine key the control
     // plane named for that asking. Rejects with engine_outdated's refusal for an engine too old to
     // seal.
-    function askSecret(): Promise<HeldSecret> {
+    // once: beside an operation that is under way already, which goes on whatever becomes of it.
+    function askSecret(once = false): Promise<HeldSecret> {
       return new Promise<HeldSecret>((resolveSecret, rejectSecret) => {
         const key = opKey();
         const asked: { priv: CryptoKey; epk: Uint8Array; host: Promise<HostKey | null> }[] = [];
@@ -416,7 +423,7 @@ export async function runOperation(
         );
         async function ask(first: boolean): Promise<void> {
           if (done || got) return;
-          timer = timers.set(() => void ask(false), timing.resendMs);
+          if (!once) timer = timers.set(() => void ask(false), timing.resendMs);
           try {
             const { priv, epk } = await secretKeyPair();
             const shown = await lock?.secret(machineId, epk);
@@ -449,10 +456,10 @@ export async function runOperation(
               rejectSecret(e);
               return;
             }
-            refused(e, first);
+            if (!once) refused(e, first);
           }
         }
-        void ask(true);
+        void ask(!once);
       });
     }
 
@@ -462,6 +469,21 @@ export async function runOperation(
         sealed: null,
         body: { machine_id: machineId, key: doc.key, request: encodeBase64Url(encodeClearUpdate(doc)) },
       };
+    }
+
+    // The machine may have made a new secret that nobody told this page of. What it cannot open it cannot
+    // answer, so it is asked, once. With another secret the same operation goes out again under its own
+    // key, so that a machine which ran it after all runs it no second time.
+    async function freshen(): Promise<void> {
+      const was = prepared?.sealed;
+      if (was === null || was === undefined) return;
+      const s = await askSecret(true);
+      if (done || (s.epoch === was.b.epoch && s.keyVersion === was.b.keyVersion && same(s.pub, was.pub)))
+        return;
+      secrets.keep(machineId, s);
+      prepared = await prepare();
+      doubtful = false;
+      resend();
     }
 
     async function prepare(): Promise<Prepared> {
@@ -474,6 +496,7 @@ export async function runOperation(
         !(held.keyVersion === known.keyVersion && same(held.pub, known.machineKey))
       )
         held = null;
+      doubtful = held !== null;
       if (held === null) {
         try {
           held = await askSecret();
@@ -537,6 +560,7 @@ export async function runOperation(
             if (at === null) return;
             const r = await openAnswer(at, doc.key, m);
             if (r === null || done) return;
+            doubtful = false;
             onProgress?.(r.state);
             if (r.state === 'succeeded')
               finish(() =>

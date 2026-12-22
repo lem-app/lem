@@ -13,7 +13,7 @@ export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   unsupported: 'This browser cannot use passkeys. Open Lem in another browser.',
   lost: 'Another change to Lock was made first. Check what there is now, then try again.',
   pending: 'An earlier change to Lock is still on its way to your machines. Try again once one is online.',
-  'no-machine': 'None of your machines answered. One of them has to be online.',
+  'no-machine': 'Your machines are offline. One of them has to be online.',
   locked: 'Lock is on already. Unlock this browser instead.',
   'needs-unlock': 'Unlock this browser first.',
   'no-passkey-stays': 'Add another passkey first.',
@@ -30,7 +30,8 @@ export interface Attempt {
   // How the last one ended, for a screen that has more to offer than the words. Null for one that threw.
   outcome: Outcome | null;
   // Null when it threw, or when one is under way: a second dialog would close the first.
-  run: (ask: (signal: AbortSignal) => Promise<Outcome>) => Promise<Outcome | null>;
+  // A press that ends with more to tell than 'done' gives that instead.
+  run: <T extends Outcome | object>(ask: (signal: AbortSignal) => Promise<T>) => Promise<T | null>;
   stop: () => void;
 }
 
@@ -42,7 +43,7 @@ export function useAttempt(): Attempt {
   const stop = useCallback(() => now.current?.abort(), []);
   // The browser's dialog must not outlive the words that say what it is for.
   useEffect(() => stop, [stop]);
-  const run = useCallback<Attempt['run']>(async (ask) => {
+  const run = useCallback(async <T extends Outcome | object>(ask: (signal: AbortSignal) => Promise<T>) => {
     if (now.current !== null) return null;
     const c = new AbortController();
     now.current = c;
@@ -52,8 +53,10 @@ export function useAttempt(): Attempt {
     try {
       // Called before anything is awaited: a browser takes the dialog only from the press itself.
       const out = await ask(c.signal);
-      setOutcome(out);
-      if (out !== 'done') setFailed(OUTCOME_TEXT[out]);
+      const ended: Outcome | object = out;
+      const how = typeof ended === 'object' ? 'done' : ended;
+      setOutcome(how);
+      if (how !== 'done') setFailed(OUTCOME_TEXT[how]);
       return out;
     } catch (e) {
       setFailed(failure(e));

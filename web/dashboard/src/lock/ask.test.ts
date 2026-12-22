@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Timers } from '@/api/operations';
 import { FakeControlPlane, LockedMachine, makeLock } from '@/test-lock';
 import { sealedVectors } from '@/test-machine';
-import { askLock } from './ask';
+import { askLock as asked, OUTDATED } from './ask';
 import { lockRequest, openBox, openReport, reportMessage } from './box';
 import { sha256 } from './codec';
 
@@ -87,6 +87,24 @@ describe('what a machine and the engine agree on', () => {
 });
 
 describe('asking a machine for its lock', () => {
+  // No machine here is too old for Lock.
+  const askLock = async (...a: Parameters<typeof asked>) => {
+    const r = await asked(...a);
+    if (r === OUTDATED) throw new Error('too old');
+    return r;
+  };
+
+  it('tells one that is too old, and one request too many, from silence', async () => {
+    const { cp, d } = await setup();
+    cp.refuse = () => 'engine_outdated';
+    expect(await asked(d, 'mch_1', 0)).toBe(OUTDATED);
+    cp.refuse = () => 'rate_limited';
+    await expect(asked(d, 'mch_1', 0)).rejects.toMatchObject({ what: 'busy' });
+    cp.refuse = () => null;
+    cp.drop = () => true;
+    expect(await asked(d, 'mch_1', 0)).toBeNull();
+  });
+
   it('gets the whole chain, and the key that signed it', async () => {
     const { m, lock, d } = await setup();
     const a = await askLock(d, 'mch_1', 0);
@@ -115,7 +133,7 @@ describe('asking a machine for its lock', () => {
     const lies: Record<string, FakeControlPlane['relay']> = {
       'the answer to an earlier request': (r) => [{ ...r, ...old }, r],
       'one of its own': async (r, q) => [
-        { ...r, ...coded(await stranger.answer(decodeBase64Url(q.request), now)) },
+        { ...r, ...coded(await stranger.answer(decodeBase64Url(q.request))) },
         r,
       ],
       'the true signature over another box': (r) => [{ ...r, sealed: old.sealed }, r],
@@ -134,10 +152,10 @@ describe('asking a machine for its lock', () => {
   it('gives up on a machine that says nothing', async () => {
     const { cp, d, clock } = await setup();
     cp.relay = () => [];
-    const asked = askLock(d, 'mch_1', 0);
+    const waits = askLock(d, 'mch_1', 0);
     await vi.waitFor(() => expect(cp.requests).toHaveLength(1));
     clock.late();
-    expect(await asked).toBeNull();
+    expect(await waits).toBeNull();
   });
 
   it('names a key only as the control plane did, so the caller can tell a stranger', async () => {
