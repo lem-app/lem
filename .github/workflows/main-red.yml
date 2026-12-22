@@ -4,14 +4,17 @@
 # One issue, "main is red", open while a push run on main's newest commit has
 # failed, and closed once a later commit's push runs all ended with none
 # failed (scripts/ci-main-red.sh). Main's runs no longer hold back staging,
-# so a red one has to be seen.
+# so a red one has to be seen. Another, "The flake watch is red", from the
+# nightly watch's red run to its next green one.
 #
 # workflow_run runs this file as main has it, with a write token, whatever
 # the run that triggered it: only a push run on main in this repository
-# counts, and the only code checked out is main's own script, at main's
-# commit (never the triggering run's), which reads the runs and logs as data.
+# counts, or the watch's nightly or manual run there. The only code checked
+# out is main's own script, at main's commit (never the triggering run's),
+# which reads the runs, the logs and the watch's report as data.
 #
-# The list is every workflow with a push to main (the harness tests check).
+# The list is every workflow with a push to main (the harness tests check),
+# and the watch.
 
 name: Main is red
 
@@ -22,6 +25,7 @@ on:
       - CI
       - Dashboard
       - E2E
+      - Flake watch
       - Go
       - Installer
       - macOS
@@ -31,10 +35,10 @@ on:
     types: [completed]
     branches: [main]
 
-# One at a time, each reading main as it is then: a later one sees all an
-# earlier one would have.
+# A group keeps only its newest waiting run, and an alert sees only its own
+# issue: in one group a push's alert and the watch's would drop each other.
 concurrency:
-  group: main-red
+  group: main-red-${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && 'watch' || github.event.workflow_run.event }}
   cancel-in-progress: false
 
 permissions: {}
@@ -42,7 +46,11 @@ permissions: {}
 jobs:
   alert:
     name: main is red?
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    if: >-
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.path == '.github/workflows/flake-watch.yml'
+      && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+      || github.event.workflow_run.path != '.github/workflows/flake-watch.yml' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Issues to write; the runs, jobs and logs to read, and main's script.
@@ -65,4 +73,5 @@ jobs:
           REPO: ${{ github.repository }}
           # The commit of the run that ended, as data: the script checks its form.
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          WATCH: ${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && github.event.workflow_run.id || '' }}
         run: scripts/ci-main-red.sh

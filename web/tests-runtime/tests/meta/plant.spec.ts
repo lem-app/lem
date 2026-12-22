@@ -4,10 +4,14 @@
 // Plants for meta/run.sh. Run only by meta/playwright.config.ts, never by
 // the suite.
 
+import { writeFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { NOT_SETTLED, test as ft } from '../lib/fixtures.ts';
 
 test('plant: flake', async ({}, info) => {
+  const f = info.outputPath('evidence.txt');
+  writeFileSync(f, `attempt ${info.retry}`);
+  await info.attach('evidence', { path: f });
   expect(info.retry, 'the first attempt fails').toBe(1);
 });
 

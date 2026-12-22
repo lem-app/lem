@@ -185,17 +185,21 @@ mo_push_names() { # workflows dir: the name of each workflow a push to main star
     sed -n '/^on:$/,/^[a-z]/p' "$f" | grep -A1 -x '  push:' | grep -qxF '    branches: [main]' && sed -n 's/^name: //p' "$f"
   done | sort
 }
+# This repository's main alone: a push run, or the watch's nightly or manual one.
+MO_RED_IF=" github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') || github.event.workflow_run.path != '.github/workflows/flake-watch.yml' && github.event.workflow_run.event == 'push') "
 mo_red_ok() { # workflows dir
   local f="$1/main-red.yml" b
-  [ "$(sed -n '/^    workflows:$/,/^    [a-z]/p' "$f" | sed -n 's/^      - //p' | sort)" = "$(mo_push_names "$1")" ] || { echo "main-red.yml: not every push workflow of main" >&2; return 1; }
+  [ "$(sed -n '/^    workflows:$/,/^    [a-z]/p' "$f" | sed -n 's/^      - //p' | sort)" = "$({ mo_push_names "$1"; echo 'Flake watch'; } | sort)" ] || { echo "main-red.yml: not every push workflow of main, and the flake watch" >&2; return 1; }
   [ "$(sed -n '/^on:$/,/^[a-z]/p' "$f" | grep -E '^  [a-z_]+:' | tr -d ' ')" = "workflow_run:" ] || return 1
   grep -qx '    types: \[completed\]' "$f" && grep -qx '    branches: \[main\]' "$f" && grep -qx 'permissions: {}' "$f" || return 1
   b="$(sed -n '/^    permissions:$/,/^    [a-z]/p' "$f" | grep '^      ' | sort | tr -d ' ' | tr '\n' ' ')"
   [ "$b" = "actions:read contents:read issues:write " ] || { echo "main-red.yml: permissions $b" >&2; return 1; }
-  grep -qxF "    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository" "$f" || return 1
+  [ "$(sed -n '/^    if: >-$/,/^    runs-on:/p' "$f" | sed '1d;$d' | tr -s ' \n' ' ')" = "$MO_RED_IF" ] || { echo "main-red.yml: another run than a push on main or the watch there counts" >&2; return 1; }
+  grep -qxF "  group: main-red-\${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && 'watch' || github.event.workflow_run.event }}" "$f" && grep -qx '  cancel-in-progress: false' "$f" || { echo "main-red.yml: a push's alert and the watch's can drop each other" >&2; return 1; }
   # main's own script at main's commit, never the triggering run's head: its
   # commit reaches the script as data, in one environment line.
   ! grep -vxF '          RUN_SHA: ${{ github.event.workflow_run.head_sha }}' "$f" | grep -qE 'workflow_run\.head_(sha|commit)|pull_request_target|secrets\.' &&
+    grep -qxF "          WATCH: \${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && github.event.workflow_run.id || '' }}" "$f" &&
     grep -qxF '          ref: ${{ github.sha }}' "$f" || return 1
   [ "$(grep -c '^ *uses: ' "$f")" = "$(grep -cE '^ *uses: [a-z0-9-]+/[a-z0-9-]+@[0-9a-f]{40} # v' "$f")" ] || { echo "main-red.yml: an action not pinned by commit" >&2; return 1; }
 }
@@ -205,7 +209,12 @@ check "main red guard: a push workflow left out fails" mo_rplant '/^      - Go$/
 check "main red guard: contents: write fails" mo_rplant 's/^      contents: read$/      contents: write/'
 check "main red guard: the triggering run's head checked out fails" mo_rplant 's/^          ref: \${{ github.sha }}$/          ref: ${{ github.event.workflow_run.head_sha }}/'
 check "main red guard: the run's commit put into the shell line fails" mo_rplant 's/^        run: scripts\/ci-main-red.sh$/        run: RUN_SHA=${{ github.event.workflow_run.head_sha }} scripts\/ci-main-red.sh/'
-check "main red guard: any event's run counted fails" mo_rplant "s/^    if: github.event.workflow_run.event == 'push' \&\& /    if: /"
+check "main red guard: any event's run counted fails" mo_rplant "s/ \&\& github.event.workflow_run.event == 'push')\$/)/"
+check "main red guard: the watch on another branch counted fails" mo_rplant "s/^      github.event.workflow_run.head_branch == 'main' \&\& /      /"
+check "main red guard: the watch's pull request runs counted fails" mo_rplant "/^      \&\& (github.event.workflow_run.event == 'schedule'/d"
+check "main red guard: the flake watch left out fails" mo_rplant '/^      - Flake watch$/d'
+check "main red guard: one group for both issues, where one waiting alert drops the other, fails" mo_rplant 's/^  group: main-red-.*/  group: main-red/'
+check "main red guard: an alert cut short by the next fails" mo_rplant 's/^  cancel-in-progress: false$/  cancel-in-progress: true/'
 check "main red guard: an action by tag fails" mo_rplant 's/actions\/checkout@[0-9a-f]\{40\} # v7.0.1/actions\/checkout@v7 # v7/'
 rm -rf "$MO/wf" && cp -r .github/workflows "$MO/wf" && printf 'name: New push\non:\n  push:\n    branches: [main]\njobs: {}\n' >"$MO/wf/new.yml"
 check "main red guard: a new push workflow of main not listed fails" not mo_red_ok "$MO/wf"
@@ -254,7 +263,7 @@ mr_runs() { # SHA, runs as mr_world's: that commit's push runs
   done
   mrx "repos/lem-app/lem/actions/runs?head_sha=$sha&event=push&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "${rows[*]}")]}"
 }
-mr_issue() { mrx "repos/lem-app/lem/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" '[{"number":7,"title":"main is red"},{"number":8,"title":"main is red","pull_request":{}}]'; }
+mr_issue() { mrx "repos/lem-app/lem/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" '[{"number":8,"title":"main is red","pull_request":{}},{"number":7,"title":"main is red"}]'; }
 mr_job() { # run id, job id, name, conclusion, log
   local f="$MRF/$(mrp "repos/lem-app/lem/actions/runs/$1/jobs?filter=latest&per_page=100")"
   { [ -f "$f" ] && cat "$f" || echo '{"jobs":[]}'; } | jq -c --argjson id "$2" --arg n "$3" --arg c "$4" '.jobs += [{id: $id, name: $n, conclusion: $c}]' >"$f.x" && mv "$f.x" "$f"

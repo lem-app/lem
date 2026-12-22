@@ -11,7 +11,8 @@
 # whose records are in it is listed apart and is no news: it may be fixed since,
 # and if it is not, its next retried pass is a record not told of. A record is
 # one attempt's: a run's second attempt is news again. --json holds
-# them all.
+# them all. Under the news, what each first attempt failed with, and the
+# artifact that has its trace.
 #
 # Exits 1 if any test is news, 0 if none, 2 if a record cannot be read.
 
@@ -52,7 +53,8 @@ rows="$(jq -c 'group_by([.test, .engine])
   | map({test: .[0].test, engine: .[0].engine,
       runs: (map(.runs) | add), passed_on_retry: (map(.passed_on_retry) | add),
       failed: (map(.failed) | add), failures: (map(.failures) | add),
-      run_ids: (map(.run) | unique), records: (map(.record) | unique)})
+      run_ids: (map(.run) | unique), records: (map(.record) | unique),
+      first: map(select(.first_error | type == "string") | {record, error: .first_error, kept: ((.kept // []) | length)})})
   | sort_by(-.failures, .engine, .test)' <<<"$rows")"
 [ -z "$json" ] || jq '.' <<<"$rows" >"$json"
 
@@ -68,7 +70,12 @@ n="$(jq '.news | length' <<<"$split")" old="$(jq '.old | length' <<<"$split")"
 {
   echo "### $title"
   echo
-  if [ "$n" != 0 ]; then table news
+  if [ "$n" != 0 ]; then
+    table news
+    # In a code block without a backquote of its own: a page under test can put any text in an error.
+    jq -r '.news[] | . as $r | .first[:3][] |
+      "", "\($r.test | gsub("`"; "")) (\($r.engine)), first attempt, run \(.record | split("/")[0])\(if .kept > 0 then ", its trace in the artifact \(.record | split("/")[1] | sub("^retried-tests-"; "retried-traces-"))" else "" end):", "",
+      "```text", (.error | gsub("`"; "") | gsub("\r"; "") | split("\n") | .[:25] | map(.[:300]) | join("\n")), "```"' <<<"$split"
   elif [ "$old" = 0 ]; then echo "No test passed only on its retry there."
   else echo "No test passed only on its retry there since the last report."
   fi

@@ -451,6 +451,14 @@ jobs:
           path: ${{ runner.temp }}/rt-out/playwright*/retried.json
           retention-days: 14
           if-no-files-found: ignore
+      - name: Upload the retried tests' first attempts
+        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-traces-runtime-chromium-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rt-out/playwright*/retried/
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Upload logs and Playwright traces
         if: ${{ failure() && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -508,6 +516,14 @@ jobs:
         with:
           name: retried-tests-e2e-smoke-${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried.json
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Upload the retried tests' first attempts
+        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-traces-e2e-smoke-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried/
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload logs
