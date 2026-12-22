@@ -36,6 +36,18 @@ check "go-test: ./... alone: the full run, not the inner loop" called "go vet ./
 check "go-test: ./... alone: not passed on (the race pass would cover the module)" \
   not_called ' go-test ./...'
 
+# The browser runtime's unit tests alone: node, no Go, and no network made.
+node_only() { called "$1" && not_called "network create" && not_called "go test" && not_called "type=volume"; }
+gorun ./internal/control/web/test/label-sw.test.mjs
+check "go-test: a file of the runtime's unit tests: node on it alone, with no network" \
+  node_only "node --test internal/control/web/test/label-sw.test.mjs"
+check "go-test: ... in a container with none" called "--network none"
+gorun --test-name-pattern=wipe internal/control/web/test/
+check "go-test: their directory: node on all of them, its own arguments passed on" \
+  node_only "node --test --test-name-pattern=wipe internal/control/web/test/*.test.mjs"
+rc=0; gorun ./internal/control/web/test ./internal/cp/ || rc=$?
+check "go-test: Go tests and those in one run: refused" eval '[ "$rc" = 2 ] && not_called "node --test" && not_called "go test"'
+
 # The persistent volume is the inner loop's alone: whatever a run leaves in
 # it must never be an input to the full run, the gate's check.
 gorun
