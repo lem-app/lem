@@ -87,6 +87,7 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		defer startEngineLog(stderr)()
 		boundProcs()
 		_ = os.Unsetenv(ptyholder.LogFileEnv)
+		giveShellsABrowser()
 		// The bounds on the screens' memory are the engine's to say, on the command line.
 		lim, rest, err := ptyholder.ParseArgs(args[1:])
 		if err != nil {
