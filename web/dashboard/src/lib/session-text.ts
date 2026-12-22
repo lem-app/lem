@@ -36,9 +36,11 @@ function names(all: readonly string[]): string {
 
 type Say = (who: string, many: boolean) => string;
 
-const UNAVAILABLE: Record<'refused' | 'failed' | 'limit', Say> = {
+const UNAVAILABLE: Record<'refused' | 'failed' | 'locked' | 'limit', Say> = {
   refused: (who, many) => `${who} ${many ? 'do' : 'does'} not list sessions.`,
   failed: (who) => `Could not connect to ${who}.`,
+  locked: (who, many) =>
+    `${who} ${many ? 'are' : 'is'} locked. Use your passkey to see ${many ? 'their' : 'its'} sessions.`,
   limit: (who) => `Too many machines at once to list ${who}.`,
 };
 
