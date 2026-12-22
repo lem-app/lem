@@ -238,6 +238,7 @@ if [ -n "${E2E_CLEAN_NOOP:-}" ]; then
 fi
 
 rc=0
+[ -z "$projects$labelled_containers$labelled_networks" ] || lem_clean_place
 for p in $projects; do
   lem_teardown_project "$p" || rc=1
 done

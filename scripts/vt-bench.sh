@@ -27,11 +27,12 @@ lem_args none "$@"
 IIDFILE="$(mktemp)"
 CONTAINER="lem-vt-bench-$$"
 cleanup() {
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  trap '' INT TERM HUP
+  lem_clean_alone "$CONTAINER"
   rm -f "$IIDFILE"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
 lem_builder
 docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=vt" \

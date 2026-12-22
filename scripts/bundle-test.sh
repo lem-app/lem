@@ -91,7 +91,7 @@ declare -A LANE_PID=()
 cleanup() {
   local code=$?
   set +e
-  trap '' INT TERM
+  trap '' INT TERM HUP
   for p in ${LANE_PID[@]+"${LANE_PID[@]}"}; do pkill -TERM -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done
   say "collecting logs into $OUT"
   for p in world cp turn; do
@@ -108,10 +108,10 @@ cleanup() {
     cat "$RESULTS"
     exit 1
   fi
-  docker rm -f "$CP-echo" "$CP-hang" "$WORLD-probe" "$WORLD-probe2" >/dev/null 2>&1
   say "tearing down $P-{world,cp,turn,peers}"
+  lem_clean "$CP-echo" "$CP-hang" "$WORLD-probe" "$WORLD-probe2"
   for p in "$P-peers" "$CP" "$TURN" "$WORLD"; do lem_teardown_project "$p" || code=1; done
-  for i in $(docker image ls -q --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do docker image rm -f "$i" >/dev/null 2>&1; done
+  for i in $(lem_ended 30 image ls -q --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do lem_ended 30 image rm -f "$i" >/dev/null 2>&1; done
   echo
   cat "$RESULTS"
   say "wall clock: $((SECONDS - started)) s"
@@ -124,7 +124,7 @@ start_reaper() {
     "$WORLD" "$CP" "$TURN" "$P-peers"
 }
 trap cleanup EXIT
-trap 'exit 143' INT TERM HUP
+trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 # Kept, it belongs to no run: the next harness would sweep it once this ends.
 if [ -n "${BUNDLE_KEEP:-}" ]; then export LEM_OWNER=kept; else start_reaper; fi
 
