@@ -591,7 +591,9 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - The notice of a changed lock needs a report of a machine that has the Change. The control plane can
   keep that back, and the browser then opens no machine that has it, but still opens one that lacks it.
   It also serves the page, and one that lies can leave the notice out. Whoever sits at a browser can
-  dismiss it there, and in no other. A tab of a resource's own shows none.
+  dismiss it there, and in no other. A tab of a resource's own shows none. A page that stays connected
+  asks no machine by itself: it hears of a Change with its next connection, when it is loaded, or when
+  the person comes back to it and no machine was heard for an hour.
 - A browser that has never seen a lock cannot tell an old part of its chain from all of it. Shown a
   chain that stops before a passkey was removed, it still believes that passkey. This takes the
   control plane and whoever holds the removed passkey together.
