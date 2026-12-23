@@ -12,6 +12,7 @@ import { useLockRows } from './MachineNames';
 import { PasskeyList } from './PasskeyList';
 import { UnlockHere } from './Reminder';
 import { lockTitle } from './standing';
+import { SplitNotice } from './SplitNotice';
 import { TurnOff } from './TurnOff';
 import { TurnOn } from './TurnOn';
 import { AccountCard } from './UnlockCard';
@@ -61,6 +62,7 @@ export function LockSection() {
       action={open && <TurnOff />}
     >
       <UnlockHere className="self-center" />
+      <SplitNotice />
       {view.offered && (off || (!open && view.mayRetire)) && (
         <div>
           <TurnOn />

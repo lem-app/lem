@@ -7,7 +7,7 @@ import type { InventoryItem } from '@/api/types';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import { ARM_MS } from '@/lib/arming';
 import type { DashboardConfig } from '@/lib/config';
-import { STOP_TEXT, type LockView, type Stop } from '@/lock/keeper';
+import { BROWSER_SPLIT, STOP_TEXT, type LockView, type Stop } from '@/lock/keeper';
 import { Workspaces, type Tab } from '@/runtime/workspace';
 import { fakeLock } from '@/test-lock';
 import { at, known } from '@/test-lock-screens';
@@ -140,6 +140,15 @@ describe('A pane that Lock kept from connecting', () => {
     const { tabs } = await setup('off');
     stop(tabs[0], 'account');
     expect(screen.getByTestId('account-card')).toBeTruthy();
+  });
+
+  it('stuck: a split machine is said to be, and where it is the browser that stands apart, that', async () => {
+    const { lock, tabs } = await setup('open');
+    const id = tabs[0]?.machineId ?? '';
+    const split = at('locked', { behind: true, stuck: true, split: true });
+    act(() => lock.show({ kept: 'known', machines: new Map([[id, split]]) }));
+    stop(tabs[0], 'stuck');
+    expect(screen.getByText(BROWSER_SPLIT)).toBeTruthy();
   });
 
   it.each(['identity', 'stuck', 'ended', 'old', 'clock', 'silent', 'busy', 'refused', 'storage'] as const)(

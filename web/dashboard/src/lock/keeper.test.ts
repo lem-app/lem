@@ -12,6 +12,8 @@ const at = (stands: MachineView['stands'], off: boolean): MachineView => ({
   on: stands === 'locked',
   behind: false,
   stuck: false,
+  split: false,
+  unread: false,
   other: false,
   shares: null,
   sharesCut: false,

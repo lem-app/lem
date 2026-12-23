@@ -341,6 +341,7 @@ export class LockKeeper implements Lock {
     for (const id of new Set([...this.known.keys(), ...this.answers.keys()])) machines.set(id, this.row(id));
     const holding = [...machines.keys()].filter((id) => this.where(id) === 'locked');
     const passkeys = chain !== null && this.on ? passkeyViews(chain, this.pending, holding) : [];
+    const ever = chain === null ? [] : chain.heads.flatMap((_, i) => passkeysAt(chain, i));
     if (chain !== null && this.on)
       for (const id of new Set([...this.known.keys(), ...this.listed])) {
         // By the head it last signed for under its own key, whoever has answered in its place since. One that
@@ -351,13 +352,14 @@ export class LockKeeper implements Lock {
         const forked = where === 'fork' && lockId !== null && same(lockId, chain.state.lockId);
         const unheard = where === 'unknown' && !this.outdated.has(id);
         const at = m === undefined ? -1 : indexOf(chain, m.head);
-        const then =
-          forked || unheard ? chain.heads.flatMap((_, i) => passkeysAt(chain, i)) : passkeysAt(chain, at);
+        const branch = forked ? m?.branch : undefined;
+        const then = branch ?? (forked || unheard ? ever : passkeysAt(chain, at));
         for (const p of then.filter((q, i) => keepsNot(then.slice(0, i), q))) {
           if (!keepsNot(chain.state.passkeys, p)) continue;
           const n = passkeys.findIndex((q) => same(p.credentialId, q.credentialId));
           const was = passkeys[n];
-          if (was === undefined) passkeys.push({ ...p, state: 'removed', acceptedBy: [id] });
+          const state = keepsNot(ever, p) ? 'apart' : 'removed';
+          if (was === undefined) passkeys.push({ ...p, state, acceptedBy: [id] });
           else passkeys[n] = { ...was, acceptedBy: [...was.acceptedBy, id] };
         }
       }
@@ -388,12 +390,15 @@ export class LockKeeper implements Lock {
     const last = m === undefined || m.at === 0 ? heard : m.state;
     const off = last === 'off';
     const placed = m === undefined ? 'unknown' : this.placed(m);
+    const split = this.on && m?.lockId != null && placed === 'fork' && !this.gaveUp(m.lockId);
     return {
       stands: this.word(machineId, where, off),
       off,
       on: last !== undefined && !off,
       behind: ['behind', 'joining', 'fork', 'unreadable', 'unwritable'].includes(placed),
       stuck: ['fork', 'unreadable', 'unwritable'].includes(placed) || this.balks(machineId, placed),
+      split,
+      unread: split && m?.branch === undefined,
       other: where === 'other',
       ...(s !== undefined && this.believed(machineId) ? s.told : sharesIn(undefined)),
     };
@@ -544,6 +549,11 @@ export class LockKeeper implements Lock {
     // Of another lock its Changes say nothing without what it began with.
     if (s !== null && ours !== null && s.report.lock_id !== undefined)
       if (s.report.lock_id !== b64(ours.state.lockId)) s = await this.read(machineId, 0);
+      else if (this.parted(machineId, ours, s)) {
+        const all = await this.read(machineId, 0);
+        if (all !== null && same(all.machineKey, s.machineKey))
+          s = { ...all, report: joined(s.report, all.report) };
+      }
     if (this.over) return null;
     const got = s;
     await this.turn(async () => {
@@ -560,6 +570,32 @@ export class LockKeeper implements Lock {
       await this.refresh();
     });
     return this.over ? null : got;
+  }
+
+  // It took other Changes than those kept here, and which passkeys they left there is not known yet.
+  private parted(machineId: string, ours: Chain, { report: r, changes }: Seen): boolean {
+    if (r.state !== 'on' || r.head === undefined) return false;
+    const head = decodeBase64Url(r.head);
+    if (indexOf(ours, head) >= 0) return false;
+    const m = this.known.get(machineId);
+    if (m?.branch !== undefined && m.head !== null && same(m.head, head)) return false;
+    const [next] = changes;
+    try {
+      return next === undefined || !same(madeOn(next), headOf(ours));
+    } catch (e) {
+      if (e instanceof LockError) return true;
+      throw e;
+    }
+  }
+
+  // By the Changes themselves, each signed, and by the head that the machine signed for.
+  private async branch(machineId: string, s: Seen): Promise<readonly Passkey[] | undefined> {
+    if (s.report.state !== 'on' || s.report.head === undefined) return undefined;
+    const head = decodeBase64Url(s.report.head);
+    const chain = s.from === 0 ? await this.open(s) : null;
+    if (chain !== null && same(headOf(chain), head)) return chain.state.passkeys;
+    const was = this.known.get(machineId);
+    return was?.head != null && same(was.head, head) ? was.branch : undefined;
   }
 
   // All parts of one report, from the Change after number from. Null for none that is whole.
@@ -628,7 +664,8 @@ export class LockKeeper implements Lock {
         }
     }
     if (theirs !== null) await this.follow(ours, theirs);
-    await this.keep(this.asReported(machineId, s));
+    const branch = theirs === null ? await this.branch(machineId, s) : undefined;
+    await this.keep({ ...this.asReported(machineId, s), branch });
   }
 
   // A machine this browser believes stands at theirs: the only way the chain kept here gets longer.

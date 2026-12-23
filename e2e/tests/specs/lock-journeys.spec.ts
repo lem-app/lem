@@ -44,7 +44,7 @@ import {
   type Person,
   type Res,
 } from '../lib/lem.ts';
-import { addMachines, damageLock, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
+import { addMachine, addMachines, damageLock, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
 import { Device, holdTouch, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
@@ -786,6 +786,79 @@ test.describe('the passkeys', () => {
     await third.device.add([second]);
     await unlockAnew(third, t);
     await open(third.page, t);
+  });
+
+  test('changed in two browsers while different machines are off: the machine is named, and put right by hand', async ({
+    owner,
+    seat,
+  }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    await turnOn(me);
+    const [first] = await me.device.passkeys();
+    if (first === undefined) throw new Error('no passkey');
+    const t = await createTerminal(me.page, await machineId(me.page, 'b'));
+    const other = await seat();
+    await me.device.syncTo(other.device);
+    await unlockAnew(other, t);
+    // Else it hears of the first change while it is made.
+    await other.page.goto('about:blank');
+
+    await ask('stop b-engine');
+    await addPasskey(me, first);
+    await me.page.goto('about:blank');
+    for (const m of ['a', 'c'] as const) await ask(`stop ${m}-engine`);
+    await ask('start b-engine');
+    await addPasskey(other, first);
+    for (const m of ['a', 'c'] as const) await ask(`start ${m}-engine`);
+
+    await openSettings(me.page);
+    await expect(lockRow(me.page, 'b')).toContainText('Has different passkeys', { timeout: 90_000 });
+    const theirs = me.page
+      .getByRole('list', { name: 'Passkeys', exact: true })
+      .getByRole('listitem')
+      .filter({ hasText: 'Not on every machine' });
+    await expect(theirs).toContainText(MACHINES.b);
+    await picture(me.page, 'settings-split', { tall: true });
+    await go(me.page, '/');
+    const named = me.page.getByRole('list', { name: 'Machines with different passkeys' });
+    await expect(named).toHaveText(MACHINES.b);
+    await picture(me.page, 'home-split');
+
+    const old = await machineId(me.page, 'b');
+    expect((await lockOffAt('b')).code).toBe(0);
+    await go(me.page, `/machines/${old}`);
+    await me.page.getByRole('button', { name: 'Remove machine' }).click();
+    await me.page
+      .getByRole('alertdialog', { name: `Remove ${MACHINES.b}` })
+      .getByRole('button', { name: `Remove ${MACHINES.b}` })
+      .click();
+    await expect(me.page).toHaveURL(`${D}/machines`);
+    await ask('reenrol b-engine');
+    await addMachine(me.page, 'b');
+    await locks('b', 'on');
+    await expect.poll(() => head('b'), { timeout: 60_000, message: 'one history' }).toBe(await head('a'));
+    expect(await head('c')).toBe(await head('a'));
+    await go(me.page, '/');
+    await expect(named).toHaveCount(0);
+
+    // The browser that made the other change is the one apart now, and sends nobody to a machine.
+    await other.page.goto(`${D}/settings`);
+    await expect(other.page.getByText('This browser has different passkeys than your machines.')).toBeVisible({
+      timeout: 90_000,
+    });
+    await expect(other.page.getByText('lem lock off')).toHaveCount(0);
+    await picture(other.page, 'settings-split-browser', { tall: true });
+    const cdp = await other.context.newCDPSession(other.page);
+    await other.page.goto('about:blank');
+    await cdp.send('Storage.clearDataForOrigin', { origin: D, storageTypes: 'all' });
+    await other.context.clearCookies();
+    await other.device.drop();
+    await other.device.add([first]);
+    await signIn(other.page, owner);
+    const again = await createTerminal(me.page, await machineId(me.page, 'b'));
+    await unlockAnew(other, again);
+    await open(other.page, again);
   });
 
   test('a terminal is cut off while the person types: nothing they type presses anything, and one press asks for the passkey', async ({

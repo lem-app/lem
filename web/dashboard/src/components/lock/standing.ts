@@ -17,6 +17,7 @@ export interface LockRow {
   on: boolean;
   behind: boolean;
   stuck: boolean;
+  split: boolean;
 }
 
 export const rowName = (m: Pick<MachineSummary, 'alias'>): string => plain(m.alias, 64) || 'Unnamed machine';
@@ -24,8 +25,8 @@ export const rowName = (m: Pick<MachineSummary, 'alias'>): string => plain(m.ali
 export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly MachineSummary[]): LockRow[] {
   const row = (id: string, name: string): LockRow => {
     const m = view.machines.get(id);
-    const { stands = 'offline', on = false, behind = false, stuck = false } = m ?? {};
-    return { id, name, stands, on, behind, stuck };
+    const { stands = 'offline', on = false, behind = false, stuck = false, split = false } = m ?? {};
+    return { id, name, stands, on, behind, stuck, split };
   };
   const listed = machines.filter((m) => m.status === 'active' || view.machines.has(m.machine_id));
   const ids = new Set(listed.map((m) => m.machine_id));
@@ -62,6 +63,7 @@ export const offTitle = (rows: readonly LockRow[]): string =>
 
 export function standingText(r: LockRow): string {
   if (!isOn(r)) return STANDING_TEXT[r.stands];
+  if (r.split) return 'Has different passkeys';
   if (r.stuck) return 'Cannot use your lock';
   return r.behind ? 'Waiting for a change' : STANDING_TEXT.locked;
 }

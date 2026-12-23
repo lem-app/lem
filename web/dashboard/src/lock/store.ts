@@ -10,6 +10,7 @@
 
 import { same } from './codec';
 import type { History } from './chain';
+import type { Passkey } from './statements';
 
 // This browser's own key, which nothing can export, and the pass that names it.
 export interface Me {
@@ -40,6 +41,8 @@ export interface KnownMachine {
   lockId: Uint8Array | null;
   // The head it signed for, and so what it accepts. Null: it has no lock.
   head: Uint8Array | null;
+  // The passkeys of the state it signed for, where that is on a branch of its own.
+  branch?: readonly Passkey[];
   // When that report came, in Unix seconds.
   at: number;
 }

@@ -6,6 +6,7 @@ import type { MachineSummary } from '@/api/types';
 import { useLock } from '@/app-context';
 import { Text } from '@/components/sharing/bits';
 import { useInventory } from '@/lib/inventory';
+import { healthy } from '@/lock/keeper';
 import { lockRows, type LockRow } from './standing';
 
 const NONE: readonly MachineSummary[] = [];
@@ -42,10 +43,20 @@ export function useNotTaken(orNotLocked = false): string[] {
     .map((r) => r.id);
 }
 
+// The machines of the account that took other Changes than this browser has. alone: none is left that has
+// the same.
+export function useSplit(): { machines: LockRow[]; alone: boolean } {
+  const view = useLock();
+  const rows = useLockRows();
+  const ids = useActive().map((m) => m.machine_id);
+  const machines = rows.filter((r) => r.split && ids.includes(r.id));
+  return { machines, alone: machines.length > 0 && !healthy(view, ids) };
+}
+
 // Each name in a row of its own: inside a sentence of Lem's it could be worded to finish it.
 export function MachineNames({ label, ids }: { label: string; ids: readonly string[] }) {
   const rows = useLockRows();
-  const name = (id: string) => rows.find((r) => r.id === id)?.name ?? `Not in your list (${id.slice(-6)})`;
+  const row = (id: string) => rows.find((r) => r.id === id);
   if (ids.length === 0) return null;
   return (
     <div className="flex flex-col gap-0.5">
@@ -53,7 +64,12 @@ export function MachineNames({ label, ids }: { label: string; ids: readonly stri
       <ul aria-label={label}>
         {ids.map((id) => (
           <li key={id} className="min-w-0">
-            <Text wrap value={name(id)} className="font-medium text-foreground" />
+            <Text
+              wrap
+              value={row(id)?.name ?? `Not in your list (${id.slice(-6)})`}
+              className="font-medium text-foreground"
+            />
+            {row(id)?.split === true && <span className="block">Has different passkeys</span>}
           </li>
         ))}
       </ul>

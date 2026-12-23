@@ -5,8 +5,9 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomePage } from '@/components/pages/HomePage';
 import { ARM_MS } from '@/lib/arming';
-import type { LockView, Outcome, Passkeys } from '@/lock/keeper';
+import { BROWSER_SPLIT, type LockView, type Outcome, type Passkeys } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
+import { at as at_ } from '@/test-lock-screens';
 import { list, machine, renderSignedIn } from '@/test-utils';
 import { DAY, REMIND, Reminder, reminderText, UnlockHere } from './Reminder';
 
@@ -158,6 +159,22 @@ describe('on Home', () => {
     await show({ account: true }, {}, undefined, <HomePage />);
     expect(screen.getByTestId('account-card')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('tells of a split', async () => {
+    const m_1 = at_('locked', { behind: true, stuck: true, split: true });
+    await show(
+      pass(20 * DAY, {
+        machines: new Map([
+          ['m_1', m_1],
+          ['m_2', at_('locked')],
+        ]),
+      }),
+      {},
+      undefined,
+      <HomePage />,
+    );
+    expect(screen.getByText(BROWSER_SPLIT)).toBeTruthy();
   });
 
   it('is there with an end that is near, alone, and never beside the card', async () => {

@@ -291,6 +291,10 @@ The library stores nothing and shows nothing. The browser also:
 - calls a machine locked, or not locked, only by that machine's signed report. One that is behind or on
   a fork may still trust a passkey that was removed, so it names that machine with the passkey until
   the machine has signed for the removal.
+- reads the whole history of a machine that is on a fork, checks it as any other, and names each
+  passkey that machine accepts, one that was added only there too. It says when it could not. It
+  takes nothing of that history into its own chain and sends that machine no Change: a person turns
+  the lock off there and adds the machine again.
 - uses `loadChain` only for a chain from its own store or a lock it has just made. `join` and
   `loadChain` alone give an `OwnChain`, and `newPass`, `newChange` and `settle` take no other. A chain
   that `openChain` found sound may still be the control plane's.

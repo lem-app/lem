@@ -897,6 +897,81 @@ describe('a Change', () => {
     expect(await stop(b.lock.heed('mch_2', 'machine_behind'))).toBe('stuck');
   });
 
+  it('made while another browser made one elsewhere splits the machines, and every passkey that opens one is named', async () => {
+    const { b, cp, machines, phone } = await locked('mch_1', 'mch_2');
+    const [one, two] = machines;
+    if (one === undefined || two === undefined) throw new Error('no machines');
+    const all = listed('mch_1', 'mch_2');
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_2', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    // As a thief would: one more passkey, on the machine the owner's browser cannot reach.
+    cp.machines.delete('mch_1');
+    const theirs = await anotherPasskey(c);
+    expect(await c.lock.change({ add: theirs.passkey }, phone, listed('mch_2'))).toBe('done');
+    b.here();
+    cp.machines.set('mch_1', one).delete('mch_2');
+    const ours = await anotherPasskey(b);
+    expect(await b.lock.change({ add: ours.passkey }, phone, listed('mch_1'))).toBe('done');
+    cp.machines.set('mch_2', two);
+    await b.lock.look(all);
+    const apart = (l: LockKeeper) =>
+      l.view.passkeys.find((p) => same(p.credentialId, theirs.passkey.credentialId));
+    await vi.waitFor(() => expect(apart(b.lock)).toMatchObject({ state: 'apart', acceptedBy: ['mch_2'] }));
+    expect(b.lock.view.machines.get('mch_2')).toMatchObject({ stuck: true, split: true, unread: false });
+    expect(b.lock.view.machines.get('mch_1')).toMatchObject({ stuck: false, split: false });
+
+    // The sides are never mixed: a removal goes to the machine that agrees and not to the other.
+    const [had] = two.chain?.heads.slice(-1) ?? [];
+    expect(await b.lock.change({ remove: ours.passkey.credentialId }, phone, all)).toBe('done');
+    expect(one.chain?.state.passkeys).toHaveLength(1);
+    expect(two.chain?.heads.at(-1)).toEqual(had);
+    expect(b.lock.view.passkeys.filter((p) => p.state === 'in')).toHaveLength(1);
+    // Still so in the next page, with that machine away.
+    cp.machines.delete('mch_2');
+    const next = b.page();
+    await next.look(listed('mch_1'));
+    expect(apart(next)).toMatchObject({ state: 'apart', acceptedBy: ['mch_2'] });
+  });
+
+  it('a split machine whose history cannot be read is said to have more than the list shows', async () => {
+    const { b, cp, machines, phone } = await locked('mch_1', 'mch_2');
+    const [one, two] = machines;
+    if (one === undefined || two === undefined) throw new Error('no machines');
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_2', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    cp.machines.delete('mch_1');
+    expect(await c.lock.change({ signOut: true }, phone, listed('mch_2'))).toBe('done');
+    b.here();
+    cp.machines.set('mch_1', one).delete('mch_2');
+    expect(await b.lock.change({ signOut: true }, phone, listed('mch_1'))).toBe('done');
+    const whole = two.report.bind(two);
+    two.report = (from) => {
+      const r: Partial<LockReport> = { ...whole(from) };
+      delete r.genesis;
+      return r as LockReport;
+    };
+    cp.machines.set('mch_2', two);
+    await b.lock.look(listed('mch_1', 'mch_2'));
+    await vi.waitFor(() =>
+      expect(b.lock.view.machines.get('mch_2')).toMatchObject({ split: true, unread: true }),
+    );
+  });
+
+  it('that a machine was off for leaves it behind, not split', async () => {
+    const { b, cp, machines, phone } = await locked('mch_1', 'mch_2');
+    const two = machines[1];
+    if (two === undefined) throw new Error('no machine');
+    cp.machines.delete('mch_2');
+    const { passkey } = await anotherPasskey(b);
+    expect(await b.lock.change({ add: passkey }, phone, listed('mch_1'))).toBe('done');
+    expect(b.lock.view.machines.get('mch_2')).toMatchObject({ behind: true, stuck: false, split: false });
+    cp.machines.set('mch_2', two);
+    await b.lock.look(listed('mch_1', 'mch_2'));
+    await vi.waitFor(() => expect(two.chain?.state.passkeys).toHaveLength(2));
+  });
+
   it('that removes a passkey names a listed machine that was never heard here, for it may still take it', async () => {
     const { b, cp, machines, all, phone } = await locked('mch_1', 'mch_2');
     const { passkey } = await anotherPasskey(b);
@@ -2001,6 +2076,8 @@ describe('a pane', () => {
                 on: !off,
                 behind: true,
                 stuck: false,
+                split: false,
+                unread: false,
                 other: false,
                 shares: null,
                 sharesCut: false,

@@ -5,6 +5,7 @@ import { act, cleanup, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STOP_TEXT, type LockView, type PasskeyView } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
+import { BROWSER_SPLIT } from '@/lock/keeper';
 import { ALPHA, armedPage, at, BETA, count, flush, known, press, showLocked } from '@/test-lock-screens';
 import { LockSection } from './LockSection';
 
@@ -94,6 +95,29 @@ describe('Lock in Settings', () => {
       expect(count(lock, 'look')).toBe(n);
       cleanup();
     }
+  });
+
+  it('names the machine that is split and what to do there, and still offers to turn Lock off', async () => {
+    const split = at('locked', { behind: true, stuck: true, split: true });
+    const lock = await show({ ...KNOWN, ...known({ m_a: at('locked'), m_b: split }), state: 'open' });
+    expect(screen.getByTestId('split-machines').textContent).toBe(
+      'This machine has different passkeys:betaRun lem lock off in a terminal on it, then remove it and add it again.',
+    );
+    expect(has('Turn off')).toBe(true);
+    act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked', { behind: true }) })));
+    expect(screen.queryByTestId('split-machines'), 'one that is only behind').toBeNull();
+  });
+
+  it('says that it is the browser where no machine goes by its Changes, and sends nobody to a machine', async () => {
+    const split = at('locked', { behind: true, stuck: true, split: true });
+    // The machine that was put right is known here as it was, and is no longer in the account.
+    await show({
+      ...KNOWN,
+      ...known({ m_a: split, m_b: split, m_gone: at('offline', { on: true }) }),
+      state: 'open',
+    });
+    expect(screen.getByText(BROWSER_SPLIT)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('lem lock off');
   });
 
   it('with Lock off tells of a machine that is still locked, also where Lock is no longer offered', async () => {

@@ -47,6 +47,7 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { atStart, granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
+import { useActive } from '@/components/lock/MachineNames';
 import { cardStop, STOP_TEXT, stopText, type CardStop } from '@/lock/keeper';
 import { RESTARTED_TEXT } from '@/runtime/connection';
 import type { Side } from '@/runtime/layout/ops';
@@ -468,6 +469,7 @@ export function PaneState({
 }) {
   const s = useConn(tab);
   const lock = useLock();
+  const listed = useActive().map((m) => m.machine_id);
   const inv = useInventory();
   const { workspace } = useLem();
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
@@ -552,7 +554,7 @@ export function PaneState({
               : tab.idle === 'offline'
                 ? `${atStart(tab.machineAlias)} is offline. ${tab.label} connects once it is back.`
                 : s.lock !== undefined && tab.guest === undefined
-                  ? stopText(s.lock, lock, tab.machineId)
+                  ? stopText(s.lock, lock, tab.machineId, listed)
                   : s.detail !== ''
                     ? s.detail
                     : `${where} is not connected.`}

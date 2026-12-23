@@ -22,6 +22,8 @@ export const at = (stands: Standing, more: Partial<MachineView> = {}): MachineVi
   on: stands === 'locked',
   behind: false,
   stuck: false,
+  split: false,
+  unread: false,
   other: false,
   shares: null,
   sharesCut: false,

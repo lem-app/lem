@@ -33,10 +33,10 @@ const more = async (name: string) => {
 };
 
 describe('machines and Lock', () => {
-  it('says in the words of the pane what to do with a machine that cannot use the lock', async () => {
+  it('says what to do with a machine that cannot use the lock', async () => {
     await draw({ m_a: at('locked', { behind: true, stuck: true }), m_b: at('locked', { behind: true }) });
     expect(row('alpha').textContent).toBe(
-      'alphaThis machine cannot use your lock. Run lem lock off in a terminal on it, then remove it and add it again.',
+      'alphaCannot use your lock. Run lem lock off in a terminal on it, then remove it and add it again.',
     );
     expect(row('beta').textContent).toBe('betaWaiting for a change');
   });
@@ -44,7 +44,7 @@ describe('machines and Lock', () => {
   it('sends a stuck machine back under the lock only where another machine has it', async () => {
     await draw({ m_a: at('locked', { stuck: true }), m_b: at('unlocked') }, { kept: 'known' });
     expect(row('alpha').textContent).toBe(
-      'alphaThis machine cannot use your lock. Run lem lock off in a terminal on it, then turn on Lock again.',
+      'alphaCannot use your lock. Run lem lock off in a terminal on it, then turn on Lock again.',
     );
   });
 
