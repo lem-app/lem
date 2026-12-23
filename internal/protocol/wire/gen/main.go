@@ -1618,10 +1618,10 @@ func examples() map[string][]example {
 			ex("update-in-the-clear", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-15", Request: b64([]byte(clearUpdate))})},
 		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
 		"http/secret.create.request":     {ex("ok", wire.SecretCreateRequest{MachineID: machineID, Key: "seckey-1", EPK: b64(append([]byte{4}, bytesOf("epk", 64)...))})},
-		"http/lock.create.request":       {ex("ok", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk}),
+		"http/lock.create.request": {ex("ok", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk}),
 			ex("names", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk, Names: true})},
-		"http/lock.create.response":      {ex("ok", wire.LockCreateResponse{Key: "lockkey-1", HostKey: hostKey})},
-		"http/secret.create.response":    {ex("ok", wire.SecretCreateResponse{Key: "seckey-1", HostKey: hostKey})},
+		"http/lock.create.response":   {ex("ok", wire.LockCreateResponse{Key: "lockkey-1", HostKey: hostKey})},
+		"http/secret.create.response": {ex("ok", wire.SecretCreateResponse{Key: "seckey-1", HostKey: hostKey})},
 		"http/machine.list.response": {ex("ok", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now))},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "revoked", Online: false, KeyVersion: 2},

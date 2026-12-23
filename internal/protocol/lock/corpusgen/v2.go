@@ -142,7 +142,10 @@ func secondVersion(c *corpus) {
 	old := judge("unnamed", v1)
 	second := func(f *trust) { f.NamesKey = keyID }
 	old("first-rename", "", phone, func(f *trust) { second(f); rename(f) })
-	old("first-add", "", phone, func(f *trust) { second(f); f.Passkeys = append(f.Passkeys, laptop.entry().called("Mac · Brave", internal)) })
+	old("first-add", "", phone, func(f *trust) {
+		second(f)
+		f.Passkeys = append(f.Passkeys, laptop.entry().called("Mac · Brave", internal))
+	})
 	labels("first-", old, second)
 
 	// A passkey that was removed, and one of another lock.
