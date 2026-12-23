@@ -928,6 +928,7 @@ test.describe('the passkeys', () => {
     await expect(passkeyRows(me.page)).toHaveCount(3);
     await picture(me.page, 'passkeys-three', { tall: true });
     for (const m of ['a', 'b', 'c'] as const) await statusSays(m, /Work phone/);
+    await open(me.page, t);
     await marked(me.page, t);
   });
 
