@@ -133,7 +133,8 @@ func TestInstallAddsThePluginWhereClaudeIs(t *testing.T) {
 	}
 }
 
-// Without Claude Code, or with --no-plugin, nothing of the plugin is written or said.
+// Without Claude Code, or with --no-plugin, nothing of the plugin is written or said, by the engine
+// that the install starts neither.
 func TestInstallWithoutClaudeOrWithNoPluginAddsNothing(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -147,12 +148,16 @@ func TestInstallWithoutClaudeOrWithNoPluginAddsNothing(t *testing.T) {
 		if c.claude {
 			claudeCode(t, m, "2.1.400")
 		}
+		starts := addsAtStart(t, m)
 		installPlugin(t, m, "0.1.0", c.opt)
+		if *starts == 0 {
+			t.Errorf("%s: no engine was started", c.name)
+		}
 		if strings.Contains(m.Lines(), "plugin") || strings.Contains(m.Lines(), "Claude") {
 			t.Errorf("%s: said\n%s", c.name, m.Lines())
 		}
-		if _, err := os.Lstat(lib(m, "agent")); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s: %s: %v", c.name, lib(m, "agent"), err)
+		if _, err := os.Lstat(lib(m, "agent/claude")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: %s: %v", c.name, lib(m, "agent/claude"), err)
 		}
 		if c.claude && m.Read(".claude/settings.json") != theirs {
 			t.Errorf("%s: settings changed", c.name)
@@ -161,6 +166,141 @@ func TestInstallWithoutClaudeOrWithNoPluginAddsNothing(t *testing.T) {
 			t.Errorf("%s: Claude's folder was made", c.name)
 		}
 	}
+}
+
+// addsAtStart has each engine that starts add the plugin as Lem's own does, and counts them.
+func addsAtStart(t *testing.T, m *installtest.Machine) *int {
+	starts := 0
+	m.Sys.Behave = func(string) installtest.Engine {
+		return installtest.Engine{Connects: true, OnStart: func(string, int) {
+			starts++
+			if _, err := pluginSetup(m).AddNow(); err != nil {
+				t.Errorf("the engine: %v", err)
+			}
+		}}
+	}
+	return &starts
+}
+
+// --no-plugin holds for every update and install after it, and goes with an uninstall.
+func TestNoPluginIsRemembered(t *testing.T) {
+	m := installtest.NewMachine(t)
+	claudeCode(t, m, "2.1.400")
+	starts := addsAtStart(t, m)
+	installPlugin(t, m, "0.1.0", install.InstallOptions{NoPlugin: true})
+	if err := withPlugin(m).Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+		t.Fatalf("update: %v\n%s", err, m.Lines())
+	}
+	installPlugin(t, m, "0.2.0", install.InstallOptions{})
+	installPlugin(t, m, "0.3.0", install.InstallOptions{})
+	if *starts < 3 || strings.Contains(m.Lines(), "plugin") || m.Read(".claude/settings.json") != theirs {
+		t.Fatalf("%d starts:\n%s", *starts, m.Lines())
+	}
+	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if _, err := os.Lstat(m.L.Lib()); !errors.Is(err, os.ErrNotExist) || strings.Contains(m.Lines(), "plugin") {
+		t.Fatalf("%s is still there: %v\n%s", m.L.Lib(), err, m.Lines())
+	}
+	installPlugin(t, m, "0.3.0", install.InstallOptions{})
+	if pluginState(t, m) != agentsetup.Installed {
+		t.Fatalf("not added:\n%s", m.Lines())
+	}
+}
+
+// --no-plugin over an older version is recorded before that update's engine starts.
+func TestNoPluginOverAnOlderVersion(t *testing.T) {
+	m := installtest.NewMachine(t)
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	claudeCode(t, m, "2.1.400")
+	starts := addsAtStart(t, m)
+	installPlugin(t, m, "0.2.0", install.InstallOptions{NoPlugin: true})
+	if *starts == 0 || m.Read(".claude/settings.json") != theirs {
+		t.Fatalf("%d starts:\n%s", *starts, m.Lines())
+	}
+}
+
+// --no-plugin is recorded before an update that was cut short is finished, wherever that was.
+func TestNoPluginOverAnUpdateCutShort(t *testing.T) {
+	cut := errors.New("cut short")
+	switched := false
+	for n := 1; ; n++ {
+		m := installtest.NewMachine(t)
+		installPlugin(t, m, "0.1.0", install.InstallOptions{})
+		claudeCode(t, m, "2.1.400")
+		addsAtStart(t, m)
+		in, left, at := withPlugin(m), n, ""
+		install.SetHook(in, func(step string) error {
+			if left--; left == 0 {
+				at = step
+				return cut
+			}
+			return nil
+		})
+		from := m.Release(spec("0.2.0"))
+		if err := in.Update(ctx, install.UpdateOptions{From: from}); !errors.Is(err, cut) {
+			break
+		}
+		if m.Read(".claude/settings.json") != theirs {
+			continue // it was added before the no
+		}
+		switched = switched || at == "switched"
+		if err := withPlugin(m).Install(ctx, install.InstallOptions{From: from, CP: cp, NoPlugin: true}); err != nil {
+			t.Fatalf("%s: %v\n%s", at, err, m.Lines())
+		}
+		if m.Read(".claude/settings.json") != theirs {
+			t.Errorf("cut short at %q, then --no-plugin: added\n%s", at, m.Lines())
+		}
+	}
+	if !switched {
+		t.Fatal("no update was cut short after the switch")
+	}
+}
+
+// Why an agent has no plugin is said once, though an install over an older version is an update too.
+func TestWhyNotIsSaidOnce(t *testing.T) {
+	m := installtest.NewMachine(t)
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	openCode(t, m, "2.6.6")
+	m.Out.Reset()
+	if err := withAgents(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.2.0")), CP: cp}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if n := strings.Count(m.Lines(), "note: Lem's plugin was not added to OpenCode"); n != 1 {
+		t.Fatalf("said %d times:\n%s", n, m.Lines())
+	}
+}
+
+// An install and an update say what they changed, though the engine they start would have added the
+// plugin as well.
+func TestWhatIsAddedIsSaid(t *testing.T) {
+	said := func(m *installtest.Machine) {
+		t.Helper()
+		if strings.Count(m.Lines(), "added Lem's plugin to Claude Code; in ") != 1 || pluginState(t, m) != agentsetup.Installed {
+			t.Errorf("not said:\n%s", m.Lines())
+		}
+	}
+	m := installtest.NewMachine(t)
+	claudeCode(t, m, "2.1.400")
+	addsAtStart(t, m)
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	said(m)
+
+	older := func() *installtest.Machine {
+		m := installtest.NewMachine(t)
+		installPlugin(t, m, "0.1.0", install.InstallOptions{})
+		claudeCode(t, m, "2.1.400")
+		addsAtStart(t, m)
+		return m
+	}
+	m = older()
+	installPlugin(t, m, "0.2.0", install.InstallOptions{})
+	said(m)
+	m = older()
+	if err := withPlugin(m).Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	said(m)
 }
 
 // Settings that cannot be changed safely are left byte for byte; the install says why and how
@@ -187,7 +327,6 @@ func TestInstallLeavesReadOnlySettings(t *testing.T) {
 }
 
 // A plugin the user took out stays out: neither an update nor installing again brings it back.
-// An update never adds one that was never agreed to.
 func TestInstallKeepsARemovedPluginOut(t *testing.T) {
 	m := installtest.NewMachine(t)
 	claudeCode(t, m, "2.1.400")
@@ -203,8 +342,9 @@ func TestInstallKeepsARemovedPluginOut(t *testing.T) {
 	if m.Read(".claude/settings.json") != theirs {
 		t.Fatal("not removed")
 	}
-	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
-		t.Fatalf("update: %v\n%s", err, m.Lines())
+	starts := addsAtStart(t, m)
+	if err := withPlugin(m).Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil || *starts == 0 {
+		t.Fatalf("update, %d starts: %v\n%s", *starts, err, m.Lines())
 	}
 	if done, err := set.Refresh(); done || err != nil {
 		t.Fatalf("refreshed: %v %v", done, err)
@@ -224,17 +364,6 @@ func TestInstallKeepsARemovedPluginOut(t *testing.T) {
 	}
 	if _, err := os.Lstat(m.L.Lib()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("%s is still there: %v", m.L.Lib(), err)
-	}
-
-	// Claude Code that comes after the install is not added by an update.
-	m = installtest.NewMachine(t)
-	installPlugin(t, m, "0.1.0", install.InstallOptions{})
-	claudeCode(t, m, "2.1.400")
-	if err := withPlugin(m).Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
-		t.Fatalf("update: %v\n%s", err, m.Lines())
-	}
-	if done, err := pluginSetup(m).Refresh(); done || err != nil || m.Read(".claude/settings.json") != theirs {
-		t.Fatalf("an update added it: %v %v", done, err)
 	}
 }
 

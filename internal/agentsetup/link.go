@@ -5,6 +5,7 @@ package agentsetup
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ type kind struct {
 	own      []string // folders of the home that its installers alone put the program in
 	packages []string // npm's names for it
 	min      string   // the first version that loads the plugin
+	inside   func(io.Reader) string
 	config   func(home string, env map[string]string) string
 	plugins  string // the folder of config it loads plugins from
 	files    func() map[string][]byte
@@ -51,6 +53,8 @@ type linkRecord struct {
 	Made int `json:"made"`
 	// The plugin's files as written.
 	Tree string `json:"tree"`
+	// From before the first of it is there until all of it is: an adding cut short, to go on with.
+	Pending bool `json:"pending,omitempty"`
 }
 
 func (l *Link) ID() string   { return l.id }
@@ -74,10 +78,48 @@ func (l *Link) want() []File {
 type linkProgram struct {
 	program
 	shared string
+	read   map[string]readProgram // those whose bytes told their version
+}
+
+// readProgram is a program as it was when its bytes told its version. Its time of change is the
+// system's own: OpenCode's installer gives every version's file the same time of writing and one
+// size could come twice.
+type readProgram struct {
+	Inode   uint64 `json:"inode"`
+	Size    int64  `json:"size"`
+	Changed int64  `json:"changed"`
+	Version string `json:"version"`
+}
+
+// reader tells versions from programs' bytes, or from known where a program is as it was then.
+func (l *Link) reader(known, read map[string]readProgram) func(string) string {
+	return func(path string) string {
+		var st unix.Stat_t
+		if unix.Stat(path, &st) != nil {
+			return ""
+		}
+		now := readProgram{Inode: st.Ino, Size: st.Size, Changed: st.Ctim.Nano()}
+		if was, ok := known[path]; ok && versionRE.MatchString(was.Version) {
+			now.Version = was.Version
+			if now == was {
+				read[path] = was
+				return was.Version
+			}
+		}
+		f, err := openRegular(path, 1<<30)
+		if err != nil {
+			return ""
+		}
+		defer f.Close()
+		if now.Version = l.inside(f); now.Version != "" {
+			read[path] = now
+		}
+		return now.Version
+	}
 }
 
 func (l *Link) find() linkProgram {
-	var p linkProgram
+	p := linkProgram{read: map[string]readProgram{}}
 	var safe []string
 	for _, at := range l.Programs {
 		if !isProgram(at) {
@@ -89,7 +131,7 @@ func (l *Link) find() linkProgram {
 		}
 		safe = append(safe, at)
 	}
-	p.program = find(safe, l.min, l.packages...)
+	p.program = find(safe, l.min, l.reader(l.store().readPrograms(), p.read), l.packages...)
 	return p
 }
 
@@ -238,48 +280,47 @@ func (l *Link) Look() (Status, error) {
 	}
 	defer r.Close()
 	f := l.look(r)
-	again := "; lem plugin add " + l.id + " puts that right"
-	broken := func(why, note string) (Status, error) {
-		st.State, st.Why, st.Note = Broken, why, note
+	if p.old {
+		st.Note = "needs " + l.name + " " + l.min + " or later"
+	}
+	broken := func(why string) (Status, error) {
+		st.State, st.Why = Broken, why
 		return st, nil
 	}
 	switch {
 	case !f.ours(l) && f.rec != nil && f.spotErr != nil:
-		return broken(WhyFolder, l.advise(Install, f.spotErr).Error())
+		return broken(WhyFolder)
 	case !f.ours(l):
-		if !l.here(p) {
+		if !l.Here() {
 			st.State = NoAgent
 			return st, nil
 		}
 		st.State = NotInstalled
 		if _, err := l.planInstall(f, p); err != nil {
-			st.Why, st.Note = string(CodeOf(err)), l.advise(Install, err).Error()
+			st.Why = string(CodeOf(err))
 		}
 		return st, nil
-	case f.rec == nil:
-		return broken(WhyRecord, "it is there, and Lem has no record of adding it"+again)
-	case f.filesErr != nil || len(f.files) == 0 || digest(f.files) != f.rec.Tree:
-		return broken(WhyFiles, "its files are missing or were changed"+again)
 	case p.old:
-		return broken(WhyOld, l.tooOld(p)+"; update "+l.name)
+		return broken(WhyOld)
+	case f.rec == nil:
+		return broken(WhyRecord)
+	case f.filesErr != nil || len(f.files) == 0 || digest(f.files) != f.rec.Tree:
+		return broken(WhyFiles)
 	case digest(l.want()) != f.rec.Tree:
 		st.State = Outdated
 		return st, nil
 	}
 	st.State = Installed
-	if p.found && p.version == "" {
-		st.Note = "it works from " + l.name + " " + l.min + " on, and which version is here cannot be told"
-	}
 	return st, nil
 }
 
-func (l *Link) Here() bool { return l.here(l.find()) }
-
-// here goes by the agent's program, or the folder it made when it ran.
-func (l *Link) here(p linkProgram) bool {
+// Here goes by the agent's program, or the folder it made when it ran.
+func (l *Link) Here() bool {
 	_, err := os.Stat(l.ConfigDir)
-	return p.found || p.shared != "" || err == nil
+	return l.hasProgram() || err == nil
 }
+
+func (l *Link) hasProgram() bool { return slices.ContainsFunc(l.Programs, isProgram) }
 
 func (l *Link) tooOld(p linkProgram) string {
 	return l.name + " " + p.version + " is too old for it, and " + l.min + " or later is needed"
@@ -324,7 +365,7 @@ func (l *Link) planInstall(f *linkFound, p linkProgram) (*Plan, error) {
 	switch {
 	case !p.found && p.shared != "":
 		return nil, refuse(CodeUnsafe, l.name+" is in a folder that other users of this machine can write, "+p.shared, "install it in one of your own")
-	case !l.here(p):
+	case !l.Here():
 		return nil, refuse(CodeNoAgent, l.name+" was not found on this machine", "install it")
 	case p.old:
 		return nil, refuse(CodeOldAgent, l.tooOld(p), "update "+l.name)
@@ -369,30 +410,37 @@ func (l *Link) Apply(a Action, agreed string) error {
 		if agreed == "" || agreed != p.Digest {
 			return ErrChanged
 		}
+		if a == Remove {
+			return l.store().takeOut(r, func() error { return l.apply(r, p, f) })
+		}
 		if err := l.apply(r, p, f); err != nil {
 			return err
 		}
-		if a == Install {
-			return l.store().forget(r)
-		}
-		return l.store().tookOut(r)
+		return l.store().forget(r)
 	}))
 }
 
-// AddNow adds it for someone installing Lem on a machine with the agent. It adds nothing, and says
-// nothing, where the agent's program is not, or where the user took the plugin out or once agreed
-// to it. One whose version cannot be told gets it: on one too old the plugin itself does nothing.
+// AddNow adds it for an install or an update of Lem on a machine with the agent. It adds nothing,
+// and says nothing, where the agent's program is not, or where the user said no or once agreed to
+// it. One whose version cannot be told gets it: on one too old the plugin itself does nothing.
 func (l *Link) AddNow() (*Plan, error) {
 	var p *Plan
 	err := l.store().locked(func(r *os.Root) error {
-		if l.store().wasTakenOut(r) {
+		if l.store().declined(r) {
 			return nil
 		}
-		if at := l.find(); !at.found && at.shared == "" {
+		if !l.hasProgram() {
 			return nil
 		}
-		if f := l.look(r); f.rec != nil || f.ours(l) {
+		switch f := l.look(r); {
+		case f.rec != nil && f.rec.Pending && f.ours(l):
+			f.rec.Pending = false
+			return l.store().writeRecord(r, f.rec)
+		case f.rec != nil && !f.rec.Pending, f.ours(l):
 			return nil
+		}
+		if err := l.store().keepPrograms(r, l.find().read); err != nil {
+			return err
 		}
 		q, f, err := l.plan(r, Install)
 		if err == nil {
@@ -489,14 +537,19 @@ func (l *Link) apply(r *os.Root, p *Plan, f *linkFound) error {
 		}
 		return l.clear(r, f.rec)
 	}
-	err := l.store().writeRecord(r, p.linked)
+	pending := *p.linked
+	pending.Pending = true
+	err := l.store().writeRecord(r, &pending)
 	if err == nil {
 		err = l.writeFiles(r, p.Files)
 	}
 	if err == nil && !f.spot.Taken {
 		err = l.symlink(f)
 	}
-	if err != nil && f.rec == nil {
+	if err == nil {
+		return l.store().writeRecord(r, p.linked)
+	}
+	if f.rec == nil {
 		return errors.Join(err, l.store().clear(r))
 	}
 	return err

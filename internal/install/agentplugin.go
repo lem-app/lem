@@ -9,11 +9,15 @@ import (
 	"github.com/lem-app/lem/internal/agentsetup"
 )
 
-// addAgentPlugins adds Lem's plugin to each coding agent on this machine: installing Lem is the
-// yes, so it is not asked, and what was changed is said. Where an agent is not, or the user took
-// the plugin out, nothing is said. A failure is said and is no failure of the install, which goes
-// on, as do the other agents.
-func (in *Installer) addAgentPlugins() {
+// addAgentPlugins adds Lem's plugin to each coding agent on this machine: installing or updating Lem
+// is the yes, so it is not asked. It comes before the engine starts, which adds what is missing as
+// well and can say so in its log alone.
+func (s *session) addAgentPlugins() {
+	if s.plugins {
+		return
+	}
+	s.plugins = true
+	in := s.in
 	for _, a := range in.Agents.All() {
 		p, err := a.AddNow()
 		switch {
@@ -92,5 +96,8 @@ func (in *Installer) removeAgentPlugins() {
 			// Not installed: what may be left is the record that the user took it out.
 			_ = a.RemoveFiles()
 		}
+	}
+	if err := agentsetup.ForgetDecline(in.Layout.Lib()); err != nil {
+		in.say("note: %v", err)
 	}
 }
