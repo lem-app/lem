@@ -232,14 +232,38 @@ describe('Sessions in the sidebar', () => {
     expect(workspace.open).toHaveBeenCalledWith(ALPHA.machine_id, 'alpha', THREE.terminal);
   });
 
-  it('with none it takes no room; with many, Home has the rest', async () => {
+  it('with no machine it takes no room; with many sessions, Home has the rest', async () => {
     history.replaceState(null, '', '/apps');
-    const { source } = show(SIDE, [[ALPHA, listed()]]);
+    const { source } = show(SIDE, []);
     expect(screen.queryByText('Sessions')).toBeNull();
     act(() => source.set([[ALPHA, listed(...many(9))]]));
     expect(rows(await homeList())).toHaveLength(6);
     fireEvent.click(screen.getByRole('button', { name: 'All 9 sessions' }));
     expect(location.pathname).toBe('/');
+  });
+});
+
+describe('starting one', () => {
+  it.each([
+    ['New session', 'New session'],
+    ['New terminal', 'New terminal'],
+    ['Open something else…', 'Search'],
+  ])('the sidebar’s plus has %s, though none runs yet', async (item, dialog) => {
+    show(SIDE, [[ALPHA, listed()]]);
+    fireEvent.click(await screen.findByRole('button', { name: 'New' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
+      'New session',
+      'New terminal',
+      'Open something else…',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: item }));
+    expect(await screen.findByRole('dialog', { name: dialog })).toBeTruthy();
+  });
+
+  it('Home has New session', async () => {
+    show(<HomePage />, [[ALPHA, listed()]]);
+    fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
+    expect(await screen.findByRole('dialog', { name: 'New session' })).toBeTruthy();
   });
 });
 

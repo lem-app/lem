@@ -109,6 +109,24 @@ body:has(.lem-find:not([hidden])) .lem-notice { top: auto; bottom: 104px; }
 .lem-link-offer > span:last-child, .lem-file-offer > span:last-child { display: flex; flex: none; gap: 4px; }
 .lem-copy-offer button.lem-quiet { background: transparent; border: 1px solid #555; }
 
+.lem-start {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; box-sizing: border-box; height: 44px;
+    padding: 0 4px 0 12px; display: flex; align-items: center; gap: 4px; background: #2a2a2a; color: #eee;
+    font: 13px -apple-system, system-ui, sans-serif; white-space: nowrap;
+}
+.lem-start-label { flex: none; }
+.lem-start-text { flex: 1 1 0; min-width: 0; padding: 0 8px; color: #bbb; overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
+.lem-start button {
+    flex: none; min-height: 36px; padding: 0 10px; border: 0; border-radius: 4px; background: none; color: #fff;
+    font: 600 13px -apple-system, system-ui, sans-serif; cursor: pointer;
+}
+.lem-start button:hover { background: #444; }
+@media (max-width: 480px) { .lem-start-text:has(+ button:not([hidden])) { visibility: hidden; } }
+body.lem-starting:not([data-agent="agent"], [data-agent="both"]) #stage { bottom: 44px; }
+body.lem-starting.lem-keybar-on .lem-start { bottom: var(--lem-keybar-space, 0px); }
+body.lem-files-docked .lem-start { right: var(--files-dock); }
+body:is([data-agent="agent"], [data-agent="both"]) .lem-start { display: none; }
+
 .lem-keybar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 14; display: flex; align-items: stretch;
     box-sizing: border-box; height: 44px; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);

@@ -169,10 +169,10 @@ func (p *SessionsPage) until(t *testing.T, what string, ok func(sessionList) boo
 // agent to be: this test's parent, as the test links to the engine itself (agentHere).
 func (e *env) claudeSays(id, name string) (file string) {
 	e.t.Helper()
-	if e.m.cfg.AgentSetup == nil {
-		e.m.cfg.AgentSetup = &agentsetup.Setup{ConfigDir: e.t.TempDir()}
+	if e.m.cfg.AgentSetup.Claude == nil {
+		e.m.cfg.AgentSetup.Claude = &agentsetup.Setup{ConfigDir: e.t.TempDir()}
 	}
-	file = filepath.Join(e.m.cfg.AgentSetup.ConfigDir, "sessions", fmt.Sprintf("%d.json", os.Getppid()))
+	file = filepath.Join(e.m.cfg.AgentSetup.Claude.ConfigDir, "sessions", fmt.Sprintf("%d.json", os.Getppid()))
 	_ = os.MkdirAll(filepath.Dir(file), 0o700)
 	if err := os.WriteFile(file, []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"name":%q,"nameSource":"auto"}`, os.Getppid(), id, name)), 0o600); err != nil {
 		e.t.Fatal(err)
@@ -494,7 +494,7 @@ func TestSessionsAreBounded(t *testing.T) {
 	}
 	read := func(rows []SessionRow) (l sessionList) {
 		t.Helper()
-		line := encodeSessions(rows)
+		line := encodeSessions(rows, nil)
 		if err := json.Unmarshal(line, &l); err != nil || len(line) > wire.MaxSessionsLine || len(l.Sessions) > wire.MaxSessions {
 			t.Fatalf("%d rows in %d bytes: %v", len(l.Sessions), len(line), err)
 		}
@@ -514,7 +514,7 @@ func TestSessionsAreBounded(t *testing.T) {
 			}
 		}
 	}
-	if got := string(encodeSessions([]SessionRow{})); got != `{"sessions":[],"more":false}`+"\n" {
+	if got := string(encodeSessions([]SessionRow{}, nil)); got != `{"sessions":[],"more":false}`+"\n" {
 		t.Fatalf("none: %s", got)
 	}
 }

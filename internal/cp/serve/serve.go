@@ -458,7 +458,7 @@ var (
 		"r": fileSet(append([]string{"term.js", "dictation.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
 			"draw-glyphs.js", "draw-gl.js", "draw-2d.js", "draw-dom.js", "draw-text.js", "draw-input.js", "term-rows.js",
 			"agent-view.js", "agent-stream.js", "agent-box.js", "agent-decide.js", "viewer.js", "markdown.js", "svg.js", "agent.css",
-			"agent-ask.js", "agent-ask.css", "agent-sessions.js", "machine.js", "fonts/InstrumentSans-Regular.woff2", "fonts/InstrumentSans-SemiBold.woff2"},
+			"agent-ask.js", "agent-ask.css", "agent-start.js", "agent-sessions.js", "machine.js", "fonts/InstrumentSans-Regular.woff2", "fonts/InstrumentSans-SemiBold.woff2"},
 			sharedFiles...)),
 	}
 	rVendor = []string{"vendor/xterm-6.0.0/", "vendor/addon-fit-0.11.0/", "vendor/addon-webgl-0.19.0/",
