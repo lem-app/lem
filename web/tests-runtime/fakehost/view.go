@@ -61,7 +61,7 @@ func (s *session) openView(id uint32, st *stream) {
 	}
 	historyResized(st, viewRows)
 	// Offered here too, as no engine would: the page must not take it.
-	s.send(id, flagSYN, withAgent(b))
+	s.send(id, flagSYN, withOpen(withAgent(b)))
 	viewMu.Lock()
 	viewAll = append(viewAll, viewRef{s: s, id: id, st: st})
 	viewMu.Unlock()

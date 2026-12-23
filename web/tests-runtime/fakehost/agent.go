@@ -24,10 +24,16 @@ import (
 // Whether a terminal's SYN reply offers the stream, as the account switch does.
 var agentOn atomic.Bool
 
+// Whether terminals carry no files, as the engine answers a guest who may type.
+var agentGuest atomic.Bool
+
 // A terminal's SYN reply, with the stream offered where it is.
 func withAgent(reply []byte) []byte {
 	if !agentOn.Load() || len(reply) == 0 {
 		return reply
+	}
+	if agentGuest.Load() {
+		reply = bytes.Replace(reply, []byte(`,"files":true,"folder_checked":true,"read":true,"list":true`), nil, 1)
 	}
 	return append(bytes.TrimSuffix(reply, []byte("}")), `,"agent":true}`...)
 }
@@ -320,6 +326,9 @@ func agentAPI(w http.ResponseWriter, r *http.Request) {
 	switch q.Get("do") {
 	case "on", "off":
 		agentOn.Store(q.Get("do") == "on")
+		agentGuest.Store(false)
+	case "guest":
+		agentGuest.Store(true)
 	case "session":
 		var session any
 		if bad(json.Unmarshal(body, &session)) {
@@ -366,7 +375,7 @@ func agentAPI(w http.ResponseWriter, r *http.Request) {
 	case "end":
 		finish(func(to *agentStream) { to.s.send(to.id, flagFIN, nil) })
 	default:
-		http.Error(w, "do: on, off, session, can, say, chunk, outcome, break or end", http.StatusBadRequest)
+		http.Error(w, "do: on, off, guest, session, can, say, chunk, outcome, break or end", http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
