@@ -829,6 +829,72 @@ test.describe('the passkeys', () => {
     await open(third.page, t);
   });
 
+  // The browser that is told has only what a machine signed: its own page asks for the terminal, and the
+  // machine lets it in no sooner than it has read the Change.
+  test('one browser adds a passkey: the others are told before a changed machine opens, each until its own press, and one of them removes it', async ({
+    seat,
+  }) => {
+    test.setTimeout(420_000);
+    const me = await seat();
+    await turnOn(me);
+    const [first] = await me.device.passkeys();
+    if (first === undefined) throw new Error('no passkey');
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    const bar = (page: Page) => page.getByTestId('lock-notice');
+    const others = [await seat(), await seat()] as const;
+    for (const s of others) {
+      await me.device.syncTo(s.device);
+      await unlockAnew(s, t);
+      await expect(bar(s.page)).toHaveCount(0);
+    }
+    const [one, two] = others;
+
+    await addPasskey(me, first);
+    await expect(bar(me.page)).toHaveCount(0);
+    // The terminal it has open stays so: the machine asks anew of a new connection alone.
+    await one.page.addInitScript(() => {
+      const w = window as { toldFirst?: boolean };
+      new MutationObserver(() => {
+        if (w.toldFirst !== undefined || document.querySelector('[data-status="open"]') === null) return;
+        w.toldFirst = document.querySelector('[data-testid="lock-notice"]') !== null;
+      }).observe(document, { subtree: true, childList: true, attributes: true });
+    });
+    await one.page.reload();
+    await open(one.page, t);
+    await expect(bar(one.page)).toContainText('Passkey added');
+    const toldFirst = await one.page.evaluate(() => (window as { toldFirst?: boolean }).toldFirst);
+    expect(toldFirst, 'told by the time the terminal opened').toBe(true);
+    await picture(one.page, 'notice-workspace');
+    await go(one.page, '/');
+    await picture(one.page, 'notice-home');
+
+    await two.page.reload();
+    await expect(bar(two.page), 'told with nothing opened').toContainText('Passkey added', { timeout: 60_000 });
+    await bar(two.page).getByRole('button', { name: 'Dismiss' }).click();
+    await expect(bar(two.page)).toHaveCount(0);
+    await one.page.reload();
+    await expect(bar(one.page), 'dismissed in another browser').toContainText('Passkey added');
+
+    await bar(one.page).getByRole('button', { name: 'Review' }).click();
+    const list = one.page.getByRole('list', { name: 'Passkeys', exact: true });
+    const added = list.getByRole('listitem').filter({ hasText: 'New' });
+    await expect(added).toHaveCount(1);
+    await expect(bar(one.page)).toHaveCount(0);
+    await picture(one.page, 'notice-review', { tall: true });
+    await added.getByRole('button', { name: /^Remove / }).click();
+    await one.page.getByRole('alertdialog').getByRole('button', { name: 'Remove passkey' }).click();
+    await one.page
+      .getByRole('dialog', { name: 'Passkey removed' })
+      .getByRole('button', { name: 'Done' })
+      .click({ timeout: 60_000 });
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await expect(bar(one.page)).toHaveCount(0);
+    await me.page.reload();
+    await expect(bar(me.page), 'the browser that added it').toContainText('Passkey removed', { timeout: 60_000 });
+    await two.page.reload();
+    await expect(bar(two.page)).toContainText('Passkey removed', { timeout: 60_000 });
+  });
+
   test('a terminal is cut off while the person types: nothing they type presses anything, and one press asks for the passkey', async ({
     seat,
   }) => {

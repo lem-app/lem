@@ -28,6 +28,7 @@ import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { hasAccess } from '@/lock/shares';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { LockDelivery } from '@/components/lock/LockDelivery';
+import { LockNotice } from '@/components/lock/LockNotice';
 import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -190,7 +191,7 @@ function Layout() {
         >
           <div
             className={cn(
-              'w-full',
+              'w-full max-md:[&>*~*]:hidden',
               !onWorkspace
                 ? 'mx-auto max-w-6xl'
                 : flush
@@ -199,6 +200,7 @@ function Layout() {
               (full || away) && 'hidden',
             )}
           >
+            <LockNotice />
             <MachineNotices />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>

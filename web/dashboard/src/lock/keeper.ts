@@ -10,6 +10,7 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { OperationOutcome } from '@/api/operations';
 import type { HostKey, LockCode, MachineSummary, OperationDoc } from '@/api/types';
 import type { AskDeps } from './ask';
+import type { News } from './news';
 import type { Created } from './passkey';
 import type { KnownMachine, LockStore } from './store';
 import type { Passkey } from './statements';
@@ -19,6 +20,7 @@ import type { Touch } from './touch';
 import { LockStop, type Stop } from './stop';
 import { keepTransports, withTransports } from './transports';
 
+export type { News } from './news';
 export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
 
 // What a person is told of a machine. Locked and not locked are its own signed word, under the key this
@@ -157,6 +159,10 @@ export interface LockView {
   offered: boolean;
   // Every machine this browser knows, by ID, whether or not the control plane lists it.
   machines: ReadonlyMap<string, MachineView>;
+  // What became of the lock since the person last looked at it in this browser, by the history it checked.
+  news: News | null;
+  // The passkeys in that news, and those the person went to look at since this page opened, by ID as text.
+  fresh: readonly string[];
 }
 
 // navigator.credentials.create({ publicKey }).
@@ -273,8 +279,9 @@ export interface Lock {
   // The page's machine list, each time it is read. While machines lack something this browser holds signed,
   // it is sent to those that are there, without a touch. While this browser is locked and none has
   // answered, those that are there are asked, so that a press can go straight to the dialog. While Lock is
-  // on, so is a machine nothing was heard from yet. Otherwise nobody is asked anything: a screen that has
-  // to notice a change on a machine asks by look().
+  // on, so is a machine nothing was heard from yet, and one that has the lock where none was heard for an
+  // hour, for what other browsers did meanwhile. Otherwise nobody is asked anything: a screen that has to
+  // notice a change on a machine asks by look().
   online(machines: readonly MachineSummary[]): void;
   // What a machine being added is told of the lock; null where none is known. Throws the 'unlock' stop
   // while this browser has not made sure that the lock is the owner's.
@@ -290,6 +297,8 @@ export interface Lock {
   forget(machineId: string): Promise<void>;
   // After the 'account' stop.
   accept(): Promise<void>;
+  // The person pressed on this news, here and for this browser alone. marked: they went to look at it.
+  saw(news: News, marked?: boolean): Promise<void>;
 
   // Signed out, or the page is another user's: nothing is shown, signed or stored any more.
   close(): void;
@@ -309,6 +318,8 @@ export const OFF: LockView = {
   awaits: false,
   offered: false,
   machines: new Map(),
+  news: null,
+  fresh: [],
 };
 
 const AT_MACHINE: readonly Stop[] = ['unlock', 'stuck', 'ended', 'old'];

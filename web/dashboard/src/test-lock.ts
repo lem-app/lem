@@ -616,6 +616,7 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
     taken: call('taken', undefined),
     trust: call('trust', true),
     accept: call('accept', undefined),
+    saw: call('saw', undefined),
     newPasskey: (name: string) => {
       calls.push({ what: 'newPasskey', args: [name] });
       return {} as PublicKeyCredentialCreationOptions;

@@ -315,6 +315,12 @@ The library stores nothing and shows nothing. The browser also:
 - treats a chain that is missing or withheld, where it knew one, as an error, and never as no Lock.
 - holds the machine, in the handshake, to the same key.
 - delegates only for an opening the person started or confirms.
+- tells the person what became of the lock since they last looked at it in this browser: a passkey
+  added or removed, Lock off, another lock in its place. It keeps the head they saw, walks its own
+  checked chain from there step by step, and moves that head only when they press. It leaves out what
+  this browser signed itself, by the head of each Change it made and never by the browser key in a pass,
+  which whoever signs chooses. It believes no date before that head was seen. A browser with nothing
+  kept cannot tell old from new, and says how many passkeys there are.
 - names the whole current set as `existing` when it makes a passkey. An authenticator that holds one
   of the lock's passkeys would otherwise put the new one in its place, as they share a user ID.
 
@@ -582,6 +588,10 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - An engine from before Lock knows nothing of it and admits any browser. The installer does not go
   back to one while there is a lock, but an older release's own installer does not know that rule.
 - A browser that has never seen a lock can be told that there is none.
+- The notice of a changed lock needs a report of a machine that has the Change. The control plane can
+  keep that back, and the browser then opens no machine that has it, but still opens one that lacks it.
+  It also serves the page, and one that lies can leave the notice out. Whoever sits at a browser can
+  dismiss it there, and in no other. A tab of a resource's own shows none.
 - A browser that has never seen a lock cannot tell an old part of its chain from all of it. Shown a
   chain that stops before a passkey was removed, it still believes that passkey. This takes the
   control plane and whoever holds the removed passkey together.
