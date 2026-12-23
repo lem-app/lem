@@ -552,6 +552,10 @@ check "fresh: with no xdg-open on the machine, the engine's stands in" bash -c \
   "test \"\$(readlink $H/.local/bin/xdg-open)\" = $LIB/lem-open && test \"\$(readlink $LIB/lem-open)\" = 0.1.0/lem"
 check "fresh: ... and outside a terminal of Lem's says, with nothing else, that there is no opener" bash -c \
   "said=\"\$(su -l $U -c '~/.local/bin/xdg-open https://a.example/' </dev/null 2>&1)\"; test \$? = 127 -a -z \"\$said\""
+su -l "$U" -c "mkdir ~/a ~/b && cp $LIB/0.1.0/lem ~/a/xdg-open && cp $LIB/0.1.0/lem ~/b/xdg-open" </dev/null
+check "fresh: ... and two of them in the PATH do not run each other for ever" bash -c \
+  "for p in a:\\~/b b:\\~/a; do su -l $U -c \"PATH=~/\$p:\\\$PATH timeout 20 xdg-open https://a.example/\" </dev/null; test \$? = 127 || exit 1; done"
+su -l "$U" -c 'rm -r ~/a ~/b' </dev/null
 check "fresh: nothing outside HOME changed" test "$(outside)" = "$base_outside"
 outside_diff
 
