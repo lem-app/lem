@@ -44,6 +44,11 @@ export function keepTransports(c: PublicKeyCredential): void {
   }
 }
 
+export const madeHere = (id: Uint8Array): boolean => {
+  const name = encodeBase64Url(id);
+  return read().some(([k]) => k === name);
+};
+
 export function withTransports(d: PublicKeyCredentialDescriptor): PublicKeyCredentialDescriptor {
   const id = idOf(d.id);
   const transports = read().find(([k]) => k === id)?.[1];
