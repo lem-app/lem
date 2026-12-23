@@ -1090,6 +1090,8 @@ server.on('upgrade', (req, socket) => {
     }
     signalingSocket(s, ws);
 });
+// Node closes a connection idle for 6 s, and a test's next request may be on its way just then.
+server.keepAliveTimeout = 0;
 server.listen(443, () => console.log(`fakecp: https on 443, build ${BUILD}`));
 
 // Plain WebSocket: it runs on the harness's internal network only.
