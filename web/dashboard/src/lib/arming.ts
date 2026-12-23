@@ -167,3 +167,17 @@ export function useSeenToEnd<T extends HTMLElement>(
   }, [el, content]);
   return { ref: setEl, seen: content === null || now };
 }
+
+// Whether an element is in the window: a pane that is not shown stays mounted, and what it asks
+// has not been seen.
+export function useOnScreen<T extends HTMLElement>(): { ref: (el: T | null) => void; on: boolean } {
+  const [el, setEl] = useState<T | null>(null);
+  const [on, setOn] = useState(typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (el === null || typeof IntersectionObserver === 'undefined') return;
+    const seen = new IntersectionObserver((all) => setOn(all[all.length - 1]?.isIntersecting === true));
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [el]);
+  return { ref: setEl, on };
+}

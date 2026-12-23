@@ -557,12 +557,17 @@ func main() {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("DELETE /folder", func(w http.ResponseWriter, r *http.Request) {
+		forgetGiven(fakeFolder + "/" + r.URL.Query().Get("name"))
+		w.WriteHeader(http.StatusNoContent)
+	})
 	// /file?name=…: the body is that file's, in the folder the terminals are in, from then on.
 	mux.HandleFunc("/file", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 		givenFiles.Store(fakeFolder+"/"+r.URL.Query().Get("name"), body)
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("/list", listAPI)
 	mux.HandleFunc("/sink", sinkAPI)
 	mux.HandleFunc("/snapshot", snapshotAPI)
 	mux.HandleFunc("/follow", followAPI)
@@ -572,6 +577,7 @@ func main() {
 	mux.HandleFunc("/shell", shellAPI)
 	mux.HandleFunc("/setup", setupAPI)
 	mux.HandleFunc("/sessions", sessionsAPI)
+	mux.HandleFunc("/opens", opensAPI)
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		neverImage.Store(r.URL.Query().Get("never-image") == "1")
 		w.WriteHeader(http.StatusNoContent)
@@ -586,6 +592,7 @@ func main() {
 		folderNow.Store(fakeFolder)
 		agentReset()
 		sessionsReset()
+		opensReset()
 		logbook.mu.Lock()
 		logbook.lines = map[string][]map[string]any{}
 		logbook.mu.Unlock()
