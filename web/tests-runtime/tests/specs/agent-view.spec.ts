@@ -172,6 +172,13 @@ test('planted HTML, links and hidden characters are text, and nothing of it leav
   expect(csp).toEqual([]);
 });
 
+/** How far the "New" line over the unit that says `text` is from its place at the top. */
+const newLine = (f: Frame, text: string) => units(f).filter({ hasText: text }).evaluate((u) => {
+  const line = u.previousElementSibling;
+  if (line?.getAttribute('role') !== 'separator') return Infinity;
+  return Math.abs(line.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top - 12);
+});
+
 test('scrolled up, nothing moves and the new ones are counted; the press goes to them', async ({ page }) => {
   await agent.session();
   await agent.say(...Array.from({ length: 80 }, (_, i) => says(`m${i}`, `message ${i}\n`.repeat(3))));
@@ -202,14 +209,14 @@ test('scrolled up, nothing moves and the new ones are counted; the press goes to
   await f.locator('.lem-agent-down').click();
   const top = (id: string) => units(f).filter({ hasText: id }).evaluate((u) => u.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top);
   expect(Math.abs((await top('new 0')) - 12)).toBeLessThan(3);
-  // Away at the terminal, and back at the first not seen.
+  // Away at the terminal, and back at the first not seen, under its line.
   await page.keyboard.press('End');
   await expect(f.locator('.lem-agent-down')).toBeHidden();
   await layoutButton(f, 'Terminal').click();
   await agent.say(...[3, 4].map((i) => says(`n${i}`, `new ${i}\n\n`.repeat(60))));
   await layoutButton(f, 'Agent').click();
   await expect(units(f).last()).toContainText('new 4');
-  await expect.poll(async () => Math.abs((await top('new 3')) - 12)).toBeLessThan(3);
+  await expect.poll(() => newLine(f, 'new 3')).toBeLessThan(3);
   await page.keyboard.press('Home');
   await expect(units(f).first()).toContainText('message 0');
 });
@@ -757,8 +764,7 @@ test('thinking with nothing said takes no place and is not counted', async ({ pa
   await layoutButton(f, 'Terminal').click();
   await agent.say(think('t'), says('n0', 'new 0\n\n'.repeat(60)), says('n1', 'new 1\n\n'.repeat(60)), think('tt'));
   await layoutButton(f, 'Agent').click();
-  const first = units(f).filter({ hasText: 'new 0' });
-  await expect.poll(() => first.evaluate((u) => Math.abs(u.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top - 12))).toBeLessThan(5);
+  await expect.poll(() => newLine(f, 'new 0')).toBeLessThan(5);
   await expect(f.locator('.lem-agent-down')).toHaveText('1 new');
 });
 

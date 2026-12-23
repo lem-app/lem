@@ -98,6 +98,35 @@ export const agentBar = (f: Frame): Locator =>
 export const layoutButton = (f: Frame, name: 'Agent' | 'Terminal') =>
   (inPane(f) ? agentBar(f) : f.locator('.lem-agent-switch')).getByRole('button', { name, exact: true });
 
+/** Before the page opens: from scroll() to let(), a frame of its own does not come, and it is not told
+ *  that it was scrolled. A browser tells it a frame late, and events may come in between. */
+export async function frameHeld(page: Page) {
+  type Held = Window & { rtFrame?: { hold(): void; let(): void } };
+  await page.addInitScript(() => {
+    const w = window as Held;
+    const frame = w.requestAnimationFrame.bind(w);
+    let held: FrameRequestCallback[] | null = null;
+    w.requestAnimationFrame = (fn) => (held === null ? frame(fn) : held.push(fn));
+    w.addEventListener('scroll', (e) => { if (held !== null) e.stopImmediatePropagation(); }, true);
+    w.rtFrame = {
+      hold: () => { held = []; },
+      let: () => {
+        const all = held ?? [];
+        held = null;
+        document.querySelector('.lem-agent-scroll')!.dispatchEvent(new Event('scroll'));
+        for (const fn of all) frame(fn);
+      },
+    };
+  });
+  return {
+    scroll: (f: Frame, to: number) => f.evaluate((y) => {
+      (window as Held).rtFrame!.hold();
+      document.querySelector('.lem-agent-scroll')!.scrollTop = y;
+    }, to),
+    let: (f: Frame) => f.evaluate(() => (window as Held).rtFrame!.let()),
+  };
+}
+
 /** Both views: in a pane its menu offers them. */
 export async function showBoth(f: Frame): Promise<void> {
   if (!inPane(f)) return f.locator('.lem-agent-switch').getByRole('button', { name: 'Both', exact: true }).click();

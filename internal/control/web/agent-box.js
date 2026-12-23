@@ -6,8 +6,8 @@
 //
 // The page that mounts it sets --lem-agent-fg and --lem-agent-bg to its two colours (and may set
 // --lem-agent-ring, --lem-agent-font, --lem-agent-size, --lem-agent-lift and --lem-agent-line),
-// and keeps this one element for as long as the terminal is open: the draft lives in it and
-// nowhere else, so another layout moves the element and never makes a second.
+// and keeps this one element for as long as the terminal is open: another layout moves the element
+// and never makes a second. drafted tells that page each change of the draft, to keep for a reload.
 
 // One action is one line of at most 256 KiB to the engine, its id and quoting included.
 const MAX_ACTION = 256 * 1024 - 512;
@@ -394,9 +394,10 @@ let boxes = 0;
 // files, where the page may send them: { can() whether it may now, send(file, into, progress)
 // resolving to the file's path on the machine or rejecting with { code }, why(code, name, done)
 // the words for a failure, dropped(dataTransfer) the { files, folders } of a drop }.
+// drafted(raw) is told what the field holds, at each change of it.
 // wrote() is told of each change of what the box holds while the agent asks (update's asked): the
 // box is then one line that sends nothing, and its words go with an answer given above it.
-export function createBox({ act, dropped = () => {}, wrote = () => {}, files: uploads = null }) {
+export function createBox({ act, dropped = () => {}, wrote = () => {}, drafted = () => {}, files: uploads = null }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
     let can = new Set();
@@ -536,6 +537,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, files: up
         render();
         grow();
         listUpdate();
+        drafted(field.value);
     }
 
     // Chromium drops a composition whose field is written to, and never says that it ended.
@@ -1104,6 +1106,8 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, files: up
             return raw;
         },
         put(raw) { setField(field.value === '' ? raw : `${raw}\n\n${field.value}`); },
+        // Its height for what it holds, now that it is on the page.
+        fit: grow,
         came,
         focus,
         attach,
