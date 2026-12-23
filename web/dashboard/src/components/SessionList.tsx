@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { ChatCircleIcon, MagnifyingGlassIcon, PlusIcon, TerminalWindowIcon } from '@phosphor-icons/react';
+import { PlusIcon } from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
 import { Eyebrow } from '@/components/brand';
@@ -9,7 +9,6 @@ import { Empty, Section } from '@/components/pages/Section';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/card';
-import { MenuButton } from '@/components/ui/menu';
 import { STATE_ICON, STATE_WORD } from '@/components/workspace/TabSignals';
 import { useInventory } from '@/lib/inventory';
 import { useOpenSession } from '@/lib/open-session';
@@ -212,33 +211,16 @@ function SidebarRow({ s, current }: { s: AgentSession; current: boolean }) {
 function SidebarPlus() {
   const dialogs = useDialogs();
   return (
-    <MenuButton
+    <Button
       size="icon-sm"
       variant="ghost"
       className="size-7"
-      aria-label="New"
-      title="New"
-      menuLabel="New"
-      items={[
-        {
-          label: 'New session',
-          icon: <ChatCircleIcon aria-hidden="true" />,
-          onSelect: () => dialogs.open({ kind: 'session' }),
-        },
-        {
-          label: 'New terminal',
-          icon: <TerminalWindowIcon aria-hidden="true" />,
-          onSelect: () => dialogs.open({ kind: 'terminal' }),
-        },
-        {
-          label: 'Open something else…',
-          icon: <MagnifyingGlassIcon aria-hidden="true" />,
-          onSelect: () => dialogs.open({ kind: 'search' }),
-        },
-      ]}
+      aria-label="New session"
+      title="New session"
+      onClick={() => dialogs.open({ kind: 'session' })}
     >
       <PlusIcon aria-hidden="true" />
-    </MenuButton>
+    </Button>
   );
 }
 
