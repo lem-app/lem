@@ -99,6 +99,7 @@ func runEngine(stderr io.Writer) int {
 	// The engine sends its owner's push notifications itself, to browsers the owner's page
 	// gave it inside its own connection: the control plane has no part in it.
 	pushes := push.Open(push.Options{Files: dir, Origin: enr.CPOrigin, Logf: logger.Printf})
+	placeOpener(logger)
 	m, closeResources, err := openResources(ctx, logger, dir, resources.Config{
 		MachineID: enr.MachineID,
 		Owner:     enr.Principal(),
@@ -296,6 +297,7 @@ func openResources(ctx context.Context, logger *log.Logger, dir *devstate.Dir, c
 	holder := newHolderSupervisor(logger, dir, layoutFrom(environment()), holderArgs())
 	cfg.Holder = holder
 	cfg.AgentSocket = layoutFrom(environment()).AgentSock()
+	cfg.OpenSocket = layoutFrom(environment()).OpenSock()
 	m, err = resources.New(ctx, cfg)
 	if err != nil {
 		return nil, nil, err

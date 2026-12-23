@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-package agent
+package peer
 
 import (
 	"bytes"
@@ -14,8 +14,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// peer is the user and the process the kernel recorded for the other end when it connected.
-func peer(c *net.UnixConn) (uid, pid int, err error) {
+// Of is the user and the process the kernel recorded for the other end when it connected.
+func Of(c *net.UnixConn) (uid, pid int, err error) {
 	rc, err := c.SyscallConn()
 	if err != nil {
 		return -1, 0, err
