@@ -58,6 +58,7 @@ import {
 import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
 import { joined, sharesIn } from './report';
 import { begin, join, newChange, newPass } from './touch';
+import { madeHere } from './transports';
 import { delegate, type MachineIdentity } from './vouch';
 
 // Passes are dated back by this, for a browser whose clock is a little fast.
@@ -950,7 +951,20 @@ export class LockKeeper implements Lock {
     if (['other-passkey', 'removed', 'declined'].includes(outcome) && other === null && target !== undefined)
       this.shown = [...this.shown.filter((c) => c !== target), target];
     const asked = (target ?? chain)?.state.passkeys;
-    return outcome === 'declined' && asked?.every(staysPut) ? 'elsewhere' : outcome;
+    return outcome === 'declined' && asked?.every((p) => staysPut(p) && !this.isHere(p))
+      ? 'elsewhere'
+      : outcome;
+  }
+
+  // Made in this browser, or used in it last.
+  private isHere(p: Passkey): boolean {
+    if (madeHere(p.credentialId)) return true;
+    try {
+      return this.me !== null && same(decodeSigned(this.me.pass).credentialId, p.credentialId);
+    } catch (e) {
+      if (e instanceof LockError) return false;
+      throw e;
+    }
   }
 
   // The lock to go over to: that of this machine, where it has another than the one kept here, or that of
