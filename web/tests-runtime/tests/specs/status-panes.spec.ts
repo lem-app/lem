@@ -92,7 +92,7 @@ async function parts(page: Page, r: Term) {
       machine: at('[data-testid="pane-machine"]'),
       title: at('[data-testid="term-title"]'),
       box: at('[data-testid="term-title-box"]'),
-      after: box?.nextElementSibling?.hasAttribute('data-no-drag') ?? null,
+      after: box?.nextElementSibling?.matches('[data-testid="pane-controls"]') ?? null,
       group: h.getAttribute('aria-label') ?? '',
     };
   });

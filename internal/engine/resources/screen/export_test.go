@@ -3,7 +3,10 @@
 
 package screen
 
-import "sync/atomic"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // What the tests of this package's users need of its insides: the pool's
 // planted faults, from outside the package.
@@ -97,4 +100,26 @@ func (p *Pool) HoldAt(where string) (entered <-chan struct{}, release func()) {
 		}
 	})
 	return in, func() { close(gate) }
+}
+
+// KeepBusy makes a terminal that has all the room to give there is, and is
+// busy until free: for the others the pool has room bytes. waits says how
+// often one has begun to wait for it.
+func (p *Pool) KeepBusy(room uint64) (waits func() int, free func(), err error) {
+	s, err := p.New(80, 24)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.Write(logLines(40000))
+	if !p.take(p.lim.Machine - room - p.Memory()) {
+		return nil, nil, ErrFull
+	}
+	var n atomic.Int64
+	p.plantNow(func(at string, _ *term) {
+		if at == "busy" {
+			n.Add(1)
+		}
+	})
+	s.mu.Lock()
+	return func() int { return int(n.Load()) }, sync.OnceFunc(s.mu.Unlock), nil
 }

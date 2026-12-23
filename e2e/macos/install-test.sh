@@ -251,6 +251,8 @@ if [ "$runtime" = yes ]; then
     [ "$(ps -o user= -p "$1" | tr -d " ")" = "$(id -un)" ]' _ "$hpid" "$(epid)"
   check "run/holder is a real directory, the runner's, mode 0700; the job's description in it lints" bash -c '
     [ -d "$1" ] && [ ! -L "$1" ] && test "$(stat -f "%Lp %Su" "$1")" = "700 $(id -un)" && plutil -lint "$1/gg.lem.holder.plist" >/dev/null' _ "$HDIR"
+  check "the engine placed lem-open, and no xdg-open" bash -c '[ "$(readlink "$1/lem-open")" = 0.1.0/lem ] && [ ! -L "$2/.local/bin/xdg-open" ]' _ "$LIB" "$HOME"
+  check "a program outside every terminal has no opener, and is told nothing else" bash -c 'out="$("$1/lem-open" https://a.example/ 2>&1)"; [ $? = 127 ] && [ -z "$out" ]' _ "$LIB"
   check "nothing of it in ~/Library/LaunchAgents: no login starts a holder" test ! -e "$LA/gg.lem.holder.plist"
   check "it answers its user" "$LEM_FIXTURE" holder-probe "$HDIR/holder.sock" answered
   # Root passes the directory's mode, so only the check of the peer stops it.
@@ -264,6 +266,9 @@ if [ "$runtime" = yes ]; then
   hshell="$(pgrep -P "$hpid" | head -n 1)"
   check "a terminal made through its client runs a shell [${hterm:-no terminal}, shell pid ${hshell:-none}]" bash -c '
     [ "$1" -gt 0 ] 2>/dev/null && [ "$("$2" holder-term status "$3")" = running ]' _ "$hshell" "$LEM_FIXTURE" "$hterm"
+  "$LEM_FIXTURE" holder-term type "$hterm" "echo \"\$BROWSER\" >$OUTD/browser.new; mv $OUTD/browser.new $OUTD/browser"$'\r' 2>>"$OUTD/holder-term.log"
+  for _ in $(seq 1 30); do [ -e "$OUTD/browser" ] && break; sleep 1; done
+  check "the shell has Lem's opener as BROWSER [$(cat "$OUTD/browser" 2>/dev/null)]" test "$(cat "$OUTD/browser" 2>/dev/null)" = "$LIB/lem-open"
   hsame() { [ "$(hrow)" = "$hpid" ] && kill -0 "$hpid" 2>/dev/null && kill -0 "$hshell" 2>/dev/null; }
   e0="$(epid)"
   launchctl kickstart -k "gui/$uid/gg.lem.engine" >/dev/null 2>&1

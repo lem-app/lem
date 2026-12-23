@@ -5,12 +5,13 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useDialogs } from '@/components/dialogs/controller';
+import { menusSettled } from '@/components/ui/menu';
 import { useLem } from '@/app-context';
 import { useChromeAway, WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';
 import type { CreateOutcome } from '@/components/dialogs/create';
 import type { WorkspaceDoc } from '@/runtime/workspace-doc';
-import { Workspaces } from '@/runtime/workspace';
+import { REFUSED, Workspaces } from '@/runtime/workspace';
 import { SharingStore } from '@/lib/share-store';
 import { migrate } from '@/runtime/layout/migrate';
 import { viewKey } from '@/runtime/persist';
@@ -19,7 +20,7 @@ import { fakeClock, list, machine, renderSignedIn } from '@/test-utils';
 import { share } from '@/test-sharing';
 import type { Api } from '@/api/client';
 import { useSyncExternalStore } from 'react';
-import { CFG, ALPHA, term, SHELL, BUILD, OLD, WEB, el, classes, open } from '@/test-workspace';
+import { CFG, ALPHA, MINTED, term, SHELL, BUILD, OLD, WEB, el, classes, open } from '@/test-workspace';
 import { made, create, type FakeConn } from '@/test-fake-conn';
 
 vi.mock('@/runtime/connection', async () => ({
@@ -155,6 +156,58 @@ it('a pane with nowhere to move can still be split, from the menu under its name
       .getAllByRole('menuitem')
       .map((e) => e.textContent),
   ).toEqual(['Split right', 'Split down']);
+});
+
+describe('New pane, on the bar', () => {
+  // The bar takes no press where a menu lay a moment ago, the test before's included.
+  beforeEach(() => waitFor(() => expect(menusSettled()).toBe(true)));
+  const button = (label: string) =>
+    within(screen.getByRole('group', { name: `Terminal: ${label} on ${MINTED.alias}` })).getByRole('button', {
+      name: 'New pane',
+    });
+  const picker = () => within(screen.getByTestId('empty-pane')).getByRole('textbox');
+  const start = async () => {
+    const r = setup([SHELL, BUILD], () => [MINTED]);
+    await open(r.ws, SHELL, MINTED);
+    return r;
+  };
+
+  it('opens an empty pane whose field has the keys; where one is there already it leads to that one', async () => {
+    const { ws } = await start();
+    const shell = ws.snapshot.tabs[0]?.id ?? '';
+    fireEvent.click(button('shell'));
+    expect(screen.getAllByTestId('pane-head')).toHaveLength(2);
+    expect(document.activeElement).toBe(picker());
+    act(() => {
+      picker().blur();
+      ws.select(shell);
+    });
+    fireEvent.click(button('shell'));
+    expect(screen.getAllByTestId('pane-head')).toHaveLength(2);
+    expect(ws.snapshot.tiles?.selected).toBe('');
+    expect(document.activeElement).toBe(picker());
+    act(() => ws.zoom(shell));
+    expect(screen.queryByTestId('empty-pane')).toBeNull();
+    fireEvent.click(button('shell'));
+    expect(document.activeElement, 'a zoomed pane hid the empty one').toBe(picker());
+    expect(
+      within(screen.getByRole('group', { name: 'Empty pane' })).queryByRole('button', { name: 'New pane' }),
+    ).toBeNull();
+  });
+
+  it('with all the panes a workspace holds, says so and opens none; with an empty one among them, leads there', async () => {
+    const { ws } = await start();
+    const shell = ws.snapshot.tabs[0]?.id ?? '';
+    for (let i = 2; i <= 8; i++) {
+      act(() => void ws.splitPane(shell, 'right'));
+      if (i === 8) expect(button('shell').getAttribute('aria-disabled')).toBeNull();
+      await open(ws, term(`trm_n${i}`, `n${i}`), MINTED);
+    }
+    expect(button('shell').title).toBe(REFUSED.leaves);
+    fireEvent.click(button('shell'));
+    expect(screen.getAllByTestId('pane-head')).toHaveLength(8);
+    expect(screen.queryByTestId('empty-pane')).toBeNull();
+  });
 });
 
 describe("A pane's New terminal", () => {

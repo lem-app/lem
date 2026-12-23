@@ -136,6 +136,10 @@ export function takeKeys(el: Element | null): void {
   if (home instanceof HTMLElement && document.activeElement !== home) home.focus({ preventScroll: true });
 }
 
+export function focusPicker(): void {
+  document.querySelector<HTMLElement>('[data-testid="empty-pane"] input')?.focus({ preventScroll: true });
+}
+
 export const DRAG_START = 4;
 
 export const TAP_SLOP = 10;

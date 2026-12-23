@@ -94,8 +94,9 @@ export function button(cls, text, press) {
 // Makes els the children of parent, in order. One that is in its place is not touched: it would lose
 // the keys.
 export function arrange(parent, els) {
-    const kept = new Set(els);
-    for (const el of [...parent.childNodes]) if (!kept.has(el)) el.remove();
+    // First what goes: before it, all that stays would be moved.
+    const stays = new Set(els);
+    for (const el of [...parent.childNodes]) if (!stays.has(el)) el.remove();
     let at = parent.firstChild;
     for (const el of els) {
         if (el === at) at = at.nextSibling;
