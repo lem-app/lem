@@ -113,6 +113,9 @@ jobs:
           go test -count=1 -timeout 2m -v ./internal/engine/pty/
           go test -count=1 -v -run 'Darwin|CheckSocketDir|AppDiscoverRefused|MasterPasswd|LookupAccountBSD|BootSession|EngineLog' \
             ./internal/engine/resources/internal/hostuser/ ./internal/engine/resources/ ./cmd/lem/
+          # Who is at the other end of a socket, and what runs above it, by this kernel's word.
+          go test -count=1 -v ./internal/engine/resources/internal/peer/ ./internal/engine/resources/opener/
+          go test -count=1 -v -run 'StandIn|OpenersNames' ./cmd/lem/
           # The holder's launchd job as it is written, and which terminal a process runs in; the
           # rest of that package's tests stand in for systemd.
           go test -count=1 -v -run 'Launchd|Whose' ./internal/engine/resources/ptyholder/

@@ -21,6 +21,10 @@ const exitNoOpener = 127
 
 const browserEnv = "BROWSER"
 
+// In the environment of what standInXDGOpen gave way to. Lem in there under the same name, of
+// another version perhaps, gives way to nothing: the two would for ever, each to the other.
+const gaveWayEnv = "LEM_XDG_OPEN_GAVE_WAY"
+
 var execve = syscall.Exec
 
 // runAs is lem under another of its names; false for its own. A link made by install.PlaceOpener.
@@ -45,12 +49,15 @@ func openPage(args []string) int {
 
 // standInXDGOpen gives way to an xdg-open of the machine's own, which may have come since.
 func standInXDGOpen(args []string) int {
+	if _, did := os.LookupEnv(gaveWayEnv); did {
+		return openPage(args)
+	}
 	self, err := executable()
 	if err != nil {
 		return exitNoOpener
 	}
 	if real := install.FindXDGOpen(self, filepath.SplitList(environment()["PATH"])); real != "" {
-		if err := execve(real, append([]string{install.XDGOpen}, args...), os.Environ()); err != nil {
+		if err := execve(real, append([]string{install.XDGOpen}, args...), append(os.Environ(), gaveWayEnv+"=1")); err != nil {
 			return exitNoOpener
 		}
 	}
