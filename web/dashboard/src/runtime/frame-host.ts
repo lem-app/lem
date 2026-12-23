@@ -14,6 +14,7 @@ import type {
   FrameIn,
   FrameLink,
   FrameOut,
+  OpenState,
   SessionRow,
   SessionsSaid,
   TerminalTimings,
@@ -216,6 +217,9 @@ export class FrameHost implements FrameHostLike {
   // A link to the machine itself the user pressed in a terminal: its port, app path and fragment
   // only.
   onLink: ((m: FrameLink) => void) | null = null;
+  // A web page a program in the user's own terminal wants opened; whether the question is up.
+  onOpen: ((m: { id: string; url: string }) => boolean) | null = null;
+  onOpenGone: ((id: string) => void) | null = null;
   // Where an app's content frame is: set by a tab's shell alone, which keeps it in its own address.
   // The frame sends it to a tab's shell only, and app script can forge it.
   onAt: ((page: AppPage) => void) | null = null;
@@ -286,6 +290,17 @@ export class FrameHost implements FrameHostLike {
             ...(hash === undefined ? {} : { hash }),
           });
         }
+        return;
+      }
+      // An app's script can say it too, and a guest's terminal runs someone else's programs.
+      if (t === 'open_ask') {
+        if (!this.own || !this.inited) return;
+        const { id, url } = e.data as { id: string; url: string };
+        this.openAnswer(id, this.onOpen?.({ id, url }) === true ? 'shown' : 'refused');
+        return;
+      }
+      if (t === 'open_gone') {
+        if (this.own && this.inited) this.onOpenGone?.((e.data as { id: string }).id);
         return;
       }
       // From app frames only, and taken only where onAt is set: a tab's shell.
@@ -393,6 +408,10 @@ export class FrameHost implements FrameHostLike {
 
   private tell<K extends MachineKind>(kind: K, m: MachineSaid[K]): void {
     (this.asked.get(kind) as ((m: MachineSaid[K]) => void) | undefined)?.(m);
+  }
+
+  openAnswer(id: string, state: OpenState): void {
+    if (this.own && this.inited) this.post({ v: 1, t: 'open_answer', id, state });
   }
 
   // An open app's content frame goes to a page the user chose in this page's own chrome.
@@ -556,6 +575,7 @@ export class FrameHost implements FrameHostLike {
   }
 
   unmount(): void {
+    this.inited = false;
     if (waiting?.host === this) waiting = null;
     window.removeEventListener('message', this.listener);
     for (const gate of Object.values(this.machineGate)) gate.drop();

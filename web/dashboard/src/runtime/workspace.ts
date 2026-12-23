@@ -79,6 +79,7 @@ import {
   writeRail,
 } from './persist';
 import { StartQueue } from './pacing';
+import { OpenRate } from './open-ask';
 import { ProgramCopy } from './program-copy';
 import { newRendererOn } from './renderer-pref';
 import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
@@ -337,6 +338,7 @@ export class Workspaces {
   // Ends with the sign-in: a pane still waiting for its turn then never asks for a permit.
   private readonly queue = new StartQueue(this.signal);
   readonly copy: ProgramCopy;
+  readonly opens = new OpenRate();
   // The machines' secrets this page asked for, in its memory only.
   readonly secrets = new MachineSecrets();
   readonly actions = new Actions();

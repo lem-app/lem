@@ -13,11 +13,11 @@ const chromiumArgs = [
 ];
 
 // Firefox and WebKit run only the specs where engines differ (the focus guard, what the worker is
-// told of a navigation; for WebKit also Safari's touch and layout cases); RT_ALL_ENGINES=1 runs
+// told of a navigation, when a question is ready; for WebKit also Safari's touch and layout cases); RT_ALL_ENGINES=1 runs
 // every spec on them.
-const otherEngines = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|agent-copy|baseline|focus-guard|app-first-keys|app-cold-address|two-tabs|own-tab-shell-lock|viewer-svg)\.spec\.ts$/;
+const otherEngines = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|agent-copy|baseline|focus-guard|app-first-keys|app-cold-address|two-tabs|own-tab-shell-lock|viewer-svg|open-ask)\.spec\.ts$/;
 const webkitSpecs =
-  process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|agent-copy|agent-decide|baseline|dictation|touch-paste|touch-keys|keybar|layout|first-load|focus-guard|app-first-keys|app-cold-address|app-burst|two-tabs|own-tab-shell-lock|viewer-svg)\.spec\.ts$/;
+  process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|agent-copy|agent-decide|baseline|dictation|touch-paste|touch-keys|keybar|layout|first-load|focus-guard|app-first-keys|app-cold-address|app-burst|two-tabs|own-tab-shell-lock|viewer-svg|open-ask)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: './specs',

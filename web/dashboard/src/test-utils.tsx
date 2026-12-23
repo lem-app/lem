@@ -17,6 +17,7 @@ import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { NoticesStore } from '@/lib/notices';
 import { SharingContext, type SharingStore } from '@/lib/share-store';
 import { fakeLock } from '@/test-lock';
+import { OpenRate } from '@/runtime/open-ask';
 import { ProgramCopy } from '@/runtime/program-copy';
 import { SessionsContext, type SessionsSource } from '@/runtime/sessions';
 import { PaneHeader, type PaneActions } from '@/components/workspace/PaneHeader';
@@ -58,6 +59,7 @@ export function fakeWorkspace() {
     dropKeys: vi.fn(),
     signal: new AbortController().signal,
     copy: new ProgramCopy(null, 'u_1'),
+    opens: new OpenRate(),
     actions: new Actions(),
   };
 }
