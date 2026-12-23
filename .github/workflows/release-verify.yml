@@ -82,7 +82,10 @@ jobs:
           got="$("$d/lem" version --keys)"
           echo "pinned: $got; lem-release.pub: $want"
           test "$got" = "$want"
-          ! "$d/lem" version | grep -q 'TEST BUILD'
+          if "$d/lem" version | grep 'TEST BUILD' >/dev/null; then
+            echo "the shipped binary calls itself a test build" >&2
+            exit 1
+          fi
           # The version is the signed manifest's, read beside the binary as the installer keeps it.
           test "$("$d/lem" version | sed -n 1p)" = "lem unknown (commit $c)"
           cp "$RUNNER_TEMP/rel/lem-release.txt" "$RUNNER_TEMP/rel/lem-release.txt.minisig" "$d/"

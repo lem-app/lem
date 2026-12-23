@@ -86,7 +86,7 @@ cr_base() {
 }
 CR_SCRIPT=scripts/ci-reuse.sh
 reuse() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash "$CR_SCRIPT" "$1" "${2:-$CR_SHA}" 2>/dev/null; }
-proven() { reuse "$@" | grep -x 'proven=true' >/dev/null; }  # no -q: an early exit would cut the script's output (SIGPIPE, a flake)
+proven() { reuse "$@" | grep -x 'proven=true' >/dev/null; }
 unproven() { local o; o="$(reuse "$@")" && grep -qx 'proven=false' <<<"$o" && ! grep -q '^run=' <<<"$o"; }
 # without CHECK: the script with that check's line taken out proves the
 # scenario set up now (each forged case passes once its check is gone).
