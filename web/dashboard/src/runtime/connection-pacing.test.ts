@@ -227,6 +227,24 @@ describe('frames load a few at a time', () => {
     expect(a.conn.snapshot.status).toBe('connecting');
   });
 
+  it('one that never makes a certificate is let try at every press: its tries used up no start', async () => {
+    const a = queued(new StartQueue(new AbortController().signal), undefined, { autoFp: false });
+    for (let press = 0; press < 4; press++) {
+      if (press > 0) void a.conn.reconnect();
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(a.conn.snapshot.status, `after press ${press}`).toBe('failed');
+    }
+  });
+
+  it('a pane closed while its frame loads stays closed', async () => {
+    const a = queued(new StartQueue(new AbortController().signal), undefined, { autoReady: false });
+    await flush();
+    expect(a.loads()).toBe(1);
+    a.conn.close();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(a.conn.snapshot.status).toBe('closed');
+  });
+
   it('an app that has shown its page is not loaded again for it: what the page holds would be lost', async () => {
     const a = queued(new StartQueue(new AbortController().signal), undefined, { kind: 'app', autoFp: false });
     await flush();

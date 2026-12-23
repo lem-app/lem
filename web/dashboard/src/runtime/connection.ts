@@ -791,6 +791,7 @@ export class ResourceConnection {
       // Not a frame that has shown the resource: what an app's page holds would be lost.
       if (e instanceof NoCertificate && !this.drew && this.uncertified < CERT_RETRIES) {
         this.uncertified++;
+        if (turn) this.d.queue?.unused(this.key);
         void this.reloadFrame('uncertified');
         return;
       }
@@ -1667,7 +1668,7 @@ export class ResourceConnection {
     });
     let build: string | null;
     try {
-      build = await this.load(() => this.d.host.reload());
+      build = await this.load(() => this.d.host.reload(by === 'uncertified'));
     } catch (e) {
       if (gen !== this.generation || this.closed) return;
       this.noFrame = true;

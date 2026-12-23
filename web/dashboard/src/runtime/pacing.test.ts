@@ -125,6 +125,16 @@ describe('Pacer', () => {
     expect(run(p, later, later + REFILL_MS - 1)).toHaveLength(BUCKET);
   });
 
+  it('a start that asked for nothing is given back, and holds nobody up', () => {
+    const p = new Pacer();
+    for (let i = 0; i < BUCKET; i++) p.add(`a${i}`, on);
+    const last = run(p, 0, 60_000).at(-1)?.at ?? 0;
+    p.add('b', on);
+    expect(p.wakeIn(last)).toBeGreaterThan(START_GAP_MS);
+    p.unused('a0', last);
+    expect(p.wakeIn(last)).toBe(START_GAP_MS);
+  });
+
   it('whatever is asked of it, it stays under the limits of the control plane', () => {
     const p = new Pacer();
     // Far more demand than supply, for an hour: 50 panes, each opened again as soon as it starts.

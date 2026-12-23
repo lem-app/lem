@@ -51,6 +51,14 @@ const frame = (kind: FrameKind = 'terminal', own = false) => {
   open.push(m);
   return m;
 };
+const OFFER: FrameOut = {
+  v: 1,
+  t: 'offer',
+  cid: 'cid_1',
+  sdp: '',
+  ice_servers: [],
+  transport: 'auto',
+};
 const INIT = {
   v: 1,
   t: 'init',
@@ -252,6 +260,10 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     const f = frame('terminal', true);
     f.host.startAgent('start', 'hello');
     expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'start', text: 'hello' }]);
+    // Gone before its offer, it reached no machine and typed nothing.
+    f.host.reload();
+    expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'start', text: 'hello' }]);
+    f.host.post(OFFER);
     // Nothing was typed that it knows of.
     for (let i = 0; i < 2; i++) {
       f.host.reload();
@@ -272,6 +284,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     const resumed = frame('terminal', true);
     resumed.host.startAgent('resume', '');
     expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume' }]);
+    resumed.host.post(OFFER);
     resumed.host.reload();
     expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume', again: true }]);
     // One on its way from a document that is gone.
@@ -541,6 +554,32 @@ describe('FrameHost: blank', () => {
 });
 
 describe('FrameHost: reload, the element', () => {
+  it('reload(true) keeps the keys with a frame that has them, unless the user takes them before it is up', () => {
+    const button = document.createElement('button');
+    document.body.append(button);
+    const gives = (keep: boolean, had: boolean, meanwhile = () => {}) => {
+      const f = frame();
+      f.host.el.tabIndex = 0;
+      if (had) f.host.el.focus();
+      else button.focus();
+      f.host.reload(keep);
+      const w = f.host.el.contentWindow;
+      if (w === null) throw new Error('no frame window');
+      const post = vi.spyOn(w, 'postMessage');
+      meanwhile();
+      f.host.post(INIT);
+      return post.mock.calls.some(([m]) => (m as FrameOut).t === 'focus');
+    };
+    try {
+      expect(gives(true, true)).toBe(true);
+      expect(gives(false, true)).toBe(false);
+      expect(gives(true, false)).toBe(false);
+      expect(gives(true, true, () => button.focus())).toBe(false);
+    } finally {
+      button.remove();
+    }
+  });
+
   it('tells who watches the element of the new one (and the old), once per reload, until unsubscribed', () => {
     const f = frame();
     const seen: [HTMLIFrameElement, HTMLIFrameElement][] = [];

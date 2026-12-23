@@ -161,6 +161,13 @@ export class Pacer {
     this.s.hold = now + REFILL_MS;
   }
 
+  // A start that asked for nothing: the control plane has not heard of it, so nothing waits for it.
+  unused(resource: string, now: number): void {
+    refill(this.s, now);
+    this.s.tokens = Math.min(BUCKET, this.s.tokens + 1);
+    started(this.s, resource, now).pop();
+  }
+
   // A start turned away: its request, and its place in its resource's count.
   refund(resource: string, now: number): void {
     this.uncharge(now);
@@ -254,6 +261,11 @@ export class StartQueue {
       this.loading++;
       next[1](true);
     }
+  }
+
+  unused(resource: string): void {
+    this.pacer.unused(resource, this.now());
+    this.pump();
   }
 
   refund(resource: string): void {
