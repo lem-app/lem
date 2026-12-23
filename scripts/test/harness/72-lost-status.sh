@@ -37,6 +37,9 @@ ls_pair "a shell given pipefail" scripts/a.sh "$LS_GREP" "$LS_NO" "bash -eo pipe
 ls_pair "a string that sets pipefail" scripts/a.sh "$LS_GREP" "$LS_NO" "bash -c 'set -o pipefail; a | grep -q x'" "a | grep -q x"
 ls_pair "a file others source" scripts/lib/a.sh "$LS_HEAD" '' 'f() { x="$(a | head -1)"; b; }' 'f() { b <(a | head -1); }'
 ls_pair "a program of deploy/bin" deploy/bin/lem-a "$LS_GREP" "$LS_E" 'a | grep -q x && b' 'grep -q x <<<"$a" && b'
+for file in install.sh docker/a/install.sh web/a/entry.sh web/a/entry; do
+  ls_pair "one of $file" "$file" "$LS_GREP" "$LS_E" 'a | grep -q x' 'a | grep x'
+done
 ls_pair "a bare ! under set -e" scripts/a.sh "$LS_BANG" "$LS_NO" '! a x' '! a x || b'
 ls_pair "a bare ! behind &&" scripts/a.sh "$LS_BANG" "$LS_NO" 'a && ! b' 'a && ! b || c'
 ls_pair "a bare ! amid a function" scripts/a.sh "$LS_BANG" "$LS_NO" 'f() { ! a; b; }' 'f() { b; ! a; }'

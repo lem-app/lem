@@ -6,8 +6,8 @@
 #
 #   scripts/check-lost-status.sh
 #
-# Of every tracked shell script under scripts/, e2e/ and deploy/, and every
-# `run:` of a workflow, it refuses:
+# Of install.sh, every tracked shell script under scripts/, e2e/, deploy/,
+# docker/ and web/, and every `run:` of a workflow, it refuses:
 #
 # - early: under pipefail, a pipeline whose status is read and one of whose
 #   readers may leave before its input ends (grep -q, -m, -l; head; read; awk
@@ -34,7 +34,7 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-mapfile -t files < <(git grep -lIE '' -- scripts e2e deploy .github/workflows |
+mapfile -t files < <(git grep -lIE '' -- install.sh scripts e2e deploy docker web .github/workflows |
   while IFS= read -r f; do
     case "$f" in
       *.sh | .github/workflows/*.yml) echo "$f" ;;
