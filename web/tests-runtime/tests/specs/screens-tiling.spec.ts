@@ -116,9 +116,9 @@ test('the tiling, state by state', async ({ page }) => {
   const upright = workspace(page).locator('[data-testid="divider"][aria-orientation="vertical"]');
   const boxes = await upright.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
   const d = await boxOf(page, upright.nth(boxes.indexOf(Math.max(...boxes))));
-  await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+  await page.mouse.move(d.x + d.width / 2, d.y + d.height / 4);
   await page.mouse.down();
-  await page.mouse.move(d.x + d.width / 2 + 180, d.y + d.height / 2, { steps: 12 });
+  await page.mouse.move(d.x + d.width / 2 + 180, d.y + d.height / 4, { steps: 12 });
   await page.waitForTimeout(100);
   await page.screenshot({ path: `${OUT}/tiling-divider-mid-slide.png` });
   await page.keyboard.press('Escape');
@@ -162,9 +162,9 @@ for (const width of [1280, 1152]) {
     const boxes = await upright.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
     const d = await boxOf(page, upright.nth(boxes.indexOf(Math.max(...boxes))));
     const ws = await boxOf(page, workspace(page).getByTestId('panes'));
-    await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+    await page.mouse.move(d.x + d.width / 2, d.y + d.height / 4);
     await page.mouse.down();
-    await page.mouse.move(ws.x + ws.width - 40, d.y + d.height / 2, { steps: 12 });
+    await page.mouse.move(ws.x + ws.width - 40, d.y + d.height / 4, { steps: 12 });
     await page.mouse.up();
     await shot(page, `flip-${width}`);
   });

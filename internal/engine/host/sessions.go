@@ -31,7 +31,7 @@ var _ streamtype.ResetHandler = (*sessionsHandler)(nil)
 func (h *sessionsHandler) Type() string           { return string(StreamSessions) }
 func (h *sessionsHandler) OnConnect(string) error { return nil }
 
-func parseSessionsSYN(payload []byte) bool {
+func parseV1SYN(payload []byte) bool {
 	m, err := protocol.ParseStrictObject(payload)
 	if err != nil || string(m["v"]) != "1" {
 		return false
@@ -47,7 +47,7 @@ func parseSessionsSYN(payload []byte) bool {
 }
 
 func (h *sessionsHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error {
-	if !parseSessionsSYN(payload) {
+	if !parseV1SYN(payload) {
 		return errAgentInput
 	}
 	r, err := h.hc.a.cfg.Resources.OpenSessions(h.hc.lease, h.ref)

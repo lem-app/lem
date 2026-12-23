@@ -6,7 +6,7 @@
 
 import { expect, test } from '../lib/fixtures.ts';
 import { D, activateFrame, drawn, hostPrint, nameOn, paneHead, phoneMore, RES, resourceFrame, signIn, splitOpen, paneMenu, menusSettled } from '../lib/rt.ts';
-import { STORY, agent, layoutButton, says, sent, state, terminal, units, view, showBoth } from '../lib/agent.ts';
+import { STORY, agent, edited, layoutButton, live, result, says, sent, state, terminal, tool, units, user, view, showBoth } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 
@@ -41,7 +41,8 @@ for (const w of WIDTHS) {
           await layoutButton(f, 'Agent').click();
         }
         await expect(units(f).last()).toContainText('The login test passes');
-        await units(f).filter({ hasText: 'Ran npm test -- login' }).locator('.lem-agent-line').click();
+        await units(f).filter({ hasText: 'Edited 1 file' }).locator('.lem-agent-line').click();
+        await units(f).getByRole('button', { name: 'Ran npm test -- login' }).click();
         await page.waitForTimeout(300);
         await shot('agent');
         // At work, with nothing written yet: the mark at the foot.
@@ -69,6 +70,54 @@ for (const w of WIDTHS) {
         await hostPrint(RES.termA, '\r\n Do you trust the files in this folder?\r\n\r\n > 1. Yes\r\n   2. No\r\n');
         await page.waitForTimeout(900);
         await shot('asking');
+      });
+    });
+  }
+}
+
+// At work, back at its end, and with the work opened.
+const WORK = [
+  user('u1', 'The login test fails about one run in ten. Find out why and fix it.'),
+  ...['login.spec.ts', 'session.ts', 'login.ts', 'cookies.ts'].flatMap((n, i) => [tool(`r${i}`, 'Read', { file_path: `/home/rt/dev/api/tests/${n}` }), result(`r${i}`, 'export …')]),
+  tool('g1', 'Grep', { pattern: 'pause' }), result('g1', 'login.spec.ts:24'),
+  tool('g2', 'Glob', { pattern: 'tests/**/*.spec.ts' }), result('g2', '12 files'),
+  says('a1', "The test presses `Sign in` and then waits a fixed 200 ms. On a slow run the session cookie is not there yet. I'll wait for the response instead."),
+  ...edited('e1', 'tests/login.spec.ts', ['-  await pause(200);', '+  await signedIn;', '+  await page.reload();']),
+  ...edited('e2', 'tests/helpers/session.ts', ['+export const signedIn = (p) => p.waitForResponse(LOGIN);']),
+  tool('b1', 'Bash', { command: 'npm test' }), result('b1', '1 of 48 failed\n  logout.spec.ts:12', { state: 'failed' }),
+  ...edited('e3', 'tests/logout.spec.ts', ['-  await pause(200);', '+  await signedIn;']),
+  tool('b2', 'Bash', { command: 'npm test -- logout' }), result('b2', '6 passed'),
+  tool('b3', 'Bash', { command: 'npm test' }), result('b3', '48 passed'),
+  says('a2', 'One other test relied on the old delay. I gave it the same wait, and all 48 pass now.'),
+];
+
+for (const w of WIDTHS) {
+  const phone = w < 600;
+  for (const theme of ['dark', 'light'] as const) {
+    test.describe(`quiet work, ${w} px, ${theme}`, () => {
+      test.use({ viewport: { width: w, height: phone ? 780 : 800 }, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone, colorScheme: theme });
+      test(`quiet work at ${w} px, ${theme}`, async ({ page }) => {
+        const shot = async (name: string) => {
+          await drawn(page);
+          await page.screenshot({ path: `${OUT}/quiet-${w}-${theme}-${name}.png` });
+        };
+        await signIn(page);
+        await page.evaluate((t) => localStorage.setItem('lem.terminal.look.v1', JSON.stringify({ theme: t === 'light' ? 'lem-light' : 'lem-dark' })), theme);
+        await agent.session();
+        await agent.say(...WORK, state('idle'));
+        const f = await terminal(page);
+        await activateFrame(page, f, { tap: phone });
+        if (!phone) await layoutButton(f, 'Agent').click();
+        await expect(f.locator('.lem-agent-end')).toHaveText('3 files changed+4−2');
+        await shot('done');
+        await agent.say(user('u2', 'Good. Run it 50 times to be sure.'), tool('b4', 'Bash', { command: 'npm test -- --repeat 50' }, { at: Date.now() - 42_000 }), state('busy'));
+        await page.reload();
+        const g = await terminal(page);
+        await expect(live(g)).toContainText('Running npm test -- --repeat 50');
+        await shot('working');
+        await units(g).filter({ hasText: 'Edited 3 files' }).getByRole('button').first().click();
+        await units(g).getByRole('button', { name: 'npm test Failed' }).click();
+        await shot('open');
       });
     });
   }

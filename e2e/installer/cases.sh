@@ -547,6 +547,11 @@ check "fresh: the engine runs with NoNewPrivs" grep -qx $'NoNewPrivs:\t1' "/proc
 check "fresh: install.json records the directories install.sh made" bash -c \
   "grep -q '\"$H/.local/lib\"' $LIB/install.json && grep -q '\"$LIB\"' $LIB/install.json"
 check "fresh: without Claude Code nothing of its plugin is added or said" bash -c "! grep -q plugin $OUT && test ! -e $LIB/agent"
+for _ in $(seq 1 50); do [ -L "$H/.local/bin/xdg-open" ] && break; sleep 0.2; done
+check "fresh: with no xdg-open on the machine, the engine's stands in" bash -c \
+  "test \"\$(readlink $H/.local/bin/xdg-open)\" = $LIB/lem-open && test \"\$(readlink $LIB/lem-open)\" = 0.1.0/lem"
+check "fresh: ... and outside a terminal of Lem's says, with nothing else, that there is no opener" bash -c \
+  "said=\"\$(su -l $U -c '~/.local/bin/xdg-open https://a.example/' </dev/null 2>&1)\"; test \$? = 127 -a -z \"\$said\""
 check "fresh: nothing outside HOME changed" test "$(outside)" = "$base_outside"
 outside_diff
 
@@ -601,6 +606,7 @@ henv() { runuser -u "$U" -- cat "/proc/${hshell:-0}/environ" 2>/dev/null | tr '\
 check "holder: the shell has the account's HOME, USER and SHELL" bash -c \
   "e=\"\$(runuser -u $U -- cat /proc/${hshell:-0}/environ | tr '\0' '\n')\"; grep -qx 'HOME=$H' <<<\"\$e\" && grep -qx 'USER=$U' <<<\"\$e\" && grep -qx 'LOGNAME=$U' <<<\"\$e\" && grep -q '^SHELL=/' <<<\"\$e\""
 leaked="$(henv | grep -E '^(INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_EXEC_PID|NOTIFY_SOCKET|MANAGERPID|LEM_[A-Z_]*)=' | cut -d= -f1 | tr '\n' ' ')"
+check "holder: ... and Lem's opener for a browser" grep -qx "BROWSER=$LIB/lem-open" <<<"$(henv)"
 check "holder: the shell has nothing of the service manager's or of the engine's unit [${leaked:-none}]" test -z "$leaked"
 # A pid of 0 is the caller's own process group to kill: without a holder or a shell to name,
 # nothing is the same.
@@ -718,6 +724,8 @@ check "chain: 0.3.0's changed engine unit is placed" grep -q 'this release chang
 check "chain: current 0.3.0, previous 0.2.0, 0.1.0 removed after the health check" bash -c \
   "test \"\$(readlink $LIB/current)\" = 0.3.0 -a \"\$(readlink $LIB/previous)\" = 0.2.0 -a ! -e $LIB/0.1.0"
 check "chain: the engine healthy on 0.3.0" engine_on 0.3.0
+for _ in $(seq 1 50); do [ "$(readlink "$LIB/lem-open")" = 0.3.0/lem ] && break; sleep 0.2; done
+check "chain: xdg-open is 0.3.0's" test "$(readlink -f "$H/.local/bin/xdg-open")" = "$(readlink -f "$LIB/0.3.0/lem")"
 check "chain: the shell survived" alive
 # What lem status and lem update tell a person to type for an older holder: the running engine
 # starts its own version's in its place. One holder and one shell again for the rest of the run.
