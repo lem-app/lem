@@ -18,7 +18,7 @@
 17 [chromium] › own-tab.spec.ts › own tabs on, frame-ancestors name exactly t<own core>: start, term and clear render under it only
 18 [chromium] › own-tab.spec.ts › under the tab shell, an allow long after the frame asked is no answer: Ask first stays
 18 [chromium] › pane-caps.spec.ts › sign-out with panes suspended, waiting and resuming asks for no permit afterwards
-39 [chromium] › pane-pacing.spec.ts › a reload with 20 panes loads them a few at a time, says which wait, and connects them all with one permit each
+39 [chromium] › pane-pacing.spec.ts › a reload with 20 panes loads them a few at a time and connects them all with one permit each
 81 [chromium] › renderer.spec.ts › on a GPU (the software GL passed off as one) › the WebGL glyph atlas starts again from one page once its pages pass SLOW_GPU.atlasArea, so a flood of new glyphs cannot grow it without bound
 38 [chromium] › signout.spec.ts › a signed-out page does not clear while another tab has frames open
 22 [chromium] › snapshot.spec.ts › a notice's own words are always whole: a long name is cut inside its box, and a notice that cannot fit with its names is said without them
@@ -35,7 +35,7 @@
 19 [firefox] › own-tab.spec.ts › own tabs on, frame-ancestors name exactly t<own core>: start, term and clear render under it only
 18 [firefox] › own-tab.spec.ts › under the tab shell, an allow long after the frame asked is no answer: Ask first stays
 19 [firefox] › pane-caps.spec.ts › sign-out with panes suspended, waiting and resuming asks for no permit afterwards
-39 [firefox] › pane-pacing.spec.ts › a reload with 20 panes loads them a few at a time, says which wait, and connects them all with one permit each
+39 [firefox] › pane-pacing.spec.ts › a reload with 20 panes loads them a few at a time and connects them all with one permit each
 41 [firefox] › signout.spec.ts › a signed-out page does not clear while another tab has frames open
 21 [firefox] › snapshot.spec.ts › a notice's own words are always whole: a long name is cut inside its box, and a notice that cannot fit with its names is said without them
 17 [firefox] › snapshot.spec.ts › a notice: the engine's kinds in the frame's own words, outside the grid, a status and no control, for 5 seconds; the next one 5 seconds later, and only the latest of those that came meanwhile
@@ -66,7 +66,7 @@
 17 [webkit] › pane-caps.spec.ts › a share revoked while its pane is away: the pane is suspended, and showing it resumes nothing
 40 [webkit] › pane-caps.spec.ts › showing panes as fast as the page can never puts more than 20 frames on it
 31 [webkit] › pane-caps.spec.ts › sign-out with panes suspended, waiting and resuming asks for no permit afterwards
-41 [webkit] › pane-pacing.spec.ts › a reload with 20 panes loads them a few at a time, says which wait, and connects them all with one permit each
+41 [webkit] › pane-pacing.spec.ts › a reload with 20 panes loads them a few at a time and connects them all with one permit each
 29 [webkit] › renderer.spec.ts › on a GPU (the software GL passed off as one) › the WebGL glyph atlas starts again from one page once its pages pass SLOW_GPU.atlasArea, so a flood of new glyphs cannot grow it without bound
 15 [webkit] › restart.spec.ts › a restart taken but never established: Reconnecting… while it may, then one new connection
 46 [webkit] › signout.spec.ts › a signed-out page does not clear while another tab has frames open

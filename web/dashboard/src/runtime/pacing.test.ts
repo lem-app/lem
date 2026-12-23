@@ -4,7 +4,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BUCKET,
-  LOADING_AT_ONCE,
   Pacer,
   REFILL_MS,
   REFILLS_PER_MIN,
@@ -12,6 +11,7 @@ import {
   RESOURCE_WINDOW_MS,
   START_GAP_MS,
   StartQueue,
+  type Turn,
 } from './pacing';
 import { RECONNECT_LIMIT, RECONNECT_WINDOW_MS } from './reconnect';
 
@@ -280,7 +280,7 @@ describe('StartQueue', () => {
     expect(await c.granted).toBe(true);
   });
 
-  it('a few frames load at once: the next as one is done, a pane on screen first, and none after sign-out', async () => {
+  it('a few frames load at once, of many two at a time: a pane on screen first, and none after sign-out', async () => {
     const page = new AbortController();
     const q = new StartQueue(page.signal);
     const order: string[] = [];
@@ -289,23 +289,24 @@ describe('StartQueue', () => {
       void turn.granted.then((ok) => order.push(ok ? r : `no ${r}`));
       return turn;
     };
-    const first = Array.from({ length: LOADING_AT_ONCE }, (_, i) => load(`r${i}`, on));
+    const next = async (done: Turn[]) => {
+      for (const t of done) t.leave();
+      await Promise.resolve();
+      return order.splice(0);
+    };
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((r) => load(r, on)) as [Turn, Turn, Turn, Turn];
     load('hidden', off);
-    load('shown', on);
-    load('last', off);
-    await Promise.resolve();
-    expect(order.splice(0)).toEqual(first.map((_, i) => `r${i}`));
-    first[1]?.leave();
-    first[1]?.leave();
-    await Promise.resolve();
-    expect(order.splice(0)).toEqual(['shown']);
-    first[0]?.leave();
-    await Promise.resolve();
-    expect(order.splice(0)).toEqual(['hidden']);
+    const shown = load('shown', on);
+    for (const r of ['1', '2', '3', '4']) load(r, off);
+    expect(await next([])).toEqual(['a', 'b', 'c', 'd']);
+    // Two still load; one that leaves twice gives one place.
+    expect(await next([a, b, b])).toEqual([]);
+    expect(await next([c])).toEqual(['shown']);
+    expect(await next([d])).toEqual(['hidden']);
+    expect(await next([shown])).toEqual(['1']);
     page.abort();
     load('later', on);
-    await Promise.resolve();
-    expect(order).toEqual(['no last', 'no later']);
+    expect(await next([])).toEqual(['no 2', 'no 3', 'no 4', 'no later']);
   });
 
   it('sign-out empties the queue and refuses new entries: nothing is granted afterwards', async () => {

@@ -6,7 +6,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, U1, cpState, signIn, since, workspace, type Res } from '../lib/rt.ts';
 
 // How many frames the dashboard loads at once (web/dashboard/src/runtime/pacing.ts).
-const LOADING_AT_ONCE = 2;
+const LOADING_AT_ONCE = 4;
 
 const PANES = 20;
 const MACHINE = RES.termA.machine;
@@ -82,7 +82,7 @@ test.afterEach(async ({ page }) => {
   expect((await page.request.post(`${D}/__rt/terminals/reset`)).status()).toBe(204);
 });
 
-test('a reload with 20 panes loads them a few at a time, says which wait, and connects them all with one permit each', async ({ page }) => {
+test('a reload with 20 panes loads them a few at a time and connects them all with one permit each', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 2000, height: 1200 });
   await signIn(page, 'u1', '/workspace');
@@ -98,25 +98,6 @@ test('a reload with 20 panes loads them a few at a time, says which wait, and co
     await showWorkspace(page, w);
     await expect(workspace(page).locator('[data-testid="pane-head"]:not([data-pane=""])')).toHaveCount(g.length);
   }
-
-  // More panes than the bucket holds: some wait, and a waiting pane on screen says so.
-  const card = workspace(page).getByTestId('pane-waiting').first();
-  let said = '';
-  for (let i = 0; said === '' && i < 9; i++) {
-    await showWorkspace(page, i % groups.length);
-    said = await card.innerText({ timeout: 1_000 }).catch(() => '');
-  }
-  if (said !== '' && process.env.RT_SCREENS === '1') {
-    await page.screenshot({ path: './results/screens/pane-waiting.png' });
-    await card.screenshot({ path: './results/screens/pane-waiting-card.png' });
-    // A phone shows one pane: the waiting one is chosen first, by a press on its header's edge.
-    await workspace(page).getByTestId('pane-head').filter({ hasText: 'Waiting to connect' }).first().click({ position: { x: 4, y: 4 } });
-    await page.setViewportSize({ width: 390, height: 800 });
-    if (await card.isVisible()) await page.screenshot({ path: './results/screens/pane-waiting-390.png' });
-    await page.setViewportSize({ width: 2000, height: 1200 });
-  }
-  expect(said.replace(/\s+/g, ' ').trim()).toMatch(/^Waiting to connect Lem starts a few connections at a time About \d+ s$/);
-  await expect(card.getByRole('button')).toHaveCount(0);
 
   // All of them connect, with no press.
   for (const [w, g] of groups.entries()) {

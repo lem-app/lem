@@ -13,8 +13,10 @@ export const REFILL_MS = Math.ceil(60_000 / REFILLS_PER_MIN);
 export const RESOURCE_STARTS = 8;
 export const RESOURCE_WINDOW_MS = 5 * 60 * 1000;
 // The frames of a page may share one thread (Safari): what a frame or its connection has to do in
-// a set time then waits behind every other that loads. At 4, some found no direct path in time.
-export const LOADING_AT_ONCE = 2;
+// a set time then waits behind every other that loads. A few load together; of more than that, two
+// at a time: four at a time, some found no direct path in time.
+export const LOADING_AT_ONCE = 4;
+export const LOADING_OF_MANY = 2;
 
 export interface Waiter {
   readonly resource: string;
@@ -242,7 +244,9 @@ export class StartQueue {
   }
 
   private loadNext(): void {
-    while (this.loading < LOADING_AT_ONCE && this.toLoad.size > 0) {
+    const room = () =>
+      this.loading + this.toLoad.size > LOADING_AT_ONCE ? LOADING_OF_MANY : LOADING_AT_ONCE;
+    while (this.toLoad.size > 0 && this.loading < room()) {
       const all = [...this.toLoad];
       const next = all.find(([shown]) => shown()) ?? all[0];
       if (next === undefined) return;
