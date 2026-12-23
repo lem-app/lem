@@ -432,7 +432,7 @@ ru_ready_is() { [ "$(ru_of "$1")" = "$2" ]; }
 check "rollup --ready: lists what is open and no batch, and only reads" ru_ready
 check "rollup --ready: one that merges with all, at its whole commit" ru_ready_is 1 "$(ru_at 1) doc
   merges with main
-  merges with each of the others
+  merges with each other one that merges with main
   does not change CI"
 check "rollup --ready: two that conflict, each with the other and the file" eval 'ru_of 2 | grep -qxF "  conflicts with #3 in: internal/engine/x.go" && ru_of 3 | grep -qxF "  conflicts with #2 in: internal/engine/x.go"'
 check "rollup --ready: one that changes CI" eval 'ru_of 4 | grep -qxF "  changes CI"'
@@ -440,10 +440,23 @@ check "rollup --ready: one that stands on another" eval 'ru_of 5 | grep -qxF "  
 check "rollup --ready: a draft" eval 'ru_of 6 | grep -qxF "$(ru_at 6) dash (draft)"'
 check "rollup --ready: one with two merge bases, which does not change CI" ru_ready_is 7 "$(ru_at 7) crossed
   merges with main
-  merges with each of the others
+  merges with each other one that merges with main
   does not change CI
   it has 2 merge bases with main: merge origin/main into it"
 ru_lower main
 check "rollup --ready: one whose base was changed under it" eval 'ru --ready && ru_of 5 | grep -qxF "  stands on #2, and does not hold its $(ru_at 2 | cut -c3-10)"'
 ru_set 2 '.state = "CLOSED"'
 check "rollup --ready: one whose base nobody brings" eval 'ru --ready && ru_of 5 | grep -qxF "  stands on engine, which no open pull request brings"'
+ru_ready_moved() { # main moved under #2 and #3, and #9 was built on it since
+  ru_world
+  (cd "$RU/work" && printf 'one\nmain\n' >internal/engine/x.go && rg commit -qam moved && rg push -q origin main) &&
+    ru_pr 9 main fresh internal/engine/x.go 'one\nfresh' && ru --ready
+}
+ru_ready_moved
+check "rollup --ready: one that conflicts with main says so" ru_ready_is 3 "$(ru_at 3) clash
+  conflicts with main in: internal/engine/x.go
+  does not change CI"
+check "rollup --ready: ... and is not held against the others" ru_ready_is 9 "$(ru_at 9) fresh
+  merges with main
+  merges with each other one that merges with main
+  does not change CI"

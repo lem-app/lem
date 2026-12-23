@@ -540,12 +540,12 @@ ready() {
     WITH_MAIN[i]="$(clash "$MAIN" "${C[$i]}")" WITH[i]=""
     [ -n "${WITH_MAIN[$i]}" ] || ON_MAIN[i]="$(git commit-tree "$(head -1 "$SCRATCH/tree")" -p "$MAIN" -p "${C[$i]}" -m merged)"
   done
-  # Two that each merge with main are tried as a batch would merge them.
-  for i in "${!N[@]}"; do
-    for ((j = 0; j < i; j++)); do
-      if [ -n "${WITH_MAIN[$i]}${WITH_MAIN[$j]}" ]; then files="$(clash "${C[$j]}" "${C[$i]}")"
-      else files="$(clash "${ON_MAIN[$j]}" "${C[$i]}")"
-      fi
+  # As a batch would merge them. One that conflicts with main goes in none, and
+  # would be shown to conflict with every other for what main changed.
+  for i in "${!ON_MAIN[@]}"; do
+    for j in "${!ON_MAIN[@]}"; do
+      [ "$j" -lt "$i" ] || break
+      files="$(clash "${ON_MAIN[$j]}" "${C[$i]}")"
       [ -n "$files" ] || continue
       WITH[i]+="  conflicts with #${N[$j]} in: $files"$'\n'
       WITH[j]+="  conflicts with #${N[$i]} in: $files"$'\n'
@@ -561,8 +561,12 @@ ready() {
       else echo "  stands on #${N[$on]}, and does not hold its ${C[$on]:0:8}"
       fi
     fi
-    if [ -n "${WITH_MAIN[$i]}" ]; then echo "  conflicts with main in: ${WITH_MAIN[$i]}"; else echo "  merges with main"; fi
-    if [ -n "${WITH[$i]}" ]; then printf %s "${WITH[$i]}"; else echo "  merges with each of the others"; fi
+    if [ -n "${WITH_MAIN[$i]}" ]; then
+      echo "  conflicts with main in: ${WITH_MAIN[$i]}"
+    else
+      echo "  merges with main"
+      printf %s "${WITH[$i]:-"  merges with each other one that merges with main"$'\n'}"
+    fi
     if changes_ci "${C[$i]}"; then echo "  changes CI"; else echo "  does not change CI"; fi
     note="$(bases_of "${C[$i]}")"
     [ -z "$note" ] || echo "  $note"
