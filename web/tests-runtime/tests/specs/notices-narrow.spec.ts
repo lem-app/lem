@@ -6,7 +6,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, drawn, open, signIn } from '../lib/rt.ts';
+import { D, RES, accountItem, drawn, open, signIn } from '../lib/rt.ts';
 
 /** The machines' notice, and the one a layout the control plane refused brings up. */
 async function notices(page: Page): Promise<void> {
@@ -65,4 +65,27 @@ test('a notice keeps its sentence wide on a narrow page', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     expect(await places(page, id), `${id} at 1280 px`).toMatchObject({ under: false, oneRow: true, toTheRight: true });
   }
+});
+
+test('where the panes meet the edges, a notice keeps its room from them', async ({ page }) => {
+  await notices(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await open(page, RES.termA);
+  await (await accountItem(page, 'Compact')).click();
+  await page.keyboard.press('Escape');
+  const boxOf = async (id: string) => {
+    const b = await page.getByTestId(id).boundingBox();
+    if (b === null) throw new Error(`${id} is not drawn`);
+    return b;
+  };
+  await expect(page.getByTestId('workspace-refused')).toBeVisible();
+  const panes = await boxOf('panes');
+  expect(panes.x + panes.width).toBe(1280);
+  for (const id of ['machine-notices', 'workspace-refused']) {
+    const n = await boxOf(id);
+    expect([n.x - panes.x, panes.x + panes.width - (n.x + n.width)], `${id}: its room at the sides`).toEqual([8, 8]);
+    expect(panes.y - (n.y + n.height), `${id}: its room above the panes`).toBeGreaterThanOrEqual(8);
+  }
+  expect((await boxOf('machine-notices')).y, 'its room at the top').toBe(8);
 });
