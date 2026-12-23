@@ -299,4 +299,4 @@ for t in push fast queue; do
 done
 check "ci-paths: the list is a change to tests" eval '[ "$(bash scripts/ci-paths.sh --classify "$Q/files")" = "tests quarantine.json" ]'
 echo web/quarantine.json >"$Q/files"
-check "ci-paths: another file of its name is not the list" eval 'bash scripts/ci-paths.sh --files "$Q/files" | grep -qx full=true'
+check "ci-paths: another file of its name is not the list" eval 'bash scripts/ci-paths.sh --files "$Q/files" | grep -x full=true >/dev/null'
