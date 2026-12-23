@@ -7,7 +7,8 @@ import { App } from './App';
 import type { DashboardConfig } from './lib/config';
 import { pushEnv } from './runtime/push';
 import { captureInvitation, invitationToken } from './lib/sharing';
-import { LOGOUT_KEY, SESSION_CHANNEL } from './session/signout';
+import { LOGOUT_KEY } from './session/origins';
+import { SESSION_CHANNEL } from './session/signout';
 import { FakeIdb } from './test-idb';
 import { SHR, TOKEN } from './test-sharing';
 

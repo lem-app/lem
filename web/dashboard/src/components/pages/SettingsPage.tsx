@@ -5,10 +5,11 @@ import { CircleNotchIcon, LinkBreakIcon, ShieldCheckIcon, SignOutIcon } from '@p
 import { useId, useState } from 'react';
 import { linkUrl, stepUpUrl } from '@/api/client';
 import type { MachineNotice } from '@/api/types';
-import { useAgentViewOn, useLem, useLoad, useLock } from '@/app-context';
+import { useAgentViewOn, useLem, useLoad, useLock, useTrust } from '@/app-context';
 import { AgentAppearanceSettings } from '@/components/AgentAppearance';
 import { BrowserNotifications } from '@/components/BrowserNotifications';
 import { PageHeader } from '@/components/brand';
+import { BrowserTrust } from '@/components/BrowserTrust';
 import { LockSection } from '@/components/lock/LockSection';
 import { SignOutOthersDialog } from '@/components/lock/SignOutOthers';
 import { PushNotifications } from '@/components/PushNotifications';
@@ -36,7 +37,8 @@ function Loading({ label }: { label: string }) {
 export function SettingsPage() {
   const { api, cfg, session, signOut, signOutEverywhere } = useLem();
   const agentView = useAgentViewOn();
-  const [list, reloadList] = useLoad(() => api.sessions(), 'sessions');
+  const { trusted } = useTrust();
+  const [list, reloadList] = useLoad(() => api.sessions(), `sessions ${trusted}`);
   const relay = useRelayUsage();
   const [asking, setAsking] = useState(false);
   const [others, setOthers] = useState(false);
@@ -64,37 +66,40 @@ export function SettingsPage() {
       <LockSection />
 
       <SettingsSection title="Account">
-        <Card className="flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
-          <span
-            aria-hidden="true"
-            className="grid size-10 shrink-0 place-items-center rounded-full bg-highlight text-sm font-semibold text-foreground"
-          >
-            {initials(user.name)}
-          </span>
-          {/* At least 12rem: on a phone the button wraps below, not the details beside it. */}
-          <dl className="flex min-w-48 flex-1 flex-col gap-0.5 text-sm">
-            <dt className="sr-only">Name</dt>
-            <dd className="truncate font-medium">{user.name}</dd>
-            {user.email !== undefined && (
-              <>
-                <dt className="sr-only">Email</dt>
-                <dd className="truncate text-muted-foreground">{user.email}</dd>
-              </>
-            )}
-            {list.state === 'ok' && (
-              <>
-                <dt className="sr-only">Sign-in provider</dt>
-                <dd className="flex items-center gap-1.5 text-muted-foreground">
-                  <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Signed in with {list.value.provider}.</span>
-                </dd>
-              </>
-            )}
-          </dl>
-          <Button variant="outline" size="sm" onClick={signOut}>
-            <SignOutIcon aria-hidden="true" />
-            Sign out of this browser
-          </Button>
+        <Card>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
+            <span
+              aria-hidden="true"
+              className="grid size-10 shrink-0 place-items-center rounded-full bg-highlight text-sm font-semibold text-foreground"
+            >
+              {initials(user.name)}
+            </span>
+            {/* At least 12rem: on a phone the button wraps below, not the details beside it. */}
+            <dl className="flex min-w-48 flex-1 flex-col gap-0.5 text-sm">
+              <dt className="sr-only">Name</dt>
+              <dd className="truncate font-medium">{user.name}</dd>
+              {user.email !== undefined && (
+                <>
+                  <dt className="sr-only">Email</dt>
+                  <dd className="truncate text-muted-foreground">{user.email}</dd>
+                </>
+              )}
+              {list.state === 'ok' && (
+                <>
+                  <dt className="sr-only">Sign-in provider</dt>
+                  <dd className="flex items-center gap-1.5 text-muted-foreground">
+                    <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>Signed in with {list.value.provider}.</span>
+                  </dd>
+                </>
+              )}
+            </dl>
+            <Button variant="outline" size="sm" onClick={signOut}>
+              <SignOutIcon aria-hidden="true" />
+              Sign out of this browser
+            </Button>
+          </div>
+          <BrowserTrust />
         </Card>
       </SettingsSection>
 

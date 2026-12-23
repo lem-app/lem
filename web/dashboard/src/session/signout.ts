@@ -13,13 +13,20 @@ import { forgetPasses } from '@/lock/store';
 import { forgetNotifications } from '@/runtime/notify';
 import { forgetPush } from '@/runtime/push';
 import { forgetWorkspaces } from '@/runtime/persist';
-import { appOrigin, FRAMED_KEY, readOrigins, writeOrigins, type OriginEntry } from './origins';
+import {
+  appOrigin,
+  BACKOFF_KEY,
+  CLEAR_KEY,
+  LOGOUT_KEY,
+  pendingClears,
+  readOrigins,
+  writeOrigins,
+  type OriginEntry,
+} from './origins';
+import { forgetBrowser, markUntrusted, pendOrigins, untrustedUser } from './untrusted';
 
 export const SESSION_CHANNEL = 'lem-session';
 export const FRAMES_LOCK = 'lem-frames';
-export const LOGOUT_KEY = 'lem.logout-pending.v1';
-export const CLEAR_KEY = 'lem.clear-pending.v1';
-export const BACKOFF_KEY = 'lem.clear-backoff.v1';
 export const MAX_LOGOUT_ATTEMPTS = 5;
 export const CLEAR_PARALLEL = 2;
 const BACKOFF_FIRST_MS = 30_000;
@@ -78,10 +85,6 @@ function readMarker(storage: Storage): LogoutMarker | null {
 }
 
 const writeMarker = (storage: Storage, m: LogoutMarker) => storage.setItem(LOGOUT_KEY, JSON.stringify(m));
-
-export function pendingClears(storage: Storage): OriginEntry[] {
-  return readOrigins(storage, CLEAR_KEY);
-}
 
 export function hasPendingLogout(storage: Storage): boolean {
   try {
@@ -154,16 +157,29 @@ export async function sendPendingLogout(
   return attempt(deps, m);
 }
 
+// In a browser that is not trusted everything goes, and otherwise what is the account's.
+export function forgetHere(storage: Storage): void {
+  if (untrustedUser(storage) === null) forgetWorkspaces(storage);
+  else forgetBrowser(storage);
+}
+
+// A session that ended by itself in a browser that is not trusted: found out by the page, or by the
+// next one to load.
+export function forgetEnded(storage: Storage): void {
+  if (untrustedUser(storage) === null) return;
+  pendOrigins(storage);
+  forgetPasses().catch(() => {});
+  forgetBrowser(storage);
+}
+
 export async function signOut(deps: SignOutDeps, sessionId: string | null): Promise<LogoutOutcome> {
   const marker: LogoutMarker = { at: now(deps), session: sessionId, attempts: 0 };
   writeMarker(deps.storage, marker);
-  const pending = pendingClears(deps.storage);
-  for (const e of readOrigins(deps.storage)) if (!pending.some((p) => same(p, e))) pending.push(e);
-  writeOrigins(deps.storage, pending, CLEAR_KEY);
-  writeOrigins(deps.storage, []);
-  deps.storage.removeItem(FRAMED_KEY);
+  pendOrigins(deps.storage);
+  const untrusted = untrustedUser(deps.storage);
   // Again at the end too: another tab may write before it hears the broadcast.
-  forgetWorkspaces(deps.storage);
+  forgetHere(deps.storage);
+  if (untrusted !== null) markUntrusted(deps.storage, untrusted);
   forgetNotifications();
   // While the frames are still there to tell the machines through.
   forgetPush();
@@ -176,7 +192,7 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   const forgotten = forgetAccounts();
   await deps.waitForTabs();
   await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });
-  forgetWorkspaces(deps.storage);
+  forgetHere(deps.storage);
   await forgotten;
   await forgetAccounts();
   forgetPasses().catch(() => {});
@@ -377,7 +393,7 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
   const outcome = await sendPendingLogout(deps);
   const signedOut = outcome.kind === 'done' || outcome.kind === 'pending' || outcome.kind === 'gave-up';
   if (signedOut) {
-    forgetWorkspaces(deps.storage);
+    forgetHere(deps.storage);
     forgetNotifications();
     forgetPasses().catch(() => {});
     deps.broadcast();

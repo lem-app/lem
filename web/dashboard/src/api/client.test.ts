@@ -65,6 +65,8 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   sessions: (a) => a.sessions(),
   logoutAll: (a) => a.logoutAll(),
   logoutOthers: (a) => a.logoutOthers(),
+  trustBrowser: (a) => a.trustBrowser(),
+  untrustBrowser: (a) => a.untrustBrowser(),
   disconnectIdentity: (a) => a.disconnectIdentity('github'),
   ackNotices: (a) => a.ackNotices(1),
   relayUsage: (a) => a.relayUsage(),
@@ -366,5 +368,49 @@ describe('HttpApi: Retry-After', () => {
       expect(e, name).toBeInstanceOf(ProblemError);
       expect((e as ProblemError).retryAfter, name).toBe(name === 'createConnection' ? 240 : null);
     }
+  });
+});
+
+describe('HttpApi: the cookie changed as another tab trusted this browser', () => {
+  const answers = (...list: [number, string][]) => {
+    const seen: string[] = [];
+    const f: Fetch = async (url) => {
+      const [status, body] = list[Math.min(seen.length, list.length - 1)] ?? [500, ''];
+      seen.push(url);
+      return new Response(status === 204 ? null : body, { status });
+    };
+    return { f, seen };
+  };
+  const short = (f: Fetch) =>
+    new HttpApi(f).forUser(
+      'u_1',
+      () => {},
+      () => true,
+    );
+  const out: [number, string] = [401, problem(401, 'unauthenticated')];
+
+  it('what was refused with the old one is sent once more', async () => {
+    const list = answers(out, [200, JSON.stringify({ machines: [] })]);
+    expect(await short(list.f).machines()).toEqual({ machines: [] });
+    const put = answers(out, [200, JSON.stringify({ revision: 1 })]);
+    expect(await short(put.f).putWorkspace('u_1', 0, EMPTY)).toEqual({ kind: 'stored', revision: 1 });
+  });
+
+  it('and no more than once: then it is signed out', async () => {
+    const { f, seen } = answers(out);
+    await expect(short(f).machines()).rejects.toMatchObject({ problem: { code: 'unauthenticated' } });
+    expect(seen).toHaveLength(2);
+  });
+
+  it('in a trusted browser no tab can change it so: a 401 is the end at once', async () => {
+    const { f, seen } = answers(out);
+    await expect(bound(f).machines()).rejects.toMatchObject({ problem: { code: 'unauthenticated' } });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('a refusal for want of a recent sign-in is not sent again', async () => {
+    const { f, seen } = answers([401, problem(401, 'reauth_required')]);
+    await expect(short(f).trustBrowser()).rejects.toMatchObject({ problem: { code: 'reauth_required' } });
+    expect(seen).toHaveLength(1);
   });
 });

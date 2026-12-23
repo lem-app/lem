@@ -123,6 +123,8 @@ export interface Api {
 }
 
 const MAX_BODY = 256 * 1024;
+// For the new cookie to arrive.
+const COOKIE_MS = 250;
 
 export const USER_HEADER = 'Lem-User';
 const ME_PATH = '/v1/me';
@@ -157,15 +159,20 @@ export class HttpApi implements Api {
     machines(list: readonly MachineSummary[]): void;
     open(list: ResourceListResponse): Promise<ResourceListResponse>;
   } | null = null;
-  constructor(fetchImpl: Fetch = (i, init) => fetch(i, init), user: PageUser | null = null) {
+  constructor(
+    fetchImpl: Fetch = (i, init) => fetch(i, init),
+    user: PageUser | null = null,
+    private readonly mayBeTrusted: () => boolean = () => false,
+  ) {
     this.fetch = fetchImpl;
     this.user = user;
   }
 
-  forUser(userId: string, onForeign: () => void): HttpApi {
+  // mayBeTrusted: whether another tab may trust this browser meanwhile, which changes the cookie.
+  forUser(userId: string, onForeign: () => void, mayBeTrusted: () => boolean = () => false): HttpApi {
     if (this.user !== null) throw new Error('the API is bound to a user already');
     if (userId === '') throw new Error('no user');
-    return new HttpApi(this.fetch, new PageUser(userId, onForeign));
+    return new HttpApi(this.fetch, new PageUser(userId, onForeign), mayBeTrusted);
   }
 
   close(): void {
@@ -184,6 +191,12 @@ export class HttpApi implements Api {
     return new ProblemError(problem, retryAfter);
   }
 
+  // Trusting the browser in another tab gives it a new cookie and refuses the old one at once: what was
+  // on its way with the old one is sent once more. Nothing had been done with it.
+  private cookieChanged(problem: Problem): boolean {
+    return problem.code === 'unauthenticated' && this.user !== null && !this.user.ended;
+  }
+
   private async call<K extends keyof HttpBodies>(
     method: 'GET' | 'POST',
     path: string,
@@ -193,6 +206,7 @@ export class HttpApi implements Api {
     signal?: AbortSignal,
     // A status that means "nothing yet": its empty body is null.
     emptyStatus?: number,
+    resend = this.mayBeTrusted(),
   ): Promise<HttpBodies[K] | null> {
     const init: RequestInit = {
       method,
@@ -222,6 +236,10 @@ export class HttpApi implements Api {
         throw new Error(`unexpected ${res.status} from ${path}`);
       }
       if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from ${path}`);
+      if (resend && this.cookieChanged(problem)) {
+        await new Promise((r) => setTimeout(r, COOKIE_MS));
+        return this.call(method, path, expect, okStatus, body, signal, emptyStatus, false);
+      }
       // Only the connection create's wait is read: it is the one a pane waits out (the relay
       // credential limit); no other answer may hold a pane up.
       throw this.refused(problem, path === '/v1/connections' ? retryAfterSeconds(res) : null);
@@ -353,7 +371,12 @@ export class HttpApi implements Api {
     return must(await this.call('GET', '/v1/workspace', 'workspace.response', 200));
   }
 
-  async putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut> {
+  async putWorkspace(
+    userId: string,
+    revision: number,
+    state: WorkspaceState,
+    resend = this.mayBeTrusted(),
+  ): Promise<WorkspacePut> {
     const res = await this.fetch('/v1/workspace', {
       method: 'PUT',
       credentials: 'same-origin',
@@ -380,6 +403,10 @@ export class HttpApi implements Api {
       throw new Error(`unexpected ${res.status} from /v1/workspace`);
     }
     if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from /v1/workspace`);
+    if (resend && this.cookieChanged(problem)) {
+      await new Promise((r) => setTimeout(r, COOKIE_MS));
+      return this.putWorkspace(userId, revision, state, false);
+    }
     throw this.refused(problem);
   }
 

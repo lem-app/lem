@@ -17,6 +17,7 @@ import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
 import { WorkspaceSync, type SyncHandle } from '@/runtime/workspace-sync';
+import type { Trust } from './trust';
 
 export class PageSignIn {
   readonly userId: string;
@@ -27,6 +28,7 @@ export class PageSignIn {
   readonly sync: SyncHandle;
   readonly lock: LockKeeper;
   readonly names: Names;
+  trust: Trust;
   private over = false;
 
   constructor(
@@ -36,7 +38,9 @@ export class PageSignIn {
     onForeign: () => void,
     store?: Storage | null,
     lockOffered = false,
+    trust: Trust = { trusted: true },
   ) {
+    this.trust = trust;
     const foreign = () => {
       // The other user's page empties the rest: only this one's own is this page's to remove.
       void this.accounts.forget();
@@ -44,7 +48,7 @@ export class PageSignIn {
     };
     this.accounts = new AccountStore({ cpOrigin: cfg.cpOrigin, id: userId });
     this.userId = userId;
-    this.api = meApi.forUser(userId, foreign);
+    this.api = meApi.forUser(userId, foreign, () => !this.trust.trusted);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
     const rpId = new URL(cfg.cpOrigin).hostname;
     this.lock = new LockKeeper({

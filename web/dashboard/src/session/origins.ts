@@ -2,6 +2,9 @@
 // Copyright (c) 2025 Lem
 
 export const ORIGINS_KEY = 'lem.origins.v1';
+export const LOGOUT_KEY = 'lem.logout-pending.v1';
+export const CLEAR_KEY = 'lem.clear-pending.v1';
+export const BACKOFF_KEY = 'lem.clear-backoff.v1';
 
 export interface OriginEntry {
   user_id: string;
@@ -30,6 +33,10 @@ export function readOrigins(storage: Storage, key: string = ORIGINS_KEY): Origin
 export function writeOrigins(storage: Storage, list: OriginEntry[], key: string = ORIGINS_KEY): void {
   if (list.length === 0) storage.removeItem(key);
   else storage.setItem(key, JSON.stringify(list));
+}
+
+export function pendingClears(storage: Storage): OriginEntry[] {
+  return readOrigins(storage, CLEAR_KEY);
 }
 
 export function recordOrigin(storage: Storage, entry: OriginEntry): void {

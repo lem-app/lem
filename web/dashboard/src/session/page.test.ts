@@ -11,7 +11,8 @@ import { NAMES_DB } from '@/machine/names-store';
 import { FakeIdb } from '@/test-idb';
 import { machine, terminal } from '@/test-layout';
 import { PageSignIn, pageTeardown } from './page';
-import { LOGOUT_KEY, resumeSignOut, signOut, type SignOutDeps } from './signout';
+import { LOGOUT_KEY } from './origins';
+import { resumeSignOut, signOut, type SignOutDeps } from './signout';
 
 class FakeWS {
   static readonly OPEN = 1;

@@ -4,7 +4,7 @@
 import { test, expect } from '../lib/fixtures.ts';
 import { hookContext } from '../lib/term-hook.ts';
 import {
-  D, PROVIDERS, connectGitHub, createTerminal, disconnectGitHub, machineId, me, openSettings, resourceFrame, sessionCookie, signIn, signInAttempt, tab, typeIn, uniq,
+  D, PROVIDERS, accountMenu, asPage, connectGitHub, createTerminal, disconnectGitHub, machineId, me, openSettings, resourceFrame, sessionCookie, signIn, signInAttempt, tab, trustQuestion, typeIn, uniq,
 } from '../lib/lem.ts';
 
 // The harness's control plane is self-hosted; the hosted case is covered by
@@ -39,6 +39,68 @@ test('a new browser reaches a machine after signing in, and nothing else', async
     await expect(page.getByRole('dialog'), 'a dialog asked something of the new browser').toHaveCount(0);
   } finally {
     await fresh.close();
+  }
+});
+
+// The two halves of one rule, on the control plane as it ships: sign-ins are short, and the person is
+// asked. Either alone is a fault: short with no question, nobody could stay signed in.
+test('a sign-in is short, and the person is asked whether to trust the browser', async ({ browser }) => {
+  const ctx = await browser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${D}/settings`);
+    await page.getByRole('link', { name: PROVIDERS.idp }).click();
+    await page.locator('button[data-sub="alice"]').click();
+    await expect(trustQuestion(page)).toBeVisible({ timeout: 20_000 });
+    const cookie = async () => (await ctx.cookies(D)).find((c) => c.name === '__Host-lem_session');
+    const before = await me(page);
+    expect(before.short_session?.ends_at, 'the sign-in is not short').toBeLessThanOrEqual(Date.now() + 12 * 3600_000 + 60_000);
+    expect((await cookie())?.expires, 'its cookie outlives the browser').toBe(-1);
+
+    // Another tab reaches the machines while the question stands.
+    const other = await ctx.newPage();
+    await other.goto(D);
+    await expect(accountMenu(other)).toBeVisible();
+    await expect(trustQuestion(other)).toHaveCount(0);
+
+    await trustQuestion(page).getByRole('button', { name: 'Trust', exact: true }).click();
+    await expect(page.getByText('You trust this browser.')).toBeVisible();
+    await expect(page).toHaveURL(`${D}/settings`);
+    expect((await me(page)).short_session).toBeUndefined();
+    expect((await me(page)).session_id, 'trusting made another session').toBe(before.session_id);
+    expect((await cookie())?.expires, 'the trusted cookie ends with the browser').toBeGreaterThan(Date.now() / 1000 + 86_400);
+    await openSettings(other);
+    await expect(other.getByText('You trust this browser.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Stop trusting' }).click();
+    await expect(page.getByText("You're signed in here until")).toBeVisible();
+    await expect(other.getByText("You're signed in here until")).toBeVisible();
+    expect((await cookie())?.expires).toBe(-1);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('after Not now nobody at that browser can trust it without signing in again', async ({ browser }) => {
+  const ctx = await browser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await signIn(page, 'alice', '/', 'idp', 'Not now');
+    const headers = { ...(await asPage(page)), Origin: D };
+    const r = await page.request.post(`${D}/v1/session/trust`, { headers });
+    expect(r.status(), 'Trust was taken after Not now').toBe(401);
+    expect(((await r.json()) as { code: string }).code).toBe('reauth_required');
+    await page.reload();
+    await expect(accountMenu(page)).toBeVisible();
+    await expect(trustQuestion(page)).toHaveCount(0);
+
+    await openSettings(page);
+    await page.getByRole('link', { name: 'Trust this browser' }).click();
+    await page.locator('button[data-sub="alice"]').click();
+    await trustQuestion(page).getByRole('button', { name: 'Trust', exact: true }).click();
+    await expect(page.getByText('You trust this browser.')).toBeVisible();
+  } finally {
+    await ctx.close();
   }
 });
 

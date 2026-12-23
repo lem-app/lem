@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { ProblemError } from '@/api/client';
 import type { MeResponse } from '@/api/types';
 
 // endsAt: when the sign-in here is over at the latest, in Unix milliseconds.
@@ -42,4 +43,23 @@ export function toAsk(
   } catch {
     return false;
   }
+}
+
+const NO_RETRIES_MS = [1_000, 4_000, 15_000, 60_000];
+
+// Not now. The server hears it at once if it can: until then it would still take a yes. One that does
+// not get through holds nobody up, and is sent again for as long as the page is there.
+export async function sayNo(untrust: () => Promise<void>): Promise<void> {
+  const send = (): Promise<boolean> =>
+    untrust().then(
+      () => true,
+      (e: unknown) => e instanceof ProblemError,
+    );
+  if (await send()) return;
+  void (async () => {
+    for (const ms of NO_RETRIES_MS) {
+      await new Promise((r) => setTimeout(r, ms));
+      if (await send()) return;
+    }
+  })();
 }

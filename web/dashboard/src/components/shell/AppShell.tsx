@@ -4,6 +4,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { agentViewOn, LemContext, useLem, type Lem } from '@/app-context';
 import { AddMachineResume } from '@/components/dialogs/AddMachineDialog';
+import { EndingSoon } from '@/components/BrowserTrust';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { AddPage } from '@/components/AddPage';
 import { MachineList } from '@/components/MachineList';
@@ -199,6 +200,7 @@ function Layout() {
               (full || away) && 'hidden',
             )}
           >
+            <EndingSoon />
             <MachineNotices />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>

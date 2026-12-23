@@ -11,6 +11,7 @@ import type { Lock, LockView } from '@/lock/keeper';
 import type { Names } from '@/machine/open-names';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
+import { trustOf, type Trust } from '@/session/trust';
 
 export interface Lem {
   cfg: DashboardConfig;
@@ -25,6 +26,9 @@ export interface Lem {
   signOut: () => void;
   signOutTo: (path: string) => void;
   signOutEverywhere: () => Promise<void>;
+  // This browser is trusted or no longer is: read again, here and in its other tabs.
+  sessionChanged: () => Promise<void>;
+  signInAgain: () => void;
 }
 
 export const LemContext = createContext<Lem | null>(null);
@@ -38,6 +42,10 @@ export function useLem(): Lem {
 export function useLock(): LockView {
   const { lock } = useLem();
   return useSyncExternalStore(lock.subscribe, () => lock.view);
+}
+
+export function useTrust(): Trust {
+  return trustOf(useLem().session);
 }
 
 // The one place the dashboard asks. It only decides what to show: the engine is told on its own.

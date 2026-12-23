@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DELEGATED_KEY, OPENED_KEY } from '@/lib/own-tab';
 import { AccountStore, NAMES_DB } from '@/machine/names-store';
 import { railKey } from '@/runtime/persist';
 import { FakeIdb } from '@/test-idb';
@@ -9,25 +10,33 @@ import { FakeIdb } from '@/test-idb';
 // The prefix of every workspace key in this browser; only the rail's state is kept.
 const WORKSPACE_KEY = 'lem.workspace';
 import { flagOf, setFlag, signOuts } from '@/lock/store';
-import { ORIGINS_KEY, readOrigins, recordOrigin, type OriginEntry } from './origins';
 import {
   BACKOFF_KEY,
   CLEAR_KEY,
-  CLEAR_PARALLEL,
   LOGOUT_KEY,
+  type OriginEntry,
+  ORIGINS_KEY,
+  markFramed,
+  pendingClears,
+  readOrigins,
+  recordOrigin,
+} from './origins';
+import {
+  CLEAR_PARALLEL,
   MAX_LOGOUT_ATTEMPTS,
   clearPending,
   clearRecorded,
   clearOnLoad,
+  forgetEnded,
   hasPendingLogout,
   keepClearing,
-  pendingClears,
   resumeSignOut,
   signOut,
   unpend,
   type SessionProbe,
   type SignOutDeps,
 } from './signout';
+import { markTrusted, markUntrusted } from './untrusted';
 
 const A = 'a'.repeat(20);
 const B = 'b'.repeat(20);
@@ -77,6 +86,63 @@ const sessions: (string | null)[] = [];
 const logouts = (log: string[]) => log.filter((l) => l.startsWith('logout')).length;
 
 beforeEach(() => localStorage.clear());
+
+describe('in a browser that is not trusted', () => {
+  // One of each kind Lem keeps, and one it does not know of yet.
+  const keep = () => {
+    recordOrigin(localStorage, { user_id: 'u1', core: A });
+    markFramed(localStorage, { user_id: 'u1', core: A });
+    for (const k of [
+      railKey('u1'),
+      'lem.look.v1',
+      'lem-shared-seen:u1',
+      'lem.renderer.v1',
+      'lem.tab.intent.v1.x',
+      'something.new.v9',
+    ])
+      localStorage.setItem(k, 'u1');
+  };
+  const left = () => Object.keys(localStorage).sort();
+
+  it('sign-out leaves nothing in localStorage', async () => {
+    keep();
+    markUntrusted(localStorage, 'u1');
+    await signOut(deps([]), 's1');
+    expect(left()).toEqual(['lem.lock-outs.v1']);
+  });
+
+  it('and nothing that another tab wrote before it heard of it', async () => {
+    markUntrusted(localStorage, 'u1');
+    await signOut({ ...deps([]), waitForTabs: async () => localStorage.setItem('lem.look.v1', '{}') }, 's1');
+    expect(left()).toEqual(['lem.lock-outs.v1']);
+  });
+
+  it('a session that ended by itself: the next visit clears, and has the apps cleared', () => {
+    keep();
+    markUntrusted(localStorage, 'u1');
+    forgetEnded(localStorage);
+    expect(left()).toEqual([CLEAR_KEY, 'lem.lock-outs.v1']);
+    expect(pendingClears(localStorage)).toEqual([{ user_id: 'u1', core: A }]);
+  });
+
+  it('what is there to say of own tabs, and the flags of Lock, stay', () => {
+    for (const k of [OPENED_KEY, DELEGATED_KEY, 'lem.lock.v1:u1']) localStorage.setItem(k, '1');
+    markUntrusted(localStorage, 'u1');
+    forgetEnded(localStorage);
+    expect(left()).toEqual([DELEGATED_KEY, OPENED_KEY, 'lem.lock-outs.v1', 'lem.lock.v1:u1'].sort());
+  });
+
+  it('a trusted one keeps the look of its terminals, and an ended session clears nothing', async () => {
+    keep();
+    markUntrusted(localStorage, 'u1');
+    markTrusted(localStorage);
+    const before = left();
+    forgetEnded(localStorage);
+    expect(left()).toEqual(before);
+    await signOut(deps([]), 's1');
+    expect(left()).toContain('lem.look.v1');
+  });
+});
 
 describe('sign-out', () => {
   it('removes the account keys this browser keeps, and on a resumed sign-out too', async () => {

@@ -5,21 +5,23 @@
 // pressed (Notifier.turnOn).
 
 import { useId, useSyncExternalStore } from 'react';
-import { useLem } from '@/app-context';
+import { useLem, useTrust } from '@/app-context';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { notifierFor } from '@/runtime/notify';
 
+export const ONLY_TRUSTED = 'Only in a browser you trust.';
 export const NO_NOTIFICATIONS = 'This browser shows no notifications for Lem';
 
 // absent: what is shown where the browser has none for this page.
 export function BrowserNotifications({ absent = false }: { absent?: boolean }) {
   const lem = useLem();
+  const { trusted } = useTrust();
   const notifier = notifierFor(lem.session.user.id);
   const state = useSyncExternalStore(notifier.subscribe, notifier.snapshot);
   const id = useId();
-  if (state === 'unsupported')
-    return absent ? <p className="text-sm text-muted-foreground">{NO_NOTIFICATIONS}</p> : <span />;
+  const none = trusted ? (state === 'unsupported' ? NO_NOTIFICATIONS : null) : ONLY_TRUSTED;
+  if (none !== null) return absent ? <p className="text-sm text-muted-foreground">{none}</p> : <span />;
   const blocked = state === 'blocked' ? 'Notifications are blocked in this browser' : undefined;
   return (
     <div className="flex items-center gap-2.5" title={blocked}>

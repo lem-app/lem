@@ -6,13 +6,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, ProblemError, type Api } from '@/api/client';
 import type { MachineNotice, RelayUsageResponse, SessionListResponse } from '@/api/types';
-import { NO_NOTIFICATIONS } from '@/components/BrowserNotifications';
+import { NO_NOTIFICATIONS, ONLY_TRUSTED } from '@/components/BrowserNotifications';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { noticeText } from '@/components/MachineNotices';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { leavePage } from '@/lib/sharing';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
+import { toAsk } from '@/session/trust';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { fakeApi } from '@/test-notify';
 import { SettingsPage } from './SettingsPage';
@@ -59,6 +60,9 @@ function renderWith({
   fresh = true,
   agentView = false,
   lock = fakeLock(),
+  endsAt = null,
+  untrustBrowser = async () => {},
+  sessionChanged = async () => {},
 }: {
   sessions?: () => Promise<SessionListResponse>;
   relayUsage?: () => Promise<RelayUsageResponse | null>;
@@ -70,9 +74,12 @@ function renderWith({
   fresh?: boolean;
   agentView?: boolean;
   lock?: FakeLock;
+  endsAt?: number | null;
+  untrustBrowser?: () => Promise<void>;
+  sessionChanged?: () => Promise<void>;
 } = {}) {
   const lem = {
-    api: { sessions, relayUsage, disconnectIdentity } as unknown as Api,
+    api: { sessions, relayUsage, disconnectIdentity, untrustBrowser } as unknown as Api,
     cfg: {
       staging,
       providers: [
@@ -90,9 +97,11 @@ function renderWith({
       tenant: { id: 't_1', name: 'Ada' },
       step_up_fresh: fresh,
       ...(agentView ? { agent_view: true } : {}),
+      ...(endsAt === null ? {} : { short_session: { ends_at: endsAt } }),
     },
     signOut,
     signOutEverywhere,
+    sessionChanged,
     lock,
   } as unknown as Lem;
   return render(
@@ -290,6 +299,63 @@ describe('the new terminal renderer', () => {
     expect(screen.queryByRole('switch', { name: 'New terminal renderer' })).toBeNull();
     expect(newRendererOn(false)).toBe(false);
     localStorage.clear();
+  });
+});
+
+describe('Settings: whether this browser is trusted', () => {
+  const TONIGHT = new Date(2026, 11, 22, 21, 40).getTime();
+  const at = new Date(TONIGHT).toLocaleTimeString(undefined, { timeStyle: 'short' });
+
+  it('trusted: says so, and Stop trusting works at once', async () => {
+    const calls: string[] = [];
+    renderWith({
+      untrustBrowser: async () => void calls.push('untrust'),
+      sessionChanged: async () => void calls.push('read again'),
+    });
+    expect(screen.getByText('You trust this browser.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop trusting' }));
+    await waitFor(() => expect(calls).toEqual(['untrust', 'read again']));
+    expect(screen.queryByRole('link', { name: 'Trust this browser' })).toBeNull();
+  });
+
+  it('not trusted: says until when, and trusting goes through the provider first, then to the question', () => {
+    sessionStorage.clear();
+    const untrustBrowser = vi.fn(async () => {});
+    renderWith({ endsAt: TONIGHT, untrustBrowser });
+    expect(
+      screen.getByText(`You're signed in here until ${at}, or until you close this browser.`),
+    ).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'Trust this browser' });
+    expect(link.getAttribute('href')).toBe('/auth/step-up?return_to=%2Fsettings');
+    link.addEventListener('click', (e) => e.preventDefault());
+    const open = { short_session: { ends_at: TONIGHT }, can_trust: true };
+    expect(toAsk(sessionStorage, open)).toBe(false);
+    fireEvent.click(link);
+    expect(toAsk(sessionStorage, open)).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Stop trusting' })).toBeNull();
+    sessionStorage.clear();
+  });
+
+  it('not trusted: no notifications are offered', () => {
+    vi.stubGlobal('Notification', { permission: 'default', requestPermission: vi.fn() });
+    try {
+      renderWith({ endsAt: TONIGHT, agentView: true });
+      const section = screen
+        .getByRole('heading', { name: 'Notifications' })
+        .closest('section') as HTMLElement;
+      expect(within(section).getByText(ONLY_TRUSTED)).toBeTruthy();
+      expect(within(section).queryByRole('switch')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('the sign-ins of trusted browsers are marked', async () => {
+    const [first, second] = LIST.sessions;
+    if (first === undefined || second === undefined) throw new Error('two sessions');
+    renderWith({ sessions: async () => ({ ...LIST, sessions: [{ ...first, short: true }, second] }) });
+    const rows = within(await screen.findByRole('list', { name: 'Sessions' })).getAllByRole('listitem');
+    expect(rows.map((r) => within(r).queryByText('Trusted') !== null)).toEqual([false, true]);
   });
 });
 

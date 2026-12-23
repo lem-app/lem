@@ -5,8 +5,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShareItem } from '@/api/types';
 import { share } from '@/test-sharing';
 import { tidyEndedAppShares, type GuestTidyDeps } from './guest-origins';
-import { FRAMED_KEY, framedAt, markFramed, readOrigins, recordOrigin, writeOrigins } from './origins';
-import { CLEAR_KEY, pendingClears, signOut } from './signout';
+import {
+  CLEAR_KEY,
+  FRAMED_KEY,
+  framedAt,
+  markFramed,
+  pendingClears,
+  readOrigins,
+  recordOrigin,
+  writeOrigins,
+} from './origins';
+import { signOut } from './signout';
 
 const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VX';
 const CORE = 'g'.repeat(20);

@@ -310,7 +310,10 @@ export async function openSettings(page: Page): Promise<void> {
   await page.getByRole('menu', { name: 'Account' }).getByRole('menuitem', { name: 'Settings & security' }).click();
 }
 
-export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp'): Promise<void> {
+/** The question that follows every sign-in from the sign-in page. */
+export const trustQuestion = (page: Page): Locator => page.getByRole('region', { name: 'Trust this browser?' });
+
+export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp', answer: 'Trust' | 'Not now' = 'Trust'): Promise<void> {
   // The workspace lives on the CP and outlives the browser, so the first sign-in of each
   // attempt empties it from Home, where nothing of it connects; later ones keep it.
   const attempt = `${test.info().testId}:${test.info().retry}`;
@@ -321,6 +324,7 @@ export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', ret
   await expect(link).toBeVisible();
   await link.click();
   await page.locator(`button[data-sub="${who}"]`).click();
+  await trustQuestion(page).getByRole('button', { name: answer, exact: true }).click({ timeout: 20_000 });
   await signedIn();
   if (!first) return;
   emptied.set(who, attempt);
@@ -433,6 +437,7 @@ export interface Me {
   user: { id: string; email?: string };
   tenant: { id: string };
   session_id?: string;
+  short_session?: { ends_at: number };
   notices?: { seq: number; kind: 'added' | 'rekeyed'; machine_id: string; alias: string; at: number; network?: string }[];
 }
 
