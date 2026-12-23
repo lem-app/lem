@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeLock } from '@/test-lock';
-import { mayAsk, type LockView, type MachineView } from './keeper';
+import { attempt } from './changes';
+import { mayAsk, passkeys, type LockView, type MachineView } from './keeper';
 
 const at = (stands: MachineView['stands'], off: boolean): MachineView => ({
   stands,
   off,
+  on: stands === 'locked',
   behind: false,
+  stuck: false,
   other: false,
   shares: null,
   sharesCut: false,
@@ -36,5 +39,25 @@ describe('what a page may ask of a machine by itself', () => {
     // Called so by the control plane, for an engine that can sign nothing.
     expect(asks(locked, at('unlocked', false))).toBe(false);
     expect(asks(locked, at('unlocked', true))).toBe(true);
+  });
+});
+
+describe('a browser that can use no passkeys', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['has nobody to ask', undefined],
+    ['answers with nothing', { get: async () => null, create: async () => null }],
+  ])('is told apart from a dialog that was closed, where it %s', async (_, credentials) => {
+    vi.stubGlobal('navigator', { credentials });
+    const k = passkeys();
+    const asks = [
+      () => k.touch({} as PublicKeyCredentialRequestOptions),
+      () => k.create({} as PublicKeyCredentialCreationOptions),
+    ];
+    for (const ask of asks) expect(await attempt(async () => void (await ask()))).toBe('unsupported');
+    vi.stubGlobal('PublicKeyCredential', {});
+    if (credentials !== undefined)
+      for (const ask of asks) expect(await attempt(async () => void (await ask()))).toBe('declined');
   });
 });

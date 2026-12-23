@@ -5,7 +5,7 @@ import { act, cleanup, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STOP_TEXT, type LockView, type PasskeyView } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
-import { ALPHA, armedPage, at, BETA, count, flush, known, showLocked } from '@/test-lock-screens';
+import { ALPHA, armedPage, at, BETA, count, flush, known, press, showLocked } from '@/test-lock-screens';
 import { LockSection } from './LockSection';
 
 beforeEach(armedPage);
@@ -94,6 +94,29 @@ describe('Lock in Settings', () => {
       expect(count(lock, 'look')).toBe(n);
       cleanup();
     }
+  });
+
+  it('with Lock off tells of a machine that is still locked, also where Lock is no longer offered', async () => {
+    const still = { kept: 'known', ...known({ m_b: at('offline', { on: true }) }) } as const;
+    for (const offered of [true, false]) {
+      await show({ ...still, offered, state: 'off' });
+      expect(screen.getByRole('list', { name: 'Machines and Lock' }).textContent).toContain('beta');
+      expect(has('Turn on Lock')).toBe(offered);
+      cleanup();
+    }
+  });
+
+  it('keeps the way back for lost passkeys on screen for its last step', async () => {
+    const lock = await show({ ...KNOWN, offered: true, state: 'locked' });
+    lock.answer('unlock', async () => 'declined');
+    await press('Use passkey');
+    act(() => screen.getByRole('button', { name: 'I lost my passkeys' }).click());
+    act(() => lock.show({ state: 'off', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) }));
+    expect(screen.getByTestId('all-lost')).toBeTruthy();
+    expect(has('Turn on Lock')).toBe(true);
+    act(() => screen.getByRole('button', { name: 'Back' }).click());
+    expect(screen.queryByTestId('all-lost')).toBeNull();
+    expect(screen.queryByTestId('unlock-card')).toBeNull();
   });
 
   it('offers another lock where nobody may be able to open the one there is', async () => {

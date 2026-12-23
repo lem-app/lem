@@ -28,6 +28,7 @@ import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { hasAccess } from '@/lock/shares';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { LockDelivery } from '@/components/lock/LockDelivery';
+import { Reminder } from '@/components/lock/Reminder';
 import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -200,6 +201,11 @@ function Layout() {
             )}
           >
             <MachineNotices />
+            {!full && (
+              <div className="mb-4 empty:hidden">
+                <Reminder />
+              </div>
+            )}
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             <Page route={route} />

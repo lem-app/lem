@@ -20,18 +20,21 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { MenuButton } from '@/components/ui/menu';
-import { STANDING_TEXT } from '@/lock/keeper';
+import { stopText, type LockView } from '@/lock/keeper';
 import { failure } from './attempt';
 import { useActive, useLockRows } from './MachineNames';
 import { Names } from './Names';
-import type { LockRow } from './standing';
+import { isOn, standingText, type LockRow } from './standing';
 
 export function LockMachines() {
   const view = useLock();
-  const rows = useLockRows();
+  const all = useLockRows();
+  const off = view.state === 'off';
+  // With Lock off, those it has not reached.
+  const rows = off ? all.filter((r) => r.on) : all;
   const listed = new Set(useActive().map((m) => m.machine_id));
   const [verify, setVerify] = useState<LockRow | null>(null);
-  if (view.state === 'off' || rows.length === 0) return null;
+  if (rows.length === 0) return null;
   return (
     <Card>
       <p className="flex min-h-13 items-center border-b border-border px-5 py-2.5 text-sm text-secondary-foreground">
@@ -42,6 +45,7 @@ export function LockMachines() {
           <Row
             key={r.id}
             row={r}
+            text={rowText(r, view)}
             lockable={view.state === 'open' && r.stands === 'unlocked'}
             listed={listed.has(r.id)}
             verify={() => setVerify(r)}
@@ -53,13 +57,21 @@ export function LockMachines() {
   );
 }
 
+// In the words of its pane where the machine is stuck: what to do is the same from here.
+function rowText(r: LockRow, view: LockView): string {
+  if (isOn(r) && r.stuck) return stopText('stuck', view, r.id);
+  return view.state === 'off' && r.stands === 'offline' ? 'Locked until it is back online' : standingText(r);
+}
+
 function Row({
   row,
+  text,
   lockable,
   listed,
   verify,
 }: {
   row: LockRow;
+  text: string;
   lockable: boolean;
   listed: boolean;
   verify: () => void;
@@ -89,7 +101,7 @@ function Row({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Text value={row.name} className="font-medium" />
-        <span className="text-xs text-muted-foreground">{STANDING_TEXT[row.stands]}</span>
+        <span className="text-xs text-muted-foreground">{text}</span>
         {failed !== null && (
           <span role="alert" className="text-xs text-red-700">
             {failed}

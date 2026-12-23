@@ -8,6 +8,8 @@ import { LockStop, type Outcome } from '@/lock/keeper';
 
 export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   declined: 'No passkey was used.',
+  'not-made': 'No passkey was created.',
+  'no-screen-lock': 'This device needs a screen lock or PIN first. Set one, then try again.',
   'other-passkey': 'That passkey is for a different lock. Choose a different one.',
   removed: 'That passkey was removed from Lock. Choose a different one.',
   unsupported: 'This browser cannot use passkeys. Open Lem in another browser.',

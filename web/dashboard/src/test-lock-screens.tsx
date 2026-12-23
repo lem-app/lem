@@ -19,7 +19,9 @@ export const BETA = machine('m_b', 'beta');
 export const at = (stands: Standing, more: Partial<MachineView> = {}): MachineView => ({
   stands,
   off: stands === 'unlocked',
+  on: stands === 'locked',
   behind: false,
+  stuck: false,
   other: false,
   shares: null,
   sharesCut: false,

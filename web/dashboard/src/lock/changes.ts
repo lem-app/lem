@@ -8,6 +8,7 @@ import { LockError, same } from './codec';
 import type { Chain, Edit } from './chain';
 import type { Change, LockView, Outcome, PasskeyView } from './keeper';
 import { decodeSigned } from './passkey';
+import { LockStop } from './stop';
 import {
   decodeChange,
   decodeChangeWithPass,
@@ -74,8 +75,9 @@ const NAMES: Record<string, Outcome> = {
   AbortError: 'declined',
   NotSupportedError: 'unsupported',
   SecurityError: 'unsupported',
-  ConstraintError: 'unsupported',
+  ConstraintError: 'no-screen-lock',
 };
+const MAKING: typeof NAMES = { ...NAMES, NotAllowedError: 'not-made', AbortError: 'not-made' };
 
 const CODES: Partial<Record<LockError['code'], Outcome>> = {
   'other-passkey': 'other-passkey',
@@ -88,14 +90,27 @@ const CODES: Partial<Record<LockError['code'], Outcome>> = {
 };
 
 // What went wrong at the touch is an outcome. Anything else is thrown as it is.
-export async function attempt(fn: () => Promise<void>): Promise<Outcome> {
+export async function attempt(fn: () => Promise<void>, names = NAMES): Promise<Outcome> {
   try {
     await fn();
     return 'done';
   } catch (e) {
     const known =
-      e instanceof LockError ? CODES[e.code] : e instanceof DOMException ? NAMES[e.name] : undefined;
+      e instanceof LockError ? CODES[e.code] : e instanceof DOMException ? names[e.name] : undefined;
     if (known === undefined) throw e;
     return known;
+  }
+}
+
+export const making = (fn: () => Promise<void>): Promise<Outcome> => attempt(fn, MAKING);
+
+// What is written after the touch. A store fails with the names a dialog fails with, and would be taken for
+// one that was closed.
+export async function saved<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof LockError || e instanceof LockStop) throw e;
+    throw new LockStop('unsaved');
   }
 }

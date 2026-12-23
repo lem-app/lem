@@ -16,7 +16,7 @@ import type { Passkey } from './statements';
 import type { ConnectionAsk, ConnectionLock } from './tab';
 import type { Touch } from './touch';
 
-import { LockStop, type Stop } from './stop';
+import { LockStop, STOP_TEXT, type Stop } from './stop';
 
 export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
 
@@ -53,9 +53,13 @@ export interface MachineView {
   // The last thing it signed was that it is off, also while it is offline: another browser may have locked it
   // since. That it stands open now is stands, and only that.
   off: boolean;
+  // The last thing it signed was that it has a lock, also while it is offline. Neither: it was never heard.
+  on: boolean;
   // It was last heard on a lock, and has not signed for the newest there is here: whom that shut out may
   // still get in. For the passkeys' rows, and never a word for the machine.
   behind: boolean;
+  // Nothing from here brings it along: it took other Changes, refused these, or cannot read or write its own.
+  stuck: boolean;
   // It has another lock than this browser: unlock(k, machineId) goes over to it.
   other: boolean;
   // What it told on this visit; another array with each report, and only then. Null is never "none": it has
@@ -81,6 +85,10 @@ export type Outcome =
   | 'done'
   // The dialog was closed, or ran out of time, or the signal ended it.
   | 'declined'
+  // The same, while a passkey was being made.
+  | 'not-made'
+  // The device has no fingerprint, face, PIN or password to ask for.
+  | 'no-screen-lock'
   // A passkey of another lock answered, or one that is no longer in this lock.
   | 'other-passkey'
   | 'removed'
@@ -345,16 +353,36 @@ export const forMachine = (lock: Lock, machineId: string, guest = false): Connec
   },
 });
 
+// A browser that has none of this answers null, or has nobody to ask.
+const noAnswer = (what: string) =>
+  new DOMException(
+    what,
+    globalThis.PublicKeyCredential === undefined ? 'NotSupportedError' : 'NotAllowedError',
+  );
+function credentials(): CredentialsContainer {
+  const c = navigator.credentials as CredentialsContainer | undefined;
+  if (c === undefined) throw noAnswer('no passkeys here');
+  return c;
+}
+
+// What to do with a stuck machine turns on the others: where none of them has the lock, there is none to be
+// added back to.
+export function stopText(what: Stop, view: Pick<LockView, 'kept' | 'machines'>, machineId: string): string {
+  const others = [...view.machines].some(([id, m]) => id !== machineId && m.on && !m.stuck);
+  if (what !== 'stuck' || view.kept !== 'known' || others) return STOP_TEXT[what];
+  return 'This machine cannot use your lock. Run lem lock off in a terminal on it, then turn on Lock again.';
+}
+
 // The browser's own dialogs. signal closes them.
 export const passkeys = (signal?: AbortSignal): Passkeys => ({
   touch: async (publicKey) => {
-    const c = await navigator.credentials.get({ publicKey, signal });
-    if (c === null) throw new DOMException('no passkey answered', 'NotAllowedError');
+    const c = await credentials().get({ publicKey, signal });
+    if (c === null) throw noAnswer('no passkey answered');
     return c as unknown as Awaited<ReturnType<Touch>>;
   },
   create: async (publicKey) => {
-    const c = await navigator.credentials.create({ publicKey, signal });
-    if (c === null) throw new DOMException('no passkey was made', 'NotAllowedError');
+    const c = await credentials().create({ publicKey, signal });
+    if (c === null) throw noAnswer('no passkey was made');
     return c as unknown as Created;
   },
 });

@@ -862,7 +862,7 @@ describe('a Change', () => {
     const lock = b.page({ gone });
     expect(await lock.change({ remove: passkey.credentialId }, phone, listed('mch_1'))).toBe('done');
     expect(gone).toHaveBeenCalledExactlyOnceWith(passkey.credentialId);
-    expect(lock.view.machines.get('mch_2')).toMatchObject({ stands: 'locked', behind: true });
+    expect(lock.view.machines.get('mch_2')).toMatchObject({ stands: 'locked', behind: true, stuck: false });
     expect(lock.view.passkeys.find((p) => p.state === 'removed')?.acceptedBy).toEqual(['mch_2']);
     cp.machines.set('mch_2', away);
     expect(await stop(lock.heed('mch_2', 'machine_behind'))).toBe('none');
@@ -889,6 +889,9 @@ describe('a Change', () => {
     await b.lock.look(all);
     await vi.waitFor(() => expect(where(b.lock, 'mch_2')).toBe('behind'));
     expect(two.chain?.state.passkeys).toHaveLength(2);
+    await vi.waitFor(() =>
+      expect(b.lock.view.machines.get('mch_2')).toMatchObject({ stands: 'locked', stuck: true }),
+    );
     const gone = b.lock.view.passkeys.find((p) => same(p.credentialId, passkey.credentialId));
     expect(gone).toMatchObject({ state: 'removed', acceptedBy: ['mch_2'] });
     expect(await stop(b.lock.heed('mch_2', 'machine_behind'))).toBe('stuck');
@@ -1551,6 +1554,49 @@ describe('two locks are never made where there is one', () => {
   });
 });
 
+describe('what stops short of a touch, or after it', () => {
+  it('a passkey that was not made is not one that was not used, and a device with no screen lock is told', async () => {
+    const { b, all } = await (async () => {
+      const w = await world();
+      return { b: new Browser(w.cp), all: listed('mch_1') };
+    })();
+    for (const [name, why] of [
+      ['NotAllowedError', 'not-made'],
+      ['AbortError', 'not-made'],
+      ['ConstraintError', 'no-screen-lock'],
+      ['NotSupportedError', 'unsupported'],
+    ] as const) {
+      const phone = new FakeAuthenticator();
+      phone.create = () => Promise.reject(new DOMException('', name));
+      expect(await b.lock.turnOn(phone, 'Lem', all, go), name).toBe(why);
+    }
+  });
+
+  it('a pass that could not be written says so, and is no dialog that was closed', async () => {
+    const { b, phone, all } = await locked();
+    const full = () => Promise.reject(new DOMException('the disk is full', 'AbortError'));
+    b.store.keepMe = full;
+    expect(await stop(b.lock.unlock(phone))).toBe('unsaved');
+    b.store.keepPending = full;
+    expect(await stop(b.lock.change({ signOut: true }, phone, all))).toBe('unsaved');
+    expect(b.lock.view.pending).toBeNull();
+  });
+});
+
+describe('a machine that cannot use the lock', () => {
+  it.each(['unreadable', 'unwritable'] as const)(
+    'is stuck where it signs that its own is %s',
+    async (state) => {
+      const { b, m, all } = await locked();
+      m.state = state;
+      await b.lock.look(all);
+      await vi.waitFor(() =>
+        expect(b.lock.view.machines.get('mch_1')).toMatchObject({ stands: 'locked', on: true, stuck: true }),
+      );
+    },
+  );
+});
+
 describe('what is kept here', () => {
   it('is not read yet, then known, also once the lock was turned off', async () => {
     const { b, phone, all } = await locked();
@@ -1947,7 +1993,19 @@ describe('a pane', () => {
       const says = (stands: Standing, off: boolean) =>
         lock.show({
           machines: new Map([
-            ['mch_1', { stands, off, behind: true, other: false, shares: null, sharesCut: false }],
+            [
+              'mch_1',
+              {
+                stands,
+                off,
+                on: !off,
+                behind: true,
+                stuck: false,
+                other: false,
+                shares: null,
+                sharesCut: false,
+              },
+            ],
           ]),
         });
       says('unlocked', false);

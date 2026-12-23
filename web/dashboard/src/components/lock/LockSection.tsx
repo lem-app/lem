@@ -51,15 +51,16 @@ export function LockSection() {
       </SettingsSection>
     );
   const off = view.state === 'off';
-  if (off && !view.offered) return null;
+  // One that is still locked is told of even where Lock is no longer offered.
+  if (off && !view.offered && !rows.some((r) => r.on)) return null;
   const open = view.state === 'open';
   return (
     <SettingsSection
       title={open ? lockTitle(rows) : 'Lock'}
-      description={off ? WHAT : undefined}
+      description={off && view.offered ? WHAT : undefined}
       action={open && <TurnOff />}
     >
-      {!off && <UnlockHere className="self-center" />}
+      <UnlockHere className="self-center" />
       {view.offered && (off || (!open && view.mayRetire)) && (
         <div>
           <TurnOn />

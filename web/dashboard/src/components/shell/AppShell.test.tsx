@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { MachineSummary } from '@/api/types';
@@ -42,6 +42,24 @@ it('tells the lock which machines are there, on whatever page the person is', as
     lem: { lock, workspace },
   });
   await waitFor(() => expect(told[0]).toEqual(machines));
+});
+
+it('warns of a pass about to end once on every page, a workspace included', async () => {
+  const lock = fakeLock({ state: 'open', checked: true, until: Math.floor(Date.now() / 1000) + 3600 });
+  const workspace = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+  const api = new Proxy({} as Partial<Api>, {
+    get: (_, what) => (what === 'machines' ? async () => ({ machines: [] }) : () => new Promise(() => {})),
+  });
+  const Shell = () => <AppShell lem={useLem()} />;
+  for (const page of ['/', '/apps', '/terminals', '/machines', '/settings', '/workspace']) {
+    history.replaceState(null, '', page);
+    const { unmount } = renderSignedIn(<Shell />, { api, lem: { lock, workspace } });
+    const rows = await screen.findAllByTestId('pass-ending');
+    expect(rows, page).toHaveLength(1);
+    expect(rows[0]?.closest('.hidden'), page).toBeNull();
+    expect(rows[0]?.textContent, page).toMatch(/^Passkey due by .*Use passkey/);
+    unmount();
+  }
 });
 
 const A = aMachine('a');

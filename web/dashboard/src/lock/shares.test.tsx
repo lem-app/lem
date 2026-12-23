@@ -82,7 +82,9 @@ const onMachine = (s: ShareItem, over: Partial<MachineShare> = {}): MachineShare
 const view = (shares: MachineShare[] | null, over: Partial<MachineView> = {}): MachineView => ({
   stands: 'locked',
   off: false,
+  on: true,
   behind: false,
+  stuck: false,
   other: false,
   shares,
   sharesCut: false,
