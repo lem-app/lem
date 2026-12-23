@@ -124,6 +124,7 @@ test.describe('two panes', () => {
     await splitOpen(page, RES.termB, RES.termA);
     const f = await reloaded(page, RES.termA);
     const other = await resourceFrame(page, RES.termB);
+    await expect(other.locator('.lem-test-rows')).toContainText('live after the snapshot');
     await activateFrame(page, other, { tap: true });
     const t0 = Date.now();
     const at = await middle(page, RES.termA);
