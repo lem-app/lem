@@ -119,6 +119,16 @@ a `b|nothing closes this `
 a <<z|no `z` ends this here-document
 let x=1<<y|no `y` ends this here-document
 EOS
+while IFS='|' read -r text due; do
+  check "check-lost-status refuses what is no shell: $text" ls_refused scripts/a.sh 3 "no \`$due\` where one is due" < <(printf '%b%s\n! a\nb\n' "$LS_NO" "$text")
+done <<'EOS'
+if a; then b; fi c|an end of the command
+for i in a; b; do c; done|do
+f() a|{
+{ a; }; }|a command
+while a; do done|a command
+case a in b c) d ;; esac e|an end of the command
+EOS
 check "check-lost-status: a script it cannot read is refused, not passed" ls_refused scripts/a.sh 3 'no `fi` where one is due' < <(printf '%bif a; then b' "$LS_U")
 ls_wired() {
   grep -qF '  scripts/check-lost-status.sh >>"$LOGS/always.log" 2>&1 &&' scripts/gate.sh &&

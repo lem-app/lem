@@ -536,6 +536,16 @@ sub skip_newlines {
   $next++ while operator_is("\n");
 }
 
+sub ends_here {
+  return $next >= @$tokens || grep { next_is($_) } "\n", ';', '&', @_;
+}
+
+sub body { # a list that holds something
+  my $list = list(@_);
+  expect('a command') unless @$list;
+  return $list;
+}
+
 sub list { # up to one of ENDS, which is left
   my @ends = @_;
   my @statements;
@@ -549,6 +559,7 @@ sub list { # up to one of ENDS, which is left
     push @statements, statement();
     $statements[-1]{background} = 1 if operator_is('&');
     expect('a command') if $next == $before;
+    expect('an end of the command') unless ends_here(@ends);
   }
   return \@statements;
 }
@@ -633,7 +644,7 @@ sub arithmetic_test {
 sub group {
   my ($opening, $closing) = @_;
   expect($opening);
-  my $body = list($closing);
+  my $body = body($closing);
   expect($closing);
   return {kind => 'group', body => $body};
 }
@@ -642,13 +653,13 @@ sub if_command {
   my (@conditions, @bodies);
   do {
     $next++;
-    push @conditions, list('then');
+    push @conditions, body('then');
     expect('then');
-    push @bodies, list('elif', 'else', 'fi');
+    push @bodies, body('elif', 'else', 'fi');
   } while keyword_is('elif');
   if (keyword_is('else')) {
     $next++;
-    push @bodies, list('fi');
+    push @bodies, body('fi');
   }
   expect('fi');
   return {kind => 'if', conditions => \@conditions, bodies => \@bodies};
@@ -657,22 +668,35 @@ sub if_command {
 sub loop_body {
   return group('{', '}')->{body} if keyword_is('{');
   expect('do');
-  my $body = list('done');
+  my $body = body('done');
   expect('done');
   return $body;
 }
 
 sub while_loop {
   $next++;
-  my $condition = list('do');
+  my $condition = body('do');
   return {kind => 'loop', conditions => [$condition], bodies => [loop_body()]};
 }
 
 sub for_loop {
+  $next++;
   my @words;
-  while ($next < @$tokens && !keyword_is('do') && !keyword_is('{')) {
-    push @words, $tokens->[$next] if operator_is('word') || operator_is('arithmetic');
+  while (operator_is('word') || operator_is('arithmetic')) {
+    last if @words == 1 && (keyword_is('do') || keyword_is('{'));
+    push @words, $tokens->[$next];
     $next++;
+  }
+  $next++ if operator_is(';');
+  skip_newlines();
+  if (@words == 1 && keyword_is('in')) {
+    $next++;
+    while (operator_is('word')) {
+      push @words, $tokens->[$next];
+      $next++;
+    }
+    $next++ if operator_is(';');
+    skip_newlines();
   }
   return {kind => 'loop', words => \@words, bodies => [loop_body()]};
 }
@@ -686,10 +710,11 @@ sub case_command {
   while ($next < @$tokens) {
     $next++ while operator_is("\n") || operator_is(';');
     last if keyword_is('esac');
-    $next++ while $next < @$tokens && !operator_is(')');
+    $next++ while operator_is('(') || operator_is('word') || operator_is('|');
     expect(')');
     push @bodies, list(';;', ';&', ';;&', 'esac');
-    $next++ if operator_is(';;') || operator_is(';&') || operator_is(';;&');
+    last unless operator_is(';;') || operator_is(';&') || operator_is(';;&');
+    $next++;
   }
   expect('esac');
   return {kind => 'case', words => [$subject], bodies => \@bodies};
@@ -700,10 +725,20 @@ sub function_definition {
   $next++;
   $next += 2 if operator_is('(');
   skip_newlines();
-  return {kind => 'function', body => command()};
+  my $opens = $next;
+  my $body = command();
+  if ($body->{kind} eq 'simple') {
+    $next = $opens;
+    expect('{');
+  }
+  return {kind => 'function', body => $body};
 }
 
+my $RESERVED = qr/^(then|do|done|elif|else|fi|esac|\})$/;
+
 sub simple_command {
+  my $token = $tokens->[$next];
+  expect('a command') if $token && !$token->{quoted} && ($token->{raw} // '') =~ $RESERVED;
   my (@words, @redirections);
   while (operator_is('word') || operator_is('redirection')) {
     if (operator_is('redirection')) {
