@@ -240,7 +240,9 @@ func TestTheTerminalIsLookedForAbove(t *testing.T) {
 			t.Errorf("%s: asked all the same", name)
 		}
 	}
-	for depth, want := range map[int]bool{maxAbove - 1: true, maxAbove: false} {
+	// The holder does not say of one on the way: it may be in a terminal that is not the next's.
+	const stuck = -1
+	for depth, want := range map[int]bool{maxAbove - 1: true, maxAbove: false, stuck: false} {
 		r := serve(t, func(c *Config) {
 			self := os.Getpid()
 			// Each number is started by the next.
@@ -248,7 +250,10 @@ func TestTheTerminalIsLookedForAbove(t *testing.T) {
 				Hold:   func(*net.UnixConn) (func() bool, func(), error) { return nil, func() {}, nil },
 				Status: func(pid int) (int, uint64, bool) { return pid + 1, 50, true }}
 			c.Terminal = func(_ context.Context, pid int) (string, error) {
-				if pid == self+depth {
+				switch {
+				case depth == stuck && pid == self+1:
+					return "", errors.New("stuck")
+				case pid == self+depth, depth == stuck && pid == self+2:
 					return "trm", nil
 				}
 				return "", nil
@@ -374,6 +379,25 @@ func TestAsksAtOnceAreBounded(t *testing.T) {
 	defer r.mu.Unlock()
 	if strings.Contains(r.log.String(), "SECRET") {
 		t.Fatalf("the log: %s", r.log.String())
+	}
+}
+
+// Planted: programs that connect and say nothing, as many as are looked at at once. They are gone
+// when a helper's time is.
+func TestSilentConnectionsAreEnded(t *testing.T) {
+	t.Parallel()
+	r := serve(t, nil)
+	for range maxAsks {
+		c, err := net.Dial("unix", r.sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+	}
+	for end := time.Now().Add(10 * wait); !Ask(context.Background(), r.sock, page); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("nobody can ask")
+		}
 	}
 }
 

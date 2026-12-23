@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -33,6 +35,8 @@ type opening struct {
 	mu    sync.Mutex
 	asked []string // the addresses, in order
 	ids   []string
+	// The ids taken back.
+	withdrawn []string
 }
 
 // attachOnly is a page that does not take what is to be opened, as one from before it could.
@@ -63,6 +67,13 @@ func openingIn(e *env, id string, states ...string) *opening {
 			var a struct{ ID, URL string }
 			if json.Unmarshal(line, &a) != nil {
 				e.t.Errorf("not an ask: %q", line)
+			}
+			if a.URL == "" {
+				o.mu.Lock()
+				o.withdrawn = append(o.withdrawn, a.ID)
+				o.mu.Unlock()
+				o.says(a.ID, "refused") // as a page that knows nothing of it
+				continue
 			}
 			o.mu.Lock()
 			o.asked, o.ids = append(o.asked, a.URL), append(o.ids, a.ID)
@@ -412,4 +423,146 @@ func TestOpenAnswerIsHeldToItsForm(t *testing.T) {
 	if _, err := e.m.openOpens(p.l, trm(id)); resource.CodeOf(err) != resource.ErrNotFound || e.m.HasOpens() {
 		t.Fatalf("an engine that takes no asks: %v", err)
 	}
+}
+
+// Two programs ask for one address, and the page answers after the first has given up: the second is
+// told. Once nobody waits, the question is taken back, by its name and once.
+func TestOpenIsForWhoeverStillWaits(t *testing.T) {
+	parallel(t)
+	e, _ := newOpensEnv(t)
+	id := e.createTerminal("one")
+	p := openingIn(e, id)
+	p.types()
+	ask := func(d time.Duration) chan bool {
+		was := e.waiting(id)
+		got := make(chan bool, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), d)
+			defer cancel()
+			got <- e.m.askOpen(ctx, id, pageA)
+		}()
+		if !eventually(10*time.Second, func() bool { return e.waiting(id) == was+1 }) {
+			t.Fatal("never asked")
+		}
+		return got
+	}
+	second := ask(time.Minute)
+	if <-ask(200 * time.Millisecond) {
+		t.Fatal("shown by nobody")
+	}
+	_, ids := p.got()
+	p.says(ids[0], "shown")
+	if !<-second {
+		t.Fatal("shown, and the second was told that it was not")
+	}
+	p.says(ids[0], "closed")
+	if <-ask(200 * time.Millisecond) {
+		t.Fatal("shown by nobody")
+	}
+	taken := func() []string {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return append([]string(nil), p.withdrawn...)
+	}
+	if !eventually(10*time.Second, func() bool { return len(taken()) > 0 }) {
+		t.Fatal("a question nobody waits for stays in the page")
+	}
+	if _, ids = p.got(); len(ids) != 2 || fmt.Sprint(taken()) != fmt.Sprint(ids[1:]) {
+		t.Fatalf("asked %v, took back %v", ids, taken())
+	}
+	// And the next is asked as ever.
+	third := ask(time.Minute)
+	_, ids = p.got()
+	if !eventually(10*time.Second, func() bool { _, ids = p.got(); return len(ids) == 3 }) {
+		t.Fatal("the next was held up")
+	}
+	p.says(ids[2], "shown")
+	if !<-third {
+		t.Fatal("the next was not shown")
+	}
+}
+
+func (e *env) waiting(id string) int {
+	e.m.opens.mu.Lock()
+	defer e.m.opens.mu.Unlock()
+	if a := e.m.opens.asks[id]; a != nil {
+		return a.waiting
+	}
+	return 0
+}
+
+// Planted: a page that takes nothing, as a phone asleep. What was not sent when the program gave up
+// is never sent.
+func TestOpenNotSentIsNotSentLate(t *testing.T) {
+	parallel(t)
+	e, _ := newOpensEnv(t)
+	id := e.createTerminal("one")
+	o := attachOnly(e, id)
+	p, err := e.m.openOpens(o.l, trm(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.types()
+	for range 2 {
+		if e.ask(id, pageA) {
+			t.Fatal("shown by nobody")
+		}
+		if len(p.out) != 0 {
+			t.Fatalf("still to be sent: %s", <-p.out)
+		}
+	}
+}
+
+// The page that is asked goes: the program has its answer at once and not when its time is up.
+func TestOpenEndsWithItsPage(t *testing.T) {
+	parallel(t)
+	e, _ := newOpensEnv(t)
+	id := e.createTerminal("one")
+	p := openingIn(e, id)
+	p.types()
+	got := make(chan bool, 1)
+	go func() { got <- e.m.askOpen(context.Background(), id, pageA) }()
+	if !eventually(10*time.Second, func() bool { asked, _ := p.got(); return len(asked) == 1 }) {
+		t.Fatal("never asked")
+	}
+	p.p.Close()
+	select {
+	case shown := <-got:
+		if shown {
+			t.Fatal("shown by a page that is gone")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the program waits for a page that is gone")
+	}
+}
+
+// Planted: a program outside every terminal that asks. Until a page takes asks, the holder hears of
+// none of its processes.
+func TestOpenWithoutAPageAsksNoHolder(t *testing.T) {
+	parallel(t)
+	e, _ := newOpensEnv(t)
+	id := e.createTerminal("one")
+	var asked atomic.Int32
+	was := e.m.terminals
+	defer func() { e.m.terminals = was }()
+	e.m.terminals = countWhose{was, &asked}
+	if term, err := e.m.openTerminalOf(context.Background(), os.Getpid()); term != "" || err == nil || asked.Load() != 0 {
+		t.Fatalf("%q, %v, the holder asked %d times", term, err, asked.Load())
+	}
+	e.m.terminals = was
+	openingIn(e, id)
+	e.m.terminals = countWhose{was, &asked}
+	if term, err := e.m.openTerminalOf(context.Background(), os.Getpid()); term != "" || err != nil || asked.Load() != 1 {
+		t.Fatalf("with a page: %q, %v, the holder asked %d times", term, err, asked.Load())
+	}
+}
+
+type countWhose struct {
+	provider.TerminalProvider
+	n *atomic.Int32
+}
+
+func (c countWhose) Whose(context.Context, int) (string, error) {
+	c.n.Add(1)
+	return "", &ptyholder.Error{Code: ptyholder.CodeNotFound}
 }
