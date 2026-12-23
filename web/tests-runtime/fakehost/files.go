@@ -208,6 +208,15 @@ func fakeList(path string) (abs string, entries []fakeEntry, more bool, unnamed 
 	return abs, entries, more, unnamed, code
 }
 
+func forgetGiven(dir string) {
+	givenFiles.Range(func(k, _ any) bool {
+		if strings.HasPrefix(k.(string), dir+"/") {
+			givenFiles.Delete(k)
+		}
+		return true
+	})
+}
+
 // What of the files a spec gave is in the folder dir.
 func givenIn(dir string) []fakeEntry {
 	var entries []fakeEntry

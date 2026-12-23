@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, holdList, hostFile, hostLog, paneItem, resourceFrame, splitOpen } from '../lib/rt.ts';
+import { HOST_API, RES, activateFrame, holdList, hostFile, hostLog, paneItem, resourceFrame, splitOpen } from '../lib/rt.ts';
 import { SESSION, agent, edited, layoutButton, says, state, terminal, user, view, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
@@ -26,8 +26,9 @@ const source = (f: Frame) => panel(f).locator('.lem-viewer-text');
 const back = (f: Frame) => panel(f).getByRole('button', { name: 'Back to All files' });
 const top = (f: Frame) => body(f).evaluate((e) => e.scrollTop);
 
-/** A folder of the machine for one test, with those files. */
+/** A folder of the machine for one test, with those files and none an earlier run of it gave. */
 async function folder(name: string, ...files: string[]): Promise<string> {
+  expect((await fetch(`${HOST_API}/folder?name=${encodeURIComponent(name)}`, { method: 'DELETE' })).status).toBe(204);
   for (const path of files) await hostFile(`${name}/${path}`, `// ${path}\n`);
   return `${SESSION.cwd}/${name}`;
 }
