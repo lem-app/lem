@@ -16,7 +16,7 @@ IP_ALL="$(wc -l <"$IP/said")"
 check "installer plants: every one applies to the code as it is" eval 'ip_plant --check || { cat "$IP/said" >&2; false; }'
 check "installer plants: ... all that --list names" test "$(grep -c '^ok ' "$IP/said")" = "$IP_ALL"
 for f in $(sed -n 's/^ok .* applies to //p' "$IP/said" | sort -u); do
-  check "ci-paths: $f, which a plant changes, runs the harness tests" eval 'has harness "$f" || has go_full "$f"'
+  check "ci-paths: $f, which a plant changes, runs the harness tests" fhas harness "$f"
 done
 sed -i 's/ResetFailed(s\.ctx/ResetFailed(ctx/' "$IP/repo/internal/install/update.go" && ip_git commit -qam y
 check "installer plants guard: code moved from under one fails, naming it" \
