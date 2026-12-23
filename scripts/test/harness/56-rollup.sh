@@ -37,6 +37,10 @@ a=("$@")
 for ((i = 0; i < $#; i++)); do case "${a[$i]}" in -q) q="${a[$((i + 1))]}" ;; --head) head="${a[$((i + 1))]}" ;; --body-file) body="${a[$((i + 1))]}" ;; --title) title="${a[$((i + 1))]}" ;; esac; done
 case "$1 $2" in
   "pr view") [ ! -f "$RU/unread" ] || { cat "$RU/unread"; [ -s "$RU/unread" ]; exit; }; jq -r "$q" "$RU/pr/$n.json" ;;
+  "pr list") [ ! -f "$RU/unlisted" ] || exit 1
+    for f in "$RU"/pr/*.json; do jq --arg n "$(basename "$f" .json)" '{number: ($n | tonumber), isCrossRepository: false} + .' "$f"; done | jq -s 'map(select(.state == "OPEN"))' | jq -r "$q" ;;
+  "api graphql") n="$(grep -oE 'n=[0-9]+' <<<"$*" | cut -c3-)"
+    jq -n --arg s "$(cat "$RU/entry.$n" 2>/dev/null)" '{data: {repository: {pullRequest: {mergeQueueEntry: (if $s == "" then null else {state: $s} end)}}}}' | jq -r "$q" ;;
   "pr create")
     n=90; while [ -f "$RU/pr/$n.json" ]; do n=$((n + 1)); done
     oid="$(/usr/bin/git -C "$RU/origin.git" rev-parse "refs/heads/$head")" || exit 1
@@ -323,3 +327,123 @@ ru_set 2 ".headRefOid = \"$(cat "$RU/x2")\""
 check "rollup --drop: ... or only the first of them" ru_brings_back
 check "rollup --drop: one that stands on a member left is dropped alone" eval '
   ru_world; RU_RED=1 ru "$(ru_at 2)" "$(ru_at 5)"; RU_MARKS=2 ru --drop 5 90 && ru_says "#91 carries #2"'
+
+# One batch at a time.
+ru_old_runs() { # of #90: its Gate and its queue run; and those of others
+  local c
+  c="$(ru_head)"
+  ru_gates 21 "$c" pull_request in_progress "$(jq -r .headRefName "$RU/pr/90.json")"
+  ru_gates 22 "$c" pull_request in_progress another
+  jq -n '[{databaseId: 23, headBranch: "gh-readonly-queue/main/pr-90-x", event: "merge_group", status: "in_progress"},
+    {databaseId: 24, headBranch: "gh-readonly-queue/main/pr-9-x", event: "merge_group", status: "in_progress"},
+    {databaseId: 25, headBranch: "gh-readonly-queue/main/pr-90-y", event: "merge_group", status: "completed"}]' >"$RU/runs"
+}
+ru_old_cancelled() { [ "$(sort "$RU/cancelled" | paste -sd' ')" = "21 23" ]; }
+ru_open() { ru_world; RU_RED=1 ru "$(ru_at 1)" "$(ru_at 2)"; rm -f "$RU/queued"; }
+ru_second() { # words, then rollup.sh's arguments: refused with #90 as it was
+  local w="$1"
+  shift
+  ! ru "$@" && ru_says "$w" && [ "$(ru_heads)" = 1 ] && [ ! -f "$RU/queued" ] && [ ! -f "$RU/closed" ] && [ ! -f "$RU/cancelled" ]
+}
+ru_open
+check "rollup: a second batch is refused while one is open, which is named" ru_second "batch #90 is open: its Gate has not started" "$(ru_at 6)"
+check "rollup: ... with its members at their commits" ru_says "it holds: $(ru_at 1) $(ru_at 2)"
+check "rollup: ... and the command that builds it again with the new one" ru_says "  scripts/rollup.sh --add $(ru_at 6) 90"
+ru_as_told() { local -a c; read -ra c <<<"$(grep '^  scripts/rollup.sh ' "$RU/out")"; RU_MARKS="1 2 6" ru "${c[@]:1}" && ru_says "#91 carries #1, #2, #6"; }
+check "rollup: ... which does so as it is printed" ru_as_told
+ru_open; ru_gates 21 "$(ru_head)" pull_request in_progress "$(jq -r .headRefName "$RU/pr/90.json")"
+check "rollup: a batch whose Gate runs is said to" ru_second "#90 is open: its Gate is running" "$(ru_at 6)"
+echo AWAITING_CHECKS >"$RU/entry.90"
+check "rollup: ... and one in the queue" ru_second "#90 is open: in the merge queue (AWAITING_CHECKS)" "$(ru_at 6)"
+check "rollup: one the open batch holds already waits for it" ru_second "all of these are in it: wait for it" "$(ru_at 1)"
+check "rollup: a conflict is said beside the open batch" eval 'ru_second "#3 conflicts with #2" "$(ru_at 2)" "$(ru_at 3)" && ru_says "batch #90 is open"'
+: >"$RU/unlisted"
+check "rollup: whether a batch is open cannot be read: refused" ru_second "the open pull requests could not be read" "$(ru_at 6)"
+rm -f "$RU/unlisted"
+check "rollup: a second one is opened when told to compete" eval 'RU_MARKS=6 ru --compete-with-open-batch "$(ru_at 6)" && ru_says "#91 carries #6"'
+ru_open; ru_set 90 '.state = "MERGED"'
+check "rollup: a batch that merged stops none" eval 'RU_MARKS=6 ru "$(ru_at 6)" && ru_says "#91 carries #6"'
+ru_open; ru_set 90 '.isCrossRepository = true'
+check "rollup: a fork's branch named like a batch stops none" eval 'RU_MARKS=6 ru "$(ru_at 6)" && ru_says "#91 carries #6"'
+
+ru_added() {
+  ru_open; ru_old_runs
+  RU_MARKS="1 2 6" ru --add "$(ru_at 6)" 90 && ru_says "#91 carries #1, #2, #6" && [ "$(cat "$RU/closed")" = 90 ] && [ "$(tail -1 "$RU/queued")" = "--wait 91" ]
+}
+check "rollup --add: builds, opens and queues the batch with one more, and closes the one it replaces" ru_added
+check "rollup --add: ... whose runs are cancelled, and no other" ru_old_cancelled
+check "rollup --drop: ... too" eval 'ru_open; ru_old_runs; RU_MARKS=1 ru --drop 2 90 && ru_old_cancelled'
+ru_open
+check "rollup --add: one that conflicts with a member is refused, the batch as it was" ru_second "#3 conflicts with #2 in: internal/engine/x.go" --add "$(ru_at 3)" 90
+check "rollup --add: one in it at that commit is refused" ru_second "#1 is in #90 at that commit already" --add "$(ru_at 1)" 90
+check "rollup --add: one without its commit is a usage error" ru_usage --add 6 90
+check "rollup --add: one dropped and added at once is refused" eval 'ru_lower engine; ru_second "#2 is both dropped and added" --drop 2 --add "$(ru_at 2)" 90'
+check "rollup --add: a member at a newer commit takes its own place" eval 'RU_MARKS="1 2" ru --add "$(ru_at 2)" 90 && ru_says "#91 carries #1, #2"'
+ru_newer_below() { # how #2 changed, under #7, which was built on it as it was
+  ru_world; ru_on_engine; RU_RED=1 ru "$(ru_at 2)" "$(ru_at 7)"; rm -f "$RU/queued"; ru_lower "$1"
+}
+check "rollup --add: ... under one that was built on it" eval 'ru_newer_below engine; RU_MARKS="2 7" ru --add "$(ru_at 2)" 90 && ru_says "#91 carries #2, #7"'
+check "rollup --add: ... unless that one would bring back what it took out" eval 'ru_newer_below main; ru_second "#7 carries commits of #2" --add "$(ru_at 2)" 90'
+
+# Every conflict in one run.
+ru_all_conflicts() {
+  ru_world; ru_pr 9 main dash2 web/dashboard/src/a.tsx z
+  ru_no "#3 conflicts with #2 in: internal/engine/x.go" "$(ru_at 2)" "$(ru_at 3)" "$(ru_at 6)" "$(ru_at 9)" && ru_says "#9 conflicts with #6 in: web/dashboard/src/a.tsx"
+}
+check "rollup: each member that conflicts is named in one run" ru_all_conflicts
+ru_both_conflicts() {
+  ru_world
+  (cd "$RU/work" && printf 'one\nmain\n' >internal/engine/x.go && rg commit -qam moved && rg push -q origin main) &&
+    ru_no "#3 conflicts with main, #2 in: internal/engine/x.go" "$(ru_at 2)" "$(ru_at 3)"
+}
+check "rollup: ... with main and with another both" ru_both_conflicts
+
+# Two merge bases: main took the branch's first commit, the branch an older
+# main with a change to CI, and the base git names first is the branch's own.
+ru_crossed() { # what else the branch changes: file, content
+  ru_world
+  (
+    cd "$RU/work" || exit 1
+    rg checkout -q -B crossed main; echo first >docs/first.md; rg add -A
+    GIT_COMMITTER_DATE="2040-01-01T00:00:00Z" rg commit -q -m first
+    rg checkout -q main; echo newer >.github/new.yml; rg add -A; rg commit -qm 'CI on main'
+    rg checkout -q crossed; rg merge -q --no-ff -m 'an older main' main
+    printf "$2\n" >"$1"; rg add -A; rg commit -q -m second
+    rg checkout -q main; rg merge -q --no-ff -m 'the first of it' crossed~2; rg push -q origin main
+    rg push -q origin +crossed:refs/heads/crossed +crossed:refs/pull/7/head
+    jq -n --arg o "$(rg rev-parse crossed)" '{state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "crossed", headRefOid: $o, title: "crossed"}' >"$RU/pr/7.json"
+    [ "$(rg merge-base --all main crossed | wc -l)" = 2 ] && [ "$(rg merge-base main crossed)" = "$(rg rev-parse crossed~2)" ]
+  )
+}
+check "rollup: a branch that merged an older main does not change CI for what main brought" eval '
+  ru_crossed docs/second.md two && RU_MARKS="1 7" ru "$(ru_at 1)" "$(ru_at 7)" && ru_says "#90 carries #1, #7"'
+check "rollup: ... and does for what it changes itself" eval 'ru_crossed .github/own.yml two && ru_no "#7 change CI" "$(ru_at 1)" "$(ru_at 7)"'
+check "rollup: ... and is told to merge main when it conflicts" eval '
+  ru_crossed internal/engine/x.go "one\nCROSSED" && ru_no "#7 conflicts with #2 in: internal/engine/x.go (it has 2 merge bases with main: merge origin/main into it)" "$(ru_at 2)" "$(ru_at 7)"'
+
+# --ready says it and changes nothing.
+ru_of() { sed -n "/^$1@/,/^[0-9]/p" "$RU/out" | sed '1!{/^[0-9]/d}'; } # what is said of one
+ru_ready() {
+  ru_crossed docs/second.md two; ru_set 6 '.isDraft = true'
+  RU_RED=1 ru "$(ru_at 1)"; rm -f "$RU/queued" "$RU/calls"
+  ru --ready && ! grep -vE '^pr list ' "$RU/calls" && [ "$(ru_heads)" = 1 ] && ! ru_says "90@"
+}
+ru_ready_is() { [ "$(ru_of "$1")" = "$2" ]; }
+check "rollup --ready: lists what is open and no batch, and only reads" ru_ready
+check "rollup --ready: one that merges with all, at its whole commit" ru_ready_is 1 "$(ru_at 1) doc
+  merges with main
+  merges with each of the others
+  does not change CI"
+check "rollup --ready: two that conflict, each with the other and the file" eval 'ru_of 2 | grep -qxF "  conflicts with #3 in: internal/engine/x.go" && ru_of 3 | grep -qxF "  conflicts with #2 in: internal/engine/x.go"'
+check "rollup --ready: one that changes CI" eval 'ru_of 4 | grep -qxF "  changes CI"'
+check "rollup --ready: one that stands on another" eval 'ru_of 5 | grep -qxF "  stands on #2"'
+check "rollup --ready: a draft" eval 'ru_of 6 | grep -qxF "$(ru_at 6) dash (draft)"'
+check "rollup --ready: one with two merge bases, which does not change CI" ru_ready_is 7 "$(ru_at 7) crossed
+  merges with main
+  merges with each of the others
+  does not change CI
+  it has 2 merge bases with main: merge origin/main into it"
+ru_lower main
+check "rollup --ready: one whose base was changed under it" eval 'ru --ready && ru_of 5 | grep -qxF "  stands on #2, and does not hold its $(ru_at 2 | cut -c3-10)"'
+ru_set 2 '.state = "CLOSED"'
+check "rollup --ready: one whose base nobody brings" eval 'ru --ready && ru_of 5 | grep -qxF "  stands on engine, which no open pull request brings"'
