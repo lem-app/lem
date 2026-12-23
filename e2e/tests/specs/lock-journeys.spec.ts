@@ -305,13 +305,15 @@ test.describe('the screens', () => {
 
     await damageLock('b');
     await openSettings(me.page);
-    await expect(lockRow(me.page, 'b')).toContainText('This machine cannot use your lock.', { timeout: 90_000 });
+    await expect(lockRow(me.page, 'b')).toContainText('Cannot use your lock.', { timeout: 90_000 });
     await picture(me.page, 'settings-stuck', { tall: true });
     expect((await lockOffAt('b')).code).toBe(0);
 
     // The last day of the pass, by this browser's clock alone.
     const later = Date.now() + 29.5 * 24 * 60 * 60 * 1000;
-    await me.page.clock.setFixedTime(later);
+    await me.page.clock.install({ time: later });
+    // As a computer that wakes: the page looks at the clock again once the person is back.
+    await me.page.evaluate(() => dispatchEvent(new Event('focus')));
     await me.device.refuse();
     const row = me.page.getByTestId('pass-ending');
     for (const page of ['/', '/workspace'] as const) {
@@ -809,9 +811,13 @@ test.describe('the passkeys', () => {
     await me.page.goto('about:blank');
     for (const m of ['a', 'c'] as const) await ask(`stop ${m}-engine`);
     await ask('start b-engine');
+    await other.page.goto(`${D}/`);
+    await openSettings(other.page);
+    await expect(lockRow(other.page, 'b')).toContainText('Locked', { timeout: 90_000 });
     await addPasskey(other, first);
     for (const m of ['a', 'c'] as const) await ask(`start ${m}-engine`);
 
+    await me.page.goto(`${D}/`);
     await openSettings(me.page);
     await expect(lockRow(me.page, 'b')).toContainText('Has different passkeys', { timeout: 90_000 });
     const theirs = me.page

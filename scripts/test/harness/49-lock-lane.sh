@@ -160,10 +160,10 @@ check "lock lane: there is an account for every try of every journey" ll_owners 
 ll_short() { ! ll_owners scripts/e2e.sh "$LL/c/specs" "$LL/c/playwright.config.ts" 2>"$LL/said" && grep -q "$1" "$LL/said"; }
 ll_copy
 echo "test('one more', async ({ seat }) => {});" >>"$LL/c/specs/lock-journeys.spec.ts"
-check "lock lane guard: a journey added without accounts for it fails, and it says what to raise" ll_short "take 34 accounts, and there are 32: raise LOCK_OWNERS"
+check "lock lane guard: a journey added without accounts for it fails, and it says what to raise" ll_short "take 36 accounts, and there are 34: raise LOCK_OWNERS"
 ll_copy
 sed -i 's/process.env.CI ? 1 : 0/process.env.CI ? 2 : 0/' "$LL/c/playwright.config.ts"
-check "lock lane guard: ... so does another try of each" ll_short "take 48 accounts"
+check "lock lane guard: ... so does another try of each" ll_short "take 51 accounts"
 ll_copy
 echo 'for (const x of [1, 2]) test(`journey ${x}`, async ({ seat }) => {});' >>"$LL/c/specs/lock-journeys.spec.ts"
 check "lock lane guard: ... and journeys nobody can count" ll_short "made in a loop"
