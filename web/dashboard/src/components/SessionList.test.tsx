@@ -174,7 +174,9 @@ describe('a machine that has no list', () => {
       [aMachine('old'), { state: 'old', needs: 'v0.3.0' }],
       [aMachine('x'), { state: 'asking' }],
       [aMachine('y'), { state: 'unavailable', why: 'failed' }],
-      [aMachine('studio'), { state: 'unavailable', why: 'locked' }],
+      [STUDIO, { ...listed(TWO), why: 'failed' } as MachineSessions],
+      [aMachine('loft'), { ...listed(), why: 'limit' } as MachineSessions],
+      [aMachine('hut'), { state: 'unavailable', why: 'locked' }],
       [aMachine('nas'), { state: 'unavailable', why: 'locked' }],
     ]);
     expect(
@@ -186,8 +188,9 @@ describe('a machine that has no list', () => {
       'attic and den are offline.',
       'old needs Lem Engine v0.3.0 or newer to list sessions.',
       'Connecting to x…',
-      'Could not connect to y.',
-      'studio and nas are locked. Use your passkey to see their sessions.',
+      'Could not connect to y and studio.',
+      'Too many machines at once to list loft.',
+      'hut and nas are locked. Use your passkey to see their sessions.',
     ]);
     expect(within(await notes()).queryByRole('button')).toBeNull();
   });

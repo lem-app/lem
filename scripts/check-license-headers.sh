@@ -76,7 +76,7 @@ is_allowlisted() {
 }
 
 has_header() {
-  head -n "$HEADER_SCAN_LINES" -- "$1" 2>/dev/null | grep -qF -- "$SPDX_TAG"
+  head -n "$HEADER_SCAN_LINES" -- "$1" 2>/dev/null | grep -F -- "$SPDX_TAG" >/dev/null
 }
 
 # Prints "short", "missing", or "long" (the licence's prose follows the
