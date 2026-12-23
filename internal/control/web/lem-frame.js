@@ -31,6 +31,7 @@
  *                    (term.js); carries nothing
  *           agent_ask  a terminal: the user chose Agent view there (agent-ask.js);
  *                    carries nothing
+ *           open_answer  a terminal: what became of an open_ask (open-stream.js)
  *           go       an app: its content frame goes to a page the user
  *                    chose in D's question about a pressed link
  *   F -> D  ready    on load, with the build stamp
@@ -42,6 +43,9 @@
  *                    never restarts on) | closed | failed; open again, with
  *                    the path, once ICE is back
  *           copy_ask a terminal: ask the user (no text; it grants nothing)
+ *           open_ask a terminal: a program on the machine wants a web page
+ *                    opened (open-stream.js); D asks the user, and opens it
+ *                    only on their press. open_gone: it no longer does
  *           agent_setup  a terminal: whether there is a plugin to ask about
  *                    (agent-ask.js), for the pane's menu
  *           copy_supported  a terminal: its engine carries program copies
@@ -193,7 +197,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_bar', 'agent_layout', 'agent_others', 'sessions_ask', 'agent_push', 'agent_unpush', 'wheel', 'look', 'go']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_bar', 'agent_layout', 'agent_others', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'wheel', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -220,6 +224,7 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onAgentAsk()            a terminal: D asks it to open its question about the
  *                           Claude Code plugin
  *   onAgentOthers(on)       a terminal: whether someone else may type in it
+ *   onOpenAnswer(id, state) a terminal: what became of an open_ask
  *   onSessionsAsk(on)       a terminal, or a machine's own connection: whether D wants the
  *                           machine's live agent sessions told
  *   onAgentPush(sub)        a terminal: this browser's push subscription, for the machine
@@ -355,6 +360,7 @@ export class ResourceFrame {
         // Never an app's: its realm is app script's, which is told nothing of the machine's agents.
         // Nor through a tab's shell, which shows one resource and is told of no other terminal.
         else if (t === 'sessions_ask' && this.kind === 'terminal' && !this.viaTab) this.hooks.onSessionsAsk?.(msg.on === true);
+        else if (t === 'open_answer' && this.kind === 'terminal' && !this.viaTab) this.hooks.onOpenAnswer?.(msg.id, msg.state);
         // A terminal's alone: an app's realm is app script's, which is never handed the browser's
         // subscription.
         else if (t === 'agent_push' && this.kind === 'terminal') this.hooks.onAgentPush?.({ endpoint: msg.endpoint, p256dh: msg.p256dh, auth: msg.auth, key: msg.key });

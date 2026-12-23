@@ -911,6 +911,7 @@ const (
 	userID    = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB"
 	tenantID  = "t_01JDX5Q0Z8K3M4N5P6R7S8T9CD"
 	termID    = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW"
+	openID    = "0123456789abcdef0123456789abcdef"
 	shareID   = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS"
 	appShare  = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP"
 	guestID   = "u_01JDX5Q0Z8K3M4N5P6R7S8T9GB"
@@ -1771,6 +1772,11 @@ func examples() map[string][]example {
 		"frame/agent_bar":    {ex("on", wire.FrameAgentBar{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentBar{FrameEnvelope: fenv()})},
 		"frame/agent_others": {ex("on", wire.FrameAgentOthers{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentOthers{FrameEnvelope: fenv()})},
 		"frame/sessions_ask": {ex("on", wire.FrameSessionsAsk{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameSessionsAsk{FrameEnvelope: fenv()})},
+		"frame/open_ask": {ex("ok", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "https://github.com/login/device"}),
+			ex("local", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "http://localhost:3000/a?b=c@d#e"}),
+			ex("longest", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "https://a.example/" + strings.Repeat("a", 8174)})},
+		"frame/open_gone":   {ex("ok", wire.FrameOpenGone{FrameEnvelope: fenv(), ID: openID})},
+		"frame/open_answer": {ex("shown", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "shown"}), ex("refused", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "refused"}), ex("closed", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "closed"})},
 		"frame/sessions": {ex("ok", frameSessions(false, wire.FrameSession{Terminal: termID, Title: "Fix the login redirect", Folder: "/home/u/shop", State: "blocked", Since: 1797888789000})),
 			ex("none", frameSessions(false)),
 			ex("longest", frameSessions(false, wire.FrameSession{Terminal: termID, Title: strings.Repeat("é", 60), Folder: "/" + strings.Repeat("a", 511), State: "working", Since: 1797888789000})),
@@ -2135,6 +2141,22 @@ func handRejects(channel string) []Case {
 			rj("copy-allow-string", "copy", `{"v":1,"t":"copy","allow":"true"}`, "allow is a boolean"),
 			rj("copy-no-allow", "copy", `{"v":1,"t":"copy"}`, "allow is required"),
 			rj("copy-ask-text", "copy_ask", `{"v":1,"t":"copy_ask","text":"pwned"}`, "copy_ask carries no text"),
+			rj("open-ask-javascript", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"javascript:alert(1)//https://a.example/"}`, "http and https only"),
+			rj("open-ask-data", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"data:text/html,x"}`, "http and https only"),
+			rj("open-ask-file", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"file:///etc/passwd"}`, "http and https only"),
+			rj("open-ask-lem", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"lem:open"}`, "http and https only"),
+			rj("open-ask-user", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://bank.example@evil.example/"}`, "no user name"),
+			rj("open-ask-no-host", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https:///a"}`, "an address has a host"),
+			rj("open-ask-space", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://a.example/a b"}`, "no space"),
+			rj("open-ask-control", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://a.example/\u001b]52"}`, "no control character"),
+			rj("open-ask-unicode-host", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://b\u0430nk.example/"}`, "a host is in its ASCII form"),
+			rj("open-ask-bidi", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://a.example/\u202egnp.exe"}`, "printable ASCII only"),
+			rj("open-ask-over-cap", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://a.example/`+strings.Repeat("a", 8175)+`"}`, "at most 8 KiB"),
+			rj("open-ask-no-id", "open_ask", `{"v":1,"t":"open_ask","url":"https://a.example/"}`, "an ask has its id"),
+			rj("open-ask-title", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://a.example/","title":"GitHub"}`, "nothing of the program's but the address"),
+			rj("open-gone-no-id", "open_gone", `{"v":1,"t":"open_gone"}`, "an ask has its id"),
+			rj("open-answer-opened", "open_answer", `{"v":1,"t":"open_answer","id":"`+openID+`","state":"opened"}`, "whether it was opened is not said"),
+			rj("open-answer-id", "open_answer", `{"v":1,"t":"open_answer","id":"1","state":"shown"}`, "id is the engine's"),
 			rj("init-app-copy-off", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"copy_off":true}`, "copy_off is a terminal's only"),
 			rj("init-copy-off-string", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","copy_off":"true"}`, "copy_off is a boolean"),
 			rj("init-app-rows", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"rows":true}`, "rows is a terminal's only"),

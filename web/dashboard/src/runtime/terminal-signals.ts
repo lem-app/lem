@@ -271,6 +271,15 @@ export class SignalStore {
     }
   }
 
+  // The dashboard has a question over the terminal, whatever its program says of itself.
+  ask(): void {
+    if (this.live) this.attend('blocked');
+  }
+
+  askOver(): void {
+    if (this.snap.state !== 'blocked') this.answered();
+  }
+
   private attend(why: Attention): void {
     if (this.lookedAt()) return;
     if (!this.snap.attention) this.set({ attention: true });

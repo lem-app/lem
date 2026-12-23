@@ -745,6 +745,61 @@ describe("FrameHost: a terminal's agent bar", () => {
   });
 });
 
+describe('FrameHost: a page a program asks to have opened', () => {
+  const id = '0123456789abcdef0123456789abcdef';
+  const ask = { v: 1, t: 'open_ask', id, url: 'https://github.com/login/device' };
+  const setup = (kind: FrameKind, own: boolean) => {
+    const f = frame(kind, own);
+    const w = f.host.el.contentWindow;
+    if (w === null) throw new Error('no frame window');
+    const post = vi.spyOn(w, 'postMessage');
+    const got: unknown[] = [];
+    f.host.onOpen = (m) => {
+      got.push(m);
+      return true;
+    };
+    const answers = () => post.mock.calls.map((c) => c[0] as FrameOut).filter((m) => m.t === 'open_answer');
+    return { ...f, got, answers };
+  };
+
+  it("takes it from the user's own terminal alone, once it has begun, and answers", () => {
+    const f = setup('terminal', true);
+    f.deliver(ask);
+    expect(f.got).toEqual([]);
+    f.host.post(INIT);
+    f.deliver(ask);
+    expect(f.got).toEqual([{ id, url: ask.url }]);
+    f.host.onOpen = () => false;
+    f.deliver(ask);
+    f.host.onOpen = null;
+    f.deliver(ask);
+    f.host.openAnswer(id, 'closed');
+    f.host.onOpenGone = (i) => f.got.push(i);
+    f.deliver({ v: 1, t: 'open_gone', id });
+    expect(f.got.at(-1)).toBe(id);
+    expect(f.answers()).toEqual(
+      ['shown', 'refused', 'refused', 'closed'].map((state) => ({ v: 1, t: 'open_answer', id, state })),
+    );
+  });
+
+  it("never takes or answers it for a guest's terminal, an app or a machine's page", () => {
+    for (const [kind, own] of [
+      ['terminal', false],
+      ['app', true],
+      ['machine', true],
+    ] as const) {
+      const f = setup(kind, own);
+      f.host.post(INIT);
+      f.deliver(ask);
+      f.host.openAnswer(id, 'closed');
+      f.host.onOpenGone = (i) => f.got.push(i);
+      f.deliver({ v: 1, t: 'open_gone', id });
+      expect(f.got, kind).toEqual([]);
+      expect(f.answers(), kind).toEqual([]);
+    }
+  });
+});
+
 describe("FrameHost: a machine's sessions", () => {
   const T = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9T1';
   const row = { terminal: T, title: 'Fix the login', folder: '/home/u/shop', state: 'working', since: 5 };

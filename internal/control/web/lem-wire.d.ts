@@ -23,6 +23,8 @@ export declare function appFirstPath(path: string | undefined, origin: string, h
 export declare function appTarget(path: string, hash: string | undefined, origin: string): string | null;
 export declare function appHashError(s: string): string | null;
 export declare function appPathError(s: string): string | null;
+export declare const LOOPBACK: RegExp;
+export declare function openAddress(text: unknown): { href: string; local: boolean } | null;
 
 export interface ExpectedSender {
     source: MessageEventSource | null;

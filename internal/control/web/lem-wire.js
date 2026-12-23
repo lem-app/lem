@@ -198,6 +198,50 @@ export function appHashError(s) {
     return null;
 }
 
+// A machine's own address over http, in the forms a server prints: it is opened as an app of it.
+export const LOOPBACK = /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\]|0\.0\.0\.0)$/;
+// Every other form of one: a name under localhost, a trailing dot, and any IPv4 inside IPv6.
+const LOOPBACK_ALIAS = /(?:^|\.)localhost\.?$|^\[::(?:ffff:[0-9a-f:]+|7f[0-9a-f]{2}:[0-9a-f]{1,4})?\]$/;
+const loopback = (host) => LOOPBACK.test(host) || LOOPBACK_ALIAS.test(host);
+
+// A sign-in that ends on the machine's own address, which on the device in hand is nothing. Read
+// as deep as one address may carry another; one still encoded below that is taken for such.
+const RETURNS_DEEP = 4;
+function returnsToLoopback(u) {
+    let s = u.search + u.hash;
+    for (let i = 0; i <= RETURNS_DEEP; i++) {
+        for (const m of s.matchAll(/https?:[/\\]*([^/\\?#&\s"'<>]+)/gi)) {
+            try {
+                if (loopback(new URL(`http://${m[1]}`).hostname)) return true;
+            } catch (e) {
+            }
+        }
+        const next = s.replace(/%([2-7][0-9a-f])/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+        if (next === s) return false;
+        s = next;
+    }
+    return true;
+}
+
+const OPEN_URL = FRAME_CONTRACT.types.open_url;
+
+// An address a program on the machine asks to have opened, as it is shown and opened: null for one
+// nobody is asked about. local: it is the machine's own, over http.
+export function openAddress(text) {
+    if (typeof text !== 'string' || new TextEncoder().encode(text).byteLength > OPEN_URL.max_len) return null;
+    const host = /^https?:\/\/([^/?#@]+?)(?::\d*)?(?:[/?#]|$)/i.exec(text)?.[1];
+    if (host === undefined || /[\u0000-\u0020\\\u007f-\u009f]/.test(text)) return null;
+    let u;
+    try { u = new URL(text); } catch { return null; }
+    // 2130706433, %6cocalhost and full-width letters are each another host once read: the program
+    // names the one that is opened, or none.
+    if (host.toLowerCase() !== u.hostname) return null;
+    if (u.href.length > OPEN_URL.max_len || !re(OPEN_URL.pattern).test(u.href)) return null;
+    const local = u.protocol === 'http:' && LOOPBACK.test(u.hostname);
+    if ((!local && loopback(u.hostname)) || returnsToLoopback(u)) return null;
+    return { href: u.href, local };
+}
+
 // A page of the app at origin, path and query then fragment, exactly as given: null for one the
 // URL parser would rewrite, another origin's, or one under the frame's own reserved paths.
 export function appTarget(path, hash, origin) {

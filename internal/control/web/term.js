@@ -16,7 +16,7 @@ import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-con
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { isIos, mountDictation } from './dictation.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
-import { appHashError, appPathError, sanitizeText } from './lem-wire.js';
+import { appHashError, appPathError, LOOPBACK, sanitizeText } from './lem-wire.js';
 import { READ, byteSize, createFileView, downloadName, sizeText, viewParts } from './viewer.js';
 
 const TAG_STDIN = 0;
@@ -58,7 +58,6 @@ export function linkAction(e, { mac, touch, view }) {
 // A link to the machine itself, over http: on the machine it is the program's own server, which
 // the device in hand cannot reach, so it goes to the dashboard as a port and a path. https is
 // left alone: an app is reached over http on the machine.
-const LOOPBACK = /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\]|0\.0\.0\.0)$/;
 const BARE_START = /^(?:localhost|127\.0\.0\.1):\d/i;
 export function localLink(uri) {
     let u;
@@ -930,6 +929,17 @@ export function synAgent(payload) {
     try {
         const v = JSON.parse(new TextDecoder().decode(payload));
         return v !== null && typeof v === 'object' && v.agent === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// The SYN reply of the owner's typing attachment says this page may take what the terminal's programs
+// want opened (open-stream.js). A guest's never does.
+export function synOpen(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.open === true;
     } catch (e) {
         return false;
     }
@@ -2390,6 +2400,7 @@ export class EarlyHooks {
             onAgentBar: hold('onAgentBar'),
             onAgentOthers: hold('onAgentOthers'),
             onSessionsAsk: hold('onSessionsAsk'),
+            onOpenAnswer: (...args) => this.real?.onOpenAnswer?.(...args),
             onAgentPush: hold('onAgentPush'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.
             onAgentUnpush: (...args) => {
@@ -4368,6 +4379,25 @@ function terminal(frame, trip, early) {
         });
     }
 
+    // What the terminal's programs want opened (open-stream.js), for the dashboard to ask about.
+    let opens = null;
+    let opensLoading = false;
+    function takeOpens() {
+        if (opens !== null) {
+            opens.connect(stream.swsp);
+            return;
+        }
+        if (opensLoading) return;
+        opensLoading = true;
+        import('./open-stream.js').then(({ OpenStream }) => {
+            opens = new OpenStream({ resource: () => frame.resourceId, post: (m) => frame.post(m) });
+            // The stream may have ended, or become another's, meanwhile.
+            if (stream?.opens === true) opens.connect(stream.swsp);
+        }).catch(() => {
+            opensLoading = false;
+        });
+    }
+
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
     // own, where no note a program can cause replaces it, and not in the grid, where a program
     // could print one. A name is a box of its own, isolated in direction, so nothing in a name
@@ -6137,6 +6167,9 @@ function terminal(frame, trip, early) {
         onSessionsAsk(on) {
             askSessions(on);
         },
+        onOpenAnswer(id, state) {
+            opens?.answer(id, state);
+        },
         onTimings(reset) {
             if (reset) trip.reset();
             trip.use(tripRenderer());
@@ -6241,6 +6274,10 @@ function terminal(frame, trip, early) {
                 sessions.onFrame(f);
                 return;
             }
+            if (opens?.owns(f.streamId)) {
+                opens.onFrame(f);
+                return;
+            }
             if (stream === null || f.streamId !== stream.id) return;
             stream.swsp.onArrived(f, false);
             folderSoon();
@@ -6272,6 +6309,10 @@ function terminal(frame, trip, early) {
                     stream.agentSetup = !viewMode && synAgentSetup(f.payload);
                     if (stream.agentSetup) offerAsk();
                     else agentAsk?.stop();
+                    // A tab's own shell has no question to show.
+                    stream.opens = !viewMode && !frame.viaTab && synOpen(f.payload);
+                    if (stream.opens) takeOpens();
+                    else opens?.close();
                 }
                 stream.opened = true;
                 canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
@@ -6318,6 +6359,10 @@ function terminal(frame, trip, early) {
                 sessions.onReset(id, code);
                 return;
             }
+            if (opens?.owns(id)) {
+                opens.drop();
+                return;
+            }
             if (stream !== null && id === stream.id) {
                 dropSize();
                 closeHistory();
@@ -6336,6 +6381,7 @@ function terminal(frame, trip, early) {
             agentAsk?.disconnect();
             sessionsOn = null;
             sessions?.disconnect();
+            opens?.drop();
             sessionWaits = null;
             dropSize();
             closeHistory();
