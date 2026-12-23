@@ -237,6 +237,38 @@ describe('an unlock of 30 days', () => {
   });
 });
 
+describe('an unlock of 30 days in a page that no one told', () => {
+  it('opens nothing from the moment another tab stopped trusting the browser', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    const other = await visit(trusted('sd_1'));
+    expect(await shows(lock)).toBe(true);
+    // The other tab could not delete it either.
+    store.dropMe = () => Promise.reject(new Error('disk'));
+    other.trust.say(short('sd_1'));
+    expect(await shows(lock)).toBe(false);
+    await expect(
+      lock.delegate({ machineId: 'mch_1', resource: 'trm_1' }, new Uint8Array(65).fill(4)),
+    ).rejects.toMatchObject({ what: 'unlock' });
+  });
+
+  it('is deleted by then, and the page asks for the passkey', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    const other = await visit(trusted('sd_1'));
+    other.trust.say(short('sd_1'));
+    await vi.waitFor(async () => expect(await store.me('u_1')).toBeNull());
+    store.wrote();
+    await vi.waitFor(() => expect(lock.view.state).toBe('locked'));
+    await lock.unlock(phone);
+    expect(lock.view.until).toBe(START - BACK + SHORT_LIFE);
+  });
+
+  it('nor does a short one, once the browser has another sign-in', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    trust.say(trusted('sd_2'));
+    expect(await shows(lock)).toBe(false);
+  });
+});
+
 describe('a Change still on its way', () => {
   it('brings no pass of 30 days to a browser no longer trusted, nor one under a key it has no more', async () => {
     const { lock, trust } = await unlocked(trusted('sd_1'));

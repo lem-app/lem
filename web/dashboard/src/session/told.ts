@@ -3,13 +3,12 @@
 
 import type { MeResponse } from '@/api/types';
 import type { BrowserTrust, Trusting } from '@/lock/trust';
-import { trustOf } from './trust';
+import { trustOf, type Trust } from './trust';
 
 type Session = Pick<MeResponse, 'session_id' | 'short_session'>;
 
-function said(s: Session): BrowserTrust {
-  // Without a name of its own no later page may take the sign-in for this one.
-  const session = s.session_id ?? crypto.randomUUID();
+function said(s: Session, unnamed: string): BrowserTrust {
+  const session = s.session_id ?? unnamed;
   const t = trustOf(s);
   return t.trusted
     ? { session, is: 'trusted' }
@@ -18,11 +17,15 @@ function said(s: Session): BrowserTrust {
 
 /** What Lock goes by, for as long as one page is signed in. */
 export class ToldTrust implements Trusting {
+  trust: Trust;
   private last: BrowserTrust;
+  // Without a name of its own no later page may take the sign-in for this one.
+  private readonly unnamed = crypto.randomUUID();
   private readonly watchers = new Set<() => void>();
 
   constructor(session: Session) {
-    this.last = said(session);
+    this.trust = trustOf(session);
+    this.last = said(session, this.unnamed);
   }
 
   now(): BrowserTrust {
@@ -34,9 +37,12 @@ export class ToldTrust implements Trusting {
     return () => this.watchers.delete(fn);
   }
 
-  // The session read again, once the person has changed their answer.
+  // The session read again: the person may have changed their answer, or signed in anew.
   tell(session: Session): void {
-    this.last = said(session);
+    const was = JSON.stringify(this.last);
+    this.trust = trustOf(session);
+    this.last = said(session, this.unnamed);
+    if (JSON.stringify(this.last) === was) return;
     for (const fn of [...this.watchers]) fn();
   }
 }

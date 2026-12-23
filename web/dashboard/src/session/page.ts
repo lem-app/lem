@@ -29,7 +29,7 @@ export class PageSignIn {
   readonly sync: SyncHandle;
   readonly lock: LockKeeper;
   readonly names: Names;
-  readonly trust: ToldTrust;
+  readonly told: ToldTrust;
   private over = false;
 
   constructor(
@@ -39,7 +39,7 @@ export class PageSignIn {
     onForeign: () => void,
     store?: Storage | null,
     lockOffered = false,
-    trust = new ToldTrust({}),
+    told = new ToldTrust({}),
   ) {
     this.trust = trust;
     const foreign = () => {
@@ -49,7 +49,7 @@ export class PageSignIn {
     };
     this.accounts = new AccountStore({ cpOrigin: cfg.cpOrigin, id: userId });
     this.userId = userId;
-    this.trust = trust;
+    this.told = told;
     this.api = meApi.forUser(userId, foreign, () => !this.trust.trusted);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
     const rpId = new URL(cfg.cpOrigin).hostname;
@@ -61,7 +61,7 @@ export class PageSignIn {
       rpId,
       offered: lockOffered,
       store: new IdbLockStore(),
-      trust,
+      trust: told,
       untrusted: (machineId) => this.names.drop(machineId),
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
       gone: signalGone(rpId),
