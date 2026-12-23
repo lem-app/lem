@@ -311,7 +311,7 @@ test('one line is typed, however often a prompt comes', async ({ page }) => {
 
 test('a frame that makes no certificate is loaded again by itself, starts Claude once, and has the keys as the first would', async ({ page }) => {
   await page.addInitScript(() => {
-    if (window === top || sessionStorage.getItem('loaded') !== null) return;
+    if (location.pathname !== '/__bb/term' || sessionStorage.getItem('loaded') !== null) return;
     sessionStorage.setItem('loaded', '');
     RTCPeerConnection.generateCertificate = () => new Promise(() => {});
   });
