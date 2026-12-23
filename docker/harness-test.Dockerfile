@@ -41,6 +41,8 @@ COPY --chown=10001:10001 web/dashboard/package.json web/dashboard/pnpm-lock.yaml
 COPY --chown=10001:10001 web/tests-runtime/tests/package.json web/tests-runtime/tests/pnpm-lock.yaml /work/deps/web/tests-runtime/tests/
 COPY --chown=10001:10001 e2e/tests/package.json e2e/tests/pnpm-lock.yaml /work/deps/e2e/tests/
 COPY --chown=10001:10001 deploy/pins.env /work/deps/deploy/pins.env
+# The limit that scripts/test/harness/49-lock-lane.sh deals the journeys by.
+COPY --chown=10001:10001 internal/cp/enroll/enroll.go /work/deps/internal/cp/enroll/enroll.go
 USER 10001:10001
 ENV HOME=/home/t LEM_HARNESS_TEST_CONTAINER=1
 WORKDIR /work/repo

@@ -167,3 +167,21 @@ check "lock lane guard: ... so does another try of each" ll_short "take 60 accou
 ll_copy
 echo 'for (const x of [1, 2]) test(`journey ${x}`, async ({ seat }) => {});' >>"$LL/c/specs/lock-journeys.spec.ts"
 check "lock lane guard: ... and journeys nobody can count" ll_short "made in a loop"
+
+# Each journey enrolls the machines anew, from the addresses its part has for them.
+ll_parts() { # e2e.yml, specs dir, enroll.go
+  local parts limit n each
+  parts="$(sed -nE 's#^          - "lock:[0-9]+/([0-9]+)"$#\1#p' "$1" | sort -u)"
+  limit="$(sed -nE 's/^\tStartsPerNetPerHour += ([0-9]+)$/\1/p' "$3")"
+  [[ $parts =~ ^[0-9]+$ && $limit =~ ^[0-9]+$ ]] || { echo "the lock lane's parts or StartsPerNetPerHour cannot be read" >&2; return 1; }
+  # shellcheck disable=SC2046 # file names
+  n="$(cat $(grep -lE '^ +const who: Person = `owner-' "$2"/lock-*.spec.ts) | grep -cE '^ *test\(')"
+  each=$(((n + parts - 1) / parts))
+  # The lane's own enrollment first, and two journeys tried again.
+  [ "$n" -gt 0 ] && [ $((each + 3)) -le "$limit" ] ||
+    { echo "$n journeys in $parts parts are $each a part: with its own enrollment and two more tries, $((each + 3)) of the $limit an hour that the control plane takes from one address: add a part in e2e.yml, ci-reuse.sh and gate.sh" >&2; return 1; }
+}
+check "lock lane: no part enrolls more often than the control plane lets it" ll_parts .github/workflows/e2e.yml "$LL_SRC/tests/specs" /work/deps/internal/cp/enroll/enroll.go
+sed -E '/"lock:3\/3"/d; s#"lock:([12])/3"$#"lock:\1/2"#' .github/workflows/e2e.yml >"$LL/e2e.yml"
+ll_two() { ! ll_parts "$LL/e2e.yml" "$LL_SRC/tests/specs" /work/deps/internal/cp/enroll/enroll.go 2>"$LL/said" && grep -q "journeys in 2 parts are" "$LL/said"; }
+check "lock lane guard: ... and its journeys in two parts would" ll_two

@@ -37,3 +37,4 @@
 !e2e/tests/package.json
 !e2e/tests/pnpm-lock.yaml
 !deploy/pins.env
+!internal/cp/enroll/enroll.go
