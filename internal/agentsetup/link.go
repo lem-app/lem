@@ -123,6 +123,9 @@ func (l *Link) enter(r *os.Root, name, path string) (*os.Root, error) {
 	if !fi.IsDir() {
 		return nil, refuse(CodeUnsafe, path+" is not a folder but a link or a file, and Lem writes only in "+l.name+"'s own folder", "make it a folder")
 	}
+	if beforeOpen != nil {
+		beforeOpen(path)
+	}
 	in, err := r.OpenRoot(name)
 	if err != nil {
 		return nil, fail(CodeUnsafe, path+" cannot be opened", err)
@@ -574,5 +577,8 @@ func (l *Link) clear(r *os.Root, rec *linkRecord) error {
 	return nil
 }
 
-// beforeLink is a test's chance to write between the look and the change.
-var beforeLink func()
+// For tests: between a look and what goes by it, at the link and at each folder on the way.
+var (
+	beforeLink func()
+	beforeOpen func(path string)
+)

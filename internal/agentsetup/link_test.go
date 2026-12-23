@@ -351,6 +351,22 @@ func TestTheWayChangesMeanwhile(t *testing.T) {
 			b.unchanged(planted)
 		})
 	}
+	t.Run("plugins becomes a link as it is opened", func(t *testing.T) {
+		b := newLinkBox(t, "2.6.7")
+		dir := filepath.Dir(b.place())
+		b.mkdir(dir)
+		b.mkdir(filepath.Join(filepath.Dir(dir), "own"))
+		beforeOpen = func(path string) {
+			if path == dir {
+				_ = os.Remove(dir)
+				b.symlink("own", dir)
+			}
+		}
+		defer func() { beforeOpen = nil }()
+		if _, err := b.l.Plan(Install); CodeOf(err) != CodeChanged {
+			t.Fatalf("%v", err)
+		}
+	})
 	for name, plant := range map[string]func(b *linkBox){
 		"a file":                 func(b *linkBox) { b.write(b.place(), "mine") },
 		"another program's link": func(b *linkBox) { b.symlink(outside(b), b.place()) },
@@ -507,6 +523,11 @@ func TestOpenCodesVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	b.write(filepath.Join(b.home, "own/lib/node_modules/@opencode/cli/package.json"), `{"name":"tools","version":"9.9.9"}`)
+	b.l.Programs = []string{unknown}
+	if p := b.l.find(); !p.found || p.version != "" {
+		t.Errorf("another package's version is taken for OpenCode's: %+v", p)
+	}
 	if _, err := os.Stat(filepath.Join(b.home, "ran")); err == nil {
 		t.Fatal("opencode was run")
 	}
@@ -636,7 +657,12 @@ func TestAVersionIsReadFromAFileAlone(t *testing.T) {
 		}
 		plant()
 		told := make(chan program, 1)
-		go func() { told <- b.l.find().program }()
+		go func() {
+			if _, err := readRegular(pkg, 1<<20); err == nil {
+				t.Errorf("%s: read", name)
+			}
+			told <- b.l.find().program
+		}()
 		select {
 		case p := <-told:
 			if !p.found || p.version != "" {
@@ -706,6 +732,21 @@ func TestShared(t *testing.T) {
 		if got := shared(infoOf{mode: c.mode, uid: c.uid, gid: c.gid}); got != c.want {
 			t.Errorf("%o of %d, group %d: %v", c.mode, c.uid, c.gid, got)
 		}
+	}
+}
+
+// In a folder like /tmp the owner of a name can take it away, whoever that is.
+func TestANameInAFolderOfEveryones(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	const nobodys = 987654
+	if othersPut(dir, infoOf{uid: uint32(os.Geteuid())}, false) {
+		t.Error("one's own")
+	}
+	if !othersPut(dir, infoOf{uid: nobodys}, false) {
+		t.Error("another user's counts as one's own")
 	}
 }
 
