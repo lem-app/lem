@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/lem-app/lem/internal/engine/resources/opener"
@@ -17,6 +18,8 @@ import (
 // What a shell says of a program that is not there. The programs that open a page take it for a
 // machine without a browser, and print the address instead.
 const exitNoOpener = 127
+
+const browserEnv = "BROWSER"
 
 var execve = syscall.Exec
 
@@ -52,6 +55,19 @@ func standInXDGOpen(args []string) int {
 		}
 	}
 	return openPage(args)
+}
+
+// giveShellsABrowser has the programs in this holder's terminals open pages by Lem's opener, for
+// those that ask BROWSER first or have no xdg-open to run. What the user set stands, if to
+// nothing. Programs split BROWSER at colons, and some at spaces.
+func giveShellsABrowser() {
+	path := layoutFrom(environment()).Opener()
+	if _, set := os.LookupEnv(browserEnv); set || !filepath.IsAbs(path) || strings.ContainsAny(path, ": \t\n") {
+		return
+	}
+	if _, err := os.Stat(path); err == nil {
+		_ = os.Setenv(browserEnv, path)
+	}
 }
 
 func placeOpener(logger *log.Logger) {

@@ -606,6 +606,7 @@ henv() { runuser -u "$U" -- cat "/proc/${hshell:-0}/environ" 2>/dev/null | tr '\
 check "holder: the shell has the account's HOME, USER and SHELL" bash -c \
   "e=\"\$(runuser -u $U -- cat /proc/${hshell:-0}/environ | tr '\0' '\n')\"; grep -qx 'HOME=$H' <<<\"\$e\" && grep -qx 'USER=$U' <<<\"\$e\" && grep -qx 'LOGNAME=$U' <<<\"\$e\" && grep -q '^SHELL=/' <<<\"\$e\""
 leaked="$(henv | grep -E '^(INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_EXEC_PID|NOTIFY_SOCKET|MANAGERPID|LEM_[A-Z_]*)=' | cut -d= -f1 | tr '\n' ' ')"
+check "holder: ... and Lem's opener for a browser" grep -qx "BROWSER=$LIB/lem-open" <<<"$(henv)"
 check "holder: the shell has nothing of the service manager's or of the engine's unit [${leaked:-none}]" test -z "$leaked"
 # A pid of 0 is the caller's own process group to kill: without a holder or a shell to name,
 # nothing is the same.
