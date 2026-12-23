@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -25,8 +26,7 @@ func (p *writeWhileAsked) Confirm(q string) (bool, error) {
 	return p.Prompter.Confirm(q)
 }
 
-// The embedded plugin goes where Lem's own folder is, and lem plugin says so and takes it out;
-// nothing at the command line adds it.
+// The embedded plugin goes where Lem's own folder is, and lem plugin says so and takes it out.
 func TestLemPlugin(t *testing.T) {
 	home, err := filepath.EvalSymlinks(filepath.Dir(stateHome(t)))
 	if err != nil {
@@ -54,7 +54,8 @@ func TestLemPlugin(t *testing.T) {
 	if code, _, _ := lem(t, "plugin", "install"); code != 2 {
 		t.Fatalf("lem plugin install: %d", code)
 	}
-	s := agentSetup(environment())
+	agents := agentsHere(environment())
+	s := agents.Claude
 	p, err := s.Plan(agentsetup.Install)
 	if err == nil {
 		err = s.Apply(agentsetup.Install, p.Digest)
@@ -73,7 +74,7 @@ func TestLemPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	says("broken (files)")
-	refreshAgentPlugin(log.New(os.Stderr, "", 0), s)
+	refreshAgentPlugins(log.New(os.Stderr, "", 0), agents)
 	says("plugin: installed\n")
 	before, _ := os.ReadFile(file)
 	ask := &installtest.Prompter{Tty: true, Answers: []bool{false, true, true}}
@@ -113,5 +114,163 @@ func TestLemPlugin(t *testing.T) {
 	}
 	if code, _, errs := lem(t, "plugin", "remove", "--yes"); code != 1 || !strings.Contains(errs, "not installed") {
 		t.Fatalf("%d %q", code, errs)
+	}
+}
+
+// lem plugin says how it is with each agent, adds and removes one by its name, and removes all.
+func TestLemPluginForEachAgent(t *testing.T) {
+	home, err := filepath.EvalSymlinks(filepath.Dir(stateHome(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "PATH"} {
+		t.Setenv(name, "")
+	}
+	pkg := filepath.Join(home, ".npm-global/lib/node_modules/@opencode/cli")
+	for _, d := range []string{filepath.Join(home, ".local/lib/lem"), filepath.Join(pkg, "bin"), filepath.Join(home, ".npm-global/bin")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	version := func(v string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(pkg, "package.json"), []byte(`{"name":"@opencode/cli","version":"`+v+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	does := func(code int, out, errs string, args ...string) {
+		t.Helper()
+		if c, o, e := lem(t, append([]string{"plugin"}, args...)...); c != code || o != out || e != errs {
+			t.Fatalf("lem plugin %s: %d\n%s\n%s\nwant %d\n%s\n%s", strings.Join(args, " "), c, o, e, code, out, errs)
+		}
+	}
+	link, folder := filepath.Join(home, ".config/opencode/plugins/lem-agent"), filepath.Join(home, ".local/lib/lem/agent/opencode")
+	const noClaude = "Claude Code plugin: Claude Code was not found\n"
+	does(0, noClaude+"OpenCode plugin: OpenCode was not found\n", "")
+	does(1, "", "lem plugin add: OpenCode was not found on this machine: install it, then run lem plugin add opencode\n", "add", "opencode")
+	if _, out, _ := lem(t, "status"); strings.Contains(out, "plugin") {
+		t.Fatalf("status of no agent: %s", out)
+	}
+
+	version("2.6.6")
+	if err := os.WriteFile(filepath.Join(pkg, "bin/opencode.exe"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(pkg, "bin/opencode.exe"), filepath.Join(home, ".npm-global/bin/opencode")); err != nil {
+		t.Fatal(err)
+	}
+	const old = "OpenCode 2.6.6 is too old for it, and 2.6.7 or later is needed: update OpenCode, then run lem plugin add opencode\n"
+	does(0, noClaude+"OpenCode plugin: not installed: "+old, "")
+	does(1, "", "lem plugin add: "+old, "add", "opencode")
+	version("2.6.7")
+	does(0, noClaude+"OpenCode plugin: not installed\n", "")
+	added := "added Lem's plugin to OpenCode: " + link + " links to " + folder + "\nto take it out: lem plugin remove opencode\n"
+	does(0, added, "", "add", "opencode")
+	does(0, noClaude+"OpenCode plugin: installed\n", "")
+	if _, out, _ := lem(t, "status"); !strings.Contains(out, "\nOpenCode plugin: installed\n") || strings.Contains(out, "Claude") {
+		t.Fatalf("status: %s", out)
+	}
+	does(0, "Lem's plugin is already in OpenCode\n", "", "add", "opencode")
+	if err := os.WriteFile(filepath.Join(folder, "tui.js"), []byte("//"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	does(0, noClaude+"OpenCode plugin: broken: its files are missing or were changed; lem plugin add opencode puts that right\n", "")
+	does(0, added, "", "add", "opencode")
+	shown := "This takes the plugin out of OpenCode: it deletes the link " + link + ".\nIt deletes " + folder + ".\n"
+	does(0, shown+"removed from OpenCode\n", "", "remove", "opencode", "--yes")
+	does(0, noClaude+"OpenCode plugin: not installed\n", "")
+	does(1, "", "lem plugin remove: it is not installed\n", "remove", "--yes", "opencode")
+
+	// Both, by one question.
+	if err := os.Mkdir(filepath.Join(home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	does(0, added, "", "add", "opencode")
+	if code, out, errs := lem(t, "plugin", "add", "claude-code"); code != 0 || !strings.Contains(out, "added Lem's plugin to Claude Code; in ") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	does(0, "Claude Code plugin: installed\nOpenCode plugin: installed\n", "")
+	ask := &installtest.Prompter{Tty: true, Answers: []bool{true}}
+	deps := func(io.Reader, io.Writer, string) (*installDeps, error) { return &installDeps{prompt: ask}, nil }
+	code, out, errs := lemWith(deps, "plugin", "remove")
+	if code != 0 || len(ask.Asked) != 1 || !strings.Contains(out, shown) || !strings.HasSuffix(out, "removed from Claude Code\nremoved from OpenCode\n") {
+		t.Fatalf("%d %q %q %q", code, ask.Asked, out, errs)
+	}
+	does(0, "Claude Code plugin: not installed\nOpenCode plugin: not installed\n", "")
+	does(2, "", "lem plugin add: Lem has no plugin for \"pi\"; it has one for claude-code and opencode\n", "add", "pi")
+	for _, args := range [][]string{{"plugin", "add"}, {"plugin", "add", "opencode", "claude-code"}, {"plugin", "add", "opencode", "--yes"}, {"plugin", "opencode"}} {
+		if code, _, _ := lem(t, args...); code != 2 {
+			t.Errorf("%v: %d", args, code)
+		}
+	}
+}
+
+// The plugin goes where the user's own OpenCode reads it, which their shell may say.
+func TestLemPluginAddGoesWhereOpenCodeReads(t *testing.T) {
+	for name, below := range map[string]string{"OPENCODE_CONFIG_DIR": "", "XDG_CONFIG_HOME": "opencode"} {
+		home, err := filepath.EvalSymlinks(filepath.Dir(stateHome(t)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		for _, other := range []string{"CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "PATH"} {
+			t.Setenv(other, "")
+		}
+		own := filepath.Join(home, "own")
+		t.Setenv(name, own)
+		program := filepath.Join(home, ".opencode/bin/opencode")
+		for _, d := range []string{filepath.Join(home, ".local/lib/lem"), filepath.Dir(program)} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(program, []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if code, out, errs := lem(t, "plugin", "add", "opencode"); code != 0 {
+			t.Fatalf("%s: %d %q %q", name, code, out, errs)
+		}
+		if _, err := os.Stat(filepath.Join(own, below, "plugins/lem-agent/tui.js")); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Lstat(filepath.Join(home, ".config")); err == nil {
+			t.Errorf("%s: something is in ~/.config", name)
+		}
+	}
+}
+
+// What an agent's entry asks of the environment and is not in envKeys would be never set.
+func TestTheEnvironmentHasWhatTheAgentsAskOfIt(t *testing.T) {
+	files, err := filepath.Glob("../../internal/agentsetup/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := map[string]bool{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		uses := strings.Count(string(b), "env[")
+		names := regexp.MustCompile(`env\["([^"]+)"\]`).FindAllStringSubmatch(string(b), -1)
+		if len(names) != uses {
+			t.Errorf("%s asks for a variable by something else than its name", f)
+		}
+		for _, m := range names {
+			asked[m[1]] = true
+		}
+	}
+	if len(asked) < 4 {
+		t.Fatalf("found only %v", asked)
+	}
+	for name := range asked {
+		t.Setenv(name, "/"+name)
+		if environment()[name] != "/"+name {
+			t.Errorf("envKeys lacks %s", name)
+		}
 	}
 }

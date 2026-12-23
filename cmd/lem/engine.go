@@ -125,7 +125,7 @@ func runEngine(stderr io.Writer) int {
 		EngineUID:     uint32(os.Getuid()),
 		EngineVersion: runningVersion,
 		Update:        newUpdateStarter(),
-		AgentSetup:    agentSetup(environment()),
+		AgentSetup:    agentsHere(environment()),
 	})
 	if err != nil {
 		say(logger, "%v", err)
@@ -147,7 +147,7 @@ func runEngine(stderr io.Writer) int {
 		return 1
 	}
 	engine.Store(a)
-	refreshAgentPlugin(logger, agentSetup(environment()))
+	refreshAgentPlugins(logger, agentsHere(environment()))
 	go m.Run(ctx)
 	say(logger, "machine %s, control plane %s", enr.MachineID, enr.CPOrigin)
 	if err := a.Run(ctx); err != nil {
@@ -224,6 +224,11 @@ func runStatus(stdout, stderr io.Writer) int {
 	}
 	for _, l := range holderReport(dir, layout) {
 		sayTo(stdout, "%s\n", l)
+	}
+	for _, a := range agentsHere(environment()).All() {
+		if st, err := a.Look(); err == nil && a.Here() {
+			sayTo(stdout, "%s\n", pluginLine(a, st))
+		}
 	}
 	enr, err := dir.LoadEnrollment()
 	if errors.Is(err, devstate.ErrNotExist) {
