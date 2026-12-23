@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, closeConnections, cpSaw, needle, originOf, resourceFrame } from '../lib/rt.ts';
+import { D, RES, activateFrame, closeConnections, cpSaw, needle, originOf, resourceFrame } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 import { SESSION, agent, delta, frameHeld, layoutButton, result, says, sent, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
 
@@ -36,10 +36,11 @@ async function opened(page: Page, ...events: Event[]): Promise<Frame> {
   return inView(page, await terminal(page));
 }
 
-/** The page gone from its tab while `meanwhile` happens, and there again. */
+/** The page gone from its tab while `meanwhile` happens, and there again. Through a page with the
+ *  dashboard's own COOP: from about:blank WebKit now and then has the answer and never shows it. */
 async function back(page: Page, meanwhile = async () => {}): Promise<Frame> {
   const from = page.url();
-  await page.goto('about:blank');
+  await page.goto(`${D}/gone.txt`);
   await meanwhile();
   await page.goto(from);
   const f = await resourceFrame(page, RES.termA);
