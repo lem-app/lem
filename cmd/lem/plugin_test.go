@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -201,6 +202,75 @@ func TestLemPluginForEachAgent(t *testing.T) {
 	for _, args := range [][]string{{"plugin", "add"}, {"plugin", "add", "opencode", "claude-code"}, {"plugin", "add", "opencode", "--yes"}, {"plugin", "opencode"}} {
 		if code, _, _ := lem(t, args...); code != 2 {
 			t.Errorf("%v: %d", args, code)
+		}
+	}
+}
+
+// The plugin goes where the user's own OpenCode reads it, which their shell may say.
+func TestLemPluginAddGoesWhereOpenCodeReads(t *testing.T) {
+	for name, below := range map[string]string{"OPENCODE_CONFIG_DIR": "", "XDG_CONFIG_HOME": "opencode"} {
+		home, err := filepath.EvalSymlinks(filepath.Dir(stateHome(t)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		for _, other := range []string{"CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "PATH"} {
+			t.Setenv(other, "")
+		}
+		own := filepath.Join(home, "own")
+		t.Setenv(name, own)
+		program := filepath.Join(home, ".opencode/bin/opencode")
+		for _, d := range []string{filepath.Join(home, ".local/lib/lem"), filepath.Dir(program)} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(program, []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if code, out, errs := lem(t, "plugin", "add", "opencode"); code != 0 {
+			t.Fatalf("%s: %d %q %q", name, code, out, errs)
+		}
+		if _, err := os.Stat(filepath.Join(own, below, "plugins/lem-agent/tui.js")); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Lstat(filepath.Join(home, ".config")); err == nil {
+			t.Errorf("%s: something is in ~/.config", name)
+		}
+	}
+}
+
+// What an agent's entry asks of the environment and is not in envKeys would be never set.
+func TestTheEnvironmentHasWhatTheAgentsAskOfIt(t *testing.T) {
+	files, err := filepath.Glob("../../internal/agentsetup/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := map[string]bool{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		uses := strings.Count(string(b), "env[")
+		names := regexp.MustCompile(`env\["([^"]+)"\]`).FindAllStringSubmatch(string(b), -1)
+		if len(names) != uses {
+			t.Errorf("%s asks for a variable by something else than its name", f)
+		}
+		for _, m := range names {
+			asked[m[1]] = true
+		}
+	}
+	if len(asked) < 4 {
+		t.Fatalf("found only %v", asked)
+	}
+	for name := range asked {
+		t.Setenv(name, "/"+name)
+		if environment()[name] != "/"+name {
+			t.Errorf("envKeys lacks %s", name)
 		}
 	}
 }

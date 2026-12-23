@@ -82,6 +82,7 @@ const (
 type Error struct {
 	Code Code
 	What string
+	fix  string // what the user can do about it, for whoever knows what comes after
 	Err  error
 }
 

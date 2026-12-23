@@ -186,11 +186,19 @@ func TestAgentSetupIsTheOwnersAlone(t *testing.T) {
 	parallel(t)
 	e, id, settings := setupEnv(t)
 	owner := e.lease(trm(id), protocol.ActTerminalAttach)
-	a, err := e.setup(owner, id, SetupPlanInstall, "")
-	if err != nil {
-		t.Fatal(err)
+	home := filepath.Dir(filepath.Dir(settings))
+	openCode(t, home)
+	good := map[string]string{}
+	for _, one := range e.m.cfg.AgentSetup.All() {
+		p, err := one.Plan(agentsetup.Install)
+		if err != nil {
+			t.Fatal(err)
+		}
+		good[one.ID()] = p.Digest
 	}
-	good := a.Plan.Digest
+	if len(good) < 2 {
+		t.Fatalf("the agents are %v", good)
+	}
 	ended := e.lease(trm(id), protocol.ActTerminalAttach)
 	ended.end()
 	shared := e.lease(trm(id), protocol.ActTerminalAttach)
@@ -198,13 +206,15 @@ func TestAgentSetupIsTheOwnersAlone(t *testing.T) {
 	other := e.createTerminal("other")
 	refused := func(who string, l lease) {
 		t.Helper()
-		for _, c := range [][2]string{{SetupState, ""}, {SetupPlanInstall, ""}, {SetupInstall, good}, {SetupRemove, good}} {
-			if _, err := e.setup(l, id, c[0], c[1]); resource.CodeOf(err) != resource.ErrNotFound {
-				t.Errorf("%s, %s: %v", who, c[0], err)
+		for name, digest := range good {
+			for _, c := range [][2]string{{SetupState, ""}, {SetupPlanInstall, ""}, {SetupInstall, digest}, {SetupRemove, digest}} {
+				if _, err := e.setupOf(l, id, name, c[0], c[1]); resource.CodeOf(err) != resource.ErrNotFound {
+					t.Errorf("%s, %s of %s: %v", who, c[0], name, err)
+				}
 			}
 		}
-		if read(t, settings) != "{}" {
-			t.Fatalf("%s wrote the settings", who)
+		if _, err := os.Lstat(filepath.Join(home, ".config")); err == nil || read(t, settings) != "{}" {
+			t.Fatalf("%s wrote something", who)
 		}
 	}
 	typist := protocol.Principal{Issuer: e.m.cfg.Owner.Issuer, Subject: "u_typist", Tenant: e.m.cfg.Owner.Tenant}

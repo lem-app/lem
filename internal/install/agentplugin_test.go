@@ -362,7 +362,8 @@ func TestUninstallSaysWhatItLeaves(t *testing.T) {
 	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
-	if !strings.Contains(m.Lines(), "note: Lem's plugin was not taken out of OpenCode: ") || !strings.Contains(m.Lines(), "Remove the link "+link+" if it is there.") {
+	if !strings.Contains(m.Lines(), "note: Lem's plugin was not taken out of OpenCode: ") || !strings.Contains(m.Lines(), "Remove the link "+link+" if it is there.") ||
+		strings.Contains(m.Lines(), "lem plugin add opencode") {
 		t.Errorf("%s", m.Lines())
 	}
 	if _, err := os.Readlink(filepath.Join(moved, "lem-agent")); err != nil {

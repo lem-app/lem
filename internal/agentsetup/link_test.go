@@ -9,9 +9,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/agentplugin"
 )
@@ -348,22 +351,28 @@ func TestTheWayChangesMeanwhile(t *testing.T) {
 			b.unchanged(planted)
 		})
 	}
-	t.Run("removing, a file in its place", func(t *testing.T) {
-		b := newLinkBox(t, "2.6.7")
-		b.do(Install)
-		p, err := b.l.Plan(Remove)
-		if err != nil {
-			t.Fatal(err)
-		}
-		beforeLink = func() { _ = os.Remove(b.place()); b.write(b.place(), "mine") }
-		defer func() { beforeLink = nil }()
-		if err := b.l.Apply(Remove, p.Digest); CodeOf(err) != CodeChanged {
-			t.Fatalf("%v", err)
-		}
-		if b.read(b.place()) != "mine" {
-			t.Fatal("changed")
-		}
-	})
+	for name, plant := range map[string]func(b *linkBox){
+		"a file":                 func(b *linkBox) { b.write(b.place(), "mine") },
+		"another program's link": func(b *linkBox) { b.symlink(outside(b), b.place()) },
+		"a link to nothing":      func(b *linkBox) { b.symlink("gone", b.place()) },
+	} {
+		t.Run("removing, "+name+" in its place", func(t *testing.T) {
+			b := newLinkBox(t, "2.6.7")
+			b.mkdir(outside(b))
+			b.do(Install)
+			p, err := b.l.Plan(Remove)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var planted map[string]string
+			beforeLink = func() { _ = os.Remove(b.place()); plant(b); planted = b.snapshot() }
+			defer func() { beforeLink = nil }()
+			if err := b.l.Apply(Remove, p.Digest); CodeOf(err) != CodeChanged {
+				t.Fatalf("%v", err)
+			}
+			b.unchanged(planted)
+		})
+	}
 	t.Run("removing", func(t *testing.T) {
 		b := newLinkBox(t, "2.6.7")
 		b.mkdir(outside(b))
@@ -418,6 +427,58 @@ func TestAYesToALinkIsToExactlyIt(t *testing.T) {
 		t.Fatalf("the same thing as was shown: %v", err)
 	}
 	try("a yes to installing, for removing", Remove, p.Digest, CodeChanged)
+}
+
+// The same path, which leads to another folder than when the yes was given.
+func TestAYesToALinkIsToWhereItsFolderLeads(t *testing.T) {
+	b := newLinkBox(t, "2.6.7")
+	config := filepath.Join(b.home, ".config/opencode")
+	b.mkdir(filepath.Dir(config))
+	leads := func(to string) {
+		t.Helper()
+		b.mkdir(filepath.Join(b.home, to, "plugins"))
+		_ = os.Remove(config)
+		b.symlink(filepath.Join(b.home, to), config)
+	}
+	leads("one")
+	p, err := b.l.Plan(Install)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leads("two")
+	before := b.snapshot()
+	if err := b.l.Apply(Install, p.Digest); CodeOf(err) != CodeChanged {
+		t.Fatalf("%v", err)
+	}
+	b.unchanged(before)
+}
+
+// What a person is told to run next is what they asked for: adding is no way to remove.
+func TestARefusalSaysWhatToRunNext(t *testing.T) {
+	b := newLinkBox(t, "2.6.7")
+	b.do(Install)
+	dir := filepath.Dir(b.place())
+	if err := os.Rename(dir, dir+"-was"); err != nil {
+		t.Fatal(err)
+	}
+	b.symlink(dir+"-was", dir)
+	const add, remove = "lem plugin add opencode", "lem plugin remove opencode"
+	says := func(what string, err error, want, not string) {
+		t.Helper()
+		if CodeOf(err) != CodeUnsafe || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), want) || not != "" && strings.Contains(err.Error(), not) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	_, err := b.l.Plan(Install)
+	says("installing", err, "make it a folder, then run "+add, remove)
+	_, err = b.l.Plan(Remove)
+	says("removing", err, "make it a folder, then run "+remove, add)
+	says("removing, with a yes", b.l.Apply(Remove, "x"), "then run "+remove, add)
+	_, err = b.l.RemoveNow()
+	says("uninstalling", err, "", "lem plugin")
+	if st := b.state(Broken, WhyFolder); !strings.Contains(st.Note, "then run "+add) {
+		t.Errorf("%q", st.Note)
+	}
 }
 
 // OpenCode is found and its version told without a run of it. Too old is refused with what to do;
@@ -499,6 +560,20 @@ func TestAnAgentOthersCouldHavePut(t *testing.T) {
 			b.symlink(filepath.Join(dir, "opencode"), filepath.Join(b.home, "opencode"))
 			return filepath.Join(b.home, "opencode"), dir
 		}, false},
+		"where a link of a folder on the way leads": {func(b *linkBox) (string, string) {
+			dir := filepath.Join(b.home, "shared")
+			b.mkdir(dir)
+			b.symlink(filepath.Join(b.home, "npm/bin"), filepath.Join(dir, "cur"))
+			_ = os.Chmod(dir, 0o777)
+			b.symlink("shared/cur", filepath.Join(b.home, "bin"))
+			return filepath.Join(b.home, "bin/opencode"), dir
+		}, false},
+		"links of folders, all one's own": {func(b *linkBox) (string, string) {
+			b.mkdir(filepath.Join(b.home, "tools"))
+			b.symlink("../npm/lib/../bin", filepath.Join(b.home, "tools/cur"))
+			b.symlink("tools/cur", filepath.Join(b.home, "bin"))
+			return filepath.Join(b.home, "bin/opencode"), ""
+		}, true},
 		"the program itself": {func(b *linkBox) (string, string) {
 			dir := filepath.Join(b.home, "npm/lib/node_modules/@opencode/cli/bin")
 			_ = os.Chmod(filepath.Join(dir, "opencode.exe"), 0o777)
@@ -524,6 +599,86 @@ func TestAnAgentOthersCouldHavePut(t *testing.T) {
 				t.Fatalf("%v %v", p, err)
 			}
 		})
+	}
+}
+
+// Only what PATH names in full: another entry would be a folder of wherever Lem was started.
+func TestProgramsAreInFoldersNamedInFull(t *testing.T) {
+	got := programs("/h", "::.:rel:../x:/abs:", "opencode")
+	if !slices.Contains(got, "/abs/opencode") {
+		t.Fatalf("%q", got)
+	}
+	for _, p := range got {
+		if !filepath.IsAbs(p) {
+			t.Errorf("%q", p)
+		}
+	}
+}
+
+// The planted attack: what stands where a version is read holds nothing up, and tells nothing.
+func TestAVersionIsReadFromAFileAlone(t *testing.T) {
+	b := newLinkBox(t, "2.6.7")
+	pkg := filepath.Join(b.home, "npm/lib/node_modules/@opencode/cli/package.json")
+	for name, plant := range map[string]func(){
+		"a pipe": func() {
+			if err := syscall.Mkfifo(pkg, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a device": func() { b.symlink("/dev/zero", pkg) },
+		"a folder": func() { b.mkdir(pkg) },
+		"a file past the bound": func() {
+			b.write(pkg, `{"name":"@opencode/cli","version":"9.9.9"}`+strings.Repeat(" ", 1<<20))
+		},
+	} {
+		if err := os.RemoveAll(pkg); err != nil {
+			t.Fatal(err)
+		}
+		plant()
+		told := make(chan program, 1)
+		go func() { told <- b.l.find().program }()
+		select {
+		case p := <-told:
+			if !p.found || p.version != "" {
+				t.Errorf("%s: %+v", name, p)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s: waits", name)
+		}
+	}
+}
+
+// A group is this user's alone when both files say so.
+func TestClosedGroup(t *testing.T) {
+	me := strconv.Itoa(os.Geteuid())
+	const gid = 987654
+	dir := t.TempDir()
+	groups, users := groupFile, passwdFile
+	groupFile, passwdFile = filepath.Join(dir, "group"), filepath.Join(dir, "passwd")
+	defer func() { groupFile, passwdFile = groups, users }()
+	mine := "ada:x:" + me + ":987654::/home/ada:/bin/sh\n"
+	for name, c := range map[string]struct {
+		group, passwd string
+		want          bool
+	}{
+		"one's own":               {"ada:x:987654:\n", mine, true},
+		"and named in it":         {"ada:x:987654:ada\n", mine, true},
+		"another in it":           {"ada:x:987654:bob\n", mine, false},
+		"another beside one":      {"ada:x:987654:ada,bob\n", mine, false},
+		"another's own group too": {"ada:x:987654:\n", mine + "bob:x:987653:987654::/:/bin/sh\n", false},
+		"a second line of it":     {"ada:x:987654:\nstaff:x:987654:bob\n", mine, false},
+		"another name":            {"staff:x:987654:\n", mine, false},
+		"not in the file":         {"wheel:x:0:\n", mine, false},
+		"the user is not":         {"ada:x:987654:\n", "", false},
+	} {
+		for at, text := range map[string]string{groupFile: c.group, passwdFile: c.passwd} {
+			if err := os.WriteFile(at, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := closedGroup(infoOf{mode: 0o775, uid: uint32(os.Geteuid()), gid: gid}); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
 

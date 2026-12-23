@@ -115,9 +115,13 @@ func TestAgentSetupStreamRefusesOthers(t *testing.T) {
 				t.Fatalf("offered: %s", resp.Payload)
 			}
 			before := h.res.openCount()
-			for i, do := range []string{`"state"`, `"plan-install"`, `"install","digest":"d"`} {
-				if _, reset := g.open(uint32(3+2*i), setupSYN(trmA, `,"do":`+do)); reset == nil || reset.Code != "not_found" || reset.Message != "not found" {
-					t.Fatalf("%s: %+v", do, reset)
+			id := uint32(3)
+			for _, agent := range []string{``, `,"agent":"claude-code"`, `,"agent":"opencode"`} {
+				for _, do := range []string{`"state"`, `"plan-install"`, `"install","digest":"d"`} {
+					if _, reset := g.open(id, setupSYN(trmA, agent+`,"do":`+do)); reset == nil || reset.Code != "not_found" || reset.Message != "not found" {
+						t.Fatalf("%s %s: %+v", agent, do, reset)
+					}
+					id += 2
 				}
 			}
 			if h.res.openCount() != before {

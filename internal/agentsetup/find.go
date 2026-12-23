@@ -5,9 +5,10 @@ package agentsetup
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -88,18 +89,31 @@ func versionAt(program string, packages []string) string {
 	}
 	dir := filepath.Dir(real)
 	for range 3 {
-		if f, err := os.Open(filepath.Join(dir, "package.json")); err == nil {
-			b, _ := io.ReadAll(io.LimitReader(f, 1<<20))
-			_ = f.Close()
-			var pkg struct{ Name, Version string }
-			if json.Unmarshal(b, &pkg) == nil && slices.Contains(packages, pkg.Name) && versionRE.MatchString(pkg.Version) {
-				return pkg.Version
-			}
-			return ""
+		b, err := readRegular(filepath.Join(dir, "package.json"), 1<<20)
+		if errors.Is(err, fs.ErrNotExist) {
+			dir = filepath.Dir(dir)
+			continue
 		}
-		dir = filepath.Dir(dir)
+		var pkg struct{ Name, Version string }
+		if err == nil && json.Unmarshal(b, &pkg) == nil && slices.Contains(packages, pkg.Name) && versionRE.MatchString(pkg.Version) {
+			return pkg.Version
+		}
+		return ""
 	}
 	return ""
+}
+
+// readRegular waits for nobody: whoever can write there could have left a pipe.
+func readRegular(path string, most int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() || fi.Size() > most {
+		return nil, fail(CodeUnsafe, path+" is not a file to read", err)
+	}
+	return io.ReadAll(io.LimitReader(f, most))
 }
 
 func less(a, b string) bool {
@@ -114,48 +128,50 @@ func less(a, b string) bool {
 	return false
 }
 
-// othersWrite is the folder, on the way to the program at p or to where its links lead, in which
-// another user of the machine could put a program of their own; "" when there is none.
+// othersWrite is the folder in which another user of the machine could put a program of their own
+// in the place of the one at p; "" when there is none. It goes the way the system does, name by
+// name and link by link, as each folder a name is looked up in has a say in where p leads.
 func othersWrite(p string) string {
-	for range 40 {
-		dir := filepath.Dir(p)
-		real, err := filepath.EvalSymlinks(dir)
-		if err != nil {
-			return dir
+	at, rest, links := "/", strings.Split(p, "/"), 0
+	for len(rest) > 0 {
+		name := rest[0]
+		rest = rest[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			at = filepath.Dir(at)
+			continue
 		}
-		for _, d := range []string{dir, real} {
-			if at := sharedAbove(d); at != "" {
-				return at
-			}
-		}
-		p = filepath.Join(real, filepath.Base(p))
-		to, err := os.Readlink(p)
-		if err != nil {
-			if fi, err := os.Stat(p); err != nil || shared(fi) {
-				return real
-			}
-			return ""
-		}
-		if !filepath.IsAbs(to) {
-			to = filepath.Join(real, to)
-		}
-		p = to
-	}
-	return filepath.Dir(p)
-}
-
-// sharedAbove is dir, or the folder above it, that others can write; "" for none. In a folder like
-// /tmp they can add names but not take away another's, which only matters for dir itself.
-func sharedAbove(dir string) string {
-	for at := dir; ; at = filepath.Dir(at) {
-		fi, err := os.Stat(at)
-		if err != nil || shared(fi) && (at == dir || fi.Mode()&os.ModeSticky == 0 || !rootsOrMine(fi)) {
+		next, last := filepath.Join(at, name), len(rest) == 0
+		fi, err := os.Lstat(next)
+		if err != nil || othersPut(at, fi, last) {
 			return at
 		}
-		if at == filepath.Dir(at) {
-			return ""
+		if fi.Mode()&os.ModeSymlink == 0 {
+			if last && shared(fi) {
+				return at
+			}
+			at = next
+			continue
 		}
+		to, err := os.Readlink(next)
+		if links++; err != nil || links > 40 {
+			return at
+		}
+		if filepath.IsAbs(to) {
+			at = "/"
+		}
+		rest = append(strings.Split(to, "/"), rest...)
 	}
+	return ""
+}
+
+// othersPut says whether others can have what is called name in dir be theirs. In a folder like /tmp
+// they can add names but not take away another's, which is not enough where programs are looked for.
+func othersPut(dir string, name os.FileInfo, program bool) bool {
+	fi, err := os.Stat(dir)
+	return err != nil || shared(fi) && (program || fi.Mode()&os.ModeSticky == 0 || !rootsOrMine(fi) || !rootsOrMine(name))
 }
 
 func shared(fi os.FileInfo) bool {
@@ -168,6 +184,9 @@ func rootsOrMine(fi os.FileInfo) bool {
 	return ok && (st.Uid == 0 || int(st.Uid) == os.Geteuid())
 }
 
+// Where the system's own users and groups are.
+var groupFile, passwdFile = "/etc/group", "/etc/passwd"
+
 // closedGroup says whether nobody is in fi's group but this user and those who are root anyway:
 // root's own, macOS's administrators, and the group many Linux systems make for each user.
 func closedGroup(fi os.FileInfo) bool {
@@ -178,10 +197,38 @@ func closedGroup(fi os.FileInfo) bool {
 	if st.Gid == 0 || runtime.GOOS == "darwin" && st.Gid == 80 {
 		return true
 	}
-	g, err := user.LookupGroupId(strconv.Itoa(int(st.Gid)))
+	groups, err := os.ReadFile(groupFile)
 	if err != nil {
 		return false
 	}
-	me, err := user.LookupId(strconv.Itoa(os.Geteuid()))
-	return err == nil && g.Name == me.Username
+	users, err := os.ReadFile(passwdFile)
+	return err == nil && onlyIn(string(groups), string(users), strconv.Itoa(int(st.Gid)), strconv.Itoa(os.Geteuid()))
+}
+
+// onlyIn says whether the group gid has the user uid's name and nobody else in it, by the lines of
+// the two files: a user is in the group that their own line names as well.
+func onlyIn(groups, users, gid, uid string) bool {
+	me := ""
+	for line := range strings.Lines(users) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		switch {
+		case len(f) < 4:
+		case f[2] == uid && me == "":
+			me = f[0]
+		case f[2] != uid && f[3] == gid:
+			return false
+		}
+	}
+	found := false
+	for line := range strings.Lines(groups) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) < 4 || f[2] != gid {
+			continue
+		}
+		found = true
+		if f[0] != me || f[3] != "" && f[3] != me {
+			return false
+		}
+	}
+	return found && me != ""
 }

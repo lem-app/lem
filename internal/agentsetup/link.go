@@ -93,7 +93,17 @@ func (l *Link) find() linkProgram {
 	return p
 }
 
-func (l *Link) then() string { return ", then run lem plugin add " + l.id }
+func refuse(c Code, what, fix string) error { return &Error{Code: c, What: what, fix: fix} }
+
+// advise ends a refusal with what the user can do about it, and then to have a done.
+func (l *Link) advise(a Action, err error) error {
+	var e *Error
+	if !errors.As(err, &e) || e.fix == "" {
+		return err
+	}
+	again := map[Action]string{Install: "add", Remove: "remove"}[a]
+	return fail(e.Code, e.What+": "+e.fix+", then run lem plugin "+again+" "+l.id, e.Err)
+}
 
 // spot is where the link is to be, as it is now.
 type spot struct {
@@ -111,7 +121,7 @@ func (l *Link) enter(r *os.Root, name, path string) (*os.Root, error) {
 		return nil, err
 	}
 	if !fi.IsDir() {
-		return nil, fail(CodeUnsafe, path+" is not a folder but a link or a file, and Lem writes only in "+l.name+"'s own folder: make it a folder"+l.then(), nil)
+		return nil, refuse(CodeUnsafe, path+" is not a folder but a link or a file, and Lem writes only in "+l.name+"'s own folder", "make it a folder")
 	}
 	in, err := r.OpenRoot(name)
 	if err != nil {
@@ -124,7 +134,7 @@ func (l *Link) enter(r *os.Root, name, path string) (*os.Root, error) {
 	}
 	if !mine(now) {
 		_ = in.Close()
-		return nil, fail(CodeUnsafe, path+" belongs to another user: make it yours"+l.then(), nil)
+		return nil, refuse(CodeUnsafe, path+" belongs to another user", "make it yours")
 	}
 	return in, nil
 }
@@ -142,7 +152,7 @@ func (l *Link) walk(base string, below []string) (r *os.Root, missing int, err e
 	}
 	if fi, err := r.Stat("."); err != nil || !mine(fi) {
 		_ = r.Close()
-		return nil, 0, fail(CodeUnsafe, base+" belongs to another user: make it yours"+l.then(), err)
+		return nil, 0, refuse(CodeUnsafe, base+" belongs to another user", "make it yours")
 	}
 	path := base
 	for i, name := range below {
@@ -172,7 +182,7 @@ func (l *Link) spotOf(link string) (*spot, error) {
 			break
 		}
 		if _, there := os.Lstat(at); !errors.Is(err, fs.ErrNotExist) || there == nil {
-			return nil, fail(CodeUnsafe, at+" leads to no folder: make it one"+l.then(), nil)
+			return nil, refuse(CodeUnsafe, at+" leads to no folder", "make it one")
 		}
 		s.Below = append([]string{filepath.Base(at)}, s.Below...)
 	}
@@ -232,7 +242,7 @@ func (l *Link) Look() (Status, error) {
 	}
 	switch {
 	case !f.ours(l) && f.rec != nil && f.spotErr != nil:
-		return broken(WhyFolder, f.spotErr.Error())
+		return broken(WhyFolder, l.advise(Install, f.spotErr).Error())
 	case !f.ours(l):
 		if !l.here(p) {
 			st.State = NoAgent
@@ -240,7 +250,7 @@ func (l *Link) Look() (Status, error) {
 		}
 		st.State = NotInstalled
 		if _, err := l.planInstall(f, p); err != nil {
-			st.Why, st.Note = string(CodeOf(err)), err.Error()
+			st.Why, st.Note = string(CodeOf(err)), l.advise(Install, err).Error()
 		}
 		return st, nil
 	case f.rec == nil:
@@ -279,7 +289,7 @@ func (l *Link) Plan(a Action) (*Plan, error) {
 	}
 	defer r.Close()
 	p, _, err := l.plan(r, a)
-	return p, err
+	return p, l.advise(a, err)
 }
 
 func (l *Link) plan(r *os.Root, a Action) (*Plan, *linkFound, error) {
@@ -310,17 +320,17 @@ func (l *Link) plan(r *os.Root, a Action) (*Plan, *linkFound, error) {
 func (l *Link) planInstall(f *linkFound, p linkProgram) (*Plan, error) {
 	switch {
 	case !p.found && p.shared != "":
-		return nil, fail(CodeUnsafe, l.name+" is in a folder that other users of this machine can write, "+p.shared+": install it in one of your own"+l.then(), nil)
+		return nil, refuse(CodeUnsafe, l.name+" is in a folder that other users of this machine can write, "+p.shared, "install it in one of your own")
 	case !l.here(p):
-		return nil, fail(CodeNoAgent, l.name+" was not found on this machine: install it"+l.then(), nil)
+		return nil, refuse(CodeNoAgent, l.name+" was not found on this machine", "install it")
 	case p.old:
-		return nil, fail(CodeOldAgent, l.tooOld(p)+": update "+l.name+l.then(), nil)
+		return nil, refuse(CodeOldAgent, l.tooOld(p), "update "+l.name)
 	case len(l.Plugin) == 0:
 		return nil, fail(CodeFailed, "this engine has no plugin", nil)
 	case f.spotErr != nil:
 		return nil, f.spotErr
 	case f.spot.Taken && !f.ours(l):
-		return nil, fail(CodeConflict, f.link+" is there already and is not Lem's, so Lem leaves it alone: move it away"+l.then(), nil)
+		return nil, refuse(CodeConflict, f.link+" is there already and is not Lem's, so Lem leaves it alone", "move it away")
 	}
 	files := l.want()
 	rec := &linkRecord{Schema: linkSchema, Link: f.link, Tree: digest(files), Made: f.spot.Makes}
@@ -348,7 +358,7 @@ func (l *Link) planRemove(f *linkFound) (*Plan, error) {
 }
 
 func (l *Link) Apply(a Action, agreed string) error {
-	return l.store().locked(func(r *os.Root) error {
+	return l.advise(a, l.store().locked(func(r *os.Root) error {
 		p, f, err := l.plan(r, a)
 		if err != nil {
 			return err
@@ -363,7 +373,7 @@ func (l *Link) Apply(a Action, agreed string) error {
 			return l.store().forget(r)
 		}
 		return l.store().tookOut(r)
-	})
+	}))
 }
 
 // AddNow adds it for someone installing Lem on a machine with the agent. It adds nothing, and says
@@ -390,9 +400,10 @@ func (l *Link) AddNow() (*Plan, error) {
 		}
 		return err
 	})
-	return p, err
+	return p, l.advise(Install, err)
 }
 
+// RemoveNow leaves out of a refusal what to do next: lem is gone then.
 func (l *Link) RemoveNow() (*Plan, error) {
 	var p *Plan
 	err := l.store().locked(func(r *os.Root) error {
