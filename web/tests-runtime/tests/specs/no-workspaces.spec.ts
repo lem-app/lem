@@ -3,7 +3,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, accountItem, closePane, open, paneItem, phoneMore, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, RES, accountItem, closePane, cpState, open, paneItem, phoneMore, setHooks, signIn, tab, workspace } from '../lib/rt.ts';
 
 const entries = (page: Page) => page.locator('[data-ws-entry]');
 const make = (page: Page) => workspace(page).getByRole('button', { name: 'New workspace' });
@@ -85,7 +85,14 @@ test('the view is named Workspaces in search and on the phone’s one-row strip'
 
   await page.setViewportSize({ width: 320, height: 640 });
   const link = nav(page).getByRole('link', { name: 'Workspaces', exact: true });
-  await expect(link).toBeInViewport({ ratio: 0.99 });
+  await expect
+    .poll(() => link.evaluate((a) => {
+      const strip = a.closest('nav');
+      if (strip === null) return false;
+      const end = strip.getBoundingClientRect().right - parseFloat(getComputedStyle(strip).paddingRight);
+      return a.getBoundingClientRect().right <= end + 1;
+    }), { message: 'its label is clear of the fade at the strip’s end' })
+    .toBe(true);
   const tops = await nav(page).getByRole('link').evaluateAll((all) => all.map((a) => a.getBoundingClientRect().top));
   expect(new Set(tops).size, 'the strip is one row').toBe(1);
   const { text, line } = await link.evaluate((a) => {
@@ -95,3 +102,54 @@ test('the view is named Workspaces in search and on the phone’s one-row strip'
   });
   expect(text, 'its label is one line').toBeLessThan(2 * line);
 });
+
+for (const where of ['phone', 'Focus view'] as const)
+  test(`${where}: a first read on its way leaves the way out, and brings the stored layout`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await open(page, RES.termA);
+    await expect.poll(() => storedCount(page)).toBe(1);
+    if (where === 'phone') await page.setViewportSize({ width: 390, height: 844 });
+    else await (await accountItem(page, 'Focus')).click();
+    await expect(nav(page)).toBeHidden();
+
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route('**/v1/workspace', async (r) => {
+      if (r.request().method() === 'GET') await held;
+      await r.continue();
+    });
+    await page.goto(`${D}/workspaces`);
+    await expect(workspace(page).getByText('Loading…')).toBeVisible();
+    await expect(make(page)).toHaveCount(0);
+    await nav(page).getByRole('link', { name: 'Home' }).click();
+    await expect(page).toHaveURL(`${D}/`);
+    await nav(page).getByRole('link', { name: /^Workspaces/ }).click();
+    await expect(workspace(page).getByText('Loading…')).toBeVisible();
+    answer();
+    await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
+    await expect(nav(page)).toBeHidden();
+  });
+
+for (const at of ['/workspaces', 'its own address'] as const)
+  test(`a first read that failed, at ${at}: none is claimed or offered, nothing is written, and the stored layout shows once it is read`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signIn(page);
+    await open(page, RES.termA);
+    await expect.poll(() => storedCount(page)).toBe(1);
+    await expect(page).toHaveURL(/\/workspaces\/[^/]+\/[^/]+$/);
+    const url = at === '/workspaces' ? `${D}${at}` : page.url();
+    const writes = async () => (await cpState()).workspace_puts.filter((p) => p.user === 'u1').length;
+    const before = await writes();
+    await setHooks(page, ['workspace-503']);
+    await page.goto(url);
+    await expect(workspace(page).getByText('Failed to load.')).toBeVisible();
+    await expect(page).toHaveURL(url);
+    await expect(workspace(page).getByText('No workspaces')).toHaveCount(0);
+    await expect(make(page)).toHaveCount(0);
+    await setHooks(page, []);
+    await workspace(page).getByRole('button', { name: 'Try again' }).click();
+    await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
+    await expect(entries(page)).toHaveCount(1);
+    expect(await writes()).toBe(before);
+  });

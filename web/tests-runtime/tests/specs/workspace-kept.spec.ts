@@ -256,7 +256,7 @@ test('the control plane out of reach: the workspace works, says "Not saved", and
   await page.reload();
   // Not read: the page works on, and writes nothing over what is stored.
   await expect(workspace(page).getByTestId('workspace-unsaved')).toBeVisible();
-  await expect(workspace(page).getByRole('button', { name: 'New workspace' })).toBeVisible();
+  await expect(workspace(page).getByRole('button', { name: 'Try again' })).toBeVisible();
   await expect(filled(page)).toHaveCount(0);
   await open(page, RES.a1);
   await expect(workspace(page).getByTestId('workspace-unsaved')).toBeVisible();

@@ -234,6 +234,33 @@ describe('no workspaces', () => {
     sync.stop();
   });
 
+  it('a first read that failed: one made and closed here writes nothing, and Try again brings the stored layout', async () => {
+    const stored = normalise(layoutOf(row(L(1), L(2)))).layout;
+    const { api, s } = cp({ revision: 4, state: encode(stored) });
+    api.workspace.mockRejectedValueOnce(
+      new ProblemError({ type: 'about:blank', title: 'x', status: 503, code: 'unavailable' }),
+    );
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null);
+    const sync = new WorkspaceSync(ws.asLayout(), api, U, { format: V2 });
+    sync.start();
+    await tick();
+    expect(sync.status).toBe('unsaved');
+    expect(ws.loaded).toBe(false);
+    ws.newWorkspace();
+    ws.closeWorkspace(ws.workspaceIds[0] ?? '');
+    window.dispatchEvent(new Event('pagehide'));
+    await tick();
+    expect(api.workspace).toHaveBeenCalledTimes(1);
+    sync.tryAgain();
+    await tick();
+    expect(ws.toLayout()).toEqual(stored);
+    expect(sync.status).toBe('saved');
+    await tick(10 * DEBOUNCE_MS);
+    expect(api.putWorkspace).not.toHaveBeenCalled();
+    expect(s.revision).toBe(4);
+    sync.stop();
+  });
+
   it('the last one closed on another device while this page is open: none here too', async () => {
     const { api, puts, elsewhere } = cp({ revision: 1, state: encode(layoutOf(L(1))) });
     const { ws, sync } = device(api);

@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertRow } from '@/components/ui/card';
 import { ExitFull, giveTab, type BesideAction } from '@/components/workspace/Panes';
 import { NoWorkspaces } from '@/components/workspace/NoWorkspaces';
-import { useNoWorkspaces, useSyncStatus } from '@/components/workspace/sync-status';
+import { useSyncStatus } from '@/components/workspace/sync-status';
 import { TabSignalKeeper } from '@/components/workspace/TabSignals';
 import { Tiling } from '@/components/workspace/Tiling';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
@@ -391,7 +391,6 @@ export function WorkspaceView({
   const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
   const [prefs] = useViewPrefs();
   const flush = edgeToEdge(prefs);
-  const none = useNoWorkspaces();
   if (view.tiles === null) return null;
   return (
     <section
@@ -460,7 +459,7 @@ export function WorkspaceView({
         <TabSignalKeeper key={`signals-${t.id}`} tab={t} active={visible && isShown(t.id) && keys === t.id} />
       ))}
       {view.tiles.current === null ? (
-        <NoWorkspaces loading={!none} />
+        <NoWorkspaces />
       ) : (
         <Tiling
           view={view}
