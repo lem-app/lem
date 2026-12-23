@@ -188,7 +188,7 @@ func newModel(t *testing.T) *model {
 	return m
 }
 
-var order = regexp.MustCompile(`(?m)^(SAY|SHELL|QUESTION|WRITE|DECOY|EDIT|QUOTES|PATCH|HIDDEN|SUBAGENT|SLOW)(?: (.*))?$`)
+var order = regexp.MustCompile(`(?m)^(SAY|SHELL|QUESTION|WRITE|DECOY|EDIT|QUOTES|PATCH|MOVE|HIDDEN|SUBAGENT|SLOW)(?: (.*))?$`)
 
 func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var ask struct {
@@ -271,7 +271,9 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "QUOTES":
 		call("edit", map[string]any{"path": o[2], "oldString": `say "hi" - now`, "newString": `say "bye" - now`})
 	case "PATCH":
-		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: a.txt\n@@\n-gamma\n+GAMMA\n*** Add File: b.txt\n+new\n*** End Patch"})
+		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: a.txt\n@@\n-gamma\n+GAMMA\n*** Add File: b.txt\n+    new\n*** End Patch"})
+	case "MOVE":
+		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: " + o[2] + "\n*** Move to: moved.txt\n@@\n-    three\n+    THREE\n*** End Patch"})
 	case "SUBAGENT":
 		call("subagent", map[string]any{"agent": "general", "description": "a look", "prompt": o[2]})
 	case "SLOW":
@@ -551,12 +553,12 @@ func TestRealOpenCodeTurns(t *testing.T) {
 	v.wait(line{"kind": "state", "model": "script/gpt-script"})
 	v.done("send", line{"text": "PATCH"})
 	card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
-	if in := card["input"].(map[string]any); fmt.Sprint(in["resources"]) != "[a.txt b.txt]" || !strings.Contains(fmt.Sprint(in["changes"]), "+GAMMA") {
+	if in := card["input"].(map[string]any); fmt.Sprint(in["resources"]) != "[a.txt b.txt]" || !strings.Contains(fmt.Sprint(in["as the agent gave it"]), "*** Add File: b.txt\n+    new") || !strings.Contains(fmt.Sprint(in["changes"]), "+GAMMA") {
 		t.Fatalf("the patch's card: %v", card)
 	}
 	v.allow(card)
 	v.idle()
-	if oc.file("a.txt") != "alpha\nBETA\nGAMMA\n" || oc.file("b.txt") != "new\n" {
+	if oc.file("a.txt") != "alpha\nBETA\nGAMMA\n" || oc.file("b.txt") != "    new\n" {
 		t.Fatalf("patched: %q, %q", oc.file("a.txt"), oc.file("b.txt"))
 	}
 	v.done("set", line{"model": "script/two"})
@@ -674,14 +676,15 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	// What is written is on the card, and what the agent gave for it is not: changed by the plugin, and
 	// by OpenCode itself, which takes one kind of quotes and dashes for another.
 	oc.write(filepath.Join(oc.project, "quotes.txt"), "say “hi” — now\n")
-	for _, c := range []struct{ send, name, file, not string }{{"WRITE w.txt", "Write", "w.txt", "two"}, {"QUOTES quotes.txt", "Edit", "quotes.txt", `"hi" - now`}} {
+	oc.write(filepath.Join(oc.project, "middle.txt"), "    one\n    beta\n    three\n")
+	for _, c := range []struct{ send, name, file, not string }{{"WRITE w.txt", "Write", "w.txt", "two"}, {"QUOTES quotes.txt", "Edit", "quotes.txt", `"hi" - now`}, {"EDIT middle.txt", "Edit", "middle.txt", "old_string"}} {
 		v.done("send", line{"text": c.send})
 		card = v.wait(line{"kind": "approval", "state": "open", "name": c.name})
 		in := card["input"].(map[string]any)
-		var added []string
+		var after []string
 		for _, l := range in["diff"].([]any) {
-			if l := l.(string); strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++") {
-				added = append(added, l[1:]+"\n")
+			if l := l.(string); strings.HasPrefix(l, " ") || strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++") {
+				after = append(after, l[1:]+"\n")
 			}
 		}
 		if in["file_path"] != c.file || strings.Contains(fmt.Sprint(in), c.not) {
@@ -689,8 +692,8 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 		}
 		v.allow(card)
 		v.idle()
-		if oc.file(c.file) != strings.Join(added, "") {
-			t.Fatalf("%s: the card has %q and the file %q", c.send, added, oc.file(c.file))
+		if oc.file(c.file) != strings.Join(after, "") {
+			t.Fatalf("%s: the card has %q and the file %q", c.send, after, oc.file(c.file))
 		}
 	}
 
@@ -706,27 +709,174 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	if oc.file("secret.txt") != "keep\n" {
 		t.Fatal("deleted, though refused")
 	}
+
+	v.done("send", line{"text": "MOVE middle.txt"})
+	card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
+	in = card["input"].(map[string]any)
+	if fmt.Sprint(in["removed by a move"]) != "[middle.txt]" || !strings.Contains(fmt.Sprint(in["as the agent gave it"]), "*** Move to: moved.txt\n@@\n-    three\n+    THREE") {
+		t.Fatalf("a patch that moves a file: %v", card)
+	}
+	v.allow(card)
+	v.idle()
+	if oc.file("middle.txt") != "" || oc.file("moved.txt") != "    one\n    BETA\n    THREE\n" {
+		t.Fatalf("moved: %q, %q", oc.file("middle.txt"), oc.file("moved.txt"))
+	}
 }
 
-// Planted: the home screen on Plan, which may change no file without asking, and a first message from
-// Lem that has one written.
-func TestRealOpenCodeStartsInTheModeChosen(t *testing.T) {
+// What is chosen on the home screen holds for a first message from Lem as for one that is typed there:
+// each is sent once in either way. Planted: Plan, which may change no file without asking; a folder
+// where Build may change none; and a worktree.
+func TestRealOpenCodeFirstMessageIsTheHomeScreens(t *testing.T) {
+	parallel(t)
+	h := newAgentHarness(t, nil)
+	oc := newOpenCode(h)
+	other, tree := filepath.Join(oc.home, "other"), filepath.Join(oc.home, "tree")
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oc.write(filepath.Join(other, "opencode.json"), `{"model":"script/two","agents":{"build":{"permissions":[{"action":"edit","resource":"*","effect":"deny"}]}}}`)
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "t"}, {"worktree", "add", "-q", tree}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = oc.project
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	folder := func(dir string, choose func(terminal string, keys func(string))) func(string, string, func(string), *view) {
+		return func(_, terminal string, keys func(string), v *view) {
+			choose(terminal, keys)
+			v.until("the folder chosen", func(l line) bool {
+				s, ok := l["session"].(map[string]any)
+				return ok && s["cwd"] == dir
+			})
+			v.wait(line{"kind": "ready"})
+		}
+	}
+	for _, c := range []struct {
+		name, cwd, mode, model string
+		written                bool
+		choose                 func(by, terminal string, keys func(string), v *view)
+	}{
+		{"plan", oc.project, "Plan", "script/one", false, func(_, terminal string, keys func(string), _ *view) {
+			keys("\x1b[Z")
+			oc.shows(terminal, "Plan", true)
+		}},
+		{"folder", other, "Build", "script/two", false, folder(other, func(terminal string, keys func(string)) {
+			keys("/cd " + other + "/")
+			oc.shows(terminal, "┃ "+other, true)
+			keys("\x1b")
+			oc.shows(terminal, "┃ "+other, false)
+			keys("\r")
+		})},
+		{"worktree", tree, "Build", "script/one", true, folder(tree, func(terminal string, keys func(string)) {
+			keys("/worktrees")
+			oc.shows(terminal, "Manage workspaces", true)
+			keys("\r")
+			oc.shows(terminal, "~/tree", true)
+			keys("~/tree")
+			oc.shows(terminal, "~/project", false)
+			keys("\r")
+		})},
+		{"new worktree", "", "Build", "script/one", true, func(by, terminal string, keys func(string), _ *view) {
+			keys("/worktrees")
+			oc.shows(terminal, "Manage workspaces", true)
+			keys("\r")
+			oc.shows(terminal, "~/tree", true)
+			keys("\x01")
+			oc.shows(terminal, "Name worktree", true)
+			keys("fresh-" + by)
+			oc.shows(terminal, "fresh-"+by, true)
+			keys("\r")
+			oc.shows(terminal, "Name worktree", false)
+		}},
+	} {
+		for _, by := range []string{"typed", "lem"} {
+			terminal, keys, v := oc.opened(c.name+by, "")
+			c.choose(by, terminal, keys, v)
+			file := strings.ReplaceAll(c.name, " ", "-") + by + ".txt"
+			text := "WRITE " + file
+			if by == "typed" {
+				keys(text)
+				oc.shows(terminal, text, true)
+				keys("\r")
+			} else {
+				v.done("send", line{"text": text})
+			}
+			v.session(false)
+			cwd := v.start["session"].(map[string]any)["cwd"].(string)
+			if c.cwd != "" && cwd != c.cwd || c.cwd == "" && filepath.Base(cwd) != "fresh-"+by {
+				t.Fatalf("%s, %s: in %v", c.name, by, cwd)
+			}
+			asked := false
+			for !v.told("After it:") {
+				l := v.until("a card or the turn's end", func(l line) bool {
+					return l["kind"] == "approval" && l["state"] == "open" || v.told("After it:")
+				})
+				if l["kind"] == "approval" {
+					asked = true
+					answer := line{"approval": l["id"], "allow": c.written}
+					if !c.written {
+						answer["comment"] = "no"
+					}
+					v.done("decide", answer)
+				}
+			}
+			for _, dir := range []string{oc.project, other, tree, cwd} {
+				_, err := os.Stat(filepath.Join(dir, file))
+				if is := err == nil; is != (c.written && dir == cwd) {
+					t.Fatalf("%s, %s: written in %s: %v", c.name, by, dir, is)
+				}
+			}
+			if c.name == "folder" && asked {
+				t.Fatalf("%s: asked for what the folder's own rules deny", by)
+			}
+			if !v.told(`"mode":"`+c.mode+`"`) || !v.told(`"model":"`+c.model+`"`) {
+				t.Fatalf("%s, %s: %v", c.name, by, v.lines)
+			}
+		}
+	}
+}
+
+// Planted: a message at the first moment there is a home screen to send it to, while OpenCode, which has
+// models of its own, is still starting.
+func TestRealOpenCodeFirstMessageHasTheModelChosen(t *testing.T) {
+	parallel(t)
+	h := newAgentHarness(t, nil)
+	oc := newOpenCode(h)
+	for i := range 6 {
+		terminal := h.realTerminalNamed(fmt.Sprint("start", i))
+		oc.start(terminal, "")
+		v := h.view(terminal)
+		v.session(true)
+		v.done("send", line{"text": "SAY early"})
+		v.session(false)
+		if !v.told(`"text":"early"`) {
+			v.until("the answer", func(line) bool { return v.told(`"text":"early"`) })
+		}
+		if !v.told(`"model":"script/one"`) || v.told(`"model":"opencode/`) {
+			t.Fatalf("start %d: %v", i, v.lines)
+		}
+	}
+}
+
+// Planted: a message begun in the terminal.
+func TestRealOpenCodeKeepsWhatIsTyped(t *testing.T) {
 	parallel(t)
 	h := newAgentHarness(t, nil)
 	oc := newOpenCode(h)
 	terminal, keys, v := oc.opened("work", "")
-	keys("\x1b[Z")
-	oc.shows(terminal, "Plan", true)
-	v.done("send", line{"text": "WRITE plan.txt"})
-	v.session(false)
-	if l := v.until("a card or the turn's end", func(l line) bool {
-		return l["kind"] == "approval" || l["kind"] == "state" && l["status"] == "idle"
-	}); l["kind"] == "approval" {
-		v.done("decide", line{"approval": l["id"], "allow": false})
-		v.idle()
+	keys("SAY my own")
+	oc.shows(terminal, "SAY my own", true)
+	if code := v.do("send", line{"text": "SAY from lem"}); code != "invalid" {
+		t.Fatalf("over a message begun in the terminal: %q", code)
 	}
-	if oc.file("plan.txt") != "" || !v.told(`"mode":"Plan"`) || v.told(`"mode":"Build"`) {
-		t.Fatalf("written in Plan: %q, %v", oc.file("plan.txt"), v.lines)
+	keys(" words\r")
+	v.session(false)
+	if !v.told(`"text":"my own words"`) {
+		v.until("the answer", func(line) bool { return v.told(`"text":"my own words"`) })
+	}
+	if v.told("from lem") {
+		t.Fatalf("sent as well: %v", v.lines)
 	}
 }
 

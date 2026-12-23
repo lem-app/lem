@@ -63,10 +63,8 @@ async function until(what, ok) {
   assert.fail(`never came: ${what}`)
 }
 
-// screen is OpenCode's home screen: the field for a message, and under it a row that begins with the agent.
-const node = (more, ...children) => ({ getChildren: () => children, ...more })
-const field = () => node({ extmarks: {}, plainText: 'a draft' })
-const screen = (agent, ...more) => node({}, node({}, node({ plainText: 'logo' })), node({}, field(), node({}, node({}, ...agent === null ? [] : [node({ plainText: agent }), node({ plainText: '·' })]))), ...more)
+// field is where OpenCode's prompt is typed.
+const field = () => ({ plainText: '', isDestroyed: false, setText(text) { this.plainText = text } })
 
 // opencode is a terminal of OpenCode's that shows a session, and the one server's events.
 async function opencode(t, o = {}) {
@@ -77,7 +75,7 @@ async function opencode(t, o = {}) {
     b: { id: 'b', title: 'Another', location: { directory: '/w' } },
     bkid: { id: 'bkid', parentID: 'b', location: { directory: '/w' } },
   }))
-  const c = { h, sessions, calls: [], rows: {}, server: {}, forms: {}, permissions: {}, waits: {}, status: {}, listeners: new Set(), route: o.route ?? { type: 'session', sessionID: 'a' }, synced: [] }
+  const c = { h, sessions, calls: [], rows: {}, server: {}, forms: {}, permissions: {}, waits: {}, status: {}, listeners: new Set(), route: o.route ?? { type: 'session', sessionID: 'a' }, synced: [], field: field(), mode: 'base', taken: [] }
   const did = (name, r = {}) => async a => {
     c.calls.push([name, a])
     if (c.fails?.[name]) throw c.fails[name]
@@ -98,23 +96,35 @@ async function opencode(t, o = {}) {
       },
       location: {
         default: () => ({ directory: '/w' }), command: { list: () => [{ name: 'review', description: 'looks' }], sync: none }, skill: { list: () => [{ id: 'sk', description: 'a skill' }], sync: none },
-        agent: { list: () => [{ id: 'build', mode: 'primary' }, { id: 'plan', mode: 'primary' }, { id: 'my-own', mode: 'all' }, { id: 'explore', mode: 'subagent' }], sync: none },
-        model: { list: () => [{ providerID: 'p', id: 'm', name: 'M', limit: { context: 1000 } }, { providerID: 'q', id: 'x', name: 'X' }], sync: none }, provider: { list: () => [{ id: 'p' }], sync: none },
+        agent: { sync: none, invalidate() {} }, config: { sync: none, invalidate() {} },
+        model: { list: () => [{ providerID: 'p', id: 'm', name: 'M', limit: { context: 1000 } }, { providerID: 'q', id: 'x', name: 'X' }], sync: none, invalidate() {} }, provider: { list: () => [{ id: 'p' }], sync: none, invalidate() {} },
       },
     },
     client: {
+      plugin: { list: async () => ({ data: [{ id: 'builtin' }] }) },
       message: { list: async ({ sessionID }) => ({ data: [...(c.server[sessionID] ?? c.rows[sessionID] ?? [])].reverse(), cursor: {} }) },
       permission: { reply: did('permission') },
       session: {
-        create: did('create', { id: 'made' }), remove: did('remove'), prompt: did('prompt', { id: 'in' }), interrupt: did('interrupt', { interrupted: true }), command: did('command'),
-        switchModel: did('model'), environment: did('environment'), message: { get: did('message', { content: [] }) }, form: { reply: did('form') }, inbox: { update: did('inbox') },
+        prompt: did('prompt', { id: 'in' }), interrupt: did('interrupt', { interrupted: true }), command: did('command'),
+        switchModel: did('model'), message: { get: did('message', { content: [] }) }, form: { reply: did('form') }, inbox: { update: did('inbox') },
       },
     },
-    ui: { router: { current: () => c.route, navigate: r => { c.route = r } }, model: { current: () => ({ providerID: 'p', modelID: 'm' }) } },
+    ui: { router: { current: () => c.route, }, model: { current: () => ({ providerID: 'p', modelID: 'm' }) }, slot: claim => { claim.render(c.shell = { mode: 'normal' }) } },
+    keymap: { mode: { current: () => c.mode }, dispatch: id => c.pressed(id) },
   }
   c.context = context
-  c.agent = 'Build'
-  context.renderer = { get root() { return screen(c.agent) } }
+  context.renderer = { get currentFocusedEditor() { return c.field } }
+  // What OpenCode does with a message that is sent: takes it, and goes to a session made for it.
+  c.pressed = id => {
+    assert.equal(id, 'prompt.submit')
+    c.taken.push(c.field.plainText)
+    c.field.setText('')
+  }
+  c.goes = (rows = [{ id: 'u', type: 'user', text: 'hello', time: { created: 1 } }]) => {
+    c.sessions.set('made', { id: 'made', location: { directory: '/w' }, time: { created: Date.now() } })
+    c.rows.made = rows
+    c.route = { type: 'session', sessionID: 'made' }
+  }
   o.change?.(context)
   const was = process.env.HOME
   process.env.HOME = h.home
@@ -251,8 +261,14 @@ test('the card of a change is what OpenCode says will be written', () => {
   assert.deepEqual(card('write', { path: '/w/f', content: 'given' }, ['f'], [file('f', patch)]), { name: 'Write', input: { file_path: '/w/f', diff } })
   assert.deepEqual(card('edit', { path: 'f', oldString: 'a', newString: 'given', replaceAll: true }, ['f'], [file('f', patch)]), { name: 'Edit', input: { file_path: 'f', replaceAll: true, diff } })
   assert.deepEqual(card('patch', { patchText: 'given', resources: ['f'] }, ['secret', 'f'], [file('secret', '-a', 'deleted'), file('f', patch)]), {
-    name: 'Patch', input: { resources: ['secret', 'f'], changes: [{ file: 'secret', status: 'deleted', diff: ['-a'] }, { file: 'f', status: 'modified', diff }] },
+    name: 'Patch', input: {
+      resources: ['secret', 'f'], changes: [{ file: 'secret', status: 'deleted', diff: ['-a'] }, { file: 'f', status: 'modified', diff }],
+      'as the agent gave it': { patchText: 'given', resources: ['f'] },
+    },
   })
+  const moved = card('patch', { patchText: 'given' }, ['old', 'new'], [file('new', patch)])
+  assert.deepEqual([moved.name, moved.input['removed by a move'], moved.input['as the agent gave it']], ['Patch', ['old'], { patchText: 'given' }])
+  assert.equal(card('patch', { patchText: 'given' }, ['f', 'g'], [file('f', patch), { file: 'g', status: 'modified' }]).name, 'edit')
   const input = { path: 'f', content: 'given' }
   for (const [given, resources, files] of [
     [input, ['f'], undefined], [input, ['f'], []], [input, ['f'], [{ file: 'f' }]], [input, ['f'], [file('g', patch)]], [input, ['f', 'g'], [file('f', patch)]], [input, ['f'], [file('f', patch), file('g', patch)]],
@@ -438,26 +454,23 @@ test('a form that only the terminal can show has it say so', async t => {
   assert.deepEqual(c.events('question'), [])
 })
 
-test('the home screen has a session of its own until a first message makes one', async t => {
+test('the home screen has a session of its own, and sends a first message itself', async t => {
   const c = await opencode(t, { route: { type: 'home' } })
   const { session, can } = c.h.said.find(m => m.t === 'begin')
   assert.deepEqual([session.id, can], ['home', ['send']])
   for (const no of [{ do: 'queue', text: 'x' }, { do: 'send', text: 'x', files: ['/f'] }, { do: 'set', model: 'p/m' }]) assert.equal(await c.do(no), 'unsupported')
-  assert.deepEqual(c.calls, [])
-  c.sessions.set('made', { id: 'made', location: { directory: '/w' } })
+  const pressed = c.pressed
+  c.pressed = id => {
+    pressed(id)
+    c.goes()
+    // The clock goes on before the plugin has the word back.
+    for (const made = Date.now(); Date.now() <= made;);
+  }
   assert.equal(await c.do({ do: 'send', text: 'hello' }), undefined)
-  assert.deepEqual(c.calls.map(([n]) => n), ['create', 'environment', 'prompt'])
-  assert.deepEqual([c.calls[2][1].sessionID, c.calls[2][1].text], ['made', 'hello'])
-  assert.deepEqual(c.calls[1][1], { sessionID: 'made', variables: { ...process.env } })
-  assert.deepEqual(c.route, { type: 'session', sessionID: 'made' })
   await c.live(2)
-  assert.equal(c.h.said.findLast(m => m.t === 'begin').session.id, 'made')
-
-  // One that OpenCode refuses leaves the terminal where it is.
-  const d = await opencode(t, { route: { type: 'home' } })
-  d.fails = { prompt: Object.assign(new Error('no'), { _tag: 'SessionBusyError' }) }
-  assert.equal(await d.do({ do: 'send', text: 'hello' }), 'failed')
-  assert.deepEqual(d.route, { type: 'home' })
+  const begun = c.h.said.findLast(m => m.t === 'begin')
+  assert.deepEqual([begun.session.id, c.events('message').map(m => [m.text, m.source])], ['made', [['hello', 'lem']]])
+  assert.deepEqual([c.taken, c.calls], [['hello'], []])
 })
 
 test('a queued message has its outcome when its turn comes, and a stop sends the first on', async t => {
@@ -577,40 +590,132 @@ test('while a session is read in nothing of it is told, and then all of it', asy
   assert.equal(await c.do({ do: 'decide', approval: 'p1', allow: true }), undefined)
 })
 
-// Planted: the terminal goes to another session before the message comes, and while one is made for it.
-test('a first message whose home screen is gone is not sent', async t => {
+// Planted: what the person has typed, and a screen where Enter sends no message.
+test('a first message is sent only from an empty field of the home screen', async t => {
   const c = await opencode(t, { route: { type: 'home' } })
+  c.field.setText('my own')
+  assert.equal(await c.do({ do: 'send', text: 'hello' }), 'invalid')
+  assert.equal(c.field.plainText, 'my own')
+  c.field.setText('')
+  const { field, context } = c
+  const model = context.ui.model.current
+  for (const [what, set, back] of [
+    ['a dialog', () => { c.mode = 'modal' }, () => { c.mode = 'base' }],
+    ['a shell command', () => { c.shell.mode = 'shell' }, () => { c.shell.mode = 'normal' }],
+    ['the field of a session', () => { c.shell.sessionID = 'b' }, () => { delete c.shell.sessionID }],
+    ['no field', () => { c.field = null }, () => { c.field = field }],
+    ['no model', () => { context.ui.model.current = () => undefined }, () => { context.ui.model.current = model }],
+    ['no folder yet', () => { context.location = undefined }, () => { context.location = { directory: '/w' } }],
+  ]) {
+    set()
+    assert.equal(await c.do({ do: 'send', text: 'hello' }), 'unsupported', what)
+    back()
+  }
+  for (const text of ['/new', ' /exit', 'exit', 'quit ', ':q']) assert.equal(await c.do({ do: 'send', text }), 'unsupported', text)
+  assert.deepEqual(c.taken, [])
+
   // Between two looks at the route the plugin still takes it for the home screen.
   let looks = 0
-  c.context.ui.router.current = () => (++looks && { type: 'home' })
+  context.ui.router.current = () => (++looks && { type: 'home' })
   const seen = looks
   await until('a look', () => looks > seen)
-  c.context.ui.router.current = () => ({ type: 'session', sessionID: 'b' })
-  assert.equal(await c.do({ do: 'send', text: 'hello' }), 'gone')
-  assert.deepEqual(c.calls, [])
+  context.ui.router.current = () => ({ type: 'session', sessionID: 'b' })
+  assert.notEqual(await c.do({ do: 'send', text: 'hello' }), undefined)
+  assert.deepEqual(c.taken, [])
+})
 
-  const d = await opencode(t, { route: { type: 'home' } })
-  const environment = d.context.client.session.environment
-  d.context.client.session.environment = async a => {
-    d.route = { type: 'session', sessionID: 'b' }
-    return environment(a)
+// Planted: a field that changes the text, an Enter that does nothing, a session that is not made, and
+// a person who goes to an older one.
+test('a first message that OpenCode does not take is not left in its field', async t => {
+  const c = await opencode(t, { route: { type: 'home' } })
+  const setText = c.field.setText
+  c.field.setText = function (text) { setText.call(this, text && text + '!') }
+  assert.equal(await c.do({ do: 'send', text: 'hello' }), 'unsupported')
+  assert.deepEqual([c.taken, c.field.plainText], [[], ''])
+  c.field.setText = setText
+  const pressed = c.pressed
+  c.pressed = () => {}
+  assert.equal(await c.do({ do: 'send', text: 'hello' }), 'unsupported')
+  assert.equal(c.field.plainText, '')
+
+  c.pressed = id => {
+    pressed(id)
+    c.goes()
+    c.context.client.message.list = async () => { throw new Error('not made') }
+    setTimeout(() => {
+      c.route = { type: 'home' }
+      c.field = field()
+      c.field.setText('hello')
+    }, 500)
   }
-  assert.equal(await d.do({ do: 'send', text: 'hello' }), 'gone')
-  assert.deepEqual(d.calls.map(([n]) => n), ['create', 'environment', 'remove'])
-  assert.deepEqual(d.calls[2][1], { sessionID: 'made' })
-  assert.deepEqual(d.route, { type: 'session', sessionID: 'b' })
+  assert.equal(await c.do({ do: 'send', text: 'hello' }), 'failed')
+  assert.equal(c.field.plainText, '')
+
+  c.sessions.get('b').time = { created: 1 }
+  c.pressed = id => (pressed(id), c.route = { type: 'session', sessionID: 'b' })
+  assert.equal(await c.do({ do: 'send', text: 'hello' }), 'unknown')
+})
+
+// Planted: a second message while the first is on its way.
+test('a first message is sent once its session has it, and one at a time', async t => {
+  const c = await opencode(t, { route: { type: 'home' } })
+  c.h.say({ t: 'do', conv: c.conv(), do: { id: 'one', do: 'send', text: 'hello' } })
+  assert.equal(await c.do({ do: 'send', text: 'again' }), 'busy')
+  c.goes([])
+  await sleep(500)
+  assert.deepEqual([c.taken, c.h.said.filter(m => m.re === 'one'), c.h.said.filter(m => m.t === 'begin').length], [['hello'], [], 1])
+  c.goes()
+  assert.equal((await until('its outcome', () => c.h.said.find(m => m.re === 'one'))).code, undefined)
+})
+
+// Planted: a server that has no plugins yet, lists as they were before it had, and a folder chosen
+// afterwards, which is as new to it.
+test('the home screen is told once OpenCode knows what it chooses from, and in the folder chosen', async t => {
+  let plugins = []
+  const asked = []
+  const c = await opencode(t, { route: { type: 'home' }, silent: true, change: ({ data: { location }, client }) => {
+    client.plugin.list = async ({ location }) => (asked.push(location.directory), { data: plugins })
+    for (const kind of ['agent', 'model', 'provider', 'config']) {
+      location[kind].invalidate = () => asked.push(kind)
+      location[kind].sync = async () => void asked.push(`${kind} anew`)
+    }
+  } })
+  const looks = n => {
+    const from = asked.length
+    return until('it asks', () => asked.length >= from + n)
+  }
+  await looks(2)
+  assert.deepEqual([c.h.said, new Set(asked)], [[], new Set(['/w'])])
+  plugins = [{ id: 'builtin' }]
+  await c.live()
+  assert.deepEqual(asked.slice(-8).sort(), ['agent', 'agent anew', 'config', 'config anew', 'model', 'model anew', 'provider', 'provider anew'])
+
+  plugins = []
+  c.context.location = { directory: '/other' }
+  await looks(2)
+  assert.equal(await c.do({ do: 'send', text: 'hello' }), 'unsupported')
+  plugins = [{ id: 'builtin' }]
+  await c.live(2)
+  assert.equal(c.h.said.findLast(m => m.t === 'begin').session.cwd, '/other')
+  assert.deepEqual(c.taken, [])
+
+  // Another server is as new.
+  plugins = []
+  c.happens('server.connected', {})
+  await looks(2)
+  assert.equal(await c.do({ do: 'send', text: 'hello' }), 'unsupported')
 })
 
 // Planted: OpenCode's event stream opens while the session for a first message is being made. The
 // engine drops the outcome of what was asked before a new start.
 test('the home screen is not told again as OpenCode connects', async t => {
   const c = await opencode(t, { route: { type: 'home' } })
-  const create = c.context.client.session.create
-  c.context.client.session.create = async a => {
+  const pressed = c.pressed
+  c.pressed = id => {
+    pressed(id)
     c.happens('server.connected', {})
-    return create(a)
+    c.goes()
   }
-  c.sessions.set('made', { id: 'made', location: { directory: '/w' } })
   assert.equal(await c.do({ do: 'send', text: 'hello' }), undefined)
   const outcome = c.h.said.findIndex(m => m.t === 'outcome')
   assert.equal(c.h.said.slice(0, outcome).filter(m => m.t === 'begin').length, 1)
@@ -631,49 +736,6 @@ test('a card is of the call that asks, and of one that is known', async t => {
   for (const less of [await card('p2', 'm-b', 'c1', 'their_tool'), await card('p3', 'm-c', 'c1')]) {
     assert.deepEqual([less.choices, less.input.resources], [['deny'], ['rm x']])
   }
-})
-
-// Planted: a home screen on another agent than the first, and ones that do not say which.
-test('a first message has the agent chosen on the home screen, or is not sent', async t => {
-  const c = await opencode(t, { route: { type: 'home' } })
-  c.agent = 'My-Own'
-  c.sessions.set('made', { id: 'made', location: { directory: '/w' } })
-  assert.equal(await c.do({ do: 'send', text: 'hello' }), undefined)
-  assert.equal(c.calls[0][1].agent, 'my-own')
-
-  const d = await opencode(t, { route: { type: 'home' } })
-  for (const agent of [null, 'Shell', 'Explore', 'build', '']) {
-    d.agent = agent
-    assert.equal(await d.do({ do: 'send', text: 'hello' }), 'unsupported', `${agent}`)
-  }
-  d.agent = 'Build'
-  for (const root of [undefined, node({}), screen('Build', node({}, field(), node({ plainText: 'Plan' })))]) {
-    Object.defineProperty(d.context.renderer, 'root', { value: root, configurable: true })
-    assert.equal(await d.do({ do: 'send', text: 'hello' }), 'unsupported')
-  }
-  assert.deepEqual(d.calls, [])
-
-  // Changed while the session is made.
-  const e = await opencode(t, { route: { type: 'home' } })
-  const environment = e.context.client.session.environment
-  e.context.client.session.environment = async a => {
-    e.agent = 'Plan'
-    return environment(a)
-  }
-  assert.equal(await e.do({ do: 'send', text: 'hello' }), 'gone')
-  assert.deepEqual(e.calls.map(([n]) => n), ['create', 'environment', 'remove'])
-})
-
-test('the terminal goes to the session made only from the home screen', async t => {
-  const c = await opencode(t, { route: { type: 'home' } })
-  const prompt = c.context.client.session.prompt
-  c.context.client.session.prompt = async a => {
-    c.route = { type: 'session', sessionID: 'b' }
-    return prompt(a)
-  }
-  assert.equal(await c.do({ do: 'send', text: 'hello' }), undefined)
-  await c.live(2)
-  assert.deepEqual(c.route, { type: 'session', sessionID: 'b' })
 })
 
 test('a session that could not be read is looked for again', async t => {

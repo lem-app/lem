@@ -22,11 +22,11 @@ const NEEDS = [
   'data.session.message.list', 'data.session.message.sync', 'data.session.pending.list', 'data.session.pending.sync',
   'data.session.permission.list', 'data.session.permission.sync', 'data.session.form.list', 'data.session.form.sync',
   'data.location.default', 'data.location.command.list', 'data.location.command.sync', 'data.location.skill.list', 'data.location.skill.sync',
-  'data.location.agent.list', 'data.location.model.list', 'data.location.model.sync', 'data.location.provider.list', 'data.location.provider.sync',
-  'client.message.list', 'client.permission.reply', 'client.session.create', 'client.session.remove', 'client.session.prompt', 'client.session.interrupt',
-  'client.session.command', 'client.session.switchModel', 'client.session.environment', 'client.session.message.get',
+  'data.location.model.list', 'data.location.provider.list', ...['agent', 'model', 'provider', 'config'].flatMap(kind => [`data.location.${kind}.sync`, `data.location.${kind}.invalidate`]),
+  'client.plugin.list', 'client.message.list', 'client.permission.reply', 'client.session.prompt', 'client.session.interrupt',
+  'client.session.command', 'client.session.switchModel', 'client.session.message.get',
   'client.session.form.reply', 'client.session.inbox.update',
-  'ui.router.current', 'ui.router.navigate', 'ui.model.current',
+  'ui.router.current', 'ui.model.current', 'ui.slot', 'keymap.dispatch', 'keymap.mode.current',
 ]
 
 const HOME = 'home'
@@ -49,6 +49,8 @@ const MAX_QUESTIONS = 16
 const MAX_OPTIONS = 32
 const MAX_QUEUED = 32
 const SOON = 500
+// A first message may have a worktree made for it before its session is there.
+const MAX_FIRST = 120000
 // The outcome comes when the message's turn does.
 const LATER = Symbol('later')
 
@@ -104,34 +106,19 @@ function changed({ resources, metadata }, { name, input }, directory) {
   const files = metadata && metadata.files
   if (!Array.isArray(files) || !files.length || !files.every(f => typeof f.file === 'string' && typeof f.patch === 'string')) return null
   const lines = f => f.patch.split('\n')
-  if (name === 'patch') return { name: 'Patch', input: { resources, changes: files.map(f => ({ file: f.file, status: f.status, diff: lines(f) })) } }
+  if (name === 'patch') {
+    // OpenCode's diff of a patch is without the indent that all its lines have, and has a moved file
+    // under its new name alone.
+    const moved = resources.filter(r => !files.some(f => f.file === r))
+    return {
+      name: 'Patch',
+      input: { resources, changes: files.map(f => ({ file: f.file, status: f.status, diff: lines(f) })), ...(moved.length && { 'removed by a move': moved }), 'as the agent gave it': input },
+    }
+  }
   const { name: to, input: { content, old_string, new_string, ...rest } } = translate(name, input)
   const one = files.length === 1 && resources.length === 1 && files[0].file === resources[0] && sameFile(resources[0], input, directory)
   if (!one || to !== TOOLS[name][0] || Object.hasOwn(rest, 'diff')) return null
   return { name: to, input: { ...rest, diff: lines(files[0]) } }
-}
-
-// labelOf is an agent's name as OpenCode writes it on the screen.
-const labelOf = id => id.replace(/\b\w/g, c => c.toUpperCase())
-
-// agentShown is the agent that a new session would have, undefined where that is not certain. OpenCode
-// tells a plugin the model chosen on its home screen and not the agent, so it is read where the person
-// reads it: the first words of the row under the one field for a message.
-export function agentShown(root, agents) {
-  const labels = []
-  const words = node => {
-    while (node && typeof node.plainText !== 'string') node = node.getChildren()[0]
-    return node && node.plainText
-  }
-  const walk = nodes => {
-    for (const [i, node] of nodes.entries()) {
-      if (node.extmarks && nodes[i + 1]) labels.push(words(nodes[i + 1]))
-      walk(node.getChildren())
-    }
-  }
-  walk(root.getChildren())
-  const shown = labels.length === 1 ? agents.filter(a => a.mode !== 'subagent' && labelOf(a.id) === labels[0]) : []
-  return shown.length === 1 ? shown[0].id : undefined
 }
 
 // questions is a form as a question card has it, null for one that only the terminal can show.
@@ -208,7 +195,15 @@ function adapter(context) {
   let at = null
   // One telling from the start: what is still under way for an older one is let go.
   let run = 0
-  let creating = false
+  // The first message given to the home screen, until its session is there.
+  let typed = null
+  // That message once it is in the session, which OpenCode does not mark as Lem's.
+  let firstSent = null
+  // What OpenCode tells of its field for a message.
+  let prompt = null
+  // The folder of which it is known what its home screen chooses from.
+  let known = null
+  let learning = false
 
   // Of what was told since then.
   let open = new Map() // texts still being written, by their item
@@ -261,8 +256,11 @@ function adapter(context) {
   // heard passes on what happens in the conversation shown, and nothing else. An event of a session
   // not known yet waits until that is asked for, once, and then counts as any other.
   function heard(e) {
-    // The home screen has nothing that a lost connection could have changed.
-    if (e.type === 'server.connected') return root === HOME && link.live() ? tell() : begin()
+    if (e.type === 'server.connected') {
+      known = null
+      // The home screen has nothing that a lost connection could have changed.
+      return root === HOME && link.live() ? tell() : begin()
+    }
     if (/^(command|skill|model|provider)\.updated$/.test(e.type)) return later()
     const id = sessionOf(e)
     if (id === undefined || !link.live() || root === null || root === HOME) return
@@ -297,7 +295,12 @@ function adapter(context) {
   // look follows the terminal to another session. A page of another plugin's keeps the last one.
   async function look() {
     const route = ui.router.current()
+    if (typed) return firstEnds(route)
     const shown = route.type === 'session' ? route.sessionID : route.type === 'home' || root === null ? HOME : null
+    if (root === HOME && shown === HOME && context.location && link.linked()) {
+      if (!settled()) return learn()
+      if (at === null || at.directory !== context.location.directory) return begin()
+    }
     if (shown === null || shown === look.at) return
     look.at = shown
     if (shown !== HOME && root !== null && rootOf(shown) === root) return
@@ -347,13 +350,37 @@ function adapter(context) {
 
   const session = (id, cwd) => ({ agent: 'opencode', version: String(context.app.version).slice(0, 80), id: itemID(id), cwd })
 
+  const settled = () => context.location !== undefined && context.location.directory === known
+
+  // learn has OpenCode's terminal know what its home screen chooses from. In a folder that is new to it
+  // the server has no plugins at first, not even its own, and the providers and agents are theirs: until
+  // then the terminal falls back to a model that nobody chose.
+  async function learn() {
+    if (learning) return
+    learning = true
+    try {
+      const where = context.location
+      const { data: plugins } = await context.client.plugin.list({ location: { directory: where.directory } })
+      if (!plugins.length) return
+      await Promise.all(['agent', 'model', 'provider', 'config'].map(kind => {
+        data.location[kind].invalidate(where)
+        return data.location[kind].sync(where)
+      }))
+      known = where.directory
+    } finally {
+      learning = false
+    }
+  }
+
   async function begin() {
     if (!link.linked() || root === null) return
     leave()
     const now = run
     const id = root
     if (id === HOME) {
-      at = context.location ?? data.location.default()
+      at = null
+      if (!settled()) return
+      at = context.location
       status = { busy: false, model: chosen() }
       link.tell({ session: session(HOME, at.directory), conv, can: ['send'], cut: false, history: [], state: stateNow() })
       return
@@ -501,7 +528,7 @@ function adapter(context) {
     const names = (files ?? []).map(f => f.name).filter(n => n && !text.includes(n)).map(n => `[${n}]`)
     return message({
       id, role: 'user', text: [text, ...names].filter(Boolean).join('\n'), done: true, at, agent,
-      source: agent !== undefined ? 'other' : lemAction(metadata) ? 'lem' : 'terminal',
+      source: agent !== undefined ? 'other' : id === firstSent || lemAction(metadata) ? 'lem' : 'terminal',
     })
   }
 
@@ -877,13 +904,12 @@ function adapter(context) {
     let code = 'gone'
     if (of === conv) {
       try {
-        code = root === HOME ? await first(a) : await doing(a, root)
+        code = root === HOME ? first(a) : await doing(a, root)
       } catch (e) {
         code = refusal(e)
       }
     }
     if (code !== LATER) link.outcome(a.id, code)
-    if (code === undefined && a.do === 'send' && a.made) show(a.made)
   }
 
   // OpenCode's own refusals have a name of their own; anything else is a request that may have
@@ -980,47 +1006,61 @@ function adapter(context) {
     }
   }
 
-  const atHome = () => root === HOME && ui.router.current().type === 'home'
-
-  const homeAgent = () => {
-    try {
-      return agentShown(context.renderer.root, data.location.agent.list(at) ?? [])
-    } catch {
-      return undefined
-    }
-  }
-
-  // first makes the session that the home screen has not, for its first message, as the terminal does
-  // for one typed there: with the agent the person chose, whose limits it has, or not at all.
-  async function first(a) {
+  // first has OpenCode's own home screen send the first message, as if it were typed there: with the
+  // agent, the model and the folder chosen there, which are the terminal's to know. What OpenCode takes
+  // for something else than a message is not sent.
+  function first(a) {
     if (a.do !== 'send' || (a.files && a.files.length)) return 'unsupported'
-    if (creating) return 'busy'
-    if (!atHome()) return 'gone'
-    const agent = homeAgent()
-    if (agent === undefined) return 'unsupported'
-    creating = true
-    try {
-      const { session } = context.client
-      const m = ui.model.current()
-      const made = await session.create({ location: { directory: at.directory }, agent, model: m && { id: m.modelID, providerID: m.providerID, variant: m.variant } })
-      if (!remote) await session.environment({ sessionID: made.id, variables: { ...process.env } })
-      if (!atHome() || homeAgent() !== agent) {
-        await session.remove({ sessionID: made.id }).catch(() => {})
-        return 'gone'
-      }
-      await session.prompt({ sessionID: made.id, text: a.text, metadata: { lem: a.id }, delivery: 'steer' })
-      a.made = made.id
-    } finally {
-      creating = false
+    if (typed) return 'busy'
+    const text = a.text.trim()
+    if (text.startsWith('/') || ['exit', 'quit', ':q'].includes(text)) return 'unsupported'
+    const field = context.renderer.currentFocusedEditor
+    const ready = field && settled() && ui.model.current() && ui.router.current().type === 'home' && context.keymap.mode.current() === 'base'
+      && prompt && prompt.sessionID === undefined && prompt.mode === 'normal'
+    if (!ready) return 'unsupported'
+    if (field.plainText !== '') return 'invalid'
+    const now = Date.now()
+    // One step, in which nothing can be typed: OpenCode empties the field as it takes the message.
+    field.setText(a.text)
+    if (field.plainText === a.text) context.keymap.dispatch('prompt.submit')
+    if (field.plainText !== '') {
+      field.setText('')
+      return 'unsupported'
     }
+    typed = { action: a.id, text: a.text, at: now }
+    return LATER
   }
 
-  function show(id) {
-    if (atHome()) ui.router.navigate({ type: 'session', sessionID: id })
-    return look()
+  // firstEnds says how the first message ended: its session has it, or OpenCode put it back into the
+  // field. The session is followed only then, as a conversation told anew has no outcomes owed.
+  async function firstEnds(route) {
+    const sent = typed
+    const ends = code => {
+      if (typed !== sent) return
+      typed = null
+      link.outcome(sent.action, code)
+    }
+    if (route.type === 'home') {
+      const field = context.renderer.currentFocusedEditor
+      if (field && field.plainText === sent.text) {
+        field.setText('')
+        return ends('failed')
+      }
+    } else if (route.type === 'session') {
+      const made = data.session.get(route.sessionID)
+      if (made && made.time.created < sent.at) return ends('unknown')
+      const page = await context.client.message.list({ sessionID: route.sessionID, limit: PAGE, order: 'desc' }).catch(() => null)
+      const came = page && page.data.findLast(m => m.type === 'user')
+      if (came) {
+        firstSent = came.id
+        return ends()
+      }
+    }
+    if (Date.now() - sent.at > MAX_FIRST) ends('unknown')
   }
 
   const stop = data.listen(({ details }) => quiet(() => heard(details)))
+  ui.slot({ append: 'prompt.footer.status', render: input => { prompt = input; return null } })
   const looking = setInterval(() => quiet(look), LOOK)
   looking.unref()
   quiet(look)
