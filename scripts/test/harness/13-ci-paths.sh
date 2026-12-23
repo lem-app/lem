@@ -116,6 +116,23 @@ check "ci-paths: a rename out of internal/ (into an inert path) still runs Go an
 gitr mv docs/notes.md attic.txt
 gitr commit -q -m 'rename to an unknown path'
 check "ci-paths: a rename to an unknown path runs everything" bash -c '[ "$1" = "$2" ]' _ "$(rename_plan)" "$EVERYTHING"
+# A name git would put in quotes is read as it is.
+mkdir -p "$CP_GIT/web/dashboard/src/components" && echo x >"$CP_GIT/web/dashboard/src/components/Caf"$'\303\251\\".tsx'
+gitr add -A && gitr commit -q -m 'a name with more than ASCII, a quote and a backslash'
+check "ci-paths: a name git quotes gets the plan of its folder" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(rename_plan)" "$(plan web/dashboard/src/components/Cafe.tsx)"
+gitr update-ref refs/remotes/origin/main HEAD~1
+own_plan() { (cd "$CP_GIT" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh) | sed -n 's/=true$//p' | sort | tr '\n' ' '; }
+check "ci-paths: ... in a checkout too" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(own_plan)" "$(plan web/dashboard/src/components/Cafe.tsx)"
+gitr reset -q --soft HEAD~1 && gitr rm -q -r --cached web
+check "ci-paths: ... and not yet added" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(own_plan)" "$(plan web/dashboard/src/components/Cafe.tsx)"
+odd_plan() { # name: the plan of a commit that adds it
+  gitr reset -q --hard && gitr clean -qfd && mkdir -p "$(dirname "$CP_GIT/$1")" && echo x >"$CP_GIT/$1" && gitr add -A && gitr commit -q -m odd
+  (cd "$CP_GIT" && PATH=/usr/bin:/bin LC_ALL=C.UTF-8 bash /work/repo/scripts/ci-paths.sh HEAD^ HEAD) | sed -n 's/=true$//p' | sort | tr '\n' ' '
+}
+check "ci-paths: a line break in a name does not make a check's own test of what is none" test "$(odd_plan $'scripts/check-a.sh\nREADME.md')" = "$EVERYTHING"
+gitr update-ref refs/remotes/origin/main HEAD && echo x >"$CP_GIT/scripts/check-b.sh"$'\nREADME.md'
+check "ci-paths: ... nor of a file not yet added" test "$(own_plan)" = "$EVERYTHING"
+check "ci-paths: a name that is not UTF-8 gets the plan of its folder" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(odd_plan $'web/tests-runtime/lib/\377.go')" "$(plan web/tests-runtime/lib/a.go)"
 # A broken diff (an unknown base) fails the plan: no plan_ok.
 check "ci-paths: an unknown base fails, with no plan" bash -c '! (cd "$1" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh no-such-base HEAD 2>/dev/null | grep -q plan_ok)' _ "$CP_GIT"
 

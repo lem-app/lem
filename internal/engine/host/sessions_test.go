@@ -6,9 +6,7 @@ package host
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,10 +119,7 @@ func titled(t *testing.T, claude, dir, title string) (file string) {
 // control plane sent which agents there are.
 func TestSessionsStreamEndToEnd(t *testing.T) {
 	parallel(t)
-	var own, std syncBuffer
-	// The resource side logs by the program's own logger. Only added to: other tests' lines too.
-	log.SetOutput(io.MultiWriter(os.Stderr, &std))
-	defer log.SetOutput(os.Stderr)
+	var own syncBuffer
 	claude := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(claude, ".config/opencode"), 0o700); err != nil {
 		t.Fatal(err)
@@ -188,8 +183,10 @@ func TestSessionsStreamEndToEnd(t *testing.T) {
 	if l := own.String(); !strings.Contains(l, "resource "+a) || strings.Contains(l, "SECRET") {
 		t.Fatalf("the log: %s", l)
 	}
-	if l := std.String(); !strings.Contains(l, "agent: linked in terminal "+a) || strings.Contains(l, "SECRET-title") || strings.Contains(l, "/SECRET-") {
-		t.Fatalf("the resource side's log: %s", l)
+	if l := programLog.String(); !strings.Contains(l, "agent: linked in terminal "+a) {
+		t.Fatal("the resource side did not log it")
+	} else if strings.Contains(l, "SECRET-title") || strings.Contains(l, "/SECRET-") {
+		t.Fatal("the resource side logged what it was told")
 	}
 	files := 0
 	if err := filepath.WalkDir(h.dir.Path(), func(p string, d fs.DirEntry, err error) error {
