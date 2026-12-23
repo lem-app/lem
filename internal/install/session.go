@@ -43,7 +43,7 @@ type Installer struct {
 	HTTP     *http.Client
 	Download string
 
-	// The coding agents an install adds Lem's plugin to, where they are.
+	// The coding agents an install or an update adds Lem's plugin to, where they are.
 	Agents agentsetup.Agents
 
 	// Whether this machine's state has Lock on, or a lock that cannot be read. Nil: it has none.

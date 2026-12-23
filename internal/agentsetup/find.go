@@ -58,8 +58,8 @@ func isProgram(p string) bool {
 
 // find looks, and runs nothing. With several, it is old only when every one is known to be older
 // than min, as which of them the user's shell runs cannot be told. packages are the names npm has
-// for the program, and inside reads the version from the program itself, nil where that cannot be.
-func find(programs []string, min string, inside func(io.Reader) string, packages ...string) program {
+// for the program, and inside tells the version from the program itself, nil where that cannot be.
+func find(programs []string, min string, inside func(path string) string, packages ...string) program {
 	f := program{}
 	unknown := false
 	for _, p := range programs {
@@ -83,9 +83,9 @@ func find(programs []string, min string, inside func(io.Reader) string, packages
 }
 
 // versionAt reads it from where the program is: a native installer names the file by its version,
-// Homebrew a folder above it, and npm's package says it beside the program. What it asks last is the
-// program's own bytes, all of which may have to be read.
-func versionAt(program string, inside func(io.Reader) string, packages []string) string {
+// Homebrew a folder above it, and npm's package says it beside the program. The program's own bytes
+// come last, as all of them may have to be read.
+func versionAt(program string, inside func(path string) string, packages []string) string {
 	real, err := filepath.EvalSymlinks(program)
 	if err != nil {
 		return ""
@@ -99,12 +99,7 @@ func versionAt(program string, inside func(io.Reader) string, packages []string)
 	if v := packageVersion(filepath.Dir(real), packages); v != "" || inside == nil {
 		return v
 	}
-	f, err := openRegular(real, 1<<30)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	return inside(f)
+	return inside(real)
 }
 
 func packageVersion(dir string, packages []string) string {

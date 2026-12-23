@@ -188,7 +188,7 @@ func TestNoPluginIsRemembered(t *testing.T) {
 	claudeCode(t, m, "2.1.400")
 	starts := addsAtStart(t, m)
 	installPlugin(t, m, "0.1.0", install.InstallOptions{NoPlugin: true})
-	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+	if err := withPlugin(m).Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
 		t.Fatalf("update: %v\n%s", err, m.Lines())
 	}
 	installPlugin(t, m, "0.2.0", install.InstallOptions{})
@@ -220,15 +220,36 @@ func TestNoPluginOverAnOlderVersion(t *testing.T) {
 	}
 }
 
-// An install says what it changed, though the engine it starts would have added the plugin as well.
-func TestInstallAddsThePluginBeforeTheEngineDoes(t *testing.T) {
+// An install and an update say what they changed, though the engine they start would have added the
+// plugin as well.
+func TestWhatIsAddedIsSaid(t *testing.T) {
+	said := func(m *installtest.Machine) {
+		t.Helper()
+		if strings.Count(m.Lines(), "added Lem's plugin to Claude Code; in ") != 1 || pluginState(t, m) != agentsetup.Installed {
+			t.Errorf("not said:\n%s", m.Lines())
+		}
+	}
 	m := installtest.NewMachine(t)
 	claudeCode(t, m, "2.1.400")
 	addsAtStart(t, m)
 	installPlugin(t, m, "0.1.0", install.InstallOptions{})
-	if !strings.Contains(m.Lines(), "added Lem's plugin to Claude Code; in ") {
-		t.Fatalf("not said:\n%s", m.Lines())
+	said(m)
+
+	older := func() *installtest.Machine {
+		m := installtest.NewMachine(t)
+		installPlugin(t, m, "0.1.0", install.InstallOptions{})
+		claudeCode(t, m, "2.1.400")
+		addsAtStart(t, m)
+		return m
 	}
+	m = older()
+	installPlugin(t, m, "0.2.0", install.InstallOptions{})
+	said(m)
+	m = older()
+	if err := withPlugin(m).Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	said(m)
 }
 
 // Settings that cannot be changed safely are left byte for byte; the install says why and how
@@ -271,7 +292,7 @@ func TestInstallKeepsARemovedPluginOut(t *testing.T) {
 		t.Fatal("not removed")
 	}
 	starts := addsAtStart(t, m)
-	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil || *starts == 0 {
+	if err := withPlugin(m).Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil || *starts == 0 {
 		t.Fatalf("update, %d starts: %v\n%s", *starts, err, m.Lines())
 	}
 	if done, err := set.Refresh(); done || err != nil {

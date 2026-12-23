@@ -76,10 +76,48 @@ func (l *Link) want() []File {
 type linkProgram struct {
 	program
 	shared string
+	read   map[string]readProgram // those whose bytes told their version
+}
+
+// readProgram is a program as it was when its bytes told its version. Its time of change is the
+// system's own: OpenCode's installer gives every version's file the same time of writing and one
+// size could come twice.
+type readProgram struct {
+	Inode   uint64 `json:"inode"`
+	Size    int64  `json:"size"`
+	Changed int64  `json:"changed"`
+	Version string `json:"version"`
+}
+
+// reader tells versions from programs' bytes, or from known where a program is as it was then.
+func (l *Link) reader(known, read map[string]readProgram) func(string) string {
+	return func(path string) string {
+		var st unix.Stat_t
+		if unix.Stat(path, &st) != nil {
+			return ""
+		}
+		now := readProgram{Inode: st.Ino, Size: st.Size, Changed: st.Ctim.Nano()}
+		if was, ok := known[path]; ok && versionRE.MatchString(was.Version) {
+			now.Version = was.Version
+			if now == was {
+				read[path] = was
+				return was.Version
+			}
+		}
+		f, err := openRegular(path, 1<<30)
+		if err != nil {
+			return ""
+		}
+		defer f.Close()
+		if now.Version = l.inside(f); now.Version != "" {
+			read[path] = now
+		}
+		return now.Version
+	}
 }
 
 func (l *Link) find() linkProgram {
-	var p linkProgram
+	p := linkProgram{read: map[string]readProgram{}}
 	var safe []string
 	for _, at := range l.Programs {
 		if !isProgram(at) {
@@ -91,7 +129,7 @@ func (l *Link) find() linkProgram {
 		}
 		safe = append(safe, at)
 	}
-	p.program = find(safe, l.min, l.inside, l.packages...)
+	p.program = find(safe, l.min, l.reader(l.store().readPrograms(), p.read), l.packages...)
 	return p
 }
 
@@ -394,6 +432,9 @@ func (l *Link) AddNow() (*Plan, error) {
 		}
 		if f := l.look(r); f.rec != nil || f.ours(l) {
 			return nil
+		}
+		if err := l.store().keepPrograms(r, l.find().read); err != nil {
+			return err
 		}
 		q, f, err := l.plan(r, Install)
 		if err == nil {

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/lem-app/lem/internal/agentsetup"
 	"github.com/lem-app/lem/internal/install"
@@ -20,9 +21,30 @@ func agentsHere(env map[string]string) agentsetup.Agents {
 	return agentsetup.Of(l.Lib(), l.Home, env)
 }
 
+// startAgentPlugins brings the agents' plugins up to date beside the engine, which neither waits for
+// that nor fails with it. The end of the engine waits a moment for a change under way, not for the
+// reading before it: one cut short would pass for a plugin the user took out by hand.
+func startAgentPlugins(logger *log.Logger, agents agentsetup.Agents) (settle func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			if r := recover(); r != nil {
+				say(logger, "agent plugins: %v", r)
+			}
+		}()
+		updateAgentPlugins(logger, agents)
+	}()
+	return func() {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 // After an update the engine that starts is the new one, so this is where its plugins replace
-// the last one's, and where an agent without one gets it unless the user said no. Failing is no
-// reason not to start.
+// the last one's, and where an agent without one gets it unless the user said no.
 func updateAgentPlugins(logger *log.Logger, agents agentsetup.Agents) {
 	for _, a := range agents.All() {
 		done, err := a.Refresh()

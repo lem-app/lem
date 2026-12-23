@@ -322,6 +322,7 @@ func (s *session) finishUpdate(f *facts, force bool) error {
 	off := enabled && p.EngineOff
 	healthy := false
 	if enabled && !off {
+		in.addAgentPlugins()
 		// Start limits apply to manual starts too: an old engine that hit its limit would make the
 		// restart onto the fix fail.
 		_ = in.Systemd.ResetFailed(s.ctx, engineUnit)

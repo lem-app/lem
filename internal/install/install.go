@@ -209,7 +209,7 @@ func (s *session) enrollAndStart(opt InstallOptions, v string, unitChanged bool)
 		return false, err
 	}
 	// Only once the machine is enrolled: an install that stops short of that leaves the agents as
-	// they were. Before the engine starts, which adds the plugins as well and says so in its log alone.
+	// they were.
 	s.in.addAgentPlugins()
 	return s.startEngine(v, unitChanged)
 }

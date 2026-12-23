@@ -6,6 +6,7 @@ package agentsetup
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -596,6 +597,49 @@ func TestTheVersionInsideIsFoundWhereverItIs(t *testing.T) {
 		if got := openCodeInside(strings.NewReader(none)); got != "" {
 			t.Fatalf("%q", got)
 		}
+	}
+}
+
+// The program is read once, however often an engine finds it too old, and again once it is another,
+// though of the same size and time of writing, as OpenCode's installer leaves them.
+func TestAProgramIsReadOnce(t *testing.T) {
+	b := newLinkBox(t, "")
+	program := filepath.Join(b.home, ".opencode/bin/opencode")
+	b.mkdir(filepath.Dir(program))
+	b.l.Programs = []string{program}
+	reads := 0
+	b.l.inside = func(r io.Reader) string { reads++; return openCodeInside(r) }
+	put := func(version string) {
+		t.Helper()
+		_ = os.Remove(program)
+		b.write(program, `="`+version+`",GL="latest"`)
+		if err := errors.Join(os.Chmod(program, 0o755), os.Chtimes(program, time.Unix(1, 0), time.Unix(1, 0))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("2.6.6")
+	for range 3 {
+		if p, err := b.l.AddNow(); p != nil || CodeOf(err) != CodeOldAgent {
+			t.Fatalf("%v %v", p, err)
+		}
+	}
+	b.state(NotInstalled, "old_agent")
+	if reads != 1 {
+		t.Fatalf("read %d times", reads)
+	}
+	kept := filepath.Join(b.Lib, "agent/opencode.programs")
+	b.write(kept, strings.Replace(b.read(kept), "2.6.6", "newest", 1))
+	b.state(NotInstalled, "old_agent")
+	put("2.6.7")
+	if p, err := b.l.AddNow(); p == nil || err != nil {
+		t.Fatalf("%v %v", p, err)
+	}
+	b.state(Installed, "")
+	if _, err := b.l.RemoveNow(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(b.Lib, "agent")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Lem's folder keeps %v", err)
 	}
 }
 

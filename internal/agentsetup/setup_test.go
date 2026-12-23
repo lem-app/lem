@@ -889,6 +889,13 @@ func TestAddNowLeavesTheUsersChoice(t *testing.T) {
 	before := b.snapshot()
 	b.addNow(false)
 	b.unchanged(before)
+	// Agreed to once, and the entries deleted from the settings by hand since: not written again.
+	for _, theirs := range []string{"{}", `{"theme": "dark"}`} {
+		b.write(b.file(), theirs)
+		before = b.snapshot()
+		b.addNow(false)
+		b.unchanged(before)
+	}
 	// Too old a Claude Code: said, and nothing written.
 	b = newBox(t)
 	b.write(b.file(), "{}")

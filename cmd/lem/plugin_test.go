@@ -299,6 +299,81 @@ func TestAnUpdateAddsThePlugin(t *testing.T) {
 	starts("agent plugin: opencode: not added: " + link + " is there already and is not Lem's, so Lem leaves it alone: move it away, then run lem plugin add opencode\n")
 }
 
+// blocked is a log nothing can be written to until it is let go.
+type blocked struct {
+	bytes.Buffer
+	asked, free chan struct{}
+}
+
+func (b *blocked) Write(p []byte) (int, error) {
+	close(b.asked)
+	<-b.free
+	return b.Buffer.Write(p)
+}
+
+func agentsAt(t *testing.T) (home string) {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(filepath.Dir(stateHome(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "PATH"} {
+		t.Setenv(name, "")
+	}
+	for _, d := range []string{".local/lib/lem", ".opencode/bin"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, ".opencode/bin/opencode"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+// The engine starts while its plugins are still being seen to, and one that breaks is no end of it.
+func TestThePluginsHoldUpNoEngine(t *testing.T) {
+	home := agentsAt(t)
+	out := &blocked{asked: make(chan struct{}), free: make(chan struct{})}
+	settle := startAgentPlugins(log.New(out, "", 0), agentsHere(environment()))
+	<-out.asked
+	settle() // it is stuck, and is not waited for
+	close(out.free)
+
+	claude := filepath.Join(home, ".local/bin/2.1.400")
+	if err := os.MkdirAll(filepath.Dir(claude), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claude, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var said bytes.Buffer
+	none := &agentsetup.Setup{Lib: filepath.Join(home, ".local/lib/lem"), ConfigDir: filepath.Join(home, ".claude"), Programs: []string{claude}}
+	startAgentPlugins(log.New(&said, "", 0), agentsetup.Agents{Claude: none})()
+	if !strings.HasPrefix(said.String(), "agent plugins: ") {
+		t.Fatalf("%q", said.String())
+	}
+}
+
+// Two engines that start at once, or one and an install, leave the plugin whole.
+func TestTwoAtOnceAddOnePlugin(t *testing.T) {
+	for range 20 {
+		agentsAt(t)
+		var one, two bytes.Buffer
+		first := startAgentPlugins(log.New(&one, "", 0), agentsHere(environment()))
+		second := startAgentPlugins(log.New(&two, "", 0), agentsHere(environment()))
+		first()
+		second()
+		if n := strings.Count(one.String()+two.String(), ": added\n"); n != 1 {
+			t.Fatalf("added %d times: %q %q", n, one.String(), two.String())
+		}
+		if code, out, errs := lem(t, "plugin"); code != 0 || !strings.HasSuffix(out, "OpenCode plugin: installed\n") {
+			t.Fatalf("%d %q %q", code, out, errs)
+		}
+	}
+}
+
 // The plugin goes where the user's own OpenCode reads it, which their shell may say.
 func TestLemPluginAddGoesWhereOpenCodeReads(t *testing.T) {
 	for name, below := range map[string]string{"OPENCODE_CONFIG_DIR": "", "XDG_CONFIG_HOME": "opencode"} {

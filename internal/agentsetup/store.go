@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -26,10 +27,11 @@ const (
 // of the yes, and that the user took the plugin out, so that neither an install nor an update brings it back.
 type store struct{ lib, name string }
 
-func (s store) dir() string     { return agentDir + "/" + s.name }
-func (s store) record() string  { return s.dir() + ".json" }
-func (s store) removed() string { return s.dir() + ".removed" }
-func (s store) folder() string  { return filepath.Join(s.lib, filepath.FromSlash(s.dir())) }
+func (s store) dir() string      { return agentDir + "/" + s.name }
+func (s store) record() string   { return s.dir() + ".json" }
+func (s store) removed() string  { return s.dir() + ".removed" }
+func (s store) programs() string { return s.dir() + ".programs" }
+func (s store) folder() string   { return filepath.Join(s.lib, filepath.FromSlash(s.dir())) }
 
 // The root keeps every path below inside Lem's folder, whatever links are in it.
 func (s store) open() (*os.Root, error) {
@@ -86,6 +88,28 @@ func (s store) writeRecord(r *os.Root, rec any) error {
 	return nil
 }
 
+// readPrograms is what keepPrograms kept, and none of it where that cannot be read.
+func (s store) readPrograms() map[string]readProgram {
+	b, err := readRegular(filepath.Join(s.lib, filepath.FromSlash(s.programs())), 1<<20)
+	known := map[string]readProgram{}
+	if err != nil || !strictly(b, &known) {
+		return nil
+	}
+	return known
+}
+
+// keepPrograms spares an engine that starts the reading of a program it read before.
+func (s store) keepPrograms(r *os.Root, read map[string]readProgram) error {
+	if len(read) == 0 || maps.Equal(read, s.readPrograms()) {
+		return nil
+	}
+	b, _ := json.Marshal(read)
+	if err := put(r, s.programs(), append(b, '\n')); err != nil {
+		return fail(CodeFailed, "Lem's folder cannot be written", err)
+	}
+	return nil
+}
+
 // there says whether anything of the plugin is.
 func (s store) there(r *os.Root) bool {
 	_, err := r.Lstat(s.dir())
@@ -137,6 +161,9 @@ func (s store) forget(r *os.Root) error {
 func (s store) clear(r *os.Root) error {
 	if err := r.RemoveAll(s.dir()); err != nil {
 		return fail(CodeFailed, s.folder()+" cannot be removed", err)
+	}
+	if err := r.Remove(s.programs()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fail(CodeFailed, "Lem's record cannot be removed", err)
 	}
 	if err := r.Remove(s.record()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fail(CodeFailed, "Lem's record cannot be removed", err)
