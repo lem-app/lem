@@ -234,7 +234,8 @@ func TestNamesGoBeforeTheirKey(t *testing.T) {
 				return
 			}
 			if a, ok := v.(*wire.SecretResult); ok && a.RequestID == m.ID {
-				t.Fatalf("%s the key came before the names it opens", when)
+				t.Errorf("%s the key came before the names it opens", when)
+				return
 			}
 		}
 	}
