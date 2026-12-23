@@ -5,8 +5,11 @@ package resources
 
 import (
 	"context"
+	"encoding/json"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,6 +17,9 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/internal/herdr"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/protocol"
 )
 
 // fakeHerdr stands in for herdr: the server a client in front is attached to, where its focus is,
@@ -23,16 +29,19 @@ type fakeHerdr struct {
 	client  herdr.Server // what the client in front is attached to
 	focusAt herdr.Server // the server that answers where the focus is
 	pane    string
-	changed chan struct{}
+	told    map[chan struct{}]struct{} // who is told of its events
+	slow    int                        // the client in front that is given no answer
 }
 
 func (h *fakeHerdr) set(f func(h *fakeHerdr)) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	f(h)
-	h.mu.Unlock()
-	select {
-	case h.changed <- struct{}{}:
-	default:
+	for ch := range h.told {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -40,29 +49,29 @@ func useFakeHerdr(t *testing.T, h *fakeHerdr) {
 	t.Helper()
 	wasFocus, wasChanges := focusOf, changesOf
 	t.Cleanup(func() { focusOf, changesOf = wasFocus, wasChanges })
-	focusOf = func(context.Context, int, string) (herdr.Server, string, bool) {
+	h.told = map[chan struct{}]struct{}{}
+	focusOf = func(ctx context.Context, front int, _ string) (herdr.Server, string, bool) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		if front == h.slow {
+			h.mu.Unlock()
+			<-ctx.Done()
+			h.mu.Lock()
+			return herdr.Server{}, "", false
+		}
 		return h.focusAt, h.pane, h.pane != ""
 	}
 	changesOf = func(ctx context.Context, _ int, _ string) (herdr.Server, <-chan struct{}, bool) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		ch := make(chan struct{}, 1)
-		go func() {
-			defer close(ch)
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-h.changed:
-					select {
-					case ch <- struct{}{}:
-					default:
-					}
-				}
-			}
-		}()
+		h.told[ch] = struct{}{}
+		context.AfterFunc(ctx, func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			delete(h.told, ch)
+			close(ch)
+		})
 		return h.client, ch, true
 	}
 }
@@ -92,14 +101,14 @@ func TestTerminalFollowsHerdrsFocus(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("one")
 	srv := herdr.Server{PID: 4242, Start: 7}
-	h := &fakeHerdr{client: srv, focusAt: srv, pane: "w1:p1", changed: make(chan struct{}, 1)}
+	h := &fakeHerdr{client: srv, focusAt: srv, pane: "w1:p1"}
 	useFakeHerdr(t, h)
 	front := &inFront{TerminalProvider: e.m.terminals, front: 4243}
 	was := e.m.terminals
 	e.m.terminals = front
 	t.Cleanup(func() { e.m.terminals = was })
 
-	stop := e.m.followFocus(id)
+	_, stop := e.m.followFocus(id)
 	e.follows(t, id, paneKey(srv, "w1:p1"))
 	h.set(func(h *fakeHerdr) { h.pane = "w1:p2" })
 	e.follows(t, id, paneKey(srv, "w1:p2"))
@@ -126,12 +135,12 @@ func TestPaneOfAnotherServerIsNotFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := &fakeHerdr{client: other, focusAt: other, pane: "w1:p1", changed: make(chan struct{}, 1)}
+	h := &fakeHerdr{client: other, focusAt: other, pane: "w1:p1"}
 	useFakeHerdr(t, h)
 	was := e.m.terminals
 	e.m.terminals = &inFront{TerminalProvider: was, front: 4243}
 	t.Cleanup(func() { e.m.terminals = was })
-	stop := e.m.followFocus(id)
+	_, stop := e.m.followFocus(id)
 	defer stop()
 	e.follows(t, id, paneKey(other, "w1:p1"))
 	if e.followed(id) == agentKey {
@@ -162,14 +171,14 @@ func TestNoHerdrInFrontFollowsNothing(t *testing.T) {
 	}
 	e := newEnv(t)
 	id := e.createTerminal("one")
-	h := &fakeHerdr{client: herdr.Server{PID: 1}, focusAt: herdr.Server{PID: 1}, pane: "w1:p1", changed: make(chan struct{}, 1)}
+	h := &fakeHerdr{client: herdr.Server{PID: 1}, focusAt: herdr.Server{PID: 1}, pane: "w1:p1"}
 	useFakeHerdr(t, h)
 	asked := make(chan struct{}, 1)
 	changesOf = func(context.Context, int, string) (herdr.Server, <-chan struct{}, bool) {
 		asked <- struct{}{}
 		return herdr.Server{}, nil, false
 	}
-	stop := e.m.followFocus(id)
+	_, stop := e.m.followFocus(id)
 	defer stop()
 	e.follows(t, id, "")
 	select {
@@ -188,7 +197,7 @@ func TestFocusIsAskedAtMostSoOften(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("one")
 	srv := herdr.Server{PID: 4242, Start: 7}
-	h := &fakeHerdr{client: srv, focusAt: srv, pane: "w1:p1", changed: make(chan struct{}, 1)}
+	h := &fakeHerdr{client: srv, focusAt: srv, pane: "w1:p1"}
 	useFakeHerdr(t, h)
 	fake := focusOf
 	var asked atomic.Int64
@@ -199,7 +208,7 @@ func TestFocusIsAskedAtMostSoOften(t *testing.T) {
 	was := e.m.terminals
 	e.m.terminals = &inFront{TerminalProvider: was, front: 4243}
 	t.Cleanup(func() { e.m.terminals = was })
-	stop := e.m.followFocus(id)
+	_, stop := e.m.followFocus(id)
 	defer stop()
 	e.follows(t, id, paneKey(srv, "w1:p1"))
 	n := 0
@@ -213,5 +222,202 @@ func TestFocusIsAskedAtMostSoOften(t *testing.T) {
 	got, most := asked.Load(), int64(time.Since(began)/focusFloor)+2
 	if got > most {
 		t.Fatalf("asked %d times in a second of %d changes, at most %d", got, n, most)
+	}
+}
+
+// fronts is the terminal service, with the program in front of each terminal said to be the one here.
+type fronts struct {
+	provider.TerminalProvider
+	of sync.Map
+}
+
+func (p *fronts) FolderInFront(_ context.Context, id string) (string, string, int, error) {
+	front, _ := p.of.Load(id)
+	pid, _ := front.(int)
+	return "/", "/", pid, nil
+}
+
+// paned is an env whose terminals named have a client of herdr h in front, and a list being read.
+func paned(t *testing.T, h *fakeHerdr, names ...string) (e *env, ids []string, p *SessionsPage) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only")
+	}
+	e = newEnv(t)
+	e.m.cfg.AgentView = func() bool { return true }
+	useFakeHerdr(t, h)
+	f := &fronts{TerminalProvider: e.m.terminals}
+	e.m.terminals = f
+	for _, name := range names {
+		ids = append(ids, e.createTerminal(name))
+	}
+	slices.Sort(ids) // two made in one millisecond are in no order
+	for i, id := range ids {
+		f.of.Store(id, 4243+i)
+	}
+	return e, ids, e.sessions(e.createTerminal("read"))
+}
+
+func (e *env) sessions(id string) *SessionsPage {
+	e.t.Helper()
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(p.Close)
+	return p
+}
+
+// agentLive has an agent say it is session id, and waits until the engine has it.
+func (e *env) agentLive(in, id string) (say func(lines ...string), end func()) {
+	e.t.Helper()
+	say, end = e.agentUntil(in)
+	say(agentBegins(id, "/w/"+id)...)
+	if !eventually(10*time.Second, func() bool {
+		return slices.ContainsFunc(e.m.agents.Live(), func(s agent.Live) bool { return s.ID == id })
+	}) {
+		e.t.Fatal("no session")
+	}
+	return say, end
+}
+
+func rowsOf(l sessionList) string {
+	rows := []string{}
+	for _, s := range l.Sessions {
+		rows = append(rows, s.Title+" in "+s.Terminal)
+	}
+	slices.Sort(rows)
+	return strings.Join(rows, ", ")
+}
+
+// has reads lists until one is as want says, "" for no session.
+func (p *SessionsPage) has(t *testing.T, what, want string) {
+	t.Helper()
+	p.until(t, what, func(l sessionList) bool { return rowsOf(l) == want })
+}
+
+// stays makes lists for longer than a follower that stopped, or a holder asked again, takes to
+// tell: each is as want says.
+func (p *SessionsPage) stays(t *testing.T, what, want string) {
+	t.Helper()
+	for end := time.Now().Add(followTick + time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		p.followPanes()
+		var l sessionList
+		if err := json.Unmarshal(p.line(), &l); err != nil || rowsOf(l) != want {
+			t.Fatalf("%s: %q, not %q (%v)", what, rowsOf(l), want, err)
+		}
+	}
+}
+
+var oneHerdr = herdr.Server{PID: 4242, Start: 7}
+
+// An agent in a pane of herdr is in the list, from the first one on, though no page ever read its
+// terminal's agent; a page that comes to read it and goes changes nothing. It goes from the list
+// when the focus is on a pane without an agent, and when it ends.
+func TestAPanesSessionIsListedWithNoPageOnIt(t *testing.T) {
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
+	e, ids, p := paned(t, h, "one")
+	id := ids[0]
+	_, end := e.agentLive(paneKey(oneHerdr, "w1:p1"), "s1")
+	row := "s1 in " + id
+	if l, err := p.list(t); err != nil || rowsOf(l) != row {
+		t.Fatalf("the first list: %q, %v", rowsOf(l), err)
+	}
+	p.stays(t, "with no page on it", row)
+	a, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.stays(t, "with a page on it", row)
+	a.Close()
+	p.stays(t, "after that page", row)
+	h.set(func(h *fakeHerdr) { h.pane = "w1:p2" })
+	p.has(t, "the focus elsewhere", "")
+	h.set(func(h *fakeHerdr) { h.pane = "w1:p1" })
+	p.has(t, "the focus back", row)
+	end()
+	p.has(t, "it ended", "")
+}
+
+// One session is one row, by the terminal made first of those that show it, however often it is
+// asked. Planted: the focus moves, and herdr is slow to tell the one terminal of it: no list has
+// the session that was shown before under the other.
+func TestASessionInTwoTerminalsIsListedOnce(t *testing.T) {
+	for _, slow := range []int{4243, 4244} {
+		h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
+		e, ids, p := paned(t, h, "one", "two")
+		e.agentLive(paneKey(oneHerdr, "w1:p1"), "s1")
+		e.agentLive(paneKey(oneHerdr, "w1:p2"), "s2")
+		first, second := "s1 in "+ids[0], "s2 in "+ids[0]
+		if l, err := p.list(t); err != nil || rowsOf(l) != first {
+			t.Fatalf("the first list: %q, %v", rowsOf(l), err)
+		}
+		p.stays(t, "in two terminals", first)
+		h.set(func(h *fakeHerdr) { h.slow, h.pane = slow, "w1:p2" })
+		for {
+			l, err := p.list(t)
+			if got := rowsOf(l); err != nil || got != first && got != second {
+				t.Fatalf("client %d slow: %q, %v", slow, got, err)
+			} else if got == second {
+				break
+			}
+		}
+		// The terminal that has the row ends: the other still shows the session.
+		h.set(func(h *fakeHerdr) { h.slow = 0 })
+		if o := e.op(randomID(), resource.OpTerminalStop, trm(ids[0]), `{}`); o.State != resource.OpSucceeded {
+			t.Fatal(o.Error)
+		}
+		p.has(t, "the first terminal ended", "s2 in "+ids[1])
+		if o := e.op(randomID(), resource.OpTerminalStop, trm(ids[1]), `{}`); o.State != resource.OpSucceeded {
+			t.Fatal(o.Error)
+		}
+		p.has(t, "both ended", "")
+		e.follows(t, ids[0], "none")
+		p.Close()
+	}
+}
+
+// Terminals are followed for the list only while one is read and an agent is in some pane; the
+// last page to go ends it, and no terminal shows a pane then.
+func TestPanesAreFollowedOnlyForAReader(t *testing.T) {
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
+	e, ids, p := paned(t, h, "one", "two")
+	following := func() int {
+		e.m.followMu.Lock()
+		defer e.m.followMu.Unlock()
+		return len(e.m.follows)
+	}
+	e.agentLive(ids[1], "own")
+	p.has(t, "an agent in no pane", "own in "+ids[1])
+	if n := following(); n != 0 {
+		t.Fatalf("%d terminals followed with no agent in a pane", n)
+	}
+	key := paneKey(oneHerdr, "w1:p1")
+	_, end := e.agentLive(key, "s1")
+	p.has(t, "one in a pane", "s1 in "+ids[0])
+	if n := following(); n != 3 {
+		t.Fatalf("%d of 3 terminals followed", n)
+	}
+	q := e.sessions(ids[1])
+	q.has(t, "another page", "s1 in "+ids[0])
+	p.Close()
+	q.stays(t, "one page left", "s1 in "+ids[0])
+	q.Close()
+	if n := following(); n != 0 {
+		t.Fatalf("%d terminals followed for nobody", n)
+	}
+	if !eventually(10*time.Second, func() bool {
+		return !slices.ContainsFunc(e.m.agents.Live(), func(s agent.Live) bool { return s.In == key && s.Terminal != key })
+	}) {
+		t.Fatal("a terminal nobody reads or follows still shows the pane")
+	}
+	r := e.sessions(ids[1])
+	if l, err := r.list(t); err != nil || rowsOf(l) != "s1 in "+ids[0] {
+		t.Fatalf("a page that comes later: %q, %v", rowsOf(l), err)
+	}
+	end()
+	r.has(t, "none in a pane", "own in "+ids[1])
+	if n := following(); n != 0 {
+		t.Fatalf("%d terminals followed after the pane's agent ended", n)
 	}
 }

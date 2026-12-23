@@ -6,7 +6,9 @@ package resources
 import (
 	"context"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,12 +23,15 @@ import (
 // taken for the pane of the same name in another. Every terminal attached to the server shows the
 // pane in focus, and each may act in it, as each may type into it.
 //
-// Followed only while a page reads the terminal's agent: herdr tells of each change of focus on a
-// socket kept open for it, and the holder is asked every followTick whether herdr is still in
-// front.
+// Followed only while a page reads the terminal's agent, or the list of sessions with an agent in
+// some pane: herdr tells of each change of focus on a socket kept open for it, and the holder is
+// asked every followTick whether herdr is still in front.
 
-// How often the holder is asked what is in front of a terminal whose agent a page reads.
+// How often the holder is asked what is in front of a terminal that is followed.
 const followTick = 2 * time.Second
+
+// The most a list waits to know what the terminals it has just begun to follow show.
+const followWait = time.Second
 
 // The least time between two questions of where herdr's focus is: each change of the pane in
 // focus starts the terminal's pages again, and a program in a pane can move the focus as often as
@@ -40,9 +45,12 @@ var (
 	changesOf     = herdr.Changes
 )
 
-// paneKey names a pane of a server, as no terminal's id is named.
+// What a pane's key begins with, and no terminal's id does.
+const panePrefix = "herdr:"
+
+// paneKey names a pane of a server.
 func paneKey(srv herdr.Server, pane string) string {
-	return "herdr:" + strconv.Itoa(srv.PID) + "." + strconv.FormatUint(srv.Start, 10) + "/" + pane
+	return panePrefix + strconv.Itoa(srv.PID) + "." + strconv.FormatUint(srv.Start, 10) + "/" + pane
 }
 
 // paneOf is the pane of a terminal multiplexer process pid runs in, for agent.Config.Pane.
@@ -54,35 +62,39 @@ func (m *Manager) paneOf(ctx context.Context, pid int) (string, error) {
 	return paneKey(srv, pane), nil
 }
 
+// All under followMu.
 type follower struct {
 	pages  int
 	cancel context.CancelFunc
-	// The pane followed now; under followMu.
+	// The server whose focus is followed, and the pane that has it; "" for none.
+	srv herdr.Server
 	key string
+	// Closed once it was found what the terminal follows.
+	found chan struct{}
 }
 
-// followFocus follows the focus for terminal id while the page that asks reads it; stop ends that.
-func (m *Manager) followFocus(id string) (stop func()) {
+// followFocus follows the focus for terminal id while the page that asks reads it; stop ends
+// that. found is closed once it is known which pane that is, if any.
+func (m *Manager) followFocus(id string) (found <-chan struct{}, stop func()) {
 	if runtime.GOOS != "linux" {
-		return func() {}
+		none := make(chan struct{})
+		close(none)
+		return none, func() {}
 	}
 	m.followMu.Lock()
 	defer m.followMu.Unlock()
 	f := m.follows[id]
 	if f == nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		f = &follower{cancel: cancel}
+		f = &follower{cancel: cancel, found: make(chan struct{})}
 		m.follows[id] = f
 		// The follower before may not have cleared the pane yet, and it may not any more.
-		m.agents.Follow(id, "")
+		m.agents.Follow("", id)
 		go m.follow(ctx, id, f)
-	} else {
-		// The new page's terminal may have been made anew for it: it is shown the pane at once.
-		m.agents.Follow(id, f.key)
 	}
 	f.pages++
 	var once sync.Once
-	return func() {
+	return f.found, func() {
 		once.Do(func() {
 			m.followMu.Lock()
 			defer m.followMu.Unlock()
@@ -94,18 +106,38 @@ func (m *Manager) followFocus(id string) (stop func()) {
 	}
 }
 
-// setFollowed has terminal id follow pane key, while f is still its follower: one that was
-// stopped must not undo what the next one did.
-func (m *Manager) setFollowed(f *follower, id, key string) {
+// setFollowed has terminal id follow pane key of server srv, while f is still its follower: one
+// that was stopped must not undo what the next one did. The focus is the server's, so every
+// terminal attached to it moves at once.
+func (m *Manager) setFollowed(f *follower, id string, srv herdr.Server, key string) {
 	m.followMu.Lock()
 	defer m.followMu.Unlock()
-	if m.follows[id] == f {
-		f.key = key
-		m.agents.Follow(id, key)
-	} else if m.follows[id] == nil {
-		m.agents.Follow(id, "")
+	select {
+	case <-f.found:
+	default:
+		close(f.found)
 	}
+	if m.follows[id] != f {
+		if m.follows[id] == nil {
+			m.agents.Follow("", id)
+		}
+		return
+	}
+	f.srv, f.key = srv, key
+	moved := []string{id}
+	if key != "" {
+		for other, o := range m.follows {
+			if o != f && o.key != "" && o.srv == srv {
+				o.key = key
+				moved = append(moved, other)
+			}
+		}
+	}
+	m.agents.Follow(key, moved...)
 }
+
+// setNone has terminal id follow no pane.
+func (m *Manager) setNone(f *follower, id string) { m.setFollowed(f, id, herdr.Server{}, "") }
 
 // front is the process in front of terminal id and the user's home; 0 when it is the shell, or
 // the holder cannot say.
@@ -126,7 +158,7 @@ func (m *Manager) front(ctx context.Context, id string) (int, string) {
 // follow keeps terminal id showing the session of the pane in focus of the herdr in front of it,
 // until ctx ends. Every exchange is bounded; none is made under a lock.
 func (m *Manager) follow(ctx context.Context, id string, f *follower) {
-	defer m.setFollowed(f, id, "")
+	defer m.setNone(f, id)
 	tick := time.NewTicker(followTick)
 	defer tick.Stop()
 	for ctx.Err() == nil {
@@ -134,7 +166,7 @@ func (m *Manager) follow(ctx context.Context, id string, f *follower) {
 		if front != 0 {
 			m.watch(ctx, f, id, front, home, tick.C)
 		} else {
-			m.setFollowed(f, id, "")
+			m.setNone(f, id)
 		}
 		select {
 		case <-ctx.Done():
@@ -149,7 +181,7 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 	defer cancel()
 	srv, changed, ok := changesOf(wctx, front, home)
 	if !ok {
-		m.setFollowed(f, id, "")
+		m.setNone(f, id)
 		return
 	}
 	var asked time.Time
@@ -166,7 +198,7 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 		if at, pane, ok := focusOf(wctx, front, home); ok && at == srv {
 			key = paneKey(srv, pane)
 		}
-		m.setFollowed(f, id, key)
+		m.setFollowed(f, id, srv, key)
 		if key == "" {
 			return
 		}
@@ -175,14 +207,62 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 			return
 		case _, open := <-changed:
 			if !open {
-				m.setFollowed(f, id, "")
+				m.setNone(f, id)
 				return
 			}
 		case <-tick:
 			if now, _ := m.front(wctx, id); now != front {
-				m.setFollowed(f, id, "")
+				m.setNone(f, id)
 				return
 			}
 		}
 	}
+}
+
+// followPanes follows every terminal for as long as p is read and an agent is in some pane, as
+// only what a terminal follows says which terminal shows that agent. It waits, for a while, for
+// what those it has just begun with follow, so that no list is short of what is there all along.
+func (p *SessionsPage) followPanes() {
+	want := map[string]bool{}
+	if slices.ContainsFunc(p.m.agents.Live(), func(s agent.Live) bool { return strings.HasPrefix(s.Terminal, panePrefix) }) {
+		for _, id := range p.m.terminalsHere() {
+			want[id] = true
+		}
+	}
+	late := time.After(followWait)
+	for _, found := range p.setPanes(want) {
+		select {
+		case <-found:
+		case <-p.done:
+			return
+		case <-late:
+			return
+		}
+	}
+}
+
+// setPanes has p follow the terminals of want and no other, none once p has ended, and gives what
+// tells of each that is new to it.
+func (p *SessionsPage) setPanes(want map[string]bool) (found []<-chan struct{}) {
+	p.followMu.Lock()
+	defer p.followMu.Unlock()
+	select {
+	case <-p.done:
+		want = nil
+	default:
+	}
+	for id, stop := range p.follows {
+		if !want[id] {
+			stop()
+			delete(p.follows, id)
+		}
+	}
+	for id := range want {
+		if p.follows[id] == nil {
+			f, stop := p.m.followFocus(id)
+			p.follows[id] = stop
+			found = append(found, f)
+		}
+	}
+	return found
 }
