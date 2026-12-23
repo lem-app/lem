@@ -10,8 +10,9 @@ import { D, HOST_API, RES, hostLog, open, paneHead, resourceFrame, signIn, paneI
 
 export type Event = Record<string, unknown> & { kind: string };
 
-async function host(what: string, body?: string, more = ''): Promise<void> {
-  const r = await fetch(`${HOST_API}/agent?terminal=${RES.termA.id}&do=${what}${more}`, { method: 'POST', ...(body === undefined ? {} : { body }) });
+/** terminal: another than termA, once it is made. */
+export async function host(what: string, body?: string, more = '', terminal: string = RES.termA.id): Promise<void> {
+  const r = await fetch(`${HOST_API}/agent?terminal=${terminal}&do=${what}${more}`, { method: 'POST', ...(body === undefined ? {} : { body }) });
   expect(r.status, await r.text()).toBe(204);
 }
 
