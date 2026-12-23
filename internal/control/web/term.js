@@ -5863,7 +5863,7 @@ function terminal(frame, trip, early) {
         }, { capture: true, passive: true });
     }
     window.addEventListener('keydown', (e) => {
-        if (!refused || !e.isTrusted || MODIFIERS.includes(e.key) || keysElsewhere()) return;
+        if (!refused || !e.isTrusted || keysElsewhere()) return;
         focusGrid();
         if (document.activeElement !== term.textarea) return;
         e.stopImmediatePropagation();

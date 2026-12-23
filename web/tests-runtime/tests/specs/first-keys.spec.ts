@@ -110,7 +110,9 @@ for (const [when, wait] of [['at once', 0], ['after a while', RETRIES_OVER_MS]] 
       await open(page, RES.termA);
       await hostPrint(RES.termA, '\x1b[?1049halt screen\r\n$ ');
       await page.waitForTimeout(wait); // wait-ok: no event marks the last retry
-      const box = (await page.locator('iframe[title^="Terminal:"]').boundingBox())!;
+      const frame = page.locator('iframe[title^="Terminal:"]');
+      await expect.poll(async () => (await frame.boundingBox())?.height, 'the pane is laid out').toBeGreaterThan(0);
+      const box = (await frame.boundingBox())!;
       const asked = async () => (await hostLog('history')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).length;
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await expect.poll(async () => {
