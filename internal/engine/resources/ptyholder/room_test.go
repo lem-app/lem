@@ -409,6 +409,33 @@ func TestTheLiveScreenWaitsForNoWholeOnesRest(t *testing.T) {
 	}
 }
 
+// One that is live with the screen alone is owed the whole only once it may be made for it: a
+// guest is made one a second, and viewers one in ViewerSnapshotGap between them.
+func TestTheWholeIsOwedOnlyWhenItMayBeMade(t *testing.T) {
+	const gap = 500 * time.Millisecond
+	for _, c := range []struct {
+		name        string
+		view, guest bool
+		// Since it was sent its screen, and since a viewer of its class was last made one.
+		sent, viewer time.Duration
+		want         bool
+	}{
+		{"a typist", false, false, keptUp, 0, true},
+		{"a guest within its second", false, true, guestResyncGap - time.Millisecond, time.Hour, false},
+		{"a guest after its second", false, true, guestResyncGap, 0, true},
+		{"a viewer soon after another", true, false, keptUp, gap - time.Millisecond, false},
+		{"a viewer long after another", true, false, keptUp, gap, true},
+	} {
+		tm, subs := lagTerm(Limits{ViewerSnapshotGap: gap}, c.view)
+		s, now := subs[0], time.Now()
+		s.guest, s.screenOnly, s.lastSnap = c.guest, true, now.Add(-c.sent)
+		tm.viewSnap[s.class()] = now.Add(-c.viewer)
+		if got := s.wholeDue(now); got != c.want {
+			t.Errorf("%s: owed the whole %v", c.name, got)
+		}
+	}
+}
+
 // The size of a screen there was no room for is known while the screen is as it was: it is not
 // made again to be refused again. Once the terminal has another size it is.
 func TestAScreensSizeIsKnownWhileItStands(t *testing.T) {

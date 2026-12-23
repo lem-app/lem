@@ -421,15 +421,15 @@ func (s *sub) drained(n int, took time.Duration) {
 }
 
 // wholeDue says whether s, sent the screen alone, may be sent the whole now. It has kept up
-// for keptUp, and the terminal may be described whole again. The first whole one after it fell
-// behind comes then. One that falls behind again soon after a whole one waits wholeTimes as
-// long as that one took to be taken, and twice as long for each time more, up to
-// wholeWaitMost: history is paid for, and what is live comes first, at whatever pace the link
-// takes it. A program that has stopped for longer than the last whole one took, and for
-// wholeSilent, has the whole sent whatever the wait; one silent for wholeSilentMost has it
-// sent whatever the last took.
+// for keptUp, and one may be made for it at once: owed the whole, it is sent nothing else. The
+// first whole one after it fell behind comes then. One that falls behind again soon after a
+// whole one waits wholeTimes as long as that one took to be taken, and twice as long for each
+// time more, up to wholeWaitMost: history is paid for, and what is live comes first, at
+// whatever pace the link takes it. A program that has stopped for longer than the last whole
+// one took, and for wholeSilent, has the whole sent whatever the wait; one silent for
+// wholeSilentMost has it sent whatever the last took.
 func (s *sub) wholeDue(now time.Time) bool {
-	if !s.screenOnly || s.stale || s.last || now.Sub(s.lastSnap) < keptUp || now.Before(s.t.nextWhole[s.class()]) {
+	if !s.screenOnly || s.stale || s.last || now.Sub(s.lastSnap) < keptUp || !s.t.due(s, now, false) || !s.t.rested(s, now, false) {
 		return false
 	}
 	if s.backoff == 0 || s.wholeDone.IsZero() {
@@ -978,30 +978,23 @@ func unread(pty *os.File) bool {
 }
 
 // mayCut says, under mu, whether a snapshot would be given s now. One that is on its way to
-// another subscriber and still describes the terminal as it is is given at no cost. Making a
-// new one keeps the reader waiting and costs the holder the time it takes, so a terminal has
-// one made for the owner's subscribers no sooner than composeShare times as long as their last
-// of its kind, whole or the screen alone, took after it, and for guests' likewise, apart: a subscriber, or a guest who attaches again
-// and again, cannot have the holder doing little else, and nothing a guest does puts the
-// owner's next snapshot off. Viewers, who may come and go as they like, are made one no more
-// often than ViewerSnapshotGap, the owner's and guests' apart. A typist's is made when the
-// typist is due it.
+// another subscriber and still describes the terminal as it is is given at no cost.
 func (t *term) mayCut(s *sub, now time.Time) bool {
-	if t.scr == nil || !t.due(s, now, t.ground < t.tailStart) {
-		return false
-	}
-	if t.reusable(s, now, false) != nil {
-		return true
-	}
+	return t.scr != nil && t.due(s, now, t.ground < t.tailStart) &&
+		(t.reusable(s, now, false) != nil || t.rested(s, now, t.screenFor(s, now)))
+}
+
+// rested says, under mu, whether another snapshot, of the screen alone or whole, may be made
+// for s. Making one keeps the reader waiting and costs the holder the time it takes (see
+// composeShare), and viewers may come and go as they like: they are made one no more often
+// than ViewerSnapshotGap.
+func (t *term) rested(s *sub, now time.Time, screen bool) bool {
 	c := s.class()
 	next := t.nextWhole[c]
-	if t.screenFor(s, now) {
+	if screen {
 		next = t.nextScreen[c]
 	}
-	if now.Before(next) {
-		return false
-	}
-	return !s.view || now.Sub(t.viewSnap[c]) >= t.srv.lim.ViewerSnapshotGap
+	return !now.Before(next) && (!s.view || now.Sub(t.viewSnap[c]) >= t.srv.lim.ViewerSnapshotGap)
 }
 
 // composeShare: a terminal's snapshots of one kind take at most one part in composeShare+1 of
