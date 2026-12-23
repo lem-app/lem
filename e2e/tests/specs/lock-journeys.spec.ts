@@ -1208,6 +1208,8 @@ test.describe('a browser the person does not trust', () => {
     await go(me.page, '/');
     await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
     expect(await passes(me.page), 'passes kept').toBe(0);
+    await me.page.reload();
+    await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
     const a = door('a');
     await openFromMachine(me.page, unnamed(t));
     await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
