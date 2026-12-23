@@ -18,11 +18,11 @@ import (
 // once it takes it, and what came after.
 func TestASlowPageIsKeptWhileATypistIsDrawn(t *testing.T) {
 	parallel(t)
-	e := newEnvLimits(t, ptyholder.Limits{Snapshots: 6 << 20})
+	e := newEnvLimits(t, ptyholder.Limits{Snapshots: 3 << 20})
 	id := e.createTerminal("t")
 	ts, _ := e.attach(id)
 	c := collect(ts)
-	_, _ = ts.Write([]byte("L=$(for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do printf '\\033[31mab\\033[32mcd'; done); yes \"$L\" | head -n 20000; echo flood-$((6*7))\n"))
+	_, _ = ts.Write([]byte("L=$(for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do printf '\\033[31mab\\033[32mcd'; done); yes \"$L\" | head -n 10000; echo flood-$((6*7))\n"))
 	if !eventually(60*time.Second, func() bool { return c.has("flood-42") }) {
 		t.Fatal("no flood")
 	}

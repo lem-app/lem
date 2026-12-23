@@ -362,6 +362,53 @@ func (a *aloneScreen) ComposedScreen() []byte {
 	return []byte(a.text)
 }
 
+// A whole snapshot took long to make, and another is not to be made for three times as long. Who
+// comes meanwhile is drawn the screen at once and has the history when the whole may be made;
+// screens rest by what screens take, and one that may have the whole soon waits for it.
+func TestTheLiveScreenWaitsForNoWholeOnesRest(t *testing.T) {
+	tm, subs := lagTerm(Limits{}, false, false)
+	scr := &aloneScreen{standIn: newStandIn(80, 24), text: "a screen"}
+	tm.scr = scr
+	comes := func(s *sub, rest time.Duration) {
+		s.stale, s.synced = true, false
+		tm.nextWhole[owners], tm.nextScreen[owners] = time.Now().Add(rest), time.Time{}
+	}
+	cut := func(s *sub) bool {
+		tm.scrMu.Lock()
+		defer tm.scrMu.Unlock()
+		return tm.cut(s, false)
+	}
+	s, late := subs[0], subs[1]
+	comes(s, time.Hour)
+	if !cut(s) || !s.shot.screen {
+		t.Fatal("not drawn the screen while the whole may not be made")
+	}
+	tm.mu.Lock()
+	s.letGo()
+	kept := time.Now().Add(2 * keptUp)
+	if s.wholeDue(kept) {
+		t.Error("the whole is due before it may be made: what is live would wait for it")
+	}
+	tm.nextWhole[owners] = time.Time{}
+	if !s.wholeDue(kept) {
+		t.Error("the whole may be made, and is not due")
+	}
+	tm.mu.Unlock()
+
+	comes(late, time.Hour)
+	tm.nextScreen[owners] = time.Now().Add(time.Hour)
+	if cut(late) {
+		t.Error("a screen was made though the last screen's rest is not over")
+	}
+	comes(late, keptUp/2)
+	if cut(late) && late.shot.screen {
+		t.Error("drawn twice, for a whole one that was to come as soon")
+	}
+	if scr.made != 1 {
+		t.Errorf("the screen was made %d times", scr.made)
+	}
+}
+
 // The size of a screen there was no room for is known while the screen is as it was: it is not
 // made again to be refused again. Once the terminal has another size it is.
 func TestAScreensSizeIsKnownWhileItStands(t *testing.T) {
@@ -373,7 +420,7 @@ func TestAScreensSizeIsKnownWhileItStands(t *testing.T) {
 	cut := func() bool {
 		tm.scrMu.Lock()
 		defer tm.scrMu.Unlock()
-		tm.nextCompose = [2]time.Time{}
+		tm.nextScreen = [2]time.Time{}
 		return tm.cut(s, false)
 	}
 	for range 3 {
