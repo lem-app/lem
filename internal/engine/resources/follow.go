@@ -5,6 +5,7 @@ package resources
 
 import (
 	"context"
+	"maps"
 	"runtime"
 	"slices"
 	"strconv"
@@ -33,9 +34,9 @@ const followTick = 2 * time.Second
 // The most a list waits to know what the terminals it has just begun to follow show.
 const followWait = time.Second
 
-// The least time between two questions of where herdr's focus is: each change of the pane in
-// focus starts the terminal's pages again, and a program in a pane can move the focus as often as
-// it likes.
+// The least time between two questions of a follower where herdr's focus is, and between those that
+// move a terminal from pane to pane, whichever follower asked: each move starts the terminal's
+// pages again, and a program in a pane can move the focus as often as it likes.
 var focusFloor = 200 * time.Millisecond
 
 // What is asked of herdr; a test asks a fake.
@@ -69,6 +70,8 @@ type follower struct {
 	// The server whose focus is followed, and the pane that has it; "" for none.
 	srv herdr.Server
 	key string
+	// When what moved it to that pane was asked.
+	moved time.Time
 	// Closed once it was found what the terminal follows.
 	found chan struct{}
 }
@@ -108,36 +111,53 @@ func (m *Manager) followFocus(id string) (found <-chan struct{}, stop func()) {
 
 // setFollowed has terminal id follow pane key of server srv, while f is still its follower: one
 // that was stopped must not undo what the next one did. The focus is the server's, so every
-// terminal attached to it moves at once.
-func (m *Manager) setFollowed(f *follower, id string, srv herdr.Server, key string) {
+// terminal attached to it moves at once. It says false, and nothing moves, when one of them moved
+// less than focusFloor before asked, when herdr was asked for key: it is to be asked again.
+func (m *Manager) setFollowed(f *follower, id string, srv herdr.Server, key string, asked time.Time) bool {
 	m.followMu.Lock()
 	defer m.followMu.Unlock()
+	if m.follows[id] != f {
+		if m.follows[id] == nil {
+			m.agents.Follow("", id)
+		}
+		f.tell()
+		return true
+	}
+	attached := map[string]*follower{id: f}
+	if key != "" {
+		for other, o := range m.follows {
+			if o.key != "" && o.srv == srv {
+				attached[other] = o
+				if o.key != key && asked.Sub(o.moved) < focusFloor {
+					return false
+				}
+			}
+		}
+	}
+	for _, o := range attached {
+		if o.key != key {
+			o.moved = asked
+		}
+		o.srv, o.key = srv, key
+	}
+	m.agents.Follow(key, slices.Collect(maps.Keys(attached))...)
+	f.tell()
+	return true
+}
+
+// tell lets those go on who wait to know what the terminal follows: the hub has it by now.
+func (f *follower) tell() {
 	select {
 	case <-f.found:
 	default:
 		close(f.found)
 	}
-	if m.follows[id] != f {
-		if m.follows[id] == nil {
-			m.agents.Follow("", id)
-		}
-		return
-	}
-	f.srv, f.key = srv, key
-	moved := []string{id}
-	if key != "" {
-		for other, o := range m.follows {
-			if o != f && o.key != "" && o.srv == srv {
-				o.key = key
-				moved = append(moved, other)
-			}
-		}
-	}
-	m.agents.Follow(key, moved...)
 }
 
 // setNone has terminal id follow no pane.
-func (m *Manager) setNone(f *follower, id string) { m.setFollowed(f, id, herdr.Server{}, "") }
+func (m *Manager) setNone(f *follower, id string) {
+	m.setFollowed(f, id, herdr.Server{}, "", time.Time{})
+}
 
 // front is the process in front of terminal id and the user's home; 0 when it is the shell, or
 // the holder cannot say.
@@ -198,7 +218,9 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 		if at, pane, ok := focusOf(wctx, front, home); ok && at == srv {
 			key = paneKey(srv, pane)
 		}
-		m.setFollowed(f, id, srv, key)
+		if !m.setFollowed(f, id, srv, key, asked) {
+			continue
+		}
 		if key == "" {
 			return
 		}

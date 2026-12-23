@@ -31,6 +31,14 @@ type fakeHerdr struct {
 	pane    string
 	told    map[chan struct{}]struct{} // who is told of its events
 	slow    int                        // the client in front that is given no answer
+	// The clients in front that are given another answer: a server of their own with its pane, or
+	// none, from the server they are attached to.
+	apart map[int]place
+}
+
+type place struct {
+	srv  herdr.Server
+	pane string
 }
 
 func (h *fakeHerdr) set(f func(h *fakeHerdr)) {
@@ -59,9 +67,12 @@ func useFakeHerdr(t *testing.T, h *fakeHerdr) {
 			h.mu.Lock()
 			return herdr.Server{}, "", false
 		}
+		if p, ok := h.apart[front]; ok {
+			return p.srv, p.pane, p.pane != ""
+		}
 		return h.focusAt, h.pane, h.pane != ""
 	}
-	changesOf = func(ctx context.Context, _ int, _ string) (herdr.Server, <-chan struct{}, bool) {
+	changesOf = func(ctx context.Context, front int, _ string) (herdr.Server, <-chan struct{}, bool) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		ch := make(chan struct{}, 1)
@@ -72,6 +83,9 @@ func useFakeHerdr(t *testing.T, h *fakeHerdr) {
 			delete(h.told, ch)
 			close(ch)
 		})
+		if p := h.apart[front]; p.pane != "" {
+			return p.srv, ch, true
+		}
 		return h.client, ch, true
 	}
 }
@@ -419,5 +433,172 @@ func TestPanesAreFollowedOnlyForAReader(t *testing.T) {
 	r.has(t, "none in a pane", "own in "+ids[1])
 	if n := following(); n != 0 {
 		t.Fatalf("%d terminals followed after the pane's agent ended", n)
+	}
+}
+
+// starts tells the session of each start a page is sent, "" for none, until the page ends.
+func (p *AgentPage) starts(told func(session string)) {
+	for {
+		line, err := p.Next()
+		if err != nil {
+			return
+		}
+		var l struct {
+			Kind    string
+			Session struct{ ID string }
+		}
+		if json.Unmarshal(line, &l) == nil && l.Kind == "start" {
+			told(l.Session.ID)
+		}
+	}
+}
+
+// A server's focus moves its own terminals alone. Planted: a guest who types in a terminal of
+// another server, with a pane of the same name; a server with the first one's process number, begun
+// at another time; and a shell. None is ever shown what the first server's panes have.
+func TestAServersFocusMovesItsOwnTerminalsAlone(t *testing.T) {
+	other, again := herdr.Server{PID: 5151, Start: 9}, herdr.Server{PID: oneHerdr.PID, Start: oneHerdr.Start + 1}
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1",
+		apart: map[int]place{4244: {other, "w1:p1"}, 4245: {again, "w1:p1"}}}
+	e, ids, p := paned(t, h, "one", "other", "again")
+	guests, shell := ids[1], p.ref.ID
+	e.agentLive(paneKey(oneHerdr, "w1:p1"), "s1")
+	e.agentLive(paneKey(oneHerdr, "w1:p2"), "s2")
+	e.agentLive(paneKey(other, "w1:p1"), "theirs")
+	e.agentLive(paneKey(again, "w1:p1"), "later")
+	f := e.m.terminals.(*fronts)
+	e.m.terminals = f.TerminalProvider
+	if o := e.grantShare(shrA, guests, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace"); o.State != resource.OpSucceeded {
+		t.Fatal(o.Error)
+	}
+	guestTypes(e, shrA, guests)
+	e.m.terminals = f
+
+	var mu sync.Mutex
+	shown := map[string]map[string]bool{}
+	for id, l := range map[string]*fakeLease{
+		guests: e.guestLease(guest, shrA, trm(guests), protocol.ActTerminalAttach),
+		ids[2]: e.lease(trm(ids[2]), protocol.ActTerminalAttach),
+		shell:  e.lease(trm(shell), protocol.ActTerminalAttach),
+	} {
+		a, err := e.m.openAgent(l, trm(id), "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(a.Close)
+		shown[id] = map[string]bool{}
+		go a.starts(func(session string) {
+			mu.Lock()
+			defer mu.Unlock()
+			shown[id][session] = true
+		})
+	}
+	rest := ", theirs in " + guests
+	p.has(t, "each its own", "later in "+ids[2]+", s1 in "+ids[0]+rest)
+	for i := range 6 {
+		pane := []string{"w1:p2", "w1:p1"}[i%2]
+		h.set(func(h *fakeHerdr) { h.pane = pane })
+		e.follows(t, ids[0], paneKey(oneHerdr, pane))
+	}
+	p.stays(t, "each its own after the moves", "later in "+ids[2]+", s1 in "+ids[0]+rest)
+	mu.Lock()
+	defer mu.Unlock()
+	for id, want := range map[string]string{guests: "theirs", ids[2]: "later", shell: ""} {
+		delete(shown[id], "")
+		if len(shown[id]) > 1 || want != "" && !shown[id][want] || want == "" && len(shown[id]) != 0 {
+			t.Errorf("shown %v, not %q alone", shown[id], want)
+		}
+	}
+}
+
+// Planted: a terminal of the server whose own client is told no pane. The focus the server tells
+// another terminal is not given to it.
+func TestATerminalToldNoPaneIsNotMoved(t *testing.T) {
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
+	e, ids, _ := paned(t, h, "one", "two")
+	for _, id := range ids {
+		_, stop := e.m.followFocus(id)
+		defer stop()
+		e.follows(t, id, paneKey(oneHerdr, "w1:p1"))
+	}
+	h.set(func(h *fakeHerdr) { h.apart = map[int]place{4244: {}} })
+	e.follows(t, ids[1], "")
+	h.set(func(h *fakeHerdr) { h.pane = "w1:p2" })
+	e.follows(t, ids[0], paneKey(oneHerdr, "w1:p2"))
+	if key := e.followed(ids[1]); key != "" {
+		t.Fatalf("a terminal told no pane follows %q", key)
+	}
+}
+
+// Planted: a follower that was stopped has its answer only now. It moves neither its terminal,
+// which has another by then, nor any other of the server.
+func TestAStoppedFollowerMovesNothing(t *testing.T) {
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
+	e, ids, _ := paned(t, h, "one", "two")
+	_, stop := e.m.followFocus(ids[0])
+	e.m.followMu.Lock()
+	stopped := e.m.follows[ids[0]]
+	e.m.followMu.Unlock()
+	stop()
+	for _, id := range ids {
+		_, stop := e.m.followFocus(id)
+		defer stop()
+		e.follows(t, id, paneKey(oneHerdr, "w1:p1"))
+	}
+	e.m.setFollowed(stopped, ids[0], oneHerdr, paneKey(oneHerdr, "w1:p2"), time.Now().Add(time.Minute))
+	for _, id := range ids {
+		if key := e.followed(id); key != paneKey(oneHerdr, "w1:p1") {
+			t.Fatalf("a stopped follower had a terminal follow %q", key)
+		}
+	}
+}
+
+// Planted: a page that ends just as its next list is made. It has nothing followed after that.
+func TestAPageThatEndedFollowsNothing(t *testing.T) {
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
+	e, ids, p := paned(t, h, "one")
+	p.Close()
+	p.setPanes(map[string]bool{ids[0]: true})
+	if got := e.followed(ids[0]); got != "none" {
+		t.Fatalf("followed for a page that ended: %q", got)
+	}
+}
+
+// Planted: each of a server's terminals has a follower whose answer moves them all. None is moved
+// from pane to pane, and its pages started again, twice within a focusFloor by two of them.
+func TestTwoFollowersMoveATerminalAtMostSoOften(t *testing.T) {
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
+	e, ids, _ := paned(t, h, "one", "two")
+	var by []*follower
+	for _, id := range ids {
+		_, stop := e.m.followFocus(id)
+		defer stop()
+		e.follows(t, id, paneKey(oneHerdr, "w1:p1"))
+		e.m.followMu.Lock()
+		by = append(by, e.m.follows[id])
+		e.m.followMu.Unlock()
+	}
+	// Later than anything the followers themselves ask while the test runs.
+	asked := time.Now().Add(time.Hour)
+	for _, c := range []struct {
+		by      int
+		pane    string
+		after   time.Duration
+		moved   bool
+		follows string
+	}{
+		{1, "w1:p2", 0, true, "w1:p2"},
+		{0, "w1:p3", focusFloor - 1, false, "w1:p2"},
+		{0, "w1:p2", focusFloor - 1, true, "w1:p2"},
+		{0, "w1:p3", focusFloor, true, "w1:p3"},
+	} {
+		if moved := e.m.setFollowed(by[c.by], ids[c.by], oneHerdr, paneKey(oneHerdr, c.pane), asked.Add(c.after)); moved != c.moved {
+			t.Fatalf("%s after %v: moved %v", c.pane, c.after, moved)
+		}
+		for _, id := range ids {
+			if key := e.followed(id); key != paneKey(oneHerdr, c.follows) {
+				t.Fatalf("%s after %v: follows %q, not %q", c.pane, c.after, key, c.follows)
+			}
+		}
 	}
 }
