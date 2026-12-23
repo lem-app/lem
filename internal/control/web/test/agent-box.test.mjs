@@ -90,6 +90,9 @@ test('models, modes and context as they are shown', () => {
     assert.deepEqual([other.at, other.list[0][0], other.list.length], [0, 'bypassPermissions', 3]);
     assert.ok(!choices('mode', 'claude-code', 'default', given).list.some(([v]) => v === 'bypassPermissions'));
     assert.deepEqual(choices('mode', 'claude-code', 'default', null), { list: [['default', 'Ask before edits', 'Ask']], at: 0, offered: false });
+    // Another agent's are shown as it calls them, though one is spelled as Claude's.
+    assert.deepEqual(choices('model', 'pi', 'claude-opus-5-5', given).list[0], ['claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5']);
+    assert.deepEqual(choices('mode', 'opencode', 'plan', null).list, [['plan', 'plan', 'plan']]);
     assert.deepEqual(choices('mode', 'constructor', 'x'), { list: [['x', 'x', 'x']], at: 0, offered: false });
     assert.deepEqual(choices('mode', 'codex', undefined, { modes: 'x' }), { list: [], at: -1, offered: false });
     // Claude Code names its modes and gives no label but the name.

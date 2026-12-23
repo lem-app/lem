@@ -32,7 +32,7 @@ function hunks(v) {
 
 function questions(v) {
     return objects(v).map((q) => ({
-        question: str(q.question), header: str(q.header), multi: q.multi === true,
+        question: str(q.question), header: str(q.header), multi: q.multi === true, only: q.only === true,
         options: objects(q.options).map((o) => ({ label: str(o.label), description: str(o.description) })),
     }));
 }
