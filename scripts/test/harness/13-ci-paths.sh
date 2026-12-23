@@ -117,11 +117,11 @@ gitr mv docs/notes.md attic.txt
 gitr commit -q -m 'rename to an unknown path'
 check "ci-paths: a rename to an unknown path runs everything" bash -c '[ "$1" = "$2" ]' _ "$(rename_plan)" "$EVERYTHING"
 # A name git would put in quotes is read as it is.
-mkdir -p "$G/web/dashboard/src/components" && echo x >"$G/web/dashboard/src/components/Caf"$'\303\251\\".tsx'
+mkdir -p "$CP_GIT/web/dashboard/src/components" && echo x >"$CP_GIT/web/dashboard/src/components/Caf"$'\303\251\\".tsx'
 gitr add -A && gitr commit -q -m 'a name with more than ASCII, a quote and a backslash'
 check "ci-paths: a name git quotes gets the plan of its folder" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(rename_plan)" "$(plan web/dashboard/src/components/Cafe.tsx)"
 gitr update-ref refs/remotes/origin/main HEAD~1
-own_plan() { (cd "$G" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh) | sed -n 's/=true$//p' | sort | tr '\n' ' '; }
+own_plan() { (cd "$CP_GIT" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh) | sed -n 's/=true$//p' | sort | tr '\n' ' '; }
 check "ci-paths: ... in a checkout too" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(own_plan)" "$(plan web/dashboard/src/components/Cafe.tsx)"
 gitr reset -q --soft HEAD~1 && gitr rm -q -r --cached web
 check "ci-paths: ... and not yet added" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(own_plan)" "$(plan web/dashboard/src/components/Cafe.tsx)"
