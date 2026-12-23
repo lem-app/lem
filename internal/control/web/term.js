@@ -2758,37 +2758,32 @@ function terminal(frame, trip, early) {
         e.stopPropagation();
         term.focus();
     });
-    // The links xterm.js keeps for the line under a resting mouse are of the text it had when the
-    // mouse came: once the line is drawn anew, a press would open one of those, or none. They are
-    // asked for again before xterm.js hears of the mouse, or else soon, not at every draw: a
+    // The links xterm.js keeps for the row under the mouse are of the text it had when the mouse
+    // came to it: once the screen is drawn anew, a press would open one of those, or none. They
+    // are asked for again before xterm.js hears of the mouse, or else soon, not at every draw: a
     // program that prints without end would pay for it in each frame.
     // Where the mouse rests is read from pointer events: a mouse event's point is moved (unscale).
     let resting = null;
+    let outdated = false;
     let relook = 0;
     const lookAgain = () => {
         clearTimeout(relook);
         relook = 0;
         if (resting === null) return;
+        outdated = false;
         mouseOffRow(resting.x, resting.y);
         mouseTo(resting.x, resting.y);
     };
     for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
         screenEl?.addEventListener(type, (e) => {
             resting = e.pointerType === 'touch' ? null : { x: e.clientX, y: e.clientY };
-            if (relook !== 0) lookAgain();
+            if (outdated) lookAgain();
         });
     }
     screenEl?.addEventListener('pointerleave', () => { resting = null; });
-    term.onRender(({ start, end }) => {
-        if (resting === null || relook !== 0) return;
-        const r = screenEl.getBoundingClientRect();
-        const b = term.buffer.active;
-        const wrapped = (row) => b.getLine(b.viewportY + row)?.isWrapped === true;
-        let first = Math.floor(((resting.y - r.top) / r.height) * term.rows);
-        let last = first;
-        while (first > 0 && wrapped(first)) first--;
-        while (last < term.rows - 1 && wrapped(last + 1)) last++;
-        if (start <= last && end >= first) relook = setTimeout(lookAgain, LINK_LOOK_MS);
+    term.onRender(() => {
+        outdated = true;
+        if (resting !== null && relook === 0) relook = setTimeout(lookAgain, LINK_LOOK_MS);
     });
     let webgl = null;
     el.dataset.renderer = 'dom';

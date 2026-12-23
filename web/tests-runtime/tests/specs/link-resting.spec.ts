@@ -158,6 +158,39 @@ for (const rows of ROWS_ON ? [true] : [false, true]) {
       await expect.poll(() => said(f)).toBe(long('new'));
     });
 
+    test('a link over two rows cut off by an erase that draws only the first: the row left opens nothing', async ({ page }) => {
+      const f = await terminal(page, rows);
+      const { cols } = await shown(f);
+      const long = `https://old.test/${'a'.repeat(cols)}`;
+      await screen(f, `\x1b[?1049h${HOME}\x1b[5;1H${long}\x1b[3;1H`, 'https://old.test/');
+      await rest(page, f, 5, 6);
+      await expect.poll(() => said(f)).toBe(long);
+      await screen(f, `\x1b[5;${cols}H\x1b[1J\x1b[5;1Hhttps://new.test/x\x1b[3;1H`, 'https://new.test/x');
+      await expect.poll(() => said(f)).toBe(null);
+      await press(page);
+      expect(await opened(f)).toEqual([]);
+    });
+
+    test('a link replaced while the pointer was away over a layer: back on its row, the new one is said and opens', async ({ page }) => {
+      const f = await terminal(page, rows);
+      await screen(f, row(5, OLD), OLD);
+      await rest(page, f, 5, 5);
+      await expect.poll(() => said(f)).toBe(OLD);
+      const { box, cols } = await shown(f);
+      await f.evaluate((b) => {
+        const d = document.createElement('div');
+        d.style.cssText = `position:fixed;z-index:99999;top:${b.top}px;height:${b.height}px;left:${b.left + b.width / 2}px;width:${b.width / 2}px`;
+        document.body.append(d);
+      }, box);
+      await rest(page, f, cols - 3, 5);
+      await expect.poll(() => said(f)).toBe(null);
+      await screen(f, row(5, NEW), NEW);
+      await rest(page, f, 6, 5);
+      await expect.poll(() => said(f)).toBe(NEW);
+      await press(page);
+      expect(await opened(f)).toEqual([NEW]);
+    });
+
     test('a link taken away is no longer said, and nothing opens', async ({ page }) => {
       const f = await terminal(page, rows);
       await screen(f, row(5, OLD), OLD);
