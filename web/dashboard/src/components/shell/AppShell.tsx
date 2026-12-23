@@ -28,7 +28,7 @@ import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { hasAccess } from '@/lock/shares';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { LockDelivery } from '@/components/lock/LockDelivery';
-import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
+import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import type { Workspaces } from '@/runtime/workspace';
@@ -106,6 +106,7 @@ function Layout() {
   );
   const onWorkspace = route.name === 'workspace';
   const focusView = onWorkspace && prefs.focus;
+  const flush = edgeToEdge(prefs);
   const rail = !focusView && !prefs.sidebar;
   const full =
     useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkspace;
@@ -179,9 +180,9 @@ function Layout() {
             'flex min-h-0 flex-1 flex-col',
             onWorkspace
               ? cn(
-                  focusView ? 'p-0' : prefs.style === 'compact' ? 'md:p-1' : 'md:p-2',
-                  inset &&
-                    'pb-[env(safe-area-inset-bottom)] md:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
+                  !flush && 'md:p-2',
+                  inset && 'pb-[env(safe-area-inset-bottom)]',
+                  inset && !flush && 'md:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
                 )
               : 'overflow-y-auto overscroll-contain px-4 pt-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] md:px-8 md:pt-8 md:pb-[calc(env(safe-area-inset-bottom)+2rem)]',
           )}
@@ -190,7 +191,11 @@ function Layout() {
           <div
             className={cn(
               'w-full',
-              onWorkspace ? 'max-md:[&>*]:m-2 max-md:[&>*]:w-auto' : 'mx-auto max-w-6xl',
+              !onWorkspace
+                ? 'mx-auto max-w-6xl'
+                : flush
+                  ? '[&>*]:m-2 [&>*]:w-auto'
+                  : 'max-md:[&>*]:m-2 max-md:[&>*]:w-auto',
               (full || away) && 'hidden',
             )}
           >
