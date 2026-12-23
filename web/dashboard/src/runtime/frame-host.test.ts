@@ -662,6 +662,53 @@ describe('the wheel over a cover', () => {
   });
 });
 
+describe('a finger on a cover', () => {
+  const finger = (type: string, x: number, y: number, at: number, more = {}) =>
+    ({
+      type,
+      isPrimary: true,
+      pointerType: 'touch',
+      pointerId: 7,
+      clientX: x,
+      clientY: y,
+      timeStamp: at,
+      ...more,
+    }) as PointerEvent;
+  const laid = (f: ReturnType<typeof frame>) => {
+    vi.spyOn(f.host.el, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 400, 300));
+    return vi.spyOn(f.host, 'post');
+  };
+
+  it('is sent from where it came down, past the frame’s edge too, until its lift', () => {
+    const f = inited();
+    const sent = laid(f);
+    f.host.touch(finger('pointerdown', 110.6, 60.2, 1000));
+    f.host.touch(finger('pointermove', 108.6, 20.2, 1016.4));
+    f.host.touch(finger('pointerup', 110.6, 70.2, 1032));
+    f.host.touch(finger('pointermove', 110.6, 90.2, 1048));
+    expect(sent.mock.calls.map(([m]) => m)).toEqual([
+      { v: 1, t: 'touch', phase: 'start', x: 10, y: 10, dx: 0, dy: 0, at: 0 },
+      { v: 1, t: 'touch', phase: 'move', x: 10, y: 10, dx: 2, dy: 40, left: true, up: true, at: 16 },
+      { v: 1, t: 'touch', phase: 'end', x: 10, y: 10, dx: 0, dy: 10, at: 32 },
+    ]);
+  });
+
+  it('is the first finger’s alone, never the mouse’s, and none before the frame is up', () => {
+    const f = inited();
+    const sent = laid(f);
+    f.host.touch(finger('pointerdown', 110, 60, 0, { pointerType: 'mouse' }));
+    f.host.touch(finger('pointerdown', 110, 60, 0, { isPrimary: false }));
+    f.host.touch(finger('pointermove', 110, 90, 16));
+    const early = frame();
+    const none = laid(early);
+    early.host.touch(finger('pointerdown', 110, 60, 0));
+    expect([sent.mock.calls, none.mock.calls]).toEqual([[], []]);
+    f.host.touch(finger('pointerdown', 110, 60, 32));
+    f.host.touch(finger('pointermove', 110, 90, 48, { pointerId: 8 }));
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("FrameHost: a terminal's agent bar", () => {
   const WAITING = { v: 1, t: 'agent', state: 'waiting', layout: 'agent' };
 
@@ -789,6 +836,61 @@ describe("FrameHost: a terminal's agent bar", () => {
     spy(w());
     f.host.post(INIT);
     expect(sent).toEqual([INIT, { v: 1, t: 'agent_others', on: true }]);
+  });
+});
+
+describe('FrameHost: a page a program asks to have opened', () => {
+  const id = '0123456789abcdef0123456789abcdef';
+  const ask = { v: 1, t: 'open_ask', id, url: 'https://github.com/login/device' };
+  const setup = (kind: FrameKind, own: boolean) => {
+    const f = frame(kind, own);
+    const w = f.host.el.contentWindow;
+    if (w === null) throw new Error('no frame window');
+    const post = vi.spyOn(w, 'postMessage');
+    const got: unknown[] = [];
+    f.host.onOpen = (m) => {
+      got.push(m);
+      return true;
+    };
+    const answers = () => post.mock.calls.map((c) => c[0] as FrameOut).filter((m) => m.t === 'open_answer');
+    return { ...f, got, answers };
+  };
+
+  it("takes it from the user's own terminal alone, once it has begun, and answers", () => {
+    const f = setup('terminal', true);
+    f.deliver(ask);
+    expect(f.got).toEqual([]);
+    f.host.post(INIT);
+    f.deliver(ask);
+    expect(f.got).toEqual([{ id, url: ask.url }]);
+    f.host.onOpen = () => false;
+    f.deliver(ask);
+    f.host.onOpen = null;
+    f.deliver(ask);
+    f.host.openAnswer(id, 'closed');
+    f.host.onOpenGone = (i) => f.got.push(i);
+    f.deliver({ v: 1, t: 'open_gone', id });
+    expect(f.got.at(-1)).toBe(id);
+    expect(f.answers()).toEqual(
+      ['shown', 'refused', 'refused', 'closed'].map((state) => ({ v: 1, t: 'open_answer', id, state })),
+    );
+  });
+
+  it("never takes or answers it for a guest's terminal, an app or a machine's page", () => {
+    for (const [kind, own] of [
+      ['terminal', false],
+      ['app', true],
+      ['machine', true],
+    ] as const) {
+      const f = setup(kind, own);
+      f.host.post(INIT);
+      f.deliver(ask);
+      f.host.openAnswer(id, 'closed');
+      f.host.onOpenGone = (i) => f.got.push(i);
+      f.deliver({ v: 1, t: 'open_gone', id });
+      expect(f.got, kind).toEqual([]);
+      expect(f.answers(), kind).toEqual([]);
+    }
   });
 });
 
