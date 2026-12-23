@@ -2249,7 +2249,7 @@ c_floor_warn() {
   "${TURNC[@]}" up --detach warn >/dev/null 2>&1
   for i in $(seq 1 80); do port_open "$N.31:9201" && break; sleep 0.25; done
   printf '1024\n' >"$STAGE/turn-port-floor"
-  turn_x "$SELFCHECK" status 2>&1 | grep -q "ip_unprivileged_port_start is 1024, above 443" || { echo "no floor warning"; rc=1; }
+  turn_x "$SELFCHECK" status 2>&1 | grep "ip_unprivileged_port_start is 1024, above 443" >/dev/null || { echo "no floor warning"; rc=1; }
   turn_x "$SELFCHECK" >/dev/null 2>&1
   if port_open "$N.31:9201"; then echo "the listener stayed open on a floor of 1024"; rc=1; fi
   printf '443\n' >"$STAGE/turn-port-floor"
@@ -2266,9 +2266,9 @@ c_fw_warn() {
     "${TURNC[@]}" up --detach warn >/dev/null 2>&1
     for i in $(seq 1 80); do port_open "$N.31:9201" && break; sleep 0.25; done
     port_open "$N.31:9201" || { echo "the listener did not open with the firewall loaded"; rc=1; }
-    if turn_x "$SELFCHECK" status 2>&1 | grep -q "the host firewall's rules"; then echo "a firewall warning with the firewall loaded"; rc=1; fi
+    if turn_x "$SELFCHECK" status 2>&1 | grep "the host firewall's rules" >/dev/null; then echo "a firewall warning with the firewall loaded"; rc=1; fi
     cp "$STAGE/turn-nft-$l" "$STAGE/turn-nft-output"
-    turn_x "$SELFCHECK" status 2>&1 | grep -q "the host firewall's rules for coturn: " || { echo "no firewall warning ($l)"; rc=1; }
+    turn_x "$SELFCHECK" status 2>&1 | grep "the host firewall's rules for coturn: " >/dev/null || { echo "no firewall warning ($l)"; rc=1; }
     turn_x "$SELFCHECK" >/dev/null 2>&1
     if port_open "$N.31:9201"; then echo "the listener stayed open with the firewall $l"; rc=1; fi
   done
@@ -2547,7 +2547,7 @@ if cp_x "$RENEW" --fresh >>"$OUT/renew-fresh.log" 2>&1 && b="$(serial "$N.20" ap
   row "renewal: --fresh issues anew" "a certificate not due: replaced and served" "-" "pass"
 else fail "lem-renew --fresh (renew-fresh.log)"; row "renewal: --fresh issues anew" "a certificate not due: replaced and served" "-" "FAIL"; fi
 lego_sh() { cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_compose --progress quiet --profile acme run --rm --no-deps -T --entrypoint sh lego -c "$1"' _ "$1"; }
-cert_present() { cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_cert_cat' 2>/dev/null | grep -q 'BEGIN CERTIFICATE'; }
+cert_present() { cp_x bash -c '. deploy/bin/lem-common.sh && lem_load && lem_cert_cat' 2>/dev/null | grep 'BEGIN CERTIFICATE' >/dev/null; }
 CA_GOOD=https://pebble.lem.test:14000/dir
 # pebble answers 404 for this path at once; lego retries a closed port for
 # about 30 s.
@@ -2613,7 +2613,7 @@ c_fresh_killed() {
   set +m
   for i in $(seq 1 120); do
     docker ps --filter "label=com.docker.compose.project=$CP" --filter "label=com.docker.compose.service=lego" \
-      --format '{{.Command}}' | grep -q 'lego run' && break
+      --format '{{.Command}}' | grep 'lego run' >/dev/null && break
     sleep 0.5
   done
   echo "lego in flight after $i polls"
@@ -2649,7 +2649,7 @@ c_fresh_restore_fails() {
   set +m
   for i in $(seq 1 120); do
     docker ps --filter "label=com.docker.compose.project=$CP" --filter "label=com.docker.compose.service=lego" \
-      --format '{{.Command}}' | grep -q 'lego run' && break
+      --format '{{.Command}}' | grep 'lego run' >/dev/null && break
     sleep 0.5
   done
   sleep 2

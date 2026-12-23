@@ -29,7 +29,7 @@ import { hasAccess } from '@/lock/shares';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { LockDelivery } from '@/components/lock/LockDelivery';
 import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
-import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
+import { canonicalWorkspace, navigate, parseRoute, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import type { Workspaces } from '@/runtime/workspace';
 import { useKeyboardLayout, useStillWhilePressed } from '@/lib/viewport';
@@ -219,6 +219,8 @@ function localStorageOrNull(): Storage | null {
   }
 }
 
+const STARTS_LATE: ReadonlySet<Route['name']> = new Set<Route['name']>(['workspace', 'tab']);
+
 function useSessionsStore(
   on: boolean,
   workspace: Workspaces,
@@ -227,10 +229,17 @@ function useSessionsStore(
   const [store, setStore] = useState<SessionsStore | null>(null);
   useEffect(() => {
     if (!on) return;
-    const channels = new MachineChannels({ workspace, inventory });
+    const channels = new MachineChannels({
+      workspace,
+      inventory,
+      startLate: STARTS_LATE.has(parseRoute(location.pathname).name),
+    });
     const made = new SessionsStore(channels, inventory);
     setStore(made);
+    const end = () => made.close();
+    workspace.signal.addEventListener('abort', end);
     return () => {
+      workspace.signal.removeEventListener('abort', end);
       made.close();
       channels.close();
       setStore(null);

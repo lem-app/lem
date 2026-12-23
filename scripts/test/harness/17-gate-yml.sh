@@ -23,9 +23,9 @@ gate_yml_ok() {
   [ "$(grep -c '^  group:' "$y")" = 1 ] && grep -qx '  cancel-in-progress: true' "$y" || return 1
   ! grep -qE 'github\.event\.(action|label|changes|sender)|event\.action' "$y" || return 1
   # Every job's condition: the plan's word, or the verdict's always().
-  ! grep -E '^    if:' "$y" | grep -vxE "    if: needs\.plan\.outputs\.[a-z0-9_]+ == 'true'|    if: always\(\)" | grep -q . || return 1
+  ! grep -E '^    if:' "$y" | grep -vxE "    if: needs\.plan\.outputs\.[a-z0-9_]+ == 'true'|    if: always\(\)" | grep . >/dev/null || return 1
   [ "$(grep -cx '    if: always()' "$y")" = 1 ] || return 1
-  sed -n '/^  plan:$/,/^    steps:$/p' "$y" | grep -q '^    if:' && return 1
+  sed -n '/^  plan:$/,/^    steps:$/p' "$y" | grep '^    if:' >/dev/null && return 1
   g="$(sed -n '/^  gate:$/,$p' "$y")"
   [ "$(sed -n 2,3p <<<"$g")" = "$(printf '    name: gate\n    if: always()')" ] || return 1
   ! grep -qE '^ {6,}if:|exit 0' <<<"$g"
@@ -68,7 +68,7 @@ queue_live_ok() { # the workflows directory
         { echo "$f: job $j does not first check that its queue group is live" >&2; return 1; }
       # Nothing more in the check's own step: what follows it is a new step.
       sed -n '/^    steps:$/,$p' <<<"$body" | awk -v k="$(wc -l <<<"$QUEUE_LIVE")" \
-        'NR <= k + 1 || /^$/ || /^      #/ {next} {exit !/^      - /} END {}' ||
+        'NR <= k + 1 || /^$/ || /^      #/ {next} !seen++ && !/^      - / {bad = 1} END {exit bad}' ||
         { echo "$f: job $j has more in its queue check's step" >&2; return 1; }
     done
   done
@@ -280,9 +280,9 @@ awk '/^        exclude:/ {print "        include:"; print "          - lanes: \"
 check "e2e.yml guard: a matrix include (it adds an excluded lane back) fails" not e2e_lanes "$EP/include.yml" fast pull_request false
 eplant lane_gone '/^          - "samesite:3\/3"$/d'
 check "e2e.yml guard: a lane gone from the matrix fails" not test "$(e2e_matrix "$EP/lane_gone.yml")" = "$E2E_EVERY"
-gate_e2e_tier() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -qxF '      tier: ${{ needs.plan.outputs.tier }}' && grep -qxF '      tier: ${{ steps.paths.outputs.tier }}' "$1"; }
+gate_e2e_tier() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -xF '      tier: ${{ needs.plan.outputs.tier }}' >/dev/null && grep -qxF '      tier: ${{ steps.paths.outputs.tier }}' "$1"; }
 check "gate.yml: the e2e call passes the plan's tier" gate_e2e_tier "$GY"
-gate_e2e_engines() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -qxF "      all_engines: \${{ needs.plan.outputs.e2e_full == 'true' }}"; }
+gate_e2e_engines() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -xF "      all_engines: \${{ needs.plan.outputs.e2e_full == 'true' }}" >/dev/null; }
 check "gate.yml: ... and whether it asks for every engine" gate_e2e_engines "$GY"
 mkdir -p "$GP"
 sed 's/^      all_engines: .*/      all_engines: false/' "$GY" >"$GP/engines.yml"

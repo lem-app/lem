@@ -107,7 +107,7 @@ else
 fi
 
 issue="$(api --paginate "repos/$REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq \
-  '.[] | select(.pull_request == null and .title == "'"$TITLE"'") | .number' | head -1)"
+  '.[] | select(.pull_request == null and .title == "'"$TITLE"'") | .number' | sed -n 1p)"
 
 if [ -z "$failed" ]; then
   if [ "$green" = 0 ]; then

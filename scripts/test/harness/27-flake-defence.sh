@@ -137,7 +137,7 @@ verdict_whole() { # gate.yml
   [ "$jobs" = "$(cut -d: -f1 <<<"$loop" | sort)" ] || { echo "gate.yml: jobs and the verdict's loop differ" >&2; return 1; }
   while IFS=: read -r j k; do
     grep -qx "$k" <<<"$outs" || { echo "gate.yml: the plan has no output $k" >&2; return 1; }
-    sed -n "/^  $j:\$/,/^  [a-z]/p" "$y" | grep -qxF "    if: needs.plan.outputs.$k == 'true'" || { echo "gate.yml: $j does not run on $k" >&2; return 1; }
+    sed -n "/^  $j:\$/,/^  [a-z]/p" "$y" | grep -xF "    if: needs.plan.outputs.$k == 'true'" >/dev/null || { echo "gate.yml: $j does not run on $k" >&2; return 1; }
   done <<<"$loop"
 }
 check "gate.yml: every job is in the verdict's needs and loop, on its own plan key" verdict_whole .github/workflows/gate.yml
@@ -150,7 +150,7 @@ check "gate.yml guard: burn-in on another key fails" vplant key "s/^    if: need
 check "gate.yml guard: the plan's burn_in output dropped fails" vplant out '/^      burn_in: /d'
 
 FW=.github/workflows/flake-watch.yml BW=.github/workflows/burn-in.yml
-pinned() { ! grep -E '^\s*(- )?uses: ' "$1" | grep -vE 'uses: (\./\.github/workflows/[a-z-]+\.yml|[a-z-]+/[a-z-]+@[0-9a-f]{40} # v[0-9.]+)$' | grep -q .; }
+pinned() { ! grep -E '^\s*(- )?uses: ' "$1" | grep -vE 'uses: (\./\.github/workflows/[a-z-]+\.yml|[a-z-]+/[a-z-]+@[0-9a-f]{40} # v[0-9.]+)$' | grep . >/dev/null; }
 for f in "$FW" "$BW"; do
   check "$f: every action pinned by its full sha" pinned "$f"
   check "$f: contents: read, and no other permission" \
