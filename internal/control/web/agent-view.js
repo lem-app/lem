@@ -1632,7 +1632,7 @@ export class AgentView {
                 this.rowBody(row, this.model.items.get(item.id), unit.open.has(item.id));
             };
             const form = CHANGES.has(item.name) ? this.changeOpener(press) : this.opener(press);
-            el.append(form.line, form.body);
+            el.append(form.line);
             row = { el, form, said: '' };
             unit.form.rows.set(item.id, row);
         }
@@ -1662,8 +1662,12 @@ export class AgentView {
         const f = row.form;
         f.press.setAttribute('aria-expanded', String(opened));
         f.line.classList.toggle('lem-agent-opened', opened);
-        f.body.hidden = !opened;
-        if (!opened) return;
+        if (!opened) {
+            // Not hidden: in Firefox each row that has a hidden one goes in slower the more there are.
+            f.body.remove();
+            return;
+        }
+        if (f.body.parentNode === null) f.line.after(f.body);
         if (item.kind === 'tool') this.callInto(f, f.body, item);
         else this.grow(row, f.body, item.text, () => this.newWords());
     }
