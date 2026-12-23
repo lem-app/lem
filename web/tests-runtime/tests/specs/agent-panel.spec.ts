@@ -257,6 +257,8 @@ test('nothing of a file goes to the dashboard, and past the draft the browser ke
   await files(f).nth(1).click();
   await panel(f).getByRole('separator').press('ArrowLeft');
   await paneItem(page, RES.termA, 'Files');
+  await panel(f).getByRole('button', { name: 'All files' }).click();
+  await expect(panel(f).getByRole('treeitem').first()).toBeVisible();
   await close(f).click();
   await page.keyboard.press('Control+Shift+E');
   await expect(panel(f)).toBeVisible();
