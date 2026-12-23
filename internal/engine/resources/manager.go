@@ -38,6 +38,8 @@ type Config struct {
 	AppSharing func() bool
 	// Where the agents' helpers find the engine; "" takes none.
 	AgentSocket string
+	// Where a program's helper asks for a web page to be opened; "" takes none.
+	OpenSocket string
 	// Whether the owner's account has the agent view. Unset: no.
 	AgentView func() bool
 	// Told when an agent's session in a terminal has waited for its owner, or has ended a long
@@ -174,6 +176,7 @@ type Manager struct {
 	progs     map[string][]progEntry
 
 	agents *agent.Hub
+	opens  opens
 
 	hooks hooks
 }
@@ -281,6 +284,8 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 
 		guestAgents: map[string]map[*agent.Sub]string{},
 		follows:     map[string]*follower{},
+		opens: opens{pages: map[string]map[lease]*OpenPage{}, asks: map[string]*openAsk{},
+			spent: map[string]openBudget{}},
 	}
 	m.agents = agent.NewHub(m.agentView)
 	m.agents.OnAttention(cfg.Attention)
@@ -338,6 +343,11 @@ func (m *Manager) Run(ctx context.Context) {
 	if m.cfg.AgentSocket != "" {
 		served := make(chan struct{})
 		go func() { defer close(served); m.serveAgents(ctx) }()
+		defer func() { <-served }()
+	}
+	if m.HasOpens() {
+		served := make(chan struct{})
+		go func() { defer close(served); m.serveOpens(ctx) }()
 		defer func() { <-served }()
 	}
 	t := time.NewTicker(m.cfg.ReconcileInterval)

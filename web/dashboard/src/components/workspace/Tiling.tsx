@@ -17,6 +17,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
+import { flushSync } from 'react-dom';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { closeMenus, menusSettled } from '@/components/ui/menu';
@@ -43,7 +44,14 @@ import {
   type Tile,
   type Zone,
 } from '@/runtime/layout/tile';
-import { WorkspaceFull, frameAway, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
+import {
+  REFUSED,
+  WorkspaceFull,
+  frameAway,
+  type Tab,
+  type Tiles,
+  type WorkspaceView,
+} from '@/runtime/workspace';
 import { useCardPane } from './conn';
 import { FrameSlot, PaneState, giveTab, type BesideAction } from './Panes';
 import { useViewKey } from './tiling/view-key';
@@ -52,6 +60,7 @@ import {
   DRAG_START,
   capture,
   captureMarks,
+  focusPicker,
   setDragPhase,
   mayGiveBack,
   setDropWorkspace,
@@ -63,13 +72,15 @@ import {
   workspaceAt,
 } from './tiling/drag';
 import { usePaneMode } from './tiling/pane-mode';
-import { useViewPrefs } from './tiling/view-prefs';
+import { edgeToEdge, useViewPrefs } from './tiling/view-prefs';
 import { paneName, paneStatus } from './keys';
 import { workspaceLabel } from './WorkspaceList';
 
 export const SETTLE_MS = 300;
 export const REST_MS = 250;
 export const KEY_COMMIT_MS = 300;
+
+const NO_ROOM = 'There is no room for another pane here.';
 
 const px = (r: Rect): CSSProperties => ({ left: r.x, top: r.y, width: r.w, height: r.h });
 
@@ -204,9 +215,9 @@ export function Tiling({
   const full = view.full === null ? null : (slots.find((t) => t.id === view.full) ?? null);
   const focusStyle = prefs.focus && !narrow;
   // A phone's one pane is drawn to the edges in either style.
-  const compact = !narrow && (prefs.style === 'compact' || focusStyle);
+  const compact = !narrow && edgeToEdge(prefs);
   const edge = narrow || compact || full !== null;
-  const gap = narrow ? 0 : compact ? 4 : 8;
+  const gap = narrow ? 0 : compact ? 1 : 8;
   const hit = coarse ? 24 : 8;
   const headDefault = narrow ? 44 : compact ? 24 : 32;
   const box = useRef<HTMLDivElement>(null);
@@ -217,6 +228,7 @@ export function Tiling({
   const [slide, setSlide] = useState<{ div: Divider; weights: number[] } | null>(null);
   const [held, setHeld] = useState<ReadonlyMap<string, { w: number; h: number }> | null>(null);
   const [grab, setGrab] = useState<Grab | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   const [heads, setHeads] = useState<ReadonlyMap<string, number>>(new Map());
 
   const all: Rect = { x: 0, y: 0, w: size.w, h: size.h };
@@ -272,7 +284,7 @@ export function Tiling({
         : key === keys
           ? 'active'
           : 'dim';
-  const padding = one || full !== null ? 0 : pad(gap, hit);
+  const padding = one || full !== null || compact ? 0 : pad(gap, hit);
   const headOf = (key: string): number => (full !== null ? 0 : (heads.get(key) ?? headDefault));
   const bodyRect = (t: Tile): Rect => bodyOf(t.rect, headOf(t.key));
   const frameRect = (t: Tile): Rect => {
@@ -553,13 +565,30 @@ export function Tiling({
   });
 
   const others = tiles.workspaces.filter((w) => w.id !== tiles.current.id);
-  const splitOk = canSplit(tiles.current) === null;
+  const refusal = canSplit(tiles.current);
+  const splitOk = refusal === null;
+  const addPane = (key: string, side: Side) => {
+    // The picker is there to take the keys once the pane is drawn.
+    flushSync(() => {
+      if (!keysHere.includes('')) workspace.splitPane(key, side);
+      else {
+        if (tiles.zoom !== null) workspace.zoom(null);
+        workspace.select('');
+      }
+    });
+    focusPicker();
+  };
+  const addRefusal = (canFit: boolean): string | null =>
+    keysHere.includes('') ? null : refusal !== null ? REFUSED[refusal] : canFit ? null : NO_ROOM;
   const actionsOf = (key: string, tab: Tab | null): PaneActions => {
     const sides: Side[] = ['left', 'right', 'top', 'bottom'];
     const nudge: Partial<Record<Side, () => void>> = {};
     if (tab !== null && !narrow && tiles.zoom === null)
       for (const s of sides) if (workspace.canNudge(key, s)) nudge[s] = () => void workspace.nudge(key, s);
-    const at = shownTiles.find((t) => t.key === key)?.rect;
+    // Zoomed, a pane is split at the size it goes back to.
+    const at = (tiles.zoom === null ? shownTiles : tile(model, all, gap, hit, FIT).tiles).find(
+      (t) => t.key === key,
+    )?.rect;
     const longSide: Side = at !== undefined && at.h > at.w ? 'bottom' : 'right';
     const canSplitTo = (side: Side) =>
       splitOk && (one || fits(placed(model, null, { beside: key, side }), all, gap));
@@ -587,6 +616,10 @@ export function Tiling({
       full: tab === null ? null : () => onFull(tab),
       beside: tab === null || tab.guest !== undefined ? null : beside(tab),
       longSide,
+      add:
+        tab === null
+          ? null
+          : { run: () => addPane(key, longSide), refusal: addRefusal(canSplitTo(longSide)) },
     };
   };
   const topRight = focusStyle
@@ -599,11 +632,20 @@ export function Tiling({
       )
     : null;
 
+  // By place, not by element: a pane's header, frame and cards are siblings here. A touch has no hover.
+  const trackOver = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const b = box.current?.getBoundingClientRect();
+    if (b === undefined || e.pointerType === 'touch') return;
+    const [x, y] = [e.clientX - b.left, e.clientY - b.top];
+    const t = shownTiles.find(({ rect: r }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
+    setOver(t?.key ?? null);
+  };
+
   const src = grab === null ? null : 'pane' in grab.src ? grab.src.pane : null;
   return (
     <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', full !== null && 'p-0')}>
       {!narrow && cramped && full === null && tiles.zoom === null && !typing && (
-        <PaneChips tiles={tiles} settling={settling} />
+        <PaneChips tiles={tiles} compact={compact} settling={settling} />
       )}
       <div
         ref={box}
@@ -614,6 +656,10 @@ export function Tiling({
         data-settling={settling ? 'true' : undefined}
         data-cramped={cramped ? 'true' : undefined}
         data-pane-mode={paneMode?.entry}
+        // A frame takes the pointer's moves: entering it is the last this page hears.
+        onPointerOver={trackOver}
+        onPointerMove={trackOver}
+        onPointerLeave={() => setOver(null)}
       >
         {full === null &&
           shownTiles.map((t) => {
@@ -629,6 +675,7 @@ export function Tiling({
                 keyed={tab !== null && tab.id === keys}
                 tone={toneOf(t.key)}
                 on={shownTiles.length === 1 || t.key === tiles.selected}
+                over={t.key === over && dragNow !== 'move'}
                 paneStatus={t.key === chosen ? status : null}
                 tried={tab !== null && tab.id === tried}
                 shown={visible}
@@ -701,22 +748,18 @@ export function Tiling({
             />
           );
         })}
-        {(compact || narrow) &&
+        {narrow &&
           full === null &&
           shownTiles.map((t) => {
             const tab = view.tabs.find((x) => x.id === t.key);
-            const active = toneOf(t.key) === 'active';
-            if (!active && tab?.guest === undefined) return null;
+            if (tab?.guest === undefined) return null;
             return (
               <div
                 key={`ring-${t.key}`}
                 aria-hidden="true"
-                className={cn(
-                  'pointer-events-none absolute z-10 ring-inset',
-                  active ? 'ring-1 ring-secondary-foreground' : 'ring-2 ring-sky-500',
-                )}
+                className="pointer-events-none absolute z-10 ring-2 ring-sky-500 ring-inset"
                 style={px({ ...t.rect })}
-                data-testid={active ? 'keys-ring' : 'share-ring'}
+                data-testid="share-ring"
               />
             );
           })}
@@ -752,8 +795,8 @@ export function Tiling({
             />
           );
         })}
-        {/* The dividers: in the gaps; their hit area reaches over the slots'
-            own padding, never a frame (layout/tile.ts). */}
+        {/* The dividers: in the gaps. Their hit area reaches over the slots' own padding
+            (layout/tile.ts); Compact has none, so there it lies over the frames' edges. */}
         {laid.dividers.map((d) => {
           const row = d.dir === 'row';
           const pair = (d.weights[d.index] ?? 0) + (d.weights[d.index + 1] ?? 0);
@@ -785,10 +828,15 @@ export function Tiling({
               <span
                 aria-hidden="true"
                 className={cn(
-                  'absolute rounded-full transition-colors group-hover:bg-input group-focus-visible:bg-brand motion-reduce:transition-none',
-                  row
-                    ? 'inset-y-1 left-1/2 w-0.5 -translate-x-1/2'
-                    : 'inset-x-1 top-1/2 h-0.5 -translate-y-1/2',
+                  'absolute transition-colors group-hover:bg-input group-focus-visible:bg-brand motion-reduce:transition-none',
+                  row ? 'left-1/2 -translate-x-1/2' : 'top-1/2 -translate-y-1/2',
+                  compact
+                    ? row
+                      ? 'inset-y-0 w-px'
+                      : 'inset-x-0 h-px'
+                    : row
+                      ? 'inset-y-1 w-0.5 rounded-full'
+                      : 'inset-x-1 h-0.5 rounded-full',
                   live ? 'bg-brand' : 'bg-transparent',
                 )}
               />

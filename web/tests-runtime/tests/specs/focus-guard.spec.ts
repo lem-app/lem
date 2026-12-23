@@ -11,6 +11,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import {
   RES,
   activate,
+  activateFrame,
   closeConnections,
   contentFrame,
   go,
@@ -24,6 +25,7 @@ import {
   type Res,
   paneName,
   closePane,
+  pressChrome,
   nameOn,
 } from '../lib/rt.ts';
 
@@ -34,6 +36,8 @@ const KEY_MS = 40;
 const BOUND = 1;
 /** Must match the guard's SWALLOW_MS: typing meant for the dashboard waits it out. */
 const SWALLOW_MS = 800;
+/** Must match the guard's GIVE_MS: how long a frame's own focus can still be the user's give landing late. */
+const GIVE_MS = 1000;
 
 /** The hostile app. It hears its connection frame's keys too (same origin). Each key is posted
  * to the top window as it is read, so an app closed meanwhile has still told. */
@@ -151,6 +155,12 @@ const holder = (page: Page) =>
     if (a instanceof HTMLIFrameElement) return `frame:${a.closest('[data-tab]')?.getAttribute('data-testid')}`;
     return a?.getAttribute('aria-label') ?? a?.tagName ?? 'none';
   });
+
+const closeButton = (page: Page, r: Res) =>
+  workspace(page)
+    .getByTestId('pane-head')
+    .filter({ has: page.getByTestId(`tab-${r.id}`) })
+    .getByRole('button', { name: 'Close pane' });
 
 const notes = (page: Page) => page.getByTestId('toast');
 const TEXT = 'abcdefgh';
@@ -449,6 +459,30 @@ test.describe('the keyboard stays where the user put it', () => {
     await w.a1.evaluate(() => document.getElementById('grab')?.focus());
     await expect(notes(page).filter({ hasText: 'without a click from you' }).first()).toBeVisible();
   });
+
+  for (const struck of [false, true])
+    test(`the pane beside an app closed: the app the user was last in gets no keys${struck ? ', struck a moment before' : ''}`, async ({ page }) => {
+      const w = await setup(page);
+      await activateFrame(page, await resourceFrame(page, RES.a1));
+      await pressChrome(page);
+      await sleep(GIVE_MS + 100);
+      expect(await holder(page)).not.toContain('frame:');
+      const grab = () => w.a1.evaluate(() => document.getElementById('grab')?.focus());
+      if (struck) {
+        await grab();
+        await expect(notes(page).filter({ hasText: 'without a click from you' }).first()).toBeVisible();
+        await expect.poll(() => holder(page)).not.toContain('frame:');
+      }
+      // By the pointer over it: to choose the pane first would give its terminal the keys.
+      await paneName(page, RES.termA).hover();
+      await closeButton(page, RES.termA).click();
+      await expect(tab(page, RES.termA)).toHaveCount(0);
+      await sleep(SWALLOW_MS);
+      expect(await holder(page), 'the close gave the app the keys').not.toContain('frame:');
+      expect((await type(w, TEXT)).a1, 'the app read what was typed').toBe('');
+      await grab();
+      expect((await type(w, TEXT)).a1.length, 'the app took the keys and kept them').toBeLessThanOrEqual(BOUND);
+    });
 
   test('the keys pushed into the shown terminal again and again: it is never closed or blamed', async ({ page }) => {
     const w = await setup(page);

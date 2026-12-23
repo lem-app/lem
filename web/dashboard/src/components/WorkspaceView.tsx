@@ -17,7 +17,7 @@ import { TabSignalKeeper } from '@/components/workspace/TabSignals';
 import { Tiling } from '@/components/workspace/Tiling';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
 import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
-import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
+import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import {
   closedText,
   keysMovedLine,
@@ -120,7 +120,10 @@ function useSyncStatus(): SyncStatus {
   return useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.status ?? 'saved');
 }
 
-function RefusedWrite() {
+// Where the panes meet the edges, a notice keeps its own room from them.
+const noticeRoom = (flush: boolean): string => (flush ? 'm-2 w-auto' : 'max-md:m-2 max-md:w-auto');
+
+function RefusedWrite({ flush }: { flush: boolean }) {
   const sync = useLem().workspaceSync;
   const refused = useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.refused ?? false);
   if (sync === undefined || !refused) return null;
@@ -128,7 +131,7 @@ function RefusedWrite() {
     <Alert
       variant="warning"
       data-testid="workspace-refused"
-      className="py-2 max-md:m-2 max-md:w-auto lg:items-center"
+      className={cn('py-2 lg:items-center', noticeRoom(flush))}
     >
       <AlertRow
         actions={
@@ -391,6 +394,7 @@ export function WorkspaceView({
   const keys = useSyncExternalStore(guard.subscribe, () => guard.holder);
   const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
   const [prefs] = useViewPrefs();
+  const flush = edgeToEdge(prefs);
   if (view.tiles === null) return null;
   return (
     <section
@@ -406,7 +410,7 @@ export function WorkspaceView({
               kb === null && 'pb-[env(safe-area-inset-bottom)]',
               fullTab.ref.kind === 'terminal' ? 'bg-black' : 'bg-background',
             )
-          : 'md:gap-1.5',
+          : !flush && 'md:gap-1.5',
         visible ? '' : 'hidden',
       )}
       style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
@@ -426,7 +430,7 @@ export function WorkspaceView({
         <Alert
           variant="warning"
           data-testid="workspace-notice"
-          className="py-2 max-md:m-2 max-md:w-auto lg:items-center"
+          className={cn('py-2 lg:items-center', noticeRoom(flush))}
         >
           <AlertRow
             actions={
@@ -439,10 +443,13 @@ export function WorkspaceView({
           </AlertRow>
         </Alert>
       )}
-      {!full && <RefusedWrite />}
+      {!full && <RefusedWrite flush={flush} />}
       {status === 'unsaved' && !full && (
         <p
-          className="flex shrink-0 items-center gap-1 self-end px-1 text-xs text-muted-foreground max-md:p-1"
+          className={cn(
+            'flex shrink-0 items-center gap-1 self-end px-1 text-xs text-muted-foreground',
+            flush ? 'p-1' : 'max-md:p-1',
+          )}
           data-testid="workspace-unsaved"
         >
           <CloudSlashIcon className="size-3.5" aria-hidden="true" />

@@ -652,7 +652,8 @@ shown, `"read":true` it may read a file through it and `"list":true` list a fold
 `"files_restart":true`, on the owner's control stream without `files`, says the only reason is a
 terminal service too old to say where a terminal works, which its restart replaces;
 `"agent_setup":true` the page may ask about the agent view's plugin (the owner's control stream
-only: below); empty, none of them.
+only: below); `"open":true` it may take what the terminal's programs want opened (the owner's
+control stream only: below); empty, none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
 every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
 a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
@@ -746,7 +747,7 @@ JSON objects of at most 1024 KiB each on a line of its own, and a DAT may end an
 | delta | seq, id, text | more of message id |
 | tool | seq, id, at, name, input?, state, agent?, cut? | a tool's call: state `writing`, `running`, `done`, `failed`, `refused` or `stopped` |
 | result | seq, id, state, text, patch?, cut? | of tool id, with its new state; patch is a list of `{oldStart,oldLines,newStart,newLines,lines}` |
-| question | seq, id, at, tool, state, questions, answers?, by? | what the agent asks the person about its call of tool id: questions is a list of `{question,header,multi,only?,options}`, each option `{label,description}`; only, that nothing but its options answers it: a page offers no words of one's own; state `open`, `answered` or `gone`; answers, once answered, the labels or words given to each question, by its words; by `terminal` or `lem` |
+| question | seq, id, at, tool, state, questions, answers?, by? | what the agent asks the person about its call of tool id: questions is a list of `{question,header,multi,only?,options}`, each option `{label,description}`; only, that nothing but its options answers it: a page offers no words of one's own, and no two labels are the same, none is blank and none has a control character but tab and newline; state `open`, `answered` or `gone`; answers, once answered, the labels or words given to each question, by its words; by `terminal` or `lem` |
 | approval | seq, id, at, tool, name, input?, reason, state, choices, plan?, by?, cut? | whether the agent may make its call of tool id, as name and input: state `open`, `allowed`, `denied` or `gone`; choices of `allow` and `deny`; plan, Markdown, when it is a plan. One that cannot be shown whole, its input past 64 KiB (a plan's included) or nested deeper than 32, is cut, without the input, and offers `deny` alone; its plan is kept up to 128 KiB. An open one sent again under its id asks the same, or the link ends |
 | state | seq, status, waiting_for?, model?, mode?, context?, queue? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog`; mode is the permission mode by the agent's name for it; context is `{used,max}`, the tokens of the last request and of the window, used possibly above max; queue is what waits for the turn's end, `{id,text}` by the action that brought it, its text's beginning alone |
 | commands | seq, commands | the last one counts: the slash commands the session has, each `{name,description}`, at most 1000 |
@@ -775,7 +776,7 @@ acted.
 | queue | id, epoch, text, files? | a message that waits for the end of the turn that runs, and has no outcome until then |
 | interrupt | id, epoch | stops the turn that runs |
 | decide | id, epoch, approval, allow, comment? | answers an open approval, with words for the agent when it is not allowed |
-| decide | id, epoch, question, answers | answers an open question: answers has each of its questions, by its words, with one label or the person's own words, or for a question with multi as many as it has; for one with only, nothing but its labels, byte for byte, else `invalid` |
+| decide | id, epoch, question, answers | answers an open question: answers has each of its questions, by its words, with one label or the person's own words, or for a question with multi as many as it has; for one with only, nothing but its labels, byte for byte and each once, else `invalid` |
 | set | id, epoch, model or mode | changes the session's model to one of those its last choices named; mode is a member of the form, and no mode is offered (below) |
 | command | id, epoch, name, args? | runs one of the slash commands its last commands named, without the slash; args, at most 16 KiB, is handed to the agent's own command runner as data: Lem types nothing and runs no shell, and a command does with its args what it does when typed |
 | push | id, endpoint, p256dh, auth, key | gives the machine a browser of the owner's to tell, by a push notification, that an agent waits or has finished: the browser's own push subscription |
@@ -911,6 +912,42 @@ update` never adds it.
 Two things the engine does not see, and `installed` is said all the same: settings an organization
 manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` set
 only in the user's shell, where Claude reads other settings than the ones the engine changes.
+
+### Open stream
+
+What the programs in a terminal want opened: a program runs Lem's helper with a web address, as it
+would the system's opener, and the owner is asked in their browser. For the owner's own permit to
+type in the terminal only, and only where its SYN reply said `"open":true`; anyone else, a guest who
+may type included, is reset `not_found`. No `mode`. A connection has one: a second ends the first.
+
+SYN `{"type":"open","resource":<trm_ id>,"v":1}`, no other member. The engine answers `{"v":1}`; the
+DATs each way are then one run of bytes, JSON objects each on a line of its own, and a DAT may end
+anywhere in one.
+
+| Direction | Line | |
+|---|---|---|
+| engine→frame | `{"id","url"}` | an ask: `id` is 32 hexadecimal digits, `url` the address as the program gave it; with `url` empty, ask `id` is withdrawn, and its question goes |
+| frame→engine | `{"id","state"}` | `shown`, the question is there; `refused`, it will not be; `closed`, it is gone, whatever came of it. At most 256 bytes; a line that is none of these resets `invalid_argument`, and one about an ask that is over is ignored |
+
+- The address is http or https with no user name or password and no control character, and with a host
+  as a browser writes it itself but for capitals: a name in ASCII with no dot at its end, an IPv4
+  address in four decimal parts or an IPv6 address in its short form. So of the machine's own the page
+  is left `localhost`, names under it, `127.0.0.0/8`, `0.0.0.0` and `[::1]` to tell from others. At most
+  8 KiB; frame and dashboard check it again. Vectors: `protocol/vectors/wire/open-ask.json`. One that
+  carries a loopback address to return to in its query or fragment is not asked about.
+- The terminal is the one the helper, or else the nearest process above it, runs in, by the kernel's
+  word and the terminal service's. Nothing a program prints makes an ask.
+- One page is asked: the one, of the owner's attached to type, that was typed in last. When that page
+  has no such stream, none is. Nor is one while a guest who may type is attached, and shortly after.
+- The helper ends with 0 once the page says `shown`, and with 127, by which a program knows that there
+  is no opener, when there is no page to ask, on `refused`, and after 2 seconds without an answer. An
+  ask that no helper waits for any more and that has no answer is withdrawn. A page that knows nothing
+  of that refuses it like any address that is none, which is ignored.
+- A terminal has one ask open at a time, until `closed`, the stream's end or ten minutes: the same
+  address again in that page counts as shown, and any other ask is refused. A terminal's asks are at
+  most three at once and then one every 20 seconds, the machine's ten in ten minutes.
+- The address may hold a secret: it is in this stream alone, in no log or file of the engine's and
+  nothing the control plane is sent.
 
 ### Terminal stream: a snapshot stream
 
