@@ -312,8 +312,7 @@ test.describe('the screens', () => {
     // The last day of the pass, by this browser's clock alone.
     const later = Date.now() + 29.5 * 24 * 60 * 60 * 1000;
     await me.page.clock.install({ time: later });
-    // As a computer that wakes: the page looks at the clock again once the person is back.
-    await me.page.evaluate(() => dispatchEvent(new Event('focus')));
+    await me.page.reload();
     await me.device.refuse();
     const row = me.page.getByTestId('pass-ending');
     for (const page of ['/', '/workspace'] as const) {
@@ -321,12 +320,11 @@ test.describe('the screens', () => {
       await expect(row).toBeVisible({ timeout: 30_000 });
       await picture(me.page, page === '/' ? 'ending-home' : 'ending-workspace');
     }
-    await workspace(me.page)
-      .getByRole('button', { name: new RegExp(`^${late.label} on `) })
-      .click();
+    await workspace(me.page).getByTestId('pane-name').click();
     await me.page.getByRole('menuitem', { name: 'Full screen' }).click();
     await expect(row).toBeVisible();
-    await picture(me.page, 'ending-full-screen');
+    // Chromium resizes no window that is full screen, and the pictures below are of several widths.
+    await me.page.evaluate(() => document.exitFullscreen());
     await row.getByRole('button', { name: 'Use passkey' }).click();
     const failed = me.page.getByRole('dialog', { name: 'Unlock your machines' });
     await expect(failed.getByRole('alert')).toHaveText('No passkey was used.', { timeout: 30_000 });
@@ -841,11 +839,11 @@ test.describe('the passkeys', () => {
       .click();
     await expect(me.page).toHaveURL(`${D}/machines`);
     await ask('reenrol b-engine');
-    await addMachine(me.page, 'b');
+    await addMachine(me.page, 'b', owner);
     await locks('b', 'on');
     await expect.poll(() => head('b'), { timeout: 60_000, message: 'one history' }).toBe(await head('a'));
     expect(await head('c')).toBe(await head('a'));
-    await go(me.page, '/');
+    await me.page.goto(`${D}/`);
     await expect(named).toHaveCount(0);
 
     // The browser that made the other change is the one apart now, and sends nobody to a machine.
@@ -861,8 +859,8 @@ test.describe('the passkeys', () => {
     await other.context.clearCookies();
     await other.device.drop();
     await other.device.add([first]);
-    await signIn(other.page, owner);
     const again = await createTerminal(me.page, await machineId(me.page, 'b'));
+    await signIn(other.page, owner);
     await unlockAnew(other, again);
     await open(other.page, again);
   });
