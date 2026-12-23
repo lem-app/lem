@@ -6,8 +6,8 @@
 // but what it passes on is an agent's and its tools': every member is checked for its type here,
 // and is text to whoever draws it. Nothing of it is stored, logged or posted to another window.
 
-import { KEY } from './agent-sessions.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
+import { isSessionKey } from './lem-wire.js';
 
 // line: characters of one line, over the engine's own most. action: bytes of one action. items:
 // how many are held, dropped from the oldest, spare at a time.
@@ -366,7 +366,7 @@ export class AgentStream {
 
     // Whether a start is not for this page: of another session than the one it stays on.
     strays({ session }) {
-        const key = typeof session?.key === 'string' && KEY.test(session.key) ? session.key : null;
+        const key = isSessionKey(session?.key) ? session.key : null;
         const id = str(session?.id, null);
         const same = isObject(session) && (key === this.key || (id !== null && id === this.sid));
         if (this.staying && this.key !== null && this.only === null && !same) {

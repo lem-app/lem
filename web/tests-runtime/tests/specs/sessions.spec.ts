@@ -159,7 +159,8 @@ test('a machine that gives no list, or stops, is let go of alone', async ({ page
   await expect.poll(() => hidden(page)).toBe(1);
   await settled(page);
   expect(await hostSessionsOpen()).toEqual([RES.termB.machine]);
-  expect(await asked(t0), 'a machine that refused was asked again').toEqual(both);
+  // Of every pane, which this engine does not know, and then as it does.
+  expect(await asked(t0), 'a machine that refused was asked again').toEqual([...both, ...both].sort());
 });
 
 // Planted: an engine that sends what is no list.

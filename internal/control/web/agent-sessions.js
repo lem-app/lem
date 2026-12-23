@@ -8,7 +8,7 @@
 // which does the same again. Nothing of it is stored or logged, and it goes to the dashboard only.
 
 import { FLAG_FIN, FLAG_SYN } from './connection.js';
-import { sanitizeText } from './lem-wire.js';
+import { isSessionKey, sanitizeText } from './lem-wire.js';
 
 // line: characters of one line, the engine's own most in bytes. every: the least time between two
 // lists told to the dashboard, in ms.
@@ -16,8 +16,6 @@ export const SESSIONS = Object.freeze({ line: 64 << 10, rows: 64, title: 120, fo
 
 const TERMINAL = /^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 const STATES = ['idle', 'working', 'blocked'];
-// A session's own name on the machine: the engine's, and never made or read into here.
-export const KEY = /^[0-9a-f]{16}$/;
 const SHOWN_IN = 8;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -36,7 +34,7 @@ const isTerminal = (v) => typeof v === 'string' && TERMINAL.test(v);
 // not as it should be.
 function keyed({ session, terminal, terminals }) {
     if (session === undefined && terminals === undefined) return {};
-    const ok = typeof session === 'string' && KEY.test(session) && Array.isArray(terminals) && terminals.length <= SHOWN_IN
+    const ok = isSessionKey(session) && Array.isArray(terminals) && terminals.length <= SHOWN_IN
         && terminals[0] === terminal && terminals.every(isTerminal);
     return ok ? { session, terminals } : null;
 }

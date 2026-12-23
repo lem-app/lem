@@ -15,8 +15,8 @@ import { CHANGES, CUT, HIDDEN, arrange, button, changeCounts, countsInto, diffRo
 import { createDecide } from './agent-decide.js';
 import { meantPath } from './agent-file.js';
 import { AgentPanel, panelKey } from './agent-panel.js';
-import { KEY } from './agent-sessions.js';
 import { AgentStream, ID, TurnMark, working } from './agent-stream.js';
+import { isSessionKey } from './lem-wire.js';
 import { MD, markdown } from './markdown.js';
 import { fullPath } from './paths.js';
 
@@ -675,7 +675,7 @@ export class AgentView {
         if (!this.every || this.stream.key !== null || !this.opensAlone()) return;
         try {
             const key = sessionStorage.getItem(this.staysKey());
-            if (KEY.test(key ?? '')) this.stream.show(key);
+            if (isSessionKey(key)) this.stream.show(key);
         } catch (e) {
         }
     }

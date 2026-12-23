@@ -21,11 +21,11 @@ type sessionsStream struct {
 }
 
 var (
-	sessionsMu   sync.Mutex
-	sessionsSay  = map[string][]byte{} // by machine; none: it refuses, as an engine without the stream
+	sessionsMu  sync.Mutex
+	sessionsSay = map[string][]byte{} // by machine; none: it refuses, as an engine without the stream
 	// What it says where every pane is asked for; none: it refuses that, as an engine that does not know it.
 	sessionsEvery = map[string][]byte{}
-	sessionsLive = map[sessionsStream]bool{}
+	sessionsLive  = map[sessionsStream]bool{}
 )
 
 func (s *session) openSessions(id uint32, st *stream) {

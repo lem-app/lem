@@ -540,6 +540,7 @@ export class FrameHost implements FrameHostLike {
     if (this.el.parentElement === parent) return;
     window.addEventListener('message', this.listener);
     if (this.kind === 'terminal') terminals.add(this);
+    this.offPanes();
     this.offPanes = onPanesMode(() => {
       if (!this.inited) return;
       this.tellPanes();
