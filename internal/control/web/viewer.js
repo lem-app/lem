@@ -48,6 +48,8 @@ const MARKDOWN_EXT = /\.(?:md|markdown)$/i;
 const SVG_EXT = /\.svg$/i;
 const TABLE_EXT = /\.[ct]sv$/i;
 const JSON_EXT = /\.json$/i;
+// Whether a file is one to be seen drawn, and not first of all as its text.
+export const drawnByName = (path) => MARKDOWN_EXT.test(path) || SVG_EXT.test(path) || TABLE_EXT.test(path);
 
 // How much of a file its table holds, so that none can hold the pane up; the source has the rest.
 // cells is over all rows, cellMax the characters of one.
@@ -202,6 +204,8 @@ export function createFileView(el, { link, open }) {
         if (first) el.prepend(part);
         else el.append(part);
     };
+    // The lines drawn, by their numbers: at(y) the one at that height of the window, over(mark, from,
+    // to) lays mark over them.
     const showLines = ({ lines, first, total }, line) => {
         const code = document.createElement('div');
         code.className = 'lem-viewer-code';
@@ -215,15 +219,31 @@ export function createFileView(el, { link, open }) {
         code.append(nums, text);
         el.replaceChildren(code);
         if (lines.length < total) sayPart(`Showing lines ${count(first)} to ${count(first + lines.length - 1)} of ${count(total)}`);
-        const at = line - first;
-        if (line < 1 || at < 0 || at >= lines.length) return;
-        const lh = parseFloat(getComputedStyle(text).lineHeight) || 19.5;
-        const mark = document.createElement('div');
-        mark.className = 'lem-viewer-mark';
-        mark.style.top = `${at * lh}px`;
-        mark.style.height = `${lh}px`;
-        code.append(mark);
-        el.scrollTop = Math.max(0, at * lh - el.clientHeight / 3);
+        const last = first + lines.length - 1;
+        // By all of them: what one is short of its height is a line, some thousands on.
+        const box = () => {
+            const { top, height } = nums.getBoundingClientRect();
+            const { paddingTop, paddingBottom } = getComputedStyle(nums);
+            const above = parseFloat(paddingTop);
+            return { top: top + above, row: (height - above - parseFloat(paddingBottom)) / lines.length };
+        };
+        const over = (mark, from, to = from) => {
+            const { row } = box();
+            mark.style.top = `${(from - first) * row}px`;
+            mark.style.height = `${(to - from + 1) * row}px`;
+        };
+        if (line >= first && line <= last) {
+            const mark = document.createElement('div');
+            mark.className = 'lem-viewer-mark';
+            over(mark, line);
+            code.append(mark);
+            el.scrollTop = Math.max(0, (line - first) * box().row - el.clientHeight / 3);
+        }
+        const at = (y) => {
+            const { top, row } = box();
+            return Math.max(first, Math.min(last, first + Math.floor((y - top) / row)));
+        };
+        return { el: code, first, last, text: (n) => lines[n - first], at, over };
     };
     const showMarkdown = (markdown, text) => {
         const md = markdown({ link, open });
@@ -272,7 +292,7 @@ export function createFileView(el, { link, open }) {
         if (parts.length > 0) sayPart(`Showing the first ${parts.join(' and ')}`);
     };
     // What draws file ({path, size, bytes}, bytes null when the engine sent none), with parts from
-    // viewParts: source, at line, and rendered, null for a file with one view. first is the one to
+    // viewParts: source, at line, which gives what showLines does for a text, and rendered, null for a file with one view. first is the one to
     // open.
     const views = ({ path, size, bytes }, line, { svg, md }) => {
         const shown = viewOf(path, size, bytes, line);
@@ -286,10 +306,11 @@ export function createFileView(el, { link, open }) {
         if (md !== null) rendered = () => showMarkdown(md.markdown, text);
         else if (picture !== null) rendered = () => showSvg(picture, downloadName(path));
         else if (table !== null) rendered = () => showTable(table);
-        else if (pretty !== null) rendered = () => showLines(shownLines(pretty), 0);
+        else if (pretty !== null) rendered = () => { showLines(shownLines(pretty), 0); };
         const source = () => {
-            showLines(shown, line);
+            const drawn = showLines(shown, line);
             if (svg !== null && picture === null && !(line > 0)) sayPart('Not drawn: only simple SVG pictures are', true);
+            return drawn;
         };
         // JSON opens as it is stored, and a line that was asked for is a line of the source.
         return { kind: shown.kind, source, rendered, first: rendered === null || pretty !== null || line > 0 ? 'source' : 'rendered' };

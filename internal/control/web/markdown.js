@@ -498,11 +498,12 @@ const INLINE_TAGS = { em: 'em', strong: 'strong', del: 'del' };
 const directed = (e) => e.setAttribute('dir', 'auto');
 
 class Builder {
-    constructor({ doc, link, open, code, nodes }) {
+    constructor({ doc, link, open, code, paths, nodes }) {
         this.doc = doc;
         this.link = link;
         this.open = open;
         this.code = code;
+        this.paths = paths;
         this.raw = [];
         this.left = nodes;
         this.cut = false;
@@ -531,6 +532,35 @@ class Builder {
         parent.appendChild(this.doc.createTextNode(s));
     }
 
+    // A press on it, or Enter, and nothing else happens.
+    pressed(parent, cls, open) {
+        const a = this.el(parent, 'a', cls);
+        if (a === null) return null;
+        a.setAttribute('role', 'link');
+        a.setAttribute('tabindex', '0');
+        a.addEventListener('click', open);
+        a.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' || e.repeat) return;
+            // Or the same press would also answer a question open() puts the keys in.
+            e.preventDefault();
+            open(e);
+        });
+        return a;
+    }
+
+    // Text with the paths in it to press.
+    words(parent, s, inLink) {
+        let from = 0;
+        for (const p of inLink || this.paths === null ? [] : this.paths.find(s)) {
+            this.text(parent, s.slice(from, p.start));
+            const a = this.pressed(parent, 'lem-md-path', () => this.paths.open(p));
+            if (a === null) return;
+            this.text(a, s.slice(p.start, p.end));
+            from = p.end;
+        }
+        this.text(parent, s.slice(from));
+    }
+
     inline(parent, kids, inLink = false) {
         let s = '';
         for (const k of kids) {
@@ -539,19 +569,20 @@ class Builder {
                 s += k;
                 continue;
             }
-            this.text(parent, s);
+            this.words(parent, s, inLink);
             s = '';
             if (k.t === 'br') this.el(parent, 'br');
             else if (k.t === 'code' || k.t === 'image') {
                 const e = this.el(parent, k.t === 'code' ? 'code' : 'span', k.t === 'code' ? '' : 'lem-md-image');
-                if (e !== null) this.text(e, k.s);
+                if (e !== null && k.t === 'code') this.words(e, k.s, inLink);
+                else if (e !== null) this.text(e, k.s);
             } else if (k.t === 'link') this.address(parent, k, inLink);
             else {
                 const e = this.el(parent, INLINE_TAGS[k.t]);
                 if (e !== null) this.inline(e, k.kids, inLink);
             }
         }
-        this.text(parent, s);
+        this.words(parent, s, inLink);
     }
 
     address(parent, k, inLink) {
@@ -562,18 +593,9 @@ class Builder {
             if (!k.bare && k.to !== '' && !k.to.startsWith('#')) this.text(parent, ` (${shortAddress(k.to)})`);
             return;
         }
-        const a = this.el(parent, 'a', 'lem-md-link');
+        const a = this.pressed(parent, 'lem-md-link', (e) => this.open(href, e));
         if (a === null) return;
-        a.setAttribute('role', 'link');
-        a.setAttribute('tabindex', '0');
         a.setAttribute('title', href);
-        a.addEventListener('click', (e) => this.open(href, e));
-        a.addEventListener('keydown', (e) => {
-            if (e.key !== 'Enter' || e.repeat) return;
-            // Or the same press would also answer a question open() puts the keys in.
-            e.preventDefault();
-            this.open(href, e);
-        });
         if (flat(k.kids).trim() === '') this.text(a, shortAddress(href));
         else this.inline(a, k.kids, true);
     }
@@ -667,15 +689,17 @@ class Builder {
 // A document that may grow. link(address) gives the address to open, or null for one that may not
 // be a link; open(href, event) is told of a press or Enter on one, and nothing else happens.
 // code(el, source) is given the element round each code block, and source() the code as written.
+// paths, where given: find(text) gives the paths in it as { start, end }, in order, and open(path)
+// is told of a press on one.
 //   el            the element to put in the page, a div.lem-md
 //   append(text)  adds text to the end. A block that nothing after it can change is never made
 //                 again; only the last one or two are. Each call reads those again, so text that
 //                 comes in small pieces is best added once a frame.
 //   cut           true once the document was longer than MD allows and its end was left out
-export function markdown({ link = () => null, open = () => {}, code = null, doc = document, nodes = MD.nodes } = {}) {
+export function markdown({ link = () => null, open = () => {}, code = null, paths = null, doc = document, nodes = MD.nodes } = {}) {
     const el = doc.createElement('div');
     el.className = 'lem-md';
-    const b = new Builder({ doc, link, open, code, nodes });
+    const b = new Builder({ doc, link, open, code, paths, nodes });
     let tail = '';
     let taken = 0;
     // Of el's children, and of the nodes left, those of the settled blocks.

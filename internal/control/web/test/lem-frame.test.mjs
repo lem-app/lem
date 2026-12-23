@@ -382,6 +382,35 @@ test('sessions_ask: a terminal takes a boolean after init, from its origin only;
     }
 });
 
+test('open_answer: a terminal takes it after init, from its origin only; an app never, nor from a tab\'s shell', async () => {
+    const id = '0123456789abcdef0123456789abcdef';
+    for (const kind of ['terminal', 'app']) {
+        const got = [];
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onOpenAnswer: (...a) => got.push(a) } });
+        s.send({ v: 1, t: 'open_answer', id, state: 'shown' });
+        await settle();
+        assert.deepEqual(got, [], 'before init');
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        s.send({ v: 1, t: 'open_answer', id, state: 'shown' }, { origin: 'https://evil.test' });
+        s.send({ v: 1, t: 'open_answer', id, state: 'opened' });
+        await settle();
+        assert.deepEqual(got, []);
+        s.send({ v: 1, t: 'open_answer', id, state: 'closed' });
+        await settle();
+        assert.deepEqual(got, kind === 'app' ? [] : [[id, 'closed']]);
+    }
+    for (const [origin, want] of [[tabOf('terminal'), []], [CP, [[id, 'shown']]]]) {
+        const got = [];
+        const s = setup({ config: TAB_CONFIG, hooks: { onOpenAnswer: (...a) => got.push(a) } });
+        s.send(initFor('terminal'), { origin });
+        await settle();
+        s.send({ v: 1, t: 'open_answer', id, state: 'shown' }, { origin });
+        await settle();
+        assert.deepEqual(got, want, origin);
+    }
+});
+
 // Planted: a tab's shell that asks. It shows one resource, and the list names every terminal of the
 // machine.
 test('sessions_ask: a terminal shown in a tab of its own does not take it from the tab\'s shell', async () => {
