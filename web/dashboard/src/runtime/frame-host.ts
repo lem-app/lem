@@ -153,6 +153,13 @@ export function wheelMessage(
   };
 }
 
+const TOUCH_PHASE = {
+  pointerdown: 'start',
+  pointermove: 'move',
+  pointerup: 'end',
+  pointercancel: 'cancel',
+} as const;
+
 // Every terminal frame mounted, so a change of the look reaches each: its element's colour at
 // once, the frame by message once its init has gone (init carries the look itself).
 const terminals = new Set<FrameHost>();
@@ -235,6 +242,14 @@ export class FrameHost implements FrameHostLike {
   });
   private inited = false;
   private agentSetup = false;
+  private finger: {
+    id: number;
+    x: number;
+    y: number;
+    clientX: number;
+    clientY: number;
+    at: number;
+  } | null = null;
   private readonly asked = new Map<MachineKind, (m: never) => void>();
   private readonly machineGate = {
     sessions: new LatestGate<SessionsSaid>(REAL_CLOCK, (m) => this.tell('sessions', m)),
@@ -543,6 +558,38 @@ export class FrameHost implements FrameHostLike {
     if (!this.inited || !e.isTrusted || e.ctrlKey) return;
     const m = wheelMessage(e, this.el.getBoundingClientRect());
     if (m !== null) this.post(m);
+  }
+
+  /** A finger on this terminal's cover. It moves no keys. */
+  touch(e: PointerEvent): void {
+    if (e.type === 'pointerdown' && e.isPrimary && e.pointerType !== 'mouse') {
+      const r = this.el.getBoundingClientRect();
+      const x = Math.floor(e.clientX - r.left);
+      const y = Math.floor(e.clientY - r.top);
+      const inside = x >= 0 && y >= 0 && x < r.width && y < r.height;
+      this.finger =
+        this.inited && inside
+          ? { id: e.pointerId, x, y, clientX: e.clientX, clientY: e.clientY, at: e.timeStamp }
+          : null;
+    }
+    const f = this.finger;
+    if (f === null || f.id !== e.pointerId) return;
+    const phase = TOUCH_PHASE[e.type as keyof typeof TOUCH_PHASE];
+    if (phase === 'end' || phase === 'cancel') this.finger = null;
+    const dx = Math.round(e.clientX - f.clientX);
+    const dy = Math.round(e.clientY - f.clientY);
+    this.post({
+      v: 1,
+      t: 'touch',
+      phase,
+      x: f.x,
+      y: f.y,
+      dx: Math.abs(dx),
+      dy: Math.abs(dy),
+      ...(dx < 0 ? { left: true } : {}),
+      ...(dy < 0 ? { up: true } : {}),
+      at: Math.max(0, Math.round(e.timeStamp - f.at)),
+    });
   }
 
   private give(andMessage = true): void {

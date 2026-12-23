@@ -249,6 +249,11 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     touch(cover(web), 'pointerdown', 10, 50);
     touch(cover(web), 'pointerup', 80, 50);
     await none('a drag across the cover');
+    touch(cover(web), 'pointerdown', 50, 50);
+    touch(cover(web), 'pointermove', 50, 90);
+    touch(cover(web), 'pointermove', 50, 50);
+    touch(cover(web), 'pointerup', 50, 50);
+    await none('a scroll that ended where it began');
     touch(cover(web), 'pointerup', 50, 50, { id: 9 });
     await none('a lift alone');
     touch(cover(web), 'pointerdown', 50, 50);
