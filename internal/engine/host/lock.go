@@ -164,12 +164,12 @@ func (a *Engine) startLock(m *wire.OperationRequestMsg, sl protocol.Sealing, raw
 		return
 	default:
 		// Whatever is on disk now is what counts: a lock that is there ends the sessions too.
-		a.logLockOn()
+		a.lockNews()
 		a.recheckAll()
 		fail(resource.ErrStateUnavailable, "the lock could not be written")
 		return
 	}
-	a.logLockOn()
+	a.lockNews()
 	a.recheckAll()
 	target := wire.Ref{Kind: string(doc.Target.Kind), ID: doc.Target.ID}
 	a.answerSealed(m, sl, raw, wire.OperationReply{Key: doc.Key, State: string(resource.OpSucceeded), Target: &target})
@@ -237,9 +237,13 @@ func (a *Engine) lockShares() []wire.LockShare {
 
 // In the machine's own journal: a control plane could have asked for this, and this is where the
 // owner finds out.
-func (a *Engine) logLockOn() {
-	if st := a.gate.Status(); st.On {
-		a.logf("lock: on, turned on with passkey %s; to turn it off for this machine: lem lock off", st.By)
+func (a *Engine) lockNews() {
+	for _, e := range a.gate.News() {
+		if e.What == gate.TurnedOn {
+			a.logf("lock: on, %s; to turn it off for this machine: lem lock off", e)
+		} else {
+			a.logf("lock: %s", e)
+		}
 	}
 }
 
@@ -293,6 +297,7 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 		}
 		a.logf("lock request %s: changes taken: %t %s", m.ID, refused == "", refused)
 	}
+	a.lockNews()
 	report, err := a.gate.Report(req.From, refused, a.lockShares())
 	if err != nil {
 		refuse(err)

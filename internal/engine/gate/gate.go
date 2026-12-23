@@ -50,6 +50,7 @@ type Gate struct {
 	// What broke may pass, a full disk say, so the next look tries again.
 	again bool
 	used  used
+	news  []Event
 
 	secret    protocol.MachineSecret
 	epoch     uint32
@@ -141,6 +142,10 @@ func (g *Gate) loadGuarded() error {
 		// It says nothing about the file, so what is known of the lock stays known.
 		g.fail(err)
 		return g.follow()
+	}
+	// At the start, and after a file that could not be read, there is nothing to compare with.
+	if err == nil && g.key != nil && CodeOf(g.problem()) != Unreadable {
+		g.news = append(g.news, since(g.content, g.built, c, b)...)
 	}
 	g.seen, g.content, g.built = at, c, b
 	g.broken, g.again = nil, false
