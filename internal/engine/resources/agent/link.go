@@ -12,10 +12,9 @@ import (
 	"net"
 	"os"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
+	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
 )
 
 // Link is the helper between an agent's plugin, on in and out, and the engine's socket: a
@@ -109,21 +108,6 @@ func (l *lines) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-// ours says whether the engine at the other end of c is this user's, and the socket where no
-// other user could have put one: what it says is done in the agent as the user's own word. It
-// does not keep out the user's own programs, which could do as much without it.
-func ours(c *net.UnixConn, sock string, me int, peer func(*net.UnixConn) (uid, pid int, err error)) bool {
-	fi, err := os.Lstat(sock)
-	if err != nil || hostuser.CheckSocketDir("agent socket", sock, me, 0o077) != nil {
-		return false
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != me || fi.Mode()&os.ModeSocket == 0 || fi.Mode().Perm()&0o077 != 0 {
-		return false
-	}
-	uid, _, err := peer(c)
-	return err == nil && uid == me
-}
-
 // readLine is the next line, its end included; nil for one longer than the engine takes, which
 // is read to its end and dropped.
 func readLine(r *bufio.Reader) ([]byte, error) {
@@ -154,7 +138,8 @@ func (l Link) once(ctx context.Context, q *queue, out io.Writer, n uint64) (fina
 		return false
 	}
 	defer c.Close()
-	if !ours(c.(*net.UnixConn), l.Socket, os.Geteuid(), peer) {
+	// What it says is done in the agent as the user's own word.
+	if !peer.Ours("agent socket", c.(*net.UnixConn), l.Socket, os.Geteuid(), peer.Of) {
 		return false
 	}
 	unhook := context.AfterFunc(ctx, func() { _ = c.Close() })

@@ -80,7 +80,7 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		ref, act = protocol.Ref{Kind: protocol.KindTerminal, ID: head.resource}, protocol.ActTerminalAttach
 	case string(StreamHTTP), string(StreamWebSocket):
 		ref, act = protocol.Ref{Kind: protocol.KindApp, ID: head.resource}, protocol.ActAppOpen
-	case string(StreamFile), string(StreamFolder), string(StreamRead), string(StreamList), string(StreamAgent), string(StreamAgentSetup), string(StreamSessions):
+	case string(StreamFile), string(StreamFolder), string(StreamRead), string(StreamList), string(StreamAgent), string(StreamAgentSetup), string(StreamSessions), string(StreamOpen):
 		ref, act = protocol.Ref{Kind: protocol.KindTerminal, ID: head.resource}, protocol.ActTerminalAttach
 	default:
 		return nil, protocol.Ref{}, "", refuseNotFound
@@ -94,10 +94,10 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return nil, ref, act, refuseNotFound
 	}
 	mode := AttachMode(head.mode)
-	// Files, the agent view's plugin and the list of the machine's sessions are the owner's alone,
-	// a guest who may type refused as anyone else is. The agent is for whoever may type. None has a mode.
+	// Files, the agent view's plugin, the list of the machine's sessions and what programs want
+	// opened are the owner's alone, a guest who may type refused as anyone else is. The agent is for whoever may type. None has a mode.
 	switch StreamType(head.typ) {
-	case StreamFile, StreamFolder, StreamRead, StreamList, StreamAgentSetup, StreamSessions:
+	case StreamFile, StreamFolder, StreamRead, StreamList, StreamAgentSetup, StreamSessions, StreamOpen:
 		if g.Principal != owner || hc.guest() || head.mode != "" {
 			return nil, ref, act, refuseNotFound
 		}
@@ -141,6 +141,8 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return &agentSetupHandler{hc: hc, ref: ref}, ref, act, nil
 	case StreamSessions:
 		return &sessionsHandler{hc: hc, ref: ref}, ref, act, nil
+	case StreamOpen:
+		return &openHandler{hc: hc, ref: ref}, ref, act, nil
 	}
 	if ref.Kind == protocol.KindTerminal {
 		return &terminalHandler{hc: hc, ref: ref, mode: mode}, ref, act, nil

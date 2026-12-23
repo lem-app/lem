@@ -652,7 +652,8 @@ shown, `"read":true` it may read a file through it and `"list":true` list a fold
 `"files_restart":true`, on the owner's control stream without `files`, says the only reason is a
 terminal service too old to say where a terminal works, which its restart replaces;
 `"agent_setup":true` the page may ask about the agent view's plugin (the owner's control stream
-only: below); empty, none of them.
+only: below); `"open":true` it may take what the terminal's programs want opened (the owner's
+control stream only: below); empty, none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
 every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
 a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
@@ -911,6 +912,37 @@ update` never adds it.
 Two things the engine does not see, and `installed` is said all the same: settings an organization
 manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` set
 only in the user's shell, where Claude reads other settings than the ones the engine changes.
+
+### Open stream
+
+What the programs in a terminal want opened: a program runs Lem's helper with a web address, as it
+would the system's opener, and the owner is asked in their browser. For the owner's own permit to
+type in the terminal only, and only where its SYN reply said `"open":true`; anyone else, a guest who
+may type included, is reset `not_found`. No `mode`. A connection has one: a second ends the first.
+
+SYN `{"type":"open","resource":<trm_ id>,"v":1}`, no other member. The engine answers `{"v":1}`; the
+DATs each way are then one run of bytes, JSON objects each on a line of its own, and a DAT may end
+anywhere in one.
+
+| Direction | Line | |
+|---|---|---|
+| engine→frame | `{"id","url"}` | an ask: `id` is 32 hexadecimal digits, `url` the address as the program gave it |
+| frame→engine | `{"id","state"}` | `shown`, the question is there; `refused`, it will not be; `closed`, it is gone, whatever came of it. At most 256 bytes; a line that is none of these resets `invalid_argument`, and one about an ask that is over is ignored |
+
+- The address is http or https with a host, no user name or password and no control character, at most
+  8 KiB; frame and dashboard check it again. Vectors: `protocol/vectors/wire/open-ask.json`. One that
+  carries a loopback address to return to in its query or fragment is not asked about.
+- The terminal is the one the helper, or else the nearest process above it, runs in, by the kernel's
+  word and the terminal service's. Nothing a program prints makes an ask.
+- One page is asked: the one, of the owner's attached to type, that was typed in last. When that page
+  has no such stream, none is. Nor is one while a guest who may type is attached, and shortly after.
+- The helper ends with 0 once the page says `shown`, and with 127, by which a program knows that there
+  is no opener, when there is no page to ask, on `refused`, and after 2 seconds without an answer.
+- A terminal has one ask open at a time, until `closed`, the stream's end or ten minutes: the same
+  address again in that page counts as shown, and any other ask is refused. A terminal's asks are at
+  most three at once and then one every 20 seconds, the machine's ten in ten minutes.
+- The address may hold a secret: it is in this stream alone, in no log or file of the engine's and
+  nothing the control plane is sent.
 
 ### Terminal stream: a snapshot stream
 
