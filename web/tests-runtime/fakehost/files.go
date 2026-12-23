@@ -274,9 +274,34 @@ func fixedList(path string) (abs string, entries []fakeEntry, more bool, unnamed
 	return abs, nil, false, 0, "not_found"
 }
 
+// The folders whose listing waits, each with what ends the wait.
+var heldLists sync.Map
+
+// /list?path=…&hold=1: the listings of that folder are answered once hold=0 is asked for.
+func listAPI(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	if r.URL.Query().Get("hold") == "1" {
+		heldLists.LoadOrStore(path, make(chan struct{}))
+	} else if held, ok := heldLists.LoadAndDelete(path); ok {
+		close(held.(chan struct{}))
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *session) openList(id uint32, st *stream) {
 	path := str(st.syn, "path")
 	logbook.add("list", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "path": path})
+	if held, ok := heldLists.Load(path); ok {
+		go func() {
+			<-held.(chan struct{})
+			s.answerList(id, path)
+		}()
+		return
+	}
+	s.answerList(id, path)
+}
+
+func (s *session) answerList(id uint32, path string) {
 	abs, entries, more, unnamed, code := fakeList(path)
 	if code != "" {
 		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": code, "message": strings.ReplaceAll(code, "_", " ")})

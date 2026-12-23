@@ -209,6 +209,17 @@ test('the window went on since: its history is not touched, and Back goes past t
     assert.deepEqual([h.shown, h.left], [[null], 1]);
 });
 
+test('after a Back in the panel the window went on: closed, it goes back over no page of the window', () => {
+    const h = phone();
+    for (const s of ['list', 'file']) h.trail.go(s);
+    h.history.back();
+    const { length } = h.history;
+    h.history.pushState(null);
+    assert.equal(h.history.length, length);
+    h.trail.clear();
+    assert.equal(h.i, 2);
+});
+
 test('back in the list by the panel’s own arrow, Back closes it', () => {
     const h = phone();
     const list = {};

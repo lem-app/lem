@@ -109,6 +109,8 @@ export class Trail {
         this.steps = new Map();
         this.now = null;
         this.at = Trail.number(history.state);
+        // The last step given to the history: past it there is none of the panel's.
+        this.top = 0;
         // How long the history was with this page's last step in it, 0 for not known.
         this.length = 0;
         this.leaving = false;
@@ -129,7 +131,7 @@ export class Trail {
             this.stay(step);
             return;
         }
-        this.at++;
+        this.top = ++this.at;
         this.length = this.history.length;
         for (const n of this.steps.keys()) if (n > this.at || n <= this.at - PANEL.steps) this.steps.delete(n);
         this.stay(step);
@@ -142,11 +144,12 @@ export class Trail {
     }
 
     // Closed by its own controls: none of it is gone back to. The history is the whole window's: its
-    // steps are taken out of it only where no other has come after them. A browser holds 50.
+    // steps are taken out of it only where no other has come after them. One that came after a Back in
+    // the panel took the place of its later steps, and the length does not tell. A browser holds 50.
     clear() {
         this.now = null;
         this.steps.clear();
-        if (this.at === 0 || this.leaving || this.history.length !== this.length || this.length >= 50) return;
+        if (this.at === 0 || this.at !== this.top || this.leaving || this.history.length !== this.length || this.length >= 50) return;
         const { at } = this;
         this.leaving = true;
         this.at = 0;
@@ -278,7 +281,7 @@ export class AgentPanel {
                 this.hold(() => this.fill());
                 this.tree.settle();
             },
-            keys: () => document.activeElement === document.body || this.has(document.activeElement),
+            keys: () => document.hasFocus() && (document.activeElement === document.body || this.has(document.activeElement)),
         });
         // Whoever goes elsewhere meanwhile is not brought to the file marked.
         for (const type of ['wheel', 'pointerdown', 'keydown']) this.body.addEventListener(type, () => { this.tree.wanted = false; }, { passive: true, capture: true });

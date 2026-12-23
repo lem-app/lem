@@ -7,7 +7,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, hostFile, hostLog, paneItem, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, activateFrame, go, hostFile, hostLog, paneItem, resourceFrame, signIn } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 import { ICON } from '../lib/svg.ts';
 import { SESSION, agent, edited, layoutButton, result, says, state, terminal, tool, user, view, type Event } from '../lib/agent.ts';
@@ -400,5 +400,53 @@ test.describe('on a phone', () => {
     await expect(panel(f)).toBeHidden();
     await goBack();
     await expect.poll(() => page.url()).not.toBe(address);
+  });
+
+  /** So many files opened, as many times Back, and then in Settings, whose entry took the place of theirs. */
+  async function inSettings(page: Page, files: number): Promise<{ f: Frame; address: string; wentBack: () => Promise<number> }> {
+    await hostFile('src/p.ts', 'p\n');
+    await agent.session();
+    await agent.say(user('u', 'Go'), ...edited('e', 'src/p.ts', ['+p']), state('idle'));
+    const f = await terminal(page);
+    await activateFrame(page, f, { tap: true });
+    await f.getByRole('button', { name: 'Review' }).tap();
+    for (let i = 0; i < files; i++) {
+      if (i > 0) await back(f).tap();
+      await openRow(f, 'src/p.ts').tap();
+      await expect(source(f)).toBeVisible();
+    }
+    for (let i = files; i > 0; i--) {
+      await page.evaluate(() => history.back());
+      await expect.poll(() => f.evaluate(() => history.state)).toBe(i);
+    }
+    await expect(title(f)).toHaveText('Edited in this reply+1');
+    const address = page.url();
+    await f.evaluate(() => {
+      const w = window as Window & { rtBack?: number };
+      w.rtBack = 0;
+      const { go: went } = History.prototype;
+      History.prototype.go = function (n) { w.rtBack!++; went.call(this, n); };
+    });
+    await go(page, '/settings');
+    return { f, address, wentBack: () => f.evaluate(() => (window as Window & { rtBack?: number }).rtBack!) };
+  }
+
+  test('another session while the user is in Settings takes them nowhere', async ({ page }) => {
+    const { f, wentBack } = await inSettings(page, 1);
+    await expect(panel(f).locator('.lem-agent-panel-file')).toHaveCount(1);
+    await agent.session({ ...SESSION, id: 'f3ffd625-0000-4000-8000-00000000000a' });
+    await expect(panel(f).locator('.lem-agent-panel-file')).toHaveCount(0);
+    expect(await wentBack()).toBe(0);
+    expect(new URL(page.url()).pathname).toBe('/settings');
+  });
+
+  test('closed after a visit to Settings, the panel leaves the user in the session', async ({ page }) => {
+    const { f, address, wentBack } = await inSettings(page, 2);
+    await go(page, new URL(address).pathname);
+    await activateFrame(page, f, { tap: true });
+    await panel(f).getByRole('button', { name: 'Close files' }).tap();
+    await expect(panel(f)).toBeHidden();
+    expect(await wentBack()).toBe(0);
+    expect(page.url()).toBe(address);
   });
 });

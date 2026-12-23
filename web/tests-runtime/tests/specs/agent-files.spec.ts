@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, hostFile, hostLog, paneItem } from '../lib/rt.ts';
+import { RES, activateFrame, holdList, hostFile, hostLog, paneItem, resourceFrame, splitOpen } from '../lib/rt.ts';
 import { SESSION, agent, edited, layoutButton, says, state, terminal, user, view, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
@@ -203,6 +203,24 @@ test('the tree holds so many names: past it the folder opened first folds', asyn
   }
   await expect(at('m0')).toHaveAttribute('aria-expanded', 'false');
   await expect(at('m4')).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('a listing that comes late takes the keys from no other terminal', async ({ page }) => {
+  await page.setViewportSize({ width: 1700, height: 900 });
+  const cwd = await folder('late', 'a.ts', 'b.ts');
+  const f = await opened(page, cwd, says('a', 'See `b.ts:1`.'));
+  await splitOpen(page, RES.termA, RES.termB);
+  const other = await resourceFrame(page, RES.termB);
+  await activateFrame(page, f);
+  await f.locator('.lem-agent-list').getByRole('link', { name: 'b.ts:1', exact: true }).click();
+  await expect(source(f)).toBeVisible();
+  await holdList(cwd, true);
+  await back(f).click();
+  await activateFrame(page, other);
+  await expect.poll(() => other.evaluate(() => document.hasFocus())).toBe(true);
+  await holdList(cwd, false);
+  await expect(node(f, 'b.ts')).toHaveAttribute('aria-current', 'true');
+  expect(await other.evaluate(() => document.hasFocus())).toBe(true);
 });
 
 test('a guest is offered no files, and nothing is listed', async ({ page }) => {
