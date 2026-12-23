@@ -89,6 +89,12 @@ What stays trusted with Lock on:
 - **The delivery of changes.** The control plane can keep the removal of a passkey from a machine until
   a browser that has the change opens that machine.
 
+A new passkey is taken only with the signature of one already in the lock; a sign-in is not enough. A
+removed passkey opens nothing at a machine that has the removal. Lem cannot always remove its entry
+from a password manager, and that makes no difference to what it opens. The names of passkeys are
+sealed as the names of terminals are: the machines keep the key and give it only to an unlocked
+browser. The control plane can learn that a passkey has a name and that it changed.
+
 At a machine with Lock off, the control plane can turn on a lock of its own; `lem lock off` there undoes
 it. Lock does not undo what was done at a machine before, and does not restrain what runs as your user
 there. One browser's pass cannot be cancelled alone. If every passkey is lost, `lem lock off` at each

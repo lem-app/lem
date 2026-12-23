@@ -49,9 +49,9 @@ Lem tells the browser which passkeys belong to your lock, so that it does not of
 you turned off.
 
 After you unlock with a phone or tablet, Lem offers once to add a passkey on the device in front of
-you. You create it there and scan with the phone once more to confirm it. From then on you do not
-need the phone there. If you say no, **Add passkey** is still in Settings. Say no on a computer that
-is not yours.
+you, so that you do not need the phone there again. As always, the new one is confirmed with a passkey
+you already have. If you say no, **Add passkey** is still in Settings. Say no on a computer that is
+not yours.
 
 If a passkey cannot be reached:
 
@@ -65,14 +65,34 @@ Settings lists the lock's passkeys: where each is kept, whether it can sync betw
 when it was added. Any one of them opens every machine of the lock. There can be eight.
 
 **Add a second one, kept somewhere else.** It is what protects you from losing the first. If your only
-passkey is on one laptop, add one on your phone or a security key. Press **Add passkey**, create it,
-then confirm with a passkey you already have. The new one opens nothing until then.
+passkey is on one laptop, add one on your phone or a security key.
 
-You can give each passkey a name, to tell them apart. A name is kept with the lock and shows in all
-your browsers and at your machines. It is not secret from the control plane.
+Press **Add passkey**, create it, then confirm with a passkey you already have. If this device has
+one, that is Touch ID or whatever it uses. Signing in to your account again is never enough, so
+somebody who gets into your account cannot add a passkey of their own. The new one opens nothing until
+it is confirmed.
 
-When a passkey is added, your other browsers tell you the next time you open Lem in them. If it was
-not you, remove it.
+Each passkey has a name. You can change the one Lem fills in when you create it, or press **Rename**
+later. Lem starts from what a web page can know: "Apple Passwords" for a passkey that syncs there,
+"Mac · Brave" for one kept in a browser. A rename asks for one of your passkeys, because the name is
+what you go by when you remove one. All your unlocked browsers show the same names, and
+`lem lock status` prints them. The control plane cannot read them, within
+[the same limit](#what-lock-does-not-do) as the names of your terminals. It can learn that a passkey
+has a name and that it changed.
+
+When a passkey is added or removed, or Lock is turned off or on again, your other browsers show it in
+a bar at the top of the page. If it was not you, press **Review** and remove the passkey you do not
+know. Each browser checks this against the lock's signed history, but the bar has limits:
+
+- It shows only when you open Lem.
+- Somebody at that browser can dismiss it there. Your other browsers still show it.
+- A browser that has forgotten your lock cannot tell what is new. If the lock has more than one
+  passkey, it says how many instead.
+
+Your machines can also send a notification to your iPhone or iPad when a passkey is added or Lock is
+turned off. It goes from the machine to Apple's push service, and the control plane has no part in it.
+You need Lem on the Home Screen with notifications on. Each machine may send its own. Somebody with a
+terminal on a machine can stop that machine from sending.
 
 **To remove one**, press **Remove** beside it and confirm with another. Do this when you lose a
 device.
@@ -84,16 +104,18 @@ device.
 - The last passkey cannot be removed. Add another first, or turn Lock off.
 
 **Delete a removed passkey from your password manager too.** It opens nothing, but it may still be
-offered. Look for the dashboard's address: each passkey carries your email address and the date it
-was created. Check the date, so that you do not delete one you still use.
+offered. Look for the dashboard's address: each entry carries your email address and the date it was
+created. Check the date, so that you do not delete one you still use. A name you give a passkey in Lem
+does not show there.
 
-- **Apple**: the Passwords app.
-- **Windows Hello**: Settings > Accounts > Passkeys.
-- **Chrome, Edge, Brave and others**: the browser's own passkey or password settings.
-- **Another password manager**: its entry for the dashboard.
+- **Apple**: the [Passwords app](https://support.apple.com/guide/passwords/mchl77e2cb66/mac).
+- **Windows Hello**: [Settings > Accounts > Passkeys](https://learn.microsoft.com/windows/security/identity-protection/passkeys/)
+  in Windows 11.
+- **A browser or another password manager**: its own list of passkeys or passwords.
 
 Where the browser allows it and it is safe, Lem tells your password manager that a passkey is no
-longer used, and the password manager may hide or delete it. Many cannot be told, so check.
+longer used, and the password manager may hide or delete it. When you turn Lock off, Lem renames the
+entry to say that it is old, where the browser allows that. Many cannot be told, so check.
 
 ## Every 30 days
 
@@ -106,7 +128,8 @@ You can be asked sooner:
 
 - Signing out ends it.
 - A private window forgets it when it closes.
-- Safari can clear what a site keeps after 7 days of use without a visit to that site.
+- Safari [clears what a site keeps](https://webkit.org/tracking-prevention/) after 7 days of using
+  Safari without a tap, click or key press on that site. Lem added to the Home Screen is exempt.
 
 ## Turning it off
 
@@ -199,6 +222,13 @@ ends.
 **What is already on a machine stays.** Lock does not undo what was done there before: a program left
 running, a key added to `authorized_keys`. A program that runs as you on the machine can do what you
 can, turning Lock off included.
+
+**Two changes at once.** If you change the lock in two browsers while some machines are offline, your
+machines can end up with different changes, and one that took the first does not take the second.
+Settings says of it "This machine cannot use your lock." Until you act, it goes by the passkeys it
+has, so it may still accept one you removed. Run `lem lock off` in a terminal on it, then
+[remove it and add it again](#turning-it-off). To avoid this, wait for a change to reach every machine
+before you make the next one in another browser.
 
 **Backups.** Restoring an older copy of Lem's `lock.json` brings back a passkey you removed since,
 until one of your browsers brings the machine the later changes.
