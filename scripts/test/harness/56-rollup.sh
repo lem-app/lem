@@ -515,6 +515,10 @@ ru_carried() { # main moved a file into a CI path, and #7 changes it where it wa
 }
 ru_carried
 check "rollup: one whose change lands on a file main moved into CI is refused beside another" ru_no "though none does alone: .github/tool" "$(ru_at 1)" "$(ru_at 7)"
+ru_world
+mkdir -p "$RU/work/docs/x"$'\n.github'
+ru_pr 7 main broken "docs/x"$'\n.github/y.md' x
+check "rollup: a line break in a name does not make a change to CI of what is none" eval 'RU_MARKS="1 7" ru "$(ru_at 1)" "$(ru_at 7)" && ru_says "#90 carries #1, #7"'
 for f in $'\303\251.yml' 'a"b.yml' 'a\b.yml'; do
   ru_world; ru_pr 7 main quoted ".github/$f" x
   check "rollup: a change to CI in a file git names in quotes is seen: $f" ru_no "#7 change CI" "$(ru_at 1)" "$(ru_at 7)"

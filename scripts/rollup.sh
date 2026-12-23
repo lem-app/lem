@@ -135,8 +135,9 @@ as_built() {
 }
 
 # One a line, and as they are: git would put a name with a quote, a backslash or
-# a letter beyond ASCII in quotes, and no path rule knows that.
-changed() { git diff -z --name-only --no-renames "$1" "$2" | tr '\0' '\n'; } # COMMIT COMMIT
+# a letter beyond ASCII in quotes, and no path rule knows that. A line break in
+# a name would make two of it.
+changed() { git diff -z --name-only --no-renames "$1" "$2" | tr '\n\0' '?\n'; } # COMMIT COMMIT
 
 # What COMMIT changes. From one of several merge bases the difference also holds
 # what main itself brought: there it is what a merge into main would change.

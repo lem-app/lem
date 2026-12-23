@@ -27,6 +27,8 @@
 
 set -euo pipefail
 shopt -s inherit_errexit
+# In UTF-8 no pattern's `.` takes a byte that is not of it.
+export LC_ALL=C
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
@@ -75,8 +77,9 @@ burn_in_from() { # the paths, one a line
   done <<<"$1"
 }
 
-# As they are, where git would put some names in quotes: no pattern knows those.
-changed() { git diff -z --name-only --no-renames "$@" | tr '\0' '\n'; } # <base> [<head>]
+# One a line, and as they are, where git would put some names in quotes: no
+# pattern knows those. A line break in a name would make two of it.
+changed() { git diff -z --name-only --no-renames "$@" | tr '\n\0' '?\n'; } # <base> [<head>]
 
 classify=0
 if [ "${1:-}" = --classify ]; then
@@ -105,7 +108,7 @@ else
   base="$(git merge-base origin/main HEAD)"
   files="$(
     changed "$base"
-    git ls-files -z --others --exclude-standard | tr '\0' '\n'
+    git ls-files -z --others --exclude-standard | tr '\n\0' '?\n'
   )"
 fi
 [ "$classify" = 1 ] || burn_in_from "$files"
