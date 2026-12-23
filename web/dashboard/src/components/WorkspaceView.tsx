@@ -13,6 +13,8 @@ import { useCreateResource } from '@/components/dialogs/create';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertRow } from '@/components/ui/card';
 import { ExitFull, giveTab, type BesideAction } from '@/components/workspace/Panes';
+import { NoWorkspaces } from '@/components/workspace/NoWorkspaces';
+import { useNoWorkspaces, useSyncStatus } from '@/components/workspace/sync-status';
 import { TabSignalKeeper } from '@/components/workspace/TabSignals';
 import { Tiling } from '@/components/workspace/Tiling';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
@@ -43,7 +45,6 @@ import {
   watchPress,
 } from '@/lib/viewport';
 import { WorkspaceFull, frameAway, type Tab } from '@/runtime/workspace';
-import type { SyncStatus } from '@/runtime/workspace-sync';
 import { cn } from '@/lib/utils';
 
 const NEW_TERMINAL_NAME = 'shell';
@@ -114,11 +115,6 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
 }
 
 const noSubscribe = () => () => {};
-
-function useSyncStatus(): SyncStatus {
-  const sync = useLem().workspaceSync;
-  return useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.status ?? 'saved');
-}
 
 // Where the panes meet the edges, a notice keeps its own room from them.
 const noticeRoom = (flush: boolean): string => (flush ? 'm-2 w-auto' : 'max-md:m-2 max-md:w-auto');
@@ -395,6 +391,7 @@ export function WorkspaceView({
   const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
   const [prefs] = useViewPrefs();
   const flush = edgeToEdge(prefs);
+  const none = useNoWorkspaces();
   if (view.tiles === null) return null;
   return (
     <section
@@ -462,21 +459,25 @@ export function WorkspaceView({
       {slots.map((t) => (
         <TabSignalKeeper key={`signals-${t.id}`} tab={t} active={visible && isShown(t.id) && keys === t.id} />
       ))}
-      <Tiling
-        view={view}
-        tiles={view.tiles}
-        slots={slots}
-        visible={visible}
-        narrow={narrow}
-        keys={keys}
-        granted={granted}
-        tried={line?.tried ?? null}
-        onGive={() => workspace.gaveKeys()}
-        onFull={enter}
-        beside={beside}
-        said={setSaid}
-        typing={typing && !full}
-      />
+      {view.tiles.current === null ? (
+        <NoWorkspaces loading={!none} />
+      ) : (
+        <Tiling
+          view={view}
+          tiles={view.tiles}
+          slots={slots}
+          visible={visible}
+          narrow={narrow}
+          keys={keys}
+          granted={granted}
+          tried={line?.tried ?? null}
+          onGive={() => workspace.gaveKeys()}
+          onFull={enter}
+          beside={beside}
+          said={setSaid}
+          typing={typing && !full}
+        />
+      )}
     </section>
   );
 }

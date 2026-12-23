@@ -192,7 +192,7 @@ describe('normalise: the steps', () => {
     // No case closes for want of room: 50 panes and 20 empty panes are 70 leaves, under 20 × 8.
   });
 
-  it('3. a workspace with no leaf goes, unless none would be left: then the first holds the empty pane', () => {
+  it('3. a workspace with no leaf goes, the only one too', () => {
     const l: Layout = {
       workspaces: [
         { id: wid(0), root: split('row', []) },
@@ -202,7 +202,7 @@ describe('normalise: the steps', () => {
     };
     expect(normalise(l).layout.workspaces.map((w) => w.id)).toEqual([wid(1)]);
     const none: Layout = { workspaces: [{ id: wid(0), root: split('row', []) }], panes: [] };
-    expect(normalise(none).layout).toEqual({ workspaces: [{ id: wid(0), root: leaf(null) }], panes: [] });
+    expect(normalise(none).layout).toEqual({ workspaces: [], panes: [] });
   });
 
   it('4. trees: the second empty leaf goes; a split of one child is the child; the same direction is flattened by share', () => {

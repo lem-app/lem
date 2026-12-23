@@ -256,7 +256,7 @@ test('the control plane out of reach: the workspace works, says "Not saved", and
   await page.reload();
   // Not read: the page works on, and writes nothing over what is stored.
   await expect(workspace(page).getByTestId('workspace-unsaved')).toBeVisible();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await expect(workspace(page).getByRole('button', { name: 'New workspace' })).toBeVisible();
   await expect(filled(page)).toHaveCount(0);
   await open(page, RES.a1);
   await expect(workspace(page).getByTestId('workspace-unsaved')).toBeVisible();
@@ -295,7 +295,7 @@ test('another user signing in never sees the first user workspace, and it is rem
   await p1.close(); // no sign-out
   const p2 = await context.newPage();
   await signIn(p2, 'u2', '/workspaces');
-  await expect(workspace(p2).getByTestId('empty-pane'), "another user's workspace was shown").toBeVisible();
+  await expect(workspace(p2).getByRole('button', { name: 'New workspace' }), "another user's workspace was shown").toBeVisible();
   await expect(filled(p2)).toHaveCount(0);
   await expect(p2.getByTestId(`tab-${RES.termA.id}`)).toHaveCount(0);
   expect((await localKeys(p2)).filter((k) => k.includes(U1)), "the first user's workspace state stayed in this browser").toEqual([]);
@@ -415,6 +415,7 @@ test('the empty pane: a list of what there is; what is open is marked, and chose
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await go(page, '/workspaces');
+  await workspace(page).getByRole('button', { name: 'New workspace' }).click();
   const empty = workspace(page).getByTestId('empty-pane');
   const list = empty.getByRole('list', { name: 'Terminals and apps' });
   const item = (r: Res) => list.locator(`[data-resource="${r.id}"]`);

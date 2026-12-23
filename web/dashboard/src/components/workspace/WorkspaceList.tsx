@@ -118,9 +118,9 @@ function useEntryMenu(): {
           ]
         : []),
       {
-        label: n === 1 ? 'Close all panes' : 'Close workspace…',
+        label: 'Close workspace…',
         icon: <XIcon aria-hidden="true" />,
-        onSelect: () => (n === 1 ? void workspace.closeWorkspace(w.id) : setClosing(w)),
+        onSelect: () => (panesOf(w.root).length === 0 ? void workspace.closeWorkspace(w.id) : setClosing(w)),
       },
     ];
   };
@@ -360,7 +360,7 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
       >
         {t.workspaces.map((w, i) => {
           const label = workspaceLabel(w, tabs);
-          const current = onView && w.id === t.current.id;
+          const current = onView && w.id === t.current?.id;
           const count = panesOf(w.root).length;
           const needs = attention[i] === true;
           const suspended = hasSuspended(w, tabs);

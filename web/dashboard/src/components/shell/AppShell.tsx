@@ -28,6 +28,7 @@ import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { hasAccess } from '@/lock/shares';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { LockDelivery } from '@/components/lock/LockDelivery';
+import { useNoWorkspaces } from '@/components/workspace/sync-status';
 import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
@@ -105,7 +106,9 @@ function Layout() {
     () => workspace.snapshot.tiles?.workspaces.length ?? 0,
   );
   const onWorkspace = route.name === 'workspace';
-  const focusView = onWorkspace && prefs.focus;
+  // With no pane there is no pane header, which is a phone's bar and the way out of the focus view.
+  const none = useNoWorkspaces() && onWorkspace;
+  const focusView = onWorkspace && !none && prefs.focus;
   const flush = edgeToEdge(prefs);
   const rail = !focusView && !prefs.sidebar;
   const full =
@@ -135,7 +138,7 @@ function Layout() {
     <div
       className={cn(
         'fixed inset-0 flex overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
-        (away || onWorkspace) && 'pt-[env(safe-area-inset-top)]',
+        none ? 'md:pt-[env(safe-area-inset-top)]' : (away || onWorkspace) && 'pt-[env(safe-area-inset-top)]',
       )}
       style={
         onWorkspace && kb !== null
@@ -172,7 +175,7 @@ function Layout() {
         <TopBar
           route={route}
           workspaces={workspaces}
-          className={cn((full || away || onWorkspace) && 'hidden')}
+          className={cn(none ? 'md:hidden' : (full || away || onWorkspace) && 'hidden')}
         />
         <main
           ref={scroller}

@@ -5,7 +5,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, open, signIn, phoneMore } from '../lib/rt.ts';
+import { RES, open, signIn, phoneMore, workspace } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -53,4 +53,18 @@ test('the rail’s Workspaces menu, and a name renamed in place', async ({ page 
   await page.getByRole('menuitem', { name: 'Workspaces' }).click();
   await expect(page.getByRole('menu')).toHaveAccessibleName('Workspaces');
   await snap(page, '320-phone-workspaces');
+});
+
+test('no workspaces', async ({ page }) => {
+  await signIn(page, 'u1', '/workspaces');
+  for (const [width, height] of [
+    [1280, 800],
+    [768, 1024],
+    [390, 844],
+    [320, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(workspace(page).getByRole('button', { name: 'New workspace' })).toBeVisible();
+    await snap(page, `${width}-none`);
+  }
 });

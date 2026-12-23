@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { WorkspaceView } from '@/components/WorkspaceView';
+import type { DashboardConfig } from '@/lib/config';
+import type { Layout } from '@/runtime/layout/model';
+import { Workspaces } from '@/runtime/workspace';
+import type { SyncHandle, SyncStatus } from '@/runtime/workspace-sync';
+import { L, layoutOf, row } from '@/test-layout';
+import { renderSignedIn } from '@/test-utils';
+import { CFG } from '@/test-workspace';
+import { WorkspaceList } from './WorkspaceList';
+
+const NONE: Layout = { workspaces: [], panes: [] };
+
+function setup(layout: Layout, sync?: SyncHandle) {
+  const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null);
+  if (sync === undefined) ws.adoptLayout(layout);
+  renderSignedIn(
+    <>
+      <WorkspaceList mount="sidebar" />
+      <WorkspaceView visible />
+    </>,
+    { api: {}, lem: { workspace: ws, workspaceSync: sync } },
+  );
+  return ws;
+}
+
+function reading() {
+  let status: SyncStatus = 'loading';
+  const fns = new Set<() => void>();
+  const sync = {
+    get status() {
+      return status;
+    },
+    refused: false,
+    subscribe: (fn: () => void) => {
+      fns.add(fn);
+      return () => fns.delete(fn);
+    },
+  } as unknown as SyncHandle;
+  const become = (s: SyncStatus) =>
+    act(() => {
+      status = s;
+      for (const fn of fns) fn();
+    });
+  return { sync, become };
+}
+
+const view = () => within(screen.getByRole('region', { name: 'Workspace' }));
+const make = () => view().queryByRole('button', { name: 'New workspace' });
+const count = (ws: Workspaces) => ws.toLayout().workspaces.length;
+const closeFromMenu = () => {
+  fireEvent.click(screen.getByRole('button', { name: /^Workspace menu:/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Close workspace…' }));
+};
+
+beforeEach(() => history.replaceState(null, '', '/workspaces'));
+afterEach(cleanup);
+
+describe('no workspaces', () => {
+  it('one button makes the first, with its empty pane; that pane closed, there are none again', () => {
+    const ws = setup(NONE);
+    expect(view().getAllByRole('button')).toEqual([make()]);
+    fireEvent.click(make() as HTMLElement);
+    expect(count(ws)).toBe(1);
+    expect(view().getByTestId('empty-pane')).toBeTruthy();
+    expect(make()).toBeNull();
+    fireEvent.click(view().getByRole('button', { name: 'Close pane' }));
+    expect(count(ws)).toBe(0);
+    expect(make()).toBeTruthy();
+  });
+
+  it('the last workspace closes from its menu as any other: asked first when it has panes', () => {
+    const ws = setup(layoutOf(row(L(1), L(2))));
+    closeFromMenu();
+    const asks = within(screen.getByTestId('close-workspace'));
+    expect(asks.getByText(/^Its 2 panes close\./)).toBeTruthy();
+    expect(count(ws)).toBe(1);
+    fireEvent.click(asks.getByRole('button', { name: 'Close workspace' }));
+    expect(count(ws)).toBe(0);
+    expect(make()).toBeTruthy();
+  });
+
+  it('one that holds only its empty pane closes at once', () => {
+    const ws = setup(layoutOf(L(null)));
+    closeFromMenu();
+    expect(count(ws)).toBe(0);
+  });
+
+  it('is not said while the first read is on its way, and is once that failed', () => {
+    const { sync, become } = reading();
+    setup(NONE, sync);
+    expect(view().getByText('Loading…')).toBeTruthy();
+    expect(make()).toBeNull();
+    become('unsaved');
+    expect(view().queryByText('Loading…')).toBeNull();
+    expect(make()).toBeTruthy();
+  });
+});
