@@ -210,7 +210,7 @@ const RETURNS_DEEP = 4;
 function returnsToLoopback(u) {
     let s = u.search + u.hash;
     for (let i = 0; i <= RETURNS_DEEP; i++) {
-        for (const m of s.matchAll(/https?:[/\\]*([^/\\?#&\s"'<>]+)/gi)) {
+        for (const m of s.matchAll(/(?:https?:[/\\]*|[/\\]{2,})([^/\\?#&\s"'<>]+)/gi)) {
             try {
                 if (loopback(new URL(`http://${m[1]}`).hostname)) return true;
             } catch (e) {

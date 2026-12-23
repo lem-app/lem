@@ -84,7 +84,7 @@ test('openAddress: an address that returns to the machine is refused, however it
     const once = encodeURIComponent(back);
     const twice = encodeURIComponent(once);
     for (const v of [back, once, twice, encodeURIComponent('http://127.0.0.1:1234'), encodeURIComponent('http://[::1]:1/'), encodeURIComponent('HTTPS://LocalHost/'),
-        encodeURIComponent('http://127.1:9/'), encodeURIComponent('http://u@localhost:1/'), encodeURIComponent('http://app.localhost/'), encodeURIComponent('http:/localhost:1/'), encodeURIComponent('http:\\\\localhost:1/')]) {
+        encodeURIComponent('http://127.1:9/'), encodeURIComponent('http://u@localhost:1/'), encodeURIComponent('http://app.localhost/'), encodeURIComponent('http:/localhost:1/'), encodeURIComponent('http:\\\\localhost:1/'), '//localhost:1/', encodeURIComponent('//localhost:1/'), encodeURIComponent('/\\localhost:1/'), encodeURIComponent('\\\\localhost:1/')]) {
         assert.equal(openAddress(`https://id.example/authorize?client_id=a&redirect_uri=${v}&state=b`), null, v);
         assert.equal(openAddress(`https://id.example/authorize#redirect_uri=${v}`), null, v);
     }

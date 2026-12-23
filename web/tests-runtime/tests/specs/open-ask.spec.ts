@@ -9,7 +9,7 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { shell } from '../lib/local-link.ts';
 import { answers, askOpen, noTabs, offerOpens, openButton, question, questionWhole, said, sayOpen } from '../lib/opens.ts';
-import { RES, cpSaw, hostLog, hostPrint, needle, open, paneHead, resourceFrame, setGlobalHooks, signIn, tab } from '../lib/rt.ts';
+import { RES, cpSaw, cpWire, hostLog, hostPrint, needle, open, paneHead, resourceFrame, setGlobalHooks, signIn, tab } from '../lib/rt.ts';
 import { live, tabRt } from '../lib/tab-shell.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
@@ -25,7 +25,8 @@ const asked = async (t0: number) => (await hostLog('syn')).filter((l) => l.at >=
 /** All a page keeps, names and values. */
 const kept = (f: Page | Frame) =>
   f.evaluate(async () => {
-    const out: unknown[] = [{ ...localStorage }, { ...sessionStorage }, document.cookie];
+    const out: unknown[] = [{ ...localStorage }, { ...sessionStorage }, document.cookie, document.title, location.href, history.state, window.name];
+    for (const name of await caches.keys()) out.push([name, (await (await caches.open(name)).keys()).map((r) => r.url)]);
     for (const { name } of await indexedDB.databases()) {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const r = indexedDB.open(name ?? '');
@@ -150,6 +151,16 @@ test('an app of the machine is asked about too, a bare port with its app include
   await expect(tab(page, RES.a1)).toHaveCount(1, { timeout: 15_000 });
   await expect.poll(() => answers(id)).toEqual(['shown', 'closed']);
   expect(await opened()).toEqual([]);
+});
+
+test('a port of the machine with no app: the control plane and the machine hear nothing of it before the press', async ({ page }) => {
+  await shell(page);
+  const t0 = Date.now();
+  const id = await askOpen(T, 'http://localhost:5173/');
+  await expect(page.getByTestId('link-address')).toHaveText('localhost:5173/');
+  await expect.poll(() => answers(id)).toEqual(['shown']);
+  await expect(page.locator('[data-arm="link-open"]')).toHaveAttribute('aria-disabled', 'false', { timeout: 10_000 });
+  expect((await cpWire(t0)).filter((w) => /\/v1\/(secrets|operations)|app_discover/.test(w.text)).map((w) => w.text)).toEqual([]);
 });
 
 test('in a workspace that is not shown the question waits under its mark, and is ready only once it was seen', async ({ page }) => {

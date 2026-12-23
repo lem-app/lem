@@ -87,7 +87,10 @@ export function LinkAsk({ tab }: { tab: Tab }) {
       busy: false,
       error: null,
     });
-    if (app !== undefined) return;
+  };
+
+  // The user's own press alone has the machine say what serves the port.
+  const lookUp = (port: number) => {
     void discoverApps(api, signaling, workspace, tab.machineId, { signal: workspace.signal }).then((out) => {
       if (!live.current || out.kind !== 'listed') return;
       const here = out.discovery.listeners.filter((l) => l.port === port);
@@ -140,6 +143,7 @@ export function LinkAsk({ tab }: { tab: Tab }) {
         return;
       }
       question(m.port, page, app);
+      if (app === undefined) lookUp(m.port);
     };
     host.onLink = take;
     return () => {

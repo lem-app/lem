@@ -13,6 +13,7 @@ import { OPEN_ASKS } from '@/runtime/open-ask';
 import { signalsOf } from '@/runtime/terminal-signals';
 import { Workspaces } from '@/runtime/workspace';
 import { made } from '@/test-fake-conn';
+import { share } from '@/test-sharing';
 import { fakeClock, list, renderSignedIn } from '@/test-utils';
 import { ALPHA, CFG, SHELL, WEB, el, fake, open } from '@/test-workspace';
 
@@ -23,9 +24,10 @@ vi.mock('@lem/runtime/lem-label.js', () => ({
   resourceOrigin: async () => 'https://rexample.u.lem.test',
   originCore: async () => 'example',
 }));
+const discover = vi.hoisted(() => vi.fn(async () => ({ kind: 'unsupported' })));
 vi.mock('@/api/discover', async (orig) => ({
   ...(await orig<typeof import('@/api/discover')>()),
-  discoverApps: async () => ({ kind: 'unsupported' }),
+  discoverApps: discover,
 }));
 
 const ADDRESS = 'https://github.com/login/device';
@@ -87,6 +89,7 @@ beforeEach(() => {
   fakeClock();
   localStorage.clear();
   made.length = 0;
+  discover.mockClear();
   opened = vi.fn(() => null);
   vi.stubGlobal('open', opened);
   vi.spyOn(performance, 'now').mockImplementation(() => clock);
@@ -134,31 +137,37 @@ describe('A program in a terminal asks to open a web page', () => {
     expect(opened).toHaveBeenCalledTimes(1);
   });
 
-  it('a pane that is not shown waits: ready only once the question was on the screen', async () => {
-    let seen: (on: boolean) => void = () => {};
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        constructor(fn: (all: { isIntersecting: boolean }[]) => void) {
-          seen = (on) => act(() => fn([{ isIntersecting: on }]));
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
-    const { ask } = await setup();
-    ask();
-    seen(false);
-    await armed();
-    click(openButton());
-    expect(opened).not.toHaveBeenCalled();
-    seen(true);
-    click(openButton());
-    expect(opened).not.toHaveBeenCalled();
-    await armed();
-    click(openButton());
-    expect(opened).toHaveBeenCalledTimes(1);
-  });
+  it.each([
+    ['open-page', ADDRESS],
+    ['link-open', 'http://localhost:8080/a'],
+  ])(
+    'a pane that is not shown waits: ready only once the question was on the screen (%s)',
+    async (button, url) => {
+      let seen: (on: boolean) => void = () => {};
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          constructor(fn: (all: { isIntersecting: boolean }[]) => void) {
+            seen = (on) => act(() => fn([{ isIntersecting: on }]));
+          }
+          observe() {}
+          disconnect() {}
+        },
+      );
+      const { ask, closed } = await setup();
+      ask(url);
+      seen(false);
+      await armed();
+      click(openButton(button));
+      expect(closed(), 'ready before it was seen').toEqual([]);
+      seen(true);
+      click(openButton(button));
+      expect(closed()).toEqual([]);
+      await armed();
+      click(openButton(button));
+      expect(closed()).toEqual([1]);
+    },
+  );
 
   it('a second ask changes nothing under the first; the same one again is the same question', async () => {
     const { ask, closed } = await setup();
@@ -241,6 +250,53 @@ describe('A program in a terminal asks to open a web page', () => {
     expect(question()).toBeNull();
     expect(closed().slice(0, 2)).toEqual([1, 2]);
     expect(opened).not.toHaveBeenCalled();
+  });
+
+  it.each([ADDRESS, 'http://localhost:8080/a'])('goes with a pane that is suspended: %s', async (url) => {
+    const { ws, shell, ask, closed } = await setup();
+    ask(url);
+    act(() => ws.suspend(shell.id));
+    expect(question()).toBeNull();
+    expect(screen.queryByTestId('link-ask')).toBeNull();
+    expect(closed()).toEqual([1]);
+    await act(async () => ws.resume(shell.id));
+    expect(question()).toBeNull();
+    expect(screen.queryByTestId('link-ask')).toBeNull();
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it('takes nothing from a terminal someone shared', async () => {
+    const { ws } = await setup();
+    let id = '';
+    await act(async () => {
+      id = await ws.openShared(
+        share({
+          id: 'shr_g',
+          machine_id: ALPHA.machine_id,
+          resource: 'trm_g',
+          role: 'terminal.typist',
+          state: 'active',
+          owner_id: 'u_o',
+          owner_name: 'Alice',
+        }),
+        { label: 'theirs', machine: 'alpha', owner: 'Alice' },
+      );
+    });
+    const guest = ws.snapshot.tabs.find((t) => t.id === id);
+    await waitFor(() => expect(guest?.host?.onLink).toBeTruthy());
+    expect(guest?.host?.onOpen).toBeNull();
+    expect(guest?.host?.onOpenGone).toBeNull();
+  });
+
+  it("the machine's own address with no app on it has nobody look before the press", async () => {
+    const { shell, ask } = await setup();
+    ask('http://localhost:5173/');
+    expect(screen.getByTestId('link-address').textContent).toBe('localhost:5173/');
+    await armed();
+    expect(discover).not.toHaveBeenCalled();
+    act(() => el(shell).focus());
+    act(() => shell.host?.onLink?.({ v: 1, t: 'link', port: 5173, path: '/mine' }));
+    expect(discover).toHaveBeenCalledTimes(1);
   });
 
   it('marks a terminal nobody looks at, and no longer than the question is up', async () => {

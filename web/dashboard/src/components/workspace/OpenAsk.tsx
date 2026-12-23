@@ -42,6 +42,11 @@ export function useOpenAsk(
     },
     [workspace, terminal],
   );
+  const drop = useCallback(() => {
+    if (held.current === null) return;
+    end();
+    now.current.drop();
+  }, [end]);
 
   useLayoutEffect(() => {
     if (host === null || tab.guest !== undefined) return;
@@ -63,26 +68,23 @@ export function useOpenAsk(
     };
     const gone = (id: string): void => {
       const h = held.current;
-      if (h === null || !h.ids.delete(id) || h.ids.size > 0) return;
-      end();
-      now.current.drop();
+      if (h !== null && h.ids.delete(id) && h.ids.size === 0) drop();
     };
     host.onOpen = take;
     host.onOpenGone = gone;
     return () => {
       if (host.onOpen === take) host.onOpen = null;
       if (host.onOpenGone === gone) host.onOpenGone = null;
+      // A question goes with its frame. Where that is gone already, as of a suspended pane, the
+      // stream's end tells the engine.
+      drop();
     };
-  }, [host, tab.guest, tab.machineId, terminal, workspace, end]);
+  }, [host, tab.guest, tab.machineId, terminal, workspace, drop]);
 
   // A connection on its way back keeps it: the program may be there still.
   const stopped = !LIVE.has(useConn(tab).status);
   useEffect(() => {
     if (page === null || host === null) return;
-    const drop = () => {
-      end();
-      now.current.drop();
-    };
     if (stopped) {
       drop();
       return;
@@ -94,9 +96,7 @@ export function useOpenAsk(
       window.clearTimeout(timer);
       signals.askOver();
     };
-  }, [page, stopped, host, end]);
-  // Before the frame is taken down, so it can still pass the answer on.
-  useLayoutEffect(() => () => end(), [end]);
+  }, [page, stopped, host, drop]);
 
   return { page, end };
 }
