@@ -505,7 +505,7 @@ event_free() { # the workflows directory
           END {if (s) print "a decision step with no run: github.event"}' <<<"$body")"
       fi
       [ "$(grep -cxF "    if: github.event_name == 'push'" <<<"$body")" = 1 ] || bad=1
-      grep -A1 -x '  reuse:' <<<"$body" | grep -qxF "    if: github.event_name == 'push'" || bad=1
+      grep -A1 -x '  reuse:' <<<"$body" | grep -xF "    if: github.event_name == 'push'" >/dev/null || bad=1
     fi
     # A suite's verdict is for a run of the workflow itself, and tests nothing:
     # that one condition, once (section 29 holds it to the verdict).
@@ -521,7 +521,7 @@ event_free() { # the workflows directory
       grep -vxF "    if: github.event_name == 'push'" |
       grep -vxF "        exclude: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{\"part\":\"chromium 1/5\"},{\"part\":\"chromium 2/5\"},{\"part\":\"chromium 3/5\"},{\"part\":\"chromium 4/5\"},{\"part\":\"chromium 5/5\"}]' || '[]') }}" |
       grep -vxF "        exclude: \${{ fromJSON(inputs.tier == 'fast' && '[{\"lanes\":\"probe:1/4\"},{\"lanes\":\"probe:2/4\"},{\"lanes\":\"probe:3/4 probe:4/4\"},{\"lanes\":\"samesite:1/3\"},{\"lanes\":\"samesite:2/3 allowance\"},{\"lanes\":\"samesite:3/3\"},{\"lanes\":\"cut\"},{\"lanes\":\"lock:1/2\"},{\"lanes\":\"lock:2/2\"},{\"lanes\":\"firefox:1/3 webkit:1/3\"},{\"lanes\":\"firefox:2/3 webkit:2/3\"},{\"lanes\":\"firefox:3/3 webkit:3/3\"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{\"lanes\":\"firefox:1/3 webkit:1/3\"},{\"lanes\":\"firefox:2/3 webkit:2/3\"},{\"lanes\":\"firefox:3/3 webkit:3/3\"}]' || '[]') }}" |
-      grep -vxF '          RT_ALL_ENGINES: "1"' | { if [ "$f" = e2e.yml ]; then grep -vxF "$E2E_SIZE"; else cat; fi; } | grep -q . && bad=1
+      grep -vxF '          RT_ALL_ENGINES: "1"' | { if [ "$f" = e2e.yml ]; then grep -vxF "$E2E_SIZE"; else cat; fi; } | grep . >/dev/null && bad=1
   done
   [ "$bad" = 0 ]
 }

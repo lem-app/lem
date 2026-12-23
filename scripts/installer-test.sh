@@ -161,10 +161,10 @@ boot() {
   done
   echo "installer-test: $name: systemd did not come up (state: ${state:-none})" >&2
   docker logs "$name" 2>&1 | tail -n 20 >&2
-  if docker logs "$name" 2>&1 | grep -q 'Too many open files'; then
+  if docker logs "$name" 2>&1 | grep 'Too many open files' >/dev/null; then
     echo "installer-test: systemd ran out of inotify instances: the host's fs.inotify.max_user_instances (for root) is exhausted by other containers" >&2
   fi
-  if docker logs "$name" 2>&1 | grep -q 'Read-only file system'; then
+  if docker logs "$name" 2>&1 | grep 'Read-only file system' >/dev/null; then
     echo "installer-test: systemd found its cgroup read-only: this Docker did not honour --security-opt writable-cgroups=true" >&2
   fi
   diagnose

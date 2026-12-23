@@ -434,19 +434,19 @@ check "rollup --ready: one that merges with all, at its whole commit" ru_ready_i
   merges with main
   merges with each other one that merges with main
   does not change CI"
-check "rollup --ready: two that conflict, each with the other and the file" eval 'ru_of 2 | grep -qxF "  conflicts with #3 in: internal/engine/x.go" && ru_of 3 | grep -qxF "  conflicts with #2 in: internal/engine/x.go"'
-check "rollup --ready: one that changes CI" eval 'ru_of 4 | grep -qxF "  changes CI"'
-check "rollup --ready: one that stands on another" eval 'ru_of 5 | grep -qxF "  stands on #2"'
-check "rollup --ready: a draft" eval 'ru_of 6 | grep -qxF "$(ru_at 6) dash (draft)"'
+check "rollup --ready: two that conflict, each with the other and the file" eval 'ru_of 2 | grep -xF "  conflicts with #3 in: internal/engine/x.go" >/dev/null && ru_of 3 | grep -xF "  conflicts with #2 in: internal/engine/x.go" >/dev/null'
+check "rollup --ready: one that changes CI" eval 'ru_of 4 | grep -xF "  changes CI" >/dev/null'
+check "rollup --ready: one that stands on another" eval 'ru_of 5 | grep -xF "  stands on #2" >/dev/null'
+check "rollup --ready: a draft" eval 'ru_of 6 | grep -xF "$(ru_at 6) dash (draft)" >/dev/null'
 check "rollup --ready: one with two merge bases, which does not change CI" ru_ready_is 7 "$(ru_at 7) crossed
   merges with main
   merges with each other one that merges with main
   does not change CI
   it has 2 merge bases with main: merge origin/main into it"
 ru_lower main
-check "rollup --ready: one whose base was changed under it" eval 'ru --ready && ru_of 5 | grep -qxF "  stands on #2, and does not hold its $(ru_at 2 | cut -c3-10)"'
+check "rollup --ready: one whose base was changed under it" eval 'ru --ready && ru_of 5 | grep -xF "  stands on #2, and does not hold its $(ru_at 2 | cut -c3-10)" >/dev/null'
 ru_set 2 '.state = "CLOSED"'
-check "rollup --ready: one whose base nobody brings" eval 'ru --ready && ru_of 5 | grep -qxF "  stands on engine, which no open pull request brings"'
+check "rollup --ready: one whose base nobody brings" eval 'ru --ready && ru_of 5 | grep -xF "  stands on engine, which no open pull request brings" >/dev/null'
 ru_ready_moved() { # main moved under #2 and #3, and #9 was built on it since
   ru_world
   (cd "$RU/work" && printf 'one\nmain\n' >internal/engine/x.go && rg commit -qam moved && rg push -q origin main) &&
