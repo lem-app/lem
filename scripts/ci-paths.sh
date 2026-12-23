@@ -27,6 +27,8 @@
 
 set -euo pipefail
 shopt -s inherit_errexit
+# In UTF-8 no pattern's `.` takes a byte that is not of it.
+export LC_ALL=C
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
@@ -75,6 +77,10 @@ burn_in_from() { # the paths, one a line
   done <<<"$1"
 }
 
+# One a line, and as they are, where git would put some names in quotes: no
+# pattern knows those. A line break in a name would make two of it.
+changed() { git diff -z --name-only --no-renames "$@" | tr '\n\0' '?\n'; } # <base> [<head>]
+
 classify=0
 if [ "${1:-}" = --classify ]; then
   [ $# = 2 ] || { echo "usage: scripts/ci-paths.sh --classify <file>" >&2; exit 2; }
@@ -85,7 +91,7 @@ elif [ "${CI_FULL:-}" = 1 ]; then
   case "${1:-}" in
     --files) files="$(cat "$2")" ;;
     "") files="" ;;
-    *) files="$(git diff --name-only --no-renames "$1" "$2")" ;;
+    *) files="$(changed "$1" "$2")" ;;
   esac
   burn_in_from "$files"
   everything
@@ -97,12 +103,12 @@ if [ "$classify" = 1 ]; then
 elif [ "${1:-}" = --files ]; then
   files="$(cat "$2")"
 elif [ $# -ge 2 ]; then
-  files="$(git diff --name-only --no-renames "$1" "$2")"
+  files="$(changed "$1" "$2")"
 else
   base="$(git merge-base origin/main HEAD)"
   files="$(
-    git diff --name-only --no-renames "$base"
-    git ls-files --others --exclude-standard
+    changed "$base"
+    git ls-files -z --others --exclude-standard | tr '\n\0' '?\n'
   )"
 fi
 [ "$classify" = 1 ] || burn_in_from "$files"
