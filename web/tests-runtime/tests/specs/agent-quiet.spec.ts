@@ -347,16 +347,21 @@ test('a path is told from the words around it', async ({ page }) => {
   expect(await font('.lem-agent-path')).not.toBe(await font('.lem-agent-label'));
 });
 
-test('of a turn too long to hold, no more is counted than is held, and its end says so', async ({ page }) => {
+test('of a turn too long to hold, no more is counted than is held, its end says so, and the keys stay on their row', async ({ page }) => {
   test.setTimeout(120_000);
   const f = await opened(page, user('u', 'Go on'), ...edited('e', 'first.ts', ['+a']), ...ran('b', 'ls'), state('busy'));
   await lines(f).first().click();
   for (let n = 0; n < 4600; n += 460) {
+    if (n === 4140) await f.locator('.lem-agent-run .lem-agent-word').last().focus();
     await agent.say(...Array.from({ length: 460 }, (_, i) => edited(`e${n + i}`, `f${n + i}.ts`, ['+a'])).flat());
     await expect(f.locator('.lem-agent-run > .lem-agent-line')).toHaveText(new RegExp(`^Edited ${n < 4140 ? n + 461 : '\\d+'} files`), { timeout: 30_000 });
   }
   await agent.say(state('idle'));
+  // Its words are asked for once it is there: Playwright looking for them before holds WebKit up for seconds, over so many rows.
+  await expect(ends(f)).toHaveCount(1);
   await expect(ends(f)).toHaveText(/^At least 4\d\d\d files changed\+4\d\d\d$/);
+  await expect(f.locator('[aria-label="Edited f0.ts"]')).toHaveCount(0);
+  await expect(f.locator('[aria-label="Edited f4139.ts"]')).toBeFocused();
   const said = Number(/(\d+) files/.exec((await ends(f).textContent())!)![1]);
   expect(said).toBeLessThanOrEqual(4500);
   await lines(f).first().click();
