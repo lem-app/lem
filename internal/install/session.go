@@ -68,6 +68,7 @@ type session struct {
 	ctx     context.Context
 	lib     *dir
 	lock    *os.File
+	plugins bool // the agents' plugins have been seen to
 	rec     *record
 	offSaid bool
 	// The person said yes to connecting a removed machine again (reconnect.go).

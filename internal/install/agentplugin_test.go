@@ -220,6 +220,57 @@ func TestNoPluginOverAnOlderVersion(t *testing.T) {
 	}
 }
 
+// --no-plugin is recorded before an update that was cut short is finished, wherever that was.
+func TestNoPluginOverAnUpdateCutShort(t *testing.T) {
+	cut := errors.New("cut short")
+	switched := false
+	for n := 1; ; n++ {
+		m := installtest.NewMachine(t)
+		installPlugin(t, m, "0.1.0", install.InstallOptions{})
+		claudeCode(t, m, "2.1.400")
+		addsAtStart(t, m)
+		in, left, at := withPlugin(m), n, ""
+		install.SetHook(in, func(step string) error {
+			if left--; left == 0 {
+				at = step
+				return cut
+			}
+			return nil
+		})
+		from := m.Release(spec("0.2.0"))
+		if err := in.Update(ctx, install.UpdateOptions{From: from}); !errors.Is(err, cut) {
+			break
+		}
+		if m.Read(".claude/settings.json") != theirs {
+			continue // it was added before the no
+		}
+		switched = switched || at == "switched"
+		if err := withPlugin(m).Install(ctx, install.InstallOptions{From: from, CP: cp, NoPlugin: true}); err != nil {
+			t.Fatalf("%s: %v\n%s", at, err, m.Lines())
+		}
+		if m.Read(".claude/settings.json") != theirs {
+			t.Errorf("cut short at %q, then --no-plugin: added\n%s", at, m.Lines())
+		}
+	}
+	if !switched {
+		t.Fatal("no update was cut short after the switch")
+	}
+}
+
+// Why an agent has no plugin is said once, though an install over an older version is an update too.
+func TestWhyNotIsSaidOnce(t *testing.T) {
+	m := installtest.NewMachine(t)
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	openCode(t, m, "2.6.6")
+	m.Out.Reset()
+	if err := withAgents(m).Install(ctx, install.InstallOptions{From: m.Release(spec("0.2.0")), CP: cp}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if n := strings.Count(m.Lines(), "note: Lem's plugin was not added to OpenCode"); n != 1 {
+		t.Fatalf("said %d times:\n%s", n, m.Lines())
+	}
+}
+
 // An install and an update say what they changed, though the engine they start would have added the
 // plugin as well.
 func TestWhatIsAddedIsSaid(t *testing.T) {

@@ -53,6 +53,8 @@ type linkRecord struct {
 	Made int `json:"made"`
 	// The plugin's files as written.
 	Tree string `json:"tree"`
+	// From before the first of it is there until all of it is: an adding cut short, to go on with.
+	Pending bool `json:"pending,omitempty"`
 }
 
 func (l *Link) ID() string   { return l.id }
@@ -408,13 +410,13 @@ func (l *Link) Apply(a Action, agreed string) error {
 		if agreed == "" || agreed != p.Digest {
 			return ErrChanged
 		}
+		if a == Remove {
+			return l.store().takeOut(r, func() error { return l.apply(r, p, f) })
+		}
 		if err := l.apply(r, p, f); err != nil {
 			return err
 		}
-		if a == Install {
-			return l.store().forget(r)
-		}
-		return l.store().tookOut(r)
+		return l.store().forget(r)
 	}))
 }
 
@@ -430,7 +432,11 @@ func (l *Link) AddNow() (*Plan, error) {
 		if !l.hasProgram() {
 			return nil
 		}
-		if f := l.look(r); f.rec != nil || f.ours(l) {
+		switch f := l.look(r); {
+		case f.rec != nil && f.rec.Pending && f.ours(l):
+			f.rec.Pending = false
+			return l.store().writeRecord(r, f.rec)
+		case f.rec != nil && !f.rec.Pending, f.ours(l):
 			return nil
 		}
 		if err := l.store().keepPrograms(r, l.find().read); err != nil {
@@ -531,14 +537,19 @@ func (l *Link) apply(r *os.Root, p *Plan, f *linkFound) error {
 		}
 		return l.clear(r, f.rec)
 	}
-	err := l.store().writeRecord(r, p.linked)
+	pending := *p.linked
+	pending.Pending = true
+	err := l.store().writeRecord(r, &pending)
 	if err == nil {
 		err = l.writeFiles(r, p.Files)
 	}
 	if err == nil && !f.spot.Taken {
 		err = l.symlink(f)
 	}
-	if err != nil && f.rec == nil {
+	if err == nil {
+		return l.store().writeRecord(r, p.linked)
+	}
+	if f.rec == nil {
 		return errors.Join(err, l.store().clear(r))
 	}
 	return err

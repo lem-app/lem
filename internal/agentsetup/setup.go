@@ -176,6 +176,8 @@ type record struct {
 	MadePlugins bool `json:"made_plugins"`
 	// The plugin's files as written.
 	Tree string `json:"tree"`
+	// From before the first of it is there until all of it is: an adding cut short, to go on with.
+	Pending bool `json:"pending,omitempty"`
 }
 
 type source struct {
@@ -546,13 +548,13 @@ func (s *Setup) Apply(a Action, agreed string) error {
 		if agreed == "" || agreed != p.Digest {
 			return ErrChanged
 		}
+		if a == Remove {
+			return s.store().takeOut(r, func() error { return s.apply(r, p) })
+		}
 		if err := s.apply(r, p); err != nil {
 			return err
 		}
-		if a == Install {
-			return s.store().forget(r)
-		}
-		return s.store().tookOut(r)
+		return s.store().forget(r)
 	})
 }
 
@@ -574,7 +576,12 @@ func (s *Setup) AddNow() (*Plan, error) {
 			return nil
 		}
 		f := s.look(r)
-		if f.rec != nil || f.setErr == nil && (f.ours(s) || f.enabled != nil) {
+		there := f.setErr == nil && (f.ours(s) || f.enabled != nil)
+		switch {
+		case f.rec != nil && f.rec.Pending && there:
+			f.rec.Pending = false
+			return s.store().writeRecord(r, f.rec)
+		case f.rec != nil && !f.rec.Pending, there:
 			return nil
 		}
 		if c.version == "" {
@@ -691,14 +698,19 @@ func (s *Setup) apply(r *os.Root, p *Plan) error {
 			return fail(CodeSettingsUnsafe, "Claude's folder cannot be made", err)
 		}
 	}
-	err := s.store().writeRecord(r, p.record)
+	pending := *p.record
+	pending.Pending = true
+	err := s.store().writeRecord(r, &pending)
 	if err == nil {
 		err = s.writeFiles(r, p.Files)
 	}
 	if err == nil && changed {
 		err = p.at.replace(p.after)
 	}
-	if err != nil && !old {
+	if err == nil {
+		return s.store().writeRecord(r, p.record)
+	}
+	if !old {
 		if cerr := s.clear(r, p.record.MadeDir); cerr != nil {
 			return errors.Join(err, cerr)
 		}

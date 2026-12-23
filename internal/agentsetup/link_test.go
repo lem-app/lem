@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lem-app/lem/internal/agentplugin"
 )
 
@@ -387,6 +389,7 @@ func TestTheWayChangesMeanwhile(t *testing.T) {
 			if err := b.l.Apply(Remove, p.Digest); CodeOf(err) != CodeChanged {
 				t.Fatalf("%v", err)
 			}
+			delete(planted, filepath.Join(b.Lib, "agent/opencode.removed")) // a removal refused is no no
 			b.unchanged(planted)
 		})
 	}
@@ -629,10 +632,37 @@ func TestAProgramIsReadOnce(t *testing.T) {
 	}
 	kept := filepath.Join(b.Lib, "agent/opencode.programs")
 	was := b.read(kept)
-	b.write(kept, strings.Replace(was, "2.6.6", "newest", 1))
-	b.state(NotInstalled, "old_agent")
+	b.write(kept, strings.Replace(was, "2.6.6", "9.x", 1))
+	if st := b.state(NotInstalled, "old_agent"); st.Version != "2.6.6" {
+		t.Fatalf("what is no version is taken for one: %q", st.Version)
+	}
 	b.write(kept, was)
-	put("2.6.7")
+	put("2.6.5")
+	if st := b.state(NotInstalled, "old_agent"); st.Version != "2.6.5" {
+		t.Fatalf("another file: %q", st.Version)
+	}
+	put("2.6.6")
+	if p, err := b.l.AddNow(); p != nil || CodeOf(err) != CodeOldAgent {
+		t.Fatalf("%v %v", p, err)
+	}
+	// Written over in place: the same file, until the system's clock gives it another time of change.
+	stat := func() (st unix.Stat_t) {
+		if err := unix.Stat(program, &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	before, after := stat(), stat()
+	for after.Ctim == before.Ctim {
+		b.write(program, `="2.6.7",GL="latest"`)
+		if err := os.Chtimes(program, time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+			t.Fatal(err)
+		}
+		after = stat()
+	}
+	if after.Ino != before.Ino || after.Size != before.Size || after.Mtim != before.Mtim {
+		t.Fatalf("not the same file: %+v %+v", before, after)
+	}
 	if p, err := b.l.AddNow(); p == nil || err != nil {
 		t.Fatalf("%v %v", p, err)
 	}
@@ -934,6 +964,109 @@ func TestDecline(t *testing.T) {
 		t.Fatalf("Lem's folder keeps %v", err)
 	}
 	b.addNow(true)
+}
+
+// killedAt runs do as if the process was killed at its nth step, and says whether it got that far.
+func killedAt(n int, do func()) (killed bool) {
+	type kill struct{}
+	step := func() {
+		if n--; n == 0 {
+			panic(kill{})
+		}
+	}
+	beforePut, beforeLink, beforeReplace = step, step, step
+	defer func() {
+		beforePut, beforeLink, beforeReplace = nil, nil, nil
+		if r := recover(); r != nil {
+			if _, killed = r.(kill); !killed {
+				panic(r)
+			}
+		}
+	}()
+	do()
+	return false
+}
+
+// Wherever an adding is cut short, the next one makes it whole, and what the user takes away by hand
+// after that stays away. Wherever a removal is, it is the user's no.
+func TestCutShort(t *testing.T) {
+	type agent struct {
+		Agent
+		b      *linkBox
+		byHand func()
+	}
+	agents := map[string]func(t *testing.T) agent{
+		"link": func(t *testing.T) agent {
+			b := newLinkBox(t, "2.6.7")
+			return agent{b.l, b, func() { _ = os.Remove(b.place()) }}
+		},
+		"settings": func(t *testing.T) agent {
+			b := newLinkBox(t, "")
+			b.Programs = []string{b.claude("2.1.1000")}
+			b.write(b.file(), "{}\n")
+			return agent{b.Setup, b, func() { b.write(b.file(), "{}\n") }}
+		},
+	}
+	state := func(a agent) State {
+		t.Helper()
+		st, err := a.Look()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.State
+	}
+	add := func(a agent) {
+		t.Helper()
+		if _, err := a.AddNow(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, make := range agents {
+		steps := 0
+		for n := 1; ; n++ {
+			a := make(t)
+			before := a.b.snapshot()
+			if !killedAt(n, func() { add(a) }) {
+				break
+			}
+			steps = n
+			add(a)
+			if got := state(a); got != Installed {
+				t.Fatalf("%s: an adding killed at step %d is %s after the next", name, n, got)
+			}
+			a.byHand()
+			add(a)
+			if got := state(a); got != NotInstalled {
+				t.Fatalf("%s: killed at step %d, and taken away by hand since: %s", name, n, got)
+			}
+			if _, err := a.RemoveNow(); err != nil {
+				t.Fatal(err)
+			}
+			a.b.unchanged(before)
+		}
+		if steps < 4 {
+			t.Fatalf("%s: only %d steps", name, steps)
+		}
+		for n := 2; ; n++ {
+			a := make(t)
+			add(a)
+			p, err := a.Plan(Remove)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !killedAt(n, func() { err = a.Apply(Remove, p.Digest) }) {
+				if err != nil || n == 2 {
+					t.Fatalf("%s: %v, %d steps", name, err, n-1)
+				}
+				break
+			}
+			was := state(a)
+			add(a)
+			if got := state(a); got != was {
+				t.Fatalf("%s: a removal killed at step %d: %s, then %s", name, n, was, got)
+			}
+		}
+	}
 }
 
 // A newer engine replaces the files alone, and nothing where the user took them or the link away.

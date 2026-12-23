@@ -83,6 +83,13 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	}
 	s.tmuxNotice()
 	v := rel.Manifest.Version.String()
+	if opt.NoPlugin {
+		// Before all that adds the plugins where there is no such record: an earlier update that is
+		// finished first, this one, and every engine they start.
+		if err := agentsetup.Decline(in.Layout.Lib()); err != nil {
+			return err
+		}
+	}
 	err = s.resume(f)
 	if err == nil && in.revokedOnDisk() {
 		// Before anything is put in place: on a no, nothing changed.
@@ -105,12 +112,6 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	force := false
 	if opt.Force {
 		if force, err = in.Prompt.Confirm("Replace unit files you changed with the release's?"); err != nil {
-			return err
-		}
-	}
-	if opt.NoPlugin {
-		// Before an engine starts, which adds the plugins where there is no such record.
-		if err := agentsetup.Decline(in.Layout.Lib()); err != nil {
 			return err
 		}
 	}
@@ -210,7 +211,7 @@ func (s *session) enrollAndStart(opt InstallOptions, v string, unitChanged bool)
 	}
 	// Only once the machine is enrolled: an install that stops short of that leaves the agents as
 	// they were.
-	s.in.addAgentPlugins()
+	s.addAgentPlugins()
 	return s.startEngine(v, unitChanged)
 }
 

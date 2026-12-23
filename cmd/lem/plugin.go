@@ -23,7 +23,7 @@ func agentsHere(env map[string]string) agentsetup.Agents {
 
 // startAgentPlugins brings the agents' plugins up to date beside the engine, which neither waits for
 // that nor fails with it. The end of the engine waits a moment for a change under way, not for the
-// reading before it: one cut short would pass for a plugin the user took out by hand.
+// reading before it: one cut short is only gone on with at the next start.
 func startAgentPlugins(logger *log.Logger, agents agentsetup.Agents) (settle func()) {
 	done := make(chan struct{})
 	go func() {

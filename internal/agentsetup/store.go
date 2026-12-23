@@ -143,11 +143,18 @@ func ForgetDecline(lib string) error {
 	})
 }
 
-func (s store) tookOut(r *os.Root) error {
+// takeOut records that the user takes the plugin out before remove does it: one cut short is still
+// their no.
+func (s store) takeOut(r *os.Root, remove func() error) error {
+	_, was := r.Lstat(s.removed())
 	if err := put(r, s.removed(), nil); err != nil {
 		return fail(CodeFailed, "Lem's record cannot be written", err)
 	}
-	return nil
+	err := remove()
+	if err != nil && was != nil {
+		return errors.Join(err, s.forget(r))
+	}
+	return err
 }
 
 // forget drops the record that the user took the plugin out.
@@ -205,7 +212,13 @@ func tree(fsys fs.FS, root string) ([]File, error) {
 	return files, err
 }
 
+// For tests: before each file of Lem's is written.
+var beforePut func()
+
 func put(r *os.Root, name string, b []byte) error {
+	if beforePut != nil {
+		beforePut()
+	}
 	tmp := path.Join(path.Dir(name), ".lem-tmp")
 	if err := r.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
