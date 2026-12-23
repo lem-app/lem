@@ -2500,6 +2500,19 @@ describe('the passkeys an unlock asks for', () => {
     expect(mac.asked).toEqual([[nameOf(iphone)], [nameOf(iphone)]]);
   });
 
+  it('are those of the lock alone on a device that has one of an older lock beside it', async () => {
+    const { b, cp, phone: stale, iphone } = await turnedOnElsewhere();
+    const mac = device(stale, iphone);
+    const { touches } = stale;
+    const cold = new Browser(cp);
+    for (const { lock } of [b, cold]) {
+      expect(await stop(lock.heed('mch_1', 'pass_required'))).toBe('unlock');
+      expect(await lock.unlock(mac)).toBe('done');
+    }
+    expect(mac.asked).toEqual([[nameOf(iphone)], [nameOf(iphone)]]);
+    expect(stale.touches).toBe(touches);
+  });
+
   // As an authenticator may, by the letter of the specification.
   const silent = (p: FakeAuthenticator) => {
     const asked: number[] = [];
