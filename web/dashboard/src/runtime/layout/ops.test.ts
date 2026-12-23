@@ -320,6 +320,18 @@ describe('a pane in more than one workspace', () => {
     expect(homes(moved)).toBeUndefined();
   });
 
+  it('moved to a full workspace that has it away, it takes no more room there', () => {
+    const l = normal(
+      split(
+        'row',
+        Array.from({ length: 8 }, (_, i) => L(i, 1250)),
+      ),
+      L(null),
+    );
+    const moved = ok(movePane(ok(bringPane(l, pid(2), wid(1))), pid(2), { workspace: wid(0) }));
+    expect(moved).toEqual({ ...l, workspaces: [l.workspaces[0]] });
+  });
+
   it('moved on, it leaves the other away; moved where it is away, it stays away', () => {
     const l = ok(createWorkspace(both(), wid(5), wid(1)));
     const live = ok(fillEmpty(l, pid(2), wid(5)));

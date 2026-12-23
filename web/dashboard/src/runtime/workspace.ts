@@ -992,10 +992,8 @@ export class Workspaces {
   // In the workspace shown: its empty pane, or `at`. Live in another, it is away there from now on.
   openHere(machineId: string, machineAlias: string, resource: InventoryItem, at?: LeafAt): Promise<string> {
     const existing = this.tabOf(resource.ref.id);
-    if (existing) {
-      return this.bring(existing.id, at) === null ? Promise.resolve(existing.id) : this.refuse();
-    }
-    return this.openFirst(machineId, machineAlias, resource, 'auto', at);
+    if (!existing) return this.openFirst(machineId, machineAlias, resource, 'auto', at);
+    return this.bring(existing.id, at) === 'panes' ? this.refuse() : Promise.resolve(existing.id);
   }
 
   // The pane live in the workspace shown, which gets a leaf of it where it has none.
@@ -1082,7 +1080,7 @@ export class Workspaces {
       (accessEnded(existing) ||
         (existing.guest?.shareId !== share.id &&
           (existing.idle !== null || ROLE_RANK[share.role] > ROLE_RANK[existing.guest?.role ?? share.role])));
-    if (existing !== undefined && here) this.bring(existing.id);
+    if (existing !== undefined && here && this.bring(existing.id) === 'panes') return this.refuse();
     if (existing !== undefined && !gives) {
       this.show(existing.id);
       return Promise.resolve(existing.id);
