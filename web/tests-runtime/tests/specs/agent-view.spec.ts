@@ -178,8 +178,9 @@ test('scrolled up, nothing moves and the new ones are counted; the press goes to
   const f = await opened(page);
   await expect(units(f).last()).toContainText('message 79');
   await expect(f.locator('.lem-agent-down')).toBeHidden();
-  await scroller(f).hover();
-  await page.mouse.wheel(0, -900);
+  // Not by the wheel: WebKit scrolls by it over many frames, and to one of two places.
+  await scroller(f).evaluate((s) => { s.scrollTop -= 900; });
+  await expect(f.locator('.lem-agent-down')).toBeVisible();
   await expect(f.locator('.lem-agent-down')).toHaveText('Latest');
   // The unit in the middle of the view, and where it is.
   const middle = (): Promise<[string, number]> => f.evaluate(() => {
@@ -187,7 +188,6 @@ test('scrolled up, nothing moves and the new ones are counted; the press goes to
     const u = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)!.closest('.lem-agent-unit')!;
     return [u.textContent ?? '', u.getBoundingClientRect().top];
   });
-  await expect.poll(async () => { const a = await middle(); await page.waitForTimeout(100); return JSON.stringify(a) === JSON.stringify(await middle()); }).toBe(true);
   const before = await middle();
   await agent.say(...[0, 1, 2].map((i) => says(`n${i}`, `new ${i}\n\n`.repeat(40))));
   await expect(f.locator('.lem-agent-down')).toHaveText('3 new');

@@ -71,9 +71,9 @@ for s in keybar agent-view own-tab-shell-at; do : >"$CC/tree/web/tests-runtime/t
 cc_ok() { cc_run "cd $CC/tree; RT_ALL_ENGINES=1; $1 lem_all_engines_ok x $2"; }
 cc_named() { local a; for a in "--project=webkit specs/keybar.spec.ts" keybar specs/agent-view.spec.ts:89 own-tab-shell; do cc_ok "" "$a" || return 1; done; }
 check "all engines: named specs are let through (burn-in.sh names some)" cc_named
-cc_unnamed() { local a; for a in "--shard 1/4" "--workers 3" "--project webkit" "--reporter line" specs/; do not cc_ok "" "$a" || return 1; done; }
+cc_unnamed() { local a; for a in "--shard 1/4" "--project keybar" "--output own" "--grep-invert keybar" "-gv keybar" "-G keybar" --grep-invert=keybar specs/; do not cc_ok "" "$a" || return 1; done; }
 check "all engines: ... and what an option is given is no spec" cc_unnamed
-check "all engines: ... and a grep, but not one that leaves tests out" eval 'cc_ok "" "-g flick" && cc_ok "" --grep=flick && not cc_ok "" "--grep-invert flick" && not cc_ok "" "-gv flick"'
+check "all engines: ... and a grep, and a spec after an option and its value" eval 'cc_ok "" "-g flick" && cc_ok "" --grep=flick && cc_ok "" "--workers 3 keybar"'
 cc_box() { cc_all bash scripts/rt-box.sh --project webkit -- --grep flick; ! grep -q "every spec on every engine" "$CC/said" && [ -s "$CC/log" ]; }
 check "all engines: ... and rt-box.sh takes one after --" cc_box
 check "all engines: ... and RT_ALL_HERE=1, and a CI runner" eval 'cc_ok "RT_ALL_HERE=1;" "" && cc_ok "GITHUB_ACTIONS=true;" ""'

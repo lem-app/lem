@@ -47,12 +47,17 @@ lem_cores_browser() {
 # suites share the machine: on 2026-12-23 such runs used 57 of its 128 cores.
 # A spec is named by how its file's name starts, or by a grep.
 lem_all_engines_ok() {
-  local what="$1" a
+  local what="$1" a value=""
   shift
   [ "${RT_ALL_ENGINES:-}" = 1 ] && [ "${RT_ALL_HERE:-}" != 1 ] && lem_machine_dir >/dev/null 2>&1 || return 0
   for a in "$@"; do
+    [ -z "$value" ] || { value=""; continue; }
     case "$a" in
-      -gv) ;;
+      # Those of Playwright's options that take a value.
+      -gv | -G | --grep-invert | -c | --config | -j | --workers | -u | --update-snapshots | --add-reporter | --browser | --debug | \
+        --global-timeout | --last-failed-file | --max-failures | --only-changed | --output | --project | --repeat-each | --reporter | \
+        --retries | --run-agents | --shard | --shuffle | --test-list | --test-list-invert | --timeout | --trace | --tsconfig | \
+        --ui-host | --ui-port | --update-source-method) value=1 ;;
       -g* | --grep | --grep=*) return 0 ;;
       -* | */ | "") ;;
       *) a="${a##*/}"; ! compgen -G "web/tests-runtime/tests/specs/${a%%:[0-9]*}*" >/dev/null || return 0 ;;
