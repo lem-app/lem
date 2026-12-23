@@ -8,6 +8,7 @@
 // Without Lock nothing is here, and nothing is opened: a flag in localStorage says whether to look.
 // It also keeps a database that was lost or does not open from reading as "no Lock".
 
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { same } from './codec';
 import type { History } from './chain';
 
@@ -322,6 +323,29 @@ export const knewLock = (account: string): boolean => ['on', 'over'].includes(fl
 export const knewAny = (): boolean => flags().some(([account]) => knewLock(account));
 // Whether a lock of another account is in force.
 export const knowsOther = (account: string): boolean => flags().some(([a, f]) => a !== account && f === 'on');
+
+// The passkeys Lem offers to add. here: one on this device, after another device's opened the lock. second:
+// one beside the lock's only passkey, where that cannot sync.
+export type Offer = 'here' | 'second';
+
+const offerKey = (account: string, o: Offer): string => `lem.lock-offer.v1:${o}:${account}`;
+
+// Whether the person has answered it, for this lock in this browser.
+export function hasAnswered(account: string, o: Offer, lockId: Uint8Array): boolean {
+  try {
+    return localStorage.getItem(offerKey(account, o)) === encodeBase64Url(lockId);
+  } catch {
+    return true;
+  }
+}
+
+export function keepAnswer(account: string, o: Offer, lockId: Uint8Array): void {
+  try {
+    localStorage.setItem(offerKey(account, o), encodeBase64Url(lockId));
+  } catch {
+    // It is asked again on another visit.
+  }
+}
 
 const OUTS = 'lem.lock-outs.v1';
 
