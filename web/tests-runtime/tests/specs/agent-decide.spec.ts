@@ -26,7 +26,7 @@ const toEnd = (f: Frame) => panel(f).locator('.lem-agent-decide-body').evaluate(
 const MORE = 'More below';
 const field = (f: Frame) => f.locator('.lem-agent-box textarea');
 const option = (f: Frame, name: string) => panel(f).getByRole('button', { name, exact: true });
-const QUESTION: Event = {
+const QUESTION = {
   kind: 'question', id: 'q1', at: 1, tool: 't2', state: 'open', questions: [
     { question: 'Which colour?', header: 'Colour', multi: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: '' }] },
   ],
@@ -663,6 +663,42 @@ test('Other takes the words of the box, shown in its row; with none it asks for 
   // Not taken: the words are back.
   await expect(panel(f).locator('.lem-agent-decide-status')).toHaveText('Not taken.');
   await expect(field(f)).toHaveValue('<b>Green</b>, please');
+});
+
+// As an agent asks whose dialog has no place for words: a yes or a no.
+const ONLY = { question: 'Run this command?\nrm -rf build', header: '', multi: false, only: true, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] };
+
+test('a question that takes only its options has no Other, and what the box holds stays there', async ({ page }) => {
+  const f = await opened(page);
+  await field(f).fill('No, keep it');
+  const t0 = Date.now();
+  await agent.say({ ...QUESTION, tool: '', questions: [ONLY] }, input);
+  await expect(panel(f).locator('.lem-agent-asked')).toHaveText(ONLY.question);
+  await expect(panel(f).getByRole('button')).toHaveText(['Yes', 'No']);
+  await expect(option(f, 'No')).toBeEnabled();
+  await field(f).press('Enter');
+  await option(f, 'No').click();
+  expect(await sentUpTo(t0, answered('q1', 'No'))).toEqual([{ do: 'decide', question: 'q1', answers: { [ONLY.question]: ['No'] } }]);
+  await agent.say({ ...QUESTION, tool: '', questions: [ONLY], state: 'answered', answers: { [ONLY.question]: ['No'] }, by: 'lem' }, state('busy'));
+  await expect(panel(f)).toBeHidden();
+  await expect(field(f)).toHaveValue('No, keep it');
+});
+
+test('of several questions, the one that takes only its options has no field, and its choice can change', async ({ page }) => {
+  const f = await opened(page);
+  const t0 = Date.now();
+  await agent.say({ ...QUESTION, questions: [ONLY, { ...QUESTION.questions[0], multi: true, only: true }, { question: 'And then?', header: '', multi: false, options: [{ label: 'Stop', description: '' }] }] }, input);
+  await expect(panel(f).getByRole('textbox', { name: 'Other' })).toHaveCount(1);
+  await toEnd(f);
+  await option(f, 'Yes').click();
+  await option(f, 'No').click();
+  await expect(option(f, 'Yes')).toHaveAttribute('aria-pressed', 'false');
+  await option(f, 'Red').click();
+  await option(f, 'Blue').click();
+  await expect(press(f, 'Answer')).toBeDisabled();
+  await panel(f).getByRole('textbox', { name: 'Other' }).fill('Wait');
+  await press(f, 'Answer').click();
+  await expect.poll(() => decisions(t0)).toEqual([{ do: 'decide', question: 'q1', answers: { [ONLY.question]: ['No'], 'Which colour?': ['Red', 'Blue'], 'And then?': ['Wait'] } }]);
 });
 
 test('one question with several choices has its rows, the box’s words as one of them, and Answer', async ({ page }) => {
