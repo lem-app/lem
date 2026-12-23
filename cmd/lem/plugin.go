@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/lem-app/lem/internal/agentsetup"
 	"github.com/lem-app/lem/internal/install"
@@ -20,9 +21,31 @@ func agentsHere(env map[string]string) agentsetup.Agents {
 	return agentsetup.Of(l.Lib(), l.Home, env)
 }
 
+// startAgentPlugins brings the agents' plugins up to date beside the engine, which neither waits for
+// that nor fails with it. The end of the engine waits a moment for a change under way, not for the
+// reading before it: one cut short is only gone on with at the next start.
+func startAgentPlugins(logger *log.Logger, agents agentsetup.Agents) (settle func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			if r := recover(); r != nil {
+				say(logger, "agent plugins: %v", r)
+			}
+		}()
+		updateAgentPlugins(logger, agents)
+	}()
+	return func() {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 // After an update the engine that starts is the new one, so this is where its plugins replace
-// the last one's, only where the user had agreed to them. Failing is no reason not to start.
-func refreshAgentPlugins(logger *log.Logger, agents agentsetup.Agents) {
+// the last one's, and where an agent without one gets it unless the user said no.
+func updateAgentPlugins(logger *log.Logger, agents agentsetup.Agents) {
 	for _, a := range agents.All() {
 		done, err := a.Refresh()
 		switch {
@@ -30,6 +53,16 @@ func refreshAgentPlugins(logger *log.Logger, agents agentsetup.Agents) {
 			say(logger, "agent plugin: %s: not refreshed: %v", a.ID(), err)
 		case done:
 			say(logger, "agent plugin: %s: refreshed", a.ID())
+		}
+		if !a.Here() {
+			continue
+		}
+		p, err := a.AddNow()
+		switch {
+		case err != nil:
+			say(logger, "agent plugin: %s: not added: %v", a.ID(), err)
+		case p != nil:
+			say(logger, "agent plugin: %s: added", a.ID())
 		}
 	}
 }
@@ -41,14 +74,17 @@ func pluginLine(a agentsetup.Agent, st agentsetup.Status) string {
 		agentsetup.NoAgent:      a.Name() + " was not found",
 		agentsetup.NotInstalled: "not installed",
 		agentsetup.Installed:    "installed",
-		agentsetup.Outdated:     "installed, from another version of Lem Engine",
-		agentsetup.Broken:       "broken",
+		agentsetup.Outdated:     "installed, outdated",
+		agentsetup.Broken:       "broken, run lem plugin add " + a.ID(),
 	}[st.State]
-	switch {
-	case st.Note != "":
-		text += ": " + st.Note
-	case st.State == agentsetup.Broken:
-		text += " (" + st.Why + ")"
+	switch st.Why {
+	case agentsetup.WhyOff:
+		text = "switched off in " + a.Name()
+	case agentsetup.WhyOld:
+		text = "installed"
+	}
+	if st.Note != "" {
+		text += ", " + st.Note
 	}
 	return a.Name() + " plugin: " + text
 }

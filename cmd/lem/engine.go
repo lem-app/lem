@@ -147,8 +147,8 @@ func runEngine(stderr io.Writer) int {
 		return 1
 	}
 	engine.Store(a)
-	refreshAgentPlugins(logger, agentsHere(environment()))
 	go m.Run(ctx)
+	defer startAgentPlugins(logger, agentsHere(environment()))()
 	say(logger, "machine %s, control plane %s", enr.MachineID, enr.CPOrigin)
 	if err := a.Run(ctx); err != nil {
 		say(logger, "%v", err)
