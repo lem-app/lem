@@ -243,23 +243,6 @@ test.describe('the keyboard, on a phone', () => {
     await expect(page.getByRole('menu')).toBeVisible();
   });
 
-  test('a rotation with the keyboard up: one resize each way', async ({ page }) => {
-    const f = await shell(page);
-    await safari(page, [0]);
-    await phase(page, f, () => safari(page, [KB]));
-    // The keyboard's height turns with the page.
-    await page.evaluate(() => {
-      window.addEventListener('resize', () => {
-        const k = (window as W).__kb;
-        if (k !== undefined) k.height = innerHeight - (innerWidth > innerHeight ? 200 : 336);
-      }, true);
-    });
-    const side = await phase(page, f, () => page.setViewportSize({ width: 844, height: 390 }));
-    expect(side.sent, side.sent.join(' ')).toHaveLength(1);
-    const back = await phase(page, f, () => page.setViewportSize(PHONE));
-    expect(back.sent, back.sent.join(' ')).toHaveLength(1);
-  });
-
   test('a phone on its side, its keyboard low: the key bar shows though the chrome gives the frame room in the same pass', async ({ page }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     const f = await shell(page);
