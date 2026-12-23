@@ -1123,10 +1123,10 @@ test.describe('a passkey on this device', () => {
 });
 
 test.describe('a browser the person does not trust', () => {
-  const untrust = async (page: Page) => {
-    const r = await page.request.post(`${D}/v1/session/untrust`, { headers: { ...(await asPage(page)), Origin: D } });
-    expect(r.status(), 'the answer that it is not trusted').toBe(204);
-    await page.reload();
+  const stopTrusting = async (page: Page) => {
+    await openSettings(page);
+    await page.getByRole('button', { name: 'Stop trusting' }).click();
+    await expect(page.getByRole('link', { name: 'Trust this browser' })).toBeVisible({ timeout: 15_000 });
   };
 
   /** Every page goes, and each cookie that a browser drops as it closes. What is on disk stays. */
@@ -1151,7 +1151,7 @@ test.describe('a browser the person does not trust', () => {
     const theirs = await seat();
     const phone = await Device.of(theirs.context, { phone: true });
     await home.device.syncTo(phone);
-    await untrust(theirs.page);
+    await stopTrusting(theirs.page);
     await openFromMachine(theirs.page, unnamed(t));
     await expect(unlockCard(theirs.page)).toBeVisible({ timeout: 60_000 });
     await go(theirs.page, '/');
@@ -1204,7 +1204,8 @@ test.describe('a browser the person does not trust', () => {
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
     await go(me.page, '/');
     await expect(unlockButton(me.page)).toHaveCount(0);
-    await untrust(me.page);
+    await stopTrusting(me.page);
+    await go(me.page, '/');
     await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
     expect(await passes(me.page), 'passes kept').toBe(0);
     const a = door('a');

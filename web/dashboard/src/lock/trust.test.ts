@@ -371,7 +371,7 @@ describe('what is left in a browser the person does not trust', () => {
     cp.drop = () => false;
     const next = await visit(short('sd_2'));
     next.lock.online(ALL);
-    await vi.waitFor(() => expect(next.lock.view.pending).toBeNull());
+    await vi.waitFor(async () => expect(await store.pending('u_1')).toBeNull());
     await soon();
     next.lock.close();
     await clearUntrusted(null, store);

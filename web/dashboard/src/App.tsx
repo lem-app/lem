@@ -371,7 +371,7 @@ export function App({
     const follow = (p: PageSignIn, me: MeResponse, first: boolean) => {
       const was = p.trust;
       const trust = trustOf(me);
-      p.trust = trust;
+      p.told.tell(me);
       sessionId.current = me.session_id ?? null;
       if (trust.trusted) {
         markTrusted(localStorage);

@@ -41,7 +41,6 @@ export class PageSignIn {
     lockOffered = false,
     told = new ToldTrust({}),
   ) {
-    this.trust = trust;
     const foreign = () => {
       // The other user's page empties the rest: only this one's own is this page's to remove.
       void this.accounts.forget();
@@ -93,6 +92,10 @@ export class PageSignIn {
     });
     this.workspace.setHold((on) => sync.hold(on));
     this.sync = sync;
+  }
+
+  get trust(): Trust {
+    return this.told.trust;
   }
 
   get ended(): boolean {

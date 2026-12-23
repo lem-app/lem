@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { DashboardConfig, Provider } from './lib/config';
+import { IdbLockStore } from './lock/store';
 import { notifyKey } from './runtime/notify';
 import { SESSION_CHANNEL } from './session/signout';
 import { askOnReturn, toAsk } from './session/trust';
@@ -265,13 +266,21 @@ describe('a browser that is not trusted', () => {
     expect(Object.keys(sessionStorage)).toEqual([]);
   });
 
-  it('does not say the account was removed while Lock keeps something here', async () => {
-    localStorage.setItem(`lem.lock.v1:${USER}`, 'over');
-    server({ open: false });
-    render(<App cfg={CFG} />);
-    await inside();
-    await signOutHere();
-    expect(screen.queryByText(/your account was removed/)).toBeNull();
+  it('says that the account was removed once Lock’s part is, and not while a Change waits here', async () => {
+    const bytes = new Uint8Array(32).fill(1);
+    for (const waiting of [false, true]) {
+      localStorage.setItem(`lem.lock.v1:${USER}`, 'over');
+      const store = new IdbLockStore();
+      await store.keepChain({ account: USER, lockId: bytes, first: bytes, genesis: bytes, changes: [] });
+      if (waiting) await store.keepPending(USER, bytes, { lockId: bytes, changes: [] });
+      server({ open: false });
+      render(<App cfg={CFG} />);
+      await inside();
+      await signOutHere();
+      expect(screen.queryByText(/your account was removed/) === null).toBe(waiting);
+      expect((await store.chain(USER)) === null).toBe(!waiting);
+      cleanup();
+    }
   });
 
   it('a trusted one says neither', async () => {
