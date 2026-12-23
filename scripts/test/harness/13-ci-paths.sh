@@ -101,16 +101,16 @@ done
 check "ci-paths: the staging tests run everything" is_all scripts/test/staging-test.sh
 check "ci-paths: publish-main.yml runs everything" is_all .github/workflows/publish-main.yml
 # A rename lists both paths (--no-renames), in a real repository.
-G=/tmp/cp-git
-gitr() { /usr/bin/git -C "$G" -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null; }
-mkdir -p "$G/internal/cp/x" "$G/docs"
+CP_GIT=/tmp/cp-git
+gitr() { /usr/bin/git -C "$CP_GIT" -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null; }
+mkdir -p "$CP_GIT/internal/cp/x" "$CP_GIT/docs"
 gitr init -q
-echo 'package x' >"$G/internal/cp/x/x.go"
-echo '# notes' >"$G/docs/notes.md"
+echo 'package x' >"$CP_GIT/internal/cp/x/x.go"
+echo '# notes' >"$CP_GIT/docs/notes.md"
 gitr add -A && gitr commit -q -m base
 gitr mv internal/cp/x/x.go docs/x.md
 gitr commit -q -m 'move out of internal/'
-rename_plan() { (cd "$G" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh HEAD^ HEAD) | sed -n 's/=true$//p' | sort | tr '\n' ' '; }
+rename_plan() { (cd "$CP_GIT" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh HEAD^ HEAD) | sed -n 's/=true$//p' | sort | tr '\n' ' '; }
 check "ci-paths: a rename out of internal/ (into an inert path) still runs Go and the control plane's set" \
   bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" go_full "* ]]' _ "$(rename_plan)"
 gitr mv docs/notes.md attic.txt
@@ -126,7 +126,7 @@ check "ci-paths: ... in a checkout too" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]'
 gitr reset -q --soft HEAD~1 && gitr rm -q -r --cached web
 check "ci-paths: ... and not yet added" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(own_plan)" "$(plan web/dashboard/src/components/Cafe.tsx)"
 # A broken diff (an unknown base) fails the plan: no plan_ok.
-check "ci-paths: an unknown base fails, with no plan" bash -c '! (cd "$1" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh no-such-base HEAD 2>/dev/null | grep -q plan_ok)' _ "$G"
+check "ci-paths: an unknown base fails, with no plan" bash -c '! (cd "$1" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh no-such-base HEAD 2>/dev/null | grep -q plan_ok)' _ "$CP_GIT"
 
 
 fplan() {

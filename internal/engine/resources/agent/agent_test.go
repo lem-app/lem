@@ -613,6 +613,7 @@ func TestNumberGivenToAnother(t *testing.T) {
 		"it ends while the holder is asked":         {holds: true, dies: true, want: no},
 		"its number is newer than its connection":   {first: map[int]proc{helper: {agent, 101}}, want: busy},
 		"its number is as new as its connection":    {first: map[int]proc{helper: {agent, 100}}, want: busy},
+		"it is in a terminal and has no parent":     {holds: true, first: map[int]proc{helper: {1, 50}}, want: no},
 		"its number cannot be looked up":            {first: map[int]proc{helper: {}}, want: no},
 		"its number changes hands meanwhile":        {then: map[int]proc{helper: {agent, 101}}, want: no},
 		"its number is free afterwards":             {then: map[int]proc{helper: {}}, want: no},
@@ -629,7 +630,7 @@ func TestNumberGivenToAnother(t *testing.T) {
 				cfg.Terminal = func(_ context.Context, pid int) (string, error) {
 					asked.Store(true)
 					alive.Store(!tc.dies)
-					if pid != agent {
+					if pid != agent && pid != real {
 						return "", ErrNoTerminal
 					}
 					return termA, nil

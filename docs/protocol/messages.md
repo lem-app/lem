@@ -926,10 +926,13 @@ anywhere in one.
 
 | Direction | Line | |
 |---|---|---|
-| engine→frame | `{"id","url"}` | an ask: `id` is 32 hexadecimal digits, `url` the address as the program gave it |
+| engine→frame | `{"id","url"}` | an ask: `id` is 32 hexadecimal digits, `url` the address as the program gave it; with `url` empty, ask `id` is withdrawn, and its question goes |
 | frame→engine | `{"id","state"}` | `shown`, the question is there; `refused`, it will not be; `closed`, it is gone, whatever came of it. At most 256 bytes; a line that is none of these resets `invalid_argument`, and one about an ask that is over is ignored |
 
-- The address is http or https with a host, no user name or password and no control character, at most
+- The address is http or https with no user name or password and no control character, and with a host
+  as a browser writes it itself but for capitals: a name in ASCII with no dot at its end, an IPv4
+  address in four decimal parts or an IPv6 address in its short form. So of the machine's own the page
+  is left `localhost`, names under it, `127.0.0.0/8`, `0.0.0.0` and `[::1]` to tell from others. At most
   8 KiB; frame and dashboard check it again. Vectors: `protocol/vectors/wire/open-ask.json`. One that
   carries a loopback address to return to in its query or fragment is not asked about.
 - The terminal is the one the helper, or else the nearest process above it, runs in, by the kernel's
@@ -937,7 +940,9 @@ anywhere in one.
 - One page is asked: the one, of the owner's attached to type, that was typed in last. When that page
   has no such stream, none is. Nor is one while a guest who may type is attached, and shortly after.
 - The helper ends with 0 once the page says `shown`, and with 127, by which a program knows that there
-  is no opener, when there is no page to ask, on `refused`, and after 2 seconds without an answer.
+  is no opener, when there is no page to ask, on `refused`, and after 2 seconds without an answer. An
+  ask that no helper waits for any more and that has no answer is withdrawn. A page that knows nothing
+  of that refuses it like any address that is none, which is ignored.
 - A terminal has one ask open at a time, until `closed`, the stream's end or ten minutes: the same
   address again in that page counts as shown, and any other ask is refused. A terminal's asks are at
   most three at once and then one every 20 seconds, the machine's ten in ten minutes.

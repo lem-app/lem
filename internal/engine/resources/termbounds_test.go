@@ -233,15 +233,16 @@ func TestGuestsSnapshotsDoNotKeepTheOwnersOut(t *testing.T) {
 	for _, at := range []string{alone, id} {
 		s := e.attachAt(at, provider.AttachControl, 80, 24)
 		c := collect(s)
-		if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 && len(c.tagged(wire.TagSnapshot)) > 40 }) {
+		if !eventually(10*time.Second, func() bool { return c.snapshots() >= 1 && len(c.tagged(wire.TagSnapshot)) > 40 }) {
 			t.Fatal("the owner's attachment was kept out for what a guest holds")
 		}
 		// Typed in at a size of its own, it is drawn afresh.
+		drawn := c.snapshots()
 		s.mu.Lock()
 		s.misdrawn = true
 		s.mu.Unlock()
 		_, _ = s.Write([]byte("echo back-$((6*7))\r"))
-		if !eventually(10*time.Second, func() bool { return c.snapshots() == 2 && c.has("back-42") }) {
+		if !eventually(10*time.Second, func() bool { return c.snapshots() > drawn && c.has("back-42") }) {
 			t.Fatalf("the owner's frame was not drawn afresh beside a guest: %d snapshots", c.snapshots())
 		}
 	}

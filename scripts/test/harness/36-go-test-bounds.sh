@@ -8,7 +8,7 @@
 # docker below answers what the shared fake does not: the daemon's CPUs, memory and whether
 # it can limit CPU time ($FAKE/ncpu), go-test's networks ($FAKE/gonets, "name|host label"), how many
 # containers each holds ($FAKE/gonet_containers, "name count"), and a network
-# create, refused as overlapping for the subnets in $FAKE/taken or with
+# create, refused as overlapping $FAKE/overlaps times or with
 # $FAKE/create_error's words.
 printf '#!/bin/sh\necho 128\n' >"$BIN/nproc"
 chmod +x "$BIN/nproc"
@@ -30,8 +30,9 @@ case "$1 ${2:-}" in
   "network create")
     echo "$*" >>"$F/calls"
     [ ! -f "$F/create_error" ] || { cat "$F/create_error" >&2; exit 1; }
-    s="$*"; s="${s#*--subnet }"; s="${s%% *}"
-    if grep -qxF -- "$s" "$F/taken" 2>/dev/null; then
+    left="$(cat "$F/overlaps" 2>/dev/null || echo 0)"
+    if [ "$left" -gt 0 ]; then
+      echo $((left - 1)) >"$F/overlaps"
       echo "Error response from daemon: invalid pool request: Pool overlaps with other one on this address space" >&2
       exit 1
     fi
@@ -51,10 +52,6 @@ gb() { # environment assignments, then go-test.sh's arguments after --
 gb_runs() { grep '^run ' "$FAKE/calls"; }
 gb_run_has() { gb_runs | grep -qF -- "$1"; }
 gb_creates() { grep '^network create ' "$FAKE/calls"; }
-gb_all_subnets() {
-  local a b
-  for a in $(seq 240 255); do for b in $(seq 0 16 240); do echo "172.30.$a.$b/28"; done; done
-}
 
 # The bounds.
 fake_reset
@@ -179,61 +176,31 @@ check "go-test networks: a gone run's that carries this run's own process number
 kill "$gb_live" 2>/dev/null
 wait "$gb_live" 2>/dev/null
 
-# The addresses: a /28 of go-test's own sixteenth of 172.30.0.0/16, never one
-# Docker chooses and never under the /24s lem_pick_subnet gives the harnesses.
+# The addresses are lem_pick_subnet's (23-subnet-reservations.sh). One that a
+# run in another container took first is passed over.
 fake_reset
 echo "128 269232209920 true" >"$FAKE/ncpu"
-gb_subnets_ok() {
-  local i s all
-  all="$(gb_all_subnets)"
-  for i in $(seq 1 40); do
-    gb -- -run TestFoo || return 1
-    [ "$(gb_creates | wc -l)" = 1 ] || return 1
-    s="$(gb_creates | sed -n 's/.* --subnet \([^ ]*\) .*/\1/p')"
-    grep -qxF -- "$s" <<<"$all" || { echo "subnet '$s'" >&2; return 1; }
-    gb_run_has "--network lem-go-test-" || return 1
-  done
+export LEM_SUBNET_DIR=/tmp/ht/gb-subnets
+gb_subnets() { gb_creates | sed -n 's/.* --subnet \([^ ]*\) .*/\1/p'; }
+gb_named() { gb -- -run TestFoo && [[ "$(gb_subnets)" =~ ^10\.(4[89]|5[0-9]|6[0-3])\.[0-9]+\.0/24$ ]] && gb_run_has "--network lem-go-test-"; }
+check "go-test subnet: its network is a /24 of the harnesses' range" gb_named
+gb_passed_over() { # the first two asked for overlap
+  echo 2 >"$FAKE/overlaps"
+  gb -- -run TestFoo && [ "$(gb_subnets | sort -u | wc -l)" = 3 ] && gb_run_has "--network lem-go-test-"
 }
-check "go-test subnet: forty runs, each network a /28 this script names under 172.30.240.0/20" gb_subnets_ok
-gb_harness_range() { # every third octet lem_pick_subnet can give, with all but one /24 in use at a time
-  local n
-  for n in 30 131 229; do
-    for i in $(seq 30 229); do [ "$i" = "$n" ] || echo "n$i 172.30.$i.0/24"; done >"$FAKE/net_subnets"
-    cut -d' ' -f1 "$FAKE/net_subnets" >"$FAKE/nets"
-    [ "$(LEM_SUBNET_DIR=/tmp/ht/gb-subnets bash -c '. scripts/lib/build.sh; lem_pick_subnet test' 2>/dev/null)" = "172.30.$n" ] || return 1
-    rm -rf /tmp/ht/gb-subnets
-  done
-  for i in $(seq 30 229); do echo "n$i 172.30.$i.0/24"; done >"$FAKE/net_subnets"
-  cut -d' ' -f1 "$FAKE/net_subnets" >"$FAKE/nets"
-  ! LEM_SUBNET_DIR=/tmp/ht/gb-subnets bash -c '. scripts/lib/build.sh; lem_pick_subnet test' >/dev/null 2>&1
-}
-check "go-test subnet: the harnesses' /24s are 172.30.30 to 172.30.229, below go-test's" gb_harness_range
-rm -rf /tmp/ht/gb-subnets
-fake_reset
-gb_all_subnets | sed 's/^/g /' >"$FAKE/net_subnets"
-echo g >"$FAKE/nets"
-check "go-test subnet: go-test networks on every /28 of theirs leave the harnesses their pick" \
-  bash -c '[[ "$(LEM_SUBNET_DIR=/tmp/ht/gb-subnets bash -c ". scripts/lib/build.sh; lem_pick_subnet test" 2>/dev/null)" =~ ^172\.30\.[0-9]+$ ]]'
-rm -rf /tmp/ht/gb-subnets
-fake_reset
-echo "128 269232209920 true" >"$FAKE/ncpu"
-gb_all_subnets | grep -vxF 172.30.247.96/28 >"$FAKE/taken"
-gb -- -run TestFoo
-check "go-test subnet: every /28 but one held by other runs: that one is taken" \
-  bash -c '[ "$(grep "^network create " "$1" | tail -1 | sed -n "s/.* --subnet \([^ ]*\) .*/\1/p")" = 172.30.247.96/28 ] &&
-    grep -q "^run .*--network lem-go-test-" "$1"' _ "$FAKE/calls"
-gb_all_subnets >"$FAKE/taken"
+check "go-test subnet: one that is taken after all: another" gb_passed_over
+echo 99 >"$FAKE/overlaps"
 rc=0
 gb -- -run TestFoo || rc=$?
-check "go-test subnet: none free: it fails, saying so, with no container run on a network of Docker's choosing" \
-  bash -c '[ "$1" != 0 ] && grep -q "no free /28 under 172.30.240.0/20" /tmp/gb.out && ! grep -q "^run " "$2" &&
-    [ "$(grep -c "^network create " "$2")" = 256 ] && ! grep "^network create " "$2" | grep -qv -- "--subnet 172\.30\.2[45][0-9]\."' _ "$rc" "$FAKE/calls"
-rm -f "$FAKE/taken"
+check "go-test subnet: ... and not for ever: it fails with the daemon's words, and no container runs" \
+  bash -c '[ "$1" != 0 ] && grep -q "Pool overlaps" /tmp/gb.out && ! grep -q "^run " "$2" && [ "$(grep -c "^network create " "$2")" = 5 ]' _ "$rc" "$FAKE/calls"
+echo 0 >"$FAKE/overlaps"
 echo "Error response from daemon: network with name lem-go-test-1 already exists" >"$FAKE/create_error"
 rc=0
 gb -- -run TestFoo || rc=$?
 check "go-test subnet: a create refused for another reason fails at once with the daemon's words" \
   bash -c '[ "$1" != 0 ] && grep -q "already exists" /tmp/gb.out && [ "$(grep -c "^network create " "$2")" = 1 ] && ! grep -q "^run " "$2"' _ "$rc" "$FAKE/calls"
+unset LEM_SUBNET_DIR
 check "go-test networks: a name another run holds: its network and container are not removed on the way out" \
   test "$(removals)" = 0
 rm -f "$FAKE/create_error"

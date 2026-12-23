@@ -58,23 +58,33 @@ type openAsk struct {
 	// Closed once the page has answered, after shown is set.
 	answered chan struct{}
 	shown    bool
+	// The helpers that wait for it.
+	waiting int
 }
+
+var errNoOpenPage = errors.New("resources: no page takes asks")
 
 // ErrOpenAnswer refuses a line of the page's that is no answer.
 var ErrOpenAnswer = errors.New("resources: not an answer to an ask")
 
 func (m *Manager) serveOpens(ctx context.Context) {
-	err := opener.Serve(ctx, opener.Config{Socket: m.cfg.OpenSocket, Ask: m.askOpen, Logf: log.Printf,
-		Terminal: func(ctx context.Context, pid int) (string, error) {
-			id, err := m.terminalOf(ctx, pid)
-			if errors.Is(err, agent.ErrNoTerminal) {
-				return "", nil
-			}
-			return id, err
-		}})
+	err := opener.Serve(ctx, opener.Config{Socket: m.cfg.OpenSocket, Terminal: m.openTerminalOf, Ask: m.askOpen, Logf: log.Printf})
 	if err != nil {
 		log.Printf("open: no program can ask for a page: %v", err)
 	}
+}
+
+// openTerminalOf is asked about each process up from a helper. Without a page that takes asks the
+// holder is not troubled with it.
+func (m *Manager) openTerminalOf(ctx context.Context, pid int) (string, error) {
+	if !m.opens.any() {
+		return "", errNoOpenPage
+	}
+	id, err := m.terminalOf(ctx, pid)
+	if errors.Is(err, agent.ErrNoTerminal) {
+		return "", nil
+	}
+	return id, err
 }
 
 // HasOpens says whether the owner's pages may take what programs want opened.
@@ -153,7 +163,13 @@ func (m *Manager) leaveOpens(p *OpenPage) {
 	}
 }
 
-// Next is the next ask, on a line of its own.
+func (o *opens) any() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.pages) > 0
+}
+
+// Next is the next ask, or one withdrawn, on a line of its own.
 func (p *OpenPage) Next() ([]byte, error) {
 	select {
 	case line := <-p.out:
@@ -251,6 +267,7 @@ func (o *opens) ask(id, address string, l lease, now time.Time) *openAsk {
 	}
 	if a := o.asks[id]; a != nil && now.Sub(a.at) < openKept {
 		if a.page == p && a.address == address {
+			a.waiting++
 			return a
 		}
 		return nil
@@ -258,9 +275,9 @@ func (o *opens) ask(id, address string, l lease, now time.Time) *openAsk {
 	if !o.spend(id, now) {
 		return nil
 	}
-	a := &openAsk{id: openID(), address: address, page: p, at: now, answered: make(chan struct{})}
+	a := &openAsk{id: openID(), address: address, page: p, at: now, answered: make(chan struct{}), waiting: 1}
 	select {
-	case p.out <- a.line():
+	case p.out <- openLine(a.id, a.address):
 	default:
 		return nil
 	}
@@ -293,25 +310,33 @@ func (o *opens) spend(id string, now time.Time) bool {
 	return true
 }
 
-// settled says whether a is shown. One its page has not answered is waited for no more, and holds
-// up no other.
+// settled says whether a is shown, to a helper that waits for it no more. One that no helper waits
+// for and its page has not answered is over: it holds up no other, and is taken back from the page,
+// which may be a phone asleep. An address of "" takes it back; a page that knows nothing of that
+// refuses it, as no address.
 func (o *opens) settled(id string, a *openAsk) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !a.shown && o.asks[id] == a {
+	a.waiting--
+	if !a.shown && a.waiting == 0 && o.asks[id] == a {
 		delete(o.asks, id)
+		select {
+		case <-a.page.out: // not sent yet
+		default:
+			a.page.out <- openLine(a.id, "")
+		}
 	}
 	return a.shown
 }
 
-func (a *openAsk) line() []byte {
+func openLine(id, address string) []byte {
 	var b bytes.Buffer
 	e := json.NewEncoder(&b)
 	e.SetEscapeHTML(false)
 	_ = e.Encode(struct {
 		ID  string `json:"id"`
 		URL string `json:"url"`
-	}{a.id, a.address}) // two strings encode
+	}{id, address}) // two strings encode
 	return b.Bytes()
 }
 

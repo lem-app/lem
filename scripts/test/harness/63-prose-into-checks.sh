@@ -134,19 +134,19 @@ pc_runner() { pc_build 1 GITHUB_ACTIONS=true; ! grep -q 'GB free' /tmp/pc.err; }
 check "disk: a hosted runner is not asked, so the gate cannot turn on it" pc_runner
 
 # ---- prose-report.sh: counts against a base, and work that is due ----
-PR=/tmp/pc-report
-pr_git() { PATH=/usr/bin:/bin git -C "$PR" -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1; }
-rm -rf "$PR" && PATH=/usr/bin:/bin git init -q -b main "$PR" && mkdir -p "$PR/scripts" "$PR/cmd" "$PR/internal/control/web/vendor"
-cp scripts/prose-report.sh "$PR/scripts/"
-printf '# Changelog\n\n## [Unreleased]\n\n## [0.2.3] - 2026-01-01\n' >"$PR/CHANGELOG.md"
-printf 'abc\n' >"$PR/AGENTS.md"
-printf '// one\npackage main\n' >"$PR/cmd/a.go"
-printf '// theirs\n' >"$PR/internal/control/web/vendor/x.js"
+PC_REPORT=/tmp/pc-report
+pr_git() { PATH=/usr/bin:/bin git -C "$PC_REPORT" -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1; }
+rm -rf "$PC_REPORT" && PATH=/usr/bin:/bin git init -q -b main "$PC_REPORT" && mkdir -p "$PC_REPORT/scripts" "$PC_REPORT/cmd" "$PC_REPORT/internal/control/web/vendor"
+cp scripts/prose-report.sh "$PC_REPORT/scripts/"
+printf '# Changelog\n\n## [Unreleased]\n\n## [0.2.3] - 2026-01-01\n' >"$PC_REPORT/CHANGELOG.md"
+printf 'abc\n' >"$PC_REPORT/AGENTS.md"
+printf '// one\npackage main\n' >"$PC_REPORT/cmd/a.go"
+printf '// theirs\n' >"$PC_REPORT/internal/control/web/vendor/x.js"
 pr_git add -A && pr_git commit -qm base && pr_git switch -q -c feat
-printf 'abcdef\n' >"$PR/AGENTS.md"
-printf '// one\n// two (delete after v0.2)\npackage main\n\n// Remove this after v0.3.\nvar x = 1 // no comment line\n' >"$PR/cmd/a.go"
+printf 'abcdef\n' >"$PC_REPORT/AGENTS.md"
+printf '// one\n// two (delete after v0.2)\npackage main\n\n// Remove this after v0.3.\nvar x = 1 // no comment line\n' >"$PC_REPORT/cmd/a.go"
 pr_git commit -qam change
-(cd "$PR" && PATH=/usr/bin:/bin bash scripts/prose-report.sh main) >/tmp/pr.out 2>&1
+(cd "$PC_REPORT" && PATH=/usr/bin:/bin bash scripts/prose-report.sh main) >/tmp/pr.out 2>&1
 check "prose report: runs" test "$?" = 0
 check "prose report: a document's bytes and their change" grep -qxF '| AGENTS.md | 7 | +3 |' /tmp/pr.out
 check "prose report: comment lines, their change and share" grep -qxF '| Go | 3 | +2 | 50.0% |' /tmp/pr.out
@@ -155,4 +155,4 @@ check "prose report: what was to go after a version that is out" grep -qxF -- '-
 check "prose report: not what waits for a later one" test "$(grep -c 'a.go:5' /tmp/pr.out)" = 0
 check "prose report: in the summary of the gate's run" \
   grep -qxF '        run: ./scripts/prose-report.sh >>"$GITHUB_STEP_SUMMARY"' .github/workflows/gate.yml
-rm -rf "$PC" "$PR" /tmp/pc-main /tmp/pc-bin
+rm -rf "$PC" "$PC_REPORT" /tmp/pc-main /tmp/pc-bin

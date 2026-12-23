@@ -75,13 +75,12 @@ case "$key" in
       *) out networks ;;
     esac ;;
   network_inspect)
-    # One network, or several (the old bulk form): each must exist.
+    # As the real CLI: a line for each there is, and a failure for one gone.
+    rc=0
     for n in $(printf '%s\n' "$@" | grep -v '^-' | grep -vx network | grep -vx inspect | grep -v '{{'); do
-      awk -v n="$n" '$1 == n {f = 1} END {exit !f}' "$F/net_subnets" || { echo "Error: No such network: $n" >&2; exit 1; }
+      awk -v n="$n" '$1 == n {s = s " " $2; f = 1} END {if (f) print n s; exit !f}' "$F/net_subnets" || { echo "Error: No such network: $n" >&2; rc=1; }
     done
-    for n in $(printf '%s\n' "$@" | grep -v '^-' | grep -vx network | grep -vx inspect | grep -v '{{'); do
-      awk -v n="$n" '$1 == n {print $2 " "}' "$F/net_subnets"
-    done ;;
+    exit "$rc" ;;
   image_ls)
     case "$all" in
       *dangling*) ;;
@@ -133,7 +132,7 @@ case "$key" in
 esac
 EOF
 # Lists the machine's addresses at once: where nothing can, no start is let go.
-printf '#!/bin/sh\n' >"$BIN/ip"
+printf '#!/bin/sh\ncase "$*" in *route*) cat /work/fake/routes 2>/dev/null ;; esac\nexit 0\n' >"$BIN/ip"
 chmod +x "$BIN/git" "$BIN/docker" "$BIN/ip"
 export PATH="$BIN:$PATH"
 # How full the machine's disk is decides no test but the disk's own.

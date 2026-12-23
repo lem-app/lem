@@ -7,6 +7,17 @@
 # Every script's clean-up ends in time, whoever holds the machine's places and
 # whether or not Docker answers, and says when it waits (scripts/lib/build.sh).
 
+# Every image a script tags for its checkout is one e2e-clean.sh takes: missed, each worktree leaves its own.
+cu_unknown_images() { # e2e-clean.sh
+  local lem_tag
+  eval "$(grep '^lem_tag=' "$1")"
+  grep -rhoE 'lem-[a-z-]+:local-\$LEM_CHECKOUT_ID' "$REPO"/scripts/*.sh | sed 's/\$LEM_CHECKOUT_ID$/0123abcd/' | grep -vE "$lem_tag"
+}
+check "e2e-clean.sh knows every image a script tags for its checkout" test -z "$(cu_unknown_images "$REPO/scripts/e2e-clean.sh")"
+# Planted: one it was not told of.
+check "... and one missing from its list is found" \
+  test "$(cu_unknown_images <(sed 's/lem-agents-test:[^|]*|//' "$REPO/scripts/e2e-clean.sh"))" = lem-agents-test:local-0123abcd
+
 CU="$(mktemp -d /tmp/ht-cu.XXXXXX)"
 CU_LIB="$REPO/scripts/lib/build.sh"
 mkdir "$CU/bin"
