@@ -847,7 +847,7 @@ end anywhere in one. Each is the whole list and takes the place of the one befor
 once, another when it changed, at most two a second. The page sends nothing: a DAT resets
 `invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions.
 
-`{"sessions":[{"terminal","title","folder","state","since"}],"more"}`
+`{"sessions":[{"terminal","title","folder","state","since"}],"more"[,"agents"]}`
 
 - `terminal` is the trm_ id of the terminal that shows the session, once in a list.
 - `title` is what the agent calls the session, at most 120 bytes; until it has one, or where that
@@ -858,23 +858,28 @@ once, another when it changed, at most two a second. The page sends nothing: a D
   the machine's clock, or when the engine first heard of the session if that is later.
 - At most 64 rows: `blocked` first, then `working`, then `idle`, the newest of each first. `more` says
   that there are others.
+- `agents` are the coding agents found on the machine that Lem has a plugin for, by the names their
+  sessions have: `claude-code`, `opencode`. Without it there is none, or the engine cannot say.
 
 An engine without this stream resets it `not_found` before any answer, so `{"v":1}` and an empty list
 is a machine with no sessions, and a reset in place of `{"v":1}` one that cannot say. Title and folder
 are untrusted text, and may tell what a conversation is about: they are in this stream alone, in no
-log or file of the engine's and nothing the control plane is sent. Nothing the agent asked or said is
-in it. A title is the one the agent's plugin last sent, kept in memory only. Where Claude Code's sent
-none the engine reads it, only while a page reads this stream, from a file that Claude Code has for
-each process of its own; it runs nothing for them.
+log or file of the engine's and nothing the control plane is sent, and neither is which agents there
+are. Nothing the agent asked or said is in it. A title is the one the agent's plugin last sent, kept
+in memory only. Where Claude Code's sent none the engine reads it, only while a page reads this
+stream, from a file that Claude Code has for each process of its own; it runs nothing for them.
 
 ### Agent setup stream
 
-Adds Lem's plugin to the user's Claude Code on this machine, or removes it: its files in Lem's own
-folder, and two entries in Claude's `settings.json`. For the owner's own permit to type in the
-terminal only, and only where its SYN reply said `"agent_setup":true`; anyone else, and everyone
+Adds Lem's plugin to one of the user's coding agents on this machine, or removes it: its files in
+Lem's own folder, and what makes the agent load them. For Claude Code that is two entries in its
+`settings.json`, for another agent one link among its plugins. For the owner's own permit to type in
+the terminal only, and only where its SYN reply said `"agent_setup":true`; anyone else, and everyone
 while the account has no agent view, is reset `not_found`. No `mode`.
 
-SYN `{"type":"agent-setup","resource":<trm_ id>,"do"[,"digest"]}`, no other member, one ask a stream:
+SYN `{"type":"agent-setup","resource":<trm_ id>[,"agent"],"do"[,"digest"]}`, no other member, one ask
+a stream. `agent` is `claude-code`, as it is without it, or `opencode`; another resets
+`invalid_argument`, as `agent` itself does at an engine of before it:
 
 | `do` | `digest` | |
 |---|---|---|
@@ -883,43 +888,58 @@ SYN `{"type":"agent-setup","resource":<trm_ id>,"do"[,"digest"]}`, no other memb
 | `install`, `remove` | the plan's | does what that plan said |
 
 The engine answers an empty SYN, a JSON document as DATs, and a FIN:
-`{"state"[,"why"][,"claude"][,"plan"][,"error"]}`. The document is untrusted text to the page.
+`{"state"[,"why"][,"version"][,"claude"][,"agents"][,"plan"][,"error"]}`. The document is untrusted text
+to the page.
 
 - `state`, as it is after the ask: `no_claude`, `not_installed`, `installed`, `outdated` (the files
   are another engine's) or `broken`, with `why`: `settings` (they cannot be read, or name only half of
   it), `off` (switched off in Claude), `files` (not as Lem wrote them) or `record` (Lem does not know
-  that it was agreed to). `claude` is Claude Code's version, when it can be told.
+  that it was agreed to). `version` is the agent's, when it can be told, and `claude` the same for
+  Claude Code.
+- Another agent's `state` is `no_agent` in place of `no_claude`, and its `why` is `folder` (its folder
+  for plugins cannot be used), `old` (it is too old for the plugin, which does nothing), `files` or
+  `record`; with `not_installed` it is the `error` that a `plan-install` would have.
+- `agents`, with the answer to `state` for Claude Code: each agent found on the machine, as
+  `{"agent","state"[,"why"][,"version"]}`.
 - `plan`: `{"action","settings"[,"target"][,"creates"][,"deletes"],"changes","folder","files","digest"}`.
   `settings` is the file and `target` where it leads when it is a link; `creates` and `deletes` say the
   file itself comes or goes. Each of `changes` is `{"path":[key,key][,"old"][,"new"]}`, an absent
   member an entry that is not there. `folder` is the plugin's, with `files`, each
   `{"name","size","sha256"}`, written whole or removed. Nothing else of the settings is told.
+  Another agent's is `{"action"[,"link"],"folder","files","digest"}`: `link` is made, and leads to
+  `folder`, or is removed; without it a removal leaves what stands there, as it is not Lem's.
 - `error`, when the ask was refused: `changed` (this is not what was last shown on this connection, or
   no longer what would change: ask for the plan and show it again), `busy`, `no_claude`, `old_claude`, `not_installed`, `settings_invalid` (not plain
   JSON, comments among it), `settings_unsafe` (not a regular file of this user's alone, or not
-  writable), `conflict` (an entry of another `lem` is there), or `failed`.
+  writable), `conflict` (an entry of another `lem`, or something else in the link's place, is there), or
+  `failed`. Another agent has `no_agent` and `old_agent`, and `unsafe`: its program is where other
+  users can write, or its folder for plugins is a link or not this user's.
 
-The digest covers the settings file's whole text and mode, the new text, and the plugin's files:
+The digest covers the settings file's whole text and mode, the new text, and the plugin's files, or
+the link, what stands in its place and the folders on the way to it, and the plugin's files:
 when any of it is different at the `install` or `remove`, nothing is written. It is good for one
 `install` or `remove`, whatever comes of it, on the connection that asked for the plan, and until
 the engine is asked for another plan.
 
 The plugin connects to Lem on `session.start` in an interactive Claude Code terminal session.
 If Claude Code was running during installation, exit it and run `claude --continue` in the same
-terminal. Reloading plugins alone does not start a session.
+terminal. Reloading plugins alone does not start a session. An OpenCode that is running takes up a
+link that is made, changed or removed at once.
 
 An engine that starts after an update replaces the plugin's files with its own where they and the
-record of the yes are still there and the plugin is on in Claude; it writes nothing otherwise.
+record of the yes are still there and the plugin is on in Claude, or its link is there; it writes
+nothing otherwise.
 
-`lem install` on a machine with Claude Code adds the plugin by the same plan, without this stream,
+`lem install` adds the plugin to each agent on the machine by the same plan, without this stream,
 once the machine is enrolled and Lem runs: running the installer is the yes, and it prints what it
 changed. It does not where the user took the plugin out (here or with `lem plugin remove`), where it
 was agreed to before, where Claude Code's version cannot be told, or with `--no-plugin`; `lem
-update` never adds it.
+update` never adds it. `lem plugin add` does so for one agent at the machine.
 
 Two things the engine does not see, and `installed` is said all the same: settings an organization
-manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` set
-only in the user's shell, where Claude reads other settings than the ones the engine changes.
+manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` or
+`OPENCODE_CONFIG_DIR` set only in the user's shell, where the agent reads another folder than the one
+the engine changes.
 
 ### Open stream
 
