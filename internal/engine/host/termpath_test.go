@@ -49,7 +49,7 @@ func (h *harness) realResources(store *state.Store, opened state.Opened) Resourc
 	if h.o.agents {
 		// As the engine program wires it: the manager is there before the engine is.
 		cfg.AgentView = func() bool { a := h.running.Load(); return a != nil && a.AgentView() }
-		cfg.AgentSocket = filepath.Join(filepath.Dir(hold.Client.Socket), "agents", "agent.sock")
+		cfg.AgentSocket = filepath.Join(filepath.Dir(hold.Client.Socket), "lem", "agent.sock")
 		if h.o.claude != "" {
 			cfg.AgentSetup = &agentsetup.Setup{ConfigDir: h.o.claude}
 		}

@@ -39,6 +39,12 @@ const WHY = Object.freeze({
     unsupported: 'Not sent: the session does not take this',
 });
 
+// Of a first message, which the terminal itself has to take.
+const FIRST = Object.freeze({
+    ...WHY,
+    invalid: 'Not sent: there is unsent text in the terminal',
+    unsupported: 'Not sent: send the first message in the terminal',
+});
 const UNKNOWN = 'May not have been sent';
 
 // The most a run of them can be: MAX_FILES paths of 4 KiB, each written at most four times as long.
@@ -572,11 +578,13 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
 
     // What is written leaves the field at once, so the next message can be started, and is held in
     // the outbox until the session has it.
+    const empty = () => asTaken(field.value) === '' && attached.length === 0;
+
     function submit() {
         if (asked) return;
         const raw = field.value;
         const text = messageText(raw);
-        if (text === '' && attached.length === 0) return;
+        if (empty()) return;
         if (attached.some((a) => a.state === 'sending')) {
             tell('Sending the files first');
             return;
@@ -619,7 +627,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
                 entry.lost = true;
                 return;
             }
-            const why = o.code === 'unknown' ? UNKNOWN : WHY[o.code];
+            const why = o.code === 'unknown' ? UNKNOWN : (session?.id === 'home' ? FIRST : WHY)[o.code];
             if (o.ok || (o.code === 'unknown' && entry.came)) drop(entry, true);
             else if (o.code !== 'unknown' && field.value === '' && !composing && attached.length === 0 && !asked) {
                 drop(entry);
@@ -970,7 +978,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         send.hidden = asked;
         send.style.visibility = writable() ? '' : 'hidden';
         // aria-disabled, not disabled: a disabled button drops the keys it has to the page.
-        send.setAttribute('aria-disabled', String(field.value.trim() === '' && attached.length === 0));
+        send.setAttribute('aria-disabled', String(empty()));
         add.hidden = !attachable() || asked;
         shelf.hidden = attached.length === 0;
         send.setAttribute('aria-label', busy() && can.has('queue') ? 'Queue' : 'Send');
@@ -1115,7 +1123,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         },
         // Its words as they would go with an answer, '' for none.
         get words() { return asTaken(field.value); },
-        get empty() { return field.value.trim() === '' && attached.length === 0; },
+        get empty() { return empty(); },
         // Empties the field; put() takes back what this gives.
         take() {
             const raw = field.value;
