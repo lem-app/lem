@@ -93,6 +93,7 @@ else
     refused_why "$f" >/dev/null || filters+=("specs/${f//./\\.}\$")
   done
   all_engines="${RT_ALL_ENGINES:-}"
+  lem_all_engines_ok rt-box "${grep_args[@]}" "${extra[@]}" || exit 2
 fi
 
 say() { printf '==> %s\n' "$*"; }
@@ -165,17 +166,19 @@ trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 say "$total test(s) in $shards box(es), $project (output: $OUT)"
 # The first box's cores before the network, so that a run with nothing up
 # holds nothing while it waits.
-lem_cores_take box
+lem_cores_browser box "--project=$project"
+PART="$REPLY"
+lem_cores_take "$PART"
 lem_make_network rt-box "$NAME" "${LABELS[@]}"
 [ "$(docker network inspect --format '{{.Internal}}' "$NAME")" = true ] || { echo "rt-box: $NAME is not internal" >&2; exit 1; }
 logs=() waits=()
 for i in $(seq 1 "$shards"); do
-  [ "$i" = 1 ] || lem_cores_take box
+  [ "$i" = 1 ] || lem_cores_take "$PART"
   b="$NAME-$i"
   boxes+=("$b")
   shard=()
   [ "$shards" -gt 1 ] && shard=(--fully-parallel "--shard=$i/$shards")
-  docker run --detach --name "$b" "${LABELS[@]}" --network "$NAME" --init --shm-size 1g \
+  docker run --detach --name "$b" "${LABELS[@]}" --network "$NAME" --init --shm-size 1g --cpus "$LEM_CORES_CAP" \
     --security-opt no-new-privileges "${envs[@]}" "$IMAGE_ID" \
     sh /usr/local/bin/box-entry.sh "${pw[@]}" "${shard[@]}" >/dev/null
   docker logs --follow "$b" >"$OUT/box-$i.log" 2>&1 &

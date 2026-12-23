@@ -38,7 +38,7 @@ lem_after_build
 
 NAME="lem-harness-test-$LEM_CHECKOUT_ID-$$"
 run() { # container name, then harness-test.sh's arguments
-  docker run --rm --name "$1" --network none --security-opt no-new-privileges \
+  docker run --rm --name "$1" --network none --cpus "$LEM_CORES_CAP" --security-opt no-new-privileges \
     --label "$LEM_LABEL=harness-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$IMAGE_ID" bash scripts/test/harness-test.sh "${@:2}"
 }
 if [ $# -gt 0 ]; then
