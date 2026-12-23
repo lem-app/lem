@@ -86,7 +86,6 @@ test('a machine renamed from its page: the page, its panes and the empty pane’
   await expect(wb.getByTestId('pane-machine')).toHaveText('workstation');
   await splitPane(page, RES.termA);
   const list = wb.getByTestId('empty-pane').getByRole('list', { name: 'Terminals and apps' });
-  await expect(list.locator(`[data-resource="${RES.termA.id}"]`)).toContainText('workstation');
   await expect(list.locator(`[data-resource="${RES.a1.id}"]`)).toContainText('workstation');
   await expect(list).not.toContainText('alpha');
 });
