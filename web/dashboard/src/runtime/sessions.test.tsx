@@ -137,6 +137,21 @@ describe('SessionsStore', () => {
     expect(x.is(A)).toMatchObject({ state: 'listed', more: true });
   });
 
+  it('the agents of a machine stay as it last said while it is asked again, or runs nothing to ask through', async () => {
+    const x = await asking([[A, [aTerminal('1')]]]);
+    const agents = () => x.store.getSnapshot().machines[0]?.agents;
+    expect(agents()).toBeUndefined();
+    x.link(A).say({ s: 'list', sessions: [], more: false, agents: ['claude-code', 'opencode'] });
+    expect(agents()).toEqual(['claude-code', 'opencode']);
+    x.setMachines([[A, []]]);
+    expect(agents()).toEqual(['claude-code', 'opencode']);
+    x.setMachines([[A, [aTerminal('1')]]]);
+    await later(START_MS);
+    x.link(A).set('open');
+    x.link(A).say({ s: 'list', sessions: [], more: false });
+    expect(agents()).toBeUndefined();
+  });
+
   // Planted: a machine that names a terminal of another machine, one there is not, and an app.
   it('shows a row only by a terminal of the machine that was asked', async () => {
     const x = await asking([

@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// Starts Claude Code in the terminal the dashboard has just made for a new session, and holds the
-// session's first message until one is linked. What is typed is one of the two lines below, whole
+// Starts a coding agent in the terminal the dashboard has just made for a new session, and holds the
+// session's first message until one is linked. What is typed is one of the lines below, whole
 // and fixed: the folder is where the shell was started, and the message goes over the session's own
 // stream, so nothing anyone wrote is ever read by a shell.
 
 import { plain } from './paths.js';
 
-const LINES = Object.freeze({ start: 'claude\r', resume: 'claude --resume\r' });
+const AGENTS = new Map([
+    ['claude-code', { name: 'Claude', lines: new Map([['start', 'claude\r'], ['resume', 'claude --resume\r']]) }],
+    ['opencode', { name: 'OpenCode', lines: new Map([['start', 'opencode\r'], ['resume', 'opencode -c\r']]) }],
+]);
 export const START = Object.freeze({ plugin: 5_000, prompt: 10_000 });
 
 // Without these a session of Claude Code never reaches this page.
@@ -18,6 +21,7 @@ const NEEDS_PLUGIN = new Set(['not_installed', 'broken']);
 export const atPrompt = ({ buffer, modes }, whole) => whole && buffer.active.type === 'normal' && modes.bracketedPasteMode;
 
 /**
+ * agent: whose lines they are; one that is not here has none, and nothing is typed.
  * again: a page before this one was told to start it, and its word of what was typed there may be
  * lost with it. So this one types nothing, offers nothing that would, and says what to type; the
  * message is written in the session's box for the user to send. touched: the user
@@ -30,13 +34,16 @@ export const atPrompt = ({ buffer, modes }, whole) => whole && buffer.active.typ
  * at: 'plugin' (is it there), 'asking' (its question is open), 'prompt', 'typed' or 'late'.
  */
 export class AgentStart {
-    constructor({ host, what, text, again = false, touched = false, later = setTimeout, cancel = clearTimeout }) {
+    constructor({ host, agent, what, text, again = false, touched = false, later = setTimeout, cancel = clearTimeout }) {
         this.host = host;
-        this.what = what;
+        this.name = AGENTS.get(agent)?.name ?? 'the agent';
+        this.line = AGENTS.get(agent)?.lines.get(what);
+        // The question about the plugin is Claude Code's alone (agent-ask.js).
+        this.asksPlugin = agent === 'claude-code';
         this.text = text;
         this.later = (fn, ms) => later(fn, ms);
         this.cancel = (t) => cancel(t);
-        this.at = !Object.hasOwn(LINES, what) ? 'typed' : again ? 'late' : 'plugin';
+        this.at = this.line === undefined ? 'typed' : again ? 'late' : 'plugin';
         this.again = again;
         this.timer = 0;
         this.asked = false;
@@ -56,7 +63,7 @@ export class AgentStart {
         if (!host.opened()) return;
         if (this.at === 'plugin') {
             if (this.timer === 0) this.timer = this.later(() => this.goOn(), START.plugin);
-            if (!host.asks()) this.goOn();
+            if (!this.asksPlugin || !host.asks()) this.goOn();
             else if (!this.asked && host.ask() !== null) {
                 this.asked = true;
                 this.find((state) => {
@@ -118,7 +125,7 @@ export class AgentStart {
         this.go('typed');
         // First: a page loaded after this one must never take the line for not typed.
         this.host.told('typed');
-        this.host.type(LINES[this.what]);
+        this.host.type(this.line);
     }
 
     press() {
@@ -141,21 +148,21 @@ export class AgentStart {
         if (this.over) return;
         const waits = this.at === 'typed';
         const cannot = waits && this.host.opened() && (!this.host.agent() || NEEDS_PLUGIN.has(this.state));
-        const late = this.again && !this.touched ? `Type ${LINES[this.what]?.trim()} to start` : 'Claude was not started';
-        const label = !waits ? (this.at === 'late' ? late : 'Starting Claude')
+        const late = this.again && !this.touched ? `Type ${this.line?.trim()} to start` : `${this.name} was not started`;
+        const label = !waits ? (this.at === 'late' ? late : `Starting ${this.name}`)
             : this.state === 'no_claude' ? 'Claude Code was not found'
-                : cannot ? 'Message not sent' : 'Waiting for Claude';
+                : cannot ? 'Message not sent' : `Waiting for ${this.name}`;
         const shown = this.text !== '' || this.at === 'late' || (waits && this.state === 'no_claude');
         const { startable } = this;
         const drawn = `${shown} ${label} ${startable}`;
         if (drawn === this.drawn) return;
         this.drawn = drawn;
-        this.host.show(shown ? { label, text: this.text, startable } : null);
+        this.host.show(shown ? { label, name: this.name, text: this.text, startable } : null);
     }
 }
 
 // The strip under the terminal's grid, which gives up a row's height for it: it covers none of
-// what the shell or Claude asks there.
+// what the shell or the agent asks there.
 export function startStrip({ start, copy, dismiss }) {
     const make = (tag, cls) => {
         const n = document.createElement(tag);
@@ -174,7 +181,7 @@ export function startStrip({ start, copy, dismiss }) {
         b.addEventListener('click', (e) => { if (e.isTrusted) press(); });
         return b;
     };
-    const starts = button('Start Claude', start);
+    const starts = button('', start);
     const copies = button('Copy', copy);
     copies.setAttribute('aria-label', 'Copy message');
     root.append(label, words, starts, copies, button('Dismiss', dismiss));
@@ -186,6 +193,7 @@ export function startStrip({ start, copy, dismiss }) {
         if (what === null) return;
         label.textContent = what.label;
         words.textContent = plain(what.text);
+        starts.textContent = `Start ${what.name}`;
         starts.hidden = !what.startable;
         copies.hidden = what.text === '';
     };

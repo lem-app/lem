@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runOperation } from '@/api/operations';
-import type { MachineSummary, OperationDoc } from '@/api/types';
+import type { AgentId, MachineSummary, OperationDoc } from '@/api/types';
 import { encodeOperation } from '@/api/wire';
 import { FakeSessions, aMachine, aSession, aTerminal, listed } from '@/runtime/test-sessions';
 import type { AgentSession } from '@/runtime/sessions';
@@ -27,6 +27,7 @@ async function setup(
   sessions: AgentSession[] = [],
   machines: MachineSummary[] = [ALPHA, STUDIO],
   full = false,
+  agents?: AgentId[],
 ) {
   let made = false;
   ran.mockImplementation(async () => {
@@ -50,7 +51,13 @@ async function setup(
       resources: async (id: string) => list(id, made ? [NEW] : [aTerminal('old', { label: 'shell' })]),
     },
     lem: { workspace } as never,
-    sessions: new FakeSessions(machines.map((m) => [m, listed(...sessions.filter((s) => s.machine === m))])),
+    sessions: new FakeSessions(
+      machines.map((m) => [
+        m,
+        listed(...sessions.filter((s) => s.machine === m)),
+        m === ALPHA ? agents : undefined,
+      ]),
+    ),
   });
   const dialog = await screen.findByRole('dialog', { name: 'New session' });
   const message = await within(dialog).findByLabelText<HTMLTextAreaElement>('Message');
@@ -66,6 +73,7 @@ async function setup(
 
 beforeEach(() => {
   ran.mockReset();
+  localStorage.clear();
   history.replaceState(null, '', '/');
 });
 afterEach(cleanup);
@@ -80,7 +88,7 @@ describe('New session', () => {
     expect(docs()[0]?.args).toEqual({ label: 'shell 2', cols: 80, rows: 24, cwd: '/home/u/web' });
     expect(d.workspace.open).toHaveBeenCalledWith(ALPHA.machine_id, 'alpha', NEW);
     await waitFor(() =>
-      expect(d.startAgent.mock.calls).toEqual([['start', 'Fix the login\n$(touch /tmp/x)']]),
+      expect(d.startAgent.mock.calls).toEqual([['claude-code', 'start', 'Fix the login\n$(touch /tmp/x)']]),
     );
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -92,7 +100,7 @@ describe('New session', () => {
     d.write('');
     await d.press('Resume');
     expect(docs()[0]?.args.cwd).toBe('/srv/api');
-    await waitFor(() => expect(d.startAgent.mock.calls).toEqual([['resume', '']]));
+    await waitFor(() => expect(d.startAgent.mock.calls).toEqual([['claude-code', 'resume', '']]));
   });
 
   it('offers the folders of the chosen machine’s sessions, the latest first, and home', async () => {
@@ -131,7 +139,7 @@ describe('New session', () => {
       const doc = docs()[0];
       if (doc === undefined) throw new Error('nothing was sent');
       expect(() => encodeOperation(doc, Date.now())).not.toThrow();
-      expect(JSON.stringify(d.startAgent.mock.calls)).toBe('[["start","hello"]]');
+      expect(JSON.stringify(d.startAgent.mock.calls)).toBe('[["claude-code","start","hello"]]');
     },
   );
 
@@ -212,6 +220,49 @@ describe('New session', () => {
     expect(old.button('Send').disabled).toBe(true);
     expect(within(old.dialog).getByText('old needs Lem Engine v0.3.0 or newer.')).toBeTruthy();
     expect(ran).not.toHaveBeenCalled();
+  });
+
+  const picker = (dialog: HTMLElement) => within(dialog).queryByLabelText<HTMLSelectElement>('Agent');
+
+  it('one agent, or a machine that does not say: there is nothing to pick, and that one starts', async () => {
+    for (const [agents, agent, short] of [
+      [undefined, 'claude-code', 'Claude'],
+      [['claude-code'], 'claude-code', 'Claude'],
+      [['opencode'], 'opencode', 'OpenCode'],
+    ] as const) {
+      const d = await setup([], [ALPHA], false, agents && [...agents]);
+      expect(picker(d.dialog)).toBeNull();
+      expect(d.message.placeholder).toBe(`Message ${short}`);
+      d.write('hello');
+      await d.press('Send');
+      await waitFor(() => expect(d.startAgent.mock.calls).toEqual([[agent, 'start', 'hello']]));
+      cleanup();
+    }
+  });
+
+  it('of several, the one last used on this device is picked, else Claude Code; the terminal is named the same', async () => {
+    const both: AgentId[] = ['claude-code', 'opencode'];
+    const first = await setup([], [ALPHA, STUDIO], false, both);
+    const pick = () => picker(first.dialog) as HTMLSelectElement;
+    expect([...pick().options].map((o) => [o.value, o.text])).toEqual([
+      ['claude-code', 'Claude Code'],
+      ['opencode', 'OpenCode'],
+    ]);
+    expect(pick().value).toBe('claude-code');
+    fireEvent.change(pick(), { target: { value: 'opencode' } });
+    expect(first.message.placeholder).toBe('Message OpenCode');
+    const machine = within(first.dialog).getByLabelText('Machine');
+    fireEvent.change(machine, { target: { value: STUDIO.machine_id } });
+    expect(picker(first.dialog)).toBeNull();
+    expect(first.message.placeholder).toBe('Message Claude');
+    fireEvent.change(machine, { target: { value: ALPHA.machine_id } });
+    expect(pick().value).toBe('opencode');
+    await first.press('Resume');
+    await waitFor(() => expect(first.startAgent.mock.calls).toEqual([['opencode', 'resume', '']]));
+    expect(docs()[0]?.args).toEqual({ label: 'shell 2', cols: 80, rows: 24 });
+    cleanup();
+    const second = await setup([], [ALPHA], false, both);
+    expect(picker(second.dialog)?.value).toBe('opencode');
   });
 
   it('is not there with the Agent view off', async () => {

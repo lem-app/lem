@@ -106,6 +106,72 @@ test('a session starts in the folder of the last one, and its first message is t
   expect(await cpSaw(t0, [secret])).toEqual([]);
 });
 
+const sessionsWith = (agents: string[]) =>
+  hostSessions(RES.termA, { raw: `${JSON.stringify({ sessions: [{ terminal: RES.termA.id, title: 'Fix it', folder: FOLDER, state: 'idle', since: Date.now() - 60_000 }], more: false, agents })}\n` });
+
+test('of several agents the one picked starts, has the first message, and is picked the next time', async ({ page }) => {
+  await sessionsWith(['claude-code', 'opencode', 'pi']);
+  const d = await dialog(page);
+  const agents = d.getByLabel('Agent');
+  await expect(agents.locator('option')).toHaveText(['Claude Code', 'OpenCode']);
+  await expect(agents).toHaveValue('claude-code');
+  await agents.selectOption('opencode');
+  const t0 = Date.now();
+  await d.getByRole('textbox', { name: 'Message' }).fill('hello');
+  await d.getByRole('button', { name: 'Send' }).click();
+  const { args, res, f } = await made(page, t0);
+  expect(args).toEqual({ label: expect.stringMatching(/^shell \d+$/), cols: 80, rows: 24, cwd: FOLDER });
+  await expect(strip(f)).toContainText('Waiting for OpenCode');
+  expect(await typed(res)).toBe('opencode\r');
+  await host('can', '["send"]', '', res.id);
+  await host('session', JSON.stringify({ ...SESSION, agent: 'opencode', id: 'home' }), '', res.id);
+  await host('say', '{"kind":"state","status":"idle"}', '', res.id);
+  await expect.poll(async () => (await told(res)).map((a) => [a['do'], a['text']])).toEqual([['send', 'hello']]);
+  await expect(strip(f)).toBeHidden();
+  expect(await typed(res)).toBe('opencode\r');
+  expect(await cpSaw(t0, ['opencode', 'OpenCode'])).toEqual([]);
+  await page.goto(D);
+  await page.getByRole('region', { name: 'Sessions' }).getByRole('button', { name: 'New session' }).click();
+  await expect(d.getByLabel('Agent')).toHaveValue('opencode');
+});
+
+test('with one agent there is nothing to pick', async ({ page }) => {
+  await sessionsWith(['opencode', 'pi']);
+  const d = await dialog(page);
+  await expect(d.getByPlaceholder('Message OpenCode')).toBeVisible();
+  await expect(d.getByLabel('Agent')).toHaveCount(0);
+  const t0 = Date.now();
+  await d.getByRole('button', { name: 'Resume' }).click();
+  const { res } = await made(page, t0);
+  await expect.poll(() => typed(res)).toBe('opencode -c\r');
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 320, height: 640 } });
+  test('the agent has a row of its own, and the title and the pickers keep theirs', async ({ page }) => {
+    await sessionsWith(['claude-code', 'opencode']);
+    await signIn(page);
+    await setHooks(page, ['agent-view']);
+    await page.goto(D);
+    await page.getByRole('region', { name: 'Sessions' }).getByRole('button', { name: 'New session' }).click();
+    const d = sessionDialog(page);
+    const place = async (part: ReturnType<typeof d.getByLabel>) => {
+      const b = (await part.boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(320);
+      return { top: b.y, bottom: b.y + b.height, middle: b.y + b.height / 2 };
+    };
+    const agent = await place(d.getByLabel('Agent'));
+    const title = await place(d.getByRole('heading', { name: 'New session' }));
+    const message = await place(d.getByRole('textbox', { name: 'Message' }));
+    expect(title.bottom - title.top).toBeLessThan(32);
+    expect(title.bottom).toBeLessThan(agent.top);
+    expect(agent.bottom).toBeLessThanOrEqual(message.top);
+    const row = (await place(d.getByLabel('Machine'))).middle;
+    for (const part of [d.getByLabel('Folder', { exact: true }), d.getByRole('button', { name: 'Send' })])
+      expect(Math.abs((await place(part)).middle - row)).toBeLessThanOrEqual(2);
+  });
+});
+
 test('Resume starts Claude’s own list of sessions, and the one chosen shows in the Agent view', async ({ page }) => {
   const d = await dialog(page);
   const t0 = Date.now();

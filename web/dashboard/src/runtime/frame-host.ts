@@ -9,6 +9,7 @@
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import type {
   AgentBar,
+  AgentId,
   AgentLayout,
   AgentStart,
   AppPage,
@@ -106,7 +107,8 @@ export function takeSessions(m: unknown): SessionsSaid | null {
       since: r.since,
     });
   }
-  return { s: 'list', sessions: [...rows.values()], more: said.more === true };
+  const agents = said.agents === undefined ? {} : { agents: [...new Set(said.agents)] };
+  return { s: 'list', sessions: [...rows.values()], more: said.more === true, ...agents };
 }
 
 // What the machine's page has to say to the dashboard besides that: a connection's own steps.
@@ -242,7 +244,7 @@ export class FrameHost implements FrameHostLike {
   private others = false;
   private barShown = false;
   // A new session asked for in this terminal, until its frame says it is done with it.
-  private starting: { do: AgentStart; again: boolean; text: string } | null = null;
+  private starting: { agent: AgentId; do: AgentStart; again: boolean; text: string } | null = null;
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
@@ -443,22 +445,23 @@ export class FrameHost implements FrameHostLike {
     if (this.own && this.inited) this.post({ v: 1, t: 'open_answer', id, state });
   }
 
-  // Starts Claude Code in this terminal, just made for it, once its frame has its init. Never a
+  // Starts a coding agent in this terminal, just made for it, once its frame has its init. Never a
   // guest's: this types. A frame loaded again types and sends nothing by itself: the one before may
   // have, and its word of it is lost where it was still on its way.
-  startAgent(how: 'start' | 'resume', text: string): void {
+  startAgent(agent: AgentId, how: 'start' | 'resume', text: string): void {
     if (!this.own) return;
-    this.starting = { do: how, again: false, text };
+    this.starting = { agent, do: how, again: false, text };
     if (this.inited) this.tellStart();
   }
 
   private tellStart(): void {
     if (this.starting === null) return;
-    const { do: how, again, text } = this.starting;
+    const { agent, do: how, again, text } = this.starting;
     this.post({
       v: 1,
       t: 'agent_start',
       do: how,
+      ...(agent === 'claude-code' ? {} : { agent }),
       ...(again ? { again } : {}),
       ...(text === '' ? {} : { text }),
     });

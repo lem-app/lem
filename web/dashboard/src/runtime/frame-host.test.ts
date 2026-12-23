@@ -258,7 +258,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     const said = (f: ReturnType<typeof frame>, is: unknown) =>
       f.deliver({ v: 1, t: 'agent_started', is }, { source: f.host.el.contentWindow });
     const f = frame('terminal', true);
-    f.host.startAgent('start', 'hello');
+    f.host.startAgent('claude-code', 'start', 'hello');
     expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'start', text: 'hello' }]);
     // Gone before its offer, it reached no machine and typed nothing.
     f.host.reload();
@@ -282,18 +282,22 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(starts(f)).toEqual([]);
 
     const resumed = frame('terminal', true);
-    resumed.host.startAgent('resume', '');
-    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume' }]);
+    resumed.host.startAgent('opencode', 'resume', '');
+    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume', agent: 'opencode' }]);
     resumed.host.post(OFFER);
     resumed.host.reload();
-    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume', again: true }]);
+    expect(starts(resumed)).toEqual([
+      { v: 1, t: 'agent_start', do: 'resume', agent: 'opencode', again: true },
+    ]);
     // One on its way from a document that is gone.
     resumed.host.reload();
     said(resumed, 'done');
-    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume', again: true }]);
+    expect(starts(resumed)).toEqual([
+      { v: 1, t: 'agent_start', do: 'resume', agent: 'opencode', again: true },
+    ]);
 
     for (const other of [frame('terminal'), frame('app', true)]) {
-      other.host.startAgent('start', 'hello');
+      other.host.startAgent('claude-code', 'start', 'hello');
       expect(starts(other)).toEqual([]);
     }
   });
@@ -1028,6 +1032,12 @@ describe("FrameHost: a machine's sessions", () => {
       s: 'list',
       sessions: [row],
       more: false,
+    });
+    expect(takeSessions({ s: 'list', sessions: [], more: false, agents: ['opencode', 'opencode'] })).toEqual({
+      s: 'list',
+      sessions: [],
+      more: false,
+      agents: ['opencode'],
     });
     for (const m of [{ s: 'not_found' }, { s: 'list', sessions: {} }]) expect(takeSessions(m)).toBeNull();
   });

@@ -1264,6 +1264,7 @@ type FrameAgentAsk struct{ FrameEnvelope }
 type FrameAgentStart struct {
 	FrameEnvelope
 	Do    string `json:"do"`
+	Agent string `json:"agent,omitempty"`
 	Again bool   `json:"again,omitempty"`
 	Text  string `json:"text,omitempty"`
 }
@@ -1306,6 +1307,7 @@ type FrameSessions struct {
 	// With "list" only; never nil there.
 	Sessions *[]FrameSession `json:"sessions,omitempty"`
 	More     *bool           `json:"more,omitempty"`
+	Agents   []string        `json:"agents,omitempty"`
 }
 
 type FrameSession struct {

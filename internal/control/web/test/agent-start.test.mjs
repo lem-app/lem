@@ -8,7 +8,7 @@ import { AgentStart, START, atPrompt } from '../agent-start.js';
 const settle = () => new Promise((r) => setImmediate(r));
 
 // A terminal whose shell is at its prompt, on a machine with the plugin; over says what is not so.
-function setup({ what = 'start', text = 'hello', states = ['installed'], again, touched, ...over } = {}) {
+function setup({ of = 'claude-code', what = 'start', text = 'hello', states = ['installed'], again, touched, ...over } = {}) {
     const typed = [];
     const said = [];
     const now = { opened: true, asks: true, agent: true, prompt: true, full: false, shown: undefined, opens: 0, ...over };
@@ -23,15 +23,16 @@ function setup({ what = 'start', text = 'hello', states = ['installed'], again, 
         prompt: () => now.prompt, full: () => now.full, held: () => now.held === true, type: (l) => { typed.push(l); said.push(l); },
         show: (w) => { now.shown = w; }, told: (is) => said.push(is),
     };
-    const s = new AgentStart({ host, what, text, again, touched, later: (fn, ms) => { timers.set(++n, { fn, ms }); return n; }, cancel: (t) => timers.delete(t) });
+    const s = new AgentStart({ host, agent: of, what, text, again, touched, later: (fn, ms) => { timers.set(++n, { fn, ms }); return n; }, cancel: (t) => timers.delete(t) });
     const pass = (ms) => { for (const [k, t] of [...timers]) if (t.ms === ms && timers.delete(k)) t.fn(); };
     return { s, typed, said, now, pass };
 }
 
 test('types one fixed line, once, whatever the message is', async () => {
     for (const text of ['hello', '; id', '$(id)', '`id`', '\n', "'\"", '-p x', '\x1b[201~id\r', '\x03id\r']) {
-        for (const [what, line] of [['start', 'claude\r'], ['resume', 'claude --resume\r']]) {
-            const { s, typed } = setup({ what, text });
+        for (const [of, what, line] of [['claude-code', 'start', 'claude\r'], ['claude-code', 'resume', 'claude --resume\r'],
+            ['opencode', 'start', 'opencode\r'], ['opencode', 'resume', 'opencode -c\r']]) {
+            const { s, typed } = setup({ of, what, text });
             await settle();
             s.step();
             s.step();
@@ -48,8 +49,37 @@ test('what is no line of its own types nothing', async () => {
         s.step();
         s.type();
         assert.deepEqual(typed, [], what);
-        assert.deepEqual(now.shown, { label: 'Waiting for Claude', text: 'hello', startable: false });
+        assert.deepEqual(now.shown, { label: 'Waiting for Claude', name: 'Claude', text: 'hello', startable: false });
     }
+});
+
+// Planted: a program of the page's own choosing.
+test('an agent that is not one of the frame\'s own types nothing, and is offered no Start', async () => {
+    for (const of of ['bash', 'pi', 'opencode; id', 'toString', '__proto__', '', null]) {
+        for (const what of ['start', 'resume', 'name']) {
+            const { s, typed, now, pass } = setup({ of, what });
+            await settle();
+            s.step();
+            pass(START.prompt);
+            s.press();
+            s.type();
+            assert.deepEqual(typed, [], `${of} ${what}`);
+            assert.equal(now.shown.startable, false);
+        }
+    }
+});
+
+test('OpenCode is started and named as itself, and asks nothing about Claude Code\'s plugin', async () => {
+    const { s, typed, now, pass } = setup({ of: 'opencode', states: ['no_claude'], prompt: false });
+    await settle();
+    assert.equal(now.shown.label, 'Starting OpenCode');
+    pass(START.prompt);
+    assert.deepEqual(now.shown, { label: 'OpenCode was not started', name: 'OpenCode', text: 'hello', startable: true });
+    s.press();
+    assert.deepEqual(typed, ['opencode\r']);
+    assert.equal(now.shown.label, 'Waiting for OpenCode');
+    assert.equal(now.opens, 0);
+    assert.equal(setup({ of: 'opencode', what: 'resume', again: true }).now.shown.label, 'Type opencode -c to start');
 });
 
 test('waits for the stream and the prompt; with no prompt it types nothing, and the user may start it', async () => {
@@ -62,7 +92,7 @@ test('waits for the stream and the prompt; with no prompt it types nothing, and 
     s.step();
     assert.deepEqual(typed, []);
     pass(START.prompt);
-    assert.deepEqual(now.shown, { label: 'Claude was not started', text: 'hello', startable: true });
+    assert.deepEqual(now.shown, { label: 'Claude was not started', name: 'Claude', text: 'hello', startable: true });
     now.prompt = true;
     s.step();
     assert.deepEqual(typed, [], 'too late: only a press starts it');
@@ -86,7 +116,7 @@ test('once the user has typed nothing is typed after them, and none is offered',
     now.prompt = true;
     s.step();
     assert.deepEqual(typed, []);
-    assert.deepEqual(now.shown, { label: 'Claude was not started', text: 'hello', startable: false });
+    assert.deepEqual(now.shown, { label: 'Claude was not started', name: 'Claude', text: 'hello', startable: false });
 });
 
 test('a lost connection is waited for', async () => {
@@ -159,7 +189,7 @@ test('typed in before it was there: nothing is typed after that, and it is told 
     s.typed();
     assert.deepEqual(typed, []);
     assert.deepEqual(said, ['typed']);
-    assert.deepEqual(now.shown, { label: 'Claude was not started', text: 'hello', startable: false });
+    assert.deepEqual(now.shown, { label: 'Claude was not started', name: 'Claude', text: 'hello', startable: false });
 });
 
 test('started again after another page it types nothing and offers nothing: it says what to type', async () => {
@@ -170,11 +200,11 @@ test('started again after another page it types nothing and offers nothing: it s
         pass(START.plugin);
         pass(START.prompt);
         assert.deepEqual(typed, []);
-        assert.deepEqual(now.shown, { label: `Type ${line.trim()} to start`, text: '', startable: false });
+        assert.deepEqual(now.shown, { label: `Type ${line.trim()} to start`, name: 'Claude', text: '', startable: false });
         s.press();
         assert.deepEqual(typed, []);
         s.typed();
-        assert.deepEqual(now.shown, { label: 'Claude was not started', text: '', startable: false });
+        assert.deepEqual(now.shown, { label: 'Claude was not started', name: 'Claude', text: '', startable: false });
     }
 });
 
@@ -216,7 +246,7 @@ test('words on their way there count as typed: nothing is typed by itself, and S
     await settle();
     now.prompt = true;
     s.step();
-    assert.deepEqual(now.shown, { label: 'Claude was not started', text: 'hello', startable: false });
+    assert.deepEqual(now.shown, { label: 'Claude was not started', name: 'Claude', text: 'hello', startable: false });
     s.press();
     assert.deepEqual(typed, []);
     now.held = false;

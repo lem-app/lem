@@ -180,6 +180,48 @@ func TestAgentSetupOfSeveral(t *testing.T) {
 	}
 }
 
+// A page is told of the agents it can start with an Agent view: those with the plugin, and no other.
+func TestSessionsTellTheAgentsSetUp(t *testing.T) {
+	parallel(t)
+	e, id, settings := setupEnv(t)
+	home := filepath.Dir(filepath.Dir(settings))
+	openCode(t, home)
+	agents := e.m.cfg.AgentSetup
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	told := func(what string, want ...string) {
+		t.Helper()
+		p.until(t, what, func(l sessionList) bool { return slices.Equal(l.Agents, want) })
+	}
+	do := func(agent string, of agentsetup.Action) {
+		t.Helper()
+		a := agents.Find(agent)
+		plan, err := a.Plan(of)
+		if err == nil {
+			err = a.Apply(of, plan.Digest)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	told("found, with no plugin")
+	do(agentsetup.OpenCode, agentsetup.Install)
+	told("one with its plugin", agentsetup.OpenCode)
+	do(agentsetup.ClaudeCode, agentsetup.Install)
+	told("both", agentsetup.ClaudeCode, agentsetup.OpenCode)
+	agents.Links[0].Plugin = map[string][]byte{"tui.js": []byte("//")}
+	if st, err := agents.Links[0].Look(); err != nil || st.State != agentsetup.Outdated {
+		t.Fatalf("%+v, %v", st, err)
+	}
+	do(agentsetup.ClaudeCode, agentsetup.Remove)
+	told("one of another engine's plugin", agentsetup.OpenCode)
+	do(agentsetup.OpenCode, agentsetup.Remove)
+	told("taken out")
+}
+
 // Each holds a digest that is good, so that only who asks is in the way. Every ask is refused
 // as for a terminal that does not exist, and nothing is written.
 func TestAgentSetupIsTheOwnersAlone(t *testing.T) {

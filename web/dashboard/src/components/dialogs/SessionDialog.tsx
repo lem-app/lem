@@ -11,10 +11,19 @@ import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/d
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { TERMINAL_NAME, namesOn, nextName } from '@/lib/names';
-import { firstMessage, folderError, messageTooLong, seenFolders } from '@/lib/new-session';
+import {
+  AGENT_NAMES,
+  agentOf,
+  agentsOn,
+  firstMessage,
+  folderError,
+  messageTooLong,
+  seenFolders,
+} from '@/lib/new-session';
 import { useToast } from '@/lib/toasts';
 import { cn } from '@/lib/utils';
 import { coarseNow } from '@/lib/viewport';
+import { pageStorage, readAgent, writeAgent } from '@/runtime/persist';
 import { startSession, useSessions } from '@/runtime/sessions';
 import { FULL_NOTICE } from '@/runtime/workspace';
 import { AllowanceNote } from './AllowanceNote';
@@ -33,7 +42,7 @@ const PICK = 'h-8 w-auto min-w-0 border-transparent bg-transparent pl-2 pr-6 sha
 const composes = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
 export function SessionDialog({ close }: DialogProps<'session'>) {
-  const { workspace } = useLem();
+  const { workspace, session } = useLem();
   const create = useCreateResource();
   const runOn = useRunOn(undefined);
   const inv = useInventory();
@@ -42,6 +51,8 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
   const live = useLive();
   const [text, setText] = useState('');
   const [chosen, setChosen] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [last] = useState(() => readAgent(pageStorage(), session.user.id));
   const [other, setOther] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +68,8 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
   const folders = chosen?.startsWith('/') && !seen.includes(chosen) ? [chosen, ...seen] : seen;
   const folder = chosen ?? seen[0] ?? HOME;
   const cwd = folder === HOME ? undefined : folder === OTHER ? other : folder;
+  const agents = agentsOn(view, machine?.machine_id);
+  const agent = agentOf(agents, picked, last);
   const needs = machine === undefined ? null : newerEngineNeeded('sessions', machine.engine_version);
   const message = firstMessage(text);
   const wrong =
@@ -73,6 +86,7 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
     }
     // Kept as sent: the default would move on as sessions come and go.
     setChosen(folder);
+    setPicked(agent);
     setBusy(true);
     setError(null);
     const label = nextName(TERMINAL_NAME, namesOn(inv, machine.machine_id, 'terminal'));
@@ -86,8 +100,9 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
       else setError(out.kind === 'error' ? out.message : 'Failed.');
       return;
     }
+    writeAgent(pageStorage(), session.user.id, agent);
     close();
-    startSession(workspace, machine, out.item, how, how === 'start' ? message : '').catch(() => {
+    startSession(workspace, machine, out.item, agent, how, how === 'start' ? message : '').catch(() => {
       toast({ key: 'new-session', text: "Couldn't open the new terminal.", tone: 'warning' });
     });
   };
@@ -124,9 +139,26 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
             <RunOnUnavailable runOn={runOn} onLeave={close} />
           ) : (
             <div className="rounded-xl border border-input bg-surface focus-within:border-foreground/40">
+              {agents.length > 1 && (
+                <div className="px-2 pt-2">
+                  <Select
+                    aria-label="Agent"
+                    className={PICK}
+                    value={agent}
+                    disabled={busy}
+                    onChange={(e) => setPicked(e.target.value)}
+                  >
+                    {agents.map((a) => (
+                      <option key={a} value={a}>
+                        {AGENT_NAMES[a].full}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
               <Textarea
                 aria-label="Message"
-                placeholder="Message Claude"
+                placeholder={`Message ${AGENT_NAMES[agent].short}`}
                 rows={4}
                 value={text}
                 disabled={busy}

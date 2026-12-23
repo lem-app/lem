@@ -6,7 +6,7 @@
 // kept in memory only, and never part of a request, an address, a stored layout or a log.
 
 import { createContext, useContext, useSyncExternalStore } from 'react';
-import type { InventoryItem, MachineSummary, SessionRow, TerminalItem } from '@/api/types';
+import type { AgentId, InventoryItem, MachineSummary, SessionRow, TerminalItem } from '@/api/types';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import type { InventorySnapshot, InventoryStore } from '@/lib/inventory';
 import { openInWorkspace } from '@/lib/open-resource';
@@ -54,7 +54,12 @@ export interface SessionsSnapshot {
   readonly sessions: readonly AgentSession[];
   readonly needYou: number;
   // Each machine of the user's own, in the inventory's order.
-  readonly machines: readonly { readonly machine: MachineSummary; readonly is: MachineSessions }[];
+  readonly machines: readonly {
+    readonly machine: MachineSummary;
+    readonly is: MachineSessions;
+    // Those set up there as it last said, also while there is no list; without it, it never did.
+    readonly agents?: readonly AgentId[] | undefined;
+  }[];
   // No machine is still being asked.
   readonly settled: boolean;
 }
@@ -104,16 +109,17 @@ function hostOf(
   )?.host;
 }
 
-// Opens the terminal just made for a new session and has its frame start Claude Code there.
+// Opens the terminal just made for a new session and has its frame start the agent there.
 export async function startSession(
   workspace: Pick<Workspaces, 'open' | 'snapshot'>,
   machine: MachineSummary,
   terminal: InventoryItem,
+  agent: AgentId,
   how: 'start' | 'resume',
   text: string,
 ): Promise<void> {
   await openInWorkspace(workspace, machine, terminal);
-  hostOf(workspace, machine, terminal)?.startAgent(how, text);
+  hostOf(workspace, machine, terminal)?.startAgent(agent, how, text);
 }
 
 // Once, on the first word of an agent: from then on the layout is the user's to choose.
@@ -171,6 +177,7 @@ export class SessionsStore implements SessionsSource {
   private snap = EMPTY;
   private readonly listeners = new Set<() => void>();
   private readonly asked = new Map<string, Asked>();
+  private readonly agents = new Map<string, readonly AgentId[] | undefined>();
   // Each with the timer that ends it.
   private readonly refused = new Map<
     string,
@@ -234,6 +241,7 @@ export class SessionsStore implements SessionsSource {
         if (v.s === 'list') {
           a.rows = v.sessions;
           a.more = v.more;
+          this.agents.set(id, v.agents);
           this.publish();
           return;
         }
@@ -273,7 +281,13 @@ export class SessionsStore implements SessionsSource {
   private publish(): void {
     if (this.closed) return;
     const inv = this.inventory.getSnapshot();
-    this.snap = sessionsSnapshot(inv.active.map((machine) => ({ machine, is: this.stateOf(machine, inv) })));
+    this.snap = sessionsSnapshot(
+      inv.active.map((machine) => ({
+        machine,
+        is: this.stateOf(machine, inv),
+        agents: this.agents.get(machine.machine_id),
+      })),
+    );
     for (const fn of [...this.listeners]) fn();
   }
 

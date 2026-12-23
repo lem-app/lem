@@ -107,6 +107,7 @@ export const FRAME_CONTRACT = Object.freeze({
             "again": {
               "type": "boolean"
             },
+            "agent": "coding_agent",
             "do": {
               "enum": [
                 "start",
@@ -122,10 +123,11 @@ export const FRAME_CONTRACT = Object.freeze({
             }
           },
           "optional": [
+            "agent",
             "again",
             "text"
           ],
-          "when": "a terminal's: the user sent New session in D, and this is the terminal just made for it. do is what the frame types there, one of its own fixed lines: start is claude, resume is claude --resume, and wait is nothing, for a frame loaded again after something was typed there (agent_started). again: a frame before this one was told to start it, and its last word (agent_started) may have been lost with it. So this one types nothing and says what the user is to type, and the message is written in the session's box and not sent. A first frame types once, and only while the shell's line editor waits in a terminal nobody has typed in; otherwise it says so and the user starts it. text is the user's first message: it is never typed, and goes to the session as the agent stream's own action once one is linked. D sends it only into a terminal frame of the user's own machine that the user opened as its owner. It grants nothing: whoever holds that stream can type"
+          "when": "a terminal's: the user sent New session in D, and this is the terminal just made for it. do is what the frame types there, one of its own fixed lines for the agent, which is claude-code without one: start is claude or opencode, resume is claude --resume or opencode -c, and wait is nothing, for a frame loaded again after something was typed there (agent_started). again: a frame before this one was told to start it, and its last word (agent_started) may have been lost with it. So this one types nothing and says what the user is to type, and the message is written in the session's box and not sent. A first frame types once, and only while the shell's line editor waits in a terminal nobody has typed in; otherwise it says so and the user starts it. text is the user's first message: it is never typed, and goes to the session as the agent stream's own action once one is linked. D sends it only into a terminal frame of the user's own machine that the user opened as its owner. It grants nothing: whoever holds that stream can type"
         },
         "agent_started": {
           "dir": "frame→D",
@@ -461,6 +463,12 @@ export const FRAME_CONTRACT = Object.freeze({
           "variants": [
             {
               "fields": {
+                "agents": {
+                  "items": "coding_agent",
+                  "max_items": 16,
+                  "min_items": 1,
+                  "type": "array"
+                },
                 "more": {
                   "type": "boolean"
                 },
@@ -496,7 +504,10 @@ export const FRAME_CONTRACT = Object.freeze({
                   "max_items": 64,
                   "type": "array"
                 }
-              }
+              },
+              "optional": [
+                "agents"
+              ]
             },
             {
               "fields": {
@@ -510,7 +521,7 @@ export const FRAME_CONTRACT = Object.freeze({
               }
             }
           ],
-          "when": "answer to sessions_ask on, and again whenever it changes, at most 4 a second (the frame keeps the last): the machine's live agent sessions. s list: the whole list, in place of the one before; more, there are others. cannot: the machine gives no list on this connection (an engine without the stream, or one that refuses it, before it answered or after), which is not that it has no sessions. ended: the terminal the connection was opened through has ended, so the list has to be asked for through another. Display text from another machine: title is what the agent calls its session and folder where it began, at most 120 and 512 bytes, from which the frame drops every character the text format refuses; D takes the message only from a frame it asked, of the user's own machine, at most 4 a second per frame (the newest kept), cleans both again for its chrome, shows them as text only, and shows a row only by a terminal that machine has. They may tell what a conversation is about: D keeps them in memory alone, never as a terminal's name, in a stored layout, an address, a log or a request. Nothing the agent asked or said is in it. since is the machine's clock. It grants nothing"
+          "when": "answer to sessions_ask on, and again whenever it changes, at most 4 a second (the frame keeps the last): the machine's live agent sessions. s list: the whole list, in place of the one before; more, there are others. cannot: the machine gives no list on this connection (an engine without the stream, or one that refuses it, before it answered or after), which is not that it has no sessions. ended: the terminal the connection was opened through has ended, so the list has to be asked for through another. Display text from another machine: title is what the agent calls its session and folder where it began, at most 120 and 512 bytes, from which the frame drops every character the text format refuses; D takes the message only from a frame it asked, of the user's own machine, at most 4 a second per frame (the newest kept), cleans both again for its chrome, shows them as text only, and shows a row only by a terminal that machine has. They may tell what a conversation is about: D keeps them in memory alone, never as a terminal's name, in a stored layout, an address, a log or a request. Nothing the agent asked or said is in it. since is the machine's clock. agents are those set up there, of the ones the frame knows; without it there is none, or the machine cannot say. It grants nothing"
         },
         "sessions_ask": {
           "dir": "D→frame",
@@ -786,6 +797,14 @@ export const FRAME_CONTRACT = Object.freeze({
       "doc": "an ICE candidate attribute value (no a= prefix); empty marks the end of candidates. Every candidate belongs to the single data m-line: receivers add it with sdpMid \"0\" and sdpMLineIndex 0",
       "max_len": 2048,
       "pattern": "^(candidate:[\\x20-\\x7e]+)?$",
+      "type": "string"
+    },
+    "coding_agent": {
+      "doc": "a coding agent Lem has a plugin for, by the name its sessions have",
+      "enum": [
+        "claude-code",
+        "opencode"
+      ],
       "type": "string"
     },
     "colour": {

@@ -4,7 +4,7 @@
 // For tests only: sessions without machines or connections to them. Give it to
 // SessionsContext.Provider.
 
-import type { MachineSummary, TerminalItem } from '@/api/types';
+import type { AgentId, MachineSummary, TerminalItem } from '@/api/types';
 import { sessionsSnapshot, type AgentSession, type MachineSessions, type SessionsSource } from './sessions';
 
 export function aMachine(alias: string, over: Partial<MachineSummary> = {}): MachineSummary {
@@ -56,14 +56,16 @@ export const listed = (...sessions: AgentSession[]): MachineSessions => ({
   more: false,
 });
 
-const snapshotOf = (machines: [MachineSummary, MachineSessions][]) =>
-  sessionsSnapshot(machines.map(([machine, is]) => ({ machine, is })));
+type Machine = [MachineSummary, MachineSessions, AgentId[]?];
+
+const snapshotOf = (machines: Machine[]) =>
+  sessionsSnapshot(machines.map(([machine, is, agents]) => ({ machine, is, agents })));
 
 export class FakeSessions implements SessionsSource {
   private snap;
   private readonly listeners = new Set<() => void>();
 
-  constructor(machines: [MachineSummary, MachineSessions][] = []) {
+  constructor(machines: Machine[] = []) {
     this.snap = snapshotOf(machines);
   }
 
@@ -74,7 +76,7 @@ export class FakeSessions implements SessionsSource {
 
   getSnapshot = () => this.snap;
 
-  set(machines: [MachineSummary, MachineSessions][]): void {
+  set(machines: Machine[]): void {
     this.snap = snapshotOf(machines);
     for (const fn of [...this.listeners]) fn();
   }

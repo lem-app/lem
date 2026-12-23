@@ -4384,7 +4384,7 @@ function terminal(frame, trip, early) {
         if (agentStart === null) agentView?.begin(null);
         else agentView?.begin({ text: agentStart.text, sends: () => agentStart?.sends === true, taken: () => agentStart?.end() });
     }
-    function startAgent(what, text, again) {
+    function startAgent(agent, what, text, again) {
         import('./agent-start.js').then((m) => {
             startShow ??= m.startStrip({
                 start: () => {
@@ -4400,7 +4400,7 @@ function terminal(frame, trip, early) {
                     keysIn();
                 },
             });
-            agentStart = new m.AgentStart({ what, text, again, touched: personTyped, host: {
+            agentStart = new m.AgentStart({ agent, what, text, again, touched: personTyped, host: {
                 opened: () => stream !== null && stream.opened,
                 asks: () => stream?.agentSetup === true,
                 ask: () => agentAsk,
@@ -6272,7 +6272,7 @@ function terminal(frame, trip, early) {
             agentOthers = on;
             agentView?.othersType(on);
         },
-        onAgentStart(what, text, again) { startAgent(what, text, again); },
+        onAgentStart(agent, what, text, again) { startAgent(agent, what, text, again); },
         onAgentPush(sub) {
             agentPush = sub;
             agentView?.push(sub);

@@ -95,6 +95,17 @@ func (a Agents) All() []Agent {
 	return all
 }
 
+// Ready is the IDs of the agents on this machine that load the plugin.
+func (a Agents) Ready() []string {
+	var ids []string
+	for _, one := range a.All() {
+		if st, err := one.Look(); err == nil && (st.State == Installed || st.State == Outdated) && one.Here() {
+			ids = append(ids, one.ID())
+		}
+	}
+	return ids
+}
+
 // Find is the agent of that ID, nil for none.
 func (a Agents) Find(id string) Agent {
 	for _, one := range a.All() {

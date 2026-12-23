@@ -5,7 +5,13 @@
 // to the session: neither is ever typed.
 
 import { sanitizeText } from '@lem/runtime/lem-wire.js';
+import type { AgentId } from '@/api/types';
 import type { SessionsSnapshot } from '@/runtime/sessions';
+
+export const AGENT_NAMES: Record<AgentId, { full: string; short: string }> = {
+  'claude-code': { full: 'Claude Code', short: 'Claude' },
+  opencode: { full: 'OpenCode', short: 'OpenCode' },
+};
 
 const FOLDERS_MAX = 12;
 // The wire's own limits: `path`, and agent_start's text.
@@ -20,6 +26,17 @@ export function folderError(path: string): string | null {
   if (/[#;]/.test(path) || sanitizeText(path, PATH_MAX_BYTES) !== path)
     return 'A path with #, ; or a hidden character cannot be used here.';
   return null;
+}
+
+// The agents a session can start on a machine. One that does not say which it has has Claude Code.
+export function agentsOn(view: SessionsSnapshot | null, machineId: string | undefined): readonly AgentId[] {
+  return view?.machines.find((m) => m.machine.machine_id === machineId)?.agents ?? ['claude-code'];
+}
+
+// The first of these that is there: the one chosen, the one last used, Claude Code.
+export function agentOf(agents: readonly AgentId[], chosen: string | null, last: string | null): AgentId {
+  const there = (id: string | null) => agents.find((a) => a === id);
+  return there(chosen) ?? there(last) ?? there('claude-code') ?? agents[0] ?? 'claude-code';
 }
 
 // The folders of the sessions a machine lists, the latest first. They are listed to be shown: a long
