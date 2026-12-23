@@ -6,8 +6,8 @@
 //
 // The page that mounts it sets --lem-agent-fg and --lem-agent-bg to its two colours (and may set
 // --lem-agent-ring, --lem-agent-font, --lem-agent-size, --lem-agent-lift and --lem-agent-line),
-// and keeps this one element for as long as the terminal is open: the draft lives in it and
-// nowhere else, so another layout moves the element and never makes a second.
+// and keeps this one element for as long as the terminal is open: another layout moves the element
+// and never makes a second. typed tells that page each change of the draft, to keep for a reload.
 
 import { LAST_PATH, unquote } from './paths.js';
 
@@ -420,7 +420,7 @@ let boxes = 0;
 // the words for a failure, dropped(dataTransfer) the { files, folders } of a drop }.
 // wrote() is told of each change of what the box holds while the agent asks (update's asked): the
 // box is then one line that sends nothing, and its words go with an answer given above it.
-// typed() is told of each change of its words.
+// typed(raw) is told what the field holds, at each change of it.
 export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = () => {}, files: uploads = null }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
@@ -561,7 +561,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         render();
         grow();
         listUpdate();
-        typed();
+        typed(field.value);
     }
 
     // Chromium drops a composition whose field is written to, and never says that it ended.
@@ -1132,6 +1132,8 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
             return raw;
         },
         put(raw) { setField(field.value === '' ? raw : `${raw}\n\n${field.value}`); },
+        // Its height for what it holds, now that it is on the page.
+        fit: grow,
         // Lines of a file named in the message (withRef), for the panel they are picked in.
         refer(was, now) { setField(withRef(field.value, was, now)); },
         refers: (ref) => refersTo(field.value, ref),
