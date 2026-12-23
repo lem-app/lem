@@ -13,6 +13,7 @@ import { forgetPasses } from '@/lock/store';
 import { forgetNotifications } from '@/runtime/notify';
 import { forgetPush } from '@/runtime/push';
 import { forgetWorkspaces } from '@/runtime/persist';
+import { clearUntrusted } from './lock-left';
 import {
   appOrigin,
   BACKOFF_KEY,
@@ -196,6 +197,7 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   await forgotten;
   await forgetAccounts();
   forgetPasses().catch(() => {});
+  await clearUntrusted(null);
   return sent;
 }
 
@@ -399,6 +401,7 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
     deps.broadcast();
     deps.teardownLocal();
     await forgetAccounts();
+    await clearUntrusted(null);
   }
   return { signedOut, outcome };
 }

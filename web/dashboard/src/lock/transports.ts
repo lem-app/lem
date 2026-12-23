@@ -54,3 +54,5 @@ export function withTransports(d: PublicKeyCredentialDescriptor): PublicKeyCrede
   const transports = read().find(([k]) => k === id)?.[1];
   return transports === undefined ? d : { ...d, transports: transports as AuthenticatorTransport[] };
 }
+
+export const forgetTransports = (): void => localStorage.removeItem(KEY);

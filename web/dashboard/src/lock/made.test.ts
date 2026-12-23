@@ -271,7 +271,7 @@ describe('made to be added', () => {
       expect(gone).toEqual([]);
       cp.drop = () => false;
       await visit();
-      expect(gone).toEqual([id]);
+      await vi.waitFor(() => expect(gone).toEqual([id]));
       expect(allMade('u_1')).toEqual([]);
     });
   });

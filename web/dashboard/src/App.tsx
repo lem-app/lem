@@ -40,6 +40,8 @@ import { watchEnd } from '@/session/end';
 import { assertOwnOrigin } from '@/session/me';
 import { PageSignIn, pageTeardown } from '@/session/page';
 import { CLEAR_KEY, pendingClears, readOrigins } from '@/session/origins';
+import { ToldTrust } from '@/session/told';
+import { clearUntrusted } from '@/session/lock-left';
 import {
   MAX_LOGOUT_ATTEMPTS,
   SESSION_CHANNEL,
@@ -448,6 +450,7 @@ export function App({
         return;
       }
       const session = await signedIn();
+      await clearUntrusted(session?.session_id ?? null);
       if (session === null) {
         forgetAsk(tabStorage());
         forgetEnded(localStorage);
@@ -487,7 +490,7 @@ export function App({
         },
         undefined,
         session.lock === true,
-        trustOf(session),
+        new ToldTrust(session),
       );
       page.current = p;
       follow(p, session, true);

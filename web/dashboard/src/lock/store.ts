@@ -11,6 +11,8 @@
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { same } from './codec';
 import type { History } from './chain';
+import { forgetMade } from './made';
+import { forgetTransports } from './transports';
 
 // This browser's own key, which nothing can export, and the pass that names it.
 export interface Me {
@@ -19,6 +21,8 @@ export interface Me {
   pass: Uint8Array;
   // How many sign-outs came before it. After the next one it counts for nothing, deleted or not.
   outs: string;
+  // The one sign-in it is good in. Without: any of this account's in a browser the person trusts.
+  session?: string | null;
 }
 
 export interface KeptChain extends History {
@@ -83,6 +87,11 @@ export interface LockStore {
   // Change: it counts by its passkey and not by who hands it over, and somebody who removed a stolen
   // passkey and signed out believes it gone.
   forgetMe(): Promise<void>;
+  // Only this very one: another page may have put a good one there.
+  dropMe(account: string, me: Me): Promise<void>;
+  // Everything of this account. A Change that no machine has shown it took stays, with its history and the
+  // machines' keys, or a removed passkey could go on working unseen. True where one did.
+  forget(account: string): Promise<boolean>;
 }
 
 export const sameHistory = (a: Kept | null, b: Kept): boolean =>
@@ -285,6 +294,25 @@ export class IdbLockStore implements LockStore {
   async forgetMe(): Promise<void> {
     await this.run(ME, 'readwrite', (s) => request(s.clear()));
   }
+
+  async dropMe(account: string, me: Me): Promise<void> {
+    await this.run(ME, 'readwrite', async (s) => {
+      const kept = (await request(s.get(account))) as Me | undefined;
+      if (kept !== undefined && same(kept.pass, me.pass)) await request(s.delete(account));
+    });
+  }
+
+  forget(account: string): Promise<boolean> {
+    return this.runAll([CHAINS, ENDED, PENDING, ME, MACHINES], 'readwrite', async (tx) => {
+      for (const s of [ME, ENDED]) await request(tx.objectStore(s).delete(account));
+      if ((await request(tx.objectStore(PENDING).get(account))) !== undefined) return true;
+      await request(tx.objectStore(CHAINS).delete(account));
+      const machines = tx.objectStore(MACHINES);
+      for (const m of (await request(machines.getAll())) as KnownMachine[])
+        if (m.account === account) await request(machines.delete([account, m.machineId]));
+      return false;
+    });
+  }
 }
 
 // Beside the database, and readable at once: what is known of each account's lock.
@@ -345,6 +373,14 @@ export function keepAnswer(account: string, o: Offer, lockId: Uint8Array): void 
   } catch {
     // It is asked again on another visit.
   }
+}
+
+// What forget() leaves goes on being known.
+export async function forgetLock(account: string, store: LockStore): Promise<void> {
+  if (flagOf(account) !== null && !(await store.forget(account))) setFlag(account, null);
+  for (const o of ['here', 'second'] as const) localStorage.removeItem(offerKey(account, o));
+  forgetMade(account);
+  forgetTransports();
 }
 
 const OUTS = 'lem.lock-outs.v1';

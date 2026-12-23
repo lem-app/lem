@@ -17,6 +17,7 @@ import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
 import { WorkspaceSync, type SyncHandle } from '@/runtime/workspace-sync';
+import { ToldTrust } from './told';
 import type { Trust } from './trust';
 
 export class PageSignIn {
@@ -28,7 +29,7 @@ export class PageSignIn {
   readonly sync: SyncHandle;
   readonly lock: LockKeeper;
   readonly names: Names;
-  trust: Trust;
+  readonly trust: ToldTrust;
   private over = false;
 
   constructor(
@@ -38,7 +39,7 @@ export class PageSignIn {
     onForeign: () => void,
     store?: Storage | null,
     lockOffered = false,
-    trust: Trust = { trusted: true },
+    trust = new ToldTrust({}),
   ) {
     this.trust = trust;
     const foreign = () => {
@@ -48,6 +49,7 @@ export class PageSignIn {
     };
     this.accounts = new AccountStore({ cpOrigin: cfg.cpOrigin, id: userId });
     this.userId = userId;
+    this.trust = trust;
     this.api = meApi.forUser(userId, foreign, () => !this.trust.trusted);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
     const rpId = new URL(cfg.cpOrigin).hostname;
@@ -59,6 +61,8 @@ export class PageSignIn {
       rpId,
       offered: lockOffered,
       store: new IdbLockStore(),
+      trust,
+      untrusted: (machineId) => this.names.drop(machineId),
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
       gone: signalGone(rpId),
       makesHere,

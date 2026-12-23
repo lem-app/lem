@@ -36,6 +36,7 @@ const MADE = 'Now confirm with a passkey you already had. The new one opens noth
 const READY = {
   here: 'Create one on this device. Then confirm with a passkey you already have.',
   any: 'Create one on this device, a phone or a security key. Then confirm with a passkey you already have.',
+  elsewhere: 'Create one on a phone or a security key. Then confirm with a passkey you already have.',
 } as const;
 
 type Step =
@@ -138,7 +139,9 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
       <DialogHeader>
         <DialogTitle>{isMade ? 'Passkey created' : 'Add passkey'}</DialogTitle>
         {!isOver && (
-          <DialogDescription role="status">{isMade ? MADE : READY[here ? 'here' : 'any']}</DialogDescription>
+          <DialogDescription role="status">
+            {isMade ? MADE : READY[here ? 'here' : view.trusted ? 'any' : 'elsewhere']}
+          </DialogDescription>
         )}
       </DialogHeader>
       <DialogBody>

@@ -178,7 +178,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
       default:
         return [
           'Turn on Lock',
-          'Your machines then open only with your passkey. Each browser asks for it once every 30 days.',
+          'Your machines then open only with your passkey. A browser you trust asks for it once every 30 days.',
         ];
     }
   })();

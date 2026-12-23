@@ -83,7 +83,7 @@ export function UnlockHere({ className }: { className?: string }) {
 
 function useReminder(): string | null {
   const view = useLock();
-  const until = view.state === 'open' ? view.until : null;
+  const until = view.trusted && view.state === 'open' ? view.until : null;
   return reminderText(until, useNow(until));
 }
 

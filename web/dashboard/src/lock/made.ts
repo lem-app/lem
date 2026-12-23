@@ -34,6 +34,8 @@ export function allMade(account: string): string[] {
   }
 }
 
+export const forgetMade = (account: string): void => allMade(account).forEach((id) => dropMade(account, id));
+
 const name = (account: string): string => `lem-lock-made ${account}`;
 
 // For as long as a page has a passkey on its way into the lock. Resolves once it holds, with what lets go;

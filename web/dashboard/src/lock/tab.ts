@@ -15,7 +15,9 @@ import {
 import type { HostKey, LockCode } from '@/api/types';
 import { sealBox } from './box';
 import { concat, prefixed, Reader, same, text, u32 } from './codec';
+import { decodeSigned } from './passkey';
 import { signProof } from './proof';
+import { passIn, SHORT_LIFE } from './statements';
 import { LockStop, type Stop } from './stop';
 import { tabMessage } from './vouch';
 
@@ -97,6 +99,17 @@ function delegated(b: Uint8Array): { pass: Uint8Array; tabKey: Uint8Array } {
   r.bytes();
   r.done();
   return out;
+}
+
+// Made in a browser the person does not trust. One that cannot be read opens nothing, and counts as that.
+export function isShort(h: Handover): boolean {
+  if (h.delegation === null) return false;
+  try {
+    const { issuedAt, notAfter } = passIn(decodeSigned(delegated(h.delegation).pass).statement);
+    return notAfter - issuedAt <= SHORT_LIFE;
+  } catch {
+    return true;
+  }
 }
 
 // Null for anything but the exact bytes of one. It says what it was made for and proves nothing: that it

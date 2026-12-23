@@ -42,6 +42,7 @@ import {
   type Me,
 } from '@/lock/store';
 import { begin } from '@/lock/touch';
+import type { BrowserTrust, Trusting } from '@/lock/trust';
 import type { SecretBinding } from '@/machine/operate';
 
 const ecdsa = { name: 'ECDSA', namedCurve: 'P-256' } as const;
@@ -461,6 +462,21 @@ export function memoryStorage(): Storage {
   return s as unknown as Storage;
 }
 
+/** What the person says of the browser, one page or more. */
+export class FakeTrust implements Trusting {
+  private readonly watchers = new Set<() => void>();
+  constructor(private last: BrowserTrust = { is: 'trusted', session: 'sd_1' }) {}
+  now = () => this.last;
+  watch = (fn: () => void) => {
+    this.watchers.add(fn);
+    return () => this.watchers.delete(fn);
+  };
+  say(t: BrowserTrust): void {
+    this.last = t;
+    for (const fn of [...this.watchers]) fn();
+  }
+}
+
 /** One page of a browser: the real thing, on fakes. timers: by hand, or none ever fires. */
 export function lockPage(
   cp: FakeControlPlane,
@@ -483,6 +499,7 @@ export function lockPage(
     accountId: 'u_1',
     rpId: 'app.lem.test',
     offered: true,
+    trust: new FakeTrust(),
     timers: { set: () => null, clear: () => {} },
     now: () => o.clock() * 1000,
     run: async (id, doc): Promise<OperationOutcome> => {
@@ -564,6 +581,18 @@ export class MemoryLockStore implements LockStore {
   /** Another page wrote. */
   wrote = () => this.watchers.forEach((fn) => fn());
   forgetMe = async () => this.mes.clear();
+  dropMe = async (a: string, me: Me) => {
+    const kept = this.mes.get(a);
+    if (kept !== undefined && same(kept.pass, me.pass)) this.mes.delete(a);
+  };
+  forget = async (a: string) => {
+    this.mes.delete(a);
+    this.over.delete(a);
+    if (this.pendings.has(a)) return true;
+    this.chains.delete(a);
+    for (const m of await this.machines(a)) this.known.delete(this.at(a, m.machineId));
+    return false;
+  };
 }
 
 export interface FakeLock extends Lock {

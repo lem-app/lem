@@ -43,8 +43,8 @@ import {
   type Binding,
   type Machine,
 } from './proof';
-import { MAX_LIFE, verifyPass } from './state';
-import { encodeFirst, type Passkey } from './statements';
+import { verifyPass } from './state';
+import { encodeFirst, passIn, type Passkey } from './statements';
 import {
   flagOf,
   hasAnswered,
@@ -64,6 +64,7 @@ import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
 import { joined, sharesIn } from './report';
 import { begin, join, newChange, newPass, type Touch } from './touch';
 import { madeHere } from './transports';
+import { boundTo, mayUse, noteTrust, passEnd, trustNow, type BrowserTrust, type Term } from './trust';
 import { delegate, type MachineIdentity } from './vouch';
 
 // Passes are dated back by this, for a browser whose clock is a little fast.
@@ -207,15 +208,27 @@ export class LockKeeper implements Lock {
   private timer: unknown;
   private over = false;
   private readonly outs = signOuts();
-  private readonly unwatch: () => void;
+  private readonly unwatch: (() => void)[];
+  // What was kept while the person trusted this browser, or before they said, has yet to go.
+  private shut: boolean;
 
   constructor(private readonly d: KeeperDeps) {
+    this.shut = noteTrust(d.accountId, d.trust.now());
     this.hasRead = !knewLock(d.accountId);
     this.snap = { ...OFF, offered: d.offered, kept: this.kept, account: this.stranger };
     this.loaded = this.load();
-    this.unwatch = d.store.watch(() => {
+    const again = () => {
       if (!this.over) this.loaded = this.turn(() => this.load());
-    });
+    };
+    this.unwatch = [
+      d.store.watch(again),
+      d.trust.watch(() => {
+        if (this.over) return;
+        if (noteTrust(d.accountId, d.trust.now())) this.shut = true;
+        this.draw();
+        again();
+      }),
+    ];
   }
 
   get view(): LockView {
@@ -231,7 +244,7 @@ export class LockKeeper implements Lock {
     this.over = true;
     for (const m of this.making.values()) m.letGo();
     this.making.clear();
-    this.unwatch();
+    for (const off of this.unwatch) off();
     (this.d.timers ?? TIMERS).clear(this.timer);
     this.chain = this.me = this.pending = this.begun = this.spare = null;
     this.until = null;
@@ -241,6 +254,19 @@ export class LockKeeper implements Lock {
     this.seen.clear();
     this.snap = { ...OFF, offered: this.d.offered, kept: 'loading' };
     for (const fn of [...this.listeners]) fn();
+  }
+
+  private get browser(): BrowserTrust {
+    return trustNow(this.d.accountId, this.d.trust.now());
+  }
+
+  // Fixed before the touch, for it is what the passkey signs.
+  private term(): Term {
+    const { browser } = this;
+    const from = this.now() - BACK_S;
+    const until = passEnd(browser, from);
+    if (until <= this.now()) throw new LockStop('clock');
+    return { from, until };
   }
 
   private now = (): number => Math.floor((this.d.now ?? Date.now)() / 1000);
@@ -277,17 +303,27 @@ export class LockKeeper implements Lock {
       }
       if (this.over) return;
       this.chain = chain;
-      this.me = me?.outs === this.outs ? me : null;
+      this.me = await this.usable(me);
       this.pending = pending;
       this.ended = old;
       this.known.clear();
       for (const m of machines) this.known.set(m.machineId, m);
+      if (this.shut) for (const id of this.known.keys()) this.d.untrusted?.(id);
+      this.shut = false;
       this.unread = false;
     } catch {
       this.unread = true;
     }
     this.hasRead = true;
     await this.refresh();
+  }
+
+  private async usable(me: Me | null): Promise<Me | null> {
+    if (me === null || me.outs !== this.outs) return null;
+    if (mayUse(me, this.browser)) return me;
+    // Where it cannot be deleted it still opens nothing.
+    await this.d.store.dropMe(this.d.accountId, me).catch(() => {});
+    return null;
   }
 
   // A lock is in force, as far as this browser knows.
@@ -339,7 +375,8 @@ export class LockKeeper implements Lock {
   }
 
   private get live(): boolean {
-    return this.until !== null && this.now() < this.until;
+    const { me, until } = this;
+    return me !== null && until !== null && this.now() < until && mayUse(me, this.browser);
   }
 
   private async refresh(): Promise<void> {
@@ -395,6 +432,7 @@ export class LockKeeper implements Lock {
     this.snap = {
       kept: this.kept,
       state: this.state,
+      trusted: this.browser.is === 'trusted',
       until: this.on && this.live ? this.until : null,
       checked: this.checked,
       asking: this.asking.size > 0,
@@ -418,6 +456,7 @@ export class LockKeeper implements Lock {
     const by = opened !== null && same(opened.lockId, lockId) ? opened : null;
     const { accountId } = this.d;
     return mayOffer({
+      trusted: this.browser.is === 'trusted',
       open: this.on && this.live,
       checked: this.checked,
       pending: this.pending !== null,
@@ -708,8 +747,7 @@ export class LockKeeper implements Lock {
       if (s.what === 'taken') {
         for (const p of ours.state.passkeys)
           if (keepsNot(next.state.passkeys, p) && next.state.locked) this.d.gone?.(p.credentialId);
-        if (this.me !== null && hasPass(pending) && this.isIn)
-          await this.keepMe({ ...this.me, pass: pending });
+        if (this.me !== null && hasPass(pending) && this.isIn) await this.keepSigned(this.me, pending);
       }
       if (s.what === 'lost') this.lost = kindOf(ours, pending);
     } else if (compare(ours, theirs) === 'ahead') {
@@ -788,6 +826,13 @@ export class LockKeeper implements Lock {
     const me = { ...m, outs: this.outs };
     this.me = me;
     await this.d.store.keepMe(this.d.accountId, me);
+  }
+
+  // The pass that came with a Change, where this browser still has its key and may use it.
+  private async keepSigned(mine: Mine, change: Uint8Array): Promise<void> {
+    const { browserKey, issuedAt: from, notAfter: until } = passIn(decodeSigned(change).statement);
+    const me = { ...mine, pass: change, session: boundTo({ from, until }, this.browser) };
+    if (same(browserKey, mine.browserKey) && mayUse(me, this.browser)) await this.keepMe(me);
   }
 
   // Before anything about a machine: what this browser knows has been read, or it goes no further.
@@ -997,7 +1042,8 @@ export class LockKeeper implements Lock {
     const over = chain?.state.lockId ?? null;
     const mine = await this.holder();
     const who = { accountId: this.d.accountId, browserKey: mine.browserKey, origin: this.d.cpOrigin };
-    const from = this.now() - BACK_S;
+    const term = this.term();
+    const session = boundTo(term, this.browser);
     const by: Awaited<ReturnType<Touch>>[] = [];
     const touch: Touch = async (o) => {
       const a = await k.touch(o);
@@ -1006,11 +1052,11 @@ export class LockKeeper implements Lock {
     };
     const outcome = await attempt(async () => {
       if (target !== undefined) {
-        const joined = await join(target, who, from, touch, this.unsaid);
-        await this.turn(() => this.adopt(joined.chain, { ...mine, pass: joined.pass }, over));
+        const joined = await join(target, who, term, touch, this.unsaid);
+        await this.turn(() => this.adopt(joined.chain, { ...mine, pass: joined.pass, session }, over));
       } else if (chain !== null) {
-        const pass = await newPass(chain, who, from, touch);
-        await this.turn(() => this.keepLive({ ...mine, pass }));
+        const pass = await newPass(chain, who, term, touch);
+        await this.turn(() => this.keepLive({ ...mine, pass, session }));
       }
     });
     if (outcome === 'done') {
@@ -1058,9 +1104,10 @@ export class LockKeeper implements Lock {
     return null;
   }
 
-  // Not one that is over already: another tab may have put a good one there.
+  // Not one that is over already: another tab may have put a good one there. Nor one that was signed while
+  // the person took back their trust in this browser.
   private async keepLive(me: Omit<Me, 'outs'>): Promise<void> {
-    if (this.chain === null) return;
+    if (this.chain === null || !mayUse(me, this.browser)) return;
     try {
       await verifyPass(this.chain.state, me.pass, this.now());
     } catch (e) {
@@ -1170,7 +1217,8 @@ export class LockKeeper implements Lock {
       this.begun = null;
       return 'lost';
     }
-    const from = this.now() - BACK_S;
+    const { from, until } = this.term();
+    const session = boundTo({ from, until }, this.browser);
     let first = true;
     let handed = false;
     const outcome = await attempt(async () => {
@@ -1180,7 +1228,7 @@ export class LockKeeper implements Lock {
         accountId,
         browserKey,
         issuedAt: from,
-        notAfter: from + MAX_LIFE,
+        notAfter: until,
         epoch: lockId,
       };
       const state = { lockId, accountId, rpId, origins: [cpOrigin], passkeys: [passkey], pass };
@@ -1191,7 +1239,7 @@ export class LockKeeper implements Lock {
       await verifyPass(chain.state, signed, this.now());
       handed = true;
       await this.turn(async () => {
-        first = await this.adopt(chain, { ...mine, pass: signed }, over);
+        first = await this.adopt(chain, { ...mine, pass: signed, session }, over);
         if (!first) return;
         await this.judgeAll();
       });
@@ -1282,6 +1330,7 @@ export class LockKeeper implements Lock {
     if (chain === null || !this.on) return 'needs-unlock';
     const mine = await this.holder();
     const who = { accountId: this.d.accountId, browserKey: mine.browserKey };
+    const term = this.term();
     this.lost = null;
     let made = NONE;
     let kept = 'over' as 'kept' | 'other' | 'over';
@@ -1289,7 +1338,7 @@ export class LockKeeper implements Lock {
     // Another page told the password manager that it opens nothing.
     if (added !== null && !this.sign(added)) return 'lost';
     const outcome = await attempt(async () => {
-      made = await newChange(chain, editOf(chain.state, c), who, this.now() - BACK_S, k.touch);
+      made = await newChange(chain, editOf(chain.state, c), who, term, k.touch);
       await this.turn(async () => {
         this.stillIn();
         // Before it goes anywhere: after a reload the same bytes have to be sent again.
@@ -1297,7 +1346,7 @@ export class LockKeeper implements Lock {
         kept = await this.d.store.keepPending(this.d.accountId, made, on);
         if (kept !== 'kept') return this.load();
         this.pending = made;
-        if (this.me === null && hasPass(made)) await this.keepMe({ ...mine, pass: made });
+        if (this.me === null && hasPass(made)) await this.keepSigned(mine, made);
         await this.refresh();
       });
     });
@@ -1375,7 +1424,8 @@ export class LockKeeper implements Lock {
   newPasskey(name: string, here = false): PublicKeyCredentialCreationOptions {
     if (this.chain === null || !this.on) throw new LockStop('unlock');
     const { lockId, rpId, passkeys } = this.chain.state;
-    return createOptions({ rpId, lockId, name, existing: passkeys, here });
+    const where = this.browser.is === 'trusted' ? (here ? 'here' : undefined) : 'elsewhere';
+    return createOptions({ rpId, lockId, name, existing: passkeys, where });
   }
 
   async made(credentialId: Uint8Array, here: boolean): Promise<void> {

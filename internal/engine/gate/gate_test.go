@@ -327,6 +327,38 @@ func TestCodes(t *testing.T) {
 	r.want(err, PassEnded, "a pass that is over")
 }
 
+// What a browser its owner does not trust is given. The page chooses the end, and the passkey signs it.
+func TestAPassOfTwelveHours(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	b := locktest.NewBrowser()
+	r.lock.Grant(r.passkey, b, r.now, 12*time.Hour)
+	in := r.mustEnter(b)
+	if left, ends := r.g.Until(in); !ends || left != 12*time.Hour {
+		t.Errorf("a pass of 12 hours has %v left", left)
+	}
+
+	short := b.Pass
+	pass, err := lock.DecodePass(short.Statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass.NotAfter += uint64((29 * 24 * time.Hour) / time.Second)
+	if b.Pass.Statement, err = pass.Encode(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.enter(b)
+	r.want(err, PassRequired, "a pass whose end was moved after the touch")
+	b.Pass = short
+
+	r.now = r.now.Add(12*time.Hour - time.Second)
+	r.mustEnter(b)
+	r.now = r.now.Add(time.Second)
+	r.want(r.g.Holds(in), PassEnded, "a session past its 12 hours")
+	_, err = r.enter(b)
+	r.want(err, PassEnded, "a pass past its 12 hours")
+}
+
 func TestSessionsEnd(t *testing.T) {
 	r := newRig(t)
 	early, err := r.g.Connection(conn(), "", "")

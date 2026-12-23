@@ -153,7 +153,7 @@ export E2E_OWN_TABS
 # The lock lane's journeys, each on an account of its own (owner-<n>@lem.test):
 # the control plane counts what one person asks in a minute, and one journey's
 # is not to be spent by the one before. Enough for each to be run twice.
-LOCK_OWNERS=40
+LOCK_OWNERS=44
 if [ "${E2E_LANE:-}" = lock ]; then
   E2E_MORE_USERS="$(for ((i = 1; i <= LOCK_OWNERS; i++)); do
     printf ',{"sub":"owner-%d","email":"owner-%d@lem.test","email_verified":true,"name":"Owner %d"}' "$i" "$i" "$i"

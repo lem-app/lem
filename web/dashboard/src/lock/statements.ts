@@ -24,6 +24,9 @@ export interface Passkey {
   syncable: boolean;
 }
 
+// The longest a pass lasts in a browser the person does not trust.
+export const SHORT_LIFE = 12 * 60 * 60;
+
 export interface Pass {
   lockId: Uint8Array;
   accountId: string;

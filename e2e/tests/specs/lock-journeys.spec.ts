@@ -1122,6 +1122,101 @@ test.describe('a passkey on this device', () => {
   });
 });
 
+test.describe('a browser the person does not trust', () => {
+  const untrust = async (page: Page) => {
+    const r = await page.request.post(`${D}/v1/session/untrust`, { headers: { ...(await asPage(page)), Origin: D } });
+    expect(r.status(), 'the answer that it is not trusted').toBe(204);
+    await page.reload();
+  };
+
+  /** Every page goes, and each cookie that a browser drops as it closes. What is on disk stays. */
+  async function closeBrowser(seat: Seat): Promise<void> {
+    const rest = (await seat.context.cookies()).filter((c) => c.expires !== -1);
+    await Promise.all(seat.context.pages().map((p) => p.close()));
+    await seat.context.clearCookies();
+    await seat.context.addCookies(rest);
+    seat.page = await seat.context.newPage();
+    await seat.device.ready(seat.page);
+  }
+
+  test('unlocked with a phone, it is in until it closes: whoever signs in there next needs the passkey', async ({
+    seat,
+    owner,
+  }) => {
+    test.setTimeout(420_000);
+    const home = await seat();
+    await turnOn(home);
+    const t = await createTerminal(home.page, await machineId(home.page, 'a'));
+
+    const theirs = await seat();
+    const phone = await Device.of(theirs.context, { phone: true });
+    await home.device.syncTo(phone);
+    await untrust(theirs.page);
+    await openFromMachine(theirs.page, unnamed(t));
+    await expect(unlockCard(theirs.page)).toBeVisible({ timeout: 60_000 });
+    await go(theirs.page, '/');
+    await expect(unlockCard(theirs.page)).toContainText('after 12 hours at most');
+    await picture(theirs.page, 'unlock-untrusted');
+    await unlockButton(theirs.page).click();
+    await expect(unlockButton(theirs.page)).toHaveCount(0, { timeout: 30_000 });
+    await open(theirs.page, t);
+    const own = await ownTab(theirs, t);
+    await live(own);
+    const address = own.url();
+    await go(theirs.page, '/');
+    await expect(theirs.page.getByTestId('passkey-offer-here')).toHaveCount(0);
+    await openSettings(theirs.page);
+    await expect(theirs.page.getByRole('list', { name: 'Passkeys', exact: true })).toBeVisible();
+    await expect(theirs.page.getByTestId('passkey-offer-here')).toHaveCount(0);
+    await theirs.page.reload();
+    await expect(theirs.page.getByRole('list', { name: 'Passkeys', exact: true })).toBeVisible();
+    expect(await passes(theirs.page), 'the pass is kept over a reload').toBe(1);
+
+    const scans = phone.signed;
+    await closeBrowser(theirs);
+    await signIn(theirs.page, owner);
+    await expect.poll(() => passes(theirs.page), { message: 'passes kept for the next sign-in' }).toBe(0);
+    const a = door('a');
+    const tabPage = await theirs.context.newPage();
+    await tabPage.goto(address);
+    await expect(tabPage.getByTestId('tab-status')).not.toHaveAttribute('data-status', 'open');
+    await openFromMachine(theirs.page, unnamed(t));
+    await expect(unlockCard(theirs.page)).toBeVisible({ timeout: 60_000 });
+    await a.refused();
+    await expect(tab(theirs.page, t)).not.toHaveAttribute('data-status', 'open');
+    await expect(tabPage.getByTestId('tab-status')).not.toHaveAttribute('data-status', 'open');
+    a.letNobodyIn();
+    expect(phone.signed, 'a scan nobody pressed for').toBe(scans);
+    await unlock({ ...theirs, device: phone });
+    await open(theirs.page, t);
+
+    const touches = home.device.signed;
+    await closeBrowser(home);
+    await go(home.page, '/');
+    await open(home.page, t);
+    expect(home.device.signed, 'a touch in the browser they trust').toBe(touches);
+  });
+
+  test('no longer trusted: its unlock of 30 days is over at once', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    await go(me.page, '/');
+    await expect(unlockButton(me.page)).toHaveCount(0);
+    await untrust(me.page);
+    await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
+    expect(await passes(me.page), 'passes kept').toBe(0);
+    const a = door('a');
+    await openFromMachine(me.page, unnamed(t));
+    await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
+    await expect(tab(me.page, t)).not.toHaveAttribute('data-status', 'open');
+    a.letNobodyIn();
+    await unlock(me);
+    await open(me.page, t);
+  });
+});
+
 test.describe('two at once', () => {
   test('two tabs of one browser turn Lock on: one lock, on every machine and in both tabs', async ({ seat }) => {
     test.setTimeout(400_000);
