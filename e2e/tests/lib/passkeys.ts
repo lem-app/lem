@@ -203,3 +203,19 @@ export async function holdTouch(page: Page): Promise<HeldTouch> {
     give: () => held.evaluate((h) => h.give()),
   };
 }
+
+/**
+ * An authenticator that does not say whose passkey it used when it was asked for passkeys by name, as
+ * WebAuthn allows. Chromium's own always says it. Lasts until the page is loaded again.
+ */
+export async function keepSilent(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const real = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = async (options) => {
+      const c = await real(options);
+      if (c instanceof PublicKeyCredential && options?.publicKey?.allowCredentials?.length)
+        Object.defineProperty(c.response, 'userHandle', { value: null });
+      return c;
+    };
+  });
+}

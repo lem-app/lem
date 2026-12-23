@@ -24,6 +24,7 @@ const PASSKEY: PasskeyView = {
   syncable: true,
   state: 'in',
   acceptedBy: [],
+  usedHere: false,
 };
 const KNOWN = {
   kept: 'known',

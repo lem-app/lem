@@ -8,7 +8,9 @@ import { LockStop, type Outcome } from '@/lock/keeper';
 
 export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   declined: 'No passkey was used.',
-  'other-passkey': 'That passkey is for a different lock.',
+  'other-passkey': 'That passkey is for a different lock. Try again.',
+  elsewhere:
+    "No passkey was used. This lock's passkey works only where it was created. Unlock there and add another.",
   again: 'Use your passkey once more.',
   removed: 'That passkey was removed from Lock. Choose a different one.',
   unsupported: 'This browser cannot use passkeys. Open Lem in another browser.',

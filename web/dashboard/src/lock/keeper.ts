@@ -72,6 +72,8 @@ export interface PasskeyView extends Passkey {
   // for the removal, also one that was never heard here.
   state: 'in' | 'adding' | 'removing' | 'removed';
   acceptedBy: readonly string[];
+  // The pass this browser holds was signed with it. Of its use anywhere else nothing is known.
+  usedHere: boolean;
 }
 
 export type Change = { add: Passkey } | { remove: Uint8Array } | { signOut: true } | { off: true };
@@ -85,7 +87,9 @@ export type Outcome =
   // A passkey of another lock answered, or one that is no longer in this lock.
   | 'other-passkey'
   | 'removed'
-  // The authenticator did not say which lock its passkey is of. The next press makes it.
+  // As declined, and each passkey of the lock is one that only the browser or computer it was made in has.
+  | 'elsewhere'
+  // The passkey did not show which lock it is of. The next press makes it.
   | 'again'
   // This browser can make or use no passkey.
   | 'unsupported'
@@ -180,7 +184,8 @@ export interface KeeperDeps extends AskDeps {
   store: LockStore;
   // Runs one operation, proven like any other.
   run: (machineId: string, doc: OperationDoc) => Promise<OperationOutcome>;
-  // A passkey opens nothing any more: the password manager may drop it.
+  // A passkey this browser removed is gone from the lock, by a machine's word: the password manager may
+  // hide it.
   gone?: (credentialId: Uint8Array) => void;
   // The machine has another secret than when it was last heard, so what this page kept of the old one opens
   // nothing there, and the machine cannot say so: it would only stay silent. Seen by the lock key in its

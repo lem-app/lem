@@ -20,6 +20,7 @@ const key = (n: number, over: Partial<PasskeyView> = {}): PasskeyView => ({
   syncable: true,
   state: 'in',
   acceptedBy: [],
+  usedHere: false,
   ...over,
 });
 const OPEN: Partial<LockView> = { state: 'open', checked: true, ...known({ m_a: at('locked') }) };
@@ -66,6 +67,21 @@ describe('the passkeys of the lock', () => {
     expect(rows()[0]?.textContent).toContain('Can sync · added ');
     expect(rows()[1]?.textContent).toContain('On one device · added ');
     expect(document.body.textContent).not.toMatch(/last used|used today/i);
+  });
+
+  it('says where a passkey is kept, and which one was used in this browser', async () => {
+    const kept = (id: string) => Uint8Array.from(Buffer.from(id.replaceAll('-', ''), 'hex'));
+    const ids = {
+      'adce0002-35bc-c60a-648b-0b25f1f05503': 'Chrome on a Mac',
+      'b5397666-4885-aa6b-cebf-e52262a439a2': 'Browser on a Mac',
+      '771b48fd-d3d4-4f74-9232-fc157ab0507a': 'Edge on a Mac',
+      'd3452668-01fd-4c12-926c-83a4204853aa': 'Microsoft Password Manager',
+    };
+    const passkeys = Object.keys(ids).map((id, i) => key(i, { aaguid: kept(id), usedHere: i === 1 }));
+    await draw({ passkeys });
+    const texts = rows().map((r) => r.textContent ?? '');
+    Object.values(ids).forEach((name, i) => expect(texts[i]).toContain(name));
+    expect(texts.map((t) => t.includes(' · used in this browser'))).toEqual([false, true, false, false]);
   });
 
   it('the only passkey left has no Remove, whatever else is on its way out', async () => {

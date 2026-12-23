@@ -45,7 +45,7 @@ import {
   type Res,
 } from '../lib/lem.ts';
 import { addMachines, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
-import { Device, holdTouch, type Credential } from '../lib/passkeys.ts';
+import { Device, holdTouch, keepSilent, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
 
@@ -458,7 +458,7 @@ test.describe('the screens', () => {
     expect(other.device.signed).toBe(0);
   });
 
-  test('turned off, and on again on another device: the passkey of the old lock leaves, and where it stayed it is not asked for', async ({
+  test('turned off, and on again on another device: a passkey of the old lock is never asked for, and one of the new lock opens it', async ({
     seat,
   }) => {
     test.setTimeout(420_000);
@@ -472,12 +472,7 @@ test.describe('the screens', () => {
       .getByRole('button', { name: 'Turn off Lock' })
       .click();
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
-    await expect
-      .poll(async () => (await mac.device.passkeys()).length, { message: 'passkeys of the lock that is off' })
-      .toBe(0);
     await mac.page.getByRole('dialog').getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
-    // As in a password manager that takes no such word.
-    await mac.device.add(old);
 
     const phone = await seat();
     await turnOn(phone);
@@ -494,21 +489,49 @@ test.describe('the screens', () => {
     await phone.device.syncTo(mac.device);
     await unlock(mac);
 
-    // A browser that knows no lock cannot tell which passkeys to ask for until one has answered.
+    // A browser that knows no lock asks for those of the lock its machines show it.
     const cold = await seat();
     await cold.device.add(old);
     await openFromMachine(cold.page, unnamed(t));
     await expect(unlockCard(cold.page)).toBeVisible({ timeout: 60_000 });
     await unlockFails(cold.page);
-    await expect(unlockCard(cold.page).getByRole('alert')).toHaveText('That passkey is for a different lock.');
-    await picture(cold.page, 'unlock-other-passkey');
-    await unlockFails(cold.page);
     await expect(unlockCard(cold.page).getByRole('alert')).toHaveText('No passkey was used.');
-    expect(cold.device.signed, 'touches of the old passkey').toBe(1);
-    expect(await cold.device.passkeys(), 'a passkey called unknown for having answered').toHaveLength(1);
+    expect(cold.device.signed, 'touches of the old passkey').toBe(0);
     await phone.device.syncTo(cold.device);
     await unlockButton(cold.page).click();
     await expect(unlockButton(cold.page)).toHaveCount(0, { timeout: 30_000 });
+    expect(cold.device.signed, 'touches of the new passkey').toBe(1);
+  });
+
+  test('a passkey that does not say which lock it is of: one press where it signed for the lock, two where it did not', async ({
+    seat,
+  }) => {
+    test.setTimeout(420_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    const [first] = await me.device.passkeys();
+    if (first === undefined) throw new Error('no passkey');
+    const cold = async (passkey: Credential) => {
+      const s = await seat();
+      await s.device.add([passkey]);
+      await openFromMachine(s.page, unnamed(t));
+      await expect(unlockCard(s.page)).toBeVisible({ timeout: 60_000 });
+      await keepSilent(s.page);
+      return s;
+    };
+    const one = await cold(first);
+    await unlockButton(one.page).click();
+    await expect(unlockButton(one.page)).toHaveCount(0, { timeout: 30_000 });
+    expect(one.device.signed).toBe(1);
+
+    const two = await cold(await addPasskey(me, first));
+    await unlockFails(two.page);
+    await expect(unlockCard(two.page).getByRole('alert')).toHaveText('Use your passkey once more.');
+    await picture(two.page, 'unlock-again');
+    await unlockButton(two.page).click();
+    await expect(unlockButton(two.page)).toHaveCount(0, { timeout: 30_000 });
+    expect(two.device.signed).toBe(2);
   });
 
   test('no longer offered: the machines still refuse a browser with no passkey, and one that has it unlocks and turns Lock off', async ({

@@ -42,9 +42,11 @@ describe('The heading', () => {
   });
 });
 
-it("puts the day in the passkey's name", () => {
+it("puts when it was made in the passkey's name", () => {
   const user = { id: 'u', issuer: 'i', name: 'Ada', email: 'a\u202eda@example.com' };
-  const [one, two] = [new Date(2026, 11, 21), new Date(2026, 11, 22)].map((d) => passkeyName(user, d));
-  expect(one).toMatch(/^ada@example\.com, .*2026/);
+  const [one, two] = [new Date(2026, 11, 21, 9, 5), new Date(2026, 11, 21, 9, 6)].map((d) =>
+    passkeyName(user, d),
+  );
+  expect(one).toMatch(/^ada@example\.com, .*2026.*9:05/);
   expect(one).not.toBe(two);
 });

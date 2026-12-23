@@ -68,6 +68,8 @@ export class FakeAuthenticator implements Passkeys {
   private keys: CryptoKeyPair | null = null;
   private lockId: ArrayBuffer | null = null;
   readonly credentialId = crypto.getRandomValues(new Uint8Array(16));
+  aaguid = new Uint8Array(16);
+  syncable = true;
   touches = 0;
   refuse = false;
   /** Of each touch: the credentials it was asked for, none for any. */
@@ -91,9 +93,9 @@ export class FakeAuthenticator implements Passkeys {
     this.keys = await crypto.subtle.generateKey(ecdsa, false, ['sign', 'verify']);
     this.lockId = buffer(new Uint8Array(o.user.id as ArrayBuffer));
     const spki = await crypto.subtle.exportKey('spki', this.keys.publicKey);
-    // User present, verified, may sync, and a credential.
-    const id = [new Uint8Array(16), Uint8Array.of(0, 16), this.credentialId];
-    const data = await this.data(o.rp.id ?? '', 0x4d, ...id);
+    // User present, verified, perhaps may sync, and a credential.
+    const id = [this.aaguid, Uint8Array.of(0, 16), this.credentialId];
+    const data = await this.data(o.rp.id ?? '', this.syncable ? 0x4d : 0x45, ...id);
     return {
       rawId: buffer(this.credentialId),
       response: {
