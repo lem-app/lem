@@ -4,6 +4,7 @@
 package agentsetup
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -44,7 +45,11 @@ func programs(home, pathEnv, name string, own ...string) []string {
 	return out
 }
 
-var versionRE = regexp.MustCompile(`^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$`)
+var (
+	versionRE = regexp.MustCompile(`^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$`)
+	// The number after "_" is of Homebrew's own changes.
+	cellarRE = regexp.MustCompile(`/Cellar/[^/]+/(\d{1,6}\.\d{1,6}\.\d{1,6})(?:_\d+)?/bin/[^/]+$`)
+)
 
 func isProgram(p string) bool {
 	fi, err := os.Stat(p)
@@ -53,8 +58,8 @@ func isProgram(p string) bool {
 
 // find looks, and runs nothing. With several, it is old only when every one is known to be older
 // than min, as which of them the user's shell runs cannot be told. packages are the names npm has
-// for the program.
-func find(programs []string, min string, packages ...string) program {
+// for the program, and inside tells the version from the program itself, nil where that cannot be.
+func find(programs []string, min string, inside func(path string) string, packages ...string) program {
 	f := program{}
 	unknown := false
 	for _, p := range programs {
@@ -62,7 +67,7 @@ func find(programs []string, min string, packages ...string) program {
 			continue
 		}
 		f.found = true
-		v := versionAt(p, packages)
+		v := versionAt(p, inside, packages)
 		switch {
 		case v == "":
 			unknown = true
@@ -78,8 +83,9 @@ func find(programs []string, min string, packages ...string) program {
 }
 
 // versionAt reads it from where the program is: a native installer names the file by its version,
-// and npm's package says it beside the program.
-func versionAt(program string, packages []string) string {
+// Homebrew a folder above it, and npm's package says it beside the program. The program's own bytes
+// come last, as all of them may have to be read.
+func versionAt(program string, inside func(path string) string, packages []string) string {
 	real, err := filepath.EvalSymlinks(program)
 	if err != nil {
 		return ""
@@ -87,7 +93,16 @@ func versionAt(program string, packages []string) string {
 	if versionRE.MatchString(filepath.Base(real)) {
 		return filepath.Base(real)
 	}
-	dir := filepath.Dir(real)
+	if m := cellarRE.FindStringSubmatch(real); m != nil {
+		return m[1]
+	}
+	if v := packageVersion(filepath.Dir(real), packages); v != "" || inside == nil {
+		return v
+	}
+	return inside(real)
+}
+
+func packageVersion(dir string, packages []string) string {
 	for range 3 {
 		b, err := readRegular(filepath.Join(dir, "package.json"), 1<<20)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -103,16 +118,57 @@ func versionAt(program string, packages []string) string {
 	return ""
 }
 
-// readRegular waits for nobody: whoever can write there could have left a pipe.
-func readRegular(path string, most int64) ([]byte, error) {
+var (
+	openCodeChannel = []byte(`="latest"`)
+	openCodeBuilt   = regexp.MustCompile(`="(\d{1,6}\.\d{1,6}\.\d{1,6})",[\w$]{1,8}$`)
+)
+
+// openCodeInside finds what OpenCode's build writes into the program: its version and then its
+// channel, two constants side by side whose names the build shortens.
+func openCodeInside(r io.Reader) string {
+	const before = 64
+	buf := make([]byte, 1<<20)
+	kept := 0
+	for {
+		n, err := io.ReadFull(r, buf[kept:])
+		have := buf[:kept+n]
+		for at := 0; ; {
+			i := bytes.Index(have[at:], openCodeChannel)
+			if i < 0 {
+				break
+			}
+			at += i
+			if m := openCodeBuilt.FindSubmatch(have[max(0, at-before):at]); m != nil {
+				return string(m[1])
+			}
+			at += len(openCodeChannel)
+		}
+		if err != nil {
+			return ""
+		}
+		kept = copy(buf, have[len(have)-before-len(openCodeChannel):])
+	}
+}
+
+// openRegular waits for nobody: whoever can write there could have left a pipe.
+func openRegular(path string, most int64) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() || fi.Size() > most {
+		_ = f.Close()
 		return nil, fail(CodeUnsafe, path+" is not a file to read", err)
 	}
+	return f, nil
+}
+
+func readRegular(path string, most int64) ([]byte, error) {
+	f, err := openRegular(path, most)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
 	return io.ReadAll(io.LimitReader(f, most))
 }
 
