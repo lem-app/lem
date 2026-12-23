@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary, TabMeResponse } from '@/api/types';
 import { writeHandover, type ConnectionLock, type Handover } from '@/lock/tab';
 import type { FrameHost } from '@/runtime/frame-host';
-import { pinOnly } from '@/test-handover';
+import { delegated, pinOnly } from '@/test-handover';
 import {
   FakeAuthenticator,
   FakeControlPlane,
@@ -368,6 +368,71 @@ describe('a dashboard that knows of no lock', () => {
     const { shell } = await landing(w, o, { n: o.n, word: 'none' });
     expect(shell.screen.s).toBe('live');
     await expect(lockOf(shell)?.check(named(WRONG))).rejects.toThrow();
+  });
+});
+
+describe('a tab opened in a browser the person does not trust', () => {
+  const HOUR = 60 * 60;
+  const browser = (cookie = '') => vi.stubGlobal('document', { ...document, cookie });
+  const shows = async (shell: TabShell) =>
+    (await lockOf(shell)?.answer({
+      cid: 'c',
+      permit: 'p',
+      resource: ME.resource,
+      action: 'app.open',
+      hostFingerprint: new Uint8Array(32),
+      browserFingerprint: new Uint8Array(32),
+    })) !== 'AA';
+  const letIn = async (w: World, life = 12 * HOUR) => {
+    const o = await start(w);
+    const s = await landing(w, o, { n: o.n, d: coded(delegated(good(o.k), life)) });
+    expect(await shows(s.shell)).toBe(true);
+  };
+  const later = async (w: World) => {
+    const { shell } = shellOf(w, { kind: 'front' });
+    await shell.run();
+    expect(shell.screen.s).toBe('live');
+    return shell;
+  };
+  const again = async (w: World, lock?: 'none') => {
+    const o = await start(w, lock === undefined ? null : { r: null });
+    const { shell } = await landing(w, o, lock && { n: o.n, word: lock });
+    expect(shell.screen.s).toBe('live');
+    return shell;
+  };
+
+  it('stays let in until the browser closes, and no longer', async () => {
+    const w = await world();
+    browser();
+    await letIn(w);
+    expect(await shows(await later(w))).toBe(true);
+    browser();
+    const shell = await later(w);
+    expect(await shows(shell)).toBe(false);
+    await expect(lockOf(shell)?.check(named(WRONG))).rejects.toThrow();
+  });
+
+  it.each([undefined, 'none'] as const)(
+    'is not let in by what an earlier sign-in gave it: %s',
+    async (word) => {
+      const w = await world();
+      browser();
+      await letIn(w);
+      expect(await shows(await again(w, word))).toBe(true);
+      w.cp.end('signed_out');
+      w.cp.row = null;
+      expect(await shows(await again(w, word))).toBe(false);
+    },
+  );
+
+  it('is as ever in a browser they trust', async () => {
+    const w = await world();
+    browser();
+    await letIn(w, 30 * 24 * HOUR);
+    expect(document.cookie).toBe('');
+    expect(await shows(await later(w))).toBe(true);
+    w.cp.row = null;
+    expect(await shows(await again(w))).toBe(true);
   });
 });
 

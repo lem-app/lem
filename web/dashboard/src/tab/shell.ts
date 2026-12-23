@@ -13,7 +13,7 @@ import { marksOthers, typistFact, type TypistFact } from '@/lib/agent-others';
 import { PresenceStore } from '@/lib/presence-store';
 import { guestMachine, plain } from '@/lib/sharing';
 import { STOP_TEXT } from '@/lock/stop';
-import { tabLock } from '@/lock/tab';
+import { isShort, tabLock } from '@/lock/tab';
 import { ResourceConnection } from '@/runtime/connection';
 import { FrameHost } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
@@ -27,6 +27,7 @@ import { TabLimited, type TabApiLike } from './api';
 import { clearApp, clearOwed, clearPaid, endClears } from './clear';
 import type { TabConfig } from './config';
 import { land, startOpen } from './open';
+import { thisRun } from './run';
 import { TabSession, type End, type Locks } from './session';
 import type { Held, TabStore } from './store';
 
@@ -391,6 +392,10 @@ export class TabShell {
     let held: Held | null;
     try {
       held = await this.d.store.held();
+      if (held !== null && isShort(held.handover) && (held.run === undefined || held.run !== thisRun())) {
+        await this.d.store.letGo();
+        held = await this.d.store.held();
+      }
     } catch {
       // It may hold a key that the machine named here does not have.
       return this.set({ s: 'failed', text: FAILED_TEXT.storage });
