@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { ChatCircleIcon, MagnifyingGlassIcon, PlusIcon, TerminalWindowIcon } from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
 import { Eyebrow } from '@/components/brand';
 import { Empty, Section } from '@/components/pages/Section';
+import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/card';
+import { MenuButton } from '@/components/ui/menu';
 import { STATE_ICON, STATE_WORD } from '@/components/workspace/TabSignals';
 import { useInventory } from '@/lib/inventory';
 import { useOpenSession } from '@/lib/open-session';
@@ -114,6 +117,7 @@ function Notes({ notes }: { notes: readonly string[] }) {
 }
 
 export function HomeSessions() {
+  const dialogs = useDialogs();
   const view = useSessions();
   const inventory = useInventory();
   const now = useNow();
@@ -126,7 +130,17 @@ export function HomeSessions() {
   const notes = sessionNotes(view.machines);
   const listed = view.machines.some(({ is }) => is.state === 'listed');
   return (
-    <Section title="Sessions">
+    <Section
+      title="Sessions"
+      action={
+        view.machines.length > 0 && (
+          <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'session' })}>
+            <PlusIcon aria-hidden="true" />
+            New session
+          </Button>
+        )
+      }
+    >
       {rows.length > 0 ? (
         <>
           <ul
@@ -195,34 +209,71 @@ function SidebarRow({ s, current }: { s: AgentSession; current: boolean }) {
   );
 }
 
+function SidebarPlus() {
+  const dialogs = useDialogs();
+  return (
+    <MenuButton
+      size="icon-sm"
+      variant="ghost"
+      className="size-7"
+      aria-label="New"
+      title="New"
+      menuLabel="New"
+      items={[
+        {
+          label: 'New session',
+          icon: <ChatCircleIcon aria-hidden="true" />,
+          onSelect: () => dialogs.open({ kind: 'session' }),
+        },
+        {
+          label: 'New terminal',
+          icon: <TerminalWindowIcon aria-hidden="true" />,
+          onSelect: () => dialogs.open({ kind: 'terminal' }),
+        },
+        {
+          label: 'Open something else…',
+          icon: <MagnifyingGlassIcon aria-hidden="true" />,
+          onSelect: () => dialogs.open({ kind: 'search' }),
+        },
+      ]}
+    >
+      <PlusIcon aria-hidden="true" />
+    </MenuButton>
+  );
+}
+
 export function SidebarSessions() {
   const { workspace } = useLem();
   const view = useSessions();
   const onView = useRoute().name === 'workspace';
   const { tabs, tiles } = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
   const { rows, hold } = useHeldRows(view?.sessions ?? NO_ROWS);
-  // With nothing to list it takes no room: Home says why.
-  if (rows.length === 0) return null;
+  if (view === null || view.machines.length === 0) return null;
   const selected = onView ? tabs.find((t) => t.id === tiles?.selected) : undefined;
   const shown = firstRows(rows, SIDEBAR_ROWS);
   return (
     <>
-      <Eyebrow className="px-2.5 pt-5 pb-1.5">Sessions</Eyebrow>
-      <ul aria-label="Sessions" className="flex flex-col gap-0.5" {...hold}>
-        {shown.map((s) => (
-          <li key={s.key}>
-            <SidebarRow
-              s={s}
-              current={
-                selected !== undefined &&
-                selected.guest === undefined &&
-                selected.machineId === s.machine.machine_id &&
-                selected.ref.id === s.terminal.ref.id
-              }
-            />
-          </li>
-        ))}
-      </ul>
+      <div className="flex items-center justify-between pt-3.5">
+        <Eyebrow className="px-2.5">Sessions</Eyebrow>
+        <SidebarPlus />
+      </div>
+      {shown.length > 0 && (
+        <ul aria-label="Sessions" className="flex flex-col gap-0.5" {...hold}>
+          {shown.map((s) => (
+            <li key={s.key}>
+              <SidebarRow
+                s={s}
+                current={
+                  selected !== undefined &&
+                  selected.guest === undefined &&
+                  selected.machineId === s.machine.machine_id &&
+                  selected.ref.id === s.terminal.ref.id
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      )}
       {shown.length < rows.length && (
         <Button size="sm" variant="ghost" className="self-start px-2.5" onClick={() => navigate('/')}>
           All {rows.length} sessions

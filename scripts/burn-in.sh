@@ -16,6 +16,8 @@
 # against, it repeats only the specs whose code changed.
 
 set -euo pipefail
+# In UTF-8 no pattern's `.` takes a byte that is not of it.
+export LC_ALL=C
 shopt -s inherit_errexit
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -128,12 +130,12 @@ if [ "${1:-}" = --plan ]; then
     files="$(cat "$2")"
   elif [ $# -ge 2 ]; then
     base="$1" head="$2"
-    files="$(git diff --name-only --no-renames "$1" "$2")"
+    files="$(git diff -z --name-only --no-renames "$1" "$2" | tr '\n\0' '?\n')"
   else
     base="$(git merge-base origin/main HEAD)"
     files="$(
-      git diff --name-only --no-renames "$base"
-      git ls-files --others --exclude-standard
+      git diff -z --name-only --no-renames "$base" | tr '\n\0' '?\n'
+      git ls-files -z --others --exclude-standard | tr '\n\0' '?\n'
     )"
   fi
   changed=()

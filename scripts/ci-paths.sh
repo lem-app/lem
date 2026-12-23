@@ -27,6 +27,8 @@
 
 set -euo pipefail
 shopt -s inherit_errexit
+# In UTF-8 no pattern's `.` takes a byte that is not of it.
+export LC_ALL=C
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
@@ -75,6 +77,10 @@ burn_in_from() { # the paths, one a line
   done <<<"$1"
 }
 
+# One a line, and as they are, where git would put some names in quotes: no
+# pattern knows those. A line break in a name would make two of it.
+changed() { git diff -z --name-only --no-renames "$@" | tr '\n\0' '?\n'; } # <base> [<head>]
+
 classify=0
 if [ "${1:-}" = --classify ]; then
   [ $# = 2 ] || { echo "usage: scripts/ci-paths.sh --classify <file>" >&2; exit 2; }
@@ -85,7 +91,7 @@ elif [ "${CI_FULL:-}" = 1 ]; then
   case "${1:-}" in
     --files) files="$(cat "$2")" ;;
     "") files="" ;;
-    *) files="$(git diff --name-only --no-renames "$1" "$2")" ;;
+    *) files="$(changed "$1" "$2")" ;;
   esac
   burn_in_from "$files"
   everything
@@ -97,12 +103,12 @@ if [ "$classify" = 1 ]; then
 elif [ "${1:-}" = --files ]; then
   files="$(cat "$2")"
 elif [ $# -ge 2 ]; then
-  files="$(git diff --name-only --no-renames "$1" "$2")"
+  files="$(changed "$1" "$2")"
 else
   base="$(git merge-base origin/main HEAD)"
   files="$(
-    git diff --name-only --no-renames "$base"
-    git ls-files --others --exclude-standard
+    changed "$base"
+    git ls-files -z --others --exclude-standard | tr '\n\0' '?\n'
   )"
 fi
 [ "$classify" = 1 ] || burn_in_from "$files"
@@ -128,10 +134,10 @@ RUNTIME='^(go\.(mod|sum)$|internal/|web/dashboard/|web/tests-runtime/)'
 E2E='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|e2e/|deploy/coturn/|deploy/pins\.env$)'
 BUNDLE='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|deploy/|e2e/(images|probe|userd|testapp|termload|config)/|scripts/release/|install\.sh$|LICENSE$)'
 INSTALLER='^(go\.(mod|sum)$|cmd/|internal/|install\.sh$|lem-release\.pub$|LICENSE$|docker/(installer|release)|e2e/installer/|scripts/((release-build|release-publish|installer-plant)\.sh$|release/))'
-MACOS='_darwin(_test)?\.go$|^(cmd/lem/|internal/engine/resources/|internal/engine/streamtype/|internal/install/|internal/release/|go\.(mod|sum)$)'
+MACOS='_darwin(_test)?\.go$|^(cmd/lem/|internal/agentsetup/|internal/engine/resources/|internal/engine/streamtype/|internal/install/|internal/release/|go\.(mod|sum)$)'
 MACOS_INSTALLER='^(install\.sh$|cmd/lem/|internal/install/|internal/release/|internal/units/|scripts/release/|e2e/macos/|e2e/installer/fixture/|docker/macos-test-release\.Dockerfile|go\.(mod|sum)$|LICENSE$)'
 
-ENGINE='^(go\.(mod|sum)$|cmd/lem/|internal/engine/|internal/units/|internal/protocol/|protocol/|install\.sh$|internal/install/|internal/release/)'
+ENGINE='^(go\.(mod|sum)$|cmd/lem/|internal/agent(plugin|setup)/|internal/engine/|internal/units/|internal/protocol/|protocol/|install\.sh$|internal/install/|internal/release/)'
 BROWSER='^(internal/control/web/|internal/cp/serve/|web/dashboard/(package\.json|pnpm-lock\.yaml|[^/]+\.html|vite[^/]*\.config\.ts)$|web/dashboard/src/(main|App)\.tsx$|web/dashboard/src/(runtime|tab|session|lock|components/(own-tab|workspace|shell|dialogs|lock))/|web/dashboard/src/components/pages/HomePage\.tsx$|web/dashboard/src/lib/(viewport|own-tab|root-lock|open-resource)\.ts$|web/dashboard/src/(index|theme)\.css$)'
 CP='^(internal/cp/|cmd/lem-control/|internal/control/web/|web/dashboard/src/(components/sharing|admin|tab)/|web/dashboard/admin\.html$|web/dashboard/vite\.admin\.config\.ts$)'
 CP_GO='^(internal/cp/|cmd/lem-control/)'

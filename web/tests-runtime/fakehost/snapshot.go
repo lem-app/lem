@@ -63,11 +63,15 @@ type snapshotOf struct {
 	title  string
 	status string
 	extra  string
+	paste  bool
 }
 
 // What a holder would send: the title and the program's state first, then the rows oldest first.
 func (o snapshotOf) text() string {
 	var b strings.Builder
+	if o.paste {
+		b.WriteString("\x1b[?2004h")
+	}
 	if o.title != "" {
 		b.WriteString("\x1b]2;" + o.title + "\x07")
 	}
@@ -136,7 +140,7 @@ func snapshotAPI(w http.ResponseWriter, r *http.Request) {
 	case "off":
 		snapshotOn.Store(false)
 	case "fresh":
-		o := snapshotOf{name: "fresh", lines: 40, title: q.Get("title"), status: q.Get("status")}
+		o := snapshotOf{name: "fresh", lines: 40, title: q.Get("title"), status: q.Get("status"), paste: q.Get("paste") == "1"}
 		if n, err := strconv.Atoi(q.Get("lines")); err == nil {
 			o.lines = min(max(n, 0), 100000)
 		}

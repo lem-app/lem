@@ -16,15 +16,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useInventory } from '@/lib/inventory';
-import { nameTaken, nameTooLong, namesOn, nextName } from '@/lib/names';
+import { TERMINAL_NAME, nameTaken, nameTooLong, namesOn, nextName } from '@/lib/names';
 import { openInWorkspace } from '@/lib/open-resource';
 import { AllowanceNote } from './AllowanceNote';
 import type { DialogProps } from './controller';
 import { useCreateResource } from './create';
 import { RunOnField, RunOnUnavailable, useRunOn } from './run-on';
 import { useLive } from './use-live';
-
-const DEFAULT_NAME = 'shell';
 
 export function TerminalDialog({ request, close }: DialogProps<'terminal'>) {
   const { workspace } = useLem();
@@ -37,7 +35,7 @@ export function TerminalDialog({ request, close }: DialogProps<'terminal'>) {
   const live = useLive();
   const machine = runOn.machine;
   const taken = machine === undefined ? [] : namesOn(inv, machine.machine_id, 'terminal');
-  const label = typed ?? nextName(DEFAULT_NAME, taken);
+  const label = typed ?? nextName(TERMINAL_NAME, taken);
   // Not while it is made: the list read with the new terminal has its name.
   const clash = busy ? null : (nameTooLong(label) ?? nameTaken('terminal', label, taken));
 
