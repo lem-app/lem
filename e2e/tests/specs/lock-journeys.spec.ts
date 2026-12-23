@@ -517,13 +517,12 @@ test.describe('the screens', () => {
       await s.device.add([passkey]);
       await openFromMachine(s.page, unnamed(t));
       await expect(unlockCard(s.page)).toBeVisible({ timeout: 60_000 });
-      await keepSilent(s.page);
-      return s;
+      return { page: s.page, named: await keepSilent(s.page) };
     };
     const one = await cold(first);
     await unlockButton(one.page).click();
     await expect(unlockButton(one.page)).toHaveCount(0, { timeout: 30_000 });
-    expect(one.device.signed).toBe(1);
+    expect(await one.named()).toEqual([1]);
 
     const two = await cold(await addPasskey(me, first));
     await unlockFails(two.page);
@@ -531,7 +530,7 @@ test.describe('the screens', () => {
     await picture(two.page, 'unlock-again');
     await unlockButton(two.page).click();
     await expect(unlockButton(two.page)).toHaveCount(0, { timeout: 30_000 });
-    expect(two.device.signed).toBe(2);
+    expect(await two.named()).toEqual([2, 0]);
   });
 
   test('no longer offered: the machines still refuse a browser with no passkey, and one that has it unlocks and turns Lock off', async ({
