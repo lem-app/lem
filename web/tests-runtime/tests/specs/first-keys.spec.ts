@@ -8,7 +8,7 @@
 import type { Page } from '@playwright/test';
 import { agent, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, closePane, hostLog, open, paneHead, paneItem, resourceFrame, signIn, type Res } from '../lib/rt.ts';
+import { RES, closePane, hostLog, hostPrint, open, paneHead, paneItem, resourceFrame, signIn, type Res } from '../lib/rt.ts';
 
 test.use({ trace: 'off' });
 
@@ -84,4 +84,59 @@ test('once a terminal has had the focus, a key typed at nothing in it is dropped
   await page.keyboard.type('b');
   await page.waitForTimeout(300); // wait-ok: no event marks a key that was never sent
   expect(await typedSince(t0, RES.termB)).toBe('a');
+});
+
+for (const [when, wait] of [['at once', 0], ['after a while', RETRIES_OVER_MS]] as const)
+  for (const [platform, copy] of [['Linux x86_64', 'Control+c'], ['MacIntel', 'Meta+c']] as const)
+    test(`${copy} over the history of a terminal opened and scrolled ${when} copies what was dragged over, and the shell gets nothing`, async ({ page }) => {
+      await page.addInitScript((platform) => {
+        Object.defineProperty(Navigator.prototype, 'platform', { get: () => platform });
+        if (window === top) {
+          const w = window as unknown as { __copied: string[] };
+          w.__copied = [];
+          addEventListener('message', (e: MessageEvent<{ copied?: string } | null>) => {
+            if (typeof e.data?.copied === 'string') w.__copied.push(e.data.copied);
+          });
+          return;
+        }
+        const set = DataTransfer.prototype.setData;
+        DataTransfer.prototype.setData = function (this: DataTransfer, type: string, copied: string) {
+          top?.postMessage({ copied }, '*');
+          set.call(this, type, copied);
+        };
+      }, platform);
+      await signIn(page);
+      const t0 = Date.now();
+      await open(page, RES.termA);
+      await hostPrint(RES.termA, '\x1b[?1049halt screen\r\n$ ');
+      await page.waitForTimeout(wait); // wait-ok: no event marks the last retry
+      const box = (await page.locator('iframe[title^="Terminal:"]').boundingBox())!;
+      const asked = async () => (await hostLog('history')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).length;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await expect.poll(async () => {
+        await page.mouse.wheel(0, -120);
+        return asked();
+      }).toBeGreaterThan(0);
+      await page.waitForTimeout(500); // wait-ok: looking into the frame would be an act in it
+      await page.mouse.move(box.x + 6, box.y + 14);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 200, box.y + 74, { steps: 6 });
+      await page.mouse.up();
+      await page.keyboard.press(copy);
+      await expect.poll(() => page.evaluate(() => (window as unknown as { __copied: string[] }).__copied.join())).toContain('history-');
+      expect(await typedSince(t0, RES.termA)).toBe('');
+      await page.keyboard.press('z');
+      await expect.poll(() => typedSince(t0, RES.termA)).toBe('z');
+    });
+
+test('what is typed into the Files panel of a terminal just opened does not reach its shell', async ({ page }) => {
+  await signIn(page);
+  const t0 = Date.now();
+  await open(page, RES.termA);
+  await page.waitForTimeout(RETRIES_OVER_MS); // wait-ok: no event marks the last retry
+  await paneItem(page, RES.termA, 'Files');
+  await page.keyboard.type('Make', { delay: 40 });
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-files input')).toHaveValue('Make');
+  expect(await typedSince(t0, RES.termA)).toBe('');
 });
