@@ -17,7 +17,7 @@ mkdir "$CO/bin"
 # sleep that is short and counted: a run that waits is known by its tries.
 cat >"$CO/bin/docker" <<'EOS'
 #!/bin/bash
-echo "$*" >>"$CD/log"
+[ "$1" = info ] || echo "$*" >>"$CD/log"
 EOS
 printf '#!/bin/sh\n' >"$CO/bin/ip"
 cat >"$CO/bin/sleep" <<'EOS'
@@ -420,7 +420,7 @@ check "cores guard: every topology asking at once fails" not co_unlined
 co_plant "each of a hundred counting as if it were alone" cores.sh 's/ \* \${#waiting\[@\]} + 1/ + 1/' co_turns
 co_plant "nobody waiting taken for a failure" cores.sh 's/^  mapfile -t waiting < <(\(.*\))$/  waiting="$(\1 | wc -l)"/' co_strict
 co_plant "those that hold given a turn too" cores.sh "s/ -ls '^waiting|' / -ls '' /" co_only
-co_plant "a count that fails unnoticed" cores.sh 's/LEM_CORES_GOT="\$least"; return 0/return 0/' co_uncounted
+co_plant "a count that fails unnoticed" cores.sh 's/LEM_CORES_GOT="\$least"; lem_cores_cap; return 0/return 0/' co_uncounted
 co_plant "going on without the lock" cores.sh 's/^  flock --timeout 10 8 ||.*/  flock --timeout 10 8 || true/' co_unlocked
 co_plant "waiting for good" cores.sh 's/^    if \[ "\$waited" -ge "\$LEM_HOST_WAIT" \].*//' co_never
 co_plant "a CI runner counting too" build.sh 's/ && \[ "\${GITHUB_ACTIONS:-}" != true \] || return 1/ || return 1/' co_ci

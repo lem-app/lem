@@ -86,7 +86,7 @@ services:
     profiles: ["run"]
     init: true
     shm_size: 1gb
-    cpus: ${RT_CPUS:-0}
+    cpus: ${RT_CPUS:-${LEM_CORES_CAP:-0}}
     environment:
       CI: ${CI:-}
       LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-}

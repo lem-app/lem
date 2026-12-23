@@ -95,6 +95,7 @@ else
     refused_why "$f" >/dev/null || filters+=("specs/${f//./\\.}\$")
   done
   all_engines="${RT_ALL_ENGINES:-}"
+  lem_all_engines_ok rt-box "${grep_args[@]}" || exit 2
 fi
 
 say() { printf '==> %s\n' "$*"; }
@@ -177,7 +178,7 @@ for i in $(seq 1 "$shards"); do
   boxes+=("$b")
   shard=()
   [ "$shards" -gt 1 ] && shard=(--fully-parallel "--shard=$i/$shards")
-  docker run --detach --name "$b" "${LABELS[@]}" --network "$NAME" --init --shm-size 1g \
+  docker run --detach --name "$b" "${LABELS[@]}" --network "$NAME" --init --shm-size 1g --cpus "$LEM_CORES_CAP" \
     --security-opt no-new-privileges "${envs[@]}" "$IMAGE_ID" \
     sh /usr/local/bin/box-entry.sh "${pw[@]}" "${shard[@]}" >/dev/null
   docker logs --follow "$b" >"$OUT/box-$i.log" 2>&1 &

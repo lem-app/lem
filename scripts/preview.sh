@@ -59,6 +59,6 @@ lem_cores_take preview
 docker network create --internal --label "$LEM_LABEL=runtime" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$NETWORK" >/dev/null
 docker run --name "$CONTAINER" --label "$LEM_LABEL=runtime" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
-  --network "$NETWORK" --init --shm-size 1g --security-opt no-new-privileges \
+  --network "$NETWORK" --init --shm-size 1g --cpus "$LEM_CORES_CAP" --security-opt no-new-privileges \
   -e RT_PREVIEW_WIDTHS="${RT_PREVIEW_WIDTHS:-}" -e RT_TERM_RENDERER="${RT_TERM_RENDERER:-}" \
   "$IMAGE_ID" sh /usr/local/bin/preview-entry.sh "$@"

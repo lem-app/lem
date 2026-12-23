@@ -101,9 +101,11 @@ echo "128 269232209920 true" >"$FAKE/ncpu"
 gb_modes_bounded() {
   gb LEM_GO_TEST_RACE=cp && gb_run_has '--cpus 16 --env GOMAXPROCS=16 --memory 32g' &&
     gb -- -run '^$' -fuzz '^FuzzStream$' ./internal/engine/resources/screen/ &&
-    gb_run_has '--cpus 16 --env GOMAXPROCS=16 --memory 32g'
+    gb_run_has '--cpus 4 --env GOMAXPROCS=4 --memory 32g'
 }
-check "go-test bounds: the race and inner-loop runs (a fuzz run is one) are bounded too" gb_modes_bounded
+check "go-test bounds: the race runs are bounded too, and an inner-loop run (a fuzz run is one) to 4 CPUs" gb_modes_bounded
+gb_more() { gb LEM_GO_TEST_CPUS=16 -- -run Foo ./internal/cp/ && gb_run_has '--cpus 16 --env GOMAXPROCS=16 '; }
+check "go-test bounds: ... or to what LEM_GO_TEST_CPUS says" gb_more
 gb_refused() { # the assignment
   local rc=0
   gb "$1" || rc=$?
