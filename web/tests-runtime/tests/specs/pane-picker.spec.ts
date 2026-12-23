@@ -3,7 +3,7 @@
 
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { entry, frames, showWorkspace, untilShown } from '../lib/panes.ts';
+import { entry, frames, layoutSettled, showWorkspace, untilShown } from '../lib/panes.ts';
 import { D, RES, closePane, hostLog, open, paneHead, phoneMore, phoneShow, signIn, since, splitOpen, splitPane, tab, workspace, type Res } from '../lib/rt.ts';
 
 interface Cell {
@@ -17,10 +17,11 @@ interface Stored {
   cells: Cell[];
 }
 
+const NONE: Stored = { workspaces: [], panes: [], cells: [] };
+
 async function stored(page: Page): Promise<Stored> {
   const all = (await (await page.request.get(`${D}/__rt/workspaces`)).json()) as Record<string, { state: Stored }>;
-  if (all.u1 === undefined) throw new Error('nothing stored');
-  return all.u1.state;
+  return all.u1?.state ?? NONE;
 }
 
 const cellsOf = (s: Stored, w: number) => s.cells.filter((c) => c.workspace === w);
@@ -34,6 +35,9 @@ async function places(page: Page, r: Res): Promise<number[]> {
     .sort((a, b) => (a.away ?? 0) - (b.away ?? 0))
     .map((c) => c.workspace);
 }
+
+/** The size the terminal was last given. */
+const shellCols = async (): Promise<number> => Number((await hostLog('resize')).filter((l) => l.terminal === RES.termA.id).at(-1)?.cols);
 
 const empty = (page: Page) => workspace(page).getByTestId('empty-pane');
 const list = (page: Page) => empty(page).getByRole('list', { name: 'Terminals and apps' });
@@ -55,8 +59,13 @@ async function two(page: Page): Promise<Stored> {
   return stored(page);
 }
 
+async function pressRow(page: Page, name: string): Promise<void> {
+  await layoutSettled(page);
+  await row(page, name).getByRole('button').first().click();
+}
+
 async function takeShell(page: Page): Promise<void> {
-  await row(page, SHELL).getByRole('button').first().click();
+  await pressRow(page, SHELL);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
   await expect.poll(() => places(page, RES.termA)).toEqual([1, 0]);
 }
@@ -69,7 +78,7 @@ test('the list leaves out what has a pane here, and says when nothing is left', 
   await expect(list(page).getByRole('listitem')).toHaveText(['app onealpha', 'app twoalpha', 'shellbeta', 'app threebeta', 'New terminal']);
   for (const [r, name] of [[RES.a1, 'app onealpha'], [RES.a2, 'app twoalpha'], [RES.termB, 'shellbeta'], [RES.a3, 'app threebeta']] as const) {
     if ((await empty(page).count()) === 0) await splitPane(page, RES.termA, 'Split down');
-    await row(page, name).getByRole('button').click();
+    await pressRow(page, name);
     await expect(paneHead(page, r)).toBeVisible();
   }
   await splitPane(page, RES.termA, 'Split down');
@@ -78,6 +87,7 @@ test('the list leaves out what has a pane here, and says when nothing is left', 
 
 test('the row opens it here on the connection it had; the workspace it was in keeps every cell; Use here brings it back', async ({ page }) => {
   const before = await two(page);
+  const narrow = await shellCols();
   const t0 = Date.now();
   await takeShell(page);
 
@@ -88,14 +98,14 @@ test('the row opens it here on the connection it had; the workspace it was in ke
   expect(after.workspaces).toEqual(before.workspaces);
   await expect(card(page)).toHaveCount(0);
 
-  await page.waitForTimeout(500);
-  const resizes = async () => (await hostLog('resize')).length;
-  const sized = await resizes();
+  await expect.poll(shellCols).toBeGreaterThan(narrow * 1.5);
+  const wide = await shellCols();
   await showWorkspace(page, 0);
   await expect(card(page)).toHaveText('In shellUse here');
   await expect(workspace(page).getByTestId(`slot-${RES.termA.id}`)).toBeHidden();
+  // wait-ok: longer than a pane takes to size its terminal, to see that it does not
   await page.waitForTimeout(1000);
-  expect(await resizes(), 'the pane away gave the terminal a size').toBe(sized);
+  expect(await shellCols(), 'the pane away gave the terminal a size').toBe(wide);
   expect(await frames(page)).toBe(2);
 
   await card(page).getByRole('button', { name: 'Go to shell' }).click();
@@ -126,6 +136,7 @@ test('the icon goes to it where it is, by a press and by the keyboard, and chang
   await go.focus();
   await page.keyboard.press('Enter');
   await expect(paneHead(page, RES.termA)).toHaveAttribute('data-on', 'true');
+  // wait-ok: longer than a change of layout takes to be saved, to see that none was
   await page.waitForTimeout(1500);
   expect(await stored(page)).toEqual(before);
 });

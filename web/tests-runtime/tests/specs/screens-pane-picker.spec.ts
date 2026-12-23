@@ -5,7 +5,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { entry, showWorkspace } from '../lib/panes.ts';
+import { entry, layoutSettled, showWorkspace } from '../lib/panes.ts';
 import { RES, open, paneHead, signIn, splitOpen, splitPane, workspace } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -16,11 +16,16 @@ const DESK = { width: 1280, height: 800 };
 const WIDTHS = [1280, 768, 390, 320];
 
 const empty = (page: Page) => workspace(page).getByTestId('empty-pane');
-const rowOf = (page: Page, label: string) => empty(page).getByRole('listitem').filter({ hasText: label }).getByRole('button').first();
+
+async function pressRow(page: Page, label: string) {
+  await layoutSettled(page);
+  await empty(page).getByRole('listitem').filter({ hasText: label }).getByRole('button').first().click();
+}
 
 async function shots(page: Page, name: string) {
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: width < 768 ? 720 : 800 });
+    // wait-ok: a picture of the layout once its transitions have run
     await page.waitForTimeout(400);
     await page.screenshot({ path: `${OUT}/picker-${name}-${width}.png` });
   }
@@ -36,7 +41,7 @@ test('the list in an empty pane, and a pane live in another workspace', async ({
   await expect(empty(page).getByRole('button', { name: 'Go to shell +1' })).toHaveCount(2);
   await shots(page, 'list');
 
-  await rowOf(page, 'app one').click();
+  await pressRow(page, 'app one');
   await expect(paneHead(page, RES.a1)).toBeVisible();
   await showWorkspace(page, 0);
   await expect(workspace(page).getByTestId('pane-elsewhere')).toBeVisible();
@@ -54,7 +59,7 @@ test('the list in an empty pane, and a pane live in another workspace', async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   for (const label of ['app two', 'app three', 'shell', 'shell']) {
     await splitPane(page, RES.a1, label === 'app two' ? 'Split right' : 'Split down');
-    await rowOf(page, label).click();
+    await pressRow(page, label);
     await expect(empty(page)).toHaveCount(0);
   }
   await splitPane(page, RES.a1, 'Split down');

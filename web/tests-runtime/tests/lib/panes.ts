@@ -5,7 +5,7 @@
 // device would have left it.
 
 import { expect, type Page } from '@playwright/test';
-import { D, RES, U1, cpState, since, type Res } from './rt.ts';
+import { D, RES, U1, cpState, since, workspace, type Res } from './rt.ts';
 
 export const MACHINE = RES.termA.machine;
 
@@ -89,10 +89,12 @@ export async function untilShown(page: Page, done: () => Promise<boolean>): Prom
     .poll(
       async () => {
         await shownAgain(page);
-        await page.waitForTimeout(300);
         return done();
       },
       { timeout: 20_000, intervals: [2100] },
     )
     .toBe(true);
 }
+
+/** An empty pane's list takes no press within the layout's settle. */
+export const layoutSettled = (page: Page) => expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
