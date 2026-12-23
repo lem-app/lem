@@ -8,6 +8,19 @@ Every release is signed with the release key (see the [README](./README.md#relea
 machine with `lem update`, or by running the installer again. Self-hosters: read
 [upgrading](./docs/operations/upgrade.md) before moving the control plane.
 
+## [0.3.0] - Unreleased
+
+### Added
+
+- **Lock**: ask for your passkey before a browser may open your machines. Turn it on in Settings. Each
+  browser asks once every 30 days, and people you share with need no passkey. Off by default. Needs Lem
+  Engine 0.3.0 on the machine. [How it works, its limits, and the way back if you lose your
+  passkeys](./docs/lock.md).
+- `lem lock status` shows whether Lock is on for a machine and which passkeys open it. `lem lock off`
+  turns it off there.
+- Self-hosters: `LEM_LOCK=on` offers Lock, and is off by default. Read
+  [what it asks of the dashboard's host name](./docs/operations/self-host.md#lock) first.
+
 ## [0.2.3] - 2026-12-20
 
 **Linux: needs kernel 4.13 or later.** Check `uname -r` before updating from 0.2.2, whose own updater

@@ -30,6 +30,17 @@ Start from [`deploy/lem.env.example`](../../deploy/lem.env.example) and change t
 `SELF-HOST`. After switching `LEM_ACME_SERVER` from staging to production, run `sudo
 /opt/lem/deploy/bin/lem-renew --fresh` once, as [`lightsail.md`](lightsail.md) step 8 does.
 
+## Lock
+
+`LEM_LOCK=on` offers [Lock](../lock.md) in the dashboard. It is off by default. Before you turn it on:
+
+- **The passkeys belong to the dashboard's host name for good.** Under another name no passkey opens a
+  machine, and Lock has to be turned off at each machine with `lem lock off`.
+- **Serve nothing else on that host or on any name beneath it**, now or later. A page there could ask
+  for a touch of the same passkeys. Where the frames' suffix is that host or beneath it, Lock stays
+  off, and `lem-control` logs so at start.
+- **Turning it off later** only stops offering Lock. Machines that are locked stay locked.
+
 ## Relay and STUN: what each is for, and what happens without them
 
 A browser on the same network as a machine reaches the engine's own address directly. If that

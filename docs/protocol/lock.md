@@ -7,7 +7,7 @@ checks both against the passkeys in its own file, and the control plane's word a
 `internal/protocol/lock` is the machine's side and `web/dashboard/src/lock` the browser's, and
 `protocol/lock-corpus-v1.json` holds both to these rules. `protocol/lock-messages-v1.json` does so for
 the reports and the parts of a chain that go between the two. `internal/engine/gate` decides with it who
-comes in to a machine. No page uses it yet.
+comes in to a machine. [Lock](../lock.md) is the page for whoever uses it.
 
 ## Encodings
 
