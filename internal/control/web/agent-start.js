@@ -6,7 +6,7 @@
 // and fixed: the folder is where the shell was started, and the message goes over the session's own
 // stream, so nothing anyone wrote is ever read by a shell.
 
-import { plain } from './agent-box.js';
+import { plain } from './paths.js';
 
 const LINES = Object.freeze({ start: 'claude\r', resume: 'claude --resume\r' });
 export const START = Object.freeze({ plugin: 5_000, prompt: 10_000 });

@@ -221,6 +221,10 @@ func entries(dashboardDir string, runtime map[string][32]byte) ([]entry, error) 
 	if err != nil {
 		return nil, fmt.Errorf("serve: manifest: %w", err)
 	}
+	joined, _, err := readJoined(dashboardDir)
+	if err != nil {
+		return nil, err
+	}
 	names := make([]string, 0, len(runtime))
 	for n := range runtime {
 		names = append(names, n)
@@ -242,7 +246,12 @@ func entries(dashboardDir string, runtime map[string][32]byte) ([]entry, error) 
 		}
 		if allowed("r", n) {
 			add("r:" + RuntimePrefix + n)
-			add("r:" + FilesPrefix + filesPlaceholder + "/" + n)
+			where := "r:" + FilesPrefix + filesPlaceholder + "/" + n
+			if b, ok := joined[n]; ok {
+				out = append(out, entry{where, "dashboard/" + TermDir + "/" + n, true, sha256.Sum256(b)})
+			} else {
+				add(where)
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].where < out[j].where })

@@ -61,7 +61,10 @@ function walk(dir, base = dir) {
 }
 
 const runtimeFiles = walk(RUNTIME).filter((f) => !f.startsWith('test/')).sort();
-const BUILD = createHash('sha256').update(runtimeFiles.map((f) => readFileSync(join(RUNTIME, f))).reduce(
+// The terminal frame's scripts as the dashboard's build joins them, at the files' path alone (serve.go joined).
+const JOINED = join(DASH, '__lem/term');
+const joined = readdirSync(JOINED).sort();
+const BUILD = createHash('sha256').update([...runtimeFiles.map((f) => join(RUNTIME, f)), ...joined.map((f) => join(JOINED, f))].map((f) => readFileSync(f)).reduce(
     (a, b) => Buffer.concat([a, b]), Buffer.alloc(0))).digest('hex').slice(0, 12);
 
 // The path the terminal frame's files are served under, immutable (serve.go files): it changes
@@ -87,7 +90,8 @@ function openPage(res) {
         'Origin-Agent-Cluster': '?1', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
 }
 
-function runtimeFile(name) {
+function runtimeFile(name, versioned = false) {
+    if (versioned && joined.includes(name)) return splice(readFileSync(join(JOINED, name), 'utf8'));
     // A font as its bytes: only text is spliced.
     if (extname(name) === '.woff2') return readFileSync(join(RUNTIME, name));
     return splice(readFileSync(join(RUNTIME, name), 'utf8'));
@@ -837,7 +841,7 @@ function serveLabel(req, res, url, host) {
         // What the control plane learns of an app page from its shims' requests.
         if (name === 'device-shim.js' || name === 'ws-shim.js') log.shims.push({ at: now(), host, name, referer: req.headers.referer ?? '' });
         let body;
-        try { body = runtimeFile(name); } catch { return refuse(res); }
+        try { body = runtimeFile(name, versioned); } catch { return refuse(res); }
         if (name === 'label-sw.js') body = workerAsHooked(body);
         // The switch and the hook change the body, so they change the ETag.
         const etag = `"${BUILD}${ownTab() ? '-t' : ''}${globalHooks.has('sw-late-claim') ? '-c' : ''}${swNext() === undefined ? '' : `-${swNext()}`}"`;

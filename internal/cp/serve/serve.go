@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io/fs"
@@ -64,10 +65,13 @@ type Server struct {
 	// into them, and a browser never holds two builds' files at one path.
 	files   string
 	runtime map[string][]byte
+	// The terminal frame's scripts as the dashboard's build joins them, a few files in place of a
+	// module each: what the files' path serves under these names. Empty for a build without them.
+	joined map[string][]byte
 	// The runtime's files compressed, where that pays, and the dashboard's as they are asked for.
-	gz      map[string][]byte
-	assets  sync.Map
-	dashCSP string
+	gz, joinedGz map[string][]byte
+	assets       sync.Map
+	dashCSP      string
 	// The policy of label-open.html: its own script by hash, and no other.
 	openCSP string
 	frameD  string
@@ -96,7 +100,8 @@ func New(o Options) (*Server, error) {
 }
 
 func newServer(o Options) (*Server, error) {
-	s := &Server{o: o, runtime: map[string][]byte{}, gz: map[string][]byte{}, frameD: o.PublicOrigin}
+	s := &Server{o: o, runtime: map[string][]byte{}, joined: map[string][]byte{}, gz: map[string][]byte{},
+		joinedGz: map[string][]byte{}, frameD: o.PublicOrigin}
 	if o.RuntimeDir != "" {
 		if err := s.loadRuntime(); err != nil {
 			return nil, err
@@ -136,6 +141,10 @@ func (s *Server) loadRuntime() error {
 	if err != nil {
 		return err
 	}
+	joined, joinedNames, err := readJoined(s.o.DashboardDir)
+	if err != nil {
+		return err
+	}
 	h := sha256.New()
 	for _, n := range names {
 		fmt.Fprintf(h, "%s\x00%d\x00", n, len(files[n]))
@@ -154,6 +163,15 @@ func (s *Server) loadRuntime() error {
 			served.Write(b)
 		}
 		s.runtime[n] = b
+	}
+	for _, n := range joinedNames {
+		b := []byte(s.splice.Replace(string(joined[n])))
+		fmt.Fprintf(served, "joined %s\x00%d\x00", n, len(b))
+		served.Write(b)
+		s.joined[n] = b
+		if z := zipped(n, b); z != nil {
+			s.joinedGz[n] = z
+		}
 	}
 	// The pages name the files' path, so they are spliced once it is known; no file served at
 	// it is a page.
@@ -174,6 +192,31 @@ func (s *Server) loadRuntime() error {
 		}
 	}
 	return nil
+}
+
+// Under the dashboard's build (web/dashboard/term-page.ts); D never serves it, as with TabDir.
+const TermDir = "__lem/term"
+
+// The terminal frame's joined scripts and their names, sorted; none where the build made none.
+func readJoined(dashboardDir string) (map[string][]byte, []string, error) {
+	files := map[string][]byte{}
+	if dashboardDir == "" {
+		return files, nil, nil
+	}
+	dir := filepath.Join(dashboardDir, filepath.FromSlash(TermDir))
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return files, nil, nil
+	}
+	files, names, err := readRuntime(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, n := range names {
+		if path.Ext(n) != ".js" || !allowed("r", n) {
+			return nil, nil, fmt.Errorf("serve: %s/%s is not a script of the terminal's page", TermDir, n)
+		}
+	}
+	return files, names, nil
 }
 
 // The files of a runtime directory the server loads, by their slash-separated names, sorted.
@@ -491,6 +534,10 @@ func allowed(prefix, name string) bool {
 // immutable: at the files' path, whose bytes never change.
 func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, name string, immutable bool) {
 	b, ok := s.runtime[name]
+	z := s.gz[name]
+	if j := s.joined[name]; immutable && j != nil {
+		b, ok, z = j, true, s.joinedGz[name]
+	}
 	if !ok || !allowed(prefix, name) || r.URL.RawQuery != "" && name == "label-sw.js" {
 		Refusal(w)
 		return
@@ -513,7 +560,7 @@ func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, nam
 	if s.o.OwnTab {
 		etag = `"` + s.build + `-t"`
 	}
-	if z := s.gz[name]; z != nil {
+	if z != nil {
 		h.Set("Vary", "Accept-Encoding")
 		if takesGzip(r) {
 			h.Set("Content-Encoding", "gzip")

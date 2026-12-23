@@ -635,6 +635,32 @@ type pageFile struct {
 	sw               bool
 }
 
+// What deploy/nginx/templates/lem.conf.template allows one address: limit_req lem_static's burst and
+// rate, and limit_conn lem_h2.
+const (
+	staticBurst  = 600
+	staticRate   = 30
+	h2InFlight   = 512
+	termFilesMax = 19
+)
+
+// Both limits answer 429 alike, so which one it was is told from what was asked: sent requests in
+// took, at most peak of them at once.
+func refusedBy(sent int, took time.Duration, peak int64) string {
+	allowed := staticBurst + int(staticRate*took.Seconds())
+	asked := fmt.Sprintf("%d requests in %s against %d allowed (limit_req lem_static: burst %d and %d a second), at most %d at once against %d (limit_conn lem_h2)",
+		sent, took.Round(time.Millisecond), allowed, staticBurst, staticRate, peak, h2InFlight)
+	switch {
+	case sent > allowed && peak <= h2InFlight:
+		return "the rate limit, limit_req: " + asked
+	case sent <= allowed && peak > h2InFlight:
+		return "the limit on requests at once, limit_conn: " + asked
+	case sent <= allowed:
+		return "neither limit as the template has it, so one is set lower: " + asked
+	}
+	return "either limit, both passed: " + asked
+}
+
 // Ten frames restored then reloaded from one address, over HTTP/2 with each host as
 // :authority, plus eight signaling WebSockets held throughout. No 429 or 503:
 // limit_conn counts every HTTP/2 request.
@@ -717,7 +743,16 @@ func TestBundlePageLoad(t *testing.T) {
 	files = append(files, pageFile{host: bundleHost(), path: "/v1/me", dest: "empty"},
 		pageFile{host: bundleHost(), path: "/v1/machines", dest: "empty"})
 	for i := 0; i < 5; i++ {
-		files = append(files, closure(pageFile{host: label('r', i), path: "/__bb/term", dest: "iframe"})...)
+		term := closure(pageFile{host: label('r', i), path: "/__bb/term", dest: "iframe"})
+		if len(term) > termFilesMax {
+			var names []string
+			for _, f := range term {
+				names = append(names, f.path)
+			}
+			t.Fatalf("a terminal's page names %d files, %d allowed: each is a request a pane against one address's limit. Is it served joined (web/dashboard/term-page.ts)?\n%s",
+				len(term), termFilesMax, strings.Join(names, "\n"))
+		}
+		files = append(files, term...)
 		files = append(files, closure(pageFile{host: label('a', i), path: "/__bb/start", dest: "iframe"})...)
 		files = append(files, closure(pageFile{host: label('a', i), path: "/__bitbang__/label-sw.js", dest: "script", sw: true})...)
 	}
@@ -745,6 +780,7 @@ func TestBundlePageLoad(t *testing.T) {
 	// page load: the rate limit's bucket is given the time to forget it, at 30 requests a second.
 	time.Sleep(time.Duration(len(files)/30+2) * time.Second)
 	var inflight, peak atomic.Int64
+	start := time.Now()
 	for round := 1; round <= 2; round++ {
 		statuses := map[int]int{}
 		var mu sync.Mutex
@@ -768,11 +804,13 @@ func TestBundlePageLoad(t *testing.T) {
 			}()
 		}
 		wg.Wait()
-		t.Logf("round %d: %d requests (dashboard %d files, 10 frames, 2 API calls) over HTTP/2 to one address, %d WebSockets held; statuses %v",
-			round, len(files), dash, len(socks), statuses)
+		took := time.Since(start)
+		t.Logf("round %d: %d requests (dashboard %d files, 10 frames, 2 API calls) over HTTP/2 to one address, %d WebSockets held; statuses %v; %s since the first",
+			round, len(files), dash, len(socks), statuses, took.Round(time.Millisecond))
 		if statuses[http.StatusTooManyRequests] > 0 || statuses[http.StatusServiceUnavailable] > 0 {
-			t.Fatalf("round %d: one person's page load was refused by the terminator: %d × 429, %d × 503 (%s)",
-				round, statuses[http.StatusTooManyRequests], statuses[http.StatusServiceUnavailable], strings.Join(bad, "; "))
+			t.Fatalf("round %d: one person's page load was refused by the terminator: %d × 429, %d × 503, by %s (%s)",
+				round, statuses[http.StatusTooManyRequests], statuses[http.StatusServiceUnavailable],
+				refusedBy(round*len(files), took, peak.Load()), strings.Join(bad, "; "))
 		}
 		if len(bad) > 0 {
 			t.Fatalf("round %d: %d failed: %s", round, len(bad), strings.Join(bad, "; "))

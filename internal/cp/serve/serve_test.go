@@ -605,6 +605,68 @@ func TestTerminalFilesAreImmutableUnderTheirHash(t *testing.T) {
 	}
 }
 
+// The dashboard's build joins the terminal's modules into a few files. They are served in the
+// modules' place at the files' path alone, and are part of its hash: a browser that holds one
+// build's script never runs it beside another's.
+func TestJoinedTerminalScriptsAreServedAtTheFilesPath(t *testing.T) {
+	_, term := labelHosts(t)
+	rt := t.TempDir()
+	write(t, rt, map[string]string{
+		"term.html":     "/__bitbang__/b/__BB_FILES__/term.js",
+		"term.js":       "import './lem-config.js'; // module",
+		"lem-config.js": "export const BUILD='__BB_BUILD__';",
+	})
+	at := func(joined map[string]string) (*serve.Server, error) {
+		dash := t.TempDir()
+		write(t, dash, map[string]string{"index.html": "dashboard"})
+		write(t, dash, joined)
+		return serve.New(serve.Options{PublicOrigin: cptest.Origin, Suffix: cptest.Suffix, RuntimeDir: rt, DashboardDir: dash})
+	}
+	ask := func(s *serve.Server, path, accept string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "https://"+term+path, nil)
+		r.Header.Set("Sec-Fetch-Dest", "iframe")
+		r.Header.Set("Accept-Encoding", accept)
+		w := httptest.NewRecorder()
+		s.Label(w, r, "r")
+		return w
+	}
+	long := "// joined" + strings.Repeat(" and long", 500)
+	paths := map[string]bool{}
+	for _, body := range []string{"", "// joined", long} {
+		joined := map[string]string{}
+		want := "import './lem-config.js'; // module"
+		if body != "" {
+			joined["__lem/term/term.js"], want = body, body
+		}
+		s, err := at(joined)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := ask(s, "/__bb/term", "").Body.String()
+		paths[p] = true
+		if w := ask(s, p, ""); w.Code != http.StatusOK || w.Body.String() != want {
+			t.Errorf("at the files' path: %d %.60q, want %.60q", w.Code, w.Body.String(), want)
+		}
+		if w := ask(s, p, "gzip"); (w.Header().Get("Content-Encoding") == "gzip") != (body == long) {
+			t.Errorf("%.20q is sent as %q", body, w.Header().Get("Content-Encoding"))
+		}
+		if w := ask(s, "/__bitbang__/term.js", ""); w.Body.String() != "import './lem-config.js'; // module" {
+			t.Errorf("the module at its own path: %.60q", w.Body.String())
+		}
+		if w := ask(s, strings.Replace(p, "term.js", "lem-config.js", 1), ""); w.Code != http.StatusOK {
+			t.Errorf("a file that is not joined: %d", w.Code)
+		}
+	}
+	if len(paths) != 3 {
+		t.Errorf("three builds share a files' path: %v", paths)
+	}
+	for _, name := range []string{"app-frame.js", "chunk-1a2b.js", "term.html"} {
+		if _, err := at(map[string]string{"__lem/term/" + name: "x"}); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s among the joined scripts: %v", name, err)
+		}
+	}
+}
+
 // One file asked for outside the hashed path would come from whichever build answers.
 func TestTheTerminalPageNamesEveryFileUnderItsHash(t *testing.T) {
 	page, err := os.ReadFile("../../control/web/term.html")

@@ -7,9 +7,6 @@ import (
 	"compress/gzip"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -92,47 +89,5 @@ func TestStaticFilesAreSentCompressed(t *testing.T) {
 	}
 	if g := tag("gzip", plain); g.status != http.StatusOK {
 		t.Errorf("the plain file's validator for the compressed one: status %d", g.status)
-	}
-}
-
-// term.js asks for all the renderer's files at once; one missing from its list costs each opening
-// of a terminal a trip to the server more, and nothing else would tell.
-func TestTheRenderersFilesAreAllAskedForAtOnce(t *testing.T) {
-	const dir = "../../control/web"
-	imports := regexp.MustCompile(`(?m)from '(\./[a-z0-9-]+\.js)'`)
-	term, err := os.ReadFile(filepath.Join(dir, "term.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, list, _ := strings.Cut(string(term), "export const ROWS_FILES = [")
-	list, _, _ = strings.Cut(list, "]")
-	seen := map[string]bool{}
-	var walk func(string)
-	walk = func(f string) {
-		b, err := os.ReadFile(filepath.Join(dir, f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range imports.FindAllStringSubmatch(string(b), -1) {
-			if !seen[m[1]] {
-				seen[m[1]] = true
-				walk(m[1])
-			}
-		}
-	}
-	walk("./term-rows.js")
-	if len(seen) == 0 {
-		t.Fatal("term-rows.js imports nothing: this test reads it wrongly")
-	}
-	loaded := imports.FindAllString(string(term), -1)
-	for f := range seen {
-		if !strings.Contains(list, "'"+f+"'") && !strings.Contains(strings.Join(loaded, " "), "'"+f+"'") {
-			t.Errorf("%s is not in term.js's ROWS_FILES", f)
-		}
-	}
-	for _, f := range regexp.MustCompile(`'(\./[^']+)'`).FindAllStringSubmatch(list, -1) {
-		if !seen[f[1]] {
-			t.Errorf("ROWS_FILES has %s, which the renderer does not import", f[1])
-		}
 	}
 }
