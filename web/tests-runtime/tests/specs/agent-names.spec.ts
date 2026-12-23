@@ -40,10 +40,37 @@ test('the header, the box and what is asked in the terminal say which agent it i
     await field.fill('');
     await field.blur();
     await agent.say(state('waiting', { waiting_for: 'dialog' }));
-    await expect(f.getByText(`${who} is asking something in the terminal`, { exact: true })).toBeVisible();
+    await expect(f.getByText(`${who} is asking`, { exact: true })).toBeVisible();
     await expect(f.locator('body')).not.toContainText('Your bank');
     await agent.say(state('idle'));
     await expect(field).toBeVisible();
   }
   await expect(view(f)).toBeVisible();
+});
+
+test.describe('on the narrowest phone', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Firefox is no phone here: it has no isMobile');
+  test.use({ viewport: { width: 320, height: 720 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+
+  for (const look of ['app', 'terminal']) {
+    test(`what is asked in the terminal is one line beside its button, in the ${look}'s look`, async ({ page }) => {
+      await page.addInitScript((theme) => localStorage.setItem('lem.terminal.look.v1', JSON.stringify({ theme: 'lem-dark', agent: { theme, size: 14, mono: false } })), look);
+      await agent.session();
+      const f = await terminal(page);
+      await activateFrame(page, f, { tap: true });
+      const ask = f.locator('.lem-agent-ask');
+      for (const [id, who] of [['claude-code', 'Claude'], ['opencode', 'OpenCode'], ['pi', 'Pi'], ['other', 'The agent']] as const) {
+        await agent.session({ ...SESSION, agent: id, id: `s-${id}` });
+        await agent.say(...STORY, state('waiting', { waiting_for: 'dialog' }));
+        const words = ask.getByText(`${who} is asking`, { exact: true });
+        await expect(words).toBeVisible();
+        await expect(ask.getByRole('button', { name: 'Open terminal' })).toBeInViewport({ ratio: 1 });
+        expect(await words.evaluate((e) => {
+          const r = document.createRange();
+          r.selectNodeContents(e);
+          return new Set(Array.from(r.getClientRects(), (b) => Math.round(b.top))).size;
+        }), `${who}: the line wrapped`).toBe(1);
+      }
+    });
+  }
 });

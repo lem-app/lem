@@ -689,12 +689,14 @@ test('of several questions, the one that takes only its options has no field, an
   const t0 = Date.now();
   await agent.say({ ...QUESTION, questions: [ONLY, { ...QUESTION.questions[0], multi: true, only: true }, { question: 'And then?', header: '', multi: false, options: [{ label: 'Stop', description: '' }] }] }, input);
   await expect(panel(f).getByRole('textbox', { name: 'Other' })).toHaveCount(1);
-  await toEnd(f);
   await option(f, 'Yes').click();
   await option(f, 'No').click();
   await expect(option(f, 'Yes')).toHaveAttribute('aria-pressed', 'false');
   await option(f, 'Red').click();
   await option(f, 'Blue').click();
+  // Read to its end, and still one of them has no answer.
+  await toEnd(f);
+  await expect(panel(f).locator('.lem-agent-decide-more')).not.toHaveText(MORE);
   await expect(press(f, 'Answer')).toBeDisabled();
   await panel(f).getByRole('textbox', { name: 'Other' }).fill('Wait');
   await press(f, 'Answer').click();

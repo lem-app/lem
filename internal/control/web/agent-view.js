@@ -1119,7 +1119,7 @@ export class AgentView {
         if (session !== null) {
             const { full, short } = agentNames(session.agent);
             this.name.textContent = full;
-            const asking = `${short} is asking something in the terminal`;
+            const asking = `${short} is asking`;
             if (this.askText.textContent !== asking) this.askText.textContent = asking;
         } else if (!this.ended) this.name.textContent = '';
         this.status.textContent = this.ended ? 'Ended' : !this.stream.live ? 'Reconnecting' : state === null ? '' : STATUS_WORDS[state.status];
