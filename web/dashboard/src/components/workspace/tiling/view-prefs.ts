@@ -13,6 +13,9 @@ export interface ViewPrefs {
   sidebar: boolean;
 }
 
+// Focus is Compact with the sidebar away.
+export const edgeToEdge = (p: ViewPrefs): boolean => p.focus || p.style === 'compact';
+
 const fine = (): boolean => {
   try {
     return window.matchMedia('(pointer: fine)').matches;

@@ -20,8 +20,9 @@ const picture = (f: Frame) => f.locator('.lem-viewer-picture');
 
 async function openSvg(f: Frame, path: string, text = '') {
   if (text !== '') await hostFile(path.slice(2), text);
-  // xterm looks for a link when the pointer comes to another cell, and it may rest on this one.
-  await f.page().mouse.move(640, 600);
+  // xterm.js looks for a row's links as the pointer comes to it, not as text is printed there: the
+  // pointer waits on the first row, where no path is printed.
+  await f.locator('.xterm-screen').hover({ position: { x: 300, y: 4 } });
   await print(f, `\r\n${path}\r\n`, path);
   await clickText(f, path, { mod: 'Control' });
   await expect(viewer(f)).toHaveAttribute('data-kind', 'text');
