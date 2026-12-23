@@ -112,6 +112,12 @@ whose set holds its passkey, whether or not that Change was taken there.
 The 30 days run from the date its signer wrote, so a machine whose clock is right admits a pass for
 at most 30 days and 2 minutes.
 
+The page chooses the end before the touch, and the signature covers it. In a browser the person trusts it
+is 30 days. In any other it is when the sign-in ends, 12 hours at most. Such a pass is stored with the
+session it was made in, and a page deletes it unused under any other. When a person stops trusting a
+browser, its page deletes the pass it had. What a page deletes, no machine hears of: to a machine every
+pass is good until its end.
+
 With Lock off every pass is refused, as not locked. The refusal does not mean that a browser may not
 come in: with Lock off, passes decide nothing.
 
@@ -250,6 +256,10 @@ end of its own: it ends with the pass, a new epoch or the removal of the pass's 
 outlives Changes that do none of these, such as a new passkey. It opens nothing but its resource, in
 the one way it names, and there is no such proof for an operation or for the operation secret. The
 tab holds the machine to the key in its delegation, as it cannot see the browser's pins.
+
+A tab lets go of its delegation when the sign-in it was opened under is over, and one whose pass is for 12
+hours or less when the browser has closed. It knows that by a cookie of its own with no end, which no
+server reads.
 
 ## What the browser must still do
 
@@ -604,5 +614,8 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
   match.
 - Whoever takes a tab's key can open that one resource until the pass ends or the epoch changes,
   which can be 30 days. If it is a terminal, that is the whole machine.
+- A pass in a browser that is not trusted stays on its disk when the browser closes, until a page of the
+  dashboard is opened there again. Whoever copies the browser's files before that, or runs code in it, can
+  use it to its end.
 - A browser with a pass can open every terminal and app on every machine of the lock. There is no
   way to cancel one browser's pass alone: a new epoch ends them all.
