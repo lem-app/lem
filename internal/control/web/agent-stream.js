@@ -12,7 +12,7 @@ import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 // how many are held, dropped from the oldest, spare at a time.
 export const AGENT = Object.freeze({ line: 4 << 20, action: 256 << 10, items: 4000, spare: 500, retry: 500, retryMax: 15000 });
 
-const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+export const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const ROLES = ['user', 'assistant', 'thinking', 'summary'];
 const TOOL_STATES = ['writing', 'running', 'done', 'failed', 'refused', 'stopped'];
 const QUESTION_STATES = ['open', 'answered', 'gone'];

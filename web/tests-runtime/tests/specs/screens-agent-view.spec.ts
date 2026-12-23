@@ -123,6 +123,37 @@ for (const w of WIDTHS) {
   }
 }
 
+for (const w of WIDTHS) {
+  const phone = w < 600;
+  for (const theme of ['dark', 'light'] as const) {
+    test.describe(`come back, ${w} px, ${theme}`, () => {
+      test.use({ viewport: { width: w, height: phone ? 780 : 800 }, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone, colorScheme: theme });
+      test(`come back at ${w} px, ${theme}`, async ({ page }) => {
+        const seen = WORK.findIndex((e) => e['id'] === 'a1') + 1;
+        await signIn(page);
+        await page.evaluate((t) => localStorage.setItem('lem.terminal.look.v1', JSON.stringify({ theme: t === 'light' ? 'lem-light' : 'lem-dark', agent: { theme: t === 'light' ? 'app' : 'terminal' } })), theme);
+        await agent.can('send', 'queue', 'interrupt');
+        await agent.session();
+        await agent.say(...WORK.slice(0, seen));
+        const f = await terminal(page);
+        await activateFrame(page, f, { tap: phone });
+        if (!phone) await layoutButton(f, 'Agent').click();
+        await expect(units(f).last()).toContainText('The test presses');
+        await f.locator('.lem-box-field').fill('Then run it 50 times, and');
+        const from = page.url();
+        await page.goto('about:blank');
+        await agent.say(...WORK.slice(seen), state('idle'));
+        await page.goto(from);
+        const g = await terminal(page);
+        await expect(g.getByRole('separator', { name: 'New' })).toBeVisible();
+        await expect(g.locator('.lem-box-field')).toHaveValue('Then run it 50 times, and');
+        await drawn(page);
+        await page.screenshot({ path: `${OUT}/back-${w}-${theme}.png` });
+      });
+    });
+  }
+}
+
 test.describe('the header row without an agent', () => {
   for (const w of WIDTHS) {
     test(`a terminal and an app at ${w} px, and the menu`, async ({ page }) => {
