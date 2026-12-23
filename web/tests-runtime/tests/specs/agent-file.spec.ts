@@ -328,7 +328,7 @@ test('nothing of a file goes to the dashboard, or stays in the browser past the 
   const said = await page.evaluate(() => (window as Window & { rtSaid?: string[] }).rtSaid!.join('\n'));
   expect(said).not.toMatch(/secretive|in the file/);
   for (const where of [f, page.mainFrame()]) {
-    expect(await storedPastDraft(where)).not.toMatch(/secretive|in the file/);
+    expect(JSON.stringify(await storedPastDraft(where, 'a'))).not.toMatch(/secretive|in the file/);
   }
 });
 

@@ -109,6 +109,28 @@ test('what came while the conversation was out of sight is under the line too, u
   await expect(line(f)).toHaveCount(0);
 });
 
+/** The agent's stream lost, and asked for again at the call of what this returns. */
+async function streamLost(f: Frame, more = {}): Promise<() => Promise<void>> {
+  await f.evaluate(() => {
+    const w = window as unknown as { setTimeout: unknown; rtRetry?: () => void };
+    const own = w.setTimeout;
+    const held: (() => void)[] = [];
+    w.setTimeout = (fn: () => void) => held.push(fn);
+    w.rtRetry = () => { w.setTimeout = own; for (const fn of held) fn(); };
+  });
+  await agent.break('unavailable', more);
+  return () => f.evaluate(() => (window as unknown as { rtRetry: () => void }).rtRetry());
+}
+
+/** Those said while the stream was lost, and there once it is had again. */
+async function missed(f: Frame, events: Event[], more = {}): Promise<void> {
+  const regain = await streamLost(f, more);
+  await expect(f.locator('.lem-agent-status')).toHaveText('Reconnecting');
+  await agent.say(...events);
+  await regain();
+  await expect(f.locator('.lem-agent-status')).not.toHaveText('Reconnecting');
+}
+
 // The page is looked at before what it missed has come: on a phone that was locked, the connection
 // is made again only then, and may be found lost only then.
 const LOST: Record<string, (page: Page, f: Frame) => Promise<() => unknown>> = {
@@ -119,17 +141,7 @@ const LOST: Record<string, (page: Page, f: Frame) => Promise<() => unknown>> = {
     await closeConnections(page);
     return connect;
   },
-  "the agent's stream": async (_, f) => {
-    await f.evaluate(() => {
-      const w = window as unknown as { setTimeout: unknown; rtRetry?: () => void };
-      const own = w.setTimeout;
-      const held: (() => void)[] = [];
-      w.setTimeout = (fn: () => void) => held.push(fn);
-      w.rtRetry = () => { w.setTimeout = own; for (const fn of held) fn(); };
-    });
-    await agent.break('unavailable');
-    return () => f.evaluate(() => (window as unknown as { rtRetry: () => void }).rtRetry());
-  },
+  "the agent's stream": (_, f) => streamLost(f),
 };
 for (const [what, lose] of Object.entries(LOST)) for (const found of ['before', 'after'] as const) {
   test(`out of sight long enough to lose ${what}, found ${found} it is looked at again: what was missed is under the line`, async ({ page }) => {
@@ -150,6 +162,41 @@ for (const [what, lose] of Object.entries(LOST)) for (const found of ['before', 
     expect(await under(f)).toContain('message 30');
   });
 }
+
+test('watched as it comes, what a short loss of the stream held back has no line, and the end is followed', async ({ page }) => {
+  const f = await opened(page, user('u', 'Count'), ...many(0, 30));
+  await agent.say(says('n', 'told live'));
+  await expect(units(f).last()).toContainText('told live');
+  await missed(f, many(30, 60));
+  await expect(units(f).last()).toContainText('message 59');
+  await expect(units(f).last()).toBeInViewport();
+  await expect(line(f)).toHaveCount(0);
+});
+
+test('told again from its start, the conversation is back in sight: a loss while it is watched moves no line', async ({ page }) => {
+  const f = await opened(page, user('u', 'Count'), ...many(0, 30));
+  await missed(f, many(30, 32), { forget: true });
+  await expect(line(f)).toBeInViewport();
+  expect(await under(f)).toContain('message 30');
+  await agent.say(says('n', 'told live'));
+  await expect(units(f).last()).toContainText('told live');
+  await missed(f, [says('n2', 'held back')]);
+  await expect(units(f).last()).toContainText('held back');
+  await expect(line(f)).toHaveCount(1);
+  expect(await under(f)).toContain('message 30');
+});
+
+test('a message sent as the stream was lost is not new to who wrote it: the line is over the answer', async ({ page }) => {
+  const f = await opened(page, user('u', 'Count'), ...many(0, 30));
+  await agent.outcome(null);
+  const t0 = Date.now();
+  await field(f).fill('My own words');
+  await field(f).press('Enter');
+  await expect.poll(async () => (await agent.actions(t0)).length).toBe(1);
+  await missed(f, [sent('u2', 'My own words'), says('r', 'The answer')]);
+  await expect(line(f)).toBeInViewport();
+  expect(await under(f)).toContain('The answer');
+});
 
 for (const [where, up, id] of [['under it', 0, 32], ['above it', 1500, 10]] as const) {
   test(`the line goes with what is read ${where} kept where it is`, async ({ page }) => {

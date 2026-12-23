@@ -1079,8 +1079,7 @@ export class AgentView {
         this.panel.soon();
         this.lay();
         this.say();
-        if (!this.drawn) this.comeBack();
-        else if (this.away) this.showing();
+        if (!this.drawn || this.away) this.showing();
     }
 
     // The session is over, or the terminal with it: what it said stays, to be read.
@@ -1359,7 +1358,8 @@ export class AgentView {
     }
 
     // The first unit that says more than it did when it was last in sight, -1 for none. By what the
-    // tab kept: with nothing kept, or that no longer there, nothing is known to be new.
+    // tab kept: with nothing kept, or that no longer there, nothing is known to be new. What this
+    // page sent is not new to the user.
     firstNew() {
         const { seen } = this.kept;
         const { units } = this.main;
@@ -1368,7 +1368,7 @@ export class AgentView {
         if (from < 0) return -1;
         const more = new Set(had.ids.slice(had.ids.indexOf(seen) + 1));
         // On a page that was only out of sight, what was not touched says what it did.
-        return units.findIndex((u, i) => i >= from && this.says(u) && (u !== had || (u.kind === 'run' && this.tells(u).some(({ id }) => more.has(id))))
+        return units.findIndex((u, i) => i >= from && this.says(u) && !this.mine.has(u.ids[0]) && (u !== had || (u.kind === 'run' && this.tells(u).some(({ id }) => more.has(id))))
             && (!this.drawn || u.el === null || this.dirty.has(u)));
     }
 

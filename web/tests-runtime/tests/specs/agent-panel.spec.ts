@@ -250,7 +250,7 @@ test('nothing of a file goes to the dashboard, and past the draft the browser ke
   expect((await said()).length).toBeGreaterThan(0);
   const kinds = async () => [...new Set((await said()).map((m) => /"t":"(\w+)"/.exec(m)?.[1] ?? ''))];
   const before = await kinds();
-  const keys = () => f.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((k) => !k.startsWith('lem.term.agent.kept.v1 ')));
+  const keys = async () => (await storedPastDraft(f, 'a1')).map(([k]) => k);
   const had = await keys();
   await review(f).click();
   await line(f, 'const done').click();
@@ -265,7 +265,7 @@ test('nothing of a file goes to the dashboard, and past the draft the browser ke
   expect((await said()).join('\n')).not.toMatch(/login\.spec|session\.ts|waitFor|panel|files/i);
   expect((await kinds()).filter((k) => !before.includes(k) && !['keys', 'focus_in', 'focus_out', 'pong'].includes(k))).toEqual([]);
   for (const where of [f, page.mainFrame()]) {
-    expect(await storedPastDraft(where)).not.toMatch(/login\.spec|session\.ts|waitFor/);
+    expect(JSON.stringify(await storedPastDraft(where, 'a1'))).not.toMatch(/login\.spec|session\.ts|waitFor/);
   }
   expect((await keys()).filter((k) => !had.includes(k))).toEqual(['lem.term.agent.panel.v1']);
   expect(await f.evaluate(() => localStorage.getItem('lem.term.agent.panel.v1'))).toMatch(/^\d+$/);

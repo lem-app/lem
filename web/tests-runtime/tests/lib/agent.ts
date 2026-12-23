@@ -130,18 +130,20 @@ export async function frameHeld(page: Page) {
   };
 }
 
-/** All that a page or frame keeps past itself, less the words in the message box: a draft not sent
- *  yet is the user's own, a file they named in it included. */
-export const storedPastDraft = (f: Frame) =>
-  f.evaluate(() => {
+/** All that a page or frame keeps past itself, by name, less what the tab keeps of the conversation
+ *  where that is only the words in the message box and that `seen` was the last item seen: a draft
+ *  not sent yet is the user's own, a file they named in it included. */
+export const storedPastDraft = (f: Frame, seen: string) =>
+  f.evaluate((last) => {
     const words = document.querySelector<HTMLTextAreaElement>('.lem-box-field')?.value;
-    const tab = Object.entries(sessionStorage).map(([k, v]) => {
-      if (!k.startsWith('lem.term.agent.kept.v1 ')) return [k, v];
-      const { draft, ...rest } = JSON.parse(v) as { draft: string };
-      return [k, draft === words ? rest : v];
-    });
-    return JSON.stringify([Object.entries(localStorage), tab, history.state, location.href]);
-  });
+    const own = ([k, v]: [string, string]) => {
+      if (!k.startsWith('lem.term.agent.kept.v1 ')) return false;
+      const { at, draft, seen, ...more } = JSON.parse(v) as Record<string, unknown>;
+      return typeof at === 'number' && draft === words && seen === last && Object.keys(more).length === 0;
+    };
+    const tab = Object.entries(sessionStorage).filter((e) => !own(e));
+    return [...Object.entries(localStorage), ...tab, ['history', JSON.stringify(history.state)], ['address', location.href]] as [string, string][];
+  }, seen);
 
 /** Both views: in a pane its menu offers them. */
 export async function showBoth(f: Frame): Promise<void> {
