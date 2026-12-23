@@ -206,16 +206,22 @@ export async function holdTouch(page: Page): Promise<HeldTouch> {
 
 /**
  * An authenticator that does not say whose passkey it used when it was asked for passkeys by name, as
- * WebAuthn allows. Chromium's own always says it. Lasts until the page is loaded again.
+ * WebAuthn allows. Chromium's own always says it. What it returns gives, for each time the page asked, how
+ * many it named: Device.signed also counts Chromium looking for which of several is there. Lasts until the
+ * page is loaded again.
  */
-export async function keepSilent(page: Page): Promise<void> {
-  await page.evaluate(() => {
+export async function keepSilent(page: Page): Promise<() => Promise<number[]>> {
+  const named = await page.evaluateHandle(() => {
     const real = navigator.credentials.get.bind(navigator.credentials);
+    const asked: number[] = [];
     navigator.credentials.get = async (options) => {
+      const n = options?.publicKey?.allowCredentials?.length ?? 0;
+      asked.push(n);
       const c = await real(options);
-      if (c instanceof PublicKeyCredential && options?.publicKey?.allowCredentials?.length)
-        Object.defineProperty(c.response, 'userHandle', { value: null });
+      if (c instanceof PublicKeyCredential && n > 0) Object.defineProperty(c.response, 'userHandle', { value: null });
       return c;
     };
+    return asked;
   });
+  return () => named.jsonValue();
 }
