@@ -177,7 +177,7 @@ for i in $(seq 1 "$shards"); do
   boxes+=("$b")
   shard=()
   [ "$shards" -gt 1 ] && shard=(--fully-parallel "--shard=$i/$shards")
-  docker run --detach --name "$b" "${LABELS[@]}" --network "$NAME" --init --shm-size 1g --ulimit core=0 \
+  docker run --detach --name "$b" "${LABELS[@]}" --network "$NAME" --init --shm-size 1g \
     --security-opt no-new-privileges "${envs[@]}" "$IMAGE_ID" \
     sh /usr/local/bin/box-entry.sh "${pw[@]}" "${shard[@]}" >/dev/null
   docker logs --follow "$b" >"$OUT/box-$i.log" 2>&1 &

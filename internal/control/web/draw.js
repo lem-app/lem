@@ -95,6 +95,7 @@ export class RowRenderer {
         this.blinkTimer = 0;
         this.sel = new Selection();
         this.hover = null;
+        this.resting = null;
         this.drawnOv = { curY: -1, sel0: -1, sel1: -1, hover0: -1, hover1: -1 };
         this.ov = { cursor: { x: 0, y: 0, shape: -1, w: 1 }, cursorColor: 0, cursorText: 0, sel0: -1, sel1: -1, selColor: 0, selAlpha: 0, hover0: -1, hover1: -1 };
         this.stats = { frames: 0, draws: 0, refused: 0, fallbacks: 0, lastMs: 0 };
@@ -361,7 +362,10 @@ export class RowRenderer {
         on(pt, 'pointermove', (e) => mine(e) && this.move(e));
         on(pt, 'pointerup', (e) => mine(e) && this.up(e));
         on(pt, 'pointercancel', () => this.cancelPress());
-        on(pt, 'pointerleave', () => this.setHover(null));
+        on(pt, 'pointerleave', () => {
+            this.resting = null;
+            this.setHover(null);
+        });
         if (this.opts.copy) {
             on(document, 'copy', (e) => {
                 if (!this.hasSelection() || !e.clipboardData || !this.root.contains(document.activeElement)) return;
@@ -438,7 +442,6 @@ export class RowRenderer {
         this.rebuild = false;
         if (resized) {
             this.sel.clear();
-            this.hover = null;
             this.metrics();
             if (!this.restyle()) this.layout();
         }
@@ -451,7 +454,7 @@ export class RowRenderer {
         if (resized) this.sel.clear();
         else this.sel.moved(cells);
         this.keyFrame = false;
-        if (this.hover !== null && (all || this.hoverTouched())) this.hover = null;
+        if (this.resting !== null && (all || this.restingTouched())) this.hoverResting();
         this.mirror?.mark(cells, all);
         this.blink();
     }
@@ -494,12 +497,23 @@ export class RowRenderer {
         }
     }
 
-    hoverTouched() {
-        const cols = this.cells.cols;
-        for (let y = Math.floor(this.hover.start / cols); y <= Math.floor((this.hover.end - 1) / cols); y++) {
-            if (this.cells.change[y] !== 0) return true;
+    // restingTouched says whether the last update changed the line under the resting mouse, or
+    // the link it was over.
+    restingTouched() {
+        const { cols, change } = this.cells;
+        let [y0, y1] = lineAt(this.cells, this.cellAt(this.resting.x, this.resting.y).y);
+        if (this.hover !== null) {
+            y0 = Math.min(y0, Math.floor(this.hover.start / cols));
+            y1 = Math.max(y1, Math.floor((this.hover.end - 1) / cols));
         }
+        for (let y = y0; y <= y1; y++) if (change[y] !== 0) return true;
         return false;
+    }
+
+    // hoverResting shows the link now under the resting mouse.
+    hoverResting() {
+        const { x, y } = this.cellAt(this.resting.x, this.resting.y);
+        this.setHover(linkAt(this.cells, x, y));
     }
 
     request() {
@@ -678,8 +692,8 @@ export class RowRenderer {
     }
 
     // A link opens as xterm.js opens one: pressed and let go over the same link, whichever
-    // button, the handler deciding by the keys held. Also over a program that reads the mouse,
-    // which is sent the press and release besides (term-rows.js calls these then).
+    // button, the handler deciding by the keys held. Also over a program that reads the mouse
+    // (term-rows.js calls these then, and says which presses the program is sent).
     linkPress(e) {
         this.linkDown = null;
         if (this.view.seq === 0 || e.pointerType === 'touch') return;
@@ -699,9 +713,9 @@ export class RowRenderer {
     // linkHover shows the link under the mouse; term-rows.js calls it over a program that
     // reads the mouse, as xterm.js shows its links there too.
     linkHover(e) {
-        if (this.view.seq === 0 || e.pointerType === 'touch' || this.dragging) return;
-        const { x, y } = this.cellAt(e.clientX, e.clientY);
-        this.setHover(linkAt(this.cells, x, y));
+        if (this.view.seq === 0 || e.pointerType === 'touch') return;
+        this.resting = { x: e.clientX, y: e.clientY };
+        if (!this.dragging) this.hoverResting();
     }
 
     down(e) {
@@ -744,6 +758,7 @@ export class RowRenderer {
 
     move(e) {
         if (this.view.seq === 0) return;
+        this.linkHover(e);
         const { x, y } = this.cellAt(e.clientX, e.clientY);
         if (this.press && e.pointerId === this.press.id && (x !== this.press.x || y !== this.press.y)) this.cancelPress();
         if (this.dragging) {
@@ -752,9 +767,7 @@ export class RowRenderer {
                 this.anchor = null;
             } else if (!this.sel.empty) this.sel.b = { x, y };
             this.request();
-            return;
         }
-        if (e.pointerType !== 'touch') this.setHover(linkAt(this.cells, x, y));
     }
 
     up(e) {

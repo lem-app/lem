@@ -42,12 +42,14 @@ x-e2e-image: &e2e-image
   args: { COTURN_IMAGE: "${COTURN_IMAGE:?}" }
 
 x-common: &common
+  ulimits: { core: 0 }
   dns: ["${BUNDLE_NET}.2"]
   dns_search: ["."]
   security_opt: ["no-new-privileges:true"]
   init: true
 
 x-machine-side: &machine-side
+  ulimits: { core: 0 }
   image: lem-e2e/bmachine:${BUNDLE_TAG:?}
   init: true
   security_opt: ["no-new-privileges:true"]
@@ -59,6 +61,7 @@ services:
     build: { <<: *test-image, target: tools }
     image: lem-e2e/btools:${BUNDLE_TAG:?}
     network_mode: none
+    ulimits: { core: 0 }
     environment: { ZONE: lem.test }
     volumes: ["certs:/certs", "logs:/logs"]
 

@@ -22,6 +22,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
@@ -80,6 +81,7 @@ import {
   useShownSignals,
 } from './TabSignals';
 import { captureMarks, startsGesture } from './tiling/drag';
+import { useUnseenPress } from './tiling/unseen-press';
 
 export type PaneTone = 'active' | 'dim' | 'plain' | 'selected';
 
@@ -104,6 +106,7 @@ export interface PaneActions {
   beside: BesideAction | null;
   // Where a new pane goes beside this one: along its longer side.
   longSide: Side;
+  add: { run: () => void; refusal: string | null } | null;
 }
 
 export const onHandle = (target: EventTarget | null): boolean =>
@@ -308,25 +311,27 @@ function BarButton({
   icon: I,
   run,
   word = false,
-  className,
+  refusal = null,
 }: {
   label: string;
   hint?: string;
   icon: Icon;
   run: () => void;
   word?: boolean;
-  className?: string;
+  refusal?: string | null;
 }) {
   return (
     <Button
       size="xs"
       variant="ghost"
-      className={cn(word ? 'h-6 px-1.5' : 'size-6 p-0', className)}
+      className={word ? 'h-6 px-1.5' : 'size-6 p-0'}
       aria-label={label}
-      title={hint === undefined ? label : `${label} (${hint})`}
+      // Not `disabled`, which takes no pointer: the title says why.
+      aria-disabled={refusal !== null || undefined}
+      title={refusal ?? (hint === undefined ? label : `${label} (${hint})`)}
       // Not the second press of a double click on a menu that lay here.
       onClick={() => {
-        if (menusSettled()) run();
+        if (refusal === null && menusSettled()) run();
       }}
     >
       <I aria-hidden="true" />
@@ -334,6 +339,12 @@ function BarButton({
     </Button>
   );
 }
+
+const CHORD = 'Ctrl+Shift+Space';
+
+// Its room is kept, and no press reaches it unseen.
+const AT_REST =
+  'group-not-has-[:focus-visible]/bar:pointer-events-none group-not-has-[:focus-visible]/bar:opacity-0';
 
 function PopOut({ tab }: { tab: Tab }) {
   const { ownTab } = useOwnTab(tab);
@@ -477,12 +488,12 @@ function TabWords({
   phone,
   ...name
 }: Omit<TabNameProps, 'title'> & { width: number; phone: boolean }) {
-  const { tab, agent, compact, on } = name;
+  const { tab, agent, compact } = name;
   const conn = useConn(tab);
   const sig = useShownSignals(tab, conn);
   const ok = fine(conn);
   // Without it a program's title would stand where a machine's name does, so neither is drawn.
-  const machine = phone || width >= (agent !== null && on ? 480 : 320);
+  const machine = phone || width >= (agent !== null ? 480 : 320);
   const Name = phone ? PhoneName : DeskName;
   return (
     <>
@@ -519,6 +530,7 @@ export function PaneHeader({
   keyed,
   tone,
   on,
+  over,
   tried,
   shown,
   width,
@@ -538,8 +550,10 @@ export function PaneHeader({
   narrow: boolean;
   keyed: boolean;
   tone: PaneTone;
-  // The pane the user is in: the others show what they are, and no controls.
+  // The pane the user is in. Another shows its controls only while the pointer is over it, or the
+  // keyboard is on one of them.
   on: boolean;
+  over: boolean;
   tried: boolean;
   shown: boolean;
   width: number;
@@ -577,13 +591,23 @@ export function PaneHeader({
   const opener = useRef<(() => void) | null>(null);
   const dim = tone === 'dim';
   const live = paneStatus === null;
+  const bar = useRef<HTMLSpanElement>(null);
+  const seen = on || over;
+  const ofUnseenPress = useUnseenPress(seen && live, bar);
+  const controls = {
+    className: cn('flex items-center gap-0.5', !seen && AT_REST),
+    'data-no-drag': '',
+    onClickCapture: (e: ReactMouseEvent) => {
+      if (ofUnseenPress(e)) e.stopPropagation();
+    },
+  };
   return (
     <div
       ref={ref}
       role="group"
       aria-label={group}
       className={cn(
-        'group/head absolute z-10 flex touch-none select-none flex-col overflow-hidden',
+        'absolute z-10 flex touch-none select-none flex-col overflow-hidden',
         narrow
           ? 'border-b border-border text-xs'
           : compact
@@ -671,43 +695,62 @@ export function PaneHeader({
             {paneStatus.text}
           </span>
         ) : (
-          <span className="ml-auto flex shrink-0 items-center gap-0.5" data-no-drag="">
-            {on && agent !== null && tab?.host != null && (
-              <ViewSwitch
-                host={tab.host}
-                layout={agent.layout}
-                phone={narrow}
-                compact={compact}
-                onKeys={onEnter}
-              />
+          <span
+            ref={bar}
+            className="group/bar ml-auto flex shrink-0 items-center gap-0.5"
+            data-testid="pane-controls"
+          >
+            <span {...controls}>
+              {agent !== null && tab?.host != null && (
+                <ViewSwitch
+                  host={tab.host}
+                  layout={agent.layout}
+                  phone={narrow}
+                  compact={compact}
+                  onKeys={onEnter}
+                />
+              )}
+              {!narrow && a.add !== null && (
+                <BarButton
+                  label="New pane"
+                  hint={`${CHORD} ${a.longSide === 'right' ? '%' : '"'}`}
+                  icon={PlusIcon}
+                  run={a.add.run}
+                  refusal={a.add.refusal}
+                />
+              )}
+              {!narrow && a.zoom !== null && (
+                <BarButton
+                  label={a.zoomed ? 'Unzoom' : 'Zoom'}
+                  hint={`${CHORD} Z`}
+                  icon={a.zoomed ? ArrowsInSimpleIcon : ArrowsOutSimpleIcon}
+                  run={a.zoom}
+                />
+              )}
+              {!narrow && tab !== null && <PopOut tab={tab} />}
+            </span>
+            {exitFocus !== null && (
+              <span className="flex" data-no-drag="">
+                <BarButton label="Exit focus" icon={CornersInIcon} run={exitFocus} />
+              </span>
             )}
-            {!narrow && on && a.zoom !== null && (
-              <BarButton
-                label={a.zoomed ? 'Unzoom' : 'Zoom'}
-                hint="Ctrl+Shift+Space Z"
-                icon={a.zoomed ? ArrowsInSimpleIcon : ArrowsOutSimpleIcon}
-                run={a.zoom}
-              />
-            )}
-            {!narrow && on && tab !== null && <PopOut tab={tab} />}
-            {exitFocus !== null && <BarButton label="Exit focus" icon={CornersInIcon} run={exitFocus} />}
             {!narrow && (
-              <BarButton
-                label="Close pane"
-                icon={XIcon}
-                className={cn(
-                  // Its room is kept, and no press reaches it unseen.
-                  !on &&
-                    'pointer-events-none opacity-0 group-hover/head:pointer-events-auto group-hover/head:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100',
-                )}
-                run={a.close}
-              />
+              <span {...controls}>
+                <BarButton label="Close pane" icon={XIcon} run={a.close} />
+              </span>
             )}
           </span>
         )}
       </div>
       {tab !== null && <TabLines tab={tab} shown={shown} inert={lineInert} />}
       {tab !== null && <StatusMark tab={tab} />}
+      {compact && tab?.guest !== undefined && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-sky-500"
+          data-testid="share-edge"
+        />
+      )}
     </div>
   );
 }
@@ -892,14 +935,26 @@ export function EmptyPane({
 }
 
 // Where the panes have no room side by side and the sidebar still stands: one is shown at a time.
-export function PaneChips({ tiles, settling = false }: { tiles: Tiles; settling?: boolean }) {
+export function PaneChips({
+  tiles,
+  compact,
+  settling = false,
+}: {
+  tiles: Tiles;
+  compact: boolean;
+  settling?: boolean;
+}) {
   const { workspace } = useLem();
   const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
   const keys = leaves(tiles.current.root).map(keyOf);
   const attention = useAttention(keys.map((k) => tabs.filter((x) => x.id === k)));
   if (keys.length < 2) return null;
   return (
-    <div className="flex min-w-0 gap-1 overflow-x-auto pb-1.5" role="group" aria-label="Panes">
+    <div
+      className={cn('flex min-w-0 gap-1 overflow-x-auto', compact ? 'p-1.5' : 'pb-1.5')}
+      role="group"
+      aria-label="Panes"
+    >
       {keys.map((k, i) => {
         const t = tabs.find((x) => x.id === k);
         const on = k === tiles.selected;

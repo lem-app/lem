@@ -68,8 +68,8 @@ export interface CpState {
   requests: { method: string; url: string; referer: string; body: string }[];
 }
 
-/** Everything the browser told the fake control plane since `since` (ms): request lines with their
- * Referer, bodies, WebSocket texts. */
+/** Everything the fake control plane was told since `since` (ms): request lines with their Referer,
+ * bodies, WebSocket texts, and as kind 'host' what the machines told it. */
 export async function cpWire(since = 0): Promise<{ at: number; kind: string; text: string }[]> {
   const r = await fetch(`${D}/__rt/wire?since=${since}`);
   return (await r.json()) as { at: number; kind: string; text: string }[];
@@ -325,12 +325,12 @@ export async function activateFrame(page: Page, f: Frame, { tap = false } = {}):
   await expect.poll(() => top.evaluate(() => document.hasFocus()), { timeout: 5000 }).toBe(true);
 }
 
-/** A press in the Workspaces view's margin, where nothing is focusable, takes
- * the keys off every frame. */
+/** A press on the sidebar's edge, where nothing is focusable, takes the keys off every frame. */
 export async function pressChrome(page: Page): Promise<void> {
   // A phone's one pane goes to the edges: the Workspace takes the keys itself.
-  if (await page.getByTestId('phone-back').isVisible()) return workspace(page).focus();
-  await page.locator('main').click({ position: { x: 2, y: 2 } });
+  if (await page.getByTestId('phone-back').isVisible()) await workspace(page).focus();
+  else await page.locator('aside:visible').click({ position: { x: 4, y: 4 } });
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName), { message: 'a frame kept the keys' }).not.toBe('IFRAME');
 }
 
 export async function openConnection(page: Page, r: Res) {
@@ -548,8 +548,8 @@ export async function contentFrame(page: Page, r: Res): Promise<Frame> {
 
 type Holds = { __rtHold: (on: boolean) => void };
 
-/** Before the page loads: lets held() stop the dashboard's performance.now(), the clock its
- * settles and hushes are timed by. */
+/** Before the page loads: lets held() stop the dashboard's performance.now() and its events' own
+ * times, the clock its settles and hushes are timed by. */
 export async function holdable(page: Page): Promise<void> {
   await page.addInitScript(() => {
     if (window !== window.top) return;
@@ -557,6 +557,14 @@ export async function holdable(page: Page): Promise<void> {
     let lost = 0;
     let at: number | null = null;
     Object.defineProperty(performance, 'now', { configurable: true, value: () => at ?? real() - lost });
+    const stamp = Object.getOwnPropertyDescriptor(Event.prototype, 'timeStamp')?.get;
+    Object.defineProperty(Event.prototype, 'timeStamp', {
+      configurable: true,
+      get(this: Event) {
+        const t = (stamp?.call(this) as number) - lost;
+        return at === null ? t : Math.min(t, at);
+      },
+    });
     (window as unknown as Holds).__rtHold = (on) => {
       if (on && at === null) at = real() - lost;
       else if (!on && at !== null) {

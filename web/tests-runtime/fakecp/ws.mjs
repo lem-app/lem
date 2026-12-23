@@ -7,8 +7,8 @@ import { createHash } from 'node:crypto';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-/** Completes the upgrade; returns { send(text), close(code?, reason?), onmessage, onclose }. */
-export function accept(req, socket) {
+/** Completes the upgrade; returns { send(text), close(code?, reason?), onmessage, onclose }. Its texts are told as kind. */
+export function accept(req, socket, kind = 'ws') {
     const key = req.headers['sec-websocket-key'];
     if (typeof key !== 'string') {
         socket.destroy();
@@ -65,7 +65,7 @@ export function accept(req, socket) {
                 const text = Buffer.concat(parts).toString('utf8');
                 parts = [];
                 if (op === 1 || op === 0) {
-                    globalThis.rtWire?.('ws', text);
+                    globalThis.rtWire?.(kind, text);
                     conn.onmessage(text);
                 }
             }

@@ -503,6 +503,20 @@ test('working: from the turn\'s start to its first words, again in a pause, neve
     ]), [false, true, true, true, true, false, true, true, true, true, false, false, false, true, false, true, true, false, false]);
 });
 
+test('a question is the same card whether or not the engine says that only its options answer it', () => {
+    const card = (more) => ({
+        kind: 'question', seq: 1, id: 'q', at: 1, tool: 't', state: 'open',
+        questions: [{ question: 'Go on?', header: '', multi: false, ...more, options: [{ label: 'Yes', description: '' }, { label: 'No', description: 'stop' }] }],
+    });
+    for (const more of [{}, { only: true }]) {
+        const { s, say } = setup();
+        say(START, READY, card(more));
+        const [q] = s.model.items.get('q').questions;
+        assert.deepEqual([q.question, q.multi, q.options], ['Go on?', false, [{ label: 'Yes', description: '' }, { label: 'No', description: 'stop' }]]);
+        assert.ok(s.model.open.has('q'));
+    }
+});
+
 test('working: a message this page sent and the session took shows it before the session says busy', () => {
     assert.deepEqual(workings([st('idle'), said('u', 'user', true), st('busy')], { expecting: (i) => i < 2 }), [true, true, true]);
     // Not over an ended session, a lost stream, or a question the agent asks.

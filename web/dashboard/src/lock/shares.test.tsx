@@ -279,7 +279,7 @@ describe('Give access under Lock', () => {
     const { d } = await confirmDialog(fakeApi([accepted]), locked([]));
     give(d);
     await within(d).findByText(/can't be used any more/);
-    expect(into).toHaveBeenCalled();
+    await waitFor(() => expect(into).toHaveBeenCalled());
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   });
 
