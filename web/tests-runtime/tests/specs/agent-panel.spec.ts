@@ -9,7 +9,7 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, hostLog, paneHead, paneItem, resourceFrame } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { SESSION, agent, layoutButton, result, says, showBoth, state, terminal, tool, units, user, type Event } from '../lib/agent.ts';
+import { SESSION, agent, layoutButton, result, says, showBoth, state, storedPastDraft, terminal, tool, units, user, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -238,7 +238,7 @@ test('names and code are text whatever is in them, and a name that hides somethi
   await expect(field(f)).toHaveValue("'/etc/hosts':1 ");
 });
 
-test('nothing of a file goes to the dashboard, and the browser keeps the width alone', async ({ page }) => {
+test('nothing of a file goes to the dashboard, and past the draft the browser keeps the width alone', async ({ page }) => {
   await page.addInitScript(() => {
     if (window.top !== window) return;
     const w = window as Window & { rtSaid?: string[] };
@@ -250,20 +250,24 @@ test('nothing of a file goes to the dashboard, and the browser keeps the width a
   expect((await said()).length).toBeGreaterThan(0);
   const kinds = async () => [...new Set((await said()).map((m) => /"t":"(\w+)"/.exec(m)?.[1] ?? ''))];
   const before = await kinds();
+  const keys = async () => (await storedPastDraft(f, 'a1')).map(([k]) => k);
+  const had = await keys();
   await review(f).click();
   await line(f, 'const done').click();
   await files(f).nth(1).click();
   await panel(f).getByRole('separator').press('ArrowLeft');
   await paneItem(page, RES.termA, 'Files');
+  await panel(f).getByRole('button', { name: 'All files' }).click();
+  await expect(panel(f).getByRole('treeitem').first()).toBeVisible();
   await close(f).click();
   await page.keyboard.press('Control+Shift+E');
   await expect(panel(f)).toBeVisible();
   expect((await said()).join('\n')).not.toMatch(/login\.spec|session\.ts|waitFor|panel|files/i);
   expect((await kinds()).filter((k) => !before.includes(k) && !['keys', 'focus_in', 'focus_out', 'pong'].includes(k))).toEqual([]);
   for (const where of [f, page.mainFrame()]) {
-    const kept = await where.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]));
-    expect(kept).not.toMatch(/login\.spec|session\.ts|waitFor/);
+    expect(JSON.stringify(await storedPastDraft(where, 'a1'))).not.toMatch(/login\.spec|session\.ts|waitFor/);
   }
+  expect((await keys()).filter((k) => !had.includes(k))).toEqual(['lem.term.agent.panel.v1']);
   expect(await f.evaluate(() => localStorage.getItem('lem.term.agent.panel.v1'))).toMatch(/^\d+$/);
 });
 

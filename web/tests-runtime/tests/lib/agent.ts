@@ -101,6 +101,50 @@ export const agentBar = (f: Frame): Locator =>
 export const layoutButton = (f: Frame, name: 'Agent' | 'Terminal') =>
   (inPane(f) ? agentBar(f) : f.locator('.lem-agent-switch')).getByRole('button', { name, exact: true });
 
+/** Before the page opens: from scroll() to let(), a frame of its own does not come, and it is not told
+ *  that it was scrolled. A browser tells it a frame late, and events may come in between. */
+export async function frameHeld(page: Page) {
+  type Held = Window & { rtFrame?: { hold(): void; let(): void } };
+  await page.addInitScript(() => {
+    const w = window as Held;
+    const frame = w.requestAnimationFrame.bind(w);
+    let held: FrameRequestCallback[] | null = null;
+    w.requestAnimationFrame = (fn) => (held === null ? frame(fn) : held.push(fn));
+    w.addEventListener('scroll', (e) => { if (held !== null) e.stopImmediatePropagation(); }, true);
+    w.rtFrame = {
+      hold: () => { held = []; },
+      let: () => {
+        const all = held ?? [];
+        held = null;
+        document.querySelector('.lem-agent-scroll')!.dispatchEvent(new Event('scroll'));
+        for (const fn of all) frame(fn);
+      },
+    };
+  });
+  return {
+    scroll: (f: Frame, to: number) => f.evaluate((y) => {
+      (window as Held).rtFrame!.hold();
+      document.querySelector('.lem-agent-scroll')!.scrollTop = y;
+    }, to),
+    let: (f: Frame) => f.evaluate(() => (window as Held).rtFrame!.let()),
+  };
+}
+
+/** All that a page or frame keeps past itself, by name, less what the tab keeps of the conversation
+ *  where that is only the words in the message box and that `seen` was the last item seen: a draft
+ *  not sent yet is the user's own, a file they named in it included. */
+export const storedPastDraft = (f: Frame, seen: string) =>
+  f.evaluate((last) => {
+    const words = document.querySelector<HTMLTextAreaElement>('.lem-box-field')?.value;
+    const own = ([k, v]: [string, string]) => {
+      if (!k.startsWith('lem.term.agent.kept.v1 ')) return false;
+      const { at, draft, seen, ...more } = JSON.parse(v) as Record<string, unknown>;
+      return typeof at === 'number' && draft === words && seen === last && Object.keys(more).length === 0;
+    };
+    const tab = Object.entries(sessionStorage).filter((e) => !own(e));
+    return [...Object.entries(localStorage), ...tab, ['history', JSON.stringify(history.state)], ['address', location.href]] as [string, string][];
+  }, seen);
+
 /** Both views: in a pane its menu offers them. */
 export async function showBoth(f: Frame): Promise<void> {
   if (!inPane(f)) return f.locator('.lem-agent-switch').getByRole('button', { name: 'Both', exact: true }).click();
