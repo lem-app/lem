@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -572,5 +573,89 @@ func TestExitWaitingItsTurnHoldsNothing(t *testing.T) {
 	}
 	if g := owed.get(); g.snaps != 1 || !owed.has("up1") {
 		t.Errorf("the viewer that was owed a snapshot was sent %d, the last %q", g.snaps, g.snap)
+	}
+}
+
+// crowded is a holder with one terminal, in a pool where another has all the
+// room to give there is and is busy until free: made as large as big, the
+// first waits for it.
+func crowded(t *testing.T) (h *holder, ty *ptyholder.Typist, f *seen, waits func() int, free func()) {
+	t.Helper()
+	h = serve(t, screen.Limits{Terminal: 16 << 20, Machine: 64 << 20})
+	h.create(t1)
+	ty, f = h.typist(t1)
+	h.run(ty, f, `echo up$((1))`, "up1")
+	waits, free, err := h.pool.KeepBusy(9 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(free)
+	return h, ty, f, waits, free
+}
+
+const bigCols, bigRows = 500, 480
+
+// The planted fault: a window is dragged, and each size it asks for waits for
+// a terminal that stays busy. The control: whoever attaches meanwhile has the
+// terminal's snapshot well before the two seconds after which the engine
+// takes a terminal that shows nothing for gone (terminalGone).
+func TestAttachmentBehindResizesThatWaitIsShownTheTerminal(t *testing.T) {
+	h, ty, _, waits, _ := crowded(t)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for i := uint16(0); ; i++ {
+			if ty.Resize(bigCols+i%2, bigRows) != nil {
+				return
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	defer func() { close(stop); <-stopped }()
+	h.soon("a resize to wait", func() bool { return waits() > 0 })
+	var took []time.Duration
+	for range 5 {
+		began, at := waits(), time.Now()
+		s := h.viewer(t1)
+		h.soon("the attachment's snapshot", func() bool { return s.get().snaps > 0 })
+		took = append(took, time.Since(at))
+		h.soon("another resize to wait", func() bool { return waits() > began })
+	}
+	slices.Sort(took)
+	// The middle one of five: a busy machine may hold up one or two.
+	if took[2] > 1500*time.Millisecond {
+		t.Errorf("attachments behind resizes were shown the terminal after %v", took)
+	}
+}
+
+// The planted fault: a terminal is asked to be larger than there is room for
+// while the one that could give it stays busy. The control: it is refused,
+// the terminal and its program have the size they had, and the next sizes
+// are taken: a smaller one at once, and the same one once there is room.
+func TestRefusedResizeKeepsTheSizeAndTheNextIsTaken(t *testing.T) {
+	h, ty, f, waits, free := crowded(t)
+	if err := ty.Resize(bigCols, bigRows); err != nil {
+		t.Fatal(err)
+	}
+	h.soon("the resize to wait", func() bool { return waits() > 0 })
+	s := h.viewer(t1)
+	h.soon("the attachment's snapshot", func() bool { return s.get().snaps > 0 })
+	if g := s.get(); g.cols != 80 || g.rows != 24 {
+		t.Errorf("after the refusal the terminal is %dx%d", g.cols, g.rows)
+	}
+	h.run(ty, f, "stty size", "24 80")
+	for _, size := range []struct{ cols, rows uint16 }{{100, 30}, {bigCols, bigRows}} {
+		if size.cols == bigCols {
+			free()
+		}
+		if err := ty.Resize(size.cols, size.rows); err != nil {
+			t.Fatal(err)
+		}
+		h.soon(fmt.Sprintf("the size %dx%d", size.cols, size.rows), func() bool { g := f.get(); return g.cols == size.cols && g.rows == size.rows })
+		h.run(ty, f, "stty size", fmt.Sprintf("%d %d", size.rows, size.cols))
 	}
 }

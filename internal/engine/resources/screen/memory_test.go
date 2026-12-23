@@ -571,7 +571,7 @@ func TestBusyTerminalIsWaitedForBeforeThePoolIsFull(t *testing.T) {
 }
 
 // The planted fault: the only terminal with room to give stays busy. The
-// control: the new terminal is refused once busyWait is over, and the busy
+// control: the new terminal is refused once openWait is over, and the busy
 // one goes on.
 func TestTerminalThatStaysBusyIsNotWaitedForForGood(t *testing.T) {
 	p := livePool(t, Limits{Terminal: 16 << 20, Machine: 64 << 20})
@@ -625,12 +625,10 @@ func TestWaitForATurnIsPartOfTheWaitForABusyTerminal(t *testing.T) {
 // others go on meanwhile.
 func TestOnlyTheTerminalThatIsCutIsHeld(t *testing.T) {
 	p := livePool(t, Limits{Terminal: 16 << 20, Machine: 96 << 20})
-	p.wait = time.Minute
 	var all []*Screen
 	for range 4 {
 		all = append(all, fullOfText(t, p))
 	}
-	leave(t, p, p.high(), 1<<20)
 	var free []func()
 	for _, s := range all {
 		free = append(free, busy(t, s))
@@ -646,8 +644,14 @@ func TestOnlyTheTerminalThatIsCutIsHeld(t *testing.T) {
 	})
 	made := make(chan error, 1)
 	go func() {
-		_, err := p.New(80, 24)
-		made <- err
+		asked := false
+		made <- p.withRoom(time.Minute, func(<-chan struct{}) ([]*Screen, error) {
+			if asked {
+				return nil, nil
+			}
+			asked = true
+			return all, ErrFull
+		})
 	}()
 	select {
 	case <-freed:
@@ -673,7 +677,7 @@ func TestOnlyTheTerminalThatIsCutIsHeld(t *testing.T) {
 	}
 	give()
 	if err := <-made; err != nil {
-		t.Errorf("with a turn free the terminal was not opened: %v", err)
+		t.Errorf("with a turn free there is no room: %v", err)
 	}
 	<-had
 }
@@ -686,13 +690,13 @@ func TestTimeToWaitForBusyTerminalsIsForAllOfThem(t *testing.T) {
 	s := fullOfText(t, p)
 	const enough = 30
 	tries := 0
-	err := p.withRoom(func(<-chan struct{}) ([]*Screen, error) {
+	err := p.withRoom(openWait, func(<-chan struct{}) ([]*Screen, error) {
 		if tries++; tries == enough {
 			return nil, nil
 		}
 		s.Write(logLines(5000))
 		s.mu.Lock()
-		time.AfterFunc(p.wait/5, s.mu.Unlock)
+		time.AfterFunc(openWait/5, s.mu.Unlock)
 		return []*Screen{s}, ErrFull
 	})
 	if !errors.Is(err, ErrFull) {
@@ -720,7 +724,7 @@ func TestBusyTerminalsAreCutUntilThereIsRoom(t *testing.T) {
 	all := []*Screen{fullOfText(t, p), fullOfText(t, p)}
 	whenBusy(p, busy(t, all[0]), busy(t, all[1]))
 	tries := 0
-	if err := p.withRoom(func(<-chan struct{}) ([]*Screen, error) {
+	if err := p.withRoom(time.Minute, func(<-chan struct{}) ([]*Screen, error) {
 		if tries++; tries > len(all) {
 			return nil, nil
 		}

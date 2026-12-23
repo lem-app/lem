@@ -89,9 +89,14 @@ const (
 	// How long whoever opens a terminal, or makes one larger, waits in all for others that
 	// have to give room and are busy: for them to be free, and for the turn to copy that
 	// cutting one takes. A piece of output, a snapshot or a copy keeps a terminal busy for
-	// some tens of milliseconds; past a second the person is better told than kept waiting.
-	// A cut that has its turn is finished, whatever the time.
-	busyWait = time.Second
+	// some tens of milliseconds. A cut that has its turn is finished, whatever the time.
+	//
+	// Past a second whoever opens a terminal is better told than kept waiting. A terminal that
+	// is made larger can be asked for nothing else meanwhile, and whoever attaches to it may
+	// come behind two such waits: the engine takes a terminal for gone that shows nothing in
+	// two seconds. Refused, it has the size it had, and may be asked again.
+	openWait   = time.Second
+	resizeWait = 250 * time.Millisecond
 	// A side of a screen is at most this many cells.
 	sideMax = 1000
 	// No string the library buffers may be longer.
@@ -152,8 +157,6 @@ type Pool struct {
 	// One slot a terminal being copied.
 	copying chan struct{}
 	now     func() time.Time
-	// busyWait, but for the tests.
-	wait time.Duration
 	// For the tests: called with a terminal at the named place, to fail there.
 	planted func(where string, t *term)
 	// Guards planted: a test plants while terminals' own goroutines run.
@@ -203,7 +206,7 @@ func newPool(lim Limits, wasm []byte) *Pool {
 		lim.Machine = defaultMachine
 	}
 	lim.Terminal = max(lim.Terminal, leastTerminal) / pageSize * pageSize
-	p := &Pool{lim: lim, wasm: wasm, screens: map[*Screen]struct{}{}, composing: make(chan struct{}, composeMax), copying: make(chan struct{}, copyTurns), now: time.Now, wait: busyWait}
+	p := &Pool{lim: lim, wasm: wasm, screens: map[*Screen]struct{}{}, composing: make(chan struct{}, composeMax), copying: make(chan struct{}, copyTurns), now: time.Now}
 	p.base.Store(3 << 19)
 	return p
 }
@@ -291,7 +294,7 @@ func (p *Pool) New(cols, rows uint16) (*Screen, error) {
 		return nil, err
 	}
 	need := p.estimate(int(cols), int(rows))
-	if err := p.withRoom(func(over <-chan struct{}) ([]*Screen, error) {
+	if err := p.withRoom(openWait, func(over <-chan struct{}) ([]*Screen, error) {
 		if p.Memory()+need <= p.high() {
 			return nil, nil
 		}
@@ -402,16 +405,16 @@ func (p *Pool) shrunk(s *Screen, over <-chan struct{}) bool {
 
 // withRoom is do, which gives ErrFull and the terminals it passed over
 // because they were busy, done again each time one of them has given room,
-// for busyWait at most. over is closed when that time is.
+// for wait at most. over is closed when that time is.
 //
 // No terminal's lock is held by the caller, nor by do once it has returned:
 // two terminals that each wait for the other's would wait for good.
-func (p *Pool) withRoom(do func(over <-chan struct{}) (busy []*Screen, err error)) error {
+func (p *Pool) withRoom(wait time.Duration, do func(over <-chan struct{}) (busy []*Screen, err error)) error {
 	busy, err := do(nil)
 	if !errors.Is(err, ErrFull) || len(busy) == 0 {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), p.wait)
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	for more := true; more && errors.Is(err, ErrFull) && len(busy) > 0; {
 		more = p.cutWhenFree(busy, ctx.Done()) && ctx.Err() == nil
@@ -1221,7 +1224,7 @@ func (s *Screen) setRegion(region []byte) {
 // the oldest of its scrollback to a resize that is taken, never all of it
 // and never its screens.
 func (s *Screen) Resize(cols, rows uint16) error {
-	return s.p.withRoom(func(over <-chan struct{}) (busy []*Screen, err error) {
+	return s.p.withRoom(resizeWait, func(over <-chan struct{}) (busy []*Screen, err error) {
 		err = s.resize(cols, rows, over, &busy)
 		return busy, err
 	})
