@@ -58,6 +58,6 @@ trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 lem_cores_take preview
 lem_make_network preview "$NETWORK" --label "$LEM_LABEL=runtime" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT"
 docker run --name "$CONTAINER" --label "$LEM_LABEL=runtime" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
-  --network "$NETWORK" --init --shm-size 1g --security-opt no-new-privileges \
+  --network "$NETWORK" --init --shm-size 1g --cpus "$LEM_CORES_CAP" --security-opt no-new-privileges \
   -e RT_PREVIEW_WIDTHS="${RT_PREVIEW_WIDTHS:-}" -e RT_TERM_RENDERER="${RT_TERM_RENDERER:-}" \
   "$IMAGE_ID" sh /usr/local/bin/preview-entry.sh "$@"

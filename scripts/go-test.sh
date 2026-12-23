@@ -10,7 +10,7 @@
 #
 # A run is bounded, so that several at once cannot take the machine: at most
 # LEM_GO_TEST_CPUS CPUs (16, or every core where there are fewer; down to 4
-# of them while other suites have the machine) and
+# of them while other suites have the machine; 4 for a selection) and
 # LEM_GO_TEST_MEMORY of memory (32g, a whole number with b, k, m or g; 0 is
 # no limit). GOMAXPROCS is the CPU bound, and what follows GOMAXPROCS follows
 # it: how many packages the go command builds and tests at once, t.Parallel,
@@ -142,6 +142,7 @@ for a in "$@"; do
   args+=("$a")
 done
 set -- ${args[@]+"${args[@]}"}
+[ "$SELECT" = 0 ] || CPUS="${LEM_GO_TEST_CPUS:-4}"
 if [ "${#NODE[@]}" != 0 ] && { [ "$SELECT" = 1 ] || [ "$GOFMT_WRITE" = 1 ]; }; then
   echo "go-test: name Go tests or the tests in internal/control/web/test, not both in one run" >&2
   exit 2
