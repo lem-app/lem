@@ -296,7 +296,15 @@ describe('asking a passkey', () => {
         getAuthenticatorData: () => buffer(auth),
       },
     });
-    const entry = { credentialId: id, algorithm: -7, publicKey: key, addedAt: 5, aaguid, syncable: true };
+    const entry = {
+      credentialId: id,
+      algorithm: -7,
+      publicKey: key,
+      addedAt: 5,
+      aaguid,
+      syncable: true,
+      transports: 0,
+    };
     expect(createdPasskey(made(-7, key), 5)).toEqual(entry);
     expect(createdPasskey(made(-7, key, data(0x45, ...aaguid, 0, 16, ...id)), 5)).toEqual({
       ...entry,

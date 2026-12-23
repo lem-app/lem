@@ -256,6 +256,7 @@ export interface LockCreateRequest {
   machine_id: string;
   key: string;
   request: string;
+  names?: true;
 }
 
 export type LockCreateResponse = SecretCreateResponse;
@@ -286,6 +287,8 @@ export interface LockReport {
   endorsement?: string;
   shares?: LockShare[];
   shares_cut?: true;
+  reads?: number;
+  names_key?: string;
 }
 
 export interface LockShare {
@@ -305,6 +308,7 @@ export interface LockTake {
   genesis?: string;
   changes: string[];
   endorsement?: string;
+  names_key?: string;
 }
 
 export type ProblemCode =

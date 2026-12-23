@@ -16,6 +16,7 @@ import {
   makeLock,
   memoryStorage,
   MemoryLockStore,
+  MemoryNamesStore,
 } from '@/test-lock';
 import { hasPass } from './changes';
 import { concat, same } from './codec';
@@ -62,6 +63,7 @@ beforeEach(() => {
 class Browser {
   readonly storage = memoryStorage();
   readonly store = new MemoryLockStore();
+  readonly names = new MemoryNamesStore();
   lock: LockKeeper;
   readonly cp: FakeControlPlane;
 
@@ -77,7 +79,7 @@ class Browser {
   }
 
   page(o: Partial<KeeperDeps> = {}): LockKeeper {
-    return lockPage(this.cp, { store: this.store, clock, ...o });
+    return lockPage(this.cp, { store: this.store, names: this.names, clock, ...o });
   }
 }
 
@@ -548,7 +550,7 @@ describe('a Change', () => {
     const { b, cp, m, all, phone } = await locked();
     const { phone: second, passkey } = await anotherPasskey(b);
     cp.drop = handed;
-    expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
+    expect(await b.lock.change({ add: passkey, name: '' }, phone, all)).toBe('done');
     expect(b.lock.view.pending).toBe('add');
     expect(b.lock.view.passkeys.map((p) => p.state)).toEqual(['in', 'adding']);
     cp.drop = () => false;
@@ -839,7 +841,7 @@ describe('a Change', () => {
     const { b, cp, m, phone } = await locked('mch_1', 'mch_2');
     const { passkey } = await anotherPasskey(b);
     const all = listed('mch_1', 'mch_2');
-    expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
+    expect(await b.lock.change({ add: passkey, name: '' }, phone, all)).toBe('done');
     cp.machines.delete('mch_1');
     expect(await b.lock.change({ remove: passkey.credentialId }, phone, listed('mch_2'))).toBe('done');
     const liar = await LockedMachine.make('mch_1');
@@ -855,7 +857,7 @@ describe('a Change', () => {
   it('reaches a machine that was away, which would still take the removed passkey until then', async () => {
     const { b, cp, machines, all, phone } = await locked('mch_1', 'mch_2');
     const { passkey } = await anotherPasskey(b);
-    await b.lock.change({ add: passkey }, phone, all);
+    await b.lock.change({ add: passkey, name: '' }, phone, all);
     const away = machines[1];
     if (away === undefined) throw new Error('no machine');
     cp.machines.delete('mch_2');
@@ -874,7 +876,7 @@ describe('a Change', () => {
   it('that removes a passkey names a machine that took another Change instead, for it may still take it', async () => {
     const { b, cp, machines, all, phone } = await locked('mch_1', 'mch_2');
     const { passkey } = await anotherPasskey(b);
-    expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
+    expect(await b.lock.change({ add: passkey, name: '' }, phone, all)).toBe('done');
     const [one, two] = machines;
     if (one === undefined || two === undefined) throw new Error('no machines');
     const c = new Browser(cp);
@@ -898,7 +900,7 @@ describe('a Change', () => {
   it('that removes a passkey names a listed machine that was never heard here, for it may still take it', async () => {
     const { b, cp, machines, all, phone } = await locked('mch_1', 'mch_2');
     const { passkey } = await anotherPasskey(b);
-    expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
+    expect(await b.lock.change({ add: passkey, name: '' }, phone, all)).toBe('done');
     const two = machines[1];
     if (two === undefined) throw new Error('no machine');
     cp.machines.delete('mch_2');
@@ -1342,7 +1344,7 @@ describe('two locks are never made where there is one', () => {
         },
       };
       const out = await c.lock.turnOn(k, 'Lem', all, (again) => {
-        void (when === 'before' ? first() : Promise.resolve()).then(again);
+        void (when === 'before' ? first() : Promise.resolve()).then(() => again());
       });
       expect(out).toBe('locked');
       expect(phone.touches).toBe(when === 'before' ? 0 : 1);
@@ -2539,7 +2541,7 @@ describe('the passkeys an unlock asks for', () => {
   it('are any on the one press after a passkey that showed nothing of its lock', async () => {
     const { cp, b, phone, all } = await locked();
     const { passkey, phone: later } = await anotherPasskey(b);
-    expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
+    expect(await b.lock.change({ add: passkey, name: '' }, phone, all)).toBe('done');
     const cold = new Browser(cp);
     await stop(cold.lock.heed('mch_1', 'pass_required'));
     const key = silent(later);
@@ -2622,7 +2624,7 @@ describe('a passkey that only the browser it was made in has', () => {
     const mac = Object.assign(new FakeAuthenticator(), { aaguid: chromium, syncable: false });
     expect(await b.lock.turnOn(mac, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
     const { passkey } = await anotherPasskey(b);
-    expect(await b.lock.change({ add: passkey }, mac, listed('mch_1'))).toBe('done');
+    expect(await b.lock.change({ add: passkey, name: '' }, mac, listed('mch_1'))).toBe('done');
     expect(b.lock.view.passkeys.map((p) => p.usedHere)).toEqual([true, false]);
     const cold = new Browser(cp);
     await stop(cold.lock.heed('mch_1', 'pass_required'));

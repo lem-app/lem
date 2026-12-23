@@ -4,9 +4,10 @@
 // What the owner calls a passkey. It is sealed in the lock's history under one key a lock has for its
 // life, which its machines give only to a browser that unlocked: whoever relays the history reads none.
 
-import { encodeDomain } from '@lem/runtime/lem-protocol.js';
+import { encodeDomain, encodeStr16 } from '@lem/runtime/lem-protocol.js';
 import { validateType } from '@lem/runtime/lem-wire.js';
 import { SCHEMA } from '@/api/wire';
+import type { OpBinding } from '@/machine/operate';
 import { concat, LockError, prefixed, sha256, u32 } from './codec';
 import { SEALED_NAME, type Passkey } from './statements';
 
@@ -32,6 +33,37 @@ const labelData = (lockId: Uint8Array, p: Key): Uint8Array =>
 
 const aes = (key: Uint8Array, use: 'encrypt' | 'decrypt') =>
   crypto.subtle.importKey('raw', new Uint8Array(key), 'AES-GCM', false, [use]);
+
+// The names key as a machine that has Lock on gives it: under its operation secret, which it hands only to
+// a browser that shows a pass. Null for one that does not open.
+export async function openNamesKey(
+  secret: CryptoKey,
+  m: OpBinding,
+  lockId: Uint8Array,
+  wrapped: Uint8Array,
+): Promise<Uint8Array | null> {
+  const info = concat(
+    encodeDomain('lem-lock-names-wrap-v1'),
+    encodeStr16(m.cpOrigin),
+    encodeStr16(m.machineId),
+    u32(m.keyVersion),
+    u32(m.epoch),
+  );
+  const hkdf = { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new Uint8Array(info) };
+  try {
+    const key = await crypto.subtle.deriveKey(hkdf, secret, { name: 'AES-GCM', length: 256 }, false, [
+      'decrypt',
+    ]);
+    const params = {
+      name: 'AES-GCM',
+      iv: new Uint8Array(wrapped.slice(0, NONCE)),
+      additionalData: new Uint8Array(lockId),
+    };
+    return new Uint8Array(await crypto.subtle.decrypt(params, key, new Uint8Array(wrapped.slice(NONCE))));
+  } catch {
+    return null;
+  }
+}
 
 export async function sealLabel(
   lockId: Uint8Array,

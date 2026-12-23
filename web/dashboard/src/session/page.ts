@@ -10,7 +10,7 @@ import { SignalingSocket } from '@/api/signaling';
 import type { DashboardConfig } from '@/lib/config';
 import { AccountStore } from '@/machine/names-store';
 import { Names } from '@/machine/open-names';
-import { machineSecret, runOperation } from '@/api/operations';
+import { machineSecret, runOperation, type HeldSecret } from '@/api/operations';
 import { LockKeeper } from '@/lock/core';
 import { mayAsk, signalGone } from '@/lock/keeper';
 import { IdbLockStore } from '@/lock/store';
@@ -56,6 +56,8 @@ export class PageSignIn {
       offered: lockOffered,
       store: new IdbLockStore(),
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
+      names: this.accounts,
+      secret: (machineId) => this.secret(machineId),
       gone: signalGone(rpId),
       renewed: (machineId) => {
         this.workspace.secrets.drop(machineId);
@@ -84,6 +86,17 @@ export class PageSignIn {
     });
     this.workspace.setHold((on) => sync.hold(on));
     this.sync = sync;
+  }
+
+  private async secret(machineId: string): Promise<HeldSecret> {
+    const { secrets, signal } = this.workspace;
+    const held = secrets.get(machineId) ?? secrets.coming(machineId);
+    if (held !== null) return held;
+    const answer = machineSecret(this.api, this.signaling, this.workspace, machineId, { signal });
+    secrets.expect(machineId, answer);
+    const s = await answer;
+    secrets.keep(machineId, s);
+    return s;
   }
 
   get ended(): boolean {

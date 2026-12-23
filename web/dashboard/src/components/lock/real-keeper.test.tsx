@@ -56,7 +56,7 @@ async function world() {
   expect(on).toEqual({ locked: ['m_a', 'm_b'], notLocked: [] });
   const other = new FakeAuthenticator();
   const passkey = createdPasskey(await other.create(before.newPasskey('Lem')), NOW);
-  expect(await before.change({ add: passkey }, phone, BOTH)).toBe('done');
+  expect(await before.change({ add: passkey, name: '' }, phone, BOTH)).toBe('done');
   await Promise.all(BOTH.map((m) => before.taken(m.machine_id)));
   before.close();
   const lock = lockPage(cp, { store, clock, timers });

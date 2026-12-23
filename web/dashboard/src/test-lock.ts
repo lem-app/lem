@@ -8,9 +8,9 @@
  * Screens need none of that: fakeLock() gives them a view to draw and records what they ask.
  */
 
-import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url, encodeDomain, encodeStr16 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
-import { OperationUnsettled, type OperationOutcome } from '@/api/operations';
+import { OperationUnsettled, type HeldSecret, type OperationOutcome } from '@/api/operations';
 import type { LockResult } from '@/api/signaling';
 import type {
   HostKey,
@@ -24,10 +24,11 @@ import type { AskDeps } from '@/lock/ask';
 import { onceKey, openBox, reportMessage, sealBox } from '@/lock/box';
 import { extend, newLock, openChain, type Chain, type History } from '@/lock/chain';
 import { changeIn } from '@/lock/changes';
-import { concat, same, sha256, text } from '@/lock/codec';
+import { concat, same, sha256, text, u32 } from '@/lock/codec';
 import { LockKeeper } from '@/lock/core';
 import { OFF, type KeeperDeps, type Lock, type LockView, type Passkeys } from '@/lock/keeper';
 import { createdPasskey, decodeSigned } from '@/lock/passkey';
+import { namesKeyId } from '@/lock/label';
 import { signProof } from '@/lock/proof';
 import { decodeFirst, encodeFirst, ES256, type Passkey } from '@/lock/statements';
 import {
@@ -42,7 +43,8 @@ import {
   type Me,
 } from '@/lock/store';
 import { begin } from '@/lock/touch';
-import type { SecretBinding } from '@/machine/operate';
+import type { NamesKeyStore } from '@/lock/passkey-names';
+import type { OpBinding, SecretBinding } from '@/machine/operate';
 
 const ecdsa = { name: 'ECDSA', namedCurve: 'P-256' } as const;
 const buffer = (b: Uint8Array): ArrayBuffer => new Uint8Array(b).buffer;
@@ -186,6 +188,11 @@ export class LockedMachine {
   offered: Chain | null = null;
   /** At most this many Changes in one report. */
   part = 8;
+  /** An engine from before the passkeys of a lock had names. */
+  old = false;
+  /** What opens the names of its lock's passkeys, and the secret it hands that out under. */
+  namesKey: Uint8Array | null = null;
+  secret = crypto.getRandomValues(new Uint8Array(32));
 
   private constructor(
     readonly id: string,
@@ -219,6 +226,7 @@ export class LockedMachine {
   // Lock going on or off, or every pass ending, makes a new secret, and the lock key is made from it.
   private async renew(): Promise<void> {
     this.epoch++;
+    this.secret = crypto.getRandomValues(new Uint8Array(32));
     this.box = await onceKey();
   }
 
@@ -253,6 +261,7 @@ export class LockedMachine {
   unlock(): void {
     this.state = 'off';
     this.chain = null;
+    this.namesKey = null;
     this.unlocked = true;
   }
 
@@ -289,6 +298,22 @@ export class LockedMachine {
     };
   }
 
+  private async named(): Promise<Pick<LockReport, 'reads' | 'names_key'>> {
+    if (this.old) return {};
+    if (this.namesKey === null || this.state !== 'on' || this.chain === null) return { reads: 2 };
+    const at = { ...this.binding, epoch: this.epoch };
+    const names_key = encodeBase64Url(
+      await wrapNamesKey(this.secret, at, this.chain.state.lockId, this.namesKey),
+    );
+    return { reads: 2, names_key };
+  }
+
+  private async keepNamesKey(key: Uint8Array): Promise<void> {
+    const state = this.chain?.state;
+    if (this.old || state?.namesKeyId === undefined || !state.locked) return;
+    if (same(await namesKeyId(state.lockId, key), state.namesKeyId)) this.namesKey = key;
+  }
+
   /** As the engine does: the head is the one the Changes end at, and those it has are passed over. */
   async take(t: LockTake): Promise<LockReport['refused']> {
     try {
@@ -310,6 +335,7 @@ export class LockedMachine {
           next = await extend(next, [c]);
         }
       }
+      if (this.old && next.state.namesKeyId !== undefined) return 'refused';
       if (t.changes.length > 0 || t.first !== undefined)
         if (!next.heads.some((h) => same(h, decodeBase64Url(t.head)))) return 'refused';
       if (this.state === 'off' && this.chain === null) {
@@ -324,7 +350,11 @@ export class LockedMachine {
         this.waits = null;
         this.state = 'on';
       }
-      if (!next.state.locked) this.state = 'off';
+      if (!next.state.locked) {
+        this.state = 'off';
+        this.namesKey = null;
+      }
+      if (t.names_key !== undefined) await this.keepNamesKey(decodeBase64Url(t.names_key));
       if (anew || !next.state.locked) await this.renew();
     } catch {
       return 'refused';
@@ -340,6 +370,7 @@ export class LockedMachine {
     const chain =
       this.offered ??
       (await openChain(id, { first, genesis: decodeBase64Url(args.genesis), changes: [] }).catch(() => null));
+    if (this.old && chain?.state.namesKeyId !== undefined) return false;
     if (chain === null || !same(chain.heads.at(-1) ?? new Uint8Array(), decodeBase64Url(args.head)))
       return false;
     this.chain = chain;
@@ -348,7 +379,7 @@ export class LockedMachine {
     return true;
   }
 
-  async answer(request: Uint8Array): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
+  async answer(request: Uint8Array, names = false): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
     const from = new DataView(request.buffer, request.byteOffset).getUint32(65);
     let refused: LockReport['refused'];
     if (request.length > 69) {
@@ -364,7 +395,11 @@ export class LockedMachine {
           ? 'unreadable'
           : await this.take(JSON.parse(new TextDecoder().decode(take)) as LockTake);
     }
-    const doc = { ...this.report(from), ...(refused === undefined ? {} : { refused }) };
+    const doc = {
+      ...this.report(from),
+      ...(names ? await this.named() : {}),
+      ...(refused === undefined ? {} : { refused }),
+    };
     return this.seal(request, doc);
   }
 
@@ -422,7 +457,7 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
   };
 
   private async pass(m: LockedMachine, q: LockCreateRequest): Promise<void> {
-    const { sealed, sig } = await m.answer(decodeBase64Url(q.request));
+    const { sealed, sig } = await m.answer(decodeBase64Url(q.request), q.names);
     const out = await this.relay(
       {
         v: 1,
@@ -437,6 +472,41 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
     );
     for (const r of out) this.waiting.get(r.key)?.(r);
   }
+}
+
+/** As the engine seals it (protocol/lock-messages-v1.json holds both to one text). */
+export async function wrapNamesKey(
+  secret: Uint8Array,
+  m: OpBinding,
+  lockId: Uint8Array,
+  key: Uint8Array,
+  iv = crypto.getRandomValues(new Uint8Array(12)),
+): Promise<Uint8Array> {
+  const info = concat(
+    encodeDomain('lem-lock-names-wrap-v1'),
+    encodeStr16(m.cpOrigin),
+    encodeStr16(m.machineId),
+    u32(m.keyVersion),
+    u32(m.epoch),
+  );
+  const hk = await crypto.subtle.importKey('raw', buffer(secret), 'HKDF', false, ['deriveKey']);
+  const wrap = await crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: buffer(info) },
+    hk,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt'],
+  );
+  const params = { name: 'AES-GCM', iv: buffer(iv), additionalData: buffer(lockId) };
+  return concat(iv, new Uint8Array(await crypto.subtle.encrypt(params, wrap, buffer(key))));
+}
+
+/** What a browser keeps of names keys. */
+export class MemoryNamesStore implements NamesKeyStore {
+  readonly keys = new Map<string, Uint8Array>();
+  lockNamesKey = async (id: Uint8Array) => this.keys.get(encodeBase64Url(id)) ?? null;
+  keepLockNamesKey = async (id: Uint8Array, key: Uint8Array) => void this.keys.set(encodeBase64Url(id), key);
+  dropLockNamesKey = async (id: Uint8Array) => void this.keys.delete(encodeBase64Url(id));
 }
 
 /** localStorage for a test without a page. */
@@ -498,6 +568,16 @@ export function lockPage(
       return { ok: true };
     },
     renewed: (id) => void secrets.delete(id),
+    names: new MemoryNamesStore(),
+    secret: async (id): Promise<HeldSecret> => {
+      const m = cp.machines.get(id);
+      // As the engine does: with Lock on, only to a browser that shows a pass.
+      const shown = await lock.secret(id, new Uint8Array(65));
+      const plain = shown === undefined ? null : ((await m?.shown(shown)) ?? null);
+      if (m === undefined || (m.state === 'on' && plain === null)) throw new Error('refused');
+      const key = await crypto.subtle.importKey('raw', buffer(m.secret), 'HKDF', false, ['deriveKey']);
+      return { key, epoch: m.epoch, pub: m.machineKey, keyVersion: m.keyVersion };
+    },
     ...o,
   });
   return lock;

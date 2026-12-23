@@ -4,6 +4,7 @@
 import { FingerprintIcon } from '@phosphor-icons/react';
 import { useEffect, useMemo, useState } from 'react';
 import { useLem, useLock } from '@/app-context';
+import { Text } from '@/components/sharing/bits';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -17,7 +18,7 @@ import { useArming } from '@/lib/arming';
 import { same } from '@/lock/codec';
 import { passkeys, type PasskeyView } from '@/lock/keeper';
 import { passkeyCode } from '@/lock/name';
-import { addedOn, keeperName } from '@/lock/passkey-kind';
+import { addedAt, called, keeperName } from '@/lock/passkey-kind';
 import { Busy } from './AddPasskey';
 import { useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
@@ -62,7 +63,7 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
   const gone = now === undefined || now.state === 'removed';
   const [title, text] = !signed
     ? [
-        `Remove ${keeperName(passkey)}?`,
+        `Remove ${called(passkey)}?`,
         `It will no longer open your machines. ${ENDS_TEXT} Confirm with another of your passkeys.`,
       ]
     : view.lost === 'remove'
@@ -72,7 +73,10 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
         : gone
           ? still.length > 0
             ? ['Not removed everywhere yet', 'Some machines are still waiting for the change.']
-            : ['Passkey removed', 'You can now delete it from your password manager.']
+            : [
+                'Passkey removed',
+                `You can now delete it from your password manager. It was added on ${addedAt(passkey)}.`,
+              ]
           : ['Not removed yet', 'It still opens each machine until that machine has the change.'];
   return (
     <Dialog open role={signed ? 'dialog' : 'alertdialog'} onOpenChange={(o) => !o && close()}>
@@ -82,17 +86,24 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
       </DialogHeader>
       <DialogBody className="gap-4">
         {!signed && (
-          <dl className="flex flex-col gap-1 text-sm">
-            <div className="flex gap-2">
-              <dt className="text-muted-foreground">Added</dt>
-              <dd>{addedOn(passkey)}</dd>
-            </div>
-            <div className="flex gap-2">
-              <dt className="text-muted-foreground">Code</dt>
-              <dd className="font-mono [overflow-wrap:anywhere]" data-testid="passkey-code">
-                {code}
-              </dd>
-            </div>
+          // What no rename alters, as whoever holds one of the passkeys can sign a rename.
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+            <dt className="text-muted-foreground">Kept by</dt>
+            <dd>{keeperName(passkey)}</dd>
+            <dt className="text-muted-foreground">Added</dt>
+            <dd>{addedAt(passkey)}</dd>
+            {passkey.was !== '' && (
+              <>
+                <dt className="text-muted-foreground">Was</dt>
+                <dd className="min-w-0">
+                  <Text wrap value={passkey.was} />
+                </dd>
+              </>
+            )}
+            <dt className="text-muted-foreground">Code</dt>
+            <dd className="font-mono [overflow-wrap:anywhere]" data-testid="passkey-code">
+              {code}
+            </dd>
           </dl>
         )}
         {signed && view.lost !== 'remove' && <MachineNames label="May still open" ids={still} />}

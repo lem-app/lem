@@ -20,6 +20,7 @@ export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   locked: 'Lock is on already. Use your passkey instead.',
   'needs-unlock': 'Use your passkey first.',
   'no-passkey-stays': 'Add another passkey first.',
+  'no-names': 'The machines that know the names are offline. Try again once one is online.',
 };
 
 export const FAILED = 'That did not work. Try again.';

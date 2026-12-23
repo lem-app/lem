@@ -10,6 +10,8 @@ import { machine } from '@/test-utils';
 import { ADD_TEXT } from './AddPasskey';
 import { PasskeyList } from './PasskeyList';
 
+// A machine of the lock cannot read names yet.
+const NAMELESS: Partial<LockView> = { names: { waitsFor: ['m_b'], away: false } };
 const DAY = Date.UTC(2026, 10, 28, 12) / 1000;
 const key = (n: number, over: Partial<PasskeyView> = {}): PasskeyView => ({
   credentialId: new Uint8Array(16).fill(n),
@@ -18,6 +20,8 @@ const key = (n: number, over: Partial<PasskeyView> = {}): PasskeyView => ({
   addedAt: DAY,
   aaguid: new Uint8Array(16),
   syncable: true,
+  name: '',
+  was: '',
   state: 'in',
   acceptedBy: [],
   usedHere: false,
@@ -232,6 +236,125 @@ describe('removing one', () => {
   });
 });
 
+describe('what the owner calls them', () => {
+  const APPLE = Uint8Array.from(Buffer.from('fbfc3007154e4ecc8c0b6e020557d7bd', 'hex'));
+  const MAC = Uint8Array.from(Buffer.from('b53976664885aa6bcebfe52262a439a2', 'hex'));
+  const two = [
+    key(1, { name: 'Family', aaguid: APPLE }),
+    key(2, { name: 'Mac · Brave', aaguid: MAC, syncable: false }),
+  ];
+  const field = () => screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
+  const type = (value: string) => act(async () => void fireEvent.change(field(), { target: { value } }));
+  const save = () => button('Save');
+  const openRename = async (name: string) => {
+    await act(async () => button(`Rename ${name}`).click());
+    await flush();
+  };
+
+  it('come first, and who keeps one second, unless the name says that', async () => {
+    await draw({ passkeys: [...two, key(3, { name: 'Apple Passwords', aaguid: APPLE })] });
+    const texts = rows().map((r) => r.textContent ?? '');
+    expect(texts[0]).toMatch(/^FamilyApple Passwords · Can sync · added /);
+    expect(texts[1]).toMatch(/^Mac · BraveBrowser on a Mac · On one device · added /);
+    expect(texts[2]).toMatch(/^Apple PasswordsCan sync · added /);
+    expect(screen.getByRole('button', { name: /^Remove Mac · Brave, added / })).toBeTruthy();
+  });
+
+  it('can be changed on the only passkey too, and by no browser that is locked', async () => {
+    const lock = await draw({ passkeys: two.slice(0, 1) });
+    expect(button('Rename Family')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull();
+    act(() => lock.show({ state: 'locked' }));
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('one touch gives it another, as it was tidied', async () => {
+    const lock = await draw({ passkeys: two });
+    await openRename('Family');
+    expect(count(lock, 'look')).toBe(1);
+    expect(field().value).toBe('Family');
+    expect(save().disabled).toBe(true);
+    await type('  Family   account ');
+    await act(async () => save().click());
+    await flush();
+    expect(lock.calls.at(-1)?.args[0]).toEqual({ rename: key(1).credentialId, name: 'Family account' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('a new one that no machine has yet says so', async () => {
+    await draw({ pending: 'rename', passkeys: [key(1, { name: 'Family', state: 'renaming' })] });
+    expect(rows()[0]?.textContent).toContain('FamilyNot renamed yet');
+    expect(names('Waiting for')).toEqual(['alpha', 'beta']);
+    expect(screen.queryByRole('button', { name: 'Rename Family' })).toBeNull();
+  });
+
+  it.each([
+    ['mac · brave', 'Another passkey has this name.'],
+    ['a#b', 'A name cannot have # or hidden characters in it.'],
+    ['a\u202eb', 'A name cannot have # or hidden characters in it.'],
+    ['\u3164', 'A name cannot have # or hidden characters in it.'],
+    [
+      'é'.repeat(33),
+      'This name is too long: names can be at most 64 bytes, and some characters take several.',
+    ],
+  ])('%j is not taken', async (name, words) => {
+    await draw({ passkeys: two });
+    await openRename('Family');
+    await type(name);
+    expect(document.getElementById(field().getAttribute('aria-describedby') ?? '')?.textContent).toBe(words);
+    expect(save().disabled).toBe(true);
+  });
+
+  it.each([
+    ['declined', 'No passkey was used.'],
+    ['lost', 'Another browser changed your passkeys first. Try again.'],
+    [
+      'pending',
+      'An earlier change to Lock is still on its way to your machines. Try again once one is online.',
+    ],
+  ] as const)('%s: it keeps the old one, and the dialog says why', async (outcome, words) => {
+    const lock = await draw({ passkeys: two });
+    lock.answer('change', async () => outcome);
+    await openRename('Family');
+    await type('Work');
+    await act(async () => save().click());
+    await flush();
+    expect(screen.getByRole('alert').textContent).toBe(words);
+    expect(field().value).toBe('Work');
+  });
+
+  it('waits until every machine reads names, and says for which', async () => {
+    const lock = fakeLock({
+      ...OPEN,
+      passkeys: two,
+      names: { waitsFor: ['m_a', 'm_b'], away: false },
+    });
+    showLocked(<PasskeyList />, lock, [machine('m_a', 'alpha'), machine('m_b', 'beta', { online: false })]);
+    await flush();
+    await openRename('Family');
+    expect(names('Update these machines first.')).toEqual(['alpha']);
+    expect(names('Waiting for')).toEqual(['beta']);
+    expect(field().disabled).toBe(true);
+    act(() => lock.show({ names: { waitsFor: [], away: true } }));
+    expect(screen.getByRole('dialog').textContent).toContain('The machines that know the names are offline.');
+    expect(field().disabled).toBe(true);
+    act(() => lock.show({ names: { waitsFor: [], away: false } }));
+    expect(field().disabled).toBe(false);
+  });
+
+  it('removing one shows what a rename cannot alter, and what it was called first', async () => {
+    const lock = await draw({ passkeys: [key(1, { name: 'Phone', was: 'Work Mac', aaguid: MAC }), key(2)] });
+    await act(async () => screen.getByRole('button', { name: /^Remove Phone, added / }).click());
+    expect(screen.getByRole('heading', { name: 'Remove Phone?' })).toBeTruthy();
+    const facts = screen.getByRole('alertdialog').textContent ?? '';
+    expect(facts).toMatch(/Kept byBrowser on a MacAdded.*\d:\d\d.*WasWork MacCode/);
+    await vi.waitFor(() => expect(screen.getByTestId('passkey-code').textContent).not.toBe(''));
+    await press('Remove passkey');
+    act(() => lock.show({ passkeys: [key(2)] }));
+    expect(screen.getByRole('dialog').textContent).toMatch(/password manager\. It was added on .*\d:\d\d/);
+  });
+});
+
 describe('adding one', () => {
   const signals = vi.fn(async () => {});
   let phone: FakeAuthenticator;
@@ -263,7 +386,7 @@ describe('adding one', () => {
   }
 
   it('one press makes it, and a passkey that is there already signs for it', async () => {
-    const lock = await openAdd();
+    const lock = await openAdd(NAMELESS);
     lock.answer('change', async () => {
       lock.show({ pending: 'add' });
       return 'done';
@@ -281,8 +404,36 @@ describe('adding one', () => {
     expect(signals).not.toHaveBeenCalled();
   });
 
+  it('its name is there to change before a passkey signs for it', async () => {
+    phone.aaguid = Uint8Array.from(Buffer.from('fbfc3007154e4ecc8c0b6e020557d7bd', 'hex'));
+    const lock = await openAdd({ passkeys: [key(1, { name: 'Apple Passwords' })] });
+    await press('Create passkey');
+    const field = (await screen.findByRole('textbox', { name: 'Name' })) as HTMLInputElement;
+    expect(count(lock, 'change')).toBe(0);
+    expect(field.value).toBe('Apple Passwords 2');
+    expect(document.activeElement).not.toBe(field);
+    for (const value of ['', 'apple passwords']) {
+      await act(async () => void fireEvent.change(field, { target: { value } }));
+      expect(button('Use passkey').disabled).toBe(true);
+    }
+    await act(async () => void fireEvent.change(field, { target: { value: 'Family' } }));
+    await press('Use passkey');
+    expect(lock.calls.at(-1)?.args[0]).toMatchObject({
+      add: { credentialId: phone.credentialId },
+      name: 'Family',
+    });
+  });
+
+  it('has no name where names cannot be given yet', async () => {
+    const lock = await openAdd({ names: { waitsFor: [], away: true } });
+    await press('Create passkey');
+    await vi.waitFor(() => expect(count(lock, 'change')).toBe(1));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(lock.calls.at(-1)?.args[0]).toMatchObject({ name: '' });
+  });
+
   it('the second touch closed: another press uses the same passkey, and leaving calls it unknown', async () => {
-    const lock = await openAdd();
+    const lock = await openAdd(NAMELESS);
     lock.answer('change', async () => 'declined');
     await press('Create passkey');
     await vi.waitFor(() => expect(button('Use passkey').disabled).toBe(false));
@@ -306,7 +457,7 @@ describe('adding one', () => {
       },
     ],
   ])('%s: a machine may have it, so it is never called unknown', async (_, change) => {
-    const lock = await openAdd();
+    const lock = await openAdd(NAMELESS);
     lock.answer('change', change as never);
     await press('Create passkey');
     await vi.waitFor(() => expect(count(lock, 'change')).toBe(1));
