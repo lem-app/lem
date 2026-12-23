@@ -9,6 +9,8 @@
 // and keeps this one element for as long as the terminal is open: the draft lives in it and
 // nowhere else, so another layout moves the element and never makes a second.
 
+import { LAST_PATH, unquote } from './paths.js';
+
 // One action is one line of at most 256 KiB to the engine, its id and quoting included.
 const MAX_ACTION = 256 * 1024 - 512;
 const MAX_LISTED = 200;
@@ -45,10 +47,6 @@ const FIRST = Object.freeze({
 });
 const UNKNOWN = 'May not have been sent';
 
-// A path as the session's plugin writes it after a message's words, one word as a shell reads it:
-// as it is, or in single quotes, with a quote, a backslash or a ! outside them behind a backslash.
-const LAST_PATH = /(?:^|\s)([A-Za-z0-9_@%+=:,./-]+|'(?:[^'\\!]|'\\['\\!]')*')$/;
-const unquote = (w) => (w.startsWith("'") ? w.slice(1, -1).replace(/'\\(.)'/g, '$1') : w);
 // The most a run of them can be: MAX_FILES paths of 4 KiB, each written at most four times as long.
 const PATHS_TAIL = 16 * (4 * 4096 + 3);
 
@@ -98,6 +96,26 @@ export const asTaken = (s) => s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-
 // Without the blank lines around it; the first line keeps its indent, as pasted code needs it.
 export function messageText(value) {
     return value.replace(/^\s*\n/, '').trimEnd();
+}
+
+// Where a message names ref, as a word of its own; -1 for nowhere.
+function refAt(text, ref) {
+    let at = text.lastIndexOf(ref);
+    while (at >= 0 && !(/(^|\s)$/.test(text.slice(0, at)) && /^(?!-?\d)/.test(text.slice(at + ref.length)))) at = at === 0 ? -1 : text.lastIndexOf(ref, at - 1);
+    return at;
+}
+export const refersTo = (text, ref) => refAt(text, ref) >= 0;
+export const endsInRef = (text, ref) => refAt(text, ref) >= 0 && text.slice(refAt(text, ref) + ref.length).trim() === '';
+
+// A message with the reference `now` in the place of `was`, or on a line of its own at the end where
+// it has no `was`; '' for none.
+export function withRef(text, was, now) {
+    const at = was === null ? -1 : refAt(text, was);
+    if (at < 0) return now === '' ? text : `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${now} `;
+    const [before, after] = [text.slice(0, at), text.slice(at + was.length)];
+    if (now !== '') return before + now + after;
+    const rest = after.replace(/^ /, '');
+    return (rest === '' || rest.startsWith('\n') ? before.replace(/\n$/, '') : before) + rest;
 }
 
 const bare = (name) => (name.startsWith('/') ? name.slice(1) : name);
@@ -402,7 +420,8 @@ let boxes = 0;
 // the words for a failure, dropped(dataTransfer) the { files, folders } of a drop }.
 // wrote() is told of each change of what the box holds while the agent asks (update's asked): the
 // box is then one line that sends nothing, and its words go with an answer given above it.
-export function createBox({ act, dropped = () => {}, wrote = () => {}, files: uploads = null }) {
+// typed() is told of each change of its words.
+export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = () => {}, files: uploads = null }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
     let can = new Set();
@@ -542,6 +561,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, files: up
         render();
         grow();
         listUpdate();
+        typed();
     }
 
     // Chromium drops a composition whose field is written to, and never says that it ended.
@@ -1112,6 +1132,16 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, files: up
             return raw;
         },
         put(raw) { setField(field.value === '' ? raw : `${raw}\n\n${field.value}`); },
+        // Lines of a file named in the message (withRef), for the panel they are picked in.
+        refer(was, now) { setField(withRef(field.value, was, now)); },
+        refers: (ref) => refersTo(field.value, ref),
+        endsIn: (ref) => endsInRef(field.value, ref),
+        get takes() { return writable(); },
+        // A message written outside goes as one written here: what is not taken stays in the field.
+        say(text) {
+            setField(field.value === '' ? text : `${text}\n\n${field.value}`);
+            submit();
+        },
         came,
         focus,
         attach,

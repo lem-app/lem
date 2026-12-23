@@ -376,6 +376,10 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			s.send(id, flagFIN, nil)
 			return
 		}
+		if out, ok := shellSays(cmd); ok {
+			s.termWrite(id, echo+out)
+			return
+		}
 		if cmd == "hostile" {
 			s.termWrite(id, echo+hostileOutput)
 			return
@@ -559,14 +563,17 @@ func main() {
 		givenFiles.Store(fakeFolder+"/"+r.URL.Query().Get("name"), body)
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("/list", listAPI)
 	mux.HandleFunc("/sink", sinkAPI)
 	mux.HandleFunc("/snapshot", snapshotAPI)
 	mux.HandleFunc("/follow", followAPI)
 	mux.HandleFunc("/restart", restartAPI)
 	mux.HandleFunc("/folder", folderAPI)
 	mux.HandleFunc("/agent", agentAPI)
+	mux.HandleFunc("/shell", shellAPI)
 	mux.HandleFunc("/setup", setupAPI)
 	mux.HandleFunc("/sessions", sessionsAPI)
+	mux.HandleFunc("/opens", opensAPI)
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		neverImage.Store(r.URL.Query().Get("never-image") == "1")
 		w.WriteHeader(http.StatusNoContent)
@@ -581,6 +588,7 @@ func main() {
 		folderNow.Store(fakeFolder)
 		agentReset()
 		sessionsReset()
+		opensReset()
 		logbook.mu.Lock()
 		logbook.lines = map[string][]map[string]any{}
 		logbook.mu.Unlock()

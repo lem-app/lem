@@ -185,7 +185,7 @@ const make = (tag, cls, text) => {
 
 /**
  * host: resource() the terminal's id; offer(on) tells the dashboard whether there is something to
- * ask about; closed() gives the keys back.
+ * ask about; closed() gives the keys back; gone() that the question is no longer open.
  */
 export class AgentAsk {
     constructor({ host }) {
@@ -259,6 +259,7 @@ export class AgentAsk {
         this.draw([], []);
         this.acting = false;
         this.lost = false;
+        this.host.gone?.();
     }
 
     get keys() { return this.box.open; }

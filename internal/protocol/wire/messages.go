@@ -1234,6 +1234,25 @@ type FrameStatus struct {
 
 type FrameCopyAsk struct{ FrameEnvelope }
 
+// FrameOpenAsk is a terminal frame's word that a program on its machine wants
+// a web page opened.
+type FrameOpenAsk struct {
+	FrameEnvelope
+	ID  string `json:"id"`
+	URL string `json:"url"`
+}
+
+type FrameOpenGone struct {
+	FrameEnvelope
+	ID string `json:"id"`
+}
+
+type FrameOpenAnswer struct {
+	FrameEnvelope
+	ID    string `json:"id"`
+	State string `json:"state"`
+}
+
 type FramePing struct{ FrameEnvelope }
 
 type FramePong struct{ FrameEnvelope }
@@ -1241,6 +1260,18 @@ type FramePong struct{ FrameEnvelope }
 type FrameFiles struct{ FrameEnvelope }
 
 type FrameAgentAsk struct{ FrameEnvelope }
+
+type FrameAgentStart struct {
+	FrameEnvelope
+	Do    string `json:"do"`
+	Again bool   `json:"again,omitempty"`
+	Text  string `json:"text,omitempty"`
+}
+
+type FrameAgentStarted struct {
+	FrameEnvelope
+	Is string `json:"is"`
+}
 
 type FrameAgentSetup struct {
 	FrameEnvelope
@@ -1316,6 +1347,18 @@ type FrameWheel struct {
 	Up    *bool `json:"up,omitempty"`
 	Shift *bool `json:"shift,omitempty"`
 	Alt   *bool `json:"alt,omitempty"`
+}
+
+type FrameTouch struct {
+	FrameEnvelope
+	Phase string `json:"phase"`
+	X     int    `json:"x"`
+	Y     int    `json:"y"`
+	DX    int    `json:"dx"`
+	DY    int    `json:"dy"`
+	Left  *bool  `json:"left,omitempty"`
+	Up    *bool  `json:"up,omitempty"`
+	At    int    `json:"at"`
 }
 
 type FrameTimingsAsk struct {

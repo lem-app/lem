@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { OPEN_ASKS, OpenRate, openPage } from './open-ask';
+
+const { cases } = JSON.parse(
+  readFileSync(resolve(process.cwd(), '../../protocol/vectors/wire/open-ask.json'), 'utf8'),
+) as { cases: { id: string; url: string; ok: boolean; host: string }[] };
+
+describe('openPage: the dashboard holds the address by itself', () => {
+  it('decides the shared cases as the engine and the frame do', () => {
+    expect(cases.length).toBeGreaterThan(20);
+    for (const c of cases) {
+      const p = openPage(c.url);
+      // The engine leaves a name under localhost to the page, which has no app for one.
+      expect(p !== null, c.id).toBe(c.ok && !c.host.endsWith('.localhost'));
+      if (p !== null) expect(p.host.replace(/:\d+$/, ''), c.id).toBe(c.host);
+    }
+  });
+
+  it("the machine's own address is an app's page, never one this device opens", () => {
+    expect(openPage('http://localhost:3000')).toEqual({
+      href: 'http://localhost:3000/',
+      host: 'localhost:3000',
+      app: { port: 3000, page: { path: '/' } },
+    });
+    expect(openPage('http://127.0.0.1/a?b=c#d')?.app).toEqual({
+      port: 80,
+      page: { path: '/a?b=c', hash: '#d' },
+    });
+    expect(openPage('https://github.com:8443/a')).toEqual({
+      href: 'https://github.com:8443/a',
+      host: 'github.com:8443',
+    });
+    // No app is reached on port 0, nor at a page its address cannot say.
+    expect(openPage('http://localhost:0/')).toBeNull();
+    expect(openPage('http://localhost:3000//evil.test/')).toBeNull();
+  });
+});
+
+describe('OpenRate', () => {
+  it('a terminal: three at once, then one in twenty seconds, and never more saved up', () => {
+    const r = new OpenRate();
+    const took = (now: number) =>
+      Array.from({ length: 100 }, () => r.take('t', 'm', now)).filter(Boolean).length;
+    expect(took(0)).toBe(OPEN_ASKS.burst);
+    expect(took(OPEN_ASKS.everyMs - 1)).toBe(0);
+    expect(took(OPEN_ASKS.everyMs)).toBe(1);
+    expect(took(100 * OPEN_ASKS.everyMs)).toBe(OPEN_ASKS.burst);
+  });
+
+  it('a machine: ten in ten minutes, over all its terminals; another machine has its own', () => {
+    const r = new OpenRate();
+    let shown = 0;
+    for (let i = 0; i < 20; i++) if (r.take(`t${i}`, 'm', i)) shown++;
+    expect(shown).toBe(OPEN_ASKS.machine);
+    expect(r.take('t98', 'm2', 20)).toBe(true);
+    expect(r.take('t99', 'm', OPEN_ASKS.machineMs - 1)).toBe(false);
+    expect(r.take('t99', 'm', OPEN_ASKS.machineMs)).toBe(true);
+  });
+
+  it('is quiet after a Cancel, for that terminal', () => {
+    const r = new OpenRate();
+    r.cancelled('t', 0);
+    expect(r.take('t', 'm', OPEN_ASKS.quietMs - 1)).toBe(false);
+    expect(r.take('t2', 'm', 1)).toBe(true);
+    expect(r.take('t', 'm', OPEN_ASKS.quietMs)).toBe(true);
+  });
+});

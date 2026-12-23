@@ -10,8 +10,9 @@ import { D, HOST_API, RES, hostLog, open, paneHead, resourceFrame, signIn, paneI
 
 export type Event = Record<string, unknown> & { kind: string };
 
-async function host(what: string, body?: string, more = ''): Promise<void> {
-  const r = await fetch(`${HOST_API}/agent?terminal=${RES.termA.id}&do=${what}${more}`, { method: 'POST', ...(body === undefined ? {} : { body }) });
+/** terminal: another than termA, once it is made. */
+export async function host(what: string, body?: string, more = '', terminal: string = RES.termA.id): Promise<void> {
+  const r = await fetch(`${HOST_API}/agent?terminal=${terminal}&do=${what}${more}`, { method: 'POST', ...(body === undefined ? {} : { body }) });
   expect(r.status, await r.text()).toBe(204);
 }
 
@@ -20,6 +21,8 @@ export const SESSION = { agent: 'claude-code', version: '2.1.353', id: 'f3ffd625
 export const agent = {
   /** Offer the stream to terminals opened from now on. Pair with off() in afterEach. */
   on: () => host('on'),
+  /** Terminals opened from now on carry no files, as the engine answers a guest who may type. */
+  guest: () => host('guest'),
   off: async () => {
     await host('session', 'null');
     await host('chunk', undefined, '&n=16384');

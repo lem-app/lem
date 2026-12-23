@@ -8,6 +8,7 @@ import type { InventorySnapshot } from '@/lib/inventory';
 
 // The wire's `label`: 1 to 64 UTF-8 bytes.
 export const LABEL_MAX_BYTES = 64;
+export const TERMINAL_NAME = 'shell';
 
 const utf8 = new TextEncoder();
 const bytes = (s: string): number => utf8.encode(s).length;

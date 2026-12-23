@@ -8,11 +8,12 @@ import type { ShareItem } from '@/api/types';
 import { SharingStore } from '@/lib/share-store';
 import { fakeWorkspace, list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { share, shareN } from '@/test-sharing';
+import { FakeSessions } from '@/runtime/test-sessions';
 import { EmptyPane } from './PaneHeader';
 
 const LAPTOP = machine('m_own', 'desk');
 
-async function renderPane(mine: ShareItem[]) {
+async function renderPane(mine: ShareItem[], sessions?: FakeSessions) {
   const api = {
     machines: async () => ({ machines: [LAPTOP] }),
     resources: async (id: string) => list(id, [terminal('trm_01JDX5Q0Z8K3M4N5P6R7S8T9OW', 'own shell')]),
@@ -26,6 +27,7 @@ async function renderPane(mine: ShareItem[]) {
     api: api as unknown as Partial<Api>,
     sharing,
     lem: { workspace } as never,
+    ...(sessions === undefined ? {} : { sessions }),
   });
   await act(async () => {
     await new Promise((res) => setTimeout(res, 0));
@@ -83,5 +85,24 @@ describe('a blank pane', () => {
     expect(await screen.findByText('own shell')).toBeTruthy();
     expect(screen.queryByText('Shared with me')).toBeNull();
     expect(screen.queryByRole('list', { name: 'Shared with me' })).toBeNull();
+  });
+});
+
+describe('New session in a blank pane', () => {
+  const entries = () =>
+    within(screen.getByRole('list', { name: 'Terminals and apps' }))
+      .getAllByRole('button')
+      .map((b) => b.textContent);
+
+  it('is the first entry, and opens its dialog', async () => {
+    await renderPane([], new FakeSessions());
+    expect(entries()[0]).toBe('New session');
+    fireEvent.click(screen.getByRole('button', { name: 'New session' }));
+    expect(await screen.findByRole('dialog', { name: 'New session' })).toBeTruthy();
+  });
+
+  it('is not there with the Agent view off', async () => {
+    await renderPane([]);
+    expect(entries()).not.toContain('New session');
   });
 });

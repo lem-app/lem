@@ -737,6 +737,9 @@ export type FrameIn =
   | { v: 1; t: 'clear_failed' };
 
 // A link to the machine itself the user pressed in a terminal frame: port, app path and fragment only.
+// What the dashboard says of a page a terminal's program asked to have opened.
+export type OpenState = 'shown' | 'refused' | 'closed';
+
 export interface FrameLink {
   v: 1;
   t: 'link';
@@ -774,6 +777,9 @@ export interface TerminalTimings {
   back: Timing;
   opening?: Opening;
 }
+
+// What a terminal's frame is asked to start; it types one of its own two lines, or nothing.
+export type AgentStart = 'start' | 'resume' | 'wait';
 
 // What the pane's bar shows of the coding agent in its terminal.
 export type AgentLayout = 'agent' | 'terminal' | 'both';
@@ -865,13 +871,27 @@ export type FrameOut =
   | { v: 1; t: 'timings_ask'; reset?: boolean }
   | { v: 1; t: 'files' }
   | { v: 1; t: 'agent_ask' }
+  | { v: 1; t: 'agent_start'; do: AgentStart; again?: true; text?: string }
   | { v: 1; t: 'agent_bar'; on: boolean }
   | { v: 1; t: 'agent_others'; on: boolean }
   | { v: 1; t: 'sessions_ask'; on: boolean }
+  | { v: 1; t: 'open_answer'; id: string; state: OpenState }
   | { v: 1; t: 'agent_push'; endpoint: string; p256dh: string; auth: string; key: string }
   | { v: 1; t: 'agent_unpush'; endpoint: string }
   | { v: 1; t: 'go'; path: string; hash?: string }
   | { v: 1; t: 'agent_layout'; layout: AgentLayout }
+  | {
+      v: 1;
+      t: 'touch';
+      phase: 'start' | 'move' | 'end' | 'cancel';
+      x: number;
+      y: number;
+      dx: number;
+      dy: number;
+      left?: boolean;
+      up?: boolean;
+      at: number;
+    }
   | {
       v: 1;
       t: 'wheel';
