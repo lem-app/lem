@@ -306,8 +306,65 @@ test('made narrow and wide again, a wheel goes as far as it is turned', async ({
   await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).toBeLessThan(wide);
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).toBe(wide);
+  // WebKit may heed no wheel once the page is laid out anew under a pointer that has not moved.
+  await page.mouse.move(0, 0);
   await scroller(f).hover();
   expect(Math.abs((await travel(f, () => page.mouse.wheel(0, -2000))) - 2000)).toBeLessThanOrEqual(1);
+});
+
+test('made narrow and wide again, the words being read stay where they are, and the latest stays the latest', async ({ page }) => {
+  await agent.can('queue');
+  await agent.session();
+  await agent.say(...Array.from({ length: 300 }, (_, i) => says(`m${i}`, Array.from({ length: i % 3 === 0 ? 900 : 90 }, (_, n) => `w${i}x${n}`).join(' '))));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('w299x89');
+  const resize = async (width: number) => {
+    const was = await scroller(f).evaluate((s) => s.clientWidth);
+    await page.setViewportSize({ width, height: 720 });
+    await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).not.toBe(was);
+    await f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
+  const fromEnd = () => scroller(f).evaluate((s) => Math.abs(s.scrollTop));
+  await resize(620);
+  expect(await fromEnd(), 'narrow, at the latest').toBeLessThanOrEqual(1);
+  await resize(1280);
+  expect(await fromEnd(), 'wide, at the latest').toBeLessThanOrEqual(1);
+
+  await scroller(f).hover();
+  await travel(f, () => page.mouse.wheel(0, -3000));
+  await f.locator('.lem-agent-box textarea').fill('a line\n'.repeat(5));
+  await f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const word = await f.evaluateHandle(() => {
+    const top = document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top;
+    const texts = document.createTreeWalker(document.querySelector('.lem-agent-units')!, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    while (texts.nextNode()) {
+      for (const { index } of (texts.currentNode as Text).data.matchAll(/w\d+x\d+/g)) {
+        range.setStart(texts.currentNode, index);
+        range.setEnd(texts.currentNode, index + 1);
+        if (range.getBoundingClientRect().top >= top) return range;
+      }
+    }
+    throw new Error('no word in sight');
+  });
+  const at = () => word.evaluate((r) => r.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top);
+  const line = await word.evaluate((r) => parseFloat(getComputedStyle(r.startContainer.parentElement!).lineHeight));
+  const from = await at();
+  for (const width of [620, 1280]) {
+    await resize(width);
+    expect(Math.abs((await at()) - from), `${width} wide`).toBeLessThanOrEqual(2 * line);
+  }
+  // The browser tells of a scroll before it tells of the new size.
+  await f.evaluate(() => addEventListener('resize', () => document.querySelector('.lem-agent-scroll')!.dispatchEvent(new Event('scroll')), { once: true }));
+  await resize(900);
+  expect(Math.abs((await at()) - from), 'made narrow in a scroll').toBeLessThanOrEqual(2 * line);
+  await layoutButton(f, 'Terminal').click();
+  await expect(view(f)).toBeHidden();
+  await page.setViewportSize({ width: 620, height: 720 });
+  await expect.poll(() => f.evaluate(() => innerWidth)).toBeLessThanOrEqual(620);
+  await layoutButton(f, 'Agent').click();
+  await expect(view(f)).toBeVisible();
+  await expect.poll(async () => Math.abs((await at()) - from), 'made narrow behind the terminal').toBeLessThanOrEqual(2 * line);
 });
 
 test('no blank is seen over the first message on the way to it', async ({ page }) => {

@@ -258,6 +258,8 @@ class Lane {
     }
 }
 
+const onPage = (el) => el.isConnected && el.getClientRects().length > 0;
+
 // host: what the terminal's page does for the view.
 //   resource()            the terminal's id
 //   link(address), open(href, event)   markdown()'s, with the terminal page's own rules
@@ -285,6 +287,7 @@ export class AgentView {
         this.b = 0;
         this.stick = true;
         this.owed = 0;
+        this.reading = { width: 0, lines: [] };
         // The height of what was taken away below, which the list keeps.
         this.pad = 0;
         // Room for what is not drawn above: see above().
@@ -474,7 +477,9 @@ export class AgentView {
             e.stopPropagation();
             if (!e.repeat) this.panel.toggle();
         }, true);
-        new ResizeObserver(() => this.layPanel(() => {})).observe(this.pane);
+        const sized = new ResizeObserver(() => this.layPanel(() => {}));
+        sized.observe(this.pane);
+        sized.observe(this.scroller);
         // Focus on the grid is no press: a browser puts it there by itself, with the window or
         // with a key at nobody.
         document.addEventListener('pointerdown', (e) => {
@@ -753,6 +758,7 @@ export class AgentView {
             this.fitPanel();
         };
         const was = this.panel.open;
+        this.rewrapped();
         if (!this.visible || !this.drawn || this.stick) lay();
         else this.hold(this.firstInSight(), lay);
         if (this.panel.open !== was) {
@@ -1505,11 +1511,14 @@ export class AgentView {
     hold(on, fn) {
         const tops = on.map((e) => e.getBoundingClientRect().top);
         fn();
-        const at = on.findIndex((e) => e.isConnected && e.getClientRects().length > 0);
-        if (at < 0) return;
+        const at = on.findIndex(onPage);
+        if (at >= 0) this.moveBy(on[at].getBoundingClientRect().top - tops[at]);
+    }
+
+    moveBy(px) {
         // Safari scrolls by whole pixels: what it left out is made up the next time, or a long
         // answer read while it is written would creep.
-        const by = on[at].getBoundingClientRect().top - tops[at] + this.owed;
+        const by = px + this.owed;
         // To set it, even to what it is, would end the way of a wheel or a key there.
         if (Math.abs(by) < 1) {
             this.owed = by;
@@ -1519,6 +1528,29 @@ export class AgentView {
         this.scroller.scrollTop = was + by;
         const left = by - (this.scroller.scrollTop - was);
         this.owed = Math.abs(left) < 1 ? left : 0;
+    }
+
+    noteReading() {
+        const { top } = this.scroller.getBoundingClientRect();
+        this.reading = {
+            width: this.scroller.clientWidth,
+            lines: this.firstInSight().map((el) => {
+                const r = el.getBoundingClientRect();
+                return { el, top: r.top - top, height: r.height };
+            }),
+        };
+    }
+
+    // The browser tells of another width once all is wrapped to it, and what was in sight is then
+    // known only from before. A line that began above the view has as much of it above as it had.
+    rewrapped() {
+        const { width, lines } = this.reading;
+        if (!this.visible || !this.drawn || this.stick || width === this.scroller.clientWidth) return;
+        const line = lines.find(({ el }) => onPage(el));
+        if (line === undefined) return;
+        const now = line.el.getBoundingClientRect();
+        const top = line.top < 0 ? line.top * (now.height / line.height) : line.top;
+        this.moveBy(now.top - this.scroller.getBoundingClientRect().top - top);
     }
 
     keep = (on, fn) => {
@@ -1555,6 +1587,7 @@ export class AgentView {
             this.comeBack();
             return;
         }
+        this.rewrapped();
         const units = this.main.units;
         // More than one go draws: those out of sight would be drawn and measured only to be taken away.
         if (this.stick && units.length - this.b > VIEW.more) {
@@ -1652,6 +1685,7 @@ export class AgentView {
         this.whenStill();
         // At the end still, of what is drawn: the next frame has the rest.
         if (this.stick && this.b < this.main.units.length && Math.abs(this.scroller.scrollTop) <= 8) return;
+        this.rewrapped();
         this.fill();
         this.stick = this.atEnd();
         this.settle();
@@ -1659,6 +1693,7 @@ export class AgentView {
 
     // What has been in sight counts as seen; the button says how much has not.
     settle() {
+        this.noteReading();
         const units = this.main.units;
         if (this.stick) this.seen = units.length;
         else {
