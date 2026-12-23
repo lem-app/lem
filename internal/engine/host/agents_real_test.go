@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,7 +24,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/agentplugin"
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 )
 
@@ -36,6 +36,7 @@ type openCode struct {
 	h             *harness
 	home, project string
 	plugin        string
+	config        string
 	model         *model
 }
 
@@ -60,7 +61,7 @@ func newOpenCode(h *harness) *openCode {
 		_ = os.RemoveAll(home)
 	})
 	lem := filepath.Join(home, ".local/lib/lem/current/lem")
-	for _, d := range []string{oc.project, filepath.Dir(lem), filepath.Dir(oc.plugin)} {
+	for _, d := range []string{oc.project, filepath.Dir(lem), filepath.Join(home, ".config/opencode")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +85,8 @@ func newOpenCode(h *harness) *openCode {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oc.write(filepath.Join(home, ".config/opencode/opencode.json"), string(config))
+	oc.config = string(config)
+	oc.write(filepath.Join(home, ".config/opencode/opencode.json"), oc.config)
 	// Each home has a server of its own, and all would take the same port of the same address.
 	oc.write(filepath.Join(home, ".config/opencode/service.json"), fmt.Sprintf(`{"hostname":"127.0.1.%d"}`, homes.Add(1)))
 	oc.addPlugin()
@@ -98,17 +100,21 @@ func (oc *openCode) write(file, text string) {
 	}
 }
 
-// addPlugin puts the plugin there at once and whole, as an installer's link does.
+// lem runs the program as this home's user would.
+func (oc *openCode) lem(args ...string) {
+	oc.h.t.Helper()
+	c := exec.Command(filepath.Join(oc.home, ".local/lib/lem/current/lem"), args...)
+	c.Env = []string{"HOME=" + oc.home, "PATH=" + os.Getenv("PATH")}
+	if out, err := c.CombinedOutput(); err != nil {
+		oc.h.t.Fatalf("lem %v: %v\n%s", args, err, out)
+	}
+}
+
+// addPlugin leaves the rest to OpenCode, which looks for plugins by itself: its settings stay.
 func (oc *openCode) addPlugin() {
 	oc.h.t.Helper()
-	dir, err := os.MkdirTemp(oc.home, "plugin")
-	if err != nil {
-		oc.h.t.Fatal(err)
-	}
-	for name, b := range agentplugin.OpenCode() {
-		oc.write(filepath.Join(dir, name), string(b))
-	}
-	if err := os.Symlink(dir, oc.plugin); err != nil {
+	oc.lem("plugin", "add", "opencode")
+	if _, err := os.Stat(filepath.Join(oc.plugin, "tui.js")); err != nil {
 		oc.h.t.Fatal(err)
 	}
 }
@@ -1088,7 +1094,11 @@ func TestRealOpenCodeCompactsAndIsToldAgain(t *testing.T) {
 
 func (oc *openCode) removePlugin() {
 	oc.h.t.Helper()
-	if err := os.Remove(oc.plugin); err != nil {
-		oc.h.t.Fatal(err)
+	oc.lem("plugin", "remove", "opencode", "--yes")
+	if _, err := os.Lstat(filepath.Dir(oc.plugin)); !errors.Is(err, os.ErrNotExist) {
+		oc.h.t.Fatalf("the folder made for the link: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(oc.home, ".config/opencode/opencode.json")); err != nil || string(b) != oc.config {
+		oc.h.t.Fatalf("OpenCode's settings: %v\n%s", err, b)
 	}
 }

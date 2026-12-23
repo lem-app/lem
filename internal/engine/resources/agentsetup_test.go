@@ -5,8 +5,10 @@ package resources
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -28,15 +30,20 @@ func setupEnv(t *testing.T) (e *env, id, settings string) {
 		}
 	}
 	write(t, settings, "{}")
-	e.m.cfg.AgentSetup = &agentsetup.Setup{Lib: lib, ConfigDir: filepath.Dir(settings),
-		Plugin: fstest.MapFS{"lem-agent/hooks/register.js": {Data: []byte("//")}}}
+	e.m.cfg.AgentSetup = agentsetup.Of(lib, home, nil)
+	e.m.cfg.AgentSetup.Claude.Plugin = fstest.MapFS{"lem-agent/hooks/register.js": {Data: []byte("//")}}
 	e.m.cfg.AgentView = func() bool { return true }
 	return e, id, settings
 }
 
-func (e *env) setup(l lease, id, do, digest string) (a AgentSetupAnswer, err error) {
+func (e *env) setup(l lease, id, do, digest string) (AgentSetupAnswer, error) {
 	e.t.Helper()
-	b, err := e.m.agentSetup(l, trm(id), do, digest)
+	return e.setupOf(l, id, agentsetup.ClaudeCode, do, digest)
+}
+
+func (e *env) setupOf(l lease, id, agent, do, digest string) (a AgentSetupAnswer, err error) {
+	e.t.Helper()
+	b, err := e.m.agentSetup(l, trm(id), agent, do, digest)
 	if err == nil {
 		if jerr := json.Unmarshal(b, &a); jerr != nil {
 			e.t.Fatal(jerr)
@@ -71,7 +78,7 @@ func TestAgentSetupAsksThenInstalls(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	// Taken out by hand, so that everything is as it was when that yes was given: it is spent.
-	lib := e.m.cfg.AgentSetup.Lib
+	lib := e.m.cfg.AgentSetup.Claude.Lib
 	if err := os.RemoveAll(filepath.Join(lib, "agent")); err != nil {
 		t.Fatal(err)
 	}
@@ -103,17 +110,95 @@ func TestAgentSetupAsksThenInstalls(t *testing.T) {
 	}
 }
 
+// openCode puts the program where its own installer does.
+func openCode(t *testing.T, home string) {
+	t.Helper()
+	bin := filepath.Join(home, ".opencode/bin/opencode")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each agent is asked about by its name, and a yes to one is none to another. The state without a
+// name is Claude Code's, as before there were others, with those found.
+func TestAgentSetupOfSeveral(t *testing.T) {
+	parallel(t)
+	e, id, settings := setupEnv(t)
+	home := filepath.Dir(filepath.Dir(settings))
+	owner := e.lease(trm(id), protocol.ActTerminalAttach)
+	ask := func(agent, do, digest string) AgentSetupAnswer {
+		t.Helper()
+		a, err := e.setupOf(owner, id, agent, do, digest)
+		if err != nil {
+			t.Fatalf("%s %s: %v", agent, do, err)
+		}
+		return a
+	}
+	states := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, a := range ask(agentsetup.ClaudeCode, SetupState, "").Agents {
+			got = append(got, a.Agent+" "+string(a.State))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("the agents are %q, want %q", got, want)
+		}
+	}
+	states("claude-code not_installed")
+	if a := ask(agentsetup.OpenCode, SetupPlanInstall, ""); a.State != agentsetup.NoAgent || a.Error != agentsetup.CodeNoAgent {
+		t.Fatalf("%+v", a)
+	}
+	openCode(t, home)
+	states("claude-code not_installed", "opencode not_installed")
+	plan := ask(agentsetup.OpenCode, SetupPlanInstall, "").Plan
+	link := filepath.Join(home, ".config/opencode/plugins/lem-agent")
+	if plan == nil || plan.Link != link || plan.Settings != "" || plan.Changes != nil {
+		t.Fatalf("%+v", plan)
+	}
+	if a := ask(agentsetup.ClaudeCode, SetupInstall, plan.Digest); a.Error != agentsetup.CodeChanged || read(t, settings) != "{}" {
+		t.Fatalf("a yes to another agent's: %+v", a)
+	}
+	if a := ask(agentsetup.OpenCode, SetupInstall, plan.Digest); a.Error != agentsetup.CodeChanged {
+		t.Fatalf("that yes a second time: %+v", a)
+	}
+	plan = ask(agentsetup.OpenCode, SetupPlanInstall, "").Plan
+	if a := ask(agentsetup.OpenCode, SetupInstall, plan.Digest); a.Error != "" || a.State != agentsetup.Installed || a.Agents != nil {
+		t.Fatalf("%+v", a)
+	}
+	states("claude-code not_installed", "opencode installed")
+	if a := ask(agentsetup.OpenCode, SetupRemove, ask(agentsetup.OpenCode, SetupPlanRemove, "").Plan.Digest); a.Error != "" || a.State != agentsetup.NotInstalled {
+		t.Fatalf("%+v", a)
+	}
+	if _, err := os.Lstat(link); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the link is still there: %v", err)
+	}
+	if _, err := e.setupOf(owner, id, "pi", SetupState, ""); resource.CodeOf(err) != resource.ErrInvalidArgument {
+		t.Fatalf("an agent Lem has no plugin for: %v", err)
+	}
+}
+
 // Each holds a digest that is good, so that only who asks is in the way. Every ask is refused
 // as for a terminal that does not exist, and nothing is written.
 func TestAgentSetupIsTheOwnersAlone(t *testing.T) {
 	parallel(t)
 	e, id, settings := setupEnv(t)
 	owner := e.lease(trm(id), protocol.ActTerminalAttach)
-	a, err := e.setup(owner, id, SetupPlanInstall, "")
-	if err != nil {
-		t.Fatal(err)
+	home := filepath.Dir(filepath.Dir(settings))
+	openCode(t, home)
+	good := map[string]string{}
+	for _, one := range e.m.cfg.AgentSetup.All() {
+		p, err := one.Plan(agentsetup.Install)
+		if err != nil {
+			t.Fatal(err)
+		}
+		good[one.ID()] = p.Digest
 	}
-	good := a.Plan.Digest
+	if len(good) < 2 {
+		t.Fatalf("the agents are %v", good)
+	}
 	ended := e.lease(trm(id), protocol.ActTerminalAttach)
 	ended.end()
 	shared := e.lease(trm(id), protocol.ActTerminalAttach)
@@ -121,13 +206,15 @@ func TestAgentSetupIsTheOwnersAlone(t *testing.T) {
 	other := e.createTerminal("other")
 	refused := func(who string, l lease) {
 		t.Helper()
-		for _, c := range [][2]string{{SetupState, ""}, {SetupPlanInstall, ""}, {SetupInstall, good}, {SetupRemove, good}} {
-			if _, err := e.setup(l, id, c[0], c[1]); resource.CodeOf(err) != resource.ErrNotFound {
-				t.Errorf("%s, %s: %v", who, c[0], err)
+		for name, digest := range good {
+			for _, c := range [][2]string{{SetupState, ""}, {SetupPlanInstall, ""}, {SetupInstall, digest}, {SetupRemove, digest}} {
+				if _, err := e.setupOf(l, id, name, c[0], c[1]); resource.CodeOf(err) != resource.ErrNotFound {
+					t.Errorf("%s, %s of %s: %v", who, c[0], name, err)
+				}
 			}
 		}
-		if read(t, settings) != "{}" {
-			t.Fatalf("%s wrote the settings", who)
+		if _, err := os.Lstat(filepath.Join(home, ".config")); err == nil || read(t, settings) != "{}" {
+			t.Fatalf("%s wrote something", who)
 		}
 	}
 	typist := protocol.Principal{Issuer: e.m.cfg.Owner.Issuer, Subject: "u_typist", Tenant: e.m.cfg.Owner.Tenant}
