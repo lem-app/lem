@@ -628,8 +628,10 @@ func TestAProgramIsReadOnce(t *testing.T) {
 		t.Fatalf("read %d times", reads)
 	}
 	kept := filepath.Join(b.Lib, "agent/opencode.programs")
-	b.write(kept, strings.Replace(b.read(kept), "2.6.6", "newest", 1))
+	was := b.read(kept)
+	b.write(kept, strings.Replace(was, "2.6.6", "newest", 1))
 	b.state(NotInstalled, "old_agent")
+	b.write(kept, was)
 	put("2.6.7")
 	if p, err := b.l.AddNow(); p == nil || err != nil {
 		t.Fatalf("%v %v", p, err)
