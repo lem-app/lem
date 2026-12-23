@@ -15,6 +15,7 @@ import { CHANGES, CUT, HIDDEN, arrange, button, changeCounts, countsInto, diffRo
 import { createDecide } from './agent-decide.js';
 import { meantPath } from './agent-file.js';
 import { AgentPanel, panelKey } from './agent-panel.js';
+import { KEY } from './agent-sessions.js';
 import { AgentStream, ID, TurnMark, working } from './agent-stream.js';
 import { MD, markdown } from './markdown.js';
 import { fullPath } from './paths.js';
@@ -28,6 +29,8 @@ import { fullPath } from './paths.js';
 export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, line: 80, room: 40, still: 300, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
+// The session the conversation stays on, for a reload of this tab.
+const STAYS_KEY = 'lem.term.agent.session.v1';
 const KEPT_KEY = 'lem.term.agent.kept.v1';
 // draft: characters, as many as a message can have. talks: conversations.
 export const KEPT = Object.freeze({ draft: 256 << 10, talks: 8 });
@@ -267,7 +270,8 @@ class Lane {
 //   bare(px)              whether the grid shows nothing in its last px
 //   leaveTerminal()       closes what lies over the grid
 //   laid()                the layout changed
-//   tell(state, layout)   what the pane's own bar is to show, each of the schema's fixed words
+//   tell(state, layout, key)   what the pane's own bar is to show, each of the schema's fixed words,
+//                         and the engine's key of the session it is of, or null
 //   mark(status)          the session's state for the terminal's tab, one of a program status's words
 
 export class AgentView {
@@ -301,6 +305,12 @@ export class AgentView {
         // The conversation shown, and what the tab keeps of it, under which key.
         this.talk = null;
         this.keptAs = null;
+        this.talkKey = null;
+        // The files not sent yet of the sessions the user went from, by key: this page's memory only.
+        this.shelves = new Map();
+        this.lentBy = null;
+        this.every = false;
+        this.staysOn = undefined;
         this.kept = { draft: '', seen: '' };
         this.ended = false;
         this.present = false;
@@ -317,7 +327,7 @@ export class AgentView {
         this.turned = false;
         // The pane's own bar shows what this one does.
         this.there = false;
-        this.told = 'none none';
+        this.told = 'none none ';
         this.turnMark = new TurnMark();
         this.marked = 'none';
         // This page's message was taken while the session was idle, and it has not said busy
@@ -429,8 +439,11 @@ export class AgentView {
                 element: this.boxEl,
                 words: () => this.box.words,
                 empty: () => this.box.empty,
-                take: () => this.box.take(),
-                put: (held) => this.box.put(held),
+                take: () => {
+                    this.lentBy = this.keptAs;
+                    return this.box.take();
+                },
+                put: (held) => this.giveBack(held),
                 focus: () => this.box.focus(),
             },
         });
@@ -652,6 +665,49 @@ export class AgentView {
     }
     wheel(dy, at) { (this.panel.has(at) ? this.panel.body : this.scroller).scrollTop += dy; }
 
+    // Whose conversation this is: 'focused', or 'every' for one that stays on its session.
+    panes(mode) {
+        this.every = mode === 'every';
+        if (this.layout !== null) {
+            this.lay();
+            return;
+        }
+        if (!this.every || this.stream.key !== null || !this.opensAlone()) return;
+        try {
+            const key = sessionStorage.getItem(this.staysKey());
+            if (KEY.test(key ?? '')) this.stream.show(key);
+        } catch (e) {
+        }
+    }
+
+    // The user opened this session.
+    open(key) {
+        const shown = key === this.stream.key;
+        if (shown && this.layout !== null && this.layout !== 'terminal') return;
+        if (!shown) {
+            this.leave();
+            this.stream.show(key);
+        }
+        this.turned = true;
+        this.taken = false;
+        this.set('agent');
+        this.lay();
+        this.host.laid();
+    }
+
+    staysKey() { return `${STAYS_KEY} ${this.host.resource()}`; }
+
+    keepStay() {
+        const key = this.stream.staying ? this.stream.key : null;
+        if (this.layout === null || key === this.staysOn) return;
+        this.staysOn = key;
+        try {
+            if (key === null) sessionStorage.removeItem(this.staysKey());
+            else sessionStorage.setItem(this.staysKey(), key);
+        } catch (e) {
+        }
+    }
+
     // --- The layout ---
 
     choose(layout) {
@@ -713,9 +769,11 @@ export class AgentView {
     }
 
     lay() {
-        const next = layoutNow({ present: this.present, choice: this.choice ?? 'terminal', width: innerWidth, asking: this.peek || (this.asks && !this.dismissed) });
+        const next = layoutNow({ present: this.present, choice: this.choice ?? 'terminal', width: innerWidth, asking: this.peek || (this.asks && !this.dismissed && this.stream.only === null) });
         const was = this.layout;
         this.layout = next;
+        // Uncovered by itself the terminal shows this session's own pane, until its focus moves.
+        if (next !== null) this.stream.stay(this.every && (next === 'agent' || (next === 'asking' && !this.peek)));
         if (next !== was && (next === 'agent' || next === 'both')) this.taken = false;
         const wide = innerWidth >= VIEW.both;
         this.buttons.get('both').hidden = !wide;
@@ -796,9 +854,11 @@ export class AgentView {
         const shown = this.layout !== null;
         const layout = !shown ? 'none' : this.layout === 'asking' ? 'agent' : this.layout;
         const state = !shown ? 'none' : this.ended ? 'ended' : !this.stream.live ? 'reconnecting' : this.model.state?.status ?? 'none';
-        if (`${state} ${layout}` !== this.told) {
-            this.told = `${state} ${layout}`;
-            this.host.tell(Object.hasOwn(STATUS_WORDS, state) || ['ended', 'reconnecting'].includes(state) ? state : 'none', layout);
+        const key = shown ? this.stream.key : null;
+        this.keepStay();
+        if (`${state} ${layout} ${key ?? ''}` !== this.told) {
+            this.told = `${state} ${layout} ${key ?? ''}`;
+            this.host.tell(Object.hasOwn(STATUS_WORDS, state) || ['ended', 'reconnecting'].includes(state) ? state : 'none', layout, key);
         }
         const there = shown && this.there;
         // Keys the bar had stay in the frame, and go to no one else with it.
@@ -855,6 +915,11 @@ export class AgentView {
             this.expecting = false;
         }
         if (what === 'reset' || what === 'link' || what === 'end') this.expecting = false;
+        // The terminal the user asked for shows another session's pane: they stay at the terminal.
+        if ((what === 'reset' || what === 'session') && this.peek && this.talkKey !== null && this.stream.key !== this.talkKey) {
+            this.peek = false;
+            this.choice = 'terminal';
+        }
         if (what === 'reset') {
             this.reset();
             this.retold = true;
@@ -1050,9 +1115,38 @@ export class AgentView {
         if (inside && !panel.contains(document.activeElement) && document.hasFocus()) this.rest();
     }
 
-    // Another conversation. Words in the box stay under the user's hands, and are that one's from
-    // now on; its own draft is offered to an empty box.
+    leave() {
+        const { talkKey } = this;
+        const { draft, files } = this.box.leave();
+        this.save({ draft });
+        if (talkKey !== null) this.shelves.set(talkKey, files);
+        this.talk = this.talkKey = this.keptAs = null;
+        this.kept = { draft: '', seen: '' };
+        this.turnMark = new TurnMark();
+    }
+
+    // The words that went with an answer which was not taken, to the conversation they were written in.
+    giveBack(held) {
+        if (this.lentBy === this.keptAs || this.lentBy === null) {
+            this.box.put(held);
+            return;
+        }
+        const { draft, seen } = readKept(this.lentBy);
+        try {
+            writeKept(this.lentBy, { draft: draft === '' ? held : `${held}\n\n${draft}`, seen });
+        } catch (e) {
+        }
+    }
+
+    // Another conversation. Of the same agent, the words in the box stay under the user's hands, and
+    // are that one's from now on; its own draft is offered to an empty box. Another agent's session
+    // has its own box.
     turnTo(session) {
+        const { key } = this.stream;
+        if (this.talkKey !== null && key !== null && key !== this.talkKey && session.id !== this.talk) this.leave();
+        this.talkKey = key;
+        this.box.enter(this.shelves.get(key) ?? []);
+        this.shelves.delete(key);
         if (session.id === this.talk) return;
         const { draft } = this.kept;
         this.save({ draft: '' });
@@ -1075,6 +1169,10 @@ export class AgentView {
         }
     }
 
+    firstChoice() { return this.choice ?? (innerWidth < 600 && matchMedia('(pointer: coarse)').matches ? 'agent' : null); }
+
+    opensAlone() { return layoutNow({ present: true, choice: this.firstChoice(), width: innerWidth, asking: false }) === 'agent'; }
+
     ready() {
         const session = this.model.session;
         clearTimeout(this.endTimer);
@@ -1082,7 +1180,7 @@ export class AgentView {
             this.turnTo(session);
             // A phone opens in the conversation, when one is there as the page opens. Never
             // later: a session started in the terminal leaves the user where they type.
-            if (this.choice === null && !this.opened && innerWidth < 600 && matchMedia('(pointer: coarse)').matches) this.choice = 'agent';
+            if (!this.opened) this.choice = this.firstChoice();
             this.ended = false;
             this.present = true;
             // What is asked and the draft take their room first: the conversation opens in the rest.

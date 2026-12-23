@@ -1053,6 +1053,102 @@
       "ok": true
     },
     {
+      "id": "agent_panes-every",
+      "name": "agent_panes",
+      "json": "{\"v\":1,\"t\":\"agent_panes\",\"panes\":\"every\"}",
+      "ok": true
+    },
+    {
+      "id": "agent_panes-unknown-member",
+      "name": "agent_panes",
+      "json": "{\"v\":1,\"t\":\"agent_panes\",\"panes\":\"every\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "agent_panes-missing-v",
+      "name": "agent_panes",
+      "json": "{\"t\":\"agent_panes\",\"panes\":\"every\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_panes-missing-t",
+      "name": "agent_panes",
+      "json": "{\"v\":1,\"panes\":\"every\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_panes-missing-panes",
+      "name": "agent_panes",
+      "json": "{\"v\":1,\"t\":\"agent_panes\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_panes-case-folded-duplicate",
+      "name": "agent_panes",
+      "json": "{\"v\":1,\"t\":\"agent_panes\",\"panes\":\"every\",\"Panes\":\"every\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "agent_panes-other-version",
+      "name": "agent_panes",
+      "json": "{\"v\":2,\"t\":\"agent_panes\",\"panes\":\"every\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "agent_panes-focused",
+      "name": "agent_panes",
+      "json": "{\"v\":1,\"t\":\"agent_panes\",\"panes\":\"focused\"}",
+      "ok": true
+    },
+    {
+      "id": "agent_session-ok",
+      "name": "agent_session",
+      "json": "{\"v\":1,\"t\":\"agent_session\",\"session\":\"0123456789abcdef\"}",
+      "ok": true
+    },
+    {
+      "id": "agent_session-unknown-member",
+      "name": "agent_session",
+      "json": "{\"v\":1,\"t\":\"agent_session\",\"session\":\"0123456789abcdef\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "agent_session-missing-v",
+      "name": "agent_session",
+      "json": "{\"t\":\"agent_session\",\"session\":\"0123456789abcdef\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_session-missing-t",
+      "name": "agent_session",
+      "json": "{\"v\":1,\"session\":\"0123456789abcdef\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_session-missing-session",
+      "name": "agent_session",
+      "json": "{\"v\":1,\"t\":\"agent_session\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_session-case-folded-duplicate",
+      "name": "agent_session",
+      "json": "{\"v\":1,\"t\":\"agent_session\",\"session\":\"0123456789abcdef\",\"Session\":\"0123456789abcdef\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "agent_session-other-version",
+      "name": "agent_session",
+      "json": "{\"v\":2,\"t\":\"agent_session\",\"session\":\"0123456789abcdef\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "sessions_ask-on",
       "name": "sessions_ask",
       "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":true}",
@@ -1101,6 +1197,12 @@
       "id": "sessions_ask-off",
       "name": "sessions_ask",
       "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":false}",
+      "ok": true
+    },
+    {
+      "id": "sessions_ask-every",
+      "name": "sessions_ask",
+      "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":true,\"panes\":\"every\"}",
       "ok": true
     },
     {
@@ -2607,6 +2709,12 @@
       "ok": true
     },
     {
+      "id": "agent-session",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"agent\",\"session\":\"0123456789abcdef\"}",
+      "ok": true
+    },
+    {
       "id": "pong-ok",
       "name": "pong",
       "json": "{\"v\":1,\"t\":\"pong\"}",
@@ -3876,6 +3984,55 @@
       "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":true,\"machine_id\":\"m\"}",
       "ok": false,
       "note": "whether to tell them, and nothing else"
+    },
+    {
+      "id": "sessions-ask-panes-other",
+      "name": "sessions_ask",
+      "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":true,\"panes\":\"all\"}",
+      "ok": false,
+      "note": "panes is one word, or absent"
+    },
+    {
+      "id": "sessions-key-pane",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1,\"session\":\"w1:p2\",\"terminals\":[\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"]}],\"more\":false}",
+      "ok": false,
+      "note": "a session is named by its key, never by a pane"
+    },
+    {
+      "id": "sessions-terminals-9",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1,\"session\":\"0123456789abcdef\",\"terminals\":[\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"]}],\"more\":false}",
+      "ok": false,
+      "note": "at most 8 terminals"
+    },
+    {
+      "id": "sessions-terminals-none",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"a\",\"folder\":\"/a\",\"state\":\"idle\",\"since\":1,\"session\":\"0123456789abcdef\",\"terminals\":[]}],\"more\":false}",
+      "ok": false,
+      "note": "a row has a terminal"
+    },
+    {
+      "id": "agent-session-pane",
+      "name": "agent_session",
+      "json": "{\"v\":1,\"t\":\"agent_session\",\"session\":\"w1:p2\"}",
+      "ok": false,
+      "note": "a session is named by its key, never by a pane"
+    },
+    {
+      "id": "agent-panes-other",
+      "name": "agent_panes",
+      "json": "{\"v\":1,\"t\":\"agent_panes\",\"panes\":\"off\"}",
+      "ok": false,
+      "note": "panes is one of its two words"
+    },
+    {
+      "id": "agent-key-other",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"agent\",\"session\":\"Fix the login\"}",
+      "ok": false,
+      "note": "a session is named by its key, never by its title"
     },
     {
       "id": "sessions-ask-number",

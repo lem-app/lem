@@ -6,7 +6,7 @@
 // kept in memory only, and never part of a request, an address, a stored layout or a log.
 
 import { createContext, useContext, useSyncExternalStore } from 'react';
-import type { InventoryItem, MachineSummary, SessionRow, TerminalItem } from '@/api/types';
+import type { AgentBar, InventoryItem, MachineSummary, SessionRow, TerminalItem } from '@/api/types';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import type { InventorySnapshot, InventoryStore } from '@/lib/inventory';
 import { openInWorkspace } from '@/lib/open-resource';
@@ -24,6 +24,10 @@ export interface AgentSession {
   // Both are the dashboard's own records, never the machine's words about itself.
   readonly machine: MachineSummary;
   readonly terminal: TerminalItem;
+  // Every one that shows it: a multiplexer's sessions share its terminals.
+  readonly terminals: readonly TerminalItem[];
+  // The machine's own name for it, where it has one: opaque, and told to that machine's frames alone.
+  readonly session?: string;
   // One line, never empty: the session's title, else its folder's name, else its terminal's label.
   readonly title: string;
   // The folder it began in, or '' where that is not known. One longer than 512 bytes is its end,
@@ -83,15 +87,29 @@ export function useSessions(): SessionsSnapshot | null {
 // How long an opened pane's frame has to say that it shows an agent.
 export const AGENT_WAIT_MS = 20_000;
 
-// Shows the session in its terminal's Agent view: in the pane it is open in, else in a new one. It
-// rejects as openInWorkspace does, for the page to say.
+// Shows the session in the Agent view of a terminal it runs in: in a pane it is open in, else in a new
+// one. It rejects as openInWorkspace does, for the page to say.
 export async function openSession(
   workspace: Pick<Workspaces, 'open' | 'snapshot'>,
   s: AgentSession,
 ): Promise<void> {
-  await openInWorkspace(workspace, s.machine, s.terminal);
-  const host = hostOf(workspace, s.machine, s.terminal);
-  if (host) turnToAgent(host);
+  const terminal = placeOf(workspace, s);
+  await openInWorkspace(workspace, s.machine, terminal);
+  const host = hostOf(workspace, s.machine, terminal);
+  if (!host) return;
+  if (s.session === undefined) turnToAgent(host);
+  else host.openSession(s.session);
+}
+
+// The terminal that shows it already, else one that is open, else the first.
+function placeOf(workspace: Pick<Workspaces, 'snapshot'>, s: AgentSession): TerminalItem {
+  const open = s.terminals.filter((t) => hostOf(workspace, s.machine, t) !== undefined);
+  const shows = open.find((t) => shownIn(hostOf(workspace, s.machine, t)?.agent() ?? null, s));
+  return shows ?? open[0] ?? s.terminal;
+}
+
+export function shownIn(bar: AgentBar | null, s: AgentSession): boolean {
+  return s.session === undefined || bar?.session === s.session;
 }
 
 function hostOf(
@@ -309,13 +327,16 @@ function rowsOf(
     inv.terminals.flatMap((t) => (t.machine === machine ? [[t.item.ref.id, t.item]] : [])),
   );
   return rows.flatMap((r) => {
-    const terminal = terminals.get(r.terminal);
+    const shown = (r.terminals ?? [r.terminal]).flatMap((id) => terminals.get(id) ?? []);
+    const terminal = shown[0];
     if (terminal === undefined) return [];
     return [
       {
-        key: `${machine.machine_id}/${r.terminal}`,
+        key: `${machine.machine_id}/${r.session ?? r.terminal}`,
         machine,
         terminal,
+        terminals: shown,
+        ...(r.session === undefined ? {} : { session: r.session }),
         title: r.title || chromeTitle(r.folder.split('/').findLast((p) => p !== '')) || terminal.label,
         folder: r.folder,
         state: r.state,

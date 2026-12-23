@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn, FrameOut, SessionsSaid } from '@/api/types';
 import { FocusGuard, POLL_MS } from './focus-guard';
 import {
@@ -13,6 +13,7 @@ import {
   type FrameKind,
 } from './frame-host';
 import { Liveness, PING_EVERY_MS } from './liveness';
+import { resetPanesMode, setPanesMode } from './panes-mode';
 
 const ORIGIN = 'https://h-abc.u.lem.test';
 const CID = 'AAAAAAAAAAAAAAAAAAAAAA';
@@ -1072,5 +1073,91 @@ describe("FrameHost: a machine's sessions", () => {
     f.deliver({ v: 1, t: 'title', s: 'x' });
     f.deliver({ v: 1, t: 'pong' });
     expect(f.got.map((m) => m.t)).toEqual(['pong']);
+  });
+});
+
+describe('FrameHost: the sessions of every pane', () => {
+  const T = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9T1';
+  const [A, B] = ['a'.repeat(16), 'b'.repeat(16)];
+  const row = { terminal: T, title: 'Fix the login', folder: '/home/u/shop', state: 'working', since: 5 };
+  const list = (...sessions: unknown[]) => ({ v: 1, t: 'sessions', s: 'list', sessions, more: false });
+  const told = (f: ReturnType<typeof frame>) => {
+    const w = f.host.el.contentWindow;
+    if (w === null) throw new Error('no frame window');
+    const post = vi.spyOn(w, 'postMessage');
+    return () =>
+      post.mock.calls.splice(0).flatMap(([m]) => {
+        const { t } = m as FrameOut;
+        return t === 'agent_panes' || t === 'agent_session' || t === 'sessions_ask' ? [m as FrameOut] : [];
+      });
+  };
+  beforeEach(() => {
+    localStorage.clear();
+    resetPanesMode();
+  });
+
+  it("tells the user's own terminal the choice and the session opened, once it can hear", () => {
+    const f = frame('terminal', true);
+    const sent = told(f);
+    f.host.ask('sessions', () => {});
+    f.host.openSession(A);
+    expect(sent()).toEqual([]);
+    f.host.post(INIT);
+    expect(sent()).toEqual([
+      { v: 1, t: 'agent_panes', panes: 'every' },
+      { v: 1, t: 'agent_session', session: A },
+      { v: 1, t: 'sessions_ask', on: true, panes: 'every' },
+    ]);
+    setPanesMode('focused');
+    expect(sent()).toEqual([
+      { v: 1, t: 'agent_panes', panes: 'focused' },
+      { v: 1, t: 'sessions_ask', on: true },
+    ]);
+    f.host.unmount();
+    setPanesMode('every');
+    expect(sent()).toEqual([]);
+  });
+
+  it("asks a machine's own page anew when the choice changes", () => {
+    const f = frame('machine');
+    const sent = told(f);
+    f.host.ask('sessions', () => {});
+    f.host.post(INIT);
+    setPanesMode('focused');
+    expect(sent()).toEqual([
+      { v: 1, t: 'sessions_ask', on: true, panes: 'every' },
+      { v: 1, t: 'sessions_ask', on: true },
+    ]);
+  });
+
+  // Planted: someone else's terminal and an app, one of which names a session of the user's.
+  it("tells a guest's terminal and an app nothing, and takes no key from them", () => {
+    for (const kind of ['terminal', 'app'] as const) {
+      const f = frame(kind);
+      const sent = told(f);
+      f.host.openSession(A);
+      f.host.post(INIT);
+      setPanesMode('focused');
+      expect(sent()).toEqual([]);
+      f.deliver({ v: 1, t: 'agent', state: 'idle', layout: 'agent', session: A });
+      expect(f.host.agent()).toEqual(kind === 'app' ? null : { state: 'idle', layout: 'agent' });
+      resetPanesMode();
+      localStorage.clear();
+    }
+  });
+
+  it('keeps every session of one terminal, each once, and says which one a pane shows', () => {
+    const f = frame('terminal', true);
+    const said: SessionsSaid[] = [];
+    f.host.ask('sessions', (m) => said.push(m));
+    f.host.post(INIT);
+    const [a, b] = [A, B].map((session) => ({ ...row, session, terminals: [T] }));
+    f.deliver(list(a, b, { ...a, title: 'again' }));
+    expect(said).toEqual([{ s: 'list', sessions: [a, b], more: false }]);
+    const changed = vi.fn();
+    f.host.onAgent(changed);
+    for (const session of [A, B]) f.deliver({ v: 1, t: 'agent', state: 'idle', layout: 'agent', session });
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(f.host.agent()?.session).toBe(B);
   });
 });

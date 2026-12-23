@@ -6,6 +6,7 @@
 // but what it passes on is an agent's and its tools': every member is checked for its type here,
 // and is text to whoever draws it. Nothing of it is stored, logged or posted to another window.
 
+import { KEY } from './agent-sessions.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 
 // line: characters of one line, over the engine's own most. action: bytes of one action. items:
@@ -303,9 +304,19 @@ export class AgentStream {
         // This browser's push subscription, which the machine is given each time the stream opens:
         // a machine keeps what it was given, and this heals one that lost it.
         this.pushSub = null;
+        // The session shown, by the engine's key for it and by the agent's id; null where not known.
+        this.key = null;
+        this.sid = null;
+        // Whether it stays when a multiplexer's focus moves to another pane. The terminal's reading
+        // follows the focus, so once that happened, or another session is opened, the session is read
+        // by its key (only). keyGone: the engine does not know that key.
+        this.staying = false;
+        this.only = null;
+        this.keyGone = false;
     }
 
-    get live() { return this.s !== null && this.s.ready; }
+    // Also between one reading and the next on the same connection, when nothing was lost.
+    get live() { return this.s !== null && (this.s.ready || this.s.anew); }
 
     owns(id) { return this.s !== null && this.s.id === id; }
 
@@ -318,14 +329,76 @@ export class AgentStream {
         this.openStream();
     }
 
-    openStream() {
+    stay(on) {
+        if (on === this.staying) return;
+        this.staying = on;
+        if (on) return;
+        this.keyGone = false;
+        if (this.only === null) return;
+        this.only = null;
+        this.readAnew();
+    }
+
+    show(key) {
+        this.key = key;
+        this.sid = this.epoch = this.seq = null;
+        this.staying = true;
+        this.keyGone = false;
+        // With none open yet it may be the focused pane's, which the terminal's own reading tells.
+        this.only = this.s === null && this.only === null ? null : key;
+        this.readAnew();
+    }
+
+    readAnew() {
+        this.cancel(this.timer);
+        this.letGo();
+        if (this.swsp !== null) this.openStream(true);
+    }
+
+    letGo() {
+        const s = this.s;
+        this.s = null;
+        this.unknown();
+        if (s === null) return;
+        s.swsp.dropCredit(s.id);
+        s.swsp.resetStream(s.id, 'cancelled', 'read anew');
+    }
+
+    // Whether a start is not for this page: of another session than the one it stays on.
+    strays({ session }) {
+        const key = typeof session?.key === 'string' && KEY.test(session.key) ? session.key : null;
+        const id = str(session?.id, null);
+        const same = isObject(session) && (key === this.key || (id !== null && id === this.sid));
+        if (this.staying && this.key !== null && this.only === null && !same) {
+            if (!this.keyGone) {
+                this.only = this.key;
+                this.readAnew();
+                return true;
+            }
+            if (this.sid !== null) {
+                this.only = this.key;
+                this.letGo();
+                this.changed('end');
+                return true;
+            }
+        }
+        this.keyGone = false;
+        if (isObject(session) || this.only === null) {
+            this.key = key;
+            this.sid = id;
+        }
+        return false;
+    }
+
+    openStream(anew = false) {
         this.timer = 0;
         const swsp = this.swsp;
         const id = swsp.newStreamId();
-        this.s = { id, swsp, ready: false, text: new TextDecoder(), line: '', epoch: null, seq: null };
+        this.s = { id, swsp, ready: false, anew, text: new TextDecoder(), line: '', epoch: null, seq: null };
         swsp.openCredit(id);
         const from = this.epoch !== null && this.seq !== null ? { from: { epoch: this.epoch, seq: this.seq } } : {};
-        if (!swsp.send(id, FLAG_SYN, JSON.stringify({ type: 'agent', resource: this.resource(), v: 1, ...from }))) this.lost(false);
+        const session = this.only === null ? {} : { session: this.only };
+        if (!swsp.send(id, FLAG_SYN, JSON.stringify({ type: 'agent', resource: this.resource(), v: 1, ...session, ...from }))) this.lost(false);
     }
 
     // The connection is gone; the next one's connect() goes on from here.
@@ -346,8 +419,9 @@ export class AgentStream {
     // Nothing said so far is kept.
     forget() {
         this.model = new AgentModel();
-        this.epoch = null;
-        this.seq = null;
+        this.epoch = this.seq = null;
+        this.key = this.sid = this.only = null;
+        this.keyGone = false;
     }
 
     // Sent, and no answer will come: each may have happened.
@@ -401,6 +475,12 @@ export class AgentStream {
             this.lost(true);
             return;
         }
+        if (this.only !== null) {
+            this.only = null;
+            this.keyGone = true;
+            this.readAnew();
+            return;
+        }
         this.lost(false);
         // The permit or the switch is gone, or an engine that reads this page otherwise: not asked
         // again on this connection.
@@ -422,6 +502,7 @@ export class AgentStream {
             return;
         }
         if (e.kind === 'start') {
+            if (this.strays(e)) return;
             const epoch = str(e.epoch);
             if (e.resumed === true && epoch !== this.epoch) {
                 // Not what is held here: everything is asked for instead.
@@ -443,6 +524,7 @@ export class AgentStream {
         if (Number.isSafeInteger(e.seq) && e.seq >= 0) s.seq = Math.max(s.seq ?? 0, e.seq);
         if (e.kind === 'ready') {
             s.ready = true;
+            s.anew = false;
             this.retryMs = AGENT.retry;
             this.givePush(s);
         }

@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomePage } from '@/components/pages/HomePage';
 import { Sidebar } from '@/components/shell/Sidebar';
 import { ToastStore } from '@/lib/toasts';
-import type { MachineSessions } from '@/runtime/sessions';
+import type { AgentSession, MachineSessions } from '@/runtime/sessions';
 import { aMachine, aSession, aTerminal, FakeSessions, listed } from '@/runtime/test-sessions';
-import type { MachineSummary, TerminalItem } from '@/api/types';
+import type { AgentBar, MachineSummary, TerminalItem } from '@/api/types';
 import { SidebarSessions } from './SessionList';
 import type { Lem } from '@/app-context';
 import { fakeWorkspace, list, OpenDialog, renderSignedIn } from '@/test-utils';
@@ -277,6 +277,40 @@ describe('the session shown in Workspaces', () => {
     history.replaceState(null, '', '/workspaces');
     renderSignedIn(ui, { api: { machines: async () => ({ machines: [] }) }, lem, sessions });
     expect(await marked()).toEqual(['Add export']);
+  });
+
+  it('of several in one terminal, is the one its pane shows', async () => {
+    const terminal = aTerminal('herdr');
+    const [a, b] = ['Fix the login', 'Add export'].map((title, i) =>
+      aSession(ALPHA, 'herdr', { title, terminal, session: `k${i}` }),
+    ) as [AgentSession, AgentSession];
+    let shows: AgentBar | null = null;
+    const heard = new Set<() => void>();
+    const host = { agent: () => shows, onAgent: (fn: () => void) => (heard.add(fn), () => heard.delete(fn)) };
+    const tab = { id: 'p1', machineId: ALPHA.machine_id, ref: terminal.ref, host };
+    const workspace = {
+      ...fakeWorkspace(),
+      snapshot: { waiting: 0, tabs: [tab], full: null, tiles: { workspaces: [], selected: 'p1' } },
+    };
+    history.replaceState(null, '', '/workspaces');
+    renderSignedIn(<SidebarSessions />, {
+      api: { machines: async () => ({ machines: [] }) },
+      lem: { workspace } as unknown as Partial<Lem>,
+      sessions: new FakeSessions([[ALPHA, listed(a, b)]]),
+    });
+    const ul = await homeList();
+    const marked = () => [...ul.querySelectorAll('[aria-current] bdi')].map((e) => e.textContent);
+    const say = (bar: AgentBar | null) =>
+      act(() => {
+        shows = bar;
+        heard.forEach((fn) => fn());
+      });
+    expect(rows(ul)).toHaveLength(2);
+    expect(marked()).toEqual([]);
+    say({ state: 'idle', layout: 'agent', session: 'k1' });
+    expect(marked()).toEqual(['Add export']);
+    say({ state: 'idle', layout: 'terminal', session: 'k0' });
+    expect(marked()).toEqual(['Fix the login']);
   });
 });
 

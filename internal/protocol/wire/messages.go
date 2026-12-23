@@ -1280,8 +1280,9 @@ type FrameAgentSetup struct {
 
 type FrameAgent struct {
 	FrameEnvelope
-	State  string `json:"state"`
-	Layout string `json:"layout"`
+	State   string `json:"state"`
+	Layout  string `json:"layout"`
+	Session string `json:"session,omitempty"`
 }
 
 type FrameAgentBar struct {
@@ -1294,9 +1295,20 @@ type FrameAgentOthers struct {
 	On bool `json:"on"`
 }
 
+type FrameAgentPanes struct {
+	FrameEnvelope
+	Panes string `json:"panes"`
+}
+
+type FrameAgentSession struct {
+	FrameEnvelope
+	Session string `json:"session"`
+}
+
 type FrameSessionsAsk struct {
 	FrameEnvelope
-	On bool `json:"on"`
+	On    bool   `json:"on"`
+	Panes string `json:"panes,omitempty"`
 }
 
 // FrameSessions is a machine's live agent sessions, or why the frame has none to tell.
@@ -1309,11 +1321,13 @@ type FrameSessions struct {
 }
 
 type FrameSession struct {
-	Terminal string `json:"terminal"`
-	Title    string `json:"title"`
-	Folder   string `json:"folder"`
-	State    string `json:"state"`
-	Since    int64  `json:"since"`
+	Terminal  string   `json:"terminal"`
+	Title     string   `json:"title"`
+	Folder    string   `json:"folder"`
+	State     string   `json:"state"`
+	Since     int64    `json:"since"`
+	Session   string   `json:"session,omitempty"`
+	Terminals []string `json:"terminals,omitempty"`
 }
 
 type FrameAgentLayout struct {

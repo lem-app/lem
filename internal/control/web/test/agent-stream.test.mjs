@@ -535,3 +535,113 @@ test('working: what a stopped turn left being written is let go once the session
     model.take({ kind: 'start', epoch: 'f', resumed: false, can: [], session });
     assert.equal(model.writing.size, 0);
 });
+
+// A multiplexer's panes: a session each, by key. The terminal's own reading follows the focus.
+const KEYS = ['a', 'b', 'c'].map((c) => c.repeat(16));
+const of = (n, over = {}) => ({ ...START, epoch: String(n).repeat(16), session: { ...START.session, id: `s${n}`, key: KEYS[n] }, ...over });
+const RESUMED = (n) => of(n, { resumed: true });
+const last = (swsp) => swsp.opened.at(-1);
+
+test('a session stays shown as the focus moves: read by its key, from where it was, with nothing lost', () => {
+    const { s, say, swsp, seen } = setup();
+    say(of(0), msg(1, 'm', 'of a'), READY);
+    s.stay(true);
+    assert.equal(swsp.opened.length, 1, 'read anew though it is the one in focus');
+    seen.length = 0;
+    say(of(1), msg(1, 'm', 'of b'), READY);
+    assert.deepEqual(last(swsp), { type: 'agent', resource: 'trm_x', v: 1, session: KEYS[0], from: { epoch: '0'.repeat(16), seq: 1 } });
+    assert.deepEqual([seen, s.live, s.model.items.get('m').text], [[], true, 'of a']);
+    say(RESUMED(0), READY);
+    assert.equal(s.key, KEYS[0]);
+    s.stay(false);
+    assert.equal('session' in last(swsp), false);
+    say(of(1), msg(1, 'm', 'of b'), READY);
+    assert.deepEqual([s.key, s.model.items.get('m').text], [KEYS[1], 'of b']);
+    say(of(2), READY);
+    assert.equal(s.key, KEYS[2], 'it no longer follows');
+});
+
+test('the focus on a pane with no agent leaves the session that stays', () => {
+    const { s, say, swsp } = setup();
+    say(of(0), READY);
+    s.stay(true);
+    say(of(0, { session: null }), READY);
+    assert.equal(last(swsp).session, KEYS[0]);
+});
+
+test('an engine that names no key is followed as ever', () => {
+    const { s, say, swsp } = setup();
+    say(START, READY);
+    s.stay(true);
+    say({ ...START, epoch: 'f'.repeat(16), session: { ...START.session, id: 'y' } }, READY);
+    assert.deepEqual([swsp.opened.length, s.model.session.id], [1, 'y']);
+});
+
+test('a session opened by its key: the terminal\'s own reading where it is the one in focus, else its own', () => {
+    for (const focused of [0, 1]) {
+        const swsp = new FakeChannel();
+        const { s, say } = setup();
+        s.disconnect();
+        s.show(KEYS[0]);
+        s.connect(swsp);
+        assert.equal('session' in swsp.opened[0], false);
+        say(of(focused), READY);
+        assert.deepEqual(swsp.opened.slice(1).map((o) => o.session), focused === 0 ? [] : [KEYS[0]]);
+    }
+    const { s, say, swsp } = setup();
+    say(of(0), READY);
+    s.show(KEYS[1]);
+    assert.deepEqual(last(swsp), { type: 'agent', resource: 'trm_x', v: 1, session: KEYS[1] });
+});
+
+test('a key the engine does not know: with nothing shown the page follows the focus', () => {
+    const { s, say, swsp } = setup();
+    s.show(KEYS[2]);
+    s.onReset(s.s.id, 'not_found');
+    assert.equal('session' in last(swsp), false);
+    say(of(1), READY);
+    assert.equal(s.key, KEYS[1]);
+});
+
+test('a session that ended while the page was away stays, ended; one with a new key goes on', () => {
+    const { s, say, seen } = setup();
+    say(of(0), msg(1, 'm', 'of a'), READY);
+    s.stay(true);
+    say(of(1), READY);
+    say(RESUMED(0), READY);
+    const next = new FakeChannel();
+    s.connect(next);
+    s.onReset(s.s.id, 'not_found');
+    say(of(0, { session: { ...START.session, id: 's0', key: KEYS[2] } }), READY);
+    assert.equal(s.key, KEYS[2], 'an engine that started anew ended it');
+    say(of(1), READY);
+    s.onReset(s.s.id, 'not_found');
+    seen.length = 0;
+    say(of(1), READY);
+    assert.deepEqual([seen, s.s], [['end'], null]);
+    s.stay(false);
+    assert.equal('session' in last(next), false);
+});
+
+// Planted: a frame of the reading before, on its way as the next one opened.
+test('nothing of the reading before is taken for the one after it', () => {
+    const { s, say } = setup();
+    say(of(0), READY);
+    const was = s.s.id;
+    s.show(KEYS[1]);
+    const b = enc(`${JSON.stringify(of(0))}\n`);
+    s.onFrame({ streamId: was, flags: FLAG_DAT, payload: b.buffer });
+    assert.equal(s.owns(was), false);
+    say(of(1), READY);
+    assert.equal(s.key, KEYS[1]);
+});
+
+// Planted: a press meant for the session that was in sight.
+test('an action is refused between two sessions, and one on its way is not known to have come', async () => {
+    const { s, say, swsp } = setup();
+    say(of(0), READY);
+    const before = s.act({ do: 'send', text: 'x' });
+    s.show(KEYS[1]);
+    assert.deepEqual([await before, await s.act({ do: 'send', text: 'y' })], [{ ok: false, code: 'unknown' }, { ok: false, code: 'failed' }]);
+    assert.equal(swsp.dats.length, 1);
+});

@@ -1907,3 +1907,36 @@ test('a terminal has no upstream origin; a path the stats do not name is not cal
     const pair = new Map([['p', { type: 'candidate-pair', selected: true, localCandidateId: 'l', remoteCandidateId: 'r' }]]);
     assert.equal(await selectedPath({ getStats: async () => pair }), null);
 });
+
+// Planted: an app's frame, and a tab's shell, that name a session. Neither is told of the machine's.
+test('agent_panes, agent_session: a terminal takes them after init, from the dashboard only', async () => {
+    const key = '0123456789abcdef';
+    const tell = (s, over) => {
+        s.send({ v: 1, t: 'agent_panes', panes: 'every' }, over);
+        s.send({ v: 1, t: 'agent_session', session: key }, over);
+    };
+    for (const kind of ['terminal', 'app']) {
+        const got = [];
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onAgentPanes: (p) => got.push(p), onAgentSession: (k) => got.push(k) } });
+        tell(s);
+        await settle();
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        tell(s, { origin: 'https://evil.test' });
+        tell(s, { source: { postMessage() {} } });
+        s.send({ v: 1, t: 'agent_panes', panes: 'off' });
+        s.send({ v: 1, t: 'agent_session', session: 'w1:p2' });
+        await settle();
+        assert.deepEqual(got, []);
+        tell(s);
+        await settle();
+        assert.deepEqual(got, kind === 'terminal' ? ['every', key] : []);
+    }
+    const got = [];
+    const s = setup({ config: TAB_CONFIG, hooks: { onAgentPanes: (p) => got.push(p), onAgentSession: (k) => got.push(k) } });
+    s.send(initFor('terminal'), { origin: tabOf('terminal') });
+    await settle();
+    tell(s, { origin: tabOf('terminal') });
+    await settle();
+    assert.deepEqual([s.frame.state, got], ['ready', []]);
+});

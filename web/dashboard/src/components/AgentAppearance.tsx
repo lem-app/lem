@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The Agent view's appearance in Settings: kept on this device with the terminal's, as it changes,
-// and drawn at once in every open Agent view.
+// The Agent view's settings: its appearance, kept on this device with the terminal's, as it changes,
+// and drawn at once in every open Agent view; and which of herdr's sessions it lists and opens.
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { Label, Select } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
+import { onPanesMode, panesMode, setPanesMode, type PanesMode } from '@/runtime/panes-mode';
 import {
   BOUNDS,
   onLookChange,
@@ -21,6 +22,11 @@ const THEMES: readonly (readonly [AgentTheme, string])[] = [
   ['terminal', 'Match the terminal'],
 ];
 
+const PANES: readonly (readonly [PanesMode, string])[] = [
+  ['every', 'Every pane'],
+  ['focused', 'Focused pane'],
+];
+
 export function AgentAppearanceSettings() {
   const [value, setValue] = useState(() => savedPrefs().agent);
   useEffect(() => onLookChange(() => setValue(savedPrefs().agent)), []);
@@ -30,7 +36,8 @@ export function AgentAppearanceSettings() {
     // The terminal's part as it is kept now: another tab may have changed it.
     savePrefs({ ...savedPrefs(), agent });
   };
-  const ids = { theme: useId(), size: useId(), mono: useId() };
+  const panes = useSyncExternalStore(onPanesMode, panesMode);
+  const ids = { panes: useId(), theme: useId(), size: useId(), mono: useId() };
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
@@ -69,6 +76,16 @@ export function AgentAppearanceSettings() {
       <div className="flex items-center justify-between gap-3">
         <Label htmlFor={ids.mono}>Code in the terminal&apos;s font</Label>
         <Switch id={ids.mono} checked={value.mono} onCheckedChange={(mono) => set({ mono })} />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={ids.panes}>herdr sessions</Label>
+        <Select id={ids.panes} value={panes} onChange={(e) => setPanesMode(e.target.value as PanesMode)}>
+          {PANES.map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </Select>
       </div>
     </div>
   );

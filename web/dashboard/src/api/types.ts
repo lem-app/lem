@@ -786,6 +786,8 @@ export type AgentLayout = 'agent' | 'terminal' | 'both';
 export interface AgentBar {
   state: 'none' | 'idle' | 'busy' | 'waiting' | 'ended' | 'reconnecting';
   layout: AgentLayout;
+  // The key of the session it is of, where the machine gave one.
+  session?: string;
 }
 
 // A machine's live agent sessions as its frame tells them, or why it has none to tell.
@@ -795,6 +797,10 @@ export interface SessionRow {
   folder: string;
   state: 'idle' | 'working' | 'blocked';
   since: number;
+  // The session's key and every terminal that shows it, terminal the first: only where every pane was
+  // asked for.
+  session?: string;
+  terminals?: string[];
 }
 export type SessionsSaid = { s: 'list'; sessions: SessionRow[]; more: boolean } | { s: 'cannot' | 'ended' };
 
@@ -874,7 +880,9 @@ export type FrameOut =
   | { v: 1; t: 'agent_start'; do: AgentStart; again?: true; text?: string }
   | { v: 1; t: 'agent_bar'; on: boolean }
   | { v: 1; t: 'agent_others'; on: boolean }
-  | { v: 1; t: 'sessions_ask'; on: boolean }
+  | { v: 1; t: 'agent_panes'; panes: 'focused' | 'every' }
+  | { v: 1; t: 'agent_session'; session: string }
+  | { v: 1; t: 'sessions_ask'; on: boolean; panes?: 'every' }
   | { v: 1; t: 'open_answer'; id: string; state: OpenState }
   | { v: 1; t: 'agent_push'; endpoint: string; p256dh: string; auth: string; key: string }
   | { v: 1; t: 'agent_unpush'; endpoint: string }

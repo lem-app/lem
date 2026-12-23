@@ -129,12 +129,30 @@ describe('SessionsStore', () => {
       key: 'm_a/trm_1',
       machine: A,
       terminal: t,
+      terminals: [t],
       title: 'Fix the login',
       folder: '/home/u/shop',
       state: 'working',
       since: 5,
     });
     expect(x.is(A)).toMatchObject({ state: 'listed', more: true });
+  });
+
+  it('lists each session of one terminal, with every terminal of it that is known', async () => {
+    const [one, two] = [aTerminal('1'), aTerminal('2')];
+    const x = await asking([[A, [one, two]]]);
+    const pane = (session: string, terminals: string[]) =>
+      row('1', { terminal: terminals[0] ?? '', session, terminals });
+    x.link(A).say({
+      s: 'list',
+      sessions: [pane('k1', ['trm_1', 'trm_2']), pane('k2', ['trm_9', 'trm_2']), pane('k3', ['trm_9'])],
+      more: false,
+    });
+    const s = x.store.getSnapshot().sessions;
+    expect(s.map((r) => [r.key, r.session, r.terminal, r.terminals])).toEqual([
+      ['m_a/k1', 'k1', one, [one, two]],
+      ['m_a/k2', 'k2', two, [two]],
+    ]);
   });
 
   // Planted: a machine that names a terminal of another machine, one there is not, and an app.
@@ -314,6 +332,28 @@ describe('openSession', () => {
     p.say({ state: 'busy', layout: 'terminal' });
     expect(p.host.agentLayout).toHaveBeenCalledTimes(1);
     expect(p.watched()).toBe(0);
+  });
+
+  it('hands a session with a key to the pane that shows it, else to one that is open, else to the first', async () => {
+    const terminals = ['1', '2', '3'].map((n) => aTerminal(n));
+    const of = aSession(m, '1', { session: 'k1', terminals });
+    const opened = async (panes: Record<string, string | null>) => {
+      const hosts = Object.entries(panes).map(([n, session]) => ({
+        n,
+        agent: () => ({ state: 'idle', layout: 'both', ...(session === null ? {} : { session }) }),
+        openSession: vi.fn(),
+        agentLayout: vi.fn(),
+      }));
+      const tabs = hosts.map((host) => ({ machineId: m.machine_id, ref: aTerminal(host.n).ref, host }));
+      const ws = { open: vi.fn(async () => 'tab'), snapshot: { tabs } };
+      await openSession(ws as unknown as Parameters<typeof openSession>[0], of);
+      expect(hosts.every((h) => h.agentLayout.mock.calls.length === 0)).toBe(true);
+      const told = hosts.filter((h) => h.openSession.mock.calls.length > 0).map((h) => h.n);
+      return [ws.open.mock.calls.map((c) => (c as unknown[])[2]), told];
+    };
+    expect(await opened({ 2: 'k2', 3: 'k1' })).toEqual([[terminals[2]], ['3']]);
+    expect(await opened({ 2: 'k2' })).toEqual([[terminals[1]], ['2']]);
+    expect(await opened({})).toEqual([[terminals[0]], []]);
   });
 
   it('leaves a pane that shows the agent as it is, and one that never says so', async () => {
