@@ -5,14 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Transport } from '@/api/types';
 import { AUTO_FALLBACK_MS, ResourceConnection, type ConnectionDeps } from './connection';
 import { StartQueue } from './pacing';
-import { BUILD, FP, base, flush, refusal, sdpWith, setup } from '@/test-connection';
+import { FP, base, flush, refusal, sdpWith, setup } from '@/test-connection';
 
 // A connection with the page's say in it, started and ready to ask for its permit.
 function pane(
   extra: Partial<ConnectionDeps>,
   opts: { relay?: boolean; kind?: 'terminal' | 'app'; transport?: Transport } = {},
 ) {
-  const s = setup(base, { relay: opts.relay ?? false, kind: opts.kind ?? 'terminal' });
+  const s = setup(base, { relay: opts.relay ?? false, kind: opts.kind ?? 'terminal', autoReady: true });
   s.conn.close();
   const conn = new ResourceConnection({
     ...s.deps,
@@ -20,7 +20,6 @@ function pane(
     ...extra,
   });
   void conn.start(document.createElement('div'));
-  s.frame({ v: 1, t: 'ready', build: BUILD });
   return { ...s, conn };
 }
 

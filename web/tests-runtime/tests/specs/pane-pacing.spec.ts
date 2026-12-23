@@ -5,13 +5,8 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, U1, cpState, signIn, since, workspace, type Res } from '../lib/rt.ts';
 
-// The dashboard's pace (web/dashboard/src/runtime/pacing.ts).
-const GAP_MS = 500;
-const BUCKET = 16;
-const REFILL_MS = 60_000 / 7;
-// A permit request follows its turn by the time the frame takes to make a certificate: seconds
-// on WebKit while the other frames load.
-const LATE_MS = 8_000;
+// How many frames the dashboard loads at once (web/dashboard/src/runtime/pacing.ts).
+const LOADING_AT_ONCE = 4;
 
 const PANES = 20;
 const MACHINE = RES.termA.machine;
@@ -55,6 +50,29 @@ async function store(page: Page, terms: Res[]): Promise<void> {
   expect(put.status()).toBe(200);
 }
 
+/** Counts the page's frames that are loading: from their address to their first word. */
+async function countLoading(page: Page): Promise<() => Promise<{ most: number; loaded: number }>> {
+  await page.addInitScript(() => {
+    if (window !== top) return;
+    const loading = new Set<HTMLIFrameElement>();
+    const count = { most: 0, loaded: 0 };
+    (window as unknown as { __loading: typeof count }).__loading = count;
+    const look = () => {
+      for (const f of loading) if (!f.isConnected) loading.delete(f);
+      count.most = Math.max(count.most, loading.size);
+    };
+    new MutationObserver((records) => {
+      for (const n of records.flatMap((m) => [m.target, ...m.addedNodes])) if (n instanceof HTMLIFrameElement && n.src !== '') loading.add(n);
+      look();
+    }).observe(document, { childList: true, subtree: true, attributeFilter: ['src'] });
+    addEventListener('message', (e: MessageEvent<{ t?: unknown } | null>) => {
+      if (e.data?.t !== 'ready') return;
+      for (const f of loading) if (f.contentWindow === e.source && loading.delete(f)) count.loaded++;
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { __loading: { most: number; loaded: number } }).__loading);
+}
+
 const showWorkspace = (page: Page, n: number) => page.locator('[data-ws-entry]').nth(n).getByRole('button').first().click();
 
 const statuses = (page: Page, list: Res[]) =>
@@ -64,7 +82,7 @@ test.afterEach(async ({ page }) => {
   expect((await page.request.post(`${D}/__rt/terminals/reset`)).status()).toBe(204);
 });
 
-test('a reload with 20 panes starts them a few at a time, inside the limits, says which wait, and connects them all', async ({ page }) => {
+test('a reload with 20 panes loads them a few at a time and connects them all with one permit each', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 2000, height: 1200 });
   await signIn(page, 'u1', '/workspace');
@@ -72,6 +90,7 @@ test('a reload with 20 panes starts them a few at a time, inside the limits, say
   await store(page, terms);
   const groups = [terms.slice(0, 8), terms.slice(8, 16), terms.slice(16)];
 
+  const loading = await countLoading(page);
   const t0 = Date.now();
   await page.reload();
   // Every pane is shown once: a pane connects when first shown.
@@ -80,25 +99,6 @@ test('a reload with 20 panes starts them a few at a time, inside the limits, say
     await expect(workspace(page).locator('[data-testid="pane-head"]:not([data-pane=""])')).toHaveCount(g.length);
   }
 
-  // More panes than the bucket holds: some wait, and a waiting pane on screen says so.
-  const card = workspace(page).getByTestId('pane-waiting').first();
-  let said = '';
-  for (let i = 0; said === '' && i < 9; i++) {
-    await showWorkspace(page, i % groups.length);
-    said = await card.innerText({ timeout: 1_000 }).catch(() => '');
-  }
-  if (said !== '' && process.env.RT_SCREENS === '1') {
-    await page.screenshot({ path: './results/screens/pane-waiting.png' });
-    await card.screenshot({ path: './results/screens/pane-waiting-card.png' });
-    // A phone shows one pane: the waiting one is chosen first, by a press on its header's edge.
-    await workspace(page).getByTestId('pane-head').filter({ hasText: 'Waiting to connect' }).first().click({ position: { x: 4, y: 4 } });
-    await page.setViewportSize({ width: 390, height: 800 });
-    if (await card.isVisible()) await page.screenshot({ path: './results/screens/pane-waiting-390.png' });
-    await page.setViewportSize({ width: 2000, height: 1200 });
-  }
-  expect(said.replace(/\s+/g, ' ').trim()).toMatch(/^Waiting to connect Lem starts a few connections at a time About \d+ s$/);
-  await expect(card.getByRole('button')).toHaveCount(0);
-
   // All of them connect, with no press.
   for (const [w, g] of groups.entries()) {
     await showWorkspace(page, w);
@@ -106,17 +106,9 @@ test('a reload with 20 panes starts them a few at a time, inside the limits, say
   }
 
   // One permit request each.
-  await page.waitForTimeout(2_000);
   const asked = since((await cpState()).connections, t0).filter((c) => terms.some((t) => t.id === c.resource));
   expect(asked.map((c) => c.resource).sort()).toEqual(terms.map((t) => t.id).sort());
-  const at = asked.map((c) => c.at).sort((a, b) => a - b);
-  // In no stretch of time, however short or long, more requests than the turns that stretch has.
-  for (const [i, from] of at.entries()) {
-    for (const [j, to] of at.entries()) {
-      if (j < i) continue;
-      const ms = to - from + LATE_MS;
-      const turns = Math.min(1 + Math.floor(ms / GAP_MS), BUCKET + Math.floor(ms / REFILL_MS));
-      expect(j - i + 1, `${j - i + 1} permit requests in ${to - from} ms (all: ${at.map((x) => x - (at[0] ?? 0)).join(' ')})`).toBeLessThanOrEqual(turns);
-    }
-  }
+  const { most, loaded } = await loading();
+  expect(loaded).toBeGreaterThanOrEqual(PANES);
+  expect(most).toBeLessThanOrEqual(LOADING_AT_ONCE);
 });
