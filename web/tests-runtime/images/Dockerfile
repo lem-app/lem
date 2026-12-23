@@ -62,6 +62,9 @@ COPY web/tests-runtime/tests/package.json web/tests-runtime/tests/pnpm-lock.yaml
 RUN pnpm install --frozen-lockfile --silent
 
 FROM playwright-deps AS playwright
+# WebKit draws with Mesa's software GL, which splits each frame over a thread a
+# core, up to 32. With two it draws the same for four tenths less.
+ENV LP_NUM_THREADS=2
 COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /rt/runtime/
 COPY web/tests-runtime/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh
 # Before the specs are copied, so a change to a spec alone does not run the

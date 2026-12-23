@@ -151,6 +151,9 @@ COPY e2e/tests/package.json e2e/tests/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --silent
 
 FROM playwright-deps AS playwright
+# WebKit draws with Mesa's software GL, which splits each frame over a thread a
+# core, up to 32. With two it draws the same for four tenths less.
+ENV LP_NUM_THREADS=2
 COPY e2e/tests ./
 COPY e2e/known-failing.txt /e2e/known-failing.txt
 COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /e2e/runtime/
