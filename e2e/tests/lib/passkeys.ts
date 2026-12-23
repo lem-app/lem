@@ -242,3 +242,12 @@ export async function presses(page: Page): Promise<() => Promise<number[]>> {
   });
   return () => named.jsonValue();
 }
+
+/** An authenticator that offers whatever passkey it has, for all that the page asked for some by name. */
+export async function ignoreNames(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const real = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = (options) =>
+      real({ ...options, publicKey: options?.publicKey && { ...options.publicKey, allowCredentials: [] } });
+  });
+}
