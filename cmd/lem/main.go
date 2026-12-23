@@ -38,6 +38,7 @@ const usage = `usage:
   lem update [--from DIR | --version vX.Y.Z] [--check] [--accept-format-change] | lem update --rollback
   lem uninstall [--yes] [--purge-state] [--disable-linger]
   lem plugin | lem plugin remove [--yes]
+  lem open ADDRESS   (in a terminal of Lem's: asks you in your browser)
   lem version [--keys | --formats]
 `
 
@@ -48,6 +49,9 @@ const holderCommand = "pty-holder"
 const agentLinkCommand = "agent-link"
 
 func main() {
+	if code, ok := runAs(os.Args[0], os.Args[1:]); ok {
+		os.Exit(code)
+	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
@@ -83,6 +87,7 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		defer startEngineLog(stderr)()
 		boundProcs()
 		_ = os.Unsetenv(ptyholder.LogFileEnv)
+		giveShellsABrowser()
 		// The bounds on the screens' memory are the engine's to say, on the command line.
 		lim, rest, err := ptyholder.ParseArgs(args[1:])
 		if err != nil {
@@ -99,6 +104,10 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 			return 0
 		}
 		return 2
+	case "open":
+		if len(args) == 2 {
+			return openPage(args[1:])
+		}
 	case "status":
 		if len(args) == 1 {
 			return runStatus(stdout, stderr)

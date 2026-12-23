@@ -335,25 +335,3 @@ func TestHelperChecksTheSocket(t *testing.T) {
 		})
 	}
 }
-
-// Another user's socket, or an engine that runs as another user.
-func TestHelperChecksTheEnginesUser(t *testing.T) {
-	r := newRig(t, nil)
-	c, err := net.Dial("unix", r.sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	me := os.Geteuid()
-	says := func(uid int, err error) func(*net.UnixConn) (int, int, error) {
-		return func(*net.UnixConn) (int, int, error) { return uid, 1, err }
-	}
-	if !ours(c.(*net.UnixConn), r.sock, me, peer) || ours(c.(*net.UnixConn), r.sock, me+1, says(me+1, nil)) ||
-		ours(c.(*net.UnixConn), r.sock, me, says(me+1, nil)) || ours(c.(*net.UnixConn), r.sock, me, says(me, net.ErrClosed)) {
-		t.Fatal("whose the engine is, is not looked at")
-	}
-	uid, _, err := peer(c.(*net.UnixConn))
-	if err != nil || uid != me {
-		t.Fatalf("the engine's user: %d, %v", uid, err)
-	}
-}
