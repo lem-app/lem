@@ -403,39 +403,43 @@ func TestCutRefusedForRoomIsTriedAgain(t *testing.T) {
 	}
 }
 
-// The planted fault: every turn to copy is taken, and a terminal is to be
-// cut. The control: the cut waits for its turn with none of the machine's
-// limit taken, so that terminals that grow meanwhile have the room, and is
-// done once there is a turn.
+// The planted fault: a cut asks for its room before its turn to copy, and
+// holds it for as long as others copy, while terminals that grow are refused.
+// The control: in a pool with no room left a cut still comes for its turn,
+// and is refused the room only then; with room, the terminal is cut.
 func TestCutWaitingForItsTurnHoldsNoRoom(t *testing.T) {
-	p := livePool(t, Limits{Terminal: 16 << 20, Machine: 64 << 20})
+	lim := Limits{Terminal: 16 << 20, Machine: 64 << 20}
+	p := livePool(t, lim)
 	s, err := p.New(80, 24)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.Write(logLines(10000))
 	was := p.Memory()
-	for range copyTurns {
-		p.copying <- struct{}{}
-	}
-	cut := make(chan bool)
-	go func() { cut <- p.shrunk(s, true) }()
-	// The cut has the terminal's lock from just before it wants its turn.
-	for s.mu.TryLock() {
-		s.mu.Unlock()
-		runtime.Gosched()
-	}
-	for range 50 {
-		if now := p.Memory(); now != was {
-			t.Errorf("a cut that waits for its turn took %d bytes of the machine's limit", now-was)
-			break
+	// With no buffer a turn is had only from this test, which so knows that
+	// the cut has come for it.
+	p.copying = make(chan struct{})
+	cutInTurn := func() bool {
+		t.Helper()
+		cut := make(chan bool, 1)
+		go func() { cut <- p.shrunk(s, true) }()
+		select {
+		case <-p.copying:
+		case <-cut:
+			t.Fatal("the cut ended without coming for its turn: it asked for room first")
 		}
-		time.Sleep(time.Millisecond)
+		p.copying <- struct{}{}
+		return <-cut
 	}
-	for range copyTurns {
-		<-p.copying
+	held := lim.Machine - was
+	if !p.take(held) {
+		t.Fatal("the rest of the pool could not be taken")
 	}
-	if !<-cut || p.Memory() >= was {
+	if cutInTurn() {
+		t.Error("the terminal was cut with no room for its copy")
+	}
+	p.give(held)
+	if !cutInTurn() || p.Memory() >= was {
 		t.Errorf("with a turn free the terminal was not cut: %d bytes counted, %d before", p.Memory(), was)
 	}
 	if n := unaccounted(p, []*Screen{s}); n != 0 {
