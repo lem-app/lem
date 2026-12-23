@@ -138,7 +138,7 @@ if [ "$force" = 0 ]; then
   curl -fsS --max-time 30 "$LEM_STAGING_URL/staging-runs" >"$rec" 2>/dev/null ||
     refuse "staging ($LEM_STAGING_URL) served no record of the builds it ran (/staging-runs)"
   bad="$({ LC_ALL=C grep -a -nvE '^[0-9a-f]{40} sha256:[0-9a-f]{64} [0-9]{1,12} [0-9]{1,12} (running|ended|failed)$' "$rec" | cut -d: -f1
-    awk '$4 + 0 < $3 + 0 {print NR}' "$rec"; } | sort -n | head -1)"
+    awk '$4 + 0 < $3 + 0 {print NR}' "$rec"; } | sort -n | sed -n 1p)"
   [ -z "$bad" ] || refuse "staging's record of the builds it ran ($LEM_STAGING_URL/staging-runs) is not readable at line $bad"
 fi
 

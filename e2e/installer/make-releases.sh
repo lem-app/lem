@@ -92,7 +92,7 @@ tmuxera() { # SRC
   bash "$tsrc/scripts/release/package.sh" "$tsrc" "$OUT/tmux-0.0.11" 0.0.11 "$(printf '%040x' 11)" "$DATE" "$EPOCH" \
     >"$W/tmuxera.log" 2>&1 || { cat "$W/tmuxera.log" >&2; exit 1; }
   rm -rf "$OUT/tmux-0.0.11/SHA256SUMS" "$OUT/tmux-0.0.11/lem-0.0.11-src.tar.gz" "$OUT/tmux-0.0.11/unreleased"
-  head -n 1 "$OUT/tmux-0.0.11/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the tmux-era release is not grammar v2" >&2; exit 1; }
+  head -n 1 "$OUT/tmux-0.0.11/lem-release.txt" | grep -x 'lem-release v2' >/dev/null || { echo "the tmux-era release is not grammar v2" >&2; exit 1; }
   sign "$OUT/tmux-0.0.11" 0.0.11
 }
 
@@ -104,7 +104,7 @@ rc() { # SRC
   bash "$rsrc/scripts/release/package.sh" "$rsrc" "$OUT/rc-0.0.12" 0.0.12 "$(printf '%040x' 12)" "$DATE" "$EPOCH" \
     >"$W/rc.log" 2>&1 || { cat "$W/rc.log" >&2; exit 1; }
   rm -rf "$OUT/rc-0.0.12/SHA256SUMS" "$OUT/rc-0.0.12/lem-0.0.12-src.tar.gz" "$OUT/rc-0.0.12/unreleased"
-  head -n 1 "$OUT/rc-0.0.12/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the rc release is not grammar v2" >&2; exit 1; }
+  head -n 1 "$OUT/rc-0.0.12/lem-release.txt" | grep -x 'lem-release v2' >/dev/null || { echo "the rc release is not grammar v2" >&2; exit 1; }
   sign "$OUT/rc-0.0.12" 0.0.12
 }
 
