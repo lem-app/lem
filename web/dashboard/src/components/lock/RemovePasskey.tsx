@@ -81,7 +81,7 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
   return (
     <Dialog open role={signed ? 'dialog' : 'alertdialog'} onOpenChange={(o) => !o && close()}>
       <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
+        <DialogTitle className="[overflow-wrap:anywhere]">{title}</DialogTitle>
         <DialogDescription role="status">{text}</DialogDescription>
       </DialogHeader>
       <DialogBody className="gap-4">

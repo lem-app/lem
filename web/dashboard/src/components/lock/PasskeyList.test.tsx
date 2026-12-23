@@ -348,7 +348,9 @@ describe('what the owner calls them', () => {
   it('removing one shows what a rename cannot alter, and what it was called first', async () => {
     const lock = await draw({ passkeys: [key(1, { name: 'Phone', was: 'Work Mac', aaguid: MAC }), key(2)] });
     await act(async () => screen.getByRole('button', { name: /^Remove Phone, added / }).click());
-    expect(screen.getByRole('heading', { name: 'Remove Phone?' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Remove Phone?' }).className).toMatch(
+      /overflow-wrap:anywhere/,
+    );
     const facts = screen.getByRole('alertdialog').textContent ?? '';
     expect(facts).toMatch(/Kept byBrowser on a MacAdded.*\d:\d\d.*WasWork MacCode/);
     await vi.waitFor(() => expect(screen.getByTestId('passkey-code').textContent).not.toBe(''));
