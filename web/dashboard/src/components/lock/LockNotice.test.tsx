@@ -8,6 +8,7 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { fakeLock } from '@/test-lock';
 import { showLocked } from '@/test-lock-screens';
 import { LockNotice, noticeText } from './LockNotice';
+import { LockSection } from './LockSection';
 import { PasskeyList } from './PasskeyList';
 
 afterEach(() => {
@@ -47,26 +48,36 @@ it('has one sentence for each', () => {
   expect(noticeText(news({ what: 'removed', removed: [p, q] }))).toBe('2 passkeys removed.');
   expect(noticeText(news({ what: 'changed', added: [p], removed: [q] }))).toBe('Passkeys changed.');
   expect(noticeText(news({ what: 'off' }))).toBe('Lock turned off.');
-  expect(noticeText(news({ what: 'again' }))).toBe('Lock is on again.');
+  expect(noticeText(news({ what: 'again' }))).toBe('Lock is on again, with 3 passkeys.');
+  expect(noticeText(news({ what: 'again', passkeys: 1 }))).toBe('Lock is on again.');
   expect(noticeText(news({ what: 'count' }))).toBe('Lock has 3 passkeys.');
 });
 
 it('is there until a press, asks "Not you?" of what somebody did, and never of a count', async () => {
   const lock = fakeLock({ state: 'open', kept: 'known' });
-  await act(async () => void showLocked(<LockNotice />, lock));
+  const both = (
+    <>
+      <LockNotice />
+      <hr />
+      <LockNotice count />
+    </>
+  );
+  await act(async () => void showLocked(both, lock));
   expect(screen.queryByTestId('lock-notice')).toBeNull();
   const count = news({ what: 'count' });
   act(() => lock.show({ news: count }));
   expect(screen.getByTestId('lock-notice').textContent).not.toContain('Not you?');
+  expect(screen.getByRole('separator').nextElementSibling).toBe(screen.getByTestId('lock-notice'));
   const off = news({ what: 'off' });
   act(() => lock.show({ news: off }));
   const bar = screen.getByTestId('lock-notice');
   expect(bar.getAttribute('role')).toBe('status');
+  expect(screen.getByRole('separator').previousElementSibling).toBe(bar);
   expect(bar.textContent).toContain('Lock turned off. Not you?');
   fireEvent.click(within(bar).getByRole('button', { name: 'Dismiss' }));
-  expect(lock.calls.at(-1)).toEqual({ what: 'saw', args: [off, false] });
+  expect(lock.calls.at(-1)).toEqual({ what: 'saw', args: [off] });
   fireEvent.click(within(bar).getByRole('button', { name: 'Review' }));
-  expect(lock.calls.at(-1)).toEqual({ what: 'saw', args: [off, true] });
+  expect(lock.calls.at(-1)).toEqual({ what: 'review', args: [off] });
   expect(location.pathname).toBe('/settings');
 });
 
@@ -84,4 +95,19 @@ it('Review leads to a list where the new one says so and can be removed', async 
   expect(within(row(1) as HTMLElement).getByRole('button', { name: /^Remove / })).toBeTruthy();
   act(() => lock.show({ passkeys: [old, { ...added, state: 'removed' }] }));
   expect(screen.queryByText(/Not you\?/)).toBeNull();
+});
+
+it('Review counts as seen once Lock is on screen in Settings, and not while the passkey is asked for', async () => {
+  const added = passkey(2, BRAVE);
+  const what = news({ added: [added] });
+  const known = { kept: 'known', checked: true, passkeys: [passkey(1), added], news: what } as const;
+  const lock = fakeLock({ ...known, state: 'locked' });
+  await act(async () => void showLocked(<LockSection />, lock));
+  const seen = () => lock.calls.filter((c) => c.what === 'saw');
+  act(() => lock.show({ reviewing: what }));
+  expect(seen()).toEqual([]);
+  act(() => lock.show({ state: 'open', reviewing: null }));
+  expect(seen()).toEqual([]);
+  act(() => lock.show({ reviewing: what }));
+  expect(seen()).toEqual([{ what: 'saw', args: [what, true] }]);
 });

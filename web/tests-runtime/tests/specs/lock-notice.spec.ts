@@ -54,6 +54,13 @@ const CASES: Record<string, Case> = {
     steps: () => [],
     note: () => ({ say: 'again' }),
   },
+  'again-several': {
+    words: 'Lock is on again, with 2 passkeys.',
+    short: 'Lock has 2 passkeys.',
+    start: old(),
+    steps: () => [],
+    note: () => ({ say: 'again' }),
+  },
   count: { words: 'Lock has 2 passkeys.', short: 'Lock has 2 passkeys.', start: old(), steps: () => [], note: () => null },
 };
 
@@ -69,6 +76,15 @@ async function told(page: Page, c: Case): Promise<void> {
   await keep(page, m, over === null ? null : { ...last, ...over });
   await page.reload();
   await expect(bar(page)).toBeVisible({ timeout: 30_000 });
+}
+
+/** The account has news of a machine too. */
+async function withMachineNews(page: Page): Promise<void> {
+  await page.route(`${D}/v1/me`, async (r) => {
+    const res = await r.fetch();
+    const notices = [{ seq: 1, kind: 'added', machine_id: 'm_c', alias: 'machine-c', at: Date.now() }];
+    await r.fulfill({ response: res, json: { ...((await res.json()) as object), notices } });
+  });
 }
 
 /** Whether all that shows of the bar is on one line, whole. */
@@ -95,7 +111,6 @@ const fits = { height: true, whole: true, buttons: true, inside: true };
 for (const [name, c] of Object.entries(CASES))
   test(`${name}: says so, in one row on a phone, on a page and over the panes`, async ({ page }) => {
     await told(page, c);
-    await expect(bar(page).locator('p > span').first()).toHaveText(c.words);
     const asks = bar(page).getByText('Not you?');
     await expect(asks).toHaveCount(name === 'count' ? 0 : 1);
     for (const path of ['/', '/workspaces']) {
@@ -116,11 +131,7 @@ for (const [name, c] of Object.entries(CASES))
   });
 
 test('on a phone one bar at a time, the lock first; on a desktop the machines have theirs below it', async ({ page }) => {
-  await page.route(`${D}/v1/me`, async (r) => {
-    const res = await r.fetch();
-    const notices = [{ seq: 1, kind: 'added', machine_id: 'm_c', alias: 'machine-c', at: Date.now() }];
-    await r.fulfill({ response: res, json: { ...((await res.json()) as object), notices } });
-  });
+  await withMachineNews(page);
   await told(page, CASES.added as Case);
   const machines = page.getByTestId('machine-notices');
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -132,6 +143,19 @@ test('on a phone one bar at a time, the lock first; on a desktop the machines ha
   await bar(page).getByRole('button', { name: 'Dismiss' }).click();
   await expect(bar(page)).toHaveCount(0);
   await expect(machines).toBeVisible();
+});
+
+test('on a phone the machines come before the mere number of passkeys', async ({ page }) => {
+  await withMachineNews(page);
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 800 });
+  const { start = [], steps } = CASES.count as Case;
+  await keep(page, made(start, steps(start)), null);
+  await page.reload();
+  const machines = page.getByTestId('machine-notices');
+  await expect(bar(page)).toHaveCount(1, { timeout: 30_000 });
+  await expect(machines).toBeVisible();
+  await expect(bar(page)).toBeHidden();
 });
 
 test('Review leads to the new passkey, and a press in one tab closes the bar in the other', async ({ page, context }) => {
@@ -172,6 +196,11 @@ for (const scheme of ['light', 'dark'] as const)
         }
       };
       await shoot('home');
+      if (name === 'again-several') {
+        await bar(page).getByRole('button', { name: 'Review' }).click();
+        await expect(page.getByText(/^Not you\? Remove/)).toBeVisible();
+        await shoot('settings');
+      }
       if (name !== 'added') return;
       await open(page, RES.termA, { expectOpen: false });
       await shoot('workspace');

@@ -16,7 +16,7 @@ function said({ what, added, removed, passkeys }: News): string {
     case 'off':
       return 'Lock turned off';
     case 'again':
-      return 'Lock is on again';
+      return `Lock is on again${passkeys > 1 ? `, with ${passkeys} passkeys` : ''}`;
     case 'added':
       return `${some(added.length)} added`;
     case 'removed':
@@ -39,11 +39,15 @@ function detail({ what, added, removed, addedAt }: News): string {
 
 export const noticeText = (n: News): string => `${said(n)}${detail(n)}.`;
 
-export function LockNotice() {
+// The part of it that a phone has room for.
+const short = (n: News): string =>
+  n.what === 'again' && n.passkeys > 1 ? said({ ...n, what: 'count' }) : said(n);
+
+// count: only the number of passkeys, which nobody did anything for. Without it, all other news.
+export function LockNotice({ count = false }: { count?: boolean }) {
   const { lock } = useLem();
   const { news } = useLock();
-  if (news === null) return null;
-  const saw = (marked: boolean) => void lock.saw(news, marked).catch(() => {});
+  if (news === null || (news.what === 'count') !== count) return null;
   return (
     <Alert
       variant="warning"
@@ -55,23 +59,23 @@ export function LockNotice() {
       <div className="flex items-center gap-x-2 gap-y-1.5 md:flex-wrap md:gap-x-3">
         <p className="flex min-w-0 flex-1 flex-wrap gap-x-1 max-md:h-[1lh] max-md:overflow-hidden max-md:text-[13px] md:block md:basis-64">
           <span>
-            {said(news)}
-            <span className="max-md:hidden">{detail(news)}</span>.
+            <span className="md:hidden">{short(news)}.</span>
+            <span className="max-md:hidden">{noticeText(news)}</span>
           </span>{' '}
-          {news.what !== 'count' && <span className="font-medium whitespace-nowrap">Not you?</span>}
+          {!count && <span className="font-medium whitespace-nowrap">Not you?</span>}
         </p>
         <div className="ml-auto flex shrink-0 gap-1.5">
           <Button
             size="xs"
             variant="outline"
             onClick={() => {
-              saw(true);
+              lock.review(news);
               navigate('/settings');
             }}
           >
             Review
           </Button>
-          <Button size="xs" variant="ghost" onClick={() => saw(false)}>
+          <Button size="xs" variant="ghost" onClick={() => void lock.saw(news).catch(() => {})}>
             Dismiss
           </Button>
         </div>

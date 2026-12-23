@@ -116,11 +116,13 @@ export function newsOf(chain: Chain, note: Note, freed: boolean, now: number): N
   const { added, removed, off } = since(chain, note);
   const [only] = added;
   const dated = only !== undefined && only.addedAt >= note.at && only.addedAt <= now + AHEAD_S;
+  const inForce = chain.state.locked && !freed;
   const what = (): News['what'] | null => {
     if (off || (freed && !note.freed)) return 'off';
-    if (note.say === 'again') return 'again';
+    if (inForce && note.say === 'again') return 'again';
     if (added.length > 0) return removed.length > 0 || goneAgain(chain, added) ? 'changed' : 'added';
-    return removed.length > 0 ? 'removed' : note.say;
+    if (removed.length > 0) return 'removed';
+    return inForce && chain.state.passkeys.length > 1 ? note.say : null;
   };
   const is = what();
   if (is === null) return null;
@@ -160,7 +162,7 @@ export function noted(note: Note | null, chain: Chain, freed: boolean, now: numb
   return { ...next, head, at: now, own: next.own.filter((h) => !heads.includes(h)) };
 }
 
-export const madeHere = (note: Note, head: string): Note => ({
+export const withOwn = (note: Note, head: string): Note => ({
   ...note,
   own: [...note.own, head].slice(-MAX_OWN),
 });
@@ -170,7 +172,8 @@ export function saw(note: Note, chain: Chain, news: News, now: number): Note {
   if (note.lock !== news.lock) return note;
   if (news.what === 'again') return { ...note, say: null };
   const heads = headsOf(chain);
-  const next = { ...note, say: null, freed: note.freed || news.freed };
+  const say = news.what === 'count' ? null : note.say;
+  const next = { ...note, say, freed: note.freed || news.freed };
   if (heads.indexOf(news.upTo) <= heads.indexOf(note.head)) return next;
   const after = heads.slice(heads.indexOf(news.upTo) + 1);
   return {

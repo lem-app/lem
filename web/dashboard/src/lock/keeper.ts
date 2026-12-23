@@ -163,6 +163,8 @@ export interface LockView {
   news: News | null;
   // The passkeys in that news, and those the person went to look at since this page opened, by ID as text.
   fresh: readonly string[];
+  // The news the person asked to see, until Lock in Settings has shown it.
+  reviewing: News | null;
 }
 
 // navigator.credentials.create({ publicKey }).
@@ -279,8 +281,8 @@ export interface Lock {
   // The page's machine list, each time it is read. While machines lack something this browser holds signed,
   // it is sent to those that are there, without a touch. While this browser is locked and none has
   // answered, those that are there are asked, so that a press can go straight to the dialog. While Lock is
-  // on, so is a machine nothing was heard from yet, and one that has the lock where none was heard for an
-  // hour, for what other browsers did meanwhile. Otherwise nobody is asked anything: a screen that has to
+  // on, so is a machine nothing was heard from yet, and each that has the lock and was not heard itself for
+  // an hour, for what other browsers did meanwhile. Otherwise nobody is asked anything: a screen that has to
   // notice a change on a machine asks by look().
   online(machines: readonly MachineSummary[]): void;
   // What a machine being added is told of the lock; null where none is known. Throws the 'unlock' stop
@@ -299,6 +301,8 @@ export interface Lock {
   accept(): Promise<void>;
   // The person pressed on this news, here and for this browser alone. marked: they went to look at it.
   saw(news: News, marked?: boolean): Promise<void>;
+  // They want to see it: Lock in Settings says saw() once it is on screen there.
+  review(news: News): void;
 
   // Signed out, or the page is another user's: nothing is shown, signed or stored any more.
   close(): void;
@@ -320,6 +324,7 @@ export const OFF: LockView = {
   machines: new Map(),
   news: null,
   fresh: [],
+  reviewing: null,
 };
 
 const AT_MACHINE: readonly Stop[] = ['unlock', 'stuck', 'ended', 'old'];

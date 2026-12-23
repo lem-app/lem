@@ -305,6 +305,23 @@ describe('other Changes', () => {
     expect(await b.hear()).toMatch(/^Passkey added/);
   });
 
+  it('in a lock turned on again, a passkey added before this browser unlocked it is counted, and is New', async () => {
+    const { a, b, m, phone, all } = await two();
+    a.here();
+    await a.lock.change({ off: true }, phone, all);
+    const next = new FakeAuthenticator();
+    await a.lock.turnOn(next, 'Lem', all, go);
+    const p = await passkey();
+    await stranger([m], next, withKey(m, p));
+    await b.hear();
+    await b.unlock(next);
+    expect(b.bar()).toBe('Lock is on again, with 2 passkeys.');
+    expect(b.lock.view.fresh).toEqual([encodeBase64Url(p.credentialId)]);
+    await b.press(true);
+    expect(b.bar()).toBeNull();
+    expect(b.lock.view.fresh).toEqual([encodeBase64Url(p.credentialId)]);
+  });
+
   it('made between "turned on again" and its press are said after it', async () => {
     const { a, b, m, phone, all } = await two();
     a.here();
@@ -314,7 +331,7 @@ describe('other Changes', () => {
     await b.hear();
     await b.unlock(next);
     await stranger([m], next, withKey(m, await passkey()));
-    expect(await b.hear()).toBe('Lock is on again.');
+    expect(await b.hear()).toBe('Lock is on again, with 2 passkeys.');
     await b.press();
     expect(b.bar()).toMatch(/^Passkey added/);
   });
@@ -344,6 +361,26 @@ describe('a browser that has nothing noted', () => {
     c.here();
     c.storage.setItem(KEY, '{"lock":3');
     await c.unlock(phone);
+    expect(c.bar()).toBeNull();
+  });
+
+  it('still says it after a press on something else, and never of a lock that is off or has one', async () => {
+    const { m, cp, phone } = await two();
+    await stranger([m], phone, withKey(m, await passkey()));
+    const c = new Browser(cp);
+    await c.unlock(phone);
+    await stranger([m], phone, withKey(m, await passkey()));
+    expect(await c.hear()).toMatch(/^Passkey added/);
+    await c.press();
+    expect(c.bar()).toBe('Lock has 3 passkeys.');
+    await stranger([m], phone, { passkeys: (m.chain?.state.passkeys ?? []).slice(0, 1) });
+    expect(await c.hear()).toBe('2 passkeys removed.');
+    await c.press();
+    expect(c.bar()).toBeNull();
+    await stranger([m], phone, withKey(m, await passkey()));
+    await stranger([m], phone, { off: true });
+    expect(await c.hear()).toBe('Lock turned off.');
+    await c.press();
     expect(c.bar()).toBeNull();
   });
 
@@ -515,26 +552,50 @@ describe('the note', () => {
 });
 
 describe('a page that nobody opened a machine in', () => {
-  it('asks one machine when it is loaded, and one again after an hour, and none meanwhile', async () => {
+  const loaded = async (b: Browser) => {
+    b.page();
+    await vi.waitFor(() => expect(b.lock.view.kept).toBe('known'));
+  };
+  const settled = () => new Promise((r) => setTimeout(r, 60));
+
+  it('asks each machine that has the lock when it is loaded, again after an hour, and not meanwhile', async () => {
     const { b, machines, cp, phone, all } = await two('mch_1', 'mch_2');
     await b.hear();
-    b.page();
-    cp.requests.length = 0;
+    await loaded(b);
+    const asked = () => cp.requests.splice(0).map((q) => q.machine_id);
+    asked();
     await stranger(machines, phone, withKey(machines[0] as LockedMachine, await passkey()));
     b.lock.online(all);
     await vi.waitFor(() => expect(b.bar()).toMatch(/^Passkey added/));
-    b.lock.online(all);
+    await settled();
+    expect(new Set(asked())).toEqual(new Set(['mch_1', 'mch_2']));
     now += 600;
     b.lock.online(all);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(new Set(cp.requests.map((q) => q.machine_id))).toEqual(new Set(['mch_1', 'mch_2']));
-    await vi.waitFor(() => expect([...b.lock.view.machines.values()].some((m) => m.behind)).toBe(false));
-    await b.press();
-    const asked = cp.requests.length;
+    await settled();
+    expect(asked()).toEqual([]);
     now += 3600;
     b.lock.online(all);
-    await vi.waitFor(() => expect(cp.requests.length).toBeGreaterThan(asked));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(cp.requests.slice(asked).map((q) => q.machine_id)).toEqual(['mch_1']);
+    await settled();
+    expect(asked()).toEqual(['mch_1', 'mch_2']);
+  });
+
+  it('is told by the one machine that has the Change, though another answers without it', async () => {
+    const { b, machines, phone, all } = await two('mch_1', 'mch_2');
+    await b.hear();
+    const [, second] = machines as [LockedMachine, LockedMachine];
+    await stranger([second], phone, withKey(second, await passkey()));
+    await loaded(b);
+    b.lock.online(all);
+    await vi.waitFor(() => expect(b.bar()).toMatch(/^Passkey added/));
+  });
+
+  it('is told though a machine without the lock answers first', async () => {
+    const { b, m, cp, phone, all } = await two();
+    await b.hear();
+    cp.machines.set('mch_9', await LockedMachine.make('mch_9'));
+    await stranger([m], phone, withKey(m, await passkey()));
+    await loaded(b);
+    b.lock.online([...listed('mch_9'), ...all]);
+    await vi.waitFor(() => expect(b.bar()).toMatch(/^Passkey added/));
   });
 });

@@ -320,7 +320,7 @@ The library stores nothing and shows nothing. The browser also:
   checked chain from there step by step, and moves that head only when they press. It leaves out what
   this browser signed itself, by the head of each Change it made and never by the browser key in a pass,
   which whoever signs chooses. It believes no date before that head was seen. A browser with nothing
-  kept cannot tell old from new, and says how many passkeys there are.
+  kept cannot tell old from new, and says how many passkeys there are, as it does of another lock.
 - names the whole current set as `existing` when it makes a passkey. An authenticator that holds one
   of the lock's passkeys would otherwise put the new one in its place, as they share a user ID.
 
@@ -588,12 +588,17 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - An engine from before Lock knows nothing of it and admits any browser. The installer does not go
   back to one while there is a lock, but an older release's own installer does not know that rule.
 - A browser that has never seen a lock can be told that there is none.
-- The notice of a changed lock needs a report of a machine that has the Change. The control plane can
-  keep that back, and the browser then opens no machine that has it, but still opens one that lacks it.
-  It also serves the page, and one that lies can leave the notice out. Whoever sits at a browser can
-  dismiss it there, and in no other. A tab of a resource's own shows none. A page that stays connected
-  asks no machine by itself: it hears of a Change with its next connection, when it is loaded, or when
-  the person comes back to it and no machine was heard for an hour.
+- A browser learns of a Change from the machines that have it. If such a machine is off, or its answer is
+  held up on the way, the notice comes later. Until then the browser opens no machine whose passkeys
+  changed, except in a tab of a resource's own that was open already: that tab connects again without a
+  head. A machine whose Lock was turned off admits as it does without Lock, so that notice can come late
+  with no other sign.
+- Of two Changes signed on the same state and brought to different machines, a browser follows the one it
+  hears first and can never follow the other, and it shows no notice of the other. Opening a machine that
+  took the other says that it cannot use the lock.
+- A page that lies can leave the notice out, and a tab of a resource's own shows none. Whoever sits at a
+  browser can dismiss it there, and in no other. A page asks each machine that has the lock when it is
+  loaded, and again when the person comes back to it and that machine was not heard for an hour.
 - A browser that has never seen a lock cannot tell an old part of its chain from all of it. Shown a
   chain that stops before a passkey was removed, it still believes that passkey. This takes the
   control plane and whoever holds the removed passkey together.

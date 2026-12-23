@@ -202,6 +202,7 @@ function Layout() {
           >
             <LockNotice />
             <MachineNotices />
+            <LockNotice count />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             <Page route={route} />
