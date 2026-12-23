@@ -42,6 +42,10 @@ touch, a synced copy on a second device, a lost one. [`tests/lib/lock.ts`](tests
 `lem lock status` and `lem lock off` at a machine, through `scripts/e2e.sh` and
 [`config/lock-cli.sh`](config/lock-cli.sh).
 
+A lock from before passkeys had names is made by [`oldlock/`](oldlock/main.go), as no page makes one any
+more, and put on each machine as its engine would keep it. `lem-proto12` is this checkout's engine without
+the control version that names came with; as with `lem-proto3` below, only the negotiated version is old.
+
 Each journey (`lock-journeys`) has an account of its own, with the three machines added to it anew, so
 none fails for what the one before it asked of the control plane; the log says how much one person's
 browsers asked in a minute. The lane is red unless every one of its tests ran and passed
