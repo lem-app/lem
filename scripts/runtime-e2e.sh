@@ -22,9 +22,7 @@
 #
 # RT_SPLIT splits the run between k runners on one machine, each on a topology
 # of its own: within a runner the specs stay serial, as they read their fakes'
-# logs and set hooks that hold for the whole fake. The subnets are given, not
-# drawn from Docker's address pools, so k topologies do not exhaust the pools
-# other harnesses use. Each topology starts as the machine has room for it
+# logs and set hooks that hold for the whole fake. Each topology starts as the machine has room for it
 # (lib/build.sh, lem_host_enter) and is taken down as its runner ends, so that
 # a run holds no more of the machine than it is using. A run killed outright
 # leaves its projects to the next run of any harness.
@@ -50,7 +48,7 @@ OUT="${RT_OUT:-$REPO_ROOT/web/tests-runtime/out}"
 if [ -z "${RT_SPLIT:-}" ]; then
   if [ -n "${CI:-}" ] && [ -z "${RT_SHARD:-}" ]; then RT_SPLIT=2; else RT_SPLIT=1; fi
 fi
-# A /24 each: 64 leaves the rest of lem_pick_subnet's range for other runs.
+# More would only wait: each is several of the interfaces LEM_HOST_IFACES counts.
 [[ "$RT_SPLIT" =~ ^[1-9][0-9]*$ ]] && [ "$RT_SPLIT" -le 64 ] ||
   { echo "runtime-e2e: RT_SPLIT is 1 to 64, not $RT_SPLIT" >&2; exit 2; }
 shard_i=1 shard_n=1
@@ -142,7 +140,7 @@ OUT="$(lem_fresh_out "$OUT" "$REPO_ROOT/web/tests-runtime/out")" || exit 1
 
 pick_net() { # TOPOLOGY
   NETS[$1]="$(lem_pick_subnet runtime-e2e "${NETS[@]}")" ||
-    { echo "runtime-e2e: no /24 under 172.30.0.0/16 for topology $1 of $RT_SPLIT. Runs killed outright leave their topologies holding theirs: run scripts/e2e-clean.sh --mine (and --stale) to free them, or lower RT_SPLIT" >&2; return 1; }
+    { echo "runtime-e2e: no network for topology $1 of $RT_SPLIT" >&2; return 1; }
 }
 pick_net 1 || exit 1
 trap cleanup EXIT

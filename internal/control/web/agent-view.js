@@ -51,12 +51,12 @@ const pathOf = (input) => member(input, 'file_path', 'notebook_path', 'path');
 // What a tool call does: the words for it done, under way, and tried in vain, then what it is
 // done to and what that is, `path`, `code` or nothing in particular.
 function deed({ name, input }, cwd = '') {
-    const path = oneLine(shortPath(pathOf(input), cwd));
+    const path = () => oneLine(shortPath(pathOf(input), cwd));
     const to = (did, doing, tried, what, or, of = '') => ({ did, doing, tried, what: what || or, of: what === '' ? '' : of });
     if (name === 'Bash') return to('Ran', 'Running', '', oneLine(member(input, 'command')), 'a command', 'code');
-    if (name === 'Write') return to('Wrote', 'Writing', 'Write', path, 'a file', 'path');
-    if (CHANGES.has(name)) return to('Edited', 'Editing', 'Edit', path, 'a file', 'path');
-    if (READS.has(name)) return to('Read', 'Reading', 'Read', path, 'a file', 'path');
+    if (name === 'Write') return to('Wrote', 'Writing', 'Write', path(), 'a file', 'path');
+    if (CHANGES.has(name)) return to('Edited', 'Editing', 'Edit', path(), 'a file', 'path');
+    if (READS.has(name)) return to('Read', 'Reading', 'Read', path(), 'a file', 'path');
     if (name === 'WebFetch') return to('Read', 'Reading', 'Read', oneLine(member(input, 'url')), 'a page');
     if (SEARCHES.has(name)) return to('Searched for', 'Searching for', 'Search for', oneLine(member(input, 'pattern', 'query')), 'something', 'code');
     if (AGENTS.has(name)) return to('Subagent:', 'Subagent:', 'Subagent:', oneLine(member(input, 'description', 'prompt')), 'working');
@@ -96,9 +96,8 @@ export function runLabel(items, cwd = '') {
     if (items.length === 1) return toolLabel(items[0], cwd);
     const count = { edited: new Set(), read: new Set(), pages: 0, ran: 0, searched: 0, used: 0 };
     for (const item of items) {
-        const file = fileOf(item);
-        if (CHANGES.has(item.name)) count.edited.add(file);
-        else if (READS.has(item.name)) count.read.add(file);
+        if (CHANGES.has(item.name)) count.edited.add(fileOf(item));
+        else if (READS.has(item.name)) count.read.add(fileOf(item));
         else if (item.name === 'WebFetch') count.pages++;
         else if (item.name === 'Bash') count.ran++;
         else if (SEARCHES.has(item.name)) count.searched++;

@@ -53,8 +53,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 
-docker network create --internal --label "$LEM_LABEL=runtime" \
-  --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$NETWORK" >/dev/null
+lem_make_network panes-measure "$NETWORK" --label "$LEM_LABEL=runtime" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT"
 docker run --name "$CONTAINER" --label "$LEM_LABEL=runtime" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --network "$NETWORK" --init --shm-size 1g --security-opt no-new-privileges \
   --cpus "${PANES_CPUS:-4}" --memory "${PANES_MEMORY:-8g}" \

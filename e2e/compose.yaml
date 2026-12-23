@@ -309,6 +309,7 @@ services:
       LEM_E2E_TURN_SECRET: *turn-secret
       # Must match the control plane's configuration (scripts/e2e.sh).
       LEM_E2E_SUFFIX: ${E2E_SUFFIX:-lemhost.test}
+      LEM_E2E_NET: ${E2E_NET}
       LEM_E2E_OWN_TABS: ${E2E_OWN_TABS:-0}
     # logs read-write: the enrolment FIFOs and the harness requests are there.
     volumes: [ "certs:/certs:ro", "logs:/logs", "admin-sock:/run/lem-admin:ro" ]

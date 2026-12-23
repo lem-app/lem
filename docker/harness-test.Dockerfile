@@ -18,6 +18,7 @@ COPY --chown=10001:10001 web/tests-runtime/compose.yaml /work/carriers/web/tests
 COPY --chown=10001:10001 web/tests-runtime/tests/playwright.config.ts /work/carriers/web/tests-runtime/tests/playwright.config.ts
 COPY --chown=10001:10001 web/tests-runtime/tests/lib/retry-reporter.ts /work/carriers/web/tests-runtime/tests/lib/retry-reporter.ts
 COPY --chown=10001:10001 deploy/test/world.yaml deploy/test/peers.yaml /work/carriers/deploy/test/
+COPY --chown=10001:10001 docker/agents /work/carriers/docker/agents
 COPY --chown=10001:10001 e2e/compose.yaml /work/carriers/e2e/compose.yaml
 COPY --chown=10001:10001 e2e/tests/playwright.config.ts /work/carriers/e2e/tests/playwright.config.ts
 COPY --chown=10001:10001 e2e/tests/lib/retry-reporter.ts /work/carriers/e2e/tests/lib/retry-reporter.ts
@@ -25,6 +26,11 @@ COPY --chown=10001:10001 e2e/tests/lib/retry-reporter.ts /work/carriers/e2e/test
 COPY --chown=10001:10001 e2e /work/e2e-src
 COPY --chown=10001:10001 deploy/bin /work/repo/deploy/bin
 COPY --chown=10001:10001 web/dashboard/scripts/check-rules.mjs /work/repo/web/dashboard/scripts/check-rules.mjs
+# What installer-plant.sh changes (scripts/test/harness/70-installer-plants.sh).
+COPY --chown=10001:10001 install.sh /work/plants/
+COPY --chown=10001:10001 internal/install/*.go /work/plants/internal/install/
+COPY --chown=10001:10001 internal/units/lem-engine.service /work/plants/internal/units/
+COPY --chown=10001:10001 e2e/installer/entry.sh /work/plants/e2e/installer/
 COPY --chown=10001:10001 .claude/settings.json /work/repo/.claude/settings.json
 # Outside the repository's tree.
 COPY --chown=10001:10001 docker/go.Dockerfile docker/go.Dockerfile.dockerignore /work/deps/docker/
