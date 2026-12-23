@@ -50,7 +50,7 @@ gb() { # environment assignments, then go-test.sh's arguments after --
   env PATH="$GT:$PATH" "${envs[@]}" bash scripts/go-test.sh "$@" >/tmp/gb.out 2>&1
 }
 gb_runs() { grep '^run ' "$FAKE/calls"; }
-gb_run_has() { gb_runs | grep -qF -- "$1"; }
+gb_run_has() { gb_runs | grep -F -- "$1" >/dev/null; }
 gb_creates() { grep '^network create ' "$FAKE/calls"; }
 
 # The bounds.
@@ -68,7 +68,7 @@ check "go-test bounds: LEM_GO_TEST_MEMORY=0 is no memory limit, the CPUs still b
 echo "4 16772579328 true" >"$FAKE/ncpu"
 gb
 check "go-test bounds: on 4 cores, all 4 (a hosted runner loses none)" gb_run_has '--cpus 4 --env GOMAXPROCS=4 '
-gb_no_memory_limit() { ! gb_runs | grep -qF -- "--memory" && grep -q "memory no limit (32g is not below" /tmp/gb.out; }
+gb_no_memory_limit() { ! gb_runs | grep -F -- "--memory" >/dev/null && grep -q "memory no limit (32g is not below" /tmp/gb.out; }
 check "go-test bounds: 32g on a 16 GB machine bounds nothing: no limit passed, so the container keeps its swap" \
   gb_no_memory_limit
 gb LEM_GO_TEST_MEMORY=8G

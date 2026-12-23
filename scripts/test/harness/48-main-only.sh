@@ -102,7 +102,7 @@ check "main only: E2E_FULL_ONLY refuses a lane with no full-size test" mo_e2e_la
 # --- ci-reuse.sh: main reuses e2e only on a queue run of every lane.
 mo_lanes_ok() { # ci-reuse.sh, e2e.yml
   [ "$(sv_reuse_jobs "$1" e2e | sort)" = "$({ sv_expand "$2" | grep -vE '^(reuse|e2e verdict)$' | grep -v '^e2e full size ' | sed 's#^#e2e / #'; } | sort)" ] &&
-    ! sv_expand "$2" | grep -q UNREADABLE
+    ! sv_expand "$2" | grep UNREADABLE >/dev/null
 }
 check "main only: ci-reuse.sh's e2e is every lane of e2e.yml, never a full-size job" mo_lanes_ok scripts/ci-reuse.sh .github/workflows/e2e.yml
 sed 's/^      \[ "${CANDIDATE:-0}" = 1 \] ||$/      true ||/' scripts/ci-reuse.sh >"$MO/reuse-nofx.sh"
@@ -138,7 +138,7 @@ check "... and only with --staging" test "$(cut -d' ' -f1 "$MO/asked" | sort -u)
 for s in $(bash scripts/ci-full-green.sh --candidate-suites | cut -d'|' -f2 | sort -u); do
   MO_NO="$s" check "queue proof: $s not proven: proven=false" mo_qp_says false
 done
-mo_qp_fgbad() { REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" FULL_GREEN=/bin/false bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -qx proven=false; }
+mo_qp_fgbad() { REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" FULL_GREEN=/bin/false bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -x proven=false >/dev/null; }
 check "queue proof: no suites named: proven=false" mo_qp_fgbad
 sed "s/^ci.yml|-|license-headers\$/&\nnew.yml|-|new/" scripts/ci-full-green.sh >"$MO/fg-new.sh"
 mo_qp_new() { # a workflow main must run that no suite of the queue's stands for
@@ -149,14 +149,14 @@ mo_qp_new() { # a workflow main must run that no suite of the queue's stands for
 }
 check "queue proof: a workflow added to ci-full-green.sh's table without its suite: proven=false" mo_qp_new
 printf '#!/usr/bin/env bash\nexit 1\n' >"$MO/reuse-err.sh"
-mo_qp_err() { REPO=lem-app/lem REUSE="$MO/reuse-err.sh" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -qx proven=false; }
+mo_qp_err() { REPO=lem-app/lem REUSE="$MO/reuse-err.sh" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -x proven=false >/dev/null; }
 check "queue proof: ci-reuse.sh failing: proven=false" mo_qp_err
 mo_qp_usage() { REPO=lem-app/lem bash scripts/ci-queue-proof.sh 1234 >/dev/null 2>&1; [ $? = 2 ]; }
 check "queue proof: a short sha is a usage error" mo_qp_usage
 # The real ci-reuse.sh behind it, on 16-ci-reuse.sh's queue run: the gate run
 # there has no dashboard job, so the proof is refused, and with the jobs of a
 # whole run it is given.
-mo_qp_real() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -qx "proven=$1"; }
+mo_qp_real() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -x "proven=$1" >/dev/null; }
 mo_queue_e2e "$MO_LANES"
 check "queue proof, real: a queue run without the dashboard job: proven=false" mo_qp_real false
 cr_jobs 101 "$CR_FULL;${MO_LANES}dashboard" "$CR_FULL;${MO_LANES}dashboard"
@@ -266,7 +266,7 @@ MR=.github/workflows/main-red.yml
 mo_push_names() { # workflows dir: the name of each workflow a push to main starts
   local f
   for f in "$1"/*.yml; do
-    sed -n '/^on:$/,/^[a-z]/p' "$f" | grep -A1 -x '  push:' | grep -qxF '    branches: [main]' && sed -n 's/^name: //p' "$f"
+    sed -n '/^on:$/,/^[a-z]/p' "$f" | grep -A1 -x '  push:' | grep -xF '    branches: [main]' >/dev/null && sed -n 's/^name: //p' "$f"
   done | sort
 }
 # This repository's main alone: a push run, or the watch's nightly or manual one.
@@ -282,7 +282,7 @@ mo_red_ok() { # workflows dir
   grep -qxF "  group: main-red-\${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && 'watch' || github.event.workflow_run.event }}" "$f" && grep -qx '  cancel-in-progress: false' "$f" || { echo "main-red.yml: a push's alert and the watch's can drop each other" >&2; return 1; }
   # main's own script at main's commit, never the triggering run's head: its
   # commit reaches the script as data, in one environment line.
-  ! grep -vxF '          RUN_SHA: ${{ github.event.workflow_run.head_sha }}' "$f" | grep -qE 'workflow_run\.head_(sha|commit)|pull_request_target|secrets\.' &&
+  ! grep -vxF '          RUN_SHA: ${{ github.event.workflow_run.head_sha }}' "$f" | grep -E 'workflow_run\.head_(sha|commit)|pull_request_target|secrets\.' >/dev/null &&
     grep -qxF "          WATCH: \${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && github.event.workflow_run.id || '' }}" "$f" &&
     grep -qxF '          ref: ${{ github.sha }}' "$f" || return 1
   [ "$(grep -c '^ *uses: ' "$f")" = "$(grep -cE '^ *uses: [a-z0-9-]+/[a-z0-9-]+@[0-9a-f]{40} # v' "$f")" ] || { echo "main-red.yml: an action not pinned by commit" >&2; return 1; }
