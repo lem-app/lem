@@ -237,6 +237,8 @@ body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md 
 }
 :is([data-state="failed"], [data-state="refused"], [data-state="stopped"]) > .lem-agent-line .lem-agent-label { color: var(--ag-fg); }
 .lem-agent-body { padding: 4px 0 4px 20px; }
+.lem-agent-new { display: flex; align-items: center; gap: 12px; padding: 8px 0; color: var(--ag-blue); font-size: 12px; font-weight: 600; }
+.lem-agent-new::before, .lem-agent-new::after { content: ''; flex: 1; height: 1px; background: color-mix(in srgb, var(--ag-blue) 30%, var(--ag-bg)); }
 .lem-agent-end {
     display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 7px 8px 7px 14px; border: 1px solid var(--ag-edge); border-radius: 10px;
     background: var(--ag-lift, transparent); font-size: calc(var(--ag-size) - 1px);

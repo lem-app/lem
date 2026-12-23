@@ -7,13 +7,15 @@
 // its tools printed. It becomes text nodes only; no markup, no class and no address comes of it,
 // and nothing of it leaves the frame, is stored or logged. What hides or reorders text shows as
 // U+FFFD, so a command reads as it would run.
+// The user's own words not sent yet, and the id of the last item seen, are kept in the tab
+// (sessionStorage) for each conversation, so that a reload loses neither.
 
 import { asTaken, createBox, drawPicture, isSent, shownMessage } from './agent-box.js';
 import { CHANGES, CUT, HIDDEN, arrange, button, changeCounts, countsInto, diffRows, fileOf, isObject, make, member, pathOf, shortPath, shownText } from './agent-diff.js';
 import { createDecide } from './agent-decide.js';
 import { meantPath } from './agent-file.js';
 import { AgentPanel, panelKey } from './agent-panel.js';
-import { AgentStream, TurnMark, working } from './agent-stream.js';
+import { AgentStream, ID, TurnMark, working } from './agent-stream.js';
 import { MD, markdown } from './markdown.js';
 import { fullPath } from './paths.js';
 
@@ -24,6 +26,9 @@ import { fullPath } from './paths.js';
 export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
+const KEPT_KEY = 'lem.term.agent.kept.v1';
+// draft: characters, as many as a message can have. talks: conversations.
+export const KEPT = Object.freeze({ draft: 256 << 10, talks: 8 });
 
 // Words, not what is run or written: the joiners that Persian, Hindi and many emoji are spelled
 // with stay.
@@ -154,6 +159,32 @@ export function layoutNow({ present, choice, width, asking }) {
 const AGENT_NAMES = new Map([['claude-code', 'Claude Code']]);
 const STATUS_WORDS = { idle: 'Ready', busy: 'Working', waiting: 'Needs you' };
 
+// What a tab keeps of one conversation; nothing, of an entry that cannot be read.
+export function readKept(key) {
+    let kept = null;
+    try {
+        kept = JSON.parse(sessionStorage.getItem(key));
+    } catch (e) {
+    }
+    const { at, draft, seen } = kept ?? {};
+    return { at: Number.isFinite(at) ? at : 0, draft: typeof draft === 'string' ? draft : '', seen: typeof seen === 'string' ? seen : '' };
+}
+
+export function writeKept(key, { draft, seen }) {
+    // Never an older draft in the place of one that does not fit.
+    sessionStorage.removeItem(key);
+    if (draft === '' && seen === '') return;
+    makeRoom();
+    sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), draft: draft.length > KEPT.draft ? '' : draft, seen }));
+}
+
+// For one more conversation: a draft is let go of last, and of two alike the older first.
+function makeRoom() {
+    const all = Object.keys(sessionStorage).filter((k) => k.startsWith(`${KEPT_KEY} `)).map((k) => ({ k, ...readKept(k) }));
+    all.sort((x, y) => (y.draft !== '') - (x.draft !== '') || y.at - x.at);
+    for (const { k } of all.filter((e, i) => e.at === 0 || i >= KEPT.talks - 1)) sessionStorage.removeItem(k);
+}
+
 // A path or a command is an element of its own in the line.
 function deedInto(el, verb, { what, of }) {
     el.replaceChildren(...(verb === '' ? [] : [`${verb} `]), make('span', of === '' ? '' : `lem-agent-${of}`, what));
@@ -256,6 +287,13 @@ export class AgentView {
         this.pad = 0;
         this.seen = 0;
         this.drawn = false;
+        this.away = false;
+        // The first unit that was not seen as the user came back, under the "New" line.
+        this.fresh = null;
+        // The conversation shown, and what the tab keeps of it, under which key.
+        this.talk = null;
+        this.keptAs = null;
+        this.kept = { draft: '', seen: '' };
         this.ended = false;
         this.present = false;
         this.retold = false;
@@ -342,6 +380,9 @@ export class AgentView {
         this.list = make('div', 'lem-agent-list');
         this.edge = make('div', 'lem-agent-edge');
         this.unitsEl = make('div', 'lem-agent-units');
+        this.freshEl = make('div', 'lem-agent-new', 'New');
+        this.freshEl.setAttribute('role', 'separator');
+        this.freshEl.setAttribute('aria-label', 'New');
         // The agent at work with no words being written: what it does and for how long, or that it
         // works. In a room kept under the last unit, so that it comes and goes with nothing moving.
         // Said once a turn, beside it.
@@ -475,7 +516,10 @@ export class AgentView {
                 });
             },
             wrote: () => this.decide.wrote(),
-            typed: () => this.panel.typed(),
+            typed: (draft) => {
+                this.save({ draft });
+                this.panel.typed();
+            },
             // Its row let go of (Dismiss, Edit, Send again, which sends anew): it is no longer this page's.
             dropped: (id) => this.forgetSent(this.sending.find((r) => r.id === id && !r.landed)),
             files: this.host.files ?? null,
@@ -986,22 +1030,52 @@ export class AgentView {
         if (inside && !panel.contains(document.activeElement) && document.hasFocus()) this.rest();
     }
 
+    // Another conversation. Words in the box stay under the user's hands, and are that one's from
+    // now on; its own draft is offered to an empty box.
+    turnTo(session) {
+        if (session.id === this.talk) return;
+        const { draft } = this.kept;
+        this.save({ draft: '' });
+        this.talk = session.id;
+        this.keptAs = ID.test(session.id) ? `${KEPT_KEY} ${this.host.resource()} ${session.id}` : null;
+        this.kept = this.keptAs === null ? { draft: '', seen: '' } : readKept(this.keptAs);
+        if (draft !== '') this.save({ draft });
+        else if (this.kept.draft !== '') this.box.put(this.kept.draft);
+    }
+
+    save(next) {
+        const was = this.kept;
+        const { draft, seen } = { ...was, ...next };
+        if (draft === was.draft && seen === was.seen) return;
+        this.kept = { draft, seen };
+        if (this.keptAs === null) return;
+        try {
+            writeKept(this.keptAs, this.kept);
+        } catch (e) {
+        }
+    }
+
     ready() {
         const session = this.model.session;
         clearTimeout(this.endTimer);
         if (session !== null) {
+            this.turnTo(session);
             // A phone opens in the conversation, when one is there as the page opens. Never
             // later: a session started in the terminal leaves the user where they type.
             if (this.choice === null && !this.opened && innerWidth < 600 && matchMedia('(pointer: coarse)').matches) this.choice = 'agent';
             this.ended = false;
             this.present = true;
+            // What is asked and the draft take their room first: the conversation opens in the rest.
+            this.tellBox();
+            this.tellDecide();
         } else this.finish();
         this.opened = true;
         if (session !== null) this.panel.of(session);
         this.panel.soon();
         this.lay();
         this.say();
-        if (!this.drawn) this.openAt(this.main.units.length);
+        if (!this.drawn) this.comeBack();
+        else if (this.away) this.showing();
     }
 
     // The session is over, or the terminal with it: what it said stays, to be read.
@@ -1074,6 +1148,7 @@ export class AgentView {
         this.dirty.clear();
         this.seen = 0;
         this.drawn = false;
+        this.fresh = null;
         this.stick = true;
         this.a = this.b = 0;
         this.padTo(0);
@@ -1113,6 +1188,7 @@ export class AgentView {
                 this.endTurn();
                 this.thisTurn = newTurn(item.id);
                 this.settled();
+                if (this.mine.has(item.id)) this.unmark();
             } else this.goOn();
             const lane = this.laneOf(item.agent);
             lane.steps++;
@@ -1174,9 +1250,7 @@ export class AgentView {
             this.a = Math.min(this.a, this.b);
             this.seen = Math.min(this.seen, units.length);
         };
-        // Not by stick: of a scroll the page is told a frame later, and this comes in between.
-        if (last.el === null || !this.visible || this.atEnd()) take();
-        else this.hold(this.firstInSight(), take);
+        this.takeAway(take);
     }
 
     touch(unit) {
@@ -1220,6 +1294,10 @@ export class AgentView {
                 u.el?.remove();
                 this.dirty.delete(u);
                 if (lane === this.main) {
+                    if (u === this.fresh) {
+                        this.fresh = null;
+                        this.freshEl.remove();
+                    }
                     if (i < was.a) this.a--;
                     if (i < was.b) this.b--;
                     if (i < was.seen) this.seen--;
@@ -1256,11 +1334,70 @@ export class AgentView {
     // The conversation came into sight or left it. Back at what was not seen yet, where the user
     // had been at the end; where they were reading something older, still there.
     showing() {
+        if (!this.visible) this.away = true;
         if (!this.visible || this.model.loading) return;
-        const units = this.main.units.length;
-        if (!this.drawn) this.openAt(units);
-        else if (this.stick && this.seen < units) this.openAt(this.seen);
+        const { away } = this;
+        // With the connection lost, what was missed is still to come.
+        this.away = away && !this.stream.live && !this.ended;
+        if (!this.drawn || (away && this.stick && this.firstNew() >= 0)) this.comeBack();
         else this.soon();
+    }
+
+    // Opens at the first thing not seen yet, under a line that says so; short of that, at the end.
+    comeBack() {
+        const units = this.main.units;
+        const at = this.firstNew();
+        if (at >= 0 && this.visible) this.fresh = units[at];
+        if (!this.drawn) this.seen = at < 0 ? units.length : at;
+        this.openAt(at < 0 ? units.length : at);
+    }
+
+    // The first unit that says more than it did when it was last in sight, -1 for none. By what the
+    // tab kept: with nothing kept, or that no longer there, nothing is known to be new.
+    firstNew() {
+        const { seen } = this.kept;
+        const { units } = this.main;
+        const had = this.at.get(seen);
+        const from = units.indexOf(had);
+        if (from < 0) return -1;
+        const more = new Set(had.ids.slice(had.ids.indexOf(seen) + 1));
+        // On a page that was only out of sight, what was not touched says what it did.
+        return units.findIndex((u, i) => i >= from && this.says(u) && (u !== had || (u.kind === 'run' && this.tells(u).some(({ id }) => more.has(id))))
+            && (!this.drawn || u.el === null || this.dirty.has(u)));
+    }
+
+    // The last item that was in sight with all before it whole: one still written or run is not
+    // seen until its end is.
+    lastSeen() {
+        const { units } = this.main;
+        const open = new Set([...this.model.writing, ...this.model.running]);
+        let i = this.seen - 1;
+        for (const id of open) {
+            const at = units.indexOf(this.at.get(id));
+            if (at >= 0) i = Math.min(i, at);
+        }
+        for (; i >= 0; i--) {
+            const { ids } = units[i];
+            const n = ids.findIndex((id) => open.has(id));
+            const last = ids[(n < 0 ? ids.length : n) - 1];
+            if (last !== undefined) return last;
+        }
+        return '';
+    }
+
+    // The "New" line goes, and what is under it stays where it is, as it does by itself in a list
+    // that hangs from its end; with the line below the view, what is in sight does.
+    unmark() {
+        this.fresh = null;
+        const take = () => this.freshEl.remove();
+        if (this.freshEl.getBoundingClientRect().top > this.scroller.getBoundingClientRect().bottom) this.takeAway(take);
+        else take();
+    }
+
+    // Not by stick: of a scroll the page is told a frame later, and this comes in between.
+    takeAway(fn) {
+        if (!this.visible || this.atEnd()) fn();
+        else this.hold(this.firstInSight(), fn);
     }
 
     atEnd() { return this.b === this.main.units.length && Math.abs(this.scroller.scrollTop) <= 8; }
@@ -1268,6 +1405,7 @@ export class AgentView {
     // Draws the units round `at` alone and puts that one at the top; past the last, the end.
     openAt(at) {
         if (!this.visible) return;
+        this.box.fit();
         const units = this.main.units;
         this.drawn = true;
         this.dirty.clear();
@@ -1275,7 +1413,7 @@ export class AgentView {
         this.a = at < units.length ? at : this.step(units.length, -1);
         this.b = at < units.length ? this.step(at, 1) : units.length;
         this.padTo(0);
-        this.unitsEl.replaceChildren(...units.slice(this.a, this.b).map((u) => this.draw(u)));
+        this.unitsEl.replaceChildren(...this.drawAll(this.a, this.b));
         this.scroller.scrollTop = 0;
         if (at < units.length) {
             // Too little may be below it yet for it to be at the top: in sight first, or fill
@@ -1302,7 +1440,8 @@ export class AgentView {
     }
 
     toTop(unit) {
-        this.scroller.scrollTop += unit.el.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top - 12;
+        const el = unit === this.fresh ? this.freshEl : unit.el;
+        this.scroller.scrollTop += el.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top - 12;
     }
 
     // Changes the page under fn with the first unit in sight, or `on`, kept where it is.
@@ -1353,7 +1492,7 @@ export class AgentView {
     flush() {
         if (!this.visible || this.model.loading) return;
         if (!this.drawn) {
-            this.openAt(this.main.units.length);
+            this.comeBack();
             return;
         }
         const units = this.main.units;
@@ -1389,7 +1528,7 @@ export class AgentView {
                 }, Math.min(...later.map((u) => u.rest)) - performance.now());
             }
             if (this.stick && this.b < units.length) {
-                this.unitsEl.append(...units.slice(this.b).map((u) => this.draw(u)));
+                this.unitsEl.append(...this.drawAll(this.b, units.length));
                 this.b = units.length;
             }
         };
@@ -1411,19 +1550,20 @@ export class AgentView {
         const s = this.scroller.getBoundingClientRect();
         const rect = (i) => units[i].el.getBoundingClientRect();
         const away = (i) => {
+            if (units[i] === this.fresh) this.freshEl.remove();
             units[i].el.remove();
             units[i].el = null;
         };
         while (this.a > 0 && s.top - rect(this.a).top < near) {
             const from = this.step(this.a, -1);
-            this.unitsEl.prepend(...units.slice(from, this.a).map((u) => this.draw(u)));
+            this.unitsEl.prepend(...this.drawAll(from, this.a));
             this.a = from;
         }
         while (this.b < units.length && rect(this.b - 1).bottom - s.bottom < near) {
             const to = this.step(this.b, 1);
             this.hold(this.firstInSight(), () => {
                 const end = rect(this.b - 1).bottom;
-                this.unitsEl.append(...units.slice(this.b, to).map((u) => this.draw(u)));
+                this.unitsEl.append(...this.drawAll(this.b, to));
                 this.b = to;
                 this.padTo(to === units.length ? 0 : Math.max(0, this.pad - (rect(to - 1).bottom - end)));
             });
@@ -1443,6 +1583,8 @@ export class AgentView {
 
     scrolled() {
         if (!this.drawn || !this.visible) return;
+        // At the end still, of what is drawn: the next frame has the rest.
+        if (this.stick && this.b < this.main.units.length && Math.abs(this.scroller.scrollTop) <= 8) return;
         this.fill();
         this.stick = this.atEnd();
         this.settle();
@@ -1456,7 +1598,9 @@ export class AgentView {
             const end = this.scroller.getBoundingClientRect().bottom;
             while (this.seen < this.b && (this.seen < this.a || units[this.seen].el.getBoundingClientRect().top < end - 8)) this.seen++;
         }
-        const fresh = units.slice(this.seen).filter((u) => u.kind !== 'end' && !this.empty(u)).length;
+        const seen = this.lastSeen();
+        if (seen !== '') this.save({ seen });
+        const fresh = units.slice(this.seen).filter((u) => this.says(u)).length;
         // Nothing new, and the end all but in sight: no button over the words.
         const below = this.unitsEl.getBoundingClientRect().bottom - this.scroller.getBoundingClientRect().bottom;
         this.down.hidden = this.stick || (fresh === 0 && this.b === units.length && below < this.scroller.clientHeight / 2);
@@ -1481,6 +1625,8 @@ export class AgentView {
 
     // --- One unit ---
 
+    drawAll(from, to) { return this.main.units.slice(from, to).flatMap((u) => (u === this.fresh ? [this.freshEl, this.draw(u)] : [this.draw(u)])); }
+
     draw(unit) {
         unit.el = make('div', `lem-agent-unit lem-agent-${unit.kind}`);
         unit.form = null;
@@ -1496,6 +1642,9 @@ export class AgentView {
         const item = this.model.items.get(unit.ids[0]);
         return item.role !== 'user' && item.text.trim() === '';
     }
+
+    // Whether it is something to come back to.
+    says(unit) { return unit.kind !== 'end' && !this.empty(unit); }
 
     // What a run tells of. A subagent's steps have no line at the foot.
     tells(unit) {

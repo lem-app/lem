@@ -7,7 +7,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, resourceFrame } from '../lib/rt.ts';
-import { SESSION, agent, edited, layoutButton, live, result, says, sent, state, terminal, tool, units, user, type Event } from '../lib/agent.ts';
+import { SESSION, agent, edited, frameHeld, layoutButton, live, result, says, sent, state, terminal, tool, units, user, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -158,34 +158,15 @@ test('a turn that changed files ends with how much, once, after its last words',
 });
 
 test('scrolled up, a turn that ends and goes on moves nothing', async ({ page }) => {
-  // The next frame, which is when the page is told of a scroll and draws, comes when it is let.
-  await page.addInitScript(() => {
-    const w = window as Window & { rtFrame?: { hold(): void; let(): void } };
-    const frame = w.requestAnimationFrame.bind(w);
-    let held: FrameRequestCallback[] | null = null;
-    w.requestAnimationFrame = (fn) => (held === null ? frame(fn) : held.push(fn));
-    w.addEventListener('scroll', (e) => { if (held !== null) e.stopImmediatePropagation(); }, true);
-    w.rtFrame = {
-      hold: () => { held = []; },
-      let: () => {
-        const all = held ?? [];
-        held = null;
-        document.querySelector('.lem-agent-scroll')!.dispatchEvent(new Event('scroll'));
-        for (const fn of all) frame(fn);
-      },
-    };
-  });
+  const frames = await frameHeld(page);
   const f = await opened(page, user('u', 'Fix it'), ...edited('e', 'a.ts', ['+b']), ...Array.from({ length: 60 }, (_, i) => says(`m${i}`, `message ${i}`)), state('idle'));
   await expect(ends(f)).toBeVisible();
   const top = () => units(f).filter({ hasText: 'message 40' }).evaluate((u) => u.getBoundingClientRect().top);
-  await f.evaluate(() => {
-    (window as Window & { rtFrame?: { hold(): void } }).rtFrame!.hold();
-    document.querySelector('.lem-agent-scroll')!.scrollTop = -300;
-  });
+  await frames.scroll(f, -300);
   const before = await top();
   await agent.say(state('busy'), says('n', 'more'));
   await expect(ends(f)).toHaveCount(0);
-  await f.evaluate(() => (window as Window & { rtFrame?: { let(): void } }).rtFrame!.let());
+  await frames.let(f);
   await expect(f.locator('.lem-agent-down')).toHaveText('1 new');
   expect(Math.abs((await top()) - before), 'what was being read moved').toBeLessThanOrEqual(1);
   await agent.say(state('idle'));

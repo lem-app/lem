@@ -10,7 +10,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, go, hostFile, hostLog, paneItem, resourceFrame, signIn } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 import { ICON } from '../lib/svg.ts';
-import { SESSION, agent, edited, layoutButton, result, says, state, terminal, tool, user, view, type Event } from '../lib/agent.ts';
+import { SESSION, agent, edited, layoutButton, result, says, state, storedPastDraft, terminal, tool, user, view, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -311,7 +311,7 @@ test('a picture or a file that comes late is not drawn over what was opened sinc
   await expect(body(f).locator('img')).toHaveCount(0);
 });
 
-test('nothing of a file goes to the dashboard or stays in the browser', async ({ page }) => {
+test('nothing of a file goes to the dashboard, or stays in the browser past the draft', async ({ page }) => {
   await hostFile('src/secretive.ts', 'const hidden = "in the file";\n');
   await page.addInitScript(() => {
     const w = window as Window & { rtSaid?: string[] };
@@ -328,8 +328,7 @@ test('nothing of a file goes to the dashboard or stays in the browser', async ({
   const said = await page.evaluate(() => (window as Window & { rtSaid?: string[] }).rtSaid!.join('\n'));
   expect(said).not.toMatch(/secretive|in the file/);
   for (const where of [f, page.mainFrame()]) {
-    const kept = await where.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage), history.state, location.href]));
-    expect(kept).not.toMatch(/secretive|in the file/);
+    expect(await storedPastDraft(where)).not.toMatch(/secretive|in the file/);
   }
 });
 
