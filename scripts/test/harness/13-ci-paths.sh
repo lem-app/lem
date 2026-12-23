@@ -52,6 +52,7 @@ check "ci-paths: the control plane alone: no smoke lane (its set is bigger)" lac
 check "ci-paths: a dashboard page: the smoke lane, not the full tier" bash -c '[ "$1" = "dashboard e2e plan_ok runtime " ]' _ "$(plan web/dashboard/src/components/MachineView.tsx)"
 for f in web/dashboard/package.json web/dashboard/pnpm-lock.yaml web/dashboard/tab.html web/dashboard/index.html \
   web/dashboard/vite.tab.config.ts web/dashboard/src/lib/root-lock.ts web/dashboard/src/lib/open-resource.ts \
+  web/dashboard/term-page.ts \
   web/dashboard/src/components/dialogs/AddApp.tsx internal/control/web/term.js; do
   check "ci-paths: $f runs WebKit and Firefox" has runtime_full "$f"
 done

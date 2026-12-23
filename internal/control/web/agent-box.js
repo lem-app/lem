@@ -9,7 +9,7 @@
 // and keeps this one element for as long as the terminal is open: another layout moves the element
 // and never makes a second. typed tells that page each change of the draft, to keep for a reload.
 
-import { LAST_PATH, unquote } from './paths.js';
+import { LAST_PATH, plain, unquote } from './paths.js';
 
 // One action is one line of at most 256 KiB to the engine, its id and quoting included.
 const MAX_ACTION = 256 * 1024 - 512;
@@ -119,11 +119,6 @@ export function withRef(text, was, now) {
 }
 
 const bare = (name) => (name.startsWith('/') ? name.slice(1) : name);
-
-// One line of somebody else's text, without what would reorder the words around it.
-export function plain(text, max = 300) {
-    return text.slice(0, max).replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim();
-}
 
 // A name with a space, a control or an invisible character could not be told from another.
 export function cleanCommands(list) {

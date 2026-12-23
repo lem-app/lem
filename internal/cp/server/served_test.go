@@ -56,6 +56,7 @@ func servedDash(t *testing.T) string {
 		"__lem/tab/tab.html":         "<!doctype html>__LEM_PUBLIC_ORIGIN__ __LEM_ORIGIN_SUFFIX__ __BB_BUILD__",
 		"__lem/tab/assets/tab.js":    "console.log('tab');",
 		"__lem/tab/assets/tab.svg":   "<svg/>",
+		"__lem/term/term.js":         "import './lem-config.js'; // joined",
 		"__lem/not-the-dashboard.js": "never served",
 	} {
 		p := filepath.Join(dash, filepath.FromSlash(name))
@@ -194,6 +195,9 @@ func TestServedManifestIsWhatIsServed(t *testing.T) {
 	listed := map[string]bool{}
 	for _, l := range lines {
 		listed[l.where] = l.spliced
+		if l.where == "r:/__bitbang__/b/__BB_FILES__/term.js" && l.file != "dashboard/__lem/term/term.js" {
+			t.Errorf("the terminal's joined script is listed as %s", l.file)
+		}
 		if strings.Contains(l.file, "not-the-dashboard") || strings.HasSuffix(l.file, ".svg") || strings.Contains(l.file, "/test/") {
 			t.Errorf("%s is listed, and never served", l.file)
 		}
