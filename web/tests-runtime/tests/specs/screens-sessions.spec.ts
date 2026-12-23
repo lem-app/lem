@@ -59,7 +59,7 @@ async function world(page: Page, { versions = {}, offline = [], more = [], none 
     }));
     await r.fulfill({ response: res, json: { ...rest, machines: none ? [] : [...own, ...added] } });
   });
-  await page.route(`${D}/v1/machines/*/resources`, async (r) => {
+  await page.route(`${D}/v1/machines/*/resources?*`, async (r) => {
     const id = new URL(r.request().url()).pathname.split('/')[3] ?? '';
     const term = (tid: string) => ({ ref: { kind: 'terminal', id: tid }, label: 'shell', created_at: 1, updated_at: 1, state: 'running', attached: 0 });
     const resources = Array.from({ length: extras }, (_, i) => term(extra(i + 1)));
@@ -145,7 +145,7 @@ test('many sessions, long titles and long folders', async ({ page }) => {
 
 test('sessions on their way', async ({ page }) => {
   await world(page);
-  await page.route(`${D}/v1/machines/*/resources`, () => {});
+  await page.route(`${D}/v1/machines/*/resources?*`, () => {});
   await page.reload();
   await expect(page.getByRole('status', { name: 'Loading sessions' })).toBeVisible();
   await shoot(page, 'loading');

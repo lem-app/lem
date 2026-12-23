@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentBar, InventoryItem, MachineSummary, SessionRow } from '@/api/types';
 import { channels, FakeLink, setVisible } from '@/test-channel';
 import { app } from '@/test-utils';
-import { HIDDEN_MS, RETRY_MS, START_MS } from './machine-channel';
+import { HIDDEN_MS, MOST, RETRY_MS, START_MS } from './machine-channel';
 import {
   AGENT_WAIT_MS,
   openSession,
@@ -252,14 +252,46 @@ describe('SessionsStore', () => {
     expect(x.is(A)).toEqual({ state: 'listed', sessions: [], more: false });
   });
 
+  it('says that a machine is not being read beside what it last said, until it answers', async () => {
+    const x = await listing();
+    x.link(A).set('failed');
+    expect(x.is(A)).toMatchObject({ state: 'listed', why: 'failed' });
+    expect(x.keys()).toEqual(['m_a/trm_1']);
+    await later(RETRY_MS);
+    expect(x.is(A), 'it is tried again').toMatchObject({ why: 'failed' });
+    x.link(A).set('open');
+    x.link(A).say(LISTED);
+    expect(x.is(A)).not.toHaveProperty('why');
+
+    const last = aMachine('last');
+    const others = Array.from({ length: MOST - 1 }, (_, i) => aMachine(`m${i}`));
+    const y = await asking([A, ...others, last].map((m) => [m, [aTerminal('1')]]));
+    const pane = new FakeLink(last.machine_id, 'trm_1', 'open');
+    y.setPanes([y.pane(pane)]);
+    pane.say(LISTED);
+    expect(y.is(last)).not.toHaveProperty('why');
+    y.setPanes([]);
+    expect(y.is(last)).toMatchObject({
+      state: 'listed',
+      sessions: [{ title: 'Fix the login' }],
+      why: 'limit',
+    });
+    y.link(A).say({ s: 'cannot' });
+    await later(0);
+    y.link(last).set('open');
+    y.link(last).say(LISTED);
+    expect(y.is(last)).not.toHaveProperty('why');
+  });
+
   // Planted: a machine that is not the one it was, or that this browser may not read, on its own
   // connection and on a pane's.
   it.each([
     ['identity_failed', undefined, 'failed'],
     ['failed', 'identity', 'failed'],
     ['failed', 'unlock', 'locked'],
-  ] as const)('forgets a machine stopped for %s, %s', async (status, lock, why) => {
-    const more = lock === undefined ? {} : { lock };
+    ['closed', 'revoked', 'failed'],
+  ] as const)('forgets a machine stopped for %s, %s', async (status, by, why) => {
+    const more = by === undefined ? {} : by === 'revoked' ? { revoked: true as const } : { lock: by };
     const x = await listing();
     x.link(A).set(status, more);
     expect(x.is(A)).toEqual({ state: 'unavailable', why });

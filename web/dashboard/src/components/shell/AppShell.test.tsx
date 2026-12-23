@@ -82,9 +82,11 @@ async function shell(
     signOutTo: () => {},
     machineNotices: new NoticesStore(api, { notices: [], more: false }),
   } as unknown as Lem;
-  render(<AppShell lem={lem} />);
+  const { rerender } = render(<AppShell lem={lem} />);
   await act(async () => vi.advanceTimersByTimeAsync(ms));
-  return Object.assign(machineConnection, { workspace });
+  const turnOff = () =>
+    rerender(<AppShell lem={{ ...lem, session: { ...lem.session, agent_view: false } }} />);
+  return Object.assign(machineConnection, { workspace, turnOff });
 }
 
 describe('the Agent view', () => {
@@ -103,9 +105,12 @@ describe('the Agent view', () => {
     expect(await shell(undefined)).not.toHaveBeenCalled();
   });
 
-  it('takes the sessions off the page as the sign-in ends', async () => {
+  it.each([
+    ['the sign-in ends', (s: Awaited<ReturnType<typeof shell>>) => s.workspace.closeAll()],
+    ['the Agent view is turned off', (s: Awaited<ReturnType<typeof shell>>) => s.turnOff()],
+  ])('takes the sessions off the page as %s', async (_, end) => {
     const link = new FakeLink(A.machine_id, 'trm_1');
-    const { workspace } = await shell(true, 0, { conn: link, host: link.host } as never);
+    const made = await shell(true, 0, { conn: link, host: link.host } as never);
     const title = 'Fix the login';
     const sessions = [{ terminal: 'trm_1', title, folder: '/w', state: 'idle' as const, since: 1 }];
     act(() => {
@@ -113,14 +118,16 @@ describe('the Agent view', () => {
       link.say({ s: 'list', sessions, more: false });
     });
     expect(screen.getAllByText(title).length).toBeGreaterThan(0);
-    act(() => workspace.closeAll());
+    act(() => end(made));
     expect(screen.queryByText(title)).toBeNull();
   });
 
-  it('asks as soon as the machines are known, but on the workspace after its panes', async () => {
+  it('asks as soon as the machines are known', async () => {
     expect(await shell(true, 0)).toHaveBeenCalledTimes(1);
-    cleanup();
-    history.replaceState(null, '', '/workspaces');
+  });
+
+  it.each(['/workspaces', '/tab/abc'])('asks late on %s', async (path) => {
+    history.replaceState(null, '', path);
     const asks = await shell(true, START_MS - 1);
     expect(asks).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(1));

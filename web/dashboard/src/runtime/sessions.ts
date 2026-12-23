@@ -36,8 +36,13 @@ export interface AgentSession {
 
 export type MachineSessions =
   // What it has, or while it is asked again what it last said. An empty list is the only thing that
-  // says it has none.
-  | { readonly state: 'listed'; readonly sessions: readonly AgentSession[]; readonly more: boolean }
+  // says it has none. why: it is not being asked now, as under unavailable.
+  | {
+      readonly state: 'listed';
+      readonly sessions: readonly AgentSession[];
+      readonly more: boolean;
+      readonly why?: 'failed' | 'limit';
+    }
   // On its way. One that could not be reached keeps saying so while it is tried again.
   | { readonly state: 'asking' }
   | { readonly state: 'offline' }
@@ -288,7 +293,12 @@ export class SessionsStore implements SessionsSource {
   private stateOf(m: MachineSummary, inv: InventorySnapshot): MachineSessions {
     const a = this.asked.get(m.machine_id);
     if (a !== undefined && a.rows !== null)
-      return { state: 'listed', sessions: rowsOf(m, a.rows, inv), more: a.more };
+      return {
+        state: 'listed',
+        sessions: rowsOf(m, a.rows, inv),
+        more: a.more,
+        ...(a.channel === 'failed' || a.channel === 'limit' ? { why: a.channel } : {}),
+      };
     if (!m.online) return { state: 'offline' };
     const needs = newerEngineNeeded('sessions', m.engine_version);
     if (needs !== null) return { state: 'old', needs };

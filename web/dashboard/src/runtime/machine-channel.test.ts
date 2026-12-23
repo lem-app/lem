@@ -208,12 +208,12 @@ describe('MachineChannels', () => {
   });
 
   // Planted: a host that is not who it says it is.
-  it('does not go back to a machine whose identity check failed', async () => {
+  it.each(['identity_failed', 'stale'] as const)('does not go back to a machine after %s', async (status) => {
     const x = channels([[A, [aTerminal('1')]]]);
     const a = asker();
     x.c.ask(A.machine_id, 'sessions', a.a);
     await later(START_MS);
-    x.made[0]?.set('identity_failed');
+    x.made[0]?.set(status);
     x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
     x.setMachines([[A, [aTerminal('1')]]]);
     await later(RETRY_MAX_MS * 4);
@@ -239,6 +239,32 @@ describe('MachineChannels', () => {
     good.say(LIST);
     bad.set(status, lock === undefined ? {} : { lock });
     expect(a).toMatchObject({ states: ['waiting', 'open', state, 'open'], said: ['list', 'list'] });
+  });
+
+  it('keeps a working connection when a pane finds the page too old', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    const a = asker();
+    x.c.ask(A.machine_id, 'sessions', a.a);
+    await later(START_MS);
+    const [own] = x.made as [FakeLink];
+    own.set('open');
+    own.say(LIST);
+    const pane = new FakeLink(A.machine_id, 'trm_1', 'connecting');
+    x.setPanes([x.pane(pane)]);
+    pane.set('stale');
+    expect(a).toMatchObject({ states: ['waiting', 'open'], said: ['list'] });
+    expect(x.live()).toEqual([own]);
+  });
+
+  it('tries a machine later whose access was revoked', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    const a = asker();
+    x.c.ask(A.machine_id, 'sessions', a.a);
+    await later(START_MS);
+    x.made[0]?.set('closed', { revoked: true });
+    expect(a.states).toEqual(['waiting', 'stopped', 'failed']);
+    await later(RETRY_MS);
+    expect(x.live()).toHaveLength(1);
   });
 
   // Planted: another key named for a machine this browser knows, and a browser not unlocked.

@@ -22,7 +22,8 @@ import type { FramedTab, MachineConnection, Workspaces } from './workspace';
 // some even where it goes direct. More than this many hidden ones of one page could leave a pane the
 // user opens without.
 export const MOST = 4;
-// On a page that opens panes as it loads, they go first, and may carry what is asked.
+// On a page that opens panes as it loads, they go first, and may carry what is asked. One that sends
+// the browser on to another page is gone by then.
 export const START_MS = 3_000;
 export const HIDDEN_MS = 5 * 60_000;
 export const RETRY_MS = 2 * 60_000;
@@ -34,9 +35,9 @@ export const ENDED_MS = 10 * 60_000;
 
 // waiting: no connection yet, or none at the moment. failed: one could not be made, and another is
 // tried later. stopped: none is tried until something is put right, since it is not the machine it
-// should be, Lock does not go on with it, or this page is too old. locked: that, and what it wants is
-// the passkey. limit: none is made while as many as may be are
-// open.
+// should be, Lock does not go on with it, or this page is too old; or access to it was revoked, and
+// then one is tried later. locked: Lock does not go on with it, and what it wants is the passkey.
+// limit: none is made while as many as may be are open.
 export type ChannelState = 'waiting' | 'open' | 'failed' | 'stopped' | 'locked' | 'limit';
 
 export interface Asker<K extends MachineKind> {
@@ -82,9 +83,12 @@ const NEVER_AGAIN: ReadonlySet<ConnStatus> = new Set<ConnStatus>(['identity_fail
 // Lock's stops that time may cure. After any other, a machine waits for what a pane stopped so waits for.
 const PASSING: ReadonlySet<Stop> = new Set<Stop>(['silent', 'busy']);
 
-function stopOf({ status, lock }: Pick<ConnSnapshot, 'status' | 'lock'>): 'locked' | 'stopped' | null {
+// A page too old is not among these: it says nothing of the machine.
+function stopOf({ status, lock, revoked }: ConnSnapshot): 'locked' | 'stopped' | null {
   if (lock === 'unlock') return 'locked';
-  return NEVER_AGAIN.has(status) || (lock !== undefined && !PASSING.has(lock)) ? 'stopped' : null;
+  const stopped =
+    status === 'identity_failed' || revoked === true || (lock !== undefined && !PASSING.has(lock));
+  return stopped ? 'stopped' : null;
 }
 
 export interface MachineChannelsDeps {
@@ -96,7 +100,7 @@ export interface MachineChannelsDeps {
     ) => Promise<MachineConnection | null>;
   };
   inventory: Pick<InventoryStore, 'subscribe' | 'getSnapshot'>;
-  panesFirst: boolean;
+  startLate: boolean;
 }
 
 export class MachineChannels {
@@ -122,7 +126,7 @@ export class MachineChannels {
   private over = false;
 
   constructor(private readonly d: MachineChannelsDeps) {
-    this.startAt = d.panesFirst ? Date.now() + START_MS : 0;
+    this.startAt = d.startLate ? Date.now() + START_MS : 0;
     this.asleep = document.visibilityState !== 'visible';
     const settle = () => this.settle();
     this.offs.push(d.workspace.subscribe(settle), d.inventory.subscribe(settle));
@@ -405,14 +409,15 @@ export class MachineChannels {
       this.is(line, line.failed && !paneComing ? 'failed' : 'waiting');
       return 'change';
     }
-    if (NEVER_AGAIN.has(status)) this.never.add(line.machineId);
+    const never = NEVER_AGAIN.has(status);
+    if (never) this.never.add(line.machineId);
     if (lock !== undefined && !PASSING.has(lock)) this.hold(line.machineId, lock, c);
     line.retryAt = Date.now() + line.retryMs;
     line.retryMs = Math.min(line.retryMs * 2, RETRY_MAX_MS);
     line.failed = true;
-    const stop = stopOf(c.conn.snapshot);
+    const stop = stopOf(c.conn.snapshot) ?? (never ? 'stopped' : 'failed');
     this.drop(line);
-    this.is(line, stop ?? 'failed');
+    this.is(line, stop);
     return line.retryAt;
   }
 

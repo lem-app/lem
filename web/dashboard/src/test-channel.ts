@@ -23,7 +23,7 @@ class Watched {
 }
 
 export class FakeLink extends Watched {
-  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'needsRelay' | 'lock'>;
+  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'needsRelay' | 'lock' | 'revoked'>;
   // What Lock stopped it for, and what is called once that is put right.
   stopped: { was: Stop; righted: () => void } | null = null;
   lock = {
@@ -53,7 +53,7 @@ export class FakeLink extends Watched {
     this.snapshot = { status };
   }
 
-  set(status: ConnStatus, more: Pick<ConnSnapshot, 'needsRelay' | 'lock'> = {}): void {
+  set(status: ConnStatus, more: Pick<ConnSnapshot, 'needsRelay' | 'lock' | 'revoked'> = {}): void {
     this.snapshot = { status, ...more };
     this.tell();
   }
@@ -63,7 +63,7 @@ export class FakeLink extends Watched {
   }
 }
 
-export function channels(machines: [MachineSummary, InventoryItem[]][], panesFirst = true) {
+export function channels(machines: [MachineSummary, InventoryItem[]][], startLate = true) {
   const inventory = new Watched();
   let snap: InventorySnapshot;
   const setMachines = (list: [MachineSummary, InventoryItem[]][]) => {
@@ -107,7 +107,7 @@ export function channels(machines: [MachineSummary, InventoryItem[]][], panesFir
     }),
   };
   const inv = { subscribe: inventory.subscribe, getSnapshot: () => snap };
-  const c = new MachineChannels({ workspace, inventory: inv, panesFirst } as unknown as MachineChannelsDeps);
+  const c = new MachineChannels({ workspace, inventory: inv, startLate } as unknown as MachineChannelsDeps);
   const pane = (link: FakeLink, more: { guest?: unknown; kind?: 'terminal' | 'app' } = {}) => ({
     id: link.terminal,
     idle: null,

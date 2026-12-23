@@ -993,6 +993,7 @@ export class ResourceConnection {
               ? this.words.ended
               : 'Access was revoked.'
             : 'The connection ended.',
+          ...(revoked ? { revoked: true } : {}),
         });
         if (!revoked && this.again()) await this.connect(true);
         return;
@@ -1365,7 +1366,7 @@ export class ResourceConnection {
       const a = this.attempt;
       this.endAttempt('revoked');
       if (this.d.guest !== undefined) this.endRevoked(a);
-      else this.set({ status: 'closed', path: null, detail: 'Access was revoked.' });
+      else this.set({ status: 'closed', path: null, detail: 'Access was revoked.', revoked: true });
       return;
     }
     if (!machine.online || (this.attempt !== null && !this.signalingOpen)) {

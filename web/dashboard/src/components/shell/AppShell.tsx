@@ -219,6 +219,8 @@ function localStorageOrNull(): Storage | null {
   }
 }
 
+const STARTS_LATE: ReadonlySet<Route['name']> = new Set<Route['name']>(['workspace', 'tab']);
+
 function useSessionsStore(
   on: boolean,
   workspace: Workspaces,
@@ -230,7 +232,7 @@ function useSessionsStore(
     const channels = new MachineChannels({
       workspace,
       inventory,
-      panesFirst: parseRoute(location.pathname).name === 'workspace',
+      startLate: STARTS_LATE.has(parseRoute(location.pathname).name),
     });
     const made = new SessionsStore(channels, inventory);
     setStore(made);

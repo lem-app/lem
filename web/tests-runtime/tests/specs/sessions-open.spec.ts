@@ -42,7 +42,7 @@ async function shows(page: Page, what: 'agent' | 'terminal'): Promise<void> {
 }
 
 test('while the sessions are on their way something moves, unless the user asked for less motion', async ({ page }) => {
-  await page.route(`${D}/v1/machines/*/resources`, () => {});
+  await page.route(`${D}/v1/machines/*/resources?*`, () => {});
   await home(page);
   const loading = page.getByRole('status', { name: 'Loading sessions' });
   await expect(loading).toBeVisible();
