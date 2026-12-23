@@ -594,6 +594,11 @@ func parallel(t *testing.T) {
 	t.Cleanup(func() { <-harnesses })
 }
 
+// programLog is what the resource side logs, by the program's one logger: every test's lines. A
+// test finds its own by their terminal, and what must never be logged in none of them. Set once:
+// a test that set the logger to a writer of its own would take the lines of those beside it.
+var programLog syncBuffer
+
 func TestMain(m *testing.M) {
 	if sock := os.Getenv(agentLinkEnv); sock != "" {
 		agent.Link{Socket: sock}.Run(context.Background(), os.Stdin, os.Stdout)
@@ -605,6 +610,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	log.SetOutput(io.MultiWriter(os.Stderr, &programLog))
 	code := m.Run()
 	if testCA.dir != "" {
 		_ = os.RemoveAll(testCA.dir)
