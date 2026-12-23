@@ -355,7 +355,8 @@ export class WorkspaceSync<D = WorkspaceDoc> implements SyncHandle {
     if (this.stopped) return;
     this.refusedDoc = null;
     this.setBanner(false);
-    if (this.pending()) {
+    if (this.base === null) void this.load();
+    else if (this.pending()) {
       this.set('saving');
       void this.write();
     }

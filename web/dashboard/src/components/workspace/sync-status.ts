@@ -12,12 +12,18 @@ export function useSyncStatus(): SyncStatus {
   return useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.status ?? 'saved');
 }
 
-/** There is no workspace, and the first read is not still to bring one. */
-export function useNoWorkspaces(): boolean {
+export type Without = 'loading' | 'failed' | 'none';
+
+/** Why no workspace is shown, or null with one. There are none only by a read that succeeded. */
+export function useWithoutWorkspace(): Without | null {
   const { workspace } = useLem();
-  const none = useSyncExternalStore(
+  const without = useSyncExternalStore(
     workspace.subscribe,
     () => workspace.snapshot.tiles?.workspaces.length === 0,
   );
-  return useSyncStatus() !== 'loading' && none;
+  const loaded = useSyncExternalStore(workspace.subscribe, () => workspace.loaded);
+  const status = useSyncStatus();
+  if (!without) return null;
+  if (loaded) return 'none';
+  return status === 'unsaved' ? 'failed' : 'loading';
 }

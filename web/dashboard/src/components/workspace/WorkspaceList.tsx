@@ -103,6 +103,7 @@ function useEntryMenu(): {
   const [refused, setRefused] = useState(false);
   const itemsFor = (w: Item, i: number, n: number, mount: ListMount): MenuItem[] => {
     const row = mount === 'toolbar';
+    const asks = panesOf(w.root).length > 0;
     return [
       {
         label: 'Rename…',
@@ -132,9 +133,9 @@ function useEntryMenu(): {
           ]
         : []),
       {
-        label: 'Close workspace…',
+        label: asks ? 'Close workspace…' : 'Close workspace',
         icon: <XIcon aria-hidden="true" />,
-        onSelect: () => (panesOf(w.root).length === 0 ? void workspace.closeWorkspace(w.id) : setClosing(w)),
+        onSelect: () => (asks ? setClosing(w) : void workspace.closeWorkspace(w.id)),
       },
     ];
   };

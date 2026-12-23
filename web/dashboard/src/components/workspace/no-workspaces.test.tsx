@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';
 import type { Layout } from '@/runtime/layout/model';
@@ -36,6 +36,7 @@ function reading() {
       return status;
     },
     refused: false,
+    tryAgain: vi.fn(),
     subscribe: (fn: () => void) => {
       fns.add(fn);
       return () => fns.delete(fn);
@@ -52,9 +53,9 @@ function reading() {
 const view = () => within(screen.getByRole('region', { name: 'Workspace' }));
 const make = () => view().queryByRole('button', { name: 'New workspace' });
 const count = (ws: Workspaces) => ws.toLayout().workspaces.length;
-const closeFromMenu = () => {
+const closeFromMenu = (label: string) => {
   fireEvent.click(screen.getByRole('button', { name: /^Workspace menu:/ }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Close workspace…' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: label }));
 };
 
 beforeEach(() => history.replaceState(null, '', '/workspaces'));
@@ -75,7 +76,7 @@ describe('no workspaces', () => {
 
   it('the last workspace closes from its menu as any other: asked first when it has panes', () => {
     const ws = setup(layoutOf(row(L(1), L(2))));
-    closeFromMenu();
+    closeFromMenu('Close workspace…');
     const asks = within(screen.getByTestId('close-workspace'));
     expect(asks.getByText(/^Its 2 panes close\./)).toBeTruthy();
     expect(count(ws)).toBe(1);
@@ -86,17 +87,25 @@ describe('no workspaces', () => {
 
   it('one that holds only its empty pane closes at once', () => {
     const ws = setup(layoutOf(L(null)));
-    closeFromMenu();
+    closeFromMenu('Close workspace');
     expect(count(ws)).toBe(0);
   });
 
-  it('is not said while the first read is on its way, and is once that failed', () => {
+  it('is not said before a read succeeded: Loading, then Try again once it failed', () => {
     const { sync, become } = reading();
-    setup(NONE, sync);
+    const ws = setup(NONE, sync);
     expect(view().getByText('Loading…')).toBeTruthy();
     expect(make()).toBeNull();
     become('unsaved');
     expect(view().queryByText('Loading…')).toBeNull();
+    expect(view().getByText('Failed to load.')).toBeTruthy();
+    expect(view().queryByText('No workspaces')).toBeNull();
+    expect(make()).toBeNull();
+    fireEvent.click(view().getByRole('button', { name: 'Try again' }));
+    expect(sync.tryAgain).toHaveBeenCalledOnce();
+    act(() => ws.adoptLayout(NONE));
+    become('saved');
+    expect(view().getByText('No workspaces')).toBeTruthy();
     expect(make()).toBeTruthy();
   });
 });

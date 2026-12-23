@@ -27,7 +27,7 @@ type Agent interface {
 	// the plan gave and nothing else.
 	Plan(Action) (*Plan, error)
 	Apply(a Action, digest string) error
-	// AddNow is the installer's, for whom running it is the yes; nil is nothing done.
+	// AddNow is for an install and an update, which are the yes to it; nil is nothing done.
 	AddNow() (*Plan, error)
 	// Refresh puts this engine's files where another's are. It never installs.
 	Refresh() (bool, error)
@@ -46,6 +46,7 @@ var links = []kind{{
 	own:      []string{".opencode/bin"},
 	packages: []string{"@opencode/cli", "opencode-ai"},
 	min:      "2.6.7",
+	inside:   openCodeInside,
 	config: func(home string, env map[string]string) string {
 		if dir := env["OPENCODE_CONFIG_DIR"]; filepath.IsAbs(dir) {
 			return dir
