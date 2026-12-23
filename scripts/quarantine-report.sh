@@ -18,7 +18,8 @@ shift
 files=()
 for f in "$@"; do [ ! -f "$f" ] || files+=("$f"); done
 [ "${#files[@]}" -gt 0 ] || { echo "no quarantined test ran here"; exit 0; }
-rows="$(jq -se 'add | sort_by(.failed == 0 and .runs > 0, .id)' "${files[@]}")" || { echo "quarantine-report: a record that cannot be read: ${files[*]}" >&2; exit 1; }
+rows="$(jq -se 'add | group_by(.id) | map({id: .[0].id, issue: .[0].issue, until: .[0].until, runs: (map(.runs) | add), failed: (map(.failed) | add),
+  missed: any(.runs == 0), error: (map(.error | select(. != "")) | .[0] // "")}) | sort_by(.failed == 0 and (.missed | not), .id)' "${files[@]}")" || { echo "quarantine-report: a record that cannot be read: ${files[*]}" >&2; exit 1; }
 
 # One line each, and nothing in it a table or a workflow command would take.
 LINE='def line: split("\n")[0] | gsub("[\r|]"; " ") | gsub("[`<>]"; "") | .[:300];'
@@ -27,4 +28,4 @@ LINE='def line: split("\n")[0] | gsub("[\r|]"; " ") | gsub("[`<>]"; "") | .[:300
   printf '\n| test | failed / runs | owner | out by | what it failed with |\n| --- | --- | --- | --- | --- |\n'
   jq -r "$LINE"' .[] | "| \(.id | line) | \(.failed) / \(.runs) | #\(.issue) | \(.until) | \(.error | line) |"' <<<"$rows"
 } >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}"
-jq -r --arg what "$what" "$LINE"' .[] | select(.failed > 0 or .runs == 0) | "::warning title=quarantined (\($what)), not blocking::\(.id | line), #\(.issue): \(.error | line)"' <<<"$rows"
+jq -r --arg what "$what" "$LINE"' .[] | select(.failed > 0 or .missed) | "::warning title=quarantined (\($what)), not blocking::\(.id | line), #\(.issue): \(.error | line)"' <<<"$rows"

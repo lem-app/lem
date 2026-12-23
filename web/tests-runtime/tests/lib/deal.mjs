@@ -76,6 +76,15 @@ export function part(runs, entries, whole) {
   return { blocking, held };
 }
 
+/** The run's JSON report, or null where it left none that can be read. */
+function reported() {
+  try {
+    return JSON.parse(readFileSync(RESULTS, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 /** What a run's JSON report says of each test in it, by the test's id. */
 export function outcomes(report) {
   const seen = new Map();
@@ -94,7 +103,7 @@ export function outcomes(report) {
       }
     }
   };
-  for (const file of report.suites) walk(file, [file.title]);
+  for (const file of report?.suites ?? []) walk(file, [file.title]);
   return seen;
 }
 
@@ -152,7 +161,7 @@ function main([share, ...args]) {
     writeFileSync(file, apart.join('\n') + '\n');
     const run = playwright(['--test-list', file, '--retries=0', '--output=results/quarantine-artifacts', '--global-timeout=240000'], ['ignore', 'pipe', 'pipe'], { timeout: 300_000, killSignal: 'SIGKILL' });
     process.stdout.write(`${run.stdout ?? ''}${run.stderr ?? ''}`.trimEnd().replace(/^/gm, 'quarantine | ') + '\n');
-    const seen = existsSync(RESULTS) ? outcomes(JSON.parse(readFileSync(RESULTS, 'utf8'))) : new Map();
+    const seen = outcomes(reported());
     rmSync(RESULTS, { force: true });
     if (existsSync(`${RESULTS}.kept`)) renameSync(`${RESULTS}.kept`, RESULTS);
     const rows = apart.map((t) => {

@@ -28,7 +28,7 @@ async function run(ids, { env = {}, part = '1/1', project = 'chromium', args = [
     );
   });
   const json = (f) => (existsSync(join(dir, 'results', f)) ? JSON.parse(readFileSync(join(dir, 'results', f), 'utf8')) : null);
-  return { ...r, rows: json('quarantine.json'), results: json('results.json') };
+  return { ...r, rows: json('quarantine.json'), results: r.status === 0 ? json('results.json') : null };
 }
 
 describe('the quarantine', { concurrency: 4 }, () => {
@@ -95,6 +95,18 @@ describe('the quarantine', { concurrency: 4 }, () => {
     assert.equal(r.rows[0].runs, 0);
     assert.match(r.rows[0].error, /without it/);
     assert.equal(r.results.stats.expected, 4);
+  });
+
+  test('a report cut off is red in the blocking run; in the other it is a row with no run', async () => {
+    assert.notEqual((await run([SHAKY], { env: { HELD_CUT: '1' } })).status, 0);
+    const r = await run([SHAKY], { env: { HELD_CUT: '2' } });
+    assert.equal(r.status, 0, r.out);
+    assert.equal(r.rows[0].runs, 0);
+    assert.match(r.rows[0].error, /without it/);
+  });
+
+  test('nothing in the environment says what is quarantined', () => {
+    assert.doesNotMatch(readFileSync(join(TESTS, 'lib/deal.mjs'), 'utf8'), /process\s*(\.|\?\.|\[)\s*['"]?env|node:process/);
   });
 
   test('a test tagged @security is not let off, whatever the list says', async () => {
