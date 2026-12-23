@@ -11,6 +11,7 @@ import {
   RESOURCE_WINDOW_MS,
   START_GAP_MS,
   StartQueue,
+  type Turn,
 } from './pacing';
 import { RECONNECT_LIMIT, RECONNECT_WINDOW_MS } from './reconnect';
 
@@ -122,6 +123,16 @@ describe('Pacer', () => {
     for (let i = 0; i < 40; i++) p.add(`b${i}`, on);
     const later = 24 * 60 * 60 * 1000;
     expect(run(p, later, later + REFILL_MS - 1)).toHaveLength(BUCKET);
+  });
+
+  it('a start that asked for nothing is given back, and holds nobody up', () => {
+    const p = new Pacer();
+    for (let i = 0; i < BUCKET; i++) p.add(`a${i}`, on);
+    const last = run(p, 0, 60_000).at(-1)?.at ?? 0;
+    p.add('b', on);
+    expect(p.wakeIn(last)).toBeGreaterThan(START_GAP_MS);
+    p.unused('a0', last);
+    expect(p.wakeIn(last)).toBe(START_GAP_MS);
   });
 
   it('whatever is asked of it, it stays under the limits of the control plane', () => {
@@ -277,6 +288,35 @@ describe('StartQueue', () => {
     expect(await b.granted).toBe(false);
     await settle(START_GAP_MS);
     expect(await c.granted).toBe(true);
+  });
+
+  it('a few frames load at once, of many two at a time: a pane on screen first, and none after sign-out', async () => {
+    const page = new AbortController();
+    const q = new StartQueue(page.signal);
+    const order: string[] = [];
+    const load = (r: string, shown: () => boolean) => {
+      const turn = q.load(shown);
+      void turn.granted.then((ok) => order.push(ok ? r : `no ${r}`));
+      return turn;
+    };
+    const next = async (done: Turn[]) => {
+      for (const t of done) t.leave();
+      await Promise.resolve();
+      return order.splice(0);
+    };
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((r) => load(r, on)) as [Turn, Turn, Turn, Turn];
+    load('hidden', off);
+    const shown = load('shown', on);
+    for (const r of ['1', '2', '3', '4']) load(r, off);
+    expect(await next([])).toEqual(['a', 'b', 'c', 'd']);
+    // Two still load; one that leaves twice gives one place.
+    expect(await next([a, b, b])).toEqual([]);
+    expect(await next([c])).toEqual(['shown']);
+    expect(await next([d])).toEqual(['hidden']);
+    expect(await next([shown])).toEqual(['1']);
+    page.abort();
+    load('later', on);
+    expect(await next([])).toEqual(['no 2', 'no 3', 'no 4', 'no later']);
   });
 
   it('sign-out empties the queue and refuses new entries: nothing is granted afterwards', async () => {

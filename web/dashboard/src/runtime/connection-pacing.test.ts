@@ -2,17 +2,21 @@
 // Copyright (c) 2025 Lem
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LIMITED_MAX_MS, LIMITED_TEXT, ResourceConnection } from './connection';
-import { REFILL_MS, START_GAP_MS, StartQueue } from './pacing';
-import { BUILD, base, flush, refusal, setup } from '@/test-connection';
+import { CERT_RETRIES, LIMITED_MAX_MS, LIMITED_TEXT, ResourceConnection } from './connection';
+import { LOADING_AT_ONCE, REFILL_MS, START_GAP_MS, StartQueue } from './pacing';
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { BUILD, FP, base, flush, refusal, setup } from '@/test-connection';
 
 // A connection that takes its turn in `queue`, ready to ask for its permit.
-function queued(queue: StartQueue, shown: () => boolean = () => true) {
-  const s = setup(base);
+function queued(
+  queue: StartQueue,
+  shown: () => boolean = () => true,
+  opts: Parameters<typeof setup>[1] = {},
+) {
+  const s = setup(base, { autoReady: true, ...opts });
   s.conn.close();
   const conn = new ResourceConnection({ ...s.deps, queue, shown });
   void conn.start(document.createElement('div'));
-  s.frame({ v: 1, t: 'ready', build: BUILD });
   return { ...s, conn };
 }
 
@@ -173,9 +177,84 @@ describe('a first connection takes its turn', () => {
     expect(b.creates).toHaveLength(0);
     expect(c.creates).toHaveLength(0);
     expect(b.posted.map((m) => m.t)).toEqual(['init']);
-    expect(c.posted.map((m) => m.t)).toEqual(['init']);
+    expect(c.loads()).toBe(0);
     expect(b.conn.snapshot).toMatchObject({ status: 'closed', detail: 'Signed out.' });
     expect(b.conn.snapshot.wait).toBeUndefined();
     expect(c.conn.snapshot).toMatchObject({ status: 'closed', detail: 'Signed out.' });
+  });
+});
+
+describe('frames load a few at a time', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  type Pane = ReturnType<typeof queued>;
+  const ways: [string, (p: Pane | undefined) => unknown][] = [
+    ['one is ready', (p) => p?.frame({ v: 1, t: 'ready', build: BUILD })],
+    ['the pane of one is closed', (p) => p?.conn.close()],
+    ['one did not load', () => vi.advanceTimersByTimeAsync(15_000)],
+  ];
+  it.each(ways)('the next is loaded once %s', async (_, done) => {
+    const queue = new StartQueue(new AbortController().signal);
+    const loading = Array.from({ length: LOADING_AT_ONCE }, () =>
+      queued(queue, undefined, { autoReady: false }),
+    );
+    const next = queued(queue);
+    await flush();
+    expect([...loading, next].map((p) => p.loads())).toEqual([...loading.map(() => 1), 0]);
+    // In place all the same: a pane whose frame is nowhere is started again.
+    expect(next.mounts()).toBe(1);
+    await done(loading[0]);
+    await flush();
+    expect(next.loads()).toBe(1);
+  });
+
+  it('one that makes no certificate is loaded again by itself; then the pane says so, and a press starts over', async () => {
+    const a = queued(new StartQueue(new AbortController().signal), undefined, { autoFp: false });
+    for (let i = 1; i <= CERT_RETRIES; i++) {
+      await vi.advanceTimersByTimeAsync(10_500);
+      expect(a.reloads()).toBe(i);
+      expect(a.conn.snapshot.status).toBe('connecting');
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(a.conn.snapshot).toMatchObject({ status: 'failed', detail: 'the frame made no certificate' });
+    expect(a.reloads()).toBe(CERT_RETRIES);
+    expect(a.creates).toHaveLength(0);
+    expect(a.limiter.left(a.key)).toBe(3);
+    void a.conn.reconnect();
+    await vi.advanceTimersByTimeAsync(10_500);
+    expect(a.reloads()).toBe(CERT_RETRIES + 1);
+    expect(a.conn.snapshot.status).toBe('connecting');
+  });
+
+  it('one that never makes a certificate is let try at every press: its tries used up no start', async () => {
+    const a = queued(new StartQueue(new AbortController().signal), undefined, { autoFp: false });
+    for (let press = 0; press < 4; press++) {
+      if (press > 0) void a.conn.reconnect();
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(a.conn.snapshot.status, `after press ${press}`).toBe('failed');
+    }
+  });
+
+  it('a pane closed while its frame loads stays closed', async () => {
+    const a = queued(new StartQueue(new AbortController().signal), undefined, { autoReady: false });
+    await flush();
+    expect(a.loads()).toBe(1);
+    a.conn.close();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(a.conn.snapshot.status).toBe('closed');
+  });
+
+  it('an app that has shown its page is not loaded again for it: what the page holds would be lost', async () => {
+    const a = queued(new StartQueue(new AbortController().signal), undefined, { kind: 'app', autoFp: false });
+    await flush();
+    a.frame({ v: 1, t: 'fp', fp_b: encodeBase64Url(FP) });
+    await flush();
+    a.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    expect(a.conn.snapshot.status).toBe('open');
+    void a.conn.reconnect();
+    await vi.advanceTimersByTimeAsync(10_500);
+    expect(a.conn.snapshot).toMatchObject({ status: 'failed', detail: 'the frame made no certificate' });
+    expect(a.reloads()).toBe(0);
   });
 });

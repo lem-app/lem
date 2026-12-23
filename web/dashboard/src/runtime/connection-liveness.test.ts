@@ -361,11 +361,10 @@ describe('ResourceConnection: is the frame still running', () => {
 
   it('a reload by the dashboard takes its turn in the start queue: it waits, no silence is counted meanwhile, and it ends connected with the note', async () => {
     const queue = new StartQueue(new AbortController().signal);
-    const t = setup(base, { liveness: true });
+    const t = setup(base, { liveness: true, autoReady: true });
     t.conn.close();
     const s = { ...t, conn: new ResourceConnection({ ...t.deps, queue }) };
     void s.conn.start(document.createElement('div'));
-    s.frame({ v: 1, t: 'ready', build: BUILD });
     await flush();
     s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
     expect(s.conn.snapshot.status).toBe('open');
@@ -380,7 +379,6 @@ describe('ResourceConnection: is the frame still running', () => {
     );
     await pass(100);
     expect(s.reloads()).toBe(1);
-    s.frame({ v: 1, t: 'ready', build: BUILD });
     await flush();
     expect(s.conn.snapshot).toMatchObject({ status: 'connecting', restarted: true });
     expect(s.creates, 'the reload did not wait its turn').toHaveLength(1);

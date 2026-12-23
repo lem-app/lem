@@ -311,6 +311,21 @@ test('one line is typed, however often a prompt comes', async ({ page }) => {
   await expect.poll(() => typed(res)).toBe('claude\r1');
 });
 
+test('a frame that makes no certificate is loaded again by itself, starts Claude once, and has the keys as the first would', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window === top || sessionStorage.getItem('loaded') !== null) return;
+    sessionStorage.setItem('loaded', '');
+    RTCPeerConnection.generateCertificate = () => new Promise(() => {});
+  });
+  const { res, f } = await send(page);
+  await expect.poll(() => typed(res), { timeout: 20_000 }).toBe('claude\r');
+  await expect(f.locator('.xterm-helper-textarea')).toBeFocused();
+  await page.keyboard.type('1');
+  await expect.poll(() => typed(res)).toBe('claude\r1');
+  await links(res, SESSION);
+  await expect.poll(async () => (await told(res)).map((a) => [a['do'], a['text']])).toEqual([['queue', 'hello']]);
+});
+
 test('a frame loaded again types and sends nothing more, and has the message for the user to send', async ({ page }) => {
   const first = await send(page);
   await expect.poll(() => typed(first.res)).toBe('claude\r');
