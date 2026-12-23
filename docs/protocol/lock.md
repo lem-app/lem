@@ -211,7 +211,8 @@ What stops a proof from serving twice differs by kind:
 ## Machines a browser may trust
 
 A browser holds a machine to the first key it sees it with, and from then on refuses any other,
-whatever signs for it. Only a person changes that: by comparing the new key's fingerprint at the
+whatever signs for it. The machine then reads as changed, with the comparison beside it, and never as
+offline, whatever the control plane says of it. Only a person changes that: by comparing the new key's fingerprint at the
 machine (`lem lock status` prints it), or by removing the machine. The first key is the control plane's
 word. One that lies at that moment has its own key held for the machine until a person compares it.
 
@@ -462,6 +463,10 @@ An endorsement may come with the last part. It is judged there and again at the 
 longer holds by then is dropped, and the lock starts without it.
 
 ### A machine added while Lock is on
+
+A browser that knows no lock asks the account's machines before it adds one, and goes by the first
+answer as it does everywhere. Where none of them settles it, it adds nothing until it is asked again
+or the person says to add the machine without Lock.
 
 The browser that adds a machine names the lock's ID and head in its sealed reply, in `enrol.lock`, and
 only if it checked the chain itself. The machine writes both down before it is enrolled. From its

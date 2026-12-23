@@ -153,7 +153,7 @@ export E2E_OWN_TABS
 # The lock lane's journeys, each on an account of its own (owner-<n>@lem.test):
 # the control plane counts what one person asks in a minute, and one journey's
 # is not to be spent by the one before. Enough for each to be run twice.
-LOCK_OWNERS=32
+LOCK_OWNERS=34
 if [ "${E2E_LANE:-}" = lock ]; then
   E2E_MORE_USERS="$(for ((i = 1; i <= LOCK_OWNERS; i++)); do
     printf ',{"sub":"owner-%d","email":"owner-%d@lem.test","email_verified":true,"name":"Owner %d"}' "$i" "$i" "$i"
@@ -542,7 +542,7 @@ phase() {
 # The lock lane's tests are what shows that a machine refuses a browser, so
 # none may drop out unseen: how many there are, and the reasons for which one
 # may be skipped, a pattern. No reason: none may.
-LOCK_TESTS=21
+LOCK_TESTS=22
 # lock_lane_ok RESULTS LIST ARG...: RESULTS is Playwright's JSON report; LIST
 # its --list output, with the ARGs of this shard, or - for a whole lane. Every
 # test ran and passed: a skipped one is red too. Says it in one line.

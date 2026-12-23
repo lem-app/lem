@@ -21,15 +21,17 @@ import { LockStop, type Stop } from './stop';
 export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
 
 // What a person is told of a machine. Locked and not locked are its own signed word, under the key this
-// browser knows it by; before it was asked on this visit, its last. offline: it is not there, did not
-// answer, answered under another key, or was never heard. One too old for Lock can sign nothing: it is
-// called not locked by the control plane's word, and nothing but the row goes by that.
-export type Standing = 'locked' | 'unlocked' | 'offline';
+// browser knows it by; before it was asked on this visit, its last. changed: it last answered under another
+// key, which nothing here goes by. offline: it is not there, did not answer, or was never heard. One too
+// old for Lock can sign nothing: it is called not locked by the control plane's word, and nothing but the
+// row goes by that.
+export type Standing = 'locked' | 'unlocked' | 'offline' | 'changed';
 
 export const STANDING_TEXT: Record<Standing, string> = {
   locked: 'Locked',
   unlocked: 'Not locked',
   offline: 'Offline',
+  changed: 'Machine key changed',
 };
 
 // A share as the machine holds and signs it. Only IDs: whose name and which label go with them is the
@@ -336,8 +338,12 @@ export const forMachine = (lock: Lock, machineId: string, guest = false): Connec
     await lock.heed(machineId, code);
   },
   changed: (was, fn) => {
+    const stands = () => lock.view.machines.get(machineId)?.stands;
+    let changed = stands() === 'changed';
     const off = lock.subscribe(() => {
-      if (!righted(lock.view, machineId, was)) return;
+      changed ||= stands() === 'changed';
+      const verified = was === 'identity' && changed && (stands() === 'locked' || stands() === 'unlocked');
+      if (!verified && !righted(lock.view, machineId, was)) return;
       off();
       fn();
     });

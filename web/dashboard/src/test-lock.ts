@@ -555,7 +555,11 @@ export class MemoryLockStore implements LockStore {
     const kept = this.pendings.get(a);
     if (kept !== undefined && same(kept, change)) this.pendings.delete(a);
   };
-  keepMe = async (a: string, me: Me) => void this.mes.set(a, me);
+  keepMe = async (a: string, me: Me, on: Pick<KeptChain, 'lockId' | 'changes'>) => {
+    if (!sameHistory(this.chains.get(a) ?? null, on)) return false;
+    this.mes.set(a, me);
+    return true;
+  };
   dropMachine = async (a: string, id: string) => void this.known.delete(this.at(a, id));
   watch = (fn: () => void) => {
     this.watchers.add(fn);

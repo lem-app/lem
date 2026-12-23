@@ -4,9 +4,9 @@
 // A machine's lock, as the person at that machine sees and changes it: lem's own commands, run
 // there by scripts/e2e.sh (e2e/config/lock-cli.sh). The lock lane only.
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect } from './fixtures.ts';
-import { D, allOnline, ask, handLine, hostnameOf, log, shownLink, type MachineName } from './lem.ts';
+import { D, MACHINES, allOnline, ask, handLine, hostnameOf, log, shownLink, type MachineName } from './lem.ts';
 
 export interface Said {
   code: number;
@@ -39,20 +39,29 @@ export async function lockOf(m: MachineName): Promise<'on' | 'off' | 'joining' |
   throw new Error(`lem lock status on ${m} says: ${text}`);
 }
 
-/** Adds the three machines, which wait for it, to the account signed in here, as enroll.spec.ts tests it. */
-export async function addMachines(page: Page): Promise<void> {
+/** Machine m's line, made in the Add machine dialog and run there. */
+export async function runLine(page: Page, m: MachineName): Promise<Locator> {
+  await page.goto(`${D}/machines`);
+  await page.getByRole('button', { name: 'Add machine' }).first().click();
+  const dialog = page.getByRole('dialog', { name: /^(Add machine|Lock could not be checked)$/ });
+  const line = dialog.locator('code', { hasText: 'lem1_' });
+  await expect(line).toBeVisible();
+  await handLine(m, /lem1_[A-Za-z0-9_-]{43}/.exec((await line.textContent()) ?? '')?.[0] ?? '');
+  return dialog;
+}
+
+/**
+ * Adds these machines, a first, to the account signed in here, as enroll.spec.ts tests it. All three wait
+ * for it.
+ */
+export async function addMachines(page: Page, which: readonly MachineName[]): Promise<void> {
   await expect.poll(() => shownLink('a'), { timeout: 60_000, message: "machine a's link" }).not.toBeNull();
   await page.goto(shownLink('a') ?? '');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('heading', { name: `Added ${hostnameOf('a')}` })).toBeVisible({ timeout: 60_000 });
-  for (const m of ['b', 'c'] as const) {
-    await page.goto(`${D}/machines`);
-    await page.getByRole('button', { name: 'Add machine' }).first().click();
-    const dialog = page.getByRole('dialog', { name: 'Add machine' });
-    const line = dialog.locator('code', { hasText: 'lem1_' });
-    await expect(line).toBeVisible();
-    await handLine(m, /lem1_[A-Za-z0-9_-]{43}/.exec((await line.textContent()) ?? '')?.[0] ?? '');
+  for (const m of which.slice(1)) {
+    const dialog = await runLine(page, m);
     await expect(dialog.getByText('Added to your machines')).toBeVisible({ timeout: 60_000 });
   }
-  await allOnline(page);
+  await allOnline(page, undefined, which.map((m) => MACHINES[m]));
 }

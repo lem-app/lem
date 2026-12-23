@@ -16,12 +16,14 @@ import {
   memoryStorage,
   MemoryLockStore,
 } from '@/test-lock';
+import { must } from '@/test-machine';
 import { hasPass } from './changes';
 import { concat, same } from './codec';
 import type { LockKeeper } from './core';
 import { forMachine, LockStop, type KeeperDeps, type LockView, type Standing, type Stop } from './keeper';
 import { createdPasskey } from './passkey';
-import { MAX_LIFE } from './state';
+import { signProof, verifyBrowser } from './proof';
+import { MAX_LIFE, verifyPass } from './state';
 import { flagOf, setFlag, forgetPasses } from './store';
 import { readHandover, tabLock, newTabKey, writeHandover, type ConnectionAsk } from './tab';
 
@@ -235,7 +237,7 @@ describe('turning Lock on', () => {
       for (const page of [b.lock, b.page()]) {
         expect(await stop(page.machine('mch_2', liar.hostKey))).toBe('identity');
         await page.look([...all, ...listed('mch_2')]);
-        await vi.waitFor(() => expect(where(page, 'mch_2')).toBe('offline'));
+        await vi.waitFor(() => expect(where(page, 'mch_2')).toBe('changed'));
         expect(await stop(page.lockMachine('mch_2'))).toBe('identity');
         expect(await stop(page.machine('mch_2', liar.hostKey))).toBe('identity');
       }
@@ -350,7 +352,7 @@ describe('turning Lock on', () => {
     const liar = await LockedMachine.make('mch_1');
     cp.machines.set('mch_1', liar);
     await b.lock.look(listed('mch_1'));
-    expect(where(b.lock)).toBe('offline');
+    expect(where(b.lock)).toBe('changed');
     expect(b.lock.view).toMatchObject({ state: 'open', mayRetire: false });
     cp.machines.set('mch_1', m);
     m.unlock();
@@ -371,6 +373,23 @@ describe('another browser', () => {
     expect(b.lock.view.state).toBe('open');
     const known = await b.lock.machine('mch_1', m.hostKey);
     expect(known?.machineKey).toEqual(m.machineKey);
+  });
+
+  it('says that a machine answers with another key, also once it is called offline, until its own is back', async () => {
+    const { b, cp, m, all } = await locked();
+    const liar = await LockedMachine.make('mch_1');
+    cp.machines.set('mch_1', liar);
+    await b.lock.look(all);
+    expect(where(b.lock)).toBe('changed');
+    expect(await stop(b.lock.machine('mch_1', liar.hostKey))).toBe('identity');
+    const shown = (await b.lock.connection('mch_1', ask())) ?? '';
+    expect(await liar.shown(shown).catch(() => null)).toBeNull();
+    // By the word of whoever names the keys.
+    await b.lock.look(all.map((x) => ({ ...x, online: false })));
+    expect(where(b.lock)).toBe('changed');
+    cp.machines.set('mch_1', m);
+    await b.lock.look(all);
+    expect(where(b.lock)).toBe('locked');
   });
 
   it('tells by the code a machine prints whether it is that one, and takes a key that changed by it', async () => {
@@ -534,7 +553,7 @@ describe('what this browser kept', () => {
     expect(await stop(late)).toBe('storage');
     expect(await b.store.me('u_1')).toBeNull();
     // And should deleting have failed, what is left counts for nothing.
-    if (kept !== null) await b.store.keepMe('u_1', kept);
+    if (kept !== null) await b.store.keepMe('u_1', kept, must(await b.store.chain('u_1')));
     expect(await b.store.chain('u_1')).toEqual(before);
     const lock = b.page();
     expect(await stop(lock.machine('mch_1', null))).toBe('unlock');
@@ -844,7 +863,7 @@ describe('a Change', () => {
     const liar = await LockedMachine.make('mch_1');
     cp.machines.set('mch_1', liar);
     await b.lock.look(all);
-    await vi.waitFor(() => expect(b.lock.view.machines.get('mch_1')?.stands).toBe('offline'));
+    await vi.waitFor(() => expect(b.lock.view.machines.get('mch_1')?.stands).toBe('changed'));
     expect(b.lock.view.machines.get('mch_1')?.behind).toBe(true);
     const gone = b.lock.view.passkeys.find((p) => same(p.credentialId, passkey.credentialId));
     expect(gone).toMatchObject({ state: 'removed', acceptedBy: ['mch_1'] });
@@ -1303,7 +1322,7 @@ describe('two locks are never made where there is one', () => {
     await liar.lock(chain.lockId, chain);
     cp.machines.set('mch_2', liar);
     await b.lock.look(all);
-    await vi.waitFor(() => expect(where(b.lock, 'mch_2')).toBe('offline'));
+    await vi.waitFor(() => expect(where(b.lock, 'mch_2')).toBe('changed'));
     expect(where(b.lock)).toBe('unlocked');
     expect(b.lock.view.mayRetire).toBe(true);
     expect(await b.lock.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toHaveProperty('locked');
@@ -1571,7 +1590,11 @@ describe('what is kept here', () => {
     const me = await b.store.me('u_1');
     if (me === null) throw new Error('no pass');
     // Not even bytes, so that reading it fails in a way of its own.
-    await b.store.keepMe('u_1', { ...me, pass: -1 as unknown as Uint8Array });
+    await b.store.keepMe(
+      'u_1',
+      { ...me, pass: -1 as unknown as Uint8Array },
+      must(await b.store.chain('u_1')),
+    );
     const page = b.page();
     await vi.waitFor(() => expect(page.view).toMatchObject({ kept: 'known', state: 'locked', until: null }));
     expect(await stop(page.machine('mch_1', null))).toBe('unlock');
@@ -1772,7 +1795,7 @@ describe('looking', () => {
     };
     let said: string | null = null;
     const looking = b.lock.look(all).then((x) => (said = x));
-    await vi.waitFor(() => expect(where(b.lock)).toBe('offline'));
+    await vi.waitFor(() => expect(where(b.lock)).toBe('changed'));
     await new Promise((r) => setTimeout(r, 20));
     expect(said).toBeNull();
     b.lock.close();
@@ -1886,6 +1909,43 @@ describe('a touch', () => {
 });
 
 describe('two tabs', () => {
+  it('never keep the pass of one key beside the other key', async () => {
+    const { b, m, phone, all } = await locked();
+    await b.store.forgetMe();
+    const [one, two] = [b.page(), b.page()];
+    await one.look(all);
+    await two.look(all);
+    const touch: FakeAuthenticator['touch'] = async (o) => {
+      const signed = await phone.touch(o);
+      expect(await two.unlock(phone)).toBe('done');
+      b.store.wrote();
+      return signed;
+    };
+    expect(await one.change({ signOut: true }, { touch }, all)).toBe('done');
+    const next = b.page();
+    await next.look(all);
+    if (next.view.state !== 'open') expect(await next.unlock(phone)).toBe('done');
+    const me = must(await b.store.me('u_1'));
+    const { browserKey } = await verifyPass(must(m.chain).state, me.pass, clock());
+    const message = new Uint8Array(32);
+    expect(await verifyBrowser(browserKey, message, await signProof(me.key, message))).toBe(true);
+  });
+
+  it('never put a pass that is over in the place of a good one, even with no word of the Change', async () => {
+    const { b, phone, all } = await locked();
+    const page = b.page();
+    await page.look(all);
+    const touch: FakeAuthenticator['touch'] = async (o) => {
+      const signed = await phone.touch(o);
+      expect(await page.change({ signOut: true }, phone, all)).toBe('done');
+      return signed;
+    };
+    await b.lock.unlock({ touch });
+    const next = b.page();
+    await next.look(all);
+    expect(next.view.state).toBe('open');
+  });
+
   it('never put a shorter history in the place of a longer one, nor a pass that is over', async () => {
     const w = await locked('mch_1', 'mch_2');
     w.cp.machines.delete('mch_1');
@@ -1957,6 +2017,26 @@ describe('a pane', () => {
       expect(n).toBe(1);
     },
   );
+
+  it('identity: comes back once the key that changed is verified, and not while only another is named', () => {
+    const { lock, at } = pane({ state: 'open' });
+    let n = 0;
+    at.changed?.('identity', () => n++);
+    const says = (stands: Standing) =>
+      lock.show({
+        machines: new Map([
+          ['mch_1', { stands, off: false, behind: false, other: false, shares: null, sharesCut: false }],
+        ]),
+      });
+    says('locked');
+    says('locked');
+    says('changed');
+    says('offline');
+    expect(n).toBe(0);
+    says('locked');
+    says('locked');
+    expect(n).toBe(1);
+  });
 });
 
 describe('a machine with another chain', () => {
@@ -2131,7 +2211,7 @@ describe('a machine nobody has asked on this visit', () => {
     await b.lock.look([...all, ...listed('mch_2')]);
     await stop(b.lock.heed('mch_2', 'pass_required'));
     expect(cp.requests.map((r) => r.machine_id)).toContain('mch_2');
-    expect(b.lock.view.machines.get('mch_2')).toMatchObject({ stands: 'offline', off: false });
+    expect(b.lock.view.machines.get('mch_2')).toMatchObject({ stands: 'changed', off: false });
   });
 
   it('is offline where it was never heard', async () => {
@@ -2259,7 +2339,7 @@ describe('the shares a machine holds', () => {
     liar.shares = [given];
     cp.machines.set('mch_1', liar);
     await b.lock.look(all);
-    expect(b.lock.view.machines.get('mch_1')).toMatchObject({ stands: 'offline', shares: null });
+    expect(b.lock.view.machines.get('mch_1')).toMatchObject({ stands: 'changed', shares: null });
     m.shares = [given];
     cp.machines.set('mch_1', m);
     await b.lock.look(all);

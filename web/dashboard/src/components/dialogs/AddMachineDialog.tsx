@@ -21,7 +21,7 @@ import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
-import { untold } from '@/components/lock/standing';
+import { untold, UNTOLD } from '@/components/lock/standing';
 import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
 
@@ -99,6 +99,7 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
   const [round, setRound] = useState(0);
   const { flow, state } = useEnrolFlow(round, (f) => f.start(cfg.installCommand));
   const added = state.s === 'added';
+  const unsure = state.s === 'unsure';
   const sameName = useSameName(added ? state.hostname : null, added ? state.machineId : undefined);
   // The machine is in the account's list now.
   const reload = useRef(inv.reload);
@@ -113,16 +114,20 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogHeader>
-        <DialogTitle>Add machine</DialogTitle>
+        <DialogTitle>{unsure ? UNTOLD : 'Add machine'}</DialogTitle>
         <DialogDescription>
           {added
             ? 'Its terminals and apps open from here.'
-            : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
+            : unsure
+              ? UNSURE_TEXT
+              : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
         </DialogDescription>
       </DialogHeader>
-      <DialogBody className="gap-4">
-        <AddMachineBody state={state} sameName={sameName} onUnlocked={() => void flow?.resume()} />
-      </DialogBody>
+      {state.s !== 'unsure' && (
+        <DialogBody className="gap-4">
+          <AddMachineBody state={state} sameName={sameName} onUnlocked={() => void flow?.resume()} />
+        </DialogBody>
+      )}
       <DialogFooter>
         {retryable && (
           <Button variant="outline" onClick={again}>
@@ -151,6 +156,8 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
               Open machine
             </Button>
           </>
+        ) : unsure ? (
+          <UnsureButtons flow={flow} />
         ) : (
           <Button variant="outline" onClick={close}>
             Close
@@ -166,7 +173,7 @@ function AddMachineBody({
   sameName,
   onUnlocked,
 }: {
-  state: EnrolState;
+  state: Exclude<EnrolState, { s: 'unsure' }>;
   sameName: boolean;
   onUnlocked: () => void;
 }) {
@@ -223,6 +230,20 @@ function AddMachineBody({
     case 'failed':
       return <Alert variant="destructive">{state.text}</Alert>;
   }
+}
+
+export const UNSURE_TEXT =
+  'Turn on one of your machines, then try again. Added now, this one will not be locked.';
+
+export function UnsureButtons({ flow }: { flow: EnrolFlow | null }) {
+  return (
+    <>
+      <Button variant="outline" onClick={() => void flow?.withoutLock()}>
+        Add without Lock
+      </Button>
+      <Button onClick={() => void flow?.retry()}>Try again</Button>
+    </>
+  );
 }
 
 export const ASK_AGAIN_MS = 4_000;

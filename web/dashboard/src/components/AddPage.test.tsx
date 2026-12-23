@@ -13,6 +13,7 @@ import { at, known } from '@/test-lock-screens';
 import { fromHex, must, sealedVectors } from '@/test-machine';
 import { fakeWorkspace, machine, renderSignedIn } from '@/test-utils';
 import { ASK_AGAIN_MS, NEW_TEXT, NewLocked, SLOW_MS } from '@/components/dialogs/AddMachineDialog';
+import { UNTOLD } from '@/components/lock/standing';
 import { AddPage, ADD_TEXT } from './AddPage';
 
 const L = sealedVectors.link;
@@ -143,6 +144,23 @@ describe('AddPage', () => {
     act(() => lock.show({ state: 'open' }));
     expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
     expect(p.replyLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('where Lock could not be checked: adds nothing, asks again, and adds without it only when told to', async () => {
+    const lock = fakeLock({ offered: true });
+    lock.answer('look', async () => {
+      throw new LockStop('busy');
+    });
+    const p = page({ lock, machines: [machine('m_a', 'alpha')] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    expect(await screen.findByText(UNTOLD)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    lock.answer('look', async () => 'locked');
+    await waitFor(() => expect(lock.calls.filter((c) => c.what === 'look')).toHaveLength(2));
+    const without = await screen.findByRole('button', { name: 'Add without Lock' });
+    expect(p.claimLink).not.toHaveBeenCalled();
+    fireEvent.click(without);
+    expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
   });
 
   it('with Lock off nothing is said of it', async () => {

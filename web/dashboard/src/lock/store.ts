@@ -76,7 +76,9 @@ export interface LockStore {
   keepPending(account: string, change: Uint8Array, on: Kept): Promise<'kept' | 'other' | 'over'>;
   // Only the one that was settled. What is over stays so, so this needs no look at the history.
   dropPending(account: string, change: Uint8Array): Promise<void>;
-  keepMe(account: string, me: Me): Promise<void>;
+  // Not where the history kept is another than on: a tab that took it further kept the pass that goes with it,
+  // and this one is over. Looked at in one transaction with the write.
+  keepMe(account: string, me: Me, on: Kept): Promise<boolean>;
   // Every account's key and pass. Chains and pins stay: they are no secret and let nobody in, and
   // without them the next sign-in here would believe whatever lock it is shown. So does a pending
   // Change: it counts by its passkey and not by who hands it over, and somebody who removed a stolen
@@ -277,8 +279,13 @@ export class IdbLockStore implements LockStore {
     });
   }
 
-  async keepMe(account: string, me: Me): Promise<void> {
-    await this.put<Me>(ME, account, () => me);
+  keepMe(account: string, me: Me, on: Kept): Promise<boolean> {
+    return this.runAll([CHAINS, ME], 'readwrite', async (tx) => {
+      const chain = (await request(tx.objectStore(CHAINS).get(account))) as KeptChain | undefined;
+      if (!sameHistory(chain ?? null, on)) return false;
+      await request(tx.objectStore(ME).put(me, account));
+      return true;
+    });
   }
 
   async forgetMe(): Promise<void> {

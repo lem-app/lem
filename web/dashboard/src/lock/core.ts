@@ -13,7 +13,7 @@ import { secretRequestHash } from '@/machine/operate';
 import { askLock, OUTDATED, type Hand } from './ask';
 import { sealBox } from './box';
 import { compare, extend, loadChain, newLock, openChain, settle, type Chain, type OwnChain } from './chain';
-import { attempt, editOf, hasPass, kindOf, madeOn, passkeysAt, passkeyViews } from './changes';
+import { attempt, editOf, hasPass, kindOf, madeOn, passKey, passkeysAt, passkeyViews } from './changes';
 import { concat, LockError, same } from './codec';
 import {
   LockStop,
@@ -397,9 +397,11 @@ export class LockKeeper implements Lock {
   }
 
   private word(machineId: string, where: Where, off: boolean): Standing {
+    // First: whoever names another key also says who is there, and could hide it so.
+    if (where === 'identity') return 'changed';
     if (this.up !== null && !this.up.has(machineId)) return 'offline';
     if (where === 'unknown') return this.outdated.has(machineId) ? 'unlocked' : 'offline';
-    if (where === 'identity' || this.answers.get(machineId) === false) return 'offline';
+    if (this.answers.get(machineId) === false) return 'offline';
     return off ? 'unlocked' : 'locked';
   }
 
@@ -627,6 +629,7 @@ export class LockKeeper implements Lock {
     const { store, accountId } = this.d;
     const { pending } = this;
     let next: OwnChain;
+    let current = true;
     if (pending !== null) {
       const s = await settle(ours, pending, theirs);
       if (s.what === 'send' || s.what === 'fork') return;
@@ -634,8 +637,10 @@ export class LockKeeper implements Lock {
       if (s.what === 'taken') {
         for (const p of ours.state.passkeys)
           if (keepsNot(next.state.passkeys, p) && next.state.locked) this.d.gone?.(p.credentialId);
-        if (this.me !== null && hasPass(pending) && this.isIn)
-          await this.keepMe({ ...this.me, pass: pending });
+        const { me } = this;
+        // Another tab's touch may have brought another key meanwhile, and this pass is not for that one.
+        if (me !== null && hasPass(pending) && same(passKey(pending), me.browserKey) && this.isIn)
+          current = await this.keepMe({ ...me, pass: pending }, ours);
       }
       if (s.what === 'lost') this.lost = kindOf(ours, pending);
     } else if (compare(ours, theirs) === 'ahead') {
@@ -645,7 +650,7 @@ export class LockKeeper implements Lock {
     // store. The history first: a Change still pending that it holds is dropped by the next page.
     const { first, genesis, changes, state } = next;
     const mine: KeptChain = { account: accountId, lockId: state.lockId, first, genesis, changes };
-    if (sameHistory(await store.keepChain(mine), mine)) {
+    if (sameHistory(await store.keepChain(mine), mine) && current) {
       this.chain = next;
       this.pending = null;
       if (pending !== null) await store.dropPending(accountId, pending);
@@ -709,11 +714,14 @@ export class LockKeeper implements Lock {
     if (!this.isIn) throw new LockStop('storage');
   }
 
-  private async keepMe(m: Omit<Me, 'outs'>): Promise<void> {
+  // False where another tab has taken the history further than on: what it kept beside it then stands.
+  private async keepMe(m: Omit<Me, 'outs'>, on: OwnChain): Promise<boolean> {
     this.stillIn();
     const me = { ...m, outs: this.outs };
+    const at = { lockId: on.state.lockId, changes: on.changes };
+    if (!(await this.d.store.keepMe(this.d.accountId, me, at))) return false;
     this.me = me;
-    await this.d.store.keepMe(this.d.accountId, me);
+    return true;
   }
 
   // Before anything about a machine: what this browser knows has been read, or it goes no further.
@@ -962,15 +970,18 @@ export class LockKeeper implements Lock {
   }
 
   // Not one that is over already: another tab may have put a good one there.
-  private async keepLive(me: Omit<Me, 'outs'>): Promise<void> {
-    if (this.chain === null) return;
+  private async keepLive(me: Omit<Me, 'outs'>, again = true): Promise<void> {
+    const { chain } = this;
+    if (chain === null) return;
     try {
-      await verifyPass(this.chain.state, me.pass, this.now());
+      await verifyPass(chain.state, me.pass, this.now());
     } catch (e) {
       if (e instanceof LockError) return;
       throw e;
     }
-    await this.keepMe(me);
+    if ((await this.keepMe(me, chain)) || !again) return;
+    await this.load();
+    await this.keepLive(me, false);
   }
 
   // Only for a chain that a touch has just shown to be the owner's, or that was just made. Pins stay. False
@@ -1194,7 +1205,7 @@ export class LockKeeper implements Lock {
         kept = await this.d.store.keepPending(this.d.accountId, made, on);
         if (kept !== 'kept') return this.load();
         this.pending = made;
-        if (this.me === null && hasPass(made)) await this.keepMe({ ...mine, pass: made });
+        if (this.me === null && hasPass(made)) await this.keepMe({ ...mine, pass: made }, chain);
         await this.refresh();
       });
     });

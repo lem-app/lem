@@ -11,9 +11,18 @@ import {
 } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
-import type { LinkHello } from '@/api/types';
+import type { LinkHello, MachineSummary } from '@/api/types';
 import { LockStop, STOP_TEXT } from '@/lock/keeper';
-import { fakeLock, type FakeLock } from '@/test-lock';
+import {
+  fakeLock,
+  FakeAuthenticator,
+  FakeControlPlane,
+  LockedMachine,
+  lockPage,
+  memoryStorage,
+  MemoryLockStore,
+  type FakeLock,
+} from '@/test-lock';
 import { fromHex, machineReadsEnrolReply, must, sealedVectors, toHex, type LinkWay } from '@/test-machine';
 import { ascii, concat, sha256 } from './codec';
 import {
@@ -21,13 +30,16 @@ import {
   buildReply,
   checkHello,
   enrolCommand,
+  ENROL_TEXT,
   EnrolFlow,
   linkKeys,
   linkToken,
   parseMachineKeys,
   replyPlaintext,
   seal,
+  STARTING_MS,
   type EnrolApi,
+  type EnrolLock,
   type EnrolState,
   type LinkEnrol,
 } from './link';
@@ -188,7 +200,8 @@ describe('EnrolFlow', () => {
       claimed?: { machine_id: string; key_version: number };
       open?: ProblemError;
       reply?: Error;
-      lock?: FakeLock;
+      lock?: EnrolLock;
+      machines?: MachineSummary[];
     } = {},
   ) {
     const calls: string[] = [];
@@ -196,6 +209,10 @@ describe('EnrolFlow', () => {
     const claims: { rid: string; tenant: string; alias: string }[] = [];
     const opened: string[] = [];
     const api: EnrolApi = {
+      machines: async () => {
+        if (opts.machines === undefined) throw new Error('offline');
+        return { machines: opts.machines };
+      },
       openLink: async (r) => {
         calls.push('open');
         if (opts.open !== undefined) throw opts.open;
@@ -222,7 +239,7 @@ describe('EnrolFlow', () => {
     const flow = new EnrolFlow(api, L.name, owner, lock, () => draws.shift() ?? new Uint8Array(16));
     const settled = (...s: string[]) =>
       vi.waitFor(() => expect(s).toContain(flow.snapshot.s), { timeout: 5000 });
-    return { flow, lock, calls, replies, claims, opened, settled };
+    return { flow, calls, replies, claims, opened, settled };
   }
 
   const problem = (status: number, code: 'not_found' | 'conflict' | 'reauth_required') =>
@@ -404,6 +421,109 @@ describe('EnrolFlow', () => {
     await h.flow.resume();
     expect(h.flow.snapshot.s).toBe('added');
     expect((await readReply(must(h.replies[0])))?.lock).toEqual(NAMED);
+  });
+
+  describe('a browser that knows no lock', () => {
+    const clock = () => 1_800_000_000;
+    const listed = (online: boolean, status = 'active') =>
+      [{ machine_id: 'mch_1', online, status }] as unknown as MachineSummary[];
+
+    // A machine with Lock on, and a browser that has never been here.
+    async function fresh(online = true, list = listed(online)) {
+      vi.stubGlobal('localStorage', memoryStorage());
+      const m = await LockedMachine.make('mch_1');
+      const cp = new FakeControlPlane([m], clock);
+      const phone = new FakeAuthenticator();
+      await lockPage(cp, { store: new MemoryLockStore(), clock }).turnOn(
+        phone,
+        'Lem',
+        listed(true),
+        (again) => again(),
+      );
+      expect(m.state).toBe('on');
+      vi.stubGlobal('localStorage', memoryStorage());
+      const lock = lockPage(cp, { store: new MemoryLockStore(), clock });
+      const h = await asked({ lock, machines: list });
+      return { ...h, m, phone, page: lock };
+    }
+
+    it('finds the one the machines have, and the new machine joins it', async () => {
+      const h = await fresh();
+      await h.flow.add();
+      expect(h.flow.snapshot.s).toBe('unlock');
+      expect(h.calls).toEqual(['hello']);
+      expect(await h.page.unlock(h.phone)).toBe('done');
+      await h.flow.resume();
+      expect(h.flow.snapshot.s).toBe('added');
+      const named = (await readReply(must(h.replies[0])))?.lock;
+      expect(named).toEqual({
+        lock_id: encodeBase64Url(must(h.m.chain).state.lockId),
+        head: encodeBase64Url(must(must(h.m.chain).heads.at(-1))),
+      });
+    });
+
+    it('adds nothing while none of them answers, until the person says to go on without', async () => {
+      const h = await fresh(false);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      try {
+        for (const press of ['add', 'retry'] as const) {
+          const pressed = h.flow[press]();
+          await vi.advanceTimersByTimeAsync(STARTING_MS / 2);
+          expect(h.flow.snapshot.s).toBe('adding');
+          await vi.advanceTimersByTimeAsync(STARTING_MS);
+          await pressed;
+          expect(h.flow.snapshot.s).toBe('unsure');
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(h.calls).toEqual(['hello']);
+      await h.flow.withoutLock();
+      expect(h.flow.snapshot.s).toBe('added');
+      expect((await readReply(must(h.replies[0])))?.lock).toBeUndefined();
+    });
+
+    it('waits for a machine that is just starting', async () => {
+      const list = listed(false);
+      const h = await fresh(false, list);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      try {
+        const pressed = h.flow.add();
+        await vi.advanceTimersByTimeAsync(STARTING_MS / 2);
+        list.splice(0, 1, ...listed(true));
+        await vi.advanceTimersByTimeAsync(STARTING_MS);
+        await pressed;
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(h.flow.snapshot.s).toBe('unlock');
+      expect(h.calls).toEqual(['hello']);
+    });
+
+    it.each(['old', 'busy'] as const)('takes %s for no answer', async (stop) => {
+      const lock = fakeLock({ offered: true });
+      lock.answer('look', async () => {
+        throw new LockStop(stop);
+      });
+      const h = await asked({ lock, machines: listed(true) });
+      await h.flow.add();
+      expect(h.flow.snapshot.s).toBe('unsure');
+    });
+
+    it('adds nothing where the machine list does not come', async () => {
+      const h = await asked({ lock: fakeLock({ offered: true }) });
+      await h.flow.add();
+      expect(h.flow.snapshot).toEqual({ s: 'failed', text: ENROL_TEXT.failed });
+      expect(h.calls).toEqual(['hello']);
+    });
+
+    it('asks no machine that was removed, and goes on where there is none', async () => {
+      const lock = fakeLock({ offered: true });
+      const h = await asked({ lock, machines: listed(false, 'revoked') });
+      await h.flow.add();
+      expect(h.flow.snapshot.s).toBe('added');
+      expect(lock.calls.find((c) => c.what === 'look')?.args).toEqual([[]]);
+    });
   });
 
   it('any other stop adds nothing and says why', async () => {
