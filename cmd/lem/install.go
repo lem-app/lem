@@ -51,7 +51,7 @@ var errTestBinary = errors.New("refusing to drive the real system from a test bi
 
 // Nothing below main reads the environment.
 var envKeys = []string{"HOME", "USER", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
-	"TMUX", "CLAUDE_CONFIG_DIR", tokenEnv}
+	"TMUX", "CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG_DIR", tokenEnv}
 
 func layoutFrom(env map[string]string) install.Layout {
 	l := install.LayoutFrom(env)
@@ -229,7 +229,7 @@ func (d *installDeps) installer(stdout io.Writer) *install.Installer {
 		Enroll: d.enroller, Out: stdout,
 		DefaultCP: enroll.DefaultCPOrigin,
 		HTTP:      d.http, Download: d.download,
-		Plugin: agentSetup(d.env),
+		Agents: agentsHere(d.env),
 		Locked: lockedHere,
 	}
 }
@@ -264,7 +264,7 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		fs.BoolVar(&iopt.AcceptFormatChange, "accept-format-change", false, "over an older version: accept a persisted-format change")
 		fs.BoolVar(&iopt.AllowDowngrade, "allow-downgrade", false, "over a newer version: allow it (needs an interactive yes)")
 		fs.BoolVar(&iopt.Force, "force", false, "replace unit files you changed (after a yes)")
-		fs.BoolVar(&iopt.NoPlugin, "no-plugin", false, "do not add Lem's plugin to Claude Code")
+		fs.BoolVar(&iopt.NoPlugin, "no-plugin", false, "do not add Lem's plugin to the coding agents on this machine")
 	case "update":
 		fs.StringVar(&uopt.Version, "version", "", "with --from: the release there must be this version; without: fetch this release (vX.Y.Z), not the latest")
 		fs.BoolVar(&uopt.Check, "check", false, "report the latest release (or the one in --from) against the installed one")

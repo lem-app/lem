@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,21 @@ func TestClaudeTree(t *testing.T) {
 }
 
 func TestMod(t *testing.T) {
+	nodeTest(t, "testdata/register.test.mjs")
+}
+
+func TestOpenCode(t *testing.T) {
+	dir := t.TempDir()
+	for name, b := range OpenCode() {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nodeTest(t, "testdata/opencode.test.mjs", "LEM_PLUGIN="+dir)
+}
+
+func nodeTest(t *testing.T, file string, env ...string) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		if os.Getenv("LEM_REQUIRE_NODE") != "" {
@@ -54,7 +70,9 @@ func TestMod(t *testing.T) {
 		}
 		t.Skip("no node")
 	}
-	out, err := exec.Command(node, "--test", "testdata/register.test.mjs").CombinedOutput()
+	cmd := exec.Command(node, "--test", file)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "pass ") {
 		t.Fatalf("%v\n%s", err, out)
 	}

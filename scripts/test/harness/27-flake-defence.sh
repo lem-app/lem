@@ -77,6 +77,23 @@ bg commit -qam few
 check "burn-in --plan: comment edits to 15 specs, no sweep: every one repeated" \
   test "$(bgplan | sed -n 's/^specs=//p' | wc -w)" = 15
 
+# A spec whose name git would put in quotes, or that is not UTF-8.
+bgnamed() { # name, how: committed, changed, or not yet added
+  local o
+  bg reset -q --hard HEAD && bg clean -qfd && bg update-ref refs/remotes/origin/main HEAD
+  printf "test('a', () => {});\n" >"$BG/$FS/$1.spec.ts"
+  case "$2" in
+    committed) bg add -A && bg commit -qm named && o="$(cd "$BG" && PATH=/usr/bin:/bin LC_ALL=C.UTF-8 bash scripts/burn-in.sh --plan HEAD^1 HEAD)"; bg reset -q --hard HEAD^ ;;
+    changed) bg add -A && o="$(cd "$BG" && PATH=/usr/bin:/bin LC_ALL=C.UTF-8 bash scripts/burn-in.sh --plan)" ;;
+    new) o="$(cd "$BG" && PATH=/usr/bin:/bin LC_ALL=C.UTF-8 bash scripts/burn-in.sh --plan)" ;;
+  esac
+  [ "$(sed -n 's/^specs=//p' <<<"$o")" = "specs/$1.spec.ts" ]
+}
+for how in committed changed new; do
+  check "burn-in --plan: a spec git names in quotes, $how" bgnamed $'\303\251' "$how"
+done
+check "burn-in --plan: a spec whose name is not UTF-8" bgnamed $'\377' committed
+
 # --code-changed: the stripper keeps strings, templates and regexes whole.
 cc() { # old, new (printf formats): 0 when the code differs
   printf "$1" >"$BF/old.ts"; printf "$2" >"$BF/new.ts"

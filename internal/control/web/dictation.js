@@ -363,6 +363,8 @@ export function mountDictation({ term, el, takes, ready, armed, type, started, c
 
     return {
         place,
+        // Words that came and are not typed yet.
+        get holding() { return held.holding || ours; },
         // The session the words were for is over. Whether there were any.
         drop() {
             const any = held.all !== '';

@@ -110,6 +110,11 @@ func generate() (map[string][]byte, error) {
 		return nil, err
 	}
 	files["protocol/vectors/wire/terminal-colours.json"] = cv
+	oa, err := openVectors()
+	if err != nil {
+		return nil, err
+	}
+	files["protocol/vectors/wire/open-ask.json"] = oa
 	ws, err := workspaceVectors()
 	if err != nil {
 		return nil, err
@@ -509,6 +514,107 @@ func coloursVectors() ([]byte, error) {
 			"is the whole DAT payload, tag included; ok says whether it is taken; colours are the default foreground, " +
 			"background and cursor, then the palette's 0 to 15. Go (wire.DecodeColours) and the frame (term.js " +
 			"coloursPayload) must both agree.",
+		Cases: cases,
+	})
+	return buf.Bytes(), err
+}
+
+type openCase struct {
+	ID  string `json:"id"`
+	URL string `json:"url"`
+	// The host a browser names in it, "" where it reads none.
+	Host string `json:"host"`
+	OK   bool   `json:"ok"`
+}
+
+func openVectors() ([]byte, error) {
+	long := "https://long.example/"
+	long += strings.Repeat("a", wire.MaxOpenAddress-len(long))
+	cases := []openCase{
+		{"a-sign-in", "https://github.com/login/device", "github.com", true},
+		{"a-query", "https://accounts.example/o/oauth2?client_id=a&scope=b%20c&state=%7B%22x%22%3A1%7D#top", "accounts.example", true},
+		{"http-and-a-port", "http://files.example:8080/a", "files.example", true},
+		{"capitals", "HTTPS://Example.COM/A", "example.com", true},
+		{"no-path", "https://example.com", "example.com", true},
+		{"an-ipv6-host", "https://[2001:db8::1]:8443/", "[2001:db8::1]", true},
+		{"a-look-alike-host", "https://b\u0430nk.example/", "xn--bnk-6cd.example", false},
+		{"a-direction-override-in-the-path", "https://a.example/\u202egnp.exe", "a.example", true},
+		{"an-at-in-the-path", "https://a.example/@user", "a.example", true},
+		{"an-at-in-the-query", "https://a.example?to=b@c.example", "a.example", true},
+		{"the-longest", long, "long.example", true},
+		{"one-more", long + "a", "long.example", false},
+		{"nothing", "", "", false},
+		{"no-scheme", "github.com/login/device", "", false},
+		{"no-host", "https://", "", false},
+		{"javascript", "javascript:alert(1)//https://a.example/", "", false},
+		{"data", "data:text/html,<script>1</script>", "", false},
+		{"file", "file:///etc/passwd", "", false},
+		{"lem", "lem:open", "", false},
+		{"ftp", "ftp://a.example/", "a.example", false},
+		{"view-source", "view-source:https://a.example/", "", false},
+		{"blob", "blob:https://a.example/0", "", false},
+		{"a-user-name", "https://bank.example@evil.example/", "evil.example", false},
+		{"a-password", "https://bank.example:443@evil.example/", "evil.example", false},
+		{"a-line-end", "https://a.example/\nb", "a.example", false},
+		{"a-line-end-in-the-host", "https://a.exa\nmple/", "a.example", false},
+		{"a-tab-in-the-scheme", "java\tscript:alert(1)", "", false},
+		{"an-escape", "https://a.example/\x1b]52;c;eA==\x07", "a.example", false},
+		{"a-delete", "https://a.example/\x7f", "a.example", false},
+		{"a-c1-control", "https://a.example/\u009b", "a.example", false},
+		{"a-backslash-for-a-slash", "https://evil.example\\.bank.example/", "evil.example", false},
+		{"a-backslash-in-the-path", "https://a.example/a\\b", "a.example", false},
+		{"localhost", "http://localhost:3000/", "localhost", true},
+		{"a-name-under-localhost", "http://app.localhost:3000/", "app.localhost", true},
+		{"ipv4-loopback", "http://127.0.0.1:3000/", "127.0.0.1", true},
+		{"ipv4-any", "http://0.0.0.0:3000/", "0.0.0.0", true},
+		{"ipv6-loopback", "http://[::1]:3000/", "[::1]", true},
+		{"a-decimal-host", "http://2130706433:3000/", "127.0.0.1", false},
+		{"a-hex-host", "http://0x7f000001/", "127.0.0.1", false},
+		{"a-short-host", "http://127.1/", "127.0.0.1", false},
+		{"an-octal-part", "http://0177.0.0.1/", "127.0.0.1", false},
+		{"zero", "http://0/", "0.0.0.0", false},
+		{"a-name-that-ends-in-a-number", "http://a.example.1/", "", false},
+		{"localhost-with-a-dot", "http://localhost./", "localhost.", false},
+		{"ipv4-with-a-dot", "http://127.0.0.1./", "127.0.0.1", false},
+		{"localhost-escaped", "http://%6cocalhost/", "localhost", false},
+		{"ipv4-in-ipv6", "http://[::ffff:127.0.0.1]/", "[::ffff:7f00:1]", false},
+		{"ipv4-in-ipv6-in-hex", "http://[::ffff:7f00:1]/", "[::ffff:7f00:1]", false},
+		{"ipv6-written-out", "http://[0:0:0:0:0:0:0:1]/", "[::1]", false},
+		{"ipv6-with-a-zone", "http://[fe80::1%25eth0]/", "", false},
+		{"an-escape-in-the-host", "https://ex%61mple.com/", "example.com", false},
+		{"full-width-letters", "https://\uff45xample.com/", "example.com", false},
+		{"a-soft-hyphen", "https://exam\u00adple.com/", "example.com", false},
+		{"an-ideographic-full-stop", "https://example\u3002com/", "example.com", false},
+		{"an-escaped-slash-in-the-host", "https://bank.example%2f.evil.example/", "", false},
+		{"a-full-width-slash-in-the-host", "https://bank.example\uff0f.evil.example/", "", false},
+		{"an-escaped-at-in-the-host", "https://bank.example%40evil.example/", "", false},
+		{"a-full-width-at-in-the-host", "https://bank.example\uff20evil.example/", "", false},
+		{"a-punycode-host", "https://xn--bcher-kva.example/", "xn--bcher-kva.example", true},
+		{"an-underscore", "https://a_b.example/", "a_b.example", true},
+		{"the-last-port", "https://a.example:65535/", "a.example", true},
+		{"a-port-too-many", "https://a.example:65536/", "", false},
+		{"port-99999", "https://a.example:99999/", "", false},
+		{"no-host-and-a-port", "https://:80/", "", false},
+	}
+	for _, c := range cases {
+		if wire.OpenAddress(c.URL) != c.OK {
+			return nil, fmt.Errorf("open ask %s: ok %v, not by wire.OpenAddress", c.ID, c.OK)
+		}
+	}
+	var buf bytes.Buffer
+	e := json.NewEncoder(&buf)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	err := e.Encode(struct {
+		Comment string     `json:"$comment"`
+		Cases   []openCase `json:"cases"`
+	}{
+		Comment: "Addresses a program in a terminal wants opened (the stream of type \"open\"), generated by " +
+			"internal/protocol/wire/gen from internal/protocol/wire/termopen.go. ok says whether the owner may be " +
+			"asked about it. The engine (wire.OpenAddress), the frame and the dashboard must each agree by itself. host is " +
+			"what a browser's URL names in it, \"\" where it reads none. ok allows only a host as a browser writes it itself, " +
+			"but for capitals. So ok has these of the machine's own, which are the page's to tell from others: localhost, names " +
+			"that end in .localhost, 127.0.0.0/8 and 0.0.0.0 in four decimal parts, and [::1].",
 		Cases: cases,
 	})
 	return buf.Bytes(), err
@@ -1658,13 +1764,16 @@ func examples() map[string][]example {
 			}()})},
 		"frame/wheel": {ex("ok", wire.FrameWheel{FrameEnvelope: fenv(), X: 320, Y: 200, DY: 12000, WX: ptr(0), WY: ptr(120)}),
 			ex("lines", wire.FrameWheel{FrameEnvelope: fenv(), DX: 150, DY: 300, Unit: 1, Left: ptr(true), Up: ptr(true), Shift: ptr(true), Alt: ptr(true)})},
-		"frame/files":        {ex("ok", wire.FrameFiles{FrameEnvelope: fenv()})},
-		"frame/agent_ask":    {ex("ok", wire.FrameAgentAsk{FrameEnvelope: fenv()})},
-		"frame/agent_setup":  {ex("on", wire.FrameAgentSetup{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentSetup{FrameEnvelope: fenv()})},
-		"frame/agent":        {ex("idle", wire.FrameAgent{FrameEnvelope: fenv(), State: "idle", Layout: "agent"}), ex("waiting", wire.FrameAgent{FrameEnvelope: fenv(), State: "waiting", Layout: "terminal"}), ex("both", wire.FrameAgent{FrameEnvelope: fenv(), State: "busy", Layout: "both"}), ex("none", wire.FrameAgent{FrameEnvelope: fenv(), State: "none", Layout: "none"})},
-		"frame/agent_bar":    {ex("on", wire.FrameAgentBar{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentBar{FrameEnvelope: fenv()})},
-		"frame/agent_others": {ex("on", wire.FrameAgentOthers{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentOthers{FrameEnvelope: fenv()})},
-		"frame/sessions_ask": {ex("on", wire.FrameSessionsAsk{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameSessionsAsk{FrameEnvelope: fenv()})},
+		"frame/files":     {ex("ok", wire.FrameFiles{FrameEnvelope: fenv()})},
+		"frame/agent_ask": {ex("ok", wire.FrameAgentAsk{FrameEnvelope: fenv()})},
+		"frame/agent_start": {ex("start", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Text: "Fix the login test;\n$(date)"}), ex("resume", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "resume"}), ex("wait", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "wait", Again: true, Text: "a"}), ex("again", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "resume", Again: true}),
+			ex("longest", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Text: strings.Repeat("\n", 32768)})},
+		"frame/agent_started": {ex("typed", wire.FrameAgentStarted{FrameEnvelope: fenv(), Is: "typed"}), ex("done", wire.FrameAgentStarted{FrameEnvelope: fenv(), Is: "done"})},
+		"frame/agent_setup":   {ex("on", wire.FrameAgentSetup{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentSetup{FrameEnvelope: fenv()})},
+		"frame/agent":         {ex("idle", wire.FrameAgent{FrameEnvelope: fenv(), State: "idle", Layout: "agent"}), ex("waiting", wire.FrameAgent{FrameEnvelope: fenv(), State: "waiting", Layout: "terminal"}), ex("both", wire.FrameAgent{FrameEnvelope: fenv(), State: "busy", Layout: "both"}), ex("none", wire.FrameAgent{FrameEnvelope: fenv(), State: "none", Layout: "none"})},
+		"frame/agent_bar":     {ex("on", wire.FrameAgentBar{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentBar{FrameEnvelope: fenv()})},
+		"frame/agent_others":  {ex("on", wire.FrameAgentOthers{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentOthers{FrameEnvelope: fenv()})},
+		"frame/sessions_ask":  {ex("on", wire.FrameSessionsAsk{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameSessionsAsk{FrameEnvelope: fenv()})},
 		"frame/sessions": {ex("ok", frameSessions(false, wire.FrameSession{Terminal: termID, Title: "Fix the login redirect", Folder: "/home/u/shop", State: "blocked", Since: 1797888789000})),
 			ex("none", frameSessions(false)),
 			ex("longest", frameSessions(false, wire.FrameSession{Terminal: termID, Title: strings.Repeat("é", 60), Folder: "/" + strings.Repeat("a", 511), State: "working", Since: 1797888789000})),
@@ -2103,6 +2212,12 @@ func handRejects(channel string) []Case {
 			rj("agent-state", "agent", `{"v":1,"t":"agent","state":"Allow?","layout":"agent"}`, "state is one of its words"),
 			rj("agent-layout", "agent", `{"v":1,"t":"agent","state":"idle","layout":"asking"}`, "layout is one of its words"),
 			rj("agent-text", "agent", `{"v":1,"t":"agent","state":"idle","layout":"agent","s":"Claude"}`, "agent carries no text"),
+			rj("agent-start-command", "agent_start", `{"v":1,"t":"agent_start","do":"claude; id"}`, "do is one of its words, never a line to type"),
+			rj("agent-start-folder", "agent_start", `{"v":1,"t":"agent_start","do":"start","cwd":"/srv"}`, "the folder goes to the machine as terminal.create's cwd, never to a page that types"),
+			rj("agent-start-empty", "agent_start", `{"v":1,"t":"agent_start","do":"start","text":""}`, "no message is no text"),
+			rj("agent-start-long", "agent_start", `{"v":1,"t":"agent_start","do":"start","text":"`+strings.Repeat("a", 32769)+`"}`, "at most 32768 bytes"),
+			rj("agent-started-word", "agent_started", `{"v":1,"t":"agent_started","is":"sent"}`, "is is one of its words"),
+			rj("agent-started-text", "agent_started", `{"v":1,"t":"agent_started","is":"done","text":"hello"}`, "agent_started carries no text"),
 			rj("agent-layout-none", "agent_layout", `{"v":1,"t":"agent_layout","layout":"none"}`, "the pane's bar asks for one of the three"),
 			rj("agent-layout-keys", "agent_layout", `{"v":1,"t":"agent_layout","layout":"terminal","keys":true}`, "agent_layout gives no keys"),
 			rj("bell-text", "bell", `{"v":1,"t":"bell","s":"ding"}`, "bell carries nothing"),

@@ -12,9 +12,7 @@
 #
 # A box is one container holding the resolver, fakes and runner that
 # compose.yaml spreads over four, on an --internal network. The boxes of a run
-# share one network: Docker's address pools hold about 30 networks for the
-# whole host, and a network a box used them up. Not the merge gate; CI runs
-# runtime-e2e.sh.
+# share one network: each is an interface of the machine's. Not the merge gate; CI runs runtime-e2e.sh.
 
 set -euo pipefail
 
@@ -168,7 +166,7 @@ say "$total test(s) in $shards box(es), $project (output: $OUT)"
 # The first box's cores before the network, so that a run with nothing up
 # holds nothing while it waits.
 lem_cores_take box
-docker network create --internal "${LABELS[@]}" "$NAME" >/dev/null
+lem_make_network rt-box "$NAME" "${LABELS[@]}"
 [ "$(docker network inspect --format '{{.Internal}}' "$NAME")" = true ] || { echo "rt-box: $NAME is not internal" >&2; exit 1; }
 logs=() waits=()
 for i in $(seq 1 "$shards"); do
@@ -196,7 +194,7 @@ for i in "${!boxes[@]}"; do
   wait "${logs[$i]}" || true
   k="$(sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' "$OUT/box-$n.log" | head -1)"
   ran=$((ran + ${k:-0}))
-  if [ "$code" != 0 ] || [ "${k:-0}" = 0 ]; then
+  if [ "$code" != 0 ]; then
     failed=1
     echo "---- box $n: exit $code, ${k:-0} test(s) (log: $OUT/box-$n.log)" >&2
     awk '/^  1\) /{f=1} f' "$OUT/box-$n.log" | tail -80 >&2

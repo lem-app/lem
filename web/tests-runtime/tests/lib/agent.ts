@@ -10,8 +10,9 @@ import { D, HOST_API, RES, hostLog, open, paneHead, resourceFrame, signIn, paneI
 
 export type Event = Record<string, unknown> & { kind: string };
 
-async function host(what: string, body?: string, more = ''): Promise<void> {
-  const r = await fetch(`${HOST_API}/agent?terminal=${RES.termA.id}&do=${what}${more}`, { method: 'POST', ...(body === undefined ? {} : { body }) });
+/** terminal: another than termA, once it is made. */
+export async function host(what: string, body?: string, more = '', terminal: string = RES.termA.id): Promise<void> {
+  const r = await fetch(`${HOST_API}/agent?terminal=${terminal}&do=${what}${more}`, { method: 'POST', ...(body === undefined ? {} : { body }) });
   expect(r.status, await r.text()).toBe(204);
 }
 
@@ -55,6 +56,11 @@ export const says = (id: string, text: string, done = true): Event => ({ kind: '
 export const delta = (id: string, text: string): Event => ({ kind: 'delta', id, text });
 export const tool = (id: string, name: string, input: unknown, more: object = {}): Event => ({ kind: 'tool', id, at, name, input, state: 'running', ...more });
 export const result = (id: string, text = '', more: object = {}): Event => ({ kind: 'result', id, state: 'done', text, ...more });
+/** A change that worked, as the lines of its patch. */
+export const edited = (id: string, path: string, lines: string[]): Event[] => [
+  tool(id, 'Edit', { file_path: `${SESSION.cwd}/${path}`, old_string: 'a', new_string: 'b' }),
+  result(id, 'ok', { patch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines }] }),
+];
 export const state = (status: string, more: object = {}): Event => ({ kind: 'state', status, ...more });
 
 /** A short session with one of each thing. */
@@ -81,7 +87,10 @@ export const STORY: Event[] = [
 ];
 
 export const view = (f: Frame) => f.locator('.lem-agent');
-export const units = (f: Frame) => f.locator('.lem-agent-scroll > .lem-agent-list > .lem-agent-units > .lem-agent-unit');
+/** What was said and done, without the line that ends a turn. */
+export const units = (f: Frame) => f.locator('.lem-agent-scroll > .lem-agent-list > .lem-agent-units > .lem-agent-unit:not(.lem-agent-end)');
+/** What the agent does now, at the foot of the conversation. */
+export const live = (f: Frame) => f.locator('.lem-agent-live');
 // The dashboard shows the state and the layouts in the pane's own bar, and the frame leaves its bar
 // out; in a tab of its own the frame has the only one.
 const inPane = (f: Frame) => new URL(f.page().url()).origin === D;

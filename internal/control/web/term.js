@@ -127,6 +127,8 @@ export function optionalAddon(term, make) {
     }
 }
 
+// How long a link drawn under a resting mouse may wait to be shown as one.
+const LINK_LOOK_MS = 100;
 // How long the question a link asks must have been there before Open answers it.
 const LINK_ANSWER_MS = 500;
 
@@ -2389,6 +2391,7 @@ export class EarlyHooks {
             onAgentOthers: hold('onAgentOthers'),
             onSessionsAsk: hold('onSessionsAsk'),
             onAgentPush: hold('onAgentPush'),
+            onAgentStart: hold('onAgentStart'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.
             onAgentUnpush: (...args) => {
                 if (this.real !== null) return this.real.onAgentUnpush?.(...args);
@@ -2633,16 +2636,22 @@ function terminal(frame, trip, early) {
         else offerLink(href);
     }
     // Not through the browser's mouse events for a tap: Chromium sends them at once, before xterm
-    // has found the
-    // link, and touch adjustment may move them to another row. Dispatched on the screen alone, not
-    // bubbling,
-    // so no mouse report reaches the program.
+    // has found the link, and touch adjustment may move them to another row.
     let touchedAt = -Infinity;
     let tapping = false;
     // The touchend of the tap being looked up, the user's act a link to the machine is sent for.
     let tapEvent = null;
     // The mouse is over a link of xterm.js's, whatever it leads to.
     let overLink = false;
+    // Dispatched on the screen alone, not bubbling, so no mouse report reaches the program.
+    const mouseTo = (x, y) => screenEl.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
+    // xterm.js asks for a row's links only as the mouse comes to it from another.
+    function mouseOffRow(x, y) {
+        const r = screenEl.getBoundingClientRect();
+        const h = r.height / term.rows;
+        screenEl.dispatchEvent(new MouseEvent('mouseleave'));
+        mouseTo(x, y + h < r.bottom ? y + h : y - h);
+    }
     function tapLink(x, y, event) {
         if (rowsView?.on) {
             // The rows find their own links: a tap on one asks.
@@ -2653,15 +2662,11 @@ function terminal(frame, trip, early) {
             return;
         }
         if (screenEl === null) return;
-        const move = (cy) => screenEl.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: cy }));
-        const r = screenEl.getBoundingClientRect();
-        const h = r.height / term.rows;
-        screenEl.dispatchEvent(new MouseEvent('mouseleave'));
-        move(y + h < r.bottom ? y + h : y - h);
+        mouseOffRow(x, y);
         tapping = true;
         tapEvent = event;
         try {
-            move(y);
+            mouseTo(x, y);
         } finally {
             tapping = false;
             tapEvent = null;
@@ -2753,6 +2758,33 @@ function terminal(frame, trip, early) {
         e.preventDefault();
         e.stopPropagation();
         term.focus();
+    });
+    // The links xterm.js keeps for the row under the mouse are of the text it had when the mouse
+    // came to it: once the screen is drawn anew, a press would open one of those, or none. They
+    // are asked for again before xterm.js hears of the mouse, or else soon, not at every draw: a
+    // program that prints without end would pay for it in each frame.
+    // Where the mouse rests is read from pointer events: a mouse event's point is moved (unscale).
+    let resting = null;
+    let outdated = false;
+    let relook = 0;
+    const lookAgain = () => {
+        clearTimeout(relook);
+        relook = 0;
+        if (resting === null) return;
+        outdated = false;
+        mouseOffRow(resting.x, resting.y);
+        mouseTo(resting.x, resting.y);
+    };
+    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+        screenEl?.addEventListener(type, (e) => {
+            resting = e.pointerType === 'touch' ? null : { x: e.clientX, y: e.clientY };
+            if (outdated) lookAgain();
+        });
+    }
+    screenEl?.addEventListener('pointerleave', () => { resting = null; });
+    term.onRender(() => {
+        outdated = true;
+        if (resting !== null && relook === 0) relook = setTimeout(lookAgain, LINK_LOOK_MS);
     });
     let webgl = null;
     el.dataset.renderer = 'dom';
@@ -3166,7 +3198,10 @@ function terminal(frame, trip, early) {
             }
         },
         // The words show at the cursor, so on the live screen.
-        started: () => closeHistory(false),
+        started: () => {
+            closeHistory(false);
+            agentStart?.step();
+        },
         cell: () => {
             const grid = gridEl();
             return { width: (grid?.clientWidth ?? 0) / term.cols, height: (grid?.clientHeight ?? 0) / term.rows };
@@ -3245,6 +3280,11 @@ function terminal(frame, trip, early) {
     const copySelection = () => copyText(term.getSelection());
     function copyText(text) {
         if (text === '') return false;
+        putText(text);
+        return true;
+    }
+    // Resolves to whether the clipboard has it. The first way is over before this returns.
+    async function putText(text) {
         copying = text;
         copied = false;
         try {
@@ -3252,8 +3292,13 @@ function terminal(frame, trip, early) {
         } catch (e) {
         }
         copying = null;
-        if (!copied) navigator.clipboard?.writeText(text).catch(() => {});
-        return true;
+        if (copied) return true;
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch (e) {
+            return false;
+        }
     }
 
     // Taken before xterm, ESC removed: xterm brackets a paste but does not strip ESC.
@@ -3331,17 +3376,23 @@ function terminal(frame, trip, early) {
             },
         },
     }));
+    let personTyped = false;
     // What the terminal says of itself, which a program waits for and no person typed. Told by
     // where it is made, never by its bytes: xterm answers a query while it parses the output that
     // asked, and reports its focus inside that very event of its field.
-    const ownReport = () => parseWatch.parsing
-        || ((window.event?.type === 'focus' || window.event?.type === 'blur') && window.event.target === term.textarea);
+    // Words dictated are the person's even there: the field losing the focus is what sends them.
+    const ownReport = () => !dictated && (parseWatch.parsing
+        || ((window.event?.type === 'focus' || window.event?.type === 'blur') && window.event.target === term.textarea));
     // The one gate every DAT passes: whatever is typed, pasted, dropped, pressed on the key bar or
     // pointed at ends here, and none of it goes while the agent view holds the keys. A view sends history requests only, whatever asked, and a
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
         if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
         if (tag === TAG_STDIN && holdsKeys() && !ownReport()) return;
+        if (tag === TAG_STDIN && !ownReport()) {
+            personTyped = true;
+            agentStart?.typed();
+        }
         const s = stream;
         s.swsp.queueOnStream(s, s.id, taggedFrames(tag, bytes)).then((sent) => {
             // Not sent though this stream and its channel are still there: the channel would not
@@ -4225,7 +4276,10 @@ function terminal(frame, trip, early) {
         }
     });
 
-    term.onWriteParsed(() => agentView?.place());
+    term.onWriteParsed(() => {
+        agentView?.place();
+        agentStart?.step();
+    });
 
     // The conversation of a coding agent in this terminal (agent-view.js), and what it needs of
     // this page. Loaded the first time an engine offers its stream, never otherwise.
@@ -4255,6 +4309,7 @@ function terminal(frame, trip, early) {
                     resource: () => frame.resourceId,
                     link: documentLink,
                     open: openDocumentLink,
+                    copy: putText,
                     focusTerminal: () => focusGrid(),
                     grid: (node) => el.contains(node) || hv.contains(node),
                     bare: (px) => {
@@ -4281,6 +4336,7 @@ function terminal(frame, trip, early) {
             agentView.othersType(agentOthers);
             agentView.barThere(agentBarThere);
             if (agentPush !== null) agentView.push(agentPush);
+            firstMessage();
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agent === true) agentView.connect(stream.swsp);
         }).catch(() => {
@@ -4305,11 +4361,75 @@ function terminal(frame, trip, early) {
                 resource: () => frame.resourceId,
                 offer: (on) => frame.post({ v: 1, t: 'agent_setup', on }),
                 closed: () => keysIn(),
+                gone: () => agentStart?.answered(),
             } });
             agentAsk.look(look.theme);
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agentSetup === true) agentAsk.connect(stream.swsp);
+            agentStart?.step();
         }).catch(() => { askLoading = false; });
+    }
+
+    // A new session the dashboard asked for in this terminal (agent-start.js), null for none.
+    let agentStart = null;
+    let startShow = null;
+    // Words in an input method, and not in the terminal yet.
+    let composing = false;
+    let composedSoon = 0;
+    term.textarea?.addEventListener('compositionstart', () => {
+        clearTimeout(composedSoon);
+        composing = true;
+        agentStart?.step();
+    });
+    // After xterm has sent them, which it does in a turn of its own.
+    const composed = () => {
+        clearTimeout(composedSoon);
+        composedSoon = setTimeout(() => {
+            composing = false;
+            agentStart?.step();
+        }, 0);
+    };
+    term.textarea?.addEventListener('compositionend', composed);
+    term.textarea?.addEventListener('blur', composed);
+    function firstMessage() {
+        if (agentStart === null) agentView?.begin(null);
+        else agentView?.begin({ text: agentStart.text, sends: () => agentStart?.sends === true, taken: () => agentStart?.end() });
+    }
+    function startAgent(what, text, again) {
+        import('./agent-start.js').then((m) => {
+            startShow ??= m.startStrip({
+                start: () => {
+                    agentStart?.press();
+                    keysIn();
+                },
+                copy: () => {
+                    if (agentStart !== null) writeNow(agentStart.text);
+                    keysIn();
+                },
+                dismiss: () => {
+                    agentStart?.end();
+                    keysIn();
+                },
+            });
+            agentStart = new m.AgentStart({ what, text, again, touched: personTyped, host: {
+                opened: () => stream !== null && stream.opened,
+                asks: () => stream?.agentSetup === true,
+                ask: () => agentAsk,
+                agent: () => stream?.agent === true,
+                prompt: () => m.atPrompt(term, drawing === null),
+                held: () => composing || dictation?.holding === true,
+                full: () => term.buffer.active.type !== 'normal',
+                type: (line) => send(TAG_STDIN, new TextEncoder().encode(line)),
+                show: startShow,
+                told: (is) => {
+                    frame.post({ v: 1, t: 'agent_started', is });
+                    if (is !== 'done') return;
+                    agentStart = null;
+                    firstMessage();
+                },
+            } });
+            firstMessage();
+        }).catch(() => {});
     }
 
     // The machine's live agent sessions (agent-sessions.js), told to the dashboard over this
@@ -6095,6 +6215,7 @@ function terminal(frame, trip, early) {
             agentOthers = on;
             agentView?.othersType(on);
         },
+        onAgentStart(what, text, again) { startAgent(what, text, again); },
         onAgentPush(sub) {
             agentPush = sub;
             agentView?.push(sub);
@@ -6243,6 +6364,7 @@ function terminal(frame, trip, early) {
                     else agentAsk?.stop();
                 }
                 stream.opened = true;
+                agentStart?.step();
                 canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
                 canHistory = stream.frames || (!stream.snapshot && synHistory(f.payload, viewMode));
                 if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });

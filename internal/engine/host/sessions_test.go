@@ -5,11 +5,8 @@ package host
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,18 +115,19 @@ func titled(t *testing.T, claude, dir, title string) (file string) {
 
 // From helpers in two terminals' shells, over the socket and the engine, to one page that has
 // attached to neither, by the permit of one. What the list says is in the page's stream alone:
-// not in what the control plane was sent, not in a log, not in a file of the engine's.
+// not in what the control plane was sent, not in a log, not in a file of the engine's. Nor is the
+// control plane sent which agents there are.
 func TestSessionsStreamEndToEnd(t *testing.T) {
 	parallel(t)
-	var own, std syncBuffer
-	// The resource side logs by the program's own logger. Only added to: other tests' lines too.
-	log.SetOutput(io.MultiWriter(os.Stderr, &std))
-	defer log.SetOutput(os.Stderr)
+	var own syncBuffer
 	claude := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(claude, ".config/opencode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	h := newAgentHarnessOf(t, &own, claude)
 	a, b := h.realTerminal(), h.realTerminalNamed("other")
 	page := h.establish(browserOpts{res: a}).agentOpen(1, sessionsSYN(a))
-	if l, ended := page.next(); ended != "" || fmt.Sprint(l) != "map[more:false sessions:[]]" {
+	if l, ended := page.next(); ended != "" || fmt.Sprint(l) != "map[agents:[claude-code opencode] more:false sessions:[]]" {
 		t.Fatalf("no sessions: %v, %q", l, ended)
 	}
 	say, dirA := h.agentIn(a, "SECRET-a")
@@ -176,17 +174,19 @@ func TestSessionsStreamEndToEnd(t *testing.T) {
 	}
 	until("one ended", func(rows map[string]map[string]any) bool { return len(rows) == 1 && rows[a] != nil })
 
-	h.mu.Lock()
-	sent, err := json.Marshal(h.log)
-	h.mu.Unlock()
-	if err != nil || len(sent) < 100 || bytes.Contains(sent, []byte("SECRET")) {
-		t.Fatalf("sent to the control plane: %v, %s", err, sent)
+	h.cp.mu.Lock()
+	sent := bytes.Join(h.cp.received, []byte("\n"))
+	h.cp.mu.Unlock()
+	if !bytes.Contains(sent, []byte("engine_version")) || bytes.Contains(sent, []byte("SECRET")) || bytes.Contains(sent, []byte("opencode")) || bytes.Contains(sent, []byte("claude")) {
+		t.Fatalf("sent to the control plane: %s", sent)
 	}
 	if l := own.String(); !strings.Contains(l, "resource "+a) || strings.Contains(l, "SECRET") {
 		t.Fatalf("the log: %s", l)
 	}
-	if l := std.String(); !strings.Contains(l, "agent: linked in terminal "+a) || strings.Contains(l, "SECRET-title") || strings.Contains(l, "/SECRET-") {
-		t.Fatalf("the resource side's log: %s", l)
+	if l := programLog.String(); !strings.Contains(l, "agent: linked in terminal "+a) {
+		t.Fatal("the resource side did not log it")
+	} else if strings.Contains(l, "SECRET-title") || strings.Contains(l, "/SECRET-") {
+		t.Fatal("the resource side logged what it was told")
 	}
 	files := 0
 	if err := filepath.WalkDir(h.dir.Path(), func(p string, d fs.DirEntry, err error) error {

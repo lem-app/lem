@@ -99,6 +99,7 @@ func runEngine(stderr io.Writer) int {
 	// The engine sends its owner's push notifications itself, to browsers the owner's page
 	// gave it inside its own connection: the control plane has no part in it.
 	pushes := push.Open(push.Options{Files: dir, Origin: enr.CPOrigin, Logf: logger.Printf})
+	placeOpener(logger) // before the holder starts, whose shells are told of it
 	m, closeResources, err := openResources(ctx, logger, dir, resources.Config{
 		MachineID: enr.MachineID,
 		Owner:     enr.Principal(),
@@ -124,7 +125,7 @@ func runEngine(stderr io.Writer) int {
 		EngineUID:     uint32(os.Getuid()),
 		EngineVersion: runningVersion,
 		Update:        newUpdateStarter(),
-		AgentSetup:    agentSetup(environment()),
+		AgentSetup:    agentsHere(environment()),
 	})
 	if err != nil {
 		say(logger, "%v", err)
@@ -146,7 +147,7 @@ func runEngine(stderr io.Writer) int {
 		return 1
 	}
 	engine.Store(a)
-	refreshAgentPlugin(logger, agentSetup(environment()))
+	refreshAgentPlugins(logger, agentsHere(environment()))
 	go m.Run(ctx)
 	say(logger, "machine %s, control plane %s", enr.MachineID, enr.CPOrigin)
 	if err := a.Run(ctx); err != nil {
@@ -224,6 +225,11 @@ func runStatus(stdout, stderr io.Writer) int {
 	for _, l := range holderReport(dir, layout) {
 		sayTo(stdout, "%s\n", l)
 	}
+	for _, a := range agentsHere(environment()).All() {
+		if st, err := a.Look(); err == nil && a.Here() {
+			sayTo(stdout, "%s\n", pluginLine(a, st))
+		}
+	}
 	enr, err := dir.LoadEnrollment()
 	if errors.Is(err, devstate.ErrNotExist) {
 		fmt.Fprintln(stdout, "enrollment: not enrolled (run lem enroll)")
@@ -296,6 +302,7 @@ func openResources(ctx context.Context, logger *log.Logger, dir *devstate.Dir, c
 	holder := newHolderSupervisor(logger, dir, layoutFrom(environment()), holderArgs())
 	cfg.Holder = holder
 	cfg.AgentSocket = layoutFrom(environment()).AgentSock()
+	cfg.OpenSocket = layoutFrom(environment()).OpenSock()
 	m, err = resources.New(ctx, cfg)
 	if err != nil {
 		return nil, nil, err

@@ -54,10 +54,15 @@ type Resources interface {
 	// The list of the machine's live agent sessions, for the owner's page (resources.OpenSessions).
 	OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (SessionsRead, error)
 
+	// Whether the owner's pages may take what programs in a terminal want opened, and such a page's
+	// reading of it (resources.OpenOpens).
+	HasOpens() bool
+	OpenOpens(l *protocol.ConnectionLease, ref protocol.Ref) (OpensRead, error)
+
 	// Whether the owner's pages may ask about the agent view's plugin, and one such ask
 	// (resources.AgentSetup): the answer's JSON document.
 	HasAgentSetup() bool
-	AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, do, digest string) ([]byte, error)
+	AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, agent, do, digest string) ([]byte, error)
 
 	// The one answer to the operation, to be sealed for the browser that asked.
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int) wire.OperationReply
@@ -104,6 +109,13 @@ type SessionsRead interface {
 	Next() ([]byte, error)
 	Done() <-chan struct{}
 	Close()
+}
+
+// OpensRead is a page's reading of what the programs in a terminal want opened: a whole line of JSON
+// at a time, until an error. Answer takes one line of the page's.
+type OpensRead interface {
+	SessionsRead
+	Answer(line []byte) error
 }
 
 type AppUpstream interface {
@@ -154,6 +166,7 @@ const (
 
 	StreamAgentSetup StreamType = "agent-setup"
 	StreamSessions   StreamType = "sessions"
+	StreamOpen       StreamType = "open"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
@@ -251,6 +264,16 @@ func (r managerResources) OpenSessions(l *protocol.ConnectionLease, ref protocol
 	return s, nil
 }
 
+func (r managerResources) HasOpens() bool { return r.m.HasOpens() }
+
+func (r managerResources) OpenOpens(l *protocol.ConnectionLease, ref protocol.Ref) (OpensRead, error) {
+	p, err := r.m.OpenOpens(l, ref)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 func (r managerResources) OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string, whole bool) (FileRead, error) {
 	f, err := r.m.OpenRead(ctx, l, ref, path, whole)
 	if err != nil {
@@ -261,6 +284,6 @@ func (r managerResources) OpenRead(ctx context.Context, l *protocol.ConnectionLe
 
 func (r managerResources) HasAgentSetup() bool { return r.m.HasAgentSetup() }
 
-func (r managerResources) AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, do, digest string) ([]byte, error) {
-	return r.m.AgentSetup(l, ref, do, digest)
+func (r managerResources) AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, agent, do, digest string) ([]byte, error) {
+	return r.m.AgentSetup(l, ref, agent, do, digest)
 }

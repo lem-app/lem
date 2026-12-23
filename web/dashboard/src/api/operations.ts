@@ -844,12 +844,19 @@ export async function awaitInventory(
   return false;
 }
 
-export function terminalCreate(machineId: string, label: string, cols = 80, rows = 24): OperationDoc {
+// cwd: where its shell starts, a whole path; the user's home without one.
+export function terminalCreate(
+  machineId: string,
+  label: string,
+  cols = 80,
+  rows = 24,
+  cwd?: string,
+): OperationDoc {
   return {
     kind: 'terminal.create',
     key: opKey(),
     target: { kind: 'machine', id: machineId },
-    args: { label, cols, rows },
+    args: { label, cols, rows, ...(cwd === undefined ? {} : { cwd }) },
   };
 }
 

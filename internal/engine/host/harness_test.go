@@ -36,6 +36,7 @@ import (
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/engine/resources/agent"
+	"github.com/lem-app/lem/internal/engine/resources/opener"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
@@ -593,11 +594,23 @@ func parallel(t *testing.T) {
 	t.Cleanup(func() { <-harnesses })
 }
 
+// programLog is what the resource side logs, by the program's one logger: every test's lines. A
+// test finds its own by their terminal, and what must never be logged in none of them. Set once:
+// a test that set the logger to a writer of its own would take the lines of those beside it.
+var programLog syncBuffer
+
 func TestMain(m *testing.M) {
 	if sock := os.Getenv(agentLinkEnv); sock != "" {
 		agent.Link{Socket: sock}.Run(context.Background(), os.Stdin, os.Stdout)
 		os.Exit(0)
 	}
+	if sock := os.Getenv(openEnv); sock != "" {
+		if !opener.Ask(context.Background(), sock, os.Args[1]) {
+			os.Exit(127)
+		}
+		os.Exit(0)
+	}
+	log.SetOutput(io.MultiWriter(os.Stderr, &programLog))
 	code := m.Run()
 	if testCA.dir != "" {
 		_ = os.RemoveAll(testCA.dir)
@@ -939,6 +952,8 @@ type harnessOpts struct {
 	faults []resources.Fault
 	// With real: the engine takes agents' links (agentSock), by the account's switch.
 	agents bool
+	// With real: programs in the terminals may ask for a page (openSock).
+	opens bool
 	// With agents: the folder of the user's Claude Code; "" for none.
 	claude string
 }

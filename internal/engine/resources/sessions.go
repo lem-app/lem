@@ -41,6 +41,8 @@ type sessionList struct {
 	Sessions []SessionRow `json:"sessions"`
 	// There are sessions past what is given.
 	More bool `json:"more"`
+	// The agents found on the machine, by the names their sessions have.
+	Agents []string `json:"agents,omitempty"`
 }
 
 const (
@@ -168,7 +170,13 @@ func (p *SessionsPage) line() []byte {
 		rows = append(rows, sessionRow(s, t.text))
 	}
 	p.titles = titles
-	return encodeSessions(rows)
+	var agents []string
+	for _, a := range p.m.cfg.AgentSetup.All() {
+		if a.Here() {
+			agents = append(agents, a.ID())
+		}
+	}
+	return encodeSessions(rows, agents)
 }
 
 // title is what the agent calls session s now, "" while it does not say. Claude Code's plugin is
@@ -177,7 +185,7 @@ func (p *SessionsPage) title(s agent.Live) title {
 	if s.Title != "" {
 		return title{text: s.Title}
 	}
-	setup := p.m.cfg.AgentSetup
+	setup := p.m.cfg.AgentSetup.Claude
 	if setup == nil || s.Agent != agent.ClaudeCode {
 		return title{}
 	}
@@ -202,12 +210,12 @@ func sessionRow(s agent.Live, title string) SessionRow {
 
 // encodeSessions puts those that wait for a person first, then those that work, the newest of each
 // first, and drops from the end what is past a bound.
-func encodeSessions(rows []SessionRow) []byte {
+func encodeSessions(rows []SessionRow, agents []string) []byte {
 	rank := map[string]int{agent.Blocked: 0, agent.Working: 1, agent.Idle: 2}
 	slices.SortFunc(rows, func(a, b SessionRow) int {
 		return cmp.Or(cmp.Compare(rank[a.State], rank[b.State]), cmp.Compare(b.Since, a.Since), cmp.Compare(a.Terminal, b.Terminal))
 	})
-	l := sessionList{Sessions: rows}
+	l := sessionList{Sessions: rows, Agents: agents}
 	if len(rows) > wire.MaxSessions {
 		l.Sessions, l.More = rows[:wire.MaxSessions], true
 	}

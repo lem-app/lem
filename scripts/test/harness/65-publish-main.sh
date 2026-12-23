@@ -138,6 +138,8 @@ for what in $PB_SAYS; do
   n=$((n + 1))
   check "publish main: an image signed with another $what fails the job, and is left as it is" pb_other "$n"
 done
+check "publish main: ... and the job says what to do about it" \
+  grep -q '^::error::.*someone else signed it: find out who, delete that image from ghcr.io, then run this job again$' "$PB/said"
 pb_red() { # WHAT-IT-DID FAULT: with no image yet, the job is red
   pb_registry - - "$2"
   ! pb_run "${PB_FROM:-$PB_WF}" && pb_did "$1"

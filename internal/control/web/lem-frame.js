@@ -31,6 +31,8 @@
  *                    (term.js); carries nothing
  *           agent_ask  a terminal: the user chose Agent view there (agent-ask.js);
  *                    carries nothing
+ *           agent_start  a terminal just made for a new session: start Claude Code
+ *                    in it, and hold its first message (agent-start.js)
  *           go       an app: its content frame goes to a page the user
  *                    chose in D's question about a pressed link
  *   F -> D  ready    on load, with the build stamp
@@ -44,6 +46,7 @@
  *           copy_ask a terminal: ask the user (no text; it grants nothing)
  *           agent_setup  a terminal: whether there is a plugin to ask about
  *                    (agent-ask.js), for the pane's menu
+ *           agent_started  a terminal: what became of agent_start (agent-start.js)
  *           copy_supported  a terminal: its engine carries program copies
  *                    (the SYN reply said so); D shows the machine's setting
  *           view_size  a view (term.js): the size it draws at, display only
@@ -193,7 +196,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_bar', 'agent_layout', 'agent_others', 'sessions_ask', 'agent_push', 'agent_unpush', 'wheel', 'look', 'go']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_bar', 'agent_layout', 'agent_others', 'sessions_ask', 'agent_push', 'agent_unpush', 'wheel', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -349,6 +352,7 @@ export class ResourceFrame {
         else if (t === 'look' && this.kind === 'terminal') this.hooks.onLook?.(msg.look);
         else if (t === 'files' && this.kind === 'terminal') this.hooks.onFiles?.();
         else if (t === 'agent_ask' && this.kind === 'terminal') this.hooks.onAgentAsk?.();
+        else if (t === 'agent_start' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentStart?.(msg.do, msg.text ?? '', msg.again === true);
         else if (t === 'agent_bar' && this.kind === 'terminal') this.hooks.onAgentBar?.(msg.on);
         else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
         else if (t === 'agent_others' && this.kind === 'terminal') this.hooks.onAgentOthers?.(msg.on === true);

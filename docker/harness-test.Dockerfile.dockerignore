@@ -16,7 +16,12 @@
 !e2e/config/*.json
 !e2e/**/*.go
 !e2e/installer/cases.sh
+!e2e/installer/entry.sh
+!install.sh
+!internal/install/*.go
+!internal/units/lem-engine.service
 !web/dashboard/scripts/check-rules.mjs
+!docker/agents/
 !docker/go.Dockerfile
 !docker/go.Dockerfile.dockerignore
 !web/tests-runtime/images/Dockerfile
