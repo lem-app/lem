@@ -76,6 +76,9 @@ export interface Api {
   logoutAll(): Promise<void>;
   // Every session of the user but this one.
   logoutOthers(): Promise<void>;
+  // Refused as reauth_required once the question was answered, or some minutes after the sign-in.
+  trustBrowser(): Promise<void>;
+  untrustBrowser(): Promise<void>;
   disconnectIdentity(provider: string): Promise<void>;
   ackNotices(seq: number): Promise<void>;
   relayUsage(): Promise<RelayUsageResponse | null>;
@@ -325,6 +328,14 @@ export class HttpApi implements Api {
 
   async logoutOthers(): Promise<void> {
     await this.call('POST', '/auth/logout-others', null, 204);
+  }
+
+  async trustBrowser(): Promise<void> {
+    await this.call('POST', '/v1/session/trust', null, 204);
+  }
+
+  async untrustBrowser(): Promise<void> {
+    await this.call('POST', '/v1/session/untrust', null, 204);
   }
 
   async disconnectIdentity(provider: string): Promise<void> {

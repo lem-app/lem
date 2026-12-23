@@ -84,6 +84,9 @@ export interface MeResponse {
   lock?: boolean;
   own_tab?: boolean;
   agent_view?: boolean;
+  // Read through session/trust.ts alone.
+  short_session?: { ends_at: number };
+  can_trust?: boolean;
 }
 
 export type SharingLimit =
@@ -118,6 +121,7 @@ export interface SessionInfo {
   network?: string;
   agent?: string;
   current: boolean;
+  short?: boolean;
 }
 
 export interface MachineSummary {
