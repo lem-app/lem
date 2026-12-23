@@ -32,7 +32,7 @@ const TITLES: Record<Route['name'], string> = {
   home: 'Home',
   apps: 'Apps',
   terminals: 'Terminals',
-  workspace: 'Workspace',
+  workspace: 'Workspaces',
   machines: 'Machines',
   machine: 'Machines',
   add: 'Add machine',
@@ -131,7 +131,7 @@ function MobileNav({ route, workspaces }: { route: Route; workspaces: number }) 
         route.name === 'workspace',
         LayoutIcon,
         <>
-          Workspace
+          Workspaces
           <WorkspaceCount n={workspaces} />
         </>,
       )}
