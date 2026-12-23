@@ -252,6 +252,18 @@ test('the words of an input method are all that is typed', async ({ page, browse
   await expect(startClaude(m.f)).toBeHidden();
 });
 
+test('a composition begun as another is given up is an open one', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'compositions are driven through the DevTools protocol');
+  const m = await atField(page);
+  const cdp = await page.context().newCDPSession(page);
+  const set = (text: string) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await set('ka');
+  await Promise.all([set(''), set('ki')]);
+  await promptComes(m);
+  await expect(startClaude(m.f)).toBeHidden();
+  expect(await typed(m.res)).toBe('');
+});
+
 test.describe('dictation on an iPhone', () => {
   test.skip(({ browserName }) => browserName !== 'webkit', 'iOS has only WebKit, and what is replayed is its editor');
   test.beforeEach(({ context }) =>
@@ -314,7 +326,7 @@ test('a frame loaded again types and sends nothing more, and has the message for
   expect(await typed(first.res)).toBe('claude\r');
 });
 
-test('a frame loaded again before anything was typed leaves the start to the user', async ({ page }) => {
+test('a frame loaded again before anything was typed says what to type', async ({ page }) => {
   await shell({ prompt: false });
   const first = await send(page, 'left\u202eright');
   await expect(strip(first.f)).toContainText('left right');
@@ -322,12 +334,26 @@ test('a frame loaded again before anything was typed leaves the start to the use
   const f = await loadedAgain(page, first);
   await hostPrint(first.res, '\x1b[?2004h$ at a prompt');
   await expect(f.locator('.lem-test-rows')).toContainText('at a prompt');
-  await expect(strip(f)).toContainText('Claude was not started');
-  await expect(startClaude(f)).toBeVisible();
+  await expect(strip(f)).toContainText('Type claude to start');
+  await expect(startClaude(f)).toBeHidden();
   expect(await typed(first.res)).toBe('');
-  await activateFrame(page, f);
-  await startClaude(f).click();
-  await expect.poll(() => typed(first.res)).toBe('claude\r');
+});
+
+// The frame before was gone before the page could tell that the user had typed.
+test('a frame loaded again after words nobody told of does not offer to start Claude behind them', async ({ page }) => {
+  await shell({ prompt: false });
+  const release = await heldBack(page);
+  const first = await send(page);
+  await expect(first.f.locator('.lem-test-rows')).toContainText('$');
+  await atTerminal(page, first.f);
+  await page.keyboard.type('rm -rf ');
+  await expect.poll(() => typed(first.res)).toBe('rm -rf ');
+  const f = await loadedAgain(page, first);
+  release();
+  await hostPrint(first.res, '\x1b[?2004h');
+  await expect(strip(f)).toBeVisible();
+  await expect(startClaude(f)).toBeHidden();
+  expect(await typed(first.res)).toBe('rm -rf ');
 });
 
 test('a message dismissed does not come back with a frame loaded again', async ({ page }) => {

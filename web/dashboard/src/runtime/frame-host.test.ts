@@ -251,7 +251,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     const f = frame('terminal', true);
     f.host.startAgent('start', 'hello');
     expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'start', text: 'hello' }]);
-    // Nothing was typed: the next may be told to start it, by a press alone.
+    // Nothing was typed that it knows of.
     for (let i = 0; i < 2; i++) {
       f.host.reload();
       expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'start', again: true, text: 'hello' }]);

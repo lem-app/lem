@@ -18,9 +18,9 @@ const NEEDS_PLUGIN = new Set(['not_installed', 'broken']);
 export const atPrompt = ({ buffer, modes }, whole) => whole && buffer.active.type === 'normal' && modes.bracketedPasteMode;
 
 /**
- * again: a page before this one was told to start it, and what it did may not be known. So nothing is
- * done by itself: a press starts it, and the message is sent then, or else is written in the
- * session's box for the user to send. touched: the user
+ * again: a page before this one was told to start it, and its word of what was typed there may be
+ * lost with it. So this one types nothing, offers nothing that would, and says what to type; the
+ * message is written in the session's box for the user to send. touched: the user
  * has typed here already.
  * host: opened() the user's own typing stream is open; asks() that stream offers the plugin's
  * question; ask() what asks it, null while it loads; agent() that stream offers the agent's;
@@ -37,11 +37,11 @@ export class AgentStart {
         this.later = (fn, ms) => later(fn, ms);
         this.cancel = (t) => cancel(t);
         this.at = !Object.hasOwn(LINES, what) ? 'typed' : again ? 'late' : 'plugin';
+        this.again = again;
         this.timer = 0;
         this.asked = false;
         this.touched = false;
         this.over = false;
-        this.sends = !again;
         this.state = '';
         this.drawn = '';
         if (touched) this.typed();
@@ -115,7 +115,6 @@ export class AgentStart {
     // Once, whatever becomes of it: the same line typed twice could be an answer to a question.
     type() {
         if (this.at === 'typed' || !this.host.opened()) return;
-        this.sends = true;
         this.go('typed');
         // First: a page loaded after this one must never take the line for not typed.
         this.host.told('typed');
@@ -126,7 +125,9 @@ export class AgentStart {
         if (this.startable) this.type();
     }
 
-    get startable() { return this.at === 'late' && !this.touched && this.host.opened() && !this.host.held() && !this.host.full(); }
+    get sends() { return !this.again; }
+
+    get startable() { return this.at === 'late' && !this.again && !this.touched && this.host.opened() && !this.host.held() && !this.host.full(); }
 
     end() {
         this.cancel(this.timer);
@@ -140,7 +141,8 @@ export class AgentStart {
         if (this.over) return;
         const waits = this.at === 'typed';
         const cannot = waits && this.host.opened() && (!this.host.agent() || NEEDS_PLUGIN.has(this.state));
-        const label = !waits ? (this.at === 'late' ? 'Claude was not started' : 'Starting Claude')
+        const late = this.again && !this.touched ? `Type ${LINES[this.what]?.trim()} to start` : 'Claude was not started';
+        const label = !waits ? (this.at === 'late' ? late : 'Starting Claude')
             : this.state === 'no_claude' ? 'Claude Code was not found'
                 : cannot ? 'Message not sent' : 'Waiting for Claude';
         const shown = this.text !== '' || this.at === 'late' || (waits && this.state === 'no_claude');

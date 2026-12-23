@@ -4333,15 +4333,20 @@ function terminal(frame, trip, early) {
     let startShow = null;
     // Words in an input method, and not in the terminal yet.
     let composing = false;
+    let composedSoon = 0;
     term.textarea?.addEventListener('compositionstart', () => {
+        clearTimeout(composedSoon);
         composing = true;
         agentStart?.step();
     });
     // After xterm has sent them, which it does in a turn of its own.
-    const composed = () => setTimeout(() => {
-        composing = false;
-        agentStart?.step();
-    }, 0);
+    const composed = () => {
+        clearTimeout(composedSoon);
+        composedSoon = setTimeout(() => {
+            composing = false;
+            agentStart?.step();
+        }, 0);
+    };
     term.textarea?.addEventListener('compositionend', composed);
     term.textarea?.addEventListener('blur', composed);
     function firstMessage() {

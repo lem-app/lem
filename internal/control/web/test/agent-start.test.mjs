@@ -162,7 +162,7 @@ test('typed in before it was there: nothing is typed after that, and it is told 
     assert.deepEqual(now.shown, { label: 'Claude was not started', text: 'hello', startable: false });
 });
 
-test('started again after another page it types only at a press, and only once', async () => {
+test('started again after another page it types nothing and offers nothing: it says what to type', async () => {
     for (const [what, line] of [['start', 'claude\r'], ['resume', 'claude --resume\r']]) {
         const { s, typed, now, pass } = setup({ what, text: '', again: true });
         await settle();
@@ -170,15 +170,18 @@ test('started again after another page it types only at a press, and only once',
         pass(START.plugin);
         pass(START.prompt);
         assert.deepEqual(typed, []);
-        assert.deepEqual(now.shown, { label: 'Claude was not started', text: '', startable: true });
+        assert.deepEqual(now.shown, { label: `Type ${line.trim()} to start`, text: '', startable: false });
         s.press();
-        s.press();
-        assert.deepEqual(typed, [line]);
+        assert.deepEqual(typed, []);
+        s.typed();
+        assert.deepEqual(now.shown, { label: 'Claude was not started', text: '', startable: false });
     }
 });
 
 test('Start is offered while it can be pressed, and a press at any other time types nothing', async () => {
-    const { s, typed, now } = setup({ again: true, opened: false });
+    const { s, typed, now, pass } = setup({ asks: false, prompt: false });
+    pass(START.prompt);
+    now.opened = false;
     const offered = (want, why) => {
         s.step();
         assert.equal(now.shown.startable, want, why);
@@ -223,13 +226,7 @@ test('words on their way there count as typed: nothing is typed by itself, and S
     assert.deepEqual(typed, ['claude\r']);
 });
 
-test('the message is sent by itself by the first page alone, and by another once it is pressed to start', async () => {
-    const first = setup();
-    await settle();
-    assert.equal(first.s.sends, true);
-    assert.equal(setup({ what: 'wait', again: true }).s.sends, false);
-    const { s } = setup({ again: true });
-    assert.equal(s.sends, false);
-    s.press();
-    assert.equal(s.sends, true);
+test('the message is sent by itself by the first page alone', () => {
+    assert.equal(setup().s.sends, true);
+    for (const what of ['start', 'wait']) assert.equal(setup({ what, again: true }).s.sends, false);
 });

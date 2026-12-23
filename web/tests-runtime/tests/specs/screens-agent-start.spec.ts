@@ -88,10 +88,18 @@ for (const w of WIDTHS) {
 
     test(`not started at ${w} px`, async ({ page }) => {
       await shell({ prompt: false });
+      // Deaf, a frame answers no ping, and the dashboard loads it again.
+      await page.addInitScript(() => addEventListener('message', (e) => {
+        if (document.documentElement.dataset['deaf'] !== undefined) e.stopImmediatePropagation();
+      }));
       await home(page);
       const { f } = await start(page);
       await expect(strip(f)).toContainText('was not started', { timeout: 20_000 });
       await shot(page, 'not-started');
+      await f.evaluate(() => { document.documentElement.dataset['deaf'] = ''; });
+      const again = page.frameLocator('iframe').locator('.lem-start');
+      await expect(again).toContainText('Type claude to start', { timeout: 60_000 });
+      await shot(page, 'loaded-again');
     });
 
     test(`no Claude Code, and no plugin, at ${w} px`, async ({ page }) => {
