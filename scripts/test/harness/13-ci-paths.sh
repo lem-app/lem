@@ -116,6 +116,15 @@ check "ci-paths: a rename out of internal/ (into an inert path) still runs Go an
 gitr mv docs/notes.md attic.txt
 gitr commit -q -m 'rename to an unknown path'
 check "ci-paths: a rename to an unknown path runs everything" bash -c '[ "$1" = "$2" ]' _ "$(rename_plan)" "$EVERYTHING"
+# A name git would put in quotes is read as it is.
+mkdir -p "$G/web/dashboard/src/components" && echo x >"$G/web/dashboard/src/components/Caf"$'\303\251\\".tsx'
+gitr add -A && gitr commit -q -m 'a name with more than ASCII, a quote and a backslash'
+check "ci-paths: a name git quotes gets the plan of its folder" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(rename_plan)" "$(plan web/dashboard/src/components/Cafe.tsx)"
+gitr update-ref refs/remotes/origin/main HEAD~1
+own_plan() { (cd "$G" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh) | sed -n 's/=true$//p' | sort | tr '\n' ' '; }
+check "ci-paths: ... in a checkout too" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(own_plan)" "$(plan web/dashboard/src/components/Cafe.tsx)"
+gitr reset -q --soft HEAD~1 && gitr rm -q -r --cached web
+check "ci-paths: ... and not yet added" bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(own_plan)" "$(plan web/dashboard/src/components/Cafe.tsx)"
 # A broken diff (an unknown base) fails the plan: no plan_ok.
 check "ci-paths: an unknown base fails, with no plan" bash -c '! (cd "$1" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh no-such-base HEAD 2>/dev/null | grep -q plan_ok)' _ "$G"
 

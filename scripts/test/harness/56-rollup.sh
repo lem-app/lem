@@ -36,7 +36,7 @@ q="" n="$3"
 a=("$@")
 for ((i = 0; i < $#; i++)); do case "${a[$i]}" in -q) q="${a[$((i + 1))]}" ;; --head) head="${a[$((i + 1))]}" ;; --body-file) body="${a[$((i + 1))]}" ;; --title) title="${a[$((i + 1))]}" ;; esac; done
 case "$1 $2" in
-  "pr view") [ ! -f "$RU/unread" ] || { cat "$RU/unread"; [ -s "$RU/unread" ]; exit; }; jq -r "$q" "$RU/pr/$n.json" ;;
+  "pr view") [ ! -f "$RU/unread" ] || { cat "$RU/unread"; [ -s "$RU/unread" ]; exit; }; jq '{isCrossRepository: false} + .' "$RU/pr/$n.json" | jq -r "$q" ;;
   "pr list") [ ! -f "$RU/unlisted" ] || exit 1
     for f in "$RU"/pr/*.json; do jq --arg n "$(basename "$f" .json)" '{number: ($n | tonumber), isCrossRepository: false} + .' "$f"; done | jq -s 'map(select(.state == "OPEN"))' | jq -r "$q" ;;
   "api graphql") n="$(grep -oE 'n=[0-9]+' <<<"$*" | cut -c3-)"
@@ -123,7 +123,7 @@ check "rollup: a commit cut short is refused, though it is the head's" ru_no "na
 check "rollup: ... and one digit short too" ru_no "names no whole commit" "${RU_SHORT:0:41}" "$(ru_at 2)"
 check "rollup: a member without its commit is told so" ru_no "1 names no whole commit" 1
 check "rollup: GitHub unreadable: refused" eval ': >"$RU/unread"; ru_no "#1 could not be read" "$(ru_at 1)"'
-check "rollup: an answer that names no commit: refused" eval 'echo "OPEN	false	main	doc		x" >"$RU/unread"; ru_no "#1 could not be read" "$RU_SHORT"'
+check "rollup: an answer that names no commit: refused" eval 'echo "OPEN	false	false	main	doc		x" >"$RU/unread"; ru_no "#1 could not be read" "$RU_SHORT"'
 rm -f "$RU/unread"
 check "rollup: a pull request that is closed is refused" eval 'ru_set 1 ".state = \"CLOSED\"" && ru_no "#1 is CLOSED" "$(ru_at 1)" "$(ru_at 2)"'
 ru_world
@@ -460,3 +460,62 @@ check "rollup --ready: ... and is not held against the others" ru_ready_is 9 "$(
   merges with main
   merges with each other one that merges with main
   does not change CI"
+
+# Anyone can open a pull request from a fork whose branch has a batch's name and
+# shape: #95 merges #94, which nobody here named, and #6.
+ru_fork() {
+  ru_world; ru_pr 94 main evil docs/evil.md evil; ru_set 94 '.isCrossRepository = true'
+  (
+    cd "$RU/work" || exit 1
+    c="$(rg commit-tree "$(rg merge-tree --write-tree main evil)" -p main -p evil -m 'Merge #94: x')"
+    c="$(rg commit-tree "$(rg merge-tree --write-tree "$c" dash)" -p "$c" -p dash -m 'Merge #6: x')"
+    rg push -q origin "$c:refs/pull/95/head"
+    jq -n --arg o "$c" '{state: "OPEN", isDraft: false, isCrossRepository: true, baseRefName: "main", headRefName: "land/rollup-\($o)", headRefOid: $o, title: "x"}' >"$RU/pr/95.json"
+  )
+}
+ru_fork
+RU_FORKS="#95 is no batch: its branch is in a fork"
+check "rollup --add: a fork's batch is refused" ru_no "$RU_FORKS" --add "$(ru_at 1)" 95
+check "rollup --drop: a fork's batch is refused" ru_no "$RU_FORKS" --drop 6 95
+check "rollup --check: a fork's batch is refused" ru_no "$RU_FORKS" --check 95 "$(jq -r .headRefOid "$RU/pr/95.json")"
+ru_set 95 '.isCrossRepository = false'
+check "rollup --check: ... and only for being a fork's" ru --check 95 "$(jq -r .headRefOid "$RU/pr/95.json")"
+
+# None changes CI against main, and the batch does. #7 and #8 each have main's
+# own change to CI by a commit of theirs, and #8 takes it back.
+ru_undone() {
+  ru_world
+  (
+    cd "$RU/work" || exit 1
+    rg checkout -q -B crossed main; echo first >docs/first.md; rg add -A; rg commit -q -m first
+    echo W >.github/c.yml; rg commit -qam 'CI'; rg branch -f undone
+    rg checkout -q main; echo W >.github/c.yml; rg commit -qam 'CI on main'
+    rg checkout -q crossed; rg merge -q --no-ff -m 'an older main' main
+    rg checkout -q main; rg merge -q --no-ff -m 'the first of it' crossed~2; rg push -q origin main
+    rg checkout -q undone; echo c >.github/c.yml; echo u >docs/u.md; rg add -A; rg commit -q -m undone
+    rg checkout -q crossed; echo s >docs/s.md; rg add -A; rg commit -q -m second; rg checkout -q main
+    ru_push 7 crossed; ru_push 8 undone
+  )
+}
+ru_push() { # number, branch
+  rg push -q origin "+$2:refs/heads/$2" "+$2:refs/pull/$1/head"
+  jq -n --arg h "$2" --arg o "$(rg rev-parse "$2")" '{state: "OPEN", isDraft: false, baseRefName: "main", headRefName: $h, headRefOid: $o, title: $h}' >"$RU/pr/$1.json"
+}
+ru_undone
+check "rollup: two that change CI only together are refused, with the path" ru_no "together these change CI (.github/ or scripts/), though none does alone: .github/c.yml" "$(ru_at 7)" "$(ru_at 8)"
+check "rollup: ... and land when told to" eval 'RU_MARKS="7 8" ru --with-ci-paths "$(ru_at 7)" "$(ru_at 8)" && ru_says "#90 carries #7, #8"'
+ru_carried() { # main moved a file into a CI path, and #7 changes it where it was
+  ru_world
+  (
+    cd "$RU/work" || exit 1
+    seq 1 40 >docs/tool; rg add -A; rg commit -q -m tool
+    rg checkout -q -B mover main; sed -i 's/^20$/twenty/' docs/tool; rg commit -qam edit
+    rg checkout -q main; rg mv docs/tool .github/tool; rg commit -q -m moved; rg push -q origin main; ru_push 7 mover
+  )
+}
+ru_carried
+check "rollup: one whose change lands on a file main moved into CI is refused beside another" ru_no "though none does alone: .github/tool" "$(ru_at 1)" "$(ru_at 7)"
+for f in $'\303\251.yml' 'a"b.yml' 'a\b.yml'; do
+  ru_world; ru_pr 7 main quoted ".github/$f" x
+  check "rollup: a change to CI in a file git names in quotes is seen: $f" ru_no "#7 change CI" "$(ru_at 1)" "$(ru_at 7)"
+done

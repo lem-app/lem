@@ -96,12 +96,12 @@ case "$mode" in
   *) [ "${#args[@]}" = 1 ] && [[ "${args[0]}" =~ ^[0-9]+$ ]] || usage ;;
 esac
 
-# pr N: state, draft, base branch, head branch, head commit and title into P_*.
+# pr N: state, draft, whether it is a fork's, base branch, head branch, head commit and title into P_*.
 pr() {
   local out
-  out="$(gh pr view "$1" --json state,isDraft,baseRefName,headRefName,headRefOid,title \
-    -q '[.state, (.isDraft | tostring), .baseRefName, .headRefName, .headRefOid, .title] | @tsv')" || die "#$1 could not be read"
-  IFS=$'\t' read -r P_STATE P_DRAFT P_BASE P_BRANCH P_HEAD P_TITLE <<<"$out"
+  out="$(gh pr view "$1" --json state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,title \
+    -q '[.state, (.isDraft | tostring), (.isCrossRepository | tostring), .baseRefName, .headRefName, .headRefOid, .title] | @tsv')" || die "#$1 could not be read"
+  IFS=$'\t' read -r P_STATE P_DRAFT P_FORK P_BASE P_BRANCH P_HEAD P_TITLE <<<"$out"
   [[ "$P_HEAD" =~ ^[0-9a-f]{40}$ ]] || die "#$1 could not be read"
 }
 
@@ -125,13 +125,18 @@ members() {
   done
 }
 
-# as_built BATCH: P_* are the batch's, and its head is the commit its branch
-# was named for.
+# as_built BATCH: P_* are the batch's, its branch is in this repository, where
+# this script pushes, and its head is the commit that branch was named for.
 as_built() {
   [[ "$P_BRANCH" == land/rollup-* ]] || die "#$1 is no batch (its branch is $P_BRANCH)"
+  [ "$P_FORK" = false ] || die "#$1 is no batch: its branch is in a fork, where anyone can give one a batch's name and shape. Build a batch from the members, each at the commit its review read"
   [ "$P_BRANCH" = "land/rollup-$P_HEAD" ] ||
     die "#$1's head ${P_HEAD:0:8} is not the commit scripts/rollup.sh built for $P_BRANCH: pushed to since, or made by hand. Build a batch from the members, each at the commit its review read"
 }
+
+# One a line, and as they are: git would put a name with a quote, a backslash or
+# a letter beyond ASCII in quotes, and no path rule knows that.
+changed() { git diff -z --name-only --no-renames "$1" "$2" | tr '\0' '\n'; } # COMMIT COMMIT
 
 # What COMMIT changes. From one of several merge bases the difference also holds
 # what main itself brought: there it is what a merge into main would change.
@@ -139,16 +144,17 @@ files_of() { # COMMIT
   local bases b tree
   bases="$(git merge-base --all "$MAIN" "$1")" || die "${1:0:8} has no commit in common with main"
   if [ "$(wc -l <<<"$bases")" -gt 1 ] && tree="$(git merge-tree --write-tree "$MAIN" "$1" 2>/dev/null)"; then
-    git diff --name-only --no-renames "$MAIN" "$tree"
+    changed "$MAIN" "$tree"
   else
-    for b in $bases; do git diff --name-only --no-renames "$b" "$1" || die "$b and $1 could not be compared"; done | sort -u
+    for b in $bases; do changed "$b" "$1" || die "$b and $1 could not be compared"; done | sort -u
   fi
 }
-changes_ci() { # COMMIT
+changes_ci() { # COMMIT; the paths into $SCRATCH/ci
   local k
   files_of "$1" >"$SCRATCH/f" || die "what ${1:0:8} changes could not be read"
   k="$(bash "$REPO_ROOT/scripts/ci-paths.sh" --classify "$SCRATCH/f")" || die "scripts/ci-paths.sh --classify failed"
-  grep -q '^ci ' <<<"$k"
+  sed -n 's/^ci //p' <<<"$k" >"$SCRATCH/ci"
+  [ -s "$SCRATCH/ci" ]
 }
 # Says so when COMMIT has several merge bases with main.
 bases_of() { # COMMIT
@@ -213,7 +219,7 @@ blame() { # BATCH
     # In a stack, what a member adds to the one below it.
     while read -r _ below; do
       [ "$below" != "$c" ] || break
-      ! git merge-base --is-ancestor "$below" "$c" || git diff --name-only --no-renames "$below" "$c" >"$SCRATCH/files.$n"
+      ! git merge-base --is-ancestor "$below" "$c" || changed "$below" "$c" >"$SCRATCH/files.$n"
     done <<<"$list"
     CI_TIER="$tier" bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$n" >"$SCRATCH/plan.$n" 2>/dev/null || : >"$SCRATCH/plan.$n"
   done <<<"$list"
@@ -251,8 +257,9 @@ names_own() { # FILES: one of $SCRATCH/named is a file of them, or the package o
 MN=() MC=() MT=() MB=()
 bad=0
 say() { echo "rollup: $*" >&2; bad=1; }
-validate() { # N@COMMIT...
-  local a n c i on refs=() ci="" other=""
+validate() { # N@COMMIT...; sets CI, the members that change CI
+  local a n c i on refs=() other=""
+  CI=""
   for a in "$@"; do refs+=("refs/pull/${a%%@*}/head"); done
   fetch "${refs[@]}"
   for a in "$@"; do
@@ -276,12 +283,12 @@ validate() { # N@COMMIT...
       for i in "${!MN[@]}"; do
         ! git merge-base --is-ancestor "$P_HEAD" "${MC[$i]}" || say "#$n is part of #${MN[$i]}: name it before that one"
       done
-      if changes_ci "$P_HEAD"; then ci+=" #$n"; else other+=" #$n"; fi
+      if changes_ci "$P_HEAD"; then CI+=" #$n"; else other+=" #$n"; fi
       MN+=("$n") MC+=("$P_HEAD") MT+=("$P_TITLE") MB+=("$P_BRANCH")
     fi
   done
-  if [ -n "$ci" ] && [ -n "$other" ] && [ -z "$with_ci" ]; then
-    say "$(sed 's/^ //' <<<"$ci") change CI (.github/ or scripts/) and$other do not: together main runs everything again and a release candidate waits for it. Two batches, or --with-ci-paths"
+  if [ -n "$CI" ] && [ -n "$other" ] && [ -z "$with_ci" ]; then
+    say "$(sed 's/^ //' <<<"$CI") change CI (.github/ or scripts/) and$other do not: together main runs everything again and a release candidate waits for it. Two batches, or --with-ci-paths"
   fi
 }
 
@@ -302,6 +309,13 @@ merge_all() { # sets TIP, to a batch without those that conflict
     fi
     TIP="$(git commit-tree "$(head -1 "$SCRATCH/tree")" -p "$TIP" -p "${MC[$i]}" -m "Merge #${MN[$i]}: ${MT[$i]}")"
   done
+}
+
+# Each was judged against main, and is merged onto those before it: what one
+# takes back of another's, or main has moved into a CI path, shows only here.
+ci_together() {
+  [ -z "$CI$with_ci" ] && [ "${#MN[@]}" -gt 1 ] && changes_ci "$TIP" || return 0
+  say "together these change CI (.github/ or scripts/), though none does alone: $(paste -sd' ' "$SCRATCH/ci" | tr -d '[:cntrl:]'). Leave out the one that brings it, or --with-ci-paths"
 }
 
 whole_batch() {
@@ -447,6 +461,7 @@ settle() {
 land() { # N@COMMIT...
   validate "$@"
   merge_all
+  ci_together
   [ "$mode" != build ] || [ -n "$compete" ] || one_batch "$@"
   [ "$bad" = 0 ] || exit 1
   whole_batch
