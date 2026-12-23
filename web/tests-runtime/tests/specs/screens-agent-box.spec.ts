@@ -5,7 +5,7 @@
 // box in its states, on a desktop and on a phone with the keyboard up, light and dark.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { BUSY, CHOICES, mountBox } from '../lib/agent-box.ts';
+import { BUSY, CHOICES, IDLE, SESSION, mountBox } from '../lib/agent-box.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 
@@ -39,6 +39,13 @@ for (const [look, colours] of Object.entries(LOOKS)) {
       await page.keyboard.type('/c');
       await expect(b.list).toBeVisible();
       await shot('commands');
+      await page.keyboard.press('Escape');
+      await b.update({ can: ['send'], state: IDLE, session: { ...SESSION, id: 'home' } });
+      await b.field.fill('Fix the login test');
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await b.answer({ ok: false, code: 'unsupported' });
+      await expect(page.locator('.lem-box-note', { hasText: 'send the first message in the terminal' })).toBeVisible();
+      await shot('first');
       await c.close();
     });
   }
