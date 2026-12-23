@@ -21,7 +21,7 @@ import { fullPath } from './paths.js';
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
 // lines: of a diff or an output, before "Show all". under: what the ask bar and a phone's key
 // bar take at the end of the grid, and some. copied: how long Copy says that it did.
-export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
+export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, room: 40, still: 300, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 
@@ -254,6 +254,10 @@ export class AgentView {
         this.owed = 0;
         // The height of what was taken away below, which the list keeps.
         this.pad = 0;
+        // Room for what is not drawn above: see above().
+        this.room = 0;
+        this.stillTimer = 0;
+        this.touched = false;
         this.seen = 0;
         this.drawn = false;
         this.ended = false;
@@ -404,6 +408,12 @@ export class AgentView {
         this.drops();
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
+        for (const type of ['touchstart', 'touchend', 'touchcancel']) {
+            this.scroller.addEventListener(type, (e) => {
+                this.touched = e.touches.length > 0;
+                this.whenStill();
+            }, { passive: true });
+        }
         this.scroller.addEventListener('keydown', (e) => this.key(e));
         this.pane.addEventListener('keydown', (e) => {
             if (e.key !== 'Escape' || !this.panel.open) return;
@@ -1077,6 +1087,38 @@ export class AgentView {
         this.stick = true;
         this.a = this.b = 0;
         this.padTo(0);
+        this.roomTo(0);
+    }
+
+    roomTo(px) {
+        if (px === this.room) return;
+        this.room = px;
+        this.unitsEl.style.paddingTop = px > 0 ? `${px}px` : '';
+    }
+
+    // Changes what is drawn above under fn, the list as high as it was. Safari steers a wheel or a
+    // key by the distance from the top: in a list that grew above, the rest of the way ends in what
+    // was put in, not in what was being read.
+    above(fn) {
+        const height = () => this.unitsEl.getBoundingClientRect().height;
+        const was = height();
+        fn();
+        this.roomTo(Math.max(0, this.room - (height() - was)));
+    }
+
+    // The room above made to fit what is left to draw there, by the height of what is drawn.
+    makeRoom() {
+        const drawn = this.unitsEl.getBoundingClientRect().height - this.room - this.pad;
+        this.roomTo(this.a === 0 ? 0 : Math.min(VIEW.room * this.scroller.clientHeight, this.a * drawn / (this.b - this.a)));
+    }
+
+    // Only while nothing moves the view, a finger that rests on it included.
+    whenStill() {
+        clearTimeout(this.stillTimer);
+        if (this.touched) return;
+        this.stillTimer = setTimeout(() => {
+            if (this.drawn && this.visible && this.b > this.a) this.makeRoom();
+        }, VIEW.still);
     }
 
     padTo(px) {
@@ -1275,6 +1317,7 @@ export class AgentView {
         this.a = at < units.length ? at : this.step(units.length, -1);
         this.b = at < units.length ? this.step(at, 1) : units.length;
         this.padTo(0);
+        this.roomTo(0);
         this.unitsEl.replaceChildren(...units.slice(this.a, this.b).map((u) => this.draw(u)));
         this.scroller.scrollTop = 0;
         if (at < units.length) {
@@ -1286,6 +1329,7 @@ export class AgentView {
         }
         this.stick = this.atEnd();
         this.fill();
+        if (this.b > this.a) this.makeRoom();
         this.settle();
     }
 
@@ -1316,6 +1360,11 @@ export class AgentView {
         // Safari scrolls by whole pixels: what it left out is made up the next time, or a long
         // answer read while it is written would creep.
         const by = on[at].getBoundingClientRect().top - tops[at] + this.owed;
+        // To set it, even to what it is, would end the way of a wheel or a key there.
+        if (Math.abs(by) < 1) {
+            this.owed = by;
+            return;
+        }
         const was = this.scroller.scrollTop;
         this.scroller.scrollTop = was + by;
         const left = by - (this.scroller.scrollTop - was);
@@ -1416,21 +1465,22 @@ export class AgentView {
         };
         while (this.a > 0 && s.top - rect(this.a).top < near) {
             const from = this.step(this.a, -1);
-            this.unitsEl.prepend(...units.slice(from, this.a).map((u) => this.draw(u)));
+            this.above(() => this.unitsEl.prepend(...units.slice(from, this.a).map((u) => this.draw(u))));
             this.a = from;
         }
         while (this.b < units.length && rect(this.b - 1).bottom - s.bottom < near) {
             const to = this.step(this.b, 1);
             this.hold(this.firstInSight(), () => {
-                const end = rect(this.b - 1).bottom;
                 this.unitsEl.append(...units.slice(this.b, to).map((u) => this.draw(u)));
+                const height = rect(to - 1).bottom - rect(this.b - 1).bottom;
                 this.b = to;
-                this.padTo(to === units.length ? 0 : Math.max(0, this.pad - (rect(to - 1).bottom - end)));
+                this.padTo(to === units.length ? 0 : Math.max(0, this.pad - height));
             });
         }
-        // Above, nothing in sight hangs on it. Below, its height stays: to scroll by it would
-        // stop the fling of a finger on a phone.
-        while (this.a < this.b - 1 && s.top - rect(this.a).bottom > far) away(this.a++);
+        // Its height stays: to scroll by it would stop the fling of a finger on a phone.
+        let from = this.a;
+        while (from < this.b - 1 && s.top - rect(from).bottom > far) from++;
+        if (from > this.a) this.above(() => { while (this.a < from) away(this.a++); });
         let to = this.b;
         while (to > this.a + 1 && rect(to - 1).top - s.bottom > far) to--;
         if (to === this.b) return;
@@ -1443,6 +1493,7 @@ export class AgentView {
 
     scrolled() {
         if (!this.drawn || !this.visible) return;
+        this.whenStill();
         this.fill();
         this.stick = this.atEnd();
         this.settle();
