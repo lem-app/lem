@@ -31,9 +31,11 @@ const KEEPERS: Readonly<Record<string, string>> = {
 // These keep it in one browser's profile or one computer, where no phone or other browser reaches it.
 const STAY: readonly string[] = ['Chrome on a Mac', 'Browser on a Mac', 'Edge on a Mac', 'Windows Hello'];
 
+export const UNKNOWN = 'Passkey';
+
 export function keeperName(p: Pick<Passkey, 'aaguid'>): string {
   const hex = Array.from(p.aaguid, (b) => b.toString(16).padStart(2, '0')).join('');
-  return KEEPERS[hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')] ?? 'Passkey';
+  return KEEPERS[hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')] ?? UNKNOWN;
 }
 
 export const staysPut = (p: Pick<Passkey, 'aaguid' | 'syncable'>): boolean =>
@@ -63,13 +65,13 @@ const HYBRID = transportBits(['hybrid']);
 // and no browser says which computer it runs on.
 function baseName(p: Passkey, here: boolean, brave: boolean): string {
   const keeper = keeperName(p);
-  if (keeper !== 'Passkey' && !STAY.includes(keeper)) return keeper;
+  if (keeper !== UNKNOWN && !STAY.includes(keeper)) return keeper;
   if (STAY.includes(keeper) && !p.syncable) {
     if (keeper === 'Windows Hello') return 'Windows PC';
     if (!here) return keeper;
     return ON_THE_MAC[keeper] ?? (brave ? 'Mac · Brave' : keeper);
   }
-  if (here) return 'Passkey';
+  if (here) return UNKNOWN;
   const by = p.transports ?? 0;
   return (by & WIRED) !== 0 && (by & HYBRID) === 0 ? 'Security key' : 'Another device';
 }

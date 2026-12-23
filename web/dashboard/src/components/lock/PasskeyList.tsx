@@ -12,7 +12,7 @@ import { Text } from '@/components/sharing/bits';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import type { PasskeyView } from '@/lock/keeper';
-import { addedOn, called, keeperName } from '@/lock/passkey-kind';
+import { addedOn, called, keeperName, UNKNOWN } from '@/lock/passkey-kind';
 import { AddPasskeyDialog } from './AddPasskey';
 import { MachineNames, useNotTaken } from './MachineNames';
 import { RemovePasskeyDialog } from './RemovePasskey';
@@ -124,10 +124,19 @@ const NOT_YET = {
 
 function Meta({ passkey: p }: { passkey: PasskeyView }) {
   const notTaken = useNotTaken();
+  const keeper = keeperName(p);
   switch (p.state) {
     case 'in':
       // Whether it did sync is nothing the browser tells.
-      return `${called(p) === keeperName(p) ? '' : `${keeperName(p)} · `}${p.syncable ? 'Can sync' : 'On one device'} · added ${addedOn(p)}${p.usedHere ? ' · used in this browser' : ''}`;
+      return [
+        keeper !== called(p) && keeper !== UNKNOWN && keeper,
+        p.syncable ? 'can sync' : 'on one device',
+        `added ${addedOn(p)}`,
+        p.usedHere && 'used in this browser',
+      ]
+        .filter((x) => x !== false)
+        .map((x, i) => (i === 0 ? x.charAt(0).toUpperCase() + x.slice(1) : x))
+        .join(' · ');
     case 'adding':
     case 'renaming':
     case 'removing':

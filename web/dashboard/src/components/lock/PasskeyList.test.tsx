@@ -252,11 +252,14 @@ describe('what the owner calls them', () => {
   };
 
   it('come first, and who keeps one second, unless the name says that', async () => {
-    await draw({ passkeys: [...two, key(3, { name: 'Apple Passwords', aaguid: APPLE })] });
+    await draw({
+      passkeys: [...two, key(3, { name: 'Apple Passwords', aaguid: APPLE }), key(4, { name: 'Old laptop' })],
+    });
     const texts = rows().map((r) => r.textContent ?? '');
-    expect(texts[0]).toMatch(/^FamilyApple Passwords · Can sync · added /);
-    expect(texts[1]).toMatch(/^Mac · BraveBrowser on a Mac · On one device · added /);
+    expect(texts[0]).toMatch(/^FamilyApple Passwords · can sync · added /);
+    expect(texts[1]).toMatch(/^Mac · BraveBrowser on a Mac · on one device · added /);
     expect(texts[2]).toMatch(/^Apple PasswordsCan sync · added /);
+    expect(texts[3]).toMatch(/^Old laptopCan sync · added /);
     expect(screen.getByRole('button', { name: /^Remove Mac · Brave, added / })).toBeTruthy();
   });
 

@@ -18,7 +18,7 @@ import { useArming } from '@/lib/arming';
 import { same } from '@/lock/codec';
 import { passkeys, type PasskeyView } from '@/lock/keeper';
 import { passkeyCode } from '@/lock/name';
-import { addedAt, called, keeperName } from '@/lock/passkey-kind';
+import { addedAt, called, keeperName, UNKNOWN } from '@/lock/passkey-kind';
 import { Busy } from './AddPasskey';
 import { useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
@@ -88,8 +88,12 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
         {!signed && (
           // What no rename alters, as whoever holds one of the passkeys can sign a rename.
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">Kept by</dt>
-            <dd>{keeperName(passkey)}</dd>
+            {keeperName(passkey) !== UNKNOWN && (
+              <>
+                <dt className="text-muted-foreground">Kept by</dt>
+                <dd>{keeperName(passkey)}</dd>
+              </>
+            )}
             <dt className="text-muted-foreground">Added</dt>
             <dd>{addedAt(passkey)}</dd>
             {passkey.was !== '' && (

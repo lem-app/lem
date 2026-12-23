@@ -874,8 +874,8 @@ test.describe('the passkeys', () => {
     seat,
   }) => {
     test.setTimeout(420_000);
-    const me = await seat();
-    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    const before = await seat();
+    const t = await createTerminal(before.page, await machineId(before.page, 'a'));
     await ask('make-old-lock a');
     for (const m of ['a', 'b', 'c'] as const) {
       await ask(`old-lock ${m}`);
@@ -883,6 +883,7 @@ test.describe('the passkeys', () => {
     }
     const id = await lockId('a');
     const old = JSON.parse(log('old-lock-passkey.json')) as Credential;
+    const me = await seat();
     await me.device.add([old]);
     await unlockAnew(me, t);
     await open(me.page, t);
