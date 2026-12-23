@@ -2792,6 +2792,27 @@ describe('the passkeys of a lock are called old', () => {
     await vi.waitFor(() => expect(next.ids()).toEqual([id]));
   });
 
+  it('not while a machine that answers is still under it', async () => {
+    const w = await locked('mch_1', 'mch_2');
+    const [, two] = w.machines;
+    if (two === undefined) throw new Error('no machine');
+    const { old, ids } = called();
+    const lock = w.b.page({ old });
+    lock.online(w.all);
+    const take = two.take.bind(two);
+    two.take = async () => 'refused';
+    expect(await lock.change({ off: true }, w.phone, w.all)).toBe('done');
+    await lock.look(w.all);
+    await settled();
+    expect(two.state).toBe('on');
+    expect(old).not.toHaveBeenCalled();
+    two.take = take;
+    now += 60;
+    await lock.look(w.all);
+    await vi.waitFor(() => expect(ids()).toHaveLength(1));
+    expect(two.state).toBe('off');
+  });
+
   it('in a browser that learns it from the machines, before it turns Lock on again', async () => {
     const w = await locked();
     const id = idAt(w);
