@@ -165,7 +165,6 @@ for (const scheme of ['light', 'dark'] as const)
         for (const width of [320, 390, 768, 1280]) {
           await page.setViewportSize({ width, height: width < 768 ? 700 : 800 });
           await drawn(page);
-          await page.waitForTimeout(200);
           await page.screenshot({
             path: `./results/screens/preview/lock-notice-${name}-${at}-${width}-${scheme}.png`,
             animations: 'disabled',
