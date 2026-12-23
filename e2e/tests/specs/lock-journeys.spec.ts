@@ -46,7 +46,7 @@ import {
   type Res,
 } from '../lib/lem.ts';
 import { addMachines, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
-import { Device, holdTouch, keepSilent, type Credential } from '../lib/passkeys.ts';
+import { Device, holdTouch, keepSilent, presses, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
 
@@ -264,8 +264,8 @@ const passkeyRows = (page: Page): Locator =>
   page.getByRole('list', { name: 'Passkeys', exact: true }).getByRole('listitem');
 
 /** Gives the passkey in this row another name, with one touch, and waits until a machine has it. */
-async function renamePasskey({ page, device }: Seat, row: Locator, name: string): Promise<void> {
-  const before = device.signed;
+async function renamePasskey({ page }: Seat, row: Locator, name: string): Promise<void> {
+  const asked = await presses(page);
   await row.getByRole('button', { name: /^Rename / }).click();
   const dialog = page.getByRole('dialog', { name: 'Rename passkey' });
   await dialog.getByLabel('Name', { exact: true }).fill(name);
@@ -273,7 +273,7 @@ async function renamePasskey({ page, device }: Seat, row: Locator, name: string)
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden({ timeout: 60_000 });
   await expect(passkeyRows(page).filter({ hasText: name })).toContainText('added', { timeout: 60_000 });
-  expect(device.signed - before, 'touches for a rename').toBe(1);
+  expect(await asked(), 'touches for a rename').toHaveLength(1);
 }
 
 /** What the engine says at the machine, once it says it. */
