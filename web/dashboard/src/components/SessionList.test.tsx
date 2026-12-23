@@ -244,20 +244,10 @@ describe('Sessions in the sidebar', () => {
 });
 
 describe('starting one', () => {
-  it.each([
-    ['New session', 'New session'],
-    ['New terminal', 'New terminal'],
-    ['Open something else…', 'Search'],
-  ])('the sidebar’s plus has %s, though none runs yet', async (item, dialog) => {
+  it('the sidebar’s plus opens New session, though none runs yet', async () => {
     show(SIDE, [[ALPHA, listed()]]);
-    fireEvent.click(await screen.findByRole('button', { name: 'New' }));
-    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
-      'New session',
-      'New terminal',
-      'Open something else…',
-    ]);
-    fireEvent.click(screen.getByRole('menuitem', { name: item }));
-    expect(await screen.findByRole('dialog', { name: dialog })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
+    expect(await screen.findByRole('dialog', { name: 'New session' })).toBeTruthy();
   });
 
   it('Home has New session', async () => {
