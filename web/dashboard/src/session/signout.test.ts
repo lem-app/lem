@@ -9,7 +9,8 @@ import { FakeIdb } from '@/test-idb';
 
 // The prefix of every workspace key in this browser; only the rail's state is kept.
 const WORKSPACE_KEY = 'lem.workspace';
-import { flagOf, setFlag, signOuts } from '@/lock/store';
+import { flagOf, IdbLockStore, setFlag, signOuts, type Me } from '@/lock/store';
+import { noteTrust } from '@/lock/trust';
 import {
   BACKOFF_KEY,
   CLEAR_KEY,
@@ -218,6 +219,45 @@ describe('sign-out', () => {
     // Again at the end: a touch may have ended in another tab before it heard.
     expect(signOuts()).not.toBe(during);
     expect(flagOf('u1')).toBe('on');
+  });
+
+  it('leaves nothing of Lock where the person does not trust the browser, but a Change that may not have arrived', async () => {
+    const bytes = new Uint8Array(32).fill(1);
+    const chain = { account: 'u1', lockId: bytes, first: bytes, genesis: bytes, changes: [] };
+    const me: Me = {
+      key: {} as CryptoKey,
+      browserKey: bytes,
+      pass: bytes,
+      outs: signOuts(),
+      session: 'sd_1',
+    };
+    const machine = (account: string) =>
+      ({ account, machineId: 'mch_1', machineKey: bytes, keyVersion: 1, state: 'locked', at: 0 }) as never;
+    for (const waiting of [false, true]) {
+      localStorage.clear();
+      vi.stubGlobal('indexedDB', new FakeIdb().asFactory());
+      try {
+        const store = new IdbLockStore();
+        for (const u of ['u1', 'u2']) setFlag(u, 'on');
+        await store.keepChain(chain);
+        await store.keepMachine(machine('u1'));
+        await store.keepMachine(machine('u2'));
+        await store.keepMe('u1', me);
+        if (waiting)
+          expect(await store.keepPending('u1', bytes, { lockId: bytes, changes: [] })).toBe('kept');
+        noteTrust('u1', { is: 'short', session: 'sd_1', endsAt: 2_000_000_000 });
+        await signOut(deps([]), 's1');
+        expect(await store.me('u1')).toBeNull();
+        expect(await store.chain('u1')).toEqual(waiting ? chain : null);
+        expect(await store.pending('u1')).toEqual(waiting ? bytes : null);
+        expect(await store.machines('u1')).toHaveLength(waiting ? 1 : 0);
+        expect(flagOf('u1')).toBe(waiting ? 'on' : null);
+        expect(await store.machines('u2'), 'another account’s').toHaveLength(1);
+        expect(flagOf('u2')).toBe('on');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
   });
 
   it('a session that ended by itself takes no pass away; a sign-out finished on a later load does', async () => {
