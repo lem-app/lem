@@ -19,7 +19,7 @@ import { useCreateResource } from '@/components/dialogs/create';
 import { suggestedName } from '@/components/dialogs/FoundApps';
 import { useLive } from '@/components/dialogs/use-live';
 import { Button } from '@/components/ui/button';
-import { useArming, useSeenToEnd } from '@/lib/arming';
+import { useArming, useOnScreen, useSeenToEnd } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { namesOn, nextName } from '@/lib/names';
 import { cn } from '@/lib/utils';
@@ -33,6 +33,7 @@ import {
   LinkRate,
 } from '@/runtime/local-link';
 import { WorkspaceFull, type Tab } from '@/runtime/workspace';
+import { OpenQuestion, useOpenAsk } from './OpenAsk';
 
 interface Ask {
   port: number;
@@ -61,6 +62,8 @@ export function LinkAsk({ tab }: { tab: Tab }) {
   const rate = useMemo(() => new LinkRate(), []);
   const invNow = useRef(inv);
   invNow.current = inv;
+  const askNow = useRef(ask);
+  askNow.current = ask;
 
   // page only after the user's click on the question that showed it: the new pane's first init
   // carries it, or an open pane is told to go there.
@@ -71,6 +74,45 @@ export function LinkAsk({ tab }: { tab: Tab }) {
       : workspace.beside(tab.id, tab.machineId, tab.machineAlias, item, page);
     if (open && page !== undefined) workspace.appGo(item.ref.id, page);
     p.catch(given);
+  };
+
+  const question = (port: number, page?: AppPage, app?: InventoryItem) => {
+    setAsk({
+      port,
+      ...(page === undefined ? {} : { page }),
+      ...(app === undefined ? {} : { app }),
+      name: app === undefined ? `Port ${port}` : app.label,
+      nothing: false,
+      listener: null,
+      busy: false,
+      error: null,
+    });
+  };
+
+  // The user's own press alone has the machine say what serves the port.
+  const lookUp = (port: number) => {
+    void discoverApps(api, signaling, workspace, tab.machineId, { signal: workspace.signal }).then((out) => {
+      if (!live.current || out.kind !== 'listed') return;
+      const here = out.discovery.listeners.filter((l) => l.port === port);
+      setAsk((a) => {
+        if (a === null || a.port !== port || a.busy || a.app !== undefined) return a;
+        if (here.length === 0) return out.discovery.truncated ? a : { ...a, nothing: true };
+        const l = here.find((x) => !x.foreign) ?? here[0];
+        if (l === undefined) return a;
+        const name = suggestedName(l);
+        return { ...a, addr: l.addr, name: name === '' ? a.name : name };
+      });
+    });
+  };
+  // Always asked, even for a bare port with its app open: no press brought it.
+  const opens = useOpenAsk(tab, {
+    busy: () => askNow.current !== null,
+    raise: ({ port, page }) => question(port, page, appOnPort(invNow.current.apps, tab.machineId, port)),
+    drop: () => setAsk(null),
+  });
+  const done = (cancelled = false) => {
+    opens.end(cancelled);
+    setAsk(null);
   };
 
   // A tab put to rest takes its note with it.
@@ -91,6 +133,8 @@ export function LinkAsk({ tab }: { tab: Tab }) {
         return;
       }
       if (!linkTaken({ kind, guest: tab.guest !== undefined, el: host.el, doc: document })) return;
+      // The user's own press comes before what a program asked.
+      opens.end();
       const app = appOnPort(invNow.current.apps, tab.machineId, m.port);
       const page = linkPage(m);
       if (app !== undefined && page === undefined) {
@@ -98,42 +142,8 @@ export function LinkAsk({ tab }: { tab: Tab }) {
         show(app);
         return;
       }
-      if (app !== undefined) {
-        setAsk({
-          port: m.port,
-          page,
-          app,
-          name: app.label,
-          nothing: false,
-          listener: null,
-          busy: false,
-          error: null,
-        });
-        return;
-      }
-      setAsk({
-        port: m.port,
-        ...(page === undefined ? {} : { page }),
-        name: `Port ${m.port}`,
-        nothing: false,
-        listener: null,
-        busy: false,
-        error: null,
-      });
-      void discoverApps(api, signaling, workspace, tab.machineId, { signal: workspace.signal }).then(
-        (out) => {
-          if (!live.current || out.kind !== 'listed') return;
-          const here = out.discovery.listeners.filter((l) => l.port === m.port);
-          setAsk((a) => {
-            if (a === null || a.port !== m.port || a.busy || a.app !== undefined) return a;
-            if (here.length === 0) return out.discovery.truncated ? a : { ...a, nothing: true };
-            const l = here.find((x) => !x.foreign) ?? here[0];
-            if (l === undefined) return a;
-            const name = suggestedName(l);
-            return { ...a, addr: l.addr, name: name === '' ? a.name : name };
-          });
-        },
-      );
+      question(m.port, page, app);
+      if (app === undefined) lookUp(m.port);
     };
     host.onLink = take;
     return () => {
@@ -148,13 +158,28 @@ export function LinkAsk({ tab }: { tab: Tab }) {
     const out = await create(machineId, appCreate(machineId, name, a.port, uid, a.addr));
     if (!live.current) return;
     if (out.kind === 'created') {
-      setAsk(null);
+      done();
       show(out.item, a.page);
     } else if (out.kind === 'approval') setAsk({ ...a, busy: false, listener: out.listener });
     else setAsk({ ...a, busy: false, error: out.message });
   };
 
   if (away && tab.idle === null) return <AwayNote label={tab.label} onDismiss={() => setAway(false)} />;
+  if (opens.page !== null && opens.page.app === undefined) {
+    const { href } = opens.page;
+    return (
+      <OpenQuestion
+        page={opens.page}
+        label={tab.label}
+        machine={tab.machineAlias}
+        onOpen={() => {
+          done();
+          window.open(href, '_blank', 'noopener,noreferrer');
+        }}
+        onCancel={() => done(true)}
+      />
+    );
+  }
   if (ask === null) return null;
   return (
     <LinkQuestion
@@ -166,18 +191,23 @@ export function LinkAsk({ tab }: { tab: Tab }) {
           void make(ask);
           return;
         }
-        setAsk(null);
+        done();
         show(ask.app, ask.page);
       }}
       onAnyway={() => {
         const l = ask.listener;
         if (l !== null) void make(ask, l === 'none' ? 'none' : l.uid);
       }}
-      onHere={() => {
-        setAsk(null);
-        window.open(hereHref(ask.port, ask.page), '_blank', 'noopener,noreferrer');
-      }}
-      onCancel={() => setAsk(null)}
+      // Only what the user pressed: this button waits for nothing.
+      onHere={
+        opens.page !== null
+          ? undefined
+          : () => {
+              setAsk(null);
+              window.open(hereHref(ask.port, ask.page), '_blank', 'noopener,noreferrer');
+            }
+      }
+      onCancel={() => done(true)}
     />
   );
 }
@@ -227,7 +257,7 @@ function LinkQuestion({
   machine: string;
   onOpen: () => void;
   onAnyway: () => void;
-  onHere: () => void;
+  onHere: (() => void) | undefined;
   onCancel: () => void;
 }) {
   const { port } = ask;
@@ -254,21 +284,27 @@ function LinkQuestion({
   const paged = address !== null && (asking || ask.listener !== null);
   // A long address scrolls in its box: nothing arms until its end has been in view.
   // Each step that opens it is judged on its own.
+  const screen = useOnScreen<HTMLDivElement>();
   const end = useSeenToEnd<HTMLElement>(
-    paged ? `${ask.listener === null ? 'open' : 'anyway'}\n${address}` : null,
+    paged && screen.on ? `${ask.listener === null ? 'open' : 'anyway'}\n${address}` : null,
   );
-  const { armed, guard, say } = useArming(address === null ? long : `${long}\n${address}`, !end.seen);
+  const { armed, guard, say } = useArming(
+    address === null ? long : `${long}\n${address}`,
+    !screen.on || !end.seen,
+  );
   const buttons = (
     <>
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="hidden shrink-0 sm:inline-flex"
-        onClick={onHere}
-      >
-        Open on this device
-      </Button>
+      {onHere !== undefined && (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="hidden shrink-0 sm:inline-flex"
+          onClick={onHere}
+        >
+          Open on this device
+        </Button>
+      )}
       <Button
         type="button"
         size="sm"
@@ -323,6 +359,7 @@ function LinkQuestion({
   if (paged)
     return (
       <div
+        ref={screen.ref}
         role="group"
         aria-label={`Link: ${label}`}
         className="absolute inset-x-2 top-2 z-10 flex flex-col gap-1.5 rounded-lg border border-border bg-surface py-1.5 pr-1.5 pl-3 text-[13px] shadow-sm sm:text-sm"
@@ -345,6 +382,7 @@ function LinkQuestion({
     );
   return (
     <div
+      ref={screen.ref}
       role="group"
       aria-label={`Link: ${label}`}
       className="absolute inset-x-2 top-2 z-10 flex items-center gap-2 rounded-lg border border-border bg-surface py-1.5 pr-1.5 pl-3 text-[13px] shadow-sm sm:text-sm"

@@ -394,6 +394,36 @@ export const FRAME_CONTRACT = Object.freeze({
           ],
           "when": "only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6), and on a snapshot stream nothing at all; no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection"
         },
+        "open_answer": {
+          "dir": "D→frame",
+          "fields": {
+            "id": "open_id",
+            "state": {
+              "enum": [
+                "shown",
+                "refused",
+                "closed"
+              ],
+              "type": "string"
+            }
+          },
+          "when": "a terminal's: what became of an open_ask, by its id. shown: the question is in D's own chrome; refused: it will not be; closed: it is gone, opened or not, which D does not say. The frame passes it on to the engine only for an ask it posted and D has not ended, on the stream that brought it; anything else is dropped"
+        },
+        "open_ask": {
+          "dir": "frame→D",
+          "fields": {
+            "id": "open_id",
+            "url": "open_url"
+          },
+          "when": "a terminal's: a program on the machine asks to open a web page, by the engine's open stream, never by anything it prints. Posted by the owner's typing frame in D alone, never in a view or a resource's own tab. It opens nothing and grants nothing: D holds the address to the same rules again, answers open_answer, and only the user's press on D's own question, which shows the whole address, opens it. url is the address as the frame's URL parser wrote it. D takes it only from a frame of the user's own terminal, one question a terminal at a time and a bounded number of them, and keeps it in the page's memory only"
+        },
+        "open_gone": {
+          "dir": "frame→D",
+          "fields": {
+            "id": "open_id"
+          },
+          "when": "a terminal's: the engine withdrew an open_ask the frame had posted, as the program that asked no longer waits. D takes the question down unless another ask is on it, and answers nothing"
+        },
         "ping": {
           "dir": "D→frame",
           "fields": {},
@@ -591,6 +621,56 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "a terminal's: the title its program set (OSC 0 or 2, as tmux passes it: its set-titles), for the terminal's tab, sent when it changes, at most 4 a second (the frame keeps the last). Display text from another machine: the frame drops every character the text format refuses and cuts it to 120 bytes; D takes it only from a terminal frame, at most 4 a second per frame (the newest kept), cleans it again for its chrome, and shows it on a tab (or, with panes, a pane's header) of the user's own machine only, never a shared one: last, after its own label, the machine's name and its marks, in a style of its own, giving way before either loses a character (docs/protocol/terminal-status.md, accepted 2026-12-10). Empty: no title. It grants nothing"
         },
+        "touch": {
+          "dir": "D→frame",
+          "fields": {
+            "at": {
+              "max": 86400000,
+              "min": 0,
+              "type": "integer"
+            },
+            "dx": {
+              "max": 100000,
+              "min": 0,
+              "type": "integer"
+            },
+            "dy": {
+              "max": 100000,
+              "min": 0,
+              "type": "integer"
+            },
+            "left": {
+              "type": "boolean"
+            },
+            "phase": {
+              "enum": [
+                "start",
+                "move",
+                "end",
+                "cancel"
+              ],
+              "type": "string"
+            },
+            "up": {
+              "type": "boolean"
+            },
+            "x": {
+              "max": 100000,
+              "min": 0,
+              "type": "integer"
+            },
+            "y": {
+              "max": 100000,
+              "min": 0,
+              "type": "integer"
+            }
+          },
+          "optional": [
+            "left",
+            "up"
+          ],
+          "when": "a terminal's: a finger on the pane's cover, which is over a frame without the keys: the frame scrolls what is under it as for a finger of its own. It is never a press, and gives no keys: typing stays where it is. x and y are where the finger came down, in the frame, dx and dy how far it is from there, in whole pixels, towards the right and the end, or with left and up the other way; at is the milliseconds since it came down. end is the lift, from which a flick goes on; cancel ends it with none"
+        },
         "view_size": {
           "dir": "frame→D",
           "fields": {
@@ -755,6 +835,17 @@ export const FRAME_CONTRACT = Object.freeze({
     "id16": {
       "doc": "16 random bytes in base64url (jti, cid, sid, state_id)",
       "pattern": "^[A-Za-z0-9_-]{21}[AQgw]$",
+      "type": "string"
+    },
+    "open_id": {
+      "doc": "one ask to open a page, by the engine's own number for it",
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "open_url": {
+      "doc": "an address a program wants opened, as the browser's URL parser writes it: http or https, printable ASCII, no user name or password",
+      "max_len": 8192,
+      "pattern": "^https?://[\\x21\\x22\\x24-\\x2e\\x30-\\x3e\\x41-\\x5b\\x5d-\\x7e]+(?:[/?#][\\x21-\\x7e]*)?$",
       "type": "string"
     },
     "opening": {

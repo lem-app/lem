@@ -132,6 +132,50 @@ export class Finger {
   }
 }
 
+/** A finger on the dashboard's own page, in page coordinates: down at from, by steps to to, then
+ * lifted after pauseMs. The times are the events' own, so a loaded machine changes none. Real
+ * touches on Chromium; elsewhere pointer events of the script's. */
+export async function pageDrag(
+  page: Page,
+  browserName: string,
+  from: Pt,
+  to: Pt,
+  { steps = 12, stepMs = 16, pauseMs = 250, lift = true } = {},
+): Promise<void> {
+  const total = steps * stepMs + pauseMs;
+  const events = [
+    { type: 'start' as TouchType, ...from, ago: total },
+    ...Array.from({ length: steps }, (_, i) => ({
+      type: 'move' as TouchType,
+      x: from.x + ((to.x - from.x) * (i + 1)) / steps,
+      y: from.y + ((to.y - from.y) * (i + 1)) / steps,
+      ago: total - (i + 1) * stepMs,
+    })),
+    ...(lift ? [{ type: 'end' as TouchType, ...to, ago: 0 }] : []),
+  ];
+  if (browserName === 'chromium') {
+    const cdp = await page.context().newCDPSession(page);
+    const now = Date.now();
+    for (const { type, x, y, ago } of events) {
+      const cdpType = ({ start: 'touchStart', move: 'touchMove', end: 'touchEnd' } as const)[type];
+      await cdp.send('Input.dispatchTouchEvent', { type: cdpType, touchPoints: type === 'end' ? [] : [{ x, y, id: 1 }], timestamp: (now - ago) / 1000 });
+    }
+    return;
+  }
+  await page.evaluate((events) => {
+    const [first] = events;
+    const target = first === undefined ? null : document.elementFromPoint(first.x, first.y);
+    const now = performance.now();
+    for (const { type, x, y, ago } of events) {
+      const e = new PointerEvent(({ start: 'pointerdown', move: 'pointermove', end: 'pointerup' } as const)[type], {
+        bubbles: true, cancelable: true, button: type === 'move' ? -1 : 0, pointerId: 51, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y,
+      });
+      Object.defineProperty(e, 'timeStamp', { value: now - ago });
+      target?.dispatchEvent(e);
+    }
+  }, events);
+}
+
 // Reads the terminal through the terminal hook (lib/term-hook.ts), whoever draws it.
 export async function grid(f: Frame) {
   const [g, font] = await Promise.all([shown(f), f.evaluate(() => (window as unknown as { __lemT?: { term: { options: { fontSize?: number } } | null } }).__lemT?.term?.options.fontSize ?? 0)]);
