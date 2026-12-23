@@ -784,6 +784,7 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		// Always true: a dashboard loaded before panes became the only view would refuse a stored version 2 without it.
 		Panes:        true,
 		ShortSession: shortSession(p.Session),
+		CanTrust:     canTrust(p.Session, s.now()),
 	})
 }
 

@@ -885,6 +885,7 @@ type MeResponse struct {
 	// keep version 1.
 	Panes        bool          `json:"panes,omitempty"`
 	ShortSession *ShortSession `json:"short_session,omitempty"`
+	CanTrust     bool          `json:"can_trust,omitempty"`
 }
 
 type ShortSession struct {

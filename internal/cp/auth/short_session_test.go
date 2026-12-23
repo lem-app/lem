@@ -376,3 +376,33 @@ func TestShortSessionIsReported(t *testing.T) {
 		}
 	}
 }
+
+func TestPageIsToldWhetherItCanTrust(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	told := func(what string, b *cptest.Browser, want bool) {
+		t.Helper()
+		if got := cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response").CanTrust; got != want {
+			t.Errorf("%s: can_trust %v, want %v", what, got, want)
+		}
+	}
+	yes, no, late := h.NewBrowser(), h.NewBrowser(), h.NewBrowser()
+	for _, b := range []*cptest.Browser{yes, no, late} {
+		b.Login("idp", cptest.Alice.Subject)
+		told("after a sign-in", b, true)
+	}
+	post(t, yes, "/v1/session/trust")
+	told("after Trust", yes, false)
+	yes.StepUp(cptest.Alice.Subject)
+	told("a long session after a step-up", yes, false)
+	post(t, no, "/v1/session/untrust")
+	told("after Not now", no, false)
+	no.StepUp(cptest.Alice.Subject)
+	told("a short session after a step-up", no, true)
+
+	h.Clock.Advance(config.TrustWindow - time.Second)
+	told("a second before the window ends", late, true)
+	h.Clock.Advance(time.Second)
+	told("at the end of the window", late, false)
+	h.Clock.Advance(-time.Hour)
+	told("with the sign-in in the future", late, false)
+}

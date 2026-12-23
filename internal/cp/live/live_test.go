@@ -419,6 +419,22 @@ func TestSessionExpiryRevokes(t *testing.T) {
 	}
 }
 
+// Trust gives the browser a new cookie value; its other tabs hold sockets opened with the old one.
+func TestTrustKeepsWhatIsOpen(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	sig := w.b.Signal()
+	connect(t, w, sig)
+	if r := w.b.Do(http.MethodPost, "/v1/session/trust", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("trust: %d %s", r.Status, r.Body)
+	}
+	if _, err := w.h.Core.Auth.SweepSessions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sig.Quiet(100 * time.Millisecond)
+	connect(t, w, sig)
+}
+
 // The page polls and holds its socket open throughout, and its connection is up.
 func TestShortSessionEndsItsConnections(t *testing.T) {
 	parallel(t)

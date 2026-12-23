@@ -120,6 +120,11 @@ func (s *Service) answerTrust(w http.ResponseWriter, r *http.Request, refusal, v
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// What the page may offer. TrustSession decides.
+func canTrust(sess store.Session, now time.Time) bool {
+	return sess.Short && sess.TrustUntil != nil && now.Unix() < sess.TrustUntil.Unix() && sess.LastAuthAt.Unix() <= now.Unix()
+}
+
 func shortSession(sess store.Session) *wire.ShortSession {
 	if !sess.Short {
 		return nil
