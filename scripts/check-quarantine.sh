@@ -26,6 +26,7 @@ cd "$REPO_ROOT"
 
 LIST=quarantine.json
 MAY=scripts/quarantine-may.txt
+YES="that waits for the maintainer's yes: the change takes the line out of $MAY as well, which an independent review reads first, and its pull request says where the yes was given"
 SPECS=web/tests-runtime/tests/specs
 SECTIONS=scripts/test/harness
 CAP=10
@@ -110,13 +111,26 @@ read -r -d '' SPEC_AWK <<'AWK' || true
 AWK
 spec_tests() { awk -v MAY="$MAY" "$SPEC_AWK"; }
 
+# The tests under @security of a spec, and those the may list has under a file.
+guards() { spec_tests | awk -F'\t' '$1 == "test" && $2 == 1 { gsub("\001", "<built by code>", $3); print $3 }' | sort; }
+pinned() { awk -v file="$1" '/^  › / { if (on) print substr($0, length("  › ") + 1); next } { on = $0 == file }' | sort; }
 may() { grep -qxF -- "$1" "$MAY"; }
+may_on_main() { git show "$base:$MAY" 2>/dev/null | grep -xF -- "$1" >/dev/null; }
 while IFS= read -r m; do
   case "$m" in
     '' | '#'*) ;;
     *.spec.ts)
       [ -f "$SPECS/$m" ] || { no "$MAY names $m, which is not in $SPECS: take the line out"; continue; }
-      while IFS=$'\t' read -r _ _ why; do no "$m:$why"; done < <(spec_tests <"$SPECS/$m" | grep '^error' || true) ;;
+      while IFS=$'\t' read -r _ _ why; do no "$m:$why"; done < <(spec_tests <"$SPECS/$m" | grep '^error' || true)
+      pinned "$m" <"$MAY" >"$SCRATCH/pinned"
+      guards <"$SPECS/$m" >"$SCRATCH/guards"
+      while IFS= read -r t; do
+        no "$m › $t: it guards security, and in $m no test of that title is tagged @security. Put back the tag, or the title. To take a tag away $YES"
+      done < <(comm -23 "$SCRATCH/pinned" "$SCRATCH/guards")
+      while IFS= read -r t; do
+        no "$m › $t: it is tagged @security and $MAY does not say so. Add the line \"  › $t\" under $m"
+      done < <(comm -13 "$SCRATCH/pinned" "$SCRATCH/guards") ;;
+    '  › '*) ;;
     *) [ -f "$SECTIONS/$m.sh" ] || no "$MAY names $m, which is no section in $SECTIONS: take the line out" ;;
   esac
 done <"$MAY"
@@ -178,7 +192,7 @@ while IFS= read -r e; do
   case "$(spec_tests <"$SPECS/$E_FILE" | WANT="$E_TITLE" awk -F'\t' '$1 == "test" && $3 == ENVIRON["WANT"] && !n++ {print $2}')" in
     1) no "$id: it is tagged @security: security tests keep blocking. $INSTEAD" ;;
     0) ;;
-    *) no "$id: $E_FILE has no test of that title. An entry does not follow a renamed test, and a title built by code cannot be found: rename the entry with the test, give the test a fixed title, or take the line out" ;;
+    *) no "$id: $E_FILE has no test of that title. An entry does not follow a renamed test, and a title built by code cannot be found: give the test its title back until it is out, or take the line out" ;;
   esac
 done < <(jq -c '.[]' "$LIST")
 
@@ -261,6 +275,9 @@ watch_proof() { # ID RUN
     *) PROOF=flaky ;;
   esac
 }
+# The commits a change adds, by hash and by the author's date, which a rebase
+# and an amend leave as it is.
+TZ=UTC0 git log --date=format-local:%Y-%m-%dT%H:%M:%SZ --format='%H%n%ad' "$base_ref..HEAD" >"$SCRATCH/own"
 # Sets PROOF: flaky, or `half SHA SECONDS` for a pass only on retry where that
 # stops nobody. Else it has said why not.
 proof_of() { # ID RUN-URL
@@ -274,6 +291,11 @@ proof_of() { # ID RUN-URL
     running) no "$id: run $run has not ended. Add it when it has"; return ;;
     *) no "$id: run $run is one pull request's own, and the failure may be that change's doing. Name a run of a batch, of the merge queue, of main or of the flake watch"; return ;;
   esac
+  read_gh --paginate "repos/$REPO/compare/main...$sha?per_page=100" --jq '.commits[] | .sha, .commit.author.date' >"$SCRATCH/theirs" || { unread "$id" "what run $run ran on"; return; }
+  if grep -qxFf "$SCRATCH/own" "$SCRATCH/theirs"; then
+    no "$id: run $run ran on commits of this very change that main does not have, and the failure may be their doing. Name a run without them; an entry comes in a pull request of its own (scripts/quarantine.sh add)"
+    return
+  fi
   seen="$(seen_in "$run" "$attempt")" || { unread "$id" "run $run"; return; }
   if grep -qx retried <<<"$seen"; then
     if [ "$kind" = strict ]; then PROOF=flaky; else PROOF="half $sha $(date -u -d "$at" +%s)"; fi
@@ -305,30 +327,19 @@ proven() { # ENTRY
     no "$id: it passed on retry where that is reported and stops nobody. It goes in on the second time within $DAYS days, on another commit: name both runs"
 }
 
-titles() { spec_tests | awk -F'\t' '$1 == "test" {print $3}'; }
-on_main() { git show "$base:$SPECS/$1" 2>/dev/null | titles | grep -xF -- "$2" >/dev/null; } # FILE TITLE
-# Whether E_* is a test renamed in this change with its entry: the same line
-# but for the title, the old title gone from the file, the new one not on main.
-renamed() { # ID
-  local old file="$E_FILE" engine="$E_ENGINE" title="$E_TITLE" found=1
-  ! on_main "$file" "$title" || return 1
-  while IFS= read -r old; do
-    split_id "$old"
-    [ "$E_FILE" = "$file" ] && [ "$E_ENGINE" = "$engine" ] && [ -z "$(entry "$LIST" "$old")" ] || continue
-    ! titles <"$SPECS/$file" | grep -xF -- "$E_TITLE" >/dev/null || continue
-    [ "$(entry "$LIST" "$1" | jq -Sc 'del(.id)')" != "$(entry "$SCRATCH/base.json" "$old" | jq -Sc 'del(.id)')" ] || found=0
-  done < <(jq -r '.[].id' "$SCRATCH/base.json")
-  split_id "$1"
-  return "$found"
-}
-
+# FILE TITLE: nothing where main has no such test, else 1 where it is tagged there, else 0.
+on_main() { git show "$base:$SPECS/$1" 2>/dev/null | spec_tests | WANT="$2" awk -F'\t' '$1 == "test" && $3 == ENVIRON["WANT"] { n++; if ($2 == 1) tag = 1 } END { if (n) print tag + 0 }'; }
 new=0
 for id in "${added[@]}"; do
   split_id "$id"
-  ! renamed "$id" || continue
   new=1
-  on_main "$E_FILE" "$E_TITLE" ||
-    { no "$id: main has no such test, so nobody saw it flake there. A new test is fixed before it lands; a renamed one keeps its entry as it was but for the title"; continue; }
+  may_on_main "$E_FILE" ||
+    { no "$id: main's $MAY does not name $E_FILE, and a change that adds a file to it takes no test from that file. $INSTEAD"; continue; }
+  case "$(on_main "$E_FILE" "$E_TITLE")" in
+    0) ;;
+    1) no "$id: main has it tagged @security: security tests keep blocking, and a change that takes the tag away takes no test out with it. $INSTEAD"; continue ;;
+    *) no "$id: main has no such test, so nobody saw it flake there. A new test is fixed before it lands, and a quarantined one keeps its title until it is out"; continue ;;
+  esac
   e="$(entry "$LIST" "$id")"
   since="$(field "$e" since)" until="$(field "$e" until)" want="$DAYS" again=""
   [[ ! "$since" > "$today" ]] || no "$id: since $since is still to come: it is the day the test goes in, $today"

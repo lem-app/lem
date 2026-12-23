@@ -7,37 +7,73 @@
 # security property, or is tagged { tag: '@security' } where it does: who may see
 # or do what, isolation between origins, frames, guests and owners, hostile
 # input, where keys go, what an agent may be told or do, identity, grants,
-# shares, Lock, and the gate's own guards. In doubt it is security. Adding a line
-# loosens a default and waits for the maintainer's yes.
+# shares, Lock, and the gate's own guards. In doubt it is security. Under a file
+# are its tests with the tag, so that none loses it unseen. Adding a file, and
+# taking out a test, loosens a default and waits for the maintainer's yes.
 agent-back.spec.ts
+  › <built by code>
+  › a draft is there after a reload, and gone once it was sent or taken out
+  › a page that opens in a conversation has the draft of that one alone
+  › the conversation changes under what is being written: the words stay, and are the new one's
 agent-look.spec.ts
+  › a bad Agent view value is refused: by the dashboard from storage, and by the frame from a message
 agent-needs-you.spec.ts
+  › a guest who may type is never called for what the agent asks the owner: no needs you, no mark, no notification
+  › the owner: the pane says working, needs you and done; away, the terminal and its workspace are marked, the title counts it, and one notification in fixed words leads to it
 agent-quiet.spec.ts
+  › a path is told from the words around it
 agent-working.spec.ts
 app-burst.spec.ts
 appearance.spec.ts
-early-ready.spec.ts
+  › from the dashboard, a bad value changes nothing and a font name gets into no style
 established-open.spec.ts
 files-panel.spec.ts
+  › <built by code>
+  › Copy path puts the whole path on the clipboard and types nothing
+  › Download in the panel saves the whole file under its own name
+  › Files opens at the terminal’s folder, goes down and up, opens a file in the viewer, and Esc gives the keys back
+  › Insert path types the path, relative and quoted, with no Enter; a planted name is one word or is not shown
+  › Keep open docks the panel beside the terminal: one resize, remembered, and Esc only gives the keys back
+  › a folder that cannot be listed says why; a large one says it is cut
+  › on a phone › Insert path closes the sheet
 first-load.spec.ts
+  › a content word forged from the app's realm only shows or hides the hint: no reload, no reconnect, no permit
+  › a terminal's frame has no content word: one posted from it shows nothing
 flow.spec.ts
 follow.spec.ts
 keybar.spec.ts
+  › key bar, a view › a view sends nothing but tag 6 for the bar's keys: its buttons pressed, its keydowns synthesized
+  › key bar, a view › a view shows no key bar: the grid tapped, the keyboard's room taken
+  › key bar, a view › back from a view: the bar shows above the keyboard again, over a grid that fills the box above it (no letterbox, no scale)
+  › key bar, find › find on the bar opens the terminal's find bar; while its field has the focus the bar's keys send nothing to the shell
+  › key bar, touch › a held arrow repeats until let go; a sideways drag on the bar scrolls it and types nothing; hide keyboard takes the focus away
+  › key bar, touch › ctrl and alt: armed for the next character typed, locked by a double tap, on the bar's keys too; a word or a paste goes as it is
+  › key bar, touch › panes on a phone: typing, the header stays; a terminal chosen while the keyboard is up has the bar
+  › key bar, touch › with the paste field over the grid: it ends above the bar; a bar key reaches the shell and the keyboard stays; an armed ctrl applies to a character or a key typed at the field
 keyboard-agent.spec.ts
 keyboard-readout.spec.ts
 keyboard-resize.spec.ts
-keyboard-tab.spec.ts
+  › the keyboard, on a phone › a key typed while the keyboard still moves reaches the machine once, before the new size
+  › the keyboard, on a tablet › a pane that loses the keys to the one beside it gives up its key bar at once
 layout.spec.ts
 liveness.spec.ts
 mobile.spec.ts
+  › touch selection › Copy after the program drew other text into the selected cells copies nothing, and says so
+  › touch selection › a long press selects the word, moving on extends it, and Copy copies it; nothing types, nothing copies before the tap
+  › touch selection › a tap while a selection shows clears it and types nothing; a long press over a program tracking the mouse still selects
 notices-narrow.spec.ts
 pane-caps.spec.ts
+  › a share revoked while its pane is away: the pane is suspended, and showing it resumes nothing
+  › a shared app that never stops sending messages is still suspended after half an hour away, and no other pane in its place
+  › sign-out with panes suspended, waiting and resuming asks for no permit afterwards
 pane-pacing.spec.ts
 rename.spec.ts
+  › a terminal renamed from its pane: the pane, the workspace list and the frame say the new name; nothing reconnects
 renderer.spec.ts
 rows-many.spec.ts
 rows-renderer.spec.ts
 rows-setting.spec.ts
+  › outside staging, what the browser has stored counts for nothing: xterm.js draws
 screens-account.spec.ts
 screens-agent-box.spec.ts
 screens-agent-view.spec.ts
@@ -57,8 +93,11 @@ screens-workspace-nav.spec.ts
 sessions-open.spec.ts
 sidebar-rail.spec.ts
 stream-end.spec.ts
-two-tabs.spec.ts
+  › a guest's view that ends: the end is said under the owner's last words
 typing.spec.ts
+  › a keypress xterm does not take is left to the browser, and nothing is sent for it
+  › a paste by the keyboard between capitals, and a copy of the selection: each once and in order
+  › a view takes no capital, and its keypress is left to the browser
 workspace-panes.spec.ts
 19-rt-box
 27-lem-runners

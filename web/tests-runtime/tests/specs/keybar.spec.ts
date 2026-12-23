@@ -213,7 +213,7 @@ test.describe('key bar, touch', () => {
     await expect(toolbar(f)).toBeHidden();
   });
 
-  test('panes on a phone: typing, the header stays; a terminal chosen while the keyboard is up has the bar', async ({ page, browserName }) => {
+  test('panes on a phone: typing, the header stays; a terminal chosen while the keyboard is up has the bar', { tag: '@security' }, async ({ page, browserName }) => {
     // CDP's capture: Playwright's screenshot took the frame's focus.
     const screens = process.env.RT_SCREENS === '1' && browserName === 'chromium';
     const shot = async (name: string) => {
@@ -424,7 +424,7 @@ test.describe('key bar, touch', () => {
 
   // The paste field is focused here where a long press on a blank cell would
   // have the platform focus it.
-  test('with the paste field over the grid: it ends above the bar; a bar key reaches the shell and the keyboard stays; an armed ctrl applies to a character or a key typed at the field', async ({ page }) => {
+  test('with the paste field over the grid: it ends above the bar; a bar key reaches the shell and the keyboard stays; an armed ctrl applies to a character or a key typed at the field', { tag: '@security' }, async ({ page }) => {
     const f = await shell(page);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
@@ -477,7 +477,7 @@ test.describe('key bar, touch', () => {
     expect(await focusIs(f)).toBe('xterm');
   });
 
-  test('a held arrow repeats until let go; a sideways drag on the bar scrolls it and types nothing; hide keyboard takes the focus away', async ({ page, browserName }) => {
+  test('a held arrow repeats until let go; a sideways drag on the bar scrolls it and types nothing; hide keyboard takes the focus away', { tag: '@security' }, async ({ page, browserName }) => {
     const f = await shell(page);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();

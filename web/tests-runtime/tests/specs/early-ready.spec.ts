@@ -53,7 +53,7 @@ test('xterm.js held back and nothing else done: the keys go to the terminal once
 // still loads: the focus the terminal was given at open is theirs no longer, and the terminal must
 // not take the keys back once it is built.
 for (const HOLD of [1500, 4000]) {
-  test(`xterm.js held back ${HOLD} ms, the person moves to another pane: the keys stay where they went`, { tag: '@security' }, async ({ page }) => {
+  test(`xterm.js held back ${HOLD} ms, the person moves to another pane: the keys stay where they went`, async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await signIn(page);
     await open(page, RES.a1);

@@ -26,6 +26,7 @@ qrun() { # ID ATTEMPT PATH EVENT BRANCH SHA LOG...: one attempt and what its Chr
     '{$id, run_attempt: $n, path: $p, event: $e, head_branch: $b, head_sha: $s, status: "completed", created_at: "2026-12-23T10:00:00Z", head_repository: {full_name: "lem-app/lem"}}')"
   qgh "actions/runs/$1/attempts/$2" "$r"
   qgh "actions/runs/$1/attempts/$2/jobs" "$(jq -nc --argjson id "$1$2" '{jobs: [{$id, name: "runtime (chromium 2/8)", conclusion: "failure"}, {id: 1, name: "burn-in (chromium 1/2)", conclusion: "failure"}]}')"
+  [ -e "$Q/gh/compare/main...$6.json" ] || qgh "compare/main...$6" '{"commits": []}'
   mkdir -p "$Q/gh/actions/jobs/$1$2"
   printf '2026-12-23T10:00:00.1234567Z %s\n' "${@:7}" >"$Q/gh/actions/jobs/$1$2/logs.json"
   printf '%s\n' "$r" >>"$Q/gh/runs-$6"
@@ -42,7 +43,7 @@ qworld() {
   mkdir -p "$Q/work/web/tests-runtime/tests/specs"
   cp -r scripts "$Q/work/scripts"
   echo '[]' >"$Q/work/quarantine.json"
-  printf 'pane-pacing.spec.ts\n19-rt-box\n' >"$Q/work/scripts/quarantine-may.txt"
+  printf '%s\n' pane-pacing.spec.ts '  › a share is gone' '  › the cover › takes the pointer' 19-rt-box >"$Q/work/scripts/quarantine-may.txt"
   cat >"$Q/work/web/tests-runtime/tests/specs/pane-pacing.spec.ts" <<TS
 import { test } from '../lib/fixtures.ts';
 
@@ -119,7 +120,7 @@ q_ok "a test that passed only on retry in a batch goes in"
 # Security.
 qlist "$(qe "runtime › chromium › own-tab-shell-lock.spec.ts › $QT")"
 qrun 11 1 gate.yml pull_request "land/rollup-$SHA_A" "$SHA_A" "${Q_RETRIED/pane-pacing/own-tab-shell-lock}"
-q_no "a test of a file that is not on the may list" "own-tab-shell-lock.spec.ts is not on scripts/quarantine-may.txt: security tests keep blocking" 's/^may() .*/may() { :; }/'
+q_no "a test of a file that is not on the may list" "own-tab-shell-lock.spec.ts is not on scripts/quarantine-may.txt: security tests keep blocking" 's/^\(may\|may_on_main\)() .*/\1() { :; }/'
 qworld
 qrun 11 1 gate.yml pull_request "land/rollup-$SHA_A" "$SHA_A" "${Q_RETRIED/$QT/a share is gone}"
 qlist "$(qe "runtime › chromium › pane-pacing.spec.ts › a share is gone")"
@@ -128,12 +129,30 @@ qrun 11 1 gate.yml pull_request "land/rollup-$SHA_A" "$SHA_A" "${Q_RETRIED/$QT/t
 qlist "$(qe "runtime › chromium › pane-pacing.spec.ts › the cover › takes the pointer")"
 q_no "a test in a describe tagged @security" "it is tagged @security: security tests keep blocking" "s/^    1) no .*@security.*/    1) ;;/"
 qlist
-Q_SPEC="$Q/work/web/tests-runtime/tests/specs/pane-pacing.spec.ts"
+Q_SPEC="$Q/work/web/tests-runtime/tests/specs/pane-pacing.spec.ts" Q_MAY="$Q/work/scripts/quarantine-may.txt"
 sed -i "s/goto('\/')/goto('https:\/\/evil.test\/')/" "$Q_SPEC"
 q_no "a file on the may list with evil.test in a test without the tag" "it names evil.test or something hostile" '/\[Hh\]ostile/d'
 qg checkout -- web && sed -i "s/, { tag: '@security' }, async/, { tag: ['@security'] }, async/; s/evil/good/" "$Q_SPEC"
+sed -i '/a share is gone/d' "$Q_MAY"
 q_no "the tag written so that it is not read" "@security counts only as" '/\$0 ~ \/@security\/ && !tag/d'
+qg checkout -- web scripts
+
+# One change that takes the guard away and uses it.
+qrun 11 1 gate.yml pull_request "land/rollup-$SHA_A" "$SHA_A" "${Q_RETRIED/$QT/a share is gone}"
+sed -i "/a share is gone/s/{ tag: '@security' }, //; s/evil/good/" "$Q_SPEC"
+q_no "a tag taken away and nothing said" "To take a tag away that waits for the maintainer's yes" 's/^ *no "$m › $t: it guards security.*/        :/'
+sed -i '/a share is gone/d' "$Q_MAY"
+qlist "$(qe "runtime › chromium › pane-pacing.spec.ts › a share is gone")"
+q_no "a test whose tag goes in the same change" "main has it tagged @security: security tests keep blocking" 's/^    1) no "$id: main has it tagged.*/    1) ;;/'
+qg checkout -- web scripts && qlist
+sed -i "s/a share is gone/a share was taken/" "$Q_SPEC"
+check "quarantine refuses: a tagged test renamed and nothing said" eval '! qc && grep -qF "› a share is gone: it guards security" "$Q/out" && grep -qF "Add the line \"  › a share was taken\" under pane-pacing.spec.ts" "$Q/out"'
 qg checkout -- web
+echo own-tab-shell-lock.spec.ts >>"$Q_MAY"
+qrun 11 1 gate.yml pull_request "land/rollup-$SHA_A" "$SHA_A" "${Q_RETRIED/pane-pacing/own-tab-shell-lock}"
+qlist "$(qe "runtime › chromium › own-tab-shell-lock.spec.ts › $QT")"
+q_no "a file put on the may list in the same change" "main's scripts/quarantine-may.txt does not name own-tab-shell-lock.spec.ts" 's/^may_on_main() .*/may_on_main() { :; }/'
+qg checkout -- scripts
 qlist "$(qe "harness › 17-gate-yml › gate.yml guard: x")"
 check "quarantine refuses: a harness section of the gate's own guards" eval '! qc && grep -qF "17-gate-yml is not on" "$Q/out"'
 qlist "$(qe "harness › 19-rt-box › rt-box guard: x")"
@@ -153,10 +172,17 @@ for f in id since until issue cause evidence; do
   qlist "$(qe "$QID" | jq -c "del(.$f)")"
   check "quarantine refuses: an entry without its $f" eval '! qc && grep -qF "no $f" "$Q/out"'
 done
-for c in '.issue = "someone"' '.evidence = []' '.evidence = ["https://example.org/actions/runs/11/attempts/1"]' '.cause = "flaky"' '.owner = "someone"' '.since = "2026-02-31"'; do
+while IFS='|' read -r c Q_WORDS; do
   qlist "$(qe "$QID" | jq -c "$c")"
-  check "quarantine refuses: an entry with $c" not qc
-done
+  check "quarantine refuses: an entry with $c" eval '! qc && grep -qF -- "$Q_WORDS" "$Q/out"'
+done <<'CASES'
+.issue = "someone"|no issue: the number of the open issue
+.evidence = []|no evidence: a list of the runs
+.evidence = ["https://example.org/actions/runs/11/attempts/1"]|no evidence: a list of the runs
+.cause = "flaky"|no cause: test, product or unknown
+.owner = "someone"|a field no entry has: owner
+.since = "2026-02-31"|not two dates
+CASES
 qlist "$(qe "$QID")" "$(qe "$QID")"
 check "quarantine refuses: the same test twice" eval '! qc && grep -qF "more than once" "$Q/out"'
 qlist "$(qe "$QID" 2026-12-23 2027-01-06 899)"
@@ -181,6 +207,18 @@ check "quarantine refuses: GitHub does not answer" eval '! qc && grep -qF "could
 rm "$Q/down"
 qrun 11 1 gate.yml pull_request some-branch "$SHA_A" "$Q_RETRIED"
 q_no "a run of one pull request" "is one pull request's own" 's/ and .head_branch == "land\/rollup-" + .head_sha then/ then/'
+rm "$Q/gh/runs-$SHA_A"; qrun 11 1 gate.yml pull_request "land/rollup-$SHA_A" "$SHA_A" "$Q_RETRIED"
+qg commit -qam "the change that broke it"
+q_own() { TZ=UTC0 /usr/bin/git -C "$Q/work" log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format="$1"; }
+q_batch() { qgh "compare/main...$SHA_A" "{\"commits\": [{\"sha\": \"$SHA_B\", \"commit\": {\"author\": {\"date\": \"2026-12-01T00:00:00Z\"}}}, {\"sha\": \"$1\", \"commit\": {\"author\": {\"date\": \"$2\"}}}]}"; }
+q_batch "$(q_own %H)" 2026-12-02T00:00:00Z
+q_no "a batch of the change's own commits" "ran on commits of this very change" 's/^  if grep -qxFf "$SCRATCH\/own".*/  if false; then/'
+q_batch cccccccccccccccccccccccccccccccccccccccc "$(q_own %ad)"
+check "quarantine refuses: the same, rebased since" eval '! qc && grep -qF "ran on commits of this very change" "$Q/out"'
+q_batch cccccccccccccccccccccccccccccccccccccccc 2026-12-02T00:00:00Z
+q_ok "a batch of other changes"
+rm "$Q/gh/compare/main...$SHA_A.json"
+check "quarantine refuses: what the batch ran on cannot be read" eval '! qc && grep -qF "what run 11 ran on could not be read" "$Q/out"'
 rm "$Q/gh/runs-$SHA_A"; qrun 11 1 gate.yml pull_request "land/rollup-$SHA_A" "$SHA_A" "$Q_FAILED" "${Q_FAILED/ (1.3s)/ (retry #1) (1.3s)}"
 q_no "a test that failed every time" "broken, not flaky" '/it failed every time on/d; s/ PROOF=""$/ PROOF=flaky/'
 qrun 11 2 gate.yml pull_request "land/rollup-$SHA_A" "$SHA_A" "$Q_PASSED"
@@ -213,17 +251,18 @@ qlist "$(qe "$QID")"
 check "quarantine refuses: a test renamed, its entry not" eval '! qc && grep -qF "An entry does not follow a renamed test" "$Q/out"'
 qrun 11 1 gate.yml pull_request "land/rollup-$SHA_A" "$SHA_A" "${Q_RETRIED/$QT/another title}"
 qlist "$(qe "${QID/$QT/another title}")"
-q_no "a test main does not have" "main has no such test" 's/^  on_main "$E_FILE" "$E_TITLE" ||/  true ||/'
+q_no "a test main does not have" "main has no such test" 's/^    \*) no "$id: main has no such test.*/    *) ;;/'
 qworld
+sed "3s/.*/test('second', async () => {/" "$Q_SPEC" | sed -n 3,5p >>"$Q_SPEC"
 qlist "$(qe "$QID")" && qg commit -qam in && qg branch -f main && echo 2026-12-28 >"$Q/today"
 sed -i "s/$QT/another title/" "$Q_SPEC"
 qlist "$(qe "${QID/$QT/another title}")"
-q_ok "a test renamed with its entry keeps it"
-qlist "$(qe "${QID/$QT/another title}" 2026-12-28 2027-01-11)"
-check "quarantine refuses: a rename that starts the days again" not qc
+check "quarantine refuses: a quarantined test renamed, its entry with it" eval '! qc && grep -qF "a quarantined one keeps its title until it is out" "$Q/out"'
 qg checkout -- web
 qlist "$(qe "runtime › chromium › pane-pacing.spec.ts › the cover › takes the pointer")"
-check "quarantine refuses: an entry turned to another test of the file" not qc
+check "quarantine refuses: an entry turned to a test tagged @security" eval '! qc && grep -qF "it is tagged @security" "$Q/out"'
+qlist "$(qe "${QID/$QT/second}")"
+q_no "an entry turned to another test of the file, with the first one's proof" "it did not fail in run 11, attempt 1" 's/^  proven "$e"$/  :/'
 qlist "$(qe "$QID" 2026-12-28 2027-01-11)"
 q_no "an entry on the list given more days" "There is no extension: fix the test" 's/^  \[ "$(jq -Sc .del(.cause, .fix).* <<<"$e")" = .*/  true ||/'
 qlist "$(qe "$QID" 2026-12-23 2027-01-06 900 product)"
@@ -280,7 +319,7 @@ check "quarantine.sh add: what the check refuses opens no issue and no pull requ
 
 # What is in the tree: the list goes past no file it should not, and the gate runs the check.
 check "quarantine-may.txt: Lock, own tabs, guests, shares and the gate's own sections are not on it" \
-  eval '! grep -E "^(own-tab|agent-(guest|ask|decide|copy|attach)|workspace-tiling|status-panes|restart|connection|find|signout|screens-(sharing|open-ask|file-viewer)|1[0-8]-|2[0-689]-|[3-9][0-9]-|[^#]*lock)" scripts/quarantine-may.txt'
+  eval '[ -s scripts/quarantine-may.txt ] && ! grep -v "^  › " scripts/quarantine-may.txt | grep -E "^(own-tab|two-tabs|early-ready|keyboard-tab|agent-(guest|ask|decide|copy|attach)|workspace-tiling|status-panes|restart|connection|find|signout|screens-(sharing|open-ask|file-viewer)|1[0-8]-|2[0-689]-|[3-9][0-9]-|[^#]*lock)" >&2'
 q_wired() { # gate.yml: the check on every event, with what it reads GitHub by and no more
   local job
   job="$(sed -n '/^  license-headers:$/,/^  [a-z]/p' "$1")"
@@ -293,6 +332,9 @@ check "gate.yml guard: the check without the issue is caught" not q_wired "$Q/ga
 sed 's/^      issues: read/      issues: write/' .github/workflows/gate.yml >"$Q/gate.yml"
 check "gate.yml guard: a token that can write is caught" not q_wired "$Q/gate.yml"
 check "gate.sh: runs it on every change" grep -qE '^  scripts/check-quarantine\.sh >>' scripts/gate.sh
+echo scripts/quarantine-may.txt >"$Q/files"
+check "gate.sh --dry-run: the may list and its tagged tests are read by an independent review first" \
+  eval 'bash scripts/gate.sh --dry-run --files "$Q/files" | grep -xF "==> an independent review reads this change before it merges: scripts/quarantine-may.txt" >/dev/null'
 echo quarantine.json >"$Q/files"
 for t in push fast queue; do
   check "ci-paths: the list alone waits for no suite ($t)" eval "[ \"\$(CI_TIER=$t bash scripts/ci-paths.sh --files '$Q/files' | grep '=true\$')\" = plan_ok=true ]"

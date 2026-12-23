@@ -144,7 +144,7 @@ test('a folder that cannot be listed says why; a large one says it is cut', { ta
   await expect(f.locator('.lem-files-note')).toHaveText('Showing the first 2,000: use the terminal for the rest');
 });
 
-test('Download in the panel saves the whole file under its own name', async ({ page, browserName }) => {
+test('Download in the panel saves the whole file under its own name', { tag: '@security' }, async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'one browser is enough for the save');
   const f = await shell(page);
   const t0 = Date.now();
@@ -174,7 +174,7 @@ test('hidden files are shown once turned on, and that is remembered', async ({ p
   await expect(row(g, '.env')).toBeVisible();
 });
 
-test('Keep open docks the panel beside the terminal: one resize, remembered, and Esc only gives the keys back', async ({ page }) => {
+test('Keep open docks the panel beside the terminal: one resize, remembered, and Esc only gives the keys back', { tag: '@security' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 800 });
   const f = await shell(page);
   const sizes = async (t: number) => (await since('resize', t)).map((l) => Number(l.cols));
