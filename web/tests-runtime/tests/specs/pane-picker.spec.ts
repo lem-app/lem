@@ -101,14 +101,14 @@ test('the row opens it here on the connection it had; the workspace it was in ke
   await expect.poll(shellCols).toBeGreaterThan(narrow * 1.5);
   const wide = await shellCols();
   await showWorkspace(page, 0);
-  await expect(card(page)).toHaveText('In shellUse here');
+  await expect(card(page)).toHaveText('In another workspaceUse here');
   await expect(workspace(page).getByTestId(`slot-${RES.termA.id}`)).toBeHidden();
   // wait-ok: longer than a pane takes to size its terminal, to see that it does not
   await page.waitForTimeout(1000);
   expect(await shellCols(), 'the pane away gave the terminal a size').toBe(wide);
   expect(await frames(page)).toBe(2);
 
-  await card(page).getByRole('button', { name: 'Go to shell' }).click();
+  await card(page).getByRole('button', { name: 'Go to another workspace' }).click();
   await expect(entry(page, 1).locator('[aria-current]')).toHaveCount(1);
   await expect(workspace(page).getByTestId(`slot-${RES.termA.id}`)).toBeVisible();
 
@@ -121,7 +121,7 @@ test('the row opens it here on the connection it had; the workspace it was in ke
   expect(cellsOf(back, 0)).toEqual(cellsOf(before, 0));
   expect(cellsOf(back, 1)).toEqual([{ ...cellsOf(after, 1)[0], away: 1 }]);
   await showWorkspace(page, 1);
-  await expect(card(page)).toHaveText('In shell +1Use here');
+  await expect(card(page)).toHaveText('In another workspaceUse here');
   expect(since(await hostLog('syn'), t0).filter((l) => l.resource === RES.termA.id)).toEqual([]);
 });
 
@@ -164,17 +164,17 @@ test('two browsers have it live in the same workspace, and each follows the othe
   await signIn(other, 'u1', '/workspaces');
   await expect(entry(other, 1)).toBeVisible();
   await showWorkspace(other, 0);
-  await expect(card(other)).toHaveText('In shellUse here');
+  await expect(card(other)).toHaveText('In another workspaceUse here');
   await showWorkspace(one, 0);
-  await expect(card(one)).toHaveText('In shellUse here');
+  await expect(card(one)).toHaveText('In another workspaceUse here');
 
   await card(other).getByRole('button', { name: 'Use here' }).click();
   await expect.poll(() => places(other, RES.termA)).toEqual([0, 1]);
   await untilShown(one, async () => (await card(one).count()) === 0);
   await showWorkspace(one, 1);
-  await expect(card(one)).toHaveText('In shell +1Use here');
+  await expect(card(one)).toHaveText('In another workspaceUse here');
   await showWorkspace(other, 1);
-  await expect(card(other)).toHaveText('In shell +1Use here');
+  await expect(card(other)).toHaveText('In another workspaceUse here');
   await one.context().close();
   await other.context().close();
 });
@@ -197,8 +197,10 @@ test('on a phone the row and its icon are a finger each, on one line', async ({ 
   await page.getByRole('menuitem', { name: 'Workspaces' }).click();
   await page.getByRole('menuitem', { name: /^shell \+1/ }).click();
   await phoneShow(page, RES.termA);
-  await expect(card(page)).toHaveText('In shellUse here');
-  await card(page).getByRole('button', { name: 'Use here' }).click();
+  await expect(card(page)).toHaveText('In another workspaceUse here');
+  const back = card(page).getByRole('button', { name: 'Use here' });
+  expect((await back.boundingBox())?.height).toBe(44);
+  await back.click();
   await expect(card(page)).toHaveCount(0);
   await expect.poll(() => places(page, RES.termA)).toEqual([0, 1]);
 });

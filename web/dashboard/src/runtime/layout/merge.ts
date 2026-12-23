@@ -31,11 +31,23 @@ function emptied(n: TreeNode, gone: (id: string) => boolean): TreeNode {
   return { ...n, children: n.children.map((c) => emptied(c, gone)) };
 }
 
+// What a side brought to the front since `base`: all before the tail that is still in base's order.
+function broughtSince(base: readonly string[], side: readonly string[]): string[] {
+  let tail = side.length;
+  let before = base.length;
+  while (tail > 0 && before > 0) {
+    const at = base.lastIndexOf(side[tail - 1] ?? '', before - 1);
+    if (at < 0) break;
+    before = at;
+    tail--;
+  }
+  return side.slice(0, tail);
+}
+
 function mergeHomes(base: string[], local: string[], remote: string[]): string[] {
-  if (local.join() === base.join()) return remote;
-  const left = (id: string) => base.includes(id) && !remote.includes(id);
-  const joined = remote.filter((id) => !base.includes(id) && !local.includes(id));
-  return [...local.filter((id) => !left(id)), ...joined];
+  const order = [...broughtSince(base, local), ...broughtSince(base, remote), ...base];
+  const left = (id: string) => base.includes(id) && !(local.includes(id) && remote.includes(id));
+  return [...new Set(order)].filter((id) => !left(id));
 }
 
 export function mergeLayouts(base: Layout, local: Layout, remote: Layout): Normalised {

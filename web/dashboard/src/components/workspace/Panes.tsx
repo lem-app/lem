@@ -400,18 +400,20 @@ function ReloadPane({ tab, conn, left }: { tab: Tab; conn: NonNullable<Tab['conn
 export const USE_HERE = 'Use here';
 
 function InWorkspace({ paneId, liveIn }: { paneId: string; liveIn: Item }) {
-  const to = useGoTo(paneId, liveIn);
+  const go = useGoTo(paneId);
+  // The label of one with no name is its first pane's, which can be this very pane.
+  const name = liveIn.name || 'another workspace';
   return (
     <span className="flex items-baseline gap-1">
       In{' '}
       <button
         type="button"
         className="relative min-w-0 rounded underline decoration-input underline-offset-4 before:absolute before:-inset-x-3 before:-inset-y-2.5 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={to.label}
-        title={to.label}
-        onClick={to.run}
+        aria-label={`Go to ${name}`}
+        title={`Go to ${name}`}
+        onClick={go}
       >
-        <span className="block truncate">{to.name}</span>
+        <span className="block truncate">{name}</span>
       </button>
     </span>
   );
@@ -437,7 +439,7 @@ function Elsewhere({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperti
         <p className="max-w-full font-medium" role="status">
           {liveIn === undefined ? ELSEWHERE_TEXT : <InWorkspace paneId={tab.id} liveIn={liveIn} />}
         </p>
-        <Button size="sm" variant="outline" onClick={() => bringBack(workspace, tab)}>
+        <Button size="sm" className="max-md:h-11" variant="outline" onClick={() => bringBack(workspace, tab)}>
           <ArrowSquareInIcon aria-hidden="true" />
           {USE_HERE}
         </Button>

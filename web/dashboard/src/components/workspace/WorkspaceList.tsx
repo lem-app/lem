@@ -52,16 +52,10 @@ export function workspaceLabel(w: Item, tabs: readonly Tab[]): string {
 }
 
 /** The way to where a pane is live. */
-export function useGoTo(paneId: string, liveIn: Item): { name: string; label: string; run: () => void } {
+export function useGoTo(paneId: string): () => void {
   const { workspace } = useLem();
-  const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
-  const name = workspaceLabel(liveIn, tabs);
-  return {
-    name,
-    label: `Go to ${name}`,
-    run: () => {
-      if (menusSettled()) workspace.show(paneId);
-    },
+  return () => {
+    if (menusSettled()) workspace.show(paneId);
   };
 }
 

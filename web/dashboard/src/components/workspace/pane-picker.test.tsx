@@ -7,7 +7,7 @@ import { WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';
 import { Workspaces } from '@/runtime/workspace';
 import { list, renderSignedIn } from '@/test-utils';
-import { ALPHA, BUILD, CFG, SHELL, el, fake, open } from '@/test-workspace';
+import { ALPHA, BUILD, CFG, SHELL, WEB, el, fake, open } from '@/test-workspace';
 
 vi.mock('@/runtime/connection', async () => {
   const { FakeConn } = await import('@/test-fake-conn');
@@ -24,7 +24,7 @@ async function setup() {
   renderSignedIn(<WorkspaceView visible />, {
     api: {
       machines: async () => ({ machines: [ALPHA] }),
-      resources: async (id: string) => list(id, [SHELL, BUILD]),
+      resources: async (id: string) => list(id, [SHELL, BUILD, WEB]),
     },
     lem: { workspace: ws },
   });
@@ -57,11 +57,13 @@ afterEach(cleanup);
 describe('the list in an empty pane', () => {
   it('leaves out what has a pane here, live or away, and says so when nothing is left', async () => {
     const { ws, one } = await setup();
-    expect(rows()).toEqual(['shellalpha', 'buildalpha', 'New terminal']);
+    expect(rows()).toEqual(['shellalpha', 'buildalpha', 'webalpha', 'New terminal']);
     fireEvent.click(row(/^shell/));
     act(() => void ws.splitPane(ws.snapshot.tiles?.selected ?? '', 'right'));
-    expect(rows()).toEqual(['buildalpha', 'New terminal']);
+    expect(rows()).toEqual(['buildalpha', 'webalpha', 'New terminal']);
     fireEvent.click(row(/^build/));
+    await open(ws, WEB);
+    act(() => void ws.movePane(ws.snapshot.tiles?.selected ?? '', { workspace: one }));
     act(() => void ws.switchTo(one));
     act(() => void ws.splitPane(ws.snapshot.tiles?.selected ?? '', 'right'));
     expect(rows()).toEqual(['Nothing else to open.', 'New terminal']);
@@ -90,7 +92,36 @@ describe('the list in an empty pane', () => {
   });
 });
 
+it('an app open twice elsewhere: the icon and the row are about the same pane', async () => {
+  const { ws } = await setup();
+  const first = await open(ws, WEB);
+  act(() => void ws.renameWorkspace(ws.currentWorkspace, 'first'));
+  await act(async () => void (await ws.beside(first.id, ALPHA.machine_id, ALPHA.alias, WEB)));
+  const second = ws.snapshot.tabs.find((t) => t.ref.id === WEB.ref.id && t.id !== first.id);
+  if (second === undefined) throw new Error('not open twice');
+  act(() => void ws.movePane(second.id, { newWorkspace: true }));
+  act(() => void ws.renameWorkspace(ws.currentWorkspace, 'second'));
+  act(() => void ws.newWorkspace());
+  const li = row(/^web/).closest('li') as HTMLElement;
+  expect(within(li).getByRole('button', { name: /^Go to/ }).title).toBe('Go to first');
+  fireEvent.click(row(/^web/));
+  expect(homes(ws, first.id)?.[0]).toBe(ws.currentWorkspace);
+  expect(homes(ws, second.id)).toBeUndefined();
+});
+
 describe('the pane where it is away', () => {
+  it('says "another workspace" where that one has no name: its label is its first pane’s, this one', async () => {
+    const { ws, shell, one, two } = await setup();
+    fireEvent.click(row(/^shell/));
+    act(() => void ws.renameWorkspace(two, ''));
+    act(() => void ws.switchTo(one));
+    const card = screen.getByTestId('pane-elsewhere');
+    expect(card.textContent).toBe('In another workspaceUse here');
+    fireEvent.click(within(card).getByRole('button', { name: 'Go to another workspace' }));
+    expect(ws.currentWorkspace).toBe(two);
+    expect(ws.snapshot.tiles?.selected).toBe(shell.id);
+  });
+
   it('says where it is, goes there by the name, and is no pane on screen', async () => {
     const { ws, shell, build, one, two } = await setup();
     fireEvent.click(row(/^shell/));

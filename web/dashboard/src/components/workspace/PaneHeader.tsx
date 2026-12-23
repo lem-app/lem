@@ -84,7 +84,7 @@ import {
 } from './TabSignals';
 import { captureMarks, startsGesture } from './tiling/drag';
 import { useUnseenPress } from './tiling/unseen-press';
-import { useGoTo } from './WorkspaceList';
+import { useGoTo, workspaceLabel } from './WorkspaceList';
 
 export type PaneTone = 'active' | 'dim' | 'plain' | 'selected';
 
@@ -791,15 +791,18 @@ const ROW = 'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-
 const ROW_BUTTON = 'hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 function GoThere({ pane }: { pane: OpenPane }) {
-  const to = useGoTo(pane.id, pane.liveIn);
+  const { workspace } = useLem();
+  const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
+  const label = `Go to ${workspaceLabel(pane.liveIn, tabs)}`;
+  const go = useGoTo(pane.id);
   return (
     <Button
       size="icon-sm"
       variant="ghost"
       className="max-md:size-11"
-      aria-label={to.label}
-      title={to.label}
-      onClick={to.run}
+      aria-label={label}
+      title={label}
+      onClick={go}
     >
       <SquaresFourIcon aria-hidden="true" />
     </Button>

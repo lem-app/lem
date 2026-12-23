@@ -122,7 +122,18 @@ describe('mergeLayouts', () => {
     const here = ok(bringPane(base, pid(2), wid(1)));
     const there = ok(bringPane(base, pid(2), wid(2)));
     const m = mergeLayouts(base, here, there).layout;
-    expect(m.panes.find((p) => p.id === pid(2))?.homes).toEqual([wid(1), wid(0), wid(2)]);
+    expect(m.panes.find((p) => p.id === pid(2))?.homes).toEqual([wid(1), wid(2), wid(0)]);
+    expect(passes(m)).toBe(true);
+  });
+
+  it('a pane closed where it is away here, and brought to another workspace there, is live there', () => {
+    const base = ok(
+      bringPane(normal(row(L(1), L(2)), row(L(3), L(null)), row(L(4), L(null))), pid(2), wid(1)),
+    );
+    const here = ok(closePaneIn(base, pid(2), wid(0)));
+    const there = ok(bringPane(base, pid(2), wid(2)));
+    const m = mergeLayouts(base, here, there).layout;
+    expect(m.panes.find((p) => p.id === pid(2))?.homes).toEqual([wid(2), wid(1)]);
     expect(passes(m)).toBe(true);
   });
 

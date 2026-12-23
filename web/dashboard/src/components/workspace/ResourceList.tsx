@@ -80,7 +80,8 @@ export function useOpenPanes(): { here: ReadonlySet<string>; elsewhere: Readonly
     for (const t of tabs) {
       const liveIn = tiles?.live.get(t.id);
       if (tiles?.current != null && holds(tiles.current, t.id)) here.add(t.ref.id);
-      else if (liveIn !== undefined) elsewhere.set(t.ref.id, { id: t.id, liveIn });
+      else if (liveIn !== undefined && !elsewhere.has(t.ref.id))
+        elsewhere.set(t.ref.id, { id: t.id, liveIn });
     }
     return { here, elsewhere };
   }, [view]);
