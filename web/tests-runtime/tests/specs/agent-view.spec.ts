@@ -269,17 +269,104 @@ test('older messages drawn above, or taken away there, do not carry the reader o
   expect(Math.abs((await travel(f, () => page.mouse.wheel(0, 3000))) + 3000), 'the wheel, down').toBeLessThanOrEqual(1);
 });
 
-test('the first message has nothing over it, however short the oldest are', async ({ page }) => {
+/** 40 wheels up, a frame apart, that die away, as a trackpad sends them. Returns how far they go. */
+async function coast(page: Page, f: Frame): Promise<number> {
+  let sum = 0;
+  for (let i = 0; i < 40; i++) {
+    const by = Math.max(4, Math.round(200 * 0.9 ** i));
+    sum += by;
+    await page.mouse.wheel(0, -by);
+    await f.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+  }
+  return sum;
+}
+
+for (const paragraphs of [30, 60]) {
+  test(`older messages of ${paragraphs} paragraphs, drawn above short ones, do not carry the reader off`, async ({ page }) => {
+    await agent.session();
+    await agent.say(...Array.from({ length: 200 }, (_, i) => says(`m${i}`, i < 120 ? `message ${i}\n\n`.repeat(paragraphs) : `message ${i}`)));
+    const f = await opened(page);
+    await expect(units(f).last()).toContainText('message 199');
+    await scroller(f).hover();
+    let asked = 0;
+    const went = await travel(f, async () => { asked = await coast(page, f); });
+    expect(Math.abs(went - asked)).toBeLessThanOrEqual(1);
+  });
+}
+
+test('made narrow and wide again, a wheel goes as far as it is turned', async ({ page }) => {
   await agent.session();
-  await agent.say(...Array.from({ length: 120 }, (_, i) => says(`m${i}`, `message ${i}\n\n`.repeat(i < 60 ? 1 : 10))));
+  await agent.say(...Array.from({ length: 300 }, (_, i) => says(`m${i}`, `message ${i} ${'with words that wrap '.repeat(30)}`)));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('message 299');
+  await scroller(f).hover();
+  await travel(f, () => page.mouse.wheel(0, -3000));
+  const wide = await scroller(f).evaluate((s) => s.clientWidth);
+  await page.setViewportSize({ width: 620, height: 720 });
+  await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).toBeLessThan(wide);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).toBe(wide);
+  await scroller(f).hover();
+  expect(Math.abs((await travel(f, () => page.mouse.wheel(0, -2000))) - 2000)).toBeLessThanOrEqual(1);
+});
+
+test('no blank is seen over the first message on the way to it', async ({ page }) => {
+  await agent.session();
+  await agent.say(...Array.from({ length: 120 }, (_, i) => says(`m${i}`, i < 80 ? `message ${i}` : `message ${i}\n\n`.repeat(20))));
   const f = await opened(page);
   await expect(units(f).last()).toContainText('message 119');
-  const over = () => scroller(f).evaluate((s) => {
-    s.scrollTop = -s.scrollHeight;
-    const first = document.querySelector('.lem-agent-unit')!;
-    return first.textContent!.includes('message 0') ? first.getBoundingClientRect().top - s.getBoundingClientRect().top : NaN;
+  await scroller(f).hover();
+  await f.evaluate(() => {
+    const w = window as Window & { rtBlank?: number };
+    const top = document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top;
+    w.rtBlank = 0;
+    const look = () => {
+      w.rtBlank = Math.max(w.rtBlank!, document.querySelector('.lem-agent-unit')!.getBoundingClientRect().top - top - 12);
+      requestAnimationFrame(look);
+    };
+    look();
   });
-  await expect.poll(async () => Math.abs((await over()) - 12)).toBeLessThanOrEqual(1);
+  // A wheel a few frames after the other: the view is never at rest on the way.
+  await expect.poll(async () => {
+    for (let i = 0; i < 5; i++) {
+      await page.mouse.wheel(0, -600);
+      await f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    }
+    return scroller(f).evaluate((s) => s.scrollTop <= s.clientHeight - s.scrollHeight + 1);
+  }, { intervals: [0] }).toBe(true);
+  await expect(units(f).first()).toContainText('message 0');
+  expect(await f.evaluate(() => (window as Window & { rtBlank?: number }).rtBlank)).toBeLessThanOrEqual(1);
+});
+
+test('a finger lifted from a message drawn again under it leaves the room above to be made', async ({ page }) => {
+  await agent.session();
+  await agent.say(...Array.from({ length: 300 }, (_, i) => says(`m${i}`, `message ${i}\n`.repeat(3))), says('live', 'being written', false), state('busy'));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('being written');
+  const touch = (kind: string, fingers: number) => f.evaluate(([kind, fingers]) => {
+    const w = window as Window & { rtUnder?: Element };
+    if (kind === 'touchstart') {
+      w.rtUnder = [...document.querySelectorAll('.lem-agent-unit')].at(-1)!;
+      while (w.rtUnder.firstElementChild !== null) w.rtUnder = w.rtUnder.firstElementChild;
+    }
+    const e = new Event(kind, { bubbles: true });
+    Object.defineProperty(e, 'touches', { value: Array(fingers).fill({}) });
+    w.rtUnder!.dispatchEvent(e);
+    return w.rtUnder!.isConnected;
+  }, [kind, fingers] as const);
+  const room = () => f.locator('.lem-agent-list > .lem-agent-units').evaluate((u) => parseFloat(getComputedStyle(u).paddingTop));
+  const full = await room();
+  await touch('touchstart', 1);
+  await agent.say(delta('live', '\n\n# a heading\n\n- a list'));
+  await expect(units(f).last()).toContainText('a list');
+  expect(await touch('touchend', 0), 'it is not drawn again').toBe(false);
+  await scroller(f).evaluate(async (s) => {
+    for (let i = 0; i < 20; i++) {
+      s.scrollTop -= 200;
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+  });
+  await expect.poll(room).toBe(full);
 });
 
 test('long messages are drawn a few at a time, as the view opens and as it is scrolled', async ({ page }) => {
