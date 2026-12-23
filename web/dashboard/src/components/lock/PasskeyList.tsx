@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import type { PasskeyView } from '@/lock/keeper';
 import { AddPasskeyDialog } from './AddPasskey';
-import { MachineNames, useNotTaken } from './MachineNames';
+import { MachineNames, useNotTaken, useSplit } from './MachineNames';
 import { addedOn, keeperName } from './passkey-kind';
 import { RemovePasskeyDialog } from './RemovePasskey';
 
@@ -21,6 +21,7 @@ export function PasskeyList() {
   const [dialog, setDialog] = useState<'add' | PasskeyView | null>(null);
   // The one passkey left has no Remove: without it nobody could sign anything any more.
   const several = view.passkeys.filter((p) => p.state === 'in').length > 1;
+  const { machines: split } = useSplit();
   const open = view.state === 'open';
   const close = () => setDialog(null);
   return (
@@ -48,6 +49,11 @@ export function PasskeyList() {
           {!view.checked && (
             <p role="status" className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
               None of your machines has answered yet, so this list may be out of date.
+            </p>
+          )}
+          {split.some((r) => view.machines.get(r.id)?.unread) && (
+            <p role="status" className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
+              Passkeys of a machine could not be read, so this list may not be complete.
             </p>
           )}
         </Card>
@@ -100,6 +106,13 @@ function Meta({ passkey: p }: { passkey: PasskeyView }) {
         <>
           <span>{p.state === 'adding' ? 'Not added yet' : 'Not removed yet'}</span>
           <MachineNames label="Waiting for" ids={notTaken} />
+        </>
+      );
+    case 'apart':
+      return (
+        <>
+          <span>Not on every machine</span>
+          <MachineNames label="Opens" ids={p.acceptedBy} />
         </>
       );
     case 'removed':

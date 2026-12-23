@@ -111,6 +111,21 @@ describe('the passkeys of the lock', () => {
     expect(names('Still opens')).toEqual(['beta']);
   });
 
+  it('while machines are split: one that only the other branch has is named, and a passkey can still be removed', async () => {
+    const split = known({ m_a: at('locked'), m_b: at('locked', { behind: true, stuck: true, split: true }) });
+    const lock = await draw({
+      ...split,
+      passkeys: [key(1), key(2), key(3, { state: 'apart', acceptedBy: ['m_b'] })],
+    });
+    expect(rows()[2]?.textContent).toContain('Not on every machine');
+    expect(names('Opens')).toEqual(['betaHas different passkeys']);
+    expect(removes()).toHaveLength(2);
+    expect(screen.queryByRole('status')).toBeNull();
+    const unread = at('locked', { behind: true, stuck: true, split: true, unread: true });
+    act(() => lock.show(known({ m_a: at('locked'), m_b: unread })));
+    expect(screen.getByRole('status').textContent).toMatch(/may not be complete/);
+  });
+
   it('a machine left off the control plane list is named all the same', async () => {
     await draw({
       ...known({ m_a: at('locked'), m_hidden: at('locked', { behind: true }) }),
