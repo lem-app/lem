@@ -4,12 +4,22 @@
 package host
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/gate"
+	"github.com/lem-app/lem/internal/engine/push"
 	"github.com/lem-app/lem/internal/protocol/lock/locktest"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // newsTold returns once the news there is so far has been told.
@@ -76,5 +86,138 @@ func TestLockNewsNeedsNoLockRequest(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatalf("a connection was let in at the new state, and the log has not %q", want)
 		}
+	}
+}
+// pushService stands where Apple's does, and keeps where each message went.
+type pushService struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (p *pushService) RoundTrip(r *http.Request) (*http.Response, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.got = append(p.got, r.URL.String())
+	return &http.Response{StatusCode: http.StatusCreated, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+}
+
+func (p *pushService) take() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	got := p.got
+	p.got = nil
+	return got
+}
+
+const phoneAddress = "https://web.push.apple.com/OWNERSPHONE"
+
+func subscribed(t *testing.T, r *lockRig, apple *pushService) *push.Service {
+	t.Helper()
+	s := push.Open(push.Options{Files: r.dir, Origin: r.cp.origin, Transport: apple})
+	browser, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := s.Subscribe(phoneAddress, browser.PublicKey().Bytes(), make([]byte, 16), page.Bytes()); code != "" {
+		t.Fatal(code)
+	}
+	return s
+}
+
+// Whether or not the machine tells a phone, the control plane gets one answer to each thing it brought
+// and the inventory again for each new secret, and nothing in them names the phone or what it was
+// told. The Agent view is off here, by the control plane's word: that keeps no push for the lock back.
+func TestAPushForTheLockTellsTheControlPlaneNothing(t *testing.T) {
+	parallel(t)
+	for _, told := range []bool{true, false} {
+		apple := &pushService{}
+		var pushes *push.Service
+		r := newLockRig(t, harnessOpts{lockChanged: func(what, head string) {
+			if pushes != nil {
+				pushes.LockChanged(what, head)
+			}
+		}})
+		if told {
+			pushes = subscribed(t, r, apple)
+		}
+		pushed := func(what string, want int) {
+			t.Helper()
+			if pushes == nil {
+				want = 0
+			} else {
+				pushes.Wait()
+			}
+			if got := apple.take(); len(got) != want || want > 0 && got[0] != phoneAddress {
+				t.Errorf("%s: pushed to %v, want %d", what, got, want)
+			}
+		}
+		r.turnOn()
+		pushed("on", 1)
+		r.change(r.passkey, locktest.Add(locktest.NewPasskey()))
+		pushed("added", 1)
+		again := locktest.Take(r.lock.Head(), r.lock.Changes...)
+		r.ask(1, &again)
+		r.ask(1, nil)
+		pushed("the same Change again", 0)
+		forged := locktest.Take(r.lock.Head(), r.lock.Next(locktest.NewPasskey(), locktest.TurnOff))
+		if rep := r.ask(1, &forged); rep.Refused == "" {
+			t.Fatalf("a stranger's Change: %+v", rep)
+		}
+		pushed("a refused Change", 0)
+		r.change(r.passkey, locktest.NewEpoch)
+		pushed("other browsers signed out", 0)
+		r.change(r.passkey, locktest.Remove(2))
+		pushed("removed", 1)
+		r.change(r.passkey, locktest.TurnOff)
+		pushed("off", 1)
+
+		var answers []string
+		inventories := 0
+		r.mu.Lock()
+		for _, m := range r.log {
+			b, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := m.(*wire.InventorySnapshot); ok {
+				inventories++
+			} else {
+				answers = append(answers, fmt.Sprintf("%T", m))
+			}
+			for _, secret := range []string{"OWNERSPHONE", "push.apple", "passkey", "lock_added", "lock_removed", "lock_off"} {
+				if strings.Contains(string(b), secret) {
+					t.Errorf("the control plane is sent %q in %s", secret, b)
+				}
+			}
+		}
+		r.mu.Unlock()
+		want := append([]string{"*wire.OperationResult"}, slices.Repeat([]string{"*wire.LockResult"}, 7)...)
+		if !slices.Equal(answers, want) || inventories > 1+4 {
+			t.Errorf("a phone to tell %t: the control plane gets %v and %d inventories, want %v", told, answers, inventories, want)
+		}
+	}
+}
+
+// A machine that was away takes several changes at once, and says each kind once.
+func TestChangesTakenTogetherArePushedOncePerKind(t *testing.T) {
+	parallel(t)
+	var told []string
+	r := newLockRig(t, harnessOpts{lockChanged: func(what, head string) { told = append(told, what+" "+head) }})
+	r.turnOn()
+	for range 3 {
+		r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	}
+	last := locktest.Take(r.lock.Head()).Head
+	r.lock.Change(r.passkey, locktest.TurnOff)
+	take := locktest.Take(r.lock.Head(), r.lock.Changes...)
+	if rep := r.ask(1, &take); rep.Refused != "" {
+		t.Fatalf("%+v", rep)
+	}
+	if len(told) != 3 || told[1] != "lock_added "+last || told[2] != "lock_off "+take.Head {
+		t.Errorf("told %v", told)
 	}
 }

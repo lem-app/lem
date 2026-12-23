@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
@@ -233,16 +234,21 @@ func (a *Engine) lockShares() []wire.LockShare {
 	return out
 }
 
-// In the machine's own journal: a control plane could have asked for this, and this is where the
-// owner finds out.
+// In the machine's own journal, and to the owner's phone: a control plane could have asked for this,
+// and these are where the owner finds out without its word or its page.
 func (a *Engine) lockNews() {
 	a.newsMu.Lock()
 	defer a.newsMu.Unlock()
-	for _, e := range a.gate.News() {
+	news := a.gate.News()
+	for i, e := range news {
 		if e.What == gate.TurnedOn {
 			a.logf("lock: on, %s; to turn it off for this machine: lem lock off", e)
 		} else {
 			a.logf("lock: %s", e)
+		}
+		later := slices.ContainsFunc(news[i+1:], func(l gate.Event) bool { return l.What == e.What })
+		if a.cfg.LockChanged != nil && !later {
+			a.cfg.LockChanged(e.What, e.Head)
 		}
 	}
 }

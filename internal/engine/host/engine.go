@@ -33,6 +33,9 @@ type Config struct {
 	Policy        protocol.PolicyState
 	Resources     Resources
 	EngineVersion string
+	// Told of each kind of change to the lock, by the gate's word for it, and of the head it made.
+	// It must not wait.
+	LockChanged func(what, head string)
 
 	Clock     protocol.Clock
 	WallClock func() time.Time

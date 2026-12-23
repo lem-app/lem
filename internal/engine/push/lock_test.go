@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package push
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+)
+
+type timer struct {
+	at time.Time
+	f  func()
+}
+
+// lockWorld is a world whose timers run as its clock is moved.
+type lockWorld struct {
+	*world
+	mu     sync.Mutex
+	timers []timer
+}
+
+func newLockWorld(t *testing.T) *lockWorld {
+	w := &lockWorld{world: newWorld(t)}
+	w.open()
+	return w
+}
+
+func (w *lockWorld) open() {
+	w.s = Open(Options{Files: w.files, Origin: "https://app.lem.test", Transport: w.apple, Now: w.clock, After: func(d time.Duration, f func()) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.timers = append(w.timers, timer{w.clock().Add(d), f})
+	}})
+}
+
+func (w *lockWorld) pass(d time.Duration) []sent {
+	w.world.pass(d)
+	w.mu.Lock()
+	var due, later []timer
+	for _, x := range w.timers {
+		if x.at.After(w.clock()) {
+			later = append(later, x)
+		} else {
+			due = append(due, x)
+		}
+	}
+	w.timers = later
+	w.mu.Unlock()
+	for _, x := range due {
+		x.f()
+	}
+	return w.reached()
+}
+
+func (w *lockWorld) reached() []sent {
+	w.s.Wait()
+	w.apple.mu.Lock()
+	defer w.apple.mu.Unlock()
+	got := w.apple.got
+	w.apple.got = nil
+	return got
+}
+
+func (w *lockWorld) changed(why, change string) []sent {
+	w.s.LockChanged(why, change)
+	return w.reached()
+}
+
+type shownOnPhone struct {
+	Title, Body, Navigate, Tag string
+}
+
+func (w *lockWorld) reads(p *phone, s sent) shownOnPhone {
+	w.t.Helper()
+	var m struct {
+		WebPush      int `json:"web_push"`
+		Notification shownOnPhone
+	}
+	if err := json.Unmarshal(open(w.t, p.key, p.auth, s.body), &m); err != nil || m.WebPush != 8030 {
+		w.t.Fatalf("the phone reads %+v %v", m, err)
+	}
+	return m.Notification
+}
+
+func TestALockPushSaysWhichKindAndNoMore(t *testing.T) {
+	w := newLockWorld(t)
+	p := w.phone("phone")
+	agents := w.attention("trm_a", NeedsYou)
+	if len(agents) != 1 {
+		t.Fatal(len(agents))
+	}
+	tags := map[string]bool{}
+	for why, body := range map[string]string{
+		"lock_added": "A passkey was added to Lock", "lock_removed": "A passkey was removed from Lock",
+		"lock_on": "Lock was turned on", "lock_off": "Lock was turned off",
+	} {
+		got := w.changed(why, "HEAD")
+		if len(got) != 1 {
+			t.Fatalf("%s: %d pushes", why, len(got))
+		}
+		n := w.reads(p, got[0])
+		tags[n.Tag] = true
+		if n.Tag == "" || (n != shownOnPhone{"Lem", body, "https://app.lem.test/settings", n.Tag}) {
+			t.Errorf("%s: the phone reads %+v", why, n)
+		}
+		// The push service cannot tell it from an agent's.
+		if len(got[0].body) != len(agents[0].body) || fmt.Sprint(got[0].header) != fmt.Sprint(agents[0].header) {
+			t.Errorf("%s: %d bytes under %v\nan agent's: %d under %v", why, len(got[0].body), got[0].header, len(agents[0].body), agents[0].header)
+		}
+	}
+	if len(tags) != 4 {
+		t.Errorf("one kind would take another's place: %v", tags)
+	}
+	if got := w.changed("lock_renamed ABCD", "HEAD"); len(got) != 0 {
+		t.Errorf("a word of nobody's was sent: %v", urls(got))
+	}
+}
+
+// Three machines take one change: where the phone goes by the tag it shows one notification. Another
+// change never takes the place of one the owner has not read.
+func TestATagIsOfOneChange(t *testing.T) {
+	a, b := newLockWorld(t), newLockWorld(t)
+	p, q := a.phone("phone"), b.phone("phone")
+	one := a.reads(p, a.changed(LockAdded, "HEAD1")[0]).Tag
+	if two := b.reads(q, b.changed(LockAdded, "HEAD1")[0]).Tag; two != one {
+		t.Errorf("one change at two machines: %s and %s", one, two)
+	}
+	b.pass(LockWindow)
+	if other := b.reads(q, b.changed(LockAdded, "HEAD2")[0]).Tag; other == one {
+		t.Error("two changes with one tag")
+	}
+}
+
+func TestNoBrowserToTell(t *testing.T) {
+	w := newLockWorld(t)
+	if got := w.changed(LockAdded, "1"); len(got) != 0 {
+		t.Fatalf("%d pushes", len(got))
+	}
+	w.phone("phone")
+	if got := w.changed(LockAdded, "2"); len(got) != 1 {
+		t.Fatalf("a push to nobody used up the hour: %d", len(got))
+	}
+}
+
+func TestAFloodOfChangesIsOnePushAnHour(t *testing.T) {
+	w := newLockWorld(t)
+	p := w.phone("phone")
+	n := 0
+	for i := range 1000 {
+		n += len(w.changed(LockAdded, fmt.Sprint(i)))
+	}
+	if n != 1 {
+		t.Fatalf("%d pushes for 1000 changes", n)
+	}
+	if got := w.pass(LockWindow - time.Second); len(got) != 0 {
+		t.Fatalf("%d within the hour", len(got))
+	}
+	// The one the owner has not heard of is told, late.
+	got := w.pass(time.Second)
+	if len(got) != 1 || w.reads(p, got[0]).Tag != lockTag(LockAdded, "999") {
+		t.Fatalf("at the end of the hour: %d pushes", len(got))
+	}
+	if got := w.pass(5 * LockWindow); len(got) != 0 {
+		t.Fatalf("%d with nothing new", len(got))
+	}
+}
+
+// Whoever keeps the agents busy silences no change to the lock, and one kind silences no other.
+func TestAgentsCannotUseUpTheLocksPushes(t *testing.T) {
+	w := newLockWorld(t)
+	w.phone("phone")
+	for i := range 2 * PerMachine {
+		w.attention(fmt.Sprint(i), NeedsYou)
+	}
+	for range maxInFlight {
+		w.s.slots <- struct{}{}
+	}
+	for _, why := range []string{LockAdded, LockRemoved, LockOff, LockOn} {
+		if got := w.changed(why, "1"); len(got) != 1 {
+			t.Errorf("%s: %d pushes", why, len(got))
+		}
+	}
+	for range maxInFlight {
+		<-w.s.slots
+	}
+	w.world.pass(PerMachineWindow)
+	if got := w.attention("after", NeedsYou); len(got) != 1 {
+		t.Errorf("an agent's after the lock's: %d", len(got))
+	}
+}
+
+func TestALockPushNotTakenIsSentAgain(t *testing.T) {
+	w := newLockWorld(t)
+	w.phone("one")
+	two := w.phone("two")
+	w.apple.status = http.StatusServiceUnavailable
+	if got := w.changed(LockAdded, "1"); len(got) != 2 {
+		t.Fatalf("%d", len(got))
+	}
+	w.s.Unsubscribe(two.endpoint)
+	w.apple.status = 0
+	if got := urls(w.pass(lockRetry)); len(got) != 1 || got[0] == two.endpoint {
+		t.Fatalf("again: %v", got)
+	}
+	if got := w.pass(lockRetry); len(got) != 0 {
+		t.Fatalf("again though it was taken: %d", len(got))
+	}
+	w.apple.status = http.StatusServiceUnavailable
+	n := len(w.changed(LockOff, "2"))
+	for range 3 * lockTries {
+		n += len(w.pass(lockRetry))
+	}
+	if n != lockTries {
+		t.Fatalf("%d tries, want %d", n, lockTries)
+	}
+}

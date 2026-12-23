@@ -511,6 +511,26 @@ Both also say which passkeys were added and removed since, and that Lock was tur
 the passkey that signed it. `lem lock status` shows the last five. The date beside one is what its signer
 wrote; the log has the machine's own.
 
+A running engine tells the owner's phone as well, by the push notifications the owner turned on there
+for the Agent view, and whether the Agent view is on now or not. Without one turned on there is no push.
+
+| The machine took              | The notification                  |
+| ----------------------------- | --------------------------------- |
+| a `lock.start`                | "Lock was turned on"              |
+| a Change that adds a passkey  | "A passkey was added to Lock"     |
+| a Change that removes one     | "A passkey was removed from Lock" |
+| a Change that turns Lock off  | "Lock was turned off"             |
+
+- It goes from the machine to the push service, sealed to the phone. The control plane is told nothing
+  of it, and no answer to a browser says that it was sent. The push service learns that this phone was
+  sent a message, and when. The message has the size and headers of an agent's.
+- It names no passkey, person or machine. A tap opens Settings.
+- A Change the machine had, one it refuses, and what was in the lock a machine was added with send none.
+- Each machine sends its own. Those for one change have one `tag`, a hash of the kind and the head, for
+  the browser to show them as one.
+- Each kind goes out once an hour at most, and one that comes within the hour goes out at its end. One
+  the push service does not take is sent four times in all, five minutes apart.
+
 A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
 key's fingerprint. A lock ID and a head are shown by their own first 100 bits. The dashboard shows
@@ -561,6 +581,9 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
   on a branch of it, at a machine that has Lock off. That lets nobody in whom the control plane could
   not let in there already, and the machine's report shows that it is behind or on a fork.
 - `lem lock off` does not keep it off: the control plane can turn Lock on again with another lock.
+- A push for the lock is not certain to arrive. Whoever has a terminal on the machine, or a browser with a
+  pass, can make the machine forget the phone. The push service keeps a message for an hour, for a phone
+  that is off. One that waits for its hour or its next try is lost when the engine stops.
 - A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
   passkey from a machine until a browser that has the Change opens that machine.
 - An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in
