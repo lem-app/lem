@@ -47,6 +47,56 @@ ls_pair "a bare ! in a workflow's step" .github/workflows/a.yml "$LS_BANG" "$LS_
 ls_pair "a step whose shell is bash, which sets pipefail" .github/workflows/a.yml "$LS_GREP" \
   "${LS_Y/        run/        shell: bash\\n        run}" '          a | grep -q x || exit 1' '          a | grep x >/dev/null || exit 1'
 check "check-lost-status: a step with no shell named has no pipefail" ls_check .github/workflows/a.yml < <(printf '%b          a | grep -q x || exit 1\n' "$LS_Y")
+ls_reads() { # TEXT: what stands behind it is read all the same
+  ls_refused scripts/a.sh "$(($(printf '%s' "$1" | wc -l) + 4))" "$LS_BANG" < <(printf '%b%s\n! a\nb\n' "$LS_NO" "$1")
+}
+while IFS= read -r text; do
+  check "check-lost-status reads on behind: $text" ls_reads "${text//@/$'\n'}"
+done <<'EOS'
+((x = 1 << 2))
+if ((x << y)); then :; fi
+for ((i = 1 << 2; i; i--)); do :; done
+((a) | (b))
+x=$((1 << 2)) y="$((1 << 2))"
+x=$[1 << y]
+x=$( ((y = 1 << 2)); a)
+x=$((a) | b)
+b <<'E O F'@it's@E O F
+b <<"E O F"@it's@E O F
+b <<E"O"F@it's@EOF
+b <<\EOF@it's@EOF
+b <<$EOF@it's@$EOF
+b <<A <<B@it's@A@"@B
+x=$(b <<EOF@it's )@EOF@)
+x="$(case a in (b) c ;; esac)"
+x=${a:-{}
+x="${a:-{}"
+x="${a:-it's}"
+x="${a#'}'}"
+x=${a//[\"\']/x}
+x=${a[$((1 << 2))]}
+x=`echo "it's"`
+x="`echo 'a"b'`"
+x=$'it\'s'
+[[ $a == ']]' && $b =~ [[:space:]]] ]]
+for i in a; { :; }
+EOS
+while IFS='|' read -r text said; do
+  check "check-lost-status refuses what nothing closes: $text" ls_refused scripts/a.sh 3 "cannot be read: $said" < <(printf '%b%s\n! a\nb\n' "$LS_NO" "$text")
+done <<'EOS'
+a 'b|nothing closes this '
+a $'b|nothing closes this '
+a "b|nothing closes this "
+a "$(b"|nothing closes this
+a $(b|nothing closes this (
+a <(b|nothing closes this (
+a ${b|nothing closes this ${
+a $[b|nothing closes this $[
+a `b|nothing closes this `
+[[ a|nothing closes this [[
+a <<z|no `z` ends this here-document
+let x=1<<y|no `y` ends this here-document
+EOS
 check "check-lost-status: a script it cannot read is refused, not passed" ls_refused scripts/a.sh 3 'no `fi` where one is due' < <(printf '%bif a; then b' "$LS_U")
 ls_wired() {
   grep -qF '  scripts/check-lost-status.sh >>"$LOGS/always.log" 2>&1 &&' scripts/gate.sh &&

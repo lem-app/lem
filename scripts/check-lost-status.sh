@@ -120,11 +120,28 @@ sub line_at {
   return $counted_line;
 }
 
+sub unread {
+  my ($offset, $what) = @_;
+  die "$file:" . line_at($offset) . ": cannot be read: $what\n";
+}
+
 # --- What holds other text. Each begins behind its opening and moves the place
 # behind its end. SUBSTITUTIONS, where one is given, gains each command
 # substitution met: {kind, code, line}.
 
-my $HERE_DOCUMENT = qr/\d*<<-?(?!<)[ \t]*\\?(['"]?)[^\s'"<>;|&()]+\1/;
+my $EXPANSION = qr/\$[({\[]|`/;
+my $TAG = qr/(?:\\.|'[^']*'|"[^"]*"|[^\s'"\\<>;|&()])+/;
+
+sub begin_here_document {
+  my $from = $at;
+  return unless take(qr/\d*<<(?!<)/);
+  my $strips_tabs = take(qr/-/);
+  take(qr/[ \t]+/);
+  my $written = text_of($TAG);
+  unread($from, 'a here-document that names no end') if $written eq '';
+  (my $tag = $written) =~ s/\\(.)|['"]/$1 \/\/ ''/ge;
+  return {tag => $tag, strips_tabs => $strips_tabs, quoted => $tag ne $written, from => $from};
+}
 
 sub here_document_body {
   my $here = shift;
@@ -133,50 +150,71 @@ sub here_document_body {
     my $row = text_of(qr/[^\n]*/);
     take(qr/\n/);
     $row =~ s/^\t+// if $here->{strips_tabs};
-    last if $row eq $here->{tag};
+    return $body if $row eq $here->{tag};
     $body .= "$row\n";
   }
-  return $body;
-}
-
-sub begin_here_document {
-  my $operator = text_of($HERE_DOCUMENT) or return;
-  my ($strips_tabs, $tag) = $operator =~ /<<(-?)[ \t]*(.*)/;
-  my $quoted = $tag =~ s/^[\\'"]|['"]$//g;
-  return {tag => $tag, strips_tabs => $strips_tabs, quoted => $quoted};
+  unread($here->{from}, "no `$here->{tag}` ends this here-document");
 }
 
 sub single_quoted {
+  my $from = $at - 1;
   my $text = text_of(qr/[^']*/);
-  take(qr/'/);
+  take(qr/'/) or unread($from, "nothing closes this '");
   return $text;
 }
 
 sub ansi_quoted {
+  my $from = $at - 1;
   my $text = text_of(qr/(?:\\.|[^'\\])*/s);
-  take(qr/'/);
+  take(qr/'/) or unread($from, "nothing closes this '");
   return $text;
 }
 
 sub double_quoted {
   my $substitutions = shift;
+  my $from = $at - 1;
   my $text = '';
   while (!at_end()) {
-    $text .= text_of(qr/[^"\\\$]+/);
+    $text .= text_of(qr/[^"\\\$`]+/);
     return $text if take(qr/"/);
     if (take(qr/\\(?=[\$"`\\])/)) {
       $text .= next_character();
     } elsif (comes(qr/\\/)) {
       $text .= text_of(qr/\\.?/s);
-    } elsif (comes(qr/\$[({]/)) {
-      my $from = $at;
-      expansion($substitutions);
-      $text .= substr $source, $from, $at - $from;
+    } elsif (comes($EXPANSION)) {
+      my $begins = $at;
+      expansion($substitutions, 'in double quotes');
+      $text .= substr $source, $begins, $at - $begins;
     } else {
       $text .= next_character();
     }
   }
-  return $text;
+  unread($from, 'nothing closes this "');
+}
+
+# What may stand in any code or expansion and hold a closing of its own.
+sub quoted_or_expansion {
+  my $substitutions = shift;
+  if (take(qr/\\.?/s)) {
+    return 1;
+  }
+  if (take(qr/\$'/)) {
+    ansi_quoted();
+    return 1;
+  }
+  if (take(qr/'/)) {
+    single_quoted();
+    return 1;
+  }
+  if (take(qr/"/)) {
+    double_quoted($substitutions);
+    return 1;
+  }
+  if (comes($EXPANSION)) {
+    expansion($substitutions);
+    return 1;
+  }
+  return 0;
 }
 
 # The code up to the ) that closes it.
@@ -186,25 +224,21 @@ sub parenthesised {
   my $cases = 0;
   my @here_documents;
   while (!at_end()) {
-    my $begins_word = $at == $from || substr($source, $at - 1, 1) =~ /[\s;(]/;
-    if (take(qr/\\.?|[^\\'"#ce\d<\n()]+/s)) {
+    my $begins_word = $at == $from || substr($source, $at - 1, 1) =~ /[\s;|&(]/;
+    if (take(qr/[^\\'"`\$#ce\d<\n()]+/) || take(qr/<<</) || quoted_or_expansion()) {
       next;
-    } elsif (take(qr/'/)) {
-      single_quoted();
-    } elsif (take(qr/"/)) {
-      double_quoted();
     } elsif ($begins_word && take(qr/#[^\n]*/)) {
+      next;
+    } elsif ($begins_word && comes(qr/\(\(/) && arithmetic_command()) {
       next;
     } elsif ($begins_word && take(qr/case\b/)) {
       $cases++;
-    } elsif (take(qr/<<</)) {
-      next;
+    } elsif ($begins_word && $cases && take(qr/esac\b/)) {
+      $cases--;
     } elsif (my $here = begin_here_document()) {
       push @here_documents, $here;
     } elsif (take(qr/\n/)) {
       here_document_body($_) for splice @here_documents;
-    } elsif ($cases && take(qr/esac\b/)) {
-      $cases--;
     } elsif (take(qr/\(/)) {
       $depth++;
     } elsif (take(qr/\)/)) {
@@ -215,45 +249,126 @@ sub parenthesised {
       $at++;
     }
   }
-  return substr $source, $from;
+  unread($from - 1, 'nothing closes this (');
 }
 
-sub parameter {
+# Up to the )) that closes it. What ends in one ) alone is no arithmetic but a
+# subshell in a subshell: then the place stays.
+sub arithmetic {
+  my $substitutions = shift;
+  my $from = $at;
+  my $depth = 0;
+  while (!at_end()) {
+    if (quoted_or_expansion($substitutions)) {
+      next;
+    } elsif ($depth == 0 && take(qr/\)\)/)) {
+      return 1;
+    } elsif ($depth == 0 && comes(qr/\)/)) {
+      last;
+    } elsif (take(qr/\(/)) {
+      $depth++;
+    } elsif (take(qr/\)/)) {
+      $depth--;
+    } else {
+      $at++;
+    }
+  }
+  $at = $from;
+  return 0;
+}
+
+sub arithmetic_command {
+  my $substitutions = shift;
+  my $from = $at;
+  take(qr/\(\(/);
+  return 1 if arithmetic($substitutions);
+  $at = $from;
+  return 0;
+}
+
+sub old_arithmetic { # $[...]
+  my $substitutions = shift;
+  my $from = $at - 2;
   my $depth = 1;
   while (!at_end()) {
-    if (take(qr/\\.?/s) || take(qr/'[^'}]*'/)) {
+    if (quoted_or_expansion($substitutions)) {
       next;
-    } elsif (take(qr/"/)) {
-      double_quoted();
-    } elsif (take(qr/\$\(/)) {
-      parenthesised();
-    } elsif (take(qr/\{/)) {
+    } elsif (take(qr/\[/)) {
       $depth++;
-    } elsif (take(qr/\}/)) {
+    } elsif (take(qr/\]/)) {
       $depth--;
       return if $depth == 0;
     } else {
       $at++;
     }
   }
+  unread($from, 'nothing closes this $[');
 }
 
-# $((...)), $(...) or ${...}: what stands for it in its word.
-sub expansion {
-  my $substitutions = shift;
-  if (take(qr/\$\((?=\()/)) {
-    parenthesised();
-    return '$(())';
+# ${...}. In double quotes a ' is a quote in a pattern's place alone.
+sub parameter {
+  my ($substitutions, $in_double_quotes) = @_;
+  my $from = $at - 2;
+  take(qr/[#!]?(?:\w+|[@*#?\$!-])/);
+  if (take(qr/\[/)) {
+    $at--;
+    subscript($substitutions);
   }
-  my $line = $substitutions ? line_at($at) : 0;
+  my $quotes_are_text = $in_double_quotes && !comes(qr/[#%\/^,]/);
+  while (!at_end()) {
+    if ($quotes_are_text && take(qr/'/)) {
+      next;
+    } elsif (quoted_or_expansion($substitutions)) {
+      next;
+    } elsif (take(qr/\}/)) {
+      return;
+    } else {
+      $at++;
+    }
+  }
+  unread($from, 'nothing closes this ${');
+}
+
+sub subscript {
+  my $substitutions = shift;
+  take(qr/\[/);
+  old_arithmetic($substitutions);
+}
+
+sub backquoted {
+  my $in_double_quotes = shift;
+  my $from = $at - 1;
+  my $code = text_of(qr/(?:\\.|[^`\\])*/s);
+  take(qr/`/) or unread($from, 'nothing closes this `');
+  $code =~ s/\\([\$`\\])/$1/g;
+  $code =~ s/\\"/"/g if $in_double_quotes;
+  return $code;
+}
+
+# $((...)), $(...), `...`, $[...] or ${...}: what stands for it in its word.
+sub expansion {
+  my ($substitutions, $in_double_quotes) = @_;
+  $substitutions ||= [];
+  my $from = $at;
+  my $line = line_at($at);
+  if (take(qr/\$\(\(/)) {
+    return '$(())' if arithmetic($substitutions);
+    $at = $from;
+  }
   if (take(qr/\$\(/)) {
-    my $code = parenthesised();
-    push @$substitutions, {kind => 'command', code => $code, line => $line} if $substitutions;
+    push @$substitutions, {kind => 'command', code => parenthesised(), line => $line};
     return '$()';
   }
-  my $from = $at;
+  if (take(qr/`/)) {
+    push @$substitutions, {kind => 'command', code => backquoted($in_double_quotes), line => $line};
+    return '$()';
+  }
+  if (take(qr/\$\[/)) {
+    old_arithmetic($substitutions);
+    return '$(())';
+  }
   take(qr/\$\{/);
-  parameter();
+  parameter($substitutions, $in_double_quotes);
   return substr $source, $from, $at - $from;
 }
 
@@ -283,7 +398,7 @@ sub word {
   my $quoted = 0;
   my @substitutions;
   while (!at_end()) {
-    $text .= text_of(qr/[^\s;&|()<>\\\$'"?*+\@!=]+/);
+    $text .= text_of(qr/[^\s;&|()<>\\\$`'"?*+\@!=]+/);
     last if comes(qr/[\s;&|)]/);
     if (comes(qr/\(/)) {
       last unless array_or_pattern($text, $from, \@substitutions);
@@ -308,7 +423,7 @@ sub word {
     } elsif (take(qr/"/)) {
       $text .= double_quoted(\@substitutions);
       $quoted = 1;
-    } elsif (comes(qr/\$[({]/)) {
+    } elsif (comes($EXPANSION)) {
       $text .= expansion(\@substitutions);
     } else {
       $text .= next_character();
@@ -325,20 +440,12 @@ sub word {
 
 sub test_expression { # up to ]]: its operators are not the shell's
   my $substitutions = shift;
-  while (!at_end() && !comes(qr/\s\]\]/)) {
-    if (take(qr/\\.?/s)) {
-      next;
-    } elsif (take(qr/'/)) {
-      single_quoted();
-    } elsif (take(qr/"/)) {
-      double_quoted($substitutions);
-    } elsif (comes(qr/\$\((?!\()|\$\{/)) {
-      expansion($substitutions);
-    } else {
-      $at++;
-    }
+  my $from = $at - 2;
+  while (!at_end()) {
+    return if take(qr/\s\]\](?=[\s;&|)]|\z)/);
+    quoted_or_expansion($substitutions) or $at++;
   }
-  $at += 3;
+  unread($from, 'nothing closes this [[');
 }
 
 sub tokens {
@@ -357,6 +464,8 @@ sub tokens {
         $body =~ s/\\([\$`\\])/$1/g unless $here->{quoted};
         push @{$here->{redirection}{here_documents}}, {code => $body, line => $body_line};
       }
+    } elsif (comes(qr/\(\(/) && arithmetic_command(my $substitutions = [])) {
+      push @tokens, {type => 'arithmetic', line => $line, substitutions => $substitutions};
     } elsif (my $here = begin_here_document()) {
       $here->{redirection} = {type => 'redirection', line => $line};
       push @tokens, $here->{redirection};
@@ -372,6 +481,7 @@ sub tokens {
       test_expression($word->{substitutions}) if $word->{raw} eq '[[';
     }
   }
+  unread($here_documents[0]{from}, 'nothing follows this here-document') if @here_documents;
   return @tokens;
 }
 
@@ -473,7 +583,8 @@ sub is_function {
 sub command {
   my $line = next_line();
   my $command
-    = operator_is('(') ? parentheses()
+    = operator_is('arithmetic') ? arithmetic_test()
+    : operator_is('(') ? group('(', ')')
     : keyword_is('{') ? group('{', '}')
     : keyword_is('if') ? if_command()
     : keyword_is('while') || keyword_is('until') ? while_loop()
@@ -482,7 +593,7 @@ sub command {
     : is_function() ? function_definition()
     : simple_command();
   $command->{line} = $line;
-  $command->{redirections} ||= redirections() if $command->{kind} !~ /^(function|arithmetic)$/;
+  $command->{redirections} ||= redirections() if $command->{kind} ne 'function';
   return $command;
 }
 
@@ -502,17 +613,9 @@ sub redirection { # and the word it takes
   return ($redirection, $tokens->[$next - 1]);
 }
 
-sub parentheses {
-  if (($tokens->[$next + 1] || {type => ''})->{type} ne '(') {
-    return group('(', ')');
-  }
-  my $depth = 0;
-  do {
-    $depth++ if operator_is('(');
-    $depth-- if operator_is(')');
-    $next++;
-  } while ($next < @$tokens && $depth);
-  return {kind => 'arithmetic'};
+sub arithmetic_test {
+  $next++;
+  return {kind => 'arithmetic', words => [$tokens->[$next - 1]]};
 }
 
 sub group {
@@ -540,6 +643,7 @@ sub if_command {
 }
 
 sub loop_body {
+  return group('{', '}')->{body} if keyword_is('{');
   expect('do');
   my $body = list('done');
   expect('done');
@@ -554,8 +658,8 @@ sub while_loop {
 
 sub for_loop {
   my @words;
-  while ($next < @$tokens && !keyword_is('do')) {
-    push @words, $tokens->[$next] if operator_is('word');
+  while ($next < @$tokens && !keyword_is('do') && !keyword_is('{')) {
+    push @words, $tokens->[$next] if operator_is('word') || operator_is('arithmetic');
     $next++;
   }
   return {kind => 'branches', words => \@words, bodies => [loop_body()]};
