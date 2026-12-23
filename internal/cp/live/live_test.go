@@ -419,6 +419,41 @@ func TestSessionExpiryRevokes(t *testing.T) {
 	}
 }
 
+// The page polls and holds its socket open throughout, and its connection is up.
+func TestShortSessionEndsItsConnections(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	if r := w.b.Do(http.MethodPost, "/v1/session/untrust", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("untrust: %d %s", r.Status, r.Body)
+	}
+	sig := w.b.Signal()
+	connect(t, w, sig)
+	sweep := func() {
+		t.Helper()
+		if _, err := w.h.Core.Auth.SweepSessions(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 {
+		w.h.Clock.Advance(config.DefaultShortSessionAbsolute / 4)
+		sig.Send(&wire.Heartbeat{Envelope: cptest.Env(), TS: w.h.Clock.Now().UnixMilli()})
+		if st, _, _ := w.b.Me(); st != http.StatusOK {
+			t.Fatalf("before the end: %d", st)
+		}
+		sweep()
+	}
+	sig.Quiet(100 * time.Millisecond)
+	w.h.Clock.Advance(config.DefaultShortSessionAbsolute / 4)
+	sweep()
+	eventually(t, "policy.revoke", func() bool {
+		_, ok := w.ctl.Recv(100 * time.Millisecond).(*wire.PolicyRevoke)
+		return ok
+	})
+	if code := sig.CloseCode(wait); code != wire.SignalingSessionEnded {
+		t.Fatalf("signaling close %d", code)
+	}
+}
+
 // 12 per 5 minutes: above the dashboard's 3 automatic reconnects, so a few
 // page reloads do not lock a user out of a terminal.
 func TestReconnectCap(t *testing.T) {

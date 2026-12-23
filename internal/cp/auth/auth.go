@@ -203,6 +203,16 @@ func setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) 
 	})
 }
 
+// A short session's cookie names no end, so the browser drops it when it closes. A browser may keep
+// it all the same, which is why the server's own limits never depend on it.
+func setSessionCookie(w http.ResponseWriter, value string, sess store.Session, now time.Time) {
+	lasts := sess.AbsoluteExpireAt.Sub(now)
+	if sess.Short {
+		lasts = 0
+	}
+	setCookie(w, SessionCookie, value, lasts)
+}
+
 func clearCookie(w http.ResponseWriter, name string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: "", Path: "/", Secure: true, HttpOnly: true,
@@ -616,14 +626,21 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 			}
 		}
 	}
+	absolute := s.cfg.SessionAbsolute
+	if s.cfg.SignInShort {
+		absolute = s.shortAbsolute()
+	}
+	trustUntil := s.trustUntil(now)
 	value := token.Secret()
 	sess := store.Session{
 		SID: token.RandomID16(), UserID: u.ID, AuthTime: c.AuthTime, LastAuthAt: now, CreatedAt: now, LastSeenAt: now,
 		IdleExpiresAt:    now.Add(s.cfg.SessionIdle),
-		AbsoluteExpireAt: now.Add(s.cfg.SessionAbsolute),
+		AbsoluteExpireAt: now.Add(absolute),
 		CreatedNetwork:   httpx.Network(ip, 24, 48),
 		CreatedAgent:     AgentSummary(r.UserAgent()),
 		Issuer:           c.Issuer,
+		Short:            s.cfg.SignInShort,
+		TrustUntil:       &trustUntil,
 	}
 	if sess.IdleExpiresAt.After(sess.AbsoluteExpireAt) {
 		sess.IdleExpiresAt = sess.AbsoluteExpireAt
@@ -634,7 +651,7 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		s.internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
 		return
 	}
-	setCookie(w, SessionCookie, value, s.cfg.SessionAbsolute)
+	setSessionCookie(w, value, sess, now)
 	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
 }
 
@@ -664,13 +681,14 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 	}
 	// Same sid (leases are tied to it), new cookie value: a privilege change rotates the bearer.
 	value := token.Secret()
-	if err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), c.AuthTime, now, audit.Event{
+	sess, err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), c.AuthTime, now, s.trustUntil(now), audit.Event{
 		Type: audit.StepUpSucceeded, ActorID: p.User.ID, SessionSID: a.StepUpSID, ClientIP: ip, Reason: reason,
-	}); err != nil {
+	})
+	if err != nil {
 		fail(audit.StepUpFailed, "session", p.User.ID, a.StepUpSID)
 		return
 	}
-	setCookie(w, SessionCookie, value, p.Session.AbsoluteExpireAt.Sub(now))
+	setSessionCookie(w, value, sess, now)
 	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
 }
 
@@ -764,7 +782,8 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		Lock:                s.cfg.Lock(),
 		AgentView:           s.agentView != nil && s.agentView(r.Context(), p.User.ID),
 		// Always true: a dashboard loaded before panes became the only view would refuse a stored version 2 without it.
-		Panes: true,
+		Panes:        true,
+		ShortSession: shortSession(p.Session),
 	})
 }
 

@@ -82,7 +82,7 @@ func newEnv(t *testing.T, views func(*store.DB) adminweb.ViewRecorder, uiDir str
 	t.Cleanup(func() { r.Close() })
 	cfg := &config.Config{
 		PublicOrigin: "https://app.lem.test", OriginSuffix: "lem.test", SignUp: config.SignUpAllowlist,
-		SessionIdle: 7 * 24 * time.Hour, SessionAbsolute: 30 * 24 * time.Hour, ReauthWindow: 10 * time.Minute,
+		SessionIdle: 7 * 24 * time.Hour, SessionAbsolute: 30 * 24 * time.Hour, ShortSessionAbsolute: 12 * time.Hour, ReauthWindow: 10 * time.Minute,
 		Issuers: []config.Issuer{
 			{Slug: "idp", URL: "https://idp.lem.test", ClientID: "cid", ClientSecret: clientSecret, EmailVerifiedTrusted: true},
 			{Slug: "gh", URL: "https://github.lem.test", ClientID: "cid2", ClientSecret: clientSecret, Kind: config.KindGitHub},

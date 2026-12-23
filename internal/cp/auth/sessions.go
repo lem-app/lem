@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -73,6 +75,58 @@ func (s *Service) endSessions(w http.ResponseWriter, r *http.Request, p Principa
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Service) shortAbsolute() time.Duration {
+	return min(s.cfg.SessionAbsolute, s.cfg.ShortSessionAbsolute)
+}
+
+func (s *Service) trustUntil(signedIn time.Time) time.Time {
+	return signedIn.Add(min(s.cfg.ReauthWindow, config.TrustWindow))
+}
+
+// Trust makes the session that asks a long one: once after each sign-in or step-up, and only soon
+// after it, so that whoever finds the browser open later cannot.
+func (s *Service) Trust(w http.ResponseWriter, r *http.Request, _ Principal) {
+	value := token.Secret()
+	s.answerTrust(w, r, "reauth_required", value, func(old []byte, now time.Time, ip string) (store.Session, error) {
+		return s.db.TrustSession(r.Context(), old, token.HashString(value), now, s.cfg.SessionIdle, s.cfg.SessionAbsolute,
+			audit.Event{Type: audit.SessionTrusted, ClientIP: ip})
+	})
+}
+
+// Untrust is both a no and a change of mind. It needs no step-up: it only takes away.
+func (s *Service) Untrust(w http.ResponseWriter, r *http.Request, _ Principal) {
+	value, _ := cookieValue(r, SessionCookie)
+	s.answerTrust(w, r, "unauthenticated", value, func(old []byte, now time.Time, ip string) (store.Session, error) {
+		return s.db.UntrustSession(r.Context(), old, now, s.shortAbsolute(),
+			audit.Event{Type: audit.SessionUntrusted, ClientIP: ip})
+	})
+}
+
+func (s *Service) answerTrust(w http.ResponseWriter, r *http.Request, refusal, value string,
+	answer func(old []byte, now time.Time, ip string) (store.Session, error)) {
+	old, _ := cookieValue(r, SessionCookie)
+	ip, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
+	now := s.now()
+	sess, err := answer(token.HashString(old), now, ip)
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.Problem(w, refusal)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	setSessionCookie(w, value, sess, now)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func shortSession(sess store.Session) *wire.ShortSession {
+	if !sess.Short {
+		return nil
+	}
+	return &wire.ShortSession{EndsAt: sess.AbsoluteExpireAt.UnixMilli()}
+}
+
 func (s *Service) Sessions(w http.ResponseWriter, r *http.Request, p Principal) {
 	list, err := s.db.LiveSessionsOfUser(r.Context(), p.User.ID, s.now(), MaxSessionsListed)
 	if err != nil {
@@ -98,6 +152,7 @@ func (s *Service) Sessions(w http.ResponseWriter, r *http.Request, p Principal) 
 			Network:    sess.CreatedNetwork,
 			Agent:      sess.CreatedAgent,
 			Current:    sess.SID == p.Session.SID,
+			Short:      sess.Short,
 		})
 	}
 	httpx.Reply(w, r, http.StatusOK, "session.list.response", out)

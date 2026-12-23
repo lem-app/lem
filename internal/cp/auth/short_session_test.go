@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package auth_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/auth"
+	"github.com/lem-app/lem/internal/cp/config"
+	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+func sessionCookie(t *testing.T, resp *cptest.Response) *http.Cookie {
+	t.Helper()
+	var found *http.Cookie
+	for _, c := range (&http.Response{Header: resp.Header}).Cookies() {
+		if c.Name == auth.SessionCookie {
+			if found != nil {
+				t.Fatalf("two session cookies: %v", resp.Header.Values("Set-Cookie"))
+			}
+			found = c
+		}
+	}
+	if found == nil {
+		t.Fatalf("no session cookie: %d %s", resp.Status, resp.Body)
+	}
+	return found
+}
+
+// Dropped when the browser closes, and otherwise as strict as any session's.
+func closesWithBrowser(t *testing.T, c *http.Cookie) {
+	t.Helper()
+	if c.MaxAge != 0 || !c.Expires.IsZero() {
+		t.Errorf("the short session's cookie outlives the browser: %s", c.Raw)
+	}
+	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" {
+		t.Errorf("the short session's cookie: %s", c.Raw)
+	}
+}
+
+// As stored, read without a request that could count as use.
+func stored(t *testing.T, h *cptest.Harness, sid string) store.Session {
+	t.Helper()
+	s, err := h.Core.DB.LiveSessionBySID(t.Context(), sid, h.Clock.Now())
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	return s
+}
+
+func ends(t *testing.T, s store.Session, idle, absolute time.Time) {
+	t.Helper()
+	if s.IdleExpiresAt.Unix() != idle.Unix() || s.AbsoluteExpireAt.Unix() != absolute.Unix() {
+		t.Errorf("the session ends at %s unused and %s at most, want %s and %s",
+			s.IdleExpiresAt, s.AbsoluteExpireAt, idle.UTC(), absolute.UTC())
+	}
+}
+
+func post(t *testing.T, b *cptest.Browser, path string) *cptest.Response {
+	t.Helper()
+	r := b.Do(http.MethodPost, path, nil)
+	if r.Status != http.StatusNoContent {
+		t.Fatalf("%s: %d %s", path, r.Status, r.Body)
+	}
+	return r
+}
+
+func signedOut(t *testing.T, what string, b *cptest.Browser) {
+	t.Helper()
+	if st, _, _ := b.Me(); st != http.StatusUnauthorized {
+		t.Errorf("%s: %d, want %d", what, st, http.StatusUnauthorized)
+	}
+}
+
+func signedIn(t *testing.T, what string, b *cptest.Browser) {
+	t.Helper()
+	if st, _, _ := b.Me(); st != http.StatusOK {
+		t.Fatalf("%s: %d, want %d", what, st, http.StatusOK)
+	}
+}
+
+func TestShortSignIn(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	resp := b.Callback(b.Authorize(b.StartLogin("idp", ""), cptest.Alice.Subject))
+	closesWithBrowser(t, sessionCookie(t, resp))
+	end := h.Clock.Now().Add(config.DefaultShortSessionAbsolute)
+	ends(t, b.Principal().Session, end, end)
+}
+
+func TestLongSignIn(t *testing.T) {
+	h := cptest.New(t)
+	b := h.NewBrowser()
+	resp := b.Callback(b.Authorize(b.StartLogin("idp", ""), cptest.Alice.Subject))
+	if c := sessionCookie(t, resp); c.MaxAge != int(config.DefaultSessionAbsolute/time.Second) {
+		t.Errorf("the long session's cookie: %s", c.Raw)
+	}
+	now := h.Clock.Now()
+	ends(t, b.Principal().Session, now.Add(config.DefaultSessionIdle), now.Add(config.DefaultSessionAbsolute))
+}
+
+func TestShorterConfiguredLimitsWin(t *testing.T) {
+	const idle, absolute = config.DefaultShortSessionAbsolute / 4, config.DefaultShortSessionAbsolute / 2
+	h := cptest.New(t, cptest.WithShortSignIns, func(s *cptest.Setup) { s.Config.SessionIdle, s.Config.SessionAbsolute = idle, absolute })
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	start := h.Clock.Now()
+	ends(t, b.Principal().Session, start.Add(idle), start.Add(absolute))
+	post(t, b, "/v1/session/untrust")
+	ends(t, b.Principal().Session, start.Add(idle), start.Add(absolute))
+}
+
+// The cookie is kept past the limit, as a browser that restores its tabs keeps it, and the page
+// asks all along.
+func TestShortSessionEndsInUse(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	end := h.Clock.Now().Add(config.DefaultShortSessionAbsolute)
+	const step = config.DefaultShortSessionAbsolute / 24
+	for h.Clock.Now().Add(step).Before(end) {
+		h.Clock.Advance(step)
+		signedIn(t, "in use before the limit", b)
+		ends(t, b.Principal().Session, end, end)
+	}
+	h.Clock.Advance(step - time.Second)
+	signedIn(t, "a second short of the limit", b)
+	h.Clock.Advance(time.Second)
+	signedOut(t, "at the limit", b)
+}
+
+func TestUntrust(t *testing.T) {
+	h := cptest.New(t)
+	b, other := h.NewBrowser(), h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	other.Login("idp", cptest.Alice.Subject)
+	h.Clock.Advance(24 * time.Hour)
+	signedIn(t, "precondition", b)
+	value, sid := b.Jar[auth.SessionCookie], b.Principal().Session.SID
+
+	c := sessionCookie(t, post(t, b, "/v1/session/untrust"))
+	closesWithBrowser(t, c)
+	if c.Value != value {
+		t.Error("the cookie's value changed: requests under way would be refused")
+	}
+	end := h.Clock.Now().Add(config.DefaultShortSessionAbsolute)
+	s := b.Principal().Session
+	if !s.Short || s.SID != sid {
+		t.Fatalf("the session after it: %+v", s)
+	}
+	ends(t, s, end, end)
+	if o := other.Principal().Session; o.Short {
+		t.Error("another browser's session is short now")
+	}
+	evs, err := h.Core.DB.AuditEvents(t.Context(), audit.SessionUntrusted)
+	if err != nil || len(evs) != 1 || evs[0].SessionSID != sid || evs[0].ActorID != s.UserID {
+		t.Errorf("audit %+v %v", evs, err)
+	}
+	h.Clock.Advance(config.DefaultShortSessionAbsolute)
+	signedOut(t, "at its end", b)
+	signedIn(t, "the other browser", other)
+}
+
+func TestUntrustNeverLengthens(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	end := h.Clock.Now().Add(config.DefaultShortSessionAbsolute)
+	h.Clock.Advance(config.DefaultShortSessionAbsolute / 2)
+	post(t, b, "/v1/session/untrust")
+	ends(t, b.Principal().Session, end, end)
+}
+
+func TestTrust(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b, copied := h.NewBrowser(), h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	copied.Jar[auth.SessionCookie] = b.Jar[auth.SessionCookie]
+	signIn := h.Clock.Now()
+	sid := b.Principal().Session.SID
+	const late = config.TrustWindow - time.Second
+	h.Clock.Advance(late)
+	c := sessionCookie(t, post(t, b, "/v1/session/trust"))
+	if want := int((config.DefaultSessionAbsolute - late) / time.Second); c.MaxAge != want || !c.Secure || !c.HttpOnly {
+		t.Errorf("a trusted browser's cookie, want it to last %d s: %s", want, c.Raw)
+	}
+	s := b.Principal().Session
+	if s.Short || s.SID != sid {
+		t.Fatalf("the trusted session: %+v", s)
+	}
+	end := signIn.Add(config.DefaultSessionAbsolute)
+	ends(t, s, h.Clock.Now().Add(config.DefaultSessionIdle), end)
+	signedOut(t, "a copy of the cookie from before the trust", copied)
+	evs, err := h.Core.DB.AuditEvents(t.Context(), audit.SessionTrusted)
+	if err != nil || len(evs) != 1 || evs[0].SessionSID != sid || evs[0].ActorID != s.UserID {
+		t.Errorf("audit %+v %v", evs, err)
+	}
+
+	// Trusted again after a step-up, a long session is no longer than it was.
+	h.Clock.Advance(24 * time.Hour)
+	b.StepUp(cptest.Alice.Subject)
+	post(t, b, "/v1/session/trust")
+	ends(t, b.Principal().Session, h.Clock.Now().Add(config.DefaultSessionIdle), end)
+}
+
+func refusesTrust(t *testing.T, what string, h *cptest.Harness, b *cptest.Browser, was store.Session) {
+	t.Helper()
+	cookie := b.Jar[auth.SessionCookie]
+	r := b.Do(http.MethodPost, "/v1/session/trust", nil)
+	if r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" || r.Header.Get("Set-Cookie") != "" {
+		t.Errorf("%s: %d %s %q", what, r.Status, r.Body, r.Header.Get("Set-Cookie"))
+	}
+	if s := stored(t, h, was.SID); s.Short != was.Short || !s.AbsoluteExpireAt.Equal(was.AbsoluteExpireAt) {
+		t.Fatalf("%s: the session is now %+v", what, s)
+	}
+	b.Jar[auth.SessionCookie] = cookie
+	signedIn(t, what+": the session it was refused in", b)
+}
+
+// Someone at a browser that was never trusted, after the person left it without an answer.
+func TestTrustAfterTheWindow(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	was := b.Principal().Session
+	h.Clock.Advance(config.TrustWindow)
+	refusesTrust(t, "at the end of the window", h, b, was)
+	h.Clock.Advance(3 * time.Hour)
+	refusesTrust(t, "hours later", h, b, was)
+}
+
+// The next person at the browser, within the window.
+func TestTrustAfterAnAnswer(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	was := b.Principal().Session
+	post(t, b, "/v1/session/untrust")
+	refusesTrust(t, "straight after Not now", h, b, was)
+	h.Clock.Advance(time.Minute)
+	refusesTrust(t, "a minute after Not now", h, b, was)
+
+	b.StepUp(cptest.Alice.Subject)
+	ends(t, stored(t, h, was.SID), was.IdleExpiresAt, was.AbsoluteExpireAt)
+	post(t, b, "/v1/session/trust")
+	refusesTrust(t, "a second yes to one sign-in", h, b, b.Principal().Session)
+	post(t, b, "/v1/session/untrust")
+	refusesTrust(t, "after Stop trusting", h, b, b.Principal().Session)
+}
+
+// The clock stepped back after the sign-in: the window must not grow by the error.
+func TestTrustWithASignInInTheFuture(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	was := b.Principal().Session
+	h.Clock.Advance(-time.Hour)
+	refusesTrust(t, "a sign-in an hour from now", h, b, was)
+}
+
+// A deployment that asks for a more recent sign-in asks for it here too.
+func TestTrustKeepsAShorterReauthWindow(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns, func(s *cptest.Setup) { s.Config.ReauthWindow = config.MinReauthWindow })
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	was := b.Principal().Session
+	h.Clock.Advance(config.MinReauthWindow)
+	refusesTrust(t, "after a sign-in", h, b, was)
+	b.StepUp(cptest.Alice.Subject)
+	h.Clock.Advance(config.MinReauthWindow)
+	refusesTrust(t, "after a step-up", h, b, was)
+}
+
+// Every other request that writes a session or its cookie.
+func TestNothingElseLengthensAShortSession(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	was := b.Principal().Session
+	unchanged := func(what string) {
+		t.Helper()
+		s := stored(t, h, was.SID)
+		if !s.Short {
+			t.Fatalf("%s: the session is no longer short", what)
+		}
+		ends(t, s, was.IdleExpiresAt, was.AbsoluteExpireAt)
+	}
+	h.Clock.Advance(2 * time.Minute)
+	for _, rt := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPost, "/v1/session/trust", map[string]int{"days": 365}},
+		{http.MethodGet, "/v1/session/trust", nil},
+		{http.MethodDelete, "/v1/session/untrust", nil},
+		{http.MethodPost, "/v1/session/untrust", map[string]bool{"short": false}},
+		{http.MethodPost, "/v1/session/untrust", nil},
+	} {
+		b.Do(rt.method, rt.path, rt.body)
+		unchanged(rt.method + " " + rt.path)
+	}
+
+	resp := b.Callback(b.Authorize(b.StartStepUp(), cptest.Alice.Subject))
+	if resp.Status != http.StatusFound {
+		t.Fatalf("step-up: %d %s", resp.Status, resp.Body)
+	}
+	closesWithBrowser(t, sessionCookie(t, resp))
+	unchanged("a step-up")
+
+	link := b.DoHeader(http.MethodGet, "/auth/link?issuer=gh&return_to=/settings", nil, http.Header{"Sec-Fetch-Site": {"same-origin"}})
+	linked := b.Callback(b.Authorize(link.Location, cptest.AliceGH.Login))
+	if linked.Status != http.StatusFound || strings.Contains(strings.Join(linked.Header.Values("Set-Cookie"), "\n"), auth.SessionCookie+"=") {
+		t.Fatalf("connecting a provider: %d %v", linked.Status, linked.Header.Values("Set-Cookie"))
+	}
+	unchanged("connecting a provider")
+}
+
+// The answer was changed in another tab while the step-up was at the provider.
+func TestUntrustedDuringAStepUp(t *testing.T) {
+	h := cptest.New(t)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	cb := b.Authorize(b.StartStepUp(), cptest.Alice.Subject)
+	post(t, b, "/v1/session/untrust")
+	closesWithBrowser(t, sessionCookie(t, b.Callback(cb)))
+	if !b.Principal().Session.Short {
+		t.Fatal("the step-up made the session long")
+	}
+}
+
+func TestShortSessionSignsOut(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b, own, kept := h.NewBrowser(), h.NewBrowser(), h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	kept.Jar[auth.SessionCookie] = b.Jar[auth.SessionCookie]
+	post(t, b, "/auth/logout")
+	signedOut(t, "its cookie after sign-out", kept)
+
+	b.Login("idp", cptest.Alice.Subject)
+	own.Login("idp", cptest.Alice.Subject)
+	post(t, own, "/auth/logout-others")
+	signedOut(t, "after Sign out other browsers", b)
+	signedIn(t, "the browser that asked", own)
+}
+
+func TestShortSessionIsReported(t *testing.T) {
+	h := cptest.New(t)
+	b, own := h.NewBrowser(), h.NewBrowser()
+	own.Login("idp", cptest.Alice.Subject)
+	b.Login("idp", cptest.Alice.Subject)
+	post(t, b, "/v1/session/untrust")
+	me := func(b *cptest.Browser) wire.MeResponse {
+		return cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response")
+	}
+	got := me(b).ShortSession
+	if got == nil || got.EndsAt != h.Clock.Now().Add(config.DefaultShortSessionAbsolute).UnixMilli() {
+		t.Errorf("the short session's page is told %+v", got)
+	}
+	if got := me(own).ShortSession; got != nil {
+		t.Errorf("a long session's page is told %+v", got)
+	}
+	list := cptest.Body[wire.SessionListResponse](t, own.Do(http.MethodGet, "/v1/sessions", nil), "session.list.response")
+	if len(list.Sessions) != 2 {
+		t.Fatalf("sessions %+v", list.Sessions)
+	}
+	for _, s := range list.Sessions {
+		if s.Short == s.Current {
+			t.Errorf("seen from her own browser: %+v", s)
+		}
+	}
+}

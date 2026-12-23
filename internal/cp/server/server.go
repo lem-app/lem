@@ -323,6 +323,16 @@ func (c *Core) routes() {
 		}
 	})
 	c.HandleCookie("GET /v1/sessions", c.Auth.Sessions)
+	c.HandleCookie("POST /v1/session/trust", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if httpx.EmptyBody(w, r, "session.trust.request") {
+			c.Auth.Trust(w, r, p)
+		}
+	})
+	c.HandleCookie("POST /v1/session/untrust", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if httpx.EmptyBody(w, r, "session.untrust.request") {
+			c.Auth.Untrust(w, r, p)
+		}
+	})
 	c.HandleCookie("POST /v1/identities/{provider}/disconnect", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		if httpx.EmptyBody(w, r, "identity.disconnect.request") {
 			c.Auth.Disconnect(w, r, p)

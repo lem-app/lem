@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/token"
@@ -1031,6 +1032,29 @@ func TestTabUseDoesNotExtendTheParentSession(t *testing.T) {
 	w.h.Clock.Advance(idle.Sub(w.h.Clock.Now()) + time.Second)
 	if st := c.state(); st != wire.TabExpired {
 		t.Fatalf("the tab, used daily, past its parent's idle expiry: %q, want %q", st, wire.TabExpired)
+	}
+}
+
+// A tab opened from a short session ends with it, however much both are used.
+func TestTabOfAShortSession(t *testing.T) {
+	parallel(t)
+	w := tabWorld(t)
+	if r := w.alice.Do(http.MethodPost, "/v1/session/untrust", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("untrust: %d %s", r.Status, r.Body)
+	}
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	for range 3 {
+		w.h.Clock.Advance(config.DefaultShortSessionAbsolute / 4)
+		if st, _, _ := w.alice.Me(); st != http.StatusOK {
+			t.Fatalf("the dashboard before the end: %d", st)
+		}
+		if st := c.state(); st != wire.TabLive {
+			t.Fatalf("before the short session's end: %q", st)
+		}
+	}
+	w.h.Clock.Advance(config.DefaultShortSessionAbsolute / 4)
+	if st := c.state(); st != wire.TabExpired {
+		t.Fatalf("at the short session's end: %q, want %q", st, wire.TabExpired)
 	}
 }
 

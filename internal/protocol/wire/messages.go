@@ -883,7 +883,12 @@ type MeResponse struct {
 	AgentView           bool            `json:"agent_view,omitempty"`
 	// Kept for a dashboard loaded before LEM_PANES was retired, which would otherwise
 	// keep version 1.
-	Panes bool `json:"panes,omitempty"`
+	Panes        bool          `json:"panes,omitempty"`
+	ShortSession *ShortSession `json:"short_session,omitempty"`
+}
+
+type ShortSession struct {
+	EndsAt int64 `json:"ends_at"`
 }
 
 type NoticeAckRequest struct {
@@ -1072,7 +1077,12 @@ type SessionInfo struct {
 	Network    string `json:"network,omitempty"`
 	Agent      string `json:"agent,omitempty"`
 	Current    bool   `json:"current"`
+	Short      bool   `json:"short,omitempty"`
 }
+
+type SessionTrustRequest struct{}
+
+type SessionUntrustRequest struct{}
 
 type LogoutAllRequest struct{}
 
