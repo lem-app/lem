@@ -46,7 +46,7 @@ type sessionList struct {
 const (
 	// The least time between two lists to one page.
 	sessionsFloor = 500 * time.Millisecond
-	// How often a list is made anew with nothing told: a title changes without a word to the engine.
+	// How often a list is made anew with nothing told: Claude Code's titles change without a word to the engine.
 	sessionsEvery = 3 * time.Second
 	// How long a title is kept over a file that is caught half written each time.
 	titleKept = 10 * time.Second
@@ -171,10 +171,14 @@ func (p *SessionsPage) line() []byte {
 	return encodeSessions(rows)
 }
 
-// title is what the agent calls session s now, "" while it does not say.
+// title is what the agent calls session s now, "" while it does not say. Claude Code's plugin is
+// not told the title, so for that agent's process alone it is read where Claude keeps it.
 func (p *SessionsPage) title(s agent.Live) title {
+	if s.Title != "" {
+		return title{text: s.Title}
+	}
 	setup := p.m.cfg.AgentSetup
-	if setup == nil {
+	if setup == nil || s.Agent != agent.ClaudeCode {
 		return title{}
 	}
 	text, torn := setup.SessionTitle(s.PID, s.ID)

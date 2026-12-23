@@ -50,7 +50,7 @@ raw() { git diff-tree -r --raw --no-renames --no-abbrev "$1" "$2"; }
 
 # The merges a commit message of this branch says it reverts, by the merge or
 # by a commit it brought.
-git log --format=%B "$base..HEAD" | sed -nE 's/^This reverts commit ([0-9a-f]{40})([^0-9a-f].*)?$/\1/p' >"$T/reverts"
+git log --format=%B "$base..HEAD" | sed -nE 's/^[[:space:]]*This reverts commit ([0-9a-f]{40})([^0-9a-f].*)?$/\1/p' >"$T/reverts"
 reverted() { # MERGE
   local r
   while read -r r; do
@@ -65,7 +65,8 @@ reverted() { # MERGE
 # again) or "kept" (as in P), one a line; "own" for every other file of the
 # commit. $T/did is the commit's own diff from P. A file added since OLD and
 # gone again beside deletions in the directory it was added to went with them,
-# and one the commit renames is still there: "own", not an old tree's lack of it.
+# and one the commit renames is still there: "own", not an old tree's lack of it,
+# unless the rename only takes back one of the merge's.
 sort_files() { # OLD P
   raw "$1" "$2" >"$T/merged"
   git ls-tree -r -d --name-only "$1" >"$T/dirs"
@@ -76,15 +77,16 @@ sort_files() { # OLD P
       for (g in gone) if (!(g in added) && (d == "" ? index(g, "/") == 0 : index(g, d "/") == 1)) return 1
       return 0
     }
+    function moved_on(f) { return f in renamed && !(renamed[f] in was && now[renamed[f]] == was[renamed[f]]) }
     FILENAME == ARGV[1] {dir[$0] = 1; next}
-    FILENAME == ARGV[2] {renamed[$2] = 1; next}
+    FILENAME == ARGV[2] {renamed[$2] = $3; next}
     {split($1, m, " ")}
     FILENAME == ARGV[3] {now[$2] = m[2] " " m[4]; if (m[2] == "000000") gone[$2] = 1; next}
     {was[$2] = substr(m[1], 2) " " m[3]; if (m[1] == ":000000") added[$2] = 1}
     END {
       for (f in was)
         if (!(f in now)) print "kept\t" f
-        else if (now[f] != was[f] || (f in added && (f in renamed || with_its_directory(f)))) print "own\t" f
+        else if (now[f] != was[f] || (f in added && (moved_on(f) || with_its_directory(f)))) print "own\t" f
         else print "undone\t" f
       for (f in now) if (!(f in was)) print "own\t" f
     }' "$T/dirs" "$T/renamed" "$T/did" "$T/merged"

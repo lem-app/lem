@@ -161,6 +161,10 @@ func TestSessionsStreamEndToEnd(t *testing.T) {
 		return len(rows) == 2 && rows[a]["folder"] == "/SECRET-a" && rows[b]["folder"] == "/SECRET-b" &&
 			rows[a]["title"] == "SECRET-title" && rows[b]["title"] == "SECRET-title"
 	})
+	say(`{"t":"title","title":"SECRET-title of its plugin"}`)
+	until("a title of its plugin's", func(rows map[string]map[string]any) bool {
+		return rows[a]["title"] == "SECRET-title of its plugin" && rows[b]["title"] == "SECRET-title"
+	})
 	for _, c := range [][2]string{{"busy", "working"}, {"waiting", "blocked"}, {"idle", "idle"}} {
 		say(fmt.Sprintf(`{"t":"event","event":{"kind":"state","status":%q}}`, c[0]))
 		until(c[1], func(rows map[string]map[string]any) bool {

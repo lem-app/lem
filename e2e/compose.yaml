@@ -47,6 +47,7 @@ x-common: &common
   dns_search: [ "." ]
   security_opt: [ "no-new-privileges:true" ]
   cgroup_parent: "${LEM_CGROUP:-}"
+  ulimits: { core: 0 }
   init: true
 
 x-net: &net
@@ -69,6 +70,7 @@ x-machine-side: &machine-side
   image: lem-e2e/machine:${E2E_TAG:?}
   init: true
   cgroup_parent: "${LEM_CGROUP:-}"
+  ulimits: { core: 0 }
   security_opt: [ "no-new-privileges:true" ]
 
 services:
@@ -77,6 +79,7 @@ services:
     image: lem-e2e/certs:${E2E_TAG:?}
     network_mode: none
     cgroup_parent: "${LEM_CGROUP:-}"
+    ulimits: { core: 0 }
     volumes: [ "certs:/certs", "logs:/logs" ]
 
   dns:
@@ -141,6 +144,7 @@ services:
     security_opt: [ "no-new-privileges:true" ]
     network_mode: service:coturn
     cgroup_parent: "${LEM_CGROUP:-}"
+    ulimits: { core: 0 }
     environment: { TURN_SECRET: *turn-secret, TURN_CLI_PASSWORD: *cli-password, SSL_CERT_FILE: /certs/ca.crt }
     command:
       - sh
@@ -268,6 +272,7 @@ services:
     cap_add: [ NET_ADMIN ]
     network_mode: service:c-machine
     cgroup_parent: "${LEM_CGROUP:-}"
+    ulimits: { core: 0 }
     environment: { <<: *net, LAN: "${E2E_LAN}" }
     command: [ "route" ]
     depends_on: { c-machine: { condition: service_started } }

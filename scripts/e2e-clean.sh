@@ -71,7 +71,8 @@ scan_containers() {
 # Every harness image, as "id|checkout|tag tag ...".
 scan_images() {
   local ids
-  ids="$(dl image ls --filter "label=$LEM_LABEL" --format '{{.ID}}')" || return 1
+  # Without -a, Docker 29 leaves out the untagged ones.
+  ids="$(dl image ls -a --filter "label=$LEM_LABEL" --format '{{.ID}}')" || return 1
   ids="$(grep . <<<"$ids" | sort -u)"
   [ -n "$ids" ] || return 0
   # shellcheck disable=SC2086 # image IDs, no spaces

@@ -333,8 +333,8 @@ case_terminal() {
   # has TEXT FILE: TEXT on the screen, the escape sequences taken out.
   has() { sed "s/${esc}\[[0-9;?]*[A-Za-z]//g" "$2" | grep -qF -- "$1"; }
   home_same() { [ "$(home_list)" = "$before" ]; }
-  run_tty() { # [ENV...]: install.sh at an 80 by 24 terminal, ENV after the terminal's
-    on_tty "stty cols ${COLS:-80} rows ${ROWS:-24}; env $tty_env $* sh $REL/install.sh${REDIR:-}"
+  run_tty() { # [ENV...]: install.sh (or SCRIPT) at an 80 by 24 terminal, ENV after the terminal's
+    on_tty "stty cols ${COLS:-80} rows ${ROWS:-24}; env $tty_env $* sh ${SCRIPT:-$REL/install.sh}${REDIR:-}"
   }
 
   plain() { # name, ENV...
@@ -468,6 +468,29 @@ lem install.sh: the verified release stays in $LIB/.staging-X until the next lem
   }
   check "install.sh at a terminal, ... no pause left running" no_pause
 
+  # The step ending at the painter's worst moments, held open in a copy of
+  # install.sh: between its last look for a signal and its pause, and before
+  # it has set its traps. The first waits the 120 s out when the signal is
+  # lost, the second until on_tty's limit.
+  at_moment() { # name, sed program that holds the moment open
+    local held=/var/tmp/lemt-held.sh
+    sed "$2" "$REL/install.sh" >"$held"
+    chmod 0644 "$held"
+    check "install.sh at a terminal, a step that ends $1: held open in the copy" test "$(cat "$held")" != "$(cat "$REL/install.sh")"
+    t0=$SECONDS
+    SCRIPT="$held" run_tty PATH="$TOOLS/nofrac:/usr/local/bin:/usr/bin:/bin" LEM_DOWNLOAD_URL="$URL/v0.1.0"
+    s_without=$((SECONDS - t0))
+    cut_at '▸'
+    check "install.sh at a terminal, ... drawn the same" drawn
+    drawn || dump 12
+    check "install.sh at a terminal, ... no step waits for the painter (${s_without} s, under 120)" test "$s_without" -lt 120
+    check "install.sh at a terminal, ... no pause left running" no_pause
+    rm -f "$held"
+  }
+  # shellcheck disable=SC2016 # install.sh's own variable
+  at_moment "as the spinner's pause starts" 's|^\t*sleep 1 &$|while [ -z "$stop" ]; do /bin/sleep 0.05; done; &|'
+  at_moment "as its painter starts" 's|^\t*paint_pid=\$!$|&; ui_stop|; s|^\t*stop=.. child=..$|/bin/sleep 1; &|'
+
   # The script killed while a spinner turns (kill -9, or Ctrl-\, which has
   # no trap): the painter finds it gone and shows the cursor again. The
   # leftovers of the download are killed after; a killed run leaves its
@@ -524,6 +547,15 @@ check "fresh: the engine runs with NoNewPrivs" grep -qx $'NoNewPrivs:\t1' "/proc
 check "fresh: install.json records the directories install.sh made" bash -c \
   "grep -q '\"$H/.local/lib\"' $LIB/install.json && grep -q '\"$LIB\"' $LIB/install.json"
 check "fresh: without Claude Code nothing of its plugin is added or said" bash -c "! grep -q plugin $OUT && test ! -e $LIB/agent"
+for _ in $(seq 1 50); do [ -L "$H/.local/bin/xdg-open" ] && break; sleep 0.2; done
+check "fresh: with no xdg-open on the machine, the engine's stands in" bash -c \
+  "test \"\$(readlink $H/.local/bin/xdg-open)\" = $LIB/lem-open && test \"\$(readlink $LIB/lem-open)\" = 0.1.0/lem"
+check "fresh: ... and outside a terminal of Lem's says, with nothing else, that there is no opener" bash -c \
+  "said=\"\$(su -l $U -c '~/.local/bin/xdg-open https://a.example/' </dev/null 2>&1)\"; test \$? = 127 -a -z \"\$said\""
+su -l "$U" -c "mkdir ~/a ~/b && cp $LIB/0.1.0/lem ~/a/xdg-open && cp $LIB/0.1.0/lem ~/b/xdg-open" </dev/null
+check "fresh: ... and two of them in the PATH do not run each other for ever" bash -c \
+  "for p in a:\\~/b b:\\~/a; do su -l $U -c \"PATH=~/\$p:\\\$PATH timeout 20 xdg-open https://a.example/\" </dev/null; test \$? = 127 || exit 1; done"
+su -l "$U" -c 'rm -r ~/a ~/b' </dev/null
 check "fresh: nothing outside HOME changed" test "$(outside)" = "$base_outside"
 outside_diff
 
@@ -578,6 +610,7 @@ henv() { runuser -u "$U" -- cat "/proc/${hshell:-0}/environ" 2>/dev/null | tr '\
 check "holder: the shell has the account's HOME, USER and SHELL" bash -c \
   "e=\"\$(runuser -u $U -- cat /proc/${hshell:-0}/environ | tr '\0' '\n')\"; grep -qx 'HOME=$H' <<<\"\$e\" && grep -qx 'USER=$U' <<<\"\$e\" && grep -qx 'LOGNAME=$U' <<<\"\$e\" && grep -q '^SHELL=/' <<<\"\$e\""
 leaked="$(henv | grep -E '^(INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_EXEC_PID|NOTIFY_SOCKET|MANAGERPID|LEM_[A-Z_]*)=' | cut -d= -f1 | tr '\n' ' ')"
+check "holder: ... and Lem's opener for a browser" grep -qx "BROWSER=$LIB/lem-open" <<<"$(henv)"
 check "holder: the shell has nothing of the service manager's or of the engine's unit [${leaked:-none}]" test -z "$leaked"
 # A pid of 0 is the caller's own process group to kill: without a holder or a shell to name,
 # nothing is the same.
@@ -695,6 +728,8 @@ check "chain: 0.3.0's changed engine unit is placed" grep -q 'this release chang
 check "chain: current 0.3.0, previous 0.2.0, 0.1.0 removed after the health check" bash -c \
   "test \"\$(readlink $LIB/current)\" = 0.3.0 -a \"\$(readlink $LIB/previous)\" = 0.2.0 -a ! -e $LIB/0.1.0"
 check "chain: the engine healthy on 0.3.0" engine_on 0.3.0
+for _ in $(seq 1 50); do [ "$(readlink "$LIB/lem-open")" = 0.3.0/lem ] && break; sleep 0.2; done
+check "chain: xdg-open is 0.3.0's" test "$(readlink -f "$H/.local/bin/xdg-open")" = "$(readlink -f "$LIB/0.3.0/lem")"
 check "chain: the shell survived" alive
 # What lem status and lem update tell a person to type for an older holder: the running engine
 # starts its own version's in its place. One holder and one shell again for the rest of the run.

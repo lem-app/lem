@@ -183,19 +183,21 @@ main() {
 			printf "%.$(($2 - 1))s%s" "$1" "$m_more"
 		fi
 	}
-	# paint_end SIGNAL: the painter stopped, TERM to finish what it owes
-	# (the logo whole, the held lines), USR1 to stop where it is.
+	# paint_end SIGNAL: the painter stopped, USR2 to finish what it owes
+	# (the logo whole, the held lines), USR1 to stop where it is. A signal
+	# this script traps itself is lost on a painter that has not set its own
+	# yet; these end it, and what it owes is still due.
 	paint_end() {
 		[ -n "$paint_pid" ] || return 0
 		kill -s "$1" "$paint_pid" 2>/dev/null
-		wait "$paint_pid" 2>/dev/null
-		paint_pid='' intro_due=no held=''
+		wait "$paint_pid" 2>/dev/null && intro_due=no held=''
+		paint_pid=''
 	}
 	# ui_stop: nothing drawing, everything owed on the screen, the cursor
 	# back; before anything is said.
 	ui_stop() {
 		[ "$fancy" = yes ] || return 0
-		paint_end TERM
+		paint_end USR2
 		if [ "$intro_due" = yes ]; then
 			printf '\n\n\n\n\n\n\n\n' >&2
 			logo 99
@@ -222,7 +224,7 @@ main() {
 	# until the next line is said.
 	ui_run() {
 		[ "$fancy" = yes ] || return 0
-		paint_end TERM
+		paint_end USR2
 		if [ "$ui_hidden" = no ]; then
 			printf '%s[?25l' "$e" >&2
 			ui_hidden=yes
@@ -235,13 +237,19 @@ main() {
 		# trap stops it.
 		(
 			stop='' child=''
-			trap 'stop=finish; [ -z "$child" ] || kill "$child" 2>/dev/null' TERM
-			trap 'stop=abort; [ -z "$child" ] || kill "$child" 2>/dev/null' USR1
+			# KILL: a child still a copy of this shell loses a trapped signal.
+			end_child() { [ -z "$child" ] || kill -s KILL "$child" 2>/dev/null; }
+			wait_child() {
+				child=$!
+				[ -z "$stop" ] || end_child
+				wait "$child" 2>/dev/null
+			}
+			trap 'stop=finish; end_child' USR2
+			trap 'stop=abort; end_child' USR1
 			if [ "$intro_due" = yes ]; then
 				printf '\n\n\n\n\n\n\n\n' >&2
 				logo 3 exec &
-				child=$!
-				wait "$child" 2>/dev/null
+				wait_child
 				child=''
 				[ "$stop" = abort ] && exit 0
 				# Cut short: the logo whole, at once.
@@ -257,12 +265,10 @@ main() {
 				shift
 				set -- "$@" "$f"
 				sleep 0.08 2>/dev/null &
-				child=$!
 				# A sleep without fractions: whole seconds, as interruptible.
-				if ! wait "$child" 2>/dev/null && [ -z "$stop" ]; then
+				if ! wait_child && [ -z "$stop" ]; then
 					sleep 1 &
-					child=$!
-					wait "$child" 2>/dev/null
+					wait_child
 				fi
 				child=''
 			done
@@ -272,7 +278,6 @@ main() {
 			[ -n "$stop" ] || printf '%s%s[?25h' "$c_off" "$e" >&2
 		) &
 		paint_pid=$!
-		intro_due=no held=''
 	}
 	# ui_ok LABEL [DETAIL]: a step done; DETAIL dim beside it, or under it
 	# when the two do not fit the width. Held while the logo is still due.

@@ -6,7 +6,7 @@
 
 import type { BrowserContext, Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { RES, contentFrame, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
 
 type Carries = { carried: string[] };
 
@@ -153,7 +153,7 @@ test('two tabs on one app: a request of a tab whose frame answers the worker lat
   const t1 = await openTab(context);
   const t2 = await openTab(context);
   // Tab 1 alone has the focus: only its late answer speaks against it.
-  await t2.locator('main').click({ position: { x: 2, y: 2 } });
+  await pressChrome(t2);
   await t1.bringToFront();
   await answerLate(t1);
   // No answer in time has named this document: only the word its preamble had the frame send. The
@@ -200,7 +200,7 @@ for (const [name, go] of [
     const c2 = await resourceFrame(t2, RES.a1);
     const held = () => c2.evaluate(() => (window as unknown as Held).held?.length);
     await expect.poll(held).toBe(1);
-    await t2.locator('main').click({ position: { x: 2, y: 2 } });
+    await pressChrome(t2);
     await t1.bringToFront();
     const gone = go(t1);
     // Tab 1's own navigation may go over tab 2's connection too: released once it went either way.
@@ -214,7 +214,7 @@ for (const [name, go] of [
     });
     await gone;
     await contentFrame(t2, RES.a1);
-    await t2.locator('main').click({ position: { x: 2, y: 2 } });
+    await pressChrome(t2);
     await t1.bringToFront();
     await outlives(await content(t1), t1, t2);
   });

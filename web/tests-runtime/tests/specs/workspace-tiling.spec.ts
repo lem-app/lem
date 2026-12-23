@@ -3,7 +3,9 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn } from '../lib/rt.ts';
+import { openAsViewer, ownToo } from '../lib/viewer.ts';
+import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn, accountItem, menusSettled, pressChrome } from '../lib/rt.ts';
+import { STORY, agent } from '../lib/agent.ts';
 
 const SETTLE_MS = 300;
 
@@ -146,8 +148,116 @@ test.describe('the cover', () => {
   });
 });
 
-test('a divider takes the pointer over its whole hit area, and that area overlaps no frame', async ({ page }) => {
+async function pickStyle(page: Page, style: 'Comfortable' | 'Compact') {
+  await (await accountItem(page, style)).click();
+  await page.keyboard.press('Escape');
+  await expect(workspace(page).getByTestId('panes')).toHaveAttribute('data-style', style.toLowerCase());
+  await menusSettled(page);
+}
+
+test('Compact: one line between two panes, none around them, and a divider wider than the line it draws', async ({ page }) => {
   await setup(page);
+  await pickStyle(page, 'Compact');
+  await splitPane(page, RES.a1, 'Split down');
+  await open(page, RES.a2);
+  const panes = workspace(page).getByTestId('panes');
+  await expect(panes).not.toHaveAttribute('data-settling', 'true');
+  const box = await boxOf(page, panes);
+  const beside = await boxOf(page, page.getByTestId('workspace-list-sidebar').locator('xpath=ancestor::aside'));
+  const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  expect(box, 'the panes are inset from the edges of their area').toEqual({
+    x: beside.x + beside.width,
+    y: 0,
+    width: width - beside.width,
+    height,
+  });
+  const [left, above, below] = [
+    await boxOf(page, slot(page, RES.termA).locator('iframe').first()),
+    await boxOf(page, slot(page, RES.a1).locator('iframe').first()),
+    await boxOf(page, slot(page, RES.a2).locator('iframe').first()),
+  ];
+  const under = await boxOf(page, head(page, RES.a2));
+  expect(left.x, 'a gap at the left edge').toBe(box.x);
+  expect(above.x - (left.x + left.width), 'between two frames side by side').toBe(1);
+  expect(under.y - (above.y + above.height), 'between a frame and the bar under it').toBe(1);
+  expect([above.x + above.width, below.x + below.width], 'a gap at the right edge').toEqual([width, width]);
+  expect([left.y + left.height, below.y + below.height], 'a gap at the bottom edge').toEqual([height, height]);
+  // What shows through the 1 px is the panes' own colour, the border's.
+  expect(
+    await panes.evaluate((e) => getComputedStyle(e).backgroundColor === getComputedStyle(e).borderTopColor),
+    'the line is not of the border colour',
+  ).toBe(true);
+  for (const r of [RES.termA, RES.a1, RES.a2])
+    for (const part of [head(page, r), slot(page, r)])
+      expect(
+        await part.evaluate((e) => {
+          const s = getComputedStyle(e);
+          return [s.borderRadius, s.borderWidth, s.padding];
+        }),
+        `${r.label} draws an edge of its own`,
+      ).toEqual(['0px', '0px', '0px']);
+  // The pane with the keys is told by its bar: a ring would be a second line beside the border.
+  await expect(head(page, RES.a2)).toHaveAttribute('data-tone', 'active');
+  const bar = (r: Res) => head(page, r).evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(await bar(RES.a2), 'its bar is as the others').not.toBe(await bar(RES.a1));
+  expect(
+    await panes.locator(':scope > *').evaluateAll((els) => els.filter((e) => getComputedStyle(e).boxShadow !== 'none').length),
+    'a ring is drawn over a pane',
+  ).toBe(0);
+  const upright = workspace(page).locator('[data-testid="divider"][aria-orientation="vertical"]');
+  const y = left.y + left.height / 2;
+  for (const x of [above.x - 4, above.x + 3])
+    expect(
+      await upright.evaluate((e, at) => e === document.elementFromPoint(at.x, at.y), { x, y }),
+      'the divider is no wider than its line',
+    ).toBe(true);
+  await drag(page, { x: above.x + 2.5, y }, [{ x: above.x - 97.5, y }]);
+  await expect.poll(async () => (await boxOf(page, slot(page, RES.a1))).x).toBe(above.x - 100);
+});
+
+test('Focus is drawn as Compact is, whatever the style kept under it', async ({ page }) => {
+  await setup(page);
+  await pickStyle(page, 'Comfortable');
+  await (await accountItem(page, 'Focus')).click();
+  const panes = workspace(page).getByTestId('panes');
+  await expect(panes).toHaveAttribute('data-style', 'focus');
+  await expect(panes).not.toHaveAttribute('data-settling', 'true');
+  expect(await boxOf(page, panes)).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+  const left = await boxOf(page, slot(page, RES.termA).locator('iframe').first());
+  const right = await boxOf(page, slot(page, RES.a1).locator('iframe').first());
+  expect([left.x, left.y + left.height, right.x + right.width], 'a gap at an edge').toEqual([0, 900, 1440]);
+  expect(right.x - (left.x + left.width), 'between two frames').toBe(1);
+});
+
+test("someone else's pane: in Compact its bar's top edge says so, with the keys and without, and no line is drawn round it", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAsViewer(page);
+  await ownToo(page);
+  await splitPane(page, RES.termA);
+  await open(page, RES.termB);
+  // Both are named "shell".
+  const bar = (r: Res) => workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
+  for (const keys of [RES.termB, RES.termA]) {
+    await pickStyle(page, 'Compact');
+    await activate(page, keys);
+    await expect(bar(keys)).toHaveAttribute('data-tone', 'active');
+    const edge = await boxOf(page, bar(RES.termA).getByTestId('share-edge'));
+    const b = await boxOf(page, bar(RES.termA));
+    expect(edge, 'not the top edge of the bar').toEqual({ ...b, height: 2 });
+    await expect(bar(RES.termB).getByTestId('share-edge'), "the user's own pane is marked").toHaveCount(0);
+    await expect(page.getByTestId('share-ring'), 'a second line beside the border').toHaveCount(0);
+    const sky = await bar(RES.termA).getByTestId('share-edge').evaluate((e) => getComputedStyle(e).backgroundColor);
+    await pickStyle(page, 'Comfortable');
+    await expect(page.getByTestId('share-edge')).toHaveCount(0);
+    await pressChrome(page);
+    await expect(bar(RES.termA)).toHaveAttribute('data-tone', 'plain');
+    await expect.poll(() => bar(RES.termA).evaluate((e) => getComputedStyle(e).borderTopColor), { message: 'Comfortable lost its ring' }).toBe(sky);
+  }
+});
+
+test('Comfortable: a divider takes the pointer over its whole hit area, and that area overlaps no frame', async ({ page }) => {
+  await setup(page);
+  await pickStyle(page, 'Comfortable');
   const d = await boxOf(page, workspace(page).getByTestId('divider'));
   expect(d.width, 'the hit area is 8 px on a fine pointer').toBeGreaterThanOrEqual(8);
   for (const r of [RES.termA, RES.a1]) {
@@ -165,8 +275,9 @@ test('a divider takes the pointer over its whole hit area, and that area overlap
 test.describe('touch', () => {
   test.use({ hasTouch: true });
 
-  test('a coarse pointer: the divider takes 24 px, still over no frame', async ({ page }) => {
+  test('a coarse pointer, Comfortable: the divider takes 24 px, still over no frame', async ({ page }) => {
     await setup(page);
+    await pickStyle(page, 'Comfortable');
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the pointer is coarse').toBe(true);
     const d = await boxOf(page, workspace(page).getByTestId('divider'));
     expect(d.width, 'the hit area is under 24 px on a coarse pointer').toBeGreaterThanOrEqual(24);
@@ -175,6 +286,16 @@ test.describe('touch', () => {
       const apart = f.x + f.width <= d.x + 0.5 || d.x + d.width <= f.x + 0.5;
       expect(apart, `the divider's hit area overlaps ${r.label}'s frame`).toBe(true);
     }
+  });
+
+  test('a coarse pointer, Compact: the divider takes 24 px, 11.5 of them over the frame at each side', async ({ page }) => {
+    await setup(page);
+    await pickStyle(page, 'Compact');
+    const d = await boxOf(page, workspace(page).getByTestId('divider'));
+    const left = await boxOf(page, slot(page, RES.termA).locator('iframe').first());
+    const right = await boxOf(page, slot(page, RES.a1).locator('iframe').first());
+    expect(right.x - (left.x + left.width)).toBe(1);
+    expect([d.width, left.x + left.width - d.x, d.x + d.width - right.x]).toEqual([24, 11.5, 11.5]);
   });
 
   test('a second finger on another handle starts nothing, and its release ends nothing', async ({ page, browserName }) => {
@@ -378,11 +499,12 @@ test.describe('frames and sizes', () => {
     await drag(page, await centreOf(head(page, RES.a1).getByTestId('pane-name')), [
       await centreOf(page.locator('[data-ws-entry]').nth(1)),
     ]);
-    await expect(slot(page, RES.a1)).toBeHidden();
-    await check('a drop on another workspace');
-    await page.getByRole('button', { name: /workspace 2 of 2/ }).click();
+    await expect(page.getByRole('button', { name: /workspace 2 of 2/ }), 'the pane was not followed').toHaveAttribute('aria-current', 'true');
     await expect(slot(page, RES.a1)).toBeVisible();
+    await expect(slot(page, RES.a1), 'the pane moved has no keys').toHaveAttribute('data-keys', 'true');
+    await check('a drop on another workspace');
     await page.getByRole('button', { name: /workspace 1 of 2/ }).click();
+    await expect(slot(page, RES.a1)).toBeHidden();
     await check('a workspace switch');
     const first = await boxOf(page, page.locator('[data-ws-entry]').nth(0));
     await drag(page, await centreOf(page.locator('[data-ws-entry]').nth(1)), [{ x: first.x + first.width / 2, y: first.y + 2 }]);
@@ -390,6 +512,30 @@ test.describe('frames and sizes', () => {
     await check('a reorder');
     for (const f of [app, conn, term])
       expect(await f.evaluate(() => (window as unknown as { __alive?: number }).__alive), 'a frame reloaded').toBe(1);
+  });
+
+  test('a terminal moved to another workspace from its menu: shown there with the keys, on the connection it had', async ({ page }) => {
+    const { app } = await setup(page);
+    const term = await resourceFrame(page, RES.termA);
+    await term.evaluate(() => ((window as unknown as { __alive: number }).__alive = 1));
+    await page.getByRole('button', { name: 'New workspace' }).first().click();
+    await page.getByRole('button', { name: /workspace 1 of 2/ }).click();
+    await expect(slot(page, RES.termA)).toBeVisible();
+    const t0 = Date.now();
+    await paneItem(page, RES.termA, 'Move');
+    await page.getByRole('menuitem', { name: 'Move to New workspace', exact: true }).click();
+    await expect(page.getByRole('button', { name: /workspace 2 of 2/ })).toHaveAttribute('aria-current', 'true');
+    await expect(slot(page, RES.termA)).toBeVisible();
+    await expect(slot(page, RES.a1)).toBeHidden();
+    await expect(slot(page, RES.termA)).toHaveAttribute('data-keys', 'true');
+    await expect.poll(() => term.evaluate(() => document.hasFocus())).toBe(true);
+    await page.keyboard.type('whoami');
+    const typed = async () =>
+      (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
+    await expect.poll(typed).toBe('whoami');
+    expect((await hostLog('syn')).filter((l) => l.at >= t0), 'the move connected anew').toEqual([]);
+    expect(await term.evaluate(() => (window as unknown as { __alive?: number }).__alive), 'the terminal reloaded').toBe(1);
+    expect(await seen(app), 'the app left behind saw the press').toEqual([]);
   });
 
   test('a divider stepped from the keyboard: the terminal’s engine is told once, after the last step', async ({ page }) => {
@@ -432,6 +578,186 @@ test.describe('frames and sizes', () => {
     const sent = (await hostLog('resize')).length - before;
     expect(sent, '[regression] the terminal was resized at each step').toBeLessThanOrEqual(2);
     expect(sent).toBeGreaterThanOrEqual(1);
+  });
+});
+
+test.describe('the controls of a pane the user is not in', () => {
+  const CONTROLS = ['New pane', 'Zoom', 'Close pane'];
+  const control = (page: Page, r: Res, name: string) => head(page, r).getByRole('button', { name, exact: true });
+  // Each control drawn, and each that the browser would give a press to.
+  const state = async (page: Page, r: Res, names = CONTROLS) => {
+    const drawn: string[] = [];
+    const pressed: string[] = [];
+    for (const name of names) {
+      const s = await control(page, r, name).evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+        return { drawn: el.checkVisibility({ opacityProperty: true }), pressed: hit !== null && el.contains(hit) };
+      });
+      if (s.drawn) drawn.push(name);
+      if (s.pressed) pressed.push(name);
+    }
+    return { drawn, pressed };
+  };
+  // Playwright gives a move over another site's frame to that frame alone. A real pointer's entry
+  // and exit are told to the page too, so here it goes in and out by the pane's header.
+  const toHead = async (page: Page, r: Res) => {
+    const b = await boxOf(page, head(page, r));
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const all = { drawn: CONTROLS, pressed: CONTROLS };
+  const none = { drawn: [], pressed: [] };
+
+  test('out of sight and reach at rest; there, in the same place, with the pointer anywhere over the pane', async ({ page }) => {
+    await setup(page);
+    const t = await boxOf(page, slot(page, RES.termA));
+    await toHead(page, RES.a1);
+    expect(await state(page, RES.termA), 'at rest').toEqual(none);
+    expect(await state(page, RES.a1), 'the pane the user is in').toEqual(all);
+    const name = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
+
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height - 40);
+    await expect.poll(() => state(page, RES.termA), { message: 'over the body' }).toEqual(all);
+    expect(await boxOf(page, head(page, RES.termA).getByTestId('pane-name')), 'the name moved').toEqual(name);
+    await page.waitForTimeout(500); // wait-ok: that they stay has no event
+    expect(await state(page, RES.termA), 'at rest over the body').toEqual(all);
+
+    await toHead(page, RES.a1);
+    await expect.poll(() => state(page, RES.termA), { message: 'the pointer left' }).toEqual(none);
+
+    await control(page, RES.termA, 'Close pane').focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(control(page, RES.termA, 'Zoom')).toBeFocused();
+    expect(await state(page, RES.termA), 'the keyboard on one').toEqual(all);
+    await head(page, RES.a1).getByTestId('pane-name').focus();
+    expect(await state(page, RES.termA)).toEqual(none);
+
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height - 40);
+    await control(page, RES.termA, 'Close pane').click();
+    await expect(slot(page, RES.termA)).toHaveCount(0);
+  });
+
+  test('New pane opens an empty one along the longer side, its field with the keys; pressed again it leads there', async ({ page }) => {
+    await setup(page);
+    const t = await boxOf(page, slot(page, RES.termA));
+    expect(t.height).toBeGreaterThan(t.width);
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2);
+    await control(page, RES.termA, 'New pane').click();
+    const empty = workspace(page).getByTestId('empty-pane');
+    const field = empty.getByRole('textbox', { name: 'Open a terminal or app here' });
+    await expect(field).toBeFocused();
+    const e = await boxOf(page, empty);
+    expect(e.x).toBe(t.x);
+    expect(e.y).toBeGreaterThan(t.y);
+    await page.keyboard.type(RES.a2.label);
+    await expect(field).toHaveValue(RES.a2.label);
+    await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+    await choosePane(page, RES.a1);
+    await expect(field).not.toBeFocused();
+    await control(page, RES.a1, 'New pane').click();
+    await expect(field).toBeFocused();
+    await expect(empty).toHaveCount(1);
+    await expect(workspace(page).getByTestId('pane-head')).toHaveCount(3);
+  });
+
+  test('a press on the bar keeps them; a drag puts them away', async ({ page }) => {
+    await setup(page);
+    const n = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
+    await page.mouse.move(n.x + n.width / 2, n.y + n.height / 2);
+    await expect.poll(() => state(page, RES.termA)).toEqual(all);
+    await page.mouse.down();
+    await page.waitForTimeout(100); // wait-ok: that they stay has no event
+    expect(await state(page, RES.termA), 'the press put them away').toEqual(all);
+    await page.mouse.move(n.x + n.width / 2 + 30, n.y + n.height / 2, { steps: 4 });
+    await expect(page.getByTestId('drag-cover')).toBeVisible();
+    expect((await state(page, RES.termA)).drawn, 'mid-drag').toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  });
+
+  test.describe('on a touch screen', () => {
+    test.use({ hasTouch: true });
+    test.beforeEach(() => agent.on());
+    test.afterEach(() => agent.off());
+
+    const NAMES = ['Agent', 'Terminal', ...CONTROLS];
+    const seenAll = { drawn: NAMES, pressed: NAMES };
+    const lit = (page: Page) => control(page, RES.termA, 'Terminal').getAttribute('aria-pressed');
+    const start = async (page: Page) => {
+      await agent.session();
+      await agent.say(...STORY);
+      await setup(page);
+      await expect(control(page, RES.termA, 'Terminal')).toHaveAttribute('aria-pressed', 'true');
+    };
+    const rest = async (page: Page) => {
+      await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+      await choosePane(page, RES.a1);
+      await toHead(page, RES.a1);
+      await expect.poll(() => state(page, RES.termA, NAMES)).toEqual(none);
+    };
+    const untouched = async (page: Page, what: string) => {
+      await expect(head(page, RES.termA), what).toHaveAttribute('data-on', 'true');
+      await page.waitForTimeout(400); // wait-ok: that nothing happens has no event
+      await expect(workspace(page).getByTestId('pane-head'), what).toHaveCount(2);
+      expect(await lit(page), what).toBe('true');
+    };
+
+    for (const style of ['Compact', 'Comfortable'])
+      test(`${style}: a tap anywhere at a control at rest makes the pane the one, and presses none`, async ({ page }) => {
+        await start(page);
+        await (await accountItem(page, style)).click();
+        if ((await page.getByRole('menu').count()) > 0) await page.keyboard.press('Escape');
+        await menusSettled(page);
+        const row = await boxOf(page, head(page, RES.termA));
+        for (const name of NAMES) {
+          const b = await boxOf(page, control(page, RES.termA, name));
+          const x = b.x + b.width / 2;
+          for (const [where, px, py] of [
+            ['above', x, row.y + 2],
+            ['centre', x, b.y + b.height / 2],
+            ['below', x, row.y + row.height - 2],
+            ['at its left', b.x - 1, b.y + b.height / 2],
+          ] as const) {
+            await rest(page);
+            await page.touchscreen.tap(px, py);
+            await untouched(page, `a tap ${where} of ${name}`);
+          }
+        }
+        expect(await state(page, RES.termA, NAMES)).toEqual(seenAll);
+      });
+
+    test('a double tap’s second press is no control’s either; the next one is', async ({ page }) => {
+      await start(page);
+      for (const name of ['Agent', ...CONTROLS]) {
+        await rest(page);
+        const b = await boxOf(page, control(page, RES.termA, name));
+        const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+        await held(page, async () => {
+          await page.touchscreen.tap(x, y);
+          await expect.poll(() => state(page, RES.termA, NAMES)).toEqual(seenAll);
+          await page.touchscreen.tap(x, y);
+          await untouched(page, `a double tap on ${name}`);
+        });
+      }
+      const b = await boxOf(page, control(page, RES.termA, 'Close pane'));
+      await page.waitForTimeout(600); // wait-ok: past DOUBLE_PRESS_MS, which has no event
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+      await expect(slot(page, RES.termA)).toHaveCount(0);
+    });
+
+    test('a tap on the status of pane mode ends it, and presses no control that comes in its place', async ({ page }) => {
+      await start(page);
+      for (const name of CONTROLS) {
+        await choosePane(page, RES.termA);
+        await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+        const b = await boxOf(page, control(page, RES.termA, name));
+        await page.keyboard.press('Control+Shift+Space');
+        await expect(head(page, RES.termA).getByTestId('pane-status')).toBeVisible();
+        await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+        await expect(head(page, RES.termA).getByTestId('pane-status')).toHaveCount(0);
+        await untouched(page, `a tap where ${name} comes`);
+      }
+    });
   });
 });
 

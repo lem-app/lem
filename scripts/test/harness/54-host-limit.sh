@@ -423,29 +423,40 @@ hl_reset
 hl_labelled() {
   hl_run a 'LEM_CGROUP=lem-tests.slice; docker run --rm --network none img; docker create img; docker network create n'
   hl_run k 'LEM_OWNER=kept; docker run --rm --network none keep; docker network create keep'
-  hl_has k && [ "$(grep -cE '^start .*--label org\.lem\.run=kept (--rm --network none )?keep$' "$HD/log")" = 2 ] || return 1
+  hl_has k && [ "$(grep -cE '^start .*--label org\.lem\.run=kept (--ulimit core=0 --rm --network none )?keep$' "$HD/log")" = 2 ] || return 1
   hl_has a && [ "$(grep -cE '^start (run|create) --cgroup-parent lem-tests\.slice --label org\.lem\.run=[^ ]+/[0-9]+ ' "$HD/log")" = 2 ] &&
     grep -qE '^start network create --label org\.lem\.run=[^ ]+/[0-9]+ n$' "$HD/log"
 }
 check "slice: a harness's docker run and create name the slice and the run, a network the run" hl_labelled
+hl_coreless() { [ "$(grep -cE '^start (run|create) .*--ulimit core=0 ' "$HD/log")" = 3 ]; }
+check "core files: a harness's docker run and create leave no core file" hl_coreless
 hl_noslice() { hl_reset; hl_run a 'LEM_CGROUP=; docker run --rm --network none img'; hl_has a && ! grep -q cgroup-parent "$HD/log"; }
 check "slice: none where there is no systemd, or on CI" hl_noslice
 # Each service of a compose file is in it, or merges an anchor that is.
-hl_compose() { # FILE: services that are not
-  awk '
+HL_SLICE='cgroup_parent: "${LEM_CGROUP:-}"'
+HL_NO_CORE='ulimits: { core: 0 }'
+hl_compose() { # FILE [LINE]: services that are not, or have not that line
+  awk -v line="${2:-$HL_SLICE}" '
     /^x-[a-z-]+: &/ {top = $2; sub(/^&/, "", top); svc = ""; next}
     /^services:/ {on = 1; top = ""; next}
     /^[a-z]/ {top = ""; on = 0; next}
-    on && /^  [a-z-]+:$/ {svc = $1; sub(/:$/, "", svc); all[svc] = 1; next}
+    on && /^  [a-z0-9-]+:$/ {svc = $1; sub(/:$/, "", svc); all[svc] = 1; next}
     /^ +<<: \*/ {a = $2; sub(/^\*/, "", a); if (top != "") up[top] = a; else if (svc != "" && $0 ~ /^    <</) up["s:" svc] = a}
-    /^ +cgroup_parent: "\$\{LEM_CGROUP:-\}"$/ {if (top != "") has[top] = 1; else if (svc != "") has["s:" svc] = 1}
-    END {n = 0; for (s in all) {n++; k = "s:" s; while (k != "" && !(k in has)) k = up[k]; if (k == "") print s}; if (n < 5) print "too few services read: " n}' "$1" || echo unread
+    {s = $0; sub(/^ +/, "", s)}
+    s == line {if (top != "") has[top] = 1; else if (svc != "") has["s:" svc] = 1}
+    END {n = 0; for (s in all) {n++; k = "s:" s; while (k != "" && !(k in has)) k = up[k]; if (k == "") print s}; if (n < 4) print "too few services read: " n}' "$1" || echo unread
 }
 for f in /work/carriers/web/tests-runtime/compose.yaml /work/carriers/e2e/compose.yaml; do
   check "slice: every service of ${f#/work/carriers/} is in it [$(hl_compose "$f" | paste -sd' ')]" test -z "$(hl_compose "$f")"
   sed '0,/^    cgroup_parent: /{/^    cgroup_parent: /d}' "$f" >"$HL/c.yaml"
   check "slice guard: a service of ${f#/work/carriers/} without it is found" test "$(hl_compose "$HL/c.yaml")" = certs
   check "sweep: each network of ${f#/work/carriers/} names its run" test "$(grep -c '^        - subnet: ' "$f")" = "$(grep -cxF '    labels: { org.lem.run: "${LEM_RUN:-}" }' "$f")"
+done
+# bcontrol is built and never run.
+for f in /work/carriers/web/tests-runtime/compose.yaml /work/carriers/e2e/compose.yaml /work/carriers/deploy/test/world.yaml /work/carriers/deploy/test/peers.yaml; do
+  check "core files: no service of ${f#/work/carriers/} leaves a core file" test -z "$(hl_compose "$f" "$HL_NO_CORE" | grep -vx bcontrol)"
+  sed '/^x-/,/^$/{/^  ulimits: /d}' "$f" >"$HL/c.yaml"
+  check "core files guard: services of ${f#/work/carriers/} without the limit are found" test -n "$(hl_compose "$HL/c.yaml" "$HL_NO_CORE" | grep -vx bcontrol)"
 done
 # A docker run or network that goes round the function: another program's
 # child, or a script without the library. One with no network is let be.
