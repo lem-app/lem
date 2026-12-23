@@ -622,16 +622,19 @@ func TestAProgramIsReadOnce(t *testing.T) {
 	}
 	put("2.6.6")
 	for range 3 {
+		b.l.seen = nil
 		if p, err := b.l.AddNow(); p != nil || CodeOf(err) != CodeOldAgent {
 			t.Fatalf("%v %v", p, err)
 		}
 	}
+	b.l.seen = nil
 	b.state(NotInstalled, "old_agent")
 	if reads != 1 {
 		t.Fatalf("read %d times", reads)
 	}
 	kept := filepath.Join(b.Lib, "agent/opencode.programs")
 	was := b.read(kept)
+	b.l.seen = nil
 	b.write(kept, strings.Replace(was, "2.6.6", "9.x", 1))
 	if st := b.state(NotInstalled, "old_agent"); st.Version != "2.6.6" {
 		t.Fatalf("what is no version is taken for one: %q", st.Version)
@@ -672,6 +675,36 @@ func TestAProgramIsReadOnce(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(b.Lib, "agent")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("Lem's folder keeps %v", err)
+	}
+}
+
+// An agent that updates itself under a running engine is read again once, not for every look, and so
+// is one that tells no version.
+func TestARunningEngineReadsAProgramOnce(t *testing.T) {
+	b := newLinkBox(t, "")
+	program := filepath.Join(b.home, ".opencode/bin/opencode")
+	b.mkdir(filepath.Dir(program))
+	b.l.Programs = []string{program}
+	reads := 0
+	b.l.inside = func(r io.Reader) string { reads++; return openCodeInside(r) }
+	for i, c := range []struct{ text, version string }{
+		{`="2.6.7",GL="latest"`, "2.6.7"},
+		{`="2.6.8",GL="latest"`, "2.6.8"},
+		{"of another channel", ""},
+	} {
+		_ = os.Remove(program)
+		b.write(program, c.text)
+		if err := os.Chmod(program, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			if st, err := b.l.Look(); err != nil || st.Version != c.version {
+				t.Fatalf("%+v, %v, want %q", st, err, c.version)
+			}
+		}
+		if reads != i+1 {
+			t.Fatalf("%q: read %d times, want %d", c.text, reads, i+1)
+		}
 	}
 }
 

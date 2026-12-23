@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -44,6 +45,9 @@ type Link struct {
 	ConfigDir string   // the agent's
 	Programs  []string // where its program may be
 	Plugin    map[string][]byte
+
+	reading sync.Mutex
+	seen    map[string]readProgram // by this process, those that told no version among them
 }
 
 type linkRecord struct {
@@ -94,11 +98,22 @@ type readProgram struct {
 // reader tells versions from programs' bytes, or from known where a program is as it was then.
 func (l *Link) reader(known, read map[string]readProgram) func(string) string {
 	return func(path string) string {
+		l.reading.Lock()
+		defer l.reading.Unlock()
 		var st unix.Stat_t
 		if unix.Stat(path, &st) != nil {
 			return ""
 		}
 		now := readProgram{Inode: st.Ino, Size: st.Size, Changed: st.Ctim.Nano()}
+		if was, ok := l.seen[path]; ok {
+			now.Version = was.Version
+			if now == was {
+				if was.Version != "" {
+					read[path] = was
+				}
+				return was.Version
+			}
+		}
 		if was, ok := known[path]; ok && versionRE.MatchString(was.Version) {
 			now.Version = was.Version
 			if now == was {
@@ -114,6 +129,10 @@ func (l *Link) reader(known, read map[string]readProgram) func(string) string {
 		if now.Version = l.inside(f); now.Version != "" {
 			read[path] = now
 		}
+		if l.seen == nil {
+			l.seen = map[string]readProgram{}
+		}
+		l.seen[path] = now
 		return now.Version
 	}
 }
