@@ -198,11 +198,16 @@ test('a call is drawn by the page only where all it reads is what the tool acts 
 test('what the page reads of a call is what the adapters know it reads', async t => {
   const page = readFileSync(new URL('../../control/web/agent-view.js', import.meta.url), 'utf8')
   const { AgentView, askedLabel } = await import('../../control/web/agent-view.js')
-  const element = () => ({ append() {}, after() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {}, appendChild: x => x, contains: () => false, classList: { toggle() {} }, dataset: {}, firstChild: null, insertBefore() {}, remove() {} })
+  // An element with nothing in it or around it, which takes whatever is done to it: how the page puts a
+  // call on the screen is no matter here.
+  const bare = { firstChild: null, lastChild: null, nextSibling: null, parentNode: null, childNodes: [], children: [], appendChild: x => x }
+  const element = () => new Proxy({ ...bare, dataset: {} }, { get: (own, k) => (k in own ? own[k] : k === 'classList' ? element() : () => undefined) })
+  // What is around the view has all that is asked of it.
+  const any = () => new Proxy(() => {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => '' : any()), apply: any })
   const was = globalThis.document
   globalThis.document = { createElement: element, createTextNode: element, createDocumentFragment: element }
   t.after(() => { globalThis.document = was })
-  const view = Object.create(AgentView.prototype, { model: { value: { session: { cwd: '/w' }, running: new Set(['i']) } }, tells: { value: unit => unit.items }, keep: { value() {} }, decides: { value: false }, lanes: { value: new Map() }, items: { value: unit => unit.items }, empty: { value: () => false } })
+  const view = Object.create(AgentView.prototype, { host: { value: any() }, panel: { value: any() }, model: { value: { session: { cwd: '/w' }, running: new Set(['i']) } }, tells: { value: unit => unit.items }, keep: { value() {} }, decides: { value: false }, lanes: { value: new Map() }, items: { value: unit => unit.items }, empty: { value: () => false } })
   const drawn = (name, value) => {
     const read = new Set()
     const note = k => (typeof k === 'string' && read.add(k), value(k))
