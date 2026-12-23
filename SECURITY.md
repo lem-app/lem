@@ -86,8 +86,11 @@ What stays trusted with Lock on:
 - **The first answer to a browser that has never seen the lock.** It can be told that there is none, or
   be given a false machine key. `lem lock status` prints the key to compare.
 - **Who a guest is.** A share admits whoever the control plane names as its guest, until it ends.
-- **The delivery of changes.** The control plane can keep the removal of a passkey from a machine until
-  a browser that has the change opens that machine.
+- **The delivery of changes.** The owner's browsers bring them. A machine that was off when a passkey
+  was removed goes on accepting it until the machine is back online and a browser that has the change
+  has Lem open, with no time limit, and the control plane can keep the change back for longer. The
+  removed passkey still needs a sign-in to the account.
+  [What to do about a lost device](./docs/lock.md#what-lock-does-not-do).
 
 A new passkey is taken only with the signature of one already in the lock; a sign-in is not enough. A
 removed passkey opens nothing at a machine that has the removal. Lem cannot always remove its entry

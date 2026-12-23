@@ -100,7 +100,7 @@ device.
 - Everything open closes, shares end, and every other browser has to be unlocked again. The lost
   device may have held one that was unlocked.
 - A machine that is offline still accepts the removed passkey, until it is back online and one of your
-  browsers brings it the change. Settings names it.
+  browsers brings it the change. Settings names it. [What to do about it](#what-lock-does-not-do).
 - The last passkey cannot be removed. Add another first, or turn Lock off.
 
 **Delete a removed passkey from your password manager too.** It opens nothing, but it may still be
@@ -209,6 +209,17 @@ can always read the names of your machines and workspaces, and of anything you s
 turn on a lock of their own there and shut you out. `lem lock status` shows when that happened, and
 `lem lock off` undoes it.
 
+**A machine that was off does not know that you removed a passkey.** It goes on accepting that passkey
+until it is back online and one of your browsers that has the change has Lem open. Nothing puts a time
+limit on that. A removed passkey opens nothing by itself: it also takes a browser signed in to your
+account. So if a device is lost or stolen:
+
+1. **Remove its passkey** in Settings.
+2. **Press Sign out other browsers.** It ends your other sign-ins too, the lost device's among them. If
+   that device can sign in to your account again, stop that at your sign-in provider.
+3. **If a machine was off at the time, open Lem once that machine is back**, in the browser where you
+   removed the passkey. Leave it open until Settings no longer names the machine.
+
 **One browser cannot be cut off by itself.** An unlocked browser opens every machine until its 30 days
 end. If you leave one unlocked somewhere, press **Sign out other browsers** in Settings: every other
 browser then needs your passkey again, and shares end.
@@ -224,10 +235,10 @@ running, a key added to `authorized_keys`. A program that runs as you on the mac
 can, turning Lock off included.
 
 **Two changes at once.** If you change the lock in two browsers while some machines are offline, your
-machines can end up with different changes, and one that took the first does not take the second.
-Settings says of it "This machine cannot use your lock." Until you act, it goes by the passkeys it
-has, so it may still accept one you removed. Run `lem lock off` in a terminal on it, then
-[remove it and add it again](#turning-it-off). To avoid this, wait for a change to reach every machine
+machines can end up with different passkeys. Lem does not mix the two sides or choose between them. In
+Settings it names the machine under "This machine has different passkeys", and you put it right there:
+run `lem lock off` in a terminal on it, then [remove it and add it again](#turning-it-off). Until you
+do, it may still accept a passkey you removed. To avoid this, wait for a change to reach every machine
 before you make the next one in another browser.
 
 **Backups.** Restoring an older copy of Lem's `lock.json` brings back a passkey you removed since,
