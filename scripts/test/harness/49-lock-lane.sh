@@ -163,7 +163,7 @@ echo "test('one more', async ({ seat }) => {});" >>"$LL/c/specs/lock-journeys.sp
 check "lock lane guard: a journey added without accounts for it fails, and it says what to raise" ll_short "take 42 accounts, and there are 40: raise LOCK_OWNERS"
 ll_copy
 sed -i 's/process.env.CI ? 1 : 0/process.env.CI ? 2 : 0/' "$LL/c/playwright.config.ts"
-check "lock lane guard: ... so does another try of each" ll_short "take 54 accounts"
+check "lock lane guard: ... so does another try of each" ll_short "take 60 accounts"
 ll_copy
 echo 'for (const x of [1, 2]) test(`journey ${x}`, async ({ seat }) => {});' >>"$LL/c/specs/lock-journeys.spec.ts"
 check "lock lane guard: ... and journeys nobody can count" ll_short "made in a loop"
