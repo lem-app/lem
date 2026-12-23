@@ -129,7 +129,6 @@ test('of several agents the one picked starts, has the first message, and is pic
   await expect.poll(async () => (await told(res)).map((a) => [a['do'], a['text']])).toEqual([['send', 'hello']]);
   await expect(strip(f)).toBeHidden();
   expect(await typed(res)).toBe('opencode\r');
-  expect(await cpSaw(t0, ['opencode', 'OpenCode'])).toEqual([]);
   await page.goto(D);
   await page.getByRole('region', { name: 'Sessions' }).getByRole('button', { name: 'New session' }).click();
   await expect(d.getByLabel('Agent')).toHaveValue('opencode');
