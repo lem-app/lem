@@ -104,8 +104,7 @@ test('reads fold together, a change is open with its counts, a subagent is under
   await agent.session();
   await agent.say(...STORY);
   const f = await opened(page);
-  const labels = () => units(f).locator('> .lem-agent-line .lem-agent-label').allTextContents();
-  expect(await labels()).toEqual(['Read 2 files, searched once', 'Edited auth/session.ts', 'Ran npm test -- login', 'Subagent: look for other races']);
+  await expect(units(f).locator('> .lem-agent-line .lem-agent-label')).toHaveText(['Read 2 files, searched once', 'Edited auth/session.ts', 'Ran npm test -- login', 'Subagent: look for other races']);
   const edit = units(f).filter({ hasText: 'Edited auth/session.ts' });
   await expect(edit.locator('.lem-agent-meta')).toHaveText('+2−1');
   await expect(edit.locator('.lem-agent-add').first()).toHaveText('+await writeSession(s);');
