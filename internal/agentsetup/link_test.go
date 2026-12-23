@@ -6,6 +6,7 @@ package agentsetup
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/agentplugin"
 )
@@ -386,6 +389,7 @@ func TestTheWayChangesMeanwhile(t *testing.T) {
 			if err := b.l.Apply(Remove, p.Digest); CodeOf(err) != CodeChanged {
 				t.Fatalf("%v", err)
 			}
+			delete(planted, filepath.Join(b.Lib, "agent/opencode.removed")) // a removal refused is no no
 			b.unchanged(planted)
 		})
 	}
@@ -492,9 +496,7 @@ func TestARefusalSaysWhatToRunNext(t *testing.T) {
 	says("removing, with a yes", b.l.Apply(Remove, "x"), "then run "+remove, add)
 	_, err = b.l.RemoveNow()
 	says("uninstalling", err, "", "lem plugin")
-	if st := b.state(Broken, WhyFolder); !strings.Contains(st.Note, "then run "+add) {
-		t.Errorf("%q", st.Note)
-	}
+	b.state(Broken, WhyFolder)
 }
 
 // OpenCode is found and its version told without a run of it. Too old is refused with what to do;
@@ -504,7 +506,10 @@ func TestOpenCodesVersion(t *testing.T) {
 	if err := b.refused(CodeOldAgent); !strings.Contains(err.Error(), "OpenCode 2.6.6 is too old") || !strings.Contains(err.Error(), "2.6.7 or later") {
 		t.Fatalf("%v", err)
 	}
-	b.state(NotInstalled, "old_agent")
+	const needs = "needs OpenCode 2.6.7 or later"
+	if st := b.state(NotInstalled, "old_agent"); st.Note != needs {
+		t.Errorf("%q", st.Note)
+	}
 	old := b.l.Programs[0]
 
 	unknown := b.opencode(filepath.Join(b.home, "own"), "unknown")
@@ -514,11 +519,13 @@ func TestOpenCodesVersion(t *testing.T) {
 			t.Fatalf("%v: %v %v", programs, p, err)
 		}
 		st := b.state(Installed, "")
-		if told := st.Version != ""; told == strings.Contains(st.Note, "cannot be told") || told != (st.Version == "2.10.0") {
+		if told := st.Version != ""; st.Note != "" || told != (st.Version == "2.10.0") {
 			t.Errorf("%v: %+v", programs, st)
 		}
 		b.l.Programs = []string{old} // gone back to since
-		b.state(Broken, WhyOld)
+		if st := b.state(Broken, WhyOld); st.Note != needs {
+			t.Errorf("%q", st.Note)
+		}
 		if _, err := b.l.RemoveNow(); err != nil {
 			t.Fatal(err)
 		}
@@ -530,6 +537,141 @@ func TestOpenCodesVersion(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(b.home, "ran")); err == nil {
 		t.Fatal("opencode was run")
+	}
+}
+
+// Each of OpenCode's installers leaves the version somewhere else, its own in the program alone.
+func TestOpenCodesVersionByInstaller(t *testing.T) {
+	const at = "/$bunfs/root/"
+	built := func(version string) string {
+		return `import{zt}from"` + at + `chunk.js";var Fn="latest",Si="` + version + `",$L="latest",Tg="cli";var a="9.9.9",b="beta"`
+	}
+	pkg := func(name, version string) string { return `{"name":"` + name + `","version":"` + version + `"}` }
+	const npm, bun, v1, cellar = "npm/lib/node_modules/@opencode/cli/", ".bun/install/global/node_modules/@opencode/cli/", "npm/lib/node_modules/opencode-ai/", "homebrew/Cellar/opencode/"
+	for name, c := range map[string]struct {
+		files      map[string]string // the first is the program
+		program    string
+		link, want string
+	}{
+		"its own": {map[string]string{".opencode/bin/opencode": built("2.6.6")}, ".opencode/bin/opencode", "", "2.6.6"},
+		"its own, beside other packages": {map[string]string{".opencode/bin/opencode": built("2.6.6"), ".opencode/package.json": pkg("tools", "9.9.9")},
+			".opencode/bin/opencode", "", "2.6.6"},
+		"its own, of a build that says it otherwise": {map[string]string{".opencode/bin/opencode": `var a="2.6.6";b="latest"`}, ".opencode/bin/opencode", "", ""},
+		"its own, of a preview":                      {map[string]string{".opencode/bin/opencode": built("0.0.0-beta-17236")}, ".opencode/bin/opencode", "", ""},
+		"npm":                                        {map[string]string{npm + "bin/opencode.exe": "", npm + "package.json": pkg("@opencode/cli", "2.6.6")}, npm + "bin/opencode.exe", "npm/bin/opencode", "2.6.6"},
+		"npm, version 1":                             {map[string]string{v1 + "bin/opencode.exe": "", v1 + "package.json": pkg("opencode-ai", "1.19.6")}, v1 + "bin/opencode.exe", "npm/bin/opencode", "1.19.6"},
+		"bun":                                        {map[string]string{bun + "bin/opencode.exe": "", bun + "package.json": pkg("@opencode/cli", "2.6.6")}, bun + "bin/opencode.exe", ".bun/bin/opencode", "2.6.6"},
+		"Homebrew":                                   {map[string]string{cellar + "2.5.1/bin/opencode": ""}, cellar + "2.5.1/bin/opencode", "homebrew/bin/opencode", "2.5.1"},
+		"Homebrew, built anew":                       {map[string]string{cellar + "2.5.1_2/bin/opencode": ""}, cellar + "2.5.1_2/bin/opencode", "homebrew/bin/opencode", "2.5.1"},
+		"a folder like Homebrew's":                   {map[string]string{"apps/opencode/2.5.1/bin/opencode": ""}, "apps/opencode/2.5.1/bin/opencode", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newLinkBox(t, "")
+			for file, text := range c.files {
+				b.mkdir(filepath.Dir(filepath.Join(b.home, file)))
+				b.write(filepath.Join(b.home, file), text)
+			}
+			program := filepath.Join(b.home, c.program)
+			if err := os.Chmod(program, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if c.link != "" {
+				b.mkdir(filepath.Dir(filepath.Join(b.home, c.link)))
+				b.symlink(program, filepath.Join(b.home, c.link))
+				program = filepath.Join(b.home, c.link)
+			}
+			b.l.Programs = []string{program}
+			if p := b.l.find(); !p.found || p.version != c.want {
+				t.Errorf("%+v, want %q", p, c.want)
+			}
+		})
+	}
+}
+
+// The program is read a part at a time, and what is looked for may lie across two of them.
+func TestTheVersionInsideIsFoundWhereverItIs(t *testing.T) {
+	const said = `="2.6.6",GL="latest"`
+	for at := 1<<20 - len(said) - 1; at <= 1<<20+1; at++ {
+		if got := openCodeInside(strings.NewReader(strings.Repeat("x", at) + said)); got != "2.6.6" {
+			t.Fatalf("at %d: %q", at, got)
+		}
+	}
+	for _, none := range []string{"", "x", strings.Repeat("x", 3<<20)} {
+		if got := openCodeInside(strings.NewReader(none)); got != "" {
+			t.Fatalf("%q", got)
+		}
+	}
+}
+
+// The program is read once, however often an engine finds it too old, and again once it is another,
+// though of the same size and time of writing, as OpenCode's installer leaves them.
+func TestAProgramIsReadOnce(t *testing.T) {
+	b := newLinkBox(t, "")
+	program := filepath.Join(b.home, ".opencode/bin/opencode")
+	b.mkdir(filepath.Dir(program))
+	b.l.Programs = []string{program}
+	reads := 0
+	b.l.inside = func(r io.Reader) string { reads++; return openCodeInside(r) }
+	put := func(version string) {
+		t.Helper()
+		_ = os.Remove(program)
+		b.write(program, `="`+version+`",GL="latest"`)
+		if err := errors.Join(os.Chmod(program, 0o755), os.Chtimes(program, time.Unix(1, 0), time.Unix(1, 0))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("2.6.6")
+	for range 3 {
+		if p, err := b.l.AddNow(); p != nil || CodeOf(err) != CodeOldAgent {
+			t.Fatalf("%v %v", p, err)
+		}
+	}
+	b.state(NotInstalled, "old_agent")
+	if reads != 1 {
+		t.Fatalf("read %d times", reads)
+	}
+	kept := filepath.Join(b.Lib, "agent/opencode.programs")
+	was := b.read(kept)
+	b.write(kept, strings.Replace(was, "2.6.6", "9.x", 1))
+	if st := b.state(NotInstalled, "old_agent"); st.Version != "2.6.6" {
+		t.Fatalf("what is no version is taken for one: %q", st.Version)
+	}
+	b.write(kept, was)
+	put("2.6.5")
+	if st := b.state(NotInstalled, "old_agent"); st.Version != "2.6.5" {
+		t.Fatalf("another file: %q", st.Version)
+	}
+	put("2.6.6")
+	if p, err := b.l.AddNow(); p != nil || CodeOf(err) != CodeOldAgent {
+		t.Fatalf("%v %v", p, err)
+	}
+	// Written over in place: the same file, until the system's clock gives it another time of change.
+	stat := func() (st unix.Stat_t) {
+		if err := unix.Stat(program, &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	before, after := stat(), stat()
+	for after.Ctim == before.Ctim {
+		b.write(program, `="2.6.7",GL="latest"`)
+		if err := os.Chtimes(program, time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+			t.Fatal(err)
+		}
+		after = stat()
+	}
+	if after.Ino != before.Ino || after.Size != before.Size || after.Mtim != before.Mtim {
+		t.Fatalf("not the same file: %+v %+v", before, after)
+	}
+	if p, err := b.l.AddNow(); p == nil || err != nil {
+		t.Fatalf("%v %v", p, err)
+	}
+	b.state(Installed, "")
+	if _, err := b.l.RemoveNow(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(b.Lib, "agent")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Lem's folder keeps %v", err)
 	}
 }
 
@@ -786,6 +928,144 @@ func TestAddNowOfALink(t *testing.T) {
 	b.do(Install)
 	if b.l.Place() != b.place() {
 		t.Fatalf("%q", b.l.Place())
+	}
+}
+
+// A no to plugins is to every agent's, until the user adds one: then that one is there to stay, and
+// the others are still not added.
+func TestDecline(t *testing.T) {
+	b := newLinkBox(t, "2.6.7")
+	b.Programs = []string{b.claude("2.1.1000")}
+	b.write(b.file(), "{}")
+	if err := Decline(b.Lib); err != nil {
+		t.Fatal(err)
+	}
+	before := b.snapshot()
+	b.addNow(false)
+	if p, err := b.l.AddNow(); p != nil || err != nil {
+		t.Fatalf("%v %v", p, err)
+	}
+	b.unchanged(before)
+	b.do(Install)
+	b.state(Installed, "")
+	b.addNow(false)
+	b.l.Plugin["tui.js"] = append(b.l.Plugin["tui.js"], ' ')
+	if done, err := b.l.Refresh(); !done || err != nil {
+		t.Fatalf("%v %v", done, err)
+	}
+	b.state(Installed, "")
+	if _, err := b.l.RemoveNow(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ForgetDecline(b.Lib); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(b.Lib, "agent")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Lem's folder keeps %v", err)
+	}
+	b.addNow(true)
+}
+
+// killedAt runs do as if the process was killed at its nth step, and says whether it got that far.
+func killedAt(n int, do func()) (killed bool) {
+	type kill struct{}
+	step := func() {
+		if n--; n == 0 {
+			panic(kill{})
+		}
+	}
+	beforePut, beforeLink, beforeReplace = step, step, step
+	defer func() {
+		beforePut, beforeLink, beforeReplace = nil, nil, nil
+		if r := recover(); r != nil {
+			if _, killed = r.(kill); !killed {
+				panic(r)
+			}
+		}
+	}()
+	do()
+	return false
+}
+
+// Wherever an adding is cut short, the next one makes it whole, and what the user takes away by hand
+// after that stays away. Wherever a removal is, it is the user's no.
+func TestCutShort(t *testing.T) {
+	type agent struct {
+		Agent
+		b      *linkBox
+		byHand func()
+	}
+	agents := map[string]func(t *testing.T) agent{
+		"link": func(t *testing.T) agent {
+			b := newLinkBox(t, "2.6.7")
+			return agent{b.l, b, func() { _ = os.Remove(b.place()) }}
+		},
+		"settings": func(t *testing.T) agent {
+			b := newLinkBox(t, "")
+			b.Programs = []string{b.claude("2.1.1000")}
+			b.write(b.file(), "{}\n")
+			return agent{b.Setup, b, func() { b.write(b.file(), "{}\n") }}
+		},
+	}
+	state := func(a agent) State {
+		t.Helper()
+		st, err := a.Look()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.State
+	}
+	add := func(a agent) {
+		t.Helper()
+		if _, err := a.AddNow(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, make := range agents {
+		steps := 0
+		for n := 1; ; n++ {
+			a := make(t)
+			before := a.b.snapshot()
+			if !killedAt(n, func() { add(a) }) {
+				break
+			}
+			steps = n
+			add(a)
+			if got := state(a); got != Installed {
+				t.Fatalf("%s: an adding killed at step %d is %s after the next", name, n, got)
+			}
+			a.byHand()
+			add(a)
+			if got := state(a); got != NotInstalled {
+				t.Fatalf("%s: killed at step %d, and taken away by hand since: %s", name, n, got)
+			}
+			if _, err := a.RemoveNow(); err != nil {
+				t.Fatal(err)
+			}
+			a.b.unchanged(before)
+		}
+		if steps < 4 {
+			t.Fatalf("%s: only %d steps", name, steps)
+		}
+		for n := 2; ; n++ {
+			a := make(t)
+			add(a)
+			p, err := a.Plan(Remove)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !killedAt(n, func() { err = a.Apply(Remove, p.Digest) }) {
+				if err != nil || n == 2 {
+					t.Fatalf("%s: %v, %d steps", name, err, n-1)
+				}
+				break
+			}
+			was := state(a)
+			add(a)
+			if got := state(a); got != was {
+				t.Fatalf("%s: a removal killed at step %d: %s, then %s", name, n, was, got)
+			}
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,16 +17,21 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const agentDir = "agent"
+const (
+	agentDir = "agent"
+	// The user's no to a plugin in any agent, those Lem comes to know later included.
+	noPlugins = agentDir + "/no-plugins"
+)
 
 // store is Lem's own part of one agent's plugin, in Lem's folder: the plugin's files, the record
-// of the yes, and that the user took the plugin out, so that installing Lem again leaves it out.
+// of the yes, and that the user took the plugin out, so that neither an install nor an update brings it back.
 type store struct{ lib, name string }
 
-func (s store) dir() string     { return agentDir + "/" + s.name }
-func (s store) record() string  { return s.dir() + ".json" }
-func (s store) removed() string { return s.dir() + ".removed" }
-func (s store) folder() string  { return filepath.Join(s.lib, filepath.FromSlash(s.dir())) }
+func (s store) dir() string      { return agentDir + "/" + s.name }
+func (s store) record() string   { return s.dir() + ".json" }
+func (s store) removed() string  { return s.dir() + ".removed" }
+func (s store) programs() string { return s.dir() + ".programs" }
+func (s store) folder() string   { return filepath.Join(s.lib, filepath.FromSlash(s.dir())) }
 
 // The root keeps every path below inside Lem's folder, whatever links are in it.
 func (s store) open() (*os.Root, error) {
@@ -82,22 +88,73 @@ func (s store) writeRecord(r *os.Root, rec any) error {
 	return nil
 }
 
+// readPrograms is what keepPrograms kept, and none of it where that cannot be read.
+func (s store) readPrograms() map[string]readProgram {
+	b, err := readRegular(filepath.Join(s.lib, filepath.FromSlash(s.programs())), 1<<20)
+	known := map[string]readProgram{}
+	if err != nil || !strictly(b, &known) {
+		return nil
+	}
+	return known
+}
+
+// keepPrograms spares an engine that starts the reading of a program it read before.
+func (s store) keepPrograms(r *os.Root, read map[string]readProgram) error {
+	if len(read) == 0 || maps.Equal(read, s.readPrograms()) {
+		return nil
+	}
+	b, _ := json.Marshal(read)
+	if err := put(r, s.programs(), append(b, '\n')); err != nil {
+		return fail(CodeFailed, "Lem's folder cannot be written", err)
+	}
+	return nil
+}
+
 // there says whether anything of the plugin is.
 func (s store) there(r *os.Root) bool {
 	_, err := r.Lstat(s.dir())
 	return err == nil || s.hasRecord(r)
 }
 
-func (s store) wasTakenOut(r *os.Root) bool {
-	_, err := r.Lstat(s.removed())
-	return err == nil
+func (s store) declined(r *os.Root) bool {
+	_, one := r.Lstat(s.removed())
+	_, all := r.Lstat(noPlugins)
+	return one == nil || all == nil
 }
 
-func (s store) tookOut(r *os.Root) error {
+// Decline records that the user wants no plugin: AddNow then adds none. An agent's own Install
+// still does.
+func Decline(lib string) error {
+	return store{lib: lib}.locked(func(r *os.Root) error {
+		if err := put(r, noPlugins, nil); err != nil {
+			return fail(CodeFailed, "Lem's record cannot be written", err)
+		}
+		return nil
+	})
+}
+
+// ForgetDecline is the uninstaller's.
+func ForgetDecline(lib string) error {
+	return store{lib: lib}.locked(func(r *os.Root) error {
+		if err := r.Remove(noPlugins); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fail(CodeFailed, "Lem's record cannot be removed", err)
+		}
+		return nil
+	})
+}
+
+// takeOut records that the user takes the plugin out before remove does it: one cut short is still
+// their no.
+func (s store) takeOut(r *os.Root, remove func() error) error {
+	_, was := r.Lstat(s.removed())
 	if err := put(r, s.removed(), nil); err != nil {
 		return fail(CodeFailed, "Lem's record cannot be written", err)
 	}
-	return nil
+	err := remove()
+	if err != nil && was != nil {
+		return errors.Join(err, s.forget(r))
+	}
+	return err
 }
 
 // forget drops the record that the user took the plugin out.
@@ -111,6 +168,9 @@ func (s store) forget(r *os.Root) error {
 func (s store) clear(r *os.Root) error {
 	if err := r.RemoveAll(s.dir()); err != nil {
 		return fail(CodeFailed, s.folder()+" cannot be removed", err)
+	}
+	if err := r.Remove(s.programs()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fail(CodeFailed, "Lem's record cannot be removed", err)
 	}
 	if err := r.Remove(s.record()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fail(CodeFailed, "Lem's record cannot be removed", err)
@@ -152,7 +212,13 @@ func tree(fsys fs.FS, root string) ([]File, error) {
 	return files, err
 }
 
+// For tests: before each file of Lem's is written.
+var beforePut func()
+
 func put(r *os.Root, name string, b []byte) error {
+	if beforePut != nil {
+		beforePut()
+	}
 	tmp := path.Join(path.Dir(name), ".lem-tmp")
 	if err := r.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
