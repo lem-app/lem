@@ -582,6 +582,56 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "a terminal's: the title its program set (OSC 0 or 2, as tmux passes it: its set-titles), for the terminal's tab, sent when it changes, at most 4 a second (the frame keeps the last). Display text from another machine: the frame drops every character the text format refuses and cuts it to 120 bytes; D takes it only from a terminal frame, at most 4 a second per frame (the newest kept), cleans it again for its chrome, and shows it on a tab (or, with panes, a pane's header) of the user's own machine only, never a shared one: last, after its own label, the machine's name and its marks, in a style of its own, giving way before either loses a character (docs/protocol/terminal-status.md, accepted 2026-12-10). Empty: no title. It grants nothing"
         },
+        "touch": {
+          "dir": "D→frame",
+          "fields": {
+            "at": {
+              "max": 86400000,
+              "min": 0,
+              "type": "integer"
+            },
+            "dx": {
+              "max": 100000,
+              "min": 0,
+              "type": "integer"
+            },
+            "dy": {
+              "max": 100000,
+              "min": 0,
+              "type": "integer"
+            },
+            "left": {
+              "type": "boolean"
+            },
+            "phase": {
+              "enum": [
+                "start",
+                "move",
+                "end",
+                "cancel"
+              ],
+              "type": "string"
+            },
+            "up": {
+              "type": "boolean"
+            },
+            "x": {
+              "max": 100000,
+              "min": 0,
+              "type": "integer"
+            },
+            "y": {
+              "max": 100000,
+              "min": 0,
+              "type": "integer"
+            }
+          },
+          "optional": [
+            "left",
+            "up"
+          ],
+          "when": "a terminal's: a finger on the pane's cover, which is over a frame without the keys: the frame scrolls what is under it as for a finger of its own. It is never a press, and gives no keys: typing stays where it is. x and y are where the finger came down, in the frame, dx and dy how far it is from there, in whole pixels, towards the right and the end, or with left and up the other way; at is the milliseconds since it came down. end is the lift, from which a flick goes on; cancel ends it with none"
+        },
         "view_size": {
           "dir": "frame→D",
           "fields": {

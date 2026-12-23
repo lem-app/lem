@@ -1337,6 +1337,18 @@ type FrameWheel struct {
 	Alt   *bool `json:"alt,omitempty"`
 }
 
+type FrameTouch struct {
+	FrameEnvelope
+	Phase string `json:"phase"`
+	X     int    `json:"x"`
+	Y     int    `json:"y"`
+	DX    int    `json:"dx"`
+	DY    int    `json:"dy"`
+	Left  *bool  `json:"left,omitempty"`
+	Up    *bool  `json:"up,omitempty"`
+	At    int    `json:"at"`
+}
+
 type FrameTimingsAsk struct {
 	FrameEnvelope
 	Reset *bool `json:"reset,omitempty"`

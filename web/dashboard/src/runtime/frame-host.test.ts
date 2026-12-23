@@ -615,6 +615,53 @@ describe('the wheel over a cover', () => {
   });
 });
 
+describe('a finger on a cover', () => {
+  const finger = (type: string, x: number, y: number, at: number, more = {}) =>
+    ({
+      type,
+      isPrimary: true,
+      pointerType: 'touch',
+      pointerId: 7,
+      clientX: x,
+      clientY: y,
+      timeStamp: at,
+      ...more,
+    }) as PointerEvent;
+  const laid = (f: ReturnType<typeof frame>) => {
+    vi.spyOn(f.host.el, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 400, 300));
+    return vi.spyOn(f.host, 'post');
+  };
+
+  it('is sent from where it came down, past the frame’s edge too, until its lift', () => {
+    const f = inited();
+    const sent = laid(f);
+    f.host.touch(finger('pointerdown', 110.6, 60.2, 1000));
+    f.host.touch(finger('pointermove', 108.6, 20.2, 1016.4));
+    f.host.touch(finger('pointerup', 110.6, 70.2, 1032));
+    f.host.touch(finger('pointermove', 110.6, 90.2, 1048));
+    expect(sent.mock.calls.map(([m]) => m)).toEqual([
+      { v: 1, t: 'touch', phase: 'start', x: 10, y: 10, dx: 0, dy: 0, at: 0 },
+      { v: 1, t: 'touch', phase: 'move', x: 10, y: 10, dx: 2, dy: 40, left: true, up: true, at: 16 },
+      { v: 1, t: 'touch', phase: 'end', x: 10, y: 10, dx: 0, dy: 10, at: 32 },
+    ]);
+  });
+
+  it('is the first finger’s alone, never the mouse’s, and none before the frame is up', () => {
+    const f = inited();
+    const sent = laid(f);
+    f.host.touch(finger('pointerdown', 110, 60, 0, { pointerType: 'mouse' }));
+    f.host.touch(finger('pointerdown', 110, 60, 0, { isPrimary: false }));
+    f.host.touch(finger('pointermove', 110, 90, 16));
+    const early = frame();
+    const none = laid(early);
+    early.host.touch(finger('pointerdown', 110, 60, 0));
+    expect([sent.mock.calls, none.mock.calls]).toEqual([[], []]);
+    f.host.touch(finger('pointerdown', 110, 60, 32));
+    f.host.touch(finger('pointermove', 110, 90, 48, { pointerId: 8 }));
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("FrameHost: a terminal's agent bar", () => {
   const WAITING = { v: 1, t: 'agent', state: 'waiting', layout: 'agent' };
 

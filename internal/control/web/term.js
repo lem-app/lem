@@ -2347,6 +2347,7 @@ export class EarlyHooks {
                 return undefined;
             },
             onWheel: (...args) => this.real?.onWheel?.(...args),
+            onTouch: (...args) => this.real?.onTouch?.(...args),
             onPrepare: (at = performance.now()) => hold('onPrepare')(at),
             onOffer: (at = performance.now()) => hold('onOffer')(at),
             onSession: hold('onSession'),
@@ -5442,6 +5443,52 @@ function terminal(frame, trip, early) {
         // A made event scrolls nothing by itself.
         if (!taken && hv.contains(at)) hv.scrollTop += wheelPx(e);
     }
+    // A finger on this frame while it has no keys: the dashboard's cover took it. It scrolls what is
+    // under it as one here would, and is never a press.
+    let covered = null;
+    function coverTouch(m) {
+        const dx = m.left === true ? -m.dx : m.dx;
+        const dy = m.up === true ? -m.dy : m.dy;
+        if (m.phase === 'start') {
+            stopGlide();
+            carry = 0;
+            const at = document.elementFromPoint(m.x, m.y);
+            const inAgent = agentView?.owns(at) === true;
+            covered = inAgent || (at !== null && (el.contains(at) || hv.contains(at)))
+                ? { inAgent, at, dy: 0, samples: [[m.at, 0]], scroll: null } : null;
+            return;
+        }
+        if (covered === null) return;
+        const c = covered;
+        const [x, y] = [m.x + dx, m.y + dy];
+        if (m.phase !== 'move') {
+            covered = null;
+            const v = m.phase === 'end' && c.scroll !== null ? releaseVelocity(c.samples, m.at) : 0;
+            if (Math.abs(v) >= MOMENTUM.start) startGlide(v, x, y, (d, gx, gy) => c.scroll(d, false, gx, gy));
+            return;
+        }
+        if (c.scroll === null) {
+            const axis = gestureAxis(dx, dy);
+            if (axis === null) return;
+            if (axis === 'x') {
+                covered = null;
+                return;
+            }
+            c.scroll = c.inAgent ? (d) => agentTravel(d, c.at)
+                : hist !== null || (useHistory() && histRoute() === 'tmux') ? histTravel
+                    : (d, _finger, tx, ty) => travel(d, tx, ty);
+        }
+        c.samples.push([m.at, dy]);
+        if (c.samples.length > 32) c.samples.shift();
+        c.scroll(dy - c.dy, true, x, y);
+        c.dy = dy;
+    }
+    // By whole pixels, the rest carried: WebKit drops a part of one.
+    function agentTravel(dy, at) {
+        const r = dragSteps(carry, -dy, 1);
+        carry = r.carry;
+        agentView?.wheel(r.steps, at);
+    }
     liveButton.addEventListener('mousedown', (e) => e.preventDefault());
     liveButton.addEventListener('click', () => {
         if (!closeHistory() && !coarse()) term.focus();
@@ -6129,6 +6176,9 @@ function terminal(frame, trip, early) {
         },
         onWheel(msg) {
             turnWheel(msg);
+        },
+        onTouch(msg) {
+            coverTouch(msg);
         },
         // The pane's menu asked for the files, the Agent view's panel or the terminal's own: the
         // frame takes the keys for it, as for onFocus.

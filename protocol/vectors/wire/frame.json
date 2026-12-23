@@ -723,6 +723,87 @@
       "ok": true
     },
     {
+      "id": "touch-ok",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"move\",\"x\":195,\"y\":300,\"dx\":2,\"dy\":48,\"left\":true,\"up\":true,\"at\":64}",
+      "ok": true
+    },
+    {
+      "id": "touch-unknown-member",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"move\",\"x\":195,\"y\":300,\"dx\":2,\"dy\":48,\"left\":true,\"up\":true,\"at\":64,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "touch-missing-v",
+      "name": "touch",
+      "json": "{\"t\":\"touch\",\"phase\":\"move\",\"x\":195,\"y\":300,\"dx\":2,\"dy\":48,\"left\":true,\"up\":true,\"at\":64}",
+      "ok": false
+    },
+    {
+      "id": "touch-missing-t",
+      "name": "touch",
+      "json": "{\"v\":1,\"phase\":\"move\",\"x\":195,\"y\":300,\"dx\":2,\"dy\":48,\"left\":true,\"up\":true,\"at\":64}",
+      "ok": false
+    },
+    {
+      "id": "touch-missing-phase",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"x\":195,\"y\":300,\"dx\":2,\"dy\":48,\"left\":true,\"up\":true,\"at\":64}",
+      "ok": false
+    },
+    {
+      "id": "touch-missing-x",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"move\",\"y\":300,\"dx\":2,\"dy\":48,\"left\":true,\"up\":true,\"at\":64}",
+      "ok": false
+    },
+    {
+      "id": "touch-missing-y",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"move\",\"x\":195,\"dx\":2,\"dy\":48,\"left\":true,\"up\":true,\"at\":64}",
+      "ok": false
+    },
+    {
+      "id": "touch-missing-dx",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"move\",\"x\":195,\"y\":300,\"dy\":48,\"left\":true,\"up\":true,\"at\":64}",
+      "ok": false
+    },
+    {
+      "id": "touch-missing-dy",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"move\",\"x\":195,\"y\":300,\"dx\":2,\"left\":true,\"up\":true,\"at\":64}",
+      "ok": false
+    },
+    {
+      "id": "touch-missing-at",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"move\",\"x\":195,\"y\":300,\"dx\":2,\"dy\":48,\"left\":true,\"up\":true}",
+      "ok": false
+    },
+    {
+      "id": "touch-case-folded-duplicate",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"move\",\"x\":195,\"y\":300,\"dx\":2,\"dy\":48,\"left\":true,\"up\":true,\"at\":64,\"At\":64}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "touch-other-version",
+      "name": "touch",
+      "json": "{\"v\":2,\"t\":\"touch\",\"phase\":\"move\",\"x\":195,\"y\":300,\"dx\":2,\"dy\":48,\"left\":true,\"up\":true,\"at\":64}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "touch-start",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"start\",\"x\":195,\"y\":300,\"dx\":0,\"dy\":0,\"at\":0}",
+      "ok": true
+    },
+    {
       "id": "files-ok",
       "name": "files",
       "json": "{\"v\":1,\"t\":\"files\"}",
@@ -4137,6 +4218,27 @@
       "json": "{\"v\":1,\"t\":\"wheel\",\"x\":-1,\"y\":1,\"dx\":0,\"dy\":100,\"unit\":0}",
       "ok": false,
       "note": "a point in the frame"
+    },
+    {
+      "id": "touch-phase",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"tap\",\"x\":1,\"y\":1,\"dx\":0,\"dy\":0,\"at\":0}",
+      "ok": false,
+      "note": "a finger on the cover is never a press in the frame"
+    },
+    {
+      "id": "touch-negative",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"move\",\"x\":1,\"y\":1,\"dx\":0,\"dy\":-9,\"at\":16}",
+      "ok": false,
+      "note": "the way back is up"
+    },
+    {
+      "id": "touch-key",
+      "name": "touch",
+      "json": "{\"v\":1,\"t\":\"touch\",\"phase\":\"move\",\"x\":1,\"y\":1,\"dx\":0,\"dy\":9,\"at\":16,\"key\":\"a\"}",
+      "ok": false,
+      "note": "a finger carries no key"
     },
     {
       "id": "wheel-key",

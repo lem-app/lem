@@ -878,6 +878,18 @@ export type FrameOut =
   | { v: 1; t: 'agent_layout'; layout: AgentLayout }
   | {
       v: 1;
+      t: 'touch';
+      phase: 'start' | 'move' | 'end' | 'cancel';
+      x: number;
+      y: number;
+      dx: number;
+      dy: number;
+      left?: boolean;
+      up?: boolean;
+      at: number;
+    }
+  | {
+      v: 1;
       t: 'wheel';
       x: number;
       y: number;
