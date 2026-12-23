@@ -37,6 +37,9 @@ type passkey struct {
 	// Labels: 16 bytes, and whether it can be synced.
 	AAGUID   string `json:"aaguid"`
 	Syncable bool   `json:"syncable"`
+	// The second version's.
+	Transports byte   `json:"transports,omitempty"`
+	SealedName string `json:"sealed_name,omitempty"`
 }
 
 type passFields struct {
@@ -59,6 +62,8 @@ type trust struct {
 	RPID      string    `json:"rp_id"`
 	Origins   []string  `json:"origins"`
 	Passkeys  []passkey `json:"passkeys"`
+	// With one, all zeros even, it is the second version.
+	NamesKey string `json:"names_key_id,omitempty"`
 }
 
 type statementCase struct {
@@ -175,8 +180,15 @@ func lp(b []byte) []byte {
 
 func unb64(s string) []byte { return must(base64.RawURLEncoding.DecodeString(s)) }
 
-func (t trust) encode(domain string) []byte {
-	return cat(tag(domain), unb64(t.LockID), lp([]byte(t.AccountID)), u32(t.Seq), unb64(t.Epoch), unb64(t.Prev), flagByte(t.Locked), t.set())
+func (t trust) version() string {
+	if t.NamesKey != "" {
+		return "-v2"
+	}
+	return "-v1"
+}
+
+func (t trust) encode(kind string) []byte {
+	return cat(tag(kind+t.version()), unb64(t.LockID), lp([]byte(t.AccountID)), u32(t.Seq), unb64(t.Epoch), unb64(t.Prev), flagByte(t.Locked), t.set())
 }
 
 func (t trust) set() []byte {
@@ -187,8 +199,11 @@ func (t trust) set() []byte {
 	b = append(b, byte(len(t.Passkeys)))
 	for _, p := range t.Passkeys {
 		b = cat(b, lp(unb64(p.ID)), u32(uint32(p.Alg)), lp(unb64(p.Key)), u64(p.AddedAt), unb64(p.AAGUID), flagByte(p.Syncable))
+		if t.NamesKey != "" {
+			b = cat(b, []byte{p.Transports}, lp(unb64(p.SealedName)))
+		}
 	}
-	return b
+	return cat(b, unb64(t.NamesKey))
 }
 
 func flagByte(v bool) []byte {
@@ -206,11 +221,11 @@ func changeWithPass(t trust, p passFields) []byte {
 // The first state, always at sequence 1 and locked, with the lock ID for its epoch, and the pass signed
 // with it.
 func (t trust) first(p passFields) []byte {
-	return cat(tag("lem-lock-first-v1"), unb64(t.LockID), lp([]byte(t.AccountID)), t.set(), lp(p.encode()))
+	return cat(tag("lem-lock-first"+t.version()), unb64(t.LockID), lp([]byte(t.AccountID)), t.set(), lp(p.encode()))
 }
 
-func (t trust) change() []byte { return t.encode("lem-lock-change-v1") }
-func (t trust) state() []byte  { return t.encode("lem-lock-state-v1") }
+func (t trust) change() []byte { return t.encode("lem-lock-change") }
+func (t trust) state() []byte  { return t.encode("lem-lock-state") }
 func (t trust) head() string   { return b64(hash(cat(tag("lem-lock-head-v1"), t.state()))) }
 
 // What follows this state when nothing but the number changes, bent as the case asks.
@@ -321,6 +336,12 @@ func genesis(k *ecdsa.PrivateKey, first []byte) []byte {
 }
 
 func build() corpus {
+	c := firstVersion()
+	secondVersion(&c)
+	return c
+}
+
+func firstVersion() corpus {
 	phone, laptop, windows := es256("phone"), es256("laptop"), authenticator{id: stream("windows id", 32), alg: -257, key: rsaKey("windows", 2048)}
 	browser, otherBrowser := p256Key("browser"), p256Key("other browser")
 

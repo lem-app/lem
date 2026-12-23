@@ -37,6 +37,7 @@ func cloneTrust(t Trust) Trust {
 	for i := range t.Passkeys {
 		t.Passkeys[i].CredentialID = bytes.Clone(t.Passkeys[i].CredentialID)
 		t.Passkeys[i].PublicKey = bytes.Clone(t.Passkeys[i].PublicKey)
+		t.Passkeys[i].SealedName = bytes.Clone(t.Passkeys[i].SealedName)
 	}
 	return t
 }
@@ -77,11 +78,11 @@ func (s State) Encode() ([]byte, error) {
 	if s.t.Seq == 0 {
 		return nil, ErrNoState
 	}
-	return s.t.encode(DomainState)
+	return s.t.encode(stateTags)
 }
 
 func DecodeState(b []byte) (State, error) {
-	t, err := decodeTrust(DomainState, b)
+	t, err := decodeTrust(stateTags, b)
 	return State{t}, err
 }
 
@@ -150,6 +151,9 @@ func (s State) Apply(signed Signed) (State, error) {
 	if c.RPID != s.t.RPID {
 		return State{}, ErrRPIDChanged
 	}
+	if err := s.t.names(c.Trust); err != nil {
+		return State{}, err
+	}
 	if !s.t.roomFor(c.Trust) {
 		return State{}, ErrChainFull
 	}
@@ -170,6 +174,29 @@ func changeIn(statement []byte, both bool) (Change, error) {
 	return DecodeChange(statement)
 }
 
+// A lock never goes back to statements without names: a page that knows none would drop them all.
+// Its names key is one for its life, so that a name signed once still opens. And what a person tells
+// a passkey by besides its name does not change with it.
+func (t Trust) names(next Trust) error {
+	if !next.named() {
+		if t.named() {
+			return ErrKind
+		}
+		return nil
+	}
+	if t.named() && next.NamesKeyID != t.NamesKeyID {
+		return ErrNamesKey
+	}
+	for _, p := range t.Passkeys {
+		for _, q := range next.Passkeys {
+			if p.same(q) && !p.sameFacts(q) {
+				return ErrLabels
+			}
+		}
+	}
+	return nil
+}
+
 // Whether the chain has room for this next one.
 func (t Trust) roomFor(next Trust) bool {
 	switch {
@@ -182,7 +209,7 @@ func (t Trust) roomFor(next Trust) bool {
 	if next.Locked && next.Epoch == t.Epoch {
 		return false
 	}
-	if !slices.Equal(next.Origins, t.Origins) {
+	if next.NamesKeyID != t.NamesKeyID || !slices.Equal(next.Origins, t.Origins) {
 		return false
 	}
 	for _, p := range next.Passkeys {
@@ -207,8 +234,12 @@ func (p Passkey) same(q Passkey) bool {
 	return bytes.Equal(p.CredentialID, q.CredentialID) && p.Algorithm == q.Algorithm && bytes.Equal(p.PublicKey, q.PublicKey)
 }
 
+func (p Passkey) sameFacts(q Passkey) bool {
+	return p.AddedAt == q.AddedAt && p.AAGUID == q.AAGUID && p.Syncable == q.Syncable
+}
+
 func (p Passkey) equal(q Passkey) bool {
-	return p.same(q) && p.AddedAt == q.AddedAt && p.AAGUID == q.AAGUID && p.Syncable == q.Syncable
+	return p.same(q) && p.sameFacts(q) && p.Transports == q.Transports && bytes.Equal(p.SealedName, q.SealedName)
 }
 
 // ApplyRun returns the state after every Change in order, for a machine that missed some: all of
