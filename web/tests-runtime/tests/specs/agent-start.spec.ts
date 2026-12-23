@@ -19,7 +19,8 @@ test.beforeEach(async () => {
   await shell({ prompt: true, says: { claude: TRUST, 'claude --resume': '\r\n Resume session\r\n > Fix the login\r\n' } });
   await hostSessions(RES.termA, [{ terminal: RES.termA.id, title: 'Fix $(id); rm -rf', folder: FOLDER, state: 'idle', since: Date.now() - 60_000 }]);
 });
-test.afterEach(async () => {
+test.afterEach(async ({ page }) => {
+  expect((await page.request.post(`${D}/__rt/terminals/reset`)).status()).toBe(204);
   await agent.off();
   await setup(null);
   await shell({});

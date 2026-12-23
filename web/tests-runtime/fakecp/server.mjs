@@ -650,6 +650,7 @@ function runOperation(s, machineId, m, doc, request, keep) {
     if (doc.kind === 'terminal.create') {
         const id = `trm_${ulid()}`;
         m.resources.push(term(id, doc.args.label));
+        addedTerminals.add(id);
         return result('succeeded', { target: { kind: 'terminal', id } });
     }
     if (doc.kind === 'terminal.stop') {
