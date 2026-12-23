@@ -619,11 +619,14 @@ func TestAttachmentBehindResizesThatWaitIsShownTheTerminal(t *testing.T) {
 	h.soon("a resize to wait", func() bool { return waits() > 0 })
 	var took []time.Duration
 	for range 5 {
-		began, at := waits(), time.Now()
+		// Four resizes on, the half second is over that the holder leaves between two viewers'
+		// snapshots: what is timed is the resizes alone.
+		next := waits() + 4
+		h.soon("four more resizes to wait", func() bool { return waits() >= next })
+		at := time.Now()
 		s := h.viewer(t1)
 		h.soon("the attachment's snapshot", func() bool { return s.get().snaps > 0 })
 		took = append(took, time.Since(at))
-		h.soon("another resize to wait", func() bool { return waits() > began })
 	}
 	slices.Sort(took)
 	// The middle one of five: a busy machine may hold up one or two.
