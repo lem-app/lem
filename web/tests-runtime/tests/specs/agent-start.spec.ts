@@ -7,7 +7,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { SESSION, agent, host, sent, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, activateFrame, cpSaw, hostLog, hostPrint, hostSessions, menusSettled, needle, paneItem, resourceFrame, setHooks, signIn } from '../lib/rt.ts';
+import { D, HOST_API, RES, activateFrame, cpSaw, hostLog, hostPrint, hostSessions, needle, paneItem, resourceFrame, setHooks, signIn } from '../lib/rt.ts';
 import { FRESH, box, press, setup } from '../lib/setup.ts';
 import { links, made, sessionDialog, shell, strip, told, typed } from '../lib/shell.ts';
 
@@ -31,9 +31,7 @@ async function dialog(page: Page): Promise<ReturnType<typeof sessionDialog>> {
   await setHooks(page, ['agent-view']);
   await page.goto(D);
   await expect(page.getByRole('region', { name: 'Sessions' })).toContainText('Fix');
-  await page.getByRole('complementary').getByRole('button', { name: 'New', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'New session' }).click();
-  await menusSettled(page);
+  await page.getByRole('complementary').getByRole('button', { name: 'New session' }).click();
   return sessionDialog(page);
 }
 

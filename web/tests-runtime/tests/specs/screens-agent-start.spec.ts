@@ -7,7 +7,7 @@
 import type { Page } from '@playwright/test';
 import { SESSION, agent, host, says, sent } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, drawn, hostSessions, menusSettled, open, setHooks, signIn, splitPane } from '../lib/rt.ts';
+import { D, RES, drawn, hostSessions, open, setHooks, signIn, splitPane } from '../lib/rt.ts';
 import { FRESH, box, setup } from '../lib/setup.ts';
 import { links, made, sessionDialog, shell, strip } from '../lib/shell.ts';
 
@@ -59,12 +59,6 @@ for (const w of WIDTHS) {
     test(`plus and dialog at ${w} px`, async ({ page }) => {
       await home(page);
       await shot(page, 'home');
-      if (!phone) {
-        await page.getByRole('complementary').getByRole('button', { name: 'New', exact: true }).click();
-        await shot(page, 'plus');
-        await page.keyboard.press('Escape');
-        await menusSettled(page);
-      }
       const d = await dialog(page);
       await shot(page, 'dialog');
       await d.getByLabel('Message').fill(TEXT);
