@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lem-app/lem/internal/agentsetup"
 	"github.com/lem-app/lem/internal/release"
 )
 
@@ -82,6 +83,13 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	}
 	s.tmuxNotice()
 	v := rel.Manifest.Version.String()
+	if opt.NoPlugin {
+		// Before all that adds the plugins where there is no such record: an earlier update that is
+		// finished first, this one, and every engine they start.
+		if err := agentsetup.Decline(in.Layout.Lib()); err != nil {
+			return err
+		}
+	}
 	err = s.resume(f)
 	if err == nil && in.revokedOnDisk() {
 		// Before anything is put in place: on a no, nothing changed.
@@ -178,11 +186,6 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 			return err
 		}
 	}
-	// Only once the machine is enrolled and Lem runs: an install that stops short of that,
-	// declined, failed or waiting on a step, leaves the agents as they were.
-	if !opt.NoPlugin {
-		in.addAgentPlugins()
-	}
 	if !off {
 		if err := s.retireTmux(v, false); err != nil {
 			return err
@@ -206,6 +209,9 @@ func (s *session) enrollAndStart(opt InstallOptions, v string, unitChanged bool)
 	if err := s.enrollStep(opt); err != nil {
 		return false, err
 	}
+	// Only once the machine is enrolled: an install that stops short of that leaves the agents as
+	// they were.
+	s.addAgentPlugins()
 	return s.startEngine(v, unitChanged)
 }
 
