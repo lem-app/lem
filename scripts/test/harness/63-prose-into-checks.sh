@@ -103,14 +103,15 @@ cat >/tmp/pc-bin/git <<'EOF'
 case "$1" in
   rev-parse) echo /work/repo ;;
   merge-base) echo base ;;
-  diff) echo internal/cp/auth/auth.go ;;
-  ls-files) echo install.sh ;;
+  diff) case "$*" in *" -z "*) printf 'internal/cp/auth/\303\251.go\0' ;; *) echo '"internal/cp/auth/\\303\\251.go"' ;; esac ;;
+  ls-files) case "$*" in *" -z "*) printf 'install.sh\0' ;; *) echo install.sh ;; esac ;;
 esac
 EOF
 chmod +x /tmp/pc-bin/git
-pc_own() { PATH="/tmp/pc-bin:$PATH" bash scripts/gate.sh --dry-run 2>/dev/null | grep '^==> an independent review'; }
-check "gate --dry-run, no list given: what the checkout changes, untracked included" \
-  test "$(pc_own)" = "$PC_SAYS internal/cp/auth/auth.go, install.sh"
+pc_own() { PATH="/tmp/pc-bin:$PATH" bash scripts/gate.sh "$@" --dry-run 2>/dev/null | grep '^==> an independent review'; }
+check "gate --dry-run, no list given: what the checkout changes, untracked included, by its name" \
+  test "$(pc_own)" = "$PC_SAYS internal/cp/auth/"$'\303\251'".go, install.sh"
+check "gate --quick: the same" test "$(pc_own --quick)" = "$PC_SAYS internal/cp/auth/"$'\303\251'".go, install.sh"
 rm /tmp/pc-bin/git
 check "gate --dry-run: none for layout, copy and documents" \
   test -z "$(pc_gate "" web/dashboard/src/components/AccountMenu.tsx web/dashboard/src/api/wired.ts README.md)"

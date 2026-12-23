@@ -134,6 +134,12 @@ review_note() {
   rm -f "$list"
 }
 
+own_paths() { # what this checkout changes, one a line, as ci-paths.sh reads them
+  local base
+  base="$(git merge-base origin/main HEAD)" || return 1
+  { git diff -z --name-only --no-renames "$base" && git ls-files -z --others --exclude-standard; } | tr '\n\0' '?\n'
+}
+
 quick_plan() {
   local p m g s hit
   local -a globs
@@ -182,8 +188,7 @@ if [ "${1:-}" = --quick ]; then
     esac
   done
   if [ -z "$files" ]; then
-    base="$(git merge-base origin/main HEAD)" || exit 1
-    files="$(git diff --name-only --no-renames "$base" && git ls-files --others --exclude-standard)" || exit 1
+    files="$(own_paths)" || exit 1
   fi
   review_note <<<"$files"
   qp="$(sort -u <<<"$files" | quick_plan)"
@@ -251,7 +256,7 @@ else
   if [ "${#paths[@]}" -gt 0 ]; then
     review_note <"${paths[1]}"
   elif [ "$all" = 0 ]; then
-    { git diff --name-only --no-renames "$(git merge-base origin/main HEAD)" && git ls-files --others --exclude-standard; } | review_note
+    own_paths | review_note
   fi
   [ "$dry" = 1 ] && exit 0
 fi

@@ -7,9 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -204,10 +202,7 @@ func (o *opens) says(id any, state string) {
 // engine's, its journal among them.
 func TestOpenEndToEnd(t *testing.T) {
 	parallel(t)
-	var own, std syncBuffer
-	// The resource side logs by the program's own logger. Only added to: other tests' lines too.
-	log.SetOutput(io.MultiWriter(os.Stderr, &std))
-	defer log.SetOutput(os.Stderr)
+	var own syncBuffer
 	h := newHarness(t, harnessOpts{real: true, opens: true, logTo: &own})
 	id := h.realTerminal()
 	o := h.opensIn(id)
@@ -236,8 +231,10 @@ func TestOpenEndToEnd(t *testing.T) {
 	if l := own.String(); !strings.Contains(l, "resource "+id) || strings.Contains(l, "MARKER") {
 		t.Fatalf("the log: %s", l)
 	}
-	if l := std.String(); !strings.Contains(l, "open: a program in terminal "+id) || strings.Contains(l, "MARKER") {
-		t.Fatalf("the resource side's log: %s", l)
+	if l := programLog.String(); !strings.Contains(l, "open: a program in terminal "+id) {
+		t.Fatal("the resource side did not log it")
+	} else if strings.Contains(l, "MARKER") {
+		t.Fatal("the resource side logged what it was told")
 	}
 	files := 0
 	if err := filepath.WalkDir(h.dir.Path(), func(p string, d fs.DirEntry, err error) error {
