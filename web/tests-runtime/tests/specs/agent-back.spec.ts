@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, cpSaw, needle, originOf, resourceFrame } from '../lib/rt.ts';
+import { RES, activateFrame, closeConnections, cpSaw, needle, originOf, resourceFrame } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 import { SESSION, agent, delta, frameHeld, layoutButton, result, says, sent, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
 
@@ -105,6 +105,47 @@ test('what came while the conversation was out of sight is under the line too, u
   await expect(units(f).last()).toContainText('Thanks');
   await expect(line(f)).toHaveCount(0);
 });
+
+// The page is looked at before what it missed has come: on a phone that was locked, the connection
+// is made again only then.
+const LOST: Record<string, (page: Page, f: Frame) => Promise<() => unknown>> = {
+  'its connection': async (page) => {
+    let connect = () => {};
+    const held = new Promise<void>((ok) => { connect = ok; });
+    await page.route('**/v1/connections', async (r) => { await held; await r.continue(); });
+    await closeConnections(page);
+    return connect;
+  },
+  "the agent's stream": async (_, f) => {
+    await f.evaluate(() => {
+      const w = window as unknown as { setTimeout: unknown; rtRetry?: () => void };
+      const own = w.setTimeout;
+      const held: (() => void)[] = [];
+      w.setTimeout = (fn: () => void) => held.push(fn);
+      w.rtRetry = () => { w.setTimeout = own; for (const fn of held) fn(); };
+    });
+    await agent.break('unavailable');
+    return () => f.evaluate(() => (window as unknown as { rtRetry: () => void }).rtRetry());
+  },
+};
+for (const [what, lose] of Object.entries(LOST)) {
+  test(`out of sight long enough to lose ${what}: what was missed is under the line`, async ({ page }) => {
+    const f = await opened(page, user('u', 'Count'), ...many(0, 30));
+    await expect.poll(async () => (await kept(f))?.seen).toBe('m29');
+    const sight = (state: 'visible' | 'hidden') => f.evaluate((v) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+    await sight('hidden');
+    const regain = await lose(page, f);
+    await expect(f.locator('.lem-agent-status')).toHaveText('Reconnecting');
+    await sight('visible');
+    await agent.say(...many(30, 60), state('idle'));
+    await regain();
+    await expect(line(f)).toBeInViewport({ timeout: 60_000 });
+    expect(await under(f)).toContain('message 30');
+  });
+}
 
 for (const [where, up, id] of [['under it', 0, 32], ['above it', 1500, 10]] as const) {
   test(`the line goes with what is read ${where} kept where it is`, async ({ page }) => {

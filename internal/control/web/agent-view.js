@@ -1048,6 +1048,7 @@ export class AgentView {
         this.lay();
         this.say();
         if (!this.drawn) this.comeBack();
+        else if (this.away) this.showing();
     }
 
     // The session is over, or the terminal with it: what it said stays, to be read.
@@ -1305,7 +1306,8 @@ export class AgentView {
         if (!this.visible) this.away = true;
         if (!this.visible || this.model.loading) return;
         const { away } = this;
-        this.away = false;
+        // With the connection lost, what was missed is still to come.
+        this.away = away && !this.stream.live && !this.ended;
         if (!this.drawn || (away && this.stick && this.firstNew() >= 0)) this.comeBack();
         else this.soon();
     }
