@@ -15,5 +15,11 @@
     "noUnusedParameters": true,
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "vite.admin.config.ts", "vite.tab.config.ts", "eslint.config.js"]
+  "include": [
+    "vite.config.ts",
+    "vite.admin.config.ts",
+    "vite.tab.config.ts",
+    "term-page.ts",
+    "eslint.config.js"
+  ]
 }

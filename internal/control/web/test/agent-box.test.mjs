@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
     choices, cleanCommands, contextPercent, enterMeans, filterCommands, messageAction, messageText, modelName, outcomeOf,
-    plain, slashToken, tooLong,
+    slashToken, tooLong,
 } from '../agent-box.js';
+import { plain } from '../paths.js';
 
 const key = (o = {}) => ({ isComposing: false, keyCode: 13, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false, ...o });
 
