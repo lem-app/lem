@@ -87,7 +87,7 @@ test('sign out everywhere: the recent sign-ins, then every session of the user e
   await expect(list.getByRole('listitem').first()).toBeVisible();
   await expect(list.getByRole('listitem').filter({ hasText: (await me(p1)).session_id ?? '?' })).toContainText('This session');
   await expect(list.getByRole('listitem').filter({ hasText: (await me(p2)).session_id ?? '?' })).not.toContainText('This session');
-  await expect(list).toContainText('172.30.');
+  await expect(list).toContainText(`${process.env.LEM_E2E_NET}.`);
 
   await p1.getByRole('button', { name: 'Sign out everywhere' }).click();
   const start = Date.now();
