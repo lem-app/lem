@@ -94,6 +94,13 @@ export async function asViewer(page: Page): Promise<Viewer> {
   };
 }
 
+/** The user's own terminals and apps open too: a permit request that names no share goes through. */
+export async function ownToo(page: Page): Promise<void> {
+  await page.route(`${D}/v1/connections`, (r) =>
+    'share_id' in (r.request().postDataJSON() as Record<string, unknown>) ? r.fallback() : r.continue(),
+  );
+}
+
 /** `typist` opens as a Can type guest, the permit saying control. */
 export async function openAsViewer(page: Page, { expectOpen = true, typist = false } = {}): Promise<Viewer> {
   const v = await asViewer(page);

@@ -745,6 +745,13 @@ export function PaneHeader({
       </div>
       {tab !== null && <TabLines tab={tab} shown={shown} inert={lineInert} />}
       {tab !== null && <StatusMark tab={tab} />}
+      {compact && tab?.guest !== undefined && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-sky-500"
+          data-testid="share-edge"
+        />
+      )}
     </div>
   );
 }
@@ -937,14 +944,26 @@ export function EmptyPane({
 }
 
 // Where the panes have no room side by side and the sidebar still stands: one is shown at a time.
-export function PaneChips({ tiles, settling = false }: { tiles: Tiles; settling?: boolean }) {
+export function PaneChips({
+  tiles,
+  compact,
+  settling = false,
+}: {
+  tiles: Tiles;
+  compact: boolean;
+  settling?: boolean;
+}) {
   const { workspace } = useLem();
   const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
   const keys = leaves(tiles.current.root).map(keyOf);
   const attention = useAttention(keys.map((k) => tabs.filter((x) => x.id === k)));
   if (keys.length < 2) return null;
   return (
-    <div className="flex min-w-0 gap-1 overflow-x-auto pb-1.5" role="group" aria-label="Panes">
+    <div
+      className={cn('flex min-w-0 gap-1 overflow-x-auto', compact ? 'p-1.5' : 'pb-1.5')}
+      role="group"
+      aria-label="Panes"
+    >
       {keys.map((k, i) => {
         const t = tabs.find((x) => x.id === k);
         const on = k === tiles.selected;
