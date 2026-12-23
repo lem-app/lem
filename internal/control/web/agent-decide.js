@@ -350,7 +350,7 @@ export function createDecide({ act, body, words, own, now = () => performance.no
                     } else {
                         c.picked = new Set(c.picked.has(o.label) ? [] : [o.label]);
                         c.own = '';
-                        field.value = '';
+                        if (field !== null) field.value = '';
                     }
                     draw();
                     ready();
@@ -359,7 +359,7 @@ export function createDecide({ act, body, words, own, now = () => performance.no
                 rows.push(b);
                 list.append(b);
             }
-            if (single) {
+            if (single && !q.only) {
                 // One's own answer is what the box has, shown in the row before it goes.
                 const { b, says } = option('Other', '', () => {
                     if (own.words() === '') write();
@@ -383,7 +383,7 @@ export function createDecide({ act, body, words, own, now = () => performance.no
                     words(says, mine.slice(0, 300));
                     draw();
                 });
-            } else {
+            } else if (!q.only) {
                 field = make('input', 'lem-agent-decide-other');
                 field.type = 'text';
                 field.placeholder = 'Other';
