@@ -95,7 +95,7 @@ read_by_code() { # NAME [path ...]
     grep -rhE --exclude='*.md' --exclude='*.txt' -- "$re" "${@:-.}" 2>/dev/null
   else
     git grep -h -I -E -e "$re" -- "${@:-.}" ':!*.md' ':!*.txt' 2>/dev/null
-  fi | code_lines | grep -q .
+  fi | code_lines | grep . >/dev/null
 }
 # What a script reaches: itself, and the directories of the repository
 # paths its code names (the compose file, the specs and probe it runs, the
@@ -435,7 +435,7 @@ while IFS= read -r doc; do
     LC_ALL=C grep -q '[^ -~]' <<<"$a" && continue
     [ -f "$t" ] || continue
     case "$t" in
-      *.md) md anchors "$t" | grep -qxF -- "$a" || fail "$doc" "$ln" "link $l: no such heading" ;;
+      *.md) md anchors "$t" | grep -xF -- "$a" >/dev/null || fail "$doc" "$ln" "link $l: no such heading" ;;
     esac
   done < <(md prose "$doc" | grep -o -E '^[0-9]+:|\]\([^) ]*\)' | awk '/^[0-9]+:$/ { n = $0; next } { print n $0 }')
 done < <(docs)

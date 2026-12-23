@@ -62,7 +62,7 @@ skip_only_by_reuse() { # the workflows directory
         [ "$nd" = reuse ] && [ "$cond" = "$E2E_FULL_IF" ] || return 1
       elif [ "$id" = reuse ]; then
         [ "$cond" = "github.event_name == 'push'" ] && [ "$us" = ./.github/workflows/reuse.yml ] && [ -z "$nd" ] || return 1
-        awk '/^  reuse:$/ {p = 1; next} p && /^  [^ ]/ {p = 0} p' "$f" | grep -qx "      suite: $suite" || return 1
+        awk '/^  reuse:$/ {p = 1; next} p && /^  [^ ]/ {p = 0} p' "$f" | grep -x "      suite: $suite" >/dev/null || return 1
       elif [ "$nd" = reuse ]; then
         [ "$cond" = "$REUSE_IF" ] || return 1
       else
