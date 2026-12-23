@@ -37,6 +37,13 @@ jobs:
     env:
       IMAGE: ghcr.io/lem-app/lem-control
       SHA: ${{ github.sha }}
+      SIGNED_BY_THIS: >-
+        --certificate-identity https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com
+        --certificate-github-workflow-repository lem-app/lem
+        --certificate-github-workflow-ref refs/heads/main
+        --certificate-github-workflow-sha ${{ github.sha }}
+        --certificate-github-workflow-trigger push
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,17 +73,34 @@ jobs:
           docker logout
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
 
-      - name: Already published?
+      # An unsigned image is built anew, not signed as it is: whoever can write
+      # to the registry may have put it there. A signed one is never replaced.
+      # cosign's 10, no signature, is also its answer when the registry fails
+      # to hand one over, so the registry is asked for the two tags it would
+      # be under.
+      - name: Already published and signed?
         id: exists
         run: |
           set -euo pipefail
-          if out="$(docker buildx imagetools inspect "$IMAGE:main-$SHA" 2>&1)"; then
-            echo "$IMAGE:main-$SHA exists: nothing to build, push or sign"
+          absent() {
+            ! docker buildx imagetools inspect "$1" >/dev/null 2>"$RUNNER_TEMP/inspect.err" || return 1
+            grep -q ': not found$' "$RUNNER_TEMP/inspect.err" || { cat "$RUNNER_TEMP/inspect.err" >&2; exit 1; }
+          }
+          if absent "$IMAGE:main-$SHA"; then
+            echo "skip=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          digest="$(docker buildx imagetools inspect "$IMAGE:main-$SHA" --format '{{json .Manifest}}' | jq -er .digest)"
+          rc=0
+          "$COSIGN" verify $SIGNED_BY_THIS "$IMAGE@$digest" >/dev/null || rc=$?
+          if [ "$rc" = 0 ]; then
+            echo "$IMAGE:main-$SHA exists and is signed: nothing to build, push or sign"
             echo "skip=true" >>"$GITHUB_OUTPUT"
-          elif grep -qi 'not found' <<<"$out"; then
+          elif [ "$rc" = 10 ] && absent "$IMAGE:${digest/:/-}" && absent "$IMAGE:${digest/:/-}.sig"; then
+            echo "$IMAGE:main-$SHA exists and nobody signed it: building, pushing and signing it again"
             echo "skip=false" >>"$GITHUB_OUTPUT"
           else
-            echo "$out" >&2
+            echo "::error::$IMAGE:main-$SHA exists, and it cannot be told that this job signed it, nor that nobody did (cosign: $rc). It is left as it is; run this job again once Sigstore and ghcr.io answer"
             exit 1
           fi
 
@@ -118,14 +142,7 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
-          "$COSIGN" verify \
-            --certificate-identity "https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-github-workflow-repository lem-app/lem \
-            --certificate-github-workflow-ref refs/heads/main \
-            --certificate-github-workflow-sha "$SHA" \
-            --certificate-github-workflow-trigger push \
-            "$IMAGE@$DIGEST" >/dev/null
+          "$COSIGN" verify $SIGNED_BY_THIS "$IMAGE@$DIGEST" >/dev/null
           {
             echo "### Development image of main (not a release)"
             echo
@@ -181,7 +198,7 @@ jobs:
             { echo "::error::CI dependency images not published; jobs build their dependency stages until a later run publishes them"; exit 1; }
 
   # Staging deploys this commit once the merge queue's run of it proves every
-  # suite (scripts/ci-queue-proof.sh: a release candidate's rule), without
+  # suite (scripts/ci-queue-proof.sh), a change to CI itself included, without
   # waiting for main's own runs. The answer is a job that runs or is skipped,
   # so that the hosts read it from this run's jobs, without a token.
   queue-proof:

@@ -68,8 +68,8 @@ export interface CpState {
   requests: { method: string; url: string; referer: string; body: string }[];
 }
 
-/** Everything the browser told the fake control plane since `since` (ms): request lines with their
- * Referer, bodies, WebSocket texts. */
+/** Everything the fake control plane was told since `since` (ms): request lines with their Referer,
+ * bodies, WebSocket texts, and as kind 'host' what the machines told it. */
 export async function cpWire(since = 0): Promise<{ at: number; kind: string; text: string }[]> {
   const r = await fetch(`${D}/__rt/wire?since=${since}`);
   return (await r.json()) as { at: number; kind: string; text: string }[];

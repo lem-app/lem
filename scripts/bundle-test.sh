@@ -114,7 +114,7 @@ cleanup() {
   say "tearing down $P-{world,cp,turn,peers}"
   lem_clean "$CP-echo" "$CP-hang" "$WORLD-probe" "$WORLD-probe2"
   for p in "$P-peers" "$CP" "$TURN" "$WORLD"; do lem_teardown_project "$p" || code=1; done
-  for i in $(lem_ended 30 image ls -q --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do lem_ended 30 image rm -f "$i" >/dev/null 2>&1; done
+  for i in $(lem_ended 30 image ls -aq --filter "label=org.lem.bundle-plant=$P" 2>/dev/null); do lem_ended 30 image rm -f "$i" >/dev/null 2>&1; done
   echo
   cat "$RESULTS"
   say "wall clock: $((SECONDS - started)) s"
@@ -1966,7 +1966,7 @@ p_secret_env() { hard_plant nginx "    environment: { LEM_PLANTED: \"$TURN_SECRE
 p_secret_img() {
   docker rm -f "$P-plant" >/dev/null 2>&1
   docker run --name "$P-plant" --network none --entrypoint sh --label "$LEM_LABEL=bundle" "$NGINX_IMAGE" -c "printf %s '$TURN_SECRET' >/etc/planted" >/dev/null
-  PLANTED_IMAGE="$(docker commit --change "LABEL org.lem.bundle-plant=$P" "$P-plant")"
+  PLANTED_IMAGE="$(docker commit --change "LABEL org.lem.bundle-plant=$P $LEM_LABEL=bundle $LEM_CHECKOUT_LABEL=\"$LEM_CHECKOUT\"" "$P-plant")"
   docker rm -f "$P-plant" >/dev/null
 }
 r_secret_img() { docker image rm -f "$PLANTED_IMAGE" >/dev/null; PLANTED_IMAGE=""; }
