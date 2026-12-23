@@ -282,8 +282,7 @@ export interface LockReport {
   genesis?: string;
   changes?: string[];
   more?: true;
-  refused?: 'fork' | 'gap' | 'refused' | 'ended' | 'endorsement' | 'unreadable' | 'unwritable';
-  endorsement?: string;
+  refused?: 'fork' | 'gap' | 'refused' | 'ended' | 'unreadable' | 'unwritable';
   shares?: LockShare[];
   shares_cut?: true;
 }
@@ -298,13 +297,12 @@ export interface LockShare {
   ended?: true;
 }
 
-// Changes and an endorsement for a machine.
+// Changes for a machine.
 export interface LockTake {
   head: string;
   first?: string;
   genesis?: string;
   changes: string[];
-  endorsement?: string;
 }
 
 export type ProblemCode =
