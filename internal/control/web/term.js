@@ -17,6 +17,8 @@ import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { isIos, mountDictation } from './dictation.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { appHashError, appPathError, LOOPBACK, sanitizeText } from './lem-wire.js';
+import { childOf, folderNote, homeShort, otherKind, parentOf, seenEntries, sortedEntries } from './folder.js';
+import { nameFrom, quotePath } from './paths.js';
 import { READ, byteSize, createFileView, downloadName, sizeText, viewParts } from './viewer.js';
 
 const TAG_STDIN = 0;
@@ -552,13 +554,6 @@ export function synFolderChecked(payload) {
 // relayAsk on a relayed connection the user is asked first.
 export const FILES = Object.freeze({ max: 1 << 30, relayAsk: 100 * 1024 * 1024, keysFirst: 128 * 1024, piece: 1 << 20 });
 
-// A path as one word to a shell: as it is when nothing in it is special, else in single quotes.
-// A quote, a backslash and a ! go outside them, each behind a backslash: fish reads \' inside
-// single quotes as a quote, so a name with one could end them, and csh reads a ! there.
-export function quotePath(p) {
-    return /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/['\\!]/g, (c) => `'\\${c}'`)}'`;
-}
-
 // A path is typed only when nothing in it could act as a key or hide what it is.
 export function typeablePath(p) {
     return typeof p === 'string' && p.startsWith('/') && !/[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/.test(p);
@@ -570,15 +565,8 @@ export function typedPaths(paths) {
 }
 
 // What Insert path types: the path, quoted, relative when it is under folder (null when that is not
-// known), a space after it and no Enter; null for one that is not typed. ./ goes before a relative
-// path a shell could read as more than a name: an option (-rf), an assignment (PATH=x), =ls.
-export function insertedPath(path, folder) {
-    if (!typeablePath(path)) return null;
-    const base = folder === '/' ? '/' : `${folder}/`;
-    if (typeof folder !== 'string' || !path.startsWith(base) || path === base) return `${quotePath(path)} `;
-    const rel = path.slice(base.length);
-    return `${quotePath(/^[\p{L}\p{N}_.]/u.test(rel) && !rel.includes('=') ? rel : `./${rel}`)} `;
-}
+// known), a space after it and no Enter; null for one that is not typed.
+export const insertedPath = (path, folder) => (typeablePath(path) ? `${quotePath(nameFrom(path, folder))} ` : null);
 
 // The picture a paste carries when it carries no text: a screenshot. Text, when there is any,
 // is pasted as text.
@@ -610,12 +598,6 @@ export function droppedFiles(dt) {
         if (f !== null) files.push(f);
     }
     return { files, folders };
-}
-
-// "~/dev/api" for a folder under home.
-export function homeShort(folder, home) {
-    if (folder === home) return '~';
-    return home !== '/' && folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
 }
 
 // What the user is told when a file did not arrive, by the engine's reset code.
@@ -778,10 +760,11 @@ export function pathLinks(text) {
         let line = m[3] === undefined ? 0 : Number(m[3]);
         let col = m[4] === undefined ? 0 : Number(m[4]);
         // A full stop that ends a sentence is not the file's.
-        if (line === 0 && /\.+$/.test(path) && !/(^|\/)\.+$/.test(path)) {
-            const cut = path.replace(/\.+$/, '');
-            end -= path.length - cut.length;
-            path = cut;
+        let to = path.length;
+        while (to > 0 && path[to - 1] === '.') to--;
+        if (line === 0 && to > 0 && path[to - 1] !== '/') {
+            end -= path.length - to;
+            path = path.slice(0, to);
         }
         const slash = path.includes('/');
         const last = path.slice(path.lastIndexOf('/') + 1);
@@ -977,23 +960,6 @@ export function listDoc(text) {
         entries.push({ name: e.name, kind: e.kind, size: e.size, mtime: e.mtime });
     }
     return { path: v.path, home: v.home, entries, more: v.more, unnamed };
-}
-
-// Folders first, then by name as a person reads it: "f2" before "f10".
-const NAME_ORDER = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
-export function sortedEntries(entries) {
-    return [...entries].sort((a, b) => (a.kind === 'dir') !== (b.kind === 'dir') ? (a.kind === 'dir' ? -1 : 1) : NAME_ORDER.compare(a.name, b.name));
-}
-
-// The folder above path, null at the root.
-export function parentOf(path) {
-    if (path === '/' || !path.startsWith('/')) return null;
-    const at = path.replace(/\/+$/, '').lastIndexOf('/');
-    return at <= 0 ? '/' : path.slice(0, at);
-}
-
-export function childOf(dir, name) {
-    return dir === '/' ? `/${name}` : `${dir}/${name}`;
 }
 
 // The widths of a pane "Keep open" is remembered for, each its own; null is a phone's, or as
@@ -1558,7 +1524,7 @@ export const ROWS_FILES = ['./rows.js', './draw.js', './draw-cells.js', './draw-
     './draw-dom.js', './draw-text.js', './draw-input.js'];
 
 // The agent view's files, asked for at once, and only where the engine offers its stream.
-export const AGENT_FILES = ['./agent-view.js', './agent-stream.js', './agent-box.js', './agent-decide.js', './markdown.js'];
+export const AGENT_FILES = ['./agent-view.js', './agent-diff.js', './agent-panel.js', './agent-file.js', './agent-files.js', './agent-stream.js', './agent-box.js', './agent-decide.js', './markdown.js'];
 
 // Tag 4's payload: cols u16, rows u16.
 export function resizePayload(cols, rows) {
@@ -3840,15 +3806,17 @@ function terminal(frame, trip, early) {
     // start. One at a time; closing the viewer stops it.
     let downloading = null;
     let viewerSize = 0;
-    // Saves the file at path, size bytes when it was last seen; progress(fraction). Resolves once
-    // it is saved or not; false when it did not start.
+    const tooLarge = (size) => {
+        if (!coarse() || size <= READ.touchMax) return false;
+        say(`Over ${sizeText(READ.touchMax)}: too large to download on this device`);
+        return true;
+    };
+    // Saves the file at path, size bytes when it was last seen, null when it was not;
+    // progress(fraction). Resolves once it is saved or not; false when it did not start.
     async function download(path, size, from, progress) {
         if (downloading !== null || !readOn()) return false;
-        if (coarse() && size > READ.touchMax) {
-            say(`Over ${sizeText(READ.touchMax)}: too large to download on this device`);
-            return false;
-        }
-        const r = reads.read(stream.swsp, path, { whole: true, progress });
+        if (size !== null && tooLarge(size)) return false;
+        const r = reads.read(stream.swsp, path, { whole: true, progress, started: (head) => { if (tooLarge(head.size)) reads.cancel(r.id); } });
         downloading = { id: r.id, from };
         try {
             const v = await r.done;
@@ -3866,6 +3834,28 @@ function terminal(frame, trip, early) {
         }
         return true;
     }
+    // The machine's files for the Agent view. Whether they are this page's to read is known once
+    // its typing stream is, and stays while that is away.
+    let agentReads = false;
+    const agentMachine = {
+        get readable() {
+            if (stream?.opened) agentReads = readOn();
+            return agentReads && !viewMode;
+        },
+        read: (path) => (readOn() ? reads.read(stream.swsp, path) : null),
+        cancel: (id) => reads.cancel(id),
+        why: readFailure,
+        list: (path) => (listOn() ? lister.list(stream.swsp, path) : null),
+        stopList: (id) => lister.cancel(id),
+        whyList: listFailure,
+        get hidden() { return choices.hidden; },
+        set hidden(on) { showHidden(on); },
+        download: (path, size, progress) => download(path, size, 'agent', progress),
+        copyPath,
+        paths: pathLinks,
+        link: documentLink,
+        open: openDocumentLink,
+    };
     viewerDownload.addEventListener('click', async () => {
         const path = viewer.dataset.path;
         if (downloading !== null || path === undefined) return;
@@ -4101,7 +4091,7 @@ function terminal(frame, trip, early) {
         actionsRow = null;
         filesHidden.setAttribute('aria-pressed', String(choices.hidden));
         if (shownDir === null) return;
-        const seen = shownDir.entries.filter((e) => choices.hidden || !e.name.startsWith('.'));
+        const seen = seenEntries(shownDir.entries, choices.hidden);
         const rows = sortedEntries(seen).filter((e) => want === '' || e.name.toLowerCase().includes(want));
         const now = Date.now();
         for (const e of rows) {
@@ -4119,7 +4109,7 @@ function terminal(frame, trip, early) {
             const meta = document.createElement('span');
             meta.className = 'lem-files-meta';
             meta.textContent = e.kind === 'file' ? `${byteSize(e.size)} · ${whenText(e.mtime, now)}`
-                : e.kind === 'dir' ? whenText(e.mtime, now) : e.kind === 'link' ? 'link' : 'not a file';
+                : e.kind === 'dir' ? whenText(e.mtime, now) : otherKind(e);
             open.append(name, meta);
             // A link is not followed, and nothing but a file or a folder is opened.
             if (e.kind !== 'file' && e.kind !== 'dir') open.disabled = true;
@@ -4136,13 +4126,7 @@ function terminal(frame, trip, early) {
             row.append(open, more);
             filesList.append(row);
         }
-        const notes = [];
-        if (shownDir.entries.length === 0) notes.push('Empty folder');
-        else if (seen.length === 0) notes.push('Only hidden files');
-        else if (rows.length === 0) notes.push('Nothing matches');
-        if (shownDir.more) notes.push(`Showing the first ${shownDir.entries.length.toLocaleString('en-US')}: use the terminal for the rest`);
-        if (shownDir.unnamed > 0) notes.push(`${shownDir.unnamed} ${shownDir.unnamed === 1 ? 'name' : 'names'} cannot be shown`);
-        filesSay(notes.join('. '));
+        filesSay(folderNote(shownDir, seen.length, rows.length));
     };
     // Lists path (null the terminal's folder, '~' home) in place of what is shown.
     function listDir(path) {
@@ -4224,11 +4208,12 @@ function terminal(frame, trip, early) {
     });
     filesClose.addEventListener('click', () => closeFiles());
     filesFilter.addEventListener('input', () => drawList());
-    filesHidden.addEventListener('click', () => {
-        choices.hidden = !choices.hidden;
+    function showHidden(on) {
+        choices.hidden = on;
         keepChoices();
         drawList();
-    });
+    }
+    filesHidden.addEventListener('click', () => showHidden(!choices.hidden));
     filesKeep.addEventListener('click', () => {
         const size = paneSize(window.innerWidth);
         if (size === null) return;
@@ -4308,6 +4293,7 @@ function terminal(frame, trip, early) {
                     link: documentLink,
                     open: openDocumentLink,
                     copy: putText,
+                    machine: agentMachine,
                     focusTerminal: () => focusGrid(),
                     grid: (node) => el.contains(node) || hv.contains(node),
                     bare: (px) => {
@@ -5435,7 +5421,7 @@ function terminal(frame, trip, early) {
     function turnWheel(m) {
         const at = document.elementFromPoint(m.x, m.y);
         if (agentView?.owns(at)) {
-            agentView.wheel((m.up === true ? -1 : 1) * m.dy / 100 * (m.unit === 1 ? 16 : m.unit === 2 ? innerHeight : 1));
+            agentView.wheel((m.up === true ? -1 : 1) * m.dy / 100 * (m.unit === 1 ? 16 : m.unit === 2 ? innerHeight : 1), at);
             return;
         }
         if (at === null || (!el.contains(at) && !hv.contains(at))) return;
@@ -6144,12 +6130,12 @@ function terminal(frame, trip, early) {
         onWheel(msg) {
             turnWheel(msg);
         },
-        // The pane's menu asked for the Files panel: the frame takes the keys for it, as for
-        // onFocus.
+        // The pane's menu asked for the files, the Agent view's panel or the terminal's own: the
+        // frame takes the keys for it, as for onFocus.
         onFiles() {
             gate.give();
             window.focus();
-            openFiles();
+            if (agentView?.showFiles() !== true) openFiles();
         },
         onAgentAsk() {
             gate.give();

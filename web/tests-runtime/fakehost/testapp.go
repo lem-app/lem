@@ -559,6 +559,7 @@ func main() {
 		givenFiles.Store(fakeFolder+"/"+r.URL.Query().Get("name"), body)
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("/list", listAPI)
 	mux.HandleFunc("/sink", sinkAPI)
 	mux.HandleFunc("/snapshot", snapshotAPI)
 	mux.HandleFunc("/follow", followAPI)

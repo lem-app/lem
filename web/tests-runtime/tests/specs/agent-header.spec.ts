@@ -323,6 +323,7 @@ test.describe('on a desktop', () => {
     await page.keyboard.type('words');
     await expect(f.locator('.lem-box-field')).toHaveValue('words');
     const t0 = Date.now();
+    await switchTo(page, 'Terminal').click();
     await paneItem(page, RES.termA, 'Files');
     const close = f.getByRole('button', { name: 'Close files' });
     await expect(close).toBeVisible();
@@ -334,7 +335,7 @@ test.describe('on a desktop', () => {
     await page.keyboard.press('Control+Backquote');
     await page.keyboard.type('zz');
     await expect(filter).toHaveValue('zz');
-    expect(await lit(page)).toEqual(['Agent']);
+    expect(await lit(page)).toEqual(['Terminal']);
     expect(await typed(t0)).toBe('');
   });
 

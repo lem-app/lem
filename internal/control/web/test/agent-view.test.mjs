@@ -41,7 +41,7 @@ test('dropped: nothing of an old call stays, in its turn or in the open run it w
     for (const id of unit.ids) turn.edits.set(id, null);
     const view = {
         main, a: 0, b: 1, seen: 1, lanes: new Map(), dirty: new Set(), at: new Map([['a', unit], ['b', unit]]), turnOf: new Map([['a', turn], ['b', turn]]),
-        mine: new Set(), attached: new Map(), began: new Map([['a', {}]]), touch: AgentView.prototype.touch,
+        mine: new Set(), attached: new Map(), began: new Map([['a', {}]]), touch: AgentView.prototype.touch, panel: { soon() {} },
     };
     AgentView.prototype.dropped.call(view, ['a']);
     for (const kept of [unit.ids, unit.open, unit.form.rows.keys(), turn.edits.keys(), view.turnOf.keys(), view.at.keys()]) assert.deepEqual([...kept], ['b']);
