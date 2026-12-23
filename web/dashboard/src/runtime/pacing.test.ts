@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BUCKET,
+  LOADING_AT_ONCE,
   Pacer,
   REFILL_MS,
   REFILLS_PER_MIN,
@@ -277,6 +278,34 @@ describe('StartQueue', () => {
     expect(await b.granted).toBe(false);
     await settle(START_GAP_MS);
     expect(await c.granted).toBe(true);
+  });
+
+  it('a few frames load at once: the next as one is done, a pane on screen first, and none after sign-out', async () => {
+    const page = new AbortController();
+    const q = new StartQueue(page.signal);
+    const order: string[] = [];
+    const load = (r: string, shown: () => boolean) => {
+      const turn = q.load(shown);
+      void turn.granted.then((ok) => order.push(ok ? r : `no ${r}`));
+      return turn;
+    };
+    const first = Array.from({ length: LOADING_AT_ONCE }, (_, i) => load(`r${i}`, on));
+    load('hidden', off);
+    load('shown', on);
+    load('last', off);
+    await Promise.resolve();
+    expect(order.splice(0)).toEqual(first.map((_, i) => `r${i}`));
+    first[1]?.leave();
+    first[1]?.leave();
+    await Promise.resolve();
+    expect(order.splice(0)).toEqual(['shown']);
+    first[0]?.leave();
+    await Promise.resolve();
+    expect(order.splice(0)).toEqual(['hidden']);
+    page.abort();
+    load('later', on);
+    await Promise.resolve();
+    expect(order).toEqual(['no last', 'no later']);
   });
 
   it('sign-out empties the queue and refuses new entries: nothing is granted afterwards', async () => {

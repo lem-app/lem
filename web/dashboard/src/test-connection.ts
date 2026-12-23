@@ -77,6 +77,7 @@ export function setup(
   v: OfferVector,
   {
     autoFp = true,
+    autoReady = false,
     relay = false,
     vectorOn = 1,
     note,
@@ -92,6 +93,8 @@ export function setup(
     /** What is connected to: a terminal, or an app. */
     kind?: 'terminal' | 'app';
     autoFp?: boolean;
+    /** The frame says it is ready whenever it is loaded. */
+    autoReady?: boolean;
     relay?: boolean;
     vectorOn?: number;
     note?: 'exhausted' | 'unavailable';
@@ -110,13 +113,21 @@ export function setup(
   } = {},
 ) {
   const posted: FrameOut[] = [];
+  let mounts = 0;
   let reloads = 0;
   let blanks = 0;
+  const loaded = () => {
+    if (autoReady) host.onMessage?.({ v: 1, t: 'ready', build: BUILD });
+  };
   const host: FrameHostLike = {
     onMessage: null,
-    mount: () => {},
+    mount: () => {
+      mounts++;
+      loaded();
+    },
     reload: () => {
       reloads++;
+      loaded();
     },
     unmount: () => {},
     blank: () => {
@@ -263,6 +274,7 @@ export function setup(
     refuseCreate,
     deps,
     meCalls: () => meCalls,
+    mounts: () => mounts,
     reloads: () => reloads,
     // What the limiter counts this connection's resource under.
     key: resourceKey(v.machine_id, (kind === 'app' ? app : terminal).ref.id),

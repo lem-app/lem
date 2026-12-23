@@ -12,6 +12,9 @@ export const REFILLS_PER_MIN = 7;
 export const REFILL_MS = Math.ceil(60_000 / REFILLS_PER_MIN);
 export const RESOURCE_STARTS = 8;
 export const RESOURCE_WINDOW_MS = 5 * 60 * 1000;
+// The frames of a page may share one thread (Safari): what a frame or its connection has to do in
+// a set time then waits behind every other that loads. At 4, some found no direct path in time.
+export const LOADING_AT_ONCE = 2;
 
 export interface Waiter {
   readonly resource: string;
@@ -184,6 +187,8 @@ export class StartQueue {
     Waiter,
     { grant: (ok: boolean) => void; say: (s: number) => void; said: number }
   >();
+  private readonly toLoad = new Map<() => boolean, (ok: boolean) => void>();
+  private loading = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly signal: AbortSignal;
   private readonly now: () => number;
@@ -212,6 +217,39 @@ export class StartQueue {
         this.pump();
       },
     };
+  }
+
+  // A frame's turn to load, before its connection's turn to start: its place is taken until it
+  // leaves.
+  load(shown: () => boolean): Turn {
+    if (this.signal.aborted) return { granted: Promise.resolve(false), leave: () => {} };
+    const key = () => shown();
+    let grant: (ok: boolean) => void = () => {};
+    const granted = new Promise<boolean>((r) => (grant = r));
+    this.toLoad.set(key, grant);
+    this.loadNext();
+    let left = false;
+    return {
+      granted,
+      leave: () => {
+        if (left) return;
+        left = true;
+        if (this.toLoad.delete(key)) grant(false);
+        else this.loading--;
+        this.loadNext();
+      },
+    };
+  }
+
+  private loadNext(): void {
+    while (this.loading < LOADING_AT_ONCE && this.toLoad.size > 0) {
+      const all = [...this.toLoad];
+      const next = all.find(([shown]) => shown()) ?? all[0];
+      if (next === undefined) return;
+      this.toLoad.delete(next[0]);
+      this.loading++;
+      next[1](true);
+    }
   }
 
   refund(resource: string): void {
@@ -259,5 +297,7 @@ export class StartQueue {
     const all = [...this.held.values()];
     this.held.clear();
     for (const h of all) h.grant(false);
+    for (const grant of this.toLoad.values()) grant(false);
+    this.toLoad.clear();
   }
 }

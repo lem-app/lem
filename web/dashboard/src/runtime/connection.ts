@@ -44,6 +44,10 @@ import { currentLook } from './term-look';
 export const MAX_ICE = 100;
 const FP_TIMEOUT_MS = 10_000;
 const READY_TIMEOUT_MS = 15_000;
+// How often a frame that made no certificate is loaded again before the pane says so.
+export const CERT_RETRIES = 2;
+
+class NoCertificate extends Error {}
 // The host lease: its host has ended the connection by then.
 export const LOST_MAX_MS = 300_000;
 export const RECHECK_MS = 1_000;
@@ -316,6 +320,9 @@ export class ResourceConnection {
   // The frame has no document that took an init: it never loaded, or it was taken down (Stopped).
   // Only loading it again leads anywhere.
   private noFrame = false;
+  private place: Turn | null = null;
+  // How often this pane's frame made no certificate, since it last connected or a person asked.
+  private uncertified = 0;
   // What the reconnect limit and the start queue count this pane's resource under.
   private readonly key: string;
   private freeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -529,24 +536,21 @@ export class ResourceConnection {
   }
 
   async start(parent: HTMLElement): Promise<void> {
-    let build: string;
+    let build: string | null;
     try {
-      const first = this.waitReady();
-      this.d.host.mount(parent);
-      build = await first;
-      if (build !== this.d.build && !this.reloaded) {
+      build = await this.load(() => this.d.host.mount(parent));
+      if (build !== null && build !== this.d.build && !this.reloaded) {
         this.reloaded = true;
         this.ready = false;
-        const second = this.waitReady();
-        this.d.host.reload();
-        build = await second;
+        build = await this.load(() => this.d.host.reload());
       }
     } catch (e) {
+      if (this.closed) return;
       this.noFrame = true;
       this.set({ status: 'failed', detail: e instanceof Error ? e.message : 'The frame did not load.' });
       return;
     }
-    if (this.closed) return;
+    if (this.closed || build === null) return;
     if (build !== this.d.build) {
       this.set({ status: 'stale', detail: 'The resource runtime is out of date. Reload the page.' });
       return;
@@ -569,7 +573,7 @@ export class ResourceConnection {
       const timer = setTimeout(() => {
         this.fpWaiter = null;
         this.prepared = null;
-        reject(new Error('the frame made no certificate'));
+        reject(new NoCertificate('the frame made no certificate'));
       }, FP_TIMEOUT_MS);
       this.fpWaiter = (v) => {
         clearTimeout(timer);
@@ -581,6 +585,26 @@ export class ResourceConnection {
     });
     this.prepared = p;
     return p;
+  }
+
+  // The build of the frame once it is ready; null when it is not to load: closed, or signed out.
+  private async load(begin: () => void): Promise<string | null> {
+    const place = this.d.queue?.load(this.d.shown ?? (() => true));
+    if (place !== undefined) {
+      this.place = place;
+      const ok = await place.granted;
+      if (!ok || this.closed) {
+        if (!this.closed) this.signedOut();
+        return null;
+      }
+    }
+    try {
+      const ready = this.waitReady();
+      begin();
+      return await ready;
+    } finally {
+      place?.leave();
+    }
   }
 
   private waitReady(): Promise<string> {
@@ -604,6 +628,7 @@ export class ResourceConnection {
     this.relayed = false;
     this.limitedSince = null;
     this.mintWaited = 0;
+    this.uncertified = 0;
     await this.connect(true, false, false, true);
   }
 
@@ -626,12 +651,16 @@ export class ResourceConnection {
     if (this.turn !== t || gen !== this.generation || this.closed) return false;
     this.turn = null;
     if (!ok) {
-      // The queue ends only with the sign-in.
-      this.set({ status: 'closed', path: null, detail: 'Signed out.', wait: undefined });
+      this.signedOut();
       return false;
     }
     if (this.snap.wait !== undefined) this.set({ wait: undefined });
     return true;
+  }
+
+  // The queue ends only with the sign-in.
+  private signedOut(): void {
+    this.set({ status: 'closed', path: null, detail: 'Signed out.', wait: undefined });
   }
 
   // `turn`: the permit request waits its turn in the start queue. Every first connection does,
@@ -758,6 +787,12 @@ export class ResourceConnection {
       await this.d.signaling.send({ type: 'connection.open', cid: resp.cid });
     } catch (e) {
       if (gen !== this.generation) return;
+      // Not a frame that has shown the resource: what an app's page holds would be lost.
+      if (e instanceof NoCertificate && !this.drew && this.uncertified < CERT_RETRIES) {
+        this.uncertified++;
+        void this.reloadFrame('uncertified');
+        return;
+      }
       if (e instanceof LockStop) {
         if (isReconnect && !retry) this.d.limiter.refund(this.key);
         this.stopForLock(e.what);
@@ -1499,6 +1534,7 @@ export class ResourceConnection {
           // sends again.
           a.opened = true;
           this.drew = true;
+          this.uncertified = 0;
           this.letIn(a);
           if (a.established) this.stopFallback(a);
         }
@@ -1596,10 +1632,11 @@ export class ResourceConnection {
   // A click, or the dashboard's own finding that the frame is silent (frameDied); never a frame
   // message. The frame comes back in a new element, so the outgoing document's ready, and its
   // pong, fail the source check.
-  async reloadFrame(by: 'user' | 'lem' | 'lock' = 'user'): Promise<void> {
+  async reloadFrame(by: 'user' | 'lem' | 'lock' | 'uncertified' = 'user'): Promise<void> {
     // A prepare's fp belongs to the frame being replaced.
     if (this.closed || (!this.initPosted && !this.noFrame) || this.prepared !== null) return;
-    if (by !== 'lock' && !this.d.limiter.take(this.key)) return;
+    if ((by === 'user' || by === 'lem') && !this.d.limiter.take(this.key)) return;
+    if (by === 'user') this.uncertified = 0;
     this.dropLockWait();
     this.drew = false;
     this.noFrame = false;
@@ -1627,18 +1664,16 @@ export class ResourceConnection {
       revoked: undefined,
       lock: undefined,
     });
-    let build: string;
+    let build: string | null;
     try {
-      const loaded = this.waitReady();
-      this.d.host.reload();
-      build = await loaded;
+      build = await this.load(() => this.d.host.reload());
     } catch (e) {
       if (gen !== this.generation || this.closed) return;
       this.noFrame = true;
       this.set({ status: 'failed', detail: e instanceof Error ? e.message : 'The frame did not load.' });
       return;
     }
-    if (gen !== this.generation || this.closed) return;
+    if (gen !== this.generation || this.closed || build === null) return;
     if (build !== this.d.build) {
       this.set({ status: 'stale', detail: 'The resource runtime is out of date. Reload the page.' });
       return;
@@ -1674,6 +1709,7 @@ export class ResourceConnection {
     this.freeTimer = null;
     this.generation++;
     this.leaveQueue();
+    this.place?.leave();
     this.offEvents();
     this.dropLockWait();
     this.endAttempt(reason);
