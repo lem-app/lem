@@ -197,7 +197,7 @@ func (r *fakeResources) Snapshot() (Inventory, bool) {
 	r.mu.Lock()
 	slow := r.slow
 	r.mu.Unlock()
-	time.Sleep(slow)
+	time.Sleep(slow) // wait-ok: the fault itself, a report slow enough for what is sent beside it to overtake it
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...),
