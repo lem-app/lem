@@ -121,6 +121,10 @@ HARNESS_ONLY='^(scripts/check-[^/]+\.sh$|scripts/hooks/|\.claude/)'
 RETRY_SWITCH='^(web/tests-runtime/compose\.yaml|e2e/compose\.yaml|(web/tests-runtime|e2e)/tests/(lib/retry-reporter|playwright\.config)\.ts|web/tests-runtime/tests/meta/)'
 # Markdown is inert but where the loop below names it.
 INERT='(^|/)\.gitignore$|^docs/assets/'
+# A flaky test comes out of the blocking pass by this list alone, and with no
+# suite to wait for: scripts/check-quarantine.sh, which every change runs, is
+# what holds it.
+QUARANTINE='^quarantine\.json$'
 
 # The dashboard's tests reach no build: check-rules.mjs (testonly) refuses an
 # import of one from any other file. Keep in step with its TEST_ONLY.
@@ -169,7 +173,7 @@ SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
 QUEUE_FULL_EXCEPT='^internal/cp/(adminweb|cptest|oidctest)/'
 CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
-for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT DASH_TEST_ONLY QUEUE_FULL QUEUE_FULL_EXCEPT $SUITES $CLASSES; do
+for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT QUARANTINE DASH_TEST_ONLY QUEUE_FULL QUEUE_FULL_EXCEPT $SUITES $CLASSES; do
   rc=0
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
@@ -185,7 +189,7 @@ if [ "$classify" = 1 ]; then
     elif [[ $f =~ $CI_SELF || $f =~ $HARNESS_ONLY || $f =~ $ENGINE || $f =~ $BROWSER ]] ||
       { [[ $f =~ $QUEUE_FULL ]] && ! [[ $f =~ $QUEUE_FULL_EXCEPT ]]; }; then c=reviewed
     elif [[ $f == *.md || $f =~ $INERT ]]; then c=docs
-    elif [[ $f =~ $TESTS || $f =~ $DASH_TEST_ONLY ]]; then c=tests
+    elif [[ $f =~ $TESTS || $f =~ $DASH_TEST_ONLY || $f =~ $QUARANTINE ]]; then c=tests
     else c=code
     fi
     printf '%s %s\n' "$c" "$f"
@@ -215,7 +219,7 @@ while IFS= read -r f; do
     esac
     continue
   fi
-  if [[ $f =~ $INERT ]]; then continue; fi
+  if [[ $f =~ $INERT || $f =~ $QUARANTINE ]]; then continue; fi
   if [[ $f =~ $DASH_TEST_ONLY ]]; then
     hit[DASH]=1
     continue

@@ -144,7 +144,7 @@ for (const [name, res] of [['an app', RES.a1], ['a terminal', RES.termA]] as con
   });
 }
 
-test('the keyboard readout in the tab: drawn when the page was loaded with ?readout=keyboard, and the ask goes no further than the load', async ({ page, context }) => {
+test('the keyboard readout in the tab: drawn when the page was loaded with ?readout=keyboard, and the ask goes no further than the load', { tag: '@security' }, async ({ page, context }) => {
   const reqs = watchRequests(context);
   const toFrame = await watchFrames(context);
   await signIn(page);

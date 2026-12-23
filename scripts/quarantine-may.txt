@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The files a flaky test may be quarantined from (quarantine.json,
+# scripts/check-quarantine.sh). Anything not named here keeps blocking, a new
+# file too. A file is here once every test in it was read and guards no
+# security property, or is tagged { tag: '@security' } where it does: who may see
+# or do what, isolation between origins, frames, guests and owners, hostile
+# input, where keys go, what an agent may be told or do, identity, grants,
+# shares, Lock, and the gate's own guards. In doubt it is security. Adding a line
+# loosens a default and waits for the maintainer's yes.
+agent-back.spec.ts
+agent-look.spec.ts
+agent-needs-you.spec.ts
+agent-quiet.spec.ts
+agent-working.spec.ts
+app-burst.spec.ts
+appearance.spec.ts
+early-ready.spec.ts
+established-open.spec.ts
+files-panel.spec.ts
+first-load.spec.ts
+flow.spec.ts
+follow.spec.ts
+keybar.spec.ts
+keyboard-agent.spec.ts
+keyboard-readout.spec.ts
+keyboard-resize.spec.ts
+keyboard-tab.spec.ts
+layout.spec.ts
+liveness.spec.ts
+mobile.spec.ts
+notices-narrow.spec.ts
+pane-caps.spec.ts
+pane-pacing.spec.ts
+rename.spec.ts
+renderer.spec.ts
+rows-many.spec.ts
+rows-renderer.spec.ts
+rows-setting.spec.ts
+screens-account.spec.ts
+screens-agent-box.spec.ts
+screens-agent-view.spec.ts
+screens-appearance-preview.spec.ts
+screens-appearance.spec.ts
+screens-caps.spec.ts
+screens-files-panel.spec.ts
+screens-menus.spec.ts
+screens-panes.spec.ts
+screens-push.spec.ts
+screens-sessions.spec.ts
+screens-signin.spec.ts
+screens-status.spec.ts
+screens-tiling.spec.ts
+screens-update.spec.ts
+screens-workspace-nav.spec.ts
+sessions-open.spec.ts
+sidebar-rail.spec.ts
+stream-end.spec.ts
+two-tabs.spec.ts
+typing.spec.ts
+workspace-panes.spec.ts
+19-rt-box
+27-lem-runners

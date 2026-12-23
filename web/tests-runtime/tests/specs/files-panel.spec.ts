@@ -57,7 +57,7 @@ async function barOneRow(f: Frame) {
   expect(rows, 'the panel bar wrapped onto a second row').toBe(1);
 }
 
-test('Files opens at the terminal’s folder, goes down and up, opens a file in the viewer, and Esc gives the keys back', async ({ page }) => {
+test('Files opens at the terminal’s folder, goes down and up, opens a file in the viewer, and Esc gives the keys back', { tag: '@security' }, async ({ page }) => {
   const f = await shell(page);
   const t0 = Date.now();
   await openFiles(page, f);
@@ -124,7 +124,7 @@ test('the panel is in the terminal’s colours and font, and changes with them w
   await expect.poll(look).toEqual({ bg: 'rgb(251, 251, 250)', text: 'rgb(29, 31, 33)', font: 'Fira Code, Menlo, Monaco, DejaVu Sans Mono, monospace' });
 });
 
-test('a folder that cannot be listed says why; a large one says it is cut', async ({ page }) => {
+test('a folder that cannot be listed says why; a large one says it is cut', { tag: '@security' }, async ({ page }) => {
   const f = await shell(page);
   await openFiles(page, f);
   for (let i = 0; i < 4; i++) await f.getByRole('button', { name: 'Up' }).click();
@@ -246,7 +246,7 @@ test('after a cd the list stays and the panel offers the terminal’s folder', a
   }
 });
 
-test('Insert path types the path, relative and quoted, with no Enter; a planted name is one word or is not shown', async ({ page }) => {
+test('Insert path types the path, relative and quoted, with no Enter; a planted name is one word or is not shown', { tag: '@security' }, async ({ page }) => {
   const f = await shell(page);
   try {
     const t0 = Date.now();
@@ -284,7 +284,7 @@ test('Insert path types the path, relative and quoted, with no Enter; a planted 
 });
 
 for (const how of ['Insert path', 'Ctrl+Enter', 'Close files'] as const) {
-  test(`Enter held down on ${how} never reaches the shell; pressed again it does`, async ({ page }) => {
+  test(`Enter held down on ${how} never reaches the shell; pressed again it does`, { tag: '@security' }, async ({ page }) => {
     const f = await shell(page);
     await openFiles(page, f);
     const t0 = Date.now();
@@ -310,7 +310,7 @@ for (const how of ['Insert path', 'Ctrl+Enter', 'Close files'] as const) {
   });
 }
 
-test('Copy path puts the whole path on the clipboard and types nothing', async ({ page }) => {
+test('Copy path puts the whole path on the clipboard and types nothing', { tag: '@security' }, async ({ page }) => {
   await page.context().addInitScript(() => {
     const set = DataTransfer.prototype.setData;
     DataTransfer.prototype.setData = function (this: DataTransfer, type: string, data: string) {
@@ -378,7 +378,7 @@ test.describe('on a phone', () => {
     }
   });
 
-  test('Insert path closes the sheet', async ({ page }) => {
+  test('Insert path closes the sheet', { tag: '@security' }, async ({ page }) => {
     const f = await shell(page, { tap: true });
     const t0 = Date.now();
     await openFiles(page, f);

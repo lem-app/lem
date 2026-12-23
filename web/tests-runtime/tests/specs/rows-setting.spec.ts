@@ -41,7 +41,7 @@ test('the setting off, or anything but its word: no frames asked for, xterm.js d
   }
 });
 
-test('outside staging, what the browser has stored counts for nothing: xterm.js draws', async ({ page }) => {
+test('outside staging, what the browser has stored counts for nothing: xterm.js draws', { tag: '@security' }, async ({ page }) => {
   const { f, asked } = await openWith(page, 'rows');
   expect(asked, 'the SYN asked for frames').toBe(false);
   await expect(f.locator('.lem-rows')).toHaveCount(0);

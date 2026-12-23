@@ -269,7 +269,7 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, the tests' networks, statuses lost to a pipe or a bare !, new fixed waits in tests"
+echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, the tests' networks, statuses lost to a pipe or a bare !, new fixed waits in tests, the quarantined tests"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-doc-refs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-docs.sh >>"$LOGS/always.log" 2>&1 &&
@@ -280,7 +280,8 @@ scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-undone-work.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-networks.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-lost-status.sh >>"$LOGS/always.log" 2>&1 &&
-  scripts/check-test-waits.sh >>"$LOGS/always.log" 2>&1 ||
+  scripts/check-test-waits.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-quarantine.sh >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }
 
 pids=()

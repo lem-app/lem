@@ -331,7 +331,7 @@ test.describe('key bar, touch', () => {
     expect(await focusIs(f)).toBe('xterm');
   });
 
-  test('ctrl and alt: armed for the next character typed, locked by a double tap, on the bar\'s keys too; a word or a paste goes as it is', async ({ page }) => {
+  test('ctrl and alt: armed for the next character typed, locked by a double tap, on the bar\'s keys too; a word or a paste goes as it is', { tag: '@security' }, async ({ page }) => {
     const f = await shell(page);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
@@ -717,7 +717,7 @@ async function viewSentSince(t0: number): Promise<{ tags: number[]; stdin: strin
   return { tags, stdin: await typedSince(t0) };
 }
 
-test.describe('key bar, a view', () => {
+test.describe('key bar, a view', { tag: '@security' }, () => {
   test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (README, Skips)');
   test.use({
     viewport: PHONE.viewport,
@@ -874,7 +874,7 @@ test.describe('key bar, find', () => {
     isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
   });
 
-  test("find on the bar opens the terminal's find bar; while its field has the focus the bar's keys send nothing to the shell", async ({ page }) => {
+  test("find on the bar opens the terminal's find bar; while its field has the focus the bar's keys send nothing to the shell", { tag: '@security' }, async ({ page }) => {
     const f = await shell(page);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();

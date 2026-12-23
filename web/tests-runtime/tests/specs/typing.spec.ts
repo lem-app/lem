@@ -240,7 +240,7 @@ test('a paste by the keyboard between capitals, and a copy of the selection: eac
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('more');
 });
 
-test('a view takes no capital, and its keypress is left to the browser', async ({ page }) => {
+test('a view takes no capital, and its keypress is left to the browser', { tag: '@security' }, async ({ page }) => {
   const t0 = Date.now();
   await openAsViewer(page);
   const f = await resourceFrame(page, RES.termA);
