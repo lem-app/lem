@@ -5858,7 +5858,7 @@ function terminal(frame, trip, early) {
     // On WebKit the first key is the act that lets the grid take the focus: it goes on to the grid.
     window.addEventListener('keydown', (e) => {
         if (!refused || !e.isTrusted || keysElsewhere()) return;
-        term.focus();
+        focusGrid();
         if (document.activeElement !== term.textarea) return;
         e.stopImmediatePropagation();
         if (!term.textarea.dispatchEvent(new KeyboardEvent('keydown', e))) e.preventDefault();
