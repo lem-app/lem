@@ -1137,6 +1137,11 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         refers: (ref) => refersTo(field.value, ref),
         endsIn: (ref) => endsInRef(field.value, ref),
         get takes() { return writable(); },
+        // A message written outside goes as one written here: what is not taken stays in the field.
+        say(text) {
+            setField(field.value === '' ? text : `${text}\n\n${field.value}`);
+            submit();
+        },
         came,
         focus,
         attach,

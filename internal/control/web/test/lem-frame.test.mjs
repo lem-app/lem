@@ -512,6 +512,41 @@ test('agent_ask: a terminal opens its question after init, from its origin only;
     }
 });
 
+test('agent_start: a terminal takes it after init, from its origin only; an app never', async () => {
+    for (const kind of ['terminal', 'app']) {
+        const got = [];
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onAgentStart: (...a) => { got.push(a); } } });
+        const start = { v: 1, t: 'agent_start', do: 'start', text: 'a\nb' };
+        s.send(start);
+        await settle();
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        s.send(start, { origin: 'https://evil.test' });
+        s.send(start, { source: { postMessage() {} } });
+        s.send({ ...start, do: 'claude; id' });
+        s.send({ ...start, cwd: '/srv' });
+        await settle();
+        assert.deepEqual(got, [], 'before init, another origin, another source, or not in the schema');
+        s.send(start);
+        s.send({ v: 1, t: 'agent_start', do: 'resume', again: true });
+        await settle();
+        assert.deepEqual(got, kind === 'terminal' ? [['start', 'a\nb', false], ['resume', '', true]] : []);
+    }
+});
+
+// Planted: a tab's shell that asks for a line to be typed. Only the Workspace makes a terminal for it.
+test('agent_start: a terminal shown in a tab of its own does not take it from the tab\'s shell', async () => {
+    for (const [origin, want] of [[tabOf('terminal'), []], [CP, ['resume']]]) {
+        const got = [];
+        const s = setup({ config: TAB_CONFIG, hooks: { onAgentStart: (what) => got.push(what) } });
+        s.send(initFor('terminal'), { origin });
+        await settle();
+        s.send({ v: 1, t: 'agent_start', do: 'resume' }, { origin });
+        await settle();
+        assert.deepEqual(got, want, origin);
+    }
+});
+
 test('a frame left inert by its init answers no ping', async () => {
     const s = setup();
     s.send(initFor('other-machine', 'app'));

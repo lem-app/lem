@@ -376,6 +376,10 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			s.send(id, flagFIN, nil)
 			return
 		}
+		if out, ok := shellSays(cmd); ok {
+			s.termWrite(id, echo+out)
+			return
+		}
 		if cmd == "hostile" {
 			s.termWrite(id, echo+hostileOutput)
 			return
@@ -566,6 +570,7 @@ func main() {
 	mux.HandleFunc("/restart", restartAPI)
 	mux.HandleFunc("/folder", folderAPI)
 	mux.HandleFunc("/agent", agentAPI)
+	mux.HandleFunc("/shell", shellAPI)
 	mux.HandleFunc("/setup", setupAPI)
 	mux.HandleFunc("/sessions", sessionsAPI)
 	mux.HandleFunc("/opens", opensAPI)

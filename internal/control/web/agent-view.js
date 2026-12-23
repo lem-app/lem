@@ -312,6 +312,7 @@ export class AgentView {
             if (LAYOUTS.includes(kept)) this.choice = kept;
         } catch (e) {
         }
+        this.first = null;
         this.build();
     }
 
@@ -822,6 +823,27 @@ export class AgentView {
         if (typeof what === 'string' && what !== 'link' && !this.model.loading) this.tellBox();
         this.tellDecide();
         this.mark();
+        this.started();
+    }
+
+    // What New session holds for the session still to come in this terminal, { text, sends(), taken() }, or
+    // null. One resumed is first chosen in the terminal, so it is there with its first item.
+    begin(first) {
+        this.first = first;
+        this.started();
+    }
+
+    started() {
+        if (this.first === null || !this.present || this.ended || this.model.loading) return;
+        const { text, sends, taken } = this.first;
+        const { can } = this.model;
+        if (text === '' ? this.main.units.length === 0 : !can.includes('queue') && !can.includes('send')) return;
+        this.first = null;
+        this.set('agent');
+        this.lay();
+        if (text !== '' && sends()) this.box.say(text);
+        else if (text !== '') this.box.put(text);
+        taken();
     }
 
     // The state alone, for the mark on the terminal's tab: nothing the session said goes with it.

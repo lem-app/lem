@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runOperation } from '@/api/operations';
+import type { MachineSummary, OperationDoc } from '@/api/types';
+import { encodeOperation } from '@/api/wire';
+import { FakeSessions, aMachine, aSession, aTerminal, listed } from '@/runtime/test-sessions';
+import type { AgentSession } from '@/runtime/sessions';
+import { FULL_NOTICE } from '@/runtime/workspace';
+import { fakeWorkspace, list, OpenDialog, renderSignedIn } from '@/test-utils';
+
+vi.mock('@/api/operations', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/operations')>()),
+  runOperation: vi.fn(),
+  awaitInventory: vi.fn(async () => true),
+}));
+const ran = vi.mocked(runOperation);
+const docs = () => ran.mock.calls.map((c) => c[4] as Extract<OperationDoc, { kind: 'terminal.create' }>);
+
+const ALPHA = aMachine('alpha');
+const STUDIO = aMachine('studio');
+const NEW = aTerminal('new', { label: 'shell' });
+
+async function setup(
+  sessions: AgentSession[] = [],
+  machines: MachineSummary[] = [ALPHA, STUDIO],
+  full = false,
+) {
+  let made = false;
+  ran.mockImplementation(async () => {
+    made = true;
+    return { ok: true, target: NEW.ref };
+  });
+  const startAgent = vi.fn();
+  const workspace = {
+    ...fakeWorkspace(),
+    full: () => full,
+    snapshot: {
+      waiting: 0,
+      tabs: machines.map((m) => ({ machineId: m.machine_id, ref: NEW.ref, host: { startAgent } })),
+      full: null,
+      tiles: null,
+    },
+  };
+  renderSignedIn(<OpenDialog request={{ kind: 'session' }} />, {
+    api: {
+      machines: async () => ({ machines }),
+      resources: async (id: string) => list(id, made ? [NEW] : [aTerminal('old', { label: 'shell' })]),
+    },
+    lem: { workspace } as never,
+    sessions: new FakeSessions(machines.map((m) => [m, listed(...sessions.filter((s) => s.machine === m))])),
+  });
+  const dialog = await screen.findByRole('dialog', { name: 'New session' });
+  const message = await within(dialog).findByLabelText<HTMLTextAreaElement>('Message');
+  const folder = within(dialog).getByLabelText<HTMLSelectElement>('Folder');
+  const button = (name: string) => within(dialog).getByRole<HTMLButtonElement>('button', { name });
+  const write = (text: string) => fireEvent.change(message, { target: { value: text } });
+  const pick = (value: string) => fireEvent.change(folder, { target: { value } });
+  const path = (value: string) =>
+    fireEvent.change(within(dialog).getByLabelText('Folder path'), { target: { value } });
+  const press = (name: string) => act(async () => void fireEvent.click(button(name)));
+  return { dialog, message, folder, button, write, pick, path, press, startAgent, workspace };
+}
+
+beforeEach(() => {
+  ran.mockReset();
+  history.replaceState(null, '', '/');
+});
+afterEach(cleanup);
+
+describe('New session', () => {
+  it('makes a terminal in the folder and hands its frame the message, which is in neither', async () => {
+    const d = await setup([aSession(ALPHA, 'one', { folder: '/home/u/web', title: 'Fix $(id)' })]);
+    expect(d.button('Send').disabled).toBe(true);
+    d.write('  Fix the login\r\n$(touch /tmp/x)\u0007 ');
+    await d.press('Send');
+    expect(docs()).toHaveLength(1);
+    expect(docs()[0]?.args).toEqual({ label: 'shell 2', cols: 80, rows: 24, cwd: '/home/u/web' });
+    expect(d.workspace.open).toHaveBeenCalledWith(ALPHA.machine_id, 'alpha', NEW);
+    await waitFor(() =>
+      expect(d.startAgent.mock.calls).toEqual([['start', 'Fix the login\n$(touch /tmp/x)']]),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Resume takes no message, and starts in the same folder', async () => {
+    const d = await setup([aSession(ALPHA, 'one', { folder: '/srv/api' })]);
+    d.write('words');
+    expect(d.button('Resume').disabled).toBe(true);
+    d.write('');
+    await d.press('Resume');
+    expect(docs()[0]?.args.cwd).toBe('/srv/api');
+    await waitFor(() => expect(d.startAgent.mock.calls).toEqual([['resume', '']]));
+  });
+
+  it('offers the folders of the chosen machine’s sessions, the latest first, and home', async () => {
+    const d = await setup([
+      aSession(ALPHA, 'a', { folder: '/home/u/web/', since: 1 }),
+      aSession(ALPHA, 'b', { folder: '/srv/api', since: 3 }),
+      aSession(ALPHA, 'c', { folder: '/home/u/web', since: 2 }),
+      aSession(ALPHA, 'd', { folder: `…${'/x'.repeat(200)}`, since: 9 }),
+      aSession(ALPHA, 'e', { folder: '', since: 9 }),
+      aSession(STUDIO, 'f', { folder: '/srv/studio', since: 9 }),
+    ]);
+    const offered = () => [...d.folder.options].map((o) => o.value);
+    expect(offered()).toEqual(['/srv/api', '/home/u/web', 'home', 'other']);
+    expect(d.folder.value).toBe('/srv/api');
+    d.pick('/home/u/web');
+    fireEvent.change(within(d.dialog).getByLabelText('Machine'), { target: { value: STUDIO.machine_id } });
+    expect(offered()).toEqual(['/srv/studio', 'home', 'other']);
+    expect(d.folder.value).toBe('/srv/studio');
+    d.pick('home');
+    d.write('hello');
+    await d.press('Send');
+    expect(docs()[0]).toMatchObject({ target: { id: STUDIO.machine_id } });
+    expect(docs()[0]?.args).not.toHaveProperty('cwd');
+  });
+
+  // A path is only ever terminal.create's cwd, exactly as written, or it is refused.
+  it.each(['/srv/$(touch x)', '/srv/`id`', '/srv/a b && id', "/srv/it's | id", '/srv/-rf', '/srv/--resume'])(
+    'the folder %s goes to the machine as it is, and nowhere else',
+    async (folder) => {
+      const d = await setup();
+      d.pick('other');
+      d.path(folder);
+      d.write('hello');
+      await d.press('Send');
+      expect(docs()[0]?.args).toEqual({ label: 'shell 2', cols: 80, rows: 24, cwd: folder });
+      const doc = docs()[0];
+      if (doc === undefined) throw new Error('nothing was sent');
+      expect(() => encodeOperation(doc, Date.now())).not.toThrow();
+      expect(JSON.stringify(d.startAgent.mock.calls)).toBe('[["start","hello"]]');
+    },
+  );
+
+  it.each([
+    '/srv/a;id',
+    '/srv/a\u0007id',
+    '/srv/a\u202eid',
+    '/srv/#a',
+    '-rf',
+    '--resume',
+    '~/web',
+    'web',
+    '$(id)',
+  ])('the folder %j is refused, and nothing is made', async (folder) => {
+    const d = await setup();
+    d.pick('other');
+    d.path(folder);
+    d.write('hello');
+    expect(d.button('Send').disabled).toBe(true);
+    expect(d.button('Resume').disabled).toBe(true);
+    fireEvent.keyDown(d.message, { key: 'Enter' });
+    expect(ran).not.toHaveBeenCalled();
+    expect(within(d.dialog).getByLabelText('Folder path').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('a session’s folder that no path can be, or that may not be the whole path, is not offered', async () => {
+    const d = await setup([
+      aSession(ALPHA, 'a', { folder: '/srv/a;id' }),
+      aSession(ALPHA, 'b', { folder: '/srv/a\nid' }),
+      aSession(ALPHA, 'c', { folder: '-rf' }),
+      aSession(ALPHA, 'd', { folder: '$(id)' }),
+      aSession(ALPHA, 'e', { folder: '/srv/a b' }),
+    ]);
+    expect([...d.folder.options].map((o) => o.value)).toEqual(['home', 'other']);
+  });
+
+  it('Enter sends; Shift+Enter, and one that ends a composition, do not', async () => {
+    const d = await setup();
+    d.write('hello');
+    fireEvent.keyDown(d.message, { key: 'Enter', shiftKey: true });
+    expect(ran).not.toHaveBeenCalled();
+    // The Enter that ends a composition, as Chromium and Firefox say it, and Safari.
+    fireEvent.keyDown(d.message, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(d.message, { key: 'Enter', keyCode: 229 });
+    expect(ran).not.toHaveBeenCalled();
+    await act(async () => void fireEvent.keyDown(d.message, { key: 'Enter' }));
+    expect(ran).toHaveBeenCalledTimes(1);
+  });
+
+  it('what the machine refuses is said, with the message still there', async () => {
+    const d = await setup();
+    ran.mockResolvedValue({
+      ok: false,
+      error: { code: 'invalid_argument', message: "cwd is not owned by the engine's user", retryable: false },
+    });
+    d.pick('other');
+    d.path('/nowhere');
+    d.write('hello');
+    await d.press('Send');
+    expect(
+      await within(d.dialog).findByText("This folder can't be used. It has to be one of your own on alpha."),
+    ).toBeTruthy();
+    expect(d.dialog.textContent).not.toContain('cwd');
+    expect(d.message.value).toBe('hello');
+    expect(d.startAgent).not.toHaveBeenCalled();
+  });
+
+  it('with no room for a pane, or too long a message, or too old a machine, nothing is made', async () => {
+    const d = await setup([], [ALPHA], true);
+    d.write('hello');
+    await d.press('Send');
+    expect(within(d.dialog).getByText(FULL_NOTICE)).toBeTruthy();
+    d.write('é'.repeat(16_385));
+    expect(d.button('Send').disabled).toBe(true);
+    cleanup();
+    const old = await setup([], [aMachine('old', { engine_version: 'v0.2.4' })]);
+    old.write('hello');
+    expect(old.button('Send').disabled).toBe(true);
+    expect(within(old.dialog).getByText('old needs Lem Engine v0.3.0 or newer.')).toBeTruthy();
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it('is not there with the Agent view off', async () => {
+    await act(async () => {
+      renderSignedIn(<OpenDialog request={{ kind: 'session' }} />, {
+        api: { machines: async () => ({ machines: [ALPHA] }), resources: async (id: string) => list(id, []) },
+      });
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});

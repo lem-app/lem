@@ -1009,7 +1009,7 @@ export class Workspaces {
   }
 
   // The model's panes count too: a pane past the cap would be closed unsaid.
-  private full(): boolean {
+  full(): boolean {
     const have = this.v2 ? Math.max(this.view.tabs.length, this.model.panes.length) : this.view.tabs.length;
     return have + this.opening.size + this.besides.size >= MAX_TABS;
   }

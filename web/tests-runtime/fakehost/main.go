@@ -642,7 +642,7 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 				}
 				s.send(id, flagSYN, withOpen(withSetup(withAgent([]byte(reply)))))
 				termOpened(s, id, res)
-				s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
+				s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n%s", res, s.c.m.id, shellPrompt()))
 				return
 			}
 		}
@@ -653,6 +653,6 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		}
 		s.send(id, flagSYN, withOpen(withSetup(withAgent(reply))))
 		termOpened(s, id, res)
-		s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
+		s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n%s", res, s.c.m.id, shellPrompt()))
 	}
 }

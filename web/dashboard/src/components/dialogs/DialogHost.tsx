@@ -11,6 +11,7 @@ import { CreateDialog } from './CreateDialog';
 import { RenameDialog, RenameMachineDialog } from './RenameDialog';
 import { ResourceDialog } from './ResourceDialog';
 import { SearchDialog } from './SearchDialog';
+import { SessionDialog } from './SessionDialog';
 import { TerminalDetailsDialog } from './TerminalDetails';
 import { TerminalDialog } from './TerminalDialog';
 import { TurnOffDialog } from '@/components/lock/TurnOff';
@@ -23,6 +24,8 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
   switch (request.kind) {
     case 'create':
       return <CreateDialog request={request} close={close} />;
+    case 'session':
+      return <SessionDialog request={request} close={close} />;
     case 'terminal':
       return <TerminalDialog request={request} close={close} />;
     case 'app':

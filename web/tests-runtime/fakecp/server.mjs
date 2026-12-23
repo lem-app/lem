@@ -98,7 +98,7 @@ const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.j
 const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
 // The row stream's reader and renderer, as internal/cp/serve's list has them.
 const R_FILES = new Set([...COMMON, 'term.js', 'dictation.js', 'keybar.js', 'term.css', 'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js',
-    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-diff.js', 'agent-panel.js', 'agent-file.js', 'agent-files.js', 'folder.js', 'paths.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'viewer.js', 'markdown.js', 'svg.js', 'agent.css', 'agent-ask.js', 'agent-ask.css', 'agent-sessions.js', 'open-stream.js', 'machine.js',
+    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-diff.js', 'agent-panel.js', 'agent-file.js', 'agent-files.js', 'folder.js', 'paths.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'viewer.js', 'markdown.js', 'svg.js', 'agent.css', 'agent-ask.js', 'agent-ask.css', 'agent-start.js', 'agent-sessions.js', 'open-stream.js', 'machine.js',
     'fonts/InstrumentSans-Regular.woff2', 'fonts/InstrumentSans-SemiBold.woff2']);
 const R_VENDOR = ['vendor/xterm-6.0.0/', 'vendor/addon-fit-0.11.0/', 'vendor/addon-webgl-0.19.0/',
     'vendor/addon-search-0.16.0/', 'vendor/addon-web-links-0.12.0/', 'vendor/addon-unicode-graphemes-0.4.0/'];
@@ -650,6 +650,7 @@ function runOperation(s, machineId, m, doc, request, keep) {
     if (doc.kind === 'terminal.create') {
         const id = `trm_${ulid()}`;
         m.resources.push(term(id, doc.args.label));
+        addedTerminals.add(id);
         return result('succeeded', { target: { kind: 'terminal', id } });
     }
     if (doc.kind === 'terminal.stop') {

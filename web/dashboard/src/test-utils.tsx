@@ -55,6 +55,7 @@ export function fakeWorkspace() {
     subscribe: () => () => {},
     snapshot: { waiting: 0, tabs: [], full: null, tiles: null },
     open: vi.fn(async () => 'tab-1'),
+    full: () => false,
     show: vi.fn(),
     dropKeys: vi.fn(),
     signal: new AbortController().signal,

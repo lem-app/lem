@@ -10,6 +10,7 @@ import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import type {
   AgentBar,
   AgentLayout,
+  AgentStart,
   AppPage,
   FrameIn,
   FrameLink,
@@ -237,6 +238,8 @@ export class FrameHost implements FrameHostLike {
   private agentBar: AgentBar | null = null;
   private others = false;
   private barShown = false;
+  // A new session asked for in this terminal, until its frame says it is done with it.
+  private starting: { do: AgentStart; again: boolean; text: string } | null = null;
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
@@ -340,6 +343,14 @@ export class FrameHost implements FrameHostLike {
         if (this.kind === 'terminal' && this.inited) this.setAgentSetup((e.data as { on: boolean }).on);
         return;
       }
+      // From the terminal frame that was asked to start one.
+      if (t === 'agent_started') {
+        if (!this.inited || this.starting === null) return;
+        const { is } = e.data as { is: unknown };
+        if (is === 'done') this.starting = null;
+        else if (is === 'typed') this.starting.do = 'wait';
+        return;
+      }
       // From terminal frames only; display only, in this page's own words. Not from a document that
       // is stopped or not begun: one on its way as the pane is blanked still has its window.
       if (t === 'agent') {
@@ -429,6 +440,28 @@ export class FrameHost implements FrameHostLike {
     if (this.own && this.inited) this.post({ v: 1, t: 'open_answer', id, state });
   }
 
+  // Starts Claude Code in this terminal, just made for it, once its frame has its init. Never a
+  // guest's: this types. A frame loaded again types and sends nothing by itself: the one before may
+  // have, and its word of it is lost where it was still on its way.
+  startAgent(how: 'start' | 'resume', text: string): void {
+    if (!this.own) return;
+    this.starting = { do: how, again: false, text };
+    if (this.inited) this.tellStart();
+  }
+
+  private tellStart(): void {
+    if (this.starting === null) return;
+    const { do: how, again, text } = this.starting;
+    this.starting.again = true;
+    this.post({
+      v: 1,
+      t: 'agent_start',
+      do: how,
+      ...(again ? { again } : {}),
+      ...(text === '' ? {} : { text }),
+    });
+  }
+
   // An open app's content frame goes to a page the user chose in this page's own chrome.
   go(page: AppPage): void {
     if (this.kind === 'app' && this.inited) this.post({ v: 1, t: 'go', ...page });
@@ -484,6 +517,7 @@ export class FrameHost implements FrameHostLike {
     if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });
     if (pushNow !== null) this.push(pushNow);
     for (const kind of this.asked.keys()) this.post(MACHINE_ASK[kind](true));
+    this.tellStart();
     if (waiting?.host !== this) return;
     const ok = performance.now() - waiting.at < GIVE_WAIT_MS;
     waiting = null;
