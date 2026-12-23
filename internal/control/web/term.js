@@ -14,6 +14,7 @@
 import { ResourceFrame, selectedPath } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
+import { mountCompositions } from './composition.js';
 import { isIos, mountDictation } from './dictation.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { appHashError, appPathError, sanitizeText } from './lem-wire.js';
@@ -3291,6 +3292,13 @@ function terminal(frame, trip, early) {
             return { width: (grid?.clientWidth ?? 0) / term.cols, height: (grid?.clientHeight ?? 0) / term.rows };
         },
     });
+    if (dictation === null) {
+        mountCompositions({
+            term, el, takes: keyBarAllowed, ready: typingGoes,
+            offline: () => stream === null || !stream.opened,
+            lost: () => say('The connection dropped before the words were typed.'),
+        });
+    }
     // A session that ended takes no more: the next one here is another shell.
     const dictationOver = () => {
         if (dictation?.drop()) say('The session ended before the dictated words were typed.');
