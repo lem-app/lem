@@ -47,6 +47,28 @@ ls_pair "a bare ! in a workflow's step" .github/workflows/a.yml "$LS_BANG" "$LS_
 ls_pair "a step whose shell is bash, which sets pipefail" .github/workflows/a.yml "$LS_GREP" \
   "${LS_Y/        run/        shell: bash\\n        run}" '          a | grep -q x || exit 1' '          a | grep x >/dev/null || exit 1'
 check "check-lost-status: a step with no shell named has no pipefail" ls_check .github/workflows/a.yml < <(printf '%b          a | grep -q x || exit 1\n' "$LS_Y")
+LS_READ='`x="$(... | sed -n 1p)"`' LS_PASS="only the loop's last pass"
+ls_pair "q before an e in a cluster" scripts/a.sh "$LS_GREP" "$LS_U" 'a | grep -qFe x && b' 'a | grep -Fe -q >/dev/null && b'
+ls_pair "q before an f in a cluster" scripts/a.sh "$LS_GREP" "$LS_U" 'a | grep -qf x && b' 'a | grep -fq x >/dev/null && b'
+ls_pair "grep -q in a group" scripts/a.sh "$LS_GREP" "$LS_U" 'if a | { grep -q x; }; then b; fi' 'if a | { grep -q x; cat >/dev/null; }; then b; fi'
+ls_pair "grep -q in a subshell, then an echo" scripts/a.sh "$LS_GREP" "$LS_U" 'a | (grep -q x && echo y) && b' 'a | (grep x >/dev/null && echo y) && b'
+ls_pair "grep -q in an if that reads" scripts/a.sh "$LS_GREP" "$LS_U" 'a | if true; then grep -q x; fi && b' 'a | while read -r x; do grep -q x y; done && b'
+ls_pair "grep -q under timeout" scripts/a.sh "$LS_GREP" "$LS_U" 'a | timeout -k 1 5 grep -q x && b' 'a | timeout -k 1 5 grep x >/dev/null && b'
+ls_pair "grep -q under sudo" scripts/a.sh "$LS_GREP" "$LS_U" 'a | sudo -u c X=1 grep -q x && b' 'a | sudo -u c X=1 grep x >/dev/null && b'
+ls_pair "a read, which takes one line" scripts/a.sh "$LS_READ" "$LS_U" 'a | read -r x && b' "a | read -rd '' x && b"
+ls_pair "an eval in double quotes" scripts/a.sh "$LS_GREP" "$LS_E" 'eval "a \$x | grep -q $y"' 'eval "a \$x | grep $y >/dev/null"'
+ls_pair "an eval of several words" scripts/a.sh "$LS_GREP" "$LS_E" "eval a '|' grep -q x" "eval a '|' grep x"
+ls_pair "a trap" scripts/a.sh "$LS_GREP" "$LS_U" "trap 'a | grep -q x && b' EXIT" "trap 'a | grep -q x' EXIT"
+ls_pair "a trap under set -e" scripts/a.sh "$LS_BANG" "$LS_NO" "trap '! a; b' EXIT" "trap '! a || b' EXIT"
+ls_pair "what ssh is given" scripts/a.sh "$LS_GREP" "$LS_E" "ssh -i k h 'set -o pipefail; a | grep -q x'" "ssh -i k h 'a | grep -q x'"
+ls_pair "a loop that ends a function" scripts/a.sh "$LS_PASS" "$LS_NO" 'f() { for i in 1 2; do ! a "$i"; done; }' 'f() { for i in 1 2; do ! a "$i" || return 1; done; }'
+ls_pair "an if that ends such a loop" scripts/a.sh "$LS_PASS" "$LS_NO" 'f() { while c; do if d; then ! a; fi; done; }' 'f() { while ! c; do a; done; }'
+ls_input() { # COMMAND, whose input is a script that sets no pipefail and loses a `!`
+  printf '%b%s\na | grep -q x\n! a\nb\nE\n' "$LS_NO" "$1"
+}
+check "check-lost-status: a script on a shell's input" ls_refused scripts/a.sh 5 "$LS_BANG" < <(ls_input "bash <<'E'")
+check "check-lost-status: ... on that of one behind ssh" ls_refused scripts/a.sh 5 "$LS_BANG" < <(ls_input 'ssh h bash -s -- "$x" <<E')
+check "check-lost-status: ... and not what a script of its own reads" ls_check scripts/a.sh < <(ls_input "bash a.sh <<'E'")
 ls_reads() { # TEXT: what stands behind it is read all the same
   ls_refused scripts/a.sh "$(($(printf '%s' "$1" | wc -l) + 4))" "$LS_BANG" < <(printf '%b%s\n! a\nb\n' "$LS_NO" "$1")
 }

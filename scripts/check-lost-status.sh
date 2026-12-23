@@ -10,17 +10,23 @@
 # `run:` of a workflow, it refuses:
 #
 # - early: under pipefail, a pipeline whose status is read and one of whose
-#   readers may leave before its input ends (grep -q, -m, -l; head; awk with
-#   an exit outside END; sed with q). The writer then dies of SIGPIPE, and the
+#   readers may leave before its input ends (grep -q, -m, -l; head; read; awk
+#   with an exit outside END; sed with q), be it in a group, an if, or behind
+#   sudo, timeout and their like. The writer then dies of SIGPIPE, and the
 #   pipeline is false whatever the reader found.
 # - bare: a `! command` with another command behind it and nothing that reads
-#   its status. `set -e` does not stop at one.
+#   its status, or one that ends the body of a loop, which gives the status of
+#   its last pass alone. `set -e` does not stop at one.
 #
 # A status is read by && and ||, by if, while and until, by a $? or a plain
-# `return` behind it, by `set -e`, and by whoever called, for the last command of a function, a script
-# or a string given to eval or `sh -c`. It is not where `|| true` follows, nor
-# in $(...) and <(...), except in an assignment, which has its $(...)'s. A
-# writer of the form `{ ... || true; }` is never false, however it ends.
+# `return` behind it, by `set -e`, and by whoever called, for the last command
+# of a function or a script. A script is also what eval, `sh -c`, ssh and the
+# input of a shell hold, and trap, whose status nobody reads. No status is read
+# where `|| true` follows, nor in $(...) and <(...), except in an assignment,
+# which has its $(...)'s. A writer of the form `{ ... || true; }` is never
+# false, however it ends.
+# What it cannot read it refuses, but for a string given to eval, trap or ssh
+# that is half a program until its variables are put in.
 # A file that sets no options is one that others source: it is held to pipefail
 # and `set -e`, and a harness section to harness-test.sh's own.
 # Exits 0, or 1 listing each.
@@ -50,6 +56,7 @@ my %INSTEAD = (
   awk => 'decide in END',
   head => '`sed -n 1p` for `head -1`',
   sed => '`sed -n 1p` for `head -1`',
+  read => '`x="$(... | sed -n 1p)"` for `... | read -r x`',
 );
 
 sub refuse {
@@ -62,6 +69,11 @@ sub refuse {
 sub refuse_early {
   my ($line, $reader) = @_;
   refuse($line, "$reader may leave before its input ends: the writer then dies of SIGPIPE, and pipefail makes the pipeline false whatever was found. Read it all: $INSTEAD{$reader}");
+}
+
+sub refuse_last_pass {
+  my ($line, $command) = @_;
+  refuse($line, "only the loop's last pass gives its status, so this `!` is lost on every other: write `if $command ...; then echo why; return 1; fi`");
 }
 
 sub refuse_bare {
@@ -639,7 +651,7 @@ sub if_command {
     push @bodies, list('fi');
   }
   expect('fi');
-  return {kind => 'branches', conditions => \@conditions, bodies => \@bodies};
+  return {kind => 'if', conditions => \@conditions, bodies => \@bodies};
 }
 
 sub loop_body {
@@ -653,7 +665,7 @@ sub loop_body {
 sub while_loop {
   $next++;
   my $condition = list('do');
-  return {kind => 'branches', conditions => [$condition], bodies => [loop_body()]};
+  return {kind => 'loop', conditions => [$condition], bodies => [loop_body()]};
 }
 
 sub for_loop {
@@ -662,7 +674,7 @@ sub for_loop {
     push @words, $tokens->[$next] if operator_is('word') || operator_is('arithmetic');
     $next++;
   }
-  return {kind => 'branches', words => \@words, bodies => [loop_body()]};
+  return {kind => 'loop', words => \@words, bodies => [loop_body()]};
 }
 
 sub case_command {
@@ -680,7 +692,7 @@ sub case_command {
     $next++ if operator_is(';;') || operator_is(';&') || operator_is(';;&');
   }
   expect('esac');
-  return {kind => 'branches', words => [$subject], bodies => \@bodies};
+  return {kind => 'case', words => [$subject], bodies => \@bodies};
 }
 
 sub function_definition {
@@ -704,13 +716,18 @@ sub simple_command {
   return {kind => 'simple', words => \@words, redirections => \@redirections};
 }
 
-sub parse { # a script this cannot read is refused
+sub parsed { # or nothing, and $@ says why
   my ($code, $line) = @_;
   local ($tokens, $next) = ([], 0);
-  my $list = eval {
+  return eval {
     $tokens = [tokens($code, $line)];
     list();
   };
+}
+
+sub parse { # a script this cannot read is refused
+  my ($code, $line) = @_;
+  my $list = parsed($code, $line);
   return $list if $list;
   $refused = 1;
   print STDERR "check-lost-status: $@";
@@ -724,11 +741,8 @@ sub grep_leaves {
   while (@arguments) {
     my $argument = shift @arguments;
     return 0 if $argument eq '--';
-    if ($argument =~ /^-[^-efmABCD]*[efABCD]$/) {
-      shift @arguments;
-      next;
-    }
     return 1 if $argument =~ /^-[^-efmABCD]*[qmlL]/;
+    shift @arguments if $argument =~ /^-[^-efABCD]*[efABCD]$/;
     return 1 if $argument =~ /^--(quiet|silent|max-count|files-with(out)?-match)/;
   }
   return 0;
@@ -755,24 +769,75 @@ sub sed_leaves {
   return scalar grep { m{(^|[;\{\}\n0-9\$/])\s*[qQ]\s*\d*\s*($|[;\}\n])} } @scripts;
 }
 
+sub read_leaves { # not with -d '', which reads up to a NUL
+  return "@_" !~ /(^| )-\w*d( |$)/;
+}
+
+my %WRAPPER = ( # and its options that take a word
+  command => qr/^$/,
+  env => qr/^-[uCS]$/,
+  exec => qr/^-a$/,
+  nice => qr/^-n$/,
+  nohup => qr/^$/,
+  stdbuf => qr/^-[ioe]$/,
+  sudo => qr/^-[ugpCDhRrTt]$/,
+  timeout => qr/^-[ks]$/,
+);
+
+sub without_wrappers {
+  my @texts = @_;
+  while (@texts) {
+    if (is_assignment($texts[0])) {
+      shift @texts;
+      next;
+    }
+    my $wrapper = $texts[0] =~ s{.*/}{}r;
+    my $takes_word = $WRAPPER{$wrapper} or last;
+    shift @texts;
+    while (@texts && $texts[0] =~ /^-/) {
+      my $option = shift @texts;
+      shift @texts if $option =~ $takes_word;
+    }
+    shift @texts if $wrapper eq 'timeout';
+  }
+  return @texts;
+}
+
+sub reads_no_input {
+  my $command = shift;
+  return 0 unless $command->{kind} eq 'simple';
+  my ($name) = without_wrappers(map { $_->{text} } @{$command->{words}});
+  return !defined $name || $name =~ /^(echo|printf|true|false|:|\[|test|exit|return)$/;
+}
+
+sub leaving_in_lists { # the last of their commands to read the input decides
+  my $leaving = '';
+  for my $part (map { @{$_->{parts}} } map { @$_ } @_) {
+    my $command = $part->{commands}[0];
+    $leaving = leaving_reader($command) unless reads_no_input($command);
+  }
+  return $leaving;
+}
+
 sub leaving_reader { # its name, or nothing
   my $command = shift;
+  return leaving_in_lists($command->{body}) if $command->{kind} eq 'group';
+  return leaving_in_lists(@{$command->{conditions}}, @{$command->{bodies}}) if $command->{kind} eq 'if';
   return '' unless $command->{kind} eq 'simple';
-  my @texts = map { $_->{text} } @{$command->{words}};
-  shift @texts while @texts && $texts[0] =~ /^(\w+=|(command|env|exec)$)/;
-  return '' unless @texts;
-  my $name = shift @texts;
+  my ($name, @arguments) = without_wrappers(map { $_->{text} } @{$command->{words}});
+  return '' unless defined $name;
   $name =~ s{.*/}{};
-  return 'grep' if $name =~ /^[ef]?grep$/ && grep_leaves(@texts);
-  return 'head' if $name eq 'head' && head_leaves(@texts);
-  return 'awk' if $name =~ /^[gm]?awk$/ && awk_leaves(@texts);
-  return 'sed' if $name eq 'sed' && sed_leaves(@texts);
+  return 'grep' if $name =~ /^[ef]?grep$/ && grep_leaves(@arguments);
+  return 'head' if $name eq 'head' && head_leaves(@arguments);
+  return 'awk' if $name =~ /^[gm]?awk$/ && awk_leaves(@arguments);
+  return 'sed' if $name eq 'sed' && sed_leaves(@arguments);
+  return 'read' if $name eq 'read' && read_leaves(@arguments);
   return '';
 }
 
 # --- Who reads a status.
 
-use constant {NOBODY => 0, ERREXIT => 1, SOMEBODY => 2};
+use constant {NOBODY => 0, ERREXIT => 1, LAST_PASS => 2, SOMEBODY => 3};
 
 sub is_or_true {
   my $part = shift;
@@ -814,7 +879,8 @@ sub check_statement {
   if ($last->{negated}) {
     if ($reader != SOMEBODY) {
       my $words = $last->{commands}[0]{words};
-      refuse_bare($last->{line}, $words && @$words ? $words->[0]{raw} : 'it');
+      my $command = $words && @$words ? $words->[0]{raw} : 'it';
+      $reader == LAST_PASS ? refuse_last_pass($last->{line}, $command) : refuse_bare($last->{line}, $command);
       $reader = NOBODY;
     }
     $options = {%$options, errexit => 0};
@@ -845,7 +911,8 @@ sub check_command {
   }
   check_list($command->{body}, $reader, $options) if $command->{body};
   check_list($_, SOMEBODY, {%$options, errexit => 0}) for @{$command->{conditions} || []};
-  check_list($_, $reader, $options) for @{$command->{bodies} || []};
+  my $body_reader = $command->{kind} eq 'loop' && $reader == SOMEBODY ? LAST_PASS : $reader;
+  check_list($_, $body_reader, $options) for @{$command->{bodies} || []};
   check_substitutions($command, $reader, $options);
   check_here_documents($command);
   check_code_in_arguments($command, $options) if $command->{kind} eq 'simple';
@@ -869,6 +936,16 @@ sub check_program { # one with options of its own
   check_list(parse($code, $line), SOMEBODY, options_set_in($code, $options));
 }
 
+# Code a word holds. One with an expansion in it may be half a program, the
+# rest of it a variable's: that one is checked where it can be read.
+sub check_code_words {
+  my ($reader, $options, @words) = @_;
+  my $code = join ' ', map { $_->{text} } @words;
+  my $is_whole = !grep { $_->{raw} =~ /\$|`/ && $_->{raw} !~ /^'[^']*'$/ } @words;
+  my $list = $is_whole ? parse($code, $words[0]{line}) : parsed($code, $words[0]{line});
+  check_list($list, $reader, options_set_in($code, $options)) if $list;
+}
+
 sub check_here_documents {
   my $command = shift;
   for my $here (map { @{$_->{here_documents} || []} } @{$command->{redirections} || []}) {
@@ -876,36 +953,64 @@ sub check_here_documents {
   }
 }
 
+sub words_behind { # NAME, which another command may be given to run
+  my ($name, @words) = @_;
+  while (my $word = shift @words) {
+    return @words if $word->{raw} eq $name;
+  }
+  return;
+}
+
 sub check_code_in_arguments {
   my ($command, $options) = @_;
+  my @words = @{$command->{words}};
+  if (my @evaluated = words_behind('eval', @words)) {
+    check_code_words(SOMEBODY, $options, @evaluated);
+    return;
+  }
+  my ($trapped, @signals) = words_behind('trap', @words);
+  check_code_words(NOBODY, $options, $trapped) if @signals && $trapped->{text} !~ /^-/;
+  for my $remote (grep { $_->{quoted} && $_->{text} =~ /\s/ } words_behind('ssh', @words)) {
+    check_code_words(SOMEBODY, {}, $remote);
+  }
+  check_shell_code($command);
+}
+
+sub check_shell_code { # of `bash -c CODE` and `bash <<CODE`, behind any command
+  my $command = shift;
   my @words = @{$command->{words}};
   my $in_shell = 0;
   my $flags = '';
   while (my $word = shift @words) {
     my $text = $word->{text};
-    if ($text eq 'eval') {
-      check_list(parse($_->{text}, $_->{line}), SOMEBODY, $options) for grep { $_->{raw} =~ /^'/ } @words;
-      return;
-    }
     if ($text =~ m{(^|/)(ba|da)?sh$}) {
       $in_shell = 1;
       $flags = '';
     } elsif ($in_shell && $text =~ /^-\w*c$/ && @words) {
       $flags .= " $text";
-      check_program($words[0]{text}, $words[0]{line}, {
-        pipefail => scalar($flags =~ /pipefail/),
-        errexit => scalar($flags =~ /\s-\w*e/),
-      });
+      check_program($words[0]{text}, $words[0]{line}, options_of_flags($flags));
       return;
     } elsif ($text =~ /^[-+]/ || $text eq 'pipefail') {
       $flags .= " $text";
-    } else {
+    } elsif ($flags !~ /\s-\w*s/) {
       $in_shell = 0;
     }
+  }
+  return unless $in_shell;
+  for my $here (map { @{$_->{here_documents} || []} } @{$command->{redirections}}) {
+    check_program($here->{code}, $here->{line}, options_of_flags($flags));
   }
 }
 
 # --- The options a program runs with.
+
+sub options_of_flags {
+  my $flags = shift;
+  return {
+    pipefail => scalar($flags =~ /pipefail/),
+    errexit => scalar($flags =~ /\s-\w*e/),
+  };
+}
 
 sub options_set_in {
   my ($code, $options) = @_;
