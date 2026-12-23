@@ -37,7 +37,7 @@ stats_dir() {
     return
   fi
   local ifc
-  ifc="$(ip -o route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')"
+  ifc="$(ip -o route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | sed -n 1p)"
   [ -n "$ifc" ] || lem_die "selfcheck: no default route, so no interface to count"
   echo "/sys/class/net/$ifc/statistics"
 }
