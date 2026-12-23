@@ -956,6 +956,22 @@ test('a failed send on a connection already replaced ends nothing', async () => 
     assert.deepEqual(events, ['end']);
 });
 
+// Chromium can take an open channel back to connecting for good, its messages still coming in:
+// waited for, it would hold the connection until the relay is tried.
+test('a channel the browser takes back to connecting ends the connection at the hello', async () => {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    const pc = FakePC.instances[1];
+    const dc = { readyState: 'open', send() {}, close() { this.readyState = 'closed'; } };
+    pc.ondatachannel({ channel: dc });
+    dc.readyState = 'connecting';
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    await settle();
+    assert.equal(s.frame.pc, null);
+    assert.deepEqual(states(s), ['closed']);
+});
+
 test('a send the open channel refuses ends no session: the frame is not told, and the connection stays', async () => {
     let swsp;
     const s = await ready({ hooks: { onSession: (session) => { swsp = session.swsp; }, onSessionEnd: () => { throw new Error('ended'); } } });
