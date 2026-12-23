@@ -154,7 +154,8 @@ export async function hostSessionsOpen(): Promise<string[]> {
 let emptied: string | null = null;
 
 /** The first sign-in of each test attempt empties every user's workspace on
- * the fake CP; later ones find what it left, as another device would. */
+ * the fake CP, and takes away the terminals made there; later ones find what it
+ * left, as another device would. */
 export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/'): Promise<void> {
   const attempt = `${test.info().testId}:${test.info().retry}`;
   if (emptied !== attempt) {
@@ -162,6 +163,7 @@ export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/')
     expect((await page.request.post(`${D}/__rt/workspaces/reset`)).status()).toBe(204);
     // And the names rename.spec.ts changed.
     expect((await page.request.post(`${D}/__rt/names/reset`)).status()).toBe(204);
+    expect((await page.request.post(`${D}/__rt/terminals/reset`)).status()).toBe(204);
   }
   await page.goto(`${D}/auth/login?as=${as}&return_to=${encodeURIComponent(returnTo)}`);
   // A phone's workspace has the way Home in its place.

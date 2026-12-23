@@ -23,8 +23,7 @@ test.beforeEach(async () => {
   await shell({ prompt: true, says: { claude: TRUST } });
   await hostSessions(RES.termA, [{ terminal: RES.termA.id, title: 'Add CSV export', folder: '/home/u/web', state: 'working', since: Date.now() - 720_000 }]);
 });
-test.afterEach(async ({ page }) => {
-  expect((await page.request.post(`${D}/__rt/terminals/reset`)).status()).toBe(204);
+test.afterEach(async () => {
   await agent.off();
   await setup(null);
   await shell({});
