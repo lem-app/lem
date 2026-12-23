@@ -73,3 +73,25 @@ test('a phone with none has the page’s own bar and no pane’s, and is back in
   await nav(page).getByRole('link', { name: 'Home' }).click();
   await expect(page).toHaveURL(`${D}/`);
 });
+
+test('the view is named Workspaces in search and on the phone’s one-row strip', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, 'u1', '/workspaces');
+  await none(page);
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('combobox').fill('workspaces');
+  await expect(page.getByRole('option', { name: /^Workspaces ?Page$/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  const link = nav(page).getByRole('link', { name: 'Workspaces', exact: true });
+  await expect(link).toBeInViewport({ ratio: 0.99 });
+  const tops = await nav(page).getByRole('link').evaluateAll((all) => all.map((a) => a.getBoundingClientRect().top));
+  expect(new Set(tops).size, 'the strip is one row').toBe(1);
+  const { text, line } = await link.evaluate((a) => {
+    const range = document.createRange();
+    range.selectNodeContents(a);
+    return { text: range.getBoundingClientRect().height, line: parseFloat(getComputedStyle(a).lineHeight) };
+  });
+  expect(text, 'its label is one line').toBeLessThan(2 * line);
+});
