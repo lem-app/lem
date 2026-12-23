@@ -7,6 +7,7 @@ import { encodeBase64Url, humanFingerprint } from '@lem/runtime/lem-protocol.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LockReport, MachineSummary } from '@/api/types';
 import {
+  dismissed,
   fakeLock,
   FakeAuthenticator,
   FakeControlPlane,
@@ -16,14 +17,18 @@ import {
   memoryStorage,
   MemoryLockStore,
 } from '@/test-lock';
+import { newLock } from './chain';
 import { hasPass } from './changes';
 import { concat, same } from './codec';
 import type { LockKeeper } from './core';
 import { forMachine, LockStop, type KeeperDeps, type LockView, type Standing, type Stop } from './keeper';
 import { createdPasskey } from './passkey';
 import { MAX_LIFE } from './state';
+import { encodeFirst } from './statements';
 import { flagOf, setFlag, forgetPasses } from './store';
 import { readHandover, tabLock, newTabKey, writeHandover, type ConnectionAsk } from './tab';
+import { begin } from './touch';
+import { keepTransports } from './transports';
 
 let now = 0;
 const clock = () => now;
@@ -2434,5 +2439,247 @@ describe('a tab of its own', () => {
     const d = await b.lock.delegate({ machineId: 'mch_1', resource: 'app_1' }, pub);
     if (d === null || d === 'off') throw new Error('no handover');
     expect(readHandover(d.handover)).toMatchObject({ delegation: null, lockKey: null, action: 'app.open' });
+  });
+});
+
+// A device with these passkeys, as one behaves: it offers what it was asked for by name, or anything it has.
+function device(...held: FakeAuthenticator[]) {
+  const asked: string[][] = [];
+  const touch: FakeAuthenticator['touch'] = async (o) => {
+    const ids = (o.allowCredentials ?? []).map((d) => encodeBase64Url(new Uint8Array(d.id as ArrayBuffer)));
+    asked.push(ids);
+    const one = held.find((p) => ids.length === 0 || ids.includes(encodeBase64Url(p.credentialId)));
+    if (one === undefined) throw dismissed();
+    return one.touch(o);
+  };
+  return { touch, asked, held };
+}
+const nameOf = (p: FakeAuthenticator) => encodeBase64Url(p.credentialId);
+
+// Lock turned on and off in one browser, then on again in another, with another passkey.
+async function turnedOnElsewhere(o: Partial<KeeperDeps> = {}) {
+  const w = await locked();
+  w.b.lock = w.b.page(o);
+  expect(await w.b.lock.change({ off: true }, w.phone, w.all)).toBe('done');
+  const elsewhere = new Browser(w.cp);
+  const iphone = new FakeAuthenticator();
+  expect(await elsewhere.lock.turnOn(iphone, 'Lem', w.all, go)).toHaveProperty('locked');
+  w.b.here();
+  return { ...w, iphone };
+}
+
+describe('the passkeys an unlock asks for', () => {
+  it('are those of the lock the machine has now, so a device offers none of one that was turned off', async () => {
+    const { b, phone: stale, iphone } = await turnedOnElsewhere();
+    const mac = device(stale);
+    const { touches } = stale;
+    expect(await stop(b.lock.heed('mch_1', 'pass_required'))).toBe('unlock');
+    for (let i = 0; i < 2; i++) expect(await b.lock.unlock(mac)).toBe('declined');
+    expect(stale.touches).toBe(touches);
+    mac.held.push(iphone);
+    expect(await b.lock.unlock(mac)).toBe('done');
+    expect(mac.asked).toEqual(Array(3).fill([nameOf(iphone)]));
+    expect(b.lock.view.state).toBe('open');
+  });
+
+  it('are those of the lock kept here, once its pass is over', async () => {
+    const { b, phone } = await locked();
+    now += MAX_LIFE + 1;
+    await b.lock.look(listed('mch_1'));
+    const mine = device(new FakeAuthenticator(), phone);
+    expect(await b.lock.unlock(mine)).toBe('done');
+    expect(mine.asked).toEqual([[nameOf(phone)]]);
+  });
+
+  it('are those of the lock a browser that knows none is shown, from the first press on', async () => {
+    const { cp, phone: stale, iphone } = await turnedOnElsewhere();
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    const mac = device(stale);
+    const { touches } = stale;
+    expect(await c.lock.unlock(mac)).toBe('declined');
+    expect(stale.touches).toBe(touches);
+    mac.held.push(iphone);
+    expect(await c.lock.unlock(mac)).toBe('done');
+    expect(mac.asked).toEqual([[nameOf(iphone)], [nameOf(iphone)]]);
+  });
+
+  it('are those of the lock alone on a device that has one of an older lock beside it', async () => {
+    const { b, cp, phone: stale, iphone } = await turnedOnElsewhere();
+    const mac = device(stale, iphone);
+    const { touches } = stale;
+    const cold = new Browser(cp);
+    for (const { lock } of [b, cold]) {
+      expect(await stop(lock.heed('mch_1', 'pass_required'))).toBe('unlock');
+      expect(await lock.unlock(mac)).toBe('done');
+    }
+    expect(mac.asked).toEqual([[nameOf(iphone)], [nameOf(iphone)]]);
+    expect(stale.touches).toBe(touches);
+  });
+
+  // As an authenticator may, by the letter of the specification.
+  const silent = (p: FakeAuthenticator) => {
+    const asked: number[] = [];
+    const touch: FakeAuthenticator['touch'] = async (o) => {
+      const named = o.allowCredentials?.length ?? 0;
+      asked.push(named);
+      const a = await p.touch(o);
+      return named === 0 ? a : { ...a, response: { ...a.response, userHandle: null } };
+    };
+    return { touch, asked };
+  };
+
+  it('need one press of a passkey that signed for the lock, though it does not say which it is of', async () => {
+    const { b, cp, iphone } = await turnedOnElsewhere();
+    const key = silent(iphone);
+    expect(await stop(b.lock.heed('mch_1', 'pass_required'))).toBe('unlock');
+    expect(await b.lock.unlock(key)).toBe('done');
+    const cold = new Browser(cp);
+    await stop(cold.lock.heed('mch_1', 'pass_required'));
+    expect(await cold.lock.unlock(key)).toBe('done');
+    expect(key.asked).toEqual([1, 1]);
+  });
+
+  it('are any on the one press after a passkey that showed nothing of its lock', async () => {
+    const { cp, b, phone, all } = await locked();
+    const { passkey, phone: later } = await anotherPasskey(b);
+    expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
+    const cold = new Browser(cp);
+    await stop(cold.lock.heed('mch_1', 'pass_required'));
+    const key = silent(later);
+    expect(await cold.lock.unlock(key)).toBe('again');
+    expect(cold.lock.view.state).toBe('locked');
+    expect(await cold.store.chain('u_1')).toBeNull();
+    later.refuse = true;
+    expect(await cold.lock.unlock(key)).toBe('declined');
+    expect(await cold.lock.unlock(key)).toBe('again');
+    expect(await cold.lock.unlock(key)).toBe('done');
+    expect(key.asked).toEqual([2, 0, 2, 0]);
+  });
+
+  it("are never enough for a lock made up around the owner's own passkey", async () => {
+    const { b, cp, iphone } = await turnedOnElsewhere();
+    const own = await cp.machines.get('mch_1')?.chain?.state.passkeys[0];
+    if (own === undefined) throw new Error('no passkey');
+    const theirs = await makeLock({ now, extra: [own] });
+    const liar = await LockedMachine.make('mch_2');
+    await liar.lock(theirs.lockId, theirs.history);
+    cp.machines.set('mch_2', liar);
+    expect(await stop(b.lock.heed('mch_2', 'pass_required'))).toBe('unlock');
+    expect(await b.lock.unlock(silent(iphone), 'mch_2')).toBe('again');
+    expect(b.lock.view.state).toBe('locked');
+    expect((await b.store.chain('u_1'))?.lockId).not.toEqual(theirs.lockId);
+    // Asked for any, it says whose it is.
+    expect(await b.lock.unlock(silent(iphone), 'mch_2')).toBe('other-passkey');
+  });
+
+  it('are not enough where another host had the passkey sign for a lock it made up', async () => {
+    const { b, cp, iphone } = await turnedOnElsewhere();
+    const own = cp.machines.get('mch_1')?.chain?.state.passkeys[0];
+    if (own === undefined) throw new Error('no passkey');
+    const [app, sibling] = ['https://app.lem.test', 'https://sibling.app.lem.test'];
+    const lock = await newLock();
+    const { lockId } = lock;
+    const browser = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+      'sign',
+      'verify',
+    ]);
+    const browserKey = new Uint8Array(await crypto.subtle.exportKey('raw', browser.publicKey));
+    const pass = { lockId, accountId: 'u_1', browserKey, issuedAt: now, notAfter: now + 60, epoch: lockId };
+    const state = {
+      lockId,
+      accountId: 'u_1',
+      rpId: 'app.lem.test',
+      origins: [app, sibling],
+      passkeys: [own],
+      pass,
+    };
+    const { touch } = silent(iphone);
+    iphone.origin = sibling;
+    const first = await begin(state, touch);
+    iphone.origin = app;
+    const liar = await LockedMachine.make('mch_2');
+    await liar.lock(lockId, { first, genesis: await lock.genesis(encodeFirst(state)), changes: [] });
+    cp.machines.set('mch_2', liar);
+    expect(await stop(b.lock.heed('mch_2', 'pass_required'))).toBe('unlock');
+    expect(await b.lock.unlock({ touch }, 'mch_2')).toBe('again');
+    expect((await b.store.chain('u_1'))?.lockId).not.toEqual(lockId);
+  });
+
+  it('move on to the next lock that is shown where a device has none of those asked for', async () => {
+    const { cp, phone, m } = await locked('mch_1');
+    const theirs = await makeLock({ now });
+    const liar = await LockedMachine.make('mch_2');
+    await liar.lock(theirs.lockId, theirs.history);
+    cp.machines.set('mch_2', liar);
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_2', 'pass_required'));
+    await stop(c.lock.heed(m.id, 'pass_required'));
+    const mine = device(phone);
+    expect(await c.lock.unlock(mine)).toBe('declined');
+    expect(await c.lock.unlock(mine)).toBe('done');
+    expect(mine.asked).toEqual([[nameOf(theirs.phone)], [nameOf(phone)]]);
+  });
+
+  it('move on from a lock that has the right ID with a wrong key', async () => {
+    const { cp, b, phone, m } = await locked('mch_1');
+    const [own] = b.lock.view.passkeys;
+    if (own === undefined) throw new Error('no passkey');
+    const theirs = await makeLock({ now });
+    const forged = await makeLock({ now, extra: [{ ...theirs.passkey, credentialId: own.credentialId }] });
+    const liar = await LockedMachine.make('mch_2');
+    await liar.lock(forged.lockId, forged.history);
+    cp.machines.set('mch_2', liar);
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_2', 'pass_required'));
+    await stop(c.lock.heed(m.id, 'pass_required'));
+    expect(await c.lock.unlock(silent(phone))).toBe('removed');
+    expect(await c.lock.unlock(silent(phone))).toBe('done');
+  });
+});
+
+describe('a passkey that only the browser it was made in has', () => {
+  const chromium = Uint8Array.from(Buffer.from('b53976664885aa6bcebfe52262a439a2', 'hex'));
+
+  it.each([
+    ['is all there is', false, 'elsewhere'],
+    ['can sync', true, 'declined'],
+  ] as const)('%s, when none was used', async (_, syncable, outcome) => {
+    const { cp } = await world();
+    const mac = Object.assign(new FakeAuthenticator(), { aaguid: chromium, syncable });
+    expect(await new Browser(cp).lock.turnOn(mac, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
+    const cold = new Browser(cp);
+    await stop(cold.lock.heed('mch_1', 'pass_required'));
+    expect(await cold.lock.unlock(device())).toBe(outcome);
+  });
+
+  it('is not somewhere else in the browser that used it last, nor in the one it was made in', async () => {
+    const { cp } = await world();
+    const b = new Browser(cp);
+    const mac = Object.assign(new FakeAuthenticator(), { aaguid: chromium, syncable: false });
+    expect(await b.lock.turnOn(mac, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
+    now += MAX_LIFE + 1;
+    expect(await b.lock.unlock(device())).toBe('declined');
+    const cold = new Browser(cp);
+    await stop(cold.lock.heed('mch_1', 'pass_required'));
+    expect(await cold.lock.unlock(device())).toBe('elsewhere');
+    keepTransports({
+      rawId: mac.credentialId.slice().buffer,
+      response: { getTransports: () => ['internal'] },
+    } as unknown as PublicKeyCredential);
+    expect(await cold.lock.unlock(device())).toBe('declined');
+  });
+
+  it('is not all there is with another beside it', async () => {
+    const { cp } = await world();
+    const b = new Browser(cp);
+    const mac = Object.assign(new FakeAuthenticator(), { aaguid: chromium, syncable: false });
+    expect(await b.lock.turnOn(mac, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
+    const { passkey } = await anotherPasskey(b);
+    expect(await b.lock.change({ add: passkey }, mac, listed('mch_1'))).toBe('done');
+    expect(b.lock.view.passkeys.map((p) => p.usedHere)).toEqual([true, false]);
+    const cold = new Browser(cp);
+    await stop(cold.lock.heed('mch_1', 'pass_required'));
+    expect(await cold.lock.unlock(device())).toBe('declined');
   });
 });

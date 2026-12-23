@@ -11,9 +11,10 @@ import { useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import type { PasskeyView } from '@/lock/keeper';
+import { addedOn, keeperName } from '@/lock/passkey-kind';
 import { AddPasskeyDialog } from './AddPasskey';
+import { PasskeyOffer } from './PasskeyOffer';
 import { MachineNames, useNotTaken } from './MachineNames';
-import { addedOn, keeperName } from './passkey-kind';
 import { RemovePasskeyDialog } from './RemovePasskey';
 
 export function PasskeyList() {
@@ -36,6 +37,11 @@ export function PasskeyList() {
               </Button>
             )}
           </div>
+          {view.offer === 'second' && (
+            <div role="status" className="border-b border-border bg-subtle px-5 py-2.5">
+              <PasskeyOffer offer="second" onAdd={() => setDialog('add')} />
+            </div>
+          )}
           <ul className="divide-y divide-border" aria-label="Passkeys">
             {view.passkeys.map((p) => (
               <Row
@@ -93,7 +99,7 @@ function Meta({ passkey: p }: { passkey: PasskeyView }) {
   switch (p.state) {
     case 'in':
       // Whether it did sync is nothing the browser tells.
-      return `${p.syncable ? 'Can sync' : 'On one device'} · added ${addedOn(p)}`;
+      return `${p.syncable ? 'Can sync' : 'On one device'} · added ${addedOn(p)}${p.usedHere ? ' · used in this browser' : ''}`;
     case 'adding':
     case 'removing':
       return (

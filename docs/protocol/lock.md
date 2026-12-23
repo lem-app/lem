@@ -253,17 +253,33 @@ tab holds the machine to the key in its delegation, as it cannot see the browser
 
 ## What the browser must still do
 
-`join`, `newPass`, `newChange` and `sign` ask for a touch in the one safe order. A browser that
+`join`, `newPass`, `newChange` and `begin` ask for a touch in the one safe order. A browser that
 knows no lock:
 
 1. opens the chain it is shown, by the lock ID the chain itself claims, and checks all of it,
 2. checks that the chain's account is the one signed in,
-3. asks for the touch, for any passkey, and
-4. requires that the lock ID the passkey hands back is the chain's.
+3. asks for the touch, naming the chain's passkeys, so that a device offers none of another lock,
+4. checks the signature against them, and
+5. requires proof that the chain is the owner's: the passkey hands back a lock ID, and it is the
+   chain's, or it hands back none and has signed this chain's First or one of its Changes.
 
 Before the last step it stores, sends and trusts nothing. The control plane can make a lock of its
 own and put the owner's real passkey in the set. The chain is then sound, and the owner's touch signs
-a pass that is good for it. Only the lock ID in the passkey tells the two apart.
+a pass that is good for it. Two things tell it from the owner's lock:
+
+- **The lock ID in the passkey.** WebAuthn lets an authenticator leave it out when it is asked for
+  passkeys by name, and requires it when it is asked for any. One that is handed back always counts:
+  if it is not the chain's, the answer is refused, whatever the passkey signed before.
+- **What the passkey signed before.** A First and a Change contain the lock ID, and a browser asks for
+  a signature on one only for a lock it has just made or already knows to be the owner's. The browser
+  checks that signature again, under the key that signed the pass and with this page's own origin as
+  the only one allowed. A credential ID alone proves nothing, as a lock can list the owner's under
+  another key and put the right one in later. Another origin proves nothing, as a page on another host
+  of the same domain can have the passkey sign anything. A pass proves nothing either, as it is what
+  is being asked for here.
+
+A passkey that shows neither, such as one that was added later and has signed no Change, is refused as
+`unsaid`. The next press asks for any passkey, and that one has to hand its lock ID back.
 
 The library stores nothing and shows nothing. The browser also:
 
@@ -299,6 +315,12 @@ The library stores nothing and shows nothing. The browser also:
 - treats a chain that is missing or withheld, where it knew one, as an error, and never as no Lock.
 - holds the machine, in the handshake, to the same key.
 - delegates only for an opening the person started or confirms.
+- tells the password manager that a passkey it made opens nothing only where that cannot be wrong, as a
+  password manager may then delete it on all of the person's devices. While nothing signed has it in,
+  that is as soon as the person gives it up. After that, or where the page ended first, only once every
+  machine has just said, by a report it signed, that it is at the newest state and that state has not got
+  it, or that it is off. Never while a lock other than the passkey's own may be on, as some systems then
+  delete that one's passkey instead.
 - names the whole current set as `existing` when it makes a passkey. An authenticator that holds one
   of the lock's passkeys would otherwise put the new one in its place, as they share a user ID.
 

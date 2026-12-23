@@ -268,7 +268,7 @@ describe('Unlock', () => {
 
   it.each([
     ['declined', 'No passkey was used.'],
-    ['other-passkey', 'That passkey is for a different lock.'],
+    ['other-passkey', 'That passkey is for a different lock. Try again.'],
   ] as const)('gives its place to the card when the try ends with %s', async (why, words) => {
     const { lock } = await show(pass(HOUR));
     lock.answer('unlock', async () => why);

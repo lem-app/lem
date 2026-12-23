@@ -62,7 +62,12 @@ describe('The unlock card', () => {
 
   it.each([
     ['declined', 'No passkey was used.'],
-    ['other-passkey', 'That passkey is for a different lock. Choose a different one.'],
+    [
+      'elsewhere',
+      "No passkey was used. This lock's passkey works only where it was created. Unlock there and add another.",
+    ],
+    ['again', 'Use your passkey once more.'],
+    ['other-passkey', 'That passkey is for a different lock. Try again.'],
     ['removed', 'That passkey was removed from Lock. Choose a different one.'],
     ['unsupported', 'This browser cannot use passkeys. Open Lem in another browser.'],
     ['no-machine', 'Your machines are offline. One of them has to be online.'],
@@ -76,6 +81,21 @@ describe('The unlock card', () => {
     expect(done).not.toHaveBeenCalled();
     await press('Use passkey');
     expect(count(lock, 'unlock')).toBe(2);
+  });
+
+  it('sends nobody to a phone for a passkey that no phone can hold', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    showLocked(<UnlockCard />, lock);
+    for (const [out, help] of [
+      ['declined', 1],
+      ['elsewhere', 0],
+    ] as const) {
+      lock.answer('unlock', async () => out);
+      await press('Use passkey');
+      await act(async () => {});
+      expect(screen.queryAllByTestId('phone-help')).toHaveLength(help);
+      expect(screen.getByRole('button', { name: 'I lost my passkeys' })).toBeTruthy();
+    }
   });
 
   it('a stop keeps its own words, any other error gives no detail away', async () => {

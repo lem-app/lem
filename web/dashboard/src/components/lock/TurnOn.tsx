@@ -101,7 +101,19 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     };
   }, [checking, lock]);
 
+  // A press that is under way may yet turn Lock on, and says how it ended.
+  const pressed = useRef(false);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      if (!pressed.current) lock.leaveNew();
+    };
+  }, [lock]);
+
   const turnOn = (machines: MachineSummary[]) => {
+    pressed.current = true;
     setStep({ s: 'creating' });
     void run((signal) => {
       const k = passkeys(signal);
@@ -115,6 +127,8 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         signal.aborted ? again() : setStep({ s: 'created', again }),
       );
     }).then((out) => {
+      pressed.current = false;
+      if (gone.current) lock.leaveNew();
       if ((typeof out === 'object' && out !== null) || signed(lock.view)) {
         void keep.run(typeof out === 'object' && out !== null ? out.locked : []);
         return setStep({ s: 'over' });

@@ -4,8 +4,8 @@
 import type { MeResponse } from '@/api/types';
 import { plain } from '@/lib/sharing';
 
-// With its date: a password manager lists the passkeys of an old lock and of a new one side by side.
+// With when it was made: a password manager lists the passkeys of an old lock and of a new one side by side.
 export function passkeyName(user: MeResponse['user'], now = new Date()): string {
-  const day = now.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  return `${plain(user.email ?? user.name, 64) || 'Lem'}, ${day}`;
+  const made = now.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return `${plain(user.email ?? user.name, 64) || 'Lem'}, ${made}`;
 }

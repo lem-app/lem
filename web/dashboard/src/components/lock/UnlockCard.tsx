@@ -82,7 +82,7 @@ export interface UnlockCardProps {
 
 // The ends that say something about the person's passkeys. Any other can be brought about by whoever
 // withholds the machines' answers, and must not lead to the command that takes Lock off.
-const PASSKEY_FAILED: readonly (Outcome | null)[] = ['declined', 'other-passkey', 'removed'];
+const PASSKEY_FAILED: readonly (Outcome | null)[] = ['declined', 'elsewhere', 'other-passkey', 'removed'];
 
 export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, className }: UnlockCardProps) {
   const { lock } = useLem();

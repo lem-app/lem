@@ -54,7 +54,10 @@ export function passkeyViews(
   chain: Chain,
   pending: Uint8Array | null,
   acceptedBy: readonly string[],
+  // This browser's own, once it was checked.
+  pass?: Uint8Array,
 ): PasskeyView[] {
+  const used = pass === undefined ? null : decodeSigned(pass).credentialId;
   const { passkeys } = chain.state;
   const next = pending === null ? passkeys : changeIn(pending).passkeys;
   return [
@@ -62,10 +65,11 @@ export function passkeyViews(
       ...p,
       state: has(next, p.credentialId) ? 'in' : 'removing',
       acceptedBy,
+      usedHere: used !== null && same(used, p.credentialId),
     })),
     ...next
       .filter((p) => !has(passkeys, p.credentialId))
-      .map((p): PasskeyView => ({ ...p, state: 'adding', acceptedBy: [] })),
+      .map((p): PasskeyView => ({ ...p, state: 'adding', acceptedBy: [], usedHere: false })),
   ];
 }
 
@@ -81,6 +85,7 @@ const CODES: Partial<Record<LockError['code'], Outcome>> = {
   'other-passkey': 'other-passkey',
   // A passkey that says no lock at all is none of this lock's.
   'lock-id': 'other-passkey',
+  unsaid: 'again',
   'not-signed': 'removed',
   algorithm: 'unsupported',
   'public-key': 'unsupported',
