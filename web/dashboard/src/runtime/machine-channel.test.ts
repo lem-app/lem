@@ -91,6 +91,13 @@ describe('MachineChannels', () => {
     expect(x.made).toHaveLength(1);
   });
 
+  it('waits for no pane where the page opens none', async () => {
+    const x = channels([[A, [aTerminal('1')]]], false);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    await later(0);
+    expect(x.made).toHaveLength(1);
+  });
+
   // Planted: a timer that fires a millisecond early, and a clock that reaches the time while the
   // page is still at it, after any number of looks at the clock.
   it.each([

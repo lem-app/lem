@@ -63,7 +63,7 @@ export class FakeLink extends Watched {
   }
 }
 
-export function channels(machines: [MachineSummary, InventoryItem[]][]) {
+export function channels(machines: [MachineSummary, InventoryItem[]][], panesFirst = true) {
   const inventory = new Watched();
   let snap: InventorySnapshot;
   const setMachines = (list: [MachineSummary, InventoryItem[]][]) => {
@@ -107,7 +107,7 @@ export function channels(machines: [MachineSummary, InventoryItem[]][]) {
     }),
   };
   const inv = { subscribe: inventory.subscribe, getSnapshot: () => snap };
-  const c = new MachineChannels({ workspace, inventory: inv } as unknown as MachineChannelsDeps);
+  const c = new MachineChannels({ workspace, inventory: inv, panesFirst } as unknown as MachineChannelsDeps);
   const pane = (link: FakeLink, more: { guest?: unknown; kind?: 'terminal' | 'app' } = {}) => ({
     id: link.terminal,
     idle: null,

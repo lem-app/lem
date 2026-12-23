@@ -46,7 +46,7 @@ it('tells the lock which machines are there, on whatever page the person is', as
 
 const A = aMachine('a');
 
-async function shell(agentView: boolean | undefined) {
+async function shell(agentView: boolean | undefined, ms = START_MS * 2) {
   const answers: Record<string, () => Promise<unknown>> = {
     machines: async () => ({ machines: [A] }),
     resources: async () => ({
@@ -79,7 +79,7 @@ async function shell(agentView: boolean | undefined) {
     machineNotices: new NoticesStore(api, { notices: [], more: false }),
   } as unknown as Lem;
   render(<AppShell lem={lem} />);
-  await act(async () => vi.advanceTimersByTimeAsync(START_MS * 2));
+  await act(async () => vi.advanceTimersByTimeAsync(ms));
   return machineConnection;
 }
 
@@ -97,5 +97,15 @@ describe('the Agent view', () => {
     expect(await shell(false)).not.toHaveBeenCalled();
     cleanup();
     expect(await shell(undefined)).not.toHaveBeenCalled();
+  });
+
+  it('asks as soon as the machines are known, but on the workspace after its panes', async () => {
+    expect(await shell(true, 0)).toHaveBeenCalledTimes(1);
+    cleanup();
+    history.replaceState(null, '', '/workspaces');
+    const asks = await shell(true, START_MS - 1);
+    expect(asks).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(asks).toHaveBeenCalledTimes(1);
   });
 });

@@ -41,6 +41,18 @@ async function shows(page: Page, what: 'agent' | 'terminal'): Promise<void> {
   await expect(rows).toBeVisible({ visible: what === 'terminal' });
 }
 
+test('while the sessions are on their way something moves, unless the user asked for less motion', async ({ page }) => {
+  await page.route(`${D}/v1/machines/*/resources`, () => {});
+  await home(page);
+  const loading = page.getByRole('status', { name: 'Loading sessions' });
+  await expect(loading).toBeVisible();
+  const turns = () => loading.locator('svg').evaluate((el) => getComputedStyle(el).animationName);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(await turns()).toBe('spin');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await turns()).toBe('none');
+});
+
 for (const [where, use] of [
   ['a desktop', { viewport: { width: 1280, height: 800 } }],
   ['a phone', { viewport: { width: 390, height: 844 }, hasTouch: true }],
@@ -49,6 +61,16 @@ for (const [where, use] of [
     // Firefox has no isMobile.
     test.use({ ...use, isMobile: async ({ browserName }, set) => set('hasTouch' in use && browserName !== 'firefox') });
     const press = (page: Page) => ('hasTouch' in use ? row(page).tap() : row(page).click());
+
+    // Chromium's emulated finger is gone from every frame of an origin once one of them is closed, as
+    // the hidden connection's is when the pane opens. A real one is not.
+    test.beforeEach(async ({ context, browserName }) => {
+      if (!('hasTouch' in use) || browserName !== 'chromium') return;
+      await context.addInitScript(() => {
+        const real = window.matchMedia.bind(window);
+        window.matchMedia = (q) => real(q === '(pointer: coarse)' ? 'all' : q);
+      });
+    });
 
     test('a session never shown before opens in its Agent view', async ({ page }) => {
       await home(page);

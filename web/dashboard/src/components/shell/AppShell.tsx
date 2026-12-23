@@ -29,7 +29,7 @@ import { hasAccess } from '@/lock/shares';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { LockDelivery } from '@/components/lock/LockDelivery';
 import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
-import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
+import { canonicalWorkspace, navigate, parseRoute, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import type { Workspaces } from '@/runtime/workspace';
 import { useKeyboardLayout, useStillWhilePressed } from '@/lib/viewport';
@@ -227,7 +227,11 @@ function useSessionsStore(
   const [store, setStore] = useState<SessionsStore | null>(null);
   useEffect(() => {
     if (!on) return;
-    const channels = new MachineChannels({ workspace, inventory });
+    const channels = new MachineChannels({
+      workspace,
+      inventory,
+      panesFirst: parseRoute(location.pathname).name === 'workspace',
+    });
     const made = new SessionsStore(channels, inventory);
     setStore(made);
     return () => {

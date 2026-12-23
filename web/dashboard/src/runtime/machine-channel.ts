@@ -22,7 +22,7 @@ import type { MachineConnection, Workspaces } from './workspace';
 // some even where it goes direct. More than this many hidden ones of one page could leave a pane the
 // user opens without.
 export const MOST = 4;
-// The panes of a page that is loading go first, and may carry what is asked.
+// On a page that opens panes as it loads, they go first, and may carry what is asked.
 export const START_MS = 3_000;
 export const HIDDEN_MS = 5 * 60_000;
 export const RETRY_MS = 2 * 60_000;
@@ -89,6 +89,7 @@ export interface MachineChannelsDeps {
     ) => Promise<MachineConnection | null>;
   };
   inventory: Pick<InventoryStore, 'subscribe' | 'getSnapshot'>;
+  panesFirst: boolean;
 }
 
 export class MachineChannels {
@@ -102,7 +103,7 @@ export class MachineChannels {
   private readonly held = new Map<string, { was: Stop; off: () => void }>();
   private readonly paneOffs = new Map<ResourceConnection, () => void>();
   private readonly offs: (() => void)[] = [];
-  private readonly startAt = Date.now() + START_MS;
+  private readonly startAt: number;
   private hiddenAt: number | null = null;
   private asleep: boolean;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -112,6 +113,7 @@ export class MachineChannels {
   private over = false;
 
   constructor(private readonly d: MachineChannelsDeps) {
+    this.startAt = d.panesFirst ? Date.now() + START_MS : 0;
     this.asleep = document.visibilityState !== 'visible';
     const settle = () => this.settle();
     this.offs.push(d.workspace.subscribe(settle), d.inventory.subscribe(settle));

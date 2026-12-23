@@ -143,6 +143,14 @@ test('many sessions, long titles and long folders', async ({ page }) => {
   await shoot(page, 'many');
 });
 
+test('sessions on their way', async ({ page }) => {
+  await world(page);
+  await page.route(`${D}/v1/machines/*/resources`, () => {});
+  await page.reload();
+  await expect(page.getByRole('status', { name: 'Loading sessions' })).toBeVisible();
+  await shoot(page, 'loading');
+});
+
 test('machines and no sessions', async ({ page }) => {
   await hostSessions(RES.termA, []);
   await hostSessions(RES.termB, []);
