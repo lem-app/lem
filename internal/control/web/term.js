@@ -3276,6 +3276,11 @@ function terminal(frame, trip, early) {
     const copySelection = () => copyText(term.getSelection());
     function copyText(text) {
         if (text === '') return false;
+        putText(text);
+        return true;
+    }
+    // Resolves to whether the clipboard has it. The first way is over before this returns.
+    async function putText(text) {
         copying = text;
         copied = false;
         try {
@@ -3283,8 +3288,13 @@ function terminal(frame, trip, early) {
         } catch (e) {
         }
         copying = null;
-        if (!copied) navigator.clipboard?.writeText(text).catch(() => {});
-        return true;
+        if (copied) return true;
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch (e) {
+            return false;
+        }
     }
 
     // Taken before xterm, ESC removed: xterm brackets a paste but does not strip ESC.
@@ -4286,6 +4296,7 @@ function terminal(frame, trip, early) {
                     resource: () => frame.resourceId,
                     link: documentLink,
                     open: openDocumentLink,
+                    copy: putText,
                     focusTerminal: () => focusGrid(),
                     grid: (node) => el.contains(node) || hv.contains(node),
                     bare: (px) => {
