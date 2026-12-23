@@ -90,38 +90,47 @@ echo other >"$FAKE/nets"; echo "other 10.0.0.0/8" >"$FAKE/net_subnets"
 check "box networks: with another project over the whole range it fails, saying whose it is and what to do" \
   eval '! bn_run rt-box && [ ! -e "$BN/made" ] && grep -q "another project.*take it down .*or name other addresses" "$BN/said"'
 
-# Any network Docker is left to place.
-bn_unnamed() { # DIR: the scripts that make one
-  local f
-  for f in $(find "$1" -name '*.sh' -not -path '*/test/*'); do
-    sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' "$f" | grep -vE '^ *#' | sed 's/ *[;|]/\n/g; s/&&/\n/g' |
-      grep -E 'docker +network +create( |$)' | grep -qvE -- '--subnet[ =]' || continue
-    echo "$f makes a network without --subnet: Docker then gives it a whole /16 of the about 30 it has for every project on the machine. Use lem_make_network (scripts/lib/build.sh), or name a /24 from lem_pick_subnet" >&2
-    echo "$f"
-  done
+# check-networks.sh, over a repository of its own for each case.
+BN_BASE="$BN/base"
+bn_put() { mkdir -p "$(dirname "$1")"; cat >"$1"; }
+bn_put "$BN_BASE/scripts/lib/build.sh" <scripts/lib/build.sh
+for f in web/tests-runtime/compose.yaml e2e/compose.yaml deploy/test/world.yaml deploy/test/peers.yaml; do bn_put "$BN_BASE/$f" <"/work/carriers/$f"; done
+printf '# docker network create x\ndocker network rm x\n' | bn_put "$BN_BASE/scripts/a.sh"
+printf 'services:\n  a: {}\nnetworks:\n  edge: {}\n' | bn_put "$BN_BASE/deploy/turn/compose.yaml"
+printf 'services:\n  a: {}\nnetworks:\n  public: !override { external: true, name: "${N:?}" }\n' | bn_put "$BN_BASE/deploy/test/over.yaml"
+bn_check() { # [FILE], which is then what stdin has
+  local d
+  d="$(mktemp -d "$BN/repo.XXXXXX")"
+  cp -r "$BN_BASE/." "$d"
+  [ $# = 0 ] || bn_put "$d/$1"
+  (cd "$d" && export PATH=/usr/bin:/bin && git init -q && git add -A && bash /work/repo/scripts/check-networks.sh) >"$BN/said" 2>&1
 }
-check "networks: every one a script makes names its subnet" test -z "$(bn_unnamed scripts)"
-mkdir -p "$BN/by"
-printf 'docker network create --internal x\n' >"$BN/by/a.sh"
-printf 'docker network create --internal \\\n  --label a=b x >/dev/null\n' >"$BN/by/b.sh"
-printf 'docker network create --internal \\\n  --subnet 10.48.30.0/24 x\n# docker network create x\n' >"$BN/by/c.sh"
-printf 'docker network create --subnet "$n" x && docker network create y\n' >"$BN/by/d.sh"
-check "networks guard: one that does not is found" \
-  test "$(bn_unnamed "$BN/by" 2>"$BN/said" | sed 's#.*/##' | sort | paste -sd' ')" = "a.sh b.sh d.sh"
-check "networks guard: ... and told what to do instead" test "$(grep -c 'Use lem_make_network' "$BN/said")" = 3
-
-bn_compose() { # COMPOSE-FILE: its networks that name no subnet
-  awk '
-    function end() { if (n != "" && !s) print n; n = "" }
-    /^[a-z]/ {end(); on = ($0 == "networks:"); next}
-    !on {next}
-    /^  [a-z]/ {end(); n = $1; s = 0}
-    /^ +- subnet: ./ {s = 1}
-    END {end()}' "$1"
+bn_refused() { # FILE SAYING: with stdin as FILE, that alone is said
+  ! bn_check "$1" && [ "$(grep -c '^check-networks: ' "$BN/said")" = 1 ] && grep -qF "$2" "$BN/said"
 }
-for f in web/tests-runtime/compose.yaml e2e/compose.yaml deploy/test/world.yaml deploy/test/peers.yaml; do
-  check "networks: every one of $f names its subnet" test -z "$(bn_compose "/work/carriers/$f")"
-  sed '/^ *- subnet: /d' "/work/carriers/$f" >"$BN/c.yaml"
-  check "networks guard: ... and without that it is found" test -n "$(bn_compose "$BN/c.yaml")"
-done
+check "check-networks passes: lem_make_network's, the harnesses' compose files, production's and another's network" bn_check
+while IFS='|' read -r f text; do
+  check "check-networks refuses, saying what to do: $f" bn_refused "$f" "$f makes a network itself: call lem_make_network" < <(printf '%b' "$text")
+done <<'EOF'
+scripts/b.sh|docker network create --internal x\n
+scripts/c.sh|docker network create --internal --subnet 172.30.9.0/24 x\n
+e2e/d.sh|docker network \\\n  create --internal x\n
+web/e.mjs|execFileSync('docker', ['network', 'create', 'x']);\n
+deploy/bin/lem-f|true && docker network create "$n"\n
+EOF
+check "check-networks refuses: a second one in lib/build.sh" bn_refused scripts/lib/build.sh "scripts/lib/build.sh makes a network itself" \
+  < <(cat scripts/lib/build.sh; echo 'docker network create y')
+while IFS='|' read -r n text; do
+  check "check-networks refuses, saying what to do: a compose file's network $n" bn_refused new/compose.yml "places the network $n: give it" \
+    < <(printf '%b' "services:\n  a: {}\n$text")
+done <<'EOF'
+default|
+bare|networks:\n  bare:\n    internal: true\n
+fixed|networks:\n  ok:\n    ipam:\n      config:\n        - subnet: ${N:?}.0/24\n  fixed:\n    ipam:\n      config:\n        - subnet: 172.30.9.0/24\n
+EOF
+bn_wired() {
+  grep -qF '  scripts/check-networks.sh >>"$LOGS/always.log" 2>&1 &&' scripts/gate.sh &&
+    sed -n '/^  license-headers:$/,/^  [a-z]/p' .github/workflows/gate.yml | grep -xF '        run: ./scripts/check-networks.sh' >/dev/null
+}
+check "check-networks: run by the gate, here and in CI" bn_wired
 rm -rf "$BN" web/tests-runtime
