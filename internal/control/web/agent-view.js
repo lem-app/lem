@@ -16,8 +16,8 @@ import { MD, markdown } from './markdown.js';
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
 // lines: of a diff or an output, before "Show all". under: what the ask bar and a phone's key
-// bar take at the end of the grid, and some.
-export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000 });
+// bar take at the end of the grid, and some. copied: how long Copy says that it did.
+export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 
@@ -305,6 +305,7 @@ class Lane {
 // host: what the terminal's page does for the view.
 //   resource()            the terminal's id
 //   link(address), open(href, event)   markdown()'s, with the terminal page's own rules
+//   copy(text)            puts it on the clipboard, in a press; resolves to whether it did
 //   focusTerminal()       gives the terminal the keys, after a press
 //   grid(node)            whether it is of the terminal's grid
 //   bare(px)              whether the grid shows nothing in its last px
@@ -882,9 +883,11 @@ export class AgentView {
         if (this.liveClock.textContent !== text) this.liveClock.textContent = text;
     }
 
-    // The calls that a line at the foot told of are told of there no more.
+    // The calls that a line at the foot told of are told of there no more, and a message left
+    // half written is as whole as it will be.
     settled() {
-        for (const lane of [this.main, ...this.lanes.values()]) for (const u of lane.units) if (u.kind === 'run' && u.el !== null) this.touch(u);
+        const half = (u) => u.kind === 'message' && !u.el.classList.contains('lem-agent-whole');
+        for (const lane of [this.main, ...this.lanes.values()]) for (const u of lane.units) if (u.el !== null && (u.kind === 'run' || half(u))) this.touch(u);
     }
 
     // Since when a step goes on. Seen as it begins, by this page's own clock; one that was under way
@@ -1497,7 +1500,19 @@ export class AgentView {
         else this.fold(unit, items);
     }
 
-    newWords() { return markdown({ link: this.host.link, open: this.host.open, nodes: WORD_NODES }); }
+    newWords(code = null) { return markdown({ link: this.host.link, open: this.host.open, code, nodes: WORD_NODES }); }
+
+    copyButton(text) {
+        let timer = 0;
+        const b = button('lem-agent-copy', undefined, async (e) => {
+            if (!e.isTrusted || !(await this.host.copy(text()))) return;
+            b.setAttribute('aria-label', 'Copied');
+            clearTimeout(timer);
+            timer = setTimeout(() => b.setAttribute('aria-label', 'Copy'), VIEW.copied);
+        });
+        b.setAttribute('aria-label', 'Copy');
+        return b;
+    }
 
     // Adds what is new to words already on the page, or makes them again where they changed.
     grow(unit, into, text, form) {
@@ -1519,7 +1534,7 @@ export class AgentView {
         if (unit.form === null) {
             const body = make('div');
             const who = user ? make('div', 'lem-agent-who') : null;
-            unit.el.append(...(who === null ? [] : [who]), body);
+            unit.el.append(...(who === null ? [] : [who]), body, this.copyButton(() => unit.form.text));
             unit.form = { body, who };
         }
         if (unit.form.who !== null) {
@@ -1532,7 +1547,8 @@ export class AgentView {
         // shown as files, above them, as they were in the box.
         const { words, files } = user ? shownMessage(item.text, this.attached.get(item.id) ?? null) : { words: item.text, files: [] };
         if (user) this.files(unit, files);
-        this.grow(unit, unit.form.body, words, () => (user ? plainWords() : this.newWords()));
+        this.grow(unit, unit.form.body, words, () => (user ? plainWords() : this.newWords((box, source) => box.append(this.copyButton(source)))));
+        unit.el.classList.toggle('lem-agent-whole', words.trim() !== '' && !this.model.writing.has(item.id));
         this.cutNote(unit, item.cut);
     }
 
