@@ -23,9 +23,15 @@ export function folderError(path: string): string | null {
   return null;
 }
 
-// The agents a session can start on a machine. One that does not say which it has has Claude Code.
-export function agentsOn(view: SessionsSnapshot | null, machineId: string | undefined): readonly AgentId[] {
-  return view?.machines.find((m) => m.machine.machine_id === machineId)?.agents ?? ['claude-code'];
+// Those a machine may have, for as long as it has not said which.
+export const AGENTS: readonly AgentId[] = ['claude-code', 'opencode'];
+
+// The agents set up on a machine, null until it has said which. It says so over a running terminal.
+export function agentsOn(
+  view: SessionsSnapshot | null,
+  machineId: string | undefined,
+): readonly AgentId[] | null {
+  return view?.machines.find((m) => m.machine.machine_id === machineId)?.agents ?? null;
 }
 
 // The first of these that is there: the one chosen, the one last used, Claude Code.

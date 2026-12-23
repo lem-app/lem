@@ -57,7 +57,7 @@ export interface SessionsSnapshot {
   readonly machines: readonly {
     readonly machine: MachineSummary;
     readonly is: MachineSessions;
-    // Those set up there as it last said, also while there is no list; without it, it never did.
+    // Those set up there as it last said, also while there is no list; without it, it has not yet.
     readonly agents?: readonly AgentId[] | undefined;
   }[];
   // No machine is still being asked.
@@ -109,17 +109,37 @@ function hostOf(
   )?.host;
 }
 
-// Opens the terminal just made for a new session and has its frame start the agent there.
+// The agents of a machine once it has said which, null when it does not in time.
+export function agentsSaid(source: SessionsSource, machineId: string): Promise<readonly AgentId[] | null> {
+  return new Promise((resolve) => {
+    const done = (agents: readonly AgentId[] | null) => {
+      off();
+      clearTimeout(timer);
+      resolve(agents);
+    };
+    const look = () => {
+      const m = source.getSnapshot().machines.find((x) => x.machine.machine_id === machineId);
+      if (m?.agents !== undefined) done(m.agents);
+    };
+    const off = source.subscribe(look);
+    const timer = setTimeout(() => done(null), AGENT_WAIT_MS);
+    look();
+  });
+}
+
+// Opens the terminal just made for a new session and has its frame start the agent there. agent is
+// asked for once it is open: the machine may say only then which it has.
 export async function startSession(
   workspace: Pick<Workspaces, 'open' | 'snapshot'>,
   machine: MachineSummary,
   terminal: InventoryItem,
-  agent: AgentId,
+  agent: () => Promise<AgentId>,
   how: 'start' | 'resume',
   text: string,
 ): Promise<void> {
   await openInWorkspace(workspace, machine, terminal);
-  hostOf(workspace, machine, terminal)?.startAgent(agent, how, text);
+  const which = await agent();
+  hostOf(workspace, machine, terminal)?.startAgent(which, how, text);
 }
 
 // Once, on the first word of an agent: from then on the layout is the user's to choose.
@@ -171,13 +191,16 @@ interface Asked {
 
 const EMPTY = sessionsSnapshot([]);
 
+// What an engine that names no agents is taken to have.
+const UNNAMED: readonly AgentId[] = ['claude-code'];
+
 // Asks each machine for as long as the store is open, which is as long as the dashboard is: what
 // needs the user is worth knowing on every page of it.
 export class SessionsStore implements SessionsSource {
   private snap = EMPTY;
   private readonly listeners = new Set<() => void>();
   private readonly asked = new Map<string, Asked>();
-  private readonly agents = new Map<string, readonly AgentId[] | undefined>();
+  private readonly agents = new Map<string, readonly AgentId[]>();
   // Each with the timer that ends it.
   private readonly refused = new Map<
     string,
@@ -241,7 +264,7 @@ export class SessionsStore implements SessionsSource {
         if (v.s === 'list') {
           a.rows = v.sessions;
           a.more = v.more;
-          this.agents.set(id, v.agents);
+          this.agents.set(id, v.agents ?? UNNAMED);
           this.publish();
           return;
         }
@@ -259,6 +282,7 @@ export class SessionsStore implements SessionsSource {
       this.update();
     }, REFUSED_MS);
     this.refused.set(id, { version: m?.engine_version, timer });
+    this.agents.set(id, UNNAMED);
     this.drop(id);
     this.publish();
   }

@@ -22,6 +22,8 @@ type Agent interface {
 	Name() string
 	// Here says whether the agent is on this machine.
 	Here() bool
+	// Found says whether its program is where Lem looks for one, the settings it leaves aside.
+	Found() bool
 	Look() (Status, error)
 	// Plan says what an action would change, and changes nothing. Apply does it, for the digest
 	// the plan gave and nothing else.
@@ -96,11 +98,11 @@ func (a Agents) All() []Agent {
 	return all
 }
 
-// Ready is the IDs of the agents on this machine that load the plugin.
+// Ready is the IDs of the agents a terminal here can start with the plugin.
 func (a Agents) Ready() []string {
 	var ids []string
 	for _, one := range a.All() {
-		if st, err := one.Look(); err == nil && (st.State == Installed || st.State == Outdated) && one.Here() {
+		if st, err := one.Look(); err == nil && (st.State == Installed || st.State == Outdated) && one.Found() {
 			ids = append(ids, one.ID())
 		}
 	}

@@ -207,11 +207,42 @@ func TestSessionsTellTheAgentsSetUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	program := func(name, text string) {
+		t.Helper()
+		at := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(at)
+		if err := os.WriteFile(at, []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const claude, opencode = ".local/bin/claude", ".opencode/bin/opencode"
+	program(claude, "#!/bin/sh\n")
 	told("found, with no plugin")
 	do(agentsetup.OpenCode, agentsetup.Install)
 	told("one with its plugin", agentsetup.OpenCode)
 	do(agentsetup.ClaudeCode, agentsetup.Install)
 	told("both", agentsetup.ClaudeCode, agentsetup.OpenCode)
+	program(opencode, `="2.6.6",GL="latest"`)
+	told("one too old for its plugin", agentsetup.ClaudeCode)
+	gone := func(name string) {
+		t.Helper()
+		if err := os.Remove(filepath.Join(home, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	program(opencode, `="2.6.7",GL="latest"`)
+	gone(claude)
+	told("one whose program is gone, its settings and plugin left", agentsetup.OpenCode)
+	if err := os.MkdirAll(filepath.Join(home, ".config/opencode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	program(claude, "#!/bin/sh\n")
+	gone(opencode)
+	told("the other's gone", agentsetup.ClaudeCode)
+	program(opencode, "#!/bin/sh\n")
 	agents.Links[0].Plugin = map[string][]byte{"tui.js": []byte("//")}
 	if st, err := agents.Links[0].Look(); err != nil || st.State != agentsetup.Outdated {
 		t.Fatalf("%+v, %v", st, err)

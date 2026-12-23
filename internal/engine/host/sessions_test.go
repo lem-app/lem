@@ -125,6 +125,15 @@ func TestSessionsStreamEndToEnd(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(claude, ".config/opencode"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"claude", "opencode"} {
+		at := filepath.Join(claude, ".local/bin", name)
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	lib := filepath.Join(claude, "lem")
 	if err := os.MkdirAll(lib, 0o700); err != nil {
 		t.Fatal(err)

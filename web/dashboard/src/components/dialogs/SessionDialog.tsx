@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { ArrowUpIcon, CircleNotchIcon } from '@phosphor-icons/react';
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { agentNames } from '@lem/runtime/agent-names.js';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
@@ -12,12 +12,20 @@ import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/d
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { TERMINAL_NAME, namesOn, nextName } from '@/lib/names';
-import { agentOf, agentsOn, firstMessage, folderError, messageTooLong, seenFolders } from '@/lib/new-session';
+import {
+  AGENTS,
+  agentOf,
+  agentsOn,
+  firstMessage,
+  folderError,
+  messageTooLong,
+  seenFolders,
+} from '@/lib/new-session';
 import { useToast } from '@/lib/toasts';
 import { cn } from '@/lib/utils';
 import { coarseNow } from '@/lib/viewport';
 import { pageStorage, readAgent, writeAgent } from '@/runtime/persist';
-import { startSession, useSessions } from '@/runtime/sessions';
+import { SessionsContext, agentsSaid, startSession, useSessions } from '@/runtime/sessions';
 import { FULL_NOTICE } from '@/runtime/workspace';
 import { AllowanceNote } from './AllowanceNote';
 import type { DialogProps } from './controller';
@@ -40,6 +48,7 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
   const runOn = useRunOn(undefined);
   const inv = useInventory();
   const view = useSessions();
+  const source = useContext(SessionsContext);
   const toast = useToast();
   const live = useLive();
   const [text, setText] = useState('');
@@ -61,7 +70,8 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
   const folders = chosen?.startsWith('/') && !seen.includes(chosen) ? [chosen, ...seen] : seen;
   const folder = chosen ?? seen[0] ?? HOME;
   const cwd = folder === HOME ? undefined : folder === OTHER ? other : folder;
-  const agents = agentsOn(view, machine?.machine_id);
+  const said = agentsOn(view, machine?.machine_id);
+  const agents = said ?? AGENTS;
   const agent = agentOf(agents, picked, last);
   const needs = machine === undefined ? null : newerEngineNeeded('sessions', machine.engine_version);
   const message = firstMessage(text);
@@ -79,7 +89,6 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
     }
     // Kept as sent: the default would move on as sessions come and go.
     setChosen(folder);
-    setPicked(agent);
     setBusy(true);
     setError(null);
     const label = nextName(TERMINAL_NAME, namesOn(inv, machine.machine_id, 'terminal'));
@@ -93,9 +102,13 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
       else setError(out.kind === 'error' ? out.message : 'Failed.');
       return;
     }
-    writeAgent(pageStorage(), session.user.id, agent);
+    if (picked === agent) writeAgent(pageStorage(), session.user.id, agent);
     close();
-    startSession(workspace, machine, out.item, agent, how, how === 'start' ? message : '').catch(() => {
+    const which = async () =>
+      said !== null || picked !== null || source === null
+        ? agent
+        : agentOf((await agentsSaid(source, machine.machine_id)) ?? AGENTS, null, last);
+    startSession(workspace, machine, out.item, which, how, how === 'start' ? message : '').catch(() => {
       toast({ key: 'new-session', text: "Couldn't open the new terminal.", tone: 'warning' });
     });
   };

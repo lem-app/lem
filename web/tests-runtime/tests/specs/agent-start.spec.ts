@@ -104,6 +104,29 @@ test('a session starts in the folder of the last one, and its first message is t
   expect(await cpSaw(t0, [secret])).toEqual([]);
 });
 
+const sayAgents = (agents: string[]) => hostSessions(RES.termA, { raw: `${JSON.stringify({ sessions: [], more: false, agents })}\n` });
+
+// As after a restart: which agents there are is said over a terminal, and none has said it yet.
+test('a machine that has not said which agents it has: nothing is typed until it has, and then the one it has', async ({ page }) => {
+  await hostSessions(RES.termA, { raw: '' });
+  await signIn(page);
+  await setHooks(page, ['agent-view']);
+  await page.goto(D);
+  await page.getByRole('region', { name: 'Sessions' }).getByRole('button', { name: 'New session' }).click();
+  const d = sessionDialog(page);
+  await expect(d.getByLabel('Agent').locator('option')).toHaveText(['Claude Code', 'OpenCode']);
+  await expect(d.getByLabel('Agent')).toHaveValue('claude-code');
+  const t0 = Date.now();
+  await d.getByRole('textbox', { name: 'Message' }).fill('hello');
+  await d.getByRole('button', { name: 'Send' }).click();
+  const { res, f } = await made(page, t0);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  expect(await typed(res)).toBe('');
+  await sayAgents(['opencode']);
+  await expect(strip(f)).toContainText('Waiting for OpenCode');
+  expect(await typed(res)).toBe('opencode\r');
+});
+
 const sessionsWith = (agents: string[]) =>
   hostSessions(RES.termA, { raw: `${JSON.stringify({ sessions: [{ terminal: RES.termA.id, title: 'Fix it', folder: FOLDER, state: 'idle', since: Date.now() - 60_000 }], more: false, agents })}\n` });
 

@@ -149,7 +149,7 @@ describe('SessionsStore', () => {
     await later(START_MS);
     x.link(A).set('open');
     x.link(A).say({ s: 'list', sessions: [], more: false });
-    expect(agents()).toBeUndefined();
+    expect(agents()).toEqual(['claude-code']);
   });
 
   // Planted: a machine that names a terminal of another machine, one there is not, and an app.
