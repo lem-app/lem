@@ -40,7 +40,10 @@ export function HomePage() {
   // One shown as a session above is not shown again as its terminal.
   const others = up.filter(
     ({ machine, item }) =>
-      !sessions.some((s) => s.machine.machine_id === machine.machine_id && s.terminal.ref.id === item.ref.id),
+      !sessions.some(
+        (s) =>
+          s.machine.machine_id === machine.machine_id && s.terminals.some((t) => t.ref.id === item.ref.id),
+      ),
   );
   const allAbove = up.length > 0 && others.length === 0;
   const none = inv.machines.state === 'ok' && inv.machines.value.length === 0;

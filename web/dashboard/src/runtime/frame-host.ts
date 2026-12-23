@@ -21,6 +21,7 @@ import type {
   TerminalTimings,
 } from '@/api/types';
 import { chromium, markGiven } from './focus-guard';
+import { onPanesMode, panesMode } from './panes-mode';
 import {
   LatestGate,
   REAL_CLOCK,
@@ -83,27 +84,34 @@ export interface MachineSaid {
 export type MachineKind = keyof MachineSaid;
 
 const MACHINE_ASK: Record<MachineKind, (on: boolean) => FrameOut> = {
-  sessions: (on) => ({ v: 1, t: 'sessions_ask', on }),
+  sessions: (on) => ({
+    v: 1,
+    t: 'sessions_ask',
+    on,
+    ...(on && panesMode() === 'every' ? { panes: 'every' } : {}),
+  }),
 };
 const MACHINE_TAKE: { [K in MachineKind]: (m: unknown) => MachineSaid[K] | null } = {
   sessions: takeSessions,
 };
 
 // Cleaned again as every word from a frame is for the dashboard's own chrome, whatever the frame
-// did, and one row a terminal.
+// did, and one row a session, or a terminal where it names none.
 export function takeSessions(m: unknown): SessionsSaid | null {
   const said = m as SessionsSaid;
   if (said.s === 'cannot' || said.s === 'ended') return { s: said.s };
   if (said.s !== 'list' || !Array.isArray(said.sessions)) return null;
   const rows = new Map<string, SessionRow>();
   for (const r of said.sessions) {
-    if (!SESSION_STATES.has(r.state) || rows.has(r.terminal) || rows.size === SESSIONS_MAX) continue;
-    rows.set(r.terminal, {
+    const key = r.session ?? r.terminal;
+    if (!SESSION_STATES.has(r.state) || rows.has(key) || rows.size === SESSIONS_MAX) continue;
+    rows.set(key, {
       terminal: r.terminal,
       title: chromeTitle(r.title),
       folder: chromeFolder(r.folder),
       state: r.state,
       since: r.since,
+      ...(r.session === undefined ? {} : { session: r.session, terminals: r.terminals ?? [r.terminal] }),
     });
   }
   return { s: 'list', sessions: [...rows.values()], more: said.more === true };
@@ -243,10 +251,17 @@ export class FrameHost implements FrameHostLike {
   private barShown = false;
   // A new session asked for in this terminal, until its frame says it is done with it.
   private starting: { do: AgentStart; again: boolean; text: string } | null = null;
+  // The session the user opened here, until its frame can be told.
+  private opening: string | null = null;
+  private offPanes: () => void = () => {};
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
-    if (was === bar || (was?.state === bar?.state && was?.layout === bar?.layout)) return;
+    if (
+      was === bar ||
+      (was?.state === bar?.state && was?.layout === bar?.layout && was?.session === bar?.session)
+    )
+      return;
     this.agentBar = bar;
     for (const fn of [...this.agentWatchers]) fn();
   });
@@ -358,9 +373,10 @@ export class FrameHost implements FrameHostLike {
       // is stopped or not begun: one on its way as the pane is blanked still has its window.
       if (t === 'agent') {
         if (this.kind !== 'terminal' || !this.inited) return;
-        const { state, layout } = e.data as { state: unknown; layout: unknown };
+        const { state, layout, session } = e.data as { state: unknown; layout: unknown; session?: string };
         if (!AGENT_STATES.has(state) || (layout !== 'none' && !AGENT_LAYOUTS.has(layout))) return;
-        this.agentGate.offer(layout === 'none' ? null : ({ state, layout } as AgentBar));
+        const key = this.own && session !== undefined ? { session } : {};
+        this.agentGate.offer(layout === 'none' ? null : ({ state, layout, ...key } as AgentBar));
         return;
       }
       // From terminal frames only; display only.
@@ -469,6 +485,23 @@ export class FrameHost implements FrameHostLike {
     if (this.kind === 'app' && this.inited) this.post({ v: 1, t: 'go', ...page });
   }
 
+  // Shows this session's conversation, by the key its machine gave.
+  openSession(key: string): void {
+    if (!this.own) return;
+    this.opening = key;
+    if (this.inited) this.tellOpening();
+  }
+
+  private tellOpening(): void {
+    if (this.opening === null) return;
+    this.post({ v: 1, t: 'agent_session', session: this.opening });
+    this.opening = null;
+  }
+
+  private tellPanes(): void {
+    if (this.own) this.post({ v: 1, t: 'agent_panes', panes: panesMode() });
+  }
+
   // The message moves no keys; whoever asks gives them after it (workspace/agent-bar.ts showLayout).
   agentLayout(layout: AgentLayout): void {
     if (this.inited) this.post({ v: 1, t: 'agent_layout', layout });
@@ -507,6 +540,12 @@ export class FrameHost implements FrameHostLike {
     if (this.el.parentElement === parent) return;
     window.addEventListener('message', this.listener);
     if (this.kind === 'terminal') terminals.add(this);
+    this.offPanes();
+    this.offPanes = onPanesMode(() => {
+      if (!this.inited) return;
+      this.tellPanes();
+      if (this.asked.has('sessions')) this.post(MACHINE_ASK.sessions(true));
+    });
     parent.appendChild(this.el);
   }
 
@@ -523,6 +562,8 @@ export class FrameHost implements FrameHostLike {
     if (this.kind === 'terminal' && this.barShown) this.post({ v: 1, t: 'agent_bar', on: true });
     if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });
     if (pushNow !== null) this.push(pushNow);
+    this.tellPanes();
+    this.tellOpening();
     for (const kind of this.asked.keys()) this.post(MACHINE_ASK[kind](true));
     this.tellStart();
     if (waiting?.host !== this) return;
@@ -680,6 +721,7 @@ export class FrameHost implements FrameHostLike {
     // Nothing of a closed tab goes on calling the user: its mark, and what it had waiting.
     resetSignals(this);
     terminals.delete(this);
+    this.offPanes();
     // about:blank first so the frame's PC and app script stop at once.
     this.el.src = 'about:blank';
     this.el.remove();

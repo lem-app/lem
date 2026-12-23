@@ -13,6 +13,7 @@ import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { leavePage } from '@/lib/sharing';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
+import { panesMode, resetPanesMode } from '@/runtime/panes-mode';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { fakeApi } from '@/test-notify';
 import { SettingsPage } from './SettingsPage';
@@ -222,6 +223,23 @@ describe('Settings & security', () => {
     renderWith({ agentView: true });
     const section = screen.getByRole('region', { name: 'Notifications' });
     expect(within(section).getByRole('switch', { name: 'Browser notifications' })).toBeTruthy();
+  });
+
+  it('herdr sessions: every pane until the focused one is chosen, kept in this browser alone', () => {
+    localStorage.clear();
+    resetPanesMode();
+    const asked = vi.spyOn(globalThis, 'fetch');
+    renderWith({ agentView: true });
+    const choice = screen.getByRole<HTMLSelectElement>('combobox', { name: 'herdr sessions' });
+    expect([...choice.options].map((o) => o.text)).toEqual(['Every pane', 'Focused pane']);
+    expect(choice.value).toBe('every');
+    asked.mockClear();
+    fireEvent.change(choice, { target: { value: 'focused' } });
+    expect([choice.value, panesMode()]).toEqual(['focused', 'focused']);
+    expect(asked).not.toHaveBeenCalled();
+    asked.mockRestore();
+    localStorage.clear();
+    resetPanesMode();
   });
 
   it('signs out everywhere only after it is confirmed, and says why it failed', async () => {

@@ -31,7 +31,7 @@ export function aTerminal(name: string, over: Partial<TerminalItem> = {}): Termi
   };
 }
 
-// name is the terminal's: a terminal has one session at a time.
+// name is the terminal's, which has one session at a time unless session names it.
 export function aSession(
   machine: MachineSummary,
   name: string,
@@ -44,9 +44,10 @@ export function aSession(
     state: 'working',
     since: Date.now() - 60_000,
     ...over,
-    key: `${machine.machine_id}/${terminal.ref.id}`,
+    key: `${machine.machine_id}/${over.session ?? terminal.ref.id}`,
     machine,
     terminal,
+    terminals: over.terminals ?? [terminal],
   };
 }
 

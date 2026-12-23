@@ -38,6 +38,7 @@ import { Button } from '@/components/ui/button';
 import { fieldText } from '@/components/ui/card';
 import { MenuButton, menusSettled, type MenuItem, type Submenu } from '@/components/ui/menu';
 import { navigate } from '@/lib/router';
+import { sessionTitle } from '@/lib/session-text';
 import { useSharing } from '@/lib/share-store';
 import { isAppShare, ownersMachine, plain, resourceName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
@@ -482,6 +483,14 @@ function TabLines({ tab, shown, inert }: { tab: Tab; shown: boolean; inert: bool
   );
 }
 
+// What the list calls the session whose conversation is on screen.
+function useSessionTitle(tab: Tab, agent: AgentBar | null): string | undefined {
+  const list = useSessions();
+  if (agent?.session === undefined || agent.layout === 'terminal') return undefined;
+  const s = list?.sessions.find((x) => x.machine.machine_id === tab.machineId && x.session === agent.session);
+  return s && sessionTitle(s);
+}
+
 // The pane's name and what there is to say of it: its machine, and a state or a connection the user
 // need be told of. Neither is a control, and neither is drawn while all is well.
 function TabWords({
@@ -493,12 +502,14 @@ function TabWords({
   const conn = useConn(tab);
   const sig = useShownSignals(tab, conn);
   const ok = fine(conn);
+  const session = useSessionTitle(tab, ok ? agent : null);
+  const title = session ?? sig.title;
   // Without it a program's title would stand where a machine's name does, so neither is drawn.
   const machine = phone || width >= (agent !== null ? 480 : 320);
   const Name = phone ? PhoneName : DeskName;
   return (
     <>
-      <Name {...name} title={sig.title} />
+      <Name {...name} title={title} />
       {machine && (
         <span
           aria-hidden="true"
@@ -517,7 +528,7 @@ function TabWords({
       {!ok && <ConnChip tab={tab} small={phone || compact || width < 420} phone={phone} />}
       {/* Beside the agent's own state the program's would say it twice. */}
       <TabMarks signals={agent !== null ? { ...sig, state: null } : sig} calm />
-      {machine && <TabTitle title={sig.title} className={cn(compact && 'text-[11px]')} />}
+      {machine && <TabTitle title={title} className={cn(compact && 'text-[11px]')} />}
     </>
   );
 }

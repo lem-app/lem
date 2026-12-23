@@ -11,6 +11,8 @@ import type { AgentBar } from '@/api/types';
 import { menusSettled } from '@/components/ui/menu';
 import { fakeClock } from '@/test-notify';
 import { signalsOf } from '@/runtime/terminal-signals';
+import type { SessionsSource } from '@/runtime/sessions';
+import { aMachine, aSession, FakeSessions, listed } from '@/runtime/test-sessions';
 import type { Tab } from '@/runtime/workspace';
 import { TestPaneHeader, renderSignedIn } from '@/test-utils';
 import { needsUser } from './phone-row';
@@ -73,8 +75,13 @@ function term(id: string, over: Record<string, unknown> = {}) {
   };
 }
 
-const show = (tab: Tab, more: Omit<ComponentProps<typeof TestPaneHeader>, 'tab'> = {}) =>
+const show = (
+  tab: Tab,
+  more: Omit<ComponentProps<typeof TestPaneHeader>, 'tab'> = {},
+  sessions?: SessionsSource,
+) =>
   renderSignedIn(<TestPaneHeader tab={tab} {...more} />, {
+    ...(sessions === undefined ? {} : { sessions }),
     api: { machines: async () => ({ machines: [] }), resources: async () => ({ resources: [] }) as never },
   });
 
@@ -321,6 +328,29 @@ describe('The header row', () => {
     act(() => g.signals.take({ v: 1, t: 'title', s: LIE }));
     show(g.tab, { narrow: true, width: 390 });
     expect(screen.getByTestId('pane-head').textContent).not.toContain(LIE);
+  });
+
+  it('the title is that of the session whose conversation is on screen, and the terminal’s own with it alone', () => {
+    const [here, there] = [aMachine('1'), aMachine('2')];
+    const session = 'a'.repeat(16);
+    const of = (m: typeof here, title: string) =>
+      [m, listed(aSession(m, 'api', { title, session }))] as const;
+    const list = new FakeSessions([[...of(there, 'Another machine’s')], [...of(here, 'Fix the login')]]);
+    const t = term('api', { machineId: here.machine_id });
+    act(() => t.signals.take({ v: 1, t: 'title', s: 'herdr' }));
+    show(t.tab, { width: 900 }, list);
+    const title = () => screen.getByTestId('term-title').textContent;
+    expect(title()).toBe('herdr');
+    for (const [layout, is] of [
+      ['agent', 'Fix the login'],
+      ['both', 'Fix the login'],
+      ['terminal', 'herdr'],
+    ] as const) {
+      t.say({ state: 'idle', layout, session });
+      expect(title(), layout).toBe(is);
+    }
+    t.say({ state: 'idle', layout: 'agent', session: 'b'.repeat(16) });
+    expect(title()).toBe('herdr');
   });
 
   it('where there is no room for the machine there is no title: it would read as the machine’s', () => {

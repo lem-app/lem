@@ -15,14 +15,17 @@ import (
 )
 
 type sessionsStream struct {
-	s  *session
-	id uint32
+	s     *session
+	id    uint32
+	every bool
 }
 
 var (
-	sessionsMu   sync.Mutex
-	sessionsSay  = map[string][]byte{} // by machine; none: it refuses, as an engine without the stream
-	sessionsLive = map[sessionsStream]bool{}
+	sessionsMu  sync.Mutex
+	sessionsSay = map[string][]byte{} // by machine; none: it refuses, as an engine without the stream
+	// What it says where every pane is asked for; none: it refuses that, as an engine that does not know it.
+	sessionsEvery = map[string][]byte{}
+	sessionsLive  = map[sessionsStream]bool{}
 )
 
 func (s *session) openSessions(id uint32, st *stream) {
@@ -30,11 +33,20 @@ func (s *session) openSessions(id uint32, st *stream) {
 	defer sessionsMu.Unlock()
 	say, ok := sessionsSay[s.c.m.id]
 	v, _ := st.syn["v"].(float64)
+	every := false
+	if panes, asked := st.syn["panes"]; asked {
+		if say = sessionsEvery[s.c.m.id]; panes != "every" || say == nil {
+			s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "invalid_argument", "message": "invalid argument"})
+			return
+		}
+		delete(st.syn, "panes")
+		every = true
+	}
 	if !ok || v != 1 || len(st.syn) != 3 {
 		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "not_found", "message": "not found"})
 		return
 	}
-	sessionsLive[sessionsStream{s, id}] = true
+	sessionsLive[sessionsStream{s, id, every}] = true
 	s.send(id, flagSYN, []byte(`{"v":1}`))
 	s.sessionsSend(id, say)
 }
@@ -48,7 +60,7 @@ func (s *session) sessionsSend(id uint32, b []byte) {
 }
 
 // POST /sessions?machine=…&do=say|refuse|end: say sends the body to every open stream and to each
-// that opens from now on; refuse and end end them that way, and a later one is refused.
+// that opens from now on, panes=every to those that ask for every pane; refuse and end end them that way, and a later one is refused.
 func sessionsAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		sessionsOpen(w)
@@ -62,10 +74,14 @@ func sessionsAPI(w http.ResponseWriter, r *http.Request) {
 	m, do := r.URL.Query().Get("machine"), r.URL.Query().Get("do")
 	sessionsMu.Lock()
 	defer sessionsMu.Unlock()
-	if do == "say" {
+	every := r.URL.Query().Get("panes") == "every"
+	if do == "say" && every {
+		sessionsEvery[m] = body
+	} else if do == "say" {
 		sessionsSay[m] = body
 	} else if do == "refuse" {
 		delete(sessionsSay, m)
+		delete(sessionsEvery, m)
 	}
 	for t := range sessionsLive {
 		if t.s.c.m.id != m {
@@ -73,7 +89,9 @@ func sessionsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		switch do {
 		case "say":
-			t.s.sessionsSend(t.id, body)
+			if t.every == every {
+				t.s.sessionsSend(t.id, body)
+			}
 			continue
 		case "refuse":
 			t.s.sendControl(map[string]any{"type": "stream_reset", "stream_id": t.id, "code": "not_found", "message": "switched off"})
@@ -87,7 +105,7 @@ func sessionsAPI(w http.ResponseWriter, r *http.Request) {
 
 func sessionsReset() {
 	sessionsMu.Lock()
-	sessionsSay, sessionsLive = map[string][]byte{}, map[sessionsStream]bool{}
+	sessionsSay, sessionsEvery, sessionsLive = map[string][]byte{}, map[string][]byte{}, map[sessionsStream]bool{}
 	sessionsMu.Unlock()
 }
 

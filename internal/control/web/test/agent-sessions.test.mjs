@@ -206,3 +206,51 @@ test('another stream\'s frames and resets are not taken', () => {
     assert.deepEqual(posted, []);
     assert.equal(s.owns(1), true);
 });
+
+const every = () => {
+    const x = setup();
+    x.s.want(true, 'every');
+    x.s.connect(x.swsp);
+    return x;
+};
+const K = (n) => String(n).padStart(16, '0');
+const pane = (n, over = {}) => row({ session: K(n), terminals: [T(1), T(2)], ...over });
+
+test('every pane: asked for by its word, and the sessions of one terminal are all told', () => {
+    const { swsp, say, posted } = every();
+    assert.deepEqual(swsp.opened[0].syn, { type: 'sessions', resource: T(0), v: 1, panes: 'every' });
+    say(line([pane(1), pane(2)]));
+    assert.deepEqual(posted, [{ v: 1, t: 'sessions', s: 'list', sessions: [pane(1), pane(2)], more: false }]);
+});
+
+test('every pane: a row whose key or terminals are not as they should be is left out alone', () => {
+    const odd = [pane(1, { session: 'w1:p2' }), pane(1, { session: 7 }), row({ session: K(1) }), row({ terminals: [T(1)] }), pane(1, { terminals: [] }),
+        pane(1, { terminals: [T(2), T(1)] }), pane(1, { terminals: [T(1), 'app_x'] }), pane(1, { terminals: Array(9).fill(T(1)) })];
+    assert.deepEqual(sessionList(line([...odd, pane(2), row()]), true).sessions, [pane(2), row()]);
+    // Never asked for, no key goes on.
+    assert.deepEqual(sessionList(line([pane(1)])).sessions, [row()]);
+});
+
+test('every pane: an engine that does not know it is asked once more without, and each new one anew', () => {
+    const { s, swsp, posted, say } = every();
+    const plain = { type: 'sessions', resource: T(0), v: 1 };
+    s.onReset(1, 'invalid_argument');
+    assert.deepEqual(swsp.opened[1].syn, plain);
+    say(line([row()]));
+    assert.equal(posted[0].sessions.length, 1);
+    s.onReset(2, 'invalid_argument');
+    assert.deepEqual([swsp.opened.length, posted.at(-1)], [2, { v: 1, t: 'sessions', s: 'cannot' }]);
+    const next = new FakeChannel();
+    s.connect(next);
+    assert.equal(next.opened[0].syn.panes, 'every');
+    s.onReset(1, 'not_found');
+    assert.equal(next.opened.length, 1, 'an engine that refuses the list was asked again');
+});
+
+test('the choice changed while the list is told: the stream is opened anew', () => {
+    const { s, swsp } = every();
+    s.want(true, 'every');
+    assert.equal(swsp.opened.length, 1);
+    s.want(true, 'focused');
+    assert.deepEqual([swsp.resets, 'panes' in swsp.opened[1].syn], [[{ id: 1, code: 'cancelled' }], false]);
+});

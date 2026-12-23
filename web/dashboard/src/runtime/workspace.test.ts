@@ -357,7 +357,7 @@ describe('the browser’s push subscription', () => {
     for (const h of hosts) h.post({ v: 1, t: 'init' });
     endPush(SUB.endpoint);
     const kinds = (name: string) => (sent.get(name) ?? []).map((m) => (m as { t: string }).t);
-    expect(kinds('own')).toEqual(['ping', 'agent_push', 'init', 'agent_push', 'agent_unpush']);
+    expect(kinds('own')).toEqual(['ping', 'agent_push', 'init', 'agent_push', 'agent_panes', 'agent_unpush']);
     expect(sent.get('own')?.[1]).toEqual({ v: 1, t: 'agent_push', ...SUB });
     expect(kinds('shared')).toEqual(['ping', 'init']);
     expect(kinds('app')).toEqual(['ping', 'init']);
