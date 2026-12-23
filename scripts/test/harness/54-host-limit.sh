@@ -482,8 +482,8 @@ check "host limit: no script takes docker's function for its program [$(hl_named
 printf '. "$R/scripts/lib/build.sh"\nd="$(command -v docker)"\n' >"$HL/by/d.sh"
 check "host limit guard: one that does is found" test "$(hl_named "$HL/by" | sed 's#.*/##')" = d.sh
 
-check "host limit: go-test.sh, which reads what docker says of its network, takes its place where a wait is seen" \
-  test "$(grep -A2 -x lem_host_enter scripts/go-test.sh | paste -sd' ')" = "lem_host_enter create_network lem_host_leave"
+check "host limit: lem_make_network, which reads what docker says of its network, takes its place where a wait is seen" \
+  test "$(sed -n '/^lem_make_network() {/,/^}/p' scripts/lib/build.sh | grep -oE 'lem_host_(enter|leave)|docker network create' | paste -sd' ')" = "lem_host_enter docker network create lem_host_leave"
 
 # The runtime suite takes a topology down as its runner ends, so its own next
 # one has room; and each is checked for containment, whichever container it is.
