@@ -95,7 +95,7 @@ else
     refused_why "$f" >/dev/null || filters+=("specs/${f//./\\.}\$")
   done
   all_engines="${RT_ALL_ENGINES:-}"
-  lem_all_engines_ok rt-box "${grep_args[@]}" || exit 2
+  lem_all_engines_ok rt-box "${grep_args[@]}" "${extra[@]}" || exit 2
 fi
 
 say() { printf '==> %s\n' "$*"; }
@@ -168,12 +168,14 @@ trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 say "$total test(s) in $shards box(es), $project (output: $OUT)"
 # The first box's cores before the network, so that a run with nothing up
 # holds nothing while it waits.
-lem_cores_take box
+lem_cores_browser box "--project=$project"
+PART="$REPLY"
+lem_cores_take "$PART"
 docker network create --internal "${LABELS[@]}" "$NAME" >/dev/null
 [ "$(docker network inspect --format '{{.Internal}}' "$NAME")" = true ] || { echo "rt-box: $NAME is not internal" >&2; exit 1; }
 logs=() waits=()
 for i in $(seq 1 "$shards"); do
-  [ "$i" = 1 ] || lem_cores_take box
+  [ "$i" = 1 ] || lem_cores_take "$PART"
   b="$NAME-$i"
   boxes+=("$b")
   shard=()

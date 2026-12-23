@@ -17,14 +17,14 @@
 
 # A part's container is held to what it is charged (LEM_CORES_CAP, as --cpus),
 # so that none takes more. The charges are what nine of ten samples of 5 s
-# stayed under, on 128 cores with several checkouts at work.
+# stayed under, on 128 cores with several checkouts at work. WebKit's is what
+# its frames need: 2.7 are in use on average, and on two it draws half as fast.
 lem_cores_cost() { # PART: the cost, and the least it can do with, in REPLY
   case "$1" in
     go-test) REPLY="16 4" ;;     # a selection asks for 4: 3.4
     dashboard) REPLY="16 8" ;;   # no faster past 16
-    box) REPLY="2 2" ;;          # Chromium 2.1, WebKit 2.0 (LP_NUM_THREADS)
-    topology) REPLY="2 2" ;;     # those, and Firefox 2.0
-    lane) REPLY="2 2" ;;
+    box | topology | lane) REPLY="2 2" ;; # Chromium 2.1, Firefox 2.0
+    box-webkit | topology-webkit | lane-webkit) REPLY="4 4" ;;
     harness-test) REPLY="2 2" ;; # 1.3
     preview) REPLY="2 2" ;;      # 2.0
     bundle) REPLY="1 1" ;;       # 0.4, of many containers: held to nothing
@@ -32,20 +32,33 @@ lem_cores_cost() { # PART: the cost, and the least it can do with, in REPLY
   esac
 }
 
+# lem_cores_browser PART ARG...: in REPLY the part whose cost a run of
+# Playwright with these arguments has. With no project named WebKit is in it.
+lem_cores_browser() {
+  REPLY="$1-webkit"
+  shift
+  case " $* " in
+    *webkit*) ;;
+    *" --project"[=\ ]*) REPLY="${REPLY%-webkit}" ;;
+  esac
+}
+
 # lem_all_engines_ok WHAT ARG...: not every spec on every engine where other
 # suites share the machine: on 2026-12-23 such runs used 57 of its 128 cores.
+# A spec is named by how its file's name starts, or by a grep.
 lem_all_engines_ok() {
   local what="$1" a
   shift
   [ "${RT_ALL_ENGINES:-}" = 1 ] && [ "${RT_ALL_HERE:-}" != 1 ] && lem_machine_dir >/dev/null 2>&1 || return 0
   for a in "$@"; do
     case "$a" in
-      -g | -g?* | --grep | --grep=*) return 0 ;;
-      -* | chromium | firefox | webkit) ;;
-      *[!0-9]*) return 0 ;;
+      -gv) ;;
+      -g* | --grep | --grep=*) return 0 ;;
+      -* | */ | "") ;;
+      *) a="${a##*/}"; ! compgen -G "web/tests-runtime/tests/specs/${a%%:[0-9]*}*" >/dev/null || return 0 ;;
     esac
   done
-  echo "$what: every spec on every engine takes this machine from the other suites on it. Add the label full-ci to the pull request and re-run its Gate: GitHub's runners do it. Name a spec to run that one here, or set RT_ALL_HERE=1 to run them all here" >&2
+  echo "$what: every spec on every engine takes this machine from the other suites on it. The merge queue's run does it, on the merged result, and needs no label. Name a spec or a --grep to run that here, or set RT_ALL_HERE=1 to run them all here" >&2
   return 1
 }
 

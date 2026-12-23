@@ -485,7 +485,8 @@ trap cleanup EXIT
 trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
 start_reaper
 
-lem_cores_take lane
+lem_cores_browser lane "--project=$PROJECTS"
+lem_cores_take "$REPLY"
 say "starting the topology"
 check_images up
 "${COMPOSE[@]}" up --detach --quiet-pull

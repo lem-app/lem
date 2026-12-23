@@ -46,20 +46,36 @@ for f in rt-box preview harness-test; do
   check "cores cap guard: $f.sh without it fails" not cc_wired "$CC/tree" /work/carriers
 done
 
-# WebKit's software GL starts a thread a core.
+# WebKit draws in software: at two threads or cores the long conversation's
+# tests run out of time. It has as many threads as cores, and other engines two.
+cc_part() { cc_run "lem_cores_browser box $1; echo \"\$REPLY\"" && [ "$(tail -1 "$CC/said")" = "$2" ]; }
+check "cores cap: a run with WebKit in it is charged as one" \
+  eval 'cc_part "--project=webkit" box-webkit && cc_part "--project firefox --project webkit" box-webkit && cc_part "" box-webkit && cc_part "specs/keybar.spec.ts" box-webkit'
+check "cores cap: ... and one without it is not" eval 'cc_part "--project=chromium" box && cc_part "-g flick --project firefox" box'
+for p in box topology lane; do
+  check "cores cap: WebKit's $p is held to four cores, another engine's to two" eval 'cc_cap "lem_cores_take $p-webkit" "4 4 4" && cc_cap "lem_cores_take $p" "2 2 2"'
+done
 for f in web/tests-runtime/images/Dockerfile e2e/images/Dockerfile; do
-  check "cores cap: the browsers' image of $f draws with two threads" \
-    eval 'sed -n "/^FROM playwright-deps AS playwright\$/,/^FROM /p" "/work/deps/$f" | grep -qx "ENV LP_NUM_THREADS=2"'
+  check "cores cap: the browsers' image of $f draws with four threads" \
+    eval 'sed -n "/^FROM playwright-deps AS playwright\$/,/^FROM /p" "/work/deps/$f" | grep -qx "ENV LP_NUM_THREADS=4"'
 done
 
-# Every spec on every engine is CI's to run.
+# Every spec on every engine is the merge queue's to run.
 cc_all() { : >"$CC/log"; "${CC_ENV[@]}" CC_QUOTA=true RT_ALL_ENGINES=1 "$@" >"$CC/said" 2>&1; }
-cc_refused() { ! cc_all "$@" && [ ! -s "$CC/log" ] && grep -q "every spec on every engine .* full-ci .*RT_ALL_HERE=1" "$CC/said"; }
+cc_refused() { ! cc_all "$@" && [ ! -s "$CC/log" ] && grep -q "every spec on every engine .* merge queue's run .*RT_ALL_HERE=1" "$CC/said"; }
 check "all engines: runtime-e2e.sh refuses every spec here, saying where instead" cc_refused bash scripts/runtime-e2e.sh
 check "all engines: ... of one engine too" cc_refused env RT_PROJECT=webkit bash scripts/runtime-e2e.sh --project webkit --repeat-each 3
 check "all engines: ... and so does rt-box.sh" cc_refused bash scripts/rt-box.sh --project webkit
-cc_ok() { cc_run "RT_ALL_ENGINES=1; $1 lem_all_engines_ok x $2"; }
-check "all engines: named specs are let through (burn-in.sh names some)" eval 'cc_ok "" "--project=webkit specs/a.spec.ts" && cc_ok "" keybar && cc_ok "" "-g flick"'
+mkdir -p "$CC/tree/web/tests-runtime/tests/specs"
+for s in keybar agent-view own-tab-shell-at; do : >"$CC/tree/web/tests-runtime/tests/specs/$s.spec.ts"; done
+cc_ok() { cc_run "cd $CC/tree; RT_ALL_ENGINES=1; $1 lem_all_engines_ok x $2"; }
+cc_named() { local a; for a in "--project=webkit specs/keybar.spec.ts" keybar specs/agent-view.spec.ts:89 own-tab-shell; do cc_ok "" "$a" || return 1; done; }
+check "all engines: named specs are let through (burn-in.sh names some)" cc_named
+cc_unnamed() { local a; for a in "--shard 1/4" "--workers 3" "--project webkit" "--reporter line" specs/; do not cc_ok "" "$a" || return 1; done; }
+check "all engines: ... and what an option is given is no spec" cc_unnamed
+check "all engines: ... and a grep, but not one that leaves tests out" eval 'cc_ok "" "-g flick" && cc_ok "" --grep=flick && not cc_ok "" "--grep-invert flick" && not cc_ok "" "-gv flick"'
+cc_box() { cc_all bash scripts/rt-box.sh --project webkit -- --grep flick; ! grep -q "every spec on every engine" "$CC/said" && [ -s "$CC/log" ]; }
+check "all engines: ... and rt-box.sh takes one after --" cc_box
 check "all engines: ... and RT_ALL_HERE=1, and a CI runner" eval 'cc_ok "RT_ALL_HERE=1;" "" && cc_ok "GITHUB_ACTIONS=true;" ""'
 check "all engines: ... and without it, not" not cc_ok "" ""
 rm -rf "${CC:?}"

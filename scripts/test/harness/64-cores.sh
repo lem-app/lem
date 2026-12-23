@@ -279,7 +279,7 @@ co_line() {
   for i in 1 2 3; do co_until eval '! flock -n "$CD/dir/start.'"$i"'" true' || return 1; done
   # The last to ask says so; each is a run's part, and its docker does nothing.
   co_run a 'LEM_CORES_ALL=100 STATE="$CD/state"; mkdir "$STATE"
-    pick_net() { :; }; check_images() { :; }; check_containment() { exit 0; }; rt() { echo up >>"$CD/ups"; }
+    PART=topology; pick_net() { :; }; check_images() { :; }; check_containment() { exit 0; }; rt() { echo up >>"$CD/ups"; }
     '"$CO_TOPOLOGY"'
     for i in 1 2 3 4 5 6 7 8; do topology "$i" & done; wait'
   co_until co_turned a 100 && [ "$(grep -ls "^held|" "$CD/dir"/part.* | wc -l)" = 3 ] || return 1
@@ -364,7 +364,7 @@ co_gate() {
   co_run runtime "$CO_128"' for i in $(seq "$(lem_runners)"); do lem_cores_take topology; done'
   co_run e2e "$CO_128 lem_cores_take lane"
   co_run e2e_cp "$CO_128 for i in \$(seq $CO_QUEUE_LANES); do lem_cores_take lane; done"
-  co_run burn_in "$CO_128 for i in 1 2; do lem_cores_take topology; done"
+  co_run burn_in "$CO_128 for i in 1 2; do lem_cores_take topology-webkit; done"
   for c in dashboard go harness runtime e2e e2e_cp burn_in; do
     co_has "$c" && [ "$(co_tries "$c")" = 0 ] && [ ! -s "$CD/$c.err" ] || { echo "$c waited" >&2; return 1; }
   done
@@ -375,8 +375,12 @@ check "cores: every check of a whole gate starts at once, at full size, when it 
 # Each suite takes its part, under the name that has its cost.
 co_takes() {
   local s
-  for s in "go-test.sh go-test" "rt-box.sh box" "runtime-e2e.sh topology" "e2e.sh lane" "harness-test.sh harness-test" "preview.sh preview" "bundle-test.sh bundle"; do
-    grep -qE "^ *(\[ \"\\\$i\" = 1 \] \|\| )?lem_cores_take ${s#* }( |\$)" "scripts/${s% *}" || { echo "$s" >&2; return 1; }
+  for s in "go-test.sh go-test" "harness-test.sh harness-test" "preview.sh preview" "bundle-test.sh bundle"; do
+    grep -qE "^ *lem_cores_take ${s#* }( |\$)" "scripts/${s% *}" || { echo "$s" >&2; return 1; }
+  done
+  # What a browser costs is the engine's.
+  for s in "rt-box.sh box" "runtime-e2e.sh topology" "e2e.sh lane"; do
+    grep -A9 "^lem_cores_browser ${s#* } " "scripts/${s% *}" | grep -q '"$REPLY"' && grep -qE '^ *lem_cores_take "\$(PART|REPLY)"' "scripts/${s% *}" || { echo "$s" >&2; return 1; }
   done
   grep -q '^lem_dashboard_run ' scripts/dev.sh && grep -q '^        lem_dashboard_run ' scripts/gate.sh
 }
