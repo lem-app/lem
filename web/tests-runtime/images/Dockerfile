@@ -69,11 +69,12 @@ ENV LP_NUM_THREADS=4
 COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /rt/runtime/
 COPY web/tests-runtime/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh
 # Before the specs are copied, so a change to a spec alone does not run the
-# retry guard's test again.
+# retry guard's test and the quarantine's again.
 COPY web/tests-runtime/tests/lib ./lib
 COPY web/tests-runtime/tests/meta ./meta
-RUN sh meta/run.sh
+RUN sh meta/run.sh & retry=$! && node --test meta/held.test.mjs && wait "$retry"
 COPY web/tests-runtime/tests ./
+COPY quarantine.json ./
 RUN pnpm exec tsc --noEmit -p . && node --test meta/deal.test.mjs
 ENTRYPOINT ["playwright-entry.sh"]
 CMD ["pnpm", "exec", "playwright", "test"]

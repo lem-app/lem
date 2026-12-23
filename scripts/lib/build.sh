@@ -987,6 +987,19 @@ lem_retried_record_ok() {
   fi
 }
 
+# lem_quarantine_record_ok DIR LOG: a quarantined test fails no run, so the
+# record is all that names it (web/tests-runtime/tests/lib/deal.mjs).
+lem_quarantine_record_ok() {
+  local n m
+  n="$(sed -nE 's/^deal: quarantined here: ([0-9]+), .*/\1/p' "$2")"
+  [ -n "$n" ] || return 0
+  m="$(jq length "$1/quarantine.json" 2>/dev/null)" || m=none
+  [ "$m" = "$n" ] || {
+    echo "lem: $n quarantined test(s) ran here, and $1/quarantine.json records $m: what they did would go unseen. Run it again; if it stays so, the runner's results are not copied out" >&2
+    return 1
+  }
+}
+
 # lem_checkout_gone PATH succeeds only on positive evidence that the checkout
 # is gone. Exit 1: it exists; 2: cannot tell.
 lem_checkout_gone() {

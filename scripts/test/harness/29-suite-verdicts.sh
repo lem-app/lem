@@ -360,6 +360,7 @@ Format (prettier --check)|'!cancelled()'
 Lint (eslint)|${{ !cancelled() && steps.live.outcome != 'failure' }}
 Lint (eslint)|'!cancelled()'
 No queue commit's message skips main's CI (scripts/check-pr-title.sh)|github.event_name == 'merge_group'
+Quarantined tests to the job summary|${{ always() && steps.live.outcome != 'failure' }}
 Record the tree under test|github.event_name == 'pull_request' || github.event_name == 'merge_group'
 Retried tests to the job summary|${{ always() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}
 Retried tests to the job summary|${{ always() && steps.live.outcome != 'failure' }}
@@ -381,6 +382,7 @@ Upload logs|${{ always() && steps.live.outcome != 'failure' }}
 Upload logs|${{ failure() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}
 Upload logs|${{ failure() && steps.live.outcome != 'failure' }}
 Upload the pictures of Lock's screens|${{ !cancelled() && startsWith(matrix.lanes, 'lock:') && steps.live.outcome != 'failure' }}
+Upload the quarantined tests' record|${{ always() && steps.live.outcome != 'failure' }}
 Upload the retried tests' first attempts|${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload the retried tests' first attempts|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload the retried tests' record|${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
