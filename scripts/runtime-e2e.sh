@@ -7,7 +7,9 @@
 #
 #   scripts/runtime-e2e.sh                   # every spec on Chromium, the subsets in
 #                                            # tests/playwright.config.ts on Firefox and WebKit
-#   RT_ALL_ENGINES=1 scripts/runtime-e2e.sh  # every spec on every engine
+#   RT_ALL_ENGINES=1 scripts/runtime-e2e.sh specs/keybar.spec.ts
+#                                            # those specs on every engine; every spec is the
+#                                            # merge queue's to run, or here with RT_ALL_HERE=1
 #   scripts/runtime-e2e.sh --project=chromium hostile-app
 #   RT_PROJECT=<engine> RT_SHARD=<i>/<n> RT_SPLIT=<k> scripts/runtime-e2e.sh
 #   RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens
@@ -37,6 +39,7 @@ lem_args passed "$@"
 # shellcheck source=lib/cores.sh
 . "$REPO_ROOT/scripts/lib/cores.sh"
 
+lem_all_engines_ok runtime-e2e "$@" || exit 2
 export RT_TAG="${RT_TAG:-local-$LEM_CHECKOUT_ID}"
 PROJECT="${RT_COMPOSE_PROJECT:-lem-rt-$LEM_CHECKOUT_ID-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}"
 # scripts/e2e-clean.sh knows Lem's projects by this shape.
@@ -58,6 +61,8 @@ if [ -n "${RT_SHARD:-}" ]; then
 fi
 pw=()
 [ -n "${RT_PROJECT:-}" ] && pw+=("--project=$RT_PROJECT")
+lem_cores_browser topology "${pw[@]}" "$@"
+PART="$REPLY"
 TOPOS=$(seq 1 "$RT_SPLIT")
 
 say() { printf '==> %s\n' "$*"; }
@@ -184,7 +189,7 @@ topology() { # TOPOLOGY PLAYWRIGHT-ARGS...
     exec 9>"$STATE/start.$((i % LEM_HOST_STARTS))"
     flock 9
   fi
-  lem_cores_take topology || return 1
+  lem_cores_take "$PART" || return 1
   # One that did not start fails the run: no more are started.
   [ ! -e "$STATE/failed" ] || return 1
   lem_host_enter || return 1
