@@ -17,7 +17,7 @@ mkdir "$CO/bin"
 # sleep that is short and counted: a run that waits is known by its tries.
 cat >"$CO/bin/docker" <<'EOS'
 #!/bin/bash
-echo "$*" >>"$CD/log"
+[ "$1" = info ] || echo "$*" >>"$CD/log"
 EOS
 printf '#!/bin/sh\n' >"$CO/bin/ip"
 cat >"$CO/bin/sleep" <<'EOS'
@@ -279,7 +279,7 @@ co_line() {
   for i in 1 2 3; do co_until eval '! flock -n "$CD/dir/start.'"$i"'" true' || return 1; done
   # The last to ask says so; each is a run's part, and its docker does nothing.
   co_run a 'LEM_CORES_ALL=100 STATE="$CD/state"; mkdir "$STATE"
-    pick_net() { :; }; check_images() { :; }; check_containment() { exit 0; }; rt() { echo up >>"$CD/ups"; }
+    PART=topology; pick_net() { :; }; check_images() { :; }; check_containment() { exit 0; }; rt() { echo up >>"$CD/ups"; }
     '"$CO_TOPOLOGY"'
     for i in 1 2 3 4 5 6 7 8; do topology "$i" & done; wait'
   co_until co_turned a 100 && [ "$(grep -ls "^held|" "$CD/dir"/part.* | wc -l)" = 3 ] || return 1
@@ -364,7 +364,7 @@ co_gate() {
   co_run runtime "$CO_128"' for i in $(seq "$(lem_runners)"); do lem_cores_take topology; done'
   co_run e2e "$CO_128 lem_cores_take lane"
   co_run e2e_cp "$CO_128 for i in \$(seq $CO_QUEUE_LANES); do lem_cores_take lane; done"
-  co_run burn_in "$CO_128 for i in 1 2; do lem_cores_take topology; done"
+  co_run burn_in "$CO_128 for i in 1 2; do lem_cores_take topology-webkit; done"
   for c in dashboard go harness runtime e2e e2e_cp burn_in; do
     co_has "$c" && [ "$(co_tries "$c")" = 0 ] && [ ! -s "$CD/$c.err" ] || { echo "$c waited" >&2; return 1; }
   done
@@ -375,8 +375,12 @@ check "cores: every check of a whole gate starts at once, at full size, when it 
 # Each suite takes its part, under the name that has its cost.
 co_takes() {
   local s
-  for s in "go-test.sh go-test" "rt-box.sh box" "runtime-e2e.sh topology" "e2e.sh lane" "harness-test.sh harness-test" "preview.sh preview" "bundle-test.sh bundle"; do
-    grep -qE "^ *(\[ \"\\\$i\" = 1 \] \|\| )?lem_cores_take ${s#* }( |\$)" "scripts/${s% *}" || { echo "$s" >&2; return 1; }
+  for s in "go-test.sh go-test" "harness-test.sh harness-test" "preview.sh preview" "bundle-test.sh bundle"; do
+    grep -qE "^ *lem_cores_take ${s#* }( |\$)" "scripts/${s% *}" || { echo "$s" >&2; return 1; }
+  done
+  # What a browser costs is the engine's.
+  for s in "rt-box.sh box" "runtime-e2e.sh topology" "e2e.sh lane"; do
+    grep -A9 "^lem_cores_browser ${s#* } " "scripts/${s% *}" | grep -q '"$REPLY"' && grep -qE '^ *lem_cores_take "\$(PART|REPLY)"' "scripts/${s% *}" || { echo "$s" >&2; return 1; }
   done
   grep -q '^lem_dashboard_run ' scripts/dev.sh && grep -q '^        lem_dashboard_run ' scripts/gate.sh
 }
@@ -420,7 +424,7 @@ check "cores guard: every topology asking at once fails" not co_unlined
 co_plant "each of a hundred counting as if it were alone" cores.sh 's/ \* \${#waiting\[@\]} + 1/ + 1/' co_turns
 co_plant "nobody waiting taken for a failure" cores.sh 's/^  mapfile -t waiting < <(\(.*\))$/  waiting="$(\1 | wc -l)"/' co_strict
 co_plant "those that hold given a turn too" cores.sh "s/ -ls '^waiting|' / -ls '' /" co_only
-co_plant "a count that fails unnoticed" cores.sh 's/LEM_CORES_GOT="\$least"; return 0/return 0/' co_uncounted
+co_plant "a count that fails unnoticed" cores.sh 's/LEM_CORES_GOT="\$least"; lem_cores_cap; return 0/return 0/' co_uncounted
 co_plant "going on without the lock" cores.sh 's/^  flock --timeout 10 8 ||.*/  flock --timeout 10 8 || true/' co_unlocked
 co_plant "waiting for good" cores.sh 's/^    if \[ "\$waited" -ge "\$LEM_HOST_WAIT" \].*//' co_never
 co_plant "a CI runner counting too" build.sh 's/ && \[ "\${GITHUB_ACTIONS:-}" != true \] || return 1/ || return 1/' co_ci

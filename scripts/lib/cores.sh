@@ -15,22 +15,56 @@
 # before its place on the network, and gives them back while the network has no
 # room (lem_host_enter).
 
-# A part that can be held to a number is charged that number: go-test.sh by
-# --cpus, the dashboard's check by its test workers (no faster past 16). The
-# others by what nine of ten samples of 5 s stayed under, on 128 cores with
-# several checkouts at work.
+# A part's container is held to what it is charged (LEM_CORES_CAP, as --cpus),
+# so that none takes more. The charges are what nine of ten samples of 5 s
+# stayed under, on 128 cores with several checkouts at work. WebKit's is what
+# its frames need: 2.7 are in use on average, and on two it draws half as fast.
 lem_cores_cost() { # PART: the cost, and the least it can do with, in REPLY
   case "$1" in
-    go-test) REPLY="16 4" ;;
-    dashboard) REPLY="16 8" ;;
-    box) REPLY="3 3" ;;          # 2.9, the most 6.3
-    topology) REPLY="2 2" ;;     # 1.9, the most 5.8
-    lane) REPLY="2 2" ;;         # 2.0, the most 4.8
-    harness-test) REPLY="2 2" ;; # 1.4, the most 6.0
-    preview) REPLY="2 2" ;;      # 1.5, the most 2.0
-    bundle) REPLY="1 1" ;;       # 0.4, the most 0.5
+    go-test) REPLY="16 4" ;;     # a selection asks for 4: 3.4
+    dashboard) REPLY="16 8" ;;   # no faster past 16
+    box | topology | lane) REPLY="2 2" ;; # Chromium 2.1, Firefox 2.0
+    box-webkit | topology-webkit | lane-webkit) REPLY="4 4" ;;
+    harness-test) REPLY="2 2" ;; # 1.3
+    preview) REPLY="2 2" ;;      # 2.0
+    bundle) REPLY="1 1" ;;       # 0.4, of many containers: held to nothing
     *) echo "lem: no cost for a part called $1" >&2; return 1 ;;
   esac
+}
+
+# lem_cores_browser PART ARG...: in REPLY the part whose cost a run of
+# Playwright with these arguments has. With no project named WebKit is in it.
+lem_cores_browser() {
+  REPLY="$1-webkit"
+  shift
+  case " $* " in
+    *webkit*) ;;
+    *" --project"[=\ ]*) REPLY="${REPLY%-webkit}" ;;
+  esac
+}
+
+# lem_all_engines_ok WHAT ARG...: not every spec on every engine where other
+# suites share the machine: on 2026-12-23 such runs used 57 of its 128 cores.
+# A spec is named by how its file's name starts, or by a grep.
+lem_all_engines_ok() {
+  local what="$1" a value=""
+  shift
+  [ "${RT_ALL_ENGINES:-}" = 1 ] && [ "${RT_ALL_HERE:-}" != 1 ] && lem_machine_dir >/dev/null 2>&1 || return 0
+  for a in "$@"; do
+    [ -z "$value" ] || { value=""; continue; }
+    case "$a" in
+      # Those of Playwright's options that take a value.
+      -gv | -G | --grep-invert | -c | --config | -j | --workers | -u | --update-snapshots | --add-reporter | --browser | --debug | \
+        --global-timeout | --last-failed-file | --max-failures | --only-changed | --output | --project | --repeat-each | --reporter | \
+        --retries | --run-agents | --shard | --shuffle | --test-list | --test-list-invert | --timeout | --trace | --tsconfig | \
+        --ui-host | --ui-port | --update-source-method) value=1 ;;
+      -g* | --grep | --grep=*) return 0 ;;
+      -* | */ | "") ;;
+      *) a="${a##*/}"; ! compgen -G "web/tests-runtime/tests/specs/${a%%:[0-9]*}*" >/dev/null || return 0 ;;
+    esac
+  done
+  echo "$what: every spec on every engine takes this machine from the other suites on it. The merge queue's run does it, on the merged result, and needs no label. Name a spec or a --grep to run that here, or set RT_ALL_HERE=1 to run them all here" >&2
+  return 1
 }
 
 # How much is handed out. Parts seldom use their charge at the same moment, so
@@ -43,6 +77,7 @@ LEM_CORES_KEPT=$((LEM_CORES / 8))
 LEM_CORES_LOOK=2
 LEM_CORES_SHARE=
 LEM_CORES_GOT=
+LEM_CORES_CAP=0
 LEM_CORES_N=0
 LEM_CORES_ASKED=()
 LEM_CORES_ASKED_AT=
@@ -61,6 +96,13 @@ lem_cores_on() {
   return "$rc"
 }
 
+# lem_cores_cap: what --cpus is to be, in LEM_CORES_CAP: 0, which is no limit,
+# where nothing is counted or the daemon refuses one.
+lem_cores_cap() {
+  export LEM_CORES_CAP=0
+  [ "$(docker info --format '{{.CPUCfsQuota}}' 2>/dev/null)" = false ] || LEM_CORES_CAP="$LEM_CORES_GOT"
+}
+
 lem_cores_take() {
   local what="$1" want least d f state n rc=0 asked=$SECONDS say=5 look waited why=""
   local ticket="${LEM_CORES_TICKET:-${EPOCHREALTIME//[!0-9]/}}"
@@ -68,11 +110,11 @@ lem_cores_take() {
   read -r want least <<<"$REPLY"
   want="${2:-$want}" least="${3:-$least}"
   [ "$least" -le "$want" ] || least="$want"
-  LEM_CORES_ASKED=("$what" "$want" "$least") LEM_CORES_ASKED_AT="$ticket" LEM_CORES_SHARE="" LEM_CORES_GOT="$want"
+  LEM_CORES_ASKED=("$what" "$want" "$least") LEM_CORES_ASKED_AT="$ticket" LEM_CORES_SHARE="" LEM_CORES_GOT="$want" LEM_CORES_CAP=0
   lem_cores_on || rc=$?
   case "$rc" in
     1) return 0 ;;
-    2) LEM_CORES_GOT="$least"; return 0 ;;
+    2) LEM_CORES_GOT="$least"; lem_cores_cap; return 0 ;;
   esac
   d="$(lem_machine_dir)" && lem_proc_start "$BASHPID" || return 1
   LEM_CORES_N=$((LEM_CORES_N + 1))
@@ -109,11 +151,13 @@ lem_cores_take() {
   if [ -n "$why" ]; then
     lem_cores_give
     LEM_CORES_GOT="$least"
+    lem_cores_cap
     echo "lem: $what: going on uncounted, with $least cores: $why" >&2
     return 0
   fi
   # What it is held to from here on, and so what it asks for again.
   LEM_CORES_GOT="$n" LEM_CORES_ASKED=("$what" "$n" "$n")
+  lem_cores_cap
   [ "$say" = 5 ] || echo "==> $what: has $n cores after $((SECONDS - asked)) s" >&2
 }
 
@@ -217,7 +261,7 @@ lem_dashboard_run() {
   local want="$LEM_CORES" rc=0
   [ "$want" -le 16 ] || want=16
   lem_cores_take dashboard "$want" 8 || return 1
-  docker run --rm --network none --env VITEST_MAX_WORKERS="$((LEM_CORES_GOT > 1 ? LEM_CORES_GOT - 1 : 1))" "$@" || rc=$?
+  docker run --rm --network none --cpus "$LEM_CORES_CAP" --env VITEST_MAX_WORKERS="$((LEM_CORES_GOT > 1 ? LEM_CORES_GOT - 1 : 1))" "$@" || rc=$?
   lem_cores_give
   return "$rc"
 }
