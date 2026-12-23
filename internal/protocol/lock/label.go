@@ -36,8 +36,8 @@ func NamesKeyID(lockID, key [32]byte) [32]byte {
 	return sha256.Sum256(w.b)
 }
 
-// LabelData binds a sealed name to its lock and passkey, so that it opens beside no other.
-func (p Passkey) LabelData(lockID [32]byte) []byte {
+// labelData binds a sealed name to its lock and passkey, so that it opens beside no other.
+func (p Passkey) labelData(lockID [32]byte) []byte {
 	var w writer
 	w.tag(DomainLabel)
 	w.fixed(lockID)
@@ -61,7 +61,7 @@ func (p Passkey) Label(lockID, key [32]byte) string {
 	if err != nil {
 		return ""
 	}
-	b, err := g.Open(nil, p.SealedName[:labelNonce], p.SealedName[labelNonce:], p.LabelData(lockID))
+	b, err := g.Open(nil, p.SealedName[:labelNonce], p.SealedName[labelNonce:], p.labelData(lockID))
 	if err != nil {
 		return ""
 	}

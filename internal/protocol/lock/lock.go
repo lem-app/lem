@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// Version is the newest of the statements this package reads.
+const Version = 2
+
 const (
 	// A browser asks the owner for a new pass at least this often.
 	MaxPassLifetime = 30 * 24 * time.Hour

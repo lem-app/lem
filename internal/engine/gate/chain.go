@@ -235,6 +235,9 @@ func (g *Gate) Take(t wire.LockTake) (refused string) {
 		if err := g.takeChanges(t, &refused); err != nil || refused != "" {
 			return err
 		}
+		if err := g.takeNamesKey(t.NamesKey); err != nil {
+			return err
+		}
 		return g.endorse(t.Endorsement, &refused)
 	})
 	if errors.Is(err, errWrite) {
@@ -338,12 +341,28 @@ func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
 	// opens nothing recorded while Lock was on.
 	if !after.state.Locked() {
 		c.end(next.LockID)
-		c.SecretEpoch = g.epoch + 1
+		c.SecretEpoch, c.NamesKey = g.epoch+1, ""
 	} else if after.state.Trust().Epoch != was {
 		c.SecretEpoch, c.Endorsement = g.epoch+1, ""
 		c.endShares()
 	}
 	c.arrived(after.heads)
+	return g.commit(c)
+}
+
+// takeNamesKey keeps the key the state names. Who brings it does not matter, and another is none of
+// this lock's: the report then goes without one, and a browser that has it brings it.
+func (g *Gate) takeNamesKey(k string) error {
+	key, err := hash32(k)
+	if err != nil || !g.on || g.shut() != nil || k == g.content.NamesKey {
+		return nil
+	}
+	t := g.built.state.Trust()
+	if lock.NamesKeyID(t.LockID, key) != t.NamesKeyID {
+		return nil
+	}
+	c := g.content
+	c.NamesKey = k
 	return g.commit(c)
 }
 
@@ -463,12 +482,18 @@ const maxReport = 66 << 10
 
 // Report is what the machine holds, from the Change after sequence number from, and who its shares let
 // in: nil shares are ones it could not read, which is not to have none.
-func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare) ([]byte, error) {
+// names adds what a dashboard from before a lock's names would refuse the report for.
+func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare, names bool) ([]byte, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sync()
 	r := wire.LockReport{State: "off", Key: protocol.EncodeBase64URL(g.key.PublicKey().Bytes()), Refused: refused}
 	size := 1024
+	if names {
+		if err := g.addNames(&r); err != nil {
+			return nil, err
+		}
+	}
 	switch c := g.content.Chain; {
 	case g.broken != nil && (c == nil || g.broken.Code == Unreadable):
 		// Never "off", which a browser believes.
@@ -505,6 +530,20 @@ func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare) ([]b
 		return nil, err
 	}
 	return b, wire.ValidateType("lock_report", b)
+}
+
+// What this engine reads, whatever its lock is: a browser writes names only for a lock whose machines
+// all read them.
+func (g *Gate) addNames(r *wire.LockReport) error {
+	r.Reads = lock.Version
+	key, err := hash32(g.content.NamesKey)
+	if err != nil || !g.on || g.shut() != nil {
+		return nil
+	}
+	b, err := g.secret.WrapLockNames(nil, protocol.OpBinding{CPOrigin: g.box.CPOrigin, MachineID: g.box.MachineID, KeyVersion: g.box.KeyVersion,
+		Epoch: g.epoch}, g.built.state.Trust().LockID, key)
+	r.NamesKey = protocol.EncodeBase64URL(b)
+	return err
 }
 
 // lastPart adds what comes once the browser has the whole chain. A part that brings some of the chain
@@ -579,6 +618,15 @@ type Status struct {
 	// When this machine took the lock, by its own clock, and the passkey that turned it on.
 	Since time.Time
 	By    string
+	names *[32]byte
+}
+
+// Called is what the owner calls a passkey, or empty.
+func (s Status) Called(p lock.Passkey) string {
+	if s.names == nil {
+		return ""
+	}
+	return p.Label(s.Trust.LockID, *s.names)
 }
 
 // Inspect reads the lock and changes nothing, whatever it finds.
@@ -593,6 +641,9 @@ func Inspect(d *devstate.Dir, account string) (Status, error) {
 func status(c content, b built) Status {
 	t := b.state.Trust()
 	st := Status{Trust: &t, On: c.on(b), Joining: c.Joining != nil, Head: b.head(), Since: time.Unix(c.Chain.Since, 0)}
+	if key, err := hash32(c.NamesKey); err == nil {
+		st.names = &key
+	}
 	signed, err := signedOf(c.Chain.First)
 	if err != nil {
 		return st
@@ -640,7 +691,7 @@ func Forget(d *devstate.Dir) error {
 			_ = json.Unmarshal(raw, &f)
 			_ = json.Unmarshal(f.Content, &c)
 		}
-		c.Endorsement = ""
+		c.Endorsement, c.NamesKey = "", ""
 		if c.Chain != nil {
 			c.end(c.Chain.LockID)
 			c.Chain = nil

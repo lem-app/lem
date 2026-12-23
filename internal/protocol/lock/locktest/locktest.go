@@ -7,6 +7,8 @@
 package locktest
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -174,6 +176,19 @@ func Remove(i int) func(*lock.Trust) {
 	return func(t *lock.Trust) {
 		NewEpoch(t)
 		t.Passkeys = append(t.Passkeys[:i:i], t.Passkeys[i+1:]...)
+	}
+}
+
+// Name names passkey i under the lock's names key, and gives a lock from before names that key.
+func Name(key [32]byte, i int, name string) func(*lock.Trust) {
+	return func(t *lock.Trust) {
+		t.NamesKeyID = lock.NamesKeyID(t.LockID, key)
+		padded, nonce := make([]byte, 64), random(12)
+		copy(padded, name)
+		p := &t.Passkeys[i]
+		data := binary.BigEndian.AppendUint32(lp(append(append([]byte(lock.DomainLabel), 0), t.LockID[:]...), string(p.CredentialID)), uint32(p.Algorithm))
+		g := must(cipher.NewGCM(must(aes.NewCipher(key[:]))))
+		p.SealedName = g.Seal(nonce, nonce, padded, lp(data, string(p.PublicKey)))
 	}
 }
 

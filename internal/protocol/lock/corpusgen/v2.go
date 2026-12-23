@@ -6,6 +6,8 @@ package main
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"strings"
 )
 
@@ -266,4 +268,22 @@ func (n *names) secondVersion() {
 	} {
 		label("only-"+s.id, s.name, false)
 	}
+}
+
+// The names key as a machine puts it in a report.
+type namesWrap struct {
+	Secret  string `json:"operation_secret"`
+	Epoch   uint32 `json:"epoch"`
+	LockID  string `json:"lock_id"`
+	Wrapped string `json:"wrapped"`
+	Key     string `json:"names_key"`
+}
+
+func wrapNames(at machine) namesWrap {
+	w := namesWrap{Secret: b64(stream("operation secret", 32)), Epoch: 3, LockID: lockID, Key: b64(namesKey)}
+	info := cat(tag("lem-lock-names-wrap-v1"), lp([]byte(at.CPOrigin)), lp([]byte(at.MachineID)), u32(at.KeyVersion), u32(w.Epoch))
+	key := must(hkdf.Key(sha256.New, unb64(w.Secret), nil, string(info), 32))
+	nonce := stream("wrap nonce", 12)
+	w.Wrapped = b64(must(cipher.NewGCM(must(aes.NewCipher(key)))).Seal(nonce, nonce, namesKey, unb64(lockID)))
+	return w
 }

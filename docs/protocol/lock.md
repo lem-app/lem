@@ -88,9 +88,44 @@ Transports say how a browser may reach the passkey, as the browser that made it 
 2 `nfc`, 4 `ble`, 8 `smart-card`, 16 `hybrid`, 32 `internal`, added up, and 0 for not known. The two
 high bits are zero. Like the other labels they are never decided on.
 
+### The names key
+
+Each machine of the lock keeps the key, and gives it only to a browser that unlocked:
+
+- A `lock.request` with `names` asks for it. The control plane passes that on to an engine that knows it,
+  and nothing hangs on it: left out, the browser shows no names and offers no rename.
+- The `lock_report` then has `reads`, the newest version of Lock's statements the engine reads, whatever
+  its lock is. While Lock is on it also has `names_key`, if the machine has the key: AES-256-GCM with a
+  random nonce of 12 before it, under HKDF-SHA-256 of the operation secret with no salt and the info
+  `lem-lock-names-wrap-v1`, a zero byte, `text` control plane origin, `text` machine ID, `u32` key version
+  and `u32` the secret's epoch, and with the lock ID as associated data. With Lock on the machine gives
+  that secret only for a pass.
+- A `lock_take` with `names_key`, 32 bytes, brings it. The machine keeps the key whose ID its state has,
+  whoever brings it, and says nothing of any other.
+- When Lock goes off, by a Change or by `lem lock off`, the machine removes the key in the same write. From
+  then on it gives its secret to whomever the control plane sends.
+
+A browser takes a key only if its ID is the state's, and keeps it until sign-out under a key that nothing can
+export. It keeps the key of a statement of its own before that statement leaves, since until a machine has it
+there is no other copy. It hands the key to a machine:
+
+- alone, after a report signed by that machine that it is on, at the head this browser holds. Never with
+  `lock.start`: that is sealed to a secret from before, which the control plane may have been given.
+- only if a person vouched for the machine in this browser: added it here, locked it from here or compared its
+  key; or if this browser gave the lock its first name, and held the machine to its key under this lock then.
+  Any other machine is one that the control plane named, and could be its own.
+
+The first statement of the second version goes only to a lock whose machines have each said that they read it,
+one that is away included. An engine from before names refuses it, stays behind, and lets nobody in until it
+is updated at the machine. Until all have said so the browser makes no rename, and an added passkey, a removal,
+a new epoch and turning Lock off are statements of the first version. A new lock has names from its First,
+and is started at no machine that does not say that it reads them.
+
 What the names are not hidden from: a browser that had the names key and was shut out can read later
 names, if it also comes by a later history. The history itself shows that a passkey has a name and
-when that changed, never how long it is.
+when that changed, never how long it is. A control plane that shows a browser a machine of its own before
+the lock has its first name, or before the person turns Lock on, is given the names key with the rest, as
+[the first key](#machines-a-browser-may-trust) is its word.
 
 ## The lock ID
 
@@ -494,7 +529,8 @@ is cut from the shares, `shares_cut` says so, and the shares that let somebody i
 with `more` therefore says nothing of the shares; only in the last does a missing `shares` mean that the
 machine could not read them.
 
-Nothing in the report is secret from the control plane, which can ask with a permit and a key of its own.
+Nothing in the report is secret from the control plane, which can ask with a permit and a key of its own. The
+passkeys' names and the [names key](#the-names-key) are in it only as sealed.
 What the report is worth is that the control plane cannot make one.
 
 ### A machine that was off when Lock was turned on
@@ -566,7 +602,8 @@ where the owner who turns Lock on is usually not. It is shown there instead: the
 `lem lock status` say when Lock came on, by the machine's own clock, and with which passkey, and
 `lem lock off` turns it off with no network.
 
-A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
+`lem lock status` gives each passkey's name, where the machine has the names key, and its code. The code is a
+hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
 key's fingerprint. A lock ID and a head are shown by their own first 100 bits. The dashboard shows
 the same (`protocol/lock-names-v1.json`).
@@ -581,9 +618,12 @@ and keeps the chain, for the owner's other machines.
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the endorsement |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the endorsement; the names key |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
+
+`lock.json` is in format 2 from the first statement with names on, and in format 1 before. An engine from
+before names reads only the first, so a lock that has none can still go back to one.
 
 The two JSON files hold a SHA-256 of their content and are written whole, with `fsync`, before
 anything acts on them. The state is made anew from the passkeys' signatures at each start. The new
