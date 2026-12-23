@@ -9,8 +9,8 @@ import { edited, extend, loadChain, newLock, openChain, settle, type History } f
 import { concat, LockError, sha256, text } from './codec';
 import { signProof } from './proof';
 import { verifyPass } from './state';
-import { encodeChange, encodeFirst, ES256, type Passkey } from './statements';
-import { join, newChange, newPass, sign, type Touch } from './touch';
+import { encodeFirst, ES256, type Passkey } from './statements';
+import { begin, join, newChange, newPass, type Touch } from './touch';
 
 const now = 1_800_000_000;
 const rpId = 'lem.example';
@@ -76,6 +76,14 @@ async function authenticator(lockId: Uint8Array | null) {
   return { entry, touch, asked, touches: () => touches };
 }
 
+// The same authenticator, saying this of whose its passkey is.
+const saying =
+  (touch: Touch, userHandle: ArrayBuffer | null): Touch =>
+  async (o) => {
+    const a = await touch(o);
+    return { ...a, response: { ...a.response, userHandle } };
+  };
+
 async function browser() {
   const { publicKey, privateKey } = await pair();
   return { key: privateKey, browserKey: new Uint8Array(await crypto.subtle.exportKey('raw', publicKey)) };
@@ -90,12 +98,8 @@ async function turnOn(
   const { lockId } = lock;
   const { browserKey } = await browser();
   const pass = { lockId, accountId, browserKey, issuedAt: now, notAfter: now + 60, epoch: lockId };
-  const statement = encodeFirst({ lockId, accountId, rpId, origins: [origin], passkeys, pass });
-  return {
-    first: await sign(lockId, rpId, statement, touch),
-    genesis: await lock.genesis(statement),
-    changes: [],
-  };
+  const state = { lockId, accountId, rpId, origins: [origin], passkeys, pass };
+  return { first: await begin(state, touch), genesis: await lock.genesis(encodeFirst(state)), changes: [] };
 }
 
 async function owned() {
@@ -151,16 +155,32 @@ describe('a browser that knows no lock', () => {
     );
   });
 
+  it('may ask by name, and then believes no passkey that keeps its lock to itself', async () => {
+    const { phone, history } = await owned();
+    const theirs = await newLock();
+    const host = await authenticator(theirs.lockId);
+    // Sound, and signed for by the owner's passkey: only whose lock that is of tells it from the owner's.
+    const shown = await turnOn(theirs, [host.entry, phone.entry], host.touch);
+    const who = { accountId, browserKey: (await browser()).browserKey };
+    for (const silence of [null, new ArrayBuffer(0)]) {
+      const silent = saying(phone.touch, silence);
+      expect(await refusal(() => join(shown, who, now, silent, true))).toBe('unsaid');
+      expect(await refusal(() => join(history, who, now, silent, true))).toBe('unsaid');
+    }
+    expect(await refusal(() => join(shown, who, now, phone.touch, true))).toBe('other-passkey');
+    expect(phone.asked.at(-1)).toEqual([host, phone].map((p) => encodeBase64Url(p.entry.credentialId)));
+    expect(await refusal(() => join(history, who, now, phone.touch, true))).toBe('');
+    expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
+    // On its own word it asks for any.
+    expect(await refusal(() => join(history, who, now, phone.touch))).toBe('');
+    expect(phone.asked.at(-1)).toEqual([]);
+  });
+
   it("asks for no touch for another account's lock, or for one that is off", async () => {
     const { phone, history } = await owned();
     const { browserKey } = await browser();
     const { chain } = await join(history, { accountId, browserKey }, now, phone.touch);
-    const off = await sign(
-      chain.state.lockId,
-      rpId,
-      encodeChange(await edited(chain.state, { off: true })),
-      phone.touch,
-    );
+    const off = await newChange(chain, { off: true }, { accountId, browserKey }, now, phone.touch);
     const before = phone.touches();
     const other = { accountId: 'u_2', browserKey };
     expect(await refusal(() => join(history, other, now, phone.touch))).toBe('other-account');
@@ -173,6 +193,30 @@ describe('a browser that knows no lock', () => {
       'number',
     );
     expect(phone.touches()).toBe(before);
+  });
+});
+
+describe("a pass under the owner's own chain", () => {
+  it('is asked of its passkeys alone, by name', async () => {
+    const { lock, phone, who, chain } = await inside();
+    expect(await refusal(() => newPass(chain, who, now, phone.touch))).toBe('');
+    expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
+    // One that keeps its lock to itself is believed, for its signature is checked under this chain.
+    expect(await refusal(() => newPass(chain, who, now, saying(phone.touch, null)))).toBe('');
+    const stranger = await authenticator(null);
+    expect(await refusal(() => newPass(chain, who, now, stranger.touch))).toBe('not-signed');
+    // One that names another lock never is, nor one of this lock that was removed.
+    const other = new Uint8Array(32).fill(7);
+    expect(await refusal(() => newPass(chain, who, now, saying(phone.touch, buffer(other))))).toBe(
+      'other-passkey',
+    );
+    const removed = await authenticator(lock.lockId);
+    expect(await refusal(() => newPass(chain, who, now, removed.touch))).toBe('not-signed');
+  });
+
+  it('begins with the passkey just made, and asks for no other', async () => {
+    const { phone } = await owned();
+    expect(phone.asked).toEqual([[encodeBase64Url(phone.entry.credentialId)]]);
   });
 });
 
@@ -286,7 +330,7 @@ describe('a Change that may be lost', () => {
   });
 
   it('asks only passkeys that stay, and before the touch', async () => {
-    const { lock, phone, who, chain } = await inside();
+    const { lock, phone, history, who, chain } = await inside();
     const laptop = await authenticator(lock.lockId);
     const add = { passkeys: [phone.entry, laptop.entry] };
     const two = await extend(chain, [await newChange(chain, add, who, now, phone.touch)]);
@@ -299,15 +343,9 @@ describe('a Change that may be lost', () => {
     // Were the one removed to answer all the same.
     expect(await by(laptop.touch)).toBe('not-signed');
     // Asked for by name a passkey may keep its lock to itself, but may not name another.
-    const saying =
-      (userHandle: ArrayBuffer | null): Touch =>
-      async (o) => {
-        const a = await phone.touch(o);
-        return { ...a, response: { ...a.response, userHandle } };
-      };
-    expect(await by(saying(null))).toBe('');
-    expect(await by(saying(new ArrayBuffer(0)))).toBe('');
-    expect(await by(saying(new ArrayBuffer(32)))).toBe('other-passkey');
+    expect(await by(saying(phone.touch, null))).toBe('');
+    expect(await by(saying(phone.touch, new ArrayBuffer(0)))).toBe('');
+    expect(await by(saying(phone.touch, new ArrayBuffer(32)))).toBe('other-passkey');
     // Signing others out asks by name as well.
     expect(await refusal(() => newChange(two, {}, who, now, phone.touch))).toBe('');
     expect(phone.asked.at(-1)).toEqual([phone, laptop].map((p) => encodeBase64Url(p.entry.credentialId)));
@@ -317,9 +355,7 @@ describe('a Change that may be lost', () => {
     expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
     // One that was not asked for by name has to say it.
     for (const silence of [null, new ArrayBuffer(0)])
-      expect(await refusal(() => sign(lock.lockId, rpId, encodeChange(two.state), saying(silence)))).toBe(
-        'lock-id',
-      );
+      expect(await refusal(() => join(history, who, now, saying(phone.touch, silence)))).toBe('lock-id');
 
     const before = phone.touches();
     const stranger = { passkeys: [(await authenticator(lock.lockId)).entry] };

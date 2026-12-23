@@ -458,6 +458,59 @@ test.describe('the screens', () => {
     expect(other.device.signed).toBe(0);
   });
 
+  test('turned off, and on again on another device: the passkey of the old lock leaves, and where it stayed it is not asked for', async ({
+    seat,
+  }) => {
+    test.setTimeout(420_000);
+    const mac = await seat();
+    await turnOn(mac);
+    const old = await mac.device.passkeys();
+    await openSettings(mac.page);
+    await lockSection(mac.page).getByRole('button', { name: 'Turn off' }).click();
+    await mac.page
+      .getByRole('dialog', { name: 'Turn off Lock?' })
+      .getByRole('button', { name: 'Turn off Lock' })
+      .click();
+    for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
+    await expect
+      .poll(async () => (await mac.device.passkeys()).length, { message: 'passkeys of the lock that is off' })
+      .toBe(0);
+    await mac.page.getByRole('dialog').getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
+    // As in a password manager that takes no such word.
+    await mac.device.add(old);
+
+    const phone = await seat();
+    await turnOn(phone);
+    const t = await createTerminal(phone.page, await machineId(phone.page, 'a'));
+    await openFromMachine(mac.page, unnamed(t));
+    await expect(unlockCard(mac.page)).toBeVisible({ timeout: 60_000 });
+    await go(mac.page, '/');
+    const touches = mac.device.signed;
+    for (let i = 0; i < 2; i++) {
+      await unlockFails(mac.page);
+      await expect(unlockCard(mac.page).getByRole('alert')).toHaveText('No passkey was used.');
+    }
+    expect(mac.device.signed, 'touches of the old passkey').toBe(touches);
+    await phone.device.syncTo(mac.device);
+    await unlock(mac);
+
+    // A browser that knows no lock cannot tell which passkeys to ask for until one has answered.
+    const cold = await seat();
+    await cold.device.add(old);
+    await openFromMachine(cold.page, unnamed(t));
+    await expect(unlockCard(cold.page)).toBeVisible({ timeout: 60_000 });
+    await unlockFails(cold.page);
+    await expect(unlockCard(cold.page).getByRole('alert')).toHaveText('That passkey is for a different lock.');
+    await picture(cold.page, 'unlock-other-passkey');
+    await unlockFails(cold.page);
+    await expect(unlockCard(cold.page).getByRole('alert')).toHaveText('No passkey was used.');
+    expect(cold.device.signed, 'touches of the old passkey').toBe(1);
+    expect(await cold.device.passkeys(), 'a passkey called unknown for having answered').toHaveLength(1);
+    await phone.device.syncTo(cold.device);
+    await unlockButton(cold.page).click();
+    await expect(unlockButton(cold.page)).toHaveCount(0, { timeout: 30_000 });
+  });
+
   test('no longer offered: the machines still refuse a browser with no passkey, and one that has it unlocks and turns Lock off', async ({
     owner,
     seat,

@@ -7,6 +7,7 @@ import { encodeBase64Url, humanFingerprint } from '@lem/runtime/lem-protocol.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LockReport, MachineSummary } from '@/api/types';
 import {
+  dismissed,
   fakeLock,
   FakeAuthenticator,
   FakeControlPlane,
@@ -2434,5 +2435,249 @@ describe('a tab of its own', () => {
     const d = await b.lock.delegate({ machineId: 'mch_1', resource: 'app_1' }, pub);
     if (d === null || d === 'off') throw new Error('no handover');
     expect(readHandover(d.handover)).toMatchObject({ delegation: null, lockKey: null, action: 'app.open' });
+  });
+});
+
+// A device with these passkeys, as one behaves: it offers what it was asked for by name, or anything it has.
+function device(...held: FakeAuthenticator[]) {
+  const asked: string[][] = [];
+  const touch: FakeAuthenticator['touch'] = async (o) => {
+    const ids = (o.allowCredentials ?? []).map((d) => encodeBase64Url(new Uint8Array(d.id as ArrayBuffer)));
+    asked.push(ids);
+    const one = held.find((p) => ids.length === 0 || ids.includes(encodeBase64Url(p.credentialId)));
+    if (one === undefined) throw dismissed();
+    return one.touch(o);
+  };
+  return { touch, asked, held };
+}
+const nameOf = (p: FakeAuthenticator) => encodeBase64Url(p.credentialId);
+
+// Lock turned on and off in one browser, then on again in another, with another passkey.
+async function turnedOnElsewhere(o: Partial<KeeperDeps> = {}) {
+  const w = await locked();
+  w.b.lock = w.b.page(o);
+  expect(await w.b.lock.change({ off: true }, w.phone, w.all)).toBe('done');
+  const elsewhere = new Browser(w.cp);
+  const iphone = new FakeAuthenticator();
+  expect(await elsewhere.lock.turnOn(iphone, 'Lem', w.all, go)).toHaveProperty('locked');
+  w.b.here();
+  return { ...w, iphone };
+}
+
+describe('the passkeys an unlock asks for', () => {
+  it('are those of the lock the machine has now, so a device offers none of one that was turned off', async () => {
+    const { b, phone: stale, iphone } = await turnedOnElsewhere();
+    const mac = device(stale);
+    const { touches } = stale;
+    expect(await stop(b.lock.heed('mch_1', 'pass_required'))).toBe('unlock');
+    for (let i = 0; i < 2; i++) expect(await b.lock.unlock(mac)).toBe('declined');
+    expect(stale.touches).toBe(touches);
+    mac.held.push(iphone);
+    expect(await b.lock.unlock(mac)).toBe('done');
+    expect(mac.asked).toEqual(Array(3).fill([nameOf(iphone)]));
+    expect(b.lock.view.state).toBe('open');
+  });
+
+  it('are those of the lock kept here, once its pass is over', async () => {
+    const { b, phone } = await locked();
+    now += MAX_LIFE + 1;
+    await b.lock.look(listed('mch_1'));
+    const mine = device(new FakeAuthenticator(), phone);
+    expect(await b.lock.unlock(mine)).toBe('done');
+    expect(mine.asked).toEqual([[nameOf(phone)]]);
+  });
+
+  it('are any in a browser that knows no lock, and by name once one of another lock answered', async () => {
+    const { cp, phone: stale, iphone } = await turnedOnElsewhere();
+    const gone = vi.fn();
+    const c = new Browser(cp, { gone });
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    const mac = device(stale);
+    expect(await c.lock.unlock(mac)).toBe('other-passkey');
+    expect(await c.lock.unlock(mac)).toBe('declined');
+    mac.held.push(iphone);
+    expect(await c.lock.unlock(mac)).toBe('done');
+    expect(mac.asked).toEqual([[], [nameOf(iphone)], [nameOf(iphone)]]);
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('are any again after one asked for by name did not say which lock it is of', async () => {
+    const { b, iphone } = await turnedOnElsewhere();
+    const asked: number[] = [];
+    // As an authenticator may, by the letter of the specification.
+    const key: FakeAuthenticator['touch'] = async (o) => {
+      const named = o.allowCredentials?.length ?? 0;
+      asked.push(named);
+      const a = await iphone.touch(o);
+      return named === 0 ? a : { ...a, response: { ...a.response, userHandle: null } };
+    };
+    expect(await stop(b.lock.heed('mch_1', 'pass_required'))).toBe('unlock');
+    expect(await b.lock.unlock({ touch: key })).toBe('again');
+    expect(b.lock.view.state).toBe('locked');
+    expect(await b.lock.unlock({ touch: key })).toBe('done');
+    expect(asked).toEqual([1, 0]);
+  });
+
+  it("are never enough for a lock made up around the owner's own passkey", async () => {
+    const { b, cp, iphone } = await turnedOnElsewhere();
+    const own = await cp.machines.get('mch_1')?.chain?.state.passkeys[0];
+    if (own === undefined) throw new Error('no passkey');
+    const theirs = await makeLock({ now, extra: [own] });
+    const liar = await LockedMachine.make('mch_2');
+    await liar.lock(theirs.lockId, theirs.history);
+    cp.machines.set('mch_2', liar);
+    const silent: FakeAuthenticator['touch'] = async (o) => {
+      const a = await iphone.touch(o);
+      return { ...a, response: { ...a.response, userHandle: null } };
+    };
+    expect(await stop(b.lock.heed('mch_2', 'pass_required'))).toBe('unlock');
+    expect(await b.lock.unlock({ touch: silent }, 'mch_2')).toBe('again');
+    expect(b.lock.view.state).toBe('locked');
+    expect((await b.store.chain('u_1'))?.lockId).not.toEqual(theirs.lockId);
+  });
+
+  it('move on to the next lock that is shown where a device has none of those asked for', async () => {
+    const { cp, phone, m } = await locked('mch_1');
+    const theirs = await makeLock({ now });
+    const liar = await LockedMachine.make('mch_2');
+    await liar.lock(theirs.lockId, theirs.history);
+    cp.machines.set('mch_2', liar);
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_2', 'pass_required'));
+    await stop(c.lock.heed(m.id, 'pass_required'));
+    const mine = device(phone);
+    expect(await c.lock.unlock(mine)).toBe('other-passkey');
+    expect(await c.lock.unlock(mine)).toBe('done');
+    // By name from the start of the next page's second try, and never stuck with the lock made up.
+    const d = new Browser(cp);
+    await stop(d.lock.heed(m.id, 'pass_required'));
+    await stop(d.lock.heed('mch_2', 'pass_required'));
+    const both = device(await makeLock({ now }).then((l) => l.phone));
+    expect(await d.lock.unlock(both)).toBe('other-passkey');
+    both.held.splice(0, 1, phone);
+    expect(await d.lock.unlock(both)).toBe('declined');
+    expect(await d.lock.unlock(both)).toBe('done');
+  });
+});
+
+describe('the password manager is told of a passkey', () => {
+  const settled = () => new Promise((r) => setTimeout(r, 20));
+
+  it('of a lock that was turned off, once every machine is off', async () => {
+    const { b, cp, machines, all, phone } = await locked('mch_1', 'mch_2');
+    const [own] = b.lock.view.passkeys;
+    const two = machines[1];
+    if (own === undefined || two === undefined) throw new Error('no passkey');
+    const gone = vi.fn();
+    const lock = b.page({ gone });
+    lock.online(all);
+    cp.machines.delete('mch_2');
+    expect(await lock.change({ off: true }, phone, all)).toBe('done');
+    await settled();
+    expect(lock.view.state).toBe('off');
+    expect(gone).not.toHaveBeenCalled();
+    cp.machines.set('mch_2', two);
+    await lock.look(all);
+    await vi.waitFor(() => expect(two.state).toBe('off'));
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledExactlyOnceWith(own.credentialId));
+    await lock.look(all);
+    expect(gone).toHaveBeenCalledTimes(1);
+  });
+
+  it('not while a machine on the list was never heard here', async () => {
+    const { b, all, phone } = await locked();
+    const gone = vi.fn();
+    const lock = b.page({ gone });
+    lock.online([...all, { machine_id: 'mch_9', online: false } as unknown as MachineSummary]);
+    expect(await lock.change({ off: true }, phone, all)).toBe('done');
+    await settled();
+    expect(lock.view.state).toBe('off');
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('not of a lock that only the machines have dropped: others may be left off the list', async () => {
+    const { b, m, all } = await locked();
+    const gone = vi.fn();
+    const lock = b.page({ gone });
+    lock.online(all);
+    m.unlock();
+    await lock.look(all);
+    await vi.waitFor(() => expect(lock.view.state).toBe('off'));
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('that another browser removed', async () => {
+    const { b, cp, phone, all } = await locked();
+    const { passkey } = await anotherPasskey(b);
+    expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
+    const gone = vi.fn();
+    const lock = b.page({ gone });
+    await lock.look(all);
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    expect(gone).not.toHaveBeenCalled();
+    expect(await c.lock.change({ remove: passkey.credentialId }, phone, all)).toBe('done');
+    b.here();
+    await lock.look(all);
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledExactlyOnceWith(passkey.credentialId));
+  });
+
+  it('not once there is another lock, whichever passkey answers', async () => {
+    const gone = vi.fn();
+    const { b, all, phone: stale, iphone } = await turnedOnElsewhere({ gone });
+    gone.mockClear();
+    b.lock = b.page({ gone });
+    b.lock.online(all);
+    await b.lock.look(all);
+    // It answers though it was not asked for.
+    expect(await b.lock.unlock(stale)).toBe('other-passkey');
+    expect(await b.lock.unlock(iphone)).toBe('done');
+    await b.lock.look(all);
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('that was removed before, not once this browser has heard of another lock', async () => {
+    const { b, cp, phone, all } = await locked();
+    const { passkey } = await anotherPasskey(b);
+    expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
+    expect(await b.lock.change({ remove: passkey.credentialId }, phone, all)).toBe('done');
+    const before = vi.fn();
+    const old = b.page({ gone: before });
+    await vi.waitFor(() => expect(before).toHaveBeenCalledExactlyOnceWith(passkey.credentialId));
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    expect(await c.lock.change({ off: true }, phone, all)).toBe('done');
+    expect(await c.lock.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toHaveProperty('locked');
+    b.here();
+    await old.look(all);
+    await vi.waitFor(() => expect(where(old)).toBe('other'));
+    const gone = vi.fn();
+    const next = b.page({ gone });
+    await vi.waitFor(() => expect(next.view.kept).toBe('known'));
+    await next.look(all);
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('never for having answered: whoever makes up a lock would have the good one deleted', async () => {
+    const { cp, b: first, phone, m, all } = await locked();
+    const [own] = first.lock.view.passkeys;
+    if (own === undefined) throw new Error('no passkey');
+    const theirs = await makeLock({ now, extra: [own] });
+    const liar = await LockedMachine.make('mch_1');
+    await liar.lock(theirs.lockId, theirs.history);
+    cp.machines.set('mch_1', liar);
+    const gone = vi.fn();
+    const c = new Browser(cp, { gone });
+    c.lock.online(all);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    for (let i = 0; i < 2; i++) expect(await c.lock.unlock(phone)).toBe('other-passkey');
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+    cp.machines.set('mch_1', m);
   });
 });

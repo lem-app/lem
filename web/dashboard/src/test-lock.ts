@@ -41,7 +41,7 @@ import {
   type LockStore,
   type Me,
 } from '@/lock/store';
-import { sign } from '@/lock/touch';
+import { begin } from '@/lock/touch';
 import type { SecretBinding } from '@/machine/operate';
 
 const ecdsa = { name: 'ECDSA', namedCurve: 'P-256' } as const;
@@ -162,16 +162,10 @@ export async function makeLock({
   const pair = await crypto.subtle.generateKey(ecdsa, false, ['sign', 'verify']);
   const browserKey = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
   const pass = { lockId, accountId, browserKey, issuedAt: now, notAfter: now + 60, epoch: lockId };
-  const statement = encodeFirst({
-    lockId,
-    accountId,
-    rpId,
-    origins: [origin],
-    passkeys: [passkey, ...extra],
-    pass,
-  });
-  const first = await sign(lockId, rpId, statement, phone.touch);
-  return { lockId, history: { first, genesis: await lock.genesis(statement), changes: [] }, passkey, phone };
+  const state = { lockId, accountId, rpId, origins: [origin], passkeys: [passkey, ...extra], pass };
+  const first = await begin(state, phone.touch);
+  const genesis = await lock.genesis(encodeFirst(state));
+  return { lockId, history: { first, genesis, changes: [] }, passkey, phone };
 }
 
 /** A machine as far as Lock goes: what it holds, what it reports, and what it was shown. */

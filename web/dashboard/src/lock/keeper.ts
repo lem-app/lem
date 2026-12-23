@@ -17,6 +17,7 @@ import type { ConnectionAsk, ConnectionLock } from './tab';
 import type { Touch } from './touch';
 
 import { LockStop, type Stop } from './stop';
+import { keepTransports, withTransports } from './transports';
 
 export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
 
@@ -84,6 +85,8 @@ export type Outcome =
   // A passkey of another lock answered, or one that is no longer in this lock.
   | 'other-passkey'
   | 'removed'
+  // The authenticator did not say which lock its passkey is of. The next press makes it.
+  | 'again'
   // This browser can make or use no passkey.
   | 'unsupported'
   // Another Change was made in this one's place meanwhile: look at what there is now and press again.
@@ -177,8 +180,7 @@ export interface KeeperDeps extends AskDeps {
   store: LockStore;
   // Runs one operation, proven like any other.
   run: (machineId: string, doc: OperationDoc) => Promise<OperationOutcome>;
-  // A passkey this browser removed is gone from the lock, by a machine's word: the password manager may
-  // hide it.
+  // A passkey opens nothing any more: the password manager may drop it.
   gone?: (credentialId: Uint8Array) => void;
   // The machine has another secret than when it was last heard, so what this page kept of the old one opens
   // nothing there, and the machine cannot say so: it would only stay silent. Seen by the lock key in its
@@ -348,13 +350,15 @@ export const forMachine = (lock: Lock, machineId: string, guest = false): Connec
 // The browser's own dialogs. signal closes them.
 export const passkeys = (signal?: AbortSignal): Passkeys => ({
   touch: async (publicKey) => {
-    const c = await navigator.credentials.get({ publicKey, signal });
+    const allowCredentials = publicKey.allowCredentials?.map(withTransports);
+    const c = await navigator.credentials.get({ publicKey: { ...publicKey, allowCredentials }, signal });
     if (c === null) throw new DOMException('no passkey answered', 'NotAllowedError');
     return c as unknown as Awaited<ReturnType<Touch>>;
   },
   create: async (publicKey) => {
     const c = await navigator.credentials.create({ publicKey, signal });
     if (c === null) throw new DOMException('no passkey was made', 'NotAllowedError');
+    keepTransports(c as PublicKeyCredential);
     return c as unknown as Created;
   },
 });

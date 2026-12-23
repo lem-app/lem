@@ -62,7 +62,7 @@ describe('The unlock card', () => {
 
   it.each([
     ['declined', 'No passkey was used.'],
-    ['other-passkey', 'That passkey is for a different lock. Choose a different one.'],
+    ['other-passkey', 'That passkey is for a different lock.'],
     ['removed', 'That passkey was removed from Lock. Choose a different one.'],
     ['unsupported', 'This browser cannot use passkeys. Open Lem in another browser.'],
     ['no-machine', 'Your machines are offline. One of them has to be online.'],

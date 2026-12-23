@@ -56,7 +56,7 @@ import {
 } from './store';
 import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
 import { joined, sharesIn } from './report';
-import { join, newChange, newPass, sign } from './touch';
+import { begin, join, newChange, newPass } from './touch';
 import { delegate, type MachineIdentity } from './vouch';
 
 // Passes are dated back by this, for a browser whose clock is a little fast.
@@ -161,6 +161,12 @@ export class LockKeeper implements Lock {
   // Which of them each machine showed last, by the key it signed with: a machine has one lock at a time.
   private readonly showed = new Map<string, Uint8Array>();
   private begun: Begun | null = null;
+  // A passkey of another lock answered, so the next press asks by name. An authenticator that then did not
+  // say whose its passkey is has to be asked for any.
+  private wrong = false;
+  private unsaid = false;
+  // Those the password manager was told of.
+  private readonly told = new Set<string>();
   private readonly asking = new Map<string, Promise<Seen | null>>();
   private readonly bringing = new Map<string, Promise<unknown>>();
   // Every machine on the page's list, there or not.
@@ -333,6 +339,31 @@ export class LockKeeper implements Lock {
       const ms = Math.min((until - this.now()) * 1000, MAX_TIMER_MS);
       this.timer = timers.set(() => void this.turn(() => this.refresh()), Math.max(ms, 1000));
     }
+    this.tell();
+  }
+
+  private tell(): void {
+    for (const { credentialId } of this.spent) {
+      const id = b64(credentialId);
+      if (this.told.has(id)) continue;
+      this.told.add(id);
+      this.d.gone?.(credentialId);
+    }
+  }
+
+  // The passkeys that open nothing any more, by what passkeys of this very lock have signed. A password
+  // manager may delete what it is told of for good. So with Lock off not before every machine is, for one
+  // out of reach still takes them, and never one for having answered here: the control plane chooses which
+  // lock it is asked about. Nor while there is another lock: Apple's may take that one's passkey along
+  // (WebKit bug 322267).
+  private get spent(): readonly Passkey[] {
+    const { chain } = this;
+    if (chain === null || [...this.known.values()].some((m) => this.placed(m) === 'other')) return [];
+    const ever = chain.heads.flatMap((_, i) => passkeysAt(chain, i));
+    if (chain.state.locked) return ever.filter((p) => keepsNot(chain.state.passkeys, p));
+    const isOff = (id: string) =>
+      this.answers.get(id) === true && this.believed(id) && this.known.get(id)?.state === 'off';
+    return this.listed.size > 0 && [...this.known.keys(), ...this.listed].every(isOff) ? ever : [];
   }
 
   private draw(): void {
@@ -631,12 +662,8 @@ export class LockKeeper implements Lock {
       const s = await settle(ours, pending, theirs);
       if (s.what === 'send' || s.what === 'fork') return;
       next = s.chain;
-      if (s.what === 'taken') {
-        for (const p of ours.state.passkeys)
-          if (keepsNot(next.state.passkeys, p) && next.state.locked) this.d.gone?.(p.credentialId);
-        if (this.me !== null && hasPass(pending) && this.isIn)
-          await this.keepMe({ ...this.me, pass: pending });
-      }
+      if (s.what === 'taken' && this.me !== null && hasPass(pending) && this.isIn)
+        await this.keepMe({ ...this.me, pass: pending });
       if (s.what === 'lost') this.lost = kindOf(ours, pending);
     } else if (compare(ours, theirs) === 'ahead') {
       next = await extend(ours, theirs.changes.slice(ours.changes.length));
@@ -924,9 +951,10 @@ export class LockKeeper implements Lock {
     const mine = await this.holder();
     const who = { accountId: this.d.accountId, browserKey: mine.browserKey };
     const from = this.now() - BACK_S;
+    const byName = !this.unsaid && (other !== null || this.wrong);
     const outcome = await attempt(async () => {
       if (target !== undefined) {
-        const joined = await join(target, who, from, k.touch);
+        const joined = await join(target, who, from, k.touch, byName);
         await this.turn(() => this.adopt(joined.chain, { ...mine, pass: joined.pass }, over));
       } else if (chain !== null) {
         const pass = await newPass(chain, who, from, k.touch);
@@ -938,8 +966,12 @@ export class LockKeeper implements Lock {
       // A Change that ended every pass arrived while the person was touching.
       if (!this.live) return 'needs-unlock';
     }
-    // Perhaps this one was made up, and the next is the owner's.
-    else if (outcome === 'other-passkey' && other === null && target !== undefined)
+    if (outcome === 'other-passkey') this.wrong = true;
+    if (outcome === 'again') this.unsaid = true;
+    // Perhaps this one was made up, and the next is the owner's. Asked by name, a device that holds none of
+    // its passkeys offers nothing, which reads as declined.
+    const missed = outcome === 'other-passkey' || (byName && outcome === 'declined');
+    if (missed && other === null && target !== undefined)
       this.shown = [...this.shown.filter((c) => c !== target), target];
     return outcome;
   }
@@ -1079,17 +1111,10 @@ export class LockKeeper implements Lock {
         notAfter: from + MAX_LIFE,
         epoch: lockId,
       };
-      const statement = encodeFirst({
-        lockId,
-        accountId,
-        rpId,
-        origins: [cpOrigin],
-        passkeys: [passkey],
-        pass,
-      });
-      const signed = await sign(lockId, rpId, statement, k.touch);
+      const state = { lockId, accountId, rpId, origins: [cpOrigin], passkeys: [passkey], pass };
+      const signed = await begin(state, k.touch);
       this.begun = null;
-      const genesis = await lock.genesis(statement);
+      const genesis = await lock.genesis(encodeFirst(state));
       const chain = await loadChain(lockId, { first: signed, genesis, changes: [] });
       await verifyPass(chain.state, signed, this.now());
       await this.turn(async () => {

@@ -81,6 +81,7 @@ const CODES: Partial<Record<LockError['code'], Outcome>> = {
   'other-passkey': 'other-passkey',
   // A passkey that says no lock at all is none of this lock's.
   'lock-id': 'other-passkey',
+  unsaid: 'again',
   'not-signed': 'removed',
   algorithm: 'unsupported',
   'public-key': 'unsupported',
