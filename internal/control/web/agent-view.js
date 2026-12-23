@@ -21,9 +21,11 @@ import { fullPath } from './paths.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
+// line: characters. room: heights of the view, held above while there is more to draw. still: how
+// long after a scroll nothing moves the view.
 // lines: of a diff or an output, before "Show all". under: what the ask bar and a phone's key
 // bar take at the end of the grid, and some. copied: how long Copy says that it did.
-export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
+export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, line: 80, room: 40, still: 300, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 const KEPT_KEY = 'lem.term.agent.kept.v1';
@@ -285,6 +287,10 @@ export class AgentView {
         this.owed = 0;
         // The height of what was taken away below, which the list keeps.
         this.pad = 0;
+        // Room for what is not drawn above: see above().
+        this.room = 0;
+        this.stillTimer = 0;
+        this.touched = false;
         this.seen = 0;
         this.drawn = false;
         this.away = false;
@@ -447,6 +453,15 @@ export class AgentView {
         this.drops();
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
+        const touch = (e) => {
+            this.touched = e.touches.length > 0;
+            this.whenStill();
+        };
+        this.scroller.addEventListener('touchstart', (e) => {
+            touch(e);
+            // A touch ends where it began, also when that was drawn again and is on the page no more.
+            for (const type of ['touchend', 'touchcancel']) e.target.addEventListener(type, touch, { passive: true });
+        }, { passive: true });
         this.scroller.addEventListener('keydown', (e) => this.key(e));
         this.pane.addEventListener('keydown', (e) => {
             if (e.key !== 'Escape' || !this.panel.open) return;
@@ -1156,6 +1171,35 @@ export class AgentView {
         this.stick = true;
         this.a = this.b = 0;
         this.padTo(0);
+        this.roomTo(0);
+    }
+
+    roomTo(px) {
+        if (px === this.room) return;
+        this.room = px;
+        this.unitsEl.style.paddingTop = px > 0 ? `${px}px` : '';
+    }
+
+    // Changes what is drawn above under fn, the list as high as it was. Safari steers a wheel or a
+    // key by the distance from the top: in a list that grew above, the rest of the way ends in what
+    // was put in, not in what was being read.
+    above(fn) {
+        const height = () => this.unitsEl.getBoundingClientRect().height;
+        const was = height();
+        fn();
+        this.roomTo(Math.max(0, this.room - (height() - was)));
+    }
+
+    refillRoom() { this.roomTo(this.a === 0 ? 0 : VIEW.room * this.scroller.clientHeight); }
+
+    // Only while nothing moves the view, a finger that rests on it included: room that is added
+    // carries off a scroll as rows do.
+    whenStill() {
+        clearTimeout(this.stillTimer);
+        if (this.touched) return;
+        this.stillTimer = setTimeout(() => {
+            if (this.drawn && this.visible && this.b > this.a) this.refillRoom();
+        }, VIEW.still);
     }
 
     padTo(px) {
@@ -1419,6 +1463,7 @@ export class AgentView {
         this.a = at < units.length ? at : this.step(units.length, -1);
         this.b = at < units.length ? this.step(at, 1) : units.length;
         this.padTo(0);
+        this.roomTo(0);
         this.unitsEl.replaceChildren(...this.drawAll(this.a, this.b));
         this.scroller.scrollTop = 0;
         if (at < units.length) {
@@ -1430,17 +1475,21 @@ export class AgentView {
         }
         this.stick = this.atEnd();
         this.fill();
+        if (this.b > this.a) this.refillRoom();
         this.settle();
     }
 
     // How far to draw from i in one go, before what came of it is measured: one at least, and only
-    // so many words, which take their time.
+    // so many words, which take their time. A short line takes the height of a full one, and what is
+    // drawn above in one go must fit the room there.
     step(i, by) {
         const units = this.main.units;
         let words = 0;
         for (let n = 0; n < VIEW.more && words < VIEW.words && (by > 0 ? i < units.length : i > 0); n++, i += by) {
             const unit = units[by > 0 ? i : i - 1];
-            if (unit.kind === 'message') words += this.model.items.get(unit.ids[0]).text.length;
+            if (unit.kind !== 'message') continue;
+            const { text } = this.model.items.get(unit.ids[0]);
+            words += Math.max(text.length, VIEW.line * text.split('\n').length);
         }
         return i;
     }
@@ -1461,6 +1510,11 @@ export class AgentView {
         // Safari scrolls by whole pixels: what it left out is made up the next time, or a long
         // answer read while it is written would creep.
         const by = on[at].getBoundingClientRect().top - tops[at] + this.owed;
+        // To set it, even to what it is, would end the way of a wheel or a key there.
+        if (Math.abs(by) < 1) {
+            this.owed = by;
+            return;
+        }
         const was = this.scroller.scrollTop;
         this.scroller.scrollTop = was + by;
         const left = by - (this.scroller.scrollTop - was);
@@ -1562,21 +1616,27 @@ export class AgentView {
         };
         while (this.a > 0 && s.top - rect(this.a).top < near) {
             const from = this.step(this.a, -1);
-            this.unitsEl.prepend(...this.drawAll(from, this.a));
+            this.above(() => this.unitsEl.prepend(...this.drawAll(from, this.a)));
             this.a = from;
+        }
+        // The start: no room is seen above it, and what is left of a scroll ends there.
+        if (this.a === 0 && this.room > 0 && rect(0).top > s.top) {
+            this.roomTo(0);
+            this.scroller.scrollTop = -this.scroller.scrollHeight;
         }
         while (this.b < units.length && rect(this.b - 1).bottom - s.bottom < near) {
             const to = this.step(this.b, 1);
             this.hold(this.firstInSight(), () => {
-                const end = rect(this.b - 1).bottom;
                 this.unitsEl.append(...this.drawAll(this.b, to));
+                const height = rect(to - 1).bottom - rect(this.b - 1).bottom;
                 this.b = to;
-                this.padTo(to === units.length ? 0 : Math.max(0, this.pad - (rect(to - 1).bottom - end)));
+                this.padTo(to === units.length ? 0 : Math.max(0, this.pad - height));
             });
         }
-        // Above, nothing in sight hangs on it. Below, its height stays: to scroll by it would
-        // stop the fling of a finger on a phone.
-        while (this.a < this.b - 1 && s.top - rect(this.a).bottom > far) away(this.a++);
+        // Its height stays: to scroll by it would stop the fling of a finger on a phone.
+        let from = this.a;
+        while (from < this.b - 1 && s.top - rect(from).bottom > far) from++;
+        if (from > this.a) this.above(() => { while (this.a < from) away(this.a++); });
         let to = this.b;
         while (to > this.a + 1 && rect(to - 1).top - s.bottom > far) to--;
         if (to === this.b) return;
@@ -1589,6 +1649,7 @@ export class AgentView {
 
     scrolled() {
         if (!this.drawn || !this.visible) return;
+        this.whenStill();
         // At the end still, of what is drawn: the next frame has the rest.
         if (this.stick && this.b < this.main.units.length && Math.abs(this.scroller.scrollTop) <= 8) return;
         this.fill();
