@@ -19,8 +19,10 @@
 #               the user edited is kept; --enable-linger
 #   plugin      with Claude Code and OpenCode there, lem install adds
 #               Lem's plugin to each and says what it changed; --no-plugin
-#               adds nothing; an update keeps each; uninstall gives the
-#               settings back byte for byte and leaves no link
+#               adds nothing, nor does an engine after it; an update adds
+#               what is missing, but not what the user took out, and keeps
+#               the others; uninstall gives the settings back byte for
+#               byte and leaves no link
 #   chain       install over an older version, update with a changed unit,
 #               --rollback, a crash-looping release, a downgrade,
 #               format-change consent and the rollback floor, the terminal
@@ -703,8 +705,16 @@ su -l "$U" -c 'mkdir -p ~/.claude/local ~/.claude/versions && printf "#!/bin/sh\
   printf "{\n  \"theme\": \"dark\"\n}\n" >~/.claude/settings.json' </dev/null
 cp "$CLAUDE_SETTINGS" /var/tmp/lemt-claude-settings.json
 as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0" --no-plugin
-nothing_added() { ! said plugin && test ! -e "$LIB/agent" && same_settings; }
+nothing_added() { ! said plugin && test ! -e "$LIB/agent/claude" && same_settings; }
 check "plugin: --no-plugin adds nothing and says nothing of it" nothing_added
+was="$(engine_pid)"
+su -l "$U" -c 'systemctl --user restart lem-engine.service' </dev/null
+# The engine's line of its machine comes after what it does about plugins.
+engine_said() { journalctl --no-pager _UID="$UIDN" _PID="$(engine_pid)" 2>/dev/null | grep -qF -- "$1"; }
+engine_ready() { [ "$(engine_pid)" != "$was" ] && engine_said ', control plane '; }
+for _ in $(seq 1 100); do engine_ready && break; sleep 0.2; done
+check "plugin: ... nor does an engine that starts after it" bash -c "exit $(engine_ready && nothing_added; echo $?)"
+su -l "$U" -c 'rm ~/.local/lib/lem/agent/no-plugins' </dev/null # as if installed without --no-plugin
 if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then ok "plugin: lem install with Claude Code there"; else bad "plugin: lem install with Claude Code there"; dump; fi
 check "plugin: lem install says which file it changed, the two entries and how to take it out" bash -c \
   "grep -qxF \"added Lem's plugin to Claude Code; in $CLAUDE_SETTINGS:\" $OUT &&
@@ -729,23 +739,7 @@ as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"
 check "plugin: lem install says why an OpenCode too old for it gets none, and what to do" said \
   "note: Lem's plugin was not added to OpenCode: OpenCode 2.6.6 is too old for it, and 2.6.7 or later is needed: update OpenCode, then run lem plugin add opencode."
 check "plugin: ... and adds nothing" test ! -e "$LIB/agent/opencode" -a ! -e "$H/.config/opencode/plugins"
-opencode_is 2.6.7
-as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0" --no-plugin
-check "plugin: --no-plugin leaves OpenCode out" test ! -e "$LIB/agent/opencode" -a ! -e "$H/.config/opencode/plugins"
-as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"
-check "plugin: lem install adds it to OpenCode, says the link and how to take it out" bash -c \
-  "grep -qxF \"added Lem's plugin to OpenCode: $OPENCODE_LINK links to $LIB/agent/opencode\" $OUT &&
-   grep -qxF 'to take it out: lem plugin remove opencode' $OUT &&
-   test \"\$(readlink $OPENCODE_LINK)\" = $LIB/agent/opencode && test -f $OPENCODE_LINK/tui.js"
-as_user "$H/.local/bin/lem" plugin remove opencode --yes
-check "plugin: lem plugin remove opencode takes out the link and leaves Claude Code's" bash -c \
-  "test ! -e $H/.config/opencode/plugins && test ! -e $LIB/agent/opencode && grep -q '\"lem-agent@lem\": true' $CLAUDE_SETTINGS"
-as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"
-check "plugin: installing again leaves out what the user took out" test ! -e "$LIB/agent/opencode" -a ! -e "$H/.config/opencode/plugins"
-as_user "$H/.local/bin/lem" plugin add opencode
-as_user "$H/.local/bin/lem" status
-check "plugin: lem plugin add brings it back, and lem status has a line for each agent" bash -c \
-  "test -f $OPENCODE_LINK/tui.js && grep -qx 'Claude Code plugin: installed' $OUT && grep -qx 'OpenCode plugin: installed' $OUT"
+opencode_is 2.6.7 # the next update's to add
 
 # ==== the update chain ===========================================================================
 echo "==> chain"
@@ -755,12 +749,25 @@ if as_user env LEM_DOWNLOAD_URL="$URL/v0.2.0" sh "$REL/install.sh"; then ok "cha
 check "chain: current 0.2.0, previous 0.1.0, the engine healthy on 0.2.0" bash -c \
   "test \"\$(readlink $LIB/current)\" = 0.2.0 -a \"\$(readlink $LIB/previous)\" = 0.1.0" && check "chain: ... running 0.2.0" engine_on 0.2.0
 check "chain: the holder and its shell survived" alive
+check "chain: the update added the plugin to OpenCode, which had none, and the engine says so" bash -c \
+  "test \"\$(readlink $OPENCODE_LINK)\" = $LIB/agent/opencode && test -f $OPENCODE_LINK/tui.js && exit $(engine_said 'agent plugin: opencode: added'; echo $?)"
+as_user "$H/.local/bin/lem" plugin remove opencode --yes
+check "chain: lem plugin remove opencode takes out the link and leaves Claude Code's" bash -c \
+  "test ! -e $H/.config/opencode/plugins && test ! -e $LIB/agent/opencode && grep -q '\"lem-agent@lem\": true' $CLAUDE_SETTINGS"
 
 if as_user "$H/.local/bin/lem" update --from "$REL/v0.3.0"; then ok "chain: lem update to 0.3.0"; else bad "chain: lem update to 0.3.0"; dump 30; fi
 check "chain: 0.3.0's changed engine unit is placed" grep -q 'this release changed its engine unit' "$UNITS/lem-engine.service"
 check "chain: current 0.3.0, previous 0.2.0, 0.1.0 removed after the health check" bash -c \
   "test \"\$(readlink $LIB/current)\" = 0.3.0 -a \"\$(readlink $LIB/previous)\" = 0.2.0 -a ! -e $LIB/0.1.0"
 check "chain: the engine healthy on 0.3.0" engine_on 0.3.0
+check "chain: the update leaves out the plugin the user took out" test ! -e "$LIB/agent/opencode" -a ! -e "$H/.config/opencode/plugins"
+as_user "$H/.local/bin/lem" plugin add opencode
+check "chain: lem plugin add brings it back, says the link and how to take it out" bash -c \
+  "grep -qxF \"added Lem's plugin to OpenCode: $OPENCODE_LINK links to $LIB/agent/opencode\" $OUT &&
+   grep -qxF 'to take it out: lem plugin remove opencode' $OUT && test -f $OPENCODE_LINK/tui.js"
+as_user "$H/.local/bin/lem" status
+check "chain: lem status has a line for each agent" bash -c \
+  "grep -qx 'Claude Code plugin: installed' $OUT && grep -qx 'OpenCode plugin: installed' $OUT"
 for _ in $(seq 1 50); do [ "$(readlink "$LIB/lem-open")" = 0.3.0/lem ] && break; sleep 0.2; done
 check "chain: xdg-open is 0.3.0's" test "$(readlink -f "$H/.local/bin/xdg-open")" = "$(readlink -f "$LIB/0.3.0/lem")"
 check "chain: the shell survived" alive

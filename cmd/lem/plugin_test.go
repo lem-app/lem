@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"log"
 	"os"
@@ -73,8 +74,8 @@ func TestLemPlugin(t *testing.T) {
 	if err := os.WriteFile(js, []byte("// the last engine's"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	says("broken (files)")
-	refreshAgentPlugins(log.New(os.Stderr, "", 0), agents)
+	says("plugin: broken, run lem plugin add claude-code\n")
+	updateAgentPlugins(log.New(os.Stderr, "", 0), agents)
 	says("plugin: installed\n")
 	before, _ := os.ReadFile(file)
 	ask := &installtest.Prompter{Tty: true, Answers: []bool{false, true, true}}
@@ -161,7 +162,7 @@ func TestLemPluginForEachAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	const old = "OpenCode 2.6.6 is too old for it, and 2.6.7 or later is needed: update OpenCode, then run lem plugin add opencode\n"
-	does(0, noClaude+"OpenCode plugin: not installed: "+old, "")
+	does(0, noClaude+"OpenCode plugin: not installed, needs OpenCode 2.6.7 or later\n", "")
 	does(1, "", "lem plugin add: "+old, "add", "opencode")
 	version("2.6.7")
 	does(0, noClaude+"OpenCode plugin: not installed\n", "")
@@ -172,10 +173,19 @@ func TestLemPluginForEachAgent(t *testing.T) {
 		t.Fatalf("status: %s", out)
 	}
 	does(0, "Lem's plugin is already in OpenCode\n", "", "add", "opencode")
+	version("2.6.6")
+	const needs = "OpenCode plugin: installed, needs OpenCode 2.6.7 or later\n"
+	does(0, noClaude+needs, "")
+	if _, out, _ := lem(t, "status"); !strings.Contains(out, "\n"+needs) {
+		t.Fatalf("status: %s", out)
+	}
+	version("nightly") // cannot be told
+	does(0, noClaude+"OpenCode plugin: installed\n", "")
+	version("2.6.7")
 	if err := os.WriteFile(filepath.Join(folder, "tui.js"), []byte("//"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	does(0, noClaude+"OpenCode plugin: broken: its files are missing or were changed; lem plugin add opencode puts that right\n", "")
+	does(0, noClaude+"OpenCode plugin: broken, run lem plugin add opencode\n", "")
 	does(0, added, "", "add", "opencode")
 	shown := "This takes the plugin out of OpenCode: it deletes the link " + link + ".\nIt deletes " + folder + ".\n"
 	does(0, shown+"removed from OpenCode\n", "", "remove", "opencode", "--yes")
@@ -204,6 +214,89 @@ func TestLemPluginForEachAgent(t *testing.T) {
 			t.Errorf("%v: %d", args, code)
 		}
 	}
+}
+
+// An engine that starts after an update adds the plugin where an agent has none, says so in a line,
+// and leaves out what the user said no to until they add it themselves.
+func TestAnUpdateAddsThePlugin(t *testing.T) {
+	home, err := filepath.EvalSymlinks(filepath.Dir(stateHome(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "PATH"} {
+		t.Setenv(name, "")
+	}
+	lib, program := filepath.Join(home, ".local/lib/lem"), filepath.Join(home, ".opencode/bin/opencode")
+	starts := func(want string) {
+		t.Helper()
+		var out bytes.Buffer
+		updateAgentPlugins(log.New(&out, "", 0), agentsHere(environment()))
+		if out.String() != want {
+			t.Fatalf("the log: %q, want %q", out.String(), want)
+		}
+	}
+	listed := func(want string) {
+		t.Helper()
+		if code, out, errs := lem(t, "plugin"); code != 0 || !strings.HasSuffix(out, "OpenCode plugin: "+want+"\n") {
+			t.Fatalf("%d %q %q, want %q", code, out, errs, want)
+		}
+	}
+	does := func(args ...string) {
+		t.Helper()
+		if code, out, errs := lem(t, append([]string{"plugin"}, args...)...); code != 0 {
+			t.Fatalf("%v: %d %q %q", args, code, out, errs)
+		}
+	}
+	const added = "agent plugin: opencode: added\n"
+
+	starts("") // no agent, and no Lem folder either
+	for _, d := range []string{lib, filepath.Dir(program)} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	starts("")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	starts(added)
+	listed("installed")
+	starts("")
+
+	does("remove", "opencode", "--yes")
+	starts("")
+	listed("not installed")
+	does("add", "opencode")
+	starts("")
+	listed("installed")
+
+	does("remove", "opencode", "--yes")
+	does("add", "opencode")
+	if err := agentsetup.Decline(lib); err != nil { // as lem install --no-plugin does
+		t.Fatal(err)
+	}
+	starts("")
+	listed("installed")
+	if _, err := agentsHere(environment()).Find("opencode").RemoveNow(); err != nil {
+		t.Fatal(err)
+	}
+	starts("")
+	listed("not installed")
+	does("add", "opencode")
+	starts("")
+	listed("installed")
+
+	// Something else in its place is said, and is no reason not to start.
+	does("remove", "opencode", "--yes")
+	if err := os.RemoveAll(filepath.Join(lib, "agent")); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, ".config/opencode/plugins/lem-agent")
+	if err := os.MkdirAll(link, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	starts("agent plugin: opencode: not added: " + link + " is there already and is not Lem's, so Lem leaves it alone: move it away, then run lem plugin add opencode\n")
 }
 
 // The plugin goes where the user's own OpenCode reads it, which their shell may say.

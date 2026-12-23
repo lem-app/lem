@@ -13,7 +13,8 @@
 // the plan's digest back, works the plan out again and refuses when anything in it is no
 // longer so. The yes is remembered in a record beside the files, with what was added, so that
 // a newer engine may replace the files and a removal undoes that much and no more. Installing
-// Lem where the agent is (AddNow) is such a yes, unless the user has taken the plugin out.
+// or updating Lem where the agent is (AddNow) is such a yes, unless the user has said no: they took
+// the plugin out, or installed Lem without plugins (Decline).
 package agentsetup
 
 import (
@@ -190,7 +191,7 @@ func (s *Setup) Name() string { return "Claude Code" }
 // The first Claude Code that loads a plugin of this kind.
 const minClaude = "2.1.336"
 
-func (s *Setup) find() program { return find(s.Programs, minClaude, "@anthropic-ai/claude-code") }
+func (s *Setup) find() program { return find(s.Programs, minClaude, nil, "@anthropic-ai/claude-code") }
 
 func (s *Setup) Here() bool { return s.here(s.find()) }
 
@@ -555,17 +556,17 @@ func (s *Setup) Apply(a Action, agreed string) error {
 	})
 }
 
-// AddNow adds the plugin for someone installing Lem on a machine with Claude Code, for whom
-// running the installer is the yes: the same plan as the dashboard's, recorded the same way.
-// It adds nothing, and says nothing, where Claude Code is not, where the user took the plugin
-// out or once agreed to it (an update's to refresh, the dashboard's to repair), or where
+// AddNow adds the plugin for an install or an update of Lem on a machine with Claude Code, which
+// is the yes: the same plan as the dashboard's, recorded the same way.
+// It adds nothing, and says nothing, where Claude Code is not, where the user said no or once
+// agreed to it (an update's to refresh, the dashboard's to repair), or where
 // Claude's settings already name lem-agent, which is theirs. It refuses where Claude Code's
 // version cannot be told, as it could be too old to load the plugin. A plan of nil is nothing
 // done.
 func (s *Setup) AddNow() (*Plan, error) {
 	var p *Plan
 	err := s.store().locked(func(r *os.Root) error {
-		if s.store().wasTakenOut(r) {
+		if s.store().declined(r) {
 			return nil
 		}
 		c := s.find()

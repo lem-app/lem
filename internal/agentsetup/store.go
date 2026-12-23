@@ -16,10 +16,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const agentDir = "agent"
+const (
+	agentDir = "agent"
+	// The user's no to a plugin in any agent, those Lem comes to know later included.
+	noPlugins = agentDir + "/no-plugins"
+)
 
 // store is Lem's own part of one agent's plugin, in Lem's folder: the plugin's files, the record
-// of the yes, and that the user took the plugin out, so that installing Lem again leaves it out.
+// of the yes, and that the user took the plugin out, so that neither an install nor an update brings it back.
 type store struct{ lib, name string }
 
 func (s store) dir() string     { return agentDir + "/" + s.name }
@@ -88,9 +92,31 @@ func (s store) there(r *os.Root) bool {
 	return err == nil || s.hasRecord(r)
 }
 
-func (s store) wasTakenOut(r *os.Root) bool {
-	_, err := r.Lstat(s.removed())
-	return err == nil
+func (s store) declined(r *os.Root) bool {
+	_, one := r.Lstat(s.removed())
+	_, all := r.Lstat(noPlugins)
+	return one == nil || all == nil
+}
+
+// Decline records that the user wants no plugin: AddNow then adds none. An agent's own Install
+// still does.
+func Decline(lib string) error {
+	return store{lib: lib}.locked(func(r *os.Root) error {
+		if err := put(r, noPlugins, nil); err != nil {
+			return fail(CodeFailed, "Lem's record cannot be written", err)
+		}
+		return nil
+	})
+}
+
+// ForgetDecline is the uninstaller's.
+func ForgetDecline(lib string) error {
+	return store{lib: lib}.locked(func(r *os.Root) error {
+		if err := r.Remove(noPlugins); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fail(CodeFailed, "Lem's record cannot be removed", err)
+		}
+		return nil
+	})
 }
 
 func (s store) tookOut(r *os.Root) error {

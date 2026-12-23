@@ -492,9 +492,7 @@ func TestARefusalSaysWhatToRunNext(t *testing.T) {
 	says("removing, with a yes", b.l.Apply(Remove, "x"), "then run "+remove, add)
 	_, err = b.l.RemoveNow()
 	says("uninstalling", err, "", "lem plugin")
-	if st := b.state(Broken, WhyFolder); !strings.Contains(st.Note, "then run "+add) {
-		t.Errorf("%q", st.Note)
-	}
+	b.state(Broken, WhyFolder)
 }
 
 // OpenCode is found and its version told without a run of it. Too old is refused with what to do;
@@ -504,7 +502,10 @@ func TestOpenCodesVersion(t *testing.T) {
 	if err := b.refused(CodeOldAgent); !strings.Contains(err.Error(), "OpenCode 2.6.6 is too old") || !strings.Contains(err.Error(), "2.6.7 or later") {
 		t.Fatalf("%v", err)
 	}
-	b.state(NotInstalled, "old_agent")
+	const needs = "needs OpenCode 2.6.7 or later"
+	if st := b.state(NotInstalled, "old_agent"); st.Note != needs {
+		t.Errorf("%q", st.Note)
+	}
 	old := b.l.Programs[0]
 
 	unknown := b.opencode(filepath.Join(b.home, "own"), "unknown")
@@ -514,11 +515,13 @@ func TestOpenCodesVersion(t *testing.T) {
 			t.Fatalf("%v: %v %v", programs, p, err)
 		}
 		st := b.state(Installed, "")
-		if told := st.Version != ""; told == strings.Contains(st.Note, "cannot be told") || told != (st.Version == "2.10.0") {
+		if told := st.Version != ""; st.Note != "" || told != (st.Version == "2.10.0") {
 			t.Errorf("%v: %+v", programs, st)
 		}
 		b.l.Programs = []string{old} // gone back to since
-		b.state(Broken, WhyOld)
+		if st := b.state(Broken, WhyOld); st.Note != needs {
+			t.Errorf("%q", st.Note)
+		}
 		if _, err := b.l.RemoveNow(); err != nil {
 			t.Fatal(err)
 		}
@@ -530,6 +533,69 @@ func TestOpenCodesVersion(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(b.home, "ran")); err == nil {
 		t.Fatal("opencode was run")
+	}
+}
+
+// Each of OpenCode's installers leaves the version somewhere else, its own in the program alone.
+func TestOpenCodesVersionByInstaller(t *testing.T) {
+	const at = "/$bunfs/root/"
+	built := func(version string) string {
+		return `import{zt}from"` + at + `chunk.js";var Fn="latest",Si="` + version + `",$L="latest",Tg="cli";var a="9.9.9",b="beta"`
+	}
+	pkg := func(name, version string) string { return `{"name":"` + name + `","version":"` + version + `"}` }
+	const npm, bun, v1, cellar = "npm/lib/node_modules/@opencode/cli/", ".bun/install/global/node_modules/@opencode/cli/", "npm/lib/node_modules/opencode-ai/", "homebrew/Cellar/opencode/"
+	for name, c := range map[string]struct {
+		files      map[string]string // the first is the program
+		program    string
+		link, want string
+	}{
+		"its own": {map[string]string{".opencode/bin/opencode": built("2.6.6")}, ".opencode/bin/opencode", "", "2.6.6"},
+		"its own, beside other packages": {map[string]string{".opencode/bin/opencode": built("2.6.6"), ".opencode/package.json": pkg("tools", "9.9.9")},
+			".opencode/bin/opencode", "", "2.6.6"},
+		"its own, of a build that says it otherwise": {map[string]string{".opencode/bin/opencode": `var a="2.6.6";b="latest"`}, ".opencode/bin/opencode", "", ""},
+		"its own, of a preview":                      {map[string]string{".opencode/bin/opencode": built("0.0.0-beta-17236")}, ".opencode/bin/opencode", "", ""},
+		"npm":                                        {map[string]string{npm + "bin/opencode.exe": "", npm + "package.json": pkg("@opencode/cli", "2.6.6")}, npm + "bin/opencode.exe", "npm/bin/opencode", "2.6.6"},
+		"npm, version 1":                             {map[string]string{v1 + "bin/opencode.exe": "", v1 + "package.json": pkg("opencode-ai", "1.19.6")}, v1 + "bin/opencode.exe", "npm/bin/opencode", "1.19.6"},
+		"bun":                                        {map[string]string{bun + "bin/opencode.exe": "", bun + "package.json": pkg("@opencode/cli", "2.6.6")}, bun + "bin/opencode.exe", ".bun/bin/opencode", "2.6.6"},
+		"Homebrew":                                   {map[string]string{cellar + "2.5.1/bin/opencode": ""}, cellar + "2.5.1/bin/opencode", "homebrew/bin/opencode", "2.5.1"},
+		"Homebrew, built anew":                       {map[string]string{cellar + "2.5.1_2/bin/opencode": ""}, cellar + "2.5.1_2/bin/opencode", "homebrew/bin/opencode", "2.5.1"},
+		"a folder like Homebrew's":                   {map[string]string{"apps/opencode/2.5.1/bin/opencode": ""}, "apps/opencode/2.5.1/bin/opencode", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newLinkBox(t, "")
+			for file, text := range c.files {
+				b.mkdir(filepath.Dir(filepath.Join(b.home, file)))
+				b.write(filepath.Join(b.home, file), text)
+			}
+			program := filepath.Join(b.home, c.program)
+			if err := os.Chmod(program, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if c.link != "" {
+				b.mkdir(filepath.Dir(filepath.Join(b.home, c.link)))
+				b.symlink(program, filepath.Join(b.home, c.link))
+				program = filepath.Join(b.home, c.link)
+			}
+			b.l.Programs = []string{program}
+			if p := b.l.find(); !p.found || p.version != c.want {
+				t.Errorf("%+v, want %q", p, c.want)
+			}
+		})
+	}
+}
+
+// The program is read a part at a time, and what is looked for may lie across two of them.
+func TestTheVersionInsideIsFoundWhereverItIs(t *testing.T) {
+	const said = `="2.6.6",GL="latest"`
+	for at := 1<<20 - len(said) - 1; at <= 1<<20+1; at++ {
+		if got := openCodeInside(strings.NewReader(strings.Repeat("x", at) + said)); got != "2.6.6" {
+			t.Fatalf("at %d: %q", at, got)
+		}
+	}
+	for _, none := range []string{"", "x", strings.Repeat("x", 3<<20)} {
+		if got := openCodeInside(strings.NewReader(none)); got != "" {
+			t.Fatalf("%q", got)
+		}
 	}
 }
 
@@ -787,6 +853,41 @@ func TestAddNowOfALink(t *testing.T) {
 	if b.l.Place() != b.place() {
 		t.Fatalf("%q", b.l.Place())
 	}
+}
+
+// A no to plugins is to every agent's, until the user adds one: then that one is there to stay, and
+// the others are still not added.
+func TestDecline(t *testing.T) {
+	b := newLinkBox(t, "2.6.7")
+	b.Programs = []string{b.claude("2.1.1000")}
+	b.write(b.file(), "{}")
+	if err := Decline(b.Lib); err != nil {
+		t.Fatal(err)
+	}
+	before := b.snapshot()
+	b.addNow(false)
+	if p, err := b.l.AddNow(); p != nil || err != nil {
+		t.Fatalf("%v %v", p, err)
+	}
+	b.unchanged(before)
+	b.do(Install)
+	b.state(Installed, "")
+	b.addNow(false)
+	b.l.Plugin["tui.js"] = append(b.l.Plugin["tui.js"], ' ')
+	if done, err := b.l.Refresh(); !done || err != nil {
+		t.Fatalf("%v %v", done, err)
+	}
+	b.state(Installed, "")
+	if _, err := b.l.RemoveNow(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ForgetDecline(b.Lib); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(b.Lib, "agent")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Lem's folder keeps %v", err)
+	}
+	b.addNow(true)
 }
 
 // A newer engine replaces the files alone, and nothing where the user took them or the link away.

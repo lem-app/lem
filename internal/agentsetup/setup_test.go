@@ -787,7 +787,7 @@ func TestClaudesVersion(t *testing.T) {
 		{[]string{old, recent}, program{found: true, version: "2.1.1000"}},
 		{[]string{old, script}, program{found: true}},
 	} {
-		if got := find(c.programs, minClaude, "@anthropic-ai/claude-code"); got != c.want {
+		if got := find(c.programs, minClaude, nil, "@anthropic-ai/claude-code"); got != c.want {
 			t.Errorf("%v: %+v, want %+v", c.programs, got, c.want)
 		}
 	}

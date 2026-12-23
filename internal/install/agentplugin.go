@@ -11,7 +11,7 @@ import (
 
 // addAgentPlugins adds Lem's plugin to each coding agent on this machine: installing Lem is the
 // yes, so it is not asked, and what was changed is said. Where an agent is not, or the user took
-// the plugin out, nothing is said. A failure is said and is no failure of the install, which goes
+// said no, nothing is said. A failure is said and is no failure of the install, which goes
 // on, as do the other agents.
 func (in *Installer) addAgentPlugins() {
 	for _, a := range in.Agents.All() {
@@ -92,5 +92,8 @@ func (in *Installer) removeAgentPlugins() {
 			// Not installed: what may be left is the record that the user took it out.
 			_ = a.RemoveFiles()
 		}
+	}
+	if err := agentsetup.ForgetDecline(in.Layout.Lib()); err != nil {
+		in.say("note: %v", err)
 	}
 }

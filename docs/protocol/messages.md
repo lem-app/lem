@@ -927,14 +927,14 @@ terminal. Reloading plugins alone does not start a session. An OpenCode that is 
 link that is made, changed or removed at once.
 
 An engine that starts after an update replaces the plugin's files with its own where they and the
-record of the yes are still there and the plugin is on in Claude, or its link is there; it writes
-nothing otherwise.
+record of the yes are still there and the plugin is on in Claude, or its link is there. To an agent
+on the machine without the plugin it adds it, as `lem install` does, and its log says so.
 
 `lem install` adds the plugin to each agent on the machine by the same plan, without this stream,
-once the machine is enrolled and Lem runs: running the installer is the yes, and it prints what it
-changed. It does not where the user took the plugin out (here or with `lem plugin remove`), where it
-was agreed to before, where Claude Code's version cannot be told, or with `--no-plugin`; `lem
-update` never adds it. `lem plugin add` does so for one agent at the machine.
+once the machine is enrolled: running the installer is the yes, and it prints what it changed.
+Neither adds it where the user took the plugin out (here or with `lem plugin remove`), where it was
+agreed to before, where Claude Code's version cannot be told, or once Lem was installed with
+`--no-plugin`. `lem plugin add` adds it to one agent at the machine all the same.
 
 Two things the engine does not see, and `installed` is said all the same: settings an organization
 manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` or
