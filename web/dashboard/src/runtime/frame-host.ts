@@ -20,7 +20,7 @@ import type {
   SessionsSaid,
   TerminalTimings,
 } from '@/api/types';
-import { markGiven } from './focus-guard';
+import { chromium, markGiven } from './focus-guard';
 import {
   LatestGate,
   REAL_CLOCK,
@@ -56,7 +56,7 @@ export const ENTRY: Record<FrameKind, string> = {
 
 export const GIVE_WAIT_MS = 10_000;
 
-let waiting: { host: FrameHost; at: number } | null = null;
+let waiting: { host: FrameHost; at: number; kept: boolean } | null = null;
 
 export function dropWaitingGive(host?: FrameHost): void {
   if (host === undefined || waiting?.host === host) waiting = null;
@@ -202,9 +202,12 @@ export function endPush(endpoint: string | null): void {
 }
 
 export interface FrameHostLike {
+  // The element is in place at once, empty until load().
   mount(parent: HTMLElement): void;
+  load(): void;
   post(msg: FrameOut): void;
-  reload(): void;
+  // keepKeys: the keys stay with the frame if it has them now, and nobody takes them meanwhile.
+  reload(keepKeys?: boolean): void;
   // The frame's document is taken down and the element stays where it is; reload() brings a new
   // one.
   blank(): void;
@@ -452,7 +455,6 @@ export class FrameHost implements FrameHostLike {
   private tellStart(): void {
     if (this.starting === null) return;
     const { do: how, again, text } = this.starting;
-    this.starting.again = true;
     this.post({
       v: 1,
       t: 'agent_start',
@@ -505,12 +507,17 @@ export class FrameHost implements FrameHostLike {
     if (this.el.parentElement === parent) return;
     window.addEventListener('message', this.listener);
     if (this.kind === 'terminal') terminals.add(this);
-    this.el.src = this.origin + ENTRY[this.kind];
     parent.appendChild(this.el);
+  }
+
+  load(): void {
+    this.el.src = this.origin + ENTRY[this.kind];
   }
 
   post(msg: FrameOut): void {
     this.el.contentWindow?.postMessage(msg, this.origin);
+    // Until its offer a frame reaches no machine, and can have typed nothing there.
+    if (msg.t === 'offer' && this.starting !== null) this.starting.again = true;
     if (msg.t !== 'init') return;
     this.inited = true;
     if (this.kind === 'terminal' && this.barShown) this.post({ v: 1, t: 'agent_bar', on: true });
@@ -519,15 +526,18 @@ export class FrameHost implements FrameHostLike {
     for (const kind of this.asked.keys()) this.post(MACHINE_ASK[kind](true));
     this.tellStart();
     if (waiting?.host !== this) return;
-    const ok = performance.now() - waiting.at < GIVE_WAIT_MS;
+    const { activeElement, body } = this.el.ownerDocument;
+    const { at, kept } = waiting;
     waiting = null;
+    const free = !kept || activeElement === this.el || activeElement === body;
+    const ok = free && performance.now() - at < GIVE_WAIT_MS;
     if (ok) this.give();
   }
 
   // A new element is a new window, so anything the outgoing document posts (a forged ready) fails
   // the
   // source check.
-  reload(): void {
+  reload(keepKeys = false): void {
     this.inited = false;
     resetSignals(this);
     this.setAgentSetup(false);
@@ -538,11 +548,17 @@ export class FrameHost implements FrameHostLike {
       old.src = this.origin + ENTRY[this.kind];
       return;
     }
+    const had = keepKeys && old.ownerDocument.activeElement === old;
     const fresh = this.make(old.getAttribute('title') ?? '');
     this.frameEl = fresh;
     fresh.src = this.origin + ENTRY[this.kind];
     old.replaceWith(fresh);
     for (const fn of [...this.elementWatchers]) fn(fresh, old);
+    if (!had) return;
+    // WebKit gives a frame the keys later only if its window was focused now. On Chromium the keys
+    // of one focused now can be lost as its document comes, and focus() then does nothing.
+    if (!chromium(fresh.ownerDocument)) this.focus();
+    waiting = { host: this, at: performance.now(), kept: true };
   }
 
   // The element stays mounted, so the pane does not take it for one never started. What ran in it
@@ -568,7 +584,7 @@ export class FrameHost implements FrameHostLike {
     // Before its init the frame drops every message, so the message waits. Focus the window now, in
     // the
     // user's act: on WebKit a frame up seconds later can no longer take the keys by itself.
-    waiting = this.inited ? null : { host: this, at: performance.now() };
+    waiting = this.inited ? null : { host: this, at: performance.now(), kept: false };
     this.give(this.inited);
   }
 

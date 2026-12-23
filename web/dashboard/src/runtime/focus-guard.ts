@@ -588,7 +588,7 @@ export class FocusGuard {
   }
 }
 
-function chromium(doc: Document): boolean {
+export function chromium(doc: Document): boolean {
   return /\bChrom(e|ium)\//.test(doc.defaultView?.navigator.userAgent ?? '');
 }
 
