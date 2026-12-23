@@ -27,6 +27,8 @@ async function inView(page: Page, f: Frame): Promise<Frame> {
   await activateFrame(page, f);
   await layoutButton(f, 'Agent').click();
   await expect(field(f)).toBeVisible();
+  // The box is there a frame before the conversation: until that is drawn, nothing of it was seen.
+  await expect(units(f).first()).toBeAttached();
   return f;
 }
 
@@ -108,7 +110,7 @@ test('what came while the conversation was out of sight is under the line too, u
 });
 
 // The page is looked at before what it missed has come: on a phone that was locked, the connection
-// is made again only then.
+// is made again only then, and may be found lost only then.
 const LOST: Record<string, (page: Page, f: Frame) => Promise<() => unknown>> = {
   'its connection': async (page) => {
     let connect = () => {};
@@ -129,8 +131,8 @@ const LOST: Record<string, (page: Page, f: Frame) => Promise<() => unknown>> = {
     return () => f.evaluate(() => (window as unknown as { rtRetry: () => void }).rtRetry());
   },
 };
-for (const [what, lose] of Object.entries(LOST)) {
-  test(`out of sight long enough to lose ${what}: what was missed is under the line`, async ({ page }) => {
+for (const [what, lose] of Object.entries(LOST)) for (const found of ['before', 'after'] as const) {
+  test(`out of sight long enough to lose ${what}, found ${found} it is looked at again: what was missed is under the line`, async ({ page }) => {
     const f = await opened(page, user('u', 'Count'), ...many(0, 30));
     await expect.poll(async () => (await kept(f))?.seen).toBe('m29');
     const sight = (state: 'visible' | 'hidden') => f.evaluate((v) => {
@@ -138,6 +140,7 @@ for (const [what, lose] of Object.entries(LOST)) {
       document.dispatchEvent(new Event('visibilitychange'));
     }, state);
     await sight('hidden');
+    if (found === 'after') await sight('visible');
     const regain = await lose(page, f);
     await expect(f.locator('.lem-agent-status')).toHaveText('Reconnecting');
     await sight('visible');

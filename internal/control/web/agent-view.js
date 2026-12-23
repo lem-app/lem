@@ -288,6 +288,8 @@ export class AgentView {
         this.seen = 0;
         this.drawn = false;
         this.away = false;
+        // Something came since the conversation was last back in sight.
+        this.heard = false;
         // The first unit that was not seen as the user came back, under the "New" line.
         this.fresh = null;
         // The conversation shown, and what the tab keeps of it, under which key.
@@ -829,6 +831,9 @@ export class AgentView {
     // --- What the session says ---
 
     changed(what) {
+        // Lost with nothing heard since: it may have been gone before the user was back.
+        if (what === 'link' && !this.heard) this.away = true;
+        else if (!this.model.loading && (what === 'state' || typeof what === 'object')) this.heard = true;
         if (what === 'state') this.waited();
         if (what === 'state' && this.model.state?.status !== 'idle') {
             this.turns++;
@@ -1337,6 +1342,7 @@ export class AgentView {
         if (!this.visible) this.away = true;
         if (!this.visible || this.model.loading) return;
         const { away } = this;
+        if (away) this.heard = false;
         // With the connection lost, what was missed is still to come.
         this.away = away && !this.stream.live && !this.ended;
         if (!this.drawn || (away && this.stick && this.firstNew() >= 0)) this.comeBack();
