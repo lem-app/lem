@@ -127,6 +127,8 @@ export function optionalAddon(term, make) {
     }
 }
 
+// How long a link drawn under a resting mouse may wait to be shown as one.
+const LINK_LOOK_MS = 100;
 // How long the question a link asks must have been there before Open answers it.
 const LINK_ANSWER_MS = 500;
 
@@ -2633,16 +2635,22 @@ function terminal(frame, trip, early) {
         else offerLink(href);
     }
     // Not through the browser's mouse events for a tap: Chromium sends them at once, before xterm
-    // has found the
-    // link, and touch adjustment may move them to another row. Dispatched on the screen alone, not
-    // bubbling,
-    // so no mouse report reaches the program.
+    // has found the link, and touch adjustment may move them to another row.
     let touchedAt = -Infinity;
     let tapping = false;
     // The touchend of the tap being looked up, the user's act a link to the machine is sent for.
     let tapEvent = null;
     // The mouse is over a link of xterm.js's, whatever it leads to.
     let overLink = false;
+    // Dispatched on the screen alone, not bubbling, so no mouse report reaches the program.
+    const mouseTo = (x, y) => screenEl.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }));
+    // xterm.js asks for a row's links only as the mouse comes to it from another.
+    function mouseOffRow(x, y) {
+        const r = screenEl.getBoundingClientRect();
+        const h = r.height / term.rows;
+        screenEl.dispatchEvent(new MouseEvent('mouseleave'));
+        mouseTo(x, y + h < r.bottom ? y + h : y - h);
+    }
     function tapLink(x, y, event) {
         if (rowsView?.on) {
             // The rows find their own links: a tap on one asks.
@@ -2653,15 +2661,11 @@ function terminal(frame, trip, early) {
             return;
         }
         if (screenEl === null) return;
-        const move = (cy) => screenEl.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: cy }));
-        const r = screenEl.getBoundingClientRect();
-        const h = r.height / term.rows;
-        screenEl.dispatchEvent(new MouseEvent('mouseleave'));
-        move(y + h < r.bottom ? y + h : y - h);
+        mouseOffRow(x, y);
         tapping = true;
         tapEvent = event;
         try {
-            move(y);
+            mouseTo(x, y);
         } finally {
             tapping = false;
             tapEvent = null;
@@ -2753,6 +2757,33 @@ function terminal(frame, trip, early) {
         e.preventDefault();
         e.stopPropagation();
         term.focus();
+    });
+    // The links xterm.js keeps for the row under the mouse are of the text it had when the mouse
+    // came to it: once the screen is drawn anew, a press would open one of those, or none. They
+    // are asked for again before xterm.js hears of the mouse, or else soon, not at every draw: a
+    // program that prints without end would pay for it in each frame.
+    // Where the mouse rests is read from pointer events: a mouse event's point is moved (unscale).
+    let resting = null;
+    let outdated = false;
+    let relook = 0;
+    const lookAgain = () => {
+        clearTimeout(relook);
+        relook = 0;
+        if (resting === null) return;
+        outdated = false;
+        mouseOffRow(resting.x, resting.y);
+        mouseTo(resting.x, resting.y);
+    };
+    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+        screenEl?.addEventListener(type, (e) => {
+            resting = e.pointerType === 'touch' ? null : { x: e.clientX, y: e.clientY };
+            if (outdated) lookAgain();
+        });
+    }
+    screenEl?.addEventListener('pointerleave', () => { resting = null; });
+    term.onRender(() => {
+        outdated = true;
+        if (resting !== null && relook === 0) relook = setTimeout(lookAgain, LINK_LOOK_MS);
     });
     let webgl = null;
     el.dataset.renderer = 'dom';
