@@ -3,7 +3,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FolderLister, LIST, childOf, filesChoices, listDoc, listFailure, paneSize, parentOf, sortedEntries, synList, whenText } from '../term.js';
+import { childOf, folderNote, homeShort, parentOf, sortedEntries } from '../folder.js';
+import { FolderLister, LIST, filesChoices, listDoc, listFailure, paneSize, synList, whenText } from '../term.js';
 import { FLAG_FIN, FLAG_SYN } from '../connection.js';
 
 const enc = (v) => new TextEncoder().encode(typeof v === 'string' ? v : JSON.stringify(v));
@@ -142,4 +143,13 @@ test('a refused listing says why; a cancelled one tells the engine; the session 
     const c = l.list(ch);
     l.endAll();
     await assert.rejects(c.done, (e) => e.code === 'disconnected');
+});
+
+test('what is not in sight of a folder is said', () => {
+    const of = (n, more = false, unnamed = 0) => ({ entries: Array.from({ length: n }, (_, i) => file(`f${i}`)), more, unnamed });
+    assert.equal(folderNote(of(0), 0), 'Empty folder');
+    assert.equal(folderNote(of(2), 0), 'Only hidden files');
+    assert.equal(folderNote(of(2), 2, 0), 'Nothing matches');
+    assert.equal(folderNote(of(2), 2), '');
+    assert.equal(folderNote(of(2000, true, 1), 2000), 'Showing the first 2,000: use the terminal for the rest. 1 name cannot be shown');
 });

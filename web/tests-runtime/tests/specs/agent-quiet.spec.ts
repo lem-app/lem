@@ -21,7 +21,7 @@ const ran = (id: string, command: string, text = '', state = 'done'): Event[] =>
 const thought = (id: string, text: string, done = true): Event => ({ kind: 'message', id, at: 1, role: 'thinking', text, done });
 
 const lines = (f: Frame) => f.locator('.lem-agent-units .lem-agent-line:visible');
-const ends = (f: Frame) => f.locator('.lem-agent-end');
+const ends = (f: Frame) => f.locator('.lem-agent-end-said');
 
 async function opened(page: Page, ...events: Event[]): Promise<Frame> {
   await agent.session();
@@ -141,13 +141,13 @@ test('a turn that changed files ends with how much, once, after its last words',
     user('u3', 'One more'), ...edited('e5', 'c.ts', ['+z']), state('busy'));
   const all = () => f.locator('.lem-agent-list > .lem-agent-units > .lem-agent-unit').allTextContents();
   await expect(ends(f)).toHaveText(['2 files changed+3−2']);
-  expect((await all()).indexOf('2 files changed+3−2')).toBe((await all()).indexOf('Thanks') - 1);
+  expect((await all()).indexOf('2 files changed+3−2Review')).toBe((await all()).indexOf('Thanks') - 1);
   await agent.say(state('idle'));
   await expect(ends(f)).toHaveText(['2 files changed+3−2', '1 file changed+1']);
   // Words that come after the session is idle, and work that goes on by itself: still at the end.
   await agent.say(says('a3', 'Done too.'));
   await expect.poll(all).toEqual(expect.arrayContaining(['Done too.']));
-  expect((await all()).at(-1)).toBe('1 file changed+1');
+  expect((await all()).at(-1)).toBe('1 file changed+1Review');
   await agent.say(state('busy'), ...edited('e6', 'd.ts', ['+y']));
   await expect(ends(f)).toHaveCount(1);
   await agent.say(state('idle'));
@@ -317,7 +317,7 @@ test('a change is counted in the turn that made it, live or loaded again', async
   await expect(f.locator('.lem-agent-end:visible')).toHaveCount(0);
   await agent.say(done, says('a', 'Done.'), state('idle'));
   await expect(ends(f)).toHaveText(['1 file changed+2']);
-  const turns = ['First', 'Edited a.ts +2', '1 file changed +2', 'Second', 'Done.'];
+  const turns = ['First', 'Edited a.ts +2', '1 file changed +2 Review', 'Second', 'Done.'];
   await expect.poll(() => drawn(f)).toEqual(turns);
   const g = await reloaded(page, 'Done.');
   await expect.poll(() => drawn(g)).toEqual(turns);

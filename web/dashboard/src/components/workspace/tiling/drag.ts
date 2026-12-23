@@ -163,14 +163,16 @@ export function tapGive(e: TapPress, give: () => void, atLift = false): void {
   if (!e.isPrimary) return;
   const el = e.currentTarget;
   const { pointerId: id, clientX: x0, clientY: y0 } = e;
-  const types = ['pointerup', 'pointercancel', 'lostpointercapture'] as const;
+  const types = ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const;
   const end = (u: PointerEvent) => {
     if (u.pointerId !== id) return;
+    const near = Math.hypot(u.clientX - x0, u.clientY - y0) <= TAP_SLOP;
+    if (u.type === 'pointermove' && near) return;
     for (const t of types) window.removeEventListener(t, end, true);
     if (u.type !== 'pointerup' || !el.isConnected) return;
     const r = el.getBoundingClientRect();
     const inside = u.clientX >= r.left && u.clientX <= r.right && u.clientY >= r.top && u.clientY <= r.bottom;
-    if (inside && Math.hypot(u.clientX - x0, u.clientY - y0) <= TAP_SLOP) give();
+    if (inside && near) give();
   };
   for (const t of types) window.addEventListener(t, end, true);
 }
