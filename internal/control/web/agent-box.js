@@ -7,7 +7,9 @@
 // The page that mounts it sets --lem-agent-fg and --lem-agent-bg to its two colours (and may set
 // --lem-agent-ring, --lem-agent-font, --lem-agent-size, --lem-agent-lift and --lem-agent-line),
 // and keeps this one element for as long as the terminal is open: another layout moves the element
-// and never makes a second. drafted tells that page each change of the draft, to keep for a reload.
+// and never makes a second. typed tells that page each change of the draft, to keep for a reload.
+
+import { LAST_PATH, unquote } from './paths.js';
 
 // One action is one line of at most 256 KiB to the engine, its id and quoting included.
 const MAX_ACTION = 256 * 1024 - 512;
@@ -37,12 +39,14 @@ const WHY = Object.freeze({
     unsupported: 'Not sent: the session does not take this',
 });
 
+// Of a first message, which the terminal itself has to take.
+const FIRST = Object.freeze({
+    ...WHY,
+    invalid: 'Not sent: there is unsent text in the terminal',
+    unsupported: 'Not sent: send the first message in the terminal',
+});
 const UNKNOWN = 'May not have been sent';
 
-// A path as the session's plugin writes it after a message's words, one word as a shell reads it:
-// as it is, or in single quotes, with a quote, a backslash or a ! outside them behind a backslash.
-const LAST_PATH = /(?:^|\s)([A-Za-z0-9_@%+=:,./-]+|'(?:[^'\\!]|'\\['\\!]')*')$/;
-const unquote = (w) => (w.startsWith("'") ? w.slice(1, -1).replace(/'\\(.)'/g, '$1') : w);
 // The most a run of them can be: MAX_FILES paths of 4 KiB, each written at most four times as long.
 const PATHS_TAIL = 16 * (4 * 4096 + 3);
 
@@ -92,6 +96,26 @@ export const asTaken = (s) => s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-
 // Without the blank lines around it; the first line keeps its indent, as pasted code needs it.
 export function messageText(value) {
     return value.replace(/^\s*\n/, '').trimEnd();
+}
+
+// Where a message names ref, as a word of its own; -1 for nowhere.
+function refAt(text, ref) {
+    let at = text.lastIndexOf(ref);
+    while (at >= 0 && !(/(^|\s)$/.test(text.slice(0, at)) && /^(?!-?\d)/.test(text.slice(at + ref.length)))) at = at === 0 ? -1 : text.lastIndexOf(ref, at - 1);
+    return at;
+}
+export const refersTo = (text, ref) => refAt(text, ref) >= 0;
+export const endsInRef = (text, ref) => refAt(text, ref) >= 0 && text.slice(refAt(text, ref) + ref.length).trim() === '';
+
+// A message with the reference `now` in the place of `was`, or on a line of its own at the end where
+// it has no `was`; '' for none.
+export function withRef(text, was, now) {
+    const at = was === null ? -1 : refAt(text, was);
+    if (at < 0) return now === '' ? text : `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${now} `;
+    const [before, after] = [text.slice(0, at), text.slice(at + was.length)];
+    if (now !== '') return before + now + after;
+    const rest = after.replace(/^ /, '');
+    return (rest === '' || rest.startsWith('\n') ? before.replace(/\n$/, '') : before) + rest;
 }
 
 const bare = (name) => (name.startsWith('/') ? name.slice(1) : name);
@@ -394,10 +418,10 @@ let boxes = 0;
 // files, where the page may send them: { can() whether it may now, send(file, into, progress)
 // resolving to the file's path on the machine or rejecting with { code }, why(code, name, done)
 // the words for a failure, dropped(dataTransfer) the { files, folders } of a drop }.
-// drafted(raw) is told what the field holds, at each change of it.
 // wrote() is told of each change of what the box holds while the agent asks (update's asked): the
 // box is then one line that sends nothing, and its words go with an answer given above it.
-export function createBox({ act, dropped = () => {}, wrote = () => {}, drafted = () => {}, files: uploads = null }) {
+// typed(raw) is told what the field holds, at each change of it.
+export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = () => {}, files: uploads = null }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
     let can = new Set();
@@ -537,7 +561,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, drafted =
         render();
         grow();
         listUpdate();
-        drafted(field.value);
+        typed(field.value);
     }
 
     // Chromium drops a composition whose field is written to, and never says that it ended.
@@ -554,11 +578,13 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, drafted =
 
     // What is written leaves the field at once, so the next message can be started, and is held in
     // the outbox until the session has it.
+    const empty = () => asTaken(field.value) === '' && attached.length === 0;
+
     function submit() {
         if (asked) return;
         const raw = field.value;
         const text = messageText(raw);
-        if (text === '' && attached.length === 0) return;
+        if (empty()) return;
         if (attached.some((a) => a.state === 'sending')) {
             tell('Sending the files first');
             return;
@@ -601,7 +627,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, drafted =
                 entry.lost = true;
                 return;
             }
-            const why = o.code === 'unknown' ? UNKNOWN : WHY[o.code];
+            const why = o.code === 'unknown' ? UNKNOWN : (session?.id === 'home' ? FIRST : WHY)[o.code];
             if (o.ok || (o.code === 'unknown' && entry.came)) drop(entry, true);
             else if (o.code !== 'unknown' && field.value === '' && !composing && attached.length === 0 && !asked) {
                 drop(entry);
@@ -952,7 +978,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, drafted =
         send.hidden = asked;
         send.style.visibility = writable() ? '' : 'hidden';
         // aria-disabled, not disabled: a disabled button drops the keys it has to the page.
-        send.setAttribute('aria-disabled', String(field.value.trim() === '' && attached.length === 0));
+        send.setAttribute('aria-disabled', String(empty()));
         add.hidden = !attachable() || asked;
         shelf.hidden = attached.length === 0;
         send.setAttribute('aria-label', busy() && can.has('queue') ? 'Queue' : 'Send');
@@ -1097,7 +1123,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, drafted =
         },
         // Its words as they would go with an answer, '' for none.
         get words() { return asTaken(field.value); },
-        get empty() { return field.value.trim() === '' && attached.length === 0; },
+        get empty() { return empty(); },
         // Empties the field; put() takes back what this gives.
         take() {
             const raw = field.value;
@@ -1108,6 +1134,16 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, drafted =
         put(raw) { setField(field.value === '' ? raw : `${raw}\n\n${field.value}`); },
         // Its height for what it holds, now that it is on the page.
         fit: grow,
+        // Lines of a file named in the message (withRef), for the panel they are picked in.
+        refer(was, now) { setField(withRef(field.value, was, now)); },
+        refers: (ref) => refersTo(field.value, ref),
+        endsIn: (ref) => endsInRef(field.value, ref),
+        get takes() { return writable(); },
+        // A message written outside goes as one written here: what is not taken stays in the field.
+        say(text) {
+            setField(field.value === '' ? text : `${text}\n\n${field.value}`);
+            submit();
+        },
         came,
         focus,
         attach,

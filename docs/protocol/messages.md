@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 29 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 18 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 66 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 45 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 51 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 10 | 8188 B | the carrying channel's |
-| **total** | **168** | | |
+| **total** | **174** | | |
 
 ## control
 
@@ -184,26 +184,32 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `timings_ask` | D→frame | a terminal's: D asks for its speed figures, at most one a second while the user has its Terminal details open; reset true drops the figures first. The frame answers each with one timings. It grants nothing | `reset?` boolean | — |
 | `look` | D→frame | a terminal's: this browser's terminal appearance changed (a setting, the device turning light or dark, a preview while the user chooses): the frame draws by it at once, and tells the machine its new colours where the stream takes them. A change of font, size, line height, weight or padding measures the grid again once the changes stop, so the program is told one size, not one at every step. init carries the same, so the first frame is drawn in it | `look` `term_look` | — |
 | `wheel` | D→frame | a terminal's: the user turned the wheel over the pane's cover, which is over a frame without the keys: the frame turns it at that point as if it had been turned there. It gives no keys: typing stays where it is. x and y are in the frame, dx and dy how far, in hundredths of the event's own unit, towards the right and the end, or with left and up the other way; unit its deltaMode; wx and wy how much its wheelDelta is, where the browser has one. D sends it for a trusted event only, and none with Ctrl (the browser's zoom) | `x` integer 0..100000; `y` integer 0..100000; `dx` integer 0..10000000; `dy` integer 0..10000000; `unit` integer 0..2; `wx?` integer 0..1000000; `wy?` integer 0..1000000; `left?` boolean; `up?` boolean; `shift?` boolean; `alt?` boolean | — |
+| `touch` | D→frame | a terminal's: a finger on the pane's cover, which is over a frame without the keys: the frame scrolls what is under it as for a finger of its own. It is never a press, and gives no keys: typing stays where it is. x and y are where the finger came down, in the frame, dx and dy how far it is from there, in whole pixels, towards the right and the end, or with left and up the other way; at is the milliseconds since it came down. end is the lift, from which a flick goes on; cancel ends it with none | `phase` `"start"` \| `"move"` \| `"end"` \| `"cancel"`; `x` integer 0..100000; `y` integer 0..100000; `dx` integer 0..100000; `dy` integer 0..100000; `left?` boolean; `up?` boolean; `at` integer 0..86400000 | — |
 | `files` | D→frame | a terminal's: the user chose Files in its pane's menu. The frame opens its Files panel and takes the keys for it, but only on the owner's typing stream whose SYN reply offers listings (list); otherwise it says it cannot. It carries nothing and grants nothing: what the panel may list is the engine's to decide | none | — |
 | `agent_ask` | D→frame | a terminal's: the user chose Agent view in its pane's menu, or in its Details while a session is shown. The frame opens its question about the Claude Code plugin and takes the keys for it, but only on the owner's typing stream whose SYN reply offers it (agent_setup). It carries nothing and grants nothing: only a person's press on the frame's own question, with the digest of what it showed, makes the engine change anything | none | — |
+| `agent_start` | D→frame | a terminal's: the user sent New session in D, and this is the terminal just made for it. do is what the frame types there, one of its own fixed lines: start is claude, resume is claude --resume, and wait is nothing, for a frame loaded again after something was typed there (agent_started). again: a frame before this one was told to start it, and its last word (agent_started) may have been lost with it. So this one types nothing and says what the user is to type, and the message is written in the session's box and not sent. A first frame types once, and only while the shell's line editor waits in a terminal nobody has typed in; otherwise it says so and the user starts it. text is the user's first message: it is never typed, and goes to the session as the agent stream's own action once one is linked. D sends it only into a terminal frame of the user's own machine that the user opened as its owner. It grants nothing: whoever holds that stream can type | `do` `"start"` \| `"resume"` \| `"wait"`; `again?` boolean; `text?` string 1..32768 B | — |
 | `agent_bar` | D→frame | a terminal's: whether the pane's own bar shows what agent says. Only while it does (on true) does the frame leave its own bar out, so with a D that does not know agent the frame keeps it. Sent when it changes, and again after each init while true: before there is an agent, so that the frame's bar does not come and go as a session starts | `on` boolean | — |
 | `agent_others` | D→frame | a terminal's: whether someone other than this page's user may type in this terminal: true in a guest's tab (a Workspace or its own); in the owner's Workspace while share.list.response has a share of this machine's terminal that may type and is invited, accepted or active; in the owner's own tab while its presence names an active share that may type. Sent when it changes, and again after each init while true. With on true the frame's agent view names a user message by where it was written, and says You only for what this page sent; never told, or false, every user message is the user's own. It carries no name, id or count, and grants nothing | `on` boolean | — |
 | `sessions_ask` | D→frame | a terminal's, or the page without a terminal that a machine's own connection is made in (/__bb/machine): on true, the frame opens the machine's sessions stream on its connection, now or once there is one, and tells D what comes in sessions; on false it ends the stream and says no more. D sends it only into a frame of the user's own machine that the user opened as its owner, into one frame a machine, and only while the account has the agent view on and something in D shows the list. It grants nothing: the engine admits the stream by the permit the connection already has | `on` boolean | — |
 | `agent_layout` | D→frame | a terminal's: the user pressed Agent, Terminal or Both in the pane's own bar. It changes the layout and nothing more: it gives no keys. On a touch screen the terminal takes none until a press on its grid; elsewhere it may take those a focus after it gives, as a press in the frame's own bar would | `layout` `"agent"` \| `"terminal"` \| `"both"` | — |
 | `agent_push` | D→frame | a terminal's: this browser's push subscription, for the machine to tell this browser by a push notification, with Lem closed, that an agent's session waits or has finished. D sends it only into a terminal frame of the user's own machine that the user opened as its owner: never a guest's, never an app's (an app frame makes nothing of it). Sent after each init while the user has push notifications on, and when they turn them on. The frame keeps it and gives it to the machine as the agent stream's push action each time that stream opens, inside the terminal's connection: the control plane never has it. endpoint is the push service's address for this browser (web.push.apple.com and no other host, no query, fragment or user, at most 512 bytes), p256dh the browser's public key, auth its 16-byte secret, each as the browser gave them; key is the private key D made in this browser for this subscription and subscribed with (RFC 8292), with which the machine signs what it sends: it is of use for this one subscription and nothing else. It grants nothing: the engine takes the action from the terminal's owner alone | `endpoint` `push_endpoint`; `p256dh` `p256_pub`; `auth` `push_auth`; `key` `b64_32` | — |
 | `agent_unpush` | D→frame | a terminal's: the user turned push notifications off, or signs out: the frame forgets the subscription it was given and tells the machine to forget it (the agent stream's unpush action), now if that stream is open, else never: the browser has ended the subscription itself, and the push service tells the machine so. Sent only where agent_push is. It grants nothing | `endpoint` `push_endpoint` | — |
+| `open_answer` | D→frame | a terminal's: what became of an open_ask, by its id. shown: the question is in D's own chrome; refused: it will not be; closed: it is gone, opened or not, which D does not say. The frame passes it on to the engine only for an ask it posted and D has not ended, on the stream that brought it; anything else is dropped | `id` `open_id`; `state` `"shown"` \| `"refused"` \| `"closed"` | — |
 | `go` | D→frame | an app's, open in a pane of D: the user clicked Open on D's question about a link to this app's port pressed in a terminal, and the content frame goes to path and hash. D sends it only after that click, never on its own and never from a tab's shell. The frame takes it only from the origin it accepted init from, after init, through the same check as init's path (app_path and app_hash again; the browser's URL parser must give back exactly them at the frame's own origin), and only while the label worker controls the frame, so the navigation is the worker's and never reaches the control plane; anything else is dropped. Nothing of it is sent anywhere else | `path` `app_path`; `hash?` `app_hash` | — |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — |
 | `fp` | frame→D | answer to prepare; accepted only while D awaits it | `fp_b` `b64_32` | — |
 | `answer` | frame→D | the frame's answer; D checks its fingerprint equals fp_b | `cid` `id16`; `sdp` `sdp` | — |
 | `state` | frame→D | display only; never triggers a reconnect or a restart. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate), and again with open when the connection's ICE is back after disconnected or a restart. disconnected: the open connection's ICE went disconnected; D shows that it is reconnecting and sends a signaling heartbeat, and asks for no restart on it (a hint only, which an app's script can forge) | `cid` `id16`; `s` `"open"` \| `"disconnected"` \| `"closed"` \| `"failed"`; `path?` `"direct"` \| `"relay"` | — |
 | `copy_ask` | frame→D | a terminal's: a program tried to copy (OSC 52) right after the user's input there, and the machine is not allowed. It carries no text and grants nothing: D only shows its question in its own chrome | none | — |
+| `open_ask` | frame→D | a terminal's: a program on the machine asks to open a web page, by the engine's open stream, never by anything it prints. Posted by the owner's typing frame in D alone, never in a view or a resource's own tab. It opens nothing and grants nothing: D holds the address to the same rules again, answers open_answer, and only the user's press on D's own question, which shows the whole address, opens it. url is the address as the frame's URL parser wrote it. D takes it only from a frame of the user's own terminal, one question a terminal at a time and a bounded number of them, and keeps it in the page's memory only | `id` `open_id`; `url` `open_url` | — |
+| `open_gone` | frame→D | a terminal's: the engine withdrew an open_ask the frame had posted, as the program that asked no longer waits. D takes the question down unless another ask is on it, and answers nothing | `id` `open_id` | — |
 | `view_size` | frame→D | a terminal's view stream (offer mode view): the size the frame draws the owner's window at, sent on the view SYN reply and on each terminal tag 7. Display only: D may say the view is sized to the owner's window. Numbers only, each 2..1000; the frame sends none for a size outside them | `cid` `id16`; `cols` integer 2..1000; `rows` integer 2..1000 | — |
 | `stream_end` | frame→D | a terminal's view stream ended: refused, the engine reset it before its SYN reply (an engine from before sharing, a version-1 session, a permit that does not view); ended, the engine ended it after (a FIN or a reset: the view guard, the owner, the terminal gone). Sent once per stream. Display only, and carries none of the engine's words: what the engine printed is in the terminal | `cid` `id16`; `reason` `"refused"` \| `"ended"` | — |
 | `keys` | frame→D | a terminal's: its window took the keys (has true) or lost them (has false). On true D answers with focus only if this is the frame it gave the keys to, still shown and still holding them (a return to the browser window); a terminal sends nothing to its shell until a give or a press in it. On false D reads where the keys went at once. It grants nothing | `has` boolean | — |
 | `focus_out` | frame→D | a terminal's: the user pressed the pane-mode chord (Ctrl+Shift+Space, a trusted keydown, taken before the view-mode branch and before xterm, so it reaches no program) while this frame had the keys and was armed; the frame cancels the key and sends this. It carries nothing. D takes it only from a terminal frame (an app frame's realm is app script's: dropped whatever it says), only while that frame's iframe is D's activeElement, document.hasFocus() is true and the frame holds the keys by D's own give, only in the Workspaces view with panes, at most 4 a second per frame (every one received counts); then D takes the keys into its own document and enters pane mode with that pane selected. A terminal frame can give away only its own keys, and no key typed in pane mode reaches any frame. It grants nothing | none | — |
 | `content` | frame→D | an app's connection frame: whether its content frame has shown a document yet, sent when that changes. loading: the content frame is being made or its document is on its way; loaded: a document of the app has committed in it (parsed, not its load event, which waits for every image); failed: the label worker did not come up, or the content frame's navigation went past the worker twice. Display only, and carries nothing of the app's (no title, location or URL): D only shows a hint with a Reload the user may press, and never reloads, reconnects or counts anything on it, since app script shares the connection frame's realm and can forge it | `s` `"loading"` \| `"loaded"` \| `"failed"` | — |
 | `copy_supported` | frame→D | a terminal's: the engine said in its SYN reply that it carries program copies ("copy":true); D then shows the machine's program-copy setting. It carries nothing and grants nothing | none | — |
+| `agent_started` | frame→D | a terminal's that was sent agent_start: is typed as the first thing is typed there, the frame's line or the user's own keys, and done once the message was given to the session or the user dismissed it. D then holds nothing of it any more. It carries no text, and D takes it only from a frame it sent agent_start | `is` `"typed"` \| `"done"` | — |
 | `agent_setup` | frame→D | a terminal's: whether its engine answers about the Claude Code plugin and Claude Code is on that machine; D then shows Agent view in the pane's menu, or no longer. Sent when it changes. It grants nothing and says nothing else | `on` boolean | — |
 | `title` | frame→D | a terminal's: the title its program set (OSC 0 or 2, as tmux passes it: its set-titles), for the terminal's tab, sent when it changes, at most 4 a second (the frame keeps the last). Display text from another machine: the frame drops every character the text format refuses and cuts it to 120 bytes; D takes it only from a terminal frame, at most 4 a second per frame (the newest kept), cleans it again for its chrome, and shows it on a tab (or, with panes, a pane's header) of the user's own machine only, never a shared one: last, after its own label, the machine's name and its marks, in a style of its own, giving way before either loses a character (docs/protocol/terminal-status.md, accepted 2026-12-10). Empty: no title. It grants nothing | `s` string text 0..120 B | — |
 | `link` | frame→D | a terminal's: the user pressed a link to this machine itself (http with the host localhost, 127.x.x.x, [::1] or 0.0.0.0, or the bare localhost:PORT or 127.0.0.1:PORT many tools print): Ctrl+click (Cmd+click on a Mac) on it, or Open on the frame's own question after a tap, or a click or Enter on one in a document the frame's viewer shows. The frame sends it only for a trusted event within a second of a trusted press in its own window, or when a trusted Enter, pressed with no modifier on the document's link that has the focus, is let go there (an app that opens takes the keys, so none may be down), never in a view (offer mode view), and only port and path: no host, scheme or other text of the link. port is the link's, 80 when it names none; path its path and query when not / and only when it fits app_path, else absent; hash its fragment when it has one and it fits app_hash, else absent. D takes it only from a terminal frame of the user's own machine (never a guest's), only while that frame's iframe is D's activeElement and document.hasFocus() is true, at most one a second per frame. With neither path nor hash, an app of that machine with that port opens beside the terminal at /, or comes forward if it is open. With either, D always asks first in its own chrome, showing the whole address, armed, even with the app open: only the user's click on its Open sends path and hash on, in the app's first init or, with its pane open, in go. With no app on that port, D asks in its own chrome before it makes one with its app.create, and the app then opens at path. path and hash go into the app's frame alone: never into app.create, a permit request, the stored layout, a log or an error report. It grants nothing by itself | `port` `port`; `path?` `app_path`; `hash?` `app_hash` | — |
@@ -274,6 +280,8 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `op_id` | string `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
 | `op_reply` | {key?: `str16`, state: `op_state`, op_id?: `op_id`, target?: `target`, error?: `op_error`, discovery?: `app_discovery`}. the plaintext of sealed: the machine's one answer to one request; a request refused before it was opened has no key. queued or running: the operation with this key goes on, and the answer to it or to a later request for the same key carries the outcome. discovery: app.discover's list, on its success only. Rendered as text, never markup |
 | `op_state` | `"queued"` \\| `"running"` \\| `"succeeded"` \\| `"failed"` |
+| `open_id` | string `^[0-9a-f]{32}$`. one ask to open a page, by the engine's own number for it |
+| `open_url` | string `^https?://[\x21\x22\x24-\x2e\x30-\x3e\x41-\x5b\x5d-\x7e]+(?:[/?#][\x21-\x7e]*)?$` 0..8192 B. an address a program wants opened, as the browser's URL parser writes it: http or https, printable ASCII, no user name or password |
 | `opening` | {files?: integer 0..600000, signal?: integer 0..600000, connect?: integer 0..600000, screen?: integer 0..600000}. a terminal frame's own opening, in whole milliseconds a step: files, the document's start to its ready (the page and its files); signal, to the host's offer, the last before the session (the permit and the signalling); connect, to the session's handshake (the connection); screen, to the first animation frame after the first screen was drawn, only when the page stayed shown. A step is present once both its ends were |
 | `origin` | string origin. serialized https origin |
 | `p256_pub` | string `^B[A-Za-z0-9_-]{85}[AEIMQUYcgkosw048]$`. an uncompressed P-256 public key, 0x04 ‖ X ‖ Y (65 bytes), in base64url |
@@ -839,7 +847,7 @@ end anywhere in one. Each is the whole list and takes the place of the one befor
 once, another when it changed, at most two a second. The page sends nothing: a DAT resets
 `invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions.
 
-`{"sessions":[{"terminal","title","folder","state","since"}],"more"}`
+`{"sessions":[{"terminal","title","folder","state","since"}],"more"[,"agents"]}`
 
 - `terminal` is the trm_ id of the terminal that shows the session, once in a list.
 - `title` is what the agent calls the session, at most 120 bytes; until it has one, or where that
@@ -850,23 +858,28 @@ once, another when it changed, at most two a second. The page sends nothing: a D
   the machine's clock, or when the engine first heard of the session if that is later.
 - At most 64 rows: `blocked` first, then `working`, then `idle`, the newest of each first. `more` says
   that there are others.
+- `agents` are the coding agents found on the machine that Lem has a plugin for, by the names their
+  sessions have: `claude-code`, `opencode`. Without it there is none, or the engine cannot say.
 
 An engine without this stream resets it `not_found` before any answer, so `{"v":1}` and an empty list
 is a machine with no sessions, and a reset in place of `{"v":1}` one that cannot say. Title and folder
 are untrusted text, and may tell what a conversation is about: they are in this stream alone, in no
-log or file of the engine's and nothing the control plane is sent. Nothing the agent asked or said is
-in it. A title is the one the agent's plugin last sent, kept in memory only. Where Claude Code's sent
-none the engine reads it, only while a page reads this stream, from a file that Claude Code has for
-each process of its own; it runs nothing for them.
+log or file of the engine's and nothing the control plane is sent, and neither is which agents there
+are. Nothing the agent asked or said is in it. A title is the one the agent's plugin last sent, kept
+in memory only. Where Claude Code's sent none the engine reads it, only while a page reads this
+stream, from a file that Claude Code has for each process of its own; it runs nothing for them.
 
 ### Agent setup stream
 
-Adds Lem's plugin to the user's Claude Code on this machine, or removes it: its files in Lem's own
-folder, and two entries in Claude's `settings.json`. For the owner's own permit to type in the
-terminal only, and only where its SYN reply said `"agent_setup":true`; anyone else, and everyone
+Adds Lem's plugin to one of the user's coding agents on this machine, or removes it: its files in
+Lem's own folder, and what makes the agent load them. For Claude Code that is two entries in its
+`settings.json`, for another agent one link among its plugins. For the owner's own permit to type in
+the terminal only, and only where its SYN reply said `"agent_setup":true`; anyone else, and everyone
 while the account has no agent view, is reset `not_found`. No `mode`.
 
-SYN `{"type":"agent-setup","resource":<trm_ id>,"do"[,"digest"]}`, no other member, one ask a stream:
+SYN `{"type":"agent-setup","resource":<trm_ id>[,"agent"],"do"[,"digest"]}`, no other member, one ask
+a stream. `agent` is `claude-code`, as it is without it, or `opencode`; another resets
+`invalid_argument`, as `agent` itself does at an engine of before it:
 
 | `do` | `digest` | |
 |---|---|---|
@@ -875,43 +888,58 @@ SYN `{"type":"agent-setup","resource":<trm_ id>,"do"[,"digest"]}`, no other memb
 | `install`, `remove` | the plan's | does what that plan said |
 
 The engine answers an empty SYN, a JSON document as DATs, and a FIN:
-`{"state"[,"why"][,"claude"][,"plan"][,"error"]}`. The document is untrusted text to the page.
+`{"state"[,"why"][,"version"][,"claude"][,"agents"][,"plan"][,"error"]}`. The document is untrusted text
+to the page.
 
 - `state`, as it is after the ask: `no_claude`, `not_installed`, `installed`, `outdated` (the files
   are another engine's) or `broken`, with `why`: `settings` (they cannot be read, or name only half of
   it), `off` (switched off in Claude), `files` (not as Lem wrote them) or `record` (Lem does not know
-  that it was agreed to). `claude` is Claude Code's version, when it can be told.
+  that it was agreed to). `version` is the agent's, when it can be told, and `claude` the same for
+  Claude Code.
+- Another agent's `state` is `no_agent` in place of `no_claude`, and its `why` is `folder` (its folder
+  for plugins cannot be used), `old` (it is too old for the plugin, which does nothing), `files` or
+  `record`; with `not_installed` it is the `error` that a `plan-install` would have.
+- `agents`, with the answer to `state` for Claude Code: each agent found on the machine, as
+  `{"agent","state"[,"why"][,"version"]}`.
 - `plan`: `{"action","settings"[,"target"][,"creates"][,"deletes"],"changes","folder","files","digest"}`.
   `settings` is the file and `target` where it leads when it is a link; `creates` and `deletes` say the
   file itself comes or goes. Each of `changes` is `{"path":[key,key][,"old"][,"new"]}`, an absent
   member an entry that is not there. `folder` is the plugin's, with `files`, each
   `{"name","size","sha256"}`, written whole or removed. Nothing else of the settings is told.
+  Another agent's is `{"action"[,"link"],"folder","files","digest"}`: `link` is made, and leads to
+  `folder`, or is removed; without it a removal leaves what stands there, as it is not Lem's.
 - `error`, when the ask was refused: `changed` (this is not what was last shown on this connection, or
   no longer what would change: ask for the plan and show it again), `busy`, `no_claude`, `old_claude`, `not_installed`, `settings_invalid` (not plain
   JSON, comments among it), `settings_unsafe` (not a regular file of this user's alone, or not
-  writable), `conflict` (an entry of another `lem` is there), or `failed`.
+  writable), `conflict` (an entry of another `lem`, or something else in the link's place, is there), or
+  `failed`. Another agent has `no_agent` and `old_agent`, and `unsafe`: its program is where other
+  users can write, or its folder for plugins is a link or not this user's.
 
-The digest covers the settings file's whole text and mode, the new text, and the plugin's files:
+The digest covers the settings file's whole text and mode, the new text, and the plugin's files, or
+the link, what stands in its place and the folders on the way to it, and the plugin's files:
 when any of it is different at the `install` or `remove`, nothing is written. It is good for one
 `install` or `remove`, whatever comes of it, on the connection that asked for the plan, and until
 the engine is asked for another plan.
 
 The plugin connects to Lem on `session.start` in an interactive Claude Code terminal session.
 If Claude Code was running during installation, exit it and run `claude --continue` in the same
-terminal. Reloading plugins alone does not start a session.
+terminal. Reloading plugins alone does not start a session. An OpenCode that is running takes up a
+link that is made, changed or removed at once.
 
 An engine that starts after an update replaces the plugin's files with its own where they and the
-record of the yes are still there and the plugin is on in Claude; it writes nothing otherwise.
+record of the yes are still there and the plugin is on in Claude, or its link is there; it writes
+nothing otherwise.
 
-`lem install` on a machine with Claude Code adds the plugin by the same plan, without this stream,
+`lem install` adds the plugin to each agent on the machine by the same plan, without this stream,
 once the machine is enrolled and Lem runs: running the installer is the yes, and it prints what it
 changed. It does not where the user took the plugin out (here or with `lem plugin remove`), where it
 was agreed to before, where Claude Code's version cannot be told, or with `--no-plugin`; `lem
-update` never adds it.
+update` never adds it. `lem plugin add` does so for one agent at the machine.
 
 Two things the engine does not see, and `installed` is said all the same: settings an organization
-manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` set
-only in the user's shell, where Claude reads other settings than the ones the engine changes.
+manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` or
+`OPENCODE_CONFIG_DIR` set only in the user's shell, where the agent reads another folder than the one
+the engine changes.
 
 ### Open stream
 

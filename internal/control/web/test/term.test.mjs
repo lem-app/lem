@@ -454,7 +454,8 @@ test('no resource-frame file reads the clipboard: no read or readText, no execCo
     const files = ['term.js', 'keybar.js', 'lem-frame.js', 'app-frame.js', 'connection.js', 'clear.js', 'ws-shim.js',
         'device-shim.js', 'label-sw.js', 'runtime-common.js', 'lem-label.js', 'lem-wire.js', 'lem-protocol.js',
         'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js', 'draw-2d.js', 'draw-dom.js', 'draw-text.js',
-        'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'viewer.js', 'markdown.js', 'svg.js', 'agent-ask.js'];
+        'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-diff.js', 'agent-panel.js', 'agent-file.js', 'agent-files.js', 'folder.js', 'paths.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'viewer.js', 'markdown.js',
+        'svg.js', 'agent-ask.js', 'agent-start.js', 'open-stream.js'];
     for (const f of files) {
         // Comments may name what is not done; the code may not do it.
         const code = readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')

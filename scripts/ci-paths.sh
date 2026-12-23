@@ -128,10 +128,10 @@ RUNTIME='^(go\.(mod|sum)$|internal/|web/dashboard/|web/tests-runtime/)'
 E2E='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|e2e/|deploy/coturn/|deploy/pins\.env$)'
 BUNDLE='^(go\.(mod|sum)$|cmd/|internal/|protocol/|web/dashboard/|deploy/|e2e/(images|probe|userd|testapp|termload|config)/|scripts/release/|install\.sh$|LICENSE$)'
 INSTALLER='^(go\.(mod|sum)$|cmd/|internal/|install\.sh$|lem-release\.pub$|LICENSE$|docker/(installer|release)|e2e/installer/|scripts/((release-build|release-publish|installer-plant)\.sh$|release/))'
-MACOS='_darwin(_test)?\.go$|^(cmd/lem/|internal/engine/resources/|internal/engine/streamtype/|internal/install/|internal/release/|go\.(mod|sum)$)'
+MACOS='_darwin(_test)?\.go$|^(cmd/lem/|internal/agentsetup/|internal/engine/resources/|internal/engine/streamtype/|internal/install/|internal/release/|go\.(mod|sum)$)'
 MACOS_INSTALLER='^(install\.sh$|cmd/lem/|internal/install/|internal/release/|internal/units/|scripts/release/|e2e/macos/|e2e/installer/fixture/|docker/macos-test-release\.Dockerfile|go\.(mod|sum)$|LICENSE$)'
 
-ENGINE='^(go\.(mod|sum)$|cmd/lem/|internal/engine/|internal/units/|internal/protocol/|protocol/|install\.sh$|internal/install/|internal/release/)'
+ENGINE='^(go\.(mod|sum)$|cmd/lem/|internal/agent(plugin|setup)/|internal/engine/|internal/units/|internal/protocol/|protocol/|install\.sh$|internal/install/|internal/release/)'
 BROWSER='^(internal/control/web/|internal/cp/serve/|web/dashboard/(package\.json|pnpm-lock\.yaml|[^/]+\.html|vite[^/]*\.config\.ts)$|web/dashboard/src/(main|App)\.tsx$|web/dashboard/src/(runtime|tab|session|lock|components/(own-tab|workspace|shell|dialogs|lock))/|web/dashboard/src/components/pages/HomePage\.tsx$|web/dashboard/src/lib/(viewport|own-tab|root-lock|open-resource)\.ts$|web/dashboard/src/(index|theme)\.css$)'
 CP='^(internal/cp/|cmd/lem-control/|internal/control/web/|web/dashboard/src/(components/sharing|admin|tab)/|web/dashboard/admin\.html$|web/dashboard/vite\.admin\.config\.ts$)'
 CP_GO='^(internal/cp/|cmd/lem-control/)'
@@ -228,8 +228,9 @@ while IFS= read -r f; do
   if [[ $f =~ $QUEUE_FULL ]] && ! [[ $f =~ $QUEUE_FULL_EXCEPT ]]; then hit[QUEUE_FULL]=1; fi
   # The harness tests compare its test-only pattern with DASH_TEST_ONLY.
   if [ "$f" = web/dashboard/scripts/check-rules.mjs ]; then hit[HARNESS]=1; fi
-  # The harness tests hold what E2E_FULL enlarges to e2e.yml's full-size job.
-  if [[ $f =~ ^e2e/(tests/specs/|tests/lib/|installer/cases\.sh$|.*\.go$) ]]; then hit[HARNESS]=1; fi
+  # The harness tests hold what E2E_FULL enlarges to e2e.yml's full-size job,
+  # and installer-plant.sh's plants to the code they change.
+  if [[ $f =~ ^e2e/(tests/specs/|tests/lib/|installer/(cases|entry)\.sh$|.*\.go$) ]]; then hit[HARNESS]=1; fi
   # The harness tests read these for a limit on core files.
   if [[ $f =~ ^deploy/test/(world|peers)\.yaml$ ]]; then hit[HARNESS]=1; fi
   if [ "$claimed" = 0 ]; then all=1; fi

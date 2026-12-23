@@ -6,7 +6,7 @@
 // kept in memory only, and never part of a request, an address, a stored layout or a log.
 
 import { createContext, useContext, useSyncExternalStore } from 'react';
-import type { MachineSummary, SessionRow, TerminalItem } from '@/api/types';
+import type { InventoryItem, MachineSummary, SessionRow, TerminalItem } from '@/api/types';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import type { InventorySnapshot, InventoryStore } from '@/lib/inventory';
 import { openInWorkspace } from '@/lib/open-resource';
@@ -90,11 +90,30 @@ export async function openSession(
   s: AgentSession,
 ): Promise<void> {
   await openInWorkspace(workspace, s.machine, s.terminal);
-  const { host } =
-    workspace.snapshot.tabs.find(
-      (t) => t.guest === undefined && t.machineId === s.machine.machine_id && t.ref.id === s.terminal.ref.id,
-    ) ?? {};
+  const host = hostOf(workspace, s.machine, s.terminal);
   if (host) turnToAgent(host);
+}
+
+function hostOf(
+  workspace: Pick<Workspaces, 'snapshot'>,
+  machine: MachineSummary,
+  terminal: InventoryItem,
+): FrameHost | null | undefined {
+  return workspace.snapshot.tabs.find(
+    (t) => t.guest === undefined && t.machineId === machine.machine_id && t.ref.id === terminal.ref.id,
+  )?.host;
+}
+
+// Opens the terminal just made for a new session and has its frame start Claude Code there.
+export async function startSession(
+  workspace: Pick<Workspaces, 'open' | 'snapshot'>,
+  machine: MachineSummary,
+  terminal: InventoryItem,
+  how: 'start' | 'resume',
+  text: string,
+): Promise<void> {
+  await openInWorkspace(workspace, machine, terminal);
+  hostOf(workspace, machine, terminal)?.startAgent(how, text);
 }
 
 // Once, on the first word of an agent: from then on the layout is the user's to choose.

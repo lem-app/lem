@@ -11,23 +11,25 @@
 // (sessionStorage) for each conversation, so that a reload loses neither.
 
 import { asTaken, createBox, drawPicture, isSent, shownMessage } from './agent-box.js';
+import { CHANGES, CUT, HIDDEN, arrange, button, changeCounts, countsInto, diffRows, fileOf, isObject, make, member, pathOf, shortPath, shownText } from './agent-diff.js';
 import { createDecide } from './agent-decide.js';
+import { meantPath } from './agent-file.js';
+import { AgentPanel, panelKey } from './agent-panel.js';
 import { AgentStream, ID, TurnMark, working } from './agent-stream.js';
 import { MD, markdown } from './markdown.js';
+import { fullPath } from './paths.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
 // lines: of a diff or an output, before "Show all". under: what the ask bar and a phone's key
-// bar take at the end of the grid, and some.
-export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000 });
+// bar take at the end of the grid, and some. copied: how long Copy says that it did.
+export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 const KEPT_KEY = 'lem.term.agent.kept.v1';
 // draft: characters, as many as a message can have. talks: conversations.
 export const KEPT = Object.freeze({ draft: 256 << 10, talks: 8 });
 
-const HIDDEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]|\udb40[\udc00-\udc7f]/g;
-export const shownText = (s) => s.replace(/\r\n/g, '\n').replace(HIDDEN, '\ufffd');
 // Words, not what is run or written: the joiners that Persian, Hindi and many emoji are spelled
 // with stay.
 export const proseText = (s) => s.replace(/\r\n/g, '\n').replace(HIDDEN, (c) => (c === '\u200c' || c === '\u200d' ? c : '\ufffd'));
@@ -38,30 +40,26 @@ export function oneLine(s, max = VIEW.label) {
     return line.length > max ? `${line.slice(0, max)}…` : line;
 }
 
-const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const member = (input, ...names) => {
-    for (const n of names) if (isObject(input) && typeof input[n] === 'string' && input[n] !== '') return input[n];
-    return '';
-};
-export const shortPath = (path, cwd) => (cwd !== '' && cwd !== '/' && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path);
-
 const READS = new Set(['Read', 'NotebookRead', 'LS']);
+const FILES = new Set([...CHANGES, 'Read', 'NotebookRead']);
 const SEARCHES = new Set(['Grep', 'Glob', 'WebSearch', 'ToolSearch']);
-const CHANGES = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 const AGENTS = new Set(['Task', 'Agent']);
 const STATE_WORDS = { done: '', writing: '', running: '', failed: 'Failed', refused: 'Refused', stopped: 'Stopped' };
 const VERDICTS = new Set(['done', 'failed', 'refused', 'stopped']);
-const pathOf = (input) => member(input, 'file_path', 'notebook_path', 'path');
+
+// The paths in an agent's words that read as a file's: what else the terminal takes for one, as
+// /clear or a folder, would be a link to nothing.
+export const pathsIn = (text, paths) => paths(text).filter((p) => p.line > 0 || /\.[\p{L}\p{N}_-]+$/u.test(p.path));
 
 // What a tool call does: the words for it done, under way, and tried in vain, then what it is
 // done to and what that is, `path`, `code` or nothing in particular.
 function deed({ name, input }, cwd = '') {
-    const path = oneLine(shortPath(pathOf(input), cwd));
+    const path = () => oneLine(shortPath(pathOf(input), cwd));
     const to = (did, doing, tried, what, or, of = '') => ({ did, doing, tried, what: what || or, of: what === '' ? '' : of });
     if (name === 'Bash') return to('Ran', 'Running', '', oneLine(member(input, 'command')), 'a command', 'code');
-    if (name === 'Write') return to('Wrote', 'Writing', 'Write', path, 'a file', 'path');
-    if (CHANGES.has(name)) return to('Edited', 'Editing', 'Edit', path, 'a file', 'path');
-    if (READS.has(name)) return to('Read', 'Reading', 'Read', path, 'a file', 'path');
+    if (name === 'Write') return to('Wrote', 'Writing', 'Write', path(), 'a file', 'path');
+    if (CHANGES.has(name)) return to('Edited', 'Editing', 'Edit', path(), 'a file', 'path');
+    if (READS.has(name)) return to('Read', 'Reading', 'Read', path(), 'a file', 'path');
     if (name === 'WebFetch') return to('Read', 'Reading', 'Read', oneLine(member(input, 'url')), 'a page');
     if (SEARCHES.has(name)) return to('Searched for', 'Searching for', 'Search for', oneLine(member(input, 'pattern', 'query')), 'something', 'code');
     if (AGENTS.has(name)) return to('Subagent:', 'Subagent:', 'Subagent:', oneLine(member(input, 'description', 'prompt')), 'working');
@@ -87,9 +85,6 @@ export function askedLabel(item) {
     return `Asked to use ${oneLine(item.name, 80)}`;
 }
 
-// A path that was cut off on its way is ''.
-const fileOf = (item) => pathOf(item.input) || (item.cut ? '' : item);
-
 // How many files these paths are, '' for a path that was lost: it may be any of the others.
 function fileCount(paths) {
     const n = Math.max(1, paths.size - (paths.has('') ? 1 : 0));
@@ -101,9 +96,8 @@ export function runLabel(items, cwd = '') {
     if (items.length === 1) return toolLabel(items[0], cwd);
     const count = { edited: new Set(), read: new Set(), pages: 0, ran: 0, searched: 0, used: 0 };
     for (const item of items) {
-        const file = fileOf(item);
-        if (CHANGES.has(item.name)) count.edited.add(file);
-        else if (READS.has(item.name)) count.read.add(file);
+        if (CHANGES.has(item.name)) count.edited.add(fileOf(item));
+        else if (READS.has(item.name)) count.read.add(fileOf(item));
         else if (item.name === 'WebFetch') count.pages++;
         else if (item.name === 'Bash') count.ran++;
         else if (SEARCHES.has(item.name)) count.searched++;
@@ -128,45 +122,6 @@ export function clock(ms) {
     const two = (n) => String(n).padStart(2, '0');
     const [h, m] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
     return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
-}
-
-// A change as rows [mark, text], mark '+', '-', ' ' or '@' between its pieces. The patch the tool
-// gave, or, until there is one, what it was asked to put in place of what.
-export function diffRows({ name, input, patch }) {
-    if (patch !== null && patch !== undefined) {
-        return patch.flatMap((h, i) => [...(i > 0 ? [['@', '']] : []),
-            ...h.lines.map((l) => (l[0] === '+' || l[0] === '-' ? [l[0], l.slice(1)] : [' ', l.slice(1)]))]);
-    }
-    if (!isObject(input)) return [];
-    const lines = (s) => (s === '' ? [] : (s.endsWith('\n') ? s.slice(0, -1) : s).split('\n'));
-    if (name === 'Write') return lines(member(input, 'content')).map((l) => ['+', l]);
-    const swap = (e) => {
-        const a = lines(member(e, 'old_string'));
-        const b = lines(member(e, 'new_string', 'new_source'));
-        let head = 0;
-        while (head < a.length && head < b.length && a[head] === b[head]) head++;
-        let tail = 0;
-        while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
-        return [...a.slice(0, head).map((l) => [' ', l]), ...a.slice(head, a.length - tail).map((l) => ['-', l]),
-            ...b.slice(head, b.length - tail).map((l) => ['+', l]), ...a.slice(a.length - tail).map((l) => [' ', l])];
-    };
-    const edits = Array.isArray(input.edits) ? input.edits.filter(isObject) : [input];
-    return edits.flatMap((e, i) => [...(i > 0 ? [['@', '']] : []), ...swap(e)]);
-}
-
-export function diffCounts(rows) {
-    let added = 0;
-    let removed = 0;
-    for (const [m] of rows) {
-        if (m === '+') added++;
-        else if (m === '-') removed++;
-    }
-    return { added, removed };
-}
-
-// How much a call changed: what is known of it, where a part was cut off on its way.
-export function changeCounts(item) {
-    return item.patch === null && (item.cut || item.resultCut) ? { added: 0, removed: 0 } : diffCounts(diffRows(item));
 }
 
 const NOT_HERE = 'This cannot be shown here. The terminal has it.';
@@ -230,37 +185,6 @@ function makeRoom() {
     for (const { k } of all.filter((e, i) => e.at === 0 || i >= KEPT.talks - 1)) sessionStorage.removeItem(k);
 }
 
-function make(tag, cls, text) {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text !== undefined) e.textContent = text;
-    return e;
-}
-function button(cls, text, press) {
-    const b = make('button', cls, text);
-    b.type = 'button';
-    b.addEventListener('click', press);
-    return b;
-}
-
-// Makes els the children of parent, in order. One that is in its place is not touched: it would lose
-// the keys.
-function arrange(parent, els) {
-    // First what goes: before it, all that stays would be moved.
-    const stays = new Set(els);
-    for (const el of [...parent.childNodes]) if (!stays.has(el)) el.remove();
-    let at = parent.firstChild;
-    for (const el of els) {
-        if (el === at) at = at.nextSibling;
-        else parent.insertBefore(el, at);
-    }
-}
-
-function countsInto(el, { added, removed }) {
-    if (added > 0) el.append(make('span', 'lem-agent-added', `+${added}`));
-    if (removed > 0) el.append(make('span', 'lem-agent-removed', `−${removed}`));
-}
-
 // A path or a command is an element of its own in the line.
 function deedInto(el, verb, { what, of }) {
     el.replaceChildren(...(verb === '' ? [] : [`${verb} `]), make('span', of === '' ? '' : `lem-agent-${of}`, what));
@@ -310,15 +234,14 @@ function textInto(box, text, keep) {
 // terminal beside it stands still meanwhile.
 const WORD_NODES = 12000;
 
-const CUT = 'Shortened here. The terminal has all of it.';
-
 // Over a user's message this page did not send, while someone else may type here: it may be
 // theirs. Who wrote it is not known, so it says only what this page knows.
 const NOT_MINE = 'Not sent from this page';
 // This page's sends still looked for: a few at most, the oldest let go first.
 const SENDING_MAX = 8;
 
-const newTurn = () => ({ edits: new Map(), cut: false, end: null });
+// id: of the user's message that began it, '' for what came before any.
+const newTurn = (id = '') => ({ id, edits: new Map(), cut: false, end: null });
 
 // The items in the order they are shown, some of them together: `units`, each one element on the
 // page. A lane is the conversation itself, or one subagent's part of it.
@@ -336,6 +259,7 @@ class Lane {
 // host: what the terminal's page does for the view.
 //   resource()            the terminal's id
 //   link(address), open(href, event)   markdown()'s, with the terminal page's own rules
+//   copy(text)            puts it on the clipboard, in a press; resolves to whether it did
 //   focusTerminal()       gives the terminal the keys, after a press
 //   grid(node)            whether it is of the terminal's grid
 //   bare(px)              whether the grid shows nothing in its last px
@@ -426,6 +350,7 @@ export class AgentView {
             if (LAYOUTS.includes(kept)) this.choice = kept;
         } catch (e) {
         }
+        this.first = null;
         this.build();
     }
 
@@ -506,12 +431,33 @@ export class AgentView {
         // Over the whole conversation while files are dragged on it, where they may go with a message.
         this.dropping = make('div', 'lem-agent-drop', 'Drop files to attach');
         this.dropping.hidden = true;
-        this.pane.append(this.workingSaid, this.scroller, foot, this.ask, this.decide.said, this.decide.element, this.boxEl, this.dropping);
+        this.foot = foot;
+        this.panel = new AgentPanel({
+            edits: (turn) => this.editsOf(turn),
+            cut: (turn) => (turn === null ? this.model.cut : [...this.turnOf.values()].find((t) => t.id === turn)?.cut ?? this.model.cut),
+            lay: (change) => this.layPanel(change),
+            away: () => this.focus(),
+            loading: () => this.model.loading,
+            machine: this.host.machine,
+        });
+        this.pane.append(this.workingSaid, this.scroller, foot, this.panel.element, this.ask, this.decide.said, this.decide.element, this.boxEl, this.dropping);
         document.body.append(this.bar, this.pane);
         this.drops();
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
         this.scroller.addEventListener('keydown', (e) => this.key(e));
+        this.pane.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape' || !this.panel.open) return;
+            e.preventDefault();
+            this.panel.close();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (!panelKey(e) || !this.keys || !(this.owns(e.target) || e.target === document.body)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat) this.panel.toggle();
+        }, true);
+        new ResizeObserver(() => this.layPanel(() => {})).observe(this.pane);
         // Focus on the grid is no press: a browser puts it there by itself, with the window or
         // with a key at nobody.
         document.addEventListener('pointerdown', (e) => {
@@ -570,11 +516,15 @@ export class AgentView {
                 });
             },
             wrote: () => this.decide.wrote(),
-            drafted: (draft) => this.save({ draft }),
+            typed: (draft) => {
+                this.save({ draft });
+                this.panel.typed();
+            },
             // Its row let go of (Dismiss, Edit, Send again, which sends anew): it is no longer this page's.
             dropped: (id) => this.forgetSent(this.sending.find((r) => r.id === id && !r.landed)),
             files: this.host.files ?? null,
         });
+        this.panel.host.box = this.box;
         this.boxEl.append(this.box.element);
     }
 
@@ -636,7 +586,7 @@ export class AgentView {
 
     owns(node) { return node instanceof Node && (this.pane.contains(node) || this.bar.contains(node)); }
     // Whether the terminal is out of sight behind the conversation.
-    get front() { return this.layout === 'agent'; }
+    get front() { return this.layout === 'agent' || (this.layout === 'both' && this.panel.open); }
     // Whether the frame's keys are the view's.
     // A finger that scrolls the grid is a press there, and leaves the keys in the view's own field.
     get keys() { return this.front || (this.layout === 'both' && (!this.taken || this.pane.contains(document.activeElement))); }
@@ -651,11 +601,14 @@ export class AgentView {
         this.host.laid();
     }
     focus() {
+        if (this.panel.has(document.activeElement)) return;
         // A field's focus raises a phone's keyboard, which only a press on it may.
         if (!matchMedia('(pointer: coarse)').matches && !this.boxEl.contains(document.activeElement)) this.box.focus();
         // It takes none where the session takes no messages.
-        if (!this.pane.contains(document.activeElement)) this.scroller.focus({ preventScroll: true });
+        if (!this.pane.contains(document.activeElement)) this.rest();
     }
+    // The keys to what is read: the conversation, or the panel that covers it.
+    rest() { (this.scroller.inert ? this.panel.body : this.scroller).focus({ preventScroll: true }); }
     // Any colour or font is one the page has checked (term.js lookOf); each goes into a property,
     // none into style text. The app's light and dark are agent.css's own; the terminal's colours
     // are set whatever the scheme, for the one that draws in them.
@@ -680,7 +633,7 @@ export class AgentView {
         set('red', theme.red);
         set('blue', theme.blue);
     }
-    wheel(dy) { this.scroller.scrollTop += dy; }
+    wheel(dy, at) { (this.panel.has(at) ? this.panel.body : this.scroller).scrollTop += dy; }
 
     // --- The layout ---
 
@@ -727,6 +680,7 @@ export class AgentView {
 
     peekTerminal() {
         this.peek = true;
+        if (this.layout === 'both') this.panel.close();
         this.lay();
         this.giveKeys();
     }
@@ -751,7 +705,7 @@ export class AgentView {
         const pressed = next === 'asking' ? 'agent' : next;
         for (const [l, b] of this.buttons) b.setAttribute('aria-pressed', String(l === pressed));
         this.ask.hidden = next === 'asking' ? this.taken : !this.asks;
-        this.askOpen.hidden = next === 'both';
+        this.askOpen.hidden = next === 'both' && !this.panel.open;
         this.tell();
         if (next === was) return;
         if (next === 'asking') this.putAsk();
@@ -765,12 +719,58 @@ export class AgentView {
             delete document.body.dataset.agent;
         } else document.body.dataset.agent = next;
         this.pane.hidden = next === null || next === 'terminal';
+        this.fitPanel();
         // Keys the frame has already stay in it; a frame without them never takes them here.
         // Not in the box: no press asked for that, and an Enter meant for the terminal would send
         // the draft.
-        if (had) this.scroller.focus({ preventScroll: true });
+        if (had) this.rest();
         this.host.laid();
         this.showing();
+    }
+
+    // The panel opened, closed or has another width, and the conversation the rest of the pane: what
+    // is read in it stays where it is.
+    layPanel(change) {
+        const lay = () => {
+            change();
+            this.fitPanel();
+        };
+        const was = this.panel.open;
+        if (!this.visible || !this.drawn || this.stick) lay();
+        else this.hold(this.firstInSight(), lay);
+        if (this.panel.open !== was) {
+            this.lay();
+            this.host.laid();
+        }
+        if (!this.visible || !this.drawn) return;
+        this.fill();
+        this.settle();
+    }
+
+    fitPanel() {
+        const { open } = this.panel;
+        document.body.classList.toggle('lem-agent-paneled', open);
+        const beside = this.panel.fit(this.pane.clientWidth);
+        this.pane.classList.toggle('lem-agent-beside', beside > 0);
+        this.scroller.inert = this.foot.inert = open && beside === 0;
+    }
+
+    // The pane's menu asks for the files. Whether they are shown here: with the terminal in front they
+    // are its own page's.
+    showFiles() {
+        if (this.layout !== 'agent' && this.layout !== 'both') return false;
+        this.panel.files();
+        return true;
+    }
+
+    // What worked of the changes made in a turn, or in all of them.
+    editsOf(turn) {
+        const found = [];
+        for (const [id, t] of this.turnOf) {
+            const e = turn === null || t.id === turn ? t.edits.get(id) : null;
+            if (e) found.push({ id, item: this.model.items.get(id), ...e });
+        }
+        return found;
     }
 
     // The pane's bar can show the state and the switch, and the conversation has the room. This bar
@@ -818,6 +818,7 @@ export class AgentView {
         this.stream.forget();
         this.reset();
         this.unitsEl.replaceChildren();
+        this.layPanel(() => this.panel.end());
         // What the user wrote there is theirs, and stays.
         this.box.update({ can: [], state: null, commands: [], choices: null, session: null, epoch: null });
         this.tellDecide();
@@ -866,6 +867,27 @@ export class AgentView {
         if (typeof what === 'string' && what !== 'link' && !this.model.loading) this.tellBox();
         this.tellDecide();
         this.mark();
+        this.started();
+    }
+
+    // What New session holds for the session still to come in this terminal, { text, sends(), taken() }, or
+    // null. One resumed is first chosen in the terminal, so it is there with its first item.
+    begin(first) {
+        this.first = first;
+        this.started();
+    }
+
+    started() {
+        if (this.first === null || !this.present || this.ended || this.model.loading) return;
+        const { text, sends, taken } = this.first;
+        const { can } = this.model;
+        if (text === '' ? this.main.units.length === 0 : !can.includes('queue') && !can.includes('send')) return;
+        this.first = null;
+        this.set('agent');
+        this.lay();
+        if (text !== '' && sends()) this.box.say(text);
+        else if (text !== '') this.box.put(text);
+        taken();
     }
 
     // The state alone, for the mark on the terminal's tab: nothing the session said goes with it.
@@ -924,9 +946,11 @@ export class AgentView {
         if (this.liveClock.textContent !== text) this.liveClock.textContent = text;
     }
 
-    // The calls that a line at the foot told of are told of there no more.
+    // The calls that a line at the foot told of are told of there no more, and a message left
+    // half written is as whole as it will be.
     settled() {
-        for (const lane of [this.main, ...this.lanes.values()]) for (const u of lane.units) if (u.kind === 'run' && u.el !== null) this.touch(u);
+        const half = (u) => u.kind === 'message' && !u.el.classList.contains('lem-agent-whole');
+        for (const lane of [this.main, ...this.lanes.values()]) for (const u of lane.units) if (u.el !== null && (u.kind === 'run' || half(u))) this.touch(u);
     }
 
     // Since when a step goes on. Seen as it begins, by this page's own clock; one that was under way
@@ -980,6 +1004,7 @@ export class AgentView {
     tellBox() {
         const { can, state, commands, choices, session } = this.model;
         this.box.update({ can: this.ended ? [] : can, state, commands, choices, session, epoch: this.stream.epoch });
+        this.panel.mark();
     }
 
     // What is asked is on the box or, where this page cannot answer, in the conversation: never both.
@@ -1002,7 +1027,7 @@ export class AgentView {
             this.decide.moved();
         }
         // The card that had the keys is gone. Not to the box: a second Enter would send its draft.
-        if (inside && !panel.contains(document.activeElement) && document.hasFocus()) this.scroller.focus({ preventScroll: true });
+        if (inside && !panel.contains(document.activeElement) && document.hasFocus()) this.rest();
     }
 
     // Another conversation. Words in the box stay under the user's hands, and are that one's from
@@ -1045,6 +1070,8 @@ export class AgentView {
             this.tellDecide();
         } else this.finish();
         this.opened = true;
+        if (session !== null) this.panel.of(session);
+        this.panel.soon();
         this.lay();
         this.say();
         if (!this.drawn) this.comeBack();
@@ -1159,7 +1186,7 @@ export class AgentView {
             if (!fresh) return;
             if (item.kind === 'message' && item.role === 'user' && item.agent === null) {
                 this.endTurn();
-                this.thisTurn = newTurn();
+                this.thisTurn = newTurn(item.id);
                 this.settled();
                 if (this.mine.has(item.id)) this.unmark();
             } else this.goOn();
@@ -1194,6 +1221,7 @@ export class AgentView {
         if (VERDICTS.has(item.state) && item.state !== 'done') turn.edits.delete(item.id);
         else turn.edits.set(item.id, item.state === 'done' ? { path: fileOf(item), cut: item.cut || item.resultCut, ...changeCounts(item) } : null);
         if (turn.end !== null) this.touch(turn.end);
+        if (!this.model.loading) this.panel.soon();
     }
 
     // A turn that changed files ends with how much: after its last unit, at the next message of
@@ -1214,7 +1242,9 @@ export class AgentView {
         const take = () => {
             units.pop();
             last.turn.end = null;
+            const had = last.el?.contains(document.activeElement) && document.hasFocus();
             last.el?.remove();
+            if (had) this.rest();
             this.dirty.delete(last);
             this.b = Math.min(this.b, units.length);
             this.a = Math.min(this.a, this.b);
@@ -1232,6 +1262,7 @@ export class AgentView {
         const lanes = new Set();
         const orphans = [];
         const was = { a: this.a, b: this.b, seen: this.seen };
+        this.panel.soon();
         for (const id of ids) {
             const unit = this.at.get(id);
             this.at.delete(id);
@@ -1644,7 +1675,28 @@ export class AgentView {
         else this.fold(unit, items);
     }
 
-    newWords() { return markdown({ link: this.host.link, open: this.host.open, nodes: WORD_NODES }); }
+    newWords(code = null) {
+        const paths = this.host.machine.readable ? { find: (s) => pathsIn(s, this.host.machine.paths), open: (p) => this.openPath(p) } : null;
+        return markdown({ link: this.host.link, open: this.host.open, code, paths, nodes: WORD_NODES });
+    }
+
+    copyButton(text) {
+        let timer = 0;
+        const b = button('lem-agent-copy', undefined, async (e) => {
+            if (!e.isTrusted || !(await this.host.copy(text()))) return;
+            b.setAttribute('aria-label', 'Copied');
+            clearTimeout(timer);
+            timer = setTimeout(() => b.setAttribute('aria-label', 'Copy'), VIEW.copied);
+        });
+        b.setAttribute('aria-label', 'Copy');
+        return b;
+    }
+
+    // The file words name, first of all one that the session has touched.
+    openPath({ path, line }) {
+        const touched = [...this.model.items.values()].filter((i) => i.kind === 'tool' && i.state === 'done' && FILES.has(i.name)).map((i) => pathOf(i.input));
+        this.panel.read(meantPath(path, touched.filter((p) => p !== ''), this.model.session?.cwd ?? ''), line);
+    }
 
     // Adds what is new to words already on the page, or makes them again where they changed.
     grow(unit, into, text, form) {
@@ -1666,7 +1718,7 @@ export class AgentView {
         if (unit.form === null) {
             const body = make('div');
             const who = user ? make('div', 'lem-agent-who') : null;
-            unit.el.append(...(who === null ? [] : [who]), body);
+            unit.el.append(...(who === null ? [] : [who]), body, this.copyButton(() => unit.form.text));
             unit.form = { body, who };
         }
         if (unit.form.who !== null) {
@@ -1679,7 +1731,8 @@ export class AgentView {
         // shown as files, above them, as they were in the box.
         const { words, files } = user ? shownMessage(item.text, this.attached.get(item.id) ?? null) : { words: item.text, files: [] };
         if (user) this.files(unit, files);
-        this.grow(unit, unit.form.body, words, () => (user ? plainWords() : this.newWords()));
+        this.grow(unit, unit.form.body, words, () => (user ? plainWords() : this.newWords((box, source) => box.append(this.copyButton(source)))));
+        unit.el.classList.toggle('lem-agent-whole', words.trim() !== '' && !this.model.writing.has(item.id));
         this.cutNote(unit, item.cut);
     }
 
@@ -1719,7 +1772,30 @@ export class AgentView {
         const label = make('span', 'lem-agent-label');
         const meta = make('span', 'lem-agent-meta');
         line.append(label, meta);
-        return { line, label, meta, body: make('div', 'lem-agent-body') };
+        return { line, press: line, label, meta, body: make('div', 'lem-agent-body') };
+    }
+
+    // The line of a call on a file: a press on that opens the panel there, anywhere else on it the line.
+    fileOpener(press) {
+        const f = this.opener(press);
+        const line = make('div', 'lem-agent-line');
+        line.addEventListener('click', (e) => { if (e.target.closest('button') === null) f.press.click(); });
+        f.press.className = 'lem-agent-word';
+        f.press.replaceChildren();
+        f.label.append(f.press);
+        line.append(f.label, f.meta);
+        return { ...f, line };
+    }
+
+    fileInto(form, verb, d, item) {
+        form.press.textContent = verb;
+        form.press.setAttribute('aria-label', `${verb} ${d.what}`);
+        const open = CHANGES.has(item.name) ? () => this.panel.edit(this.turnOf.get(item.id)?.id ?? null, item.id)
+            : this.host.machine.readable && pathOf(item.input) !== '' ? () => this.panel.read(fullPath(pathOf(item.input), this.model.session?.cwd ?? '')) : null;
+        const file = item.state === 'done' && open !== null ? button('lem-agent-path', d.what, open) : make('span', 'lem-agent-path', d.what);
+        if (form.file?.contains(document.activeElement)) form.press.focus({ preventScroll: true });
+        form.file = file;
+        form.label.replaceChildren(form.press, ' ', file);
     }
 
     // The calls between two of the agent's messages: in one line what worked, each of them in it
@@ -1756,10 +1832,11 @@ export class AgentView {
         let row = unit.form.rows.get(item.id);
         if (row === undefined) {
             const el = make('div', 'lem-agent-step');
-            const form = this.opener(() => {
+            const press = () => {
                 if (!unit.open.delete(item.id)) unit.open.add(item.id);
                 this.rowBody(row, this.model.items.get(item.id), unit.open.has(item.id));
-            });
+            };
+            const form = FILES.has(item.name) ? this.fileOpener(press) : this.opener(press);
             el.append(form.line);
             row = { el, form, said: '' };
             unit.form.rows.set(item.id, row);
@@ -1774,7 +1851,9 @@ export class AgentView {
         meta.replaceChildren();
         if (item.kind === 'tool') {
             const d = deed(item, this.model.session?.cwd ?? '');
-            deedInto(label, lost ? d.tried : verbOf(d, item.state), d);
+            const verb = lost ? d.tried : verbOf(d, item.state);
+            if (FILES.has(item.name)) this.fileInto(row.form, verb, d, item);
+            else deedInto(label, verb, d);
             row.el.dataset.state = lost ? 'stopped' : item.state;
             const word = lost ? 'No result' : STATE_WORDS[item.state];
             if (word !== '') meta.append(word);
@@ -1786,7 +1865,8 @@ export class AgentView {
 
     rowBody(row, item, opened) {
         const f = row.form;
-        f.line.setAttribute('aria-expanded', String(opened));
+        f.press.setAttribute('aria-expanded', String(opened));
+        f.line.classList.toggle('lem-agent-opened', opened);
         if (!opened) {
             // Not hidden: in Firefox each row that has a hidden one goes in slower the more there are.
             f.body.remove();
@@ -1803,8 +1883,14 @@ export class AgentView {
         unit.el.classList.toggle('lem-agent-empty', edits.length === 0);
         const sum = (k) => edits.reduce((n, e) => n + e[k], 0);
         const least = unit.turn.cut || edits.some((e) => e.cut) ? 'At least ' : '';
-        unit.el.replaceChildren(make('span', '', `${least}${fileCount(new Set(edits.map((e) => e.path)))} changed`));
-        countsInto(unit.el, { added: sum('added'), removed: sum('removed') });
+        if (unit.form === null) {
+            const said = make('div', 'lem-agent-end-said');
+            unit.form = { said };
+            unit.el.append(said, button('lem-agent-review', 'Review', () => this.panel.review(unit.turn.id)));
+        }
+        const { said } = unit.form;
+        said.replaceChildren(make('span', '', `${least}${fileCount(new Set(edits.map((e) => e.path)))} changed`));
+        countsInto(said, { added: sum('added'), removed: sum('removed') });
     }
 
     // A subagent's line, with its steps under it, or that of a summary. What is in it is made when

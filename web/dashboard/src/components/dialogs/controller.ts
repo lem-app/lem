@@ -7,6 +7,7 @@ import type { ShareDraft, Side } from '@/lib/sharing';
 
 export type DialogRequest =
   | { kind: 'create' }
+  | { kind: 'session' }
   | { kind: 'terminal'; machineId?: string }
   | { kind: 'app'; machineId?: string }
   // tabId: asked for from this pane, whose connection and timings it then leads to.

@@ -264,7 +264,7 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, new fixed waits in tests"
+echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, the tests' networks, new fixed waits in tests"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-doc-refs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-docs.sh >>"$LOGS/always.log" 2>&1 &&
@@ -273,6 +273,7 @@ scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-retried-pass.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-pr-diff.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-undone-work.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-networks.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-test-waits.sh >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }
 

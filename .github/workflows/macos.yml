@@ -111,6 +111,7 @@ jobs:
           go version
           go test -count=1 -v ./internal/engine/resources/internal/loopback/
           go test -count=1 -timeout 2m -v ./internal/engine/pty/
+          go test -count=1 -v ./internal/agentsetup/
           go test -count=1 -v -run 'Darwin|CheckSocketDir|AppDiscoverRefused|MasterPasswd|LookupAccountBSD|BootSession|EngineLog' \
             ./internal/engine/resources/internal/hostuser/ ./internal/engine/resources/ ./cmd/lem/
           # Who is at the other end of a socket, and what runs above it, by this kernel's word.

@@ -124,7 +124,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   expect(notices.map((n) => n.machine_id), 'the machine added after the banner was dismissed has no notice').toEqual([now?.machine_id]);
   const notice = notices[0];
   expect(notice, 'no notice for the machine added').toMatchObject({ kind: 'added', alias: MACHINES.b });
-  expect(notice?.network ?? '').toMatch(/^172\.30\.\d+\.0\/24$/);
+  expect(notice?.network).toBe(`${process.env.LEM_E2E_NET}.0/24`);
   await page.goto(D);
   const banner = page.getByTestId('machine-notices');
   await expect(banner, 'the banner does not show the machine added after it was dismissed').toContainText(`Machine ${MACHINES.b} approved`);

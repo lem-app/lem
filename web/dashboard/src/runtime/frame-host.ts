@@ -10,10 +10,12 @@ import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import type {
   AgentBar,
   AgentLayout,
+  AgentStart,
   AppPage,
   FrameIn,
   FrameLink,
   FrameOut,
+  OpenState,
   SessionRow,
   SessionsSaid,
   TerminalTimings,
@@ -153,6 +155,13 @@ export function wheelMessage(
   };
 }
 
+const TOUCH_PHASE = {
+  pointerdown: 'start',
+  pointermove: 'move',
+  pointerup: 'end',
+  pointercancel: 'cancel',
+} as const;
+
 // Every terminal frame mounted, so a change of the look reaches each: its element's colour at
 // once, the frame by message once its init has gone (init carries the look itself).
 const terminals = new Set<FrameHost>();
@@ -216,6 +225,9 @@ export class FrameHost implements FrameHostLike {
   // A link to the machine itself the user pressed in a terminal: its port, app path and fragment
   // only.
   onLink: ((m: FrameLink) => void) | null = null;
+  // A web page a program in the user's own terminal wants opened; whether the question is up.
+  onOpen: ((m: { id: string; url: string }) => boolean) | null = null;
+  onOpenGone: ((id: string) => void) | null = null;
   // Where an app's content frame is: set by a tab's shell alone, which keeps it in its own address.
   // The frame sends it to a tab's shell only, and app script can forge it.
   onAt: ((page: AppPage) => void) | null = null;
@@ -226,6 +238,8 @@ export class FrameHost implements FrameHostLike {
   private agentBar: AgentBar | null = null;
   private others = false;
   private barShown = false;
+  // A new session asked for in this terminal, until its frame says it is done with it.
+  private starting: { do: AgentStart; again: boolean; text: string } | null = null;
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
@@ -235,6 +249,14 @@ export class FrameHost implements FrameHostLike {
   });
   private inited = false;
   private agentSetup = false;
+  private finger: {
+    id: number;
+    x: number;
+    y: number;
+    clientX: number;
+    clientY: number;
+    at: number;
+  } | null = null;
   private readonly asked = new Map<MachineKind, (m: never) => void>();
   private readonly machineGate = {
     sessions: new LatestGate<SessionsSaid>(REAL_CLOCK, (m) => this.tell('sessions', m)),
@@ -288,6 +310,17 @@ export class FrameHost implements FrameHostLike {
         }
         return;
       }
+      // An app's script can say it too, and a guest's terminal runs someone else's programs.
+      if (t === 'open_ask') {
+        if (!this.own || !this.inited) return;
+        const { id, url } = e.data as { id: string; url: string };
+        this.openAnswer(id, this.onOpen?.({ id, url }) === true ? 'shown' : 'refused');
+        return;
+      }
+      if (t === 'open_gone') {
+        if (this.own && this.inited) this.onOpenGone?.((e.data as { id: string }).id);
+        return;
+      }
       // From app frames only, and taken only where onAt is set: a tab's shell.
       if (t === 'at') {
         if (this.kind === 'app' && this.inited) {
@@ -308,6 +341,14 @@ export class FrameHost implements FrameHostLike {
       // stopped or not begun, as with agent below.
       if (t === 'agent_setup') {
         if (this.kind === 'terminal' && this.inited) this.setAgentSetup((e.data as { on: boolean }).on);
+        return;
+      }
+      // From the terminal frame that was asked to start one.
+      if (t === 'agent_started') {
+        if (!this.inited || this.starting === null) return;
+        const { is } = e.data as { is: unknown };
+        if (is === 'done') this.starting = null;
+        else if (is === 'typed') this.starting.do = 'wait';
         return;
       }
       // From terminal frames only; display only, in this page's own words. Not from a document that
@@ -395,6 +436,32 @@ export class FrameHost implements FrameHostLike {
     (this.asked.get(kind) as ((m: MachineSaid[K]) => void) | undefined)?.(m);
   }
 
+  openAnswer(id: string, state: OpenState): void {
+    if (this.own && this.inited) this.post({ v: 1, t: 'open_answer', id, state });
+  }
+
+  // Starts Claude Code in this terminal, just made for it, once its frame has its init. Never a
+  // guest's: this types. A frame loaded again types and sends nothing by itself: the one before may
+  // have, and its word of it is lost where it was still on its way.
+  startAgent(how: 'start' | 'resume', text: string): void {
+    if (!this.own) return;
+    this.starting = { do: how, again: false, text };
+    if (this.inited) this.tellStart();
+  }
+
+  private tellStart(): void {
+    if (this.starting === null) return;
+    const { do: how, again, text } = this.starting;
+    this.starting.again = true;
+    this.post({
+      v: 1,
+      t: 'agent_start',
+      do: how,
+      ...(again ? { again } : {}),
+      ...(text === '' ? {} : { text }),
+    });
+  }
+
   // An open app's content frame goes to a page the user chose in this page's own chrome.
   go(page: AppPage): void {
     if (this.kind === 'app' && this.inited) this.post({ v: 1, t: 'go', ...page });
@@ -450,6 +517,7 @@ export class FrameHost implements FrameHostLike {
     if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });
     if (pushNow !== null) this.push(pushNow);
     for (const kind of this.asked.keys()) this.post(MACHINE_ASK[kind](true));
+    this.tellStart();
     if (waiting?.host !== this) return;
     const ok = performance.now() - waiting.at < GIVE_WAIT_MS;
     waiting = null;
@@ -545,6 +613,38 @@ export class FrameHost implements FrameHostLike {
     if (m !== null) this.post(m);
   }
 
+  /** A finger on this terminal's cover. It moves no keys. */
+  touch(e: PointerEvent): void {
+    if (e.type === 'pointerdown' && e.isPrimary && e.pointerType !== 'mouse') {
+      const r = this.el.getBoundingClientRect();
+      const x = Math.floor(e.clientX - r.left);
+      const y = Math.floor(e.clientY - r.top);
+      const inside = x >= 0 && y >= 0 && x < r.width && y < r.height;
+      this.finger =
+        this.inited && inside
+          ? { id: e.pointerId, x, y, clientX: e.clientX, clientY: e.clientY, at: e.timeStamp }
+          : null;
+    }
+    const f = this.finger;
+    if (f === null || f.id !== e.pointerId) return;
+    const phase = TOUCH_PHASE[e.type as keyof typeof TOUCH_PHASE];
+    if (phase === 'end' || phase === 'cancel') this.finger = null;
+    const dx = Math.round(e.clientX - f.clientX);
+    const dy = Math.round(e.clientY - f.clientY);
+    this.post({
+      v: 1,
+      t: 'touch',
+      phase,
+      x: f.x,
+      y: f.y,
+      dx: Math.abs(dx),
+      dy: Math.abs(dy),
+      ...(dx < 0 ? { left: true } : {}),
+      ...(dy < 0 ? { up: true } : {}),
+      at: Math.max(0, Math.round(e.timeStamp - f.at)),
+    });
+  }
+
   private give(andMessage = true): void {
     markGiven(this.el);
     const w = this.el.contentWindow;
@@ -556,6 +656,7 @@ export class FrameHost implements FrameHostLike {
   }
 
   unmount(): void {
+    this.inited = false;
     if (waiting?.host === this) waiting = null;
     window.removeEventListener('message', this.listener);
     for (const gate of Object.values(this.machineGate)) gate.drop();

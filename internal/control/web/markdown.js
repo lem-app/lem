@@ -351,7 +351,7 @@ function interrupts(l) {
         (item !== null && item.text !== '' && (item.start === null || item.start === 1));
 }
 
-function listAt(L, from, first, depth) {
+function listAt(L, from, first, depth, top) {
     const list = { t: 'list', at: from, start: first.start, loose: false, items: [] };
     let i = from;
     let next = first;
@@ -359,6 +359,7 @@ function listAt(L, from, first, depth) {
         const { base, offset, kind } = next;
         // Two columns are enough under "1. " as well: agents write it so.
         const need = base + 2;
+        const start = i;
         const lines = [];
         let fence = null;
         // Whether a line that is not indented may still go on the paragraph before it.
@@ -394,14 +395,15 @@ function listAt(L, from, first, depth) {
         }
         const task = TASK.exec(lines[0]);
         if (task !== null) lines[0] = lines[0].slice(task[0].length);
-        const kids = blocks(lines, depth + 1);
+        const kids = blocks(lines, depth + 1, top + start);
         if (kids.filter((b) => b.t === 'p').length > 1) list.loose = true;
         list.items.push({ done: task === null ? null : task[1] !== ' ', kids });
     }
     return { list, i };
 }
 
-function blocks(L, depth = 0) {
+// top: the line of the document that L starts on.
+function blocks(L, depth = 0, top = 0) {
     const out = [];
     let i = 0;
     while (i < L.length) {
@@ -414,7 +416,7 @@ function blocks(L, depth = 0) {
         if (indentOf(l) > 3) {
             let end = i;
             for (; i < L.length && (blank(L[i]) || indentOf(L[i]) > 3); i++) if (!blank(L[i])) end = i + 1;
-            out.push({ t: 'code', at: from, s: codeText(L.slice(from, end).map((c) => strip(c, 4)).join('\n')) });
+            out.push({ t: 'code', at: from, line: top + from, s: codeText(L.slice(from, end).map((c) => strip(c, 4)).join('\n')) });
             continue;
         }
         const fence = fenceOf(l);
@@ -422,7 +424,7 @@ function blocks(L, depth = 0) {
             const code = [];
             for (i++; i < L.length && !fenceEnds(L[i], fence); i++) code.push(strip(L[i], fence.indent));
             i++;
-            out.push({ t: 'code', at: from, s: codeText(code.join('\n')) });
+            out.push({ t: 'code', at: from, line: top + from + 1, s: codeText(code.join('\n')) });
             continue;
         }
         const head = HEADING.exec(l);
@@ -443,12 +445,12 @@ function blocks(L, depth = 0) {
         if (QUOTE.test(l) && depth < MD.depth) {
             const lines = [];
             for (; i < L.length && QUOTE.test(L[i]); i++) lines.push(L[i].replace(QUOTE, ''));
-            out.push({ t: 'quote', at: from, kids: blocks(lines, depth + 1) });
+            out.push({ t: 'quote', at: from, kids: blocks(lines, depth + 1, top + from) });
             continue;
         }
         const item = depth < MD.depth ? itemOf(l) : null;
         if (item !== null) {
-            const r = listAt(L, i, item, depth);
+            const r = listAt(L, i, item, depth, top);
             i = r.i;
             out.push(r.list);
             continue;
@@ -475,6 +477,15 @@ function blocks(L, depth = 0) {
     return out;
 }
 
+// A code block as it was written: the end of each line shown is the end of a line of raw, cleaned.
+function sourceOf(b, raw) {
+    return b.s.split('\n').map((shown, i) => {
+        const line = (raw[b.line + i] ?? '').replace(/\r$/, '');
+        const words = shown.trimStart();
+        return shown.slice(0, shown.length - words.length) + line.slice(cleanLine(line).length - words.length);
+    }).join('\n');
+}
+
 // The blocks of text, for tests.
 export const parse = (text) => blocks(text.split('\n').map(cleanLine));
 
@@ -487,10 +498,13 @@ const INLINE_TAGS = { em: 'em', strong: 'strong', del: 'del' };
 const directed = (e) => e.setAttribute('dir', 'auto');
 
 class Builder {
-    constructor({ doc, link, open, nodes }) {
+    constructor({ doc, link, open, code, paths, nodes }) {
         this.doc = doc;
         this.link = link;
         this.open = open;
+        this.code = code;
+        this.paths = paths;
+        this.raw = [];
         this.left = nodes;
         this.cut = false;
     }
@@ -518,6 +532,35 @@ class Builder {
         parent.appendChild(this.doc.createTextNode(s));
     }
 
+    // A press on it, or Enter, and nothing else happens.
+    pressed(parent, cls, open) {
+        const a = this.el(parent, 'a', cls);
+        if (a === null) return null;
+        a.setAttribute('role', 'link');
+        a.setAttribute('tabindex', '0');
+        a.addEventListener('click', open);
+        a.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' || e.repeat) return;
+            // Or the same press would also answer a question open() puts the keys in.
+            e.preventDefault();
+            open(e);
+        });
+        return a;
+    }
+
+    // Text with the paths in it to press.
+    words(parent, s, inLink) {
+        let from = 0;
+        for (const p of inLink || this.paths === null ? [] : this.paths.find(s)) {
+            this.text(parent, s.slice(from, p.start));
+            const a = this.pressed(parent, 'lem-md-path', () => this.paths.open(p));
+            if (a === null) return;
+            this.text(a, s.slice(p.start, p.end));
+            from = p.end;
+        }
+        this.text(parent, s.slice(from));
+    }
+
     inline(parent, kids, inLink = false) {
         let s = '';
         for (const k of kids) {
@@ -526,19 +569,20 @@ class Builder {
                 s += k;
                 continue;
             }
-            this.text(parent, s);
+            this.words(parent, s, inLink);
             s = '';
             if (k.t === 'br') this.el(parent, 'br');
             else if (k.t === 'code' || k.t === 'image') {
                 const e = this.el(parent, k.t === 'code' ? 'code' : 'span', k.t === 'code' ? '' : 'lem-md-image');
-                if (e !== null) this.text(e, k.s);
+                if (e !== null && k.t === 'code') this.words(e, k.s, inLink);
+                else if (e !== null) this.text(e, k.s);
             } else if (k.t === 'link') this.address(parent, k, inLink);
             else {
                 const e = this.el(parent, INLINE_TAGS[k.t]);
                 if (e !== null) this.inline(e, k.kids, inLink);
             }
         }
-        this.text(parent, s);
+        this.words(parent, s, inLink);
     }
 
     address(parent, k, inLink) {
@@ -549,18 +593,9 @@ class Builder {
             if (!k.bare && k.to !== '' && !k.to.startsWith('#')) this.text(parent, ` (${shortAddress(k.to)})`);
             return;
         }
-        const a = this.el(parent, 'a', 'lem-md-link');
+        const a = this.pressed(parent, 'lem-md-link', (e) => this.open(href, e));
         if (a === null) return;
-        a.setAttribute('role', 'link');
-        a.setAttribute('tabindex', '0');
         a.setAttribute('title', href);
-        a.addEventListener('click', (e) => this.open(href, e));
-        a.addEventListener('keydown', (e) => {
-            if (e.key !== 'Enter' || e.repeat) return;
-            // Or the same press would also answer a question open() puts the keys in.
-            e.preventDefault();
-            this.open(href, e);
-        });
         if (flat(k.kids).trim() === '') this.text(a, shortAddress(href));
         else this.inline(a, k.kids, true);
     }
@@ -577,9 +612,13 @@ class Builder {
         else if (b.t === 'h') this.prose(parent, `h${b.n}`, b.kids);
         else if (b.t === 'hr') this.el(parent, 'hr');
         else if (b.t === 'code') {
-            const pre = this.el(parent, 'pre');
+            const box = this.code === null ? parent : this.el(parent, 'div', 'lem-md-code');
+            const pre = box === null ? null : this.el(box, 'pre');
             const code = pre === null ? null : this.el(pre, 'code');
-            if (code !== null) this.text(code, b.s);
+            if (code === null) return;
+            this.text(code, b.s);
+            const { raw } = this;
+            this.code?.(box, () => sourceOf(b, raw));
         } else if (b.t === 'quote') {
             const q = this.el(parent, 'blockquote');
             if (q !== null) this.blocks(q, b.kids);
@@ -649,15 +688,18 @@ class Builder {
 
 // A document that may grow. link(address) gives the address to open, or null for one that may not
 // be a link; open(href, event) is told of a press or Enter on one, and nothing else happens.
+// code(el, source) is given the element round each code block, and source() the code as written.
+// paths, where given: find(text) gives the paths in it as { start, end }, in order, and open(path)
+// is told of a press on one.
 //   el            the element to put in the page, a div.lem-md
 //   append(text)  adds text to the end. A block that nothing after it can change is never made
 //                 again; only the last one or two are. Each call reads those again, so text that
 //                 comes in small pieces is best added once a frame.
 //   cut           true once the document was longer than MD allows and its end was left out
-export function markdown({ link = () => null, open = () => {}, doc = document, nodes = MD.nodes } = {}) {
+export function markdown({ link = () => null, open = () => {}, code = null, paths = null, doc = document, nodes = MD.nodes } = {}) {
     const el = doc.createElement('div');
     el.className = 'lem-md';
-    const b = new Builder({ doc, link, open, nodes });
+    const b = new Builder({ doc, link, open, code, paths, nodes });
     let tail = '';
     let taken = 0;
     // Of el's children, and of the nodes left, those of the settled blocks.
@@ -681,6 +723,7 @@ export function markdown({ link = () => null, open = () => {}, doc = document, n
             while (keep > 0 && list[keep].at + 1 >= raw.length - 1) keep--;
             while (el.childNodes.length > settled) el.removeChild(el.lastChild);
             b.left = left;
+            b.raw = raw;
             for (let i = 0; i < list.length && !b.cut; i++) {
                 if (i === keep) left = b.left;
                 b.block(el, list[i]);

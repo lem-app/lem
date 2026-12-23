@@ -10,8 +10,9 @@ import { D, HOST_API, RES, hostLog, open, paneHead, resourceFrame, signIn, paneI
 
 export type Event = Record<string, unknown> & { kind: string };
 
-async function host(what: string, body?: string, more = ''): Promise<void> {
-  const r = await fetch(`${HOST_API}/agent?terminal=${RES.termA.id}&do=${what}${more}`, { method: 'POST', ...(body === undefined ? {} : { body }) });
+/** terminal: another than termA, once it is made. */
+export async function host(what: string, body?: string, more = '', terminal: string = RES.termA.id): Promise<void> {
+  const r = await fetch(`${HOST_API}/agent?terminal=${terminal}&do=${what}${more}`, { method: 'POST', ...(body === undefined ? {} : { body }) });
   expect(r.status, await r.text()).toBe(204);
 }
 
@@ -20,6 +21,8 @@ export const SESSION = { agent: 'claude-code', version: '2.1.353', id: 'f3ffd625
 export const agent = {
   /** Offer the stream to terminals opened from now on. Pair with off() in afterEach. */
   on: () => host('on'),
+  /** Terminals opened from now on carry no files, as the engine answers a guest who may type. */
+  guest: () => host('guest'),
   off: async () => {
     await host('session', 'null');
     await host('chunk', undefined, '&n=16384');
@@ -126,6 +129,19 @@ export async function frameHeld(page: Page) {
     let: (f: Frame) => f.evaluate(() => (window as Held).rtFrame!.let()),
   };
 }
+
+/** All that a page or frame keeps past itself, less the words in the message box: a draft not sent
+ *  yet is the user's own, a file they named in it included. */
+export const storedPastDraft = (f: Frame) =>
+  f.evaluate(() => {
+    const words = document.querySelector<HTMLTextAreaElement>('.lem-box-field')?.value;
+    const tab = Object.entries(sessionStorage).map(([k, v]) => {
+      if (!k.startsWith('lem.term.agent.kept.v1 ')) return [k, v];
+      const { draft, ...rest } = JSON.parse(v) as { draft: string };
+      return [k, draft === words ? rest : v];
+    });
+    return JSON.stringify([Object.entries(localStorage), tab, history.state, location.href]);
+  });
 
 /** Both views: in a pane its menu offers them. */
 export async function showBoth(f: Frame): Promise<void> {

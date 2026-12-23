@@ -28,6 +28,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
 import { stepUpUrl } from '@/api/client';
@@ -193,16 +194,24 @@ export function TypeIn({ tab, onGive }: { tab: FramedTab; onGive?: () => void })
 // The pointer is the dashboard's here, so a frame cannot pass its own grab off as the user's press.
 // A press gives the frame the keys and is not passed on.
 function Cover({ tab, onPress, onGive }: { tab: FramedTab; onPress: () => void; onGive?: () => void }) {
+  const terminal = tab.ref.kind === 'terminal';
+  const touch = (e: ReactPointerEvent) => {
+    if (terminal) tab.host.touch(e.nativeEvent);
+  };
   return (
     <div
       aria-hidden="true"
-      className="absolute inset-0"
+      className={cn('absolute inset-0', terminal && 'touch-pinch-zoom')}
       data-testid={`cover-${tab.ref.id}`}
       // An app's content is of another origin than its frame: it cannot be turned from outside.
       onWheel={(e) => {
-        if (tab.ref.kind === 'terminal') tab.host.wheel(e.nativeEvent);
+        if (terminal) tab.host.wheel(e.nativeEvent);
       }}
+      onPointerMove={touch}
+      onPointerUp={touch}
+      onPointerCancel={touch}
       onPointerDown={(e) => {
+        touch(e);
         if (e.button !== 0) return;
         // No mouse events: a tap's come after pointerup, when the cover is gone, and its mousedown
         // would put the keys on the Workspace behind.

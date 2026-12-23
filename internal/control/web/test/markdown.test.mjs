@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { MD, markdown } from '../markdown.js';
-import { localLink, safeLink } from '../term.js';
+import { localLink, pathLinks, safeLink } from '../term.js';
 import { prettyJson } from '../viewer.js';
 
 // As much of a document as the module may use: anything else throws, as innerHTML would here.
@@ -142,6 +142,20 @@ test('planted: nesting is bounded, with its text kept', () => {
     }
 });
 
+test('paths in words and in code are pressed, those in a link or a code block are not', () => {
+    const opened = [];
+    const md = make('See `src/a.ts:3` and lib/b.go, not [c/d.ts](https://x.example/).\n\n    e/f.ts', { paths: { find: pathLinks, open: (p) => opened.push([p.path, p.line]) } });
+    const links = all(md.el).filter((e) => e.attrs.class === 'lem-md-path');
+    assert.deepEqual(links.map(textOf), ['src/a.ts:3', 'lib/b.go']);
+    assert.equal(textOf(md.el), 'See src/a.ts:3 and lib/b.go, not c/d.ts.e/f.ts');
+    links[0].on.click({});
+    links[1].on.keydown({ key: 'Enter', preventDefault() {} });
+    links[1].on.keydown({ key: 'Enter', repeat: true, preventDefault() {} });
+    assert.deepEqual(opened, [['src/a.ts', 3], ['lib/b.go', 0]]);
+    assert.ok(links.every((e) => e.attrs.href === undefined));
+    assert.equal(all(make('`src/a.ts`').el).some((e) => e.attrs.class === 'lem-md-path'), false);
+});
+
 test('planted: size is bounded, and time does not grow with the square of it', () => {
     const units = ['[', '![', '](', '[a](', '[a](<', '[a](b "', "[a](b '", '[a](b (', '*a ', '*a _b ', 'a* ', '**a*', '`', '` `` ', '<https://', 'https://a(', '\\', '&amp', '~~a', '> ', '- ',
         '|', '|-', '#', '# ', '   ', '\t', '***', '* * ', '[a](b)', '![a](b)', 'x\n', '|a\n', '|-|\n', '- a\n', '> a\n', '1. a\n\n', '```\n', '---\n', '  \n', 'a\n--\n', '![a](b) [', '_a_b', '**a** ', '-\n'];
@@ -152,10 +166,11 @@ test('planted: size is bounded, and time does not grow with the square of it', (
     };
     // And as many opened as can be closed after them.
     const half = Math.floor(MD.chars / 10);
-    const shapes = [...units.map((u) => [u, fill(u, MD.chars)]), ['![a ](x)', '![a \n'.repeat(half) + '](x)\n'.repeat(half)]];
+    const shapes = [...units.map((u) => [u, fill(u, MD.chars)]), ['![a ](x)', '![a \n'.repeat(half) + '](x)\n'.repeat(half)],
+        ...['.', 'a.', './', 'a/', ':1', 'a.b:1 ', 'a/b.c '].flatMap((u) => [[`${u} path`, fill(u, MD.chars)], [`x${u}x path`, `${'.'.repeat(MD.line - 1)}x\n`.repeat(MD.chars / MD.line)]])];
     for (const [u, t] of shapes) {
         const from = performance.now();
-        const md = make(t);
+        const md = make(t, { paths: { find: pathLinks, open() {} } });
         const took = performance.now() - from;
         assert.ok(took < 5000, `${JSON.stringify(u)}: ${Math.round(took)} ms`);
         assert.ok(all(md.el).length <= MD.nodes + 1);
@@ -217,4 +232,21 @@ test('JSON indented changes white space alone', () => {
     // Deep or large: shown as it is stored, or bounded, and never thrown out of.
     const deep = prettyJson('['.repeat(200000) + ']'.repeat(200000));
     assert.ok(deep === null || deep.length < 6 * 1024 * 1024);
+});
+
+test('the caller is given each code block as it was written, alone, however it is nested and however it comes', () => {
+    const bad = 'x\u202e\u{e0041}\u200b\u200dy';
+    const long = `\t${'l'.repeat(MD.line)}end`;
+    const text = ['one', '```js', 'const a = 1;', '', `  ${bad}`, '```', '- item', '', '  ~~~', '  if (b)', '      c();', '  ~~~', '- [x] ```', '  task', '  ```',
+        '> quoted', '> ```sh', `> ls ${bad}`, '> - no list', '> ```', '> 1. in', '>    ```', `>    ${bad}`, '>    ```', '', '    indented', '', `      ${bad}`, '', '```', long, '```', '```', '```', '````', '```', 'open'];
+    const want = [`const a = 1;\n\n  ${bad}`, 'if (b)\n    c();', 'task', `ls ${bad}\n- no list`, bad, `indented\n\n  ${bad}`, long, '', '```\nopen'];
+    const given = (pieces) => {
+        const sources = new Map();
+        const md = make(pieces, { code: (el, source) => sources.set(el, source) });
+        return all(md.el).filter((n) => n.attrs.class === 'lem-md-code').map((n) => sources.get(n)());
+    };
+    assert.deepEqual(given(text.join('\n')), want);
+    assert.deepEqual(given(text.join('\n').match(/[^]{1,7}/g)), want);
+    assert.deepEqual(given(text.join('\r\n')), want);
+    assert.equal(all(make(text.join('\n')).el).filter((n) => n.attrs.class === 'lem-md-code').length, 0);
 });
