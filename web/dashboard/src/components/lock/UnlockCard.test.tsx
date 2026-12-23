@@ -27,6 +27,15 @@ describe('The unlock card', () => {
     expect(card.textContent).toMatch(/won't be asked here again for 30 days/);
   });
 
+  it('says that it is asked again once the browser closes, where the person does not trust that', () => {
+    showLocked(<UnlockCard />, fakeLock({ state: 'locked', trusted: false }));
+    const card = screen.getByRole('region', { name: 'Unlock your machines' });
+    expect(card.textContent).toContain(
+      "You'll be asked again after you close it, and after 12 hours at most.",
+    );
+    expect(card.textContent).not.toMatch(/30 days/);
+  });
+
   it('asks for one touch after a press made on it, and tells who opened it', async () => {
     const lock = fakeLock({ state: 'locked' });
     const done = vi.fn();

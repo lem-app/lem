@@ -425,14 +425,21 @@ describe('a tab opened in a browser the person does not trust', () => {
     },
   );
 
-  it('is as ever in a browser they trust', async () => {
+  it('outlives the browser where they trust that', async () => {
     const w = await world();
     browser();
     await letIn(w, 30 * 24 * HOUR);
     expect(document.cookie).toBe('');
     expect(await shows(await later(w))).toBe(true);
-    w.cp.row = null;
     expect(await shows(await again(w))).toBe(true);
+  });
+
+  it('is not let in under the next sign-in by an unlock from when they still trusted it', async () => {
+    const w = await world();
+    browser();
+    await letIn(w, 30 * 24 * HOUR);
+    w.cp.row = null;
+    expect(await shows(await again(w, 'none'))).toBe(false);
   });
 });
 

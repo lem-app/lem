@@ -94,10 +94,10 @@ async function answered(
   }
 }
 
-// Where the person does not trust the browser, what one sign-in let the tab do is not the next one's.
+// What one sign-in let the tab do is not the next one's, who may have been asked for no passkey.
 async function letGoOfTheLast(d: Omit<TabSessionDeps, 'now'>): Promise<void> {
   const held = await d.store.held();
-  if (held === null || !isShort(held.handover)) return;
+  if (held === null || held.handover.delegation === null) return;
   const { origin, api, store, locks } = d;
   const was = await new TabSession({ origin, api, store, locks }).refresh().catch(() => null);
   if (was?.state !== 'live' && was?.state !== 'rekeyed') await d.store.letGo();

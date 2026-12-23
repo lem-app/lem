@@ -122,6 +122,32 @@ describe('the row', () => {
   });
 });
 
+describe('Add passkey in a browser the person does not trust', () => {
+  const THERE: Partial<LockView> = { ...OPEN, trusted: false };
+  const made = async (attachment: 'platform' | 'cross-platform') => {
+    device.attachment = attachment;
+    const lock = await draw(THERE, <LockSection />);
+    await click('Add passkey');
+    expect(screen.getByRole('dialog', { name: 'Add passkey' }).textContent).toContain(
+      'Create one on a phone or a security key. Then confirm with a passkey you already have.',
+    );
+    await press('Create passkey');
+    return lock;
+  };
+
+  it('takes one made on a phone', async () => {
+    await made('cross-platform');
+    await vi.waitFor(() => expect(screen.getByRole('dialog', { name: 'Passkey created' })).toBeTruthy());
+  });
+
+  it('takes none that this device made all the same, and leaves it here for nobody', async () => {
+    const lock = await made('platform');
+    await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toContain(ADD_TEXT.unusable));
+    expect(count(lock, 'leave')).toBe(1);
+    expect(count(lock, 'change')).toBe(0);
+  });
+});
+
 describe('adding one here', () => {
   it('never asks for a second device: what confirms is a passkey the person has, wherever that is', async () => {
     const seen: (string | null)[] = [];
