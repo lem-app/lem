@@ -62,6 +62,8 @@ import { dirname, join, normalize, relative } from 'node:path';
 const CSS_ENTRIES = ['src/index.css', 'src/theme.css'];
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-admin', '.git']);
 const ORIGINS_ALLOWED = new Set(['www.w3.org', 'react.dev', 'tailwindcss.com', 'a', 'localhost']);
+// The terminal's page (dist/__lem/term) names a program's loopback address and its own tab's origin.
+const ORIGINS_TERM = new Set(['127.0.0.1', 't']);
 // The push service's origin as a pattern writes it, each dot behind the
 // backslashes of however many string literals it sits in, up to its path.
 const PUSH_ENDPOINT = /https:\/\/web\\+\.push\\+\.apple\\+\.com\//g;
@@ -147,8 +149,9 @@ export function checkOrigins(root) {
   const dist = join(root, 'dist');
   for (const f of walk(dist)) {
     const text = readFileSync(join(dist, f), 'latin1').replace(PUSH_ENDPOINT, '');
+    const allowed = f.startsWith('__lem/term/') ? ORIGINS_ALLOWED.union(ORIGINS_TERM) : ORIGINS_ALLOWED;
     for (const m of text.matchAll(/https?:\/\/([a-zA-Z0-9.-]+)/g))
-      if (!ORIGINS_ALLOWED.has(m[1] ?? '')) failures.push(`dist/${f} references ${m[0]}`);
+      if (!allowed.has(m[1] ?? '')) failures.push(`dist/${f} references ${m[0]}`);
   }
   return failures;
 }
@@ -326,6 +329,7 @@ function selfTest() {
     'dist/assets/index.js': notices.join('x();\n'),
     'dist/__lem/tab/assets/tab.js': notices.join('x();\n'),
     'dist-admin/assets/admin.js': notices.join('x();\n'),
+    'dist/__lem/term/term.js': 'a=`http://127.0.0.1${port}`;b=`https://t${core}`',
     'dist/index.js':
       'x="http://www.w3.org/2000/svg";y=`https://a${core}`;z="https://react.dev/errors/1";' +
       'p="^https://web\\\\.push\\\\.apple\\\\.com/[a-z]+$";q=/^https:\\/\\/web\\.push\\.apple\\.com\\//',
@@ -349,6 +353,8 @@ function selfTest() {
     ['tsc', { 'package.json': JSON.stringify({ scripts: { 'type-check': 'tsc --noEmit' } }) }],
     ['tsc', { Dockerfile: 'CMD ["sh", "-c", "pnpm exec tsc --noEmit; pnpm exec eslint ."]\n' }],
     ['origins', { 'dist/assets/x.js': 'fetch("https://cdn.example.com/x.js")' }],
+    ['origins', { 'dist/assets/x.js': 'a=`http://127.0.0.1${port}`' }],
+    ['origins', { 'dist/__lem/term/term.js': 'import("https://cdn.example.com/x.js")' }],
     ['origins', { 'dist/index.html': '<link href="http://fonts.googleapis.com/css">' }],
     // The push service's address as a URL the page could use is no pattern.
     ['origins', { 'dist/assets/x.js': 'fetch("https://web.push.apple.com/abc")' }],

@@ -7,6 +7,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { buildTermPage } from './term-page.ts';
 
 const here = (p: string): string => fileURLToPath(new URL(p, import.meta.url));
 
@@ -65,11 +66,26 @@ function tabShell(): Plugin {
   };
 }
 
+/** The terminal's page (term-page.ts), made by the dashboard's own build as the tab shell is. */
+function termPage(): Plugin {
+  let base = '/';
+  return {
+    name: 'lem-term-page',
+    apply: 'build',
+    configResolved(c) {
+      base = c.base;
+    },
+    async closeBundle() {
+      if (base === '/') await buildTermPage();
+    },
+  };
+}
+
 // The dashboard imports the browser protocol modules and the wire schema
 // from the repository as they are (internal/control/web, internal/protocol/
 // wire): nothing is re-implemented here.
 export default defineConfig({
-  plugins: [react(), tailwindcss(), phosphorWeights(ICON_WEIGHTS), tabShell()],
+  plugins: [react(), tailwindcss(), phosphorWeights(ICON_WEIGHTS), tabShell(), termPage()],
   resolve: {
     alias: {
       '@lem/runtime': here('../../internal/control/web'),
