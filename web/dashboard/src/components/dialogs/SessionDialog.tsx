@@ -3,6 +3,7 @@
 
 import { ArrowUpIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { agentNames } from '@lem/runtime/agent-names.js';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
@@ -11,15 +12,7 @@ import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/d
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { TERMINAL_NAME, namesOn, nextName } from '@/lib/names';
-import {
-  AGENT_NAMES,
-  agentOf,
-  agentsOn,
-  firstMessage,
-  folderError,
-  messageTooLong,
-  seenFolders,
-} from '@/lib/new-session';
+import { agentOf, agentsOn, firstMessage, folderError, messageTooLong, seenFolders } from '@/lib/new-session';
 import { useToast } from '@/lib/toasts';
 import { cn } from '@/lib/utils';
 import { coarseNow } from '@/lib/viewport';
@@ -150,7 +143,7 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
                   >
                     {agents.map((a) => (
                       <option key={a} value={a}>
-                        {AGENT_NAMES[a].full}
+                        {agentNames(a).full}
                       </option>
                     ))}
                   </Select>
@@ -158,7 +151,7 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
               )}
               <Textarea
                 aria-label="Message"
-                placeholder={`Message ${AGENT_NAMES[agent].short}`}
+                placeholder={`Message ${agentNames(agent).short}`}
                 rows={4}
                 value={text}
                 disabled={busy}

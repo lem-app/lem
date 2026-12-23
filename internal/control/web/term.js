@@ -19,6 +19,7 @@ import { ctrlByte, mountKeyBar } from './keybar.js';
 import { appHashError, appPathError, LOOPBACK, sanitizeText } from './lem-wire.js';
 import { childOf, folderNote, homeShort, otherKind, parentOf, seenEntries, sortedEntries } from './folder.js';
 import { nameFrom, quotePath } from './paths.js';
+import { agentNames } from './agent-names.js';
 import { READ, byteSize, createFileView, downloadName, sizeText, viewParts } from './viewer.js';
 
 const TAG_STDIN = 0;
@@ -4400,7 +4401,7 @@ function terminal(frame, trip, early) {
                     keysIn();
                 },
             });
-            agentStart = new m.AgentStart({ agent, what, text, again, touched: personTyped, host: {
+            agentStart = new m.AgentStart({ agent, name: agentNames(agent).short, what, text, again, touched: personTyped, host: {
                 opened: () => stream !== null && stream.opened,
                 asks: () => stream?.agentSetup === true,
                 ask: () => agentAsk,

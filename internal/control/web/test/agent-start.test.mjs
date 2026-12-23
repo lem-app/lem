@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { agentNames } from '../agent-names.js';
 import { AgentStart, START, atPrompt } from '../agent-start.js';
 
 const settle = () => new Promise((r) => setImmediate(r));
@@ -23,7 +24,7 @@ function setup({ of = 'claude-code', what = 'start', text = 'hello', states = ['
         prompt: () => now.prompt, full: () => now.full, held: () => now.held === true, type: (l) => { typed.push(l); said.push(l); },
         show: (w) => { now.shown = w; }, told: (is) => said.push(is),
     };
-    const s = new AgentStart({ host, agent: of, what, text, again, touched, later: (fn, ms) => { timers.set(++n, { fn, ms }); return n; }, cancel: (t) => timers.delete(t) });
+    const s = new AgentStart({ host, agent: of, name: agentNames(of).short, what, text, again, touched, later: (fn, ms) => { timers.set(++n, { fn, ms }); return n; }, cancel: (t) => timers.delete(t) });
     const pass = (ms) => { for (const [k, t] of [...timers]) if (t.ms === ms && timers.delete(k)) t.fn(); };
     return { s, typed, said, now, pass };
 }

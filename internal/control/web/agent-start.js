@@ -8,9 +8,9 @@
 
 import { plain } from './paths.js';
 
-const AGENTS = new Map([
-    ['claude-code', { name: 'Claude', lines: new Map([['start', 'claude\r'], ['resume', 'claude --resume\r']]) }],
-    ['opencode', { name: 'OpenCode', lines: new Map([['start', 'opencode\r'], ['resume', 'opencode -c\r']]) }],
+const LINES = new Map([
+    ['claude-code', new Map([['start', 'claude\r'], ['resume', 'claude --resume\r']])],
+    ['opencode', new Map([['start', 'opencode\r'], ['resume', 'opencode -c\r']])],
 ]);
 export const START = Object.freeze({ plugin: 5_000, prompt: 10_000 });
 
@@ -21,7 +21,7 @@ const NEEDS_PLUGIN = new Set(['not_installed', 'broken']);
 export const atPrompt = ({ buffer, modes }, whole) => whole && buffer.active.type === 'normal' && modes.bracketedPasteMode;
 
 /**
- * agent: whose lines they are; one that is not here has none, and nothing is typed.
+ * agent: whose lines they are; one that is not here has none, and nothing is typed. name: what it is called.
  * again: a page before this one was told to start it, and its word of what was typed there may be
  * lost with it. So this one types nothing, offers nothing that would, and says what to type; the
  * message is written in the session's box for the user to send. touched: the user
@@ -34,10 +34,10 @@ export const atPrompt = ({ buffer, modes }, whole) => whole && buffer.active.typ
  * at: 'plugin' (is it there), 'asking' (its question is open), 'prompt', 'typed' or 'late'.
  */
 export class AgentStart {
-    constructor({ host, agent, what, text, again = false, touched = false, later = setTimeout, cancel = clearTimeout }) {
+    constructor({ host, agent, name, what, text, again = false, touched = false, later = setTimeout, cancel = clearTimeout }) {
         this.host = host;
-        this.name = AGENTS.get(agent)?.name ?? 'the agent';
-        this.line = AGENTS.get(agent)?.lines.get(what);
+        this.name = name;
+        this.line = LINES.get(agent)?.get(what);
         // The question about the plugin is Claude Code's alone (agent-ask.js).
         this.asksPlugin = agent === 'claude-code';
         this.text = text;

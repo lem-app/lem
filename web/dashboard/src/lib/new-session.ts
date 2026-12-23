@@ -8,11 +8,6 @@ import { sanitizeText } from '@lem/runtime/lem-wire.js';
 import type { AgentId } from '@/api/types';
 import type { SessionsSnapshot } from '@/runtime/sessions';
 
-export const AGENT_NAMES: Record<AgentId, { full: string; short: string }> = {
-  'claude-code': { full: 'Claude Code', short: 'Claude' },
-  opencode: { full: 'OpenCode', short: 'OpenCode' },
-};
-
 const FOLDERS_MAX = 12;
 // The wire's own limits: `path`, and agent_start's text.
 const PATH_MAX_BYTES = 4096;
