@@ -331,8 +331,9 @@ case_terminal() {
   # Up to the hand-over: what install.sh itself printed.
   local upto=/var/tmp/lemt.upto
   cut_at() { sed "/$1/q" "$OUT" >"$upto"; }
-  # has TEXT FILE: TEXT on the screen, the escape sequences taken out.
-  has() { sed "s/${esc}\[[0-9;?]*[A-Za-z]//g" "$2" | grep -qF -- "$1"; }
+  # has TEXT FILE: TEXT on the screen, the escape sequences taken out. Without -q, which leaves at
+  # the first match: sed then ends by a broken pipe, which pipefail makes a miss of it.
+  has() { sed "s/${esc}\[[0-9;?]*[A-Za-z]//g" "$2" | grep -F -- "$1" >/dev/null; }
   home_same() { [ "$(home_list)" = "$before" ]; }
   run_tty() { # [ENV...]: install.sh (or SCRIPT) at an 80 by 24 terminal, ENV after the terminal's
     on_tty "stty cols ${COLS:-80} rows ${ROWS:-24}; env $tty_env $* sh ${SCRIPT:-$REL/install.sh}${REDIR:-}"
@@ -969,7 +970,7 @@ case_onecommand() {
     local f fs
     fs="$(lem-installer-fixture forms "$1")" && [ "$(wc -l <<<"$fs")" = 6 ] || return 1
     # The log does hold what was sent: the rid goes in every start.
-    grep -F 'enroll request' "$LOG" | grep -qF '"rid"' || return 1
+    grep -F 'enroll request' "$LOG" | grep -F '"rid"' >/dev/null || return 1
     for f in $fs; do
       if grep -qiF -- "$f" "$LOG"; then return 1; fi
     done
