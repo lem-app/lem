@@ -311,7 +311,7 @@ test.describe('the screens', () => {
 
     // The last day of the pass, by this browser's clock alone.
     const later = Date.now() + 29.5 * 24 * 60 * 60 * 1000;
-    await me.page.clock.setSystemTime(later);
+    await me.page.clock.setFixedTime(later);
     await me.device.refuse();
     const row = me.page.getByTestId('pass-ending');
     for (const page of ['/', '/workspace'] as const) {
