@@ -14,12 +14,15 @@ import {
   MAX_WORKSPACES,
   MIN_WEIGHT,
   TOTAL_WEIGHT,
+  holds,
+  homesOf,
   leaf,
   leaves,
+  paneCount,
   paneKeys,
-  panesOf,
   split,
   utf8Bytes,
+  withHomes,
   workspaceOf,
   type Dir,
   type Item,
@@ -74,8 +77,7 @@ export function renameWorkspace(l: Layout, id: string, name: string): Edit {
 export function closeWorkspace(l: Layout, id: string): Edit {
   const w = l.workspaces[indexOf(l, id)];
   if (w === undefined) return no('missing');
-  const gone = new Set(panesOf(w.root));
-  const panes = l.panes.filter((p) => !gone.has(p.id));
+  const panes = l.panes.filter((p) => homesOf(l, p).some((x) => x !== id));
   return done(l, { panes, workspaces: l.workspaces.filter((x) => x.id !== id) });
 }
 
@@ -124,19 +126,14 @@ export function duplicatePane(
 }
 
 function place(l: Layout, p: PaneDoc, into: string, newWorkspace: string): Opened {
-  if (l.panes.length >= MAX_PANES) return { ok: false, why: 'panes' };
+  if (paneCount(l) >= MAX_PANES) return { ok: false, why: 'panes' };
   if (l.panes.some((x) => x.id === p.id) || l.workspaces.some((w) => w.id === p.id))
     return { ok: false, why: 'missing' };
   const i = indexOf(l, into);
   const w = l.workspaces[i];
   const panes = [...l.panes, p];
   if (w !== undefined && leaves(w.root).some((x) => x.pane === null)) {
-    let filled = false;
-    const root = mapLeaves(w.root, (x) => {
-      if (filled || x.pane !== null) return x;
-      filled = true;
-      return { ...x, pane: p.id };
-    });
+    const root = filled(w.root, p.id);
     const layout = normalise(
       { panes, workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)) },
       l,
@@ -160,21 +157,56 @@ export type Side = 'left' | 'right' | 'top' | 'bottom';
 const dirOf = (s: Side): Dir => (s === 'left' || s === 'right' ? 'row' : 'column');
 const before = (s: Side): boolean => s === 'left' || s === 'top';
 
-export function splitPane(l: Layout, paneId: string, side: Side): Edit {
-  const i = workspaceOf(l, paneId);
+export function splitPane(
+  l: Layout,
+  paneId: string,
+  side: Side,
+  workspace = l.workspaces[workspaceOf(l, paneId)]?.id,
+): Edit {
+  const i = l.workspaces.findIndex((x) => x.id === workspace);
   const w = l.workspaces[i];
-  if (w === undefined) return no('missing');
+  if (w === undefined || !holds(w, paneId)) return no('missing');
   const why = canSplit(w);
   if (why !== null) return no(why);
   const root = besideLeaf(w.root, paneId, null, side);
   return done(l, { ...l, workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)) });
 }
 
+const without = (w: Item, paneId: string): Item => ({
+  ...w,
+  root: pruneLeaves(w.root, (x) => x.pane !== paneId),
+});
+
+export function closePaneIn(l: Layout, paneId: string, workspace: string): Edit {
+  const p = l.panes.find((x) => x.id === paneId);
+  if (p === undefined || !homesOf(l, p).includes(workspace)) return no('missing');
+  const homes = homesOf(l, p).filter((x) => x !== workspace);
+  if (homes.length === 0) return closePane(l, paneId);
+  return done(l, {
+    panes: l.panes.map((x) => (x === p ? withHomes(p, homes) : x)),
+    workspaces: l.workspaces.map((w) => (w.id === workspace ? without(w, paneId) : w)),
+  });
+}
+
+// Live in `workspace`, in the leaf it has there or a new one, and away wherever else it is.
+export function bringPane(l: Layout, paneId: string, workspace: string, at: LeafAt | null = null): Edit {
+  const p = l.panes.find((x) => x.id === paneId);
+  const w = l.workspaces[indexOf(l, workspace)];
+  if (p === undefined || w === undefined) return no('missing');
+  const homes = [workspace, ...homesOf(l, p).filter((x) => x !== workspace)];
+  const panes = l.panes.map((x) => (x === p ? withHomes(p, homes) : x));
+  if (holds(w, paneId)) return done(l, { ...l, panes });
+  if (paneCount(l) >= MAX_PANES) return no('panes');
+  const root = withLeaf(w.root, paneId, at);
+  if (typeof root === 'string') return no(root);
+  return done(l, { panes, workspaces: l.workspaces.map((x) => (x === w ? { ...w, root } : x)) });
+}
+
 export function closePane(l: Layout, paneId: string): Edit {
   if (!l.panes.some((p) => p.id === paneId)) return no('missing');
   return done(l, {
     panes: l.panes.filter((p) => p.id !== paneId),
-    workspaces: l.workspaces.map((w) => ({ ...w, root: pruneLeaves(w.root, (x) => x.pane !== paneId) })),
+    workspaces: l.workspaces.map((w) => without(w, paneId)),
   });
 }
 
@@ -186,19 +218,38 @@ export function closeEmpty(l: Layout, workspace: string): Edit {
   return done(l, { ...l, workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)) });
 }
 
+// The leaf that moves: the one the target has already, else the live one.
+function leafFor(l: Layout, paneId: string, target: number): number {
+  const t = l.workspaces[target];
+  return t !== undefined && holds(t, paneId) ? target : workspaceOf(l, paneId);
+}
+
+// The pane's leaf in `from` taken out, to be put in `target` in the state it had.
+function lift(l: Layout, paneId: string, from: number, target: number): Layout {
+  const [f, t] = [l.workspaces[from]?.id, l.workspaces[target]?.id];
+  const moved = (p: PaneDoc): PaneDoc =>
+    withHomes(p, [...new Set((p.homes ?? []).flatMap((x) => (x === f ? (t ?? []) : x)))]);
+  return {
+    panes: l.panes.map((p) => (p.id === paneId ? moved(p) : p)),
+    workspaces: l.workspaces.map((w, i) => (i === from ? without(w, paneId) : w)),
+  };
+}
+
 export function movePane(
   l: Layout,
   paneId: string,
   to: { workspace: string } | { beside: string; side: Side },
+  leafIn = l.workspaces[workspaceOf(l, paneId)]?.id,
 ): Edit {
-  const from = workspaceOf(l, paneId);
+  const from = l.workspaces.findIndex((w) => w.id === leafIn && holds(w, paneId));
   if (from < 0) return no('missing');
   const target = 'workspace' in to ? indexOf(l, to.workspace) : workspaceOf(l, to.beside);
   const t = l.workspaces[target];
   if (t === undefined || ('beside' in to && to.beside === paneId)) return no('missing');
+  const rest = lift(l, paneId, from, target);
+  if (target !== from && holds(t, paneId)) return done(l, rest);
   if (target !== from && leaves(t.root).length >= MAX_LEAVES) return no('leaves');
-  const lifted = l.workspaces.map((w) => ({ ...w, root: pruneLeaves(w.root, (x) => x.pane !== paneId) }));
-  const tw = lifted[target];
+  const tw = rest.workspaces[target];
   if (tw === undefined) return no('missing');
   let root: TreeNode;
   if ('beside' in to) root = besideLeaf(tw.root, to.beside, paneId, to.side);
@@ -213,14 +264,17 @@ export function movePane(
       ...tw.root,
       children: [...tw.root.children, leaf(paneId, TOTAL_WEIGHT / tw.root.children.length)],
     };
-  return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
+  return done(l, withRoot(rest, target, root));
 }
 
 export function swapPanes(l: Layout, a: string, b: string): Edit {
   if (workspaceOf(l, a) < 0 || workspaceOf(l, b) < 0 || a === b) return no('missing');
   const swap = (x: { pane: string | null }) => (x.pane === a ? b : x.pane === b ? a : x.pane);
+  const homes = (id: string) => l.panes.find((p) => p.id === id)?.homes ?? [];
   return done(l, {
-    ...l,
+    panes: l.panes.map((p) =>
+      p.id === a ? withHomes(p, homes(b)) : p.id === b ? withHomes(p, homes(a)) : p,
+    ),
     workspaces: l.workspaces.map((w) => ({
       ...w,
       root: mapLeaves(w.root, (x) => ({ ...x, pane: swap(x) })),
@@ -264,37 +318,41 @@ function mapLeaves(n: TreeNode, f: (x: TreeNode & { kind: 'leaf' }) => TreeNode)
   return n.kind === 'leaf' ? f(n) : { ...n, children: n.children.map((c) => mapLeaves(c, f)) };
 }
 
+const withRoot = (l: Layout, at: number, root: TreeNode): Layout => ({
+  ...l,
+  workspaces: l.workspaces.map((w, i) => (i === at ? { ...w, root } : w)),
+});
+
+const filled = (root: TreeNode, paneId: string): TreeNode =>
+  mapLeaves(root, (x) => (x.pane === null ? { ...x, pane: paneId } : x));
+
 export const keyOf = (x: { pane: string | null }): string => x.pane ?? '';
 
 export const EDGE_WEIGHT = 3000;
 
 export function moveToEdge(l: Layout, paneId: string, workspace: string, side: Side): Edit {
-  const from = workspaceOf(l, paneId);
   const target = indexOf(l, workspace);
+  const from = leafFor(l, paneId, target);
   const t = l.workspaces[target];
   if (from < 0 || t === undefined) return no('missing');
   if (target !== from && leaves(t.root).length >= MAX_LEAVES) return no('leaves');
-  const lifted = l.workspaces.map((w) => ({ ...w, root: pruneLeaves(w.root, (x) => x.pane !== paneId) }));
-  const rest = lifted[target]?.root;
+  const lifted = lift(l, paneId, from, target);
+  const rest = lifted.workspaces[target]?.root;
   if (rest === undefined || leaves(rest).length === 0) return no('missing');
-  const mine = leaf(paneId, EDGE_WEIGHT);
-  const other: TreeNode = { ...rest, weight: TOTAL_WEIGHT - EDGE_WEIGHT };
-  const root = split(dirOf(side), before(side) ? [mine, other] : [other, mine]);
-  return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
+  return done(l, withRoot(lifted, target, atEdge(rest, paneId, side)));
 }
 
 export function moveBeside(l: Layout, paneId: string, workspace: string, key: string, side: Side): Edit {
-  const from = workspaceOf(l, paneId);
   const target = indexOf(l, workspace);
+  const from = leafFor(l, paneId, target);
   const t = l.workspaces[target];
   if (from < 0 || t === undefined || key === paneId) return no('missing');
   if (!leaves(t.root).some((x) => keyOf(x) === key)) return no('missing');
   if (target !== from && leaves(t.root).length >= MAX_LEAVES) return no('leaves');
-  const lifted = l.workspaces.map((w) => ({ ...w, root: pruneLeaves(w.root, (x) => x.pane !== paneId) }));
-  const tw = lifted[target];
+  const lifted = lift(l, paneId, from, target);
+  const tw = lifted.workspaces[target];
   if (tw === undefined) return no('missing');
-  const root = besideLeaf(tw.root, key === '' ? null : key, paneId, side);
-  return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
+  return done(l, withRoot(lifted, target, besideLeaf(tw.root, key === '' ? null : key, paneId, side)));
 }
 
 export function replacePane(l: Layout, oldId: string, p: PaneDoc): Edit {
@@ -302,7 +360,7 @@ export function replacePane(l: Layout, oldId: string, p: PaneDoc): Edit {
   if (at < 0 || workspaceOf(l, oldId) < 0) return no('missing');
   if (l.panes.some((x) => x.id === p.id) || l.workspaces.some((w) => w.id === p.id)) return no('missing');
   return done(l, {
-    panes: l.panes.map((x, i) => (i === at ? p : x)),
+    panes: l.panes.map((x, i) => (i === at ? withHomes(p, x.homes ?? []) : x)),
     workspaces: l.workspaces.map((w) => ({
       ...w,
       root: mapLeaves(w.root, (x) => (x.pane === oldId ? { ...x, pane: p.id } : x)),
@@ -344,45 +402,52 @@ export function swapLeaves(l: Layout, workspace: string, a: string, b: string): 
   return done(l, { ...l, workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)) });
 }
 
-export function fillEmpty(l: Layout, paneId: string, workspace: string): Edit {
+export function fillEmpty(
+  l: Layout,
+  paneId: string,
+  workspace: string,
+  leafIn = l.workspaces[workspaceOf(l, paneId)]?.id,
+): Edit {
   const target = indexOf(l, workspace);
   const t = l.workspaces[target];
-  if (workspaceOf(l, paneId) < 0 || t === undefined) return no('missing');
+  const from = l.workspaces.findIndex((w) => w.id === leafIn && holds(w, paneId));
+  if (from < 0 || t === undefined) return no('missing');
+  const lifted = lift(l, paneId, from, target);
+  if (target !== from && holds(t, paneId)) return done(l, lifted);
   if (!leaves(t.root).some((x) => x.pane === null)) return no('missing');
-  const lifted = l.workspaces.map((w) => ({ ...w, root: pruneLeaves(w.root, (x) => x.pane !== paneId) }));
-  const tw = lifted[target];
+  const tw = lifted.workspaces[target];
   if (tw === undefined) return no('missing');
-  const root = mapLeaves(tw.root, (x) => (x.pane === null ? { ...x, pane: paneId } : x));
-  return done(l, { ...l, workspaces: lifted.map((w, j) => (j === target ? { ...w, root } : w)) });
+  return done(l, withRoot(lifted, target, filled(tw.root, paneId)));
 }
 
-export function insertPane(
-  l: Layout,
-  p: PaneDoc,
-  to: { beside: string; side: Side } | { edge: Side; workspace: string },
-): Edit {
-  if (l.panes.length >= MAX_PANES) return no('panes');
+export type LeafAt = { beside: string; side: Side } | { edge: Side };
+
+function atEdge(root: TreeNode, paneId: string, side: Side): TreeNode {
+  const mine = leaf(paneId, EDGE_WEIGHT);
+  const other: TreeNode = { ...root, weight: TOTAL_WEIGHT - EDGE_WEIGHT };
+  return split(dirOf(side), before(side) ? [mine, other] : [other, mine]);
+}
+
+// The tree with one more leaf, of the pane: in the empty one where `at` is null.
+function withLeaf(root: TreeNode, paneId: string, at: LeafAt | null): TreeNode | Refusal {
+  const keys = leaves(root).map(keyOf);
+  if (at === null) return keys.includes('') ? filled(root, paneId) : 'missing';
+  if ('beside' in at && !keys.includes(at.beside)) return 'missing';
+  if (keys.length >= MAX_LEAVES) return 'leaves';
+  return 'edge' in at
+    ? atEdge(root, paneId, at.edge)
+    : besideLeaf(root, at.beside === '' ? null : at.beside, paneId, at.side);
+}
+
+export function insertPane(l: Layout, p: PaneDoc, workspace: string, at: LeafAt): Edit {
+  if (paneCount(l) >= MAX_PANES) return no('panes');
   if (l.panes.some((x) => x.id === p.id) || l.workspaces.some((w) => w.id === p.id)) return no('missing');
-  const i =
-    'edge' in to
-      ? indexOf(l, to.workspace)
-      : l.workspaces.findIndex((w) => leaves(w.root).some((x) => keyOf(x) === to.beside));
+  const i = indexOf(l, workspace);
   const w = l.workspaces[i];
   if (w === undefined) return no('missing');
-  if (leaves(w.root).length >= MAX_LEAVES) return no('leaves');
-  const root =
-    'edge' in to
-      ? split(
-          dirOf(to.edge),
-          before(to.edge)
-            ? [leaf(p.id, EDGE_WEIGHT), { ...w.root, weight: TOTAL_WEIGHT - EDGE_WEIGHT }]
-            : [{ ...w.root, weight: TOTAL_WEIGHT - EDGE_WEIGHT }, leaf(p.id, EDGE_WEIGHT)],
-        )
-      : besideLeaf(w.root, to.beside === '' ? null : to.beside, p.id, to.side);
-  return done(l, {
-    panes: [...l.panes, p],
-    workspaces: l.workspaces.map((x, j) => (j === i ? { ...x, root } : x)),
-  });
+  const root = withLeaf(w.root, p.id, at);
+  if (typeof root === 'string') return no(root);
+  return done(l, withRoot({ ...l, panes: [...l.panes, p] }, i, root));
 }
 
 function besideLeaf(root: TreeNode, target: string | null, pane: string | null, side: Side): TreeNode {

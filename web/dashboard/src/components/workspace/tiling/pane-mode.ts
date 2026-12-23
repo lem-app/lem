@@ -34,6 +34,8 @@ export interface PaneModeEnv {
   workspace: Workspaces;
   tiles: OpenTiles;
   slots: readonly Tab[];
+  // The same, as the workspace shown draws them.
+  drawn: readonly Tab[];
   visible: boolean;
   full: boolean;
   box: RefObject<HTMLDivElement | null>;
@@ -130,7 +132,7 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
     const t = e.workspace.snapshot.tiles ?? e.tiles;
     if (t.current === null) return;
     const sel = t.selected;
-    const tab = sel === '' ? null : (e.slots.find((x) => x.id === sel) ?? null);
+    const tab = sel === '' ? null : (e.drawn.find((x) => x.id === sel) ?? null);
     switch (k.kind) {
       case 'none':
         return;
