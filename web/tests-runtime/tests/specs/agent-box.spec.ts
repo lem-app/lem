@@ -127,6 +127,28 @@ test('a refused message comes back; with another begun it waits beside it', asyn
   expect((await b.acts()).length).toBe(2);
 });
 
+test('a message with nothing to read in it is as an empty one', async ({ page }) => {
+  const b = await mountBox(page);
+  await b.field.fill(' \u0001 ');
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  await b.field.press('Enter');
+  await b.field.fill('read this');
+  await b.field.press('Enter');
+  await expect.poll(async () => (await b.acts()).map((a) => a.text)).toEqual(['read this']);
+});
+
+test('a first message that the terminal does not take says why', async ({ page }) => {
+  const b = await mountBox(page, { can: ['send'], session: { ...SESSION, id: 'home' } });
+  await b.field.click();
+  await page.keyboard.type('first');
+  for (const [code, says] of [['unsupported', 'Not sent: send the first message in the terminal'], ['invalid', 'Not sent: there is unsent text in the terminal']]) {
+    await page.keyboard.press('Enter');
+    await b.answer({ ok: false, code });
+    await expect(page.locator('.lem-box-note', { hasText: says })).toBeVisible();
+    await expect(b.field).toHaveValue('first');
+  }
+});
+
 test('an unknown outcome is said and never sent again but by a press', async ({ page }) => {
   const b = await mountBox(page);
   await b.field.click();
