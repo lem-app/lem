@@ -90,6 +90,9 @@ func New(o Options) (*Server, error) {
 		return nil, err
 	}
 	if o.DashboardDir != "" && o.RuntimeDir != "" {
+		if len(s.joined) == 0 {
+			slog.Warn("serve: the dashboard's build has no " + TermDir + ": a terminal loads each of its modules by itself")
+		}
 		var err error
 		if s.manifest, err = s.deployedManifest(); err != nil {
 			// Served all the same: a checker is told there is no list, and the log says why.
@@ -141,7 +144,7 @@ func (s *Server) loadRuntime() error {
 	if err != nil {
 		return err
 	}
-	joined, joinedNames, err := readJoined(s.o.DashboardDir)
+	joined, joinedNames, err := readJoined(s.o.DashboardDir, files)
 	if err != nil {
 		return err
 	}
@@ -197,8 +200,9 @@ func (s *Server) loadRuntime() error {
 // Under the dashboard's build (web/dashboard/term-page.ts); D never serves it, as with TabDir.
 const TermDir = "__lem/term"
 
-// The terminal frame's joined scripts and their names, sorted; none where the build made none.
-func readJoined(dashboardDir string) (map[string][]byte, []string, error) {
+// The terminal frame's joined scripts, each in place of one of runtime's, and their names, sorted;
+// none where the build made none.
+func readJoined[T any](dashboardDir string, runtime map[string]T) (map[string][]byte, []string, error) {
 	files := map[string][]byte{}
 	if dashboardDir == "" {
 		return files, nil, nil
@@ -212,7 +216,7 @@ func readJoined(dashboardDir string) (map[string][]byte, []string, error) {
 		return nil, nil, err
 	}
 	for _, n := range names {
-		if path.Ext(n) != ".js" || !allowed("r", n) {
+		if _, ok := runtime[n]; !ok || path.Ext(n) != ".js" || !allowed("r", n) {
 			return nil, nil, fmt.Errorf("serve: %s/%s is not a script of the terminal's page", TermDir, n)
 		}
 	}

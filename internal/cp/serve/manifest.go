@@ -221,7 +221,7 @@ func entries(dashboardDir string, runtime map[string][32]byte) ([]entry, error) 
 	if err != nil {
 		return nil, fmt.Errorf("serve: manifest: %w", err)
 	}
-	joined, _, err := readJoined(dashboardDir)
+	joined, _, err := readJoined(dashboardDir, runtime)
 	if err != nil {
 		return nil, err
 	}

@@ -4,7 +4,9 @@
 package serve_test
 
 import (
+	"bytes"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -631,8 +633,13 @@ func TestJoinedTerminalScriptsAreServedAtTheFilesPath(t *testing.T) {
 		return w
 	}
 	long := "// joined" + strings.Repeat(" and long", 500)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	paths := map[string]bool{}
 	for _, body := range []string{"", "// joined", long} {
+		logs.Reset()
 		joined := map[string]string{}
 		want := "import './lem-config.js'; // module"
 		if body != "" {
@@ -641,6 +648,9 @@ func TestJoinedTerminalScriptsAreServedAtTheFilesPath(t *testing.T) {
 		s, err := at(joined)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if said := strings.Contains(logs.String(), "__lem/term"); said != (body == "") {
+			t.Errorf("%.20q: the log at start: %q", body, logs.String())
 		}
 		p := ask(s, "/__bb/term", "").Body.String()
 		paths[p] = true
@@ -660,7 +670,7 @@ func TestJoinedTerminalScriptsAreServedAtTheFilesPath(t *testing.T) {
 	if len(paths) != 3 {
 		t.Errorf("three builds share a files' path: %v", paths)
 	}
-	for _, name := range []string{"app-frame.js", "chunk-1a2b.js", "term.html"} {
+	for _, name := range []string{"app-frame.js", "chunk-1a2b.js", "term.html", "vendor/xterm-6.0.0/evil.js"} {
 		if _, err := at(map[string]string{"__lem/term/" + name: "x"}); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s among the joined scripts: %v", name, err)
 		}
