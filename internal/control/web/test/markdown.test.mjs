@@ -218,3 +218,20 @@ test('JSON indented changes white space alone', () => {
     const deep = prettyJson('['.repeat(200000) + ']'.repeat(200000));
     assert.ok(deep === null || deep.length < 6 * 1024 * 1024);
 });
+
+test('the caller is given each code block as it was written, alone, however it is nested and however it comes', () => {
+    const bad = 'x\u202e\u{e0041}\u200b\u200dy';
+    const long = `\t${'l'.repeat(MD.line)}end`;
+    const text = ['one', '```js', 'const a = 1;', '', `  ${bad}`, '```', '- item', '', '  ~~~', '  if (b)', '      c();', '  ~~~', '- [x] ```', '  task', '  ```',
+        '> quoted', '> ```sh', `> ls ${bad}`, '> - no list', '> ```', '> 1. in', '>    ```', `>    ${bad}`, '>    ```', '', '    indented', '', `      ${bad}`, '', '```', long, '```', '```', '```', '````', '```', 'open'];
+    const want = [`const a = 1;\n\n  ${bad}`, 'if (b)\n    c();', 'task', `ls ${bad}\n- no list`, bad, `indented\n\n  ${bad}`, long, '', '```\nopen'];
+    const given = (pieces) => {
+        const sources = new Map();
+        const md = make(pieces, { code: (el, source) => sources.set(el, source) });
+        return all(md.el).filter((n) => n.attrs.class === 'lem-md-code').map((n) => sources.get(n)());
+    };
+    assert.deepEqual(given(text.join('\n')), want);
+    assert.deepEqual(given(text.join('\n').match(/[^]{1,7}/g)), want);
+    assert.deepEqual(given(text.join('\r\n')), want);
+    assert.equal(all(make(text.join('\n')).el).filter((n) => n.attrs.class === 'lem-md-code').length, 0);
+});
