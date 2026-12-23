@@ -183,7 +183,7 @@ export class KeyGate {
     }
 }
 
-// WebKit refuses the grid's focus() for up to about 600 ms after a tab opens, so it is retried, but
+// WebKit refuses the grid's focus() until the user has acted in this frame, so it is retried, but
 // only
 // while this frame keeps the keys and nothing in it took them: a late retry stole the keys from a
 // dashboard
@@ -5850,6 +5850,7 @@ function terminal(frame, trip, early) {
         setTimeout: (fn, ms, ...a) => setTimeout(fn, ms, ...a),
         clearTimeout: (t) => clearTimeout(t),
     });
+    let refused = false;
     function keysIn() {
         if (askKeys()) agentAsk.focus();
         else if (viewerOpen()) viewerKeys();
@@ -5857,7 +5858,18 @@ function terminal(frame, trip, early) {
         else if (agentKeys()) agentView.focus();
         else if (findBar.hidden) focusGrid();
         else findInput.focus();
+        refused = document.activeElement === document.body;
     }
+    window.addEventListener('focusin', () => { refused = false; });
+    window.addEventListener('blur', () => { refused = false; });
+    // On WebKit the first key is that act: it reached the body, and is given to what it was for.
+    window.addEventListener('keydown', (e) => {
+        if (!refused || !e.isTrusted) return;
+        keysIn();
+        if (refused) return;
+        e.stopImmediatePropagation();
+        if (!document.activeElement.dispatchEvent(new KeyboardEvent('keydown', e))) e.preventDefault();
+    }, true);
 
     tellKeys = (has) => frame.post({ v: 1, t: 'keys', has });
     tellFocusOut = () => frame.post({ v: 1, t: 'focus_out' });
