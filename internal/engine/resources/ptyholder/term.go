@@ -45,7 +45,8 @@ type Limits struct {
 	// guests'. They are counted apart from the output that waits: a snapshot is never thrown
 	// away for what comes after it. The owner's and guests' are counted apart, and one that
 	// both hold is counted in both, so nothing a guest holds is ever the owner's to wait for.
-	// Each terminal's first may pass its bound, up to twice it in all (see admit).
+	// Each terminal's first may pass its bound, and so may a few screens alone, up to twice it
+	// in all (see admit).
 	//
 	// So the most the holder holds of snapshots is 2*Snapshots of the owner's and
 	// 2*GuestSnapshots of guests', and, counted nowhere, what is being composed: no more than
@@ -226,12 +227,16 @@ type term struct {
 	subs  map[*sub]struct{}
 	// Output waiting for all subscribers and for the viewers among them.
 	queued, viewQueued int64
-	// The size of the last snapshot: what the next one is taken to need before it is made.
-	snapSize int64
+	// The size of the last whole snapshot: what the next one is taken to need before it is
+	// made. And that of the last of the screen alone, which says nothing of the screen once it
+	// has changed: the offset and size it was made at.
+	snapSize, screenSize   int64
+	screenAt               uint64
+	screenCols, screenRows uint16
 	// Bytes of this terminal's snapshots that some subscriber of the owner's, and of a
 	// guest's, is still to be sent (see admit), and the last one made while any subscriber
 	// has it.
-	shots [2]int64
+	shots [2]held
 	last  *shot
 	// For the owner's subscribers and for guests', apart: the soonest another snapshot may be
 	// made for them, and when one was last made for a viewer. What a guest makes the holder do
@@ -334,7 +339,10 @@ type sub struct {
 	// Its last snapshot was the screen alone, and it is owed the whole (whole): the scrollback
 	// it skipped. When the last whole one began to be written and when it was, how long it
 	// took to be taken, and how many times it fell behind again soon after one.
-	screenOnly, whole     bool
+	screenOnly, whole bool
+	// There was no room for the whole one it is owed: it is given the screen alone, and the
+	// whole once there is.
+	short                 bool
 	wholeBegan, wholeDone time.Time
 	wholeTook             time.Duration
 	// How long nothing was there to be written since the last whole snapshot, and when the last
@@ -449,9 +457,12 @@ func (s *sub) took(measured time.Duration) time.Duration {
 }
 
 // wantsScreen says whether s, owed a snapshot, is to be sent the screen alone: it has a screen
-// drawn, and is not owed the whole. One that has the screen as it stood before a string is
-// sent the whole once the string has ended, as the first was.
-func (s *sub) wantsScreen() bool { return s.synced && !s.whole && !s.held }
+// drawn, and is not owed the whole, or there was no room for the whole. One that has the screen
+// as it stood before a string is sent the whole once the string has ended, as the first was.
+func (s *sub) wantsScreen() bool { return (s.short || s.synced && !s.whole) && !s.held }
+
+// refusedWhole has s, for whose whole snapshot there was no room, given the screen alone.
+func (s *sub) refusedWhole() { s.short, s.whole = true, false }
 
 // screenAlone is a screen that can describe its screen without the scrollback, for whoever has
 // the turn.
@@ -481,7 +492,10 @@ func (s *sub) hold(sh *shot, last bool) bool {
 		return false
 	}
 	c := s.class()
-	if sh.refs[c] == 0 && !s.t.srv.admit(s.t, c, sh.size, last) {
+	if sh.refs[c] == 0 && !s.t.srv.admit(s.t, c, sh.size, last, sh.screen) {
+		if !sh.screen {
+			s.refusedWhole()
+		}
 		return false
 	}
 	sh.refs[c]++
@@ -507,7 +521,7 @@ func (s *sub) letGo() {
 	}
 	c := s.class()
 	if sh.refs[c]--; sh.refs[c] == 0 {
-		t.srv.unadmit(t, c, sh.size)
+		t.srv.unadmit(t, c, sh.size, sh.screen)
 		if sh.refs == [2]int{} && t.last == sh {
 			t.last = nil
 		}
@@ -970,7 +984,7 @@ func (t *term) mayCut(s *sub, now time.Time) bool {
 	if t.scr == nil || !t.due(s, now, t.ground < t.tailStart) {
 		return false
 	}
-	if t.reusable(false, s.wantsScreen()) != nil {
+	if t.reusable(s, false) != nil {
 		return true
 	}
 	c := s.class()
@@ -988,13 +1002,36 @@ const composeShare = 3
 // has changed since, with mu held: the offset, the output after it, the size, and with them
 // the title and status, which change only with the output. At the shell's exit (last), not one
 // that holds the screen as it stood before a string: the last snapshot comes with its stream.
-// The screen alone is given only to one that is to be sent no more (screen).
-func (t *term) reusable(last, screen bool) *shot {
+// The screen alone is given only to one that is to be sent no more, and to one there was no
+// room for the whole for, a whole one only where its class has it already.
+func (t *term) reusable(s *sub, last bool) *shot {
 	sh := t.last
-	if sh == nil || sh.total != t.total || sh.cols != t.cols || sh.rows != t.rows || last && sh.alone || sh.screen && !screen {
+	if sh == nil || sh.total != t.total || sh.cols != t.cols || sh.rows != t.rows || last && sh.alone {
+		return nil
+	}
+	if sh.screen && (last || !s.wantsScreen()) || !sh.screen && !last && s.short && sh.refs[s.class()] == 0 {
 		return nil
 	}
 	return sh
+}
+
+// snapHead is the frame a snapshot of n bytes opens with, with mu held.
+func (t *term) snapHead(n int, alone bool) []byte {
+	return jsonFrame(msgSnap, snapMsg{Cols: t.cols, Rows: t.rows, Offset: t.ground, Bytes: n, Title: t.title, Status: t.status, Held: alone})
+}
+
+// guess is what the next snapshot is taken to need, with mu held: what the last whole one took,
+// or the last of the screen alone while the screen is as it was. A screen that has changed is
+// made to know its size, no more often than any other (see mayCut).
+func (t *term) guess(screen bool) int64 {
+	size := t.snapSize
+	if screen {
+		size = 0
+		if t.screenAt == t.total && t.screenCols == t.cols && t.screenRows == t.rows {
+			size = t.screenSize
+		}
+	}
+	return int64(len(t.snapHead(0, false))) + 16 + size + int64(t.total-max(t.ground, t.tailStart))
 }
 
 // give hands sh to s, and to every other subscriber owed a snapshot and due one, with mu held;
@@ -1019,7 +1056,7 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 				to.backoff = 0
 			}
 		}
-		to.screenOnly = sh.screen
+		to.screenOnly, to.short = sh.screen, false
 		if !sh.screen {
 			to.whole = false
 		}
@@ -1070,7 +1107,7 @@ func (t *term) cut(s *sub, last bool) bool {
 		t.mu.Unlock()
 		return false
 	}
-	if sh := t.reusable(last, !last && s.wantsScreen()); sh != nil {
+	if sh := t.reusable(s, last); sh != nil {
 		given := t.give(s, sh, time.Now(), last)
 		t.mu.Unlock()
 		return given
@@ -1078,13 +1115,13 @@ func (t *term) cut(s *sub, last bool) bool {
 	c := s.class()
 	_, can := t.scr.(screenAlone)
 	screenOnly := can && !last && s.wantsScreen() && t.ground >= t.tailStart
-	head := func(n int, alone bool) []byte {
-		return jsonFrame(msgSnap, snapMsg{Cols: t.cols, Rows: t.rows, Offset: t.ground, Bytes: n, Title: t.title, Status: t.status, Held: alone})
-	}
 	// Room for what the last one took is had before this one is made: one there would be no
 	// room for is not made.
-	guess := int64(len(head(0, false))) + 16 + t.snapSize + int64(t.total-max(t.ground, t.tailStart))
-	if !t.srv.admit(t, c, guess, last) {
+	guess := t.guess(screenOnly)
+	if !t.srv.admit(t, c, guess, last, screenOnly) {
+		if !screenOnly {
+			s.refusedWhole()
+		}
 		t.mu.Unlock()
 		return false
 	}
@@ -1110,7 +1147,7 @@ func (t *term) cut(s *sub, last bool) bool {
 	defer t.mu.Unlock()
 	// The guess is given back before the snapshot is counted at its own size (in give), so
 	// that the snapshot is counted by the same rule as the guess was.
-	t.srv.unadmit(t, c, guess)
+	t.srv.unadmit(t, c, guess, screenOnly)
 	now := time.Now()
 	t.nextCompose[c] = now.Add(composeShare * now.Sub(began))
 	ok, before := made, t.fault
@@ -1133,7 +1170,7 @@ func (t *term) cut(s *sub, last bool) bool {
 		t.viewSnap[c] = now
 		t.srv.viewSnaps.Add(1)
 	}
-	sh := &shot{frames: [][]byte{head(len(snap), alone)}, total: t.total, cols: t.cols, rows: t.rows, alone: alone, screen: screenOnly}
+	sh := &shot{frames: [][]byte{t.snapHead(len(snap), alone)}, total: t.total, cols: t.cols, rows: t.rows, alone: alone, screen: screenOnly}
 	sh.size = int64(len(sh.frames[0]))
 	for len(snap) > 0 {
 		n := pieceOf(snap)
@@ -1145,9 +1182,10 @@ func (t *term) cut(s *sub, last bool) bool {
 		sh.frames = append(sh.frames, f)
 		sh.size += int64(len(f))
 	}
-	if !screenOnly {
-		// The guess of the next is of a whole one: the screen alone is far smaller.
-		t.snapSize = sh.size - int64(len(sh.frames[0])) - int64(len(rest))
+	if text := sh.size - int64(len(sh.frames[0])) - int64(len(rest)); screenOnly {
+		t.screenSize, t.screenAt, t.screenCols, t.screenRows = text, t.total, t.cols, t.rows
+	} else {
+		t.snapSize = text
 	}
 	// One larger than the guess that there is no room for is given to no one: the next try
 	// knows its size.
@@ -1187,7 +1225,7 @@ func (s *sub) run() {
 			return
 		}
 		if s.shot == nil && len(s.q) == 0 && s.stale && !s.last && t.mayCut(s, time.Now()) {
-			if sh := t.reusable(false, s.wantsScreen()); sh != nil {
+			if sh := t.reusable(s, false); sh != nil {
 				// One on its way to another: no turn, no screen, nothing to wait for.
 				t.give(s, sh, time.Now(), false)
 			} else {
@@ -1243,9 +1281,10 @@ func (s *sub) run() {
 			}
 			continue
 		default:
-			if s.wholeDue(time.Now()) {
+			if s.wholeDue(time.Now()) && t.srv.room(t, s.class(), t.guess(false)) {
 				// Sent the screen alone while it was behind, it has kept up since: what it
-				// skipped of the scrollback comes now, with the whole.
+				// skipped of the scrollback comes now, with the whole. Without room it stays
+				// live: one that is owed the whole is sent nothing else until it has it.
 				s.whole = true
 				s.fallBehind()
 				t.mu.Unlock()

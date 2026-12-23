@@ -1039,7 +1039,7 @@ t('the wheel sends what xterm.js sends, its small steps gathered as xterm.js gat
 });
 
 // A link opens as on xterm.js: on the release over the link pressed, not on the press, and
-// over a program that reads the mouse too, which is still sent the click.
+// over a program that reads the mouse too, which is sent nothing of a press the link takes.
 t('a link opens on its release over the same link, and over a program that reads the mouse', ['input'], async ({ p, note }) => {
     await p.goto(`${BASE}/www/input.html?csp=bench`);
     await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
@@ -1054,7 +1054,7 @@ t('a link opens on its release over the same link, and over a program that reads
         const rv = new RowsView({
             term, el: box,
             send: (tag, b) => tag === 0 && L.sent.push(String.fromCharCode(...b)),
-            hooks: { links: { activate: (e, uri) => (e.ctrlKey || e.metaKey) && L.opened.push(uri), hover() {}, leave() {} } },
+            hooks: { links: { takes: (e) => e.ctrlKey, activate: (e, uri) => (e.ctrlKey || e.metaKey) && L.opened.push(uri), hover() {}, leave() {} } },
         });
         rv.start(false);
         const { frame } = await import('/web/test/rows-enc.mjs');
@@ -1095,8 +1095,10 @@ t('a link opens on its release over the same link, and over a program that reads
         ok((await L()).opened.length === 1, `${name}: let go over another link, and it opened`);
         await click([2, 1], [30, 3]);
         ok((await L()).opened.length === 1, `${name}: let go off the link, and it opened`);
+        ok((await L()).sent.length === 0, `${name}: the program was sent a link's press: ${JSON.stringify((await L()).sent)}`);
+        await click([30, 3], [30, 3]);
         const sent = (await L()).sent.join('');
-        if (mouse) ok(sent.includes('\x1b[<16;3;2M') && sent.includes('m'), `${name}: the program was not sent the click: ${JSON.stringify(sent)}`);
+        ok(sent === (mouse ? '\x1b[<16;31;4M\x1b[<16;31;4m' : ''), `${name}: a click off a link sent ${JSON.stringify(sent)}`);
         note(`${name}: ${JSON.stringify((await L()).opened)}`);
     }
 });
