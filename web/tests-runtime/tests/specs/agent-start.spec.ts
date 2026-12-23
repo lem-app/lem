@@ -67,6 +67,12 @@ async function heldBack(page: Page): Promise<() => void> {
   return release;
 }
 
+// The page has the keys before the terminal's field does: a key pressed in between is lost.
+async function atTerminal(page: Page, f: Frame): Promise<void> {
+  await activateFrame(page, f);
+  await expect(f.locator('.xterm-helper-textarea')).toBeFocused();
+}
+
 const startClaude = (f: Frame) => strip(f).getByRole('button', { name: 'Start Claude' });
 
 test('a session starts in the folder of the last one, and its first message is there', async ({ page }) => {
@@ -87,6 +93,7 @@ test('a session starts in the folder of the last one, and its first message is t
   await expect(strip(f)).toContainText(message);
   expect(await typed(res)).toBe('claude\r');
   expect(await told(res)).toEqual([]);
+  await atTerminal(page, f);
   await page.keyboard.press('Enter');
   await expect.poll(() => typed(res)).toBe('claude\r\r');
 
@@ -141,7 +148,7 @@ test('once the user has typed, a prompt starts nothing after their words', async
   await d.getByRole('button', { name: 'Send' }).click();
   const { res, f } = await made(page, t0);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
-  await activateFrame(page, f);
+  await atTerminal(page, f);
   await page.keyboard.type('rm ');
   await expect.poll(() => typed(res)).toBe('rm ');
   await expect(strip(f)).toContainText('Claude was not started');
@@ -156,7 +163,7 @@ test('what the user typed before the page could start Claude is not run', async 
   const release = await heldBack(page);
   const { res, f } = await send(page);
   await expect(f.locator('.lem-test-rows')).toContainText('$');
-  await activateFrame(page, f);
+  await atTerminal(page, f);
   await page.keyboard.type('rm -rf ');
   await expect.poll(() => typed(res)).toBe('rm -rf ');
   release();
@@ -288,7 +295,7 @@ test('one line is typed, however often a prompt comes', async ({ page }) => {
   for (let i = 0; i < 5; i++) await hostPrint(res, '\x1b[?2004l\r\n\x1b[?1049h\x1b[?1049l\x1b[?2004h$ ');
   await hostPrint(res, 'the last');
   await expect(f.locator('.lem-test-rows')).toContainText('the last');
-  await activateFrame(page, f);
+  await atTerminal(page, f);
   await page.keyboard.type('1');
   await expect.poll(() => typed(res)).toBe('claude\r1');
 });
