@@ -37,13 +37,20 @@ export class Device {
   private readonly pages = new Map<Page, Promise<Authenticator>>();
   private readonly held = new Map<string, Credential>();
   private grants = true;
+  private atHand = true;
   private last: Promise<void> = Promise.resolve();
 
-  private constructor(private readonly synced: boolean) {}
+  private constructor(
+    private readonly synced: boolean,
+    private readonly phone: boolean,
+  ) {}
 
-  /** synced: false makes passkeys that say they stay on this device, as a security key's do. */
-  static async of(context: BrowserContext, { synced = true } = {}): Promise<Device> {
-    const d = new Device(synced);
+  /**
+   * synced: false makes passkeys that say they stay on this device, as a security key's do.
+   * phone: true is a phone beside the browser's own device, reached by its QR code.
+   */
+  static async of(context: BrowserContext, { synced = true, phone = false } = {}): Promise<Device> {
+    const d = new Device(synced, phone);
     // A failure shows at ready(), which a test awaits before it uses the new page's passkeys.
     context.on('page', (p) => void d.ready(p).catch(() => {}));
     await Promise.all(context.pages().map((p) => d.ready(p)));
@@ -67,11 +74,11 @@ export class Device {
     const { authenticatorId: id } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
       options: {
         protocol: 'ctap2',
-        transport: 'internal',
+        transport: this.phone ? 'cable' : 'internal',
         hasResidentKey: true,
         hasUserVerification: true,
         isUserVerified: this.grants,
-        automaticPresenceSimulation: true,
+        automaticPresenceSimulation: this.atHand,
         defaultBackupEligibility: this.synced,
         defaultBackupState: this.synced,
       },
@@ -165,6 +172,22 @@ export class Device {
 
   grant(): Promise<void> {
     return this.verify(true);
+  }
+
+  /** Nobody touches this one until pickUp(): of two devices, the other answers. */
+  layDown(): Promise<void> {
+    return this.hold(false);
+  }
+
+  pickUp(): Promise<void> {
+    return this.hold(true);
+  }
+
+  private async hold(enabled: boolean): Promise<void> {
+    this.atHand = enabled;
+    await this.each(({ cdp, id }) =>
+      cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId: id, enabled }),
+    );
   }
 
   private async verify(ok: boolean): Promise<void> {
