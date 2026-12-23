@@ -49,11 +49,13 @@ and every operation. It never holds a machine's private key and never sees termi
 content. Creating, renaming, stopping and updating go to a machine sealed under a secret that
 machine makes, so what the control plane relays and stores does not say which it was. It does see
 metadata: who connects to which machine and resource, when, and from which IP addresses. It stores
-the names of your machines, terminals, apps and workspaces and the layout of your workspaces, and
-can read all of them; never terminal titles or screen contents. Something you share has a name of
-its own, which the control plane, the person you share it with and whoever opens the invitation
-link can read. It is cleared from the live database when the share ends; backups keep it until they
-expire.
+the names of your machines and workspaces and the layout of your workspaces, and can read all of
+them; never terminal titles or screen contents. The names of terminals and apps are sealed by the
+machine, and it stores them sealed. A control plane that cheats can still obtain the secret that opens
+them, unless [Lock](#lock) is on at that machine. An engine from before 0.3.0 sends those names
+readable. Something you share has a name of its own, which the control plane, the person you share it
+with and whoever opens the invitation link can read. It is cleared from the live database when the
+share ends; backups keep it until they expire.
 
 An app's address opened outside its frame (pasted, or opened in a new browser tab) is never written
 down on the host, which is not the same as never sent: a Chromium or Firefox browser that has opened
@@ -61,13 +63,45 @@ the app in its own tab before keeps the address to itself, but any other browser
 always, sends the path and query in that one request to nginx and the control plane, which neither
 log nor store them.
 
-The control plane is trusted with your authority. Anyone who controls it, or who can read and
-rewrite its traffic, can do whatever you can do on every enrolled machine: open terminals, run
-operations, obtain the secret that seals them, keep connections alive, enrol machines, and hand
-your browser a false machine key to sit in the middle of a live connection. That includes **a TLS-terminating proxy or load balancer
-in front of it**: treat such a proxy as part of the control plane. What it cannot do: extract a
+Without [Lock](#lock), the control plane is trusted with your authority. Anyone who controls it, or
+who can read and rewrite its traffic, can do whatever you can do on every enrolled machine: open
+terminals, run operations, obtain the secret that seals them, keep connections alive, enrol machines,
+and hand your browser a false machine key to sit in the middle of a live connection. That includes
+**a TLS-terminating proxy or load balancer in front of it**: treat such a proxy as part of the control plane. What it cannot do: extract a
 machine's private key, or decrypt connections it recorded but did not tamper with. A stolen
 permit-signing key alone mints permits but cannot deliver them to a machine.
+
+### Lock
+
+[Lock](./docs/lock.md) is optional and off by default. With it on, a machine admits only those of
+the owner's browsers that hold a pass one of the owner's passkeys signed, for at most 30 days. The
+machine checks the pass against the passkeys in its own file, for every connection, every operation
+and every request for its secret, and the control plane's permit alone admits nobody. The rules, and
+all of what follows in detail, are in [the protocol](./docs/protocol/lock.md#what-lock-does-not-do).
+
+What stays trusted with Lock on:
+
+- **The dashboard's code**, which the control plane serves. A page that lies can use one touch of a
+  passkey to sign anything, turning Lock off included.
+- **The first answer to a browser that has never seen the lock.** It can be told that there is none, or
+  be given a false machine key. `lem lock status` prints the key to compare.
+- **Who a guest is.** A share admits whoever the control plane names as its guest, until it ends.
+- **The delivery of changes.** The owner's browsers bring them. A machine that was off when a passkey
+  was removed goes on accepting it until the machine is back online and a browser that has the change
+  has Lem open, with no time limit, and the control plane can keep the change back for longer. The
+  removed passkey still needs a sign-in to the account.
+  [What to do about a lost device](./docs/lock.md#what-lock-does-not-do).
+
+A new passkey is taken only with the signature of one already in the lock; a sign-in is not enough. A
+removed passkey opens nothing at a machine that has the removal. Lem cannot always remove its entry
+from a password manager, and that makes no difference to what it opens. The names of passkeys are
+sealed as the names of terminals are: the machines keep the key and give it only to an unlocked
+browser. The control plane can learn that a passkey has a name and that it changed.
+
+At a machine with Lock off, the control plane can turn on a lock of its own; `lem lock off` there undoes
+it. Lock does not undo what was done at a machine before, and does not restrain what runs as your user
+there. One browser's pass cannot be cancelled alone. If every passkey is lost, `lem lock off` at each
+machine is [the only way back](./docs/lock.md#if-you-lose-every-passkey).
 
 ### What the engine enforces by itself
 
@@ -76,8 +110,8 @@ it holds ordinary ephemeral UDP sockets for that connection only. It connects ou
 control plane it enrolled with and checks every permit itself, whatever the control plane says: the signature against the keys it
 pinned at enrolment, that the permit names this machine, your account and the exact resource, its
 expiry (permits live 60 seconds, with 30 seconds of clock tolerance), and that it has not been
-revoked. Each connection is bound to the browser's own WebRTC certificate, so a permit is useless
-without the browser that asked for it. Only the owner's permits are admitted, except for what the
+revoked. With [Lock](#lock) on it checks the browser's pass as well. Each connection is bound to the
+browser's own WebRTC certificate, so a permit is useless without the browser that asked for it. Only the owner's permits are admitted, except for what the
 owner shared; shares are kept on the engine. A connection holds a 5-minute lease that the control
 plane renews while your browser stays connected to it. The engine refuses to run as root.
 
@@ -127,7 +161,7 @@ log when a copy and the original both connect; while the original is offline, a 
   Each copy is shown. Lem never reads your clipboard.
 - **Paste.** A multi-line paste into a terminal is not confirmed, so text an app put on the
   clipboard runs as typed.
-- **Whoever serves the dashboard's code** has your full authority in the browser. Self-hosting
-  moves that trust to you.
+- **Whoever serves the dashboard's code** has your full authority in the browser, with Lock on too.
+  Self-hosting moves that trust to you.
 - **First install.** `curl … | sh` is protected only by TLS. Check `install.sh` with minisign first
   if that matters to you (see the [README](./README.md#release-key)).

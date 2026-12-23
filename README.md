@@ -49,6 +49,8 @@ bytes where it does not. The data plane is a fork of
   other. Cookies, WebSocket, SSE, uploads and large downloads work, direct or relayed.
 - **Signed, short-lived permits** for every connection, checked by the engine, and per-connection
   TURN credentials. Each account sees only its own machines.
+- **[Lock](./docs/lock.md)**, if you turn it on: your machines then open for you only in a
+  browser you unlocked with your passkey.
 - **Revoke a machine** from the dashboard at any time.
 - **Signed releases.** Every release and `install.sh` is signed with minisign (see
   [Release key](#release-key)).
@@ -115,7 +117,8 @@ Everything builds and runs in Docker: see [CONTRIBUTING.md](./CONTRIBUTING.md#ch
 
 ## Documentation
 
-- [Wire messages](./docs/protocol/messages.md)
+- [Lock](./docs/lock.md): turning it on, your passkeys, and the way back if you lose them
+- [Wire messages](./docs/protocol/messages.md) · [Lock's protocol](./docs/protocol/lock.md)
 - [Self-hosting](./docs/operations/self-host.md) · [Upgrading](./docs/operations/upgrade.md) · [Operating coturn](./docs/operations/coturn.md)
 - [Releases: building, signing, verifying](./docs/release/README.md) · [Changelog](./CHANGELOG.md)
 - [Security model](./SECURITY.md#security-model)
