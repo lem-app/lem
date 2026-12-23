@@ -2,7 +2,6 @@
 // Copyright (c) 2025 Lem
 
 import { CircleNotchIcon, FingerprintIcon, KeyIcon } from '@phosphor-icons/react';
-import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { useEffect, useRef, useState } from 'react';
 import { useLem, useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
@@ -18,7 +17,7 @@ import {
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { same } from '@/lock/codec';
-import { passkeys } from '@/lock/keeper';
+import { passkeys, signalGone } from '@/lock/keeper';
 import { createdPasskey } from '@/lock/passkey';
 import type { Passkey } from '@/lock/statements';
 import { failure, OUTCOME_TEXT, useAttempt } from './attempt';
@@ -33,14 +32,6 @@ export const ADD_TEXT = {
   unusable: 'Lem cannot use the passkey this device created. Choose another device.',
   lost: 'Another browser changed your passkeys first, so this one was not added. Try again.',
 } as const;
-
-// Tells the password manager that Lem does not know this passkey, so that it is not offered later.
-// Where the browser cannot, the person can delete it.
-function signalUnknown(rpId: string, credentialId: Uint8Array): void {
-  type Signal = (o: { rpId: string; credentialId: string }) => Promise<void>;
-  const c = globalThis.PublicKeyCredential as { signalUnknownCredential?: Signal } | undefined;
-  c?.signalUnknownCredential?.({ rpId, credentialId: encodeBase64Url(credentialId) }).catch(() => {});
-}
 
 type Step =
   | { s: 'checking' }
@@ -100,7 +91,7 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
     const m = made.current;
     if (m === null || m.sent || asking.current) return;
     made.current = null;
-    signalUnknown(m.rpId, m.passkey.credentialId);
+    signalGone(m.rpId)(m.passkey.credentialId);
   });
   useEffect(() => {
     gone.current = false;
@@ -131,7 +122,7 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
         try {
           m = { rpId, passkey: createdPasskey(created, Math.floor(Date.now() / 1000)), sent: false };
         } catch {
-          signalUnknown(rpId, new Uint8Array(created.rawId));
+          signalGone(rpId)(new Uint8Array(created.rawId));
           setNote(ADD_TEXT.unusable);
           return 'declined';
         }

@@ -315,6 +315,16 @@ The library stores nothing and shows nothing. The browser also:
 - treats a chain that is missing or withheld, where it knew one, as an error, and never as no Lock.
 - holds the machine, in the handshake, to the same key.
 - delegates only for an opening the person started or confirms.
+- calls a passkey unknown to the password manager, which may delete it for good, only when signatures
+  say that it is dead: a Change in this browser's chain removed it, or a Change turned the lock off and
+  every machine on the list has signed that it is off. Never because the wrong passkey answered, as
+  whoever shows the lock chooses which one is asked about. Not while it knows of another lock, and not in
+  a browser that may reach Apple's passwords, which can delete the passkey of another lock as well (WebKit
+  bugs 302624 and 322267). There the person deletes it, as the dialogs say.
+- has the password manager call the passkeys of a lock old, once a history it has checked ends with a Change
+  that turned that lock off, and every machine on the list has answered and is not under it. The request
+  names the lock's ID, which is the user ID of its passkeys and of no other's, and deletes nothing. A
+  machine's word alone is not enough, as `lem lock off` ends the lock on that machine only.
 - names the whole current set as `existing` when it makes a passkey. An authenticator that holds one
   of the lock's passkeys would otherwise put the new one in its place, as they share a user ID.
 

@@ -8,6 +8,7 @@
 // Without Lock nothing is here, and nothing is opened: a flag in localStorage says whether to look.
 // It also keeps a database that was lost or does not open from reading as "no Lock".
 
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { same } from './codec';
 import type { History } from './chain';
 
@@ -322,6 +323,26 @@ export const knewLock = (account: string): boolean => ['on', 'over'].includes(fl
 export const knewAny = (): boolean => flags().some(([account]) => knewLock(account));
 // Whether a lock of another account is in force.
 export const knowsOther = (account: string): boolean => flags().some(([a, f]) => a !== account && f === 'on');
+
+const OFF_AT = 'lem.lock-off.v1:';
+
+// When this browser turned a lock off, in Unix seconds. No signed statement has that time, so a browser that
+// only learned of it does not know it.
+export function keepOffAt(lockId: Uint8Array, at: number): void {
+  try {
+    localStorage.setItem(OFF_AT + encodeBase64Url(lockId), String(at));
+  } catch {
+    // The date is left out then.
+  }
+}
+
+export function offAt(lockId: Uint8Array): number | null {
+  try {
+    return Number(localStorage.getItem(OFF_AT + encodeBase64Url(lockId))) || null;
+  } catch {
+    return null;
+  }
+}
 
 const OUTS = 'lem.lock-outs.v1';
 

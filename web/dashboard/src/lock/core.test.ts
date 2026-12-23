@@ -2629,3 +2629,232 @@ describe('a passkey that only the browser it was made in has', () => {
     expect(await cold.lock.unlock(device())).toBe('declined');
   });
 });
+
+describe('the password manager is told of a passkey', () => {
+  const settled = () => new Promise((r) => setTimeout(r, 20));
+
+  it('of a lock that was turned off, once every machine is off', async () => {
+    const { b, cp, machines, all, phone } = await locked('mch_1', 'mch_2');
+    const [own] = b.lock.view.passkeys;
+    const two = machines[1];
+    if (own === undefined || two === undefined) throw new Error('no passkey');
+    const gone = vi.fn();
+    const lock = b.page({ gone });
+    lock.online(all);
+    cp.machines.delete('mch_2');
+    expect(await lock.change({ off: true }, phone, all)).toBe('done');
+    await settled();
+    expect(lock.view.state).toBe('off');
+    expect(gone).not.toHaveBeenCalled();
+    cp.machines.set('mch_2', two);
+    await lock.look(all);
+    await vi.waitFor(() => expect(two.state).toBe('off'));
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledExactlyOnceWith(own.credentialId));
+    await lock.look(all);
+    expect(gone).toHaveBeenCalledTimes(1);
+  });
+
+  it('not while a machine on the list was never heard here', async () => {
+    const { b, all, phone } = await locked();
+    const gone = vi.fn();
+    const lock = b.page({ gone });
+    lock.online([...all, { machine_id: 'mch_9', online: false } as unknown as MachineSummary]);
+    expect(await lock.change({ off: true }, phone, all)).toBe('done');
+    await settled();
+    expect(lock.view.state).toBe('off');
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('not of a lock that only the machines have dropped: others may be left off the list', async () => {
+    const { b, m, all } = await locked();
+    const gone = vi.fn();
+    const lock = b.page({ gone });
+    lock.online(all);
+    m.unlock();
+    await lock.look(all);
+    await vi.waitFor(() => expect(lock.view.state).toBe('off'));
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('that another browser removed', async () => {
+    const { b, cp, phone, all } = await locked();
+    const { passkey } = await anotherPasskey(b);
+    expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
+    const gone = vi.fn();
+    const lock = b.page({ gone });
+    await lock.look(all);
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    expect(gone).not.toHaveBeenCalled();
+    expect(await c.lock.change({ remove: passkey.credentialId }, phone, all)).toBe('done');
+    b.here();
+    await lock.look(all);
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledExactlyOnceWith(passkey.credentialId));
+  });
+
+  it('not once there is another lock, whichever passkey answers', async () => {
+    const gone = vi.fn();
+    const { b, all, phone: stale, iphone } = await turnedOnElsewhere({ gone });
+    gone.mockClear();
+    b.lock = b.page({ gone });
+    b.lock.online(all);
+    await b.lock.look(all);
+    // It answers though it was not asked for.
+    expect(await b.lock.unlock(stale)).toBe('other-passkey');
+    expect(await b.lock.unlock(iphone)).toBe('done');
+    await b.lock.look(all);
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('that was removed before, not once this browser has heard of another lock', async () => {
+    const { b, cp, phone, all } = await locked();
+    const { passkey } = await anotherPasskey(b);
+    expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
+    expect(await b.lock.change({ remove: passkey.credentialId }, phone, all)).toBe('done');
+    const before = vi.fn();
+    const old = b.page({ gone: before });
+    await vi.waitFor(() => expect(before).toHaveBeenCalledExactlyOnceWith(passkey.credentialId));
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    expect(await c.lock.change({ off: true }, phone, all)).toBe('done');
+    expect(await c.lock.turnOn(new FakeAuthenticator(), 'Lem', all, go)).toHaveProperty('locked');
+    b.here();
+    await old.look(all);
+    await vi.waitFor(() => expect(where(old)).toBe('other'));
+    const gone = vi.fn();
+    const next = b.page({ gone });
+    await vi.waitFor(() => expect(next.view.kept).toBe('known'));
+    await next.look(all);
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('never for having answered: whoever makes up a lock would have the good one deleted', async () => {
+    const { cp, b: first, phone, m, all } = await locked();
+    const [own] = first.lock.view.passkeys;
+    if (own === undefined) throw new Error('no passkey');
+    const theirs = await makeLock({ now, extra: [own] });
+    const liar = await LockedMachine.make('mch_1');
+    await liar.lock(theirs.lockId, theirs.history);
+    cp.machines.set('mch_1', liar);
+    const gone = vi.fn();
+    const c = new Browser(cp, { gone });
+    c.lock.online(all);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    for (let i = 0; i < 2; i++) expect(await c.lock.unlock(phone)).toBe('other-passkey');
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+    cp.machines.set('mch_1', m);
+  });
+});
+
+describe('the passkeys of a lock are called old', () => {
+  const settled = () => new Promise((r) => setTimeout(r, 20));
+  const called = () => {
+    const old = vi.fn<(lockId: Uint8Array, at: number | null) => void>();
+    return { old, ids: () => old.mock.calls.map(([id]) => encodeBase64Url(id)) };
+  };
+  const idAt = (w: Awaited<ReturnType<typeof world>>) => {
+    const id = w.m.chain?.state.lockId;
+    if (id === undefined) throw new Error('no lock');
+    return encodeBase64Url(id);
+  };
+
+  it('once it is turned off and every machine has answered, with the day where it was done', async () => {
+    const w = await locked('mch_1', 'mch_2');
+    const { b, cp, machines, all, phone } = w;
+    const id = idAt(w);
+    const { old, ids } = called();
+    const lock = b.page({ old });
+    lock.online(all);
+    await lock.look(all);
+    await settled();
+    expect(old).not.toHaveBeenCalled();
+    const [, two] = machines;
+    if (two === undefined) throw new Error('no machine');
+    cp.machines.delete('mch_2');
+    expect(await lock.change({ off: true }, phone, all)).toBe('done');
+    await settled();
+    expect(old).not.toHaveBeenCalled();
+    cp.machines.set('mch_2', two);
+    await lock.look(all);
+    await vi.waitFor(() => expect(ids()).toEqual([id]));
+    expect(old.mock.calls[0]?.[1]).toBe(now);
+    // Again on the next page: a password manager may not have been there.
+    const next = called();
+    const page = b.page({ old: next.old });
+    page.online(all);
+    await page.look(all);
+    await vi.waitFor(() => expect(next.ids()).toEqual([id]));
+  });
+
+  it('in a browser that learns it from the machines, before it turns Lock on again', async () => {
+    const w = await locked();
+    const id = idAt(w);
+    expect(await w.b.lock.change({ off: true }, w.phone, w.all)).toBe('done');
+    const { old, ids } = called();
+    const other = new Browser(w.cp, { old });
+    other.lock.online(w.all);
+    await other.lock.look(w.all);
+    await vi.waitFor(() => expect(old.mock.calls.map(([, at]) => at)).toEqual([null]));
+    expect(ids()).toEqual([id]);
+    expect(await other.lock.turnOn(new FakeAuthenticator(), 'Lem', w.all, go)).toHaveProperty('locked');
+    await other.lock.look(w.all);
+    await settled();
+    expect(ids()).toEqual([id]);
+  });
+
+  it('and never those of the lock that is on beside it', async () => {
+    const w = await turnedOnElsewhere();
+    const live = idAt(w);
+    const { old, ids } = called();
+    const lock = w.b.page({ old });
+    lock.online(w.all);
+    await lock.look(w.all);
+    expect(await lock.unlock(w.iphone)).toBe('done');
+    await lock.look(w.all);
+    await vi.waitFor(() => expect(old).toHaveBeenCalled());
+    await settled();
+    expect(ids()).toHaveLength(1);
+    expect(ids()).not.toContain(live);
+  });
+
+  it('not where only the machines say that it is off', async () => {
+    const { b, m, all } = await locked();
+    const { old } = called();
+    const lock = b.page({ old });
+    lock.online(all);
+    m.unlock();
+    await lock.look(all);
+    await vi.waitFor(() => expect(lock.view.state).toBe('off'));
+    await settled();
+    expect(old).not.toHaveBeenCalled();
+  });
+
+  it("nor by a Change that no passkey of the lock signed, or another account's lock", async () => {
+    const w = await locked();
+    const { phone, all, b, m } = w;
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    const chain = m.chain;
+    const real = chain?.changes[0];
+    if (chain === null || real === undefined) throw new Error('no Change');
+    const forged = new Uint8Array(real);
+    forged[forged.length - 1] = (forged.at(-1) ?? 0) ^ 1;
+    const { old } = called();
+    const other = new Browser(w.cp, { old });
+    m.chain = { ...chain, changes: [forged] };
+    other.lock.online(all);
+    await other.lock.look(all);
+    await settled();
+    const stranger = new Browser(w.cp, { old, accountId: 'u_2' });
+    m.chain = chain;
+    stranger.lock.online(all);
+    await stranger.lock.look(all).catch(() => {});
+    await settled();
+    expect(old).not.toHaveBeenCalled();
+  });
+});

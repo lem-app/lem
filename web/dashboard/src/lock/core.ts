@@ -47,7 +47,9 @@ import {
   flagOf,
   knewAny,
   knewLock,
+  keepOffAt,
   knowsOther,
+  offAt,
   sameHistory,
   setFlag,
   signOuts,
@@ -164,6 +166,10 @@ export class LockKeeper implements Lock {
   private begun: Begun | null = null;
   // The last passkey did not show which lock it is of, so the next press asks for any: it then has to say.
   private unsaid = false;
+  // The passkeys and the locks the password manager was told of.
+  private readonly told = new Set<string>();
+  // Locks that a machine showed as turned off by one of their own passkeys, to a browser that held none.
+  private readonly turnedOff = new Map<string, Chain>();
   private readonly asking = new Map<string, Promise<Seen | null>>();
   private readonly bringing = new Map<string, Promise<unknown>>();
   // Every machine on the page's list, there or not.
@@ -336,6 +342,48 @@ export class LockKeeper implements Lock {
       const ms = Math.min((until - this.now()) * 1000, MAX_TIMER_MS);
       this.timer = timers.set(() => void this.turn(() => this.refresh()), Math.max(ms, 1000));
     }
+    this.tell();
+  }
+
+  private tell(): void {
+    for (const { credentialId } of this.spent) {
+      const id = b64(credentialId);
+      if (this.told.has(id)) continue;
+      this.told.add(id);
+      this.d.gone?.(credentialId);
+    }
+    for (const { state } of [this.chain, ...this.ended, ...this.turnedOff.values()].filter(
+      (c) => c !== null,
+    )) {
+      const id = `lock ${b64(state.lockId)}`;
+      if (state.locked || this.told.has(id) || !this.nowhere(state.lockId)) continue;
+      this.told.add(id);
+      this.d.old?.(state.lockId, offAt(state.lockId));
+    }
+  }
+
+  // Every machine there is has answered on this visit, and none is under this lock.
+  private nowhere(lockId: Uint8Array): boolean {
+    const without = (id: string) => {
+      const r = this.seen.get(id)?.report;
+      if (this.answers.get(id) !== true || !this.trusted(id)) return false;
+      return r?.state === 'off' || (r?.state === 'on' && r.lock_id !== b64(lockId));
+    };
+    return this.listed.size > 0 && [...this.known.keys(), ...this.listed].every(without);
+  }
+
+  // The passkeys that open nothing any more, by what passkeys of this very lock have signed. A password
+  // manager may delete what it is told of for good. So with Lock off not before every machine is, for one
+  // out of reach still takes them, and never one for having answered here: the control plane chooses which
+  // lock it is asked about. Nor while there is another lock, whose passkeys are then the good ones.
+  private get spent(): readonly Passkey[] {
+    const { chain } = this;
+    if (chain === null || [...this.known.values()].some((m) => this.placed(m) === 'other')) return [];
+    const ever = chain.heads.flatMap((_, i) => passkeysAt(chain, i));
+    if (chain.state.locked) return ever.filter((p) => keepsNot(chain.state.passkeys, p));
+    const isOff = (id: string) =>
+      this.answers.get(id) === true && this.believed(id) && this.known.get(id)?.state === 'off';
+    return this.listed.size > 0 && [...this.known.keys(), ...this.listed].every(isOff) ? ever : [];
   }
 
   private draw(): void {
@@ -595,8 +643,10 @@ export class LockKeeper implements Lock {
     if (ours === null) {
       const chain = await this.open(s);
       const by = `${machineId} ${s.keyVersion} ${b64(s.machineKey)}`;
-      if (r.state === 'off') this.showed.delete(by);
-      else if (chain?.state.locked) {
+      if (r.state === 'off') {
+        this.showed.delete(by);
+        if (chain?.state.locked === false) this.turnedOff.set(b64(chain.state.lockId), chain);
+      } else if (chain?.state.locked) {
         this.showed.set(by, chain.state.lockId);
         this.offer(chain);
       }
@@ -637,12 +687,9 @@ export class LockKeeper implements Lock {
       const s = await settle(ours, pending, theirs);
       if (s.what === 'send' || s.what === 'fork') return;
       next = s.chain;
-      if (s.what === 'taken') {
-        for (const p of ours.state.passkeys)
-          if (keepsNot(next.state.passkeys, p) && next.state.locked) this.d.gone?.(p.credentialId);
-        if (this.me !== null && hasPass(pending) && this.isIn)
-          await this.keepMe({ ...this.me, pass: pending });
-      }
+      if (s.what === 'taken' && this.me !== null && hasPass(pending) && this.isIn)
+        await this.keepMe({ ...this.me, pass: pending });
+      if (s.what === 'taken' && !next.state.locked) keepOffAt(next.state.lockId, this.now());
       if (s.what === 'lost') this.lost = kindOf(ours, pending);
     } else if (compare(ours, theirs) === 'ahead') {
       next = await extend(ours, theirs.changes.slice(ours.changes.length));

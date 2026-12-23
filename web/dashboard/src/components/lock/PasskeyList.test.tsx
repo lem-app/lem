@@ -248,6 +248,7 @@ describe('adding one', () => {
     vi.stubGlobal('PublicKeyCredential', { signalUnknownCredential: signals });
     vi.stubGlobal('navigator', {
       ...navigator,
+      userAgentData: {},
       credentials: { create: (o: { publicKey: PublicKeyCredentialCreationOptions }) => create(o.publicKey) },
     });
   });
