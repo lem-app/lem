@@ -6,7 +6,7 @@
 # only the lines it marks CHANGE filled in for the run: this host's
 # address, the realm, the control plane's secret, the TLS pair, and the
 # run's subnet allowed as a peer (the template denies every private range,
-# the harness's 172.30.x/24 included), and the log also written to the
+# the harness's own included), and the log also written to the
 # shared logs volume, where the probe and the relay meter read it
 # (TestCoturn). Every other line is the template's.
 # The relay meter's additions are the deployment's (deploy/turn/

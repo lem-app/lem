@@ -238,11 +238,13 @@ type term struct {
 	// has it.
 	shots [2]held
 	last  *shot
-	// For the owner's subscribers and for guests', apart: the soonest another snapshot may be
-	// made for them, and when one was last made for a viewer. What a guest makes the holder do
-	// never puts the owner's next snapshot off.
-	nextCompose [2]time.Time
-	viewSnap    [2]time.Time
+	// For the owner's subscribers and for guests', apart: the soonest another whole snapshot,
+	// and another of the screen alone, may be made for them, and when one was last made for a
+	// viewer. What a guest makes the holder do never puts the owner's next snapshot off, and
+	// the time a whole one took never puts off a screen.
+	nextWhole  [2]time.Time
+	nextScreen [2]time.Time
+	viewSnap   [2]time.Time
 	// When the screen last took output.
 	lastFeed time.Time
 	// The reader has output in hand that the screen has not all taken.
@@ -419,14 +421,15 @@ func (s *sub) drained(n int, took time.Duration) {
 }
 
 // wholeDue says whether s, sent the screen alone, may be sent the whole now. It has kept up
-// for keptUp. The first whole one after it fell behind comes then. One that falls behind again
-// soon after a whole one waits wholeTimes as long as that one took to be taken, and twice as
-// long for each time more, up to wholeWaitMost: history is paid for, and what is live comes
-// first, at whatever pace the link takes it. A program that has stopped for longer than the
-// last whole one took, and for wholeSilent, has the whole sent whatever the wait; one silent
-// for wholeSilentMost has it sent whatever the last took.
+// for keptUp, and one may be made for it at once: owed the whole, it is sent nothing else. The
+// first whole one after it fell behind comes then. One that falls behind again soon after a
+// whole one waits wholeTimes as long as that one took to be taken, and twice as long for each
+// time more, up to wholeWaitMost: history is paid for, and what is live comes first, at
+// whatever pace the link takes it. A program that has stopped for longer than the last whole
+// one took, and for wholeSilent, has the whole sent whatever the wait; one silent for
+// wholeSilentMost has it sent whatever the last took.
 func (s *sub) wholeDue(now time.Time) bool {
-	if !s.screenOnly || s.stale || s.last || now.Sub(s.lastSnap) < keptUp {
+	if !s.screenOnly || s.stale || s.last || now.Sub(s.lastSnap) < keptUp || !s.t.due(s, now, false) || !s.t.rested(s, now, false) {
 		return false
 	}
 	if s.backoff == 0 || s.wholeDone.IsZero() {
@@ -457,9 +460,12 @@ func (s *sub) took(measured time.Duration) time.Duration {
 }
 
 // wantsScreen says whether s, owed a snapshot, is to be sent the screen alone: it has a screen
-// drawn, and is not owed the whole, or there was no room for the whole. One that has the screen
-// as it stood before a string is sent the whole once the string has ended, as the first was.
-func (s *sub) wantsScreen() bool { return (s.short || s.synced && !s.whole) && !s.held }
+// drawn, and is not owed the whole, or there was no room for the whole, or none may be made for
+// longer than the whole would come after the screen. One that has the screen as it stood before
+// a string is sent the whole once the string has ended, as the first was.
+func (s *sub) wantsScreen(now time.Time) bool {
+	return !s.held && (s.short || s.synced && !s.whole || s.t.nextWhole[s.class()].Sub(now) > keptUp)
+}
 
 // refusedWhole has s, for whose whole snapshot there was no room, given the screen alone.
 func (s *sub) refusedWhole() { s.short, s.whole = true, false }
@@ -787,7 +793,7 @@ func (t *term) faulted(err error) (ok bool, after func()) {
 		s.synced = false
 	}
 	// No snapshot made before describes the screen as it now is, and the next is owed at once.
-	t.last, t.nextCompose = nil, [2]time.Time{}
+	t.last, t.nextWhole, t.nextScreen = nil, [2]time.Time{}, [2]time.Time{}
 	return true, after
 }
 
@@ -972,31 +978,34 @@ func unread(pty *os.File) bool {
 }
 
 // mayCut says, under mu, whether a snapshot would be given s now. One that is on its way to
-// another subscriber and still describes the terminal as it is is given at no cost. Making a
-// new one keeps the reader waiting and costs the holder the time it takes, so a terminal has
-// one made for the owner's subscribers no sooner than composeShare times as long as their last
-// took after it, and for guests' likewise, apart: a subscriber, or a guest who attaches again
-// and again, cannot have the holder doing little else, and nothing a guest does puts the
-// owner's next snapshot off. Viewers, who may come and go as they like, are made one no more
-// often than ViewerSnapshotGap, the owner's and guests' apart. A typist's is made when the
-// typist is due it.
+// another subscriber and still describes the terminal as it is is given at no cost.
 func (t *term) mayCut(s *sub, now time.Time) bool {
-	if t.scr == nil || !t.due(s, now, t.ground < t.tailStart) {
-		return false
-	}
-	if t.reusable(s, false) != nil {
-		return true
-	}
-	c := s.class()
-	if now.Before(t.nextCompose[c]) {
-		return false
-	}
-	return !s.view || now.Sub(t.viewSnap[c]) >= t.srv.lim.ViewerSnapshotGap
+	return t.scr != nil && t.due(s, now, t.ground < t.tailStart) &&
+		(t.reusable(s, now, false) != nil || t.rested(s, now, t.screenFor(s, now)))
 }
 
-// composeShare: a terminal's snapshots take at most one part in composeShare+1 of the time,
-// for each class of subscriber.
+// rested says, under mu, whether another snapshot, of the screen alone or whole, may be made
+// for s. Making one keeps the reader waiting and costs the holder the time it takes (see
+// composeShare), and viewers may come and go as they like: they are made one no more often
+// than ViewerSnapshotGap.
+func (t *term) rested(s *sub, now time.Time, screen bool) bool {
+	c := s.class()
+	next := t.nextWhole[c]
+	if screen {
+		next = t.nextScreen[c]
+	}
+	return !now.Before(next) && (!s.view || now.Sub(t.viewSnap[c]) >= t.srv.lim.ViewerSnapshotGap)
+}
+
+// composeShare: a terminal's snapshots of one kind take at most one part in composeShare+1 of
+// the time, for each class of subscriber.
 const composeShare = 3
+
+// screenFor says, with mu held, whether the snapshot made for s now would be the screen alone.
+func (t *term) screenFor(s *sub, now time.Time) bool {
+	_, can := t.scr.(screenAlone)
+	return can && s.wantsScreen(now) && t.ground >= t.tailStart
+}
 
 // reusable is the last snapshot made when some subscriber still has it and nothing it says
 // has changed since, with mu held: the offset, the output after it, the size, and with them
@@ -1004,12 +1013,12 @@ const composeShare = 3
 // that holds the screen as it stood before a string: the last snapshot comes with its stream.
 // The screen alone is given only to one that is to be sent no more, and to one there was no
 // room for the whole for, a whole one only where its class has it already.
-func (t *term) reusable(s *sub, last bool) *shot {
+func (t *term) reusable(s *sub, now time.Time, last bool) *shot {
 	sh := t.last
 	if sh == nil || sh.total != t.total || sh.cols != t.cols || sh.rows != t.rows || last && sh.alone {
 		return nil
 	}
-	if sh.screen && (last || !s.wantsScreen()) || !sh.screen && !last && s.short && sh.refs[s.class()] == 0 {
+	if sh.screen && (last || !s.wantsScreen(now)) || !sh.screen && !last && s.short && sh.refs[s.class()] == 0 {
 		return nil
 	}
 	return sh
@@ -1056,10 +1065,7 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 				to.backoff = 0
 			}
 		}
-		to.screenOnly, to.short = sh.screen, false
-		if !sh.screen {
-			to.whole = false
-		}
+		to.screenOnly, to.short, to.whole = sh.screen, false, false
 		if sh.alone {
 			to.held = true
 		} else {
@@ -1070,7 +1076,7 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 	}
 	given := one(s)
 	for o := range t.subs {
-		if o != s && o.stale && !o.gone && !o.last && (!sh.screen || o.wantsScreen()) && (last && o.then == nil || o.shot == nil && t.due(o, now, lost)) {
+		if o != s && o.stale && !o.gone && !o.last && (!sh.screen || o.wantsScreen(now)) && (last && o.then == nil || o.shot == nil && t.due(o, now, lost)) {
 			one(o)
 		}
 	}
@@ -1103,18 +1109,18 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 // owed one and given to everyone owed one, after any it has on its way.
 func (t *term) cut(s *sub, last bool) bool {
 	t.mu.Lock()
-	if t.scr == nil || s.gone || s.last || !s.stale || s.then != nil || (!last && (s.shot != nil || !t.mayCut(s, time.Now()))) {
+	now := time.Now()
+	if t.scr == nil || s.gone || s.last || !s.stale || s.then != nil || (!last && (s.shot != nil || !t.mayCut(s, now))) {
 		t.mu.Unlock()
 		return false
 	}
-	if sh := t.reusable(s, last); sh != nil {
-		given := t.give(s, sh, time.Now(), last)
+	if sh := t.reusable(s, now, last); sh != nil {
+		given := t.give(s, sh, now, last)
 		t.mu.Unlock()
 		return given
 	}
 	c := s.class()
-	_, can := t.scr.(screenAlone)
-	screenOnly := can && !last && s.wantsScreen() && t.ground >= t.tailStart
+	screenOnly := !last && t.screenFor(s, now)
 	// Room for what the last one took is had before this one is made: one there would be no
 	// room for is not made.
 	guess := t.guess(screenOnly)
@@ -1148,8 +1154,12 @@ func (t *term) cut(s *sub, last bool) bool {
 	// The guess is given back before the snapshot is counted at its own size (in give), so
 	// that the snapshot is counted by the same rule as the guess was.
 	t.srv.unadmit(t, c, guess, screenOnly)
-	now := time.Now()
-	t.nextCompose[c] = now.Add(composeShare * now.Sub(began))
+	now = time.Now()
+	next := &t.nextWhole[c]
+	if screenOnly {
+		next = &t.nextScreen[c]
+	}
+	*next = now.Add(composeShare * now.Sub(began))
 	ok, before := made, t.fault
 	if made {
 		ok, after = t.faulted(fault)
@@ -1224,10 +1234,10 @@ func (s *sub) run() {
 			t.mu.Unlock()
 			return
 		}
-		if s.shot == nil && len(s.q) == 0 && s.stale && !s.last && t.mayCut(s, time.Now()) {
-			if sh := t.reusable(s, false); sh != nil {
+		if now := time.Now(); s.shot == nil && len(s.q) == 0 && s.stale && !s.last && t.mayCut(s, now) {
+			if sh := t.reusable(s, now, false); sh != nil {
 				// One on its way to another: no turn, no screen, nothing to wait for.
-				t.give(s, sh, time.Now(), false)
+				t.give(s, sh, now, false)
 			} else {
 				t.mu.Unlock()
 				done := t.snapping(false)

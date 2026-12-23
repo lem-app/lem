@@ -128,7 +128,7 @@ and `--mine` comes from the directory you run in, not from where the script live
 - Keep a topology up and poke at it (pick any free /24):
 
   ```bash
-  export E2E_PROJECT=lem-e2e-dbg E2E_NET=172.30.199 E2E_TAG=dbg-$USER   # a tag no run uses
+  export E2E_PROJECT=lem-e2e-dbg E2E_NET=10.48.199 E2E_TAG=dbg-$USER   # a tag no run uses
   set -a; . deploy/pins.env; set +a                                     # COTURN_IMAGE
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT --profile run build --builder lem
   docker compose -f e2e/compose.yaml -p $E2E_PROJECT up -d

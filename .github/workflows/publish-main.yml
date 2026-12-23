@@ -100,7 +100,7 @@ jobs:
             echo "$IMAGE:main-$SHA exists and nobody signed it: building, pushing and signing it again"
             echo "skip=false" >>"$GITHUB_OUTPUT"
           else
-            echo "::error::$IMAGE:main-$SHA exists, and it cannot be told that this job signed it, nor that nobody did (cosign: $rc). It is left as it is; run this job again once Sigstore and ghcr.io answer"
+            echo "::error::$IMAGE:main-$SHA exists, and it cannot be told that this job signed it, nor that nobody did (cosign: $rc). It is left as it is; run this job again once Sigstore and ghcr.io answer, and if it ends here again someone else signed it: find out who, delete that image from ghcr.io, then run this job again"
             exit 1
           fi
 
