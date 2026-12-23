@@ -5841,11 +5841,12 @@ function terminal(frame, trip, early) {
         else if (document.activeElement !== findInput) findInput.focus();
     });
 
+    const keysElsewhere = () => !findBar.hidden || viewerOpen() || filesKeys() || agentKeys() || askKeys();
     const focusGrid = gridFocuser({
         focusGrid: () => term.focus(),
         hasFocus: () => document.hasFocus(),
         idle: () => document.activeElement === document.body,
-        findOpen: () => !findBar.hidden || viewerOpen() || filesKeys() || agentKeys() || askKeys(),
+        findOpen: keysElsewhere,
         now: () => performance.now(),
         setTimeout: (fn, ms, ...a) => setTimeout(fn, ms, ...a),
         clearTimeout: (t) => clearTimeout(t),
@@ -5856,19 +5857,20 @@ function terminal(frame, trip, early) {
         else if (viewerOpen()) viewerKeys();
         else if (filesKeys()) return;
         else if (agentKeys()) agentView.focus();
-        else if (findBar.hidden) focusGrid();
-        else findInput.focus();
-        refused = document.activeElement === document.body;
+        else if (findBar.hidden) {
+            focusGrid();
+            refused = document.activeElement === document.body;
+        } else findInput.focus();
     }
     window.addEventListener('focusin', () => { refused = false; });
     window.addEventListener('blur', () => { refused = false; });
-    // On WebKit the first key is that act: it reached the body, and is given to what it was for.
+    // On WebKit the first key is the act that lets the grid take the focus: it goes on to the grid.
     window.addEventListener('keydown', (e) => {
-        if (!refused || !e.isTrusted) return;
-        keysIn();
-        if (refused) return;
+        if (!refused || !e.isTrusted || keysElsewhere()) return;
+        term.focus();
+        if (document.activeElement !== term.textarea) return;
         e.stopImmediatePropagation();
-        if (!document.activeElement.dispatchEvent(new KeyboardEvent('keydown', e))) e.preventDefault();
+        if (!term.textarea.dispatchEvent(new KeyboardEvent('keydown', e))) e.preventDefault();
     }, true);
 
     tellKeys = (has) => frame.post({ v: 1, t: 'keys', has });

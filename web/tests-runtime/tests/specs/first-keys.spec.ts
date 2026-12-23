@@ -52,7 +52,7 @@ for (const [when, wait] of [['at once', 0], ['after a while', RETRIES_OVER_MS]] 
       expect(await typedSince(t0, RES.termB), 'sent more than once').toBe(sent);
     });
 
-test('a word typed into a terminal opened again on its Agent view goes whole into the message box', async ({ page }) => {
+test('a terminal opened again on its Agent view: what is typed with no press goes neither into the message box nor to the shell', async ({ page }) => {
   await agent.on();
   try {
     await signIn(page);
@@ -66,7 +66,7 @@ test('a word typed into a terminal opened again on its Agent view goes whole int
     await page.waitForTimeout(RETRIES_OVER_MS); // wait-ok: no event marks the last retry
     await page.keyboard.type('Fix it', { delay: 40 });
     const f = await resourceFrame(page, RES.termA);
-    await expect(view(f).getByRole('textbox')).toHaveValue('Fix it');
+    await expect(view(f).getByRole('textbox')).toHaveValue('');
     expect(await typedSince(t0, RES.termA)).toBe('');
   } finally {
     await agent.off();
