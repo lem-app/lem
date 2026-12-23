@@ -79,6 +79,9 @@ type synReply struct {
 	// The owner's typing attachment: its page may ask about the agent view's plugin, and add or
 	// remove it, on streams of type "agent-setup" (agentsetup.go).
 	AgentSetup bool `json:"agent_setup,omitempty"`
+	// The owner's typing attachment: its page may take what the terminal's programs want opened, on
+	// a stream of type "open" (opens.go).
+	Open bool `json:"open,omitempty"`
 	// The owner's typing attachment, without files only because the terminal service is too
 	// old to say where a terminal works: its restart, not an engine update, brings them.
 	FilesRestart bool `json:"files_restart,omitempty"`
@@ -264,6 +267,9 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	}
 	if h.mode == AttachControl && !h.hc.guest() && h.hc.a.cfg.Resources.HasAgentSetup() {
 		reply.AgentSetup = true
+	}
+	if h.mode == AttachControl && !h.hc.guest() && h.hc.a.cfg.Resources.HasOpens() {
+		reply.Open = true
 	}
 	// Tag 7 only after the reply (synSent).
 	synSent := make(chan struct{})

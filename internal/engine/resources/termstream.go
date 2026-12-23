@@ -155,17 +155,19 @@ type TermStream struct {
 	// A size the holder was asked for and did not take: not asked for again.
 	refused [2]uint16
 	// What the frame is still to be told, and when it was last told anything.
-	people       []personNote
-	fixed        []byte
-	lastNote     time.Time
-	noteTimer    *time.Timer
-	ended        bool
-	exit         []byte
-	release      func()
-	vacate       func()
-	tokens       float64
-	lastCopy     time.Time
-	userInputAt  time.Time
+	people      []personNote
+	fixed       []byte
+	lastNote    time.Time
+	noteTimer   *time.Timer
+	ended       bool
+	exit        []byte
+	release     func()
+	vacate      func()
+	tokens      float64
+	lastCopy    time.Time
+	userInputAt time.Time
+	// The connection it came over.
+	by           lease
 	streamClosed bool
 	// Frames of the screen in place of snapshots and output (termframes.go).
 	fr frames

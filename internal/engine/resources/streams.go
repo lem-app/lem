@@ -106,6 +106,9 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		return nil, err
 	}
 	s.files, s.filesRestart = files, filesRestart
+	s.mu.Lock()
+	s.by = l
+	s.mu.Unlock()
 	unregister, ok := m.register(ref.ID, func() { _ = s.Close() })
 	if !ok {
 		_ = s.Close()

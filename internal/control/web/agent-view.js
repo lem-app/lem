@@ -44,21 +44,33 @@ const READS = new Set(['Read', 'NotebookRead', 'LS']);
 const SEARCHES = new Set(['Grep', 'Glob', 'WebSearch', 'ToolSearch']);
 const CHANGES = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 const AGENTS = new Set(['Task', 'Agent']);
-const quiet = (name) => READS.has(name) || SEARCHES.has(name) || name === 'WebFetch';
-const STATE_WORDS = { writing: 'writing', running: 'running', done: '', failed: 'failed', refused: 'refused', stopped: 'stopped' };
+const STATE_WORDS = { done: '', writing: '', running: '', failed: 'Failed', refused: 'Refused', stopped: 'Stopped' };
+const VERDICTS = new Set(['done', 'failed', 'refused', 'stopped']);
 const pathOf = (input) => member(input, 'file_path', 'notebook_path', 'path');
 
-// What a tool call did, in a line.
-export function toolLabel({ name, input }, cwd = '') {
-    const path = () => oneLine(shortPath(pathOf(input), cwd)) || 'a file';
-    if (name === 'Bash') return `Ran ${oneLine(member(input, 'command')) || 'a command'}`;
-    if (CHANGES.has(name)) return `${name === 'Write' ? 'Wrote' : 'Edited'} ${path()}`;
-    if (READS.has(name)) return `Read ${path()}`;
-    if (name === 'WebFetch') return `Read ${oneLine(member(input, 'url')) || 'a page'}`;
-    if (SEARCHES.has(name)) return `Searched for ${oneLine(member(input, 'pattern', 'query')) || 'something'}`;
-    if (AGENTS.has(name)) return `Subagent: ${oneLine(member(input, 'description', 'prompt')) || 'working'}`;
+// What a tool call does: the words for it done, under way, and tried in vain, then what it is
+// done to and what that is, `path`, `code` or nothing in particular.
+function deed({ name, input }, cwd = '') {
+    const path = () => oneLine(shortPath(pathOf(input), cwd));
+    const to = (did, doing, tried, what, or, of = '') => ({ did, doing, tried, what: what || or, of: what === '' ? '' : of });
+    if (name === 'Bash') return to('Ran', 'Running', '', oneLine(member(input, 'command')), 'a command', 'code');
+    if (name === 'Write') return to('Wrote', 'Writing', 'Write', path(), 'a file', 'path');
+    if (CHANGES.has(name)) return to('Edited', 'Editing', 'Edit', path(), 'a file', 'path');
+    if (READS.has(name)) return to('Read', 'Reading', 'Read', path(), 'a file', 'path');
+    if (name === 'WebFetch') return to('Read', 'Reading', 'Read', oneLine(member(input, 'url')), 'a page');
+    if (SEARCHES.has(name)) return to('Searched for', 'Searching for', 'Search for', oneLine(member(input, 'pattern', 'query')), 'something', 'code');
+    if (AGENTS.has(name)) return to('Subagent:', 'Subagent:', 'Subagent:', oneLine(member(input, 'description', 'prompt')), 'working');
     const what = oneLine(isObject(input) ? Object.values(input).find((v) => typeof v === 'string' && v !== '') ?? '' : '');
-    return `${oneLine(name, 80)}${what === '' ? '' : `: ${what}`}`;
+    const by = `${oneLine(name, 80)}${what === '' ? '' : ':'}`;
+    return to(by, by, by, what, '');
+}
+
+const verbOf = (d, state) => (state === 'done' ? d.did : state === 'writing' || state === 'running' ? d.doing : d.tried);
+
+// What a tool call did, in a line.
+export function toolLabel(item, cwd = '') {
+    const { did, what } = deed(item, cwd);
+    return `${did} ${what}`.trim();
 }
 
 // What the agent asked, in a line, where it is asked elsewhere.
@@ -70,20 +82,46 @@ export function askedLabel(item) {
     return `Asked to use ${oneLine(item.name, 80)}`;
 }
 
-// Several reads and searches in a row, in a line.
-export function quietLabel(items, cwd = '') {
+// A path that was cut off on its way is ''.
+const fileOf = (item) => pathOf(item.input) || (item.cut ? '' : item);
+
+// How many files these paths are, '' for a path that was lost: it may be any of the others.
+function fileCount(paths) {
+    const n = Math.max(1, paths.size - (paths.has('') ? 1 : 0));
+    return `${n} ${n === 1 ? 'file' : 'files'}`;
+}
+
+// Several calls in a row, in a line. A file is counted once, however often it was changed or read.
+export function runLabel(items, cwd = '') {
     if (items.length === 1) return toolLabel(items[0], cwd);
-    const read = items.filter((i) => !SEARCHES.has(i.name));
-    const pages = read.filter((i) => i.name === 'WebFetch').length;
-    const files = read.length - pages;
-    const searches = items.length - read.length;
-    const n = (k, one, many) => (k === 0 ? [] : [`${k} ${k === 1 ? one : many}`]);
-    const readText = [...n(files, 'file', 'files'), ...n(pages, 'page', 'pages')].join(' and ');
-    const parts = [];
-    if (readText !== '') parts.push(`read ${readText}`);
-    if (searches > 0) parts.push(`searched ${searches === 1 ? 'once' : `${searches} times`}`);
-    const all = parts.join(', ');
+    const count = { edited: new Set(), read: new Set(), pages: 0, ran: 0, searched: 0, used: 0 };
+    for (const item of items) {
+        if (CHANGES.has(item.name)) count.edited.add(fileOf(item));
+        else if (READS.has(item.name)) count.read.add(fileOf(item));
+        else if (item.name === 'WebFetch') count.pages++;
+        else if (item.name === 'Bash') count.ran++;
+        else if (SEARCHES.has(item.name)) count.searched++;
+        else count.used++;
+    }
+    const n = (k, one) => (k === 0 ? [] : [`${k} ${one}${k === 1 ? '' : 's'}`]);
+    const files = (paths) => (paths.has('') ? [`at least ${fileCount(paths)}`] : n(paths.size, 'file'));
+    const did = (verb, ...what) => (what.length === 0 ? [] : [`${verb} ${what.join(' and ')}`]);
+    const all = [
+        ...did('edited', ...files(count.edited)),
+        ...did('ran', ...n(count.ran, 'command')),
+        ...did('read', ...files(count.read), ...n(count.pages, 'page')),
+        ...(count.searched === 0 ? [] : [`searched ${count.searched === 1 ? 'once' : `${count.searched} times`}`]),
+        ...did('used', ...n(count.used, 'other tool')),
+    ].join(', ');
     return all[0].toUpperCase() + all.slice(1);
+}
+
+// How long something has gone on, as a clock.
+export function clock(ms) {
+    const s = Math.floor(ms / 1000);
+    const two = (n) => String(n).padStart(2, '0');
+    const [h, m] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
+    return h > 0 ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
 }
 
 // A change as rows [mark, text], mark '+', '-', ' ' or '@' between its pieces. The patch the tool
@@ -118,6 +156,11 @@ export function diffCounts(rows) {
         else if (m === '-') removed++;
     }
     return { added, removed };
+}
+
+// How much a call changed: what is known of it, where a part was cut off on its way.
+export function changeCounts(item) {
+    return item.patch === null && (item.cut || item.resultCut) ? { added: 0, removed: 0 } : diffCounts(diffRows(item));
 }
 
 const NOT_HERE = 'This cannot be shown here. The terminal has it.';
@@ -166,6 +209,31 @@ function button(cls, text, press) {
     b.type = 'button';
     b.addEventListener('click', press);
     return b;
+}
+
+// Makes els the children of parent, in order. One that is in its place is not touched: it would lose
+// the keys.
+function arrange(parent, els) {
+    let at = parent.firstChild;
+    for (const el of els) {
+        if (el === at) at = at.nextSibling;
+        else parent.insertBefore(el, at);
+    }
+    while (at !== null) {
+        const next = at.nextSibling;
+        at.remove();
+        at = next;
+    }
+}
+
+function countsInto(el, { added, removed }) {
+    if (added > 0) el.append(make('span', 'lem-agent-added', `+${added}`));
+    if (removed > 0) el.append(make('span', 'lem-agent-removed', `−${removed}`));
+}
+
+// A path or a command is an element of its own in the line.
+function deedInto(el, verb, { what, of }) {
+    el.replaceChildren(...(verb === '' ? [] : [`${verb} `]), make('span', of === '' ? '' : `lem-agent-${of}`, what));
 }
 
 // Words that may grow, as they are; markdown() has the same members.
@@ -220,6 +288,8 @@ const NOT_MINE = 'Not sent from this page';
 // This page's sends still looked for: a few at most, the oldest let go first.
 const SENDING_MAX = 8;
 
+const newTurn = () => ({ edits: new Map(), cut: false, end: null });
+
 // The items in the order they are shown, some of them together: `units`, each one element on the
 // page. A lane is the conversation itself, or one subagent's part of it.
 class Lane {
@@ -253,6 +323,7 @@ export class AgentView {
         this.at = new Map();       // an item's id to its unit
         this.dirty = new Set();
         this.frame = 0;
+        this.footFrame = 0;
         // The units on the page: [a, b) of main.units.
         this.a = 0;
         this.b = 0;
@@ -284,6 +355,17 @@ export class AgentView {
         // since: the turn is on its way. turns counts the states other than idle it said.
         this.expecting = false;
         this.turns = 0;
+        // What was changed since the user's last message, and for every call that changes a file the
+        // turn it was made in.
+        this.thisTurn = newTurn();
+        this.turnOf = new Map();
+        // Each step under way: the state it is in, and since when, null where nothing says.
+        this.began = new Map();
+        // The session waits for a yes that no item here shows.
+        this.unshown = false;
+        this.doing = null;
+        this.stepSaid = '';
+        this.ticking = 0;
         this.placing = 0;
         // A message carries where it was written, not by whom: a guest who may type writes from a
         // Lem page and in the terminal as the owner does. So while someone else may type here,
@@ -336,15 +418,23 @@ export class AgentView {
         this.list = make('div', 'lem-agent-list');
         this.edge = make('div', 'lem-agent-edge');
         this.unitsEl = make('div', 'lem-agent-units');
-        // The agent at work with nothing being written: in the room kept at the foot of the list,
-        // so that it comes and goes with nothing moving. Said once a turn, beside it.
+        // The agent at work with no words being written: what it does and for how long, or that it
+        // works. In a room kept under the last unit, so that it comes and goes with nothing moving.
+        // Said once a turn, beside it.
+        const now = make('div', 'lem-agent-now');
+        this.live = make('div', 'lem-agent-live');
+        this.liveLabel = make('span', 'lem-agent-label');
+        this.liveClock = make('span', 'lem-agent-clock');
+        this.live.append(this.liveLabel, this.liveClock);
+        this.live.hidden = true;
         this.dots = make('div', 'lem-agent-working');
         this.dots.setAttribute('aria-hidden', 'true');
         this.dots.append(make('span'), make('span'), make('span'));
         this.dots.hidden = true;
         this.workingSaid = make('span', 'lem-agent-unseen');
         this.workingSaid.setAttribute('role', 'status');
-        this.list.append(this.edge, this.unitsEl, this.dots);
+        now.append(this.live, this.dots);
+        this.list.append(this.edge, this.unitsEl, now);
         this.scroller.append(this.list);
         const foot = make('div', 'lem-agent-foot');
         this.down = button('lem-agent-down', '', () => this.goDown());
@@ -432,7 +522,7 @@ export class AgentView {
                         // Taken by an idle session that has said nothing since: its turn begins.
                         if (this.turns === turns && this.model.state?.status === 'idle' && !this.ended) {
                             this.expecting = true;
-                            this.shows();
+                            this.showsSoon();
                         }
                     }
                     else if (rec !== null && o.code !== 'unknown') this.forgetSent(rec);
@@ -697,6 +787,7 @@ export class AgentView {
     // --- What the session says ---
 
     changed(what) {
+        if (what === 'state') this.waited();
         if (what === 'state' && this.model.state?.status !== 'idle') {
             this.turns++;
             this.expecting = false;
@@ -719,6 +810,7 @@ export class AgentView {
             // Told from the start again, the same words may be of long ago.
             if (what.fresh && !this.retold && what.item.role === 'user' && what.item.source === 'lem') this.box.came(what.item.text);
         }
+        if (what === 'state' && this.model.state?.status === 'idle') this.settled();
         // Idle, what was taken has been written: a copy not seen by now was not seen live.
         if (what === 'state' && this.model.state?.status === 'idle') this.sending = this.sending.filter((r) => !r.landed);
         if (what === 'ready') {
@@ -726,6 +818,7 @@ export class AgentView {
             this.ready();
         }
         if (what === 'end') this.finish();
+        if (!this.model.loading && !this.expecting && (this.ended || this.model.state?.status === 'idle')) this.endTurn();
         if (typeof what === 'string') this.say();
         this.asked();
         if (!this.model.loading) this.soon();
@@ -736,21 +829,94 @@ export class AgentView {
 
     // The state alone, for the mark on the terminal's tab: nothing the session said goes with it.
     mark() {
-        this.shows();
+        this.showsSoon();
         const said = this.turnMark.next({ model: this.model, whole: this.stream.live, ended: this.ended });
         if (said === this.marked) return;
         this.marked = said;
         this.host.mark?.(said);
     }
 
-    // The mark at the foot of the conversation while the agent works and nothing is written; its
-    // word for a screen reader from the first time it shows in a turn to the turn's end.
+    // Once a frame, however many calls begin and end in it: each writing of the foot is a layout.
+    showsSoon() {
+        if (this.footFrame !== 0) return;
+        this.footFrame = requestAnimationFrame(() => {
+            this.footFrame = 0;
+            this.shows();
+        });
+    }
+
+    // At the foot of the conversation while the agent works and writes no words: its step, or a mark
+    // where that has no name. The word for a screen reader is there from the first time it shows in
+    // a turn to the turn's end.
     shows() {
         const on = working({ model: this.model, whole: this.stream.live, ended: this.ended, expecting: this.expecting });
-        this.dots.hidden = !on;
+        const step = on ? this.model.step : null;
+        this.dots.hidden = !on || step !== null;
+        this.showStep(step);
         const turn = !this.ended && this.stream.live && (this.model.state?.status === 'busy' || this.expecting);
         const word = on || (turn && this.workingSaid.textContent !== '') ? STATUS_WORDS.busy : '';
         if (this.workingSaid.textContent !== word) this.workingSaid.textContent = word;
+    }
+
+    showStep(step) {
+        this.doing = step;
+        this.live.hidden = step === null;
+        if (step === null) {
+            clearInterval(this.ticking);
+            this.ticking = 0;
+            return;
+        }
+        const d = step.kind === 'tool' ? deed(step, this.model.session?.cwd ?? '') : { doing: '', what: 'Thinking', of: '' };
+        const said = `${d.doing} ${d.what}`;
+        if (this.stepSaid !== said) {
+            this.stepSaid = said;
+            deedInto(this.liveLabel, d.doing, d);
+        }
+        this.tick();
+        if (this.ticking === 0) this.ticking = setInterval(() => this.tick(), 1000);
+    }
+
+    tick() {
+        const since = this.began.get(this.doing.id)?.since ?? null;
+        const ms = since === null ? 0 : Date.now() - since;
+        const text = ms < 1000 ? '' : clock(ms);
+        if (this.liveClock.textContent !== text) this.liveClock.textContent = text;
+    }
+
+    // The calls that a line at the foot told of are told of there no more.
+    settled() {
+        for (const lane of [this.main, ...this.lanes.values()]) for (const u of lane.units) if (u.kind === 'run' && u.el !== null) this.touch(u);
+    }
+
+    // Since when a step goes on. Seen as it begins, by this page's own clock; one that was under way
+    // already, by the machine's, where it says. Its wait for a yes is not its own time: a call that
+    // was given one before this page looked has no clock, as nothing says when.
+    timed(item) {
+        const { running, writing, loading } = this.model;
+        if (item.kind === 'approval') {
+            this.unshown = false;
+            const call = this.began.get(item.tool);
+            if (call !== undefined) call.since = loading || item.state === 'open' ? null : Date.now();
+            return;
+        }
+        if (!running.has(item.id) && !writing.has(item.id)) this.began.delete(item.id);
+        else if (this.began.get(item.id)?.state !== item.state || !this.began.has(item.id)) {
+            this.began.set(item.id, { state: item.state, since: !loading ? Date.now() : item.at > 0 ? item.at : null });
+        }
+    }
+
+    // A yes asked for in the terminal alone: of one call it is known to be that one's, of several
+    // it is not known whose.
+    waited() {
+        const { state, open, running, loading } = this.model;
+        if (state.waiting_for === 'permission') {
+            this.unshown = open.size === 0;
+            return;
+        }
+        if (!this.unshown || loading) return;
+        this.unshown = false;
+        const since = running.size === 1 ? Date.now() : null;
+        for (const id of running) if (this.began.has(id)) this.began.get(id).since = since;
     }
 
     othersType(on) {
@@ -819,6 +985,7 @@ export class AgentView {
         if (!this.present) return;
         this.ended = true;
         for (const id of this.model.expire()) this.touch(this.at.get(id));
+        this.settled();
         // Over the terminal alone the switch goes. Not at once: a session cleared or resumed
         // ends and starts again, and each change of the row resizes the terminal.
         clearTimeout(this.endTimer);
@@ -873,6 +1040,10 @@ export class AgentView {
         this.mine.clear();
         this.attached.clear();
         this.sending = [];
+        this.thisTurn = { ...newTurn(), cut: this.model.cut };
+        this.turnOf.clear();
+        this.began.clear();
+        this.unshown = false;
         this.main = new Lane();
         this.lanes.clear();
         this.at.clear();
@@ -896,10 +1067,11 @@ export class AgentView {
         if (lane === undefined) {
             lane = new Lane();
             this.lanes.set(id, lane);
-            const tool = this.model.items.get(id)?.kind === 'tool' ? this.at.get(id) : undefined;
-            if (tool !== undefined) lane.holder = tool;
+            const tool = this.at.get(id);
+            if (tool?.kind === 'tool') lane.holder = tool;
             else {
-                // The tool that started it is not held: its part is folded by itself.
+                // The tool that started it is not held, or has no line of its own: its part is
+                // folded by itself.
                 lane.loose = true;
                 lane.holder = { kind: 'loose', ids: [], lane: this.main, of: id, el: null };
                 this.main.units.push(lane.holder);
@@ -909,22 +1081,75 @@ export class AgentView {
     }
 
     put(item, fresh) {
+        this.timed(item);
         let unit = this.at.get(item.id);
         if (unit === undefined) {
             if (!fresh) return;
+            if (item.kind === 'message' && item.role === 'user' && item.agent === null) {
+                this.endTurn();
+                this.thisTurn = newTurn();
+                this.settled();
+            } else this.goOn();
             const lane = this.laneOf(item.agent);
             lane.steps++;
-            const last = lane.units[lane.units.length - 1];
-            const kind = item.kind === 'tool' ? (quiet(item.name) ? 'quiet' : 'tool') : item.kind === 'message' && (item.role === 'thinking' || item.role === 'summary') ? item.role : item.kind;
-            if (kind === 'quiet' && last?.kind === 'quiet') unit = last;
+            // A subagent has a line of its own, with all it did and said under it.
+            const kind = item.kind === 'tool' ? (AGENTS.has(item.name) ? 'tool' : 'run')
+                : item.kind === 'message' && item.role === 'thinking' ? 'run' : item.kind === 'message' && item.role === 'summary' ? 'summary' : item.kind;
+            const run = kind === 'run' ? this.runAt(lane) : undefined;
+            if (run !== undefined) unit = run;
             else {
                 unit = { kind, ids: [], lane, el: null };
                 lane.units.push(unit);
             }
             unit.ids.push(item.id);
             this.at.set(item.id, unit);
+            if (item.kind === 'tool' && CHANGES.has(item.name)) this.turnOf.set(item.id, this.thisTurn);
         }
+        if (item.kind === 'tool' && CHANGES.has(item.name)) this.edited(item);
         this.touch(unit);
+    }
+
+    // The run that a lane ends with: a message with nothing in it does not part two calls.
+    runAt(lane) {
+        let i = lane.units.length - 1;
+        while (i >= 0 && lane.units[i].kind === 'message' && !this.model.writing.has(lane.units[i].ids[0]) && this.empty(lane.units[i])) i--;
+        return lane.units[i]?.kind === 'run' ? lane.units[i] : undefined;
+    }
+
+    edited(item) {
+        const turn = this.turnOf.get(item.id) ?? this.thisTurn;
+        if (VERDICTS.has(item.state) && item.state !== 'done') turn.edits.delete(item.id);
+        else turn.edits.set(item.id, item.state === 'done' ? { path: fileOf(item), cut: item.cut || item.resultCut, ...changeCounts(item) } : null);
+        if (turn.end !== null) this.touch(turn.end);
+    }
+
+    // A turn that changed files ends with how much: after its last unit, at the next message of
+    // the user's or once the session is idle.
+    endTurn() {
+        const { units } = this.main;
+        const last = units[units.length - 1];
+        if (this.thisTurn.edits.size === 0 || last?.kind === 'end') return;
+        this.thisTurn.end = { kind: 'end', ids: [], lane: this.main, el: null, turn: this.thisTurn };
+        units.push(this.thisTurn.end);
+    }
+
+    // The turn goes on past what looked like its end.
+    goOn() {
+        const { units } = this.main;
+        const last = units[units.length - 1];
+        if (last?.kind !== 'end') return;
+        const take = () => {
+            units.pop();
+            last.turn.end = null;
+            last.el?.remove();
+            this.dirty.delete(last);
+            this.b = Math.min(this.b, units.length);
+            this.a = Math.min(this.a, this.b);
+            this.seen = Math.min(this.seen, units.length);
+        };
+        // Not by stick: of a scroll the page is told a frame later, and this comes in between.
+        if (last.el === null || !this.visible || this.atEnd()) take();
+        else this.hold(this.firstInSight(), take);
     }
 
     touch(unit) {
@@ -941,16 +1166,29 @@ export class AgentView {
             this.at.delete(id);
             this.mine.delete(id);
             this.attached.delete(id);
+            this.began.delete(id);
+            const turn = this.turnOf.get(id);
+            if (turn?.edits.delete(id)) {
+                turn.cut = true;
+                if (turn.end !== null) this.touch(turn.end);
+            }
+            this.turnOf.delete(id);
             if (this.lanes.get(id)?.loose === false) orphans.push(id);
             unit.ids.splice(unit.ids.indexOf(id), 1);
+            unit.open?.delete(id);
+            if (unit.kind === 'run') unit.form?.rows.delete(id);
             if (unit.ids.length === 0) lanes.add(unit.lane);
             else this.touch(unit);
         }
         // The conversation last: a subagent with nothing left goes from it too.
         lanes.delete(this.main);
         for (const lane of [...lanes, this.main]) {
+            let kept = 0;
             lane.units = lane.units.filter((u, i) => {
-                if (u.kind === 'loose' ? (this.lanes.get(u.of)?.units.length ?? 0) > 0 : u.ids.length > 0) return true;
+                if (u.kind === 'end' ? kept > 0 : u.kind === 'loose' ? (this.lanes.get(u.of)?.units.length ?? 0) > 0 : u.ids.length > 0) {
+                    kept++;
+                    return true;
+                }
                 u.el?.remove();
                 this.dirty.delete(u);
                 if (lane === this.main) {
@@ -1041,13 +1279,15 @@ export class AgentView {
 
     // Changes the page under fn with the first unit in sight, or `on`, kept where it is.
     // The list hangs from its end (column-reverse): what grows above the view moves nothing.
+    // on: elements, the first of those still there after fn is the one kept.
     hold(on, fn) {
-        const before = on?.getBoundingClientRect().top ?? 0;
+        const tops = on.map((e) => e.getBoundingClientRect().top);
         fn();
-        if (on === null || !on.isConnected) return;
+        const at = on.findIndex((e) => e.isConnected && e.getClientRects().length > 0);
+        if (at < 0) return;
         // Safari scrolls by whole pixels: what it left out is made up the next time, or a long
         // answer read while it is written would creep.
-        const by = on.getBoundingClientRect().top - before + this.owed;
+        const by = on[at].getBoundingClientRect().top - tops[at] + this.owed;
         const was = this.scroller.scrollTop;
         this.scroller.scrollTop = was + by;
         const left = by - (this.scroller.scrollTop - was);
@@ -1057,11 +1297,13 @@ export class AgentView {
     keep = (on, fn) => {
         // What is under a press stays under it, at the end too.
         const line = on.closest('.lem-agent-unit') ?? on;
-        this.hold(line, fn);
+        this.hold([line], fn);
         this.stick = this.atEnd();
         this.settle();
     };
 
+    // The first line or block in sight, and what it is in up to its unit: any of them may be made
+    // again, and then the next one stands for it.
     firstInSight() {
         const top = this.scroller.getBoundingClientRect().top;
         const units = this.main.units;
@@ -1072,7 +1314,12 @@ export class AgentView {
             if (units[mid].el.getBoundingClientRect().bottom > top) hi = mid;
             else lo = mid + 1;
         }
-        return units[lo]?.el ?? null;
+        const found = [];
+        for (let e = units[lo]?.el; e; e = [...e.children].find((c) => c.getBoundingClientRect().bottom > top)) {
+            found.unshift(e);
+            if (e.getBoundingClientRect().top >= top) break;
+        }
+        return found;
     }
 
     flush() {
@@ -1082,6 +1329,13 @@ export class AgentView {
             return;
         }
         const units = this.main.units;
+        // More than one go draws: those out of sight would be drawn and measured only to be taken away.
+        if (this.stick && units.length - this.b > VIEW.more) {
+            const had = this.unitsEl.contains(document.activeElement);
+            this.openAt(units.length);
+            if (had && document.hasFocus()) this.scroller.focus({ preventScroll: true });
+            return;
+        }
         const draw = () => {
             const later = [];
             for (const u of this.dirty) {
@@ -1174,7 +1428,7 @@ export class AgentView {
             const end = this.scroller.getBoundingClientRect().bottom;
             while (this.seen < this.b && (this.seen < this.a || units[this.seen].el.getBoundingClientRect().top < end - 8)) this.seen++;
         }
-        const fresh = units.slice(this.seen).filter((u) => !this.empty(u)).length;
+        const fresh = units.slice(this.seen).filter((u) => u.kind !== 'end' && !this.empty(u)).length;
         // Nothing new, and the end all but in sight: no button over the words.
         const below = this.unitsEl.getBoundingClientRect().bottom - this.scroller.getBoundingClientRect().bottom;
         this.down.hidden = this.stick || (fresh === 0 && this.b === units.length && below < this.scroller.clientHeight / 2);
@@ -1206,11 +1460,20 @@ export class AgentView {
         return unit.el;
     }
 
-    // Nothing said, as yet or at all: an agent thinks without saying what.
+    // Nothing said, as yet or at all: an agent thinks without saying what, and what it does now is
+    // told at the foot.
     empty(unit) {
-        if (unit.kind !== 'thinking' && unit.kind !== 'message') return false;
+        if (unit.kind === 'run') return this.tells(unit).length === 0;
+        if (unit.kind !== 'message') return false;
         const item = this.model.items.get(unit.ids[0]);
         return item.role !== 'user' && item.text.trim() === '';
+    }
+
+    // What a run tells of. A subagent's steps have no line at the foot.
+    tells(unit) {
+        const { running, writing } = this.model;
+        const now = (i) => unit.lane === this.main && (running.has(i.id) || writing.has(i.id));
+        return this.items(unit).filter((i) => !now(i) && (i.kind === 'tool' || i.text.trim() !== ''));
     }
 
     items(unit) { return unit.ids.map((id) => this.model.items.get(id)); }
@@ -1230,6 +1493,8 @@ export class AgentView {
         const item = items[0];
         if (unit.kind === 'message') this.message(unit, item);
         else if (unit.kind === 'question' || unit.kind === 'approval') this.card(unit, item);
+        else if (unit.kind === 'run') this.run(unit);
+        else if (unit.kind === 'end') this.end(unit);
         else this.fold(unit, items);
     }
 
@@ -1302,66 +1567,140 @@ export class AgentView {
         unit.el.append(make('div', 'lem-agent-cut', CUT));
     }
 
-    // A line that opens. What is in it is made when it is opened, and again when it changes.
+    // A line that opens, and what it opens.
+    opener(press) {
+        const line = button('lem-agent-line', undefined, () => this.keep(line, press));
+        const label = make('span', 'lem-agent-label');
+        const meta = make('span', 'lem-agent-meta');
+        line.append(label, meta);
+        return { line, label, meta, body: make('div', 'lem-agent-body') };
+    }
+
+    // The calls between two of the agent's messages: in one line what worked, each of them in it
+    // for a press, and under it what did not, each on a line of its own.
+    run(unit) {
+        const had = unit.el.contains(document.activeElement);
+        unit.form ??= { head: null, rows: new Map() };
+        unit.open ??= new Set();
+        const items = this.tells(unit);
+        const good = (i) => i.kind !== 'tool' || i.state === 'done';
+        const worked = items.filter(good);
+        const row = (i) => this.row(unit, i);
+        const shown = [];
+        if (worked.length > 1) {
+            unit.opened ??= unit.open.has(worked[0].id);
+            const f = unit.form.head ??= this.opener(() => {
+                unit.opened = !unit.opened;
+                this.run(unit);
+            });
+            const calls = worked.filter((i) => i.kind === 'tool');
+            f.label.textContent = calls.length === 0 ? 'Thinking' : runLabel(calls, this.model.session?.cwd ?? '');
+            f.line.setAttribute('aria-expanded', String(unit.opened));
+            f.body.hidden = !unit.opened;
+            arrange(f.body, unit.opened ? worked.map(row) : []);
+            shown.push(f.line, f.body);
+        } else shown.push(...worked.map(row));
+        arrange(unit.el, [...shown, ...items.filter((i) => !good(i)).map(row)]);
+        unit.el.classList.toggle('lem-agent-empty', items.length === 0);
+        if (had && !unit.el.contains(document.activeElement) && document.hasFocus()) this.scroller.focus({ preventScroll: true });
+    }
+
+    // One call of a run, or one thought: its line, and what it was given and gave for a press.
+    row(unit, item) {
+        let row = unit.form.rows.get(item.id);
+        if (row === undefined) {
+            const el = make('div', 'lem-agent-step');
+            const form = this.opener(() => {
+                if (!unit.open.delete(item.id)) unit.open.add(item.id);
+                this.rowBody(row, this.model.items.get(item.id), unit.open.has(item.id));
+            });
+            el.append(form.line);
+            row = { el, form, said: '' };
+            unit.form.rows.set(item.id, row);
+        }
+        // Without a result, and nothing says that it still runs.
+        const lost = item.kind === 'tool' && !VERDICTS.has(item.state) && !this.model.running.has(item.id);
+        const said = JSON.stringify([item.state, lost, item.text.length, item.patch?.length, item.input === null]);
+        if (row.said === said && row.item === item) return row.el;
+        row.said = said;
+        row.item = item;
+        const { label, meta } = row.form;
+        meta.replaceChildren();
+        if (item.kind === 'tool') {
+            const d = deed(item, this.model.session?.cwd ?? '');
+            deedInto(label, lost ? d.tried : verbOf(d, item.state), d);
+            row.el.dataset.state = lost ? 'stopped' : item.state;
+            const word = lost ? 'No result' : STATE_WORDS[item.state];
+            if (word !== '') meta.append(word);
+            else if (CHANGES.has(item.name)) countsInto(meta, changeCounts(item));
+        } else label.textContent = 'Thinking';
+        this.rowBody(row, item, unit.open.has(item.id));
+        return row.el;
+    }
+
+    rowBody(row, item, opened) {
+        const f = row.form;
+        f.line.setAttribute('aria-expanded', String(opened));
+        if (!opened) {
+            // Not hidden: in Firefox each row that has a hidden one goes in slower the more there are.
+            f.body.remove();
+            return;
+        }
+        if (f.body.parentNode === null) f.line.after(f.body);
+        if (item.kind === 'tool') this.callInto(f, f.body, item);
+        else this.grow(row, f.body, item.text, () => this.newWords());
+    }
+
+    // How much a turn changed. What commands changed is not known.
+    end(unit) {
+        const edits = [...unit.turn.edits.values()].filter((e) => e !== null);
+        unit.el.classList.toggle('lem-agent-empty', edits.length === 0);
+        const sum = (k) => edits.reduce((n, e) => n + e[k], 0);
+        const least = unit.turn.cut || edits.some((e) => e.cut) ? 'At least ' : '';
+        unit.el.replaceChildren(make('span', '', `${least}${fileCount(new Set(edits.map((e) => e.path)))} changed`));
+        countsInto(unit.el, { added: sum('added'), removed: sum('removed') });
+    }
+
+    // A subagent's line, with its steps under it, or that of a summary. What is in it is made when
+    // it is opened, and again when it changes.
     fold(unit, items) {
         if (unit.form === null) {
-            const line = button('lem-agent-line', undefined, () => {
+            unit.form = this.opener(() => {
                 unit.opened = !unit.opened;
-                this.keep(line, () => this.foldBody(unit));
+                this.foldBody(unit);
             });
-            const label = make('span', 'lem-agent-label');
-            const meta = make('span', 'lem-agent-meta');
-            line.append(label, meta);
-            const body = make('div', 'lem-agent-body');
-            unit.el.append(line, body);
-            unit.form = { line, label, meta, body, said: null };
+            unit.el.append(unit.form.line, unit.form.body);
         }
         const f = unit.form;
         const item = items[0];
-        const cwd = this.model.session?.cwd ?? '';
-        const change = unit.kind === 'tool' && CHANGES.has(item.name);
-        // A change is open until the user closes it.
-        unit.opened ??= change;
-        const lane = unit.kind === 'loose' ? this.lanes.get(unit.of) : unit.kind === 'tool' ? this.lanes.get(item.id) : undefined;
-        const steps = lane?.steps ?? 0;
-        f.label.textContent = unit.kind === 'loose' ? 'Subagent' : unit.kind === 'thinking' ? 'Thinking' : unit.kind === 'summary' ? 'Conversation compacted'
-            : unit.kind === 'quiet' ? quietLabel(items, cwd) : toolLabel(item, cwd);
+        unit.opened ??= false;
+        const steps = this.stepsOf(unit)?.steps ?? 0;
+        f.label.textContent = unit.kind === 'loose' ? 'Subagent' : unit.kind === 'summary' ? 'Conversation compacted'
+            : toolLabel(item, this.model.session?.cwd ?? '');
         f.meta.replaceChildren();
-        const say = (cls, text) => f.meta.append(make('span', cls, text));
-        if (steps > 0) say('', `${steps} ${steps === 1 ? 'step' : 'steps'}`);
-        if (change) {
-            const { added, removed } = diffCounts(diffRows(item));
-            if (added > 0) say('lem-agent-added', `+${added}`);
-            if (removed > 0) say('lem-agent-removed', `−${removed}`);
+        if (steps > 0) f.meta.append(make('span', '', `${steps} ${steps === 1 ? 'step' : 'steps'}`));
+        if (unit.kind === 'tool') {
+            unit.el.dataset.state = item.state;
+            if (STATE_WORDS[item.state] !== '') f.meta.append(make('span', '', STATE_WORDS[item.state]));
         }
-        if (unit.kind === 'tool' || unit.kind === 'quiet') {
-            for (const state of ['writing', 'running', 'failed', 'refused', 'stopped']) {
-                const n = items.filter((i) => i.state === state).length;
-                if (n > 0) say(`lem-agent-state-${state}`, items.length > 1 ? `${n} ${STATE_WORDS[state]}` : STATE_WORDS[state]);
-            }
-        }
-        unit.el.classList.toggle('lem-agent-empty', this.empty(unit));
         this.foldBody(unit);
     }
+
+    stepsOf(unit) { return unit.kind === 'loose' ? this.lanes.get(unit.of) : unit.kind === 'tool' ? this.lanes.get(unit.ids[0]) : undefined; }
 
     foldBody(unit) {
         const f = unit.form;
         f.line.setAttribute('aria-expanded', String(unit.opened));
         f.body.hidden = !unit.opened;
         if (!unit.opened) return;
-        const items = this.items(unit);
-        if (unit.kind === 'thinking' || unit.kind === 'summary') {
-            this.grow(unit, f.body, items[0].text, () => this.newWords());
+        const item = this.items(unit)[0];
+        if (unit.kind === 'summary') {
+            this.grow(unit, f.body, item.text, () => this.newWords());
             return;
         }
-        const lane = unit.kind === 'loose' ? this.lanes.get(unit.of) : unit.kind === 'tool' ? this.lanes.get(items[0].id) : undefined;
+        const lane = this.stepsOf(unit);
         // Its own steps are drawn once and added to; the call above them only when it changed.
-        const said = JSON.stringify(items.map((i) => [i.state, i.text.length, i.patch?.length, i.input === null]));
-        if (f.said !== said) {
-            f.said = said;
-            f.calls ??= f.body.appendChild(make('div'));
-            f.calls.replaceChildren(...items.map((i) => this.call(i, items.length > 1)));
-        }
+        if (unit.kind === 'tool') this.callInto(f, f.calls ??= f.body.appendChild(make('div')), item);
         if (lane !== undefined && (unit.kind === 'loose' || !lane.loose)) {
             lane.el ??= make('div', 'lem-agent-units');
             if (lane.el.parentNode !== f.body) {
@@ -1374,19 +1713,23 @@ export class AgentView {
         }
     }
 
-    // One call: what it was given and what came of it.
-    call(item, many) {
+    // One call: what it was given and what came of it. Made again only when it changed.
+    callInto(form, el, item) {
+        const said = JSON.stringify([item.state, item.text.length, item.patch?.length, item.input === null]);
+        if (form.said === said) return;
+        form.said = said;
+        el.replaceChildren(this.call(item));
+    }
+
+    call(item) {
         const box = make('div', 'lem-agent-call');
-        const cwd = this.model.session?.cwd ?? '';
-        if (many) box.append(make('div', 'lem-agent-what', `${toolLabel(item, cwd)}${STATE_WORDS[item.state] === '' ? '' : `, ${STATE_WORDS[item.state]}`}`));
         if (CHANGES.has(item.name)) diffInto(box, diffRows(item), this.keep);
         else if (item.name === 'Bash') {
             // The agent's own words for it, beside the command and never in its place.
             const about = member(item.input, 'description');
             if (about !== '') box.append(make('div', 'lem-agent-cut', shownText(about)));
             textInto(box, member(item.input, 'command'), this.keep);
-        }
-        else if (!quiet(item.name)) {
+        } else if (!READS.has(item.name) && !SEARCHES.has(item.name) && item.name !== 'WebFetch') {
             const given = inputText(item.input);
             if (given !== '') textInto(box, given, this.keep);
         }

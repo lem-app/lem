@@ -9,7 +9,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, paneItem } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { SESSION, STORY, agent, agentBar, delta, layoutButton, result, says, state, terminal, tool, units, user, view, type Event, showBoth } from '../lib/agent.ts';
+import { SESSION, STORY, agent, agentBar, delta, layoutButton, live, result, says, state, terminal, tool, units, user, view, type Event, showBoth } from '../lib/agent.ts';
 
 test.beforeEach(() => agent.on());
 test.afterEach(() => agent.off());
@@ -86,35 +86,30 @@ test('the switch is there with a session only, one press each way, and the termi
   await expect.poll(async () => layout(page.frames().find((x) => x.url().endsWith('/__bb/term')) as Frame)).toBe('both');
 });
 
-test('reads fold together, a change is open with its counts, a subagent is under its tool', async ({ page }) => {
+test('a subagent is a line of its own, with its steps under it', async ({ page }) => {
   await agent.session();
   await agent.say(...STORY);
   const f = await opened(page);
-  const labels = () => units(f).locator('> .lem-agent-line .lem-agent-label').allTextContents();
-  expect(await labels()).toEqual(['Read 2 files, searched once', 'Edited auth/session.ts', 'Ran npm test -- login', 'Subagent: look for other races']);
-  const edit = units(f).filter({ hasText: 'Edited auth/session.ts' });
-  await expect(edit.locator('.lem-agent-meta')).toHaveText('+2−1');
-  await expect(edit.locator('.lem-agent-add').first()).toHaveText('+await writeSession(s);');
-  const sub = units(f).filter({ hasText: 'Subagent' });
+  const sub = units(f).filter({ hasText: 'Subagent: look for other races' });
   await expect(sub.locator('.lem-agent-meta')).toHaveText('2 steps');
   await sub.locator('.lem-agent-line').first().click();
   await expect(sub).toContainText('Nothing else writes it.');
-  await units(f).filter({ hasText: 'Read 2 files' }).locator('.lem-agent-line').click();
-  await expect(units(f).filter({ hasText: 'Read 2 files' })).toContainText('auth/login.test.ts');
+  await expect(sub).toContainText('Searched for writeSession');
 });
 
 test('words are drawn as they come, cut inside a character, and a tool as it changes', async ({ page }) => {
   await agent.chunk(1);
   await agent.session();
-  await agent.say(says('a', '', false));
+  await agent.say(says('a', '', false), state('busy'));
   const f = await opened(page);
   await agent.say(delta('a', 'né 日'));
   await expect(units(f).last()).toHaveText('né 日');
-  await agent.say(delta('a', '本 🙂'), tool('t', 'Bash', null, { state: 'writing' }));
+  await agent.say(delta('a', '本 🙂'));
   await expect(units(f).first()).toHaveText('né 日本 🙂');
-  await expect(units(f).last()).toContainText('writing');
+  await agent.say(says('a', 'né 日本 🙂'), tool('t', 'Bash', null, { state: 'writing' }));
+  await expect(live(f)).toHaveText('Running a command');
   await agent.say(tool('t', 'Bash', { command: 'false' }), result('t', 'no', { state: 'failed' }));
-  await expect(units(f).last()).toContainText('failed');
+  await expect(units(f).last()).toHaveText('falseFailed');
   await agent.say({ ...says('c', 'long'), cut: true });
   await expect(units(f).last()).toContainText('Shortened here. The terminal has all of it.');
   // From an engine of another version.
@@ -138,13 +133,13 @@ test('planted HTML, links and hidden characters are text, and nothing of it leav
     user('u', bad), says('a', bad), { ...says('th', bad), role: 'thinking' },
     tool('t1', bad, { [bad]: bad }), result('t1', bad),
     tool('t2', 'Edit', { file_path: bad, old_string: bad, new_string: 'x' }), result('t2', bad, { patch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [`+${bad}`] }] }),
-    tool('t3', 'Read', { file_path: bad }),
+    tool('t3', 'Read', { file_path: bad }), result('t3'),
     { kind: 'question', id: 'q', at: 1, tool: 'x', state: 'open', questions: [{ question: bad, header: bad, multi: false, options: [{ label: bad, description: bad }] }] },
     { kind: 'approval', id: 'p', at: 1, tool: 'x', name: 'Bash', input: { command: bad, dangerouslyDisableSandbox: true }, reason: bad, state: 'open', choices: ['allow', 'deny'] },
     state('waiting', { model: bad, mode: bad, waiting_for: bad }),
   );
   const f = await opened(page);
-  await expect(units(f)).toHaveCount(8);
+  await expect(units(f)).toHaveCount(5);
   const shut = f.locator('.lem-agent-line[aria-expanded="false"]');
   while ((await shut.count()) > 0) await shut.first().click();
   // The message box draws its own icons and ids; nothing that loads or leads anywhere is in it either.
@@ -751,6 +746,23 @@ test('thinking with nothing said takes no place and is not counted', async ({ pa
   const first = units(f).filter({ hasText: 'new 0' });
   await expect.poll(() => first.evaluate((u) => Math.abs(u.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top - 12))).toBeLessThan(5);
   await expect(f.locator('.lem-agent-down')).toHaveText('1 new');
+});
+
+test('6,000 messages at once are taken without the page standing still, and only the last are drawn', async ({ page }) => {
+  await agent.session();
+  await agent.say(user('u', 'Count'));
+  const f = await opened(page);
+  await expect(units(f)).toHaveText(['Count']);
+  await f.evaluate(() => {
+    const w = window as Window & { rtDrawn?: number };
+    w.rtDrawn = 0;
+    new MutationObserver((all) => { for (const m of all) w.rtDrawn! += m.addedNodes.length; }).observe(document.querySelector('.lem-agent-units')!, { childList: true });
+  });
+  await agent.say(...Array.from({ length: 6000 }, (_, i) => says(`m${i}`, `m ${i}`)));
+  await expect(units(f).last()).toHaveText('m 5999');
+  await expect(units(f).last()).toBeInViewport();
+  // One go at a time, however the burst was cut on its way: never the most of it.
+  expect(await f.evaluate(() => (window as Window & { rtDrawn?: number }).rtDrawn)).toBeLessThan(3000);
 });
 
 test('a subagent goes on past the call that started it, dropped as too old', async ({ page }) => {
