@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The mark at the foot of the Agent view while the agent works and nothing is being written: from
+// The mark at the foot of the Agent view while the agent works, writes no words and does nothing
+// that has a name, which is told there instead (agent-quiet.spec.ts): from
 // the message taken to the first words, again in a pause of the same turn, never while it asks
 // the person something, and gone with the turn, the session or the stream. Driven by the
 // session's own state, never by a timer. A guest who sees the view sees it too.
@@ -10,7 +11,7 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, resourceFrame } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { agent, delta, layoutButton, result, says, sent, state, terminal, tool, units, user, type Event } from '../lib/agent.ts';
+import { agent, delta, layoutButton, live, result, says, sent, state, terminal, tool, units, user, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -66,12 +67,18 @@ test('the owner: shown from the message taken to the first words and in each pau
   await expect(mark(f)).toBeHidden();
   await agent.say(says('a1', 'Running them now.'));
   await expect(mark(f)).toBeVisible();
-  // A call whose input is still written; then it runs, with nothing written.
+  // A call whose input is still written, then runs: the step itself is told, in the same place.
   await agent.say(tool('t1', 'Bash', undefined, { state: 'writing' }));
+  await expect(live(f)).toHaveText('Running a command');
   await expect(mark(f)).toBeHidden();
+  const y = (await units(f).filter({ hasText: 'Running them now.' }).boundingBox())!.y;
   await agent.say(tool('t1', 'Bash', { command: 'npm test' }));
-  await expect(mark(f)).toBeVisible();
+  await expect(live(f)).toContainText('Running npm test');
+  await expect(mark(f)).toBeHidden();
+  await expect(said(f)).toHaveText('Working');
+  expect((await units(f).filter({ hasText: 'Running them now.' }).boundingBox())!.y).toBe(y);
   await agent.say(result('t1', '12 passed'));
+  await expect(live(f)).toBeHidden();
   await expect(mark(f)).toBeVisible();
   // Said once a turn, not at each pause.
   await expect(said(f)).toHaveText('Working');

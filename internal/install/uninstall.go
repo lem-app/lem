@@ -165,6 +165,9 @@ func (s *session) removeAll() (kept int, err error) {
 			return kept, err
 		}
 	}
+	if err := l.removeOpener(s.lib); err != nil {
+		return kept, err
+	}
 	for _, f := range []struct{ dir, name string }{
 		{l.UnitDir(), l.engineUnit()}, {l.UnitDir(), l.tmuxUnit()}, {l.ConfDir(), tmuxConf}, {l.ConfDir(), caFile},
 	} {
@@ -232,8 +235,10 @@ func (s *session) removeAll() (kept int, err error) {
 	// What an engine that was killed left in its own directory, which then would not go.
 	if l.darwin() {
 		if d, err := s.lib.sub(runDir); err == nil {
-			if st, ok, _ := d.lstat(agentSock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
-				_ = d.unlink(agentSock)
+			for _, sock := range []string{agentSock, openSock} {
+				if st, ok, _ := d.lstat(sock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
+					_ = d.unlink(sock)
+				}
 			}
 			d.close()
 		}

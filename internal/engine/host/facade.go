@@ -54,6 +54,11 @@ type Resources interface {
 	// The list of the machine's live agent sessions, for the owner's page (resources.OpenSessions).
 	OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (SessionsRead, error)
 
+	// Whether the owner's pages may take what programs in a terminal want opened, and such a page's
+	// reading of it (resources.OpenOpens).
+	HasOpens() bool
+	OpenOpens(l *protocol.ConnectionLease, ref protocol.Ref) (OpensRead, error)
+
 	// Whether the owner's pages may ask about the agent view's plugin, and one such ask
 	// (resources.AgentSetup): the answer's JSON document.
 	HasAgentSetup() bool
@@ -106,6 +111,13 @@ type SessionsRead interface {
 	Close()
 }
 
+// OpensRead is a page's reading of what the programs in a terminal want opened: a whole line of JSON
+// at a time, until an error. Answer takes one line of the page's.
+type OpensRead interface {
+	SessionsRead
+	Answer(line []byte) error
+}
+
 type AppUpstream interface {
 	RoundTrip(req *http.Request) (*http.Response, error)
 	DialWebSocket(ctx context.Context, path, rawQuery string, h http.Header) (*websocket.Conn, *http.Response, error)
@@ -154,6 +166,7 @@ const (
 
 	StreamAgentSetup StreamType = "agent-setup"
 	StreamSessions   StreamType = "sessions"
+	StreamOpen       StreamType = "open"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
@@ -249,6 +262,16 @@ func (r managerResources) OpenSessions(l *protocol.ConnectionLease, ref protocol
 		return nil, err
 	}
 	return s, nil
+}
+
+func (r managerResources) HasOpens() bool { return r.m.HasOpens() }
+
+func (r managerResources) OpenOpens(l *protocol.ConnectionLease, ref protocol.Ref) (OpensRead, error) {
+	p, err := r.m.OpenOpens(l, ref)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func (r managerResources) OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string, whole bool) (FileRead, error) {

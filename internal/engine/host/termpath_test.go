@@ -33,7 +33,7 @@ type realTerminals struct {
 	m    *resources.Manager
 	hold *holdertest.Holder
 
-	agentSock string
+	agentSock, openSock string
 }
 
 func (h *harness) realResources(store *state.Store, opened state.Opened) Resources {
@@ -54,6 +54,9 @@ func (h *harness) realResources(store *state.Store, opened state.Opened) Resourc
 			cfg.AgentSetup = agentsetup.Of(filepath.Join(h.o.claude, "lem"), h.o.claude, map[string]string{"CLAUDE_CONFIG_DIR": h.o.claude})
 		}
 	}
+	if h.o.opens {
+		cfg.OpenSocket = filepath.Join(filepath.Dir(hold.Client.Socket), "opens", "open.sock")
+	}
 	m, err := resources.New(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -62,8 +65,8 @@ func (h *harness) realResources(store *state.Store, opened state.Opened) Resourc
 	for _, f := range h.o.faults {
 		m.PlantFault(f)
 	}
-	h.real = &realTerminals{m: m, hold: hold, agentSock: cfg.AgentSocket}
-	if h.o.agents {
+	h.real = &realTerminals{m: m, hold: hold, agentSock: cfg.AgentSocket, openSock: cfg.OpenSocket}
+	if h.o.agents || h.o.opens {
 		ctx, cancel := context.WithCancel(context.Background())
 		ran := make(chan struct{})
 		go func() { defer close(ran); m.Run(ctx) }()

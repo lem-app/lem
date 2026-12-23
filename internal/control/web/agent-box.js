@@ -558,11 +558,13 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, files: up
 
     // What is written leaves the field at once, so the next message can be started, and is held in
     // the outbox until the session has it.
+    const empty = () => asTaken(field.value) === '' && attached.length === 0;
+
     function submit() {
         if (asked) return;
         const raw = field.value;
         const text = messageText(raw);
-        if (text === '' && attached.length === 0) return;
+        if (empty()) return;
         if (attached.some((a) => a.state === 'sending')) {
             tell('Sending the files first');
             return;
@@ -956,7 +958,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, files: up
         send.hidden = asked;
         send.style.visibility = writable() ? '' : 'hidden';
         // aria-disabled, not disabled: a disabled button drops the keys it has to the page.
-        send.setAttribute('aria-disabled', String(field.value.trim() === '' && attached.length === 0));
+        send.setAttribute('aria-disabled', String(empty()));
         add.hidden = !attachable() || asked;
         shelf.hidden = attached.length === 0;
         send.setAttribute('aria-label', busy() && can.has('queue') ? 'Queue' : 'Send');
@@ -1101,7 +1103,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, files: up
         },
         // Its words as they would go with an answer, '' for none.
         get words() { return asTaken(field.value); },
-        get empty() { return field.value.trim() === '' && attached.length === 0; },
+        get empty() { return empty(); },
         // Empties the field; put() takes back what this gives.
         take() {
             const raw = field.value;
