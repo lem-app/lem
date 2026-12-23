@@ -110,6 +110,7 @@ describe('ResourceConnection: signaling lost', () => {
     s.signalingOpened();
     await vi.advanceTimersByTimeAsync(OPEN_JITTER_MS);
     expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'revoked' }]);
+    expect(s.conn.snapshot).toMatchObject({ status: 'closed', revoked: true });
     await vi.advanceTimersByTimeAsync(LOST_MAX_MS);
     expect(s.creates.length).toBe(1);
   });

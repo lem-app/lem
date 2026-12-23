@@ -35,10 +35,15 @@ export interface AgentSession {
 }
 
 export type MachineSessions =
-  // What it has now. An empty list is the only thing that says it has none.
-  | { readonly state: 'listed'; readonly sessions: readonly AgentSession[]; readonly more: boolean }
-  // On its way, or being asked again after a lost connection. One that could not be reached keeps
-  // saying so while it is tried again.
+  // What it has, or while it is asked again what it last said. An empty list is the only thing that
+  // says it has none. why: it is not being asked now, as under unavailable.
+  | {
+      readonly state: 'listed';
+      readonly sessions: readonly AgentSession[];
+      readonly more: boolean;
+      readonly why?: 'failed' | 'limit';
+    }
+  // On its way. One that could not be reached keeps saying so while it is tried again.
   | { readonly state: 'asking' }
   | { readonly state: 'offline' }
   // Its engine is older than the list; needs is the first version with it.
@@ -165,6 +170,9 @@ interface Asked {
 
 const EMPTY = sessionsSnapshot([]);
 
+// It may not be the machine that said it, or this browser may not read it now.
+const FORGETS: ReadonlySet<ChannelState> = new Set<ChannelState>(['stopped', 'locked']);
+
 // Asks each machine for as long as the store is open, which is as long as the dashboard is: what
 // needs the user is worth knowing on every page of it.
 export class SessionsStore implements SessionsSource {
@@ -200,6 +208,11 @@ export class SessionsStore implements SessionsSource {
     for (const r of this.refused.values()) clearTimeout(r.timer);
     for (const id of [...this.asked.keys()]) this.drop(id);
     this.snap = EMPTY;
+    for (const fn of [...this.listeners]) fn();
+  }
+
+  private online(id: string): boolean {
+    return this.inventory.getSnapshot().active.some((m) => m.machine_id === id && m.online);
   }
 
   private drop(machineId: string): void {
@@ -226,7 +239,7 @@ export class SessionsStore implements SessionsSource {
     a.stop = this.channels.ask(id, 'sessions', {
       is: (state) => {
         a.channel = state;
-        if (state !== 'open') a.rows = null;
+        if (FORGETS.has(state) || (state !== 'open' && !this.online(id))) a.rows = null;
         if (mine()) this.publish();
       },
       said: (v) => {
@@ -279,16 +292,23 @@ export class SessionsStore implements SessionsSource {
 
   private stateOf(m: MachineSummary, inv: InventorySnapshot): MachineSessions {
     const a = this.asked.get(m.machine_id);
-    if (a !== undefined && a.channel === 'open' && a.rows !== null)
-      return { state: 'listed', sessions: rowsOf(m, a.rows, inv), more: a.more };
+    if (a !== undefined && a.rows !== null)
+      return {
+        state: 'listed',
+        sessions: rowsOf(m, a.rows, inv),
+        more: a.more,
+        ...(a.channel === 'failed' || a.channel === 'limit' ? { why: a.channel } : {}),
+      };
     if (!m.online) return { state: 'offline' };
     const needs = newerEngineNeeded('sessions', m.engine_version);
     if (needs !== null) return { state: 'old', needs };
     if (this.refused.has(m.machine_id)) return { state: 'unavailable', why: 'refused' };
-    if (a !== undefined)
+    if (a !== undefined) {
+      if (a.channel === 'stopped') return { state: 'unavailable', why: 'failed' };
       return a.channel === 'failed' || a.channel === 'locked' || a.channel === 'limit'
         ? { state: 'unavailable', why: a.channel }
         : { state: 'asking' };
+    }
     const read = inv.resources[m.machine_id];
     if (read === undefined || read.state === 'loading') return { state: 'asking' };
     if (read.state === 'error') return { state: 'unavailable', why: 'failed' };
