@@ -289,10 +289,10 @@ const NOT_MINE = 'Not sent from this page';
 // This page's sends still looked for: a few at most, the oldest let go first.
 const SENDING_MAX = 8;
 
-// The items in the order they are shown, some of them together: `units`, each one element on the
-// page. A lane is the conversation itself, or one subagent's part of it.
 const newTurn = () => ({ edits: new Map(), cut: false, end: null });
 
+// The items in the order they are shown, some of them together: `units`, each one element on the
+// page. A lane is the conversation itself, or one subagent's part of it.
 class Lane {
     constructor() {
         this.units = [];
@@ -325,6 +325,7 @@ export class AgentView {
         this.at = new Map();       // an item's id to its unit
         this.dirty = new Set();
         this.frame = 0;
+        this.footFrame = 0;
         // The units on the page: [a, b) of main.units.
         this.a = 0;
         this.b = 0;
@@ -523,7 +524,7 @@ export class AgentView {
                         // Taken by an idle session that has said nothing since: its turn begins.
                         if (this.turns === turns && this.model.state?.status === 'idle' && !this.ended) {
                             this.expecting = true;
-                            this.shows();
+                            this.showsSoon();
                         }
                     }
                     else if (rec !== null && o.code !== 'unknown') this.forgetSent(rec);
@@ -830,11 +831,20 @@ export class AgentView {
 
     // The state alone, for the mark on the terminal's tab: nothing the session said goes with it.
     mark() {
-        this.shows();
+        this.showsSoon();
         const said = this.turnMark.next({ model: this.model, whole: this.stream.live, ended: this.ended });
         if (said === this.marked) return;
         this.marked = said;
         this.host.mark?.(said);
+    }
+
+    // Once a frame, however many calls begin and end in it: each writing of the foot is a layout.
+    showsSoon() {
+        if (this.footFrame !== 0) return;
+        this.footFrame = requestAnimationFrame(() => {
+            this.footFrame = 0;
+            this.shows();
+        });
     }
 
     // At the foot of the conversation while the agent works and writes no words: its step, or a mark
@@ -1141,7 +1151,8 @@ export class AgentView {
             this.a = Math.min(this.a, this.b);
             this.seen = Math.min(this.seen, units.length);
         };
-        if (last.el === null || this.stick || !this.visible) take();
+        // Not by stick: of a scroll the page is told a frame later, and this comes in between.
+        if (last.el === null || !this.visible || this.atEnd()) take();
         else this.hold(this.firstInSight(), take);
     }
 
@@ -1620,7 +1631,7 @@ export class AgentView {
                 if (!unit.open.delete(item.id)) unit.open.add(item.id);
                 this.rowBody(row, this.model.items.get(item.id), unit.open.has(item.id));
             });
-            el.append(form.line, form.body);
+            el.append(form.line);
             row = { el, form, said: '' };
             unit.form.rows.set(item.id, row);
         }
@@ -1647,8 +1658,12 @@ export class AgentView {
     rowBody(row, item, opened) {
         const f = row.form;
         f.line.setAttribute('aria-expanded', String(opened));
-        f.body.hidden = !opened;
-        if (!opened) return;
+        if (!opened) {
+            // Not hidden: in Firefox each row that has a hidden one goes in slower the more there are.
+            f.body.remove();
+            return;
+        }
+        if (f.body.parentNode === null) f.line.after(f.body);
         if (item.kind === 'tool') this.callInto(f, f.body, item);
         else this.grow(row, f.body, item.text, () => this.newWords());
     }

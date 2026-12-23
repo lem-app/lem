@@ -132,10 +132,8 @@ export class AgentModel {
                 queue: objects(e.queue).map((q) => ({ id: str(q.id), text: str(q.text) })),
             };
             // An idle session writes and runs nothing: what a stopped turn left open goes on no more.
-            if (e.status === 'idle') {
-                this.writing.clear();
-                this.running.clear();
-            }
+            // A subagent whose own call is done was started in the background, and works on.
+            if (e.status === 'idle') this.over((i) => i.agent === null || this.items.get(i.agent)?.state !== 'done');
             return 'state';
         case 'commands':
             this.commands = objects(e.commands).filter((c) => str(c.name) !== '')
@@ -176,10 +174,7 @@ export class AgentModel {
             }
             this.items.set(it.id, it);
             // Nothing that is held says whether what the turn before left open still goes on.
-            if (had === undefined && it.kind === 'message' && it.role === 'user' && it.agent === null) {
-                this.writing.clear();
-                this.running.clear();
-            }
+            if (had === undefined && it.kind === 'message' && it.role === 'user' && it.agent === null) this.over((i) => i.agent === null);
             if ((it.kind === 'message' && !it.done) || (it.kind === 'tool' && it.state === 'writing')) this.writing.add(it.id);
             else this.writing.delete(it.id);
             if (it.kind === 'tool' && (it.state === 'writing' || it.state === 'running')) this.running.add(it.id);
@@ -191,6 +186,11 @@ export class AgentModel {
             return { item: it, fresh: had === undefined };
         }
         }
+    }
+
+    // What is written or run goes on no more, of the items that `of` picks.
+    over(of) {
+        for (const ids of [this.writing, this.running]) for (const id of ids) if (of(this.items.get(id))) ids.delete(id);
     }
 
     // Drops the oldest items once there are too many; the ids dropped, or null.

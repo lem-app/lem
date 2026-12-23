@@ -39,7 +39,8 @@ async function reloaded(page: Page, last: string): Promise<Frame> {
   await expect(f.locator('.lem-agent-units').first()).toContainText(last);
   return f;
 }
-/** What is in sight of the conversation, a unit each, and what stands at its foot. */
+/** What is in sight of the conversation, a unit each, and what stands at its foot. To be polled: a
+ *  unit just drawn rests before it is drawn again. */
 const drawn = (f: Frame) => f.evaluate(() => {
   const seen = (e: Element) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').replace(/ \d+:\d\d$/, '');
   return [...document.querySelectorAll('.lem-agent-list > .lem-agent-units > .lem-agent-unit:not(.lem-agent-empty)')].map(seen)
@@ -157,14 +158,34 @@ test('a turn that changed files ends with how much, once, after its last words',
 });
 
 test('scrolled up, a turn that ends and goes on moves nothing', async ({ page }) => {
+  // The next frame, which is when the page is told of a scroll and draws, comes when it is let.
+  await page.addInitScript(() => {
+    const w = window as Window & { rtFrame?: { hold(): void; let(): void } };
+    const frame = w.requestAnimationFrame.bind(w);
+    let held: FrameRequestCallback[] | null = null;
+    w.requestAnimationFrame = (fn) => (held === null ? frame(fn) : held.push(fn));
+    w.addEventListener('scroll', (e) => { if (held !== null) e.stopImmediatePropagation(); }, true);
+    w.rtFrame = {
+      hold: () => { held = []; },
+      let: () => {
+        const all = held ?? [];
+        held = null;
+        document.querySelector('.lem-agent-scroll')!.dispatchEvent(new Event('scroll'));
+        for (const fn of all) frame(fn);
+      },
+    };
+  });
   const f = await opened(page, user('u', 'Fix it'), ...edited('e', 'a.ts', ['+b']), ...Array.from({ length: 60 }, (_, i) => says(`m${i}`, `message ${i}`)), state('idle'));
   await expect(ends(f)).toBeVisible();
-  await f.locator('.lem-agent-scroll').evaluate((e) => { e.scrollTop = -300; });
-  await expect(f.locator('.lem-agent-down')).toHaveText('Latest');
   const top = () => units(f).filter({ hasText: 'message 40' }).evaluate((u) => u.getBoundingClientRect().top);
+  await f.evaluate(() => {
+    (window as Window & { rtFrame?: { hold(): void } }).rtFrame!.hold();
+    document.querySelector('.lem-agent-scroll')!.scrollTop = -300;
+  });
   const before = await top();
   await agent.say(state('busy'), says('n', 'more'));
   await expect(ends(f)).toHaveCount(0);
+  await f.evaluate(() => (window as Window & { rtFrame?: { let(): void } }).rtFrame!.let());
   await expect(f.locator('.lem-agent-down')).toHaveText('1 new');
   expect(Math.abs((await top()) - before), 'what was being read moved').toBeLessThanOrEqual(1);
   await agent.say(state('idle'));
@@ -227,8 +248,15 @@ test('a yes asked for in the terminal alone is no part of the time either', asyn
   await expect(live(f)).toBeHidden();
   await agent.say(state('busy'));
   await expect(live(f)).toHaveText(/^Running npm publish\s*0:0\d$/);
-  // Of two under way nothing says which was asked about.
+  // Of two under way nothing says which was asked about: neither has a clock, however long it goes on.
   await agent.say(tool('c', 'Bash', { command: 'sleep 9' }), state('waiting', { waiting_for: 'permission' }), state('busy'));
+  await expect(live(f)).toHaveText(/^Running sleep 9/);
+  await f.evaluate(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + 60_000;
+  });
+  await agent.say(says('a', 'So.'));
+  await expect(units(f).last()).toHaveText('So.');
   await expect(live(f)).toHaveText('Running sleep 9');
   await agent.say(result('c', ''));
   await expect(live(f)).toHaveText('Running npm publish');
@@ -273,11 +301,11 @@ test('a call left with no result is not said to run, live or loaded again', asyn
   await agent.say(user('u2', 'Next'), state('busy'), says('a', 'Well.'));
   await expect(units(f).last()).toHaveText('Well.');
   await expect(f.locator('.lem-agent-working')).toBeVisible();
-  const before = await drawn(f);
-  expect(before).toEqual(['Go on', expect.stringContaining('Subagent: look'), 'sleep 9 No result', 'Next', 'Well.', 'foot: ']);
+  const work = ['Go on', expect.stringContaining('Subagent: look'), 'sleep 9 No result', 'Next', 'Well.', 'foot: '];
+  await expect.poll(() => drawn(f)).toEqual(work);
   const g = await reloaded(page, 'Well.');
   await expect(g.locator('.lem-agent-working')).toBeVisible();
-  expect(await drawn(g)).toEqual(before);
+  await expect.poll(() => drawn(g)).toEqual(work);
 });
 
 test('a change is counted in the turn that made it, live or loaded again', async ({ page }) => {
@@ -289,9 +317,10 @@ test('a change is counted in the turn that made it, live or loaded again', async
   await expect(f.locator('.lem-agent-end:visible')).toHaveCount(0);
   await agent.say(done, says('a', 'Done.'), state('idle'));
   await expect(ends(f)).toHaveText(['1 file changed+2']);
-  const before = await drawn(f);
-  expect(before).toEqual(['First', 'Edited a.ts +2', '1 file changed +2', 'Second', 'Done.']);
-  expect(await drawn(await reloaded(page, 'Done.'))).toEqual(before);
+  const turns = ['First', 'Edited a.ts +2', '1 file changed +2', 'Second', 'Done.'];
+  await expect.poll(() => drawn(f)).toEqual(turns);
+  const g = await reloaded(page, 'Done.');
+  await expect.poll(() => drawn(g)).toEqual(turns);
 });
 
 test('a message being written parts two calls before it has a word', async ({ page }) => {
@@ -321,6 +350,7 @@ test('a path is told from the words around it', async ({ page }) => {
 test('of a turn too long to hold, no more is counted than is held, and its end says so', async ({ page }) => {
   test.setTimeout(120_000);
   const f = await opened(page, user('u', 'Go on'), ...edited('e', 'first.ts', ['+a']), ...ran('b', 'ls'), state('busy'));
+  await lines(f).first().click();
   for (let n = 0; n < 4600; n += 460) {
     await agent.say(...Array.from({ length: 460 }, (_, i) => edited(`e${n + i}`, `f${n + i}.ts`, ['+a'])).flat());
     await expect(f.locator('.lem-agent-run > .lem-agent-line')).toHaveText(new RegExp(`^Edited ${n < 4140 ? n + 461 : '\\d+'} files`), { timeout: 30_000 });
@@ -329,7 +359,42 @@ test('of a turn too long to hold, no more is counted than is held, and its end s
   await expect(ends(f)).toHaveText(/^At least 4\d\d\d files changed\+4\d\d\d$/);
   const said = Number(/(\d+) files/.exec((await ends(f).textContent())!)![1]);
   expect(said).toBeLessThanOrEqual(4500);
+  await lines(f).first().click();
   await expect(lines(f)).toHaveText([`Edited ${said} files`]);
+});
+
+test('calls that come at once write the foot once a frame', async ({ page }) => {
+  const f = await opened(page, user('u', 'Go on'), ...edited('e', 'a.ts', ['+a']), state('busy'), tool('b', 'Bash', { command: 'sleep 9' }));
+  await expect(live(f)).toHaveText(/^Running sleep 9/);
+  await f.evaluate(() => {
+    const w = window as Window & { rtFrames?: number; rtFoot?: number };
+    w.rtFrames = w.rtFoot = 0;
+    const count = () => { w.rtFrames!++; requestAnimationFrame(count); };
+    count();
+    new MutationObserver((all) => { w.rtFoot! += all.filter((m) => m.type === 'childList' && m.addedNodes.length === 2).length; })
+      .observe(document.querySelector('.lem-agent-live')!, { subtree: true, childList: true });
+  });
+  await agent.say(...Array.from({ length: 2000 }, (_, i) => ran(`x${i}`, `ls ${i}`)).flat(), tool('z', 'Bash', { command: 'sleep 8' }));
+  await expect(live(f)).toHaveText(/^Running sleep 8/);
+  const [foot, frames] = await f.evaluate(() => {
+    const w = window as Window & { rtFrames?: number; rtFoot?: number };
+    return [w.rtFoot!, w.rtFrames!];
+  });
+  expect(foot, 'the foot was written').toBeGreaterThan(0);
+  expect(foot, `${frames} frames`).toBeLessThanOrEqual(frames);
+  expect(foot, 'fewer than the calls').toBeLessThan(1000);
+});
+
+test('a subagent\'s call that runs is not said to be left with no result by the user\'s next message', async ({ page }) => {
+  const f = await opened(page, user('u', 'Go on'), tool('s', 'Agent', { description: 'look' }), { ...tool('s1', 'Bash', { command: 'ls' }), agent: 's' }, result('s', 'Started.'), tool('b', 'Bash', { command: 'sleep 9' }), state('busy'));
+  await units(f).filter({ hasText: 'Subagent' }).locator('.lem-agent-line').first().click();
+  await agent.say(user('u2', 'Next'));
+  await expect(lines(f)).toHaveText(['Subagent: look1 step', 'Running ls', 'sleep 9No result']);
+  await agent.say(state('idle'), says('a', 'Well.'));
+  await expect(units(f).last()).toHaveText('Well.');
+  await expect(lines(f)).toHaveText(['Subagent: look1 step', 'Running ls', 'sleep 9No result']);
+  await agent.say({ ...result('s1', 'one.txt'), agent: 's' });
+  await expect(lines(f)).toHaveText(['Subagent: look1 step', 'Ran ls', 'sleep 9No result']);
 });
 
 test('a long run that is open takes one more call without redrawing the others', async ({ page }) => {

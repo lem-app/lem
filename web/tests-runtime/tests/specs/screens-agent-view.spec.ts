@@ -123,48 +123,6 @@ for (const w of WIDTHS) {
   }
 }
 
-const TALK = [
-  user('u1', 'Why does the login test fail about one run in ten?'),
-  says('a1', "The test reads the page before the session cookie is written. Wait for the response instead:\n\n```ts\nconst signedIn = page.waitForResponse(LOGIN);\nawait page.getByRole('button', { name: 'Sign in' }).click();\nawait signedIn;\n```\n\nThe same wait belongs in `logout.spec.ts`."),
-  user('u2', 'Do that in both.'),
-  ...edited('e1', 'tests/login.spec.ts', ['-  await pause(200);', '+  await signedIn;']),
-  says('a2', 'Both tests wait for the response now, and all 48 pass.'),
-];
-
-for (const w of WIDTHS) {
-  const phone = w < 600;
-  // Dark is the terminal's look: the view has none of its own.
-  for (const [theme, look] of [['light', {}], ['dark', { theme: 'lem-dark', agent: { theme: 'terminal', size: 14, mono: false } }]] as const) {
-    test.describe(`copy, ${w} px, ${theme}`, () => {
-      test.use({ viewport: { width: w, height: phone ? 780 : 800 }, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone });
-      // A page each: after a screenshot Chromium may send the pointer's moves in a frame elsewhere.
-      for (const name of phone ? ['rest', 'pressed'] : ['rest', 'message', 'code', 'pressed', 'code-pressed']) {
-        test(`copy at ${w} px, ${theme}, ${name}`, async ({ page }) => {
-          await signIn(page);
-          await page.evaluate((kept) => localStorage.setItem('lem.terminal.look.v1', kept), JSON.stringify(look));
-          await agent.session();
-          await agent.say(...TALK, state('idle'));
-          const f = await terminal(page);
-          await activateFrame(page, f, { tap: phone });
-          if (!phone) await layoutButton(f, 'Agent').click();
-          await expect(units(f).last()).toContainText('all 48 pass');
-          const answer = units(f).nth(1);
-          const over = answer.locator(name.startsWith('code') ? '.lem-md-code' : ':scope');
-          const copy = over.locator('> .lem-agent-copy');
-          if (name === 'rest') await page.mouse.move(0, 0);
-          else if (!phone) await over.hover();
-          await drawn(page);
-          if (name.endsWith('pressed')) {
-            await (phone ? copy.tap() : copy.click());
-            await expect(copy).toHaveAccessibleName('Copied');
-          }
-          await page.screenshot({ path: `${OUT}/copy-${w}-${theme}-${name}.png` });
-        });
-      }
-    });
-  }
-}
-
 test.describe('the header row without an agent', () => {
   for (const w of WIDTHS) {
     test(`a terminal and an app at ${w} px, and the menu`, async ({ page }) => {
@@ -217,3 +175,45 @@ test.describe('the header row without an agent', () => {
     });
   }
 });
+
+const TALK = [
+  user('u1', 'Why does the login test fail about one run in ten?'),
+  says('a1', "The test reads the page before the session cookie is written. Wait for the response instead:\n\n```ts\nconst signedIn = page.waitForResponse(LOGIN);\nawait page.getByRole('button', { name: 'Sign in' }).click();\nawait signedIn;\n```\n\nThe same wait belongs in `logout.spec.ts`."),
+  user('u2', 'Do that in both.'),
+  ...edited('e1', 'tests/login.spec.ts', ['-  await pause(200);', '+  await signedIn;']),
+  says('a2', 'Both tests wait for the response now, and all 48 pass.'),
+];
+
+for (const w of WIDTHS) {
+  const phone = w < 600;
+  // Dark is the terminal's look: the view has none of its own.
+  for (const [theme, look] of [['light', {}], ['dark', { theme: 'lem-dark', agent: { theme: 'terminal', size: 14, mono: false } }]] as const) {
+    test.describe(`copy, ${w} px, ${theme}`, () => {
+      test.use({ viewport: { width: w, height: phone ? 780 : 800 }, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone });
+      // A page each: after a screenshot Chromium may send the pointer's moves in a frame elsewhere.
+      for (const name of phone ? ['rest', 'pressed'] : ['rest', 'message', 'code', 'pressed', 'code-pressed']) {
+        test(`copy at ${w} px, ${theme}, ${name}`, async ({ page }) => {
+          await signIn(page);
+          await page.evaluate((kept) => localStorage.setItem('lem.terminal.look.v1', kept), JSON.stringify(look));
+          await agent.session();
+          await agent.say(...TALK, state('idle'));
+          const f = await terminal(page);
+          await activateFrame(page, f, { tap: phone });
+          if (!phone) await layoutButton(f, 'Agent').click();
+          await expect(units(f).last()).toContainText('all 48 pass');
+          const answer = units(f).nth(1);
+          const over = answer.locator(name.startsWith('code') ? '.lem-md-code' : ':scope');
+          const copy = over.locator('> .lem-agent-copy');
+          if (name === 'rest') await page.mouse.move(0, 0);
+          else if (!phone) await over.hover();
+          await drawn(page);
+          if (name.endsWith('pressed')) {
+            await (phone ? copy.tap() : copy.click());
+            await expect(copy).toHaveAccessibleName('Copied');
+          }
+          await page.screenshot({ path: `${OUT}/copy-${w}-${theme}-${name}.png` });
+        });
+      }
+    });
+  }
+}

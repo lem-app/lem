@@ -124,6 +124,29 @@ test('only the messages have one, and only a press of the person copies', async 
   expect(await copies(f)).toEqual([['text/plain', 'Fix the flaky login test']]);
 });
 
+test('under a closed line there is none to reach; open, a subagent\'s answer and its code are copied, a thought\'s are not', async ({ page }) => {
+  await agent.session();
+  await agent.say(
+    { ...says('th', ANSWER), role: 'thinking' }, says('m', 'So.'),
+    tool('s', 'Agent', { description: 'look' }), { ...says('in', ANSWER), agent: 's' }, result('s', 'ok'), state('idle'),
+  );
+  const f = await opened(page);
+  const [thought, fold] = [units(f).nth(0), units(f).nth(2)];
+  await expect(buttons(f).filter({ visible: true })).toHaveCount(1);
+  await expect(thought.locator('.lem-agent-body')).toHaveCount(0);
+  await thought.locator('.lem-agent-line').click();
+  await expect(thought.locator('pre')).toContainText('await write()');
+  await expect(buttons(thought)).toHaveCount(0);
+  await fold.locator('> .lem-agent-line').click();
+  const answer = fold.locator('[data-role="assistant"]');
+  for (const [over, b, want] of [[answer, ofMessage(answer), ANSWER], [answer.locator('.lem-md-code'), ofCode(answer), CODE]] as const) {
+    await press(page, over, b);
+    expect(await copies(f)).toEqual([['text/plain', want]]);
+  }
+  await fold.locator('> .lem-agent-line').click();
+  await expect(buttons(f).filter({ visible: true })).toHaveCount(1);
+});
+
 test('a copy the browser refuses is not said to be one', async ({ page }) => {
   await agent.session();
   await agent.say(says('a', 'Words'));
