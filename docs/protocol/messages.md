@@ -926,15 +926,18 @@ If Claude Code was running during installation, exit it and run `claude --contin
 terminal. Reloading plugins alone does not start a session. An OpenCode that is running takes up a
 link that is made, changed or removed at once.
 
-An engine that starts after an update replaces the plugin's files with its own where they and the
-record of the yes are still there and the plugin is on in Claude, or its link is there; it writes
-nothing otherwise.
+`lem install` and `lem update` add the plugin to each agent on the machine that has none, by the same
+plan, without this stream: running them is the yes, and they print what they changed. They do so
+before the engine starts, and an install once the machine is enrolled.
 
-`lem install` adds the plugin to each agent on the machine by the same plan, without this stream,
-once the machine is enrolled and Lem runs: running the installer is the yes, and it prints what it
-changed. It does not where the user took the plugin out (here or with `lem plugin remove`), where it
-was agreed to before, where Claude Code's version cannot be told, or with `--no-plugin`; `lem
-update` never adds it. `lem plugin add` does so for one agent at the machine.
+An engine that starts replaces the plugin's files with its own where they and the record of the yes
+are still there and the plugin is on in Claude, or its link is there. It adds the plugin as well to an
+agent that has none, such as one that came since or that only the new version knows, and says so in
+its log. It does both beside its work, which waits for neither.
+
+None of them adds it where the user took the plugin out (here or with `lem plugin remove`), where it
+was agreed to before, where Claude Code's version cannot be told, or once Lem was installed with
+`--no-plugin`. `lem plugin add` adds it to one agent at the machine all the same.
 
 Two things the engine does not see, and `installed` is said all the same: settings an organization
 manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` or
