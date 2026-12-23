@@ -58,6 +58,7 @@ func (a *Engine) onSecretRequest(m *wire.SecretRequestMsg) {
 		refuse(err)
 		return
 	}
+	a.sendNames()
 	a.logf("secret request %s: answered", m.ID)
 	a.send(&wire.SecretResult{Envelope: env(), RequestID: m.ID, Sealed: protocol.EncodeBase64URL(sealed),
 		Epoch: sl.Binding.Epoch, Sig: protocol.EncodeBase64URL(a.cfg.Key.Sign(msg))})

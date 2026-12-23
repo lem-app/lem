@@ -304,10 +304,20 @@ func (a *Engine) version() int {
 	return c.version()
 }
 
-func (a *Engine) send(msg any) {
+func (a *Engine) session() *ctrl {
 	a.mu.Lock()
-	c := a.ctrl
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	return a.ctrl
+}
+
+func (a *Engine) sendNames() {
+	if c := a.session(); c != nil {
+		c.sendNames()
+	}
+}
+
+func (a *Engine) send(msg any) {
+	c := a.session()
 	if c == nil {
 		return
 	}

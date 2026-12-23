@@ -69,6 +69,8 @@ type ctrl struct {
 
 	session protocol.Session
 
+	// Held from a snapshot's making to its sending.
+	smu sync.Mutex
 	// The names the last snapshot went without.
 	unnamed int
 }
@@ -475,7 +477,23 @@ func (c *ctrl) inventory() {
 	}
 }
 
+// The names under the secret the machine has now go before anything that gives a browser that secret:
+// one that has it reads the list again at once, and only once.
+func (c *ctrl) sendNames() {
+	c.smu.Lock()
+	defer c.smu.Unlock()
+	if c.version() >= wire.VersionNames && c.a.names.behind() {
+		c.snapshot()
+	}
+}
+
 func (c *ctrl) sendSnapshot() {
+	c.smu.Lock()
+	defer c.smu.Unlock()
+	c.snapshot()
+}
+
+func (c *ctrl) snapshot() {
 	inv, ok := c.a.cfg.Resources.Snapshot()
 	if !ok {
 		return

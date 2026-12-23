@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/canary"
 	"github.com/lem-app/lem/internal/engine/gate"
@@ -207,6 +208,38 @@ func TestNamesFollowTheSecret(t *testing.T) {
 		t.Fatal("Lock turned off at the machine left the secret as it was")
 	}
 	opens("once Lock is turned off at the machine")
+}
+
+// A browser reads the list again as it gets the secret, and then no more by itself: names still under
+// the secret from before would stay shut to it.
+func TestTheNamesGoBeforeTheSecretThatOpensThem(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.report(terminalItem(trmA, "build"))
+	r.turnOn()
+	if err := gate.Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	r.res.snapshotTakes.Store(int64(200 * time.Millisecond))
+	m, _ := r.secretRequest(nil)
+	r.session().send(m)
+	r.secretResult(m.ID)
+
+	r.mu.Lock()
+	log := slices.Clone(r.log)
+	r.mu.Unlock()
+	var last *wire.InventorySnapshot
+	for _, v := range log {
+		if res, ok := v.(*wire.SecretResult); ok && res.RequestID == m.ID {
+			break
+		}
+		if s, ok := v.(*wire.InventorySnapshot); ok {
+			last = s
+		}
+	}
+	if got := r.namesIn(last); !slices.Equal(got, []string{"build"}) {
+		t.Errorf("with the secret it was just given a browser reads %q in the list that came before it", got)
+	}
 }
 
 func TestNamesFitTheReport(t *testing.T) {

@@ -141,6 +141,8 @@ type openCall struct {
 }
 
 type fakeResources struct {
+	snapshotTakes atomic.Int64
+
 	mu            sync.Mutex
 	store         *state.Store
 	exists        map[protocol.Ref]bool
@@ -193,6 +195,7 @@ func (r *fakeResources) Hello(context.Context) HelloInfo {
 }
 
 func (r *fakeResources) Snapshot() (Inventory, bool) {
+	time.Sleep(time.Duration(r.snapshotTakes.Load())) // wait-ok: how long the machine takes to say what it holds
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...),

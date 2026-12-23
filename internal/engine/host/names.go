@@ -23,6 +23,8 @@ type sealedNames struct {
 
 	// Has one once the secret was replaced: the browsers open nothing reported before.
 	replaced chan struct{}
+	// From then until the names are sealed again.
+	stale bool
 }
 
 type sealedName struct{ name, sealed string }
@@ -44,7 +46,7 @@ func (s *sealedNames) setSecret(km protocol.MachineSecret, epoch uint32) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.names, s.kept = names, nil
+	s.names, s.kept, s.stale = names, nil, true
 	return err
 }
 
@@ -76,5 +78,11 @@ func (s *sealedNames) seal(items []wire.InventoryItem) {
 		kept[it.Ref] = n
 		it.Name = n.sealed
 	}
-	s.kept = kept
+	s.kept, s.stale = kept, false
+}
+
+func (s *sealedNames) behind() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stale
 }
