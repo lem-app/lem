@@ -15,8 +15,8 @@ import type { InventoryStore } from '@/lib/inventory';
 import type { Stop } from '@/lock/stop';
 import type { ConnectionLock } from '@/lock/tab';
 import type { FrameHost, MachineKind, MachineSaid } from './frame-host';
-import type { ConnStatus, ResourceConnection } from './connection';
-import type { MachineConnection, Workspaces } from './workspace';
+import type { ConnSnapshot, ConnStatus, ResourceConnection } from './connection';
+import type { FramedTab, MachineConnection, Workspaces } from './workspace';
 
 // The relay gives a user only so many places at once, for all their pages, and each connection holds
 // some even where it goes direct. More than this many hidden ones of one page could leave a pane the
@@ -33,9 +33,11 @@ const GOOD_MS = 60_000;
 export const ENDED_MS = 10 * 60_000;
 
 // waiting: no connection yet, or none at the moment. failed: one could not be made, and another is
-// tried later. locked: the machine wants the passkey first. limit: none is made while as many as may be are
+// tried later. stopped: none is tried until something is put right, since it is not the machine it
+// should be, Lock does not go on with it, or this page is too old. locked: that, and what it wants is
+// the passkey. limit: none is made while as many as may be are
 // open.
-export type ChannelState = 'waiting' | 'open' | 'failed' | 'locked' | 'limit';
+export type ChannelState = 'waiting' | 'open' | 'failed' | 'stopped' | 'locked' | 'limit';
 
 export interface Asker<K extends MachineKind> {
   // In the order the machine said it; what was said last, at once, where another has asked before.
@@ -80,6 +82,11 @@ const NEVER_AGAIN: ReadonlySet<ConnStatus> = new Set<ConnStatus>(['identity_fail
 // Lock's stops that time may cure. After any other, a machine waits for what a pane stopped so waits for.
 const PASSING: ReadonlySet<Stop> = new Set<Stop>(['silent', 'busy']);
 
+function stopOf({ status, lock }: Pick<ConnSnapshot, 'status' | 'lock'>): 'locked' | 'stopped' | null {
+  if (lock === 'unlock') return 'locked';
+  return NEVER_AGAIN.has(status) || (lock !== undefined && !PASSING.has(lock)) ? 'stopped' : null;
+}
+
 export interface MachineChannelsDeps {
   workspace: Pick<Workspaces, 'snapshot' | 'subscribe' | 'signal'> & {
     machineConnection: (
@@ -96,6 +103,8 @@ export class MachineChannels {
   private readonly lines = new Map<string, Line>();
   // The panes whose own terminal has ended: their connection can say nothing more.
   private readonly spent = new WeakSet<object>();
+  // Each pane's connection, with what stops it.
+  private readonly stops = new WeakMap<object, ReturnType<typeof stopOf>>();
   // The machines not gone back to, for as long as the page lives: a line is gone with its last
   // asker, and a machine that goes away and comes back is asked for anew.
   private readonly never = new Set<string>();
@@ -303,6 +312,11 @@ export class MachineChannels {
       this.is(line, 'waiting');
       return 'change';
     }
+    const stop = this.paneStopped(line);
+    if (stop !== null) {
+      this.drop(line);
+      this.is(line, stop);
+    }
     const panes = this.panesOf(line);
     const open = panes.filter((t) => t.conn.snapshot.status === 'open');
     const mine =
@@ -331,12 +345,31 @@ export class MachineChannels {
     return next;
   }
 
-  // The user's own terminals of that machine, open here or on their way to it: a guest's pane and an
-  // app's may ask a machine nothing.
+  // The user's own terminals of that machine: a guest's pane and an app's may ask a machine nothing.
+  private terminalsOf(line: Line) {
+    return this.d.workspace.snapshot.tabs.filter(
+      (t): t is FramedTab =>
+        t.idle === null &&
+        t.guest === undefined &&
+        t.machineId === line.machineId &&
+        t.ref.kind === 'terminal',
+    );
+  }
+
+  // What a pane was stopped by since the last look.
+  private paneStopped(line: Line): ReturnType<typeof stopOf> {
+    let found: ReturnType<typeof stopOf> = null;
+    for (const { conn } of this.terminalsOf(line)) {
+      const stop = stopOf(conn.snapshot);
+      if (stop !== null && stop !== this.stops.get(conn)) found = stop;
+      this.stops.set(conn, stop);
+    }
+    return found;
+  }
+
+  // Open here or on their way to it.
   private panesOf(line: Line) {
-    return this.d.workspace.snapshot.tabs.flatMap((t) => {
-      if (t.idle !== null || t.guest !== undefined) return [];
-      if (t.machineId !== line.machineId || t.ref.kind !== 'terminal') return [];
+    return this.terminalsOf(line).flatMap((t) => {
       const { status } = t.conn.snapshot;
       if (status !== 'open') this.spent.delete(t.host);
       return (status === 'open' || WAITS.has(status)) && !this.spent.has(t.host) ? [t] : [];
@@ -377,8 +410,9 @@ export class MachineChannels {
     line.retryAt = Date.now() + line.retryMs;
     line.retryMs = Math.min(line.retryMs * 2, RETRY_MAX_MS);
     line.failed = true;
+    const stop = stopOf(c.conn.snapshot);
     this.drop(line);
-    this.is(line, lock === 'unlock' ? 'locked' : 'failed');
+    this.is(line, stop ?? 'failed');
     return line.retryAt;
   }
 
@@ -409,7 +443,7 @@ export class MachineChannels {
     if (paneComing) return ['waiting', 'change'];
     const held = this.held.get(line.machineId);
     if (held?.was === 'unlock') return ['locked', 'change'];
-    if (held !== undefined || this.never.has(line.machineId)) return ['failed', 'change'];
+    if (held !== undefined || this.never.has(line.machineId)) return ['stopped', 'change'];
     const notYet = line.failed ? 'failed' : 'waiting';
     if (line.making) return [notYet, 'change'];
     const from = Math.max(this.startAt, line.retryAt);

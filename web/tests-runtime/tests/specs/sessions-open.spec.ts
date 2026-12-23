@@ -7,7 +7,7 @@
 import type { Page } from '@playwright/test';
 import { STORY, agent, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, go, hostSessions, menusSettled, open, resourceFrame, setHooks, signIn, tab } from '../lib/rt.ts';
+import { D, RES, closePane, go, hostSessions, hostSessionsOpen, menusSettled, open, resourceFrame, setHooks, signIn, tab } from '../lib/rt.ts';
 
 const TITLE = 'Fix the flaky login test';
 
@@ -51,6 +51,26 @@ test('while the sessions are on their way something moves, unless the user asked
   expect(await turns()).toBe('spin');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await turns()).toBe('none');
+});
+
+test('a session stays listed as the last pane of its machine is closed', async ({ page }) => {
+  await home(page);
+  await open(page, RES.termA);
+  const listed = page.getByRole('complementary').getByRole('button', { name: new RegExp(TITLE) });
+  await expect(listed).toBeVisible();
+  let answer = () => {};
+  const held = new Promise<void>((ok) => (answer = ok));
+  await page.route(`${D}/v1/connections`, async (r) => {
+    await held;
+    await r.continue();
+  });
+  const asked = page.waitForRequest(`${D}/v1/connections`);
+  await closePane(page, RES.termA);
+  await asked;
+  expect(await listed.count(), 'the session went with the pane').toBe(1);
+  answer();
+  await expect.poll(hostSessionsOpen).toContain(RES.termA.machine);
+  await expect(listed).toBeVisible();
 });
 
 for (const [where, use] of [

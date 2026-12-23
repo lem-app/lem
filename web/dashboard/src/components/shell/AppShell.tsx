@@ -234,7 +234,10 @@ function useSessionsStore(
     });
     const made = new SessionsStore(channels, inventory);
     setStore(made);
+    const end = () => made.close();
+    workspace.signal.addEventListener('abort', end);
     return () => {
+      workspace.signal.removeEventListener('abort', end);
       made.close();
       channels.close();
       setStore(null);
