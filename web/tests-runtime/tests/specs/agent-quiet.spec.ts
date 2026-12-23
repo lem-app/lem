@@ -351,15 +351,25 @@ test('of a turn too long to hold, no more is counted than is held, and its end s
   test.setTimeout(120_000);
   const f = await opened(page, user('u', 'Go on'), ...edited('e', 'first.ts', ['+a']), ...ran('b', 'ls'), state('busy'));
   await lines(f).first().click();
+  await f.evaluate(() => {
+    const w = window as Window & { rtMoved?: number };
+    w.rtMoved = 0;
+    new MutationObserver((all) => {
+      const gone = new Set(all.flatMap((m) => [...m.removedNodes]));
+      w.rtMoved! += all.flatMap((m) => [...m.addedNodes]).filter((n) => gone.has(n)).length;
+    }).observe(document.querySelector('.lem-agent-step')!.parentElement!, { childList: true });
+  });
   for (let n = 0; n < 4600; n += 460) {
     await agent.say(...Array.from({ length: 460 }, (_, i) => edited(`e${n + i}`, `f${n + i}.ts`, ['+a'])).flat());
     await expect(f.locator('.lem-agent-run > .lem-agent-line')).toHaveText(new RegExp(`^Edited ${n < 4140 ? n + 461 : '\\d+'} files`), { timeout: 30_000 });
   }
+  // As the oldest went, those that stay were not lifted out and put back, which holds WebKit for long.
+  expect(await f.evaluate(() => (window as Window & { rtMoved?: number }).rtMoved)).toBe(0);
+  await lines(f).first().click();
   await agent.say(state('idle'));
   await expect(ends(f)).toHaveText(/^At least 4\d\d\d files changed\+4\d\d\d$/);
   const said = Number(/(\d+) files/.exec((await ends(f).textContent())!)![1]);
   expect(said).toBeLessThanOrEqual(4500);
-  await lines(f).first().click();
   await expect(lines(f)).toHaveText([`Edited ${said} files`]);
 });
 

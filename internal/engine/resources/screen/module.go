@@ -338,11 +338,28 @@ func (e *engine) close() { e.rt.Close(e.ctx) }
 
 // copyTurn waits for a turn to copy a terminal; done gives it up.
 func (e *engine) copyTurn() (done func()) {
+	done, _ = e.copyTurnBefore(nil)
+	return done
+}
+
+// copyTurnBefore is copyTurn for a caller that waits until over is closed; ok
+// is false when no turn was free by then.
+func (e *engine) copyTurnBefore(over <-chan struct{}) (done func(), ok bool) {
 	if e.p == nil {
-		return func() {}
+		return func() {}, true
 	}
-	e.p.copying <- struct{}{}
-	return func() { <-e.p.copying }
+	done = func() { <-e.p.copying }
+	select {
+	case e.p.copying <- struct{}{}:
+		return done, true
+	default:
+	}
+	select {
+	case e.p.copying <- struct{}{}:
+		return done, true
+	case <-over:
+		return nil, false
+	}
 }
 
 // machine is one instance of the module, with a memory of its own, and the

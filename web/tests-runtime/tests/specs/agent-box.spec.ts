@@ -127,6 +127,28 @@ test('a refused message comes back; with another begun it waits beside it', asyn
   expect((await b.acts()).length).toBe(2);
 });
 
+test('a message with nothing to read in it is as an empty one', async ({ page }) => {
+  const b = await mountBox(page);
+  await b.field.fill(' \u0001 ');
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  await b.field.press('Enter');
+  await b.field.fill('read this');
+  await b.field.press('Enter');
+  await expect.poll(async () => (await b.acts()).map((a) => a.text)).toEqual(['read this']);
+});
+
+test('a first message that the terminal does not take says why', async ({ page }) => {
+  const b = await mountBox(page, { can: ['send'], session: { ...SESSION, id: 'home' } });
+  await b.field.click();
+  await page.keyboard.type('first');
+  for (const [code, says] of [['unsupported', 'Not sent: send the first message in the terminal'], ['invalid', 'Not sent: there is unsent text in the terminal']]) {
+    await page.keyboard.press('Enter');
+    await b.answer({ ok: false, code });
+    await expect(page.locator('.lem-box-note', { hasText: says })).toBeVisible();
+    await expect(b.field).toHaveValue('first');
+  }
+});
+
 test('an unknown outcome is said and never sent again but by a press', async ({ page }) => {
   const b = await mountBox(page);
   await b.field.click();
@@ -237,12 +259,21 @@ test('sent or completed in mid-composition, the next words and keys work as befo
 
 test('a long paste goes whole, one past the limit stays in the field', async ({ page }) => {
   const b = await mountBox(page, { auto: OK });
-  await b.field.click();
-  const paste = (n: number) =>
-    b.field.evaluate((f: HTMLTextAreaElement, n) => {
-      f.select();
-      document.execCommand('insertText', false, 'x'.repeat(99).concat('\n').repeat(n / 100));
+  // The browser's own paste: WebKit's insertText command takes a minute over this many lines, in any
+  // textarea.
+  const paste = async (n: number) => {
+    await page.evaluate((n) => {
+      const from = document.createElement('textarea');
+      from.value = 'x'.repeat(99).concat('\n').repeat(n / 100);
+      document.body.append(from);
+      from.select();
     }, n);
+    await page.keyboard.press('ControlOrMeta+c');
+    await page.evaluate(() => document.activeElement!.remove());
+    await b.field.selectText();
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect.poll(async () => (await b.field.inputValue()).length).toBe(n);
+  };
   await paste(200_000);
   const { height, frame } = await b.field.evaluate((f) => ({ height: f.clientHeight, frame: innerHeight }));
   expect(height).toBeLessThanOrEqual(Math.min(240, frame * 0.4) + 1);

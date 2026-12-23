@@ -313,7 +313,9 @@ func (h *Harness) Do(r Request) *Response {
 	for name, v := range r.Cookies {
 		req.AddCookie(&http.Cookie{Name: name, Value: v})
 	}
-	c := &http.Client{CheckRedirect: noRedirect}
+	// Not the default transport: every httptest server that closes, another test's too, closes
+	// its connections.
+	c := &http.Client{Transport: h.CP.Client().Transport, CheckRedirect: noRedirect}
 	resp, err := c.Do(req)
 	if err != nil && r.Context != nil && r.Context.Err() != nil {
 		return &Response{}

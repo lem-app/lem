@@ -17,6 +17,18 @@ test.afterEach(() => agent.off());
 const layout = (f: Frame) => f.evaluate(() => document.body.dataset['agent'] ?? 'none');
 const typed = async (t0: number) => (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l['data'])).join('');
 const resizes = async (t0: number) => (await hostLog('resize')).filter((l) => l.at >= t0 && l['terminal'] === RES.termA.id);
+/** A terminal may open before its frame is laid out, as in WebKit under load: it starts at 80x24 then,
+ *  and gets its own size with the first layout. From here on it has it. */
+async function sized(f: Frame): Promise<void> {
+  await f.waitForFunction(() => innerWidth > 0, undefined, { polling: 50 });
+  await f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const { cols, rows } = await termStats(f);
+  await expect.poll(async () => {
+    const syns = (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === RES.termA.id);
+    const last = [...syns, ...(await resizes(0))].sort((a, b) => a.at - b.at).at(-1);
+    return [last?.['cols'], last?.['rows']];
+  }).toEqual([cols, rows]);
+}
 const FIND_KEY = process.platform === 'darwin' ? 'Meta+F' : 'Control+Shift+F';
 const scroller = (f: Frame) => f.locator('.lem-agent-scroll');
 
@@ -31,6 +43,7 @@ const ownBar = (page: Page) =>
 
 async function opened(page: Page): Promise<Frame> {
   const f = await terminal(page);
+  await sized(f);
   await activateFrame(page, f);
   await layoutButton(f, 'Agent').click();
   await expect(view(f)).toBeVisible();
@@ -39,6 +52,7 @@ async function opened(page: Page): Promise<Frame> {
 
 test('the switch is there with a session only, one press each way, and the terminal is never touched', async ({ page }) => {
   const f = await terminal(page);
+  await sized(f);
   await activateFrame(page, f);
   await expect.poll(async () => (await agent.opens(0)).length).toBeGreaterThan(0);
   await expect(agentBar(f)).toBeHidden();
@@ -832,6 +846,7 @@ test.describe('on a phone', () => {
     await agent.session();
     await agent.say(...STORY);
     const f = await terminal(page);
+    await sized(f);
     await expect.poll(() => layout(f)).toBe('agent');
     await expect(units(f).last()).toContainText('The login test passes');
     // The pane's own row has the switch.

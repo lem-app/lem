@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -17,6 +18,14 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/resources/opener"
 )
+
+// Under the opener's names this test program is lem, as main has it.
+func TestMain(m *testing.M) {
+	if code, ok := runAs(os.Args[0], os.Args[1:]); ok {
+		os.Exit(code)
+	}
+	os.Exit(m.Run())
+}
 
 // opensHere is an engine's end that shows every address, and says them.
 func opensHere(t *testing.T) (asked func() []string) {
@@ -179,5 +188,38 @@ func TestHolderCommandGivesItsShellsABrowser(t *testing.T) {
 				t.Errorf("BROWSER is %q, not %q", got, want)
 			}
 		})
+	}
+}
+
+// Planted: two copies of lem, each the xdg-open of a folder in the PATH, and each not the other's
+// file. The one that is run gives way once, and the other asks.
+func TestTwoStandInsEnd(t *testing.T) {
+	asked := opensHere(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := []string{t.TempDir(), t.TempDir()}
+	for _, d := range dirs {
+		if err := os.WriteFile(filepath.Join(d, "xdg-open"), b, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		slices.Reverse(dirs)
+		t.Setenv("PATH", strings.Join(dirs, string(filepath.ListSeparator)))
+		for page, want := range map[string]int{"https://a.example/": 0, "file:///etc/passwd": exitNoOpener} {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			cmd := exec.CommandContext(ctx, filepath.Join(dirs[0], "xdg-open"), page)
+			_ = cmd.Run()
+			cancel()
+			if got := cmd.ProcessState.ExitCode(); got != want || (len(asked()) == 1) != (want == 0) {
+				t.Fatalf("%s: ended with %d, not %d", page, got, want)
+			}
+		}
 	}
 }
