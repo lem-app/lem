@@ -65,6 +65,10 @@ interface Seat {
 // How many accounts are taken. In a file: after a test that failed, Playwright goes on in a new process.
 const TAKEN = join(tmpdir(), 'lem-lock-owners');
 
+// The control plane lets one address add ten machines an hour, counts them in memory, and a machine is added
+// once for each account, or twice where a journey removes it.
+const ACCOUNTS_BETWEEN_RESTARTS = 6;
+
 const test = base.extend<{ owner: Person; seat: (who?: Person) => Promise<Seat>; asked: Asked }>({
   asked: async ({}, use) => {
     const asked: Asked = { browsers: 0, at: [], refused: [] };
@@ -79,9 +83,19 @@ const test = base.extend<{ owner: Person; seat: (who?: Person) => Promise<Seat>;
   // The account each journey has to itself, with the three machines added to it anew.
   owner: async ({ browser }: { browser: Browser }, use) => {
     appendFileSync(TAKEN, '.');
-    const who: Person = `owner-${readFileSync(TAKEN, 'utf8').length}`;
-    await ask('reenrol all', 180_000);
+    const taken = readFileSync(TAKEN, 'utf8').length;
+    const who: Person = `owner-${taken}`;
     const context = await browser.newContext();
+    if (taken % ACCOUNTS_BETWEEN_RESTARTS === 0) {
+      await ask('restart control');
+      await expect
+        .poll(async () => (await context.request.get(`${D}/v1/me`).catch(() => null))?.status(), {
+          timeout: 60_000,
+          message: 'the control plane listens again',
+        })
+        .toBe(401);
+    }
+    await ask('reenrol all', 180_000);
     const page = await context.newPage();
     await signIn(page, who);
     await addMachines(page);
