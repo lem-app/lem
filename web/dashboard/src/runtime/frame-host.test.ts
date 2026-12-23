@@ -24,6 +24,7 @@ function mounted(kind: FrameKind = 'terminal', own = false) {
   const parent = document.createElement('div');
   document.body.appendChild(parent);
   host.mount(parent);
+  host.load();
   const w = host.el.contentWindow;
   if (w === null) throw new Error('no frame window');
   const deliver = (data: unknown, over: { origin?: string; source?: Window | null } = {}) =>

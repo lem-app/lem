@@ -50,7 +50,7 @@ async function store(page: Page, terms: Res[]): Promise<void> {
   expect(put.status()).toBe(200);
 }
 
-/** Counts the page's frames that are loading: from their element to their first word. */
+/** Counts the page's frames that are loading: from their address to their first word. */
 async function countLoading(page: Page): Promise<() => Promise<{ most: number; loaded: number }>> {
   await page.addInitScript(() => {
     if (window !== top) return;
@@ -58,13 +58,13 @@ async function countLoading(page: Page): Promise<() => Promise<{ most: number; l
     const count = { most: 0, loaded: 0 };
     (window as unknown as { __loading: typeof count }).__loading = count;
     const look = () => {
-      for (const f of loading) if (!f.isConnected || f.src === 'about:blank') loading.delete(f);
+      for (const f of loading) if (!f.isConnected) loading.delete(f);
       count.most = Math.max(count.most, loading.size);
     };
     new MutationObserver((records) => {
-      for (const n of records.flatMap((m) => [...m.addedNodes])) if (n instanceof HTMLIFrameElement) loading.add(n);
+      for (const n of records.flatMap((m) => [m.target, ...m.addedNodes])) if (n instanceof HTMLIFrameElement && n.src !== '') loading.add(n);
       look();
-    }).observe(document, { childList: true, subtree: true });
+    }).observe(document, { childList: true, subtree: true, attributeFilter: ['src'] });
     addEventListener('message', (e: MessageEvent<{ t?: unknown } | null>) => {
       if (e.data?.t !== 'ready') return;
       for (const f of loading) if (f.contentWindow === e.source && loading.delete(f)) count.loaded++;

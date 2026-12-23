@@ -193,7 +193,9 @@ export function endPush(endpoint: string | null): void {
 }
 
 export interface FrameHostLike {
+  // The element is in place at once, empty until load().
   mount(parent: HTMLElement): void;
+  load(): void;
   post(msg: FrameOut): void;
   reload(): void;
   // The frame's document is taken down and the element stays where it is; reload() brings a new
@@ -438,8 +440,11 @@ export class FrameHost implements FrameHostLike {
     if (this.el.parentElement === parent) return;
     window.addEventListener('message', this.listener);
     if (this.kind === 'terminal') terminals.add(this);
-    this.el.src = this.origin + ENTRY[this.kind];
     parent.appendChild(this.el);
+  }
+
+  load(): void {
+    this.el.src = this.origin + ENTRY[this.kind];
   }
 
   post(msg: FrameOut): void {

@@ -536,9 +536,10 @@ export class ResourceConnection {
   }
 
   async start(parent: HTMLElement): Promise<void> {
+    this.d.host.mount(parent);
     let build: string | null;
     try {
-      build = await this.load(() => this.d.host.mount(parent));
+      build = await this.load(() => this.d.host.load());
       if (build !== null && build !== this.d.build && !this.reloaded) {
         this.reloaded = true;
         this.ready = false;

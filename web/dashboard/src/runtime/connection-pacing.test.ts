@@ -177,7 +177,7 @@ describe('a first connection takes its turn', () => {
     expect(b.creates).toHaveLength(0);
     expect(c.creates).toHaveLength(0);
     expect(b.posted.map((m) => m.t)).toEqual(['init']);
-    expect(c.mounts()).toBe(0);
+    expect(c.loads()).toBe(0);
     expect(b.conn.snapshot).toMatchObject({ status: 'closed', detail: 'Signed out.' });
     expect(b.conn.snapshot.wait).toBeUndefined();
     expect(c.conn.snapshot).toMatchObject({ status: 'closed', detail: 'Signed out.' });
@@ -201,10 +201,12 @@ describe('frames load a few at a time', () => {
     );
     const next = queued(queue);
     await flush();
-    expect([...loading, next].map((p) => p.mounts())).toEqual([...loading.map(() => 1), 0]);
+    expect([...loading, next].map((p) => p.loads())).toEqual([...loading.map(() => 1), 0]);
+    // In place all the same: a pane whose frame is nowhere is started again.
+    expect(next.mounts()).toBe(1);
     await done(loading[0]);
     await flush();
-    expect(next.mounts()).toBe(1);
+    expect(next.loads()).toBe(1);
   });
 
   it('one that makes no certificate is loaded again by itself; then the pane says so, and a press starts over', async () => {

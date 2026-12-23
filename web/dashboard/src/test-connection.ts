@@ -114,6 +114,7 @@ export function setup(
 ) {
   const posted: FrameOut[] = [];
   let mounts = 0;
+  let loads = 0;
   let reloads = 0;
   let blanks = 0;
   const loaded = () => {
@@ -123,6 +124,9 @@ export function setup(
     onMessage: null,
     mount: () => {
       mounts++;
+    },
+    load: () => {
+      loads++;
       loaded();
     },
     reload: () => {
@@ -275,6 +279,7 @@ export function setup(
     deps,
     meCalls: () => meCalls,
     mounts: () => mounts,
+    loads: () => loads,
     reloads: () => reloads,
     // What the limiter counts this connection's resource under.
     key: resourceKey(v.machine_id, (kind === 'app' ? app : terminal).ref.id),
