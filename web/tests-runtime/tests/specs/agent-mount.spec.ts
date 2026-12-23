@@ -361,7 +361,7 @@ test('a copy in the box is of the box, with something selected in the terminal',
   test.skip(browserName === 'firefox', 'a made copy event has no clipboard there');
   await page.setViewportSize({ width: 1600, height: 900 });
   const f = await opened(page);
-  await hostPrint(RES.termA, `\x1b[2J\x1b[H${'terminalword '.repeat(400)}`);
+  await hostPrint(RES.termA, `\x1b[2J\x1b[H${'terminalword\r\n'.repeat(10)}`);
   await showBoth(f);
   await f.locator('.xterm').dblclick({ position: { x: 60, y: 60 } });
   const copied = () => f.evaluate(() => {
