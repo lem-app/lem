@@ -356,6 +356,10 @@ test('the prompt line is changed by whatever stands there that did not before', 
         ['words before the cursor, with the prompt as it was', [shell, [screen(['$ rm'], { back: 2 })]], true],
         ['words before the prompt was there, and more at the right', [echo(['rm ']), [screen(['$ rm    12:00'], { back: 8 })]], true],
         ['words before the prompt was there', [echo(['rm -rf ']), [screen(['rm -rf $ rm -rf '])]], true],
+        // zsh marks an unfinished line with a % and spaces to the row's end before its prompt.
+        ['words before a prompt zsh is slow to draw', [echo(['rm -rf ']), echo(['rm -rf %            ', '+       ']),
+            [screen(['rm -rf %            ', '~ % rm -rf '])]], true],
+        ['no words before a prompt zsh is slow to draw', [echo(['%                   ']), echo(['']), echo(['~ % ']), [screen(['~ % '])]], false],
         ['what the shell said before it', [echo(['Last login']), shell], false],
         ['a prompt drawn before its editor waits', [echo(['$ ']), shell], false],
     ]) assert.equal(after(...looks), want, what);

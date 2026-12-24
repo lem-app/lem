@@ -316,6 +316,26 @@ test('once the user has typed, a prompt starts nothing after their words', async
 });
 
 // Planted: what types is still on its way when the user types at the prompt.
+test('nor after words typed before zsh, slow to draw its prompt, shows them again', async ({ page }) => {
+  await shell({ prompt: false });
+  const { res, f } = await send(page);
+  const rows = f.locator('.lem-test-rows');
+  await expect(rows).toContainText('$');
+  await expect(strip(f)).toContainText('Starting Claude');
+  const opened = (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === res.id);
+  const resized = (await hostLog('resize')).filter((l) => l['terminal'] === res.id);
+  const cols = Number([...opened, ...resized].at(-1)!['cols']);
+  await hostPrint(res, '\r\x1b[Krm -rf ');
+  await expect(rows).toContainText('rm -rf');
+  await hostPrint(res, `\x1b[7m%\x1b[27m${' '.repeat(cols - 1)}\r \r`);
+  await expect(rows).toContainText('rm -rf %');
+  await hostPrint(res, '\r\x1b[J~ % \x1b[K\x1b[?1h\x1b=\x1b[?2004hr\x08rm -rf ');
+  await expect(rows).toContainText('~ % rm -rf');
+  await expect(strip(f)).toContainText('Claude was not started');
+  await expect(startClaude(f)).toBeHidden();
+  expect(await typed(res)).toBe('');
+});
+
 test('what the user typed before the page could start Claude is not run', async ({ page }) => {
   const release = await heldBack(page);
   const { res, f } = await send(page);

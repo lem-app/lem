@@ -25,19 +25,20 @@ export const atPrompt = ({ buffer, modes }, whole) => whole && buffer.active.typ
 // anew. The two cannot be told apart, so either counts.
 export class PromptLine {
     first = null;
-    echoed = '';
+    echoed = new Set();
     is = false;
 
     changed(term, whole) {
         if (this.is || !whole || term.buffer.active.type !== 'normal') return this.is;
         const { before, after } = cursorLine(term.buffer.active);
         if (before.trim() === '' && after === '') return false;
-        if (!atPrompt(term, whole)) this.echoed = before;
+        if (!atPrompt(term, whole)) {
+            if (this.first === null) this.echoed.add(before);
         // Typed before there was a prompt, the terminal shows it once by itself and the shell
-        // again behind its prompt.
-        else if (this.first === null) {
+        // again behind its prompt. In between zsh writes a line of its own.
+        } else if (this.first === null) {
             this.first = { before, after };
-            this.is = this.echoed.trim() !== '' && this.echoed !== before && before.endsWith(this.echoed);
+            this.is = [...this.echoed].some((e) => e.trim() !== '' && e !== before && before.endsWith(e));
         // A shell clears what it shows at the right end to draw it again; typing clears nothing.
         } else this.is = before !== this.first.before || (after !== '' && after !== this.first.after);
         return this.is;
