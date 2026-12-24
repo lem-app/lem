@@ -194,8 +194,8 @@
     {
       "id": "still-takes-known-only",
       "file": "lock/core.ts",
-      "find": "      for (const id of this.ids('known or listed')) {",
-      "put": "      for (const id of this.ids('known')) {",
+      "find": "            this.machines,\n            this.ids('known or listed'),",
+      "put": "            this.machines,\n            this.ids('known'),",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > that removes a passkey names a listed machine that was never heard here, for it may still take it"
@@ -213,7 +213,7 @@
     },
     {
       "id": "still-takes-by-head",
-      "file": "lock/core.ts",
+      "file": "lock/changes.ts",
       "find": "(mayBeAny ? ever : passkeysAt(chain, at))",
       "put": "(mayBeAny && !forked ? ever : passkeysAt(chain, at))",
       "test": {
@@ -223,7 +223,7 @@
     },
     {
       "id": "still-takes-no-branch",
-      "file": "lock/core.ts",
+      "file": "lock/changes.ts",
       "find": "(forked ? pin.branch?.passkeys : undefined) ??",
       "put": "undefined ??",
       "test": {
@@ -233,7 +233,7 @@
     },
     {
       "id": "lacks-by-id",
-      "file": "lock/core.ts",
+      "file": "lock/changes.ts",
       "find": "!set.some((q) => sameKey(p, q));",
       "put": "!set.some((q) => same(p.credentialId, q.credentialId));",
       "test": {
@@ -963,9 +963,9 @@
     },
     {
       "id": "still-takes-hidden-by-a-key",
-      "file": "lock/core.ts",
-      "find": "this.machines.placed(id) === 'fork' && this",
-      "put": "this.machines.where(id) === 'fork' && this",
+      "file": "lock/changes.ts",
+      "find": "machines.placed(id) === 'fork' && machines",
+      "put": "machines.where(id) === 'fork' && machines",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a Change > that removes a passkey names a machine whose other history cannot be read: it may still take it"
@@ -1893,7 +1893,7 @@
     },
     {
       "id": "draw-pinless-heard",
-      "file": "lock/core.ts",
+      "file": "lock/changes.ts",
       "find": "(unheard.includes(id) && (pin !== null || heard === null))",
       "put": "unheard.includes(id)",
       "test": {

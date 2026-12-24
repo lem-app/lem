@@ -5,10 +5,13 @@
 // a touch ended, as a screen says it.
 
 import { LockError, same } from './codec';
-import type { Chain, Edit } from './chain';
+import { indexOf, type Chain, type Edit } from './chain';
 import type { Change, LockView, Outcome, PasskeyView } from './keeper';
 import { namesKeyId, sealLabel } from './label';
+import type { Machines } from './machines';
 import { decodeSigned } from './passkey';
+import { UNHEARD } from './questions';
+import { sameKey } from './state';
 import { LockStop } from './stop';
 import {
   decodeChange,
@@ -128,6 +131,41 @@ export function passkeyViews(
       .filter((p) => !has(passkeys, p.credentialId))
       .map((p): PasskeyView => ({ ...p, ...called(p), state: 'adding', acceptedBy: [], usedHere: false })),
   ];
+}
+
+// A Change can give an ID that was in the lock another key, and then it is another passkey.
+const lacks = (set: readonly Passkey[], p: Passkey) => !set.some((q) => sameKey(p, q));
+
+// With those that are in the lock no more and that one of these machines may still take.
+export function withRemoved(
+  chain: Chain,
+  machines: Machines,
+  ids: readonly string[],
+  views: readonly PasskeyView[],
+  called: (p: Passkey) => Pick<PasskeyView, 'name' | 'was'>,
+): PasskeyView[] {
+  const passkeys = [...views];
+  const ever = chain.heads.flatMap((_, i) => passkeysAt(chain, i));
+  const unheard = machines.which(UNHEARD, () => false);
+  for (const id of ids) {
+    // By the head it last signed for under its own key, whoever has answered in its place since. One that
+    // took other Changes, or was never heard here, may take any passkey that was ever in.
+    const { pin, heard } = machines.at(id);
+    const forked = pin !== null && machines.placed(id) === 'fork' && machines.ours(pin);
+    // What a machine without a pin has said, it said before this browser had a lock to hold it to.
+    const mayBeAny = forked || (unheard.includes(id) && (pin !== null || heard === null));
+    const at = pin === null ? -1 : indexOf(chain, pin.head);
+    const then = (forked ? pin.branch?.passkeys : undefined) ?? (mayBeAny ? ever : passkeysAt(chain, at));
+    for (const p of then.filter((q, i) => lacks(then.slice(0, i), q))) {
+      if (!lacks(chain.state.passkeys, p)) continue;
+      const n = passkeys.findIndex((q) => sameKey(p, q));
+      const was = passkeys[n];
+      const state = lacks(ever, p) ? 'apart' : 'removed';
+      if (was === undefined) passkeys.push({ ...p, ...called(p), state, acceptedBy: [id], usedHere: false });
+      else passkeys[n] = { ...was, acceptedBy: [...was.acceptedBy, id] };
+    }
+  }
+  return passkeys;
 }
 
 const NAMES: Record<string, Outcome> = {

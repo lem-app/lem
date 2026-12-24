@@ -37,6 +37,7 @@ import {
   passkeysAt,
   passkeyViews,
   saved,
+  withRemoved,
 } from './changes';
 import { concat, LockError, same } from './codec';
 import { namesKeyId, newNamesKey, openNamesKey, sealLabel } from './label';
@@ -93,7 +94,7 @@ import {
   type Binding,
   type Machine,
 } from './proof';
-import { MAX_LIFE, sameKey, verifyPass } from './state';
+import { MAX_LIFE, verifyPass } from './state';
 import { encodeFirst, type Passkey } from './statements';
 import {
   flagOf,
@@ -131,7 +132,6 @@ import {
   STILL_OURS,
   tellsNews,
   underLock,
-  UNHEARD,
   upToDate,
   WAITS_FOR,
 } from './questions';
@@ -183,8 +183,6 @@ const NONE = new Uint8Array();
 const b64 = encodeBase64Url;
 const keepsNot = (set: readonly Passkey[], p: Pick<Passkey, 'credentialId'>) =>
   !set.some((q) => same(p.credentialId, q.credentialId));
-// A Change can give an ID that was in the lock another key, and then it is another passkey.
-const lacks = (set: readonly Passkey[], p: Passkey) => !set.some((q) => sameKey(p, q));
 
 // The first version of Lock's statements that has names, and how a machine says that it reads it.
 const NAMES = 2;
@@ -519,31 +517,14 @@ export class LockKeeper implements Lock {
       this.live ? { name: this.names.name(p), was: this.names.was(p) } : { name: '', was: '' };
     const passkeys =
       chain !== null && this.phase() === 'held'
-        ? passkeyViews(chain, this.pending, holding, called, this.live ? me?.pass : undefined)
+        ? withRemoved(
+            chain,
+            this.machines,
+            this.ids('known or listed'),
+            passkeyViews(chain, this.pending, holding, called, this.live ? me?.pass : undefined),
+            called,
+          )
         : [];
-    const ever = chain === null ? [] : chain.heads.flatMap((_, i) => passkeysAt(chain, i));
-    if (chain !== null && this.phase() === 'held') {
-      const unheard = this.machines.which(UNHEARD, () => false);
-      for (const id of this.ids('known or listed')) {
-        // By the head it last signed for under its own key, whoever has answered in its place since. One that
-        // took other Changes, or was never heard here, may take any passkey that was ever in.
-        const { pin, heard } = this.machines.at(id);
-        const forked = pin !== null && this.machines.placed(id) === 'fork' && this.machines.ours(pin);
-        // What a machine without a pin has said, it said before this browser had a lock to hold it to.
-        const mayBeAny = forked || (unheard.includes(id) && (pin !== null || heard === null));
-        const at = pin === null ? -1 : indexOf(chain, pin.head);
-        const then = (forked ? pin.branch?.passkeys : undefined) ?? (mayBeAny ? ever : passkeysAt(chain, at));
-        for (const p of then.filter((q, i) => lacks(then.slice(0, i), q))) {
-          if (!lacks(chain.state.passkeys, p)) continue;
-          const n = passkeys.findIndex((q) => sameKey(p, q));
-          const was = passkeys[n];
-          const state = lacks(ever, p) ? 'apart' : 'removed';
-          if (was === undefined)
-            passkeys.push({ ...p, ...called(p), state, acceptedBy: [id], usedHere: false });
-          else passkeys[n] = { ...was, acceptedBy: [...was.acceptedBy, id] };
-        }
-      }
-    }
     this.snap = {
       kept: this.kept,
       unread: this.stored === 'newer' ? 'newer' : 'storage',
