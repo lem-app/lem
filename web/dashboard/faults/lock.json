@@ -454,8 +454,8 @@
     {
       "id": "first-names-after-the-touch",
       "file": "lock/core.ts",
-      "find": "await this.beginNames(edit.namesKeyId, listed);",
-      "put": "await this.beginNames(edit.namesKeyId, this.ids('known'));",
+      "find": "await this.namesKey.beginNames(edit.namesKeyId, listed);",
+      "put": "await this.namesKey.beginNames(edit.namesKeyId, this.ids('known'));",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "with the first name the key goes > to no machine that the list hides"
@@ -464,7 +464,7 @@
     {
       "id": "first-names-none",
       "file": "lock/core.ts",
-      "find": "          if (begins && edit.namesKeyId !== undefined) await this.beginNames(edit.namesKeyId, listed);\n",
+      "find": "          if (begins && edit.namesKeyId !== undefined)\n            await this.namesKey.beginNames(edit.namesKeyId, listed);\n",
       "put": "          void listed;\n",
       "test": {
         "file": "lock/names-core.test.ts",
@@ -473,7 +473,7 @@
     },
     {
       "id": "names-to-unvouched",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "    if (!m.vouched && !same(m.begun ?? NONE, chain.state.namesKeyId ?? NONE)) return false;\n",
       "put": "",
       "test": {
@@ -483,7 +483,7 @@
     },
     {
       "id": "names-begun-of-any-key",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "!same(m.begun ?? NONE, chain.state.namesKeyId ?? NONE)",
       "put": "m.begun === undefined",
       "test": {
@@ -503,7 +503,7 @@
     },
     {
       "id": "names-key-of-a-lost-change",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "await this.names.drop(made);",
       "put": "void made;",
       "test": {
@@ -903,7 +903,7 @@
     },
     {
       "id": "vouch-any-key",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "!m.vouched && this.machines.believed(machineId)",
       "put": "!m.vouched",
       "test": {
@@ -913,7 +913,7 @@
     },
     {
       "id": "learn-any-key",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "wrapped === undefined || !this.machines.believed(id) || this.shut",
       "put": "wrapped === undefined || this.shut",
       "test": {
@@ -1443,7 +1443,7 @@
     },
     {
       "id": "names-gone-by-last-word",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "      haveNoNames(may),\n      ({ where, pin }) => where === 'locked' &&",
       "put": "      { ...haveNoNames(may), by: 'last' },\n      ({ id, where, pin }) => this.machines.at(id).answered === true && where === 'locked' &&",
       "test": {
@@ -1593,7 +1593,7 @@
     },
     {
       "id": "names-to-behind",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "!== null && this.machines.placed(machineId) === 'locked';",
       "put": "!== null && ['locked', 'behind'].includes(this.machines.placed(machineId));",
       "test": {
@@ -1603,7 +1603,7 @@
     },
     {
       "id": "names-to-not-off",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "!== null && this.machines.placed(machineId) === 'locked';",
       "put": "!== null && m.state !== 'off';",
       "test": {
