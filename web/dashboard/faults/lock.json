@@ -364,8 +364,8 @@
     {
       "id": "delegate-by-last-session",
       "file": "lock/core.ts",
-      "find": "if (!this.machines.believed(machineId)) await this.consult",
-      "put": "if (this.machines.at(machineId).heard === null && this.machines.at(machineId).pin === null) await this.consult",
+      "find": "if (!this.machines.believed(machineId)) await this.handover.consult",
+      "put": "if (this.machines.at(machineId).heard === null && this.machines.at(machineId).pin === null) await this.handover.consult",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a tab of its own > is let in by what the machine says now, and not by what it said in another session"
@@ -374,8 +374,8 @@
     {
       "id": "give-any-key",
       "file": "lock/core.ts",
-      "find": "m.lockKey === null || !this.machines.believed(machineId)) return;",
-      "put": "m.lockKey === null) return;",
+      "find": "if (chain === null || !hasLockKey(m) || !this.machines.believed(machineId)) return null;",
+      "put": "if (chain === null || !hasLockKey(m)) return null;",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "by itself a page > hands a machine nothing more once another key answers in its place"
@@ -384,8 +384,8 @@
     {
       "id": "give-without-its-head",
       "file": "lock/core.ts",
-      "find": "if (none && indexOf(whole, m.head) < 0) return;",
-      "put": "",
+      "find": "if (at < 0 || (at ===",
+      "put": "if ((at < 0 && !none) || (at ===",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > that only the other side has never goes to a machine that is added again on this one"
@@ -393,9 +393,9 @@
     },
     {
       "id": "give-gap-ends-it",
-      "file": "lock/core.ts",
-      "find": "if (none && s?.report.refused === 'gap' && end > sent && end < whole.changes.length) {",
-      "put": "if (none && sent < -1) {",
+      "file": "lock/handover.ts",
+      "find": "if (isGap && end > from && end < whole.changes.length)",
+      "put": "if (isGap && from < -1)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > of more than one part reaches a machine that is added, which keeps none before it has them all"
@@ -433,9 +433,9 @@
     },
     {
       "id": "start-once",
-      "file": "lock/core.ts",
-      "find": "&& !first && again)",
-      "put": "&& !first && false)",
+      "file": "lock/handover.ts",
+      "find": "if (isGap && !withFirst && again)",
+      "put": "if (isGap && !withFirst && !again)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a machine that gets the lock late > and forgets half of it on the way is given it once more, and not for ever"
@@ -443,9 +443,9 @@
     },
     {
       "id": "start-for-ever",
-      "file": "lock/core.ts",
-      "find": "again = false;\n",
-      "put": "",
+      "file": "lock/handover.ts",
+      "find": "this.handOver(machineId, lacking, false)",
+      "put": "this.handOver(machineId, lacking)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a machine that gets the lock late > and forgets half of it on the way is given it once more, and not for ever"
@@ -544,8 +544,8 @@
     {
       "id": "given-not-noted",
       "file": "lock/core.ts",
-      "find": "      this.noteGiven(m);\n      const { s, end }",
-      "put": "      const { s, end }",
+      "find": "    this.noteGiven(m);\n    return {",
+      "put": "    return {",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to be added > and was signed for > nor where another machine was given it after the one that took it"
@@ -1053,9 +1053,9 @@
     },
     {
       "id": "split-found-not",
-      "file": "lock/core.ts",
+      "file": "lock/handover.ts",
       "find": "else if (this.parted(machineId, ours, s)) {",
-      "put": "else if (this.parted(machineId, ours, s) && this.over) {",
+      "put": "else if (this.parted(machineId, ours, s) && this.page.isOver()) {",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > made while another browser made one elsewhere splits the machines, and every passkey that opens one is named"
@@ -1263,9 +1263,9 @@
     },
     {
       "id": "part-head-early",
-      "file": "lock/core.ts",
-      "find": "head: b64(whole.heads[end] ?? NONE),",
-      "put": "head: b64(whole.heads[Math.max(end - 1, 0)] ?? NONE),",
+      "file": "lock/handover.ts",
+      "find": "b64(whole.heads[end] ?? NONE)",
+      "put": "b64(whole.heads[Math.max(end - 1, 0)] ?? NONE)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "machines that were away > while Lock was turned off and on again are taken out of the old lock first"
@@ -1524,8 +1524,8 @@
     {
       "id": "start-live-chain",
       "file": "lock/core.ts",
-      "find": "this.hand(machineId, m.lockKey, m, chain, at, first)",
-      "put": "this.hand(machineId, m.lockKey, m, this.chain ?? chain, at, first)",
+      "find": "() => Promise.resolve(lacks)",
+      "put": "() => Promise.resolve({ ...lacks, whole: this.chain ?? chain })",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a machine that gets the lock late > known fault F1: is not started where a Change arrives on the way, for the proof is over the state with it, and is at the next press"
@@ -1573,9 +1573,9 @@
     },
     {
       "id": "one-machine-two-hands",
-      "file": "lock/core.ts",
-      "find": "const p = before.catch(() => {}).then(() => this.bring(machineId));",
-      "put": "const p = Promise.resolve().then(() => (void before, this.bring(machineId)));",
+      "file": "lock/handover.ts",
+      "find": "const p = before.catch(() => {}).then(fn);",
+      "put": "const p = Promise.resolve().then(() => (void before, fn()));",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "the names of a new lock > are never handed over with what turns Lock on, nor before the machine says that it is on"
@@ -1584,8 +1584,8 @@
     {
       "id": "newest-one-is-enough",
       "file": "lock/core.ts",
-      "find": "await Promise.all(asked.map((id) => this.consult(id)));",
-      "put": "await Promise.race(asked.map((id) => this.consult(id)));",
+      "find": "await Promise.all(asked.map((id) => this.handover.consult(id)));",
+      "put": "await Promise.race(asked.map((id) => this.handover.consult(id)));",
       "test": {
         "file": "lock/core.test.ts",
         "name": "machines that were away > do not decide what a Change is made on: the newest there is does"
@@ -1634,8 +1634,8 @@
     {
       "id": "names-key-with-the-lock",
       "file": "lock/core.ts",
-      "find": "...(withFirst ? { first: b64(whole.first), genesis: b64(whole.genesis) } : {}),",
-      "put": "...(withFirst ? { first: b64(whole.first), genesis: b64(whole.genesis) } : {}),\n      ...(withFirst && this.names.key(whole.state) ? { names_key: b64(this.names.key(whole.state) ?? NONE) } : {}),",
+      "find": "      const lacks = { to: m, whole: chain, at: null };\n",
+      "put": "      const lacks = { to: m, whole: chain, at: null };\n      const { ask } = this.handover;\n      const names_key = b64(this.names.key(chain.state) ?? NONE);\n      this.handover.ask = (id, h) =>\n        ask.call(this.handover, id, h?.take.first ? { ...h, take: { ...h.take, names_key } } : h);\n",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "the key to the names > never goes with the lock to a machine that is still off"
@@ -1644,8 +1644,8 @@
     {
       "id": "noted-after-the-first-byte",
       "file": "lock/core.ts",
-      "find": "      this.noteGiven(m);\n      const { s, end } = await this.hand(machineId, m.lockKey, m, whole, at, none && sent === 0);",
-      "put": "      const { s, end } = await this.hand(machineId, m.lockKey, m, whole, at, none && sent === 0);\n      this.noteGiven(m);",
+      "find": "    this.noteGiven(m);\n    return {",
+      "put": "    const { ask } = this.handover;\n    this.handover.ask = async (...a) => {\n      this.handover.ask = ask;\n      const s = await ask.apply(this.handover, a);\n      this.noteGiven(m);\n      return s;\n    };\n    return {",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a Change > that adds a passkey is noted for a machine before that is given the first byte of it"
@@ -1939,6 +1939,136 @@
       "test": {
         "file": "machine/link.test.ts",
         "name": "EnrolFlow > a browser that knows no lock > asks where it knew a lock and lost what it kept of it, though a machine says there is none: the control plane leaves out that it offers one"
+      }
+    },
+    {
+      "id": "part-too-many",
+      "file": "lock/handover.ts",
+      "find": " || changes.length === MAX_PART_CHANGES",
+      "put": "",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a chain that is handed over > is never in a part with more Changes than one may have"
+      }
+    },
+    {
+      "id": "part-too-large",
+      "file": "lock/handover.ts",
+      "find": "(size > 0 && size + text.length > MAX_PART) || ",
+      "put": "",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a chain that is handed over > is never in a part with more text than a request has room for"
+      }
+    },
+    {
+      "id": "parts-too-few",
+      "file": "lock/handover.ts",
+      "find": "const MAX_PARTS = 1300;",
+      "put": "const MAX_PARTS = 1280;",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a chain that is handed over > arrives also where it is the longest there is, of Changes that no two fit in one part"
+      }
+    },
+    {
+      "id": "part-lock-again",
+      "file": "lock/handover.ts",
+      "find": "at === null && given === null;",
+      "put": "at === null;",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a chain that is handed over > goes in order, each part at its own head, and the lock itself in the first alone"
+      }
+    },
+    {
+      "id": "lacks-asked-once",
+      "file": "lock/handover.ts",
+      "find": "const lacks = await lacking();",
+      "put": "var asked = n === 0 ? lacking() : asked;\n      const lacks = await asked;",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a chain that is handed over > is what the machine lacks by then, asked before each part"
+      }
+    },
+    {
+      "id": "give-though-unmoved",
+      "file": "lock/handover.ts",
+      "find": " || head === b64(to.head ?? NONE)",
+      "put": "",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a machine is handed no more > where it did not move, though it refused nothing"
+      }
+    },
+    {
+      "id": "give-though-waiting",
+      "file": "lock/handover.ts",
+      "find": " || seq === undefined",
+      "put": "",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a machine is handed no more > where it still waits for the lock it was added with, though it refused nothing"
+      }
+    },
+    {
+      "id": "give-though-refused",
+      "file": "lock/handover.ts",
+      "find": "if (refused !== undefined || head",
+      "put": "if (head",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a machine is handed no more > once it says refused"
+      }
+    },
+    {
+      "id": "start-though-refused",
+      "file": "lock/handover.ts",
+      "find": "        if (refused !== undefined) return 'stopped';\n        given",
+      "put": "        given",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a machine is handed no more > once it says fork"
+      }
+    },
+    {
+      "id": "give-though-silent",
+      "file": "lock/handover.ts",
+      "find": "if (s === null) return 'stopped';",
+      "put": "if (s === null) continue;",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a machine is handed no more > once it says nothing"
+      }
+    },
+    {
+      "id": "start-though-cut-short",
+      "file": "lock/core.ts",
+      "find": "if (end !== 'done') return end === 'ended' ? end : null;",
+      "put": "if (end === 'ended') return end;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a machine that is handed what it lacks in several parts > is given no more once it is revoked, and the control plane asks it nothing (off)"
+      }
+    },
+    {
+      "id": "start-ended-unsaid",
+      "file": "lock/core.ts",
+      "find": "return end === 'ended' ? end : null;",
+      "put": "return null;",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine that gets the lock late > and had it taken off by hand says so, after 1 changes"
+      }
+    },
+    {
+      "id": "hands-on-though-closed",
+      "file": "lock/core.ts",
+      "find": "isOver: () => this.over,",
+      "put": "isOver: () => false,",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a machine that is handed what it lacks in several parts > is given no more by a page that was closed, as at a sign-out (off)"
       }
     }
   ]

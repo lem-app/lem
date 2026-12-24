@@ -1015,6 +1015,97 @@ describe('by itself a page', () => {
   });
 });
 
+describe('a machine that is handed what it lacks in several parts', () => {
+  /** One that lacks all of them, or is only behind. during: what goes on as it takes the first part. */
+  async function handing(is: 'off' | 'behind', during: (x: Handing) => unknown) {
+    const w = await locked('mch_1', 'mch_2');
+    const { b, cp, all, phone, silent } = w;
+    // As large as one may be, so that a few fill a part.
+    phone.more = 'x'.repeat(3500);
+    silent.add('mch_2');
+    for (let i = 0; i < 11; i++) {
+      now += 60;
+      expect(await b.lock.change({ signOut: true }, phone, all)).toBe('done');
+    }
+    now += 60;
+    silent.clear();
+    if (is === 'off') await b.lock.forget('mch_2');
+    const m = is === 'off' ? await LockedMachine.make('mch_2') : w.at('mch_2');
+    cp.machines.set('mch_2', m);
+    const [parts, starts] = [vi.spyOn(m, 'take'), vi.spyOn(m, 'start')];
+    const x = { ...w, m, parts, starts };
+    const take = m.take.bind(m);
+    m.take = async (t) => {
+      m.take = take;
+      const refused = await take(t);
+      await during(x);
+      return refused;
+    };
+    return { ...x, end: await stop(b.lock.lockMachine('mch_2')) };
+  }
+  interface Handing extends Awaited<ReturnType<typeof locked>> {
+    m: LockedMachine;
+  }
+  const both = ['off', 'behind'] as const;
+
+  it.each(both)(
+    'has them all, and Lock is on (%s)',
+    async (is) => {
+      const { b, m, parts, end } = await handing(is, () => {});
+      expect(end).toBe('none');
+      expect(parts.mock.calls.length).toBeGreaterThan(2);
+      expect(m.report(0).head).toBe(b64(there(b.lock.forNew()).head));
+    },
+    60_000,
+  );
+
+  it.each(both)(
+    'is given no more once it is revoked, and the control plane asks it nothing (%s)',
+    async (is) => {
+      const { m, parts, starts, end } = await handing(is, ({ silent }) => silent.add('mch_2'));
+      expect(end).toBe('silent');
+      expect(parts).toHaveBeenCalledTimes(1);
+      expect(starts).not.toHaveBeenCalled();
+      expect(m.state).toBe(is === 'off' ? 'off' : 'on');
+    },
+    60_000,
+  );
+
+  it.each(both)(
+    'is given no more by a page that was closed, as at a sign-out (%s)',
+    async (is) => {
+      const { cp, parts, starts, end } = await handing(is, ({ b }) => b.lock.close());
+      const asked = cp.requests.length;
+      await quiet();
+      expect(end).not.toBe('none');
+      expect(parts).toHaveBeenCalledTimes(1);
+      expect(starts).not.toHaveBeenCalled();
+      expect(cp.requests).toHaveLength(asked);
+    },
+    60_000,
+  );
+
+  describe.each([
+    ['it left the list', ({ b }: Handing) => b.lock.online(listed('mch_1'))],
+    ['it was forgotten', ({ b }: Handing) => b.lock.forget('mch_2')],
+    ['the person signed out in another tab', ({ b }: Handing) => forgetPasses(b.store)],
+  ])('known accident A10: though %s meanwhile', (_, during) => {
+    it.each(both)(
+      'is given all of it (%s)',
+      async (is) => {
+        const { b, m, end } = await handing(is, during);
+        expect([end, m.state, m.report(0).head === b64(there(b.lock.forNew()).head)]).toEqual([
+          'none',
+          'on',
+          true,
+        ]);
+        expect(row(b.lock, 'mch_2')).toBeDefined();
+      },
+      60_000,
+    );
+  });
+});
+
 describe('a Change', () => {
   it('that adds a passkey is noted for a machine before that is given the first byte of it', async () => {
     const { b, cp, all, phone } = await locked('mch_1');
