@@ -82,7 +82,7 @@ ll_asked() { # e2e.sh, lane, action: what the harness answers, its docker compos
       esac
     }
     ACTION="$3" COMPOSE=(compose)
-    eval "$(sed -n "/^serve_requests() {\$/,/^}\$/p" "$1")"
+    eval "$(sed -n "/^control_again() {\$/,/^}\$/p; /^serve_requests() {\$/,/^}\$/p" "$1")"
     : >"$LL/up"
     serve_requests' _ "$1" "$2" "$3" "$LL"
   cat "$LL/answer"
@@ -94,6 +94,7 @@ check "lock lane: asked for in another lane, it is refused" ll_says failed chrom
 check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: the machines are handed to another account there" ll_says ok lock "reenrol all"
 check "... each emptied, then started again" bash -c '[ "$(grep -c "^exec -T [abc]-engine sh -c rm -rf " "$1")" = 3 ] && [ "$(tail -n 1 "$1")" = "restart a-engine b-engine c-engine" ]' _ "$LL/ran"
+check "... by a control plane that counts the machines added from nought again" grep -qx "restart control" "$LL/ran"
 check "lock lane: in another lane nobody takes the machines" ll_says failed chromium "reenrol all"
 check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: Lock is no longer offered once a test asks for that" ll_says ok lock "offer-lock false"
@@ -160,10 +161,10 @@ check "lock lane: there is an account for every try of every journey" ll_owners 
 ll_short() { ! ll_owners scripts/e2e.sh "$LL/c/specs" "$LL/c/playwright.config.ts" 2>"$LL/said" && grep -q "$1" "$LL/said"; }
 ll_copy
 echo "test('one more', async ({ seat }) => {});" >>"$LL/c/specs/lock-journeys.spec.ts"
-check "lock lane guard: a journey added without accounts for it fails, and it says what to raise" ll_short "take 34 accounts, and there are 32: raise LOCK_OWNERS"
+check "lock lane guard: a journey added without accounts for it fails, and it says what to raise" ll_short "take 52 accounts, and there are 50: raise LOCK_OWNERS"
 ll_copy
 sed -i 's/process.env.CI ? 1 : 0/process.env.CI ? 2 : 0/' "$LL/c/playwright.config.ts"
-check "lock lane guard: ... so does another try of each" ll_short "take 48 accounts"
+check "lock lane guard: ... so does another try of each" ll_short "take 75 accounts"
 ll_copy
 echo 'for (const x of [1, 2]) test(`journey ${x}`, async ({ seat }) => {});' >>"$LL/c/specs/lock-journeys.spec.ts"
 check "lock lane guard: ... and journeys nobody can count" ll_short "made in a loop"

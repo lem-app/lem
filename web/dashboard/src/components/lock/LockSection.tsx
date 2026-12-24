@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { useLock } from '@/app-context';
+import { useEffect } from 'react';
+import { useLem, useLock } from '@/app-context';
 import { SettingsSection } from '@/components/pages/SettingsSection';
 import { Alert, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
@@ -9,10 +10,11 @@ import { lockShown } from '@/lib/settings-pages';
 import { STOP_TEXT } from '@/lock/keeper';
 import { useAskAgain } from './ask-again';
 import { LockMachines } from './LockMachines';
-import { useLockRows } from './MachineNames';
+import { useLockRows, useStranded } from './MachineNames';
 import { PasskeyList } from './PasskeyList';
 import { UnlockHere } from './Reminder';
 import { lockTitle } from './standing';
+import { SplitNotice } from './SplitNotice';
 import { TurnOff } from './TurnOff';
 import { TurnOn } from './TurnOn';
 import { AccountCard } from './UnlockCard';
@@ -23,13 +25,22 @@ const WHAT =
 // Lock in Settings. Where the control plane does not offer it, it is still there in a browser that knows a
 // lock: leaving out the offer must not take away the way to unlock, or to turn it off.
 export function LockSection() {
+  const { lock } = useLem();
   const view = useLock();
   const rows = useLockRows();
+  const stranded = useStranded();
   const read = useInventory().machines.state === 'ok';
   const knows = view.kept !== 'none';
 
   // Never where no lock is known: with Lock off nobody is asked before a press.
   useAskAgain(knows && read);
+
+  // Not while a passkey is asked for: a phone may load the page again then, and nothing was seen yet.
+  const { reviewing } = view;
+  const shown = view.kept === 'known' && !view.account && view.state !== 'locked';
+  useEffect(() => {
+    if (reviewing !== null && shown) void lock.saw(reviewing, true).catch(() => {});
+  }, [lock, reviewing, shown]);
 
   if (view.account)
     return (
@@ -48,7 +59,7 @@ export function LockSection() {
   if (view.kept === 'unreadable')
     return (
       <SettingsSection title="Lock" underPageTitle>
-        <Alert variant="destructive">{STOP_TEXT.storage}</Alert>
+        <Alert variant="destructive">{STOP_TEXT[view.unread]}</Alert>
       </SettingsSection>
     );
   const off = view.state === 'off';
@@ -58,10 +69,11 @@ export function LockSection() {
     <SettingsSection
       title={open ? lockTitle(rows) : 'Lock'}
       underPageTitle={!open}
-      description={off ? WHAT : undefined}
-      action={open && <TurnOff />}
+      description={off && view.offered ? WHAT : undefined}
+      action={open && !stranded && <TurnOff />}
     >
-      {!off && <UnlockHere className="self-center" />}
+      <UnlockHere className="self-center" />
+      <SplitNotice />
       {view.offered && (off || (!open && view.mayRetire)) && (
         <div>
           <TurnOn />

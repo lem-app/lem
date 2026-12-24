@@ -19,6 +19,9 @@ func (r *rig) news(what string, want ...Event) {
 	if got := r.g.News(); !slices.Equal(got, want) {
 		r.t.Errorf("%s: news %+v\nwant %+v", what, got, want)
 	}
+	if err := r.g.Settle(); err != nil {
+		r.t.Error(err)
+	}
 }
 
 func named(p *locktest.Passkey) string { return p.Entry().Name() }
@@ -185,4 +188,147 @@ func TestAFileReadAgainIsNoNews(t *testing.T) {
 		t.Fatal(r.g.Problem())
 	}
 	r.news("damaged and put back")
+}
+
+// The Change is in force and the engine stops, before the news was asked for or before it reached the
+// owner: the next start has it, until it is settled.
+func TestNewsOutlastsTheEngine(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	on := Event{What: TurnedOn, By: named(r.passkey), Head: headOf(r.lock)}
+	r.open()
+	if got := r.g.News(); len(got) != 1 || got[0] != on {
+		t.Fatalf("Lock turned on and a restart: %+v", got)
+	}
+	p := locktest.NewPasskey()
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Add(p)))
+	for _, after := range []string{"before it was asked for", "before it reached anybody"} {
+		r.open()
+		got := r.g.News()
+		if len(got) != 2 || got[0] != on || got[1].What != PasskeyAdded || got[1].Passkey != named(p) {
+			t.Fatalf("stopped %s: %+v", after, got)
+		}
+	}
+	if err := r.g.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	r.news("settled, and a restart")
+
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Remove(2)))
+	if err := r.g.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	if got := r.g.News(); len(got) != 1 || got[0].What != PasskeyRemoved {
+		t.Errorf("settled before it was given: %+v", got)
+	}
+
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey())))
+	if err := r.g.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	if got := r.g.News(); len(got) != 1 || got[0].What != PasskeyAdded {
+		t.Errorf("a Change came between the news and its settling: %+v", got)
+	}
+}
+
+// An engine from before this kept no such file: what its lock holds already is no news.
+func TestNewsBeginsAtTheLockAsItIs(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey())))
+	if err := r.dir.Remove(toldFile); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	r.news("the first start")
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Remove(2)))
+	r.open()
+	if got := r.g.News(); len(got) != 1 || got[0].What != PasskeyRemoved {
+		t.Errorf("and the next: %+v", got)
+	}
+}
+
+func TestAJoiningMachineTellsWhatCameAfterARestart(t *testing.T) {
+	r := newRig(t)
+	l := r.newLock()
+	l.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.join(l)
+	late := locktest.NewPasskey()
+	l.Change(r.passkey, locktest.Add(late))
+	if got := r.g.Take(l.JoinTake(l.State.Trust().Prev, l.Changes[0])); got != "" {
+		t.Fatal(got)
+	}
+	r.open()
+	r.take(l, "", l.Changes[1])
+	r.open()
+	if got := r.g.News(); len(got) != 1 || got[0].Passkey != named(late) {
+		t.Errorf("news %+v", got)
+	}
+}
+
+func TestADamagedFilePutBackWithALaterChangeIsNews(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	r.news("on", Event{What: TurnedOn, By: named(r.passkey), Head: headOf(r.lock)})
+	other, err := Open(Config{Dir: r.dir, Machine: here, Account: account, Key: machineKey, Now: r.g.cfg.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	if got := other.Take(locktest.Take(r.lock.Head(), c)); got != "" {
+		t.Fatal(got)
+	}
+	later, err := r.dir.ReadFile(File, maxFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range [][]byte{[]byte("{"), later} {
+		if err := r.dir.WriteFile(File, b); err != nil {
+			t.Fatal(err)
+		}
+		r.g.Off()
+	}
+	if got := r.g.News(); len(got) != 1 || got[0].What != PasskeyAdded {
+		t.Errorf("news %+v", got)
+	}
+}
+
+// An engine that stops each time before the news is settled would tell it at every start. A Change
+// that came later has three tellings of its own.
+func TestNewsIsGivenAtThreeStartsAtMost(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	r.g.News()
+	if err := r.g.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey())))
+	var got []string
+	give := func() {
+		what := ""
+		for _, e := range r.g.News() {
+			what += e.What + " "
+		}
+		got = append(got, what)
+	}
+	give()
+	r.open()
+	give()
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Remove(2)))
+	give()
+	for range 5 {
+		r.open()
+		give()
+	}
+	both, late := PasskeyAdded+" "+PasskeyRemoved+" ", PasskeyRemoved+" "
+	if want := []string{PasskeyAdded + " ", PasskeyAdded + " ", late, both, late, "", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("given %q\nwant  %q", got, want)
+	}
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey())))
+	if got := r.g.News(); len(got) != 1 || got[0].What != PasskeyAdded {
+		t.Errorf("the next Change: %+v", got)
+	}
 }

@@ -9,7 +9,14 @@ import { CheckIcon, CircleNotchIcon, HardDrivesIcon, PlusIcon } from '@phosphor-
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
-import { NewLocked, useEnrolFlow, useSameName } from '@/components/dialogs/AddMachineDialog';
+import {
+  NewLocked,
+  UnsureButtons,
+  UNSURE_TEXT,
+  useEnrolFlow,
+  useSameName,
+} from '@/components/dialogs/AddMachineDialog';
+import { UNTOLD } from '@/components/lock/standing';
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { Button } from '@/components/ui/button';
 import { Alert, Card } from '@/components/ui/card';
@@ -95,6 +102,16 @@ function AddLink({
       return (
         <Frame>
           <UnlockCard bare onUnlocked={() => void flow?.resume()} />
+        </Frame>
+      );
+    case 'unsure':
+      return (
+        <Frame>
+          <h1 className="text-xl font-semibold tracking-tight">{UNTOLD}</h1>
+          <p className="-mt-2 text-sm text-muted-foreground">{UNSURE_TEXT}</p>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <UnsureButtons flow={flow} />
+          </div>
         </Frame>
       );
     case 'confirm':

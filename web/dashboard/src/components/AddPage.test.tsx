@@ -12,8 +12,10 @@ import { LockStop } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { at, known } from '@/test-lock-screens';
 import { fromHex, must, sealedVectors } from '@/test-machine';
+import { ARM_MS } from '@/lib/arming';
 import { fakeWorkspace, machine, renderSignedIn } from '@/test-utils';
 import { ASK_AGAIN_MS, NEW_TEXT, NewLocked, SLOW_MS } from '@/components/dialogs/AddMachineDialog';
+import { UNTOLD } from '@/components/lock/standing';
 import { AddPage, ADD_TEXT } from './AddPage';
 
 const L = sealedVectors.link;
@@ -28,11 +30,16 @@ const HELLO: LinkHello = {
 };
 
 const NEW = 'm_01JZ0000000000000000000000';
+const press = (el: HTMLElement) => {
+  fireEvent.pointerDown(el);
+  fireEvent.click(el, { detail: 1 });
+};
 // The names sit in <bdi>, which jsdom spaces apart as it would a block.
 const ASKED = /^Add ?build-box ?to ?ada@lem\.test ?\?$/;
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   sessionStorage.clear();
 });
 
@@ -169,6 +176,28 @@ describe('AddPage', () => {
     act(() => lock.show({ state: 'open' }));
     expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
     expect(p.replyLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('where Lock could not be checked: adds nothing, asks again, and adds without it only when told to', async () => {
+    const lock = fakeLock({ offered: true });
+    lock.answer('look', async () => {
+      throw new LockStop('busy');
+    });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const p = page({ lock, machines: [machine('m_a', 'alpha')] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    expect(await screen.findByText(UNTOLD)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    lock.answer('look', async () => 'locked');
+    await waitFor(() => expect(lock.calls.filter((c) => c.what === 'look')).toHaveLength(2));
+    const without = await screen.findByRole('button', { name: 'Add without Lock' });
+    // A press that was meant for the button in this place before.
+    press(without);
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(p.claimLink).not.toHaveBeenCalled();
+    await waitFor(() => expect(without.getAttribute('aria-disabled')).toBe('false'), { timeout: 2 * ARM_MS });
+    press(without);
+    expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
   });
 
   it('with Lock off nothing is said of it', async () => {

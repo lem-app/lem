@@ -21,6 +21,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol/lock/locktest"
 )
 
+// What the names in these tests are sealed under.
+var namesKey = [32]byte{5}
+
 // An enrolled machine in this test's own state directory, with Lock on if asked.
 func lockHome(t *testing.T, on bool, changes ...func(*lock.Trust)) *devstate.Dir {
 	t.Helper()
@@ -70,11 +73,32 @@ func lockHome(t *testing.T, on bool, changes ...func(*lock.Trust)) *devstate.Dir
 	}
 	for _, bend := range changes {
 		c := l.Change(p, bend)
-		if refused := g.Take(locktest.Take(l.Head(), c)); refused != "" {
+		take := locktest.Take(l.Head(), c)
+		take.NamesKey = protocol.EncodeBase64URL(namesKey[:])
+		if refused := g.Take(take); refused != "" {
 			t.Fatal(refused)
 		}
 	}
 	return d
+}
+
+// A machine takes a name unread, so what reaches the terminal is judged here.
+func TestLockStatusNamesThePasskeys(t *testing.T) {
+	for name, want := range map[string]string{
+		"Mac · Brave": "passkey:        Mac · Brave, ", "Mac\x1b[2J": "", "Mac\u202eevarB": "", "Mac\x00Brave": "", "\u3164": "", "Mac #2": "",
+	} {
+		d := lockHome(t, true, locktest.Name(namesKey, 0, name))
+		st, err := gate.Inspect(d, "u_owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" {
+			want = "passkey:        "
+		}
+		if code, out := lockStatus(t); code != 0 || !strings.Contains(out, want+st.Trust.Passkeys[0].Name()+", added ") {
+			t.Errorf("%q: exit %d, not %q in\n%s", name, code, want, out)
+		}
+	}
 }
 
 func lemRun(stdin io.Reader, stdout io.Writer, args ...string) (int, string) {

@@ -95,7 +95,20 @@ Both log that reason (the check as a warning on its run); `release-build.sh` rec
 `dist/vX.Y.Z/CANDIDATE`. The line counts only when no candidate of `X.Y.Z` is published: with
 one, `release-build.sh` refuses the stable tag and names the promotion instead.
 
-1. **Tag and let CI rebuild it.**
+1. **Tag and let CI rebuild it.** For a stable release, first see that no quarantined test holds
+   it back, as a pushed tag cannot be moved. Run it from a checkout of main, whatever `SHA` is: a
+   tag runs its own commit's scripts, and a commit from before this check has none:
+
+   ```sh
+   scripts/release/quarantine.sh vX.Y.Z SHA
+   ```
+
+   It refuses while main's `quarantine.json` has a test whose cause is `product` or `unknown`, or
+   one past its date, and where a test has left that list after `SHA` with either cause: `SHA` lacks
+   the mend, and the release needs a new candidate. It names each and says
+   what to do. `release-check.yml` runs it on the tag, and `release-promote.sh` and
+   `release-publish.sh` again; a candidate passes. A tag refused for a cause that main then shows
+   to be the test passes when the failed job is run again.
 
    ```sh
    git tag -a vX.Y.Z -m "Lem X.Y.Z" SHA
@@ -146,8 +159,8 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    ```
 
    It refuses unless the checkout is clean at `SHA`, the tag names `SHA` on origin,
-   `release-check.yml` passed on the tag (`release-promotable-vX.Y.Z`), and the latest published
-   candidate is on `SHA`. It downloads every file that candidate published, checks its
+   `release-check.yml` passed on the tag (`release-promotable-vX.Y.Z`), the latest published
+   candidate is on `SHA`, and no quarantined test holds the release back. It downloads every file that candidate published, checks its
    `lem-release.txt` against `lem-release.pub` and its trusted comment, and every file against
    that manifest's hash and size, with no exception. It writes `dist/vX.Y.Z/`: the same files under
    `X.Y.Z`'s names, the unsigned `lem-release.txt` that is the candidate's with the version changed

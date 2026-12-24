@@ -114,10 +114,10 @@ dashboard makes one for every Trust; the control plane also takes one made for s
 sharing or adding a machine. A provider you are still signed in to there may let the step-up through
 without asking for anything.
 
-Adding a machine needs a sign-in within the last 10 minutes; in a browser you do not trust, the sign-in
-that opened the session does not count. Removing one needs only a live session. The sign-ins page lists
-your sessions and has **Sign out everywhere**. Your account is only as safe as your sign-in provider's:
-turn on two-factor authentication there.
+Adding or removing a machine needs a sign-in within the last 10 minutes; in a browser you do not trust,
+the sign-in that opened the session does not count. The sign-ins page lists your sessions and has
+**Sign out everywhere**. Your account is only as safe as your sign-in provider's: turn on two-factor
+authentication there.
 
 ### A lost or copied machine key
 

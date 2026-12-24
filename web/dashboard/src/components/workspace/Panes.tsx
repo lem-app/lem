@@ -48,7 +48,7 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { atStart, granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import { cardStop, STOP_TEXT, type CardStop } from '@/lock/keeper';
+import { cardStop, STOP_TEXT, stopText, type CardStop } from '@/lock/keeper';
 import { RESTARTED_TEXT } from '@/runtime/connection';
 import type { Side } from '@/runtime/layout/ops';
 import type { Item } from '@/runtime/layout/model';
@@ -70,7 +70,6 @@ import {
   type TabStatus,
 } from './conn';
 import { CopyAsk } from './CopyAsk';
-import { AgentOthers } from './AgentOthers';
 import { LinkAsk } from './LinkAsk';
 import { tapGive } from './tiling/drag';
 import { useGoTo } from './WorkspaceList';
@@ -583,7 +582,7 @@ export function PaneState({
               : tab.idle === 'offline'
                 ? `${atStart(tab.machineAlias)} is offline. ${tab.label} connects once it is back.`
                 : s.lock !== undefined && tab.guest === undefined
-                  ? STOP_TEXT[s.lock]
+                  ? stopText(s.lock, lock, tab.machineId)
                   : s.detail !== ''
                     ? s.detail
                     : `${where} is not connected.`}
@@ -830,7 +829,6 @@ export function FrameSlot({
       {tab.ref.kind === 'terminal' && tab.guest === undefined && !locked && <CopyAsk tab={tab} />}
       {/* It refuses a guest's links itself: a share of a terminal shares no ports. */}
       {tab.ref.kind === 'terminal' && !locked && <LinkAsk tab={tab} />}
-      {tab.ref.kind === 'terminal' && !locked && <AgentOthers tab={tab} />}
     </div>
   );
 }

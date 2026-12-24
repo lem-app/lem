@@ -219,6 +219,20 @@ describe('PageSignIn: the Workspaces view is the tiling, whatever the deployment
 });
 
 describe('PageSignIn: the machines’ secrets', () => {
+  it("calls the passkeys of a lock that is over old, under the account's own name", () => {
+    const signalCurrentUserDetails = vi.fn(async () => {});
+    vi.stubGlobal('PublicKeyCredential', { signalCurrentUserDetails });
+    const user = { id: 'u_1', issuer: 'i', name: 'Ada', email: 'ada@example.com' };
+    const page = new PageSignIn(CFG, new HttpApi(foreignCP([])), 'u_1', () => {}, null, true, user);
+    (page.lock as unknown as { d: KeeperDeps }).d.old?.(Uint8Array.of(1, 2, 3), null);
+    const name = 'Old: Lock turned off, ada@example.com';
+    const rpId = new URL(CFG.cpOrigin).hostname;
+    expect(signalCurrentUserDetails.mock.calls).toEqual([
+      [{ rpId, userId: 'AQID', name, displayName: name }],
+    ]);
+    page.end();
+  });
+
   it('one that a machine replaced is dropped, and no other', () => {
     const page = new PageSignIn(CFG, new HttpApi(foreignCP([])), 'u_1', () => {}, null);
     const held = { epoch: 1, keyVersion: 1, pub: new Uint8Array(32), key: {} } as unknown as HeldSecret;
@@ -266,7 +280,9 @@ describe('PageSignIn: a request refused with 401', () => {
       const problem = { type: 'about:blank', title: 'Signed out', status: 401, code: 'unauthenticated' };
       return new Response(JSON.stringify(problem), { status: 401 });
     };
-    const page = new PageSignIn(CFG, new HttpApi(cp), 'u_1', () => {}, null, false, { trusted: true });
+    const page = new PageSignIn(CFG, new HttpApi(cp), 'u_1', () => {}, null, false, undefined, {
+      trusted: true,
+    });
     expect(await sentTo(page, sent)).toBe(1);
     page.trust = { trusted: false, endsAt: Date.now() + 60_000 };
     expect(await sentTo(page, sent)).toBe(2);

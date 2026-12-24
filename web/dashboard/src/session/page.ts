@@ -7,12 +7,14 @@
 
 import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
+import type { MeResponse } from '@/api/types';
+import { oldPasskeyName } from '@/components/lock/passkey-name';
 import type { DashboardConfig } from '@/lib/config';
 import { AccountStore } from '@/machine/names-store';
 import { Names } from '@/machine/open-names';
-import { machineSecret, runOperation } from '@/api/operations';
+import { machineSecret, runOperation, type HeldSecret } from '@/api/operations';
 import { LockKeeper } from '@/lock/core';
-import { mayAsk, signalGone } from '@/lock/keeper';
+import { makesHere, mayAsk, signalGone, signalName } from '@/lock/keeper';
 import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
@@ -38,6 +40,7 @@ export class PageSignIn {
     onForeign: () => void,
     store?: Storage | null,
     lockOffered = false,
+    user?: MeResponse['user'],
     trust: Trust = { trusted: true },
   ) {
     this.trust = trust;
@@ -60,7 +63,13 @@ export class PageSignIn {
       offered: lockOffered,
       store: new IdbLockStore(),
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
+      names: this.accounts,
+      secret: (machineId) => this.secret(machineId),
       gone: signalGone(rpId),
+      old: (lockId, at) => {
+        if (user !== undefined) signalName(rpId)(lockId, oldPasskeyName(user, at));
+      },
+      makesHere,
       renewed: (machineId) => {
         this.workspace.secrets.drop(machineId);
         this.names.drop(machineId);
@@ -88,6 +97,17 @@ export class PageSignIn {
     });
     this.workspace.setHold((on) => sync.hold(on));
     this.sync = sync;
+  }
+
+  private async secret(machineId: string): Promise<HeldSecret> {
+    const { secrets, signal } = this.workspace;
+    const held = secrets.get(machineId) ?? secrets.coming(machineId);
+    if (held !== null) return held;
+    const answer = machineSecret(this.api, this.signaling, this.workspace, machineId, { signal });
+    secrets.expect(machineId, answer);
+    const s = await answer;
+    secrets.keep(machineId, s);
+    return s;
   }
 
   get ended(): boolean {

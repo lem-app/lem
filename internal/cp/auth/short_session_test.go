@@ -404,7 +404,7 @@ func TestUntrustedBetweenAStepUpsReadAndWrite(t *testing.T) {
 // Each needs a recent sign-in, and says whether it was refused for want of one.
 var needRecentSignIn = map[string]func(*testing.T, *cptest.Browser) bool{
 	"connecting a provider": func(t *testing.T, b *cptest.Browser) bool {
-		return startLink(t, b, "other") == auth.StepUpURL("/settings")
+		return startLink(t, b, "other") == auth.StepUpURL("/settings/account")
 	},
 	"disconnecting a provider": func(t *testing.T, b *cptest.Browser) bool {
 		return reauthRequired(t, disconnect(b, "gh"))

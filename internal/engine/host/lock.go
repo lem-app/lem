@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
@@ -233,17 +234,45 @@ func (a *Engine) lockShares() []wire.LockShare {
 	return out
 }
 
-// In the machine's own journal: a control plane could have asked for this, and this is where the
-// owner finds out.
+// In the machine's own journal, and to the owner's phone: a control plane could have asked for this,
+// and these are where the owner finds out without its word or its page.
 func (a *Engine) lockNews() {
 	a.newsMu.Lock()
 	defer a.newsMu.Unlock()
-	for _, e := range a.gate.News() {
+	a.telling()
+	defer a.told()
+	news := a.gate.News()
+	count := map[string]int{}
+	for i, e := range news {
 		if e.What == gate.TurnedOn {
 			a.logf("lock: on, %s; to turn it off for this machine: lem lock off", e)
 		} else {
 			a.logf("lock: %s", e)
 		}
+		count[e.What]++
+		later := slices.ContainsFunc(news[i+1:], func(l gate.Event) bool { return l.What == e.What })
+		if a.cfg.LockChanged != nil && !later {
+			a.telling()
+			a.cfg.LockChanged(e.What, e.Head, count[e.What], a.told)
+		}
+	}
+}
+
+func (a *Engine) telling() {
+	a.untoldMu.Lock()
+	defer a.untoldMu.Unlock()
+	a.untold++
+}
+
+// told ends one telling. After the last the gate need not give that news again.
+func (a *Engine) told() {
+	a.untoldMu.Lock()
+	defer a.untoldMu.Unlock()
+	if a.untold--; a.untold > 0 {
+		return
+	}
+	if err := a.gate.Settle(); err != nil {
+		a.logf("lock: %v", err)
 	}
 }
 
@@ -297,7 +326,7 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 		}
 		a.logf("lock request %s: changes taken: %t %s", m.ID, refused == "", refused)
 	}
-	report, err := a.gate.Report(req.From, refused, a.lockShares())
+	report, err := a.gate.Report(req.From, refused, a.lockShares(), m.Names)
 	if err != nil {
 		refuse(err)
 		return

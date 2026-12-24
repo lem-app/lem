@@ -27,13 +27,19 @@ of the whole encoding, tag included.
 | Change with pass | `lem-lock-change-with-pass-v1` | `bytes` a Change, `bytes` a Pass                                                                                     |
 | State            | `lem-lock-state-v1`            | as a Change                                                                                                          |
 
+First, Change and State have a second version, `lem-lock-first-v2`, `lem-lock-change-v2` and
+`lem-lock-state-v2`, which also says [what the owner calls each passkey](#names). A Change of either
+version stands in a Change with pass.
+
 A passkey signs all but the State, which is what a machine keeps. The head of a state is the SHA-256
 of `lem-lock-head-v1`, a zero byte and the state's encoding. As each state holds the head of the one
 before, a head names its whole history.
 
 The trusted set is `text` RP ID; `u8` count and that many `text` origins; `u8` count and that many
 passkeys. A passkey is `bytes` credential ID, `i32` COSE algorithm, `bytes` public key, `u64` added
-at, 16 bytes AAGUID and `u8` can be synced (0 or 1).
+at, 16 bytes AAGUID and `u8` can be synced (0 or 1). In the second version each passkey goes on with
+`u8` transports and `bytes` sealed name, and after the whole set, in a First before the Pass, comes
+`hash` names key ID.
 
 - A lock ID is 32 bytes, not all zero, and new each time Lock is turned on.
   [The lock ID](#the-lock-id) says what it is the hash of.
@@ -55,6 +61,83 @@ the authenticator data (1 KiB), the client data JSON (4 KiB) and the signature (
 
 Added at, AAGUID and can be synced are labels, for the owner to tell passkeys apart. The browser
 reports them, nothing proves them, and nothing is decided on them.
+
+## Names
+
+The owner names each passkey. The names are in the signed history, so every browser shows the same ones
+and only a passkey of the lock can change them. They are sealed, because that history passes through
+the control plane, to each machine and to every tab the owner opens.
+
+One key seals the names of a lock: the names key, 32 random bytes, made by the browser that writes the
+lock's first statement of the second version. The state holds its ID, the SHA-256 of
+`lem-lock-names-key-id-v1`, a zero byte, the lock ID and the key.
+
+A sealed name is empty, for a passkey without one, or 92 bytes: a random nonce of 12, then AES-256-GCM
+under the names key of the name padded with zeros to 64 bytes, with its tag of 16. The associated data
+is `lem-lock-passkey-label-v1`, a zero byte, the lock ID, `bytes` credential ID, `i32` algorithm and
+`bytes` public key. So a sealed name opens beside its own passkey and no other. A Change that leaves a
+name alone copies its 92 bytes.
+
+A name is 1 to 64 bytes of UTF-8, with no control, direction or zero-width character and no `#`. It
+has at least one character that shows, no space at either end and no two together, in any of the
+characters that look like a space. The browser brings what is typed to Unicode form C first. **A
+machine takes a sealed name unread**, for it must judge a Change the same whether it holds the names
+key or not. Whoever opens one checks it then, and shows a name that breaks these rules as none.
+
+Transports say how a browser may reach the passkey, as the browser that made it was told: 1 `usb`,
+2 `nfc`, 4 `ble`, 8 `smart-card`, 16 `hybrid`, 32 `internal`, added up, and 0 for not known. The two
+high bits are zero, so a new kind of transport needs a third version of the statements. Like the other
+labels they are never decided on. A browser asks for a passkey with the transports that it was told itself
+when it made it, and with none for any other: the passkey may be on another device there.
+
+### The names key
+
+Each machine of the lock keeps the key, and gives it only to a browser that unlocked:
+
+- A `lock.request` with `names` asks for it. The control plane passes that on to an engine that knows it,
+  and nothing hangs on it: left out, the browser shows no names and offers no rename.
+- The `lock_report` then has `reads`, the newest version of Lock's statements the engine reads, whatever
+  its lock is. While Lock is on it also has `names_key`, if the machine has the key: AES-256-GCM with a
+  random nonce of 12 before it, under HKDF-SHA-256 of the operation secret with no salt and the info
+  `lem-lock-names-wrap-v1`, a zero byte, `text` control plane origin, `text` machine ID, `u32` key version
+  and `u32` the secret's epoch, and with the lock ID as associated data. With Lock on the machine gives
+  that secret only for a pass.
+- A `lock_take` with `names_key`, 32 bytes, brings it. The machine keeps the key whose ID its state has,
+  whoever brings it, and says nothing of any other.
+- When Lock goes off, by a Change or by `lem lock off`, the machine removes the key in the same write. From
+  then on it gives its secret to whomever the control plane sends.
+
+A browser takes a key only if its ID is the state's, and keeps it until sign-out under a key that nothing can
+export. It keeps the key of a statement of its own before that statement leaves, since until a machine has it
+there is no other copy. It hands the key to a machine:
+
+- alone, after a report signed by that machine that it is on, at the head this browser holds. Never with
+  `lock.start`: that is sealed to a secret from before, which the control plane may have been given.
+- only if a person vouched for the machine in this browser: added it here, locked it from here or compared its
+  key; or if this browser gave the lock its first name, and the machine was in the person's list, held
+  to its key and under this lock, before they pressed. That holds for this names key alone: not for that of a browser
+  whose first name was taken instead. Any other machine is one that the control plane named, and could be its
+  own.
+
+The first statement of the second version goes only to a lock whose machines have each said that they read it,
+one that is away included. An engine from before names refuses it, stays behind, and lets nobody in until it
+is updated at the machine. Until all have said so the browser makes no rename, and an added passkey, a removal,
+a new epoch and turning Lock off are statements of the first version. A new lock has names from its First,
+and is started at no machine that does not say that it reads them.
+
+**The names can be lost for good**, and nothing else with them: where no machine and no browser has the key
+any more. That is so when the browser that gave the first name signs out before a machine was given the
+key, when the only machine that had it is gone, and when the control plane drops each hand-over until then.
+The passkeys go on as before without names, and none can be given one. The format allows a remedy, a Change
+with another names key ID, which no page offers yet.
+
+What the names are not hidden from: a browser that had the names key and was shut out can read later
+names, if it also comes by a later history. The history itself shows that a passkey has a name and
+when that changed, never how long it is.
+
+**[The first-key risk](#machines-a-browser-may-trust) is wider for names than for access.** A machine that the
+control plane plants before the lock has its first name, or before the person turns Lock on, gets no pass and
+no access to a real machine. But it does get the key to every passkey name of the lock, for the lock's life.
 
 ## The lock ID
 
@@ -139,6 +222,15 @@ A Change names the whole new state. It is taken when a passkey in the _current_ 
 - its previous head is the head of the current state, and
 - its sequence number is exactly one more.
 
+Once a state is of the second version, so is every Change after it, for one of the first would drop
+every name. A Change may have another names key ID, for names begun again once nobody has the key to the
+old ones: each passkey that stays then has no name, or a sealed name of other bytes than before. Whether
+a name opens under the new key no machine can tell, and one that does not is shown as none. A machine
+drops the old key in the same write. No page makes such a Change yet. A Change of the second version
+leaves added at, AAGUID and can be synced as they were for each passkey that stays, so that a person has
+something to hold a name against. It may follow a state of the first version, and that is how a lock made before there were
+names gets them: what it signed before stays as it is, byte for byte, and so do its heads.
+
 Its epoch is the one before, or a new one, which ends every pass there is. Epochs are random and not
 counted because the control plane can drop a Change. Two browsers may sign the others out from the
 same state, in the same way, and only one of the two Changes is taken. The other browser has a pass
@@ -150,7 +242,8 @@ like any other of that epoch, until the next new one.
 A Change that takes a passkey out of the set, or gives its credential ID another key, is refused
 unless it takes a new epoch. So nothing that was given out under the lock and epoch outlasts the
 removal, and nothing comes back when the same passkey is added again. The browser's library makes the
-new epoch for such a Change by itself. Labels and order may change in the same epoch.
+new epoch for such a Change by itself. Names, transports and order may change in the same epoch, and in
+the first version every label may.
 
 A new epoch, and so each removal, ends every pass but the one signed with it, and all that stands
 under a pass: every delegation and every live session. Every other browser needs
@@ -176,7 +269,7 @@ Turning Lock off is a Change, and the last one: nothing follows it. Turning Lock
 another lock, with a new lock ID and a new chain.
 
 At most 1,024 Changes follow a First. There is room for 256 more that only take away: they remove
-passkeys, take a new epoch or turn Lock off, and add or alter nothing. The last of those can only
+passkeys, take a new epoch or turn Lock off, and add or alter nothing, names and version included. The last of those can only
 turn Lock off. Each signed statement is at most 23,049 bytes, so a whole chain is below 30 MB.
 
 ## A browser's proofs
@@ -211,7 +304,8 @@ What stops a proof from serving twice differs by kind:
 ## Machines a browser may trust
 
 A browser holds a machine to the first key it sees it with, and from then on refuses any other,
-whatever signs for it. Only a person changes that: by comparing the new key's fingerprint at the
+whatever signs for it. The machine then reads as changed, with the comparison beside it, and never as
+offline, whatever the control plane says of it. Only a person changes that: by comparing the new key's fingerprint at the
 machine (`lem lock status` prints it), or by removing the machine. The first key is the control plane's
 word. One that lies at that moment has its own key held for the machine until a person compares it.
 
@@ -241,17 +335,33 @@ tab holds the machine to the key in its delegation, as it cannot see the browser
 
 ## What the browser must still do
 
-`join`, `newPass`, `newChange` and `sign` ask for a touch in the one safe order. A browser that
+`join`, `newPass`, `newChange` and `begin` ask for a touch in the one safe order. A browser that
 knows no lock:
 
 1. opens the chain it is shown, by the lock ID the chain itself claims, and checks all of it,
 2. checks that the chain's account is the one signed in,
-3. asks for the touch, for any passkey, and
-4. requires that the lock ID the passkey hands back is the chain's.
+3. asks for the touch, naming the chain's passkeys, so that a device offers none of another lock,
+4. checks the signature against them, and
+5. requires proof that the chain is the owner's: the passkey hands back a lock ID, and it is the
+   chain's, or it hands back none and has signed this chain's First or one of its Changes.
 
 Before the last step it stores, sends and trusts nothing. The control plane can make a lock of its
 own and put the owner's real passkey in the set. The chain is then sound, and the owner's touch signs
-a pass that is good for it. Only the lock ID in the passkey tells the two apart.
+a pass that is good for it. Two things tell it from the owner's lock:
+
+- **The lock ID in the passkey.** WebAuthn lets an authenticator leave it out when it is asked for
+  passkeys by name, and requires it when it is asked for any. One that is handed back always counts:
+  if it is not the chain's, the answer is refused, whatever the passkey signed before.
+- **What the passkey signed before.** A First and a Change contain the lock ID, and a browser asks for
+  a signature on one only for a lock it has just made or already knows to be the owner's. The browser
+  checks that signature again, under the key that signed the pass and with this page's own origin as
+  the only one allowed. A credential ID alone proves nothing, as a lock can list the owner's under
+  another key and put the right one in later. Another origin proves nothing, as a page on another host
+  of the same domain can have the passkey sign anything. A pass proves nothing either, as it is what
+  is being asked for here.
+
+A passkey that shows neither, such as one that was added later and has signed no Change, is refused as
+`unsaid`. The next press asks for any passkey, and that one has to hand its lock ID back.
 
 The library stores nothing and shows nothing. The browser also:
 
@@ -279,6 +389,14 @@ The library stores nothing and shows nothing. The browser also:
 - calls a machine locked, or not locked, only by that machine's signed report. One that is behind or on
   a fork may still trust a passkey that was removed, so it names that machine with the passkey until
   the machine has signed for the removal.
+- reads the whole history of a machine that is on a fork, checks it as any other, and names each
+  passkey that machine accepts, one that was added only there too. It takes nothing of that history
+  into its own chain and sends that machine no Change.
+- calls machines split only by that history: it opens, ends at the head the machine signed, and has
+  another Change where this browser's chain has one. Anything less, a head it does not know included,
+  is a machine that could not be checked, for the control plane can make one up.
+- does not judge which side of a split is right, its own included. It shows the machines and passkeys
+  of each, and a person removes the machines of the wrong one and adds them again.
 - uses `loadChain` only for a chain from its own store or a lock it has just made. `join` and
   `loadChain` alone give an `OwnChain`, and `newPass`, `newChange` and `settle` take no other. A chain
   that `openChain` found sound may still be the control plane's.
@@ -287,6 +405,30 @@ The library stores nothing and shows nothing. The browser also:
 - treats a chain that is missing or withheld, where it knew one, as an error, and never as no Lock.
 - holds the machine, in the handshake, to the same key.
 - delegates only for an opening the person started or confirms.
+- tells the person what became of the lock since they last looked at it in this browser: a passkey
+  added or removed, Lock off, another lock in its place. It keeps the head they saw, walks its own
+  checked chain from there step by step, and moves that head only when they press. It leaves out what
+  this browser signed itself, by the head of each Change it made and never by the browser key in a pass,
+  which whoever signs chooses. It believes no date before that head was seen. A browser with nothing
+  kept cannot tell old from new, and says how many passkeys there are, as it does of another lock.
+- calls a passkey unknown to the password manager, which may then delete it on all of the person's devices,
+  only where that cannot be wrong. One that was made and never signed for, as soon as the person gives it
+  up. One that a Change removed, one whose lock a Change turned off, and one that something may be signed
+  for, only once every machine has just said, by a report it signed, that it is at the newest state and that
+  state has not got it, or that it is off. Every machine is each one the browser knows, each one in a list it
+  has read since the page opened, and each one it noted beside a passkey it made, before that could be signed
+  for, or before it gave that machine anything signed: a browser can lose its database, and the control plane
+  can leave a machine out of the list. With a machine it gives anything to, it notes the key it holds it to,
+  and an answer under another key does not count. Never because the wrong passkey answered, as whoever shows
+  the lock chooses which one is asked about. Never while a lock other than the passkey's own may be on, of
+  this account or another, or another account has a passkey noted here, as some systems then delete that
+  one's passkey instead (WebKit bugs 302624 and 322267); and for the same reason not in a browser that may
+  reach Apple's passwords. There the person deletes it, as the dialogs say. A passkey the person gave up is
+  not signed for, and what a touch under way signs for it is given to nobody.
+- has the password manager call the passkeys of a lock old, once a history it has checked ends with a Change
+  that turned that lock off, and every machine on the list has answered and is not under it. The request
+  names the lock's ID, which is the user ID of its passkeys and of no other's, and deletes nothing. A
+  machine's word alone is not enough, as `lem lock off` ends the lock on that machine only.
 - names the whole current set as `existing` when it makes a passkey. An authenticator that holds one
   of the lock's passkeys would otherwise put the new one in its place, as they share a user ID.
 
@@ -356,7 +498,7 @@ signed first would need a second touch.
 | `browser_behind` | holds an earlier state: asks for the Changes                       |
 | `clock`          | and the machine disagree on the time                               |
 | `ask_again`      | sealed to a key from before: asks for the report, then tries again |
-| `unreadable`     | can do nothing: `lem lock off` on the machine                        |
+| `unreadable`     | can do nothing: the machine is removed and added again              |
 | `unwritable`     | waits: the machine's disk is full or fails. It tries again         |
 
 ### Shares
@@ -404,9 +546,9 @@ take (`more`).
 
 A Change counts by the passkey that signed it, so whoever hands one over needs no pass. One the
 machine has is passed over. `refused` says why none was taken: `fork` when the machine took another
-Change for the same state, `gap` when one before is missing, `refused` when it does not verify,
-`ended` when they are of a lock that was turned off here, `unreadable`, and `unwritable` when its disk
-did not take them.
+Change for the same state, `gap` when one before is missing or a joining machine has not reached its
+head, `refused` when it does not verify, `ended` when they are of a lock that was turned off here,
+`unreadable`, and `unwritable` when its disk did not take them.
 
 A machine that cannot read its lock never reports `off`. It reports `unreadable` when the file is
 damaged, and `unwritable` when its disk or memory fails and it has not read the lock before.
@@ -417,7 +559,8 @@ is cut from the shares, `shares_cut` says so, and the shares that let somebody i
 with `more` therefore says nothing of the shares; only in the last does a missing `shares` mean that the
 machine could not read them.
 
-Nothing in the report is secret from the control plane, which can ask with a permit and a key of its own.
+Nothing in the report is secret from the control plane, which can ask with a permit and a key of its own. The
+passkeys' names and the [names key](#the-names-key) are in it only as sealed.
 What the report is worth is that the control plane cannot make one.
 
 ### A machine that was off when Lock was turned on
@@ -442,17 +585,26 @@ whether it goes on from that chain or from the offer.
 
 ### A machine added while Lock is on
 
+A browser that knows no lock asks the account's machines before it adds one, and goes by the first
+answer as it does everywhere. Where none of them settles it, or one that is online says nothing, it adds
+nothing until it is asked again or the person says to add the machine without Lock. One that the control
+plane calls too old for Lock, or that answers under another key than the browser holds it to, has said
+nothing. One that is offline is not waited for, unless the browser knew a lock and lost what it kept of it.
+
 The browser that adds a machine names the lock's ID and head in its sealed reply, in `enrol.lock`, and
 only if it checked the chain itself. The machine writes both down before it is enrolled. From its
 first moment it lets nobody in, with the code `machine_behind`, until it holds the chain up to that head: a
 control plane that brings a chain cut short could otherwise have it trust a passkey that was
-removed. Its report says `joining`. Any browser of the owner's brings the chain: `first` and
-`genesis` with the first Changes, and the rest in as many parts as they take. An engine from before
+removed. Its report says `joining`, with that ID and head and nothing of a chain. Any browser of the
+owner's brings the chain: `first` and `genesis` with the first Changes, and the rest in as many parts
+as they take. An engine from before
 Lock does not read a reply that names a lock, and is not added.
 
-A joining machine that is handed a true branch of its lock that ends with Lock off stays shut, since
-that branch never reaches the head it waits for. The way out is `lem lock off`, and then to remove the
-machine and add it again.
+A lock may have two true histories, where two browsers changed it at once. The machine writes nothing
+down before the chain holds the head it was added with, which need not be the last. It answers `gap` to
+each part until then, and keeps the parts in memory only, for 10 minutes from the last one. A part with
+`first` starts over. So a history without that head changes nothing, and the next browser's is taken. A
+browser sends none that lacks it.
 
 This is also the way back for a machine whose lock was turned off with `lem lock off`: that lock's ID does
 not start there again at anybody's word over the network, so the owner removes the machine and adds it
@@ -490,7 +642,33 @@ Both also say which passkeys were added and removed since, and that Lock was tur
 the passkey that signed it. `lem lock status` shows the last five. The date beside one is what its signer
 wrote; the log has the machine's own.
 
-A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
+A running engine tells the owner's phone as well, by the push notifications the owner turned on there
+for the Agent view, and whether the Agent view is on now or not. Without one turned on there is no push.
+
+| The machine took              | The notification                  |
+| ----------------------------- | --------------------------------- |
+| a `lock.start`                | "Lock was turned on"              |
+| a passkey added               | "A passkey was added to Lock"     |
+| a passkey removed             | "A passkey was removed from Lock" |
+| a Change that turns Lock off  | "Lock was turned off"             |
+
+- It goes from the machine to the push service, sealed to the phone. The control plane is told nothing
+  of it, and no answer to a browser says that it was sent. The push service learns that this phone was
+  sent a message, and when. The message has the size and headers of an agent's.
+- It names no passkey, person or machine. Several passkeys added or removed at once, by one Change or
+  more, are counted: "2 passkeys were added to Lock". A tap opens Lock in Settings.
+- A Change the machine had, one it refuses, and what was in the lock a machine was added with send none.
+- Each machine sends its own. Those for one change have one `tag`, a hash of the kind and the head, for
+  the browser to show them as one.
+- The first three of a kind in an hour go out at once. What comes after waits until the limit allows,
+  and goes out as one, with its count.
+- One the push service does not take is sent again after 5 minutes, then 30 minutes, 2 hours and 12
+  hours. What has not reached every one of the owner's phones when the engine stops is told to all of
+  them again at its next start, at three starts in all.
+- `lem lock off`, at the machine, sends none.
+
+`lem lock status` gives each passkey's name, where the machine has the names key, and its code. The code is a
+hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
 key's fingerprint. A lock ID and a head are shown by their own first 100 bits. The dashboard shows
 the same (`protocol/lock-names-v1.json`).
@@ -505,11 +683,15 @@ and keeps the chain, for the owner's other machines.
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the names key |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
+| `lock-told.json` | the lock ID and the head up to which the owner was told what changed. How far each start since then told it, three at most. Without it, the news begins with the next Change |
 
-The two JSON files hold a SHA-256 of their content and are written whole, with `fsync`, before
+`lock.json` is in format 2 from the first statement with names on, and in format 1 before. An engine from
+before names reads only the first, so a lock that has none can still go back to one.
+
+`lock.json` and `lock-used.json` hold a SHA-256 of their content and are written whole, with `fsync`, before
 anything acts on them. The state is made anew from the passkeys' signatures at each start. The new
 secret's epoch is written with the Change that calls for it, so a crash before the secret is
 replaced is made good at the next start. When `lock-used.json` is lost the machine makes a new
@@ -540,6 +722,18 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
   on a branch of it, at a machine that has Lock off. That lets nobody in whom the control plane could
   not let in there already, and the machine's report shows that it is behind or on a fork.
 - `lem lock off` does not keep it off: the control plane can turn Lock on again with another lock.
+- Lock cannot keep someone with a pass from silencing the push: a pass opens a terminal, and from there they
+  can delete the phone's address or stop the engine. What they cannot erase is the signed history,
+  which the owner's other browsers show.
+- Lem asks the push service to keep each push for 24 hours for a phone that is off. "A session needs you"
+  can so arrive up to a day late. Apple limits how many it keeps for such a phone, and for its own push
+  notifications says that it keeps one for each app, usually the latest; it does not say whether that
+  holds for web push. A push for the lock may therefore be replaced by a later "A session needs you" and
+  never seen. `lem lock status` shows the last changes regardless, and
+  Settings the passkeys that the lock has now.
+- A start counts as one of a change's three tellings even when nothing could be sent, so three restarts
+  during an outage just after a change use them up and the phone is not told; the log and
+  `lem lock status` still show it.
 - A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
   passkey from a machine until a browser that has the Change opens that machine.
 - An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in
@@ -549,6 +743,16 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - An engine from before Lock knows nothing of it and admits any browser. The installer does not go
   back to one while there is a lock, but an older release's own installer does not know that rule.
 - A browser that has never seen a lock can be told that there is none.
+- A browser learns of a Change from the machines that have it. If such a machine is off, or its answer is
+  held up on the way, the notice comes later. Until then the browser opens no machine whose passkeys
+  changed, except in a tab of a resource's own, which shows no head. A machine whose Lock was turned off
+  admits as it does without Lock, so that notice can come late with no other sign.
+- Of two Changes signed on the same state and brought to different machines, a browser follows the one it
+  hears first and can never follow the other, and it shows no notice of the other. Opening a machine that
+  took the other says that it cannot use the lock.
+- A page that lies can leave the notice out, and a tab of a resource's own shows none. Whoever sits at a
+  browser can dismiss it there, and in no other. A page asks each machine that has the lock when it is
+  loaded, and again when the person comes back to it and that machine was not heard for an hour.
 - A browser that has never seen a lock cannot tell an old part of its chain from all of it. Shown a
   chain that stops before a passkey was removed, it still believes that passkey. This takes the
   control plane and whoever holds the removed passkey together.

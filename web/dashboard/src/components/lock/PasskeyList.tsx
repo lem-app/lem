@@ -4,27 +4,40 @@
 // The passkeys of the lock, from the history this browser checked and what its machines signed. The
 // control plane has no part in any of it but the machines' names.
 
-import { KeyIcon, PlusIcon } from '@phosphor-icons/react';
+import { KeyIcon, PlusIcon, ShieldWarningIcon } from '@phosphor-icons/react';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { useState } from 'react';
 import { useLock } from '@/app-context';
+import { Text } from '@/components/sharing/bits';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { Alert, Card } from '@/components/ui/card';
 import type { PasskeyView } from '@/lock/keeper';
+import { addedOn, called, keeperName, UNKNOWN } from '@/lock/passkey-kind';
 import { AddPasskeyDialog } from './AddPasskey';
-import { MachineNames, useNotTaken } from './MachineNames';
-import { addedOn, keeperName } from './passkey-kind';
+import { MachineNames, useNotTaken, useStranded } from './MachineNames';
+import { PasskeyOffer } from './PasskeyOffer';
 import { RemovePasskeyDialog } from './RemovePasskey';
+import { RenamePasskeyDialog } from './RenamePasskey';
 
 export function PasskeyList() {
   const view = useLock();
-  const [dialog, setDialog] = useState<'add' | PasskeyView | null>(null);
+  const [dialog, setDialog] = useState<'add' | { what: 'rename' | 'remove'; passkey: PasskeyView } | null>(
+    null,
+  );
   // The one passkey left has no Remove: without it nobody could sign anything any more.
   const several = view.passkeys.filter((p) => p.state === 'in').length > 1;
-  const open = view.state === 'open';
+  const stranded = useStranded();
+  const open = view.state === 'open' && !stranded;
   const close = () => setDialog(null);
+  const isNew = (p: PasskeyView) => p.state === 'in' && view.fresh.includes(encodeBase64Url(p.credentialId));
+  const news = view.passkeys.filter(isNew).length;
   return (
     <>
+      {news > 0 && (
+        <Alert variant="warning" icon={ShieldWarningIcon}>
+          Not you? Remove {news === 1 ? 'it' : 'them'}, then check every passkey here.
+        </Alert>
+      )}
       {view.passkeys.length > 0 && (
         <Card>
           <div className="flex min-h-13 items-center justify-between gap-3 border-b border-border px-5 py-2.5">
@@ -36,12 +49,21 @@ export function PasskeyList() {
               </Button>
             )}
           </div>
+          {view.offer === 'second' && (
+            <div role="status" className="border-b border-border bg-subtle px-5 py-2.5">
+              <PasskeyOffer offer="second" onAdd={() => setDialog('add')} />
+            </div>
+          )}
           <ul className="divide-y divide-border" aria-label="Passkeys">
             {view.passkeys.map((p) => (
               <Row
-                key={encodeBase64Url(p.credentialId)}
+                key={`${encodeBase64Url(p.credentialId)} ${encodeBase64Url(p.publicKey)}`}
                 passkey={p}
-                onRemove={open && several && p.state === 'in' ? () => setDialog(p) : null}
+                isNew={isNew(p)}
+                onRename={open && p.state === 'in' ? () => setDialog({ what: 'rename', passkey: p }) : null}
+                onRemove={
+                  open && several && p.state === 'in' ? () => setDialog({ what: 'remove', passkey: p }) : null
+                }
               />
             ))}
           </ul>
@@ -50,18 +72,36 @@ export function PasskeyList() {
               None of your machines has answered yet, so this list may be out of date.
             </p>
           )}
+          {[...view.machines.values()].some((m) => m.unread) && (
+            <p role="status" className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
+              Passkeys of a machine could not be read, so this list may not be complete.
+            </p>
+          )}
         </Card>
       )}
       {dialog === 'add' && <AddPasskeyDialog close={close} />}
-      {dialog !== null && dialog !== 'add' && <RemovePasskeyDialog passkey={dialog} close={close} />}
+      {dialog !== null && dialog !== 'add' && dialog.what === 'rename' && (
+        <RenamePasskeyDialog passkey={dialog.passkey} close={close} />
+      )}
+      {dialog !== null && dialog !== 'add' && dialog.what === 'remove' && (
+        <RemovePasskeyDialog passkey={dialog.passkey} close={close} />
+      )}
     </>
   );
 }
 
-function Row({ passkey: p, onRemove }: { passkey: PasskeyView; onRemove: (() => void) | null }) {
-  const name = keeperName(p);
+interface RowProps {
+  passkey: PasskeyView;
+  isNew: boolean;
+  onRename: (() => void) | null;
+  onRemove: (() => void) | null;
+}
+
+function Row({ passkey: p, isNew, onRename, onRemove }: RowProps) {
+  const name = called(p);
+  const added = `, added ${addedOn(p)}`;
   return (
-    <li className="flex items-center gap-3.5 px-5 py-3.5 text-sm">
+    <li className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-5 py-3.5 text-sm sm:flex-nowrap">
       <span
         aria-hidden="true"
         className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-subtle text-muted-foreground"
@@ -69,37 +109,72 @@ function Row({ passkey: p, onRemove }: { passkey: PasskeyView; onRemove: (() => 
         <KeyIcon className="size-4" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-medium">{name}</span>
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          <Text wrap value={name} className="font-medium" />
+          {isNew && <span className="text-xs text-amber-700">New</span>}
+        </span>
         <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
           <Meta passkey={p} />
         </div>
       </div>
-      {onRemove !== null && (
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label={`Remove ${name}, added ${addedOn(p)}`}
-          onClick={onRemove}
-        >
-          Remove
-        </Button>
+      {(onRename !== null || onRemove !== null) && (
+        <div className="flex w-full shrink-0 gap-2 pl-12.5 sm:w-auto sm:pl-0">
+          {onRename !== null && (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={`Rename ${name}${p.name === '' ? added : ''}`}
+              onClick={onRename}
+            >
+              Rename
+            </Button>
+          )}
+          {onRemove !== null && (
+            <Button size="sm" variant="outline" aria-label={`Remove ${name}${added}`} onClick={onRemove}>
+              Remove
+            </Button>
+          )}
+        </div>
       )}
     </li>
   );
 }
 
+const NOT_YET = {
+  adding: 'Not added yet',
+  renaming: 'Not renamed yet',
+  removing: 'Not removed yet',
+} as const;
+
 function Meta({ passkey: p }: { passkey: PasskeyView }) {
   const notTaken = useNotTaken();
+  const keeper = keeperName(p);
   switch (p.state) {
     case 'in':
       // Whether it did sync is nothing the browser tells.
-      return `${p.syncable ? 'Can sync' : 'On one device'} · added ${addedOn(p)}`;
+      return [
+        keeper !== called(p) && keeper !== UNKNOWN && keeper,
+        p.syncable ? 'can sync' : 'on one device',
+        `added ${addedOn(p)}`,
+        p.usedHere && 'used in this browser',
+      ]
+        .filter((x) => x !== false)
+        .map((x, i) => (i === 0 ? x.charAt(0).toUpperCase() + x.slice(1) : x))
+        .join(' · ');
     case 'adding':
+    case 'renaming':
     case 'removing':
       return (
         <>
-          <span>{p.state === 'adding' ? 'Not added yet' : 'Not removed yet'}</span>
+          <span>{NOT_YET[p.state]}</span>
           <MachineNames label="Waiting for" ids={notTaken} />
+        </>
+      );
+    case 'apart':
+      return (
+        <>
+          <span>Not on every machine</span>
+          <MachineNames label="Opens" ids={p.acceptedBy} />
         </>
       );
     case 'removed':

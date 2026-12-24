@@ -1005,68 +1005,8 @@ func TestShareReports(t *testing.T) {
 	t.Fatal("no report was refused")
 }
 
-// The owner's list says, of each terminal share, whether a guest connected under it while it let
-// them type: from the control plane's record of the connection, a viewer's never counting, and
-// still after the share ended. Only the owner is told.
-func TestTypistConnectedInOwnersList(t *testing.T) {
-	parallel(t)
-	w := sharingSetup(t, false)
-	typist := w.share(trm, "terminal.typist")
-	viewer := w.share(trm2, "terminal.viewer")
-	w.snap(item(typist), item(viewer))
-	told := func() map[string]*bool {
-		t.Helper()
-		out := map[string]*bool{}
-		for _, s := range cptest.Body[wire.ShareListResponse](t, w.alice.Do(http.MethodGet, "/v1/shares", nil), "share.list.response").Shares {
-			out[s.ID] = s.TypistConnected
-		}
-		return out
-	}
-	is := func(when string, id string, want bool) {
-		t.Helper()
-		if got := told()[id]; got == nil || *got != want {
-			t.Fatalf("%s: typist_connected of %s is %v, want %v", when, id, got, want)
-		}
-	}
-	is("nobody connected", typist.ID, false)
-	is("nobody connected", viewer.ID, false)
-	sig := w.bob.Signal()
-	w.guest(sig, viewer)
-	is("a viewer connected", viewer.ID, false)
-	is("a viewer connected", typist.ID, false)
-	w.guest(sig, typist)
-	is("the typist connected", typist.ID, true)
-	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+typist.ID+"/revoke", nil); r.Status != http.StatusNoContent {
-		t.Fatalf("revoke: %d %s", r.Status, r.Body)
-	}
-	is("the share revoked", typist.ID, true)
-	// The guest's Shared with me, which has the share they connected under, says nothing of it.
-	shared := cptest.Body[wire.SharedListResponse](t, w.bob.Do(http.MethodGet, "/v1/shared", nil), "shared.list.response").Shares
-	found := false
-	for _, s := range shared {
-		found = found || s.ID == typist.ID
-		if s.TypistConnected != nil {
-			t.Fatalf("the guest is told typist_connected of %s", s.ID)
-		}
-	}
-	if !found {
-		t.Fatalf("the guest's list lacks the share they connected under: %+v", shared)
-	}
-	// The guest's own list, of a terminal of their own that nobody connected to, says only that.
-	m := cptest.EnrollMachine(t, w.bob, w.h.NewEngine("192.0.2.11")).Sharing()
-	m.SnapshotV2(t, m.Connect(t, w.h), 1, nil, nil, cptest.Terminal(trm))
-	r := w.bob.Do(http.MethodPost, "/v1/shares", map[string]any{"machine_id": m.ID, "resource": trm, "role": "terminal.typist"})
-	if r.Status != http.StatusCreated {
-		t.Fatalf("the guest's own invite: %d %s", r.Status, r.Body)
-	}
-	own := cptest.Body[wire.ShareListResponse](t, w.bob.Do(http.MethodGet, "/v1/shares", nil), "share.list.response").Shares
-	if len(own) != 1 || own[0].MachineID != m.ID || own[0].TypistConnected == nil || *own[0].TypistConnected {
-		t.Fatalf("the guest's own list %+v", own)
-	}
-}
-
-// A guest who may type connects only once the record the owner's Agent view reads is written; a
-// viewer's connection is not held to it.
+// A guest who may type connects only once the audit record of it is written; a viewer's connection is
+// not held to it.
 func TestTypistConnectionNeedsItsRecord(t *testing.T) {
 	parallel(t)
 	w := sharingSetup(t, false)
