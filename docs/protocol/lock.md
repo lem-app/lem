@@ -532,7 +532,9 @@ for the Agent view, and whether the Agent view is on now or not. Without one tur
 - The first three of a kind in an hour go out at once. What comes after waits until the limit allows,
   and goes out as one, with its count.
 - One the push service does not take is sent again after 5 minutes, then 30 minutes, 2 hours and 12
-  hours. What has not reached the owner when the engine stops is told again at its next start.
+  hours. What has not reached every one of the owner's phones when the engine stops is told to all of
+  them again at its next start, at three starts in all.
+- `lem lock off`, at the machine, sends none.
 
 A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
@@ -552,7 +554,7 @@ and keeps the chain, for the owner's other machines.
 | `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the endorsement |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
-| `lock-told.json` | the lock ID and the head up to which the owner was told what changed. Without it, the news begins with the next Change |
+| `lock-told.json` | the lock ID and the head up to which the owner was told what changed. How far each start since then told it, three at most. Without it, the news begins with the next Change |
 
 `lock.json` and `lock-used.json` hold a SHA-256 of their content and are written whole, with `fsync`, before
 anything acts on them. The state is made anew from the passkeys' signatures at each start. The new
@@ -588,8 +590,12 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - Lock cannot keep someone with a pass from silencing the push: a pass opens a terminal, and from there they
   can delete the phone's address or stop the engine. What they cannot erase is the signed history,
   which the owner's other browsers show.
-- The push service keeps every push of Lem's for 24 hours. A phone that is off for longer does not get
-  it, and one that was off can show "A session needs you" up to a day late.
+- Lem asks the push service to keep each push for 24 hours for a phone that is off. "A session needs you"
+  can so arrive up to a day late. Apple limits how many it keeps for such a phone, and for its own push
+  notifications says that it keeps one for each app, usually the latest; it does not say whether that
+  holds for web push. A push for the lock may therefore be replaced by a later "A session needs you" and
+  never seen. `lem lock status` shows the last changes regardless, and
+  Settings the passkeys that the lock has now.
 - A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
   passkey from a machine until a browser that has the Change opens that machine.
 - An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in

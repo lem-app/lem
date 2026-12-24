@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -212,13 +213,15 @@ type tellings struct {
 	mu      sync.Mutex
 	got     []string
 	reached bool
+	// A kind that does not reach the owner even so.
+	but string
 }
 
 func (w *tellings) hear(what, head string, n int, done func()) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.got = append(w.got, fmt.Sprintf("%d %s %s", n, what, head))
-	if w.reached {
+	if w.reached && what != w.but {
 		done()
 	}
 }
@@ -292,5 +295,90 @@ func TestNewsNoPhoneHasIsToldAgainAfterARestart(t *testing.T) {
 	r.restart()
 	if got := r.told(w); len(got) != 0 {
 		t.Errorf("the owner had it, and is told again: %v", got)
+	}
+}
+
+// The first kind reaches the owner before the second is handed over.
+func TestOneKindToldDoesNotSettleAnother(t *testing.T) {
+	parallel(t)
+	w := &tellings{reached: true, but: gate.TurnedOff}
+	r := newLockRig(t, harnessOpts{lockChanged: w.hear})
+	r.turnOn()
+	r.told(w)
+	r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.lock.Change(r.passkey, locktest.TurnOff)
+	take := locktest.Take(r.lock.Head(), r.lock.Changes...)
+	if rep := r.ask(1, &take); rep.Refused != "" {
+		t.Fatalf("%+v", rep)
+	}
+	r.told(w)
+	r.restart()
+	if got := r.told(w); !slices.Contains(got, "1 lock_off "+take.Head) {
+		t.Errorf("that Lock was turned off reached nobody, and after a restart is told no more: %v", got)
+	}
+}
+
+// failingAddress has the push service refuse one address each time, and take the rest.
+type failingAddress struct{ pushService }
+
+const badAddress = "https://web.push.apple.com/BAD"
+
+func (p *failingAddress) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := p.pushService.RoundTrip(r)
+	if r.URL.String() == badAddress {
+		res.StatusCode = http.StatusForbidden
+	}
+	return res, err
+}
+
+func TestRestartsDoNotTellAPhoneWithoutEnd(t *testing.T) {
+	parallel(t)
+	apple := &failingAddress{}
+	var pushes atomic.Pointer[push.Service]
+	r := newLockRig(t, harnessOpts{lockChanged: func(what, head string, n int, done func()) {
+		if s := pushes.Load(); s != nil {
+			s.LockChanged(what, head, n, done)
+			return
+		}
+		done()
+	}})
+	r.turnOn()
+	r.newsTold()
+	open := func() *push.Service {
+		s := push.Open(push.Options{Files: r.dir, Origin: r.cp.origin, Transport: apple})
+		pushes.Store(s)
+		return s
+	}
+	s := open()
+	for _, address := range []string{phoneAddress, badAddress} {
+		phone, err := ecdh.P256().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vapid, err := ecdh.P256().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if refused := s.Subscribe(address, phone.PublicKey().Bytes(), make([]byte, 16), vapid.Bytes()); refused != "" {
+			t.Fatal(refused)
+		}
+	}
+	r.change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.newsTold()
+	s.Wait()
+	for range 8 {
+		s = open()
+		r.restart()
+		r.newsTold()
+		s.Wait()
+	}
+	told := 0
+	for _, address := range apple.take() {
+		if address == phoneAddress {
+			told++
+		}
+	}
+	if told != 3 {
+		t.Errorf("one passkey added and 8 restarts: the phone that works is told %d times", told)
 	}
 }

@@ -63,12 +63,23 @@ func (g *Gate) tell(news []Event) {
 }
 
 // News is what happened to the lock since it was last asked for. It comes again at the next start
-// unless Settle says before that it need not.
+// unless Settle says before that it need not, at maxStarts starts in all. That is written before it is
+// given, so that an engine which stops while it tells the owner cannot do so without end.
 func (g *Gate) News() []Event {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	n := g.news
 	g.news, g.given = nil, g.heard
+	if len(n) == 0 || g.told == nil {
+		return n
+	}
+	starts := slices.Clone(g.starts)
+	if g.counted {
+		starts = starts[:len(starts)-1]
+	}
+	// A disk that does not take it is no reason to keep the news from the owner.
+	_ = g.note(*g.told, append(starts, g.given.Head))
+	g.counted = len(g.starts) > len(starts)
 	return n
 }
 
@@ -79,11 +90,13 @@ func (g *Gate) Settle() error {
 	if g.given == nil || g.told != nil && *g.given == *g.told {
 		return nil
 	}
-	return g.note(*g.given)
+	return g.note(*g.given, nil)
 }
 
 // toldFile is apart from the lock's own, which an older engine reads strictly.
 const toldFile = "lock-told.json"
+
+const maxStarts = 3
 
 // toldTo is how far into a lock its owner has been told.
 type toldTo struct {
@@ -93,27 +106,35 @@ type toldTo struct {
 	New bool `json:"new,omitempty"`
 }
 
-// readTold has none for a file that is not there or cannot be read: the news then begins with what is
-// signed from now on.
-func readTold(d *devstate.Dir) *toldTo {
-	raw, err := d.ReadFile(toldFile, 4<<10)
-	if err != nil {
-		return nil
-	}
-	var m toldTo
-	if json.Unmarshal(raw, &m) != nil {
-		return nil
-	}
-	return &m
+type toldRecord struct {
+	toldTo
+	Starts []string `json:"starts,omitempty"`
 }
 
-func (g *Gate) note(m toldTo) error {
-	raw, err := json.Marshal(m)
+// readTold has none for a file that is not there or cannot be read: the news then begins with what is
+// signed from now on. What maxStarts starts have given counts as told.
+func readTold(d *devstate.Dir) (*toldTo, []string) {
+	raw, err := d.ReadFile(toldFile, 4<<10)
+	if err != nil {
+		return nil, nil
+	}
+	var r toldRecord
+	if json.Unmarshal(raw, &r) != nil {
+		return nil, nil
+	}
+	if n := len(r.Starts) - maxStarts; n >= 0 {
+		return &toldTo{LockID: r.LockID, Head: r.Starts[n]}, r.Starts[n+1:]
+	}
+	return &r.toldTo, r.Starts
+}
+
+func (g *Gate) note(m toldTo, starts []string) error {
+	raw, err := json.Marshal(toldRecord{m, starts})
 	if err == nil {
 		err = g.cfg.Dir.WriteFile(toldFile, raw)
 	}
 	if err == nil {
-		g.told = &m
+		g.told, g.starts, g.counted = &m, starts, false
 	}
 	return err
 }
@@ -122,7 +143,7 @@ func (g *Gate) note(m toldTo) error {
 func (g *Gate) begin(m toldTo) {
 	heard := m
 	g.heard = &heard
-	_ = g.note(m)
+	_ = g.note(m, nil)
 }
 
 // hear finds what the lock just read has that its owner has not been told of. What was in the lock a

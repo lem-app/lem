@@ -321,3 +321,63 @@ func TestEveryPushIsKeptForADay(t *testing.T) {
 		w.pass(2 * time.Minute)
 	}
 }
+
+// With other keys nothing was ever delivered to it.
+func TestAPhoneThatWorksStaysSoWhenItsPageGivesTheSameAgain(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		w := newLockWorld(t)
+		p := w.phone("phone")
+		w.changed(LockAdded, "1")
+		w.pass(25 * time.Hour)
+		auth := slices.Clone(p.auth)
+		if !same {
+			auth[0]++
+		}
+		if refused := w.s.Subscribe(p.endpoint, p.key.PublicKey().Bytes(), auth, p.vapid.Bytes()); refused != "" {
+			t.Fatal(refused)
+		}
+		for i := range MaxSubscriptions {
+			w.pass(time.Minute)
+			w.phone(fmt.Sprintf("new%d", i))
+		}
+		if got := urls(w.changed(LockAdded, "2")); slices.Contains(got, p.endpoint) != same {
+			t.Errorf("given again, the same: %v; told %v", same, got)
+		}
+	}
+}
+
+// failsAt has the push service refuse one address for now, and take the rest.
+type failsAt struct {
+	*apple
+	url string
+}
+
+func (f failsAt) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := f.apple.RoundTrip(r)
+	if err == nil && r.URL.String() == f.url {
+		res.StatusCode = http.StatusServiceUnavailable
+	}
+	return res, err
+}
+
+func TestNotDoneWhileOnePhoneOfTwoIsStillToBeTried(t *testing.T) {
+	for _, bad := range []string{"one", "two"} {
+		w := newLockWorld(t)
+		one, two := w.phone("one"), w.phone("two")
+		at := failsAt{w.apple, map[string]*phone{"one": one, "two": two}[bad].endpoint}
+		w.s.send.client.Transport = at
+		done := 0
+		if got := w.changes(LockAdded, "1", 1, func() { done++ }); len(got) != 2 || done != 0 {
+			t.Errorf("%s fails: %d pushes, done %d times", bad, len(got), done)
+		}
+		for _, after := range lockRetries {
+			if done != 0 {
+				t.Errorf("%s fails: done before its last try", bad)
+			}
+			w.pass(after)
+		}
+		if done != 1 {
+			t.Errorf("%s has failed each time: done %d times", bad, done)
+		}
+	}
+}

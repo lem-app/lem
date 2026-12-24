@@ -295,3 +295,40 @@ func TestADamagedFilePutBackWithALaterChangeIsNews(t *testing.T) {
 		t.Errorf("news %+v", got)
 	}
 }
+
+// An engine that stops each time before the news is settled would tell it at every start. A Change
+// that came later has three tellings of its own.
+func TestNewsIsGivenAtThreeStartsAtMost(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	r.g.News()
+	if err := r.g.Settle(); err != nil {
+		t.Fatal(err)
+	}
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey())))
+	var got []string
+	give := func() {
+		what := ""
+		for _, e := range r.g.News() {
+			what += e.What + " "
+		}
+		got = append(got, what)
+	}
+	give()
+	r.open()
+	give()
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Remove(2)))
+	give()
+	for range 5 {
+		r.open()
+		give()
+	}
+	both, late := PasskeyAdded+" "+PasskeyRemoved+" ", PasskeyRemoved+" "
+	if want := []string{PasskeyAdded + " ", PasskeyAdded + " ", late, both, late, "", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("given %q\nwant  %q", got, want)
+	}
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey())))
+	if got := r.g.News(); len(got) != 1 || got[0].What != PasskeyAdded {
+		t.Errorf("the next Change: %+v", got)
+	}
+}

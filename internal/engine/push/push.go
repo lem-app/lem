@@ -259,12 +259,15 @@ func (s *Service) Subscribe(endpoint string, p256dh, auth, key []byte) string {
 	// A page gives what it has each time it opens: the same again changes nothing, and writes
 	// nothing.
 	for _, old := range s.subs {
+		if old.Endpoint != endpoint || !bytes.Equal(old.P256DH, p256dh) || !bytes.Equal(old.Auth, auth) || !bytes.Equal(old.Key, key) {
+			continue
+		}
 		// Past a day it is written again, with today's date: a browser that still gives it is
 		// not stale.
-		if old.Endpoint == endpoint && bytes.Equal(old.P256DH, p256dh) && bytes.Equal(old.Auth, auth) && bytes.Equal(old.Key, key) &&
-			sub.Added-old.Added < 24*60*60 && sub.Added >= old.Added {
+		if sub.Added-old.Added < 24*60*60 && sub.Added >= old.Added {
 			return ""
 		}
+		sub.LastOK = old.LastOK
 	}
 	delete(s.tokens, endpoint)
 	s.prune(s.o.Now())

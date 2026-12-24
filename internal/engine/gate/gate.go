@@ -53,6 +53,9 @@ type Gate struct {
 	news  []Event
 	// How far the lock was read into news, how far News gave it, and how far it is on disk as told.
 	heard, given, told *toldTo
+	// How far each start since then gave it, the oldest first, and whether this one is among them.
+	starts  []string
+	counted bool
 	// Told, on a goroutine of its own, that there is news.
 	onNews func()
 
@@ -94,7 +97,7 @@ func (s stamp) same(o stamp) bool {
 func Open(cfg Config) (*Gate, error) {
 	g := &Gate{cfg: cfg, box: protocol.SecretBinding{CPOrigin: cfg.Machine.CPOrigin, MachineID: cfg.Machine.MachineID,
 		KeyVersion: cfg.Machine.KeyVersion}}
-	g.told = readTold(cfg.Dir)
+	g.told, g.starts = readTold(cfg.Dir)
 	if g.told != nil {
 		heard := *g.told
 		g.heard = &heard
