@@ -764,8 +764,8 @@
     {
       "id": "pending-pass-unverified",
       "file": "lock/core.ts",
-      "find": "mayUse(me, this.signIn) && holds !== null && this.isIn) mine",
-      "put": "mayUse(me, this.signIn) && (this.isIn || holds !== null)) mine",
+      "find": "(await mayKeep(me, next.state, this",
+      "put": "(await mayKeep(me, null, this",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > that another ended before it was settled leaves the pass another tab made since"
@@ -774,8 +774,8 @@
     {
       "id": "pending-pass-signed-out",
       "file": "lock/core.ts",
-      "find": "mayUse(me, this.signIn) && holds !== null && this.isIn) mine",
-      "put": "mayUse(me, this.signIn) && holds !== null) mine",
+      "find": "next.state, this.now(), this.signInNow)",
+      "put": "next.state, this.now(), () => this.signIn)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > keeps no pass once the browser is signed out before it is settled"
@@ -794,7 +794,7 @@
     {
       "id": "pass-dropped",
       "file": "lock/core.ts",
-      "find": "      if (mine !== undefined && !this.live && this.isIn) await this.keepLive(mine);\n",
+      "find": "      if (mine !== undefined && !this.live && mayUse(mine, this.signInNow())) await this.keepPass(mine);\n",
       "put": "",
       "test": {
         "file": "lock/core.test.ts",
@@ -1314,8 +1314,8 @@
     {
       "id": "pass-over-sign-out-read",
       "file": "lock/pass.ts",
-      "find": "  if (me.outs !== outs) return false;\n",
-      "put": "",
+      "find": "if (now === null || me.outs !== now.outs) return false;",
+      "put": "if (now === null) return false;",
       "test": {
         "file": "lock/core.test.ts",
         "name": "what this browser kept > is asked for a touch again after signing out, and a touch under way then leaves nothing"
@@ -1324,8 +1324,8 @@
     {
       "id": "pass-over-sign-out-write",
       "file": "lock/core.ts",
-      "find": "    this.stillIn();\n    const at = {",
-      "put": "    const at = {",
+      "find": "    this.stillIn();\n    const { store, accountId } = this.d;\n    if (await",
+      "put": "    const { store, accountId } = this.d;\n    if (await",
       "test": {
         "file": "lock/core.test.ts",
         "name": "what this browser kept > is asked for a touch again after signing out, and a touch under way then leaves nothing"
@@ -1334,8 +1334,8 @@
     {
       "id": "adopt-over-sign-out",
       "file": "lock/core.ts",
-      "find": "    this.stillIn();\n    const { store, accountId } = this.d;",
-      "put": "    const { store, accountId } = this.d;",
+      "find": "    this.stillIn();\n    const { store, accountId } = this.d;\n    const { first",
+      "put": "    const { store, accountId } = this.d;\n    const { first",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "signing out while the passkey dialog is up > leaves no lock in a browser that was about to open it for the first time"
@@ -1544,8 +1544,8 @@
     {
       "id": "keep-live-unverified",
       "file": "lock/core.ts",
-      "find": "await verifyPass(chain.state, me.pass, this.now());\n    } catch (e) {",
-      "put": "void verifyPass;\n    } catch (e) {",
+      "find": "mayKeep(me, before ? null : on.state,",
+      "put": "mayKeep(me, null,",
       "test": {
         "file": "lock/core.test.ts",
         "name": "two tabs > never put a shorter history in the place of a longer one, nor a pass that is over"
@@ -1834,8 +1834,8 @@
     {
       "id": "keep-me-though-further",
       "file": "lock/core.ts",
-      "find": "if (!(await this.d.store.keepMe(this.d.accountId, me, at))) return false;",
-      "put": "await this.d.store.keepMe(this.d.accountId, me, at);",
+      "find": "if (await store.keepMe(accountId, me, { lockId: on.state.lockId, changes: on.changes })) this.me = me;",
+      "put": "if ((await store.keepMe(accountId, me, { lockId: on.state.lockId, changes: on.changes })) || true) this.me = me;",
       "test": {
         "file": "lock/core.test.ts",
         "name": "two tabs > of which one adds a passkey during a touch in the other both list it after that, with no word between them"
@@ -2692,6 +2692,16 @@
       }
     },
     {
+      "id": "start-stops-at-a-sign-out",
+      "file": "lock/core.ts",
+      "find": "    if (!mayUse(mine, this.signIn)) return NOTHING;\n",
+      "put": "    if (!mayUse(mine, this.signInNow())) return NOTHING;\n",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a machine that is handed what it lacks in several parts > known accident A10: though the person signed out in another tab meanwhile > is given all of it (off)"
+      }
+    },
+    {
       "id": "pass-long-in-a-short-sign-in",
       "file": "lock/pass.ts",
       "find": "  return me.session === browser.session && termOf(me.pass).notAfter <= browser.endsAt;\n",
@@ -2814,8 +2824,8 @@
     {
       "id": "pass-kept-though-trust-ended",
       "file": "lock/core.ts",
-      "find": "if (me === null || chain === null || !mayUse(me, this.signIn)) return;",
-      "put": "if (me === null || chain === null) return;",
+      "find": "() => this.signIn)))",
+      "put": "() => ({ ...this.signIn, browser: { is: 'trusted', session: this.browser.session } }))))",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "how long an unlock lasts > a long one signed while the person took their trust back is never kept"
@@ -2824,8 +2834,8 @@
     {
       "id": "pending-pass-though-trust-ended",
       "file": "lock/core.ts",
-      "find": "if (me !== null && mayUse(me, this.signIn)) await",
-      "put": "if (me !== null) await",
+      "find": "() => this.signIn)))",
+      "put": "() => before ? ({ ...this.signIn, browser: { is: 'trusted', session: this.browser.session } }) : this.signIn)))",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "the key of a pass of 30 days, once the browser is no longer trusted > nor where it went during a Change that is still on its way"
@@ -2834,8 +2844,8 @@
     {
       "id": "settled-pass-though-trust-ended",
       "file": "lock/core.ts",
-      "find": "if (me !== null && mayUse(me, this.signIn) && holds",
-      "put": "if (me !== null && holds",
+      "find": "next.state, this.now(), this.signInNow)",
+      "put": "next.state, this.now(), () => ({ ...this.signIn, browser: { is: 'trusted', session: this.browser.session } }))",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "a Change still on its way > brings none either to a page that no one told, though what it has could not be deleted"
@@ -2854,8 +2864,8 @@
     {
       "id": "key-of-a-pass-not-kept",
       "file": "lock/core.ts",
-      "find": "    this.spare = null;\n    if (me === null",
-      "put": "    if (me === null",
+      "find": "    const on = before ?? this.chain;\n    this.spare = null;\n",
+      "put": "    const on = before ?? this.chain;\n",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "the key of a pass of 30 days, once the browser is no longer trusted > nor where the trust went while Lock was being turned on"
