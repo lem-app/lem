@@ -3,8 +3,8 @@
 
 // @vitest-environment node
 
-import { describe, expect, it } from 'vitest';
-import { later, longer, putAway, replaced, type KeptChain, type KnownMachine } from './store';
+import { describe, expect, it, vi } from 'vitest';
+import { IdbLockStore, later, longer, putAway, replaced, type KeptChain, type KnownMachine } from './store';
 
 const bytes = (n: number) => new Uint8Array(32).fill(n);
 const chain = (lock: number, ...changes: number[]): KeptChain => ({
@@ -58,5 +58,26 @@ describe('what is kept of Lock', () => {
     ended = putAway(ended, chain(5, 1));
     expect(ended.map((c) => c.lockId[0])).toEqual([3, 4, 6, 7, 8, 9, 10, 5]);
     expect(ended.at(-1)?.changes).toHaveLength(1);
+  });
+
+  it('is on the disk before a machine is given it: a lock, and a Change', async () => {
+    const asked: unknown[] = [];
+    const transaction = (_: string[], mode: string, how?: IDBTransactionOptions) => {
+      asked.push([mode, how?.durability]);
+      throw new Error('asked');
+    };
+    const open = () => {
+      const r = { result: { transaction, close: () => {} }, onsuccess: () => {} };
+      queueMicrotask(() => r.onsuccess());
+      return r;
+    };
+    vi.stubGlobal('indexedDB', { open });
+    const store = new IdbLockStore();
+    await expect(store.replaceChain(chain(7), null)).rejects.toThrow('asked');
+    await expect(store.keepPending('u_1', bytes(3), chain(7))).rejects.toThrow('asked');
+    expect(asked).toEqual([
+      ['readwrite', 'strict'],
+      ['readwrite', 'strict'],
+    ]);
   });
 });

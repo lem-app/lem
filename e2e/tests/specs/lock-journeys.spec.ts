@@ -977,8 +977,6 @@ test.describe('the passkeys', () => {
   });
 });
 
-// What happens at the same time in two places. The passkey is a prompt that a person answers when they
-// like, so each of these holds one open while the other place goes on.
 test.describe('a passkey on this device', () => {
   const offer = (page: Page): Locator => page.getByTestId('passkey-offer-here');
   const shoot = (page: Page, state: string, tall = false) => picture(page, state, { tall, widths: [360, 390, 1280] });
@@ -1122,6 +1120,8 @@ test.describe('a passkey on this device', () => {
   });
 });
 
+// What happens at the same time in two places. The passkey is a prompt that a person answers when they
+// like, so each of these holds one open while the other place goes on.
 test.describe('two at once', () => {
   test('two tabs of one browser turn Lock on: one lock, on every machine and in both tabs', async ({ seat }) => {
     test.setTimeout(400_000);

@@ -132,6 +132,9 @@ function request<T>(r: IDBRequest<T>): Promise<T> {
 
 const CHANNEL = 'lem-lock';
 
+// For what goes to a machine next: it is on the disk by then.
+const STRICT = { durability: 'strict' } as const;
+
 export class IdbLockStore implements LockStore {
   // Made with the first watcher, and hears every page but this one.
   private channel: BroadcastChannel | null = null;
@@ -238,23 +241,26 @@ export class IdbLockStore implements LockStore {
   ended = async (account: string) => (await this.get<KeptChain[]>(ENDED, account)) ?? [];
 
   replaceChain(next: KeptChain, over: Uint8Array | null): Promise<KeptChain> {
-    return this.runAll([CHAINS, ENDED, PENDING], 'readwrite', async (tx) => {
-      const old = (await request(tx.objectStore(CHAINS).get(next.account))) as KeptChain | undefined;
-      const c = replaced(old ?? null, next, over);
-      if (c === old) return c;
-      if (old !== undefined && !same(old.lockId, c.lockId)) {
-        const ended = (await request(tx.objectStore(ENDED).get(c.account))) as KeptChain[] | undefined;
-        await request(tx.objectStore(ENDED).put(putAway(ended ?? [], old), c.account));
-      }
-      await request(tx.objectStore(PENDING).delete(c.account));
-      await request(tx.objectStore(CHAINS).put(c, c.account));
-      return c;
-    });
+    return this.runAll(
+      [CHAINS, ENDED, PENDING],
+      'readwrite',
+      async (tx) => {
+        const old = (await request(tx.objectStore(CHAINS).get(next.account))) as KeptChain | undefined;
+        const c = replaced(old ?? null, next, over);
+        if (c === old) return c;
+        if (old !== undefined && !same(old.lockId, c.lockId)) {
+          const ended = (await request(tx.objectStore(ENDED).get(c.account))) as KeptChain[] | undefined;
+          await request(tx.objectStore(ENDED).put(putAway(ended ?? [], old), c.account));
+        }
+        await request(tx.objectStore(PENDING).delete(c.account));
+        await request(tx.objectStore(CHAINS).put(c, c.account));
+        return c;
+      },
+      STRICT,
+    );
   }
 
   keepPending(account: string, change: Uint8Array, on: Kept): Promise<'kept' | 'other' | 'over'> {
-    // On the disk before it goes to any machine.
-    const strict = { durability: 'strict' } as const;
     return this.runAll(
       [CHAINS, PENDING],
       'readwrite',
@@ -267,7 +273,7 @@ export class IdbLockStore implements LockStore {
         await request(s.put(change, account));
         return 'kept';
       },
-      strict,
+      STRICT,
     );
   }
 
