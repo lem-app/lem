@@ -13,10 +13,11 @@ import type { LockReport, MachineSummary } from '@/api/types';
 import { lockBrief, lockRows, lockTitle, offTitle, rowText, standingText } from '@/components/lock/standing';
 import { lockShown } from '@/lib/settings-pages';
 import type { Answer, Hand } from '@/lock/ask';
-import { openChain, type Chain } from '@/lock/chain';
+import { extend, loadChain, openChain, type Chain } from '@/lock/chain';
 import { LockStop } from '@/lock/keeper';
 import { noteMade } from '@/lock/made';
 import { createdPasskey } from '@/lock/passkey';
+import { newChange } from '@/lock/touch';
 import { setFlag, type KeptChain, type KnownMachine, type Me } from '@/lock/store';
 import {
   FakeAuthenticator,
@@ -53,6 +54,7 @@ const STANDS = [
   'on',
   'behind',
   'fork',
+  'split',
   'other',
   'old',
   'joining',
@@ -95,6 +97,8 @@ interface Made {
   pin: KnownMachine;
   names: MemoryNamesStore;
   pending: Uint8Array;
+  /** With another Change in the place of its last. */
+  side: Chain;
 }
 
 /** A lock with a passkey added and removed again, which its one machine has. */
@@ -132,7 +136,10 @@ async function made({ over = false, nameless = false } = {}): Promise<Made> {
   const pending = (await store.pending(ACCOUNT)) ?? new Uint8Array();
   const chain = await openChain(kept.lockId, kept);
   if (chain.heads.length !== (over ? 4 : 3)) throw new Error('the lock of the table was not made');
-  return { kept, chain, me, pin, names, pending };
+  const before = await loadChain(kept.lockId, { ...kept, changes: kept.changes.slice(0, 1) });
+  const who = { accountId: ACCOUNT, browserKey: me.browserKey };
+  const side = await extend(before, [await newChange(before, { signOut: true }, who, NOW, phone.touch)]);
+  return { kept, chain, me, pin, names, pending, side };
 }
 
 /** All situations of one machine by their names, and how one is told. */
@@ -155,6 +162,8 @@ export async function table(answerWith: (a: Answers | null) => void) {
         return { state: 'on', ...at(0) };
       case 'fork':
         return { state: 'on', lockId: state.lockId, head: new Uint8Array(32).fill(7) };
+      case 'split':
+        return { state: 'on', lockId: state.lockId, head: there(lock.side.heads.at(-1)) };
       case 'other':
         return { state: 'on', lockId: other.kept.lockId, head: there(other.chain.heads.at(-1)) };
       case 'old':
@@ -173,7 +182,7 @@ export async function table(answerWith: (a: Answers | null) => void) {
     if (lock !== nameless || stands !== 'behind') r.reads = 2;
     if (lockId === null || head === null) return r;
     Object.assign(r, { lock_id: b64(lockId), head: b64(head) });
-    const { chain } = stands === 'other' ? other : lock;
+    const chain = stands === 'other' ? other.chain : stands === 'split' ? lock.side : lock.chain;
     const at = chain.heads.findIndex((h) => b64(h) === r.head);
     if (at < 0 || stands === 'joining' || stands === 'old') return r;
     const changes = chain.changes.slice(Math.max(from, 1) - 1, at).map(b64);
@@ -216,13 +225,15 @@ export async function table(answerWith: (a: Answers | null) => void) {
       else {
         const last = kept === 'off, was ours' ? { ...none, lockId: by.kept.lockId } : said(by, kept);
         const reads = lock === nameless ? undefined : 2;
-        await store.keepMachine({ ...pin, ...last, at: EARLIER, lockKey, reads });
+        const [passkeys, head] = [by.side.state.passkeys, there(by.side.heads[2])];
+        const branch = kept === 'split' ? { passkeys, at: 2, head } : undefined;
+        await store.keepMachine({ ...pin, ...last, at: EARLIER, lockKey, reads, branch });
       }
     }
     const names = browser === 'no names key' || lock === null ? new MemoryNamesStore() : lock.names;
     let looks = 0;
     answerWith((id, from, hand) => {
-      told.say('asks', id, from, hand && { changes: hand.take.changes.length, first: hand.take.first });
+      told.say('asks', id, from, hand);
       const { answers } = there(machines[Number(id.slice(4))]);
       if (answers === 'outdated') return answers;
       if (answers === 'silent' || (answers.endsWith('~') && looks > 0)) return null;

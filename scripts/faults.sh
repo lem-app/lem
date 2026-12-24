@@ -10,6 +10,8 @@
 #   scripts/faults.sh          # every fault
 #   scripts/faults.sh ID...    # these
 #
+# LEM_FAULTS_AT_ONCE is how many are put in at once, else half the cores.
+#
 # Most run in the dashboard image (web/dashboard/scripts/faults.mjs says what a
 # fault is). Those of faults/browser/ are in code that only a browser runs, and
 # go through scripts/rt-box.sh.
@@ -37,7 +39,7 @@ asked=" $* " page=()
 for id in "$@"; do cut -f 1 "$WORK/browser" | grep -xF -- "$id" >/dev/null || page+=("$id"); done
 bad=0
 if [ "$#" = 0 ] || [ "${#page[@]}" -gt 0 ]; then
-  lem_dashboard_run "$image" node scripts/faults.mjs "${page[@]}" || bad=1
+  lem_dashboard_run --env LEM_FAULTS_AT_ONCE "$image" node scripts/faults.mjs "${page[@]}" || bad=1
 fi
 
 specs=() todo=()

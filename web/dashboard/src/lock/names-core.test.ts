@@ -16,6 +16,7 @@ import {
   MemoryLockStore,
   MemoryNamesStore,
 } from '@/test-lock';
+import { givingUp, holdStill } from '@/test-still';
 import { ASK_MS } from './ask';
 import type { Chain } from './chain';
 import { changeIn } from './changes';
@@ -25,6 +26,8 @@ import { LockStop, type KeeperDeps } from './keeper';
 import { openLabel } from './label';
 import { createdPasskey, decodeSigned } from './passkey';
 import { decodeFirst } from './statements';
+
+holdStill();
 
 let now = 0;
 const clock = () => now;
@@ -133,9 +136,9 @@ describe('the names of a new lock', () => {
         if (t.names_key !== undefined) taken.push(`${m.state} ${m.chain !== null && t.head !== ''}`);
         return take(t);
       };
-      m.start = (args, shown) => {
+      m.start = (args, asked, shown) => {
         start(JSON.stringify(args), shown);
-        return begin(args, shown);
+        return begin(args, asked, shown);
       };
     }
     await b.lock.turnOn(new FakeAuthenticator(), 'Lem', all, (again) => again('Mac'));
@@ -524,12 +527,8 @@ describe('the key to the names', () => {
     if (one === undefined || two === undefined) throw new Error('no machine');
     const take = two.take.bind(two);
     two.take = async (t) => (t.names_key === undefined ? take(t) : 'refused');
-    const soon = {
-      set: (fn: () => void, ms: number) => ms === ASK_MS && setTimeout(fn, 100),
-      clear: () => {},
-    };
     b.lock.close();
-    b.lock = b.page({ timers: soon });
+    b.lock = b.page({ timers: givingUp(ASK_MS) });
     await b.lock.look(all);
     // The first takes it and its answer is held back; the second is brought it by the control plane.
     let brought = false;
@@ -649,8 +648,7 @@ describe('the key to the names', () => {
     const added = await LockedMachine.make('mch_2');
     const at = b.lock.forNew();
     if (at === null) throw new Error('no lock');
-    added.waits = { lockId: at.id, head: at.head };
-    added.state = 'joining';
+    await added.join(at.id, at.head);
     cp.machines.set('mch_2', added);
     await b.lock.added('mch_2', added.machineKey, 1);
     b.lock.online([...all, ...listed('mch_2')]);
@@ -683,12 +681,14 @@ describe('the key to the names', () => {
     // The machine takes the rename, and this page ends before it hands over the key.
     const take = m?.take.bind(m);
     if (m === undefined || take === undefined) throw new Error('no machine');
+    const kept: number[] = [];
     m.take = async (t) => {
       if (t.names_key !== undefined) return 'refused';
-      expect(b.names.keys.size).toBe(1);
+      kept.push(b.names.keys.size);
       return take(t);
     };
     expect(await rename(b.lock, phone, 'Family', all)).toBe('done');
+    expect(kept).toEqual([1]);
     expect(m.namesKey).toBeNull();
     b.lock.close();
     m.take = take;

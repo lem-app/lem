@@ -15,11 +15,14 @@
 # first record that differs is printed field by field, base first.
 #
 # A difference is refused, unless a commit since the base says what it changes:
-# a line "Lock-Answers: <what a person sees now, and why>" at the end of its
-# message.
+# a line "Lock-Answers: <digest> <what a person sees now, and why>" at the end of
+# its message. The digest is of the records that differ and what each is now, and
+# this script prints it, so a line allows that very difference and no other. It
+# goes with how many records are compared (below): take it from a run of CI's
+# size, LEM_LOCK_SAME_SEEDED=4000 LEM_LOCK_SAME_JOURNEYS=300.
 #
 # LEM_LOCK_SAME_SEEDED (40000) and LEM_LOCK_SAME_JOURNEYS (2000) are how many
-# seeded situations and journeys are compared, beside all 15312 of one machine.
+# seeded situations and journeys are compared, beside all 18304 of one machine.
 
 set -euo pipefail
 
@@ -95,7 +98,9 @@ if cmp -s "$WORK/was" "$WORK/is"; then
   exit 0
 fi
 
-{ diff "$WORK/was" "$WORK/is" || true; } | sed -n 's/^> [^ ]* //p' >"$WORK/differ"
+{ diff "$WORK/was" "$WORK/is" || true; } | sed -n 's/^> //p' >"$WORK/now"
+digest="$(sha256sum <"$WORK/now" | cut -c1-16)"
+cut -d ' ' -f 2- <"$WORK/now" >"$WORK/differ"
 first="$(head -1 "$WORK/differ")"
 echo "==> $(wc -l <"$WORK/differ") records differ. The first: $first"
 record "$was" "$first" >"$WORK/one-was"
@@ -104,11 +109,11 @@ diff -U 4 --label "base: $first" --label "here: $first" "$WORK/one-was" "$WORK/o
 echo "==> more of them:"
 sed -n '2,12s/^/    /p' "$WORK/differ"
 
-said="$(git log --format='%(trailers:key=Lock-Answers,valueonly)' "$base..HEAD" | sed '/^$/d')"
+said="$(git log --format='%(trailers:key=Lock-Answers,valueonly)' "$base..HEAD" | sed -n "s/^$digest  *\([^ ]\)/\1/p")"
 if [ -n "$said" ]; then
-  echo "==> changed on purpose, by the commits since the base:"
+  echo "==> changed on purpose, by the commits since the base ($digest):"
   sed 's/^/    /' <<<"$said"
   exit 0
 fi
-echo "lock-same: the Lock page does something else than at the base. If that is meant, say what in a line \"Lock-Answers: <what a person sees now, and why>\" at the end of a commit's message; else the change has a fault." >&2
+echo "lock-same: the Lock page does something else than at the base. If that is meant, say what in a line \"Lock-Answers: $digest <what a person sees now, and why>\" at the end of a commit's message; else the change has a fault." >&2
 exit 1
