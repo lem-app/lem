@@ -82,6 +82,15 @@ failed_in() {
   [ -n "$n" ] && [ "$(grep -cE '^harness-test: failed [0-9][0-9]-[a-z0-9-]+ ' "$1")" = "$n" ] &&
     sed -n 's/^harness-test: failed //p' "$1"
 }
+# asked: each check that failed passed in the second run. One that was asked
+# only where every section runs is not in it.
+asked() {
+  local name rc=0
+  while read -r _ name; do
+    grep -xF -- "ok   $name" "$LOGS/again" >/dev/null || { echo "harness-test: '$name' was not asked again, so it still failed" >&2; rc=1; }
+  done <"$LOGS/failed"
+  return "$rc"
+}
 pids=() rc=0 once_more=1 began=$SECONDS
 for ((i = 1; i <= PARTS; i++)); do
   # Here and not in the part's own process, which would outlive a run stopped
@@ -109,7 +118,7 @@ if [ "$rc" = 1 ] && [ "$once_more" = 1 ]; then
   cat "$LOGS"/[0-9]* >"$LOGS/first"
   again=("$NAME-again")
   lem_cores_take harness-test
-  if run "$NAME-again" "${sections[@]}" 2>&1 | tee "$LOGS/again" && grep -qx 'harness-test: 0 failed' "$LOGS/again"; then
+  if run "$NAME-again" "${sections[@]}" 2>&1 | tee "$LOGS/again" && grep -qx 'harness-test: 0 failed' "$LOGS/again" && asked; then
     while read -r section name; do
       printf '%s › %s\tFAIL %s\n' "$section" "$name" "$name"
     done <"$LOGS/failed" | lem_retried "script checks" "$LOGS/first" && rc=0

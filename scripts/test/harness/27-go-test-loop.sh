@@ -111,6 +111,7 @@ exec sh "$@"
 DOCKER
 cat >"$GB/go" <<'GO'
 #!/usr/bin/env bash
+[ "${2:-}" != -json ] || set -- test "${@:3}"
 echo "go $*" >>/tmp/gocalls
 case "$1 ${2:-}" in
   "list -f") echo example/ok; echo; echo example/also; [ -z "${GO_LINK_FAIL:-}" ] || echo example/bad ;;
