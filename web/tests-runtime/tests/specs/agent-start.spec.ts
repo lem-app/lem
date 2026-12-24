@@ -163,7 +163,12 @@ test('nor when the frame is loaded again before it has', async ({ page }) => {
 });
 
 test('nor what is typed in another tab', async ({ page, context }) => {
+  const stored: string[] = [];
+  page.on('response', (r) => {
+    if (r.url().endsWith('/v1/workspace') && r.request().method() === 'PUT' && r.ok()) stored.push(r.request().postData() ?? '');
+  });
   const { res, f } = await sendUnsaid(page);
+  await expect.poll(() => stored.some((w) => w.includes(res.id)), 'the workspace is stored, for another tab to open').toBe(true);
   const two = await context.newPage();
   await two.goto(page.url());
   await expect.poll(async () => (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === res.id).length).toBe(2);
