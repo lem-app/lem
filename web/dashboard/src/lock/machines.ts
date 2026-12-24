@@ -78,6 +78,51 @@ interface Locks {
   ended: readonly OwnChain[];
 }
 
+// How good a word is. last: what it last signed under its pin, on any visit, whoever has answered since. held:
+// the same, and where another key answered in its place on this visit, that. visit: signed since this page
+// opened, under the key it is held to. now: that, and it answered when it was last asked. anyone: what was
+// answered for it on this visit, under whatever key.
+type Strength = 'last' | 'held' | 'visit' | 'now' | 'anyone';
+
+const SETS = {
+  known: ['pin'],
+  heard: ['heard'],
+  listed: ['listed'],
+  'known or listed': ['pin', 'listed'],
+  'known or online': ['pin', 'online'],
+  'known or answered': ['pin', 'answered'],
+  online: ['online'],
+} as const satisfies Record<string, readonly (keyof Facts)[]>;
+
+export type Of = keyof typeof SETS | 'listed, else known' | readonly string[];
+
+type Silence = 'yes' | 'no' | 'left out';
+
+export interface Which {
+  of: Of;
+  by: Strength;
+  // What a machine counts as that has no word this good, and one of those that is called too old for Lock.
+  silent: Silence;
+  tooOld: Silence;
+}
+
+export interface Question extends Which {
+  // The answer where no machine counts.
+  nobody: boolean;
+  // Without such a list of the machines the answer is no.
+  list: 'not needed' | 'read' | 'not empty';
+}
+
+export interface Said {
+  id: string;
+  where: Where;
+  pin: KnownMachine | null;
+  // What it said on this visit. Another key's word is here only where anyone's was asked for.
+  heard: Seen | null;
+}
+
+type Is = (m: Said) => boolean;
+
 const NOTHING: Facts = { pin: null, heard: null, answered: null, online: false, listed: false };
 const fresh = (): Kept => ({ ...NOTHING, outdated: false, askedAt: null, showed: [], turns: new Map() });
 const signer = (s: Signer): string => `${s.keyVersion} ${encodeBase64Url(s.machineKey)}`;
@@ -260,5 +305,65 @@ export class Machines {
     if (m.state !== 'on' || lockId === null) return null;
     const isIts = (c: OwnChain) => same(c.state.lockId, lockId) && !c.state.locked && indexOf(c, head) >= 0;
     return this.locks().ended.find(isIts) ?? null;
+  }
+
+  // Whether it is so of every one that counts.
+  all(q: Question, is: Is): boolean {
+    return this.settle(q, is, false);
+  }
+
+  some(q: Question, is: Is): boolean {
+    return this.settle(q, is, true);
+  }
+
+  which(q: Which, is: Is): string[] {
+    return [...this.answers(q, is)].filter((a) => a.is).map((a) => a.id);
+  }
+
+  // The first machine that settles it ends it.
+  private settle(q: Question, is: Is, by: boolean): boolean {
+    if (q.list !== 'not needed' && !this.hasList) return false;
+    if (q.list === 'not empty' && this.having('listed').length === 0) return false;
+    let answer = q.nobody;
+    for (const a of this.answers(q, is)) {
+      if (a.is === by) return by;
+      answer = !by;
+    }
+    return answer;
+  }
+
+  private *answers(q: Which, is: Is): Generator<{ id: string; is: boolean }> {
+    for (const id of this.ids(q.of)) {
+      const said = this.said(id, q.by);
+      if (said !== null) yield { id, is: is(said) };
+      else {
+        const silence = this.at(id).outdated ? q.tooOld : q.silent;
+        if (silence !== 'left out') yield { id, is: silence === 'yes' };
+      }
+    }
+  }
+
+  private said(id: string, by: Strength): Said | null {
+    const { pin, heard, answered } = this.at(id);
+    const isIts = this.trusted(id);
+    const where = by === 'last' ? this.placed(id) : this.where(id);
+    const said = { id, where, pin, heard: isIts || by === 'anyone' ? heard : null };
+    if (by === 'last' || by === 'held') return where === 'unknown' ? null : said;
+    return said.heard === null || (by === 'now' && answered !== true) ? null : said;
+  }
+
+  private ids(of: Of): readonly string[] {
+    if (typeof of !== 'string') return of;
+    if (of !== 'listed, else known') return [...new Set(SETS[of].flatMap((fact) => this.having(fact)))];
+    const listed = this.having('listed');
+    return listed.length > 0 ? listed : this.having('pin');
+  }
+
+  // Those with this fact, by who had it first.
+  private having(fact: keyof Facts): string[] {
+    return [...this.records]
+      .filter(([, m]) => m.turns.has(fact))
+      .sort(([, a], [, b]) => (a.turns.get(fact) ?? 0) - (b.turns.get(fact) ?? 0))
+      .map(([id]) => id);
   }
 }

@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { LockReport } from '@/api/types';
 import type { OwnChain } from './chain';
-import { Machines, type Seen } from './machines';
+import { Machines, type Of, type Question, type Seen } from './machines';
 import { sharesIn } from './report';
 import type { KnownMachine } from './store';
 
@@ -146,5 +146,58 @@ describe('the record of a machine', () => {
     expect(machines.at('b').pin).toEqual(pin('b'));
     machines.close();
     expect([machines.at('a').heard, machines.at('b').pin]).toEqual([null, null]);
+  });
+});
+
+describe('the machines that are asked', () => {
+  const of = (o: Of) => machines.which({ of: o, by: 'held', silent: 'yes', tooOld: 'yes' }, () => true);
+
+  it('come in the order in which each got what it is asked by', () => {
+    machines.setOnline(['d', 'c', 'b', 'a']);
+    machines.setListed(['c', 'a', 'd']);
+    machines.load([pin('b'), pin('c')]);
+    machines.hear('d', seen('on'));
+    machines.setAnswered('a', true);
+    machines.hear('a', seen('on'));
+    machines.setAnswered('d', true);
+    machines.hear('d', seen('off'));
+    machines.pin(pin('a'));
+    machines.pin(pin('b'));
+    expect(of('known')).toEqual(['b', 'c', 'a']);
+    expect(of('listed')).toEqual(['c', 'a', 'd']);
+    expect(of('online')).toEqual(['d', 'c', 'b', 'a']);
+    expect(of('heard')).toEqual(['d', 'a']);
+    expect(of('known or listed')).toEqual(['b', 'c', 'a', 'd']);
+    expect(of('known or online')).toEqual(['b', 'c', 'a', 'd']);
+    expect(of('known or answered')).toEqual(['b', 'c', 'a', 'd']);
+    expect(of(['x', 'a'])).toEqual(['x', 'a']);
+    machines.load([pin('c'), pin('b')]);
+    expect(of('known')).toEqual(['c', 'b']);
+  });
+
+  it('are the known ones only where the list is empty, or there is none', () => {
+    machines.pin(pin('a'));
+    expect(of('listed, else known')).toEqual(['a']);
+    machines.setListed([]);
+    expect(of('listed, else known')).toEqual(['a']);
+    machines.setListed(['b']);
+    expect(of('listed, else known')).toEqual(['b']);
+  });
+
+  it('are asked no further than the first that settles it', () => {
+    for (const id of ['a', 'b', 'c']) machines.pin(pin(id));
+    const asked: string[] = [];
+    const q: Question = {
+      of: 'known',
+      by: 'last',
+      silent: 'no',
+      tooOld: 'no',
+      nobody: false,
+      list: 'not needed',
+    };
+    const isB = ({ id }: { id: string }) => (asked.push(id), id === 'b');
+    expect([machines.some(q, isB), asked.splice(0)]).toEqual([true, ['a', 'b']]);
+    expect([machines.all(q, isB), asked.splice(0)]).toEqual([false, ['a']]);
+    expect([machines.which(q, isB), asked]).toEqual([['b'], ['a', 'b', 'c']]);
   });
 });
