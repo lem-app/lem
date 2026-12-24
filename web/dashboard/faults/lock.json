@@ -63,9 +63,9 @@
     },
     {
       "id": "spent-nobody-asked",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "if (chain !== null && this.machines.all(REMOVED, past))",
-      "put": "if (chain !== null && this.ids('listed').length > 0)",
+      "put": "if (chain !== null && this.page.ids('listed').length > 0)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "the password manager is told of a passkey > that was removed, once every machine has signed for that"
@@ -93,9 +93,9 @@
     },
     {
       "id": "sweep-not-by-the-disk",
-      "file": "lock/core.ts",
-      "find": "if (this.over || pending !== null) return;",
-      "put": "if (this.over) return;",
+      "file": "lock/leftovers.ts",
+      "find": "if (this.page.isOver() || pending !== null) return;",
+      "put": "if (this.page.isOver()) return;",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a passkey that was made here and left > is not settled by a page that has yet to hear of a Change with it, also where no news can be noted"
@@ -194,8 +194,8 @@
     {
       "id": "still-takes-known-only",
       "file": "lock/core.ts",
-      "find": "      for (const id of this.ids('known or listed')) {",
-      "put": "      for (const id of this.ids('known')) {",
+      "find": "this.machines, this.ids('known or listed'), inIt",
+      "put": "this.machines, this.ids('known'), inIt",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > that removes a passkey names a listed machine that was never heard here, for it may still take it"
@@ -213,7 +213,7 @@
     },
     {
       "id": "still-takes-by-head",
-      "file": "lock/core.ts",
+      "file": "lock/changes.ts",
       "find": "(mayBeAny ? ever : passkeysAt(chain, at))",
       "put": "(mayBeAny && !forked ? ever : passkeysAt(chain, at))",
       "test": {
@@ -223,7 +223,7 @@
     },
     {
       "id": "still-takes-no-branch",
-      "file": "lock/core.ts",
+      "file": "lock/changes.ts",
       "find": "(forked ? pin.branch?.passkeys : undefined) ??",
       "put": "undefined ??",
       "test": {
@@ -233,7 +233,7 @@
     },
     {
       "id": "lacks-by-id",
-      "file": "lock/core.ts",
+      "file": "lock/changes.ts",
       "find": "!set.some((q) => sameKey(p, q));",
       "put": "!set.some((q) => same(p.credentialId, q.credentialId));",
       "test": {
@@ -313,7 +313,7 @@
     },
     {
       "id": "past-any-key",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "(m) => past(m) && itself(m))",
       "put": "(m) => past(m))",
       "test": {
@@ -333,7 +333,7 @@
     },
     {
       "id": "past-fork",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "({ where }: Said) => where === 'never' || where === 'unlocked' || where === 'locked';",
       "put": "({ where }: Said) => where !== 'unknown';",
       "test": {
@@ -454,8 +454,8 @@
     {
       "id": "first-names-after-the-touch",
       "file": "lock/core.ts",
-      "find": "await this.beginNames(edit.namesKeyId, listed);",
-      "put": "await this.beginNames(edit.namesKeyId, this.ids('known'));",
+      "find": "await this.namesKey.beginNames(edit.namesKeyId, listed);",
+      "put": "await this.namesKey.beginNames(edit.namesKeyId, this.ids('known'));",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "with the first name the key goes > to no machine that the list hides"
@@ -464,7 +464,7 @@
     {
       "id": "first-names-none",
       "file": "lock/core.ts",
-      "find": "          if (begins && edit.namesKeyId !== undefined) await this.beginNames(edit.namesKeyId, listed);\n",
+      "find": "          if (begins && edit.namesKeyId !== undefined)\n            await this.namesKey.beginNames(edit.namesKeyId, listed);\n",
       "put": "          void listed;\n",
       "test": {
         "file": "lock/names-core.test.ts",
@@ -473,7 +473,7 @@
     },
     {
       "id": "names-to-unvouched",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "    if (!m.vouched && !same(m.begun ?? NONE, chain.state.namesKeyId ?? NONE)) return false;\n",
       "put": "",
       "test": {
@@ -483,7 +483,7 @@
     },
     {
       "id": "names-begun-of-any-key",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "!same(m.begun ?? NONE, chain.state.namesKeyId ?? NONE)",
       "put": "m.begun === undefined",
       "test": {
@@ -503,7 +503,7 @@
     },
     {
       "id": "names-key-of-a-lost-change",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "await this.names.drop(made);",
       "put": "void made;",
       "test": {
@@ -563,7 +563,7 @@
     },
     {
       "id": "noted-without-key",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "[named(m.machineId, b64(m.machineKey))]",
       "put": "[m.machineId]",
       "test": {
@@ -573,8 +573,8 @@
     },
     {
       "id": "sign-not-noted",
-      "file": "lock/core.ts",
-      "find": "    if (m.noted) this.noteFor(id, b64(m.lockId), this.ids('known or listed'));\n",
+      "file": "lock/leftovers.ts",
+      "find": "    if (m.noted) this.noteFor(id, b64(m.lockId), this.page.ids('known or listed'));\n",
       "put": "",
       "test": {
         "file": "lock/made.test.ts",
@@ -583,7 +583,7 @@
     },
     {
       "id": "sign-though-left",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "    if (this.left.has(id)) return false;\n",
       "put": "",
       "test": {
@@ -594,7 +594,7 @@
     {
       "id": "change-though-settled",
       "file": "lock/core.ts",
-      "find": "          if (added !== null) this.stillMade(added);\n",
+      "find": "          if (added !== null) this.leftovers.stillMade(added);\n",
       "put": "",
       "test": {
         "file": "lock/made.test.ts",
@@ -604,7 +604,7 @@
     {
       "id": "turn-on-though-settled",
       "file": "lock/core.ts",
-      "find": "          this.stillMade(passkey.credentialId);\n",
+      "find": "          this.leftovers.stillMade(passkey.credentialId);\n",
       "put": "",
       "test": {
         "file": "lock/made.test.ts",
@@ -613,7 +613,7 @@
     },
     {
       "id": "tell-beside-anothers",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "knowsOther(accountId) ||\n      othersMade(accountId);",
       "put": "knowsOther(accountId);",
       "test": {
@@ -623,7 +623,7 @@
     },
     {
       "id": "note-forgets",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "[...new Set([...before, ...machines])]",
       "put": "[...new Set([...machines])]",
       "test": {
@@ -634,18 +634,48 @@
     {
       "id": "note-older-stays",
       "file": "lock/made.ts",
-      "find": "    dropMade(account, id);\n",
-      "put": "",
+      "find": "if (!write(of(account) + id, [lockId, ...machines].join(' '))) dropMade(account, id);",
+      "put": "write(of(account) + id, [lockId, ...machines].join(' '));",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to be added > and was signed for > is left out by no older note where the storage is full by then"
       }
     },
     {
+      "id": "note-unread-is-none",
+      "file": "lock/local.ts",
+      "find": "export const mustRead = (key: string): string | null => localStorage.getItem(key);",
+      "put": "export const mustRead = (key: string): string | null => read<string | null>(key, null, (t) => t);",
+      "test": {
+        "file": "lock/local.test.ts",
+        "name": "a storage that is closed to the page > never has a flag taken for written, nor the note of a passkey for absent or gone"
+      }
+    },
+    {
+      "id": "flag-unwritten-is-kept",
+      "file": "lock/store.ts",
+      "find": "if (f === null || flagOf(account) !== f) mustWrite(FLAG + account, f);",
+      "put": "if (f === null) mustWrite(FLAG + account, f);\n  else if (flagOf(account) !== f) write(FLAG + account, f);",
+      "test": {
+        "file": "lock/local.test.ts",
+        "name": "a storage that is closed to the page > never has a flag taken for written, nor the note of a passkey for absent or gone"
+      }
+    },
+    {
+      "id": "offer-unread-is-open",
+      "file": "lock/store.ts",
+      "find": "read(offerKey(account, o), true, ",
+      "put": "read(offerKey(account, o), false, ",
+      "test": {
+        "file": "lock/local.test.ts",
+        "name": "a storage that is closed to the page > has every offer answered, for one that cannot be sent away is worse than none"
+      }
+    },
+    {
       "id": "unsign-though-kept",
       "file": "lock/core.ts",
-      "find": "if (added !== null && kept !== 'kept') this.unsign(added);",
-      "put": "if (added !== null) this.unsign(added);",
+      "find": "if (added !== null && kept !== 'kept') this.leftovers.unsign(added);",
+      "put": "if (added !== null) this.leftovers.unsign(added);",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to be added > and is in the lock > is never called unknown, whatever is noted of it"
@@ -654,8 +684,8 @@
     {
       "id": "turn-on-unsign-though-handed",
       "file": "lock/core.ts",
-      "find": "if (!handed) this.unsign",
-      "put": "this.unsign",
+      "find": "if (!handed) this.leftovers.unsign",
+      "put": "this.leftovers.unsign",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to turn Lock on > is never called unknown once Lock is on with it"
@@ -704,7 +734,7 @@
     {
       "id": "own-change-is-news",
       "file": "lock/core.ts",
-      "find": "          await this.renote((n) => withOwn(n, b64(next)));\n",
+      "find": "          await this.reader.renote((n) => withOwn(n, b64(next)));\n",
       "put": "          void next;\n",
       "test": {
         "file": "lock/news.test.ts",
@@ -714,7 +744,7 @@
     {
       "id": "own-lock-is-news",
       "file": "lock/core.ts",
-      "find": "          await this.renote((n) => withOwn(n, b64(headOf(chain))));\n",
+      "find": "          await this.reader.renote((n) => withOwn(n, b64(headOf(chain))));\n",
       "put": "",
       "test": {
         "file": "lock/news.test.ts",
@@ -833,7 +863,7 @@
     },
     {
       "id": "nowhere-another-lock",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "return r?.state === 'off' || (r?.state === 'on' && r.lock_id !== b64(lockId));",
       "put": "return r?.state === 'off';",
       "test": {
@@ -903,7 +933,7 @@
     },
     {
       "id": "vouch-any-key",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "!m.vouched && this.machines.believed(machineId)",
       "put": "!m.vouched",
       "test": {
@@ -913,7 +943,7 @@
     },
     {
       "id": "learn-any-key",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "wrapped === undefined || !this.machines.believed(id) || this.shut",
       "put": "wrapped === undefined || this.shut",
       "test": {
@@ -963,9 +993,9 @@
     },
     {
       "id": "still-takes-hidden-by-a-key",
-      "file": "lock/core.ts",
-      "find": "this.machines.placed(id) === 'fork' && this",
-      "put": "this.machines.where(id) === 'fork' && this",
+      "file": "lock/changes.ts",
+      "find": "machines.placed(id) === 'fork' && machines",
+      "put": "machines.where(id) === 'fork' && machines",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a Change > that removes a passkey names a machine whose other history cannot be read: it may still take it"
@@ -1063,7 +1093,7 @@
     },
     {
       "id": "tell-beside-a-newer",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "      phase === 'replaced' ||\n      phase === 'mislaid' ||",
       "put": "      phase === 'mislaid' ||",
       "test": {
@@ -1073,7 +1103,7 @@
     },
     {
       "id": "tell-while-mislaid",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "      phase === 'replaced' ||\n      phase === 'mislaid' ||",
       "put": "      phase === 'replaced' ||",
       "test": {
@@ -1083,9 +1113,9 @@
     },
     {
       "id": "tell-beside-a-shown",
-      "file": "lock/core.ts",
-      "find": "      this.shown.length > 0 ||\n      this.ended.some",
-      "put": "      this.ended.some",
+      "file": "lock/leftovers.ts",
+      "find": "      this.page.isShown() ||\n      this.page.ended().some",
+      "put": "      this.page.ended().some",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to turn Lock on > is left alone where another browser turned Lock on meanwhile"
@@ -1093,8 +1123,8 @@
     },
     {
       "id": "tell-beside-an-ended",
-      "file": "lock/core.ts",
-      "find": "      this.ended.some((c) => c.state.locked) ||\n",
+      "file": "lock/leftovers.ts",
+      "find": "      this.page.ended().some((c) => c.state.locked) ||\n",
       "put": "",
       "test": {
         "file": "lock/made.test.ts",
@@ -1103,7 +1133,7 @@
     },
     {
       "id": "tell-beside-anothers-lock",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "      knowsOther(accountId) ||\n      othersMade",
       "put": "      othersMade",
       "test": {
@@ -1113,7 +1143,7 @@
     },
     {
       "id": "tell-one-in-the-lock",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "    if (other || (phase !== 'ended' && this.isKnown(credentialId))) return;",
       "put": "    if (other) return;",
       "test": {
@@ -1123,7 +1153,7 @@
     },
     {
       "id": "tell-one-on-its-way",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "    if (pending !== null && !keepsNot(changeIn(pending).passkeys, { credentialId })) return;\n",
       "put": "",
       "test": {
@@ -1383,7 +1413,7 @@
     },
     {
       "id": "nowhere-unreadable",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "return r?.state === 'off' || (r?.state === 'on' && r.lock_id !== b64(lockId));",
       "put": "return r?.lock_id !== b64(lockId);",
       "test": {
@@ -1393,7 +1423,7 @@
     },
     {
       "id": "past-other",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "where === 'never' || where === 'unlocked' || where === 'locked';",
       "put": "where === 'never' || where === 'unlocked' || where === 'locked' || where === 'other';",
       "test": {
@@ -1443,7 +1473,7 @@
     },
     {
       "id": "names-gone-by-last-word",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "      haveNoNames(may),\n      ({ where, pin }) => where === 'locked' &&",
       "put": "      { ...haveNoNames(may), by: 'last' },\n      ({ id, where, pin }) => this.machines.at(id).answered === true && where === 'locked' &&",
       "test": {
@@ -1593,7 +1623,7 @@
     },
     {
       "id": "names-to-behind",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "!== null && this.machines.placed(machineId) === 'locked';",
       "put": "!== null && ['locked', 'behind'].includes(this.machines.placed(machineId));",
       "test": {
@@ -1603,7 +1633,7 @@
     },
     {
       "id": "names-to-not-off",
-      "file": "lock/core.ts",
+      "file": "lock/names-key.ts",
       "find": "!== null && this.machines.placed(machineId) === 'locked';",
       "put": "!== null && m.state !== 'off';",
       "test": {
@@ -1893,7 +1923,7 @@
     },
     {
       "id": "draw-pinless-heard",
-      "file": "lock/core.ts",
+      "file": "lock/changes.ts",
       "find": "(unheard.includes(id) && (pin !== null || heard === null))",
       "put": "unheard.includes(id)",
       "test": {
@@ -1913,9 +1943,9 @@
     },
     {
       "id": "note-known-only",
-      "file": "lock/core.ts",
-      "find": "this.noteFor(id, b64(lockId), this.ids('known or listed'));",
-      "put": "this.noteFor(id, b64(lockId), this.ids('known'));",
+      "file": "lock/leftovers.ts",
+      "find": "this.noteFor(id, b64(lockId), this.page.ids('known or listed'));",
+      "put": "this.noteFor(id, b64(lockId), this.page.ids('known'));",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a Change > that adds a passkey is noted for a machine of the list that was never heard, before anything is signed"
@@ -2093,7 +2123,7 @@
     },
     {
       "id": "tell-freed-other",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "(phase === 'held' && chain !== null &&",
       "put": "(['held', 'freed'].includes(phase) && chain !== null &&",
       "test": {
@@ -2163,8 +2193,8 @@
     },
     {
       "id": "waits-for-freed",
-      "file": "lock/core.ts",
-      "find": "if (chain === null || this.phase() !== 'held' || chain.state.namesKeyId",
+      "file": "lock/names-key.ts",
+      "find": "if (chain === null || this.page.phase() !== 'held' || chain.state.namesKeyId",
       "put": "if (chain === null || chain.state.namesKeyId",
       "test": {
         "file": "lock/phase-callers.test.ts",
@@ -2173,9 +2203,9 @@
     },
     {
       "id": "offer-freed",
-      "file": "lock/core.ts",
-      "find": "open: this.phase() === 'held' && this.live",
-      "put": "open: this.live",
+      "file": "lock/offer.ts",
+      "find": "open: this.page.phase() === 'held' && this.page.isLive()",
+      "put": "open: this.page.isLive()",
       "test": {
         "file": "lock/phase-callers.test.ts",
         "name": "a lock that was taken off at its machines > is given to no machine and asked nothing of, though this browser still has a pass for it"
@@ -2184,8 +2214,8 @@
     {
       "id": "passkeys-freed",
       "file": "lock/core.ts",
-      "find": "      chain !== null && this.phase() === 'held'\n        ?",
-      "put": "      chain !== null\n        ?",
+      "find": "      chain !== null && this.phase() === 'held'\n        ? passkeyViews(",
+      "put": "      chain !== null\n        ? passkeyViews(",
       "test": {
         "file": "lock/phase-callers.test.ts",
         "name": "a lock that was taken off at its machines > is given to no machine and asked nothing of, though this browser still has a pass for it"
@@ -2194,8 +2224,8 @@
     {
       "id": "removed-freed",
       "file": "lock/core.ts",
-      "find": "    if (chain !== null && this.phase() === 'held') {",
-      "put": "    if (chain !== null) {",
+      "find": "      chain !== null && this.phase() === 'held'\n        ? withRemoved(",
+      "put": "      chain !== null\n        ? withRemoved(",
       "test": {
         "file": "lock/phase-callers.test.ts",
         "name": "a lock that was taken off at its machines > has no removed passkey that a machine never heard may still take"
@@ -2204,8 +2234,8 @@
     {
       "id": "away-names-freed",
       "file": "lock/core.ts",
-      "find": "away: this.phase() === 'held' && this.nameless",
-      "put": "away: this.nameless",
+      "find": "away: this.phase() === 'held' && this.namesKey.nameless",
+      "put": "away: this.namesKey.nameless",
       "test": {
         "file": "lock/phase-callers.test.ts",
         "name": "a lock that was taken off at its machines > has no names to wait for, nor any that are away"
@@ -2249,6 +2279,126 @@
       "test": {
         "file": "lock/phase-callers.test.ts",
         "name": "once a lock was turned off > a pane that waited for its machine since before goes on as that one says that it is off"
+      }
+    },
+    {
+      "id": "opened-any-lock",
+      "file": "lock/offer.ts",
+      "find": "opened !== null && same(opened.lockId, lockId) ? opened : null",
+      "put": "opened",
+      "test": {
+        "file": "lock/offer.test.ts",
+        "name": "a passkey on this device > not in a new lock for what opened the one before"
+      }
+    },
+    {
+      "id": "opened-after-close",
+      "file": "lock/offer.ts",
+      "find": "    if (this.page.isOver()) return;\n",
+      "put": "",
+      "test": {
+        "file": "lock/offer.test.ts",
+        "name": "a passkey on this device > not in a page that was closed before this device said whether it can make one"
+      }
+    },
+    {
+      "id": "reviewing-stays",
+      "file": "lock/news.ts",
+      "find": "    this.reviewing = null;\n    if (marked)",
+      "put": "    if (marked)",
+      "test": {
+        "file": "lock/news.test.ts",
+        "name": "the note > marks what each look was for, and is looked at no more once that was seen"
+      }
+    },
+    {
+      "id": "marked-replaced",
+      "file": "lock/news.ts",
+      "find": "this.marked = [...this.marked, ...this.freshIn",
+      "put": "this.marked = [...this.freshIn",
+      "test": {
+        "file": "lock/news.test.ts",
+        "name": "the note > marks what each look was for, and is looked at no more once that was seen"
+      }
+    },
+    {
+      "id": "take-always-parses",
+      "file": "lock/news.ts",
+      "find": "if (this.note === null || text !== this.noteText) this.note",
+      "put": "this.note",
+      "test": {
+        "file": "lock/news.test.ts",
+        "name": "the note > that cannot be written holds in this page though another tab changes the lock"
+      }
+    },
+    {
+      "id": "hold-over-ignored",
+      "file": "lock/leftovers.ts",
+      "find": "    if (this.page.isOver()) {\n      void letGo();\n      throw new LockStop('storage');\n    }\n",
+      "put": "",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and nothing was signed for it > is not noted by a page that ended as it was made, which holds up no other"
+      }
+    },
+    {
+      "id": "hold-over-keeps",
+      "file": "lock/leftovers.ts",
+      "find": "      void letGo();\n      throw",
+      "put": "      throw",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and nothing was signed for it > is not noted by a page that ended as it was made, which holds up no other"
+      }
+    },
+    {
+      "id": "learn-not-live",
+      "file": "lock/names-key.ts",
+      "find": "!this.page.isLive() || !this.nameless",
+      "put": "!this.nameless",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is learned from a machine that gives its secret > and only while this browser is in"
+      }
+    },
+    {
+      "id": "learn-after-signout",
+      "file": "lock/names-key.ts",
+      "find": "key === null || !this.page.isIn() ||",
+      "put": "key === null ||",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is learned from a machine that gives its secret > and is not kept once the person signed out meanwhile"
+      }
+    },
+    {
+      "id": "learn-any-version",
+      "file": "lock/names-key.ts",
+      "find": "s === null || s.keyVersion !== keyVersion",
+      "put": "s === null",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is learned from a machine that gives its secret > and not by a secret of another key than the one that answered"
+      }
+    },
+    {
+      "id": "names-of-old-machine",
+      "file": "lock/names-key.ts",
+      "find": "m === null || !readsNames(m) || m.named)",
+      "put": "m === null || m.named)",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > goes to no machine that went back to an engine from before them"
+      }
+    },
+    {
+      "id": "removed-machine-lost",
+      "file": "lock/changes.ts",
+      "find": "acceptedBy: [...was.acceptedBy, id]",
+      "put": "acceptedBy: was.acceptedBy",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > that removes a passkey names every machine that may still take it"
       }
     }
   ]

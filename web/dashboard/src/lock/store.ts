@@ -11,6 +11,7 @@
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { same } from './codec';
 import type { History } from './chain';
+import { keysFrom, mustWrite, read, write } from './local';
 import { decodeSigned } from './passkey';
 import { passIn, type Passkey } from './statements';
 
@@ -352,28 +353,19 @@ const FLAG = 'lem.lock.v1:';
 export type Flag = 'on' | 'over' | 'accepted';
 
 export function flagOf(account: string): Flag | null {
-  try {
-    const v = localStorage.getItem(FLAG + account);
-    return v === null || v === 'over' || v === 'accepted' ? v : 'on';
-  } catch {
-    return null;
-  }
+  return read<Flag | null>(FLAG + account, null, (v) =>
+    v === null || v === 'over' || v === 'accepted' ? v : 'on',
+  );
 }
 
 export function setFlag(account: string, f: Flag | null): void {
-  if (f === null) localStorage.removeItem(FLAG + account);
-  else if (flagOf(account) !== f) localStorage.setItem(FLAG + account, f);
+  if (f === null || flagOf(account) !== f) mustWrite(FLAG + account, f);
 }
 
 function flags(): [account: string, Flag | null][] {
-  try {
-    return Object.keys(localStorage)
-      .filter((k) => k.startsWith(FLAG))
-      .map((k) => k.slice(FLAG.length))
-      .map((account) => [account, flagOf(account)]);
-  } catch {
-    return [];
-  }
+  return keysFrom(FLAG)
+    .map((k) => k.slice(FLAG.length))
+    .map((account) => [account, flagOf(account)]);
 }
 
 export const knewLock = (account: string): boolean => ['on', 'over'].includes(flagOf(account) ?? '');
@@ -387,19 +379,12 @@ const OFF_AT = 'lem.lock-off.v1:';
 // When this browser turned a lock off, in Unix seconds. No signed statement has that time, so a browser that
 // only learned of it does not know it.
 export function keepOffAt(lockId: Uint8Array, at: number): void {
-  try {
-    localStorage.setItem(OFF_AT + encodeBase64Url(lockId), String(at));
-  } catch {
-    // The date is left out then.
-  }
+  // Where that fails the date is left out.
+  write(OFF_AT + encodeBase64Url(lockId), String(at));
 }
 
 export function offAt(lockId: Uint8Array): number | null {
-  try {
-    return Number(localStorage.getItem(OFF_AT + encodeBase64Url(lockId))) || null;
-  } catch {
-    return null;
-  }
+  return read(OFF_AT + encodeBase64Url(lockId), null, (at) => Number(at) || null);
 }
 
 // The passkeys Lem offers to add. here: one on this device, after another device's opened the lock. second:
@@ -410,38 +395,24 @@ const offerKey = (account: string, o: Offer): string => `lem.lock-offer.v1:${o}:
 
 // Whether the person has answered it, for this lock in this browser.
 export function hasAnswered(account: string, o: Offer, lockId: Uint8Array): boolean {
-  try {
-    return localStorage.getItem(offerKey(account, o)) === encodeBase64Url(lockId);
-  } catch {
-    return true;
-  }
+  return read(offerKey(account, o), true, (id) => id === encodeBase64Url(lockId));
 }
 
 export function keepAnswer(account: string, o: Offer, lockId: Uint8Array): void {
-  try {
-    localStorage.setItem(offerKey(account, o), encodeBase64Url(lockId));
-  } catch {
-    // It is asked again on another visit.
-  }
+  // Where that fails it is asked again on another visit.
+  write(offerKey(account, o), encodeBase64Url(lockId));
 }
 
 const OUTS = 'lem.lock-outs.v1';
 
 // Counts the sign-outs here: a touch that was under way in another page must not put a pass back.
 export function signOuts(): string {
-  try {
-    return localStorage.getItem(OUTS) ?? '0';
-  } catch {
-    return '0';
-  }
+  return read(OUTS, '0', (outs) => outs ?? '0');
 }
 
 // Sign-out: this browser then needs a touch again. Counted first, for deleting may fail.
 export async function forgetPasses(store?: LockStore): Promise<void> {
-  try {
-    localStorage.setItem(OUTS, String((Number(signOuts()) || 0) + 1));
-  } catch {
-    // No storage, and so no pass in it either.
-  }
+  // Where that fails there is no storage, and so no pass in it either.
+  write(OUTS, String((Number(signOuts()) || 0) + 1));
   if (knewAny()) await (store ?? new IdbLockStore()).forgetMe();
 }
