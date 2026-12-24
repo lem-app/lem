@@ -399,16 +399,14 @@ export class LockKeeper implements Lock {
     const holding = this.machines.which(HAS_LOCK, ({ where }) => where === 'locked');
     const called = (p: Passkey) =>
       this.live ? { name: this.names.name(p), was: this.names.was(p) } : { name: '', was: '' };
+    const inIt =
+      chain !== null && this.phase() === 'held'
+        ? passkeyViews(chain, this.pending, holding, called, this.live ? me?.pass : undefined)
+        : [];
     const passkeys =
       chain !== null && this.phase() === 'held'
-        ? withRemoved(
-            chain,
-            this.machines,
-            this.ids('known or listed'),
-            passkeyViews(chain, this.pending, holding, called, this.live ? me?.pass : undefined),
-            called,
-          )
-        : [];
+        ? withRemoved(chain, this.machines, this.ids('known or listed'), inIt, called)
+        : inIt;
     this.snap = {
       kept: this.kept,
       unread: this.stored === 'newer' ? 'newer' : 'storage',
