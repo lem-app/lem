@@ -219,7 +219,10 @@ else
   if [ "$all" = 1 ]; then plan="$(scripts/ci-paths.sh --all)"; else plan="$(scripts/ci-paths.sh "${paths[@]}")"; fi || exit 1
   grep -qx 'plan_ok=true' <<<"$plan" || { echo "gate: scripts/ci-paths.sh gave no plan" >&2; exit 1; }
   suites=" $(sed -n 's/^suites=//p' <<<"$plan") "
-  GATE_E2E_LANES="$(sed -n 's/^e2e=//p' <<<"$plan" | jq -r 'map(select(. != "smoke")) | join(" ")')"
+  # The probe and the same-site lanes in fewer shards than CI's: on one machine
+  # every check of a whole gate is to start at once (lib/cores.sh).
+  GATE_E2E_LANES="$(sed -n 's/^e2e=//p' <<<"$plan" | jq -r 'map(select(. != "smoke")) | join(" ")' |
+    sed 's#probe:1/4 probe:2/4 probe:3/4 probe:4/4#probe:1/2 probe:2/2#; s#samesite:1/3 samesite:2/3 allowance samesite:3/3#samesite:1/2 samesite:2/2 allowance#')"
   export GATE_E2E_LANES
   asked() {
     case "$1" in

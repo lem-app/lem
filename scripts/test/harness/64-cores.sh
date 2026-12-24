@@ -352,7 +352,7 @@ check "cores: on a CI runner nothing is counted, written or waited for" co_ci
 # a run of its own that starts what the check does. The end-to-end lanes on
 # Firefox and WebKit, which security code alone asks for, take their turn.
 # A check gate.sh gets later is to be added here with what it takes.
-CO_QUEUE_LANES="$(bash scripts/ci-paths.sh --all | sed -n 's/^e2e=//p' | jq -r 'map(select(test("smoke|firefox") | not)) | join(" ")' | wc -w)"
+CO_QUEUE_LANES="$(bash scripts/gate.sh --all --dry-run | sed -n 's/.*(e2e_cp: \([^)]*\)).*/\1/p' | tr ' ' '\n' | grep -vcE '^(firefox|webkit):')"
 CO_128='nproc() { echo 128; }; LEM_CORES=128 LEM_CORES_ALL=$((128 * 5 / 4)) LEM_CORES_KEPT=$((128 / 8));'
 co_gate() {
   local c
