@@ -17,7 +17,10 @@ const (
 	internal = 32
 )
 
-var namesKey = stream("names key", 32)
+var (
+	namesKey      = stream("names key", 32)
+	otherNamesKey = stream("another names key", 32)
+)
 
 func namesKeyID(lockID string, key []byte) string {
 	return b64(hash(cat(tag("lem-lock-names-key-id-v1"), unb64(lockID), key)))
@@ -121,8 +124,32 @@ func secondVersion(c *corpus) {
 		f.NamesKey = ""
 		f.Passkeys[0].SealedName, f.Passkeys[0].Transports = "", 0
 	})
-	on("another-names-key", "names-key", phone, func(f *trust) { f.NamesKey = namesKeyID(lockID, stream("another names key", 32)) })
+	// Names begun again under another key, once nobody has the first.
+	anew := func(names ...func(passkey) passkey) func(*trust) {
+		return func(f *trust) {
+			f.NamesKey = namesKeyID(lockID, otherNamesKey)
+			for i, name := range names {
+				f.Passkeys[i] = name(f.Passkeys[i])
+			}
+		}
+	}
+	nameless := func(p passkey) passkey { p.SealedName = ""; return p }
+	fresh := func(name string) func(passkey) passkey {
+		return func(p passkey) passkey {
+			p.SealedName = p.sealed(lockID, otherNamesKey, stream("nonce under another key of "+name, 12), name)
+			return p
+		}
+	}
+	kept := func(p passkey) passkey { return p }
+	on("another-names-key-and-no-name", "", phone, anew(nameless))
+	on("another-names-key-and-new-names", "", phone, anew(fresh("Apple Passwords"), fresh("Windows PC")))
+	on("another-names-key-and-an-old-name", "names-key", phone, anew(kept))
+	on("another-names-key-and-one-old-name-of-two", "names-key", phone, anew(kept, fresh("Windows PC")))
 	on("almost-the-names-key", "names-key", phone, func(f *trust) { f.NamesKey = almost(f.NamesKey) })
+	// No machine can tell that this one opens nowhere.
+	on("another-names-key-and-a-name-under-the-first", "", phone, func(f *trust) { anew()(f); rename(f) })
+	begun := named.next(anew(nameless))
+	signed("another-names-key-in-a-state", "kind", "named", newAttempt(phone, begun.state()), begun)
 	labels := func(prefix string, on func(id, want string, by authenticator, bend func(*trust)), second func(*trust)) {
 		for _, l := range []struct {
 			id   string
@@ -161,6 +188,7 @@ func secondVersion(c *corpus) {
 	atEnd("full-rename", "chain-full", phone, rename)
 	atEnd("full-rename-with-another-epoch", "chain-full", phone, func(f *trust) { rename(f); f.Epoch = epoch("next") })
 	atEnd("full-other-transports-with-another-epoch", "chain-full", phone, func(f *trust) { f.Passkeys[0].Transports = usb; f.Epoch = epoch("next") })
+	atEnd("full-another-names-key-with-another-epoch", "chain-full", phone, func(f *trust) { anew(nameless)(f); f.Epoch = epoch("next") })
 	atEnd("full-remove", "", phone, func(f *trust) { f.Passkeys, f.Epoch = f.Passkeys[:1], epoch("next") })
 	atEnd("full-lock-off", "", phone, func(f *trust) { f.Locked = false })
 	oldFull := full
@@ -237,7 +265,7 @@ func (n *names) secondVersion() {
 	otherKey.Key = laptop.Key
 	add("beside-another-key", "", otherKey, of("Mac · Brave"))
 	add("of-another-lock", "", phone, phone.sealed(otherLockID, namesKey, nonce, "Mac · Brave"))
-	add("under-another-names-key", "", phone, phone.sealed(lockID, stream("another names key", 32), nonce, "Mac · Brave"))
+	add("under-another-names-key", "", phone, phone.sealed(lockID, otherNamesKey, nonce, "Mac · Brave"))
 	add("empty", "", phone, of(""))
 	add("text-after-the-end", "", phone, of("Mac\x00Brave"))
 	add("not-utf8", "", phone, of("Mac\xff"))

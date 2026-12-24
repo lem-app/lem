@@ -334,7 +334,7 @@ func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
 	if err != nil || next == nil {
 		return err
 	}
-	was := g.built.state.Trust().Epoch
+	was, now := g.built.state.Trust(), after.state.Trust()
 	c := g.content
 	c.Ended, c.Chain = slices.Clone(c.Ended), next
 	// Off makes a new secret too: whoever can ask for it without a pass from now on gets one that
@@ -342,9 +342,12 @@ func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
 	if !after.state.Locked() {
 		c.end(next.LockID)
 		c.SecretEpoch, c.NamesKey = g.epoch+1, ""
-	} else if after.state.Trust().Epoch != was {
+	} else if now.Epoch != was.Epoch {
 		c.SecretEpoch, c.Endorsement = g.epoch+1, ""
 		c.endShares()
+	}
+	if now.NamesKeyID != was.NamesKeyID {
+		c.NamesKey = ""
 	}
 	c.arrived(after.heads)
 	return g.commit(c)
@@ -537,7 +540,7 @@ func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare, name
 func (g *Gate) addNames(r *wire.LockReport) error {
 	r.Reads = lock.Version
 	key, err := hash32(g.content.NamesKey)
-	if err != nil || !g.on || g.shut() != nil {
+	if err != nil || g.shut() != nil {
 		return nil
 	}
 	b, err := g.secret.WrapLockNames(nil, protocol.OpBinding{CPOrigin: g.box.CPOrigin, MachineID: g.box.MachineID, KeyVersion: g.box.KeyVersion,

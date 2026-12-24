@@ -89,16 +89,21 @@ export async function apply(s: State, change: Uint8Array): Promise<State> {
   return next;
 }
 
-// A lock never goes back to statements without names, its names key is one for its life, and what a
-// person tells a passkey by besides its name does not change with it.
+// A lock never goes back to statements without names, under another names key no passkey keeps the
+// sealed name it had, and what a person tells a passkey by besides its name does not change with it.
 function checkNames(s: Trust, next: Trust) {
   if (!next.namesKeyId) {
     if (s.namesKeyId) throw new LockError('kind');
     return;
   }
-  if (s.namesKeyId && !same(next.namesKeyId, s.namesKeyId)) throw new LockError('names-key');
-  if (s.passkeys.some((p) => next.passkeys.some((q) => sameKey(p, q) && !sameFacts(p, q))))
-    throw new LockError('labels');
+  const another = !same(next.namesKeyId, s.namesKeyId ?? NONE);
+  for (const p of s.passkeys) {
+    const q = next.passkeys.find((x) => sameKey(p, x));
+    if (q === undefined) continue;
+    if (!sameFacts(p, q)) throw new LockError('labels');
+    if (another && q.sealedName?.length && same(q.sealedName, p.sealedName ?? NONE))
+      throw new LockError('names-key');
+  }
 }
 
 const FULL = 1 + 1024;

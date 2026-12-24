@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// What the owner calls a passkey. It is sealed in the lock's history under one key a lock has for its
-// life, which its machines give only to a browser that unlocked: whoever relays the history reads none.
+// What the owner calls a passkey. It is sealed in the lock's history under a key that the lock's machines
+// give only to a browser that unlocked: whoever relays the history reads none.
 
 import { encodeDomain } from '@lem/runtime/lem-protocol.js';
 import { validateType } from '@lem/runtime/lem-wire.js';

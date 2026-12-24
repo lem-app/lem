@@ -7,7 +7,7 @@ checks both against the passkeys in its own file, and the control plane's word a
 `internal/protocol/lock` is the machine's side and `web/dashboard/src/lock` the browser's, and
 `protocol/lock-corpus-v1.json` holds both to these rules. `protocol/lock-messages-v1.json` does so for
 the reports and the parts of a chain that go between the two. `internal/engine/gate` decides with it who
-comes in to a machine. No page uses it yet.
+comes in to a machine.
 
 ## Encodings
 
@@ -69,8 +69,8 @@ and only a passkey of the lock can change them. They are sealed, because that hi
 the control plane, to each machine and to every tab the owner opens.
 
 One key seals the names of a lock: the names key, 32 random bytes, made by the browser that writes the
-lock's first statement of the second version, and the same for the lock's life. The state holds its
-ID, the SHA-256 of `lem-lock-names-key-id-v1`, a zero byte, the lock ID and the key.
+lock's first statement of the second version. The state holds its ID, the SHA-256 of
+`lem-lock-names-key-id-v1`, a zero byte, the lock ID and the key.
 
 A sealed name is empty, for a passkey without one, or 92 bytes: a random nonce of 12, then AES-256-GCM
 under the names key of the name padded with zeros to 64 bytes, with its tag of 16. The associated data
@@ -86,7 +86,8 @@ key or not. Whoever opens one checks it then, and shows a name that breaks these
 
 Transports say how a browser may reach the passkey, as the browser that made it was told: 1 `usb`,
 2 `nfc`, 4 `ble`, 8 `smart-card`, 16 `hybrid`, 32 `internal`, added up, and 0 for not known. The two
-high bits are zero. Like the other labels they are never decided on.
+high bits are zero, so a new kind of transport needs a third version of the statements. Like the other
+labels they are never decided on.
 
 ### The names key
 
@@ -112,8 +113,10 @@ there is no other copy. It hands the key to a machine:
 - alone, after a report signed by that machine that it is on, at the head this browser holds. Never with
   `lock.start`: that is sealed to a secret from before, which the control plane may have been given.
 - only if a person vouched for the machine in this browser: added it here, locked it from here or compared its
-  key; or if this browser gave the lock its first name, and held the machine to its key under this lock then.
-  Any other machine is one that the control plane named, and could be its own.
+  key; or if this browser gave the lock its first name, and the machine was in the person's list when they
+  pressed, held to its key under this lock. That holds for this names key alone: not for that of a browser
+  whose first name was taken instead. Any other machine is one that the control plane named, and could be its
+  own.
 
 The first statement of the second version goes only to a lock whose machines have each said that they read it,
 one that is away included. An engine from before names refuses it, stays behind, and lets nobody in until it
@@ -121,11 +124,19 @@ is updated at the machine. Until all have said so the browser makes no rename, a
 a new epoch and turning Lock off are statements of the first version. A new lock has names from its First,
 and is started at no machine that does not say that it reads them.
 
+**The names can be lost for good**, and nothing else with them: where no machine and no browser has the key
+any more. That is so when the browser that gave the first name signs out before a machine was given the
+key, when the only machine that had it is gone, and when the control plane drops each hand-over until then.
+The passkeys go on as before without names, and none can be given one. The format allows a remedy, a Change
+with another names key ID, which no page offers yet.
+
 What the names are not hidden from: a browser that had the names key and was shut out can read later
 names, if it also comes by a later history. The history itself shows that a passkey has a name and
-when that changed, never how long it is. A control plane that shows a browser a machine of its own before
-the lock has its first name, or before the person turns Lock on, is given the names key with the rest, as
-[the first key](#machines-a-browser-may-trust) is its word.
+when that changed, never how long it is.
+
+**[The first-key risk](#machines-a-browser-may-trust) is wider for names than for access.** A machine that the
+control plane plants before the lock has its first name, or before the person turns Lock on, gets no pass and
+no access to a real machine. But it does get the key to every passkey name of the lock, for the lock's life.
 
 ## The lock ID
 
@@ -211,9 +222,12 @@ A Change names the whole new state. It is taken when a passkey in the _current_ 
 - its sequence number is exactly one more.
 
 Once a state is of the second version, so is every Change after it, for one of the first would drop
-every name. Its names key ID never changes. A Change of the second version leaves added at, AAGUID and
-can be synced as they were for each passkey that stays, so that a person has something to hold a
-name against. It may follow a state of the first version, and that is how a lock made before there were
+every name. A Change may have another names key ID, for names begun again once nobody has the key to the
+old ones: each passkey that stays then has no name, or a sealed name of other bytes than before. Whether
+a name opens under the new key no machine can tell, and one that does not is shown as none. A machine
+drops the old key in the same write. No page makes such a Change yet. A Change of the second version
+leaves added at, AAGUID and can be synced as they were for each passkey that stays, so that a person has
+something to hold a name against. It may follow a state of the first version, and that is how a lock made before there were
 names gets them: what it signed before stays as it is, byte for byte, and so do its heads.
 
 Its epoch is the one before, or a new one, which ends every pass there is. Epochs are random and not

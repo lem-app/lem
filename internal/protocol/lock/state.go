@@ -175,8 +175,8 @@ func changeIn(statement []byte, both bool) (Change, error) {
 }
 
 // A lock never goes back to statements without names: a page that knows none would drop them all.
-// Its names key is one for its life, so that a name signed once still opens. And what a person tells
-// a passkey by besides its name does not change with it.
+// Under another names key no passkey keeps the sealed name it had, which that key does not open. And
+// what a person tells a passkey by besides its name does not change with it.
 func (t Trust) names(next Trust) error {
 	if !next.named() {
 		if t.named() {
@@ -184,13 +184,17 @@ func (t Trust) names(next Trust) error {
 		}
 		return nil
 	}
-	if t.named() && next.NamesKeyID != t.NamesKeyID {
-		return ErrNamesKey
-	}
+	another := next.NamesKeyID != t.NamesKeyID
 	for _, p := range t.Passkeys {
 		for _, q := range next.Passkeys {
-			if p.same(q) && !p.sameFacts(q) {
+			if !p.same(q) {
+				continue
+			}
+			if !p.sameFacts(q) {
 				return ErrLabels
+			}
+			if another && len(q.SealedName) > 0 && bytes.Equal(p.SealedName, q.SealedName) {
+				return ErrNamesKey
 			}
 		}
 	}
