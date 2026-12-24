@@ -163,11 +163,11 @@ uw_mutant "a revert named" 's/^    \[ "\$r" != "\$1" \] || return 0$/    :/; s/^
 # In the gate's cheap job, on a pull request and in the queue, and locally.
 uw_wired() { # gate.yml
   local job
-  job="$(sed -n '/^  license-headers:$/,/^  [a-z]/p' "$1")"
+  job="$(sed -n '/^  static:$/,/^  [a-z]/p' "$1")"
   grep -qxF '          fetch-depth: 0' <<<"$job" &&
     [ "$(grep -xF -B1 '        run: ./scripts/check-undone-work.sh' <<<"$job" | head -1)" = '      - name: No merged work undone unsaid (scripts/check-undone-work.sh)' ]
 }
-check "undone work: wired into gate.yml's license-headers job, on every event" uw_wired .github/workflows/gate.yml
+check "undone work: wired into gate.yml's static job, on every event" uw_wired .github/workflows/gate.yml
 sed '/run: .\/scripts\/check-undone-work.sh/d' .github/workflows/gate.yml >/tmp/uw-gate.yml
 uw_unwired() { ! uw_wired "$1"; }
 check "undone work wiring guard: a gate.yml without it fails" uw_unwired /tmp/uw-gate.yml

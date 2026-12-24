@@ -78,6 +78,10 @@ tw_case refuse "page.waitForTimeout in a runtime spec" web/tests-runtime/tests/s
 tw_case refuse "page.waitForTimeout in an e2e helper" e2e/tests/lib/h.ts "export async function f(page) {\n  await page.waitForTimeout(100);\n}\n"
 tw_case refuse "a setTimeout sleep in a spec" e2e/tests/specs/a.spec.ts "test('x', async () => {\n  await new Promise((r) => setTimeout(r, 2000));\n});\n"
 tw_case refuse "sleep(N) in a spec" web/tests-runtime/tests/specs/a.spec.ts "test('x', async () => {\n  await sleep(1500);\n});\n"
+tw_case refuse "a setTimeout sleep in a dashboard test" web/dashboard/src/lock/a.test.ts "it('x', async () => {\n  await new Promise((r) => setTimeout(r, 30));\n  expect(asked).toBe(0);\n});\n"
+tw_case refuse "one in a dashboard component's test" web/dashboard/src/components/a.test.tsx "it('x', async () => {\n  await sleep(30);\n});\n"
+tw_case refuse "one in a helper of the dashboard's tests" web/dashboard/src/test-a.ts "export const settled = () => new Promise((r) => setTimeout(r, 30));\n"
+tw_case pass "a timer in the dashboard's own code" web/dashboard/src/lock/a.ts "export const later = () => new Promise((r) => setTimeout(r, 30));\n"
 tw_case refuse "time.Sleep before an assertion in a Go test" internal/x/a_test.go "func TestX(t *testing.T) {\n\tstart()\n\ttime.Sleep(200 * time.Millisecond)\n\tif !done() {\n\t\tt.Fatal(1)\n\t}\n}\n"
 tw_case refuse "time.Sleep in a table loop" internal/x/a_test.go "func TestX(t *testing.T) {\n\tfor _, tc := range cases {\n\t\ttime.Sleep(time.Second)\n\t}\n}\n"
 tw_case refuse "a shell test comparing elapsed seconds" scripts/test/harness/99-x.sh "t=\$SECONDS\nrun\ntest \"\$((SECONDS - t))\" -lt 5\n" # wait-ok: a planted case, not a wait
@@ -109,19 +113,20 @@ tw_mutant() { # NAME SED FILE CONTENT
 tw_mutant "wait-for-timeout" 's/if (\$0 ~ \/waitForTimeout\\(\/)/if (0)/' e2e/tests/specs/a.spec.ts "test('x', async ({ page }) => {\n  await page.waitForTimeout(500);\n});\n"
 tw_mutant "go-sleep" 's/if (\$0 ~ \/time\\.Sleep\\(\/)/if (0)/' internal/x/a_test.go "func TestX(t *testing.T) {\n\ttime.Sleep(time.Second)\n}\n"
 tw_mutant "sh-elapsed" 's/r = "sh-elapsed"/r = ""/' scripts/test/harness/99-x.sh "test \"\$((SECONDS - t))\" -lt 5\n" # wait-ok: a planted case, not a wait
+tw_mutant "the dashboard's tests" 's/web\/dashboard\/src\/\*\.test\.ts /none /' web/dashboard/src/lock/a.test.ts "it('x', async () => {\n  await sleep(30);\n});\n"
 tw_mutant "timer-sleep" 's/r = "timer-sleep"/r = ""/' e2e/tests/specs/a.spec.ts "test('x', async () => {\n  await sleep(1500);\n});\n"
 
 # Both checks run in the gate's cheap job, on a pull request and in the queue,
 # with the history they diff against.
 pd_wired() { # gate.yml
   local job
-  job="$(sed -n '/^  license-headers:$/,/^  [a-z]/p' "$1")"
+  job="$(sed -n '/^  static:$/,/^  [a-z]/p' "$1")"
   grep -qxF '          fetch-depth: 0' <<<"$job" &&
     grep -qxF '        run: ./scripts/check-pr-diff.sh' <<<"$job" &&
     grep -qxF '        run: ./scripts/check-test-waits.sh' <<<"$job" &&
     ! grep -q '^        if:.*check-pr-diff\|continue-on-error' <<<"$job"
 }
-check "check-pr-diff and check-test-waits: wired into gate.yml's license-headers job" pd_wired .github/workflows/gate.yml
+check "check-pr-diff and check-test-waits: wired into gate.yml's static job" pd_wired .github/workflows/gate.yml
 sed '/run: .\/scripts\/check-test-waits.sh/d' .github/workflows/gate.yml >/tmp/pd-gate.yml
 pd_unwired() { ! pd_wired "$1"; }
 check "check-pr-diff wiring guard: a gate.yml without check-test-waits fails" pd_unwired /tmp/pd-gate.yml

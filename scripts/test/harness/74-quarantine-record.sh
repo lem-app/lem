@@ -42,7 +42,6 @@ qr_steps() { # workflow, job: told and kept, whatever the run's end
   grep -qxF '        run: scripts/quarantine-report.sh "$WHAT" "$RT_OUT"/playwright*/quarantine.json' <<<"$job" &&
     [ "$(grep -c '^          path: ${{ runner.temp }}/rt-out/playwright\*/quarantine.json$' <<<"$job")" = 1 ]
 }
-check "gate.yml: the quarantined tests are told and kept" qr_steps .github/workflows/gate.yml runtime
 check "runtime-e2e.yml: the quarantined tests are told and kept" qr_steps .github/workflows/runtime-e2e.yml runtime-e2e
 
 qr_watch() { # flake-watch.yml: what the quarantined tests did is kept apart from the reports it counts, and told

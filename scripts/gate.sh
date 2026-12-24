@@ -2,13 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The gate, locally: what gate.yml's fast tier runs for the paths
-# this checkout changes against origin/main, each check in containers, at once.
+# The gate, locally: what gate.yml runs on a pull request for the paths this
+# checkout changes against origin/main (scripts/ci-table.txt), each check in
+# containers, at once. The suites too long for a desk are only named.
 #
 #   scripts/gate.sh              # what the change needs on its pull request
 #   scripts/gate.sh --all        # every check, whatever changed
-#   scripts/gate.sh --full       # plan as the merge queue does; the full-tier
-#                                # suites are only named: they are CI's
 #   scripts/gate.sh --dry-run    # say what would run, run nothing
 #   scripts/gate.sh --full-local # from an agent's worktree: the whole run all the same
 #   scripts/gate.sh --files <f>  # the changed paths from <f>, one a line
@@ -28,13 +27,6 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/cores.sh
 . "$REPO_ROOT/scripts/lib/cores.sh"
 
-# e2e.yml's control-plane set for each tier. Chromium in CI's own six shards:
-# a shard's specs sign in as one user and share its budget of relay
-# credentials (90 in ten minutes), which half the suite on one topology
-# overruns. The other lanes in fewer shards than CI's.
-E2E_CP_LANES_FAST="chromium:1/6 chromium:2/6 chromium:3/6 chromium:4/6 chromium:5/6 chromium:6/6"
-E2E_CP_LANES_QUEUE="$E2E_CP_LANES_FAST probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut lock:1/3 lock:2/3 lock:3/3"
-
 run_check() {
   # The harness tests' seam, honoured only inside their container.
   if [ -n "${GATE_TEST_CHECK:-}" ] && [ "${LEM_HARNESS_TEST_CONTAINER:-}" = 1 ]; then
@@ -46,11 +38,14 @@ run_check() {
       local id
       id="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
         -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)" &&
-        lem_dashboard_run "$id"
+        lem_dashboard_run "$id" &&
+        { [ "$GATE_LOCK_NET" = 0 ] ||
+          { scripts/faults.sh && LEM_LOCK_SAME_SEEDED=4000 LEM_LOCK_SAME_JOURNEYS=300 scripts/lock-same.sh; }; }
       ;;
     go)
-      LEM_GO_TEST_RACE=0 scripts/go-test.sh &&
-        { [ "$RACE" != cp ] || LEM_GO_TEST_RACE=cp scripts/go-test.sh; }
+      LEM_GO_TEST_RACE=0 scripts/go-test.sh || return
+      local r
+      for r in $RACE; do LEM_GO_TEST_RACE="$r" scripts/go-test.sh || return; done
       ;;
     harness) scripts/harness-test.sh ;;
     # Split by test, as CI does: with many runners the largest spec files
@@ -64,9 +59,7 @@ run_check() {
       RT_IMAGES_FILE="$LOGS/rt.images" RT_PROJECT=chromium RT_SPLIT="${GATE_RT_SPLIT:-$(lem_runners)}" RT_OUT="$LOGS/runtime-out" scripts/runtime-e2e.sh --fully-parallel ;;
     e2e) E2E_IMAGES_FILE="$LOGS/e2e.images" E2E_LANES=smoke E2E_OUT="$LOGS/e2e-out" scripts/e2e.sh ;;
     e2e_cp)
-      local lanes="$E2E_CP_LANES_FAST"
-      [ "$TIER" = queue ] && lanes="$E2E_CP_LANES_QUEUE"
-      E2E_IMAGES_FILE="$LOGS/e2e.images" E2E_LANES="$lanes" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
+      E2E_IMAGES_FILE="$LOGS/e2e.images" E2E_LANES="$GATE_E2E_LANES" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
     burn_in)
       local -a s
       read -ra s <<<"$GATE_BURN_IN_SPECS"
@@ -171,7 +164,7 @@ quick_plan() {
 }
 
 if [ "${1:-}" = --check ]; then
-  LOGS="$3" RACE="$4" TIER="${5:-fast}"
+  LOGS="$3" RACE="$4"
   run_check "$2"
   exit
 fi
@@ -210,29 +203,41 @@ if [ "${1:-}" = --quick ]; then
   grep '^skip ' <<<"$qp" | sed 's/^skip /==> quick leaves to scripts\/gate.sh: /'
   [ "${#checks[@]}" -gt 0 ] || echo "==> quick: no dashboard or runtime path changed"
   [ "$dry" = 1 ] && exit 0
-  RACE=0 tier=fast
+  RACE=""
 else
-  all=0 dry=0 tier=fast
+  all=0 dry=0
   paths=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --all) all=1 ;;
-      --full) tier=queue ;;
       --dry-run) dry=1 ;;
       # pipeline-guard.sh's override for a whole local run from a worktree.
       --full-local) ;;
       --files) [ "$#" -ge 2 ] || { echo "gate: --files <file>" >&2; exit 2; }; paths=(--files "$2"); shift ;;
-      *) echo "gate: unknown argument $1 (--all, --full, --dry-run, --files <file>, --quick)" >&2; exit 2 ;;
+      *) echo "gate: unknown argument $1 (--all, --dry-run, --files <file>, --quick)" >&2; exit 2 ;;
     esac
     shift
   done
-  [ "$all$tier" != 1queue ] || { echo "gate: --all or --full, not both" >&2; exit 2; }
-
-  if [ "$all" = 1 ]; then plan="$(CI_FULL=1 CI_TIER=fast scripts/ci-paths.sh "${paths[@]}")"; else plan="$(CI_TIER="$tier" scripts/ci-paths.sh "${paths[@]}")"; fi || exit 1
+  if [ "$all" = 1 ]; then plan="$(scripts/ci-paths.sh --all)"; else plan="$(scripts/ci-paths.sh "${paths[@]}")"; fi || exit 1
   grep -qx 'plan_ok=true' <<<"$plan" || { echo "gate: scripts/ci-paths.sh gave no plan" >&2; exit 1; }
-  # On CI go_full stands in for go and the harness tests; here they run instead.
-  grep -qx 'go_full=true' <<<"$plan" && plan+=$'\ngo=true\nharness=true'
-  need() { grep -qx "$1=true" <<<"$plan" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
+  suites=" $(sed -n 's/^suites=//p' <<<"$plan") "
+  # The probe and the same-site lanes in fewer shards than CI's: on one machine
+  # every check of a whole gate is to start at once (lib/cores.sh).
+  GATE_E2E_LANES="$(sed -n 's/^e2e=//p' <<<"$plan" | jq -r 'map(select(. != "smoke")) | join(" ")' |
+    sed 's#probe:1/4 probe:2/4 probe:3/4 probe:4/4#probe:1/2 probe:2/2#; s#samesite:1/3 samesite:2/3 allowance samesite:3/3#samesite:1/2 samesite:2/2 allowance#')"
+  export GATE_E2E_LANES GATE_LOCK_NET=0
+  [[ "$suites" != *" lock-net "* ]] || GATE_LOCK_NET=1
+  asked() {
+    case "$1" in
+      dashboard) [[ "$suites" == *" web "* || "$suites" == *" lock-net "* ]] ;;
+      go) [[ "$suites" == *" go "* || "$suites" == *" race-"* ]] ;;
+      runtime) [[ "$suites" == *" page "* ]] ;;
+      e2e) [[ "$suites" == *" smoke "* ]] ;;
+      e2e_cp) [ -n "$GATE_E2E_LANES" ] ;;
+      *) [[ "$suites" == *" ${1//_/-} "* ]] ;;
+    esac
+  }
+  need() { asked "$1" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
 
   checks=()
   for c in dashboard go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done
@@ -247,11 +252,11 @@ else
       mapfile -t checks < <(printf '%s\n' "${checks[@]}" | grep .)
     fi
   fi
-  RACE=0
-  grep -qx 'go_race_cp=true' <<<"$plan" && RACE=cp
-  echo "==> gate ($tier tier): always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')"
-  grep -E '^(runtime_full|e2e_full|go_full|bundle|installer|macos|macos_installer)=true$' <<<"$plan" |
-    sed 's/=true$//; s/^/==> also in the merge queue, in the gate: /'
+  RACE="$(grep -oE ' race-[a-z]+' <<<"${suites// /  }" | sed 's/ race-//' | paste -sd' ')"
+  echo "==> gate: classes $(sed -n 's/^classes=//p' <<<"$plan"): always${checks[*]:+, ${checks[*]}}${RACE:+ (go with -race: $RACE)}$([ "$GATE_LOCK_NET" = 0 ] || echo " (dashboard with scripts/faults.sh and scripts/lock-same.sh)")${GATE_E2E_LANES:+ (e2e_cp: $GATE_E2E_LANES)}"
+  for c in bundle installer macos; do
+    if asked "$c"; then echo "==> also on the pull request, CI's to run: $c"; fi
+  done
   if [ "${#paths[@]}" -gt 0 ]; then
     review_note <"${paths[1]}"
   elif [ "$all" = 0 ]; then
@@ -308,7 +313,7 @@ for c in "${checks[@]}"; do
   echo "==> $c (log: $LOGS/$c.log)"
   # Without job control this is not a group leader, so setsid makes the pid
   # lead a new group without forking: kill -- -pid reaches it all.
-  setsid bash "$REPO_ROOT/scripts/gate.sh" --check "$c" "$LOGS" "$RACE" "$tier" >"$LOGS/$c.log" 2>&1 </dev/null &
+  setsid bash "$REPO_ROOT/scripts/gate.sh" --check "$c" "$LOGS" "$RACE" >"$LOGS/$c.log" 2>&1 </dev/null &
   pids+=("$!")
 done
 for i in "${!pids[@]}"; do

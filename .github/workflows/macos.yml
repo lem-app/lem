@@ -16,33 +16,17 @@
 name: macOS
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
   workflow_call:
 
-# No concurrency group: no push run may replace another; a call runs under
-# gate.yml's.
+# No concurrency group: a call runs under its caller's.
 
 permissions:
   contents: read
 
 jobs:
-  # The jobs run unless the queue's run that put this commit on main is
-  # proven to have passed this suite.
-  reuse:
-    if: github.event_name == 'push'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/reuse.yml
-    with:
-      suite: macos
-
   darwin:
     name: darwin unit tests (macos-15 arm64)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
