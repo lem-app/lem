@@ -68,23 +68,39 @@ qs_no "a quarantined test past its date, its cause the test" "it is past its dat
 qs_main '[]' "$(qs_e test 2026-12-23)"
 check "stable tag: on its last day it is not past it" qs
 
-# Off main's list, still on the commit's: main's own last word, not a branch's.
-QS_LAST='s/^    \[ "$cause" = test \] ||/    true ||/'
+# Off main's list since the commit: main's own last word, on each time a test was there.
+QS_LAST='s/| select(\.cause != "test")/| select(false)/' QS_SINCE='s/^  since=.*/  since=""/' QS_CUT="cut a new candidate from a later commit of main"
 qs_main "$(qs_e test)" "$(qs_e product)" '[]'
-qs_no "mended on main since, the product at fault" "off main's list since with the cause product" "$QS_LAST"
+qs_no "mended on main since, the product at fault" "it left main's list with the cause product" "$QS_LAST"
 qs_main "$(qs_e product)" "$(qs_e test)" '[]'
 check "stable tag: off main's list since, the test at fault by main's last word: it goes" qs
-QS_FIRST='s/ --first-parent//'
+qs_main '[]' "$(qs_e product)"
+qs_no "quarantined after the candidate, the product at fault" "$QS_ID (#900): its cause is product" "$QS_CAUSE"
+for c in product unknown; do
+  qs_main '[]' "$(qs_e "$c")" '[]'
+  qs_no "quarantined after the candidate with the cause $c, and off again" "it left main's list with the cause $c" "$QS_SINCE"
+  check "stable tag refused: and it says to $QS_CUT, cause $c" eval '! qs && grep -qF "$QS_CUT" "$QS/out"'
+done
+qs_main "$(qs_e product)" '[]'
+qs_no "on the candidate's list, and mended on main" "it left main's list with the cause product" "$QS_LAST"
+qs_main "$(qs_e product)" '[]' "$(qs_e test)"
+qs_no "mended on main, and on the list again as the test's fault" "it left main's list with the cause product" "$QS_SINCE"
+qs_main - "$(qs_e product)" '[]'
+qs_no "a candidate from before there was a list, then quarantined and mended" "it left main's list with the cause product" "$QS_SINCE"
+qs_main '[]' "$(qs_e product)" "$(qs_e test)" '[]'
+check "stable tag: quarantined after the candidate, shown to be the test, and off: it goes" qs
+qs_main "$(qs_e product)" '[]' '[]' && QS_SHA="$(qs_g rev-parse HEAD)" && qs_put '[]'
+check "stable tag: off the list before the candidate, which has the mend: it goes" qs
 qs_main "$(qs_e product)"
 qs_g switch -qc mended && qs_put "$(qs_e test)" && qs_put '[]' && qs_land mended '[]'
-qs_no "the cause became the test only inside the pull request that took it off" "with the cause product" "$QS_FIRST"
+qs_no "the cause became the test only inside the pull request that took it off" "with the cause product" 's/ --first-parent//'
 QS_Y="$(qs_e test 2027-01-06 y)"
 qs_main "$(qs_e test)"
 qs_g branch other && qs_put "$(qs_e product)" && qs_put '[]'
 qs_g switch -q other && qs_put "$(jq -c --argjson y "$QS_Y" '. + $y' <<<"$(qs_e test)")" && qs_land other "$QS_Y"
-qs_no "main said product, and a branch cut before that still says test" "with the cause product" "$QS_FIRST"
+qs_no "main said product, and a branch cut before that still says test" "with the cause product" "$QS_LAST"
 qs_main '[]' && qs_g switch -qc aside && qs_put "$(qs_e test)" && QS_SHA="$(qs_g rev-parse HEAD)" && qs_g switch -q main
-check "stable tag refused: a list main never had, and nothing says why" eval '! qs && grep -qF "off main'"'"'s list since with the cause unknown" "$QS/out"'
+qs_no "a list main never had, whatever it says of the cause" "it left main's list with the cause unknown" 's/map(\.cause = "unknown")/./'
 
 # What cannot be read holds it back.
 qs_main "$(qs_e product)" "$(qs_e test)" '[]' && qs_clone --depth 2
@@ -97,7 +113,7 @@ check "stable tag refused: a commit this clone does not have" eval '! qs && grep
 qs_main '[]' '{'
 check "stable tag refused: main's list is not one" eval '! qs && grep -qF "cannot read main'"'"'s quarantine.json" "$QS/out"'
 qs_main "$(qs_e test)" '{' '[]'
-check "stable tag refused: a list in main's history is not one" eval '! qs && grep -qF "cannot read what main last said of $QS_ID" "$QS/out"'
+check "stable tag refused: a list in main's history is not one" eval '! qs && grep -qF "cannot read main'"'"'s quarantine.json at " "$QS/out"'
 qs_main '[]' -
 check "stable tag refused: main has no list" eval '! qs && grep -qF "cannot read main'"'"'s quarantine.json" "$QS/out"'
 qs_main - '[]'

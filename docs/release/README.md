@@ -104,7 +104,8 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    ```
 
    It refuses while main's `quarantine.json` has a test whose cause is `product` or `unknown`, or
-   one past its date, and while `SHA` has one that main has mended since. It names each and says
+   one past its date, and where a test has left that list after `SHA` with either cause: `SHA` lacks
+   the mend, and the release needs a new candidate. It names each and says
    what to do. `release-check.yml` runs it on the tag, and `release-promote.sh` and
    `release-publish.sh` again; a candidate passes. A tag refused for a cause that main then shows
    to be the test passes when the failed job is run again.

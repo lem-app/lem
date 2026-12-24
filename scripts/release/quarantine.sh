@@ -11,10 +11,11 @@
 #
 # release_quarantine_check TAG SHA passes a candidate's tag as it is. A stable
 # tag it refuses while main's quarantine.json has an entry whose cause is not
-# test, or one past its date, and while SHA's has an entry that has left main's
-# since with any other cause: SHA still has what was mended. Main's word
-# on a test is the newer, so a tag refused here passes once main says that the
-# cause is the test. It fetches origin's main first and reads git alone; any
+# test, or one past its date, and where an entry on SHA's list, or put on main's
+# after SHA, has left it with any other cause: SHA still has what was mended.
+# Each time a test was on the list counts by itself. A tag refused for a test
+# still on it passes once main says that the cause is the test; for one that has
+# left, only a newer commit does. It fetches origin's main first and reads git alone; any
 # failure to read refuses.
 
 RELEASE_MAIN=refs/remotes/origin/main
@@ -28,21 +29,8 @@ release_quarantine_list() {
     jq -ce 'if type == "array" and all(.[]; (.id | type) == "string") then . else error("not a list of entries") end' <<<"$list"
 }
 
-# release_quarantine_last ID: the cause main last gave a test that has left the
-# list. By first parent, so that it is what main said and not what a branch did.
-release_quarantine_last() {
-  local commits c list cause
-  commits="$(git log --first-parent --format=%H "$RELEASE_MAIN" -- :/quarantine.json)" || return 1
-  for c in $commits; do
-    list="$(release_quarantine_list "$c")" || return 1
-    cause="$(jq -r --arg id "$1" '.[] | select(.id == $id) | .cause // "unknown"' <<<"${list:-[]}")" || return 1
-    [ -z "$cause" ] || { echo "$cause"; return 0; }
-  done
-  echo unknown
-}
-
 release_quarantine_check() {
-  local tag="$1" sha="$2" today here main left id cause bad=""
+  local tag="$1" sha="$2" today here main chain since c list left bad=""
   if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]]; then
     echo "quarantine: $tag is a release candidate: quarantined tests hold back the stable release alone"
     return 0
@@ -62,13 +50,19 @@ release_quarantine_check() {
     | (if .cause != "test" then "its cause is \(.cause // "unknown"). Find it: once it is shown to be the test, main says so (\"cause\": \"test\" and \"fix\"), and this check passes when run again; if it is the product, it is mended on main and goes out in a new candidate" else empty end,
        if (.until // "") < $today then "it is past its date, \(.until). Fix it, or delete it in a reviewed change, on main" else empty end)
       as $why | "\(.id) (#\(.issue)): \($why)"' <<<"$main")" || { echo "quarantine: cannot read main's quarantine.json: refusing" >&2; return 1; }
-  left="$(jq -r --argjson main "$main" '.[].id | select(. as $id | $main | any(.id == $id) | not)' <<<"${here:-[]}")" || return 1
-  while IFS= read -r id; do
-    [ -n "$id" ] || continue
-    cause="$(release_quarantine_last "$id")" || { echo "quarantine: cannot read what main last said of $id: refusing" >&2; return 1; }
-    [ "$cause" = test ] ||
-      bad+="${bad:+$'\n'}$id: quarantined at $sha, and off main's list since with the cause $cause. What was mended is not in $sha: publish and test a candidate of a later commit of main"
-  done <<<"$left"
+  # By first parent, so that it is what main said and not what a branch did.
+  chain="$(git rev-list --first-parent "$RELEASE_MAIN")" || { echo "quarantine: cannot read main's history: refusing" >&2; return 1; }
+  if ! grep -xF "$sha" <<<"$chain" >/dev/null; then here="$(jq -c 'map(.cause = "unknown")' <<<"${here:-[]}")" || return 1; fi
+  since="$(git log --first-parent --reverse --format=%H "$sha..$RELEASE_MAIN" -- :/quarantine.json)" || { echo "quarantine: cannot read main's history: refusing" >&2; return 1; }
+  for c in $since; do
+    list="$(release_quarantine_list "$c")" || { echo "quarantine: cannot read main's quarantine.json at $c: refusing" >&2; return 1; }
+    here+=$'\n'"${list:-[]}"
+  done
+  left="$(jq -rs --arg sha "$sha" 'reduce .[] as $list ({on: {}, left: []};
+      INDEX($list[]; .id) as $now | .left += [.on[] | select($now[.id] == null)] | .on = $now)
+    | [.left[] | select(.cause != "test") | "\(.id) (#\(.issue)): it left main'"'"'s list with the cause \(.cause // "unknown"), and what was mended on main is not in \($sha): cut a new candidate from a later commit of main"]
+    | unique[]' <<<"$here"$'\n'"$main")" || { echo "quarantine: cannot read main's quarantine.json: refusing" >&2; return 1; }
+  [ -z "$left" ] || bad+="${bad:+$'\n'}$left"
 
   if [ -n "$bad" ]; then
     echo "quarantine: $tag waits for its quarantined tests:" >&2
