@@ -423,6 +423,10 @@ func TestSessionExpiryRevokes(t *testing.T) {
 func TestTrustKeepsWhatIsOpen(t *testing.T) {
 	parallel(t)
 	w := setup(t)
+	if r := w.b.Do(http.MethodPost, "/v1/session/untrust", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("untrust: %d %s", r.Status, r.Body)
+	}
+	w.b.StepUp(cptest.Alice.Subject)
 	sig := w.b.Signal()
 	connect(t, w, sig)
 	if r := w.b.Do(http.MethodPost, "/v1/session/trust", nil); r.Status != http.StatusNoContent {

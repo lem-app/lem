@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,17 +110,19 @@ func withQuery(t *testing.T, cb string, set func(url.Values)) string {
 // the same status and with the same audit event as each other.
 func TestCallbackOutcomes(t *testing.T) {
 	cases := []struct {
-		name, title, reason string
-		prepare             func(t *testing.T, b *cptest.Browser) string
+		name, title string
+		// Empty: not recorded, since anyone can cause one as often as they like.
+		reason  string
+		prepare func(t *testing.T, b *cptest.Browser) string
 		// Whether the page offers to start an attempt at the provider.
 		retries bool
 	}{
-		{"no preauth cookie", "This sign-in expired", "preauth.missing", func(t *testing.T, b *cptest.Browser) string {
+		{"no preauth cookie", "This sign-in expired", "", func(t *testing.T, b *cptest.Browser) string {
 			cb := b.Authorize(b.StartLogin("idp", ""), cptest.Alice.Subject)
 			delete(b.Jar, auth.PreauthCookie)
 			return cb
 		}, false},
-		{"attempt already used", "This sign-in expired", "preauth.unknown", func(t *testing.T, b *cptest.Browser) string {
+		{"attempt already used", "This sign-in expired", "", func(t *testing.T, b *cptest.Browser) string {
 			cb := b.Authorize(b.StartLogin("idp", ""), cptest.Alice.Subject)
 			pre := b.Jar[auth.PreauthCookie]
 			if resp := b.Callback(cb); resp.Status != http.StatusFound {
@@ -160,13 +163,33 @@ func TestCallbackOutcomes(t *testing.T) {
 			}
 			api := h.NewBrowser()
 			problem(t, api.DoHeader(http.MethodGet, c.prepare(t, api), nil, apiCall.Clone()), http.StatusBadRequest, "bad_request")
-			if got := reasons(t, h, audit.SignInFailed); len(got) != 2 || got[0] != c.reason || got[1] != c.reason {
-				t.Fatalf("audit %v, want %s twice", got, c.reason)
+			want := []string{}
+			if c.reason != "" {
+				want = []string{c.reason, c.reason}
+			}
+			if got := reasons(t, h, audit.SignInFailed); !slices.Equal(got, want) {
+				t.Fatalf("audit %v, want %v", got, want)
 			}
 			if b.Jar[auth.SessionCookie] != "" || api.Jar[auth.SessionCookie] != "" {
 				t.Fatal("a session cookie was set")
 			}
 		})
+	}
+}
+
+func TestCallbackWithoutAnAttemptIsNotRecorded(t *testing.T) {
+	h := cptest.New(t)
+	for name, jar := range map[string]map[string]string{
+		"no preauth cookie":                  nil,
+		"a preauth cookie of its own making": {auth.PreauthCookie: "made-up"},
+	} {
+		for range 50 {
+			problem(t, h.Do(cptest.Request{Method: http.MethodGet, Path: "/auth/callback/idp", Cookies: jar}),
+				http.StatusBadRequest, "bad_request")
+		}
+		if got := reasons(t, h, audit.SignInFailed); len(got) != 0 {
+			t.Errorf("%s: %d rows for 50 requests", name, len(got))
+		}
 	}
 }
 

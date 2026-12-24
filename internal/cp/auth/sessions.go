@@ -34,7 +34,7 @@ func (s *Service) LogoutAll(w http.ResponseWriter, r *http.Request, p Principal)
 }
 
 // LogoutOthers ends every session of the user but the one that asks. A copy of its cookie is that same
-// session, and lasts until the next step-up.
+// session, and lasts until the next step-up or Trust.
 func (s *Service) LogoutOthers(w http.ResponseWriter, r *http.Request, p Principal) {
 	// It spares whoever asks: a stolen cookie alone could keep ending the owner's sign-ins, the one that
 	// would end it included.
