@@ -556,6 +556,9 @@ type Status struct {
 	// When this machine took the lock, by its own clock, and the passkey that turned it on.
 	Since time.Time
 	By    string
+	// The latest of what Changes did, oldest first.
+	Latest []Event
+
 	names *[32]byte
 }
 
@@ -567,31 +570,25 @@ func (s Status) Called(p lock.Passkey) string {
 	return p.Label(s.Trust.LockID, *s.names)
 }
 
+const latestShown = 5
+
 // Inspect reads the lock and changes nothing, whatever it finds.
 func Inspect(d *devstate.Dir, account string) (Status, error) {
 	c, b, _, err := read(d, account)
 	if err != nil || c.Chain == nil {
 		return Status{On: c.Joining != nil, Joining: c.Joining != nil, Ended: len(c.Ended) > 0}, err
 	}
-	return status(c, b), nil
+	st := status(c, b)
+	st.Latest = c.Chain.events(b, 0)
+	st.Latest = st.Latest[max(0, len(st.Latest)-latestShown):]
+	return st, nil
 }
 
 func status(c content, b built) Status {
 	t := b.state.Trust()
-	st := Status{Trust: &t, On: c.on(b), Joining: c.Joining != nil, Head: b.head(), Since: time.Unix(c.Chain.Since, 0)}
+	st := Status{Trust: &t, On: c.on(b), Joining: c.Joining != nil, Head: b.head(), Since: time.Unix(c.Chain.Since, 0), By: c.Chain.starter()}
 	if key, err := hash32(c.NamesKey); err == nil {
 		st.names = &key
-	}
-	signed, err := signedOf(c.Chain.First)
-	if err != nil {
-		return st
-	}
-	if first, err := lock.DecodeFirst(signed.Statement); err == nil {
-		for _, p := range first.Passkeys {
-			if bytes.Equal(p.CredentialID, signed.Assertion.CredentialID) {
-				st.By = p.Name()
-			}
-		}
 	}
 	return st
 }

@@ -37,7 +37,7 @@ func lockHere(stderr io.Writer, cmd string) (*devstate.Dir, gate.Status, error, 
 }
 
 const lockUsage = `usage:
-  lem lock status   whether Lock is on for this machine, and which passkeys open it
+  lem lock status   whether Lock is on for this machine, which passkeys open it, and the latest changes
   lem lock off      turn Lock off for this machine
 `
 
@@ -81,6 +81,9 @@ func runLockStatus(stdout, stderr io.Writer) int {
 		for _, p := range st.Trust.Passkeys {
 			sayTo(stdout, "  passkey:        %s\n", passkeyLine(p, st.Called(p)))
 		}
+		for _, e := range st.Latest {
+			sayTo(stdout, "  changed:        %s\n", eventLine(e))
+		}
 		if st.On {
 			sayTo(stdout, "  Not your doing? Turn Lock off for this machine: lem lock off\n")
 		}
@@ -106,6 +109,13 @@ func passkeyLine(p lock.Passkey, called string) string {
 		called += ", "
 	}
 	return called + p.Name() + ", added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
+}
+
+func eventLine(e gate.Event) string {
+	if e.Dated.IsZero() {
+		return e.String()
+	}
+	return e.String() + ", " + e.Dated.UTC().Format("2006-01-02") + " by the date it was signed with"
 }
 
 const backUnderLock = "To put this machine back under the same Lock, remove it from your account and add it again from a browser that has Lock. If you have lost all your passkeys, run lem lock off on every machine, then turn Lock on again in Settings."
