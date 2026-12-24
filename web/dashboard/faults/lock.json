@@ -63,9 +63,9 @@
     },
     {
       "id": "spent-nobody-asked",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "if (chain !== null && this.machines.all(REMOVED, past))",
-      "put": "if (chain !== null && this.ids('listed').length > 0)",
+      "put": "if (chain !== null && this.page.ids('listed').length > 0)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "the password manager is told of a passkey > that was removed, once every machine has signed for that"
@@ -93,9 +93,9 @@
     },
     {
       "id": "sweep-not-by-the-disk",
-      "file": "lock/core.ts",
-      "find": "if (this.over || pending !== null) return;",
-      "put": "if (this.over) return;",
+      "file": "lock/leftovers.ts",
+      "find": "if (this.page.isOver() || pending !== null) return;",
+      "put": "if (this.page.isOver()) return;",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a passkey that was made here and left > is not settled by a page that has yet to hear of a Change with it, also where no news can be noted"
@@ -313,7 +313,7 @@
     },
     {
       "id": "past-any-key",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "(m) => past(m) && itself(m))",
       "put": "(m) => past(m))",
       "test": {
@@ -333,7 +333,7 @@
     },
     {
       "id": "past-fork",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "({ where }: Said) => where === 'never' || where === 'unlocked' || where === 'locked';",
       "put": "({ where }: Said) => where !== 'unknown';",
       "test": {
@@ -563,7 +563,7 @@
     },
     {
       "id": "noted-without-key",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "[named(m.machineId, b64(m.machineKey))]",
       "put": "[m.machineId]",
       "test": {
@@ -573,8 +573,8 @@
     },
     {
       "id": "sign-not-noted",
-      "file": "lock/core.ts",
-      "find": "    if (m.noted) this.noteFor(id, b64(m.lockId), this.ids('known or listed'));\n",
+      "file": "lock/leftovers.ts",
+      "find": "    if (m.noted) this.noteFor(id, b64(m.lockId), this.page.ids('known or listed'));\n",
       "put": "",
       "test": {
         "file": "lock/made.test.ts",
@@ -583,7 +583,7 @@
     },
     {
       "id": "sign-though-left",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "    if (this.left.has(id)) return false;\n",
       "put": "",
       "test": {
@@ -594,7 +594,7 @@
     {
       "id": "change-though-settled",
       "file": "lock/core.ts",
-      "find": "          if (added !== null) this.stillMade(added);\n",
+      "find": "          if (added !== null) this.leftovers.stillMade(added);\n",
       "put": "",
       "test": {
         "file": "lock/made.test.ts",
@@ -604,7 +604,7 @@
     {
       "id": "turn-on-though-settled",
       "file": "lock/core.ts",
-      "find": "          this.stillMade(passkey.credentialId);\n",
+      "find": "          this.leftovers.stillMade(passkey.credentialId);\n",
       "put": "",
       "test": {
         "file": "lock/made.test.ts",
@@ -613,7 +613,7 @@
     },
     {
       "id": "tell-beside-anothers",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "knowsOther(accountId) ||\n      othersMade(accountId);",
       "put": "knowsOther(accountId);",
       "test": {
@@ -623,7 +623,7 @@
     },
     {
       "id": "note-forgets",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "[...new Set([...before, ...machines])]",
       "put": "[...new Set([...machines])]",
       "test": {
@@ -644,8 +644,8 @@
     {
       "id": "unsign-though-kept",
       "file": "lock/core.ts",
-      "find": "if (added !== null && kept !== 'kept') this.unsign(added);",
-      "put": "if (added !== null) this.unsign(added);",
+      "find": "if (added !== null && kept !== 'kept') this.leftovers.unsign(added);",
+      "put": "if (added !== null) this.leftovers.unsign(added);",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to be added > and is in the lock > is never called unknown, whatever is noted of it"
@@ -654,8 +654,8 @@
     {
       "id": "turn-on-unsign-though-handed",
       "file": "lock/core.ts",
-      "find": "if (!handed) this.unsign",
-      "put": "this.unsign",
+      "find": "if (!handed) this.leftovers.unsign",
+      "put": "this.leftovers.unsign",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to turn Lock on > is never called unknown once Lock is on with it"
@@ -833,7 +833,7 @@
     },
     {
       "id": "nowhere-another-lock",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "return r?.state === 'off' || (r?.state === 'on' && r.lock_id !== b64(lockId));",
       "put": "return r?.state === 'off';",
       "test": {
@@ -1063,7 +1063,7 @@
     },
     {
       "id": "tell-beside-a-newer",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "      phase === 'replaced' ||\n      phase === 'mislaid' ||",
       "put": "      phase === 'mislaid' ||",
       "test": {
@@ -1073,7 +1073,7 @@
     },
     {
       "id": "tell-while-mislaid",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "      phase === 'replaced' ||\n      phase === 'mislaid' ||",
       "put": "      phase === 'replaced' ||",
       "test": {
@@ -1083,9 +1083,9 @@
     },
     {
       "id": "tell-beside-a-shown",
-      "file": "lock/core.ts",
-      "find": "      this.shown.length > 0 ||\n      this.ended.some",
-      "put": "      this.ended.some",
+      "file": "lock/leftovers.ts",
+      "find": "      this.page.isShown() ||\n      this.page.ended().some",
+      "put": "      this.page.ended().some",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to turn Lock on > is left alone where another browser turned Lock on meanwhile"
@@ -1093,8 +1093,8 @@
     },
     {
       "id": "tell-beside-an-ended",
-      "file": "lock/core.ts",
-      "find": "      this.ended.some((c) => c.state.locked) ||\n",
+      "file": "lock/leftovers.ts",
+      "find": "      this.page.ended().some((c) => c.state.locked) ||\n",
       "put": "",
       "test": {
         "file": "lock/made.test.ts",
@@ -1103,7 +1103,7 @@
     },
     {
       "id": "tell-beside-anothers-lock",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "      knowsOther(accountId) ||\n      othersMade",
       "put": "      othersMade",
       "test": {
@@ -1113,7 +1113,7 @@
     },
     {
       "id": "tell-one-in-the-lock",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "    if (other || (phase !== 'ended' && this.isKnown(credentialId))) return;",
       "put": "    if (other) return;",
       "test": {
@@ -1123,7 +1123,7 @@
     },
     {
       "id": "tell-one-on-its-way",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "    if (pending !== null && !keepsNot(changeIn(pending).passkeys, { credentialId })) return;\n",
       "put": "",
       "test": {
@@ -1383,7 +1383,7 @@
     },
     {
       "id": "nowhere-unreadable",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "return r?.state === 'off' || (r?.state === 'on' && r.lock_id !== b64(lockId));",
       "put": "return r?.lock_id !== b64(lockId);",
       "test": {
@@ -1393,7 +1393,7 @@
     },
     {
       "id": "past-other",
-      "file": "lock/core.ts",
+      "file": "lock/leftovers.ts",
       "find": "where === 'never' || where === 'unlocked' || where === 'locked';",
       "put": "where === 'never' || where === 'unlocked' || where === 'locked' || where === 'other';",
       "test": {
@@ -1913,9 +1913,9 @@
     },
     {
       "id": "note-known-only",
-      "file": "lock/core.ts",
-      "find": "this.noteFor(id, b64(lockId), this.ids('known or listed'));",
-      "put": "this.noteFor(id, b64(lockId), this.ids('known'));",
+      "file": "lock/leftovers.ts",
+      "find": "this.noteFor(id, b64(lockId), this.page.ids('known or listed'));",
+      "put": "this.noteFor(id, b64(lockId), this.page.ids('known'));",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a Change > that adds a passkey is noted for a machine of the list that was never heard, before anything is signed"
