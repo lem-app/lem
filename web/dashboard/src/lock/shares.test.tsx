@@ -87,6 +87,8 @@ const view = (shares: MachineShare[] | null, over: Partial<MachineView> = {}): M
   stuck: false,
   split: false,
   unread: false,
+  unwritable: false,
+  branch: null,
   other: false,
   shares,
   sharesCut: false,

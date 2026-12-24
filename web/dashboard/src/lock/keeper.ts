@@ -60,10 +60,15 @@ export interface MachineView {
   behind: boolean;
   // Nothing from here brings it along: it took other Changes, refused these, or cannot read or write its own.
   stuck: boolean;
-  // Stuck, for it took other Changes of this very lock.
+  // Stuck, for it took other Changes of this very lock: its own signed history says so.
   split: boolean;
-  // Split, and which passkeys it takes could not be read.
+  // Stuck, for it signed that it has this lock in a state this browser does not know, and no history that
+  // leads there has come. Whoever answers in a machine's name can bring that about.
   unread: boolean;
+  // Stuck, for it cannot write what it is handed.
+  unwritable: boolean;
+  // Of a split one: the same for all machines in that state, and the passkeys that open them.
+  branch: { id: string; passkeys: readonly Passkey[] } | null;
   // It has another lock than this browser: unlock(k, machineId) goes over to it.
   other: boolean;
   // What it told on this visit; another array with each report, and only then. Null is never "none": it has
@@ -370,44 +375,14 @@ function credentials(): CredentialsContainer {
   return c;
 }
 
-// Where no machine is left that goes by this browser's own Changes, it is the browser that stands apart, and
-// lem lock off would take the lock off the machines that agree.
-export const BROWSER_SPLIT =
-  "This browser has different passkeys than your machines. Clear this site's data in it, then sign in and unlock again.";
-
-// Of those in the account: one that was removed from it is still known here as it was.
-export const healthy = (view: Pick<LockView, 'machines'>, listed: readonly string[]): boolean =>
-  listed.some((id) => {
-    const m = view.machines.get(id);
-    return m?.on === true && !m.stuck;
-  });
-
-// What to do with a stuck machine turns on the others: where none of them has the lock, there is none to be
-// added back to.
-export function wayBack(
-  view: Pick<LockView, 'kept' | 'machines'>,
-  machineId: string,
-  listed: readonly string[],
-): string {
-  const others = healthy(
-    view,
-    listed.filter((id) => id !== machineId),
-  );
-  const then = view.kept !== 'known' || others ? 'remove it and add it again' : 'turn on Lock again';
-  return `Run lem lock off in a terminal on it, then ${then}.`;
-}
-
-export function stopText(
-  what: Stop,
-  view: Pick<LockView, 'kept' | 'machines'>,
-  machineId: string,
-  listed: readonly string[],
-): string {
-  if (what !== 'stuck') return STOP_TEXT[what];
-  const split = view.machines.get(machineId)?.split === true;
-  if (split && !healthy(view, listed)) return BROWSER_SPLIT;
-  const is = split ? 'has different passkeys' : 'cannot use your lock';
-  return `This machine ${is}. ${wayBack(view, machineId, listed)}`;
+// Which side of a split is the owner's no browser can tell, so nothing here says what to do with the machine.
+export function stopText(what: Stop, view: Pick<LockView, 'machines'>, machineId: string): string {
+  const m = view.machines.get(machineId);
+  if (what !== 'stuck' || m === undefined) return STOP_TEXT[what];
+  if (m.split) return 'This machine has different passkeys than this browser. Compare them in Settings.';
+  if (m.unread) return "This machine's passkeys could not be checked.";
+  if (m.unwritable) return 'This machine cannot save changes. Check its disk.';
+  return STOP_TEXT.stuck;
 }
 
 // The browser's own dialogs. signal closes them.

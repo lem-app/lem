@@ -20,11 +20,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { MenuButton } from '@/components/ui/menu';
-import { wayBack, type LockView } from '@/lock/keeper';
 import { failure } from './attempt';
 import { useActive, useLockRows } from './MachineNames';
 import { Names } from './Names';
-import { isOn, standingText, type LockRow } from './standing';
+import { rowText, type LockRow } from './standing';
 
 export function LockMachines() {
   const view = useLock();
@@ -32,8 +31,7 @@ export function LockMachines() {
   const off = view.state === 'off';
   // With Lock off, those it has not reached.
   const rows = off ? all.filter((r) => r.on) : all;
-  const ids = useActive().map((m) => m.machine_id);
-  const listed = new Set(ids);
+  const listed = new Set(useActive().map((m) => m.machine_id));
   const [verify, setVerify] = useState<LockRow | null>(null);
   if (rows.length === 0) return null;
   return (
@@ -46,7 +44,7 @@ export function LockMachines() {
           <Row
             key={r.id}
             row={r}
-            text={rowText(r, view, ids)}
+            text={rowText(r, off)}
             lockable={view.state === 'open' && r.stands === 'unlocked'}
             listed={listed.has(r.id)}
             verify={() => setVerify(r)}
@@ -56,11 +54,6 @@ export function LockMachines() {
       {verify !== null && <VerifyDialog row={verify} close={() => setVerify(null)} />}
     </Card>
   );
-}
-
-function rowText(r: LockRow, view: LockView, ids: readonly string[]): string {
-  if (isOn(r) && r.stuck && !r.split) return `${standingText(r)}. ${wayBack(view, r.id, ids)}`;
-  return view.state === 'off' && r.stands === 'offline' ? 'Locked until it is back online' : standingText(r);
 }
 
 function Row({

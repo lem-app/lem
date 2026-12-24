@@ -292,9 +292,13 @@ The library stores nothing and shows nothing. The browser also:
   a fork may still trust a passkey that was removed, so it names that machine with the passkey until
   the machine has signed for the removal.
 - reads the whole history of a machine that is on a fork, checks it as any other, and names each
-  passkey that machine accepts, one that was added only there too. It says when it could not. It
-  takes nothing of that history into its own chain and sends that machine no Change: a person turns
-  the lock off there and adds the machine again.
+  passkey that machine accepts, one that was added only there too. It takes nothing of that history
+  into its own chain and sends that machine no Change.
+- calls machines split only by that history: it opens, ends at the head the machine signed, and has
+  another Change where this browser's chain has one. Anything less, a head it does not know included,
+  is a machine that could not be checked, for the control plane can make one up.
+- does not judge which side of a split is right, its own included. It shows the machines and passkeys
+  of each, and a person removes the machines of the wrong one and adds them again.
 - uses `loadChain` only for a chain from its own store or a lock it has just made. `join` and
   `loadChain` alone give an `OwnChain`, and `newPass`, `newChange` and `settle` take no other. A chain
   that `openChain` found sound may still be the control plane's.
@@ -373,7 +377,7 @@ signed first would need a second touch.
 | `browser_behind` | holds an earlier state: asks for the Changes                       |
 | `clock`          | and the machine disagree on the time                               |
 | `ask_again`      | sealed to a key from before: asks for the report, then tries again |
-| `unreadable`     | can do nothing: `lem lock off` on the machine                        |
+| `unreadable`     | can do nothing: the machine is removed and added again              |
 | `unwritable`     | waits: the machine's disk is full or fails. It tries again         |
 
 ### Shares
@@ -475,9 +479,10 @@ removed. Its report says `joining`. Any browser of the owner's brings the chain:
 `genesis` with the first Changes, and the rest in as many parts as they take. An engine from before
 Lock does not read a reply that names a lock, and is not added.
 
-A joining machine that is handed a true branch of its lock that ends with Lock off stays shut, since
-that branch never reaches the head it waits for. The way out is `lem lock off`, and then to remove the
-machine and add it again.
+A browser hands a joining machine no history that lacks the head it waits for, which is in the
+machine's report. The machine does not refuse one: handed a true branch of its lock without that head,
+it stays shut, since that branch never reaches it. The way out is to remove the machine and add it
+again.
 
 This is also the way back for a machine whose lock was turned off with `lem lock off`: that lock's ID does
 not start there again at anybody's word over the network, so the owner removes the machine and adds it

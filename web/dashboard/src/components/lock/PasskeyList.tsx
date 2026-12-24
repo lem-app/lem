@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import type { PasskeyView } from '@/lock/keeper';
 import { AddPasskeyDialog } from './AddPasskey';
-import { MachineNames, useNotTaken, useSplit } from './MachineNames';
+import { MachineNames, useNotTaken, useStranded } from './MachineNames';
 import { addedOn, keeperName } from './passkey-kind';
 import { RemovePasskeyDialog } from './RemovePasskey';
 
@@ -21,8 +21,8 @@ export function PasskeyList() {
   const [dialog, setDialog] = useState<'add' | PasskeyView | null>(null);
   // The one passkey left has no Remove: without it nobody could sign anything any more.
   const several = view.passkeys.filter((p) => p.state === 'in').length > 1;
-  const { machines: split } = useSplit();
-  const open = view.state === 'open';
+  const stranded = useStranded();
+  const open = view.state === 'open' && !stranded;
   const close = () => setDialog(null);
   return (
     <>
@@ -40,7 +40,7 @@ export function PasskeyList() {
           <ul className="divide-y divide-border" aria-label="Passkeys">
             {view.passkeys.map((p) => (
               <Row
-                key={encodeBase64Url(p.credentialId)}
+                key={`${encodeBase64Url(p.credentialId)} ${encodeBase64Url(p.publicKey)}`}
                 passkey={p}
                 onRemove={open && several && p.state === 'in' ? () => setDialog(p) : null}
               />
@@ -51,7 +51,7 @@ export function PasskeyList() {
               None of your machines has answered yet, so this list may be out of date.
             </p>
           )}
-          {split.some((r) => view.machines.get(r.id)?.unread) && (
+          {[...view.machines.values()].some((m) => m.unread) && (
             <p role="status" className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
               Passkeys of a machine could not be read, so this list may not be complete.
             </p>

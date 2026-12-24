@@ -14,6 +14,8 @@ const at = (stands: MachineView['stands'], off: boolean): MachineView => ({
   stuck: false,
   split: false,
   unread: false,
+  unwritable: false,
+  branch: null,
   other: false,
   shares: null,
   sharesCut: false,

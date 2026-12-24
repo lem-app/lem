@@ -40,7 +40,7 @@ import {
   type Binding,
   type Machine,
 } from './proof';
-import { MAX_LIFE, verifyPass } from './state';
+import { MAX_LIFE, sameKey, verifyPass } from './state';
 import { encodeFirst, type Passkey } from './statements';
 import {
   flagOf,
@@ -118,6 +118,8 @@ const indexOf = (c: Chain, head: Uint8Array | null): number =>
 const b64 = encodeBase64Url;
 const keepsNot = (set: readonly Passkey[], p: Passkey) =>
   !set.some((q) => same(p.credentialId, q.credentialId));
+// A Change can give an ID that was in the lock another key, and then it is another passkey.
+const lacks = (set: readonly Passkey[], p: Passkey) => !set.some((q) => sameKey(p, q));
 
 const STOPS: Record<Exclude<Where, 'locked'>, Stop> = {
   behind: 'stuck',
@@ -352,13 +354,13 @@ export class LockKeeper implements Lock {
         const forked = where === 'fork' && lockId !== null && same(lockId, chain.state.lockId);
         const unheard = where === 'unknown' && !this.outdated.has(id);
         const at = m === undefined ? -1 : indexOf(chain, m.head);
-        const branch = forked ? m?.branch : undefined;
-        const then = branch ?? (forked || unheard ? ever : passkeysAt(chain, at));
-        for (const p of then.filter((q, i) => keepsNot(then.slice(0, i), q))) {
-          if (!keepsNot(chain.state.passkeys, p)) continue;
-          const n = passkeys.findIndex((q) => same(p.credentialId, q.credentialId));
+        const then =
+          (forked ? m?.branch?.passkeys : undefined) ?? (forked || unheard ? ever : passkeysAt(chain, at));
+        for (const p of then.filter((q, i) => lacks(then.slice(0, i), q))) {
+          if (!lacks(chain.state.passkeys, p)) continue;
+          const n = passkeys.findIndex((q) => sameKey(p, q));
           const was = passkeys[n];
-          const state = keepsNot(ever, p) ? 'apart' : 'removed';
+          const state = lacks(ever, p) ? 'apart' : 'removed';
           if (was === undefined) passkeys.push({ ...p, state, acceptedBy: [id] });
           else passkeys[n] = { ...was, acceptedBy: [...was.acceptedBy, id] };
         }
@@ -390,7 +392,7 @@ export class LockKeeper implements Lock {
     const last = m === undefined || m.at === 0 ? heard : m.state;
     const off = last === 'off';
     const placed = m === undefined ? 'unknown' : this.placed(m);
-    const split = this.on && m?.lockId != null && placed === 'fork' && !this.gaveUp(m.lockId);
+    const split = m !== undefined && this.forked(m);
     return {
       stands: this.word(machineId, where, off),
       off,
@@ -398,7 +400,9 @@ export class LockKeeper implements Lock {
       behind: ['behind', 'joining', 'fork', 'unreadable', 'unwritable'].includes(placed),
       stuck: ['fork', 'unreadable', 'unwritable'].includes(placed) || this.balks(machineId, placed),
       split,
-      unread: split && m?.branch === undefined,
+      unread: !split && placed === 'fork' && m !== undefined && this.ours(m),
+      unwritable: placed === 'unwritable',
+      branch: split && m.head !== null && m.branch ? { id: b64(m.head), passkeys: m.branch.passkeys } : null,
       other: where === 'other',
       ...(s !== undefined && this.believed(machineId) ? s.told : sharesIn(undefined)),
     };
@@ -475,9 +479,9 @@ export class LockKeeper implements Lock {
     if (m.state === 'unreadable' || m.state === 'unwritable') return m.state;
     const { chain } = this;
     const { lockId } = m;
-    const ours = chain !== null && lockId !== null && same(lockId, chain.state.lockId);
+    const ours = this.ours(m);
     if (m.state === 'off') return ours ? 'unlocked' : 'never';
-    if (!ours) {
+    if (chain === null || !ours) {
       if (this.old(m) !== null) return 'behind';
       return lockId !== null && this.gaveUp(lockId) ? 'fork' : 'other';
     }
@@ -485,6 +489,19 @@ export class LockKeeper implements Lock {
     const at = indexOf(chain, m.head);
     if (at < 0) return 'fork';
     return at === chain.heads.length - 1 ? 'locked' : 'behind';
+  }
+
+  private ours({ lockId }: KnownMachine): boolean {
+    return this.chain !== null && lockId !== null && same(lockId, this.chain.state.lockId);
+  }
+
+  // By two histories that were both checked, and hold another Change for one and the same state. A head this
+  // browser does not know is no more than a machine's word, and may as well be ahead of the chain kept here.
+  private forked(m: KnownMachine): boolean {
+    const here = m.branch && this.chain?.heads[m.branch.at];
+    return (
+      this.placed(m) === 'fork' && this.ours(m) && here !== undefined && !same(here, m.branch?.head ?? NONE)
+    );
   }
 
   // Another took its place, and it is never gone back to.
@@ -589,11 +606,15 @@ export class LockKeeper implements Lock {
   }
 
   // By the Changes themselves, each signed, and by the head that the machine signed for.
-  private async branch(machineId: string, s: Seen): Promise<readonly Passkey[] | undefined> {
+  private async branch(machineId: string, s: Seen, ours: Chain): Promise<KnownMachine['branch']> {
     if (s.report.state !== 'on' || s.report.head === undefined) return undefined;
     const head = decodeBase64Url(s.report.head);
     const chain = s.from === 0 ? await this.open(s) : null;
-    if (chain !== null && same(headOf(chain), head)) return chain.state.passkeys;
+    if (chain !== null && same(headOf(chain), head)) {
+      const at = chain.heads.findIndex((h, i) => !same(h, ours.heads[i] ?? h));
+      const first = chain.heads[at];
+      return first && { passkeys: chain.state.passkeys, at, head: first };
+    }
     const was = this.known.get(machineId);
     return was?.head != null && same(was.head, head) ? was.branch : undefined;
   }
@@ -664,7 +685,7 @@ export class LockKeeper implements Lock {
         }
     }
     if (theirs !== null) await this.follow(ours, theirs);
-    const branch = theirs === null ? await this.branch(machineId, s) : undefined;
+    const branch = theirs === null ? await this.branch(machineId, s, ours) : undefined;
     await this.keep({ ...this.asReported(machineId, s), branch });
   }
 
@@ -895,6 +916,9 @@ export class LockKeeper implements Lock {
       const whole = old ?? (pending === null ? chain : await extend<Chain>(chain, [pending]));
       // It was added with this lock and has no more than its ID yet.
       const none = m.state === 'joining' && seen?.report.seq === undefined;
+      // It keeps the first true history it is handed. One that does not lead to the head it was added with
+      // would leave it waiting for good.
+      if (none && indexOf(whole, m.head) < 0) return;
       const at = none ? 0 : indexOf(whole, m.head);
       const missing = whole.changes.slice(at);
       if (at < 0 || (missing.length === 0 && !none)) return;

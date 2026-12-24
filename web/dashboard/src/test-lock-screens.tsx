@@ -10,6 +10,7 @@ import { vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
 import type { Lock, LockView, MachineView, Standing } from '@/lock/keeper';
+import type { Passkey } from '@/lock/statements';
 import type { FakeLock } from '@/test-lock';
 import { fakeClock, list, machine, renderSignedIn, terminal } from '@/test-utils';
 
@@ -24,11 +25,17 @@ export const at = (stands: Standing, more: Partial<MachineView> = {}): MachineVi
   stuck: false,
   split: false,
   unread: false,
+  unwritable: false,
+  branch: null,
   other: false,
   shares: null,
   sharesCut: false,
   ...more,
 });
+// A machine on a side of its own, with the passkeys that open it.
+export const split = (passkeys: readonly Passkey[], more: Partial<MachineView> = {}): MachineView =>
+  at('locked', { behind: true, stuck: true, split: true, branch: { id: 'theirs', passkeys }, ...more });
+export const unread = at('locked', { behind: true, stuck: true, unread: true });
 export const known = (m: Record<string, MachineView>): Pick<LockView, 'machines'> => ({
   machines: new Map(Object.entries(m)),
 });

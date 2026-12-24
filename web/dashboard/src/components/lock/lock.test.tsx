@@ -422,6 +422,9 @@ describe('Turning Lock off', () => {
     expect(within(d).getByRole('list', { name: 'Not off yet' }).textContent).toBe('beta');
     expect(d.textContent).toContain('Keep your passkey');
     expect(d.textContent).not.toContain('delete');
+    act(() => lock.show(known({ m_a: at('unlocked'), m_b: at('locked', { stuck: true }) })));
+    expect(within(d).queryByRole('list', { name: 'Not off yet' })).toBeNull();
+    expect(within(d).getByRole('list', { name: 'Still locked' }).textContent).toBe('beta');
     act(() => lock.show({ state: 'off', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) }));
     expect(screen.getByRole('dialog', { name: 'Lock is off' }).textContent).toContain('You can now delete');
   });

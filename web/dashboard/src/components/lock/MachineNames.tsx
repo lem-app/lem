@@ -6,7 +6,7 @@ import type { MachineSummary } from '@/api/types';
 import { useLock } from '@/app-context';
 import { Text } from '@/components/sharing/bits';
 import { useInventory } from '@/lib/inventory';
-import { healthy } from '@/lock/keeper';
+import type { Passkey } from '@/lock/statements';
 import { lockRows, type LockRow } from './standing';
 
 const NONE: readonly MachineSummary[] = [];
@@ -43,14 +43,38 @@ export function useNotTaken(orNotLocked = false): string[] {
     .map((r) => r.id);
 }
 
-// The machines of the account that took other Changes than this browser has. alone: none is left that has
-// the same.
-export function useSplit(): { machines: LockRow[]; alone: boolean } {
-  const view = useLock();
+export interface Side {
+  // Null for the one this browser is on.
+  id: string | null;
+  machines: LockRow[];
+  passkeys: readonly Passkey[];
+}
+
+const withUs = (r: LockRow) => r.on && !r.stuck;
+
+// The sides of a split, this browser's first, and none where there is no split. Of every machine this browser
+// knows: the control plane could leave one off its list to hide it.
+export function useSides(): Side[] {
+  const { state, passkeys } = useLock();
   const rows = useLockRows();
-  const ids = useActive().map((m) => m.machine_id);
-  const machines = rows.filter((r) => r.split && ids.includes(r.id));
-  return { machines, alone: machines.length > 0 && !healthy(view, ids) };
+  const others = new Map<string, Side>();
+  for (const r of rows) {
+    if (r.branch === null) continue;
+    const side = others.get(r.branch.id);
+    if (side === undefined) others.set(r.branch.id, { ...r.branch, machines: [r] });
+    else side.machines.push(r);
+  }
+  if (state === 'off' || others.size === 0) return [];
+  const ours = passkeys.filter((p) => p.state === 'in' || p.state === 'removing');
+  return [{ id: null, machines: rows.filter(withUs), passkeys: ours }, ...others.values()];
+}
+
+// Split, with no machine in the account that would take a Change made here.
+export function useStranded(): boolean {
+  const split = useSides().length > 0;
+  const active = useActive().map((m) => m.machine_id);
+  const rows = useLockRows();
+  return split && !rows.some((r) => withUs(r) && active.includes(r.id));
 }
 
 // Each name in a row of its own: inside a sentence of Lem's it could be worded to finish it.
@@ -69,10 +93,15 @@ export function MachineNames({ label, ids }: { label: string; ids: readonly stri
               value={row(id)?.name ?? `Not in your list (${id.slice(-6)})`}
               className="font-medium text-foreground"
             />
-            {row(id)?.split === true && <span className="block">Has different passkeys</span>}
+            <Apart row={row(id)} />
           </li>
         ))}
       </ul>
     </div>
   );
+}
+
+function Apart({ row }: { row: LockRow | undefined }) {
+  if (row === undefined || !(row.split || row.unread)) return null;
+  return <span className="block">{row.split ? 'Has different passkeys' : 'Could not be checked'}</span>;
 }

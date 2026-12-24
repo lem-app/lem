@@ -41,8 +41,7 @@ export const cardStop = ({ lock }: { lock?: Stop }): CardStop | null =>
 export const STOP_TEXT: Record<Stop, string> = {
   unlock: 'Use your passkey first.',
   identity: "This machine's identity doesn't match.",
-  stuck:
-    'This machine cannot use your lock. Run lem lock off in a terminal on it, then remove it and add it again.',
+  stuck: 'This machine cannot use your lock. Remove it, then add it again.',
   account: 'This browser is set up for a different Lem account.',
   clock: "This machine's clock and this browser's disagree. Set the right time on both, then try again.",
   ended: 'Lock was turned off at this machine. To lock it again, remove it and add it again.',

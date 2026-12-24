@@ -41,8 +41,9 @@ export interface KnownMachine {
   lockId: Uint8Array | null;
   // The head it signed for, and so what it accepts. Null: it has no lock.
   head: Uint8Array | null;
-  // The passkeys of the state it signed for, where that is on a branch of its own.
-  branch?: readonly Passkey[];
+  // Where that is on a branch of its own: the passkeys of the state it signed for, and the first head of the
+  // branch, that of state number at.
+  branch?: { passkeys: readonly Passkey[]; at: number; head: Uint8Array };
   // When that report came, in Unix seconds.
   at: number;
 }

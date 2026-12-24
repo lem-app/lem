@@ -8,7 +8,7 @@ import { useInventory } from '@/lib/inventory';
 import { STOP_TEXT } from '@/lock/keeper';
 import { useAskAgain } from './ask-again';
 import { LockMachines } from './LockMachines';
-import { useLockRows } from './MachineNames';
+import { useLockRows, useStranded } from './MachineNames';
 import { PasskeyList } from './PasskeyList';
 import { UnlockHere } from './Reminder';
 import { lockTitle } from './standing';
@@ -25,6 +25,7 @@ const WHAT =
 export function LockSection() {
   const view = useLock();
   const rows = useLockRows();
+  const stranded = useStranded();
   const read = useInventory().machines.state === 'ok';
   const knows = view.kept !== 'none';
 
@@ -59,7 +60,7 @@ export function LockSection() {
     <SettingsSection
       title={open ? lockTitle(rows) : 'Lock'}
       description={off && view.offered ? WHAT : undefined}
-      action={open && <TurnOff />}
+      action={open && !stranded && <TurnOff />}
     >
       <UnlockHere className="self-center" />
       <SplitNotice />

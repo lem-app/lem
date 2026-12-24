@@ -5,10 +5,11 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomePage } from '@/components/pages/HomePage';
 import { ARM_MS } from '@/lib/arming';
-import { BROWSER_SPLIT, type LockView, type Outcome, type Passkeys } from '@/lock/keeper';
+import type { LockView, Outcome, Passkeys } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
-import { at as at_ } from '@/test-lock-screens';
+import { at as at_, split } from '@/test-lock-screens';
 import { list, machine, renderSignedIn } from '@/test-utils';
+import { SPLIT_TEXT } from './SplitNotice';
 import { DAY, REMIND, Reminder, reminderText, UnlockHere } from './Reminder';
 
 const NOW = new Date(2026, 5, 10, 9, 0, 0).getTime();
@@ -162,11 +163,10 @@ describe('on Home', () => {
   });
 
   it('tells of a split', async () => {
-    const m_1 = at_('locked', { behind: true, stuck: true, split: true });
     await show(
       pass(20 * DAY, {
         machines: new Map([
-          ['m_1', m_1],
+          ['m_1', split([])],
           ['m_2', at_('locked')],
         ]),
       }),
@@ -174,7 +174,7 @@ describe('on Home', () => {
       undefined,
       <HomePage />,
     );
-    expect(screen.getByText(BROWSER_SPLIT)).toBeTruthy();
+    expect(screen.getByText(SPLIT_TEXT.title)).toBeTruthy();
   });
 
   it('is there with an end that is near, alone, and never beside the card', async () => {

@@ -105,7 +105,7 @@ function roomFor(s: Trust, next: Trust): boolean {
 export const keepsAll = (s: Pick<Trust, 'passkeys'>, next: readonly Passkey[]): boolean =>
   s.passkeys.every((p) => next.some((q) => sameKey(p, q)));
 
-const sameKey = (p: Passkey, q: Passkey) =>
+export const sameKey = (p: Passkey, q: Passkey) =>
   same(p.credentialId, q.credentialId) && p.algorithm === q.algorithm && same(p.publicKey, q.publicKey);
 
 const samePasskey = (p: Passkey, q: Passkey) =>

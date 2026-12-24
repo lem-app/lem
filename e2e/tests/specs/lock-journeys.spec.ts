@@ -271,6 +271,20 @@ async function addPasskey({ page, device }: Seat, by: Credential): Promise<Crede
   return added;
 }
 
+/** Removes machine m, and adds it anew from the same page. */
+async function addAgain(page: Page, m: 'b', who: Person): Promise<void> {
+  await go(page, `/machines/${await machineId(page, m)}`);
+  await page.getByRole('button', { name: 'Remove machine' }).click();
+  await page
+    .getByRole('alertdialog', { name: `Remove ${MACHINES[m]}` })
+    .getByRole('button', { name: `Remove ${MACHINES[m]}` })
+    .click();
+  await expect(page).toHaveURL(`${D}/machines`);
+  await ask(`reenrol ${m}-engine`);
+  await addMachine(page, m, who);
+  await locks(m, 'on');
+}
+
 const marked = async (page: Page, r: Res): Promise<string> => {
   const word = uniq('w');
   await typeIn(page, await resourceFrame(page, r), `echo ${word}\r`, word);
@@ -279,6 +293,7 @@ const marked = async (page: Page, r: Res): Promise<string> => {
 
 test.describe('the screens', () => {
   test('turned on with a machine off: the others lock at once, that one with one press once it is back, and the browser works on', async ({
+    owner,
     seat,
   }) => {
     test.setTimeout(300_000);
@@ -321,7 +336,7 @@ test.describe('the screens', () => {
     await openSettings(me.page);
     await expect(lockRow(me.page, 'b')).toContainText('Cannot use your lock.', { timeout: 90_000 });
     await picture(me.page, 'settings-stuck', { tall: true });
-    expect((await lockOffAt('b')).code).toBe(0);
+    await addAgain(me.page, 'b', owner);
 
     // The last day of the pass, by this browser's clock alone.
     const later = Date.now() + 29.5 * 24 * 60 * 60 * 1000;
@@ -839,33 +854,30 @@ test.describe('the passkeys', () => {
     await expect(theirs).toContainText(MACHINES.b);
     await picture(me.page, 'settings-split', { tall: true });
     await go(me.page, '/');
-    const named = me.page.getByRole('list', { name: 'Machines with different passkeys' });
-    await expect(named).toHaveText(MACHINES.b);
+    const notice = me.page.getByTestId('split-machines');
+    const sides = notice.getByRole('list', { name: 'Machines' });
+    await expect(sides).toHaveCount(2);
+    for (const m of ['a', 'c'] as const) await expect(sides.first()).toContainText(MACHINES[m]);
+    await expect(sides.last()).toHaveText(MACHINES.b);
+    for (const list of await notice.getByRole('list', { name: 'Passkeys', exact: true }).all()) {
+      await expect(list.getByRole('listitem')).toHaveCount(2);
+      await expect(list.getByRole('listitem').filter({ hasText: 'only here' })).toHaveCount(1);
+    }
     await picture(me.page, 'home-split');
 
-    const old = await machineId(me.page, 'b');
-    expect((await lockOffAt('b')).code).toBe(0);
-    await go(me.page, `/machines/${old}`);
-    await me.page.getByRole('button', { name: 'Remove machine' }).click();
-    await me.page
-      .getByRole('alertdialog', { name: `Remove ${MACHINES.b}` })
-      .getByRole('button', { name: `Remove ${MACHINES.b}` })
-      .click();
-    await expect(me.page).toHaveURL(`${D}/machines`);
-    await ask('reenrol b-engine');
-    await addMachine(me.page, 'b', owner);
-    await locks('b', 'on');
+    await addAgain(me.page, 'b', owner);
     await expect.poll(() => head('b'), { timeout: 60_000, message: 'one history' }).toBe(await head('a'));
     expect(await head('c')).toBe(await head('a'));
     await me.page.goto(`${D}/`);
-    await expect(named).toHaveCount(0);
+    await expect(notice).toHaveCount(0);
 
-    // The browser that made the other change is the one apart now, and sends nobody to a machine.
+    // The browser that made the other change still has the machine that was removed, and can forget it.
     await other.page.goto(`${D}/settings`);
-    await expect(other.page.getByText('This browser has different passkeys than your machines.')).toBeVisible({
-      timeout: 90_000,
-    });
-    await expect(other.page.getByText('lem lock off')).toHaveCount(0);
+    const there = other.page.getByTestId('split-machines');
+    await expect(there.getByRole('list', { name: 'Machines' }).last()).toContainText(MACHINES.b, { timeout: 90_000 });
+    await expect(lockSection(other.page).getByRole('button', { name: 'Turn off' })).toHaveCount(0);
+    await there.getByRole('button', { name: /^Forget / }).click();
+    await expect(there.getByText("If this browser's list is the wrong one")).toBeVisible();
     await picture(other.page, 'settings-split-browser', { tall: true });
     const cdp = await other.context.newCDPSession(other.page);
     await other.page.goto('about:blank');

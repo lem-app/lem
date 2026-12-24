@@ -5,7 +5,18 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Create, LockView, PasskeyView } from '@/lock/keeper';
 import { dismissed, FakeAuthenticator, fakeLock, type FakeLock } from '@/test-lock';
-import { armedPage, at, button, count, flush, known, press, showLocked } from '@/test-lock-screens';
+import {
+  armedPage,
+  at,
+  button,
+  count,
+  flush,
+  known,
+  press,
+  showLocked,
+  split,
+  unread,
+} from '@/test-lock-screens';
 import { machine } from '@/test-utils';
 import { ADD_TEXT } from './AddPasskey';
 import { PasskeyList } from './PasskeyList';
@@ -112,18 +123,18 @@ describe('the passkeys of the lock', () => {
   });
 
   it('while machines are split: one that only the other branch has is named, and a passkey can still be removed', async () => {
-    const split = known({ m_a: at('locked'), m_b: at('locked', { behind: true, stuck: true, split: true }) });
     const lock = await draw({
-      ...split,
+      ...known({ m_a: at('locked'), m_b: split([key(3)]) }),
       passkeys: [key(1), key(2), key(3, { state: 'apart', acceptedBy: ['m_b'] })],
     });
     expect(rows()[2]?.textContent).toContain('Not on every machine');
     expect(names('Opens')).toEqual(['betaHas different passkeys']);
     expect(removes()).toHaveLength(2);
     expect(screen.queryByRole('status')).toBeNull();
-    const unread = at('locked', { behind: true, stuck: true, split: true, unread: true });
-    act(() => lock.show(known({ m_a: at('locked'), m_b: unread })));
-    expect(screen.getByRole('status').textContent).toMatch(/may not be complete/);
+    for (const id of ['m_b', 'm_hidden']) {
+      act(() => lock.show(known({ m_a: at('locked'), [id]: unread })));
+      expect(screen.getByRole('status').textContent, id).toMatch(/may not be complete/);
+    }
   });
 
   it('a machine left off the control plane list is named all the same', async () => {

@@ -517,6 +517,7 @@ export class MemoryLockStore implements LockStore {
   private readonly at = (account: string, id: string) => `${account} ${id}`;
   private readonly watchers = new Set<() => void>();
 
+  loseChain = (a: string) => this.chains.delete(a);
   chain = async (a: string) => this.chains.get(a) ?? null;
   pending = async (a: string) => this.pendings.get(a) ?? null;
   me = async (a: string) => this.mes.get(a) ?? null;
