@@ -41,7 +41,8 @@ case "$*" in
   "api graphql"*timelineItems*) v="$(next timeline "$QG_INVALID")" || exit 1; jq -r "$q" <<<"$v" ;;
   "api graphql"*mergeQueueEntry\{state*) next states "MERGED none" ;;
   "api graphql"*enqueuePullRequest*) next enqueue 1 >"$QG/x" || exit 1; echo "$n queued ${oid:0:1}" >>"$QG/log"; cat "$QG/x" ;;
-  "api repos/"*) echo docs/a.md ;;
+  "api repos/"*) n="${2%/files}"; n="${n##*/}"; next files docs/a.md ;;
+  "run view "*'"success"'*) jq -r "$q" "$QG/ran" ;;
 esac
 EOF
 chmod +x "$QG/bin/gh"

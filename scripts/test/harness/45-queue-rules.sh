@@ -40,7 +40,8 @@ case "$1 $2" in
       "gate.yml merge_group") [ -z "${QU_MG:-}" ] || echo "$QU_MG"; exit 0 ;;
     esac ;;
   "run view")
-    case "$*" in *--log-failed*) cat "$QU/log" 2>/dev/null ;; *) cat "$QU/jobs" 2>/dev/null ;; esac
+    # The green Gate's own jobs, or a queue run's failed ones.
+    case "$*" in *'== "success"'*) printf 'runtime (chromium 1/8)\ne2e (smoke)\ne2e / e2e (chromium:1/6)\n' ;; *--log-failed*) cat "$QU/log" 2>/dev/null ;; *) cat "$QU/jobs" 2>/dev/null ;; esac
     exit 0 ;;
 esac
 exec "$QU/bin/gh" "$@"

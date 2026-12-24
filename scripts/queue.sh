@@ -13,7 +13,7 @@
 # COMMIT is all 40 digits: fewer could be made to match another. That it was
 # reviewed is for whoever runs this to know. Refused: a pull request that is not
 # open, is a draft, has another head than COMMIT, conflicts with main, has a red
-# gate, or stands on another's branch. A stack lands from the bottom up: when the
+# gate or a green one without the browser shards its change needs, or stands on another's branch. A stack lands from the bottom up: when the
 # lower one has merged, GitHub moves the next onto main, which needs a Gate run
 # of its own there.
 #
@@ -97,6 +97,8 @@ gate() { # N COMMIT, sets verdict
   read -r live began <<<"$(awk 'NF && $3 != "cancelled" && $1 + 0 > m {m = $1 + 0; id = $1 " " $4} END {print id}' <<<"$runs")"
   [ -n "$live" ] || return 0
   changed="$(api gh api graphql -F o='{owner}' -F r='{repo}' -F n="$n" -f query="$BASE_CHANGE_QUERY" -q "$BASE_CHANGE_TIME")" || exit 1
+  [ "$changed" = never ] || [[ "$changed" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] ||
+    { echo "queue: #$n: GitHub did not say when its base last changed" >&2; exit 1; }
   if [ "$changed" != never ] && ! [[ "$began" > "$changed" ]]; then
     verdict=stale
     return 0
@@ -106,10 +108,32 @@ gate() { # N COMMIT, sets verdict
     verdict=fail
   elif ! grep -qvx pass <<<"${out:-pending}"; then
     verdict=pass
+    whole "$n" "$live" || verdict=partial
   fi
 }
 
+# A browser test that passes only on its retry is red in a pull request's Gate
+# and not in the queue's, so a Gate without the shards the change needs has not
+# shown what the queue would let through.
+whole() { # N RUN
+  local plan ran
+  files_of "$1"
+  plan="$(CI_TIER=fast bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$1")" || exit 1
+  grep -qE '^(runtime|e2e|e2e_cp)=true$' <<<"$plan" || return 0
+  ran="$(api gh run view "$2" --json jobs -q '.jobs[] | select(.conclusion == "success") | .name')" || exit 1
+  ran_for runtime '^runtime \(chromium ' &&
+    # The full-ci label's run has every Chromium lane in place of the smoke lane.
+    ran_for e2e '^e2e (\(smoke\)|/ e2e \(chromium:)' &&
+    ran_for e2e_cp '^e2e / e2e \(chromium:'
+}
+ran_for() { # PLAN-KEY JOB, over whole's plan and ran
+  ! grep -qx "$1=true" <<<"$plan" || grep -qE "$2" <<<"$ran"
+}
+
 refuse() { echo "queue: $*" >&2; return 1; }
+gate_anew() { # N COMMIT
+  echo "gh pr close $1 && gh pr reopen $1, and once its new Gate has started: scripts/queue.sh $1@$2. Not a Dependabot one, whose branch goes when it is closed: merge main into that, and have it read"
+}
 
 # One look at a pull request that is to be queued: 0 queued, 3 not yet, 1 not to
 # be, the reason said. Run in a shell of its own, so that a read that fails ends
@@ -125,14 +149,15 @@ enqueue() { # N
   [ "$head" = "$commit" ] || refuse "#$n's head is $head, not the $commit its review read: have what was pushed since reviewed, and name that commit" || return
   if [ "$base" != main ]; then
     on="$(api gh pr list --head "$base" --state open --json number -q '.[0].number // empty')" || return 1
-    refuse "#$n stands on $base${on:+ (#$on)}, not on main. Land that one first; GitHub then moves #$n onto main. Start its Gate there (gh pr close $n && gh pr reopen $n), then: scripts/queue.sh $n@$commit" || return
+    refuse "#$n stands on $base${on:+ (#$on)}, not on main. Land that one first; GitHub then moves #$n onto main. Start its Gate there: $(gate_anew "$n" "$commit")" || return
   fi
   [ "$mergeable" != CONFLICTING ] || refuse "#$n conflicts with main: merge main into it, and have that read" || return
   gate "$n" "$commit"
   case "$verdict" in
     pass) ;;
     pending) return 3 ;;
-    stale) refuse "#$n was moved onto main after its Gate began, so that run tested another base. Start one on main (gh pr close $n && gh pr reopen $n), then: scripts/queue.sh $n@$commit" || return ;;
+    stale) refuse "#$n was moved onto main after its Gate began, so that run tested another base. Start one on main: $(gate_anew "$n" "$commit")" || return ;;
+    partial) refuse "#$n's green Gate left out browser shards its change needs. Start one that runs them: $(gate_anew "$n" "$commit")" || return ;;
     *) refuse "#$n: gate failed" || return ;;
   esac
   [ "$mergeable" = MERGEABLE ] || return 3
