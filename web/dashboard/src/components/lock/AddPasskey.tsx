@@ -21,6 +21,7 @@ import { MOST } from '@/lock/keeper';
 import type { Passkey } from '@/lock/statements';
 import { failure, OUTCOME_TEXT } from './attempt';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
+import { OwnDeviceQuestion, useOwnDevice } from './OwnDevice';
 import { useNewPasskey } from './new-passkey';
 
 export const ADD_TEXT = {
@@ -50,11 +51,21 @@ type Step =
   // It was made, and nothing signed has it in.
   | { s: 'left' };
 
-export function AddPasskeyDialog({ here = false, close }: { here?: boolean; close: () => void }) {
+// pressed: "It's my device", before the person signed in again for it.
+export function AddPasskeyDialog({
+  here = false,
+  pressed = false,
+  close,
+}: {
+  here?: boolean;
+  pressed?: boolean;
+  close: () => void;
+}) {
   const { lock } = useLem();
   const view = useLock();
   const inv = useInventory();
   const active = useActive();
+  const own = useOwnDevice('add-passkey', pressed);
   const [step, setStep] = useState<Step>({ s: 'checking' });
   const [note, setNote] = useState<string | null>(null);
   const machines = useRef(active);
@@ -65,7 +76,7 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
 
   // A passkey added elsewhere has to be known first: the device that holds it would put the new one in
   // its place.
-  const checking = step.s === 'checking' && inv.machines.state !== 'loading';
+  const checking = step.s === 'checking' && !own.asks && inv.machines.state !== 'loading';
   useEffect(() => {
     if (!checking) return;
     let live = true;
@@ -127,6 +138,8 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
   const isMade = step.s === 'made';
   const { armed, guard, say } = useArming(step.s, busy || (step.s !== 'ready' && !isMade));
 
+  const early = step.s === 'checking' || step.s === 'stopped' || step.s === 'ready';
+  if (early && !busy && own.asks && !own.returning) return <OwnDeviceQuestion own={own} close={close} />;
   if (step.s === 'signed') {
     const isIn = view.passkeys.some((p) => p.state === 'in' && same(p.credentialId, step.id));
     return <Ended is={isIn ? 'in' : view.lost === 'add' ? 'lost' : 'waiting'} close={close} />;

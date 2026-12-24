@@ -1194,7 +1194,9 @@ export class LockKeeper implements Lock {
       const lock = await newLock();
       const { lockId } = lock;
       const outcome = await attempt(async () => {
-        const made = await k.create(createOptions({ rpId, lockId, name, existing: [] }));
+        const made = await k.create(
+          createOptions({ rpId, lockId, name, existing: [], where: this.keptWhere(false) }),
+        );
         this.turning = new Uint8Array(made.rawId);
         await this.hold(this.turning, lockId, false);
         this.begun = { lock, passkey: createdPasskey(made, this.now()) };
@@ -1424,11 +1426,15 @@ export class LockKeeper implements Lock {
     });
   }
 
+  private keptWhere(here: boolean): 'here' | 'elsewhere' | undefined {
+    if (this.browser.is !== 'trusted') return 'elsewhere';
+    return here ? 'here' : undefined;
+  }
+
   newPasskey(name: string, here = false): PublicKeyCredentialCreationOptions {
     if (this.chain === null || !this.on) throw new LockStop('unlock');
     const { lockId, rpId, passkeys } = this.chain.state;
-    const where = this.browser.is === 'trusted' ? (here ? 'here' : undefined) : 'elsewhere';
-    return createOptions({ rpId, lockId, name, existing: passkeys, where });
+    return createOptions({ rpId, lockId, name, existing: passkeys, where: this.keptWhere(here) });
   }
 
   async made(credentialId: Uint8Array, here: boolean): Promise<void> {

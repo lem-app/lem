@@ -17,13 +17,18 @@ import { PasskeyOffer } from './PasskeyOffer';
 import { MachineNames, useNotTaken } from './MachineNames';
 import { RemovePasskeyDialog } from './RemovePasskey';
 
-export function PasskeyList() {
+// pressed: "It's my device", for a passkey to add, before the person signed in again for it.
+export function PasskeyList({ pressed = false }: { pressed?: boolean }) {
   const view = useLock();
   const [dialog, setDialog] = useState<'add' | PasskeyView | null>(null);
   // The one passkey left has no Remove: without it nobody could sign anything any more.
   const several = view.passkeys.filter((p) => p.state === 'in').length > 1;
   const open = view.state === 'open';
-  const close = () => setDialog(null);
+  const [returned, setReturned] = useState(pressed);
+  const close = () => {
+    setReturned(false);
+    setDialog(null);
+  };
   return (
     <>
       {view.passkeys.length > 0 && (
@@ -58,7 +63,7 @@ export function PasskeyList() {
           )}
         </Card>
       )}
-      {dialog === 'add' && <AddPasskeyDialog close={close} />}
+      {(dialog === 'add' || (returned && open)) && <AddPasskeyDialog pressed={returned} close={close} />}
       {dialog !== null && dialog !== 'add' && <RemovePasskeyDialog passkey={dialog} close={close} />}
     </>
   );

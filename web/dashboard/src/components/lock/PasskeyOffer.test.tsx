@@ -128,6 +128,7 @@ describe('Add passkey in a browser the person does not trust', () => {
     device.attachment = attachment;
     const lock = await draw(THERE, <LockSection />);
     await click('Add passkey');
+    await click('Use my phone or security key');
     expect(screen.getByRole('dialog', { name: 'Add passkey' }).textContent).toContain(
       'Create one on a phone or a security key. Then confirm with a passkey you already have.',
     );

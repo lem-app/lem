@@ -419,6 +419,17 @@ describe('a passkey on this device', () => {
     expect(lock.view.offer).toBe('second');
   });
 
+  it.each([
+    [short('sd_1'), 'cross-platform'],
+    [trusted('sd_1'), undefined],
+  ])('is not what turning Lock on asks for there: $is', async (t, attachment) => {
+    await notYetLocked();
+    const { lock } = await visit(t);
+    const create = vi.fn(phone.create);
+    await turnOn(lock, { create, touch: phone.touch });
+    expect(create.mock.calls[0]?.[0].authenticatorSelection?.authenticatorAttachment).toBe(attachment);
+  });
+
   it('is not what Add passkey asks for there', async () => {
     const { lock, trust } = await unlocked(short('sd_1'));
     const where = (here: boolean) =>

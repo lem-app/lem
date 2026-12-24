@@ -20,9 +20,11 @@ import {
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView } from '@/lock/keeper';
+import { onThisDevice } from '@/lock/transports';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { Names } from './Names';
+import { OwnDeviceQuestion, useOwnDevice } from './OwnDevice';
 import { passkeyName } from './passkey-name';
 import { isOn, lockRows, lockTitle, rowName, untold, UNTOLD, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
@@ -54,8 +56,10 @@ type Step =
 const NO_MACHINE = 'Add a machine first.';
 const UNREAD = 'Your machines could not be read.';
 const SILENT = OUTCOME_TEXT['no-machine'];
+const SAVED_HERE =
+  'This device saved the passkey, so anyone who can unlock it could use it. Once Lock is on, add a passkey on your phone or a security key, then remove this one.';
 
-export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
+export function TurnOnDialog({ request, close }: DialogProps<'lock-on'>) {
   const { lock, session } = useLem();
   const inv = useInventory();
   const view = useLock();
@@ -67,11 +71,13 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const name = useRef(passkeyName(session.user));
   // A passkey is in the person's password manager, whatever came of it.
   const made = useRef(false);
+  const own = useOwnDevice('lock-on', request.pressed === true);
+  const [savedHere, setSavedHere] = useState(false);
   const listed = inv.machines;
   const list = useRef(listed);
   list.current = listed;
 
-  const checking = step.s === 'checking' && listed.state !== 'loading';
+  const checking = step.s === 'checking' && !own.asks && listed.state !== 'loading';
   useEffect(() => {
     if (!checking) return;
     let live = true;
@@ -120,6 +126,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
       const create: typeof k.create = async (o) => {
         const c = await k.create(o);
         made.current = true;
+        setSavedHere(!lock.view.trusted && onThisDevice(c));
         return c;
       };
       // Left meanwhile: going on with the signal over ends it without a dialog.
@@ -183,6 +190,8 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     }
   })();
 
+  const early = step.s === 'checking' || step.s === 'stopped' || step.s === 'ready';
+  if (early && own.asks && !own.returning) return <OwnDeviceQuestion own={own} close={close} />;
   if (step.s === 'locked' && view.state !== 'open')
     return (
       <Dialog open onOpenChange={(open) => !open && close()}>
@@ -197,7 +206,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     );
   // Locked, and this browser is in: there is nothing to unlock, only how each machine stands.
   const over = step.s === 'over' || step.s === 'locked';
-  const asking = step.s === 'checking' || step.s === 'stopped' || step.s === 'ready' || step.s === 'creating';
+  const asking = early || step.s === 'creating';
   return (
     <Dialog open onOpenChange={(open) => !open && leave()}>
       <DialogHeader>
@@ -226,6 +235,9 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         >
           <KeepShares machineIds={ends} {...keep.props} />
         </fieldset>
+        {savedHere && (over || step.s === 'created' || step.s === 'using') && (
+          <Alert variant="warning">{SAVED_HERE}</Alert>
+        )}
         {step.s === 'not-on' && step.made && <Made name={name.current} />}
         {(over || handing) && !untold(view) && (
           <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Machines">

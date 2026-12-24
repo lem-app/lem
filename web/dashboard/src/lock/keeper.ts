@@ -240,7 +240,8 @@ export interface Lock {
   // Two touches: a new passkey, and its first use. Nothing is locked before the second. name: what the
   // password manager shows beside the passkey. created: the passkey is there, and the second touch
   // waits for a press of its own, which calls again. A lock that was made is no machine locked: each is
-  // named in the answer, and shows in the view as soon as it is locked.
+  // named in the answer, and shows in the view as soon as it is locked. In a browser the person does not
+  // trust the passkey is asked for on another device.
   turnOn(
     k: Passkeys,
     name: string,

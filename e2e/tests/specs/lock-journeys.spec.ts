@@ -126,12 +126,20 @@ const lockRow = (page: Page, m: MachineName): Locator =>
 const lockSection = (page: Page): Locator => page.getByRole('region', { name: /^Lock($| is on$|ed on )/ });
 
 /** pictured: takes the pictures of the way there too. */
-async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promise<void> {
+async function turnOn(seat: Seat, { pictured = false } = {}): Promise<void> {
+  const { page } = seat;
   const shoot = (state: string, tall = false) => (pictured ? picture(page, state, { tall }) : undefined);
   await openSettings(page);
   await expect(lockSection(page).getByRole('button', { name: 'Turn on Lock' })).toBeVisible();
   await shoot('settings-off', true);
   await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
+  await finishTurningOn(seat, shoot);
+}
+
+async function finishTurningOn(
+  { page, device }: Seat,
+  shoot: (state: string, tall?: boolean) => Promise<void> | undefined = () => undefined,
+): Promise<void> {
   await expect(page.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('list', { name: 'Machines' })).toBeVisible({
     timeout: 60_000,
   });
@@ -1195,6 +1203,85 @@ test.describe('a browser the person does not trust', () => {
     await go(home.page, '/');
     await open(home.page, t);
     expect(home.device.signed, 'a touch in the browser they trust').toBe(touches);
+  });
+
+  const ownDevice = (page: Page) => page.getByRole('dialog', { name: 'Is this your own device?' });
+  const askToTurnOn = async (page: Page) => {
+    await openSettings(page);
+    await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
+    await expect(ownDevice(page)).toBeVisible();
+  };
+
+  test('their own after all: Lock is turned on once they have signed in again to trust it', async ({
+    seat,
+    owner,
+  }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await stopTrusting(me.page);
+    await askToTurnOn(me.page);
+    await picture(me.page, 'own-device', { widths: [320, 390, 1280] });
+    await ownDevice(me.page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(me.page.getByRole('dialog')).toHaveCount(0);
+    await expect(me.page.getByRole('link', { name: 'Trust this browser' })).toBeVisible();
+    expect(await me.device.passkeys()).toEqual([]);
+
+    // The no a moment ago took back what the last sign-in allowed.
+    await askToTurnOn(me.page);
+    await ownDevice(me.page).getByRole('button', { name: "It's my device" }).click({ delay: 50 });
+    await me.page.locator(`button[data-sub="${owner}"]`).click({ timeout: 30_000 });
+    await expect(me.page.getByRole('dialog', { name: 'Turn on Lock' })).toBeVisible({ timeout: 30_000 });
+    await expect(me.page.getByText('You trust this browser.')).toBeVisible();
+    await finishTurningOn(me);
+    for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');
+    await me.page.reload();
+    await expect(lockSection(me.page).getByRole('button', { name: 'Turn off' })).toBeVisible({ timeout: 60_000 });
+    await expect(me.page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('not theirs: the passkey goes to their phone, and what the device saved all the same is said', async ({
+    seat,
+  }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await stopTrusting(me.page);
+    // A device that saves it itself whatever it was asked for.
+    await me.page.evaluate(() => {
+      const { credentials } = navigator;
+      const create = credentials.create.bind(credentials);
+      credentials.create = (o) => {
+        delete o?.publicKey?.authenticatorSelection?.authenticatorAttachment;
+        return create(o);
+      };
+    });
+    const elsewhere = () => ownDevice(me.page).getByRole('button', { name: 'Use my phone or security key' }).click();
+    const create = () =>
+      me.page.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('button', { name: 'Create passkey' }).click({ timeout: 70_000 });
+    await askToTurnOn(me.page);
+    await elsewhere();
+    await create();
+    const created = me.page.getByRole('dialog', { name: 'Passkey created' });
+    await expect(created).toContainText('This device saved the passkey', { timeout: 30_000 });
+    await picture(me.page, 'own-device-saved-here', { widths: [320, 390, 1280] });
+    await created.getByRole('button', { name: 'Cancel' }).click();
+    await expect(me.page.getByRole('dialog', { name: 'Lock is not on' })).toBeVisible();
+
+    await me.page.reload();
+    await me.device.drop();
+    const phone = await Device.of(me.context, { phone: true });
+    await askToTurnOn(me.page);
+    await elsewhere();
+    await create();
+    await expect(created).toBeVisible({ timeout: 30_000 });
+    await expect(created).not.toContainText('This device saved the passkey');
+    expect(await phone.passkeys()).toHaveLength(1);
+    await created.getByRole('button', { name: 'Use passkey' }).click();
+    const done = me.page.getByRole('dialog', { name: /^Lock/ }).getByRole('button', { name: 'Done' });
+    await expect(done).toBeVisible({ timeout: 60_000 });
+    await done.click();
+    for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');
+    await expect(me.page.getByRole('link', { name: 'Trust this browser' })).toBeVisible();
+    expect(await me.device.passkeys()).toEqual([]);
   });
 
   test('no longer trusted: its unlock of 30 days is over at once', async ({ seat }) => {
