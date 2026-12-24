@@ -3334,8 +3334,8 @@
     {
       "id": "unlock-readable-before-it-is-read",
       "file": "lock/core.ts",
-      "find": "    await this.loaded;\n    this.readable();\n",
-      "put": "    this.readable();\n    await this.loaded;\n",
+      "find": "    await this.loaded;\n    if (isUnread(this.stored)) throw new LockStop(this.stored);\n    if (this.over) throw new LockStop('storage');\n",
+      "put": "    if (isUnread(this.stored)) throw new LockStop(this.stored);\n    if (this.over) throw new LockStop('storage');\n    await this.loaded;\n",
       "test": {
         "file": "lock/phase-callers.test.ts",
         "name": "a press before the store was read waits for that, and says why it could not be"
@@ -3344,8 +3344,8 @@
     {
       "id": "unlock-hears-nobody",
       "file": "lock/core.ts",
-      "find": "await this.otherOnceHeard(machineId);",
-      "put": "await this.otherLock(machineId);",
+      "find": "if (other === null && this.unheard) {",
+      "put": "if (Date.now() < 0) {",
       "test": {
         "file": "lock/core.test.ts",
         "name": "unlocking > spends no touch while no machine answers"
@@ -3354,8 +3354,8 @@
     {
       "id": "unlock-hears-always",
       "file": "lock/core.ts",
-      "find": "if (other !== null || !wanting()) return other;",
-      "put": "if (other !== null) return other;",
+      "find": "if (other === null && this.unheard) {",
+      "put": "if (other === null) {",
       "test": {
         "file": "lock/press.test.ts",
         "name": "between a press and its passkey dialog > unlocking the lock kept here asks nobody"
@@ -3724,7 +3724,7 @@
     {
       "id": "unlock-first-word-is-enough",
       "file": "lock/core.ts",
-      "find": "this.hear(() => !wanting())",
+      "find": "this.hear(() => !this.unheard)",
       "put": "this.hear(() => true)",
       "test": {
         "file": "lock/core.test.ts",
@@ -3819,6 +3819,16 @@
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days in a page that no one told > goes by its own sign-in, and by the end that the other tab noted"
+      }
+    },
+    {
+      "id": "unlock-reads-its-lock-late",
+      "file": "lock/core.ts",
+      "find": "    const { chain } = this;\n    const target",
+      "put": "    await null;\n    const { chain } = this;\n    const target",
+      "test": {
+        "file": "lock/press.test.ts",
+        "name": "a page that closes on its way to the dialog looks for a lock at the third turn, and opens nothing"
       }
     }
   ]

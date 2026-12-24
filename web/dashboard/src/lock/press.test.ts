@@ -20,7 +20,7 @@ import {
   WebLocks,
 } from '@/test-lock';
 import { holdStill, quiet } from '@/test-still';
-import type { Passkeys } from './keeper';
+import type { LockStop, Passkeys } from './keeper';
 import { createdPasskey } from './passkey';
 
 const ALL = ['mch_1', 'mch_2'].map(
@@ -32,7 +32,12 @@ const clock = () => 1_800_000_000;
 const press = new AsyncLocalStorage<true>();
 let waits = 0;
 let turns = 0;
-promiseHooks.onBefore(() => void (press.getStore() && turns++));
+// What happens to the page just before one of those turns.
+let before: { turn: number; happens: () => void } | null = null;
+promiseHooks.onBefore(() => {
+  if (!press.getStore()) return;
+  if (++turns === before?.turn) press.exit(before.happens);
+});
 
 const told = <T extends object>(what: T): T =>
   new Proxy(what, {
@@ -185,4 +190,30 @@ describe('between a press and its passkey dialog', () => {
     expect(await pressed(() => lock.change({ add, name: 'Key' }, keys, ALL))).toBe('done');
     expect(dialogs).toEqual([{ turns: 1020, waits: 92 }]);
   });
+});
+
+it('a page that closes on its way to the dialog looks for a lock at the third turn, and opens nothing', async () => {
+  const { store, page } = await locked();
+  const came: string[] = [];
+  for (let turn = 1; turn <= 5; turn++) {
+    await store.forgetMe();
+    const lock = page();
+    await quiet();
+    lock.online(ALL);
+    await quiet();
+    before = { turn, happens: () => lock.close() };
+    const out = await pressed(() => lock.unlock(keys)).catch((e: unknown) => (e as LockStop).what);
+    before = null;
+    await quiet();
+    came.push(`${String(out)}, ${lock.view.kept}, ${dialogs.splice(0).length}`);
+    expect(await store.me('u_1')).toBeNull();
+  }
+  expect(came).toEqual([
+    'storage, loading, 0',
+    // It asks the machines, and says so.
+    'no-machine, known, 0',
+    'no-machine, known, 0',
+    'needs-unlock, loading, 1',
+    'needs-unlock, loading, 1',
+  ]);
 });

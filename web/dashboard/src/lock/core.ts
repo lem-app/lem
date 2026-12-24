@@ -969,7 +969,8 @@ export class LockKeeper implements Lock {
 
   // Not ready(): the touch is the person's word on which lock is theirs, and an account that is another's
   // has no lock that this passkey opens.
-  private readable(): void {
+  private async readable(): Promise<void> {
+    await this.loaded;
     if (isUnread(this.stored)) throw new LockStop(this.stored);
     if (this.over) throw new LockStop('storage');
   }
@@ -981,10 +982,16 @@ export class LockKeeper implements Lock {
   }
 
   async unlock(k: Pick<Passkeys, 'touch'>, machineId?: string): Promise<Outcome> {
-    await this.loaded;
-    this.readable();
-    const other = await this.otherOnceHeard(machineId);
-    if (other === 'no-machine') return other;
+    await this.readable();
+    let other = await this.otherLock(machineId);
+    // No passkey signs for a lock that only this browser remembers: each machine may have gone on since and
+    // refuse the pass, and whoever keeps their answers back would choose what is signed for. Asked here
+    // only where nobody was before the press, for a wait can cost the press its dialog.
+    if (other === null && this.unheard) {
+      await this.hear(() => !this.unheard);
+      if (this.unheard) return 'no-machine';
+      other = await this.otherLock(machineId);
+    }
     const { chain } = this;
     const target = other ?? (chain === null ? this.shown[0] : undefined);
     if (target === undefined && this.phase() !== 'held') return 'no-machine';
@@ -1015,16 +1022,9 @@ export class LockKeeper implements Lock {
       : outcome;
   }
 
-  // No passkey signs for a lock that only this browser remembers: each machine may have gone on since and
-  // refuse the pass, and whoever keeps their answers back would choose what is signed for. Asked here
-  // only where nobody was before the press, for a wait can cost the press its dialog.
-  private async otherOnceHeard(machineId?: string): Promise<Chain | null | 'no-machine'> {
-    const wanting = (): boolean =>
-      this.chain === null ? this.shown.length === 0 : this.phase() === 'held' && !this.checked;
-    const other = await this.otherLock(machineId);
-    if (other !== null || !wanting()) return other;
-    await this.hear(() => !wanting());
-    return wanting() ? 'no-machine' : await this.otherLock(machineId);
+  // No machine has said yet what an unlock is for.
+  private get unheard(): boolean {
+    return this.chain === null ? this.shown.length === 0 : this.phase() === 'held' && !this.checked;
   }
 
   // over: the lock kept here at the press.
