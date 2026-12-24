@@ -3,7 +3,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, fullScreen, go, hostLog, open, paneHead, resourceFrame, signIn, workspace, paneName } from '../lib/rt.ts';
+import { RES, contentFrame, fullScreen, go, hostLog, open, paneHead, paneMenu, resourceFrame, signIn, workspace, paneName } from '../lib/rt.ts';
 
 const SHOTS = './results/screens';
 const SIZES = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } } as const;
@@ -88,58 +88,70 @@ async function settledRows(page: Page, f: Frame, t0: number, what: string): Prom
   return rows;
 }
 
-for (const [name, size] of Object.entries(SIZES)) {
-  test(`full screen in the page (no element fullscreen, as on iPhone), ${name}: the terminal fills the viewport, refits, and comes back`, async ({ page }) => {
-    await noElementFullscreen(page);
-    await page.setViewportSize(size);
-    const f = await openTerminal(page);
-    // Once the grid has its frame's size: the prompt can come while it still has xterm.js's first 24 rows.
-    // Those can also overflow a frame that has no size of its own yet, which is not filling it.
-    await expect
-      .poll(async () => {
-        const { grid } = await measure(page, f);
-        return grid !== null && grid.cell > 0 && grid.bottom <= grid.vh && grid.vh - grid.bottom < grid.cell + 4;
-      })
-      .toBe(true);
-    const before = (await measure(page, f)).grid?.rows ?? 0;
-    await page.screenshot({ path: `${SHOTS}/fullscreen-terminal-${name}-normal.png` });
+test('full screen in the page (no element fullscreen, as on iPad): the terminal fills the viewport, refits, and comes back', async ({ page }) => {
+  await noElementFullscreen(page);
+  await page.setViewportSize(SIZES.desktop);
+  const f = await openTerminal(page);
+  // Once the grid has its frame's size: the prompt can come while it still has xterm.js's first 24 rows.
+  // Those can also overflow a frame that has no size of its own yet, which is not filling it.
+  await expect
+    .poll(async () => {
+      const { grid } = await measure(page, f);
+      return grid !== null && grid.cell > 0 && grid.bottom <= grid.vh && grid.vh - grid.bottom < grid.cell + 4;
+    })
+    .toBe(true);
+  const before = (await measure(page, f)).grid?.rows ?? 0;
+  await page.screenshot({ path: `${SHOTS}/fullscreen-terminal-desktop-normal.png` });
 
-    let t0 = Date.now();
-    await fullScreen(page, RES.termA);
-    await expect(workspace(page)).toHaveAttribute('data-full', 'page');
-    await expect(workspace(page).getByTestId('pane-head')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Exit full screen: shell on alpha' })).toBeVisible();
-    await expect(workspace(page).getByRole('status').first()).toHaveText(/full screen\. The exit button is at the top right\./);
-    const full = await settledRows(page, f, t0, 'the new size reached the shell');
-    expect(full, 'more rows without the chrome').toBeGreaterThan(before);
-    await expectFills(page, f, `full screen at ${name}`);
-    await page.screenshot({ path: `${SHOTS}/fullscreen-terminal-${name}-full.png` });
+  let t0 = Date.now();
+  await fullScreen(page, RES.termA);
+  await expect(workspace(page)).toHaveAttribute('data-full', 'page');
+  await expect(workspace(page).getByTestId('pane-head')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Exit full screen: shell on alpha' })).toBeVisible();
+  await expect(workspace(page).getByRole('status').first()).toHaveText(/full screen\. The exit button is at the top right\./);
+  const full = await settledRows(page, f, t0, 'the new size reached the shell');
+  expect(full, 'more rows without the chrome').toBeGreaterThan(before);
+  await expectFills(page, f, 'full screen');
+  await page.screenshot({ path: `${SHOTS}/fullscreen-terminal-desktop-full.png` });
 
-    // The keys went back to the terminal with no click, and Escape is the shell's.
-    t0 = Date.now();
-    await page.keyboard.type('ls');
-    await page.keyboard.press('Escape');
-    await expect.poll(() => typedSince(t0)).toBe('ls\x1b');
-    await expect(workspace(page)).toHaveAttribute('data-full', 'page');
+  // The keys went back to the terminal with no click, and Escape is the shell's.
+  t0 = Date.now();
+  await page.keyboard.type('ls');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => typedSince(t0)).toBe('ls\x1b');
+  await expect(workspace(page)).toHaveAttribute('data-full', 'page');
 
-    t0 = Date.now();
-    await page.setViewportSize({ width: size.height, height: size.width });
-    await settledRows(page, f, t0, 'the rotated size reached the shell');
-    await expectFills(page, f, `full screen at ${name}, rotated`);
-    await page.setViewportSize(size);
+  t0 = Date.now();
+  await page.setViewportSize({ width: SIZES.desktop.height, height: SIZES.desktop.width });
+  await settledRows(page, f, t0, 'the rotated size reached the shell');
+  await expectFills(page, f, 'full screen, rotated');
+  await page.setViewportSize(SIZES.desktop);
 
-    t0 = Date.now();
-    await page.getByRole('button', { name: 'Exit full screen: shell on alpha' }).click();
-    await expect(workspace(page)).not.toHaveAttribute('data-full', /./);
-    await expect(paneHead(page, RES.termA)).toBeVisible();
-    await expect(workspace(page).getByRole('status').first()).toHaveText('Full screen ended.');
-    await expect.poll(async () => (await measure(page, f)).grid?.rows).toBe(before);
-    await expect.poll(() => lastResizeRows(t0), { message: 'the restored size reached the shell' }).toBe(before);
-    t0 = Date.now();
-    await page.keyboard.type('x');
-    await expect.poll(() => typedSince(t0), { message: 'the keys are the terminal’s after exit too' }).toBe('x');
-  });
-}
+  t0 = Date.now();
+  await page.getByRole('button', { name: 'Exit full screen: shell on alpha' }).click();
+  await expect(workspace(page)).not.toHaveAttribute('data-full', /./);
+  await expect(paneHead(page, RES.termA)).toBeVisible();
+  await expect(workspace(page).getByRole('status').first()).toHaveText('Full screen ended.');
+  await expect.poll(async () => (await measure(page, f)).grid?.rows).toBe(before);
+  await expect.poll(() => lastResizeRows(t0), { message: 'the restored size reached the shell' }).toBe(before);
+  t0 = Date.now();
+  await page.keyboard.type('x');
+  await expect.poll(() => typedSince(t0), { message: 'the keys are the terminal’s after exit too' }).toBe('x');
+});
+
+test('on a phone there is no full screen: the menu does not offer it, and a window made as narrow as one leaves it', async ({ page }) => {
+  await noElementFullscreen(page);
+  await page.setViewportSize(SIZES.desktop);
+  await openTerminal(page);
+  await fullScreen(page, RES.termA);
+  await expect(workspace(page)).toHaveAttribute('data-full', 'page');
+  await page.setViewportSize(SIZES.phone);
+  await expect(workspace(page)).not.toHaveAttribute('data-full', /./);
+  await expect(page.getByTestId('phone-back')).toBeVisible();
+  const menu = await paneMenu(page, RES.termA);
+  await expect(menu.getByRole('menuitem', { name: 'Details', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Full screen', exact: true })).toHaveCount(0);
+});
 
 test('browser fullscreen with Escape locked to the page (Chromium)', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Keyboard Lock is Chromium-only; element fullscreen in headless Firefox and WebKit is not measured here');
@@ -211,14 +223,9 @@ test('an app goes full screen in its own frame, isolation unchanged; leaving the
   expect(await attrs(), 'the frame keeps its sandbox and permissions').toEqual(before);
   await contentFrame(page, RES.a1);
   await page.screenshot({ path: `${SHOTS}/fullscreen-app-desktop-full.png` });
-  // The window cannot be resized in browser fullscreen: leave that layer
-  // (the pane stays full in the page) to measure the phone width.
+  // As when the user holds Escape: the pane stays full in the page.
   await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
   await expect(workspace(page)).toHaveAttribute('data-full', 'page');
-  await page.setViewportSize(SIZES.phone);
-  await expectFills(page, null, 'app full screen, phone');
-  await page.screenshot({ path: `${SHOTS}/fullscreen-app-phone-full.png` });
-  await page.setViewportSize(SIZES.desktop);
 
   await page.evaluate(() => {
     history.back();

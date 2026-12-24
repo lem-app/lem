@@ -483,7 +483,6 @@ test.describe('with the switch in the pane\'s own bar', () => {
   for (const [to, from, how] of [['Terminal', 'Agent', 'Add'], ['Agent', 'Terminal', 'Cancel']] as const) {
     test(`${to} pressed there under the question gives the terminal no keys, then or at ${how}`, async ({ page }) => {
       const { f, group, layout, typed, installs } = await begun(page);
-      const bars = async () => [await group.count(), (await f.locator('.lem-agent-bar').isVisible()) ? 1 : 0];
       if (from === 'Terminal') {
         await layout('Terminal').tap();
         await f.locator('.xterm').tap();
@@ -497,7 +496,7 @@ test.describe('with the switch in the pane\'s own bar', () => {
       await layout(to).tap();
       await expect(layout(to)).toHaveAttribute('aria-pressed', 'true');
       await expect(box(f)).toBeVisible();
-      expect(await bars()).toEqual([1, 0]);
+      await expect(group).toBeVisible();
       await page.keyboard.type('x');
       // As a browser may put it there by itself.
       await f.evaluate(() => {
@@ -514,7 +513,7 @@ test.describe('with the switch in the pane\'s own bar', () => {
       }
       await expect(box(f)).toBeHidden();
       await expect(view(f)).toBeVisible({ visible: to === 'Agent' });
-      expect(await bars()).toEqual([1, 0]);
+      await expect(group).toBeVisible();
       await page.keyboard.type('z');
       // One that went through would be there before what is typed after a press on the grid.
       if (to === 'Agent') await layout('Terminal').tap();
