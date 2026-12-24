@@ -13,8 +13,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -592,13 +594,13 @@ func TestOpenCodesVersionByInstaller(t *testing.T) {
 func TestTheVersionInsideIsFoundWhereverItIs(t *testing.T) {
 	const said = `="2.6.6",GL="latest"`
 	for at := 1<<20 - len(said) - 1; at <= 1<<20+1; at++ {
-		if got := openCodeInside(strings.NewReader(strings.Repeat("x", at) + said)); got != "2.6.6" {
-			t.Fatalf("at %d: %q", at, got)
+		if got, err := openCodeInside(strings.NewReader(strings.Repeat("x", at) + said)); got != "2.6.6" || err != nil {
+			t.Fatalf("at %d: %q, %v", at, got, err)
 		}
 	}
 	for _, none := range []string{"", "x", strings.Repeat("x", 3<<20)} {
-		if got := openCodeInside(strings.NewReader(none)); got != "" {
-			t.Fatalf("%q", got)
+		if got, err := openCodeInside(strings.NewReader(none)); got != "" || err != nil {
+			t.Fatalf("%q, %v", got, err)
 		}
 	}
 }
@@ -611,7 +613,7 @@ func TestAProgramIsReadOnce(t *testing.T) {
 	b.mkdir(filepath.Dir(program))
 	b.l.Programs = []string{program}
 	reads := 0
-	b.l.inside = func(r io.Reader) string { reads++; return openCodeInside(r) }
+	b.l.inside = func(r io.Reader) (string, error) { reads++; return openCodeInside(r) }
 	put := func(version string) {
 		t.Helper()
 		_ = os.Remove(program)
@@ -622,16 +624,19 @@ func TestAProgramIsReadOnce(t *testing.T) {
 	}
 	put("2.6.6")
 	for range 3 {
+		b.l.seen = nil
 		if p, err := b.l.AddNow(); p != nil || CodeOf(err) != CodeOldAgent {
 			t.Fatalf("%v %v", p, err)
 		}
 	}
+	b.l.seen = nil
 	b.state(NotInstalled, "old_agent")
 	if reads != 1 {
 		t.Fatalf("read %d times", reads)
 	}
 	kept := filepath.Join(b.Lib, "agent/opencode.programs")
 	was := b.read(kept)
+	b.l.seen = nil
 	b.write(kept, strings.Replace(was, "2.6.6", "9.x", 1))
 	if st := b.state(NotInstalled, "old_agent"); st.Version != "2.6.6" {
 		t.Fatalf("what is no version is taken for one: %q", st.Version)
@@ -672,6 +677,115 @@ func TestAProgramIsReadOnce(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(b.Lib, "agent")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("Lem's folder keeps %v", err)
+	}
+}
+
+// An agent that updates itself under a running engine is read again once, not for every look, and so
+// is one that tells no version.
+func TestARunningEngineReadsAProgramOnce(t *testing.T) {
+	b := newLinkBox(t, "")
+	program := filepath.Join(b.home, ".opencode/bin/opencode")
+	b.mkdir(filepath.Dir(program))
+	b.l.Programs = []string{program}
+	reads := 0
+	b.l.inside = func(r io.Reader) (string, error) { reads++; return openCodeInside(r) }
+	for i, c := range []struct{ text, version string }{
+		{`="2.6.7",GL="latest"`, "2.6.7"},
+		{`="2.6.8",GL="latest"`, "2.6.8"},
+		{"of another channel", ""},
+	} {
+		_ = os.Remove(program)
+		b.write(program, c.text)
+		if err := os.Chmod(program, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			if st, err := b.l.Look(); err != nil || st.Version != c.version {
+				t.Fatalf("%+v, %v, want %q", st, err, c.version)
+			}
+		}
+		if reads != i+1 {
+			t.Fatalf("%q: read %d times, want %d", c.text, reads, i+1)
+		}
+	}
+}
+
+// A read the disk cut short says nothing of the program.
+func TestAReadCutShortIsNotRemembered(t *testing.T) {
+	b := newLinkBox(t, "")
+	program := filepath.Join(b.home, ".opencode/bin/opencode")
+	b.mkdir(filepath.Dir(program))
+	b.write(program, `="2.6.7",GL="latest"`)
+	if err := os.Chmod(program, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.l.Programs = []string{program}
+	bad := true
+	b.l.inside = func(r io.Reader) (string, error) {
+		if bad {
+			r = io.MultiReader(io.LimitReader(r, 4), iotest.ErrReader(syscall.EIO))
+		}
+		return openCodeInside(r)
+	}
+	if p := b.l.find(); p.version != "" || len(b.l.seen) != 0 {
+		t.Fatalf("%q, %v", p.version, b.l.seen)
+	}
+	bad = false
+	if p := b.l.find(); p.version != "2.6.7" {
+		t.Fatalf("%q", p.version)
+	}
+}
+
+// A version manager has a folder for each version, and an engine runs for months.
+func TestAProgramThatIsGoneIsForgotten(t *testing.T) {
+	b := newLinkBox(t, "")
+	at := filepath.Join(b.home, "opencode")
+	b.l.Programs = []string{at}
+	for i := range 20 {
+		program := filepath.Join(b.home, "versions", strconv.Itoa(i), "opencode")
+		b.mkdir(filepath.Dir(program))
+		b.write(program, `="2.7.`+strconv.Itoa(i)+`",GL="latest"`)
+		if err := os.Chmod(program, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(at)
+		b.symlink(program, at)
+		if p := b.l.find(); p.version != "2.7."+strconv.Itoa(i) || len(b.l.seen) != 1 {
+			t.Fatalf("%q, %d remembered", p.version, len(b.l.seen))
+		}
+		if err := os.RemoveAll(filepath.Dir(program)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Every open page's list looks, while an update may be adding the plugin.
+func TestManyLookAtOnce(t *testing.T) {
+	b := newLinkBox(t, "")
+	program := filepath.Join(b.home, ".opencode/bin/opencode")
+	b.mkdir(filepath.Dir(program))
+	b.write(program, `="2.6.7",GL="latest"`)
+	if err := os.Chmod(program, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.l.Programs = []string{program}
+	reads := 0
+	b.l.inside = func(r io.Reader) (string, error) { reads++; return openCodeInside(r) }
+	agents := Agents{Links: []*Link{b.l}}
+	var all sync.WaitGroup
+	for i := range 16 {
+		all.Go(func() {
+			for range 50 {
+				agents.Ready()
+				if i == 0 {
+					_, _ = b.l.AddNow()
+				}
+			}
+		})
+	}
+	all.Wait()
+	if got := agents.Ready(); !slices.Equal(got, []string{OpenCode}) || reads != 1 {
+		t.Fatalf("%v, read %d times", got, reads)
 	}
 }
 

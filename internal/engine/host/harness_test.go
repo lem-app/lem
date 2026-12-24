@@ -165,8 +165,9 @@ type fakeResources struct {
 	sharesChanged func()
 	grants        []wire.ShareItem
 	attached      []wire.Attachment
-	unread        bool // Snapshot cannot be had
-	noLog         bool // Ran knows no operation, as for those the log does not keep
+	unread        bool          // Snapshot cannot be had
+	slow          time.Duration // what Snapshot takes
+	noLog         bool          // Ran knows no operation, as for those the log does not keep
 	// Set, a terminal's input waits for it to close, as a terminal that takes none.
 	holdInput chan struct{}
 }
@@ -193,6 +194,10 @@ func (r *fakeResources) Hello(context.Context) HelloInfo {
 }
 
 func (r *fakeResources) Snapshot() (Inventory, bool) {
+	r.mu.Lock()
+	slow := r.slow
+	r.mu.Unlock()
+	time.Sleep(slow) // wait-ok: the fault itself, a report slow enough for what is sent beside it to overtake it
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...),

@@ -52,11 +52,9 @@ const (
 	DomainLockID  = "lem-lock-id-v1"
 	DomainGenesis = "lem-lock-genesis-v1"
 	// What is signed, and what carries it with the pass it stands under.
-	DomainEndorsement = "lem-lock-endorsement-v1"
-	DomainEndorsed    = "lem-lock-endorsed-v1"
-	DomainDelegation  = "lem-lock-delegation-v1"
-	DomainDelegated   = "lem-lock-delegated-v1"
-	DomainTab         = "lem-lock-tab-v1"
+	DomainDelegation = "lem-lock-delegation-v1"
+	DomainDelegated  = "lem-lock-delegated-v1"
+	DomainTab        = "lem-lock-tab-v1"
 )
 
 // What the passkey signs for a statement: the hash of its encoding, whose tag separates the kinds.

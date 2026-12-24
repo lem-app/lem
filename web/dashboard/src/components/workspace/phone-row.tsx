@@ -76,7 +76,7 @@ export function usePhoneItems(): (MenuItem | Submenu)[] {
   const tiles = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tiles);
   // Drawn again as any of it changes, with the menu open too.
   useOf(tabs, () => tabs.map((t) => `${needsUser(t) ? 1 : 0}${said(t) ?? ''}`).join());
-  if (tiles === null) return [];
+  if (tiles === null || tiles.current === null) return [];
   const others = leaves(tiles.current.root)
     .map(keyOf)
     .filter((k) => k !== tiles.selected);

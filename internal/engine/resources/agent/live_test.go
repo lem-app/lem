@@ -23,7 +23,7 @@ func (w *attn) goLive(s *session) {
 }
 
 func liveAs(id, state string, since time.Time) Live {
-	return Live{Terminal: termA, PID: 7, ID: id, Cwd: "/w", State: state, Since: since}
+	return Live{Terminal: termA, In: termA, PID: 7, ID: id, Cwd: "/w", State: state, Since: since}
 }
 
 func woken(c <-chan struct{}) bool {
@@ -85,24 +85,28 @@ func TestLiveSaysWhatASessionDoes(t *testing.T) {
 	}
 }
 
-// A terminal that shows a pane's session has it in the list; the pane has it under its own key.
+// A terminal that shows a pane's session has it in the list, though no page reads the terminal; the
+// pane has it under its own key. Nothing is kept of the terminal once it follows none.
 func TestLiveHasAPanesSessionByItsTerminal(t *testing.T) {
 	w := newAttn(t)
 	const pane = "herdr:1.2/p"
 	w.goLive(w.named(pane, "p"))
-	defer w.h.Subscribe(termA, "", 0, true).Close()
 	changed, stop := w.h.Watch()
 	defer stop()
-	w.h.Follow(termA, pane)
+	w.h.Follow(pane, termA)
 	if !woken(changed) {
 		t.Fatal("not told of the pane's session")
 	}
 	got := map[string]string{}
 	for _, l := range w.h.Live() {
-		got[l.Terminal] = l.ID
+		got[l.Terminal] = l.ID + " in " + l.In
 	}
-	if !reflect.DeepEqual(got, map[string]string{pane: "p", termA: "p"}) {
+	if !reflect.DeepEqual(got, map[string]string{pane: "p in " + pane, termA: "p in " + pane}) {
 		t.Fatal(got)
+	}
+	w.h.Follow("", termA)
+	if !woken(changed) || len(w.h.terms) != 1 {
+		t.Fatalf("%d kept, or not told that it is gone", len(w.h.terms))
 	}
 }
 

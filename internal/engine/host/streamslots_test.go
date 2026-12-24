@@ -32,9 +32,10 @@ type slotsPage struct {
 
 func newSlotsPage(b *browser, grant bool) *slotsPage {
 	p := &slotsPage{b: b, grant: grant, got: map[uint32]uint64{}, reply: map[uint32]bool{}, ended: map[uint32]string{}}
-	stop := make(chan struct{})
-	b.h.t.Cleanup(func() { close(stop) })
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	b.h.t.Cleanup(func() { close(stop); <-stopped })
 	go func() {
+		defer close(stopped)
 		for {
 			select {
 			case f := <-b.frames:
@@ -69,7 +70,7 @@ func (p *slotsPage) take(f swsp.Frame) {
 	if p.grant && len(f.Payload) > 0 {
 		u, _ := json.Marshal(swsp.WindowUpdate{Type: swsp.ControlWindowUpdate, StreamID: f.StreamID,
 			MaxBytes: p.got[f.StreamID] + swsp.InitialStreamWindow})
-		go p.b.send(0, swsp.FlagSYN, u)
+		p.b.send(0, swsp.FlagSYN, u)
 	}
 }
 

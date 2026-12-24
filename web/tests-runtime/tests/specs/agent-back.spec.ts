@@ -348,7 +348,7 @@ test('a place that is no longer in the conversation opens it at the end', async 
   await expect(line(g)).toHaveCount(0);
 });
 
-test('a draft is there after a reload, and gone once it was sent or taken out', async ({ page }) => {
+test('a draft is there after a reload, and gone once it was sent or taken out', { tag: '@security' }, async ({ page }) => {
   const f = await opened(page, says('a', 'Ready.'));
   await field(f).fill('half a\nthought');
   let g = await back(page);
@@ -371,7 +371,7 @@ test('a draft is there after a reload, and gone once it was sent or taken out', 
   await expect(field(g)).toHaveValue('');
 });
 
-test('a page that opens in a conversation has the draft of that one alone', async ({ page }) => {
+test('a page that opens in a conversation has the draft of that one alone', { tag: '@security' }, async ({ page }) => {
   const f = await opened(page, says('a', 'Ready.'));
   await field(f).fill('for the first');
   const g = await back(page, async () => {
@@ -389,7 +389,7 @@ test('a page that opens in a conversation has the draft of that one alone', asyn
   await expect(field(g)).toHaveValue('for the first');
 });
 
-test('the conversation changes under what is being written: the words stay, and are the new one\'s', async ({ page }) => {
+test('the conversation changes under what is being written: the words stay, and are the new one\'s', { tag: '@security' }, async ({ page }) => {
   const f = await opened(page, says('a', 'Ready.'));
   await f.evaluate((k) => sessionStorage.setItem(k, JSON.stringify({ at: 1, draft: 'older', seen: '' })), key(OTHER.id));
   await field(f).pressSequentially('my next mess');
@@ -432,7 +432,7 @@ const guest = async (page: Page): Promise<Frame> => {
 };
 
 for (const [who, open] of [['the owner', terminal], ['a guest who may type', guest]] as const) {
-  test(`${who}: a draft and a place are in the tab's storage of the terminal's origin, and nowhere else`, async ({ page, context }) => {
+  test(`${who}: a draft and a place are in the tab's storage of the terminal's origin, and nowhere else`, { tag: '@security' }, async ({ page, context }) => {
     const [draft, said] = [needle(), needle()];
     const out: string[] = [];
     context.on('request', (r) => out.push(`${r.url()} ${r.postData() ?? ''}`));
