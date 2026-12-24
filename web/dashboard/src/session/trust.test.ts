@@ -95,9 +95,19 @@ describe('Not now', () => {
     expect(owesNo(sessionStorage, HERE)).toBe(false);
   });
 
-  it('is sent for as long as a yes would be taken, where the tab can keep nothing too', async () => {
+  const full = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error('full');
+    },
+  } as unknown as Storage;
+
+  it.each([
+    ['keep nothing', null],
+    ['keep no more', full],
+  ])('is sent for as long as a yes would be taken, where the tab can %s too', async (_, tab) => {
     const w = world(offline);
-    await w.say(null);
+    await w.say(tab);
     await wait(9);
     const sent = w.sent;
     await wait(1);

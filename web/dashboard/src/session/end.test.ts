@@ -35,3 +35,11 @@ it('looks as the page is shown again: a timer stands still while a computer slee
   expect(look).toHaveBeenCalledTimes(1);
   stop();
 });
+
+it('never looks once it is stopped, though the page is shown again', () => {
+  const { look, stop } = watched();
+  stop();
+  document.dispatchEvent(new Event('visibilitychange'));
+  vi.advanceTimersByTime(13 * HOURS);
+  expect(look).not.toHaveBeenCalled();
+});

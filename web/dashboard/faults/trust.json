@@ -1,0 +1,511 @@
+{
+  "suite": [
+    "src/session",
+    "src/tab",
+    "src/App.trust.test.tsx",
+    "src/App.signout.test.tsx",
+    "src/runtime/connection-signaling.test.ts"
+  ],
+  "faults": [
+    {
+      "id": "look-not-at-the-end",
+      "file": "session/end.ts",
+      "find": "if (Date.now() >= endsAt) look();",
+      "put": "",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "looks at the end and not before, then at a slow beat while the session is still there"
+      }
+    },
+    {
+      "id": "look-before-the-end",
+      "file": "session/end.ts",
+      "find": "if (Date.now() >= endsAt) look();",
+      "put": "look();",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "looks at the end and not before, then at a slow beat while the session is still there"
+      }
+    },
+    {
+      "id": "look-once-at-the-end",
+      "file": "session/end.ts",
+      "find": "left > 0 ? Math.min(left + 1000, HOUR) : LATE_MS",
+      "put": "left > 0 ? Math.min(left + 1000, HOUR) : 24 * HOUR",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "looks at the end and not before, then at a slow beat while the session is still there"
+      }
+    },
+    {
+      "id": "look-not-as-shown-again",
+      "file": "session/end.ts",
+      "find": "if (document.visibilityState === 'visible') look();",
+      "put": "",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > as the page is shown again: it is over, and the page ends with it"
+      }
+    },
+    {
+      "id": "look-after-it-is-stopped",
+      "file": "session/end.ts",
+      "find": "    document.removeEventListener('visibilitychange', onVisible);\n",
+      "put": "",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "never looks once it is stopped, though the page is shown again"
+      }
+    },
+    {
+      "id": "clock-never-started",
+      "file": "App.tsx",
+      "find": "return watchEnd(endsAt, () => void lookAgain.current());",
+      "put": "return;",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > ended on a page where nothing asks for anything: it looks by itself"
+      }
+    },
+    {
+      "id": "clock-by-the-second",
+      "file": "App.tsx",
+      "find": "return watchEnd(endsAt,",
+      "put": "return watchEnd(Math.floor(endsAt / 1000) * 1000,",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > is taken a second after the end, to the millisecond that the control plane named"
+      }
+    },
+    {
+      "id": "look-not-at-the-close",
+      "file": "App.tsx",
+      "find": "if (code === SESSION_ENDED) void look();",
+      "put": "",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > as the control plane closes the socket: it is over, and the page ends with it"
+      }
+    },
+    {
+      "id": "look-at-any-close",
+      "file": "App.tsx",
+      "find": "if (code === SESSION_ENDED) void look();",
+      "put": "void look();",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > is not taken by any other close, nor in a trusted browser as the page is shown again"
+      }
+    },
+    {
+      "id": "look-not-at-a-401",
+      "file": "App.tsx",
+      "find": "p.api.onSignedOut = () => void (looking === 0 && look());",
+      "put": "",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > as a request is refused: it is over, and the page ends with it"
+      }
+    },
+    {
+      "id": "look-at-its-own-401",
+      "file": "App.tsx",
+      "find": "void (looking === 0 && look())",
+      "put": "void look()",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > sets off no other by its own refusal"
+      }
+    },
+    {
+      "id": "look-dropped-while-one-runs",
+      "file": "App.tsx",
+      "find": "if (p === null || p.ended || signingOut.current) return;\n      looking++;",
+      "put": "if (p === null || p.ended || signingOut.current || looking > 0) return;\n      looking++;",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > is taken again where the session ends while an answer from before is still on its way"
+      }
+    },
+    {
+      "id": "look-ends-nothing-trusted",
+      "file": "App.tsx",
+      "find": "        p.end();\n        workspace.current = null;\n        signedOut();",
+      "put": "        workspace.current = null;\n        signedOut();",
+      "test": {
+        "file": "App.signout.test.tsx",
+        "name": "a session that ends under the page > as the control plane closes its socket: the sign-in of the page ends with it"
+      }
+    },
+    {
+      "id": "look-ends-as-trusted",
+      "file": "App.tsx",
+      "find": "if (!p.trust.trusted) {",
+      "put": "if (false) {",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > ended by the server under an open page: the signed-out page, once, and nothing is asked after"
+      }
+    },
+    {
+      "id": "look-failed-is-the-end",
+      "file": "App.tsx",
+      "find": "await p.api.me().catch(() => undefined)",
+      "put": "await p.api.me().catch(() => null)",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > that fails ends nothing"
+      }
+    },
+    {
+      "id": "limit-by-the-second",
+      "file": "App.tsx",
+      "find": "Date.now() >= trust.endsAt",
+      "put": "Date.now() >= Math.floor(trust.endsAt / 1000) * 1000",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > another tab signs out -1 ms from the end: the limit is given as the reason: false"
+      }
+    },
+    {
+      "id": "limit-never-said",
+      "file": "App.tsx",
+      "find": "Date.now() >= trust.endsAt",
+      "put": "false",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > another tab signs out 0 ms from the end: the limit is given as the reason: true"
+      }
+    },
+    {
+      "id": "tab-stays-after-its-session",
+      "file": "tab/shell.ts",
+      "find": "if (code === 4001)",
+      "put": "if (code === 4000)",
+      "test": {
+        "file": "tab/shell.test.ts",
+        "name": "the close of the tab's socket > 4001: the screen is then ended"
+      }
+    },
+    {
+      "id": "tab-asks-at-any-close",
+      "file": "tab/shell.ts",
+      "find": "if (code === 4001) void",
+      "put": "void",
+      "test": {
+        "file": "tab/shell.test.ts",
+        "name": "the close of the tab's socket > 4002: the screen is then live"
+      }
+    },
+    {
+      "id": "session-ended-by-another-number",
+      "file": "api/signaling.ts",
+      "find": "SESSION_ENDED = 4001",
+      "put": "SESSION_ENDED = 4000",
+      "test": {
+        "file": "runtime/connection-signaling.test.ts",
+        "name": "ResourceConnection: signaling lost > 4001 (signed out) ends the connection at once and never reconnects"
+      }
+    },
+    {
+      "id": "connection-outlives-the-session",
+      "file": "runtime/connection.ts",
+      "find": "if (code === SESSION_ENDED) {",
+      "put": "if (false) {",
+      "test": {
+        "file": "runtime/connection-signaling.test.ts",
+        "name": "ResourceConnection: signaling lost > 4001 (signed out) ends the connection at once and never reconnects"
+      }
+    },
+    {
+      "id": "end-rounded-up",
+      "file": "session/told.ts",
+      "find": "Math.floor(t.endsAt / 1000)",
+      "put": "Math.ceil(t.endsAt / 1000)",
+      "test": {
+        "file": "session/told.test.ts",
+        "name": "goes by the sign-in and the answer that the control plane last gave"
+      }
+    },
+    {
+      "id": "end-not-rounded",
+      "file": "session/told.ts",
+      "find": "Math.floor(t.endsAt / 1000)",
+      "put": "t.endsAt / 1000",
+      "test": {
+        "file": "session/told.test.ts",
+        "name": "goes by the sign-in and the answer that the control plane last gave"
+      }
+    },
+    {
+      "id": "unnamed-is-one-sign-in",
+      "file": "session/told.ts",
+      "find": "crypto.randomUUID()",
+      "put": "''",
+      "test": {
+        "file": "session/told.test.ts",
+        "name": "takes a sign-in without a name for no other"
+      }
+    },
+    {
+      "id": "told-nobody",
+      "file": "session/told.ts",
+      "find": "    for (const fn of [...this.watchers]) fn();\n",
+      "put": "",
+      "test": {
+        "file": "session/told.test.ts",
+        "name": "goes by the sign-in and the answer that the control plane last gave"
+      }
+    },
+    {
+      "id": "short-is-trusted",
+      "file": "session/trust.ts",
+      "find": "short === undefined ? { trusted: true } :",
+      "put": "short === undefined || true ? { trusted: true } :",
+      "test": {
+        "file": "session/trust.test.ts",
+        "name": "whether this browser is trusted > a short session is not, and says when it ends"
+      }
+    },
+    {
+      "id": "refused-once-for-good-though-short",
+      "file": "session/page.ts",
+      "find": "() => !this.trust.trusted",
+      "put": "() => false",
+      "test": {
+        "file": "session/page.test.ts",
+        "name": "PageSignIn: a request refused with 401 > is sent once more only while another tab may trust the browser"
+      }
+    },
+    {
+      "id": "press-of-another-sign-in",
+      "file": "session/trust-press.ts",
+      "find": "trip.trust === session.session_id &&",
+      "put": "",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "Trust this browser? > a press is for the sign-in it was made in"
+      }
+    },
+    {
+      "id": "press-without-a-step-up",
+      "file": "session/trust-press.ts",
+      "find": "!trustOf(session).trusted &&\n    session.step_up_fresh",
+      "put": "!trustOf(session).trusted",
+      "test": {
+        "file": "session/trust-press.test.ts",
+        "name": "a press on Trust > holds in the session it was made in, after a step-up, in a browser that is not trusted yet"
+      }
+    },
+    {
+      "id": "press-where-trusted",
+      "file": "session/trust-press.ts",
+      "find": "!trustOf(session).trusted &&",
+      "put": "",
+      "test": {
+        "file": "session/trust-press.test.ts",
+        "name": "a press on Trust > holds in the session it was made in, after a step-up, in a browser that is not trusted yet"
+      }
+    },
+    {
+      "id": "press-for-something-else",
+      "file": "session/trust-press.ts",
+      "find": "trip.trust !== undefined &&",
+      "put": "",
+      "test": {
+        "file": "session/trust-press.test.ts",
+        "name": "a press on Trust > is not made by a step-up for something else"
+      }
+    },
+    {
+      "id": "press-after-ten-minutes",
+      "file": "session/trust-press.ts",
+      "find": "age < GOOD_MS &&",
+      "put": "",
+      "test": {
+        "file": "session/trust-press.test.ts",
+        "name": "a press on Trust > 600000 ms later: false"
+      }
+    },
+    {
+      "id": "press-from-the-future",
+      "file": "session/trust-press.ts",
+      "find": "age >= 0 &&",
+      "put": "",
+      "test": {
+        "file": "session/trust-press.test.ts",
+        "name": "a press on Trust > -1 ms later: false"
+      }
+    },
+    {
+      "id": "press-counts-twice",
+      "file": "session/step-up.ts",
+      "find": "    forgetTrip(tab);\n    if (trip === null",
+      "put": "    if (trip === null",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "Trust this browser? > a press counts once"
+      }
+    },
+    {
+      "id": "trip-of-any-address",
+      "file": "session/step-up.ts",
+      "find": "trip === null || trip.nonce !== nonce",
+      "put": "trip === null",
+      "test": {
+        "file": "session/step-up.test.ts",
+        "name": "a step-up > is the last one alone"
+      }
+    },
+    {
+      "id": "trip-that-makes-no-sense-stays",
+      "file": "session/step-up.ts",
+      "find": "  } catch {\n    forgetTrip(tab);\n    return null;",
+      "put": "  } catch {\n    return null;",
+      "test": {
+        "file": "session/step-up.test.ts",
+        "name": "a step-up > is nothing where what is kept makes no sense, leads elsewhere, or was forgotten"
+      }
+    },
+    {
+      "id": "leaves-though-nothing-is-kept",
+      "file": "session/step-up.ts",
+      "find": "  } catch {\n    return false;",
+      "put": "  } catch {\n    void 0;",
+      "test": {
+        "file": "session/step-up.test.ts",
+        "name": "a step-up > where the tab keeps nothing: comes back to the address itself, or does not leave"
+      }
+    },
+    {
+      "id": "press-survives-a-no",
+      "file": "App.tsx",
+      "find": "          forgetTrip(tabStorage());\n          return sayNo(",
+      "put": "          return sayNo(",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "Trust this browser? > Not now after a press that was given up takes it back"
+      }
+    },
+    {
+      "id": "press-survives-a-sign-out",
+      "file": "App.tsx",
+      "find": "      forgetTrip(tabStorage());\n      void signOut(",
+      "put": "      void signOut(",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "Trust this browser? > a sign-out takes a press with it"
+      }
+    },
+    {
+      "id": "no-survives-a-press",
+      "file": "App.tsx",
+      "find": "            forgetNo(tabStorage());\n            pressed = true;",
+      "put": "            pressed = true;",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "Trust this browser? > a press is a later word than a Not now still to be heard, also one said after a step-up"
+      }
+    },
+    {
+      "id": "press-survives-another-tabs-sign-out",
+      "file": "App.tsx",
+      "find": "      forgetTrip(tabStorage());\n      pressedFor.current = null;",
+      "put": "      pressedFor.current = null;",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "Trust this browser? > another tab's sign-out takes a press with it"
+      }
+    },
+    {
+      "id": "no-takes-back-a-step-up",
+      "file": "session/trust.ts",
+      "find": " || no.steppedUp || !session.step_up_fresh",
+      "put": " || true",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "Trust this browser? > Not now still to be heard is dropped once the person has stepped up for something else"
+      }
+    },
+    {
+      "id": "no-to-another-sign-in",
+      "file": "session/trust.ts",
+      "find": "session === null || session.session_id !== no.session",
+      "put": "session === null",
+      "test": {
+        "file": "session/trust.test.ts",
+        "name": "Not now > is never sent to a later sign-in"
+      }
+    },
+    {
+      "id": "no-not-kept",
+      "file": "session/trust.ts",
+      "find": "tab?.setItem(OWED_KEY, JSON.stringify(no));",
+      "put": "",
+      "test": {
+        "file": "session/trust.test.ts",
+        "name": "Not now > said after a step-up it is about that one: sent, and once heard never again"
+      }
+    },
+    {
+      "id": "no-kept-though-heard",
+      "file": "session/trust.ts",
+      "find": "if (heard) forgetNo(tab);",
+      "put": "",
+      "test": {
+        "file": "session/trust.test.ts",
+        "name": "Not now > said after a step-up it is about that one: sent, and once heard never again"
+      }
+    },
+    {
+      "id": "no-after-a-later-trust",
+      "file": "session/trust.ts",
+      "find": "if (dropped()) return;",
+      "put": "",
+      "test": {
+        "file": "session/trust.test.ts",
+        "name": "Not now > is not sent by a page that Back brings to life after the tab took a later Trust"
+      }
+    },
+    {
+      "id": "no-dropped-where-nothing-is-kept",
+      "file": "session/trust.ts",
+      "find": "() => kept && tab?.getItem",
+      "put": "() => tab?.getItem",
+      "test": {
+        "file": "session/trust.test.ts",
+        "name": "Not now > is sent for as long as a yes would be taken, where the tab can keep no more too"
+      }
+    },
+    {
+      "id": "asked-without-signing-in",
+      "file": "session/trust.ts",
+      "find": "left !== null && left !== session.session_id",
+      "put": "left !== null",
+      "test": {
+        "file": "session/trust.test.ts",
+        "name": "whether to ask > not where the person came back without signing in"
+      }
+    },
+    {
+      "id": "asked-where-trusted",
+      "file": "session/trust.ts",
+      "find": "tab === null || trustOf(session).trusted",
+      "put": "tab === null",
+      "test": {
+        "file": "session/trust.test.ts",
+        "name": "whether to ask > never in a browser that is trusted already"
+      }
+    },
+    {
+      "id": "asked-though-answered",
+      "file": "session/trust.ts",
+      "find": "tab?.removeItem(ASK_KEY);",
+      "put": "",
+      "test": {
+        "file": "session/trust.test.ts",
+        "name": "whether to ask > only in the tab that went to sign in, until it is answered"
+      }
+    }
+  ]
+}
