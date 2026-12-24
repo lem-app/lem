@@ -20,11 +20,12 @@ import { hasPass } from './changes';
 import { same } from './codec';
 import type { LockKeeper } from './core';
 import type { KeeperDeps, Passkeys } from './keeper';
+import { noteMade } from './made';
 import { createdPasskey, decodeSigned } from './passkey';
 import { MAX_LIFE } from './state';
 import { passIn, SHORT_LIFE, type Pass } from './statements';
 import { flagOf, forgetPasses, keepAnswer, type KeptChain, type Me } from './store';
-import type { BrowserTrust } from './trust';
+import { noteTrust, trustNow, type BrowserTrust } from './trust';
 
 const START = 1_800_000_000;
 const BACK = 300;
@@ -296,6 +297,11 @@ describe('an unlock of 30 days in a page that no one told', () => {
     await expect(
       lock.delegate({ machineId: 'mch_1', resource: 'trm_1' }, new Uint8Array(65).fill(4)),
     ).rejects.toMatchObject({ what: 'unlock' });
+  });
+
+  it('goes by its own sign-in, and by the end that the other tab noted', () => {
+    noteTrust('u_1', short('sd_1', START + 60));
+    expect(trustNow('u_1', trusted('sd_2'))).toEqual(short('sd_2', START + 60));
   });
 
   it('is deleted by then, and the page asks for the passkey', async () => {
@@ -677,6 +683,18 @@ describe('a passkey on this device', () => {
     expect(lock.view.offer).toBe('here');
   });
 
+  it('nor in a page that no one told that the person took their trust back', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    trust.say(trusted('sd_1'));
+    await quiet();
+    expect(lock.view.offer).toBe('here');
+    const other = await visit(trusted('sd_1'));
+    other.trust.say(short('sd_1'));
+    await lock.look(ALL);
+    await quiet();
+    expect(lock.view).toMatchObject({ state: 'open', offer: null });
+  });
+
   it('nor is a second one', async () => {
     const one = new FakeAuthenticator();
     one.syncable = false;
@@ -725,6 +743,8 @@ describe('what is left in a browser the person does not trust', () => {
   ])('is nothing of Lock, with %s', async (_, session) => {
     const { lock } = await unlocked(short('sd_1'));
     keepAnswer('u_1', 'here', m.chain?.state.lockId ?? new Uint8Array());
+    noteMade('u_1', 'AAAA', { lockId: 'AAAA', machines: ['mch_1'] });
+    localStorage.setItem('lem.passkey-transports.v1', '[]');
     lock.close();
     await clearUntrusted(session, store);
     expect(await everything()).toEqual(nothing);
