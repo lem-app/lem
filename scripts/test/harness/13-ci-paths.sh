@@ -28,7 +28,7 @@ check "ci-paths: a change gets the suites of all its paths" runs "go web page sm
 check "ci-paths: the Chromium lanes take the smoke lane's place" runs "web harness e2e samesite go page" e2e/tests/specs/sharing.spec.ts web/dashboard/src/components/MachineView.tsx README.md
 check "ci-paths: a release carries the unit templates" eval 'for f in internal/units/lem-engine.service internal/units/gg.lem.engine.plist; do has installer "$f" && has macos "$f" || exit 1; done'
 check "ci-paths: the calls get their jobs as lists, by what tells them apart" \
-  eval '[ "$(out e2e internal/protocol/lock/x.go)" = '"'"'["smoke","lock:1/2","lock:2/2"]'"'"' ] && [ "$(out go README.md)" = '"'"'["go"]'"'"' ] && [ "$(out runtime README.md)" = "[]" ] && [ "$(out macos_installer install.sh | jq length)" = 3 ]'
+  eval '[ "$(out e2e internal/protocol/lock/x.go)" = '"'"'["smoke","lock:1/3","lock:2/3","lock:3/3"]'"'"' ] && [ "$(out go README.md)" = '"'"'["go"]'"'"' ] && [ "$(out runtime README.md)" = "[]" ] && [ "$(out macos_installer install.sh | jq length)" = 3 ]'
 check "ci-paths: --jobs names them as GitHub does" eval '[ "$(printf "README.md\n" >"$CP/files"; bash scripts/ci-paths.sh --jobs --files "$CP/files")" = "go / go" ]'
 mkdir -p web/tests-runtime/tests/specs && : >web/tests-runtime/tests/specs/cp-new.spec.ts
 check "ci-paths: a runtime spec runs its burn-in" runs "web burn-in" web/tests-runtime/tests/specs/cp-new.spec.ts

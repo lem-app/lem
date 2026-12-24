@@ -30,6 +30,28 @@ func lockBody(t *testing.T, machineID, key string, n int) map[string]any {
 		"request": protocol.EncodeBase64URL(protocol.LockRequest{EPK: k.PublicKey().Bytes(), Take: make([]byte, n)}.Encode())}
 }
 
+// names goes to an engine that knows it, and the others are asked without it.
+func TestLockNamesAreAskedOfAnEngineThatKnowsThem(t *testing.T) {
+	parallel(t)
+	for _, proto := range []int{wire.VersionLock, wire.VersionNames, wire.VersionLockNames} {
+		w := setup(t)
+		w.m.Proto = []int{wire.Version, proto}
+		w.reconnect(t)
+		for i, names := range []bool{true, false} {
+			body := lockBody(t, w.m.ID, fmt.Sprint("l-", i), 0)
+			if names {
+				body["names"] = true
+			}
+			if r := w.b.Do(http.MethodPost, "/v1/locks", body); r.Status != http.StatusAccepted {
+				t.Fatalf("at %d: %d %s", proto, r.Status, r.Body)
+			}
+			if req := cptest.Expect[wire.LockRequestMsg](t, w.ctl, wait); req.Names != (names && proto >= wire.VersionLockNames) {
+				t.Errorf("at %d, asked with names %v: %+v", proto, names, req)
+			}
+		}
+	}
+}
+
 // A browser's question about a machine's lock goes as it came under a permit for its bytes, and the
 // answer to the session that asked. The control plane reads neither.
 func TestLockRelay(t *testing.T) {

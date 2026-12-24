@@ -15,7 +15,7 @@ sr_names() { # suite: its jobs in a queue run that planned everything
     runtime) tr ';' '\n' <<<"$CR_FULL" | grep -E '^runtime( \(chromium|-full / )' ;;
     go) tr ';' '\n' <<<"$CR_FULL" | grep '^go-full / ' ;;
     macos_installer) tr ';' '\n' <<<"$CR_FULL" | grep '^macos-installer / ' ;;
-    e2e) printf 'e2e / e2e (%s)\n' chromium:{1..6}/6 'probe:1/4' 'probe:2/4' 'probe:3/4 probe:4/4' 'lock:1/2' 'lock:2/2' \
+    e2e) printf 'e2e / e2e (%s)\n' chromium:{1..6}/6 'probe:1/4' 'probe:2/4' 'probe:3/4 probe:4/4' 'lock:1/3' 'lock:2/3' 'lock:3/3' \
       'samesite:1/3' 'samesite:2/3 allowance' 'samesite:3/3' 'cut' 'firefox:1/3 webkit:1/3' 'firefox:2/3 webkit:2/3' 'firefox:3/3 webkit:3/3' ;;
     bundle | installer) tr ';' '\n' <<<"$CR_FULL" | grep "^$1 / " ;;
   esac

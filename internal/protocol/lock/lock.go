@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// Version is the newest of the statements this package reads.
+const Version = 2
+
 const (
 	// A browser asks the owner for a new pass at least this often.
 	MaxPassLifetime = 30 * 24 * time.Hour
@@ -42,6 +45,10 @@ const (
 	DomainChange = "lem-lock-change-v1"
 	DomainFirst  = "lem-lock-first-v1"
 	DomainState  = "lem-lock-state-v1"
+	// With what the passkeys are called and how each is reached.
+	DomainChangeV2 = "lem-lock-change-v2"
+	DomainFirstV2  = "lem-lock-first-v2"
+	DomainStateV2  = "lem-lock-state-v2"
 	// One touch for both.
 	DomainChangeWithPass = "lem-lock-change-with-pass-v1"
 	DomainHead           = "lem-lock-head-v1"

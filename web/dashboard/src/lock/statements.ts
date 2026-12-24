@@ -22,6 +22,10 @@ export interface Passkey {
   // zeros when unknown), and whether the passkey can be synced to other devices.
   aaguid: Uint8Array;
   syncable: boolean;
+  // Only where the statement has a names key: how a browser may reach it, as the bits of TRANSPORTS,
+  // and its name as sealLabel leaves it, empty for none.
+  transports?: number;
+  sealedName?: Uint8Array;
 }
 
 export interface Pass {
@@ -49,6 +53,8 @@ export interface Trust {
   rpId: string;
   origins: readonly string[];
   passkeys: readonly Passkey[];
+  // Of the key that seals the passkeys' names. The first version of a statement has none.
+  namesKeyId?: Uint8Array;
 }
 
 const MAX_PASSKEYS = 8;
@@ -59,6 +65,7 @@ function account(s: string): Uint8Array {
   return prefixed(text(s));
 }
 
+const NONE = new Uint8Array(0);
 const isZero = (b: Uint8Array) => b.every((v) => v === 0);
 
 function lock(id: Uint8Array): Uint8Array {
@@ -122,9 +129,16 @@ function checkKey(p: Passkey) {
   }
 }
 
+export const TRANSPORTS = ['usb', 'nfc', 'ble', 'smart-card', 'hybrid', 'internal'] as const;
+export const SEALED_NAME = 92;
+
 export function checkPasskey(p: Passkey) {
   if (p.credentialId.length < 16 || p.credentialId.length > 1023) throw new LockError('passkeys');
   if (p.aaguid.length !== 16) throw new LockError('passkeys');
+  const { transports = 0, sealedName = NONE } = p;
+  if (!Number.isInteger(transports) || transports < 0 || transports >= 1 << TRANSPORTS.length)
+    throw new LockError('passkeys');
+  if (sealedName.length !== 0 && sealedName.length !== SEALED_NAME) throw new LockError('passkeys');
   time(p.addedAt);
   checkKey(p);
 }
@@ -143,7 +157,7 @@ function checkOrigin(origin: string, rpId: string) {
   if (host !== rpId && !host.endsWith(`.${rpId}`)) throw new LockError('origins');
 }
 
-type Set = Pick<Trust, 'rpId' | 'origins' | 'passkeys'>;
+type Set = Pick<Trust, 'rpId' | 'origins' | 'passkeys' | 'namesKeyId'>;
 
 function encodeSet(f: Set): Uint8Array {
   if (f.rpId.length > MAX_RP_ID || !RP_ID.test(f.rpId)) throw new LockError('rp-id');
@@ -157,6 +171,10 @@ function encodeSet(f: Set): Uint8Array {
       if (same(p.credentialId, q.credentialId) || same(p.publicKey, q.publicKey))
         throw new LockError('passkeys');
   });
+  const { namesKeyId } = f;
+  if (namesKeyId) {
+    if (namesKeyId.length !== 32 || isZero(namesKeyId)) throw new LockError('names-key');
+  } else if (f.passkeys.some((p) => p.transports || p.sealedName?.length)) throw new LockError('names-key');
   return concat(
     prefixed(text(f.rpId)),
     Uint8Array.of(f.origins.length),
@@ -170,15 +188,21 @@ function encodeSet(f: Set): Uint8Array {
         u64(p.addedAt),
         p.aaguid,
         Uint8Array.of(p.syncable ? 1 : 0),
+        ...(namesKeyId ? [Uint8Array.of(p.transports ?? 0), prefixed(p.sealedName ?? NONE)] : []),
       ),
     ),
+    namesKeyId ?? NONE,
   );
 }
 
 // The first state, 1,024 changes, and 256 that only take away.
 const MAX_SEQ = 1 + 1024 + 256;
 
-function encode(tag: string, f: Trust): Uint8Array {
+type Kind = 'lem-lock-first' | 'lem-lock-change' | 'lem-lock-state';
+
+const domain = (kind: Kind, named: boolean) => encodeDomain(`${kind}-${named ? 'v2' : 'v1'}`);
+
+function encode(kind: Kind, f: Trust): Uint8Array {
   const id = lock(f.lockId);
   const accountId = account(f.accountId);
   const seq = count(f.seq);
@@ -187,7 +211,7 @@ function encode(tag: string, f: Trust): Uint8Array {
   if (f.seq === 1 && !same(epoch, id)) throw new LockError('epoch');
   if (f.prev.length !== 32 || (f.seq === 1) !== isZero(f.prev)) throw new LockError('previous');
   return concat(
-    encodeDomain(tag),
+    domain(kind, f.namesKeyId !== undefined),
     id,
     accountId,
     seq,
@@ -223,7 +247,7 @@ export interface First extends Set {
 
 export const encodeFirst = (f: First): Uint8Array =>
   concat(
-    encodeDomain('lem-lock-first-v1'),
+    domain('lem-lock-first', f.namesKeyId !== undefined),
     lock(f.lockId),
     account(f.accountId),
     encodeSet(f),
@@ -231,7 +255,14 @@ export const encodeFirst = (f: First): Uint8Array =>
   );
 
 // The state it makes.
-export const firstState = ({ lockId, accountId, rpId, origins, passkeys }: Omit<First, 'pass'>): Trust => ({
+export const firstState = ({
+  lockId,
+  accountId,
+  rpId,
+  origins,
+  passkeys,
+  namesKeyId,
+}: Omit<First, 'pass'>): Trust => ({
   lockId,
   accountId,
   seq: 1,
@@ -241,12 +272,13 @@ export const firstState = ({ lockId, accountId, rpId, origins, passkeys }: Omit<
   rpId,
   origins,
   passkeys,
+  ...(namesKeyId ? { namesKeyId } : {}),
 });
 
-export const encodeState = (s: Trust): Uint8Array => encode('lem-lock-state-v1', s);
+export const encodeState = (s: Trust): Uint8Array => encode('lem-lock-state', s);
 
 // A change is the whole state that follows, its prev the head of the one the person was shown.
-export const encodeChange = (c: Trust): Uint8Array => encode('lem-lock-change-v1', c);
+export const encodeChange = (c: Trust): Uint8Array => encode('lem-lock-change', c);
 
 // One touch for a change and the pass of the browser that asks for it, valid once the change is made.
 export const encodeChangeWithPass = (c: Trust, p: Pass): Uint8Array =>
@@ -259,7 +291,14 @@ function reader(b: Uint8Array): Reader {
   return new Reader(b);
 }
 
-function readSet(r: Reader): Set {
+// Whether it is of the version with names.
+function version(r: Reader, kind: Kind): boolean {
+  if (r.isTag(domain(kind, true))) return true;
+  r.tag(domain(kind, false));
+  return false;
+}
+
+function readSet(r: Reader, named: boolean): Set {
   const rpId = r.text();
   const origins = Array.from({ length: r.u8() }, () => r.text());
   const passkeys = Array.from({ length: r.u8() }, () => ({
@@ -269,8 +308,9 @@ function readSet(r: Reader): Set {
     addedAt: r.u64(),
     aaguid: r.take(16),
     syncable: r.flag(),
+    ...(named ? { transports: r.u8(), sealedName: r.bytes() } : {}),
   }));
-  return { rpId, origins, passkeys };
+  return { rpId, origins, passkeys, ...(named ? { namesKeyId: r.take(32) } : {}) };
 }
 
 // Each decoder refuses what the encoder would, by encoding what it read.
@@ -290,9 +330,9 @@ export function decodePass(b: Uint8Array): Pass {
   return p;
 }
 
-function decodeTrust(tag: string, b: Uint8Array): Trust {
+function decodeTrust(kind: Kind, b: Uint8Array): Trust {
   const r = reader(b);
-  r.tag(encodeDomain(tag));
+  const named = version(r, kind);
   const t: Trust = {
     lockId: r.take(32),
     accountId: r.text(),
@@ -300,23 +340,23 @@ function decodeTrust(tag: string, b: Uint8Array): Trust {
     epoch: r.take(32),
     prev: r.take(32),
     locked: r.flag(),
-    ...readSet(r),
+    ...readSet(r, named),
   };
   r.done();
-  encode(tag, t);
+  encode(kind, t);
   return t;
 }
 
-export const decodeChange = (b: Uint8Array): Trust => decodeTrust('lem-lock-change-v1', b);
-export const decodeTrustState = (b: Uint8Array): Trust => decodeTrust('lem-lock-state-v1', b);
+export const decodeChange = (b: Uint8Array): Trust => decodeTrust('lem-lock-change', b);
+export const decodeTrustState = (b: Uint8Array): Trust => decodeTrust('lem-lock-state', b);
 
 export function decodeFirst(b: Uint8Array): First {
   const r = reader(b);
-  r.tag(encodeDomain('lem-lock-first-v1'));
-  const state = { lockId: r.take(32), accountId: r.text(), ...readSet(r) };
+  const named = version(r, 'lem-lock-first');
+  const state = { lockId: r.take(32), accountId: r.text(), ...readSet(r, named) };
   const pass = r.bytes();
   r.done();
-  encode('lem-lock-state-v1', firstState(state));
+  encode('lem-lock-state', firstState(state));
   return { ...state, pass: decodePass(pass) };
 }
 
@@ -335,7 +375,8 @@ export const isChangeWithPass = (b: Uint8Array): boolean =>
 // The pass a statement is or carries.
 export function passIn(b: Uint8Array): Pass {
   if (isChangeWithPass(b)) return decodeChangeWithPass(b).pass;
-  if (new Reader(b).isTag(encodeDomain('lem-lock-first-v1'))) return decodeFirst(b).pass;
+  if ([true, false].some((named) => new Reader(b).isTag(domain('lem-lock-first', named))))
+    return decodeFirst(b).pass;
   return decodePass(b);
 }
 

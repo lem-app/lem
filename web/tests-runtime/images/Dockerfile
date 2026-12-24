@@ -33,6 +33,15 @@ COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
 RUN pnpm exec vite build
 
+# The dashboard's store of Lock alone, and what writes a pass, for lock-store.spec.ts.
+FROM dash-deps AS lock-store
+COPY internal/control/web/lem-protocol.js /src/internal/control/web/
+COPY web/dashboard/src/lock ./src/lock
+RUN echo "export * from './store'; export { signedStatement } from './passkey'; export { encodePass } from './statements';" > src/lock/for-spec.ts
+RUN node --input-type=module -e "import { build } from 'vite'; await build({ configFile: false, logLevel: 'warn', \
+  resolve: { alias: { '@lem/runtime': '/src/internal/control/web' } }, \
+  build: { outDir: '/out', minify: false, lib: { entry: 'src/lock/for-spec.ts', formats: ['es'], fileName: () => 'store.js' } } })"
+
 FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS fakecp
 COPY internal/control/web /srv/runtime
 COPY internal/protocol/wire/schema.json /srv/schema.json
@@ -67,6 +76,7 @@ FROM playwright-deps AS playwright
 # with two a long conversation is too slow for its tests.
 ENV LP_NUM_THREADS=4
 COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /rt/runtime/
+COPY --from=lock-store /out/store.js /rt/lock-store.js
 COPY web/tests-runtime/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh
 # Before the specs are copied, so a change to a spec alone does not run the
 # retry guard's test and the quarantine's again.

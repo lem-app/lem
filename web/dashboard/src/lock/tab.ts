@@ -16,6 +16,8 @@ import type { HostKey, LockCode } from '@/api/types';
 import { sealBox } from './box';
 import { concat, prefixed, Reader, same, text, u32 } from './codec';
 import { signProof } from './proof';
+import { decodeSigned } from './passkey';
+import { passIn } from './statements';
 import { LockStop, type Stop } from './stop';
 import { tabMessage } from './vouch';
 
@@ -146,9 +148,10 @@ export const tabLock = (h: Handover | null, key: CryptoKey | null): ConnectionLo
     const plain = concat(Uint8Array.of(2), await signProof(key, message), h.delegation);
     return encodeBase64Url(await sealBox('lem-lock-shown-v1', h, h.lockKey, plain));
   },
-  // It can ask no machine what is so, and the control plane chose the code: it says only that this did
-  // not open.
+  // It can ask no machine what is so, and the control plane chose the code. All it knows for itself is when
+  // the pass it was let in by ends.
   refused: async () => {
-    throw new LockStop('refused');
+    const pass = h?.delegation == null ? null : passIn(decodeSigned(delegated(h.delegation).pass).statement);
+    throw new LockStop(pass !== null && Date.now() / 1000 >= pass.notAfter ? 'over' : 'refused');
   },
 });

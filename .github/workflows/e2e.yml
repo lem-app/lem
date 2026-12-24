@@ -44,7 +44,7 @@ jobs:
       max-parallel: 10
       # Lanes sharing a runner run at once, each on a topology of its own.
       matrix:
-        lanes: ${{ fromJSON(inputs.lanes || '["chromium:1/3", "chromium:2/3", "chromium:3/3", "probe:1/4", "probe:2/4", "probe:3/4 probe:4/4", "samesite:1/3", "samesite:2/3 allowance", "samesite:3/3", "cut", "lock:1/2", "lock:2/2", "firefox:1/3 webkit:1/3", "firefox:2/3 webkit:2/3", "firefox:3/3 webkit:3/3"]') }}
+        lanes: ${{ fromJSON(inputs.lanes || '["chromium:1/3", "chromium:2/3", "chromium:3/3", "probe:1/4", "probe:2/4", "probe:3/4 probe:4/4", "samesite:1/3", "samesite:2/3 allowance", "samesite:3/3", "cut", "lock:1/3", "lock:2/3", "lock:3/3", "firefox:1/3 webkit:1/3", "firefox:2/3 webkit:2/3", "firefox:3/3 webkit:3/3"]') }}
     timeout-minutes: 30
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
