@@ -103,9 +103,9 @@
     },
     {
       "id": "waits-for-listed-only",
-      "file": "lock/core.ts",
-      "find": "(ids.length > 0 ? ids : [...this.known.keys()])",
-      "put": "ids",
+      "file": "lock/questions.ts",
+      "find": "export const WAITS_FOR: Which = { of: 'listed, else known',",
+      "put": "export const WAITS_FOR: Which = { of: 'listed',",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "the first name of a lock > waits for a machine that this browser knows and that reads none, also before there is a list"
@@ -113,9 +113,9 @@
     },
     {
       "id": "waits-for-outdated",
-      "file": "lock/core.ts",
-      "find": "if (stands === 'unknown' && this.outdated.has(id)) return false;",
-      "put": "",
+      "file": "lock/questions.ts",
+      "find": "of: 'listed, else known', by: 'last', silent: 'yes', tooOld: 'left out' }",
+      "put": "of: 'listed, else known', by: 'last', silent: 'yes', tooOld: 'yes' }",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "the first name of a lock > known accident A3: does not wait for a machine that was never heard and is called too old"
@@ -123,9 +123,9 @@
     },
     {
       "id": "who-has-names-no-outdated",
-      "file": "lock/core.ts",
-      "find": "return m === undefined || !['never', 'unlocked', 'other'].includes(this.placed(m));",
-      "put": "return m === undefined ? !this.outdated.has(id) : !['never', 'unlocked', 'other'].includes(this.placed(m));",
+      "file": "lock/questions.ts",
+      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'yes' }",
+      "put": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'left out' }",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "the first name of a lock > known accident A3: but the names are never called lost beside such a machine"
@@ -455,7 +455,7 @@
       "id": "first-names-after-the-touch",
       "file": "lock/core.ts",
       "find": "await this.beginNames(edit.namesKeyId, listed);",
-      "put": "await this.beginNames(edit.namesKeyId, [...this.known.values()]);",
+      "put": "await this.beginNames(edit.namesKeyId, [...this.known.keys()]);",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "with the first name the key goes > to no machine that the list hides"
@@ -824,7 +824,7 @@
     {
       "id": "names-to-any-state",
       "file": "lock/core.ts",
-      "find": "!== null && this.placed(m) === 'locked';",
+      "find": "!== null && this.machines.placed(machineId) === 'locked';",
       "put": "!== null;",
       "test": {
         "file": "lock/names-core.test.ts",
@@ -893,9 +893,9 @@
     },
     {
       "id": "who-has-names-silent",
-      "file": "lock/core.ts",
-      "find": "        this.answers.get(id) === true &&\n        this.where(id) === 'locked' &&\n        readsNames(m)",
-      "put": "        this.where(id) === 'locked' &&\n        readsNames(m)",
+      "file": "lock/questions.ts",
+      "find": "export const haveNoNames = (ids: Ids): Question => ({\n  of: ids,\n  by: 'now',",
+      "put": "export const haveNoNames = (ids: Ids): Question => ({\n  of: ids,\n  by: 'held',",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "the key to the names > may come back with a machine that is away, and with none where each says that it has none"
@@ -904,7 +904,7 @@
     {
       "id": "vouch-any-key",
       "file": "lock/core.ts",
-      "find": "!m.vouched && this.believed(machineId)",
+      "find": "!m.vouched && this.machines.believed(machineId)",
       "put": "!m.vouched",
       "test": {
         "file": "lock/every-machine.test.ts",
@@ -914,7 +914,7 @@
     {
       "id": "learn-any-key",
       "file": "lock/core.ts",
-      "find": "wrapped === undefined || !this.believed(id) || this.shut",
+      "find": "wrapped === undefined || !this.machines.believed(id) || this.shut",
       "put": "wrapped === undefined || this.shut",
       "test": {
         "file": "lock/every-machine.test.ts",
@@ -924,8 +924,8 @@
     {
       "id": "first-names-revoked",
       "file": "lock/core.ts",
-      "find": "(m.status === 'revoked' ? [] : (this.known.get(m.machine_id) ?? []))",
-      "put": "(this.known.get(m.machine_id) ?? [])",
+      "find": "machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id)),\n      ({ where })",
+      "put": "machines.map((m) => m.machine_id)),\n      ({ where })",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "with the first name the key goes > to no machine that the list hides"
