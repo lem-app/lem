@@ -94,6 +94,7 @@ export class AgentStart {
 
     // Something it waits for may have come.
     step() {
+        if (this.over) return;
         const { host } = this;
         if (host.changed()) this.taken();
         this.show();
@@ -181,10 +182,18 @@ export class AgentStart {
 
     get startable() { return this.at === 'late' && !this.again && !this.touched && this.host.opened() && !this.host.held() && !this.host.full(); }
 
-    end() {
+    // Whose it is was known, and something was typed.
+    get begun() { return this.at !== 'held' && (this.at === 'typed' || this.touched); }
+
+    // Another takes its place.
+    drop() {
         this.cancel(this.timer);
         this.at = 'typed';
         this.over = true;
+    }
+
+    end() {
+        this.drop();
         this.host.show(null);
         this.host.told('done');
     }

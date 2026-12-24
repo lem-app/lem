@@ -364,3 +364,38 @@ test('the prompt line is changed by whatever stands there that did not before', 
         ['a prompt drawn before its editor waits', [echo(['$ ']), shell], false],
     ]) assert.equal(after(...looks), want, what);
 });
+
+test('one let go for another types nothing, says nothing and shows nothing more', async () => {
+    for (const over of [{}, { prompt: false }, { asks: false, opened: false }, { states: ['not_installed'] }]) {
+        const { s, typed, said, now, pass } = setup({ loading: true, ...over });
+        const { shown } = now;
+        s.drop();
+        now.loading = false;
+        now.opened = now.prompt = true;
+        s.step();
+        s.answered();
+        await settle();
+        pass(START.plugin);
+        pass(START.prompt);
+        s.press();
+        assert.deepEqual([typed, said], [[], []]);
+        assert.equal(now.shown, shown);
+    }
+});
+
+test('it has begun once anything was typed, by it or by someone', async () => {
+    const held = setup({ what: 'hold' }).s;
+    held.typed();
+    assert.equal(held.begun, false, 'whose it is is still to come');
+    const late = setup({ prompt: false });
+    late.pass(START.plugin);
+    late.pass(START.prompt);
+    assert.equal(late.s.begun, false);
+    late.s.press();
+    assert.equal(late.s.begun, true);
+    const again = setup({ again: true }).s;
+    assert.equal(again.begun, false);
+    again.typed();
+    assert.equal(again.begun, true);
+    assert.equal(setup({ again: true, changed: true }).s.begun, true);
+});
