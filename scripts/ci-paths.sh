@@ -10,7 +10,7 @@
 #   scripts/ci-paths.sh                 # this checkout vs origin/main, untracked included
 #   scripts/ci-paths.sh <base> <head>
 #   scripts/ci-paths.sh --files <file>  # one path a line
-#   CI_TIER=push|fast|queue CI_FULL=1 scripts/ci-paths.sh ...
+#   CI_TIER=fast|queue CI_FULL=1 scripts/ci-paths.sh ...
 #   scripts/ci-paths.sh --classify <file>  # "<class> <path>" for each path, one a line
 #
 # --classify sorts paths by what a failure there costs, for queue.sh:
@@ -18,12 +18,9 @@
 # ci (.github/ or scripts/: ci-reuse.sh's test, which makes main run everything).
 #
 # Prints name=true|false lines for $GITHUB_OUTPUT and plan_ok=true last; the
-# gate refuses a plan without it. The fast tier is a batch's (scripts/rollup.sh)
-# and never runs a full-tier suite. The push tier is any other pull request's:
-# the fast one without the browser shards, which cost most of it and run on the
-# batch and in the queue; browsers_later=true says the change needs some. The
-# queue tier, the default so a caller that names none gets more, adds the
-# full-tier suites the paths reach.
+# gate refuses a plan without it. The fast tier is a pull request's and never
+# runs a full-tier suite. The queue tier, the default so a caller that names none
+# gets more, adds the full-tier suites the paths reach.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -36,16 +33,7 @@ cd "$REPO_ROOT"
 KEYS="go go_race_cp harness dashboard runtime e2e e2e_cp risky runtime_full e2e_full go_full bundle installer macos macos_installer full"
 
 TIER="${CI_TIER:-queue}"
-case "$TIER" in push | fast | queue) ;; *) echo "ci-paths: CI_TIER is '$TIER', not push, fast or queue" >&2; exit 2 ;; esac
-# The fast tier's own answer with the shards taken out, so that the two cannot
-# drift apart in anything else.
-if [ "$TIER" = push ]; then
-  plan="$(CI_TIER=fast bash "$0" "$@")"
-  later=false
-  if grep -qE '^(runtime|e2e|e2e_cp)=true$' <<<"$plan"; then later=true; fi
-  sed -E "s/^(runtime|e2e|e2e_cp)=true\$/\\1=false/; s/^tier=fast\$/tier=push/; s/^browsers_later=false\$/browsers_later=$later/" <<<"$plan"
-  exit 0
-fi
+case "$TIER" in fast | queue) ;; *) echo "ci-paths: CI_TIER is '$TIER', not fast or queue" >&2; exit 2 ;; esac
 FULL_KEYS="runtime_full e2e_full go_full bundle installer macos macos_installer"
 
 # In the queue e2e_cp holds the smoke lane and go_full holds go, the harness
@@ -61,7 +49,6 @@ everything() {
     fi
   done
   echo "burn_in=$burn_in"
-  echo "browsers_later=false"
   echo "tier=$TIER"
   echo "plan_ok=true"
 }
@@ -121,6 +108,10 @@ HARNESS_ONLY='^(scripts/check-[^/]+\.sh$|scripts/hooks/|\.claude/)'
 RETRY_SWITCH='^(web/tests-runtime/compose\.yaml|e2e/compose\.yaml|(web/tests-runtime|e2e)/tests/(lib/retry-reporter|playwright\.config)\.ts|web/tests-runtime/tests/meta/)'
 # Markdown is inert but where the loop below names it.
 INERT='(^|/)\.gitignore$|^docs/assets/'
+# A flaky test comes out of the blocking pass by this list alone, and with no
+# suite to wait for: scripts/check-quarantine.sh, which every change runs, is
+# what holds it.
+QUARANTINE='^quarantine\.json$'
 
 # The dashboard's tests reach no build: check-rules.mjs (testonly) refuses an
 # import of one from any other file. Keep in step with its TEST_ONLY.
@@ -169,7 +160,7 @@ SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
 QUEUE_FULL_EXCEPT='^internal/cp/(adminweb|cptest|oidctest)/'
 CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
-for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT DASH_TEST_ONLY QUEUE_FULL QUEUE_FULL_EXCEPT $SUITES $CLASSES; do
+for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT QUARANTINE DASH_TEST_ONLY QUEUE_FULL QUEUE_FULL_EXCEPT $SUITES $CLASSES; do
   rc=0
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
@@ -185,7 +176,7 @@ if [ "$classify" = 1 ]; then
     elif [[ $f =~ $CI_SELF || $f =~ $HARNESS_ONLY || $f =~ $ENGINE || $f =~ $BROWSER ]] ||
       { [[ $f =~ $QUEUE_FULL ]] && ! [[ $f =~ $QUEUE_FULL_EXCEPT ]]; }; then c=reviewed
     elif [[ $f == *.md || $f =~ $INERT ]]; then c=docs
-    elif [[ $f =~ $TESTS || $f =~ $DASH_TEST_ONLY ]]; then c=tests
+    elif [[ $f =~ $TESTS || $f =~ $DASH_TEST_ONLY || $f =~ $QUARANTINE ]]; then c=tests
     else c=code
     fi
     printf '%s %s\n' "$c" "$f"
@@ -215,7 +206,7 @@ while IFS= read -r f; do
     esac
     continue
   fi
-  if [[ $f =~ $INERT ]]; then continue; fi
+  if [[ $f =~ $INERT || $f =~ $QUARANTINE ]]; then continue; fi
   if [[ $f =~ $DASH_TEST_ONLY ]]; then
     hit[DASH]=1
     continue
@@ -289,6 +280,5 @@ echo "macos=$(tf full_if ENGINE MACOS OWN_MACOS)"
 echo "macos_installer=$(tf full_if ENGINE MACOS_INSTALLER OWN_MACOS_INSTALLER)"
 echo "full=false"
 echo "burn_in=$burn_in"
-echo "browsers_later=false"
 echo "tier=$TIER"
 echo "plan_ok=true"

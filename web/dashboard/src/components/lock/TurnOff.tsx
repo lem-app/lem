@@ -19,7 +19,7 @@ import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { passkeys, STOP_TEXT } from '@/lock/keeper';
 import { OUTCOME_TEXT, useAttempt } from './attempt';
-import { isOff, lockRows, offTitle, untold, UNTOLD } from './standing';
+import { isOff, lockRows, offTitle, untold, UNTOLD, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
 
 export function TurnOff() {
@@ -126,13 +126,15 @@ function Over({ close }: { close: () => void }) {
   const inv = useInventory();
   const rows = lockRows(view, inv.machines.state === 'ok' ? inv.machines.value : []);
   const left = rows.filter((r) => !isOff(r));
+  const waiting = left.filter((r) => !r.stuck);
+  const stuck = left.filter((r) => r.stuck);
   return (
     <>
       <DialogHeader>
         <DialogTitle>{untold(view) ? UNTOLD : offTitle(rows)}</DialogTitle>
         <DialogDescription role="status">
           {untold(view)
-            ? STOP_TEXT.storage
+            ? STOP_TEXT[view.unread]
             : // A list that was not read may hold a machine this browser does not know.
               inv.machines.state === 'ok' && rows.length > 0 && left.length === 0
               ? 'You can now delete the passkeys for Lock from your password manager.'
@@ -141,21 +143,37 @@ function Over({ close }: { close: () => void }) {
       </DialogHeader>
       {left.length > 0 && !untold(view) && (
         <DialogBody>
-          <p className="text-sm">
-            Waiting for these machines. Open Lem in this browser once they are online:
-          </p>
-          <ul className="flex list-disc flex-col gap-1 pl-5 text-sm" aria-label="Not off yet">
-            {left.map((r) => (
-              <li key={r.id}>
-                <Text value={r.name} className="font-medium" />
-              </li>
-            ))}
-          </ul>
+          {waiting.length > 0 && (
+            <>
+              <p className="text-sm">
+                Waiting for these machines. Open Lem in this browser once they are online:
+              </p>
+              <Left label="Not off yet" rows={waiting} />
+            </>
+          )}
+          {stuck.length > 0 && (
+            <>
+              <p className="text-sm">Still locked:</p>
+              <Left label="Still locked" rows={stuck} />
+            </>
+          )}
         </DialogBody>
       )}
       <DialogFooter>
         <Button onClick={close}>Done</Button>
       </DialogFooter>
     </>
+  );
+}
+
+function Left({ label, rows }: { label: string; rows: readonly LockRow[] }) {
+  return (
+    <ul className="flex list-disc flex-col gap-1 pl-5 text-sm" aria-label={label}>
+      {rows.map((r) => (
+        <li key={r.id}>
+          <Text value={r.name} className="font-medium" />
+        </li>
+      ))}
+    </ul>
   );
 }

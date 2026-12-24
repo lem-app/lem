@@ -29,8 +29,10 @@ const (
 	guardFile  = "lock.guard"
 
 	// FileSchema is what the installer compares before it goes back to an older engine, which
-	// would know nothing of Lock and admit anybody.
-	FileSchema = 1
+	// would know nothing of Lock and admit anybody. NamesSchema holds the names of a lock's passkeys,
+	// and a lock is written in it from its first one on.
+	FileSchema  = 1
+	NamesSchema = 2
 
 	maxFile = 64 << 20
 )
@@ -59,8 +61,18 @@ type content struct {
 	Shares map[string]int64 `json:"shares,omitempty"`
 	// The secret's epoch when every share was last ended: a guest let in before it is out.
 	SharesFrom uint32 `json:"shares_from,omitempty"`
-	// What a browser with a pass signed about this machine's key, for browsers that never saw it.
-	Endorsement string `json:"endorsement,omitempty"`
+	// What the passkeys' names are sealed under, only while Lock is on: with it off, whoever the
+	// control plane sends is given the operation secret, and this with it.
+	NamesKey string `json:"names_key,omitempty"`
+}
+
+// The first that can hold it, so that a machine whose lock has no names can go back to an engine
+// from before them.
+func (c content) schema() int {
+	if c.NamesKey != "" || c.Chain != nil && c.Chain.named() {
+		return NamesSchema
+	}
+	return FileSchema
 }
 
 // The lock this machine was added with: its ID and head, from the browser that added it.
@@ -86,23 +98,42 @@ type chain struct {
 	Since int64 `json:"since"`
 }
 
-func seal(v any) ([]byte, error) {
+// Whether the lock's statements hold names. Once one does, so does each after it.
+func (c *chain) named() bool {
+	s := c.First
+	if n := len(c.Changes); n > 0 {
+		s = c.Changes[n-1]
+	}
+	signed, err := signedOf(s)
+	if err != nil {
+		return false
+	}
+	if first, err := lock.DecodeFirst(signed.Statement); err == nil {
+		return first.NamesKeyID != [32]byte{}
+	}
+	t, err := changed(signed)
+	return err == nil && t.NamesKeyID != [32]byte{}
+}
+
+type sealable interface{ schema() int }
+
+func seal(v sealable) ([]byte, error) {
 	body, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256(body)
-	return json.Marshal(sealedFile{Schema: FileSchema, SHA256: protocol.EncodeBase64URL(sum[:]), Content: body})
+	return json.Marshal(sealedFile{Schema: v.schema(), SHA256: protocol.EncodeBase64URL(sum[:]), Content: body})
 }
 
-func unseal[T any](b []byte) (T, error) {
+func unseal[T sealable](b []byte) (T, error) {
 	var none, v T
 	var f sealedFile
 	if err := strictJSON(b, &f); err != nil {
 		return none, err
 	}
-	if f.Schema != FileSchema {
-		return none, fmt.Errorf("written in format %d, and this engine reads %d", f.Schema, FileSchema)
+	if f.Schema < FileSchema || f.Schema > NamesSchema {
+		return none, fmt.Errorf("written in format %d, and this engine reads %d", f.Schema, NamesSchema)
 	}
 	if err := strictJSON(f.Content, &v); err != nil {
 		return none, err

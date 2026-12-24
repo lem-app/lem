@@ -83,6 +83,7 @@ export async function askLock(
         machine_id: machineId,
         key,
         request: encodeBase64Url(request),
+        names: true,
       });
       const machineKey = decodeBase64Url(host_key.pub);
       const b = { cpOrigin: d.cpOrigin, machineId, keyVersion: host_key.key_version };

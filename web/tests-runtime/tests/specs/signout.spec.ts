@@ -415,3 +415,29 @@ test('sign-out waits for a busy tab to tear down, then the app origin holds noth
   await expect.poll(() => storageOf(p), { timeout: 5000, message: 'A1 still holds data' }).toEqual(empty);
   await expect(t2.getByRole('link', { name: 'Sign in' }), 'the second tab was not torn down').toBeVisible();
 });
+
+/** As "Sign out other browsers" does it from another browser: this one keeps its cookie, which is refused. */
+const endSession = async (p: import('@playwright/test').Page) =>
+  expect((await p.request.post(`${D}/auth/logout`, { headers: { origin: D } })).status()).toBe(204);
+
+test('the session ends while the dashboard loads: the page leads to sign-in', async ({ page }) => {
+  await signIn(page);
+  let ended = false;
+  await page.route('**/v1/machines', async (r) => {
+    if (!ended) await endSession(page);
+    ended = true;
+    await r.continue();
+  });
+  await page.goto(`${D}/workspaces`);
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  expect(ended).toBe(true);
+  await expect(page).toHaveURL(`${D}/workspaces`);
+});
+
+test('the session ends with a terminal open and nothing being read: the page leads to sign-in', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.termA);
+  await endSession(page);
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  expect(page.frames().filter((f) => f.url().includes('.u.lem.test')), 'the page kept its frames').toEqual([]);
+});

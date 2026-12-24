@@ -234,7 +234,7 @@ func TestLinkOutcomes(t *testing.T) {
 	alice.Login("idp", cptest.Alice.Subject)
 	resp := alice.DoHeader(http.MethodGet, alice.Authorize(startLink(t, alice, "gh"), cptest.BobGH.Login), nil, navigation.Clone())
 	body := page(t, resp, http.StatusConflict, "Can’t connect this GitHub account")
-	if !strings.Contains(body, `href="/settings"`) {
+	if !strings.Contains(body, `href="/settings/account"`) {
 		t.Fatalf("no way back to Settings:\n%s", body)
 	}
 	cb := withQuery(t, alice.Authorize(startLink(t, alice, "gh"), cptest.AliceGH.Login), func(q url.Values) {

@@ -19,12 +19,25 @@ import {
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
-import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView } from '@/lock/keeper';
+import { tidyLabel } from '@/lock/label';
+import { defaultName } from '@/lock/passkey-kind';
+import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView, type Standing } from '@/lock/keeper';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { Names } from './Names';
 import { passkeyName } from './passkey-name';
-import { isOn, lockRows, lockTitle, rowName, untold, UNTOLD, type LockRow } from './standing';
+import { canBeCalled, PasskeyNameField } from './PasskeyName';
+import {
+  isLocked,
+  isOn,
+  lockRows,
+  lockTitle,
+  rowName,
+  standingText,
+  untold,
+  UNTOLD,
+  type LockRow,
+} from './standing';
 import { UnlockCard } from './UnlockCard';
 
 export function TurnOn() {
@@ -43,9 +56,9 @@ type Step =
   | { s: 'stopped'; why: string }
   | { s: 'locked'; made: boolean }
   // The very machines that were asked and are shown: one listed later is not locked unseen.
-  | { s: 'ready'; machines: MachineSummary[]; offline: ReadonlySet<string> }
+  | { s: 'ready'; machines: MachineSummary[]; away: ReadonlyMap<string, Standing> }
   | { s: 'creating' }
-  | { s: 'created'; again: () => void }
+  | { s: 'created'; again: (called?: string) => void }
   | { s: 'using' }
   // why: null where it threw, which useAttempt has the words for.
   | { s: 'not-on'; why: string | null; made: boolean }
@@ -67,6 +80,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const name = useRef(passkeyName(session.user));
   // A passkey is in the person's password manager, whatever came of it.
   const made = useRef(false);
+  const [called, setCalled] = useState('');
   const listed = inv.machines;
   const list = useRef(listed);
   list.current = listed;
@@ -84,15 +98,17 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     if (machines.length === 0) return show({ s: 'stopped', why: NO_MACHINE });
     lock.look(machines).then(
       (found) => {
-        if (untold(lock.view)) return show({ s: 'stopped', why: STOP_TEXT.storage });
+        if (untold(lock.view)) return show({ s: 'stopped', why: STOP_TEXT[lock.view.unread] });
         if (found === 'locked') return show({ s: 'locked', made: made.current });
         if (found === 'silent') return show({ s: 'stopped', why: SILENT });
         // These are not locked by the touches, so the person hears of them before the first.
         const ids = machines.map((m) => m.machine_id);
         const stands = (id: string) => lock.view.machines.get(id)?.stands ?? 'offline';
-        const offline = new Set(ids.filter((id) => stands(id) === 'offline'));
-        if (live) setEnds(ids.filter((id) => !offline.has(id)));
-        show({ s: 'ready', machines, offline });
+        const away = new Map(
+          ids.map((id) => [id, stands(id)] as const).filter(([, s]) => s === 'offline' || s === 'changed'),
+        );
+        if (live) setEnds(ids.filter((id) => !away.has(id)));
+        show({ s: 'ready', machines, away });
       },
       (e: unknown) => show({ s: 'stopped', why: e instanceof LockStop ? e.message : SILENT }),
     );
@@ -101,20 +117,39 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     };
   }, [checking, lock]);
 
+  // A press that is under way may yet turn Lock on, and says how it ended.
+  const pressed = useRef(false);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      if (!pressed.current) lock.leaveNew();
+    };
+  }, [lock]);
+
   const turnOn = (machines: MachineSummary[]) => {
+    pressed.current = true;
     setStep({ s: 'creating' });
     void run((signal) => {
       const k = passkeys(signal);
+      let from: Awaited<ReturnType<typeof k.create>> | null = null;
       const create: typeof k.create = async (o) => {
-        const c = await k.create(o);
+        from = await k.create(o);
         made.current = true;
-        return c;
+        return from;
       };
       // Left meanwhile: going on with the signal over ends it without a dialog.
-      return lock.turnOn({ ...k, create }, name.current, machines, (again) =>
-        signal.aborted ? again() : setStep({ s: 'created', again }),
-      );
+      return lock.turnOn({ ...k, create }, name.current, machines, (again, passkey) => {
+        void defaultName(passkey, from ?? {}, []).then((n) => {
+          setCalled(n);
+          if (signal.aborted) again();
+          else setStep({ s: 'created', again });
+        });
+      });
     }).then((out) => {
+      pressed.current = false;
+      if (gone.current) lock.leaveNew();
       if ((typeof out === 'object' && out !== null) || signed(lock.view)) {
         void keep.run(typeof out === 'object' && out !== null ? out.locked : []);
         return setStep({ s: 'over' });
@@ -137,7 +172,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const handing = step.s === 'using' && signed(view);
 
   const ready = step.s === 'ready' ? step : null;
-  const names = ready?.machines.map((m) => `${rowName(m)} ${ready.offline.has(m.machine_id)}`).join('\n');
+  const names = ready?.machines.map((m) => `${rowName(m)} ${ready.away.get(m.machine_id)}`).join('\n');
   const { armed, guard, say } = useArming(
     `${step.s}\n${names ?? ''}`,
     step.s !== 'ready' && step.s !== 'created',
@@ -148,10 +183,10 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     switch (step.s) {
       case 'locked':
       case 'over':
-        if (untold(view)) return [UNTOLD, STOP_TEXT.storage];
+        if (untold(view)) return [UNTOLD, STOP_TEXT[view.unread]];
         return [
           lockTitle(rows),
-          rows.every(isOn)
+          rows.every(isLocked)
             ? "Your machines open only with your passkey. People you share with don't need one."
             : 'A machine that is not locked still opens for any browser signed in to your account, and what is open there stays open.',
         ];
@@ -200,11 +235,14 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
             </li>
           </ul>
         )}
+        {(step.s === 'created' || (step.s === 'using' && !handing)) && (
+          <PasskeyNameField value={called} passkeys={[]} disabled={step.s === 'using'} onChange={setCalled} />
+        )}
         {step.s === 'checking' && <Busy>Checking your machines…</Busy>}
         {step.s === 'creating' && <Busy>Waiting for your passkey…</Busy>}
         {step.s === 'using' && <Busy>Turning on Lock…</Busy>}
         {step.s === 'stopped' && <Alert variant="warning">{step.why}</Alert>}
-        {ready !== null && <Machines machines={ready.machines} offline={ready.offline} />}
+        {ready !== null && <Machines machines={ready.machines} away={ready.away} />}
         <fieldset
           className="min-w-0"
           disabled={step.s !== 'ready'}
@@ -260,12 +298,12 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         {(step.s === 'created' || (step.s === 'using' && !handing)) && (
           <Button
             data-arm="use"
-            disabled={step.s === 'using'}
+            disabled={step.s === 'using' || !canBeCalled(called, [])}
             aria-disabled={!armed}
             onClick={guard('use', () => {
               if (step.s !== 'created') return;
               setStep({ s: 'using' });
-              step.again();
+              step.again(tidyLabel(called));
             })}
           >
             {say(
@@ -304,20 +342,23 @@ function Busy({ children }: { children: string }) {
   );
 }
 
-function Machines({ machines, offline }: { machines: MachineSummary[]; offline: ReadonlySet<string> }) {
+function Machines({ machines, away }: { machines: MachineSummary[]; away: ReadonlyMap<string, Standing> }) {
   return (
     <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Machines">
-      {machines.map((m) => (
-        <li
-          key={m.machine_id}
-          className="flex flex-wrap items-center justify-between gap-x-3 px-3.5 py-2.5 text-sm"
-        >
-          <Text wrap value={rowName(m)} className="min-w-0 font-medium" />
-          {offline.has(m.machine_id) && (
-            <span className="text-xs text-muted-foreground">{STANDING_TEXT.offline}</span>
-          )}
-        </li>
-      ))}
+      {machines.map((m) => {
+        const stands = away.get(m.machine_id);
+        return (
+          <li
+            key={m.machine_id}
+            className="flex flex-wrap items-center justify-between gap-x-3 px-3.5 py-2.5 text-sm"
+          >
+            <Text wrap value={rowName(m)} className="min-w-0 font-medium" />
+            {stands !== undefined && (
+              <span className="text-xs text-muted-foreground">{STANDING_TEXT[stands]}</span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -341,7 +382,7 @@ function Row({ row, asked }: { row: LockRow; asked: boolean }) {
       <span className="flex items-center gap-2 text-xs text-muted-foreground">
         {isOn(row) && <LockIcon className="size-3.5" aria-hidden="true" />}
         {/* While it is being handed the lock, its last word is about to change. */}
-        {(!asked || isOn(row)) && STANDING_TEXT[row.stands]}
+        {(!asked || isOn(row)) && standingText(row)}
         {!asked && row.stands === 'unlocked' && (
           <Button size="xs" variant="outline" disabled={busy} onClick={again} aria-label={`Lock ${row.name}`}>
             Lock

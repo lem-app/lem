@@ -7,7 +7,9 @@
 import type { WorkspaceCellDoc, WorkspacePaneDoc, WorkspaceStateV2 } from '@/api/types';
 import { base64url, sha256 } from './sha256';
 
-export type PaneDoc = WorkspacePaneDoc;
+// homes: the workspaces that have the pane, live in the first and the rest by how recently it was
+// live there. Absent for a pane in one.
+export type PaneDoc = WorkspacePaneDoc & { homes?: string[] };
 export type Dir = 'row' | 'column';
 
 export interface LeafNode {
@@ -70,9 +72,25 @@ export function panesOf(n: TreeNode): string[] {
   return leaves(n).flatMap((l) => (l.pane === null ? [] : [l.pane]));
 }
 
+export const holds = (w: Item, paneId: string): boolean => panesOf(w.root).includes(paneId);
+
+// Where the pane is live.
 export function workspaceOf(l: Layout, paneId: string): number {
-  return l.workspaces.findIndex((w) => panesOf(w.root).includes(paneId));
+  const live = l.panes.find((p) => p.id === paneId)?.homes?.[0];
+  return l.workspaces.findIndex((w) => (live === undefined ? holds(w, paneId) : w.id === live));
 }
+
+export function homesOf(l: Layout, p: PaneDoc): string[] {
+  return p.homes ?? l.workspaces.filter((w) => holds(w, p.id)).map((w) => w.id);
+}
+
+export function withHomes(p: PaneDoc, homes: readonly string[]): PaneDoc {
+  const next = { ...p };
+  delete next.homes;
+  return homes.length > 1 ? { ...next, homes: [...homes] } : next;
+}
+
+export const paneCount = (l: Layout): number => l.panes.reduce((n, p) => n + (p.homes?.length ?? 1), 0);
 
 // Every device must derive the same ID: the migration and normalise both name workspaces this way.
 export function derivedId(x: string): string {
@@ -87,6 +105,11 @@ export function freshId(seed: string, taken: ReadonlySet<string>): string {
 
 export function encode(l: Layout): WorkspaceStateV2 {
   const cells: WorkspaceCellDoc[] = [];
+  const homes = new Map(l.panes.map((p) => [p.id, p.homes]));
+  const shown = (pane: string, workspace: string): Pick<WorkspaceCellDoc, 'pane' | 'away'> => {
+    const away = homes.get(pane)?.indexOf(workspace) ?? 0;
+    return away > 0 ? { pane, away } : { pane };
+  };
   l.workspaces.forEach((w, wi) => {
     const start = cells.length;
     const walk = (n: TreeNode, parent: number | undefined): void => {
@@ -95,7 +118,7 @@ export function encode(l: Layout): WorkspaceStateV2 {
         workspace: wi,
         ...(parent === undefined ? {} : { parent }),
         weight: n.weight,
-        ...(n.kind === 'split' ? { split: n.dir } : n.pane === null ? {} : { pane: n.pane }),
+        ...(n.kind === 'split' ? { split: n.dir } : n.pane === null ? {} : shown(n.pane, w.id)),
       });
       if (n.kind === 'split') for (const c of n.children) walk(c, k);
     };
@@ -104,7 +127,7 @@ export function encode(l: Layout): WorkspaceStateV2 {
   return {
     v: 2,
     workspaces: l.workspaces.map((w) => (w.name === undefined ? { id: w.id } : { id: w.id, name: w.name })),
-    panes: l.panes.map((p) => ({ ...p })),
+    panes: l.panes.map((p) => withHomes(p, [])),
     cells,
   };
 }
@@ -133,11 +156,19 @@ export function decode(st: WorkspaceStateV2): Layout {
     const root = nodes[0] ?? split('row', []);
     return { id: w.id, ...(w.name === undefined ? {} : { name: w.name }), root };
   });
-  return { workspaces, panes: st.panes.map((p) => ({ ...p })) };
+  const leavesOf = (id: string) => st.cells.filter((c) => c.pane === id && c.split === undefined);
+  const panes = st.panes.map((p): PaneDoc => {
+    const at = leavesOf(p.id);
+    if (at.every((c) => c.away === undefined)) return { ...p };
+    const order = [...at].sort((a, b) => (a.away ?? 0) - (b.away ?? 0));
+    return withHomes(p, [...new Set(order.flatMap((c) => st.workspaces[c.workspace]?.id ?? []))]);
+  });
+  return { workspaces, panes };
 }
 
 export function sameLayout(a: Layout, b: Layout): boolean {
-  return JSON.stringify(encode(a)) === JSON.stringify(encode(b));
+  const whole = (l: Layout) => JSON.stringify([encode(l), l.panes.map((p) => p.homes)]);
+  return whole(a) === whole(b);
 }
 
 export function sameItem(a: Item, b: Item): boolean {
@@ -147,14 +178,27 @@ export function sameItem(a: Item, b: Item): boolean {
 // The control plane's check, rule for rule: keep in step with internal/cp/workspace Check. Run
 // before every write.
 
-function treeRule(cells: WorkspaceCellDoc[], panes: ReadonlySet<string>, named: Map<string, number>): number {
+function placesHold(at: readonly WorkspaceCellDoc[]): boolean {
+  const order = at.map((c) => c.away ?? 0).sort((a, b) => a - b);
+  return (
+    at.length > 0 &&
+    order.every((away, i) => away === i) &&
+    new Set(at.map((c) => c.workspace)).size === at.length
+  );
+}
+
+function treeRule(
+  cells: WorkspaceCellDoc[],
+  panes: ReadonlySet<string>,
+  shown: Map<string, WorkspaceCellDoc[]>,
+): number {
   const kids = cells.map(() => 0);
   const sums = cells.map(() => 0);
   const path: number[] = [];
   let leafCount = 0;
   let empty = 0;
   for (const [k, c] of cells.entries()) {
-    if (c.split !== undefined && c.pane !== undefined) return 4;
+    if (c.split !== undefined && (c.pane !== undefined || c.away !== undefined)) return 4;
     if (k === 0) {
       if (c.parent !== undefined || c.weight !== TOTAL_WEIGHT) return 3;
     } else {
@@ -170,11 +214,12 @@ function treeRule(cells: WorkspaceCellDoc[], panes: ReadonlySet<string>, named: 
     if (c.split !== undefined) continue;
     leafCount++;
     if (c.pane === undefined) {
+      if (c.away !== undefined) return 6;
       empty++;
       continue;
     }
     if (!panes.has(c.pane)) return 6;
-    named.set(c.pane, (named.get(c.pane) ?? 0) + 1);
+    shown.set(c.pane, [...(shown.get(c.pane) ?? []), c]);
   }
   for (const [k, c] of cells.entries()) {
     if (c.split === undefined) continue;
@@ -198,12 +243,13 @@ export function checkRule(st: WorkspaceStateV2): number {
     if (c.workspace === starts.length) starts.push(i);
   }
   if (starts.length !== n) return 2;
-  const named = new Map<string, number>();
+  const shown = new Map<string, WorkspaceCellDoc[]>();
   for (const [w, s] of starts.entries()) {
-    const r = treeRule(st.cells.slice(s, starts[w + 1] ?? st.cells.length), panes, named);
+    const r = treeRule(st.cells.slice(s, starts[w + 1] ?? st.cells.length), panes, shown);
     if (r !== 0) return r;
   }
-  for (const p of st.panes) if (named.get(p.id) !== 1) return 6;
+  for (const p of st.panes) if (!placesHold(shown.get(p.id) ?? [])) return 6;
+  if ([...shown.values()].flat().length > MAX_PANES) return 6;
   return distinctPanes(st.panes) ? 0 : 7;
 }
 

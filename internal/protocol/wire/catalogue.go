@@ -529,7 +529,7 @@ func Catalogue() []byte {
 	w("| decide | id, epoch, question, answers | answers an open question: answers has each of its questions, by its words, with one label or the person's own words, or for a question with multi as many as it has; for one with only, nothing but its labels, byte for byte and each once, else `invalid` |\n")
 	w("| set | id, epoch, model or mode | changes the session's model to one of those its last choices named; mode is a member of the form, and no mode is offered (below) |\n")
 	w("| command | id, epoch, name, args? | runs one of the slash commands its last commands named, without the slash; args, at most %s, is handed to the agent's own command runner as data: Lem types nothing and runs no shell, and a command does with its args what it does when typed |\n", size(MaxAgentArgs))
-	w("| push | id, endpoint, p256dh, auth, key | gives the machine a browser of the owner's to tell, by a push notification, that an agent waits or has finished: the browser's own push subscription |\n")
+	w("| push | id, endpoint, p256dh, auth, key | gives the machine a browser of the owner's to tell, by a push notification, that an agent waits or has finished, or that the machine's lock changed: the browser's own push subscription |\n")
 	w("| unpush | id, endpoint | the machine forgets that browser |\n\n")
 	w("push and unpush are the machine's and no session's: they have no epoch, and never reach an agent. They are\n")
 	w("the owner's alone, on any terminal of the machine: anyone else's is `unsupported`, as is either on a\n")
@@ -541,8 +541,8 @@ func Catalogue() []byte {
 	w("machine inside the connection and the control plane never has them, nor any part in what follows.\n")
 	w("The machine keeps at most 8, on its own disk, readable by its user alone; it forgets one on unpush,\n")
 	w("when the push service says it is gone, and after 90 days in which nothing was delivered to it. It\n")
-	w("sends the notification itself: fixed words (\"A session needs you\", \"A session finished\") sealed to\n")
-	w("the browser (RFC 8291), under a token it signs with key.\n\n")
+	w("sends the notification itself: fixed words (\"A session needs you\", \"A session finished\", and those\n")
+	w("for its lock, docs/protocol/lock.md) sealed to the browser (RFC 8291), under a token it signs with key.\n\n")
 
 	w("files, only where can names `attach`, are 1 to %d absolute paths of at most %s each, files the page\n", MaxAgentFiles, size(MaxAgentPath))
 	w("put on the machine first over the file stream; with files, text may be empty. Only the owner's\n")
@@ -597,8 +597,8 @@ func Catalogue() []byte {
 	w("  the machine's clock, or when the engine first heard of the session if that is later.\n")
 	w("- At most %d rows: `blocked` first, then `working`, then `idle`, the newest of each first. `more` says\n", MaxSessions)
 	w("  that there are others.\n")
-	w("- `agents` are the coding agents found on the machine that Lem has a plugin for, by the names their\n")
-	w("  sessions have: `claude-code`, `opencode`. Without it there is none, or the engine cannot say.\n")
+	w("- `agents` are the coding agents on the machine that have Lem's plugin, by the names their sessions\n")
+	w("  have: `claude-code`, `opencode`. Without it there is none, or the engine cannot say.\n")
 	w("\n")
 	w("An engine without this stream resets it `not_found` before any answer, so `{\"v\":1}` and an empty list\n")
 	w("is a machine with no sessions, and a reset in place of `{\"v\":1}` one that cannot say. Title and folder\n")
@@ -1077,6 +1077,7 @@ var versionNames = map[int]string{
 	VersionSealed:     "sealed operations: the control plane relays operations it holds no key to, answered under the machine's signature",
 	VersionLock:       "Lock: what a browser shows a machine that asks for a pass, why it was refused, and the machine's lock",
 	VersionNames:      "sealed names: a terminal's and an app's name, as the machine sealed it",
+	VersionLockNames:  "the names of a lock's passkeys: a browser asks for the key that opens them, as the machine sealed it",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.

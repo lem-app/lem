@@ -1115,6 +1115,24 @@ func wsPanes(n int) ([]wire.WorkspacePane, []string) {
 	return panes, ids
 }
 
+// Eight panes in every workspace, live in the first, until n leaves have one.
+func manyAway(n int) *wire.WorkspaceStateV2 {
+	d := &wire.WorkspaceStateV2{}
+	var ids []string
+	d.Panes, ids = wsPanes(8)
+	for w := 0; n > 0; w++ {
+		here := ids[:min(n, len(ids))]
+		n -= len(here)
+		d.Workspaces = append(d.Workspaces, wire.WorkspaceItem{ID: fmt.Sprintf("ws_many_%02d", w)})
+		cells := wsFlat(w, "row", here)
+		for i := range cells[1:] {
+			cells[i+1].Away = w
+		}
+		d.Cells = append(d.Cells, cells...)
+	}
+	return d
+}
+
 // Not the exact maximum, but within 1 KB of it against a margin of over 8 KB under the cap.
 func maximalWorkspace() *wire.WorkspaceStateV2 {
 	long := func(prefix string, i int) string {
@@ -1167,7 +1185,8 @@ func workspaceVectors() ([]byte, error) {
 	eight, eightIDs := wsPanes(7)
 	cases := []c{
 		{"base", 0, "two workspaces; a terminal, the user's own app twice, a shared terminal and a shared app", wsBase()},
-		{"new-user", 0, "one workspace holding the empty pane, no panes", &wire.WorkspaceStateV2{
+		{"no-workspaces", 0, "the last workspace closed: nothing left", &wire.WorkspaceStateV2{}},
+		{"one-empty", 0, "one workspace holding the empty pane, no panes", &wire.WorkspaceStateV2{
 			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}}, Cells: []wire.WorkspaceCell{wc(0, -1, 10000, "", "")}}},
 		{"one-pane", 0, "a workspace of one leaf: the root is the leaf", &wire.WorkspaceStateV2{
 			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}},
@@ -1179,6 +1198,10 @@ func workspaceVectors() ([]byte, error) {
 			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}}, Panes: eight, Cells: wsChain(0, append(append([]string{}, eightIDs...), ""))}},
 		{"terminal-other-machine", 0, "the same terminal ID on two machines is two terminals", wsEdit(func(d *wire.WorkspaceStateV2) {
 			d.Panes[3].Ref = termID
+		})},
+		{"pane-away", 0, "a terminal live in one workspace, away in the other", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes = append(d.Panes[:2:2], d.Panes[3:]...)
+			d.Cells[1].Away, d.Cells[6].Pane = 1, "pn_term_01"
 		})},
 		{"near-maximal", 0, "the near-maximal document: within 1 KB of the largest the schema and the workspace rules allow", maximalWorkspace()},
 
@@ -1217,6 +1240,8 @@ func workspaceVectors() ([]byte, error) {
 			d.Panes = append(d.Panes, wire.WorkspacePane{ID: "pn_more_03", MachineID: machineID, Kind: "app", Ref: appID})
 			d.Cells = append(append(append(d.Cells[:5:5], wc(2, -1, 10000, "", "")), d.Cells[5:]...), wc(2, -1, 10000, "", "pn_more_03"))
 		})},
+		{"cells-of-no-workspace", 2, "no workspaces, one tree", &wire.WorkspaceStateV2{
+			Cells: []wire.WorkspaceCell{wc(0, -1, 10000, "", "")}}},
 		{"cells-on-workspace-count", 2, "2 workspaces, a third tree on workspace 2", wsEdit(func(d *wire.WorkspaceStateV2) {
 			d.Cells = append(d.Cells, wc(2, -1, 10000, "", ""))
 		})},
@@ -1246,6 +1271,7 @@ func workspaceVectors() ([]byte, error) {
 		})},
 
 		{"split-and-pane", 4, "a split that also names a pane", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[2].Pane = "pn_app_01a" })},
+		{"split-away", 4, "a split that is away", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[2].Away = 1 })},
 		{"split-one-child", 4, "", wsEdit(func(d *wire.WorkspaceStateV2) {
 			d.Cells = append(d.Cells[:4:4], d.Cells[5:]...)
 			d.Cells[3].Weight = 10000
@@ -1278,6 +1304,16 @@ func workspaceVectors() ([]byte, error) {
 			d.Panes = append(d.Panes[:2:2], d.Panes[3:]...)
 			d.Cells[6].Pane = "pn_app_01a"
 		})},
+		{"pane-live-nowhere", 6, "its one leaf is away", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[1].Away = 1 })},
+		{"pane-away-gap", 6, "away 2 with no 1", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes = append(d.Panes[:2:2], d.Panes[3:]...)
+			d.Cells[1].Away, d.Cells[6].Pane = 2, "pn_term_01"
+		})},
+		{"pane-away-same-workspace", 6, "live and away in one workspace", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Cells[4].Pane, d.Cells[4].Away = "pn_term_01", 1
+		})},
+		{"empty-away", 6, "an empty pane that is away", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[4].Away = 1 })},
+		{"fifty-one-leaves", 6, "51 leaves with a pane", manyAway(51)},
 
 		{"terminal-twice", 7, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Panes[2].Kind, d.Panes[2].Ref = "terminal", termID })},
 		{"terminal-twice-one-shared", 7, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Panes[3].MachineID, d.Panes[3].Ref = machineID, termID })},
@@ -1355,9 +1391,7 @@ func workspaceRejects() ([]Case, error) {
 		r("v1-members", put(`{"v":2,"workspaces":[`+one+`],"panes":[],"cells":[`+root+`],"layout":"single"}`), "version 2 with a version-1 member"),
 		r("v3", put(`{"v":3,"workspaces":[`+one+`],"panes":[],"cells":[`+root+`]}`), "no version 3"),
 		r("v1-with-cells", put(`{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0,"cells":[`+root+`]}`), "version 1 with a version-2 member"),
-		r("no-workspaces", state(``, ``, root), "at least one workspace"),
 		r("21-workspaces", state(many(one, 21), ``, root), "at most 20 workspaces"),
-		r("no-cells", state(one, ``, ``), "at least one cell"),
 		r("121-cells", state(one, ``, many(root, 121)), "at most 120 cells"),
 		r("51-panes", state(one, many(pane, 51), leaf("")), "at most 50 panes"),
 		r("no-panes-member", put(`{"v":2,"workspaces":[`+one+`],"cells":[`+root+`]}`), "panes is always sent, [] for none"),
@@ -1377,6 +1411,8 @@ func workspaceRejects() ([]Case, error) {
 		r("cell-workspace-20", state(one, ``, `{"workspace":20,"weight":10000}`), "workspace indices are 0 to 19"),
 		r("cell-parent-15", state(one, ``, `{"workspace":0,"parent":15,"weight":10000}`), "a workspace has at most 15 cells"),
 		r("cell-parent-negative", state(one, ``, `{"workspace":0,"parent":-1,"weight":10000}`), "no parent is no member"),
+		r("cell-away-0", state(one, pane, leaf(`,"away":0`)), "live is no member"),
+		r("cell-away-20", state(one, pane, leaf(`,"away":20`)), "a pane is in at most 20 workspaces"),
 		r("cell-weight-999", state(one, ``, `{"workspace":0,"weight":999}`), "a child is at least 10 %"),
 		r("cell-weight-10001", state(one, ``, `{"workspace":0,"weight":10001}`), "weights are ten-thousandths"),
 		r("cell-no-weight", state(one, ``, `{"workspace":0}`), "every cell has a weight, the root's 10000"),
@@ -1464,7 +1500,8 @@ func examples() map[string][]example {
 			{id: "lock", version: wire.VersionLock, note: "a machine with Lock on, to a browser that sent lock",
 				v: wire.OperationResult{Envelope: env(), RequestID: reqID, State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}, Reason: "principal", Lock: "machine_behind"}},
 		},
-		"control/lock.request": {exV(wire.VersionLock, "read", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit})},
+		"control/lock.request": {exV(wire.VersionLock, "read", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit}),
+			exV(wire.VersionLockNames, "names", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Names: true})},
 		"control/lock.result": {exV(wire.VersionLock, "ok", wire.LockResult{Envelope: env(), RequestID: reqID, Sealed: lockReport, Sig: b64sig("lock sig")}),
 			exV(wire.VersionLock, "refused", wire.LockResult{Envelope: env(), RequestID: reqID, Reason: "signature"})},
 		"control/secret.request": {exV(wire.VersionLock, "lock", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit, Lock: lockShown}), exV(wire.VersionSealed, "ok", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit})},
@@ -1617,9 +1654,10 @@ func examples() map[string][]example {
 			ex("update-in-the-clear", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-15", Request: b64([]byte(clearUpdate))})},
 		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
 		"http/secret.create.request":     {ex("ok", wire.SecretCreateRequest{MachineID: machineID, Key: "seckey-1", EPK: b64(append([]byte{4}, bytesOf("epk", 64)...))})},
-		"http/lock.create.request":       {ex("ok", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk})},
-		"http/lock.create.response":      {ex("ok", wire.LockCreateResponse{Key: "lockkey-1", HostKey: hostKey})},
-		"http/secret.create.response":    {ex("ok", wire.SecretCreateResponse{Key: "seckey-1", HostKey: hostKey})},
+		"http/lock.create.request": {ex("ok", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk}),
+			ex("names", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk, Names: true})},
+		"http/lock.create.response":   {ex("ok", wire.LockCreateResponse{Key: "lockkey-1", HostKey: hostKey})},
+		"http/secret.create.response": {ex("ok", wire.SecretCreateResponse{Key: "seckey-1", HostKey: hostKey})},
 		"http/machine.list.response": {ex("ok", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now))},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "revoked", Online: false, KeyVersion: 2},
@@ -1776,13 +1814,12 @@ func examples() map[string][]example {
 			ex("start", wire.FrameTouch{FrameEnvelope: fenv(), Phase: "start", X: 195, Y: 300})},
 		"frame/files":     {ex("ok", wire.FrameFiles{FrameEnvelope: fenv()})},
 		"frame/agent_ask": {ex("ok", wire.FrameAgentAsk{FrameEnvelope: fenv()})},
-		"frame/agent_start": {ex("start", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Text: "Fix the login test;\n$(date)"}), ex("resume", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "resume"}), ex("wait", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "wait", Again: true, Text: "a"}), ex("again", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "resume", Again: true}),
+		"frame/agent_start": {ex("start", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Text: "Fix the login test;\n$(date)"}), ex("resume", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "resume"}), ex("wait", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "wait", Again: true, Text: "a"}), ex("hold", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "hold", Text: "a"}), ex("again", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "resume", Again: true}), ex("agent", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Agent: "opencode", Text: "a"}),
 			ex("longest", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Text: strings.Repeat("\n", 32768)})},
 		"frame/agent_started": {ex("typed", wire.FrameAgentStarted{FrameEnvelope: fenv(), Is: "typed"}), ex("done", wire.FrameAgentStarted{FrameEnvelope: fenv(), Is: "done"})},
 		"frame/agent_setup":   {ex("on", wire.FrameAgentSetup{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentSetup{FrameEnvelope: fenv()})},
 		"frame/agent":         {ex("idle", wire.FrameAgent{FrameEnvelope: fenv(), State: "idle", Layout: "agent"}), ex("waiting", wire.FrameAgent{FrameEnvelope: fenv(), State: "waiting", Layout: "terminal"}), ex("both", wire.FrameAgent{FrameEnvelope: fenv(), State: "busy", Layout: "both"}), ex("none", wire.FrameAgent{FrameEnvelope: fenv(), State: "none", Layout: "none"})},
 		"frame/agent_bar":     {ex("on", wire.FrameAgentBar{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentBar{FrameEnvelope: fenv()})},
-		"frame/agent_others":  {ex("on", wire.FrameAgentOthers{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentOthers{FrameEnvelope: fenv()})},
 		"frame/sessions_ask":  {ex("on", wire.FrameSessionsAsk{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameSessionsAsk{FrameEnvelope: fenv()})},
 		"frame/open_ask": {ex("ok", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "https://github.com/login/device"}),
 			ex("local", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "http://localhost:3000/a?b=c@d#e"}),
@@ -1791,6 +1828,7 @@ func examples() map[string][]example {
 		"frame/open_answer": {ex("shown", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "shown"}), ex("refused", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "refused"}), ex("closed", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "closed"})},
 		"frame/sessions": {ex("ok", frameSessions(false, wire.FrameSession{Terminal: termID, Title: "Fix the login redirect", Folder: "/home/u/shop", State: "blocked", Since: 1797888789000})),
 			ex("none", frameSessions(false)),
+			ex("agents", wire.FrameSessions{FrameEnvelope: fenv(), S: "list", Sessions: &[]wire.FrameSession{}, More: new(bool), Agents: []string{"claude-code", "opencode"}}),
 			ex("longest", frameSessions(false, wire.FrameSession{Terminal: termID, Title: strings.Repeat("é", 60), Folder: "/" + strings.Repeat("a", 511), State: "working", Since: 1797888789000})),
 			ex("most", frameSessions(true, slices.Repeat([]wire.FrameSession{{Terminal: termID, Title: "a", Folder: "/a", State: "idle", Since: 1}}, 64)...)),
 			ex("untitled", frameSessions(false, wire.FrameSession{Terminal: termID, State: "idle"})),
@@ -2190,8 +2228,6 @@ func handRejects(channel string) []Case {
 			rj("agent-push-private-for-public", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushSigning+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "p256dh is a public key"),
 			rj("agent-unpush-another-host", "agent_unpush", `{"v":1,"t":"agent_unpush","endpoint":"https://evil.example/abc"}`, "not the push service"),
 			rj("agent-unpush-keys", "agent_unpush", `{"v":1,"t":"agent_unpush","endpoint":"https://web.push.apple.com/abc","key":"`+pushSigning+`"}`, "the endpoint alone"),
-			rj("agent-others-string", "agent_others", `{"v":1,"t":"agent_others","on":"true"}`, "on is a boolean"),
-			rj("agent-others-null", "agent_others", `{"v":1,"t":"agent_others","on":null}`, "on is a boolean, never null"),
 			rj("init-rows-string", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","rows":"on"}`, "rows is a boolean"),
 			rj("copy-off-string", "copy", `{"v":1,"t":"copy","allow":false,"off":"true"}`, "off is a boolean"),
 			rj("copy-paused-string", "copy", `{"v":1,"t":"copy","allow":true,"paused":"yes"}`, "paused is a boolean"),
@@ -2236,6 +2272,9 @@ func handRejects(channel string) []Case {
 			rj("sessions-65", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[`+strings.Repeat(`{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":1},`, 64)+`{"terminal":"`+termID+`","title":"a","folder":"/a","state":"idle","since":1}],"more":false}`, "at most 64 rows"),
 			rj("sessions-row-null", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[null],"more":false}`, "a row is an object"),
 			rj("sessions-no-more", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[]}`, "whether there are others is always said"),
+			rj("sessions-agent-other", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[],"more":false,"agents":["bash"]}`, "an agent is one Lem has a plugin for"),
+			rj("sessions-agents-empty", "sessions", `{"v":1,"t":"sessions","s":"list","sessions":[],"more":false,"agents":[]}`, "with none there is no agents"),
+			rj("sessions-cannot-with-agents", "sessions", `{"v":1,"t":"sessions","s":"cannot","agents":["opencode"]}`, "agents come with a list"),
 			rj("sessions-no-list", "sessions", `{"v":1,"t":"sessions","s":"list","more":false}`, "a list has its rows"),
 			rj("sessions-cannot-with-list", "sessions", `{"v":1,"t":"sessions","s":"cannot","sessions":[],"more":false}`, "cannot is not an empty list"),
 			rj("sessions-s-other", "sessions", `{"v":1,"t":"sessions","s":"not_found"}`, "s is one of its words, never the engine's"),
@@ -2246,6 +2285,8 @@ func handRejects(channel string) []Case {
 			rj("agent-layout", "agent", `{"v":1,"t":"agent","state":"idle","layout":"asking"}`, "layout is one of its words"),
 			rj("agent-text", "agent", `{"v":1,"t":"agent","state":"idle","layout":"agent","s":"Claude"}`, "agent carries no text"),
 			rj("agent-start-command", "agent_start", `{"v":1,"t":"agent_start","do":"claude; id"}`, "do is one of its words, never a line to type"),
+			rj("agent-start-program", "agent_start", `{"v":1,"t":"agent_start","do":"start","agent":"bash"}`, "agent is one Lem has a plugin for, never a program"),
+			rj("agent-start-agent-line", "agent_start", `{"v":1,"t":"agent_start","do":"start","agent":"opencode; id"}`, "agent is one of its words, never a line to type"),
 			rj("agent-start-folder", "agent_start", `{"v":1,"t":"agent_start","do":"start","cwd":"/srv"}`, "the folder goes to the machine as terminal.create's cwd, never to a page that types"),
 			rj("agent-start-empty", "agent_start", `{"v":1,"t":"agent_start","do":"start","text":""}`, "no message is no text"),
 			rj("agent-start-long", "agent_start", `{"v":1,"t":"agent_start","do":"start","text":"`+strings.Repeat("a", 32769)+`"}`, "at most 32768 bytes"),

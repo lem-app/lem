@@ -9,6 +9,7 @@
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import type {
   AgentBar,
+  AgentId,
   AgentLayout,
   AgentStart,
   AppPage,
@@ -106,7 +107,8 @@ export function takeSessions(m: unknown): SessionsSaid | null {
       since: r.since,
     });
   }
-  return { s: 'list', sessions: [...rows.values()], more: said.more === true };
+  const agents = said.agents === undefined ? {} : { agents: [...new Set(said.agents)] };
+  return { s: 'list', sessions: [...rows.values()], more: said.more === true, ...agents };
 }
 
 // What the machine's page has to say to the dashboard besides that: a connection's own steps.
@@ -239,10 +241,17 @@ export class FrameHost implements FrameHostLike {
   private readonly listener: (e: MessageEvent) => void;
   // What this frame says of its coding agent's bar; null while there is none to show.
   private agentBar: AgentBar | null = null;
-  private others = false;
   private barShown = false;
   // A new session asked for in this terminal, until its frame says it is done with it.
-  private starting: { do: AgentStart; again: boolean; text: string } | null = null;
+  // agent is null until the machine has said which it has.
+  private starting: {
+    agent: AgentId | null;
+    do: Exclude<AgentStart, 'hold'>;
+    again: boolean;
+    text: string;
+  } | null = null;
+  // This document may have reached the machine, and typed there. Until its offer it cannot have.
+  private offered = false;
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
@@ -351,7 +360,7 @@ export class FrameHost implements FrameHostLike {
         if (!this.inited || this.starting === null) return;
         const { is } = e.data as { is: unknown };
         if (is === 'done') this.starting = null;
-        else if (is === 'typed') this.starting.do = 'wait';
+        else if (is === 'typed' && this.starting.agent !== null) this.starting.do = 'wait';
         return;
       }
       // From terminal frames only; display only, in this page's own words. Not from a document that
@@ -406,14 +415,6 @@ export class FrameHost implements FrameHostLike {
     if (this.kind === 'terminal' && this.inited) this.post({ v: 1, t: 'agent_bar', on });
   }
 
-  // Whether someone other than this user may type in the terminal: its Agent view then names a
-  // message by where it was written. Kept, so that a frame loaded again is told it too.
-  agentOthers(on: boolean): void {
-    if (on === this.others) return;
-    this.others = on;
-    if (this.inited) this.post({ v: 1, t: 'agent_others', on });
-  }
-
   // A guest's frame, a shared terminal's and an app's are given nothing: what goes in here is
   // a key to notify this browser, for the user's own machine alone.
   push(sub: PushSub): void {
@@ -443,22 +444,30 @@ export class FrameHost implements FrameHostLike {
     if (this.own && this.inited) this.post({ v: 1, t: 'open_answer', id, state });
   }
 
-  // Starts Claude Code in this terminal, just made for it, once its frame has its init. Never a
+  // Starts a coding agent in this terminal, just made for it, once its frame has its init. Never a
   // guest's: this types. A frame loaded again types and sends nothing by itself: the one before may
   // have, and its word of it is lost where it was still on its way.
-  startAgent(how: 'start' | 'resume', text: string): void {
+  // With null it holds the message and types nothing, until nameAgent() says which agent.
+  startAgent(agent: AgentId | null, how: 'start' | 'resume', text: string): void {
     if (!this.own) return;
-    this.starting = { do: how, again: false, text };
+    this.starting = { agent, do: how, again: false, text };
+    if (this.inited) this.tellStart();
+  }
+
+  nameAgent(agent: AgentId): void {
+    if (this.starting === null || this.starting.agent !== null) return;
+    this.starting.agent = agent;
     if (this.inited) this.tellStart();
   }
 
   private tellStart(): void {
     if (this.starting === null) return;
-    const { do: how, again, text } = this.starting;
+    const { agent, do: how, again, text } = this.starting;
     this.post({
       v: 1,
       t: 'agent_start',
-      do: how,
+      do: agent === null ? 'hold' : how,
+      ...(agent === null || agent === 'claude-code' ? {} : { agent }),
       ...(again ? { again } : {}),
       ...(text === '' ? {} : { text }),
     });
@@ -516,12 +525,12 @@ export class FrameHost implements FrameHostLike {
 
   post(msg: FrameOut): void {
     this.el.contentWindow?.postMessage(msg, this.origin);
-    // Until its offer a frame reaches no machine, and can have typed nothing there.
-    if (msg.t === 'offer' && this.starting !== null) this.starting.again = true;
+    if (msg.t === 'offer') this.offered = true;
     if (msg.t !== 'init') return;
+    if (this.offered && this.starting !== null) this.starting.again = true;
+    this.offered = false;
     this.inited = true;
     if (this.kind === 'terminal' && this.barShown) this.post({ v: 1, t: 'agent_bar', on: true });
-    if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });
     if (pushNow !== null) this.push(pushNow);
     for (const kind of this.asked.keys()) this.post(MACHINE_ASK[kind](true));
     this.tellStart();

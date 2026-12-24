@@ -23,9 +23,9 @@ gate_yml_ok() {
   [ "$(grep -c '^  group:' "$y")" = 1 ] && grep -qx '  cancel-in-progress: true' "$y" || return 1
   ! grep -qE 'github\.event\.(action|label|changes|sender)|event\.action' "$y" || return 1
   # Every job's condition: the plan's word, or the verdict's always().
-  ! grep -E '^    if:' "$y" | grep -vxE "    if: needs\.plan\.outputs\.[a-z0-9_]+ == 'true'|    if: always\(\)" | grep -q . || return 1
+  ! grep -E '^    if:' "$y" | grep -vxE "    if: needs\.plan\.outputs\.[a-z0-9_]+ == 'true'|    if: always\(\)" | grep . >/dev/null || return 1
   [ "$(grep -cx '    if: always()' "$y")" = 1 ] || return 1
-  sed -n '/^  plan:$/,/^    steps:$/p' "$y" | grep -q '^    if:' && return 1
+  sed -n '/^  plan:$/,/^    steps:$/p' "$y" | grep '^    if:' >/dev/null && return 1
   g="$(sed -n '/^  gate:$/,$p' "$y")"
   [ "$(sed -n 2,3p <<<"$g")" = "$(printf '    name: gate\n    if: always()')" ] || return 1
   ! grep -qE '^ {6,}if:|exit 0' <<<"$g"
@@ -68,7 +68,7 @@ queue_live_ok() { # the workflows directory
         { echo "$f: job $j does not first check that its queue group is live" >&2; return 1; }
       # Nothing more in the check's own step: what follows it is a new step.
       sed -n '/^    steps:$/,$p' <<<"$body" | awk -v k="$(wc -l <<<"$QUEUE_LIVE")" \
-        'NR <= k + 1 || /^$/ || /^      #/ {next} {exit !/^      - /} END {}' ||
+        'NR <= k + 1 || /^$/ || /^      #/ {next} !seen++ && !/^      - / {bad = 1} END {exit bad}' ||
         { echo "$f: job $j has more in its queue check's step" >&2; return 1; }
     done
   done
@@ -150,11 +150,11 @@ echo more >>"$GQ/docs/a.md"
 gq add -A && gq commit -q -m 'second entry: a doc'
 GQ_HEAD="$(/usr/bin/git -C "$GQ" rev-parse HEAD)"
 # Not committed: the plan's own script, beside the history it reads.
-cp scripts/ci-paths.sh scripts/rollup.sh "$GQ/scripts/"
+cp scripts/ci-paths.sh "$GQ/scripts/"
 awk '/^        id: paths$/ {p = 1} p && /^        run: \|$/ {r = 1; next} r && /^$/ {exit} r {sub(/^          /, ""); print}' "$GY" >/tmp/gq-step.sh
 plan_step() { # EVENT FULL_LABEL QUEUE_BASE_REF QUEUE_HEAD: the true keys, sorted; fails as the step fails
   local o
-  o="$(cd "$GQ" && : >/tmp/gq-out && EVENT="$1" FULL_LABEL="$2" HEAD_BRANCH=x QUEUE_BASE_REF="$3" QUEUE_HEAD="$4" GITHUB_OUTPUT=/tmp/gq-out \
+  o="$(cd "$GQ" && : >/tmp/gq-out && EVENT="$1" FULL_LABEL="$2" QUEUE_BASE_REF="$3" QUEUE_HEAD="$4" GITHUB_OUTPUT=/tmp/gq-out \
     PATH=/usr/bin:/bin bash /tmp/gq-step.sh >/dev/null 2>&1 && sed -n 's/=true$//p' /tmp/gq-out | sort | tr '\n' ' ')" || return 1
   printf '%s' "$o"
 }
@@ -167,8 +167,8 @@ check "gate.yml plan step: pull request: the fast tier on its last commit (a doc
 gq checkout -q "$GQ_FIRST"
 q_first() { local p; p="$(plan_step merge_group false refs/heads/main "$GQ_FIRST")" && [[ " $p " == *" go_full "* ]]; }
 check "gate.yml plan step: the queue's first entry plans its engine suites" q_first
-pr_engine() { local p; p="$(plan_step pull_request false '' '')" && [[ " $p " == *" go "* && " $p " != *" go_full "* && " $p " != *" installer "* ]]; }
-check "gate.yml plan step: a pull request's engine change: go, no full-tier suite" pr_engine
+pr_engine() { local p; p="$(plan_step pull_request false '' '')" && [[ " $p " == *" go "* && " $p " == *" e2e "* && " $p " != *" go_full "* && " $p " != *" installer "* ]]; }
+check "gate.yml plan step: a pull request's engine change: go and the browsers, no full-tier suite" pr_engine
 pr_label() { local p; p="$(plan_step pull_request true '' '')" && [[ " $p " == *" go_full "* && " $p " == *" macos_installer "* && " $p " == *" full "* ]]; }
 check "gate.yml plan step: the full-ci label: the full tier, everything" pr_label
 gq checkout -q "$GQ_HEAD"
@@ -176,7 +176,7 @@ check "gate.yml plan step: workflow_dispatch: everything" bash -c '[[ " $1 " == 
 # The plan's tier, which the e2e call and the Go job read: fast only for a
 # pull request without the full-ci label.
 step_tier() { plan_step "$@" >/dev/null && sed -n 's/^tier=//p' /tmp/gq-out; }
-check "gate.yml plan step: a pull request whose head cannot be told from a batch's: fast" test "$(step_tier pull_request false '' '')" = fast
+check "gate.yml plan step: a pull request's tier is fast" test "$(step_tier pull_request false '' '')" = fast
 check "gate.yml plan step: the queue's tier is queue" test "$(step_tier merge_group false refs/heads/main "$GQ_HEAD")" = queue
 check "gate.yml plan step: the full-ci label's tier is queue" test "$(step_tier pull_request true '' '')" = queue
 check "gate.yml plan step: workflow_dispatch's tier is queue" test "$(step_tier workflow_dispatch false '' '')" = queue
@@ -253,8 +253,8 @@ e2e_lanes() { # file tier event all_engines: the lanes that run, one a line; fai
 E2E_EVERY="$(e2e_matrix "$E2Y")"
 E2E_QUEUE_CP="$(grep -v '^firefox' <<<"$E2E_EVERY")"
 E2E_FAST="$(printf 'chromium:%s/6\n' 1 2 3 4 5 6)"
-check "e2e.yml: the queue's control-plane set has 15 lanes, the probe, samesite, allowance, cut and lock lanes in it" \
-  bash -c '[ "$(wc -l <<<"$1")" = 15 ] && grep -q "^probe:1/4$" <<<"$1" && grep -q "^samesite:2/3 allowance$" <<<"$1" && grep -qx cut <<<"$1" && [ "$(grep -c "^lock:[12]/2$" <<<"$1")" = 2 ]' _ "$E2E_QUEUE_CP"
+check "e2e.yml: the queue's control-plane set has 16 lanes, the probe, samesite, allowance, cut and lock lanes in it" \
+  bash -c '[ "$(wc -l <<<"$1")" = 16 ] && grep -q "^probe:1/4$" <<<"$1" && grep -q "^samesite:2/3 allowance$" <<<"$1" && grep -qx cut <<<"$1" && [ "$(grep -c "^lock:[123]/3$" <<<"$1")" = 3 ]' _ "$E2E_QUEUE_CP"
 check "e2e.yml: the queue's control-plane call: every lane but Firefox and WebKit" test "$(e2e_lanes "$E2Y" queue merge_group false)" = "$E2E_QUEUE_CP"
 check "e2e.yml: the queue's call with all engines: every lane" test "$(e2e_lanes "$E2Y" queue merge_group true)" = "$E2E_EVERY"
 check "e2e.yml: the full-ci label's call: every lane" test "$(e2e_lanes "$E2Y" queue pull_request true)" = "$E2E_EVERY"
@@ -280,27 +280,27 @@ awk '/^        exclude:/ {print "        include:"; print "          - lanes: \"
 check "e2e.yml guard: a matrix include (it adds an excluded lane back) fails" not e2e_lanes "$EP/include.yml" fast pull_request false
 eplant lane_gone '/^          - "samesite:3\/3"$/d'
 check "e2e.yml guard: a lane gone from the matrix fails" not test "$(e2e_matrix "$EP/lane_gone.yml")" = "$E2E_EVERY"
-gate_e2e_tier() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -qxF '      tier: ${{ needs.plan.outputs.tier }}' && grep -qxF '      tier: ${{ steps.paths.outputs.tier }}' "$1"; }
+gate_e2e_tier() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -xF '      tier: ${{ needs.plan.outputs.tier }}' >/dev/null && grep -qxF '      tier: ${{ steps.paths.outputs.tier }}' "$1"; }
 check "gate.yml: the e2e call passes the plan's tier" gate_e2e_tier "$GY"
-gate_e2e_engines() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -qxF "      all_engines: \${{ needs.plan.outputs.e2e_full == 'true' }}"; }
+gate_e2e_engines() { sed -n '/^  e2e:$/,/^  [^ ]/p' "$1" | grep -xF "      all_engines: \${{ needs.plan.outputs.e2e_full == 'true' }}" >/dev/null; }
 check "gate.yml: ... and whether it asks for every engine" gate_e2e_engines "$GY"
 mkdir -p "$GP"
 sed 's/^      all_engines: .*/      all_engines: false/' "$GY" >"$GP/engines.yml"
 check "gate.yml guard: the engines never asked for fails" not gate_e2e_engines "$GP/engines.yml"
 
 # gate.yml's Go job: no harness step (the harness job runs beside it), the
-# darwin cross-build skipped on a pull request only, batch or not; go.yml's job, the
+# darwin cross-build skipped on a pull request only; go.yml's job, the
 # queue's for the engine, keeps both.
 gate_go_job() { awk '/^  go:$/ {p = 1; print; next} p && /^  [^ ]/ {exit} p' "$1"; }
 go_job_ok() {
   local j
   j="$(gate_go_job "$1")"
   [ -n "$j" ] && ! grep -q 'harness-test.sh' <<<"$j" &&
-    grep -qxF "          LEM_GO_TEST_DARWIN: \${{ (needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push') && '0' || '1' }}" <<<"$j" &&
+    grep -qxF "          LEM_GO_TEST_DARWIN: \${{ needs.plan.outputs.tier == 'fast' && '0' || '1' }}" <<<"$j" &&
     grep -qxF "    if: needs.plan.outputs.harness == 'true'" "$1"
 }
 check "gate.yml: the go job has no harness step, and skips darwin on a pull request only" go_job_ok "$GY"
-sed "s/(needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push') \&\& '0' || '1'/'0'/" "$GY" >"$GP/darwin.yml"
+sed "s/needs.plan.outputs.tier == 'fast' \&\& '0' || '1'/'0'/" "$GY" >"$GP/darwin.yml"
 check "gate.yml guard: darwin skipped in the queue too fails" not go_job_ok "$GP/darwin.yml"
 sed '/^          LEM_GO_TEST_DARWIN:/a\      - run: ./scripts/harness-test.sh' "$GY" >"$GP/go_harness.yml"
 check "gate.yml guard: the harness step back in the go job fails" not go_job_ok "$GP/go_harness.yml"

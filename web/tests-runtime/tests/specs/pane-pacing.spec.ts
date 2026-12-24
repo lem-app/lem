@@ -3,6 +3,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { lostChannels } from '../lib/channels.ts';
 import { D, RES, U1, cpState, signIn, since, workspace, type Res } from '../lib/rt.ts';
 
 // How many frames the dashboard loads at once (web/dashboard/src/runtime/pacing.ts).
@@ -91,6 +92,7 @@ test('a reload with 20 panes loads them a few at a time and connects them all wi
   const groups = [terms.slice(0, 8), terms.slice(8, 16), terms.slice(16)];
 
   const loading = await countLoading(page);
+  const lost = await lostChannels(page);
   const t0 = Date.now();
   await page.reload();
   // Every pane is shown once: a pane connects when first shown.
@@ -105,9 +107,10 @@ test('a reload with 20 panes loads them a few at a time and connects them all wi
     await expect.poll(() => statuses(page, g), { timeout: 90_000 }).toEqual(g.map(() => 'open'));
   }
 
-  // One permit request each.
-  const asked = since((await cpState()).connections, t0).filter((c) => terms.some((t) => t.id === c.resource));
-  expect(asked.map((c) => c.resource).sort()).toEqual(terms.map((t) => t.id).sort());
+  // One permit request each, and one more only for a channel the browser lost.
+  const asked = since((await cpState()).connections, t0).map((c) => c.resource);
+  const due = await Promise.all(terms.map(async (t) => ({ id: t.id, asks: 1 + (await lost(t)) })));
+  expect(terms.map((t) => ({ id: t.id, asks: asked.filter((id) => id === t.id).length }))).toEqual(due);
   const { most, loaded } = await loading();
   expect(loaded).toBeGreaterThanOrEqual(PANES);
   expect(most).toBeLessThanOrEqual(LOADING_AT_ONCE);

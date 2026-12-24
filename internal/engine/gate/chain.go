@@ -49,13 +49,13 @@ func (g *Gate) commit(c content) error {
 const offerLife = 10 * time.Minute
 
 // offer is the chain of a lock this machine does not have, verified and kept in memory alone. The
-// machine is as it was until a browser with a pass starts it at this very head, so whoever holds a
-// part of the chain back holds the start back and gets no machine on an earlier state.
+// machine is as it was until a browser with a pass starts it at this very head, or, where it was added
+// with this lock, until the chain has the head it was added with. So whoever holds a part of the chain
+// back holds the start back and gets no machine on an earlier state.
 type offer struct {
-	chain       *chain
-	built       built
-	endorsement string
-	at          time.Time
+	chain *chain
+	built built
+	at    time.Time
 }
 
 // goesOn is whether t is the next part of this offer.
@@ -122,14 +122,6 @@ func (g *Gate) takeOffer(t wire.LockTake, refused *string) error {
 		}
 	}
 	g.offer.at = g.cfg.Now()
-	if t.Endorsement == "" {
-		return nil
-	}
-	if g.endorsedUntil(g.offer.built.state, t.Endorsement) == 0 {
-		*refused = refusedEndorsement
-		return nil
-	}
-	g.offer.endorsement = t.Endorsement
 	return nil
 }
 
@@ -155,9 +147,9 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 		if err != nil {
 			return err
 		}
-		c, endorsement := &chain{LockID: a.LockID, Genesis: a.Genesis, Changes: []string{}, Head: a.Head, Since: g.cfg.Now().Unix()}, ""
+		c := &chain{LockID: a.LockID, Genesis: a.Genesis, Changes: []string{}, Head: a.Head, Since: g.cfg.Now().Unix()}
 		if kept := g.offer; kept != nil && kept.chain.LockID == a.LockID && kept.chain.Head == a.Head {
-			c.First, c.Changes, endorsement = kept.chain.First, kept.chain.Changes, kept.endorsement
+			c.First, c.Changes = kept.chain.First, kept.chain.Changes
 		} else if _, err := lock.DecodeFirst(s.pass.Statement); err == nil {
 			first, err := s.pass.Encode()
 			if err != nil {
@@ -189,9 +181,9 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 		}
 		next := content{Ended: g.content.Ended, SecretEpoch: g.epoch + 1, Chain: c}
 		next.endShares()
-		// It may have been good when it was offered and be over now, which is no reason not to start.
-		if g.endorsedUntil(b.state, endorsement) != 0 {
-			next.Endorsement = endorsement
+		if g.heard == nil {
+			// So that the engine, if it stops right after, finds this lock new.
+			g.begin(toldTo{})
 		}
 		if err := g.commit(next); err != nil {
 			return err
@@ -204,12 +196,11 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 // Why Changes were not taken.
 const (
 	refusedFork = "fork"
-	refusedGap  = "gap"
-	refusedBad  = "refused"
+	// One before is missing, or, for a machine that joins, the head it was added with is not there yet.
+	refusedGap = "gap"
+	refusedBad = "refused"
 	// This lock was turned off here, or taken off at the machine, and does not start again.
 	refusedEnded = "ended"
-	// The Changes were taken, if any came with it.
-	refusedEndorsement = "endorsement"
 )
 
 // Take takes Changes the machine missed, all or none, and says why not. Each counts by the passkey
@@ -235,7 +226,7 @@ func (g *Gate) Take(t wire.LockTake) (refused string) {
 		if err := g.takeChanges(t, &refused); err != nil || refused != "" {
 			return err
 		}
-		return g.endorse(t.Endorsement, &refused)
+		return g.takeNamesKey(t.NamesKey)
 	})
 	if errors.Is(err, errWrite) {
 		refused = string(Unwritable)
@@ -245,39 +236,52 @@ func (g *Gate) Take(t wire.LockTake) (refused string) {
 	return refused
 }
 
-// The first part of a chain, for a machine that has only the lock ID and head it was added with.
-// Each part is checked from that ID, so it matters to nobody who brings it.
+// join is for a machine that has only the lock ID and head it was added with. Each part is checked from
+// that ID, so it matters to nobody who brings it. Nothing is written before the head is there: this lock may
+// have two true histories, and a machine that kept the one without its head would wait for good.
 func (g *Gate) join(t wire.LockTake, refused *string) error {
-	if t.First == "" {
-		*refused = refusedGap
-		return nil
-	}
 	id, err := hash32(g.content.Joining.LockID)
 	if err != nil {
 		return err
 	}
-	c := g.content
-	next, b, err := g.chainFrom(id, t)
+	want, err := hash32(g.content.Joining.Head)
 	if err != nil {
 		return err
 	}
-	c.Chain = next
+	var next *chain
+	var b built
+	if t.First != "" {
+		if next, b, err = g.chainFrom(id, t); err != nil {
+			return err
+		}
+	} else {
+		if g.offer == nil || g.offer.chain.LockID != g.content.Joining.LockID {
+			*refused = refusedGap
+			return nil
+		}
+		if next, b, err = g.offer.chain.extend(g.offer.built, t, refused); err != nil || *refused != "" {
+			return err
+		}
+		if next == nil {
+			next, b = g.offer.chain, g.offer.built
+		}
+	}
+	if !slices.Contains(b.heads, want) {
+		g.offer = &offer{chain: next, built: b, at: g.cfg.Now()}
+		*refused = refusedGap
+		return nil
+	}
+	c := g.content
+	c.Chain, c.Joining = next, nil
 	c.Ended = slices.Clone(c.Ended)
-	c.arrived(b.heads)
 	if !b.state.Locked() {
 		c.end(c.Chain.LockID)
 	}
-	return g.commit(c)
-}
-
-// Whether the chain is as long now as the one the machine was added with.
-func (c *content) arrived(heads [][32]byte) {
-	if c.Joining == nil {
-		return
+	if err := g.commit(c); err != nil {
+		return err
 	}
-	if want, err := hash32(c.Joining.Head); err == nil && slices.Contains(heads, want) {
-		c.Joining = nil
-	}
+	g.offer = nil
+	return nil
 }
 
 // extend is the chain with the Changes in t after it, or nil when it has them all.
@@ -324,68 +328,45 @@ func (c *chain) extend(b built, t wire.LockTake, refused *string) (*chain, built
 }
 
 func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
-	if g.content.Chain == nil {
+	if g.content.Joining != nil {
 		return g.join(t, refused)
 	}
 	next, after, err := g.content.Chain.extend(g.built, t, refused)
 	if err != nil || next == nil {
 		return err
 	}
-	was := g.built.state.Trust().Epoch
+	was, now := g.built.state.Trust(), after.state.Trust()
 	c := g.content
 	c.Ended, c.Chain = slices.Clone(c.Ended), next
 	// Off makes a new secret too: whoever can ask for it without a pass from now on gets one that
 	// opens nothing recorded while Lock was on.
 	if !after.state.Locked() {
 		c.end(next.LockID)
+		c.SecretEpoch, c.NamesKey = g.epoch+1, ""
+	} else if now.Epoch != was.Epoch {
 		c.SecretEpoch = g.epoch + 1
-	} else if after.state.Trust().Epoch != was {
-		c.SecretEpoch, c.Endorsement = g.epoch+1, ""
 		c.endShares()
 	}
-	c.arrived(after.heads)
+	if now.NamesKeyID != was.NamesKeyID {
+		c.NamesKey = ""
+	}
 	return g.commit(c)
 }
 
-// endorse keeps the word of a browser with a pass that this machine has this key: of several, the one
-// that holds the longest. They have no date, so the control plane can bring back an older one that
-// is still good, which must not cut the present one short.
-func (g *Gate) endorse(e string, refused *string) error {
-	if e == "" {
+// takeNamesKey keeps the key the state names. Who brings it does not matter, and another is none of
+// this lock's: the report then goes without one, and a browser that has it brings it.
+func (g *Gate) takeNamesKey(k string) error {
+	key, err := hash32(k)
+	if err != nil || !g.on || g.shut() != nil || k == g.content.NamesKey {
 		return nil
 	}
-	if !g.on || g.shut() != nil {
-		*refused = refusedEndorsement
-		return nil
-	}
-	end := g.endorsedUntil(g.built.state, e)
-	if end == 0 {
-		*refused = refusedEndorsement
-		return nil
-	}
-	if end <= g.endorsedUntil(g.built.state, g.content.Endorsement) {
+	t := g.built.state.Trust()
+	if lock.NamesKeyID(t.LockID, key) != t.NamesKeyID {
 		return nil
 	}
 	c := g.content
-	c.Endorsement = e
+	c.NamesKey = k
 	return g.commit(c)
-}
-
-// endorsedUntil is when the pass above an endorsement ends, or 0 if it does not hold now.
-func (g *Gate) endorsedUntil(s lock.State, e string) uint64 {
-	b, err := protocol.DecodeBase64URL(e)
-	if err != nil {
-		return 0
-	}
-	signed, err := lock.VerifyEndorsement(s, b, g.identity(), g.cfg.Now())
-	if err != nil {
-		return 0
-	}
-	pass, err := s.VerifyPass(signed, g.cfg.Now())
-	if err != nil {
-		return 0
-	}
-	return pass.NotAfter
 }
 
 // Shared records that a share is good from now on: proven under the secret of that epoch, or, with
@@ -463,24 +444,27 @@ const maxReport = 66 << 10
 
 // Report is what the machine holds, from the Change after sequence number from, and who its shares let
 // in: nil shares are ones it could not read, which is not to have none.
-func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare) ([]byte, error) {
+// names adds what a dashboard from before a lock's names would refuse the report for.
+func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare, names bool) ([]byte, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sync()
 	r := wire.LockReport{State: "off", Key: protocol.EncodeBase64URL(g.key.PublicKey().Bytes()), Refused: refused}
 	size := 1024
+	if names {
+		if err := g.addNames(&r); err != nil {
+			return nil, err
+		}
+	}
 	switch c := g.content.Chain; {
 	case g.broken != nil && (c == nil || g.broken.Code == Unreadable):
 		// Never "off", which a browser believes.
 		r.State = string(g.broken.Code)
-	case c == nil && g.content.Joining != nil:
+	case g.content.Joining != nil:
 		r.State, r.LockID, r.Head = "joining", g.content.Joining.LockID, g.content.Joining.Head
 	case c != nil:
 		if g.on {
 			r.State = "on"
-		}
-		if g.content.Joining != nil {
-			r.State = "joining"
 		}
 		r.LockID, r.Head, r.Seq = c.LockID, c.Head, g.built.state.Trust().Seq
 		if from == 0 {
@@ -507,15 +491,24 @@ func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare) ([]b
 	return b, wire.ValidateType("lock_report", b)
 }
 
+// What this engine reads, whatever its lock is: a browser writes names only for a lock whose machines
+// all read them.
+func (g *Gate) addNames(r *wire.LockReport) error {
+	r.Reads = lock.Version
+	key, err := hash32(g.content.NamesKey)
+	if err != nil || g.shut() != nil {
+		return nil
+	}
+	b, err := g.secret.WrapLockNames(nil, protocol.OpBinding{CPOrigin: g.box.CPOrigin, MachineID: g.box.MachineID, KeyVersion: g.box.KeyVersion,
+		Epoch: g.epoch}, g.built.state.Trust().LockID, key)
+	r.NamesKey = protocol.EncodeBase64URL(b)
+	return err
+}
+
 // lastPart adds what comes once the browser has the whole chain. A part that brings some of the chain
 // may leave it to the next. One that brings none has no next, or the browser would ask for ever: there
 // the shares are cut and the report says so, the ones that let somebody in first.
 func (g *Gate) lastPart(r *wire.LockReport, size int, shares []wire.LockShare) error {
-	e := g.content.Endorsement
-	if g.shut() != nil || e != "" && g.endorsedUntil(g.built.state, e) == 0 {
-		e = ""
-	}
-	size += len(e)
 	var in, ended []wire.LockShare
 	for _, s := range shares {
 		if s.Ended = g.shut() != nil || !g.shareGood(s.ID); s.Ended {
@@ -543,7 +536,6 @@ func (g *Gate) lastPart(r *wire.LockReport, size int, shares []wire.LockShare) e
 		r.More = true
 		return nil
 	}
-	r.Endorsement = e
 	if shares != nil {
 		r.Shares, r.SharesCut = fit, len(fit) < len(shares)
 	}
@@ -579,7 +571,21 @@ type Status struct {
 	// When this machine took the lock, by its own clock, and the passkey that turned it on.
 	Since time.Time
 	By    string
+	// The latest of what Changes did, oldest first.
+	Latest []Event
+
+	names *[32]byte
 }
+
+// Called is what the owner calls a passkey, or empty.
+func (s Status) Called(p lock.Passkey) string {
+	if s.names == nil {
+		return ""
+	}
+	return p.Label(s.Trust.LockID, *s.names)
+}
+
+const latestShown = 5
 
 // Inspect reads the lock and changes nothing, whatever it finds.
 func Inspect(d *devstate.Dir, account string) (Status, error) {
@@ -587,22 +593,17 @@ func Inspect(d *devstate.Dir, account string) (Status, error) {
 	if err != nil || c.Chain == nil {
 		return Status{On: c.Joining != nil, Joining: c.Joining != nil, Ended: len(c.Ended) > 0}, err
 	}
-	return status(c, b), nil
+	st := status(c, b)
+	st.Latest = c.Chain.events(b, 0)
+	st.Latest = st.Latest[max(0, len(st.Latest)-latestShown):]
+	return st, nil
 }
 
 func status(c content, b built) Status {
 	t := b.state.Trust()
-	st := Status{Trust: &t, On: c.on(b), Joining: c.Joining != nil, Head: b.head(), Since: time.Unix(c.Chain.Since, 0)}
-	signed, err := signedOf(c.Chain.First)
-	if err != nil {
-		return st
-	}
-	if first, err := lock.DecodeFirst(signed.Statement); err == nil {
-		for _, p := range first.Passkeys {
-			if bytes.Equal(p.CredentialID, signed.Assertion.CredentialID) {
-				st.By = p.Name()
-			}
-		}
+	st := Status{Trust: &t, On: c.on(b), Joining: c.Joining != nil, Head: b.head(), Since: time.Unix(c.Chain.Since, 0), By: c.Chain.starter()}
+	if key, err := hash32(c.NamesKey); err == nil {
+		st.names = &key
 	}
 	return st
 }
@@ -640,7 +641,7 @@ func Forget(d *devstate.Dir) error {
 			_ = json.Unmarshal(raw, &f)
 			_ = json.Unmarshal(f.Content, &c)
 		}
-		c.Endorsement = ""
+		c.NamesKey = ""
 		if c.Chain != nil {
 			c.end(c.Chain.LockID)
 			c.Chain = nil

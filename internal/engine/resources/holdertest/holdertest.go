@@ -70,7 +70,7 @@ func Start(t testing.TB) *Holder {
 	served := make(chan error, 1)
 	go func() {
 		served <- ptyholder.Serve(ctx, ptyholder.Config{Socket: h.Client.Socket, NewScreen: newScreen, Logf: log.Printf,
-			Env:  []string{"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="},
+			Env:  []string{"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV=", "GORACE=" + os.Getenv("GORACE")},
 			User: hostuser.Account{UID: uint32(os.Getuid()), Home: home, Shell: "/bin/sh"}})
 	}()
 	t.Cleanup(func() {

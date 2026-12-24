@@ -11,7 +11,7 @@
 cu_unknown_images() { # e2e-clean.sh
   local lem_tag
   eval "$(grep '^lem_tag=' "$1")"
-  grep -rhoE 'lem-[a-z-]+:local-\$LEM_CHECKOUT_ID' "$REPO"/scripts/*.sh | sed 's/\$LEM_CHECKOUT_ID$/0123abcd/' | grep -vE "$lem_tag"
+  grep -rhoE 'lem-[a-z-]+:(local-)?\$LEM_CHECKOUT_ID' "$REPO"/scripts/*.sh | sed 's/\$LEM_CHECKOUT_ID$/0123abcd/' | grep -vE "$lem_tag"
 }
 check "e2e-clean.sh knows every image a script tags for its checkout" test -z "$(cu_unknown_images "$REPO/scripts/e2e-clean.sh")"
 # Planted: one it was not told of.
@@ -118,7 +118,7 @@ done <<<"$CU_ALL"
 cu_missing() { # DIR: the scripts that hold a clean-up and are not in the list
   local f
   for f in $(grep -l '^cleanup() {' "$1"/*.sh); do
-    awk '/^cleanup\(\) \{/,/^}/' "$f" | grep -qE 'docker|lem_(clean|ended|teardown)' && ! grep -q "^${f##*/}|" <<<"$CU_ALL" && echo "${f##*/}"
+    awk '/^cleanup\(\) \{/,/^}/' "$f" | grep -E 'docker|lem_(clean|ended|teardown)' >/dev/null && ! grep -q "^${f##*/}|" <<<"$CU_ALL" && echo "${f##*/}"
   done
 }
 check "clean-ups: each script that has one is tried here [$(cu_missing scripts | paste -sd' ')]" test -z "$(cu_missing scripts)"

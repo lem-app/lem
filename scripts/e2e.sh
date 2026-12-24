@@ -110,7 +110,7 @@ spec_list() {
     fi
     if [[ $line =~ $re ]]; then
       seen[${BASH_REMATCH[1]}]=1
-      if [[ " ${2:-} " == *" ${BASH_REMATCH[1]} "* ]]; then items[${BASH_REMATCH[1]}:${BASH_REMATCH[2]}]=1; else items[${BASH_REMATCH[1]}]=1; fi
+      if [[ " ${2:-} " == *" ${BASH_REMATCH[1]} "* ]]; then items["${BASH_REMATCH[1]}:${BASH_REMATCH[2]}"]=1; else items[${BASH_REMATCH[1]}]=1; fi
       n=$((n + 1))
       continue
     fi
@@ -153,7 +153,7 @@ export E2E_OWN_TABS
 # The lock lane's journeys, each on an account of its own (owner-<n>@lem.test):
 # the control plane counts what one person asks in a minute, and one journey's
 # is not to be spent by the one before. Enough for each to be run twice.
-LOCK_OWNERS=32
+LOCK_OWNERS=50
 if [ "${E2E_LANE:-}" = lock ]; then
   E2E_MORE_USERS="$(for ((i = 1; i <= LOCK_OWNERS; i++)); do
     printf ',{"sub":"owner-%d","email":"owner-%d@lem.test","email_verified":true,"name":"Owner %d"}' "$i" "$i" "$i"
@@ -218,6 +218,13 @@ check_containment() {
   return "$bad"
 }
 
+# Answered once it listens again (port 8082), or the next page would get the
+# edge's 502.
+control_again() {
+  "${COMPOSE[@]}" restart control >/dev/null 2>&1 &&
+    timeout 30 "${COMPOSE[@]}" exec -T control sh -c 'until grep -qs ":1F92 0*:0000 0A" /proc/net/tcp /proc/net/tcp6; do sleep 0.1; done' >/dev/null 2>&1
+}
+
 turn_back() {
   local i
   for i in $(seq 1 60); do
@@ -242,6 +249,7 @@ serve_requests() {
       case "$action" in
         "restart a-engine" | "restart b-engine" | "restart edge-engine" | "restart control" | \
         "stop a-engine" | "start a-engine" | "stop b-engine" | "start b-engine" | \
+        "stop c-engine" | "start c-engine" | \
         "stop control" | "start control" | "stop meter" | "start meter")
           say "asked: $action"
           if "${COMPOSE[@]}" ${action} >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
@@ -294,7 +302,7 @@ serve_requests() {
           say "asked: $action"
           if "${COMPOSE[@]}" exec -T b-engine sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
             "${COMPOSE[@]}" restart b-engine >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
-        "lock-status "[abc] | "lock-off "[abc] | "damage-lock "[abc])
+        "lock-status "[abc] | "lock-off "[abc] | "damage-lock "[abc] | "make-old-lock "[abc] | "old-lock "[abc])
           # The lock lane only: a machine under Lock, or with a damaged one,
           # refuses the browsers of every other spec.
           say "asked: $action"
@@ -304,18 +312,18 @@ serve_requests() {
           else res="failed"; fi ;;
         "offer-lock "true | "offer-lock "false)
           # The lock lane only: whether this deployment offers Lock, which the
-          # control plane reads as it starts. Answered once it listens again
-          # (port 8082), or the next page would get the edge's 502.
+          # control plane reads as it starts.
           say "asked: $action"
           # shellcheck disable=SC2016 # expanded in the container
           if [ "${E2E_LANE:-}" = lock ] &&
             "${COMPOSE[@]}" exec -T -u 0 control sh -c 'sed -i "s/\"lock\": {\"enabled\": [a-z]*}/\"lock\": {\"enabled\": $1}/" "$LEM_CONFIG" && grep -q "\"enabled\": $1}," "$LEM_CONFIG"' sh "${action##* }" >/dev/null 2>&1 &&
-            "${COMPOSE[@]}" restart control >/dev/null 2>&1 &&
-            timeout 30 "${COMPOSE[@]}" exec -T control sh -c 'until grep -qs ":1F92 0*:0000 0A" /proc/net/tcp /proc/net/tcp6; do sleep 0.1; done' >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
+            control_again; then res=ok; else res="failed"; fi ;;
         "reenrol all")
           # The lock lane only: the machines go to another account, with nothing
           # left of the one before. Its log goes too, or a link shown there
-          # earlier would be taken for the new one.
+          # earlier would be taken for the new one. The control plane counts the
+          # machines added in an hour in memory, and the lane adds more than one
+          # network may: it starts anew for each account.
           say "asked: $action"
           res=ok
           if [ "${E2E_LANE:-}" != lock ] || ! "${COMPOSE[@]}" start a-engine b-engine c-engine >/dev/null 2>&1; then res="failed"; fi
@@ -324,7 +332,7 @@ serve_requests() {
             # shellcheck disable=SC2016 # expanded in the container
             "${COMPOSE[@]}" exec -T "$how-engine" sh -c 'rm -rf "${XDG_STATE_HOME:?}/lem" "/logs/$MACHINE-enroll.log"' >/dev/null 2>&1 || res="failed"
           done
-          if [ "$res" = ok ] && ! "${COMPOSE[@]}" restart a-engine b-engine c-engine >/dev/null 2>&1; then res="failed"; fi ;;
+          if [ "$res" = ok ] && ! { control_again && "${COMPOSE[@]}" restart a-engine b-engine c-engine >/dev/null 2>&1; }; then res="failed"; fi ;;
         *) res="refused: not on the list" ;;
       esac
       # Renamed into place: the probe reads <id>.done as soon as it exists.
@@ -542,7 +550,7 @@ phase() {
 # The lock lane's tests are what shows that a machine refuses a browser, so
 # none may drop out unseen: how many there are, and the reasons for which one
 # may be skipped, a pattern. No reason: none may.
-LOCK_TESTS=21
+LOCK_TESTS=30
 # lock_lane_ok RESULTS LIST ARG...: RESULTS is Playwright's JSON report; LIST
 # its --list output, with the ARGs of this shard, or - for a whole lane. Every
 # test ran and passed: a skipped one is red too. Says it in one line.

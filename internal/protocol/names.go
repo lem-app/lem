@@ -143,7 +143,7 @@ func (n *Names) data(kind NameKind, id string) ([]byte, error) {
 // it is given or changed and keep the result; never once per message sent. r supplies the nonce:
 // nil, except in the vectors.
 func (n *Names) Seal(r io.Reader, kind NameKind, id, name string) (string, error) {
-	if !validLabel(name) {
+	if !ValidLabel(name) {
 		return "", fieldErr("name", "must be a label")
 	}
 	ad, err := n.data(kind, id)
@@ -174,7 +174,7 @@ func (n *Names) Open(kind NameKind, id, sealed string) (string, error) {
 		return "", ErrNames
 	}
 	name := string(bytes.TrimRight(p, "\x00"))
-	if !validLabel(name) {
+	if !ValidLabel(name) {
 		return "", ErrNames
 	}
 	return name, nil

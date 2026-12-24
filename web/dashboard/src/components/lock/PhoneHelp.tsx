@@ -36,14 +36,15 @@ export function PhoneHelp() {
       live = false;
     };
   }, []);
-  if (phone === null) return null;
+  // There from the first: a screen reader tells what comes into it.
+  if (phone === null) return <div role="status" />;
   return (
-    <div className="flex w-full flex-col gap-1.5 text-left text-sm" data-testid="phone-help">
+    <div role="status" className="flex w-full flex-col gap-1.5 text-left text-sm" data-testid="phone-help">
       <h3 className="font-medium">{TITLE[phone]}</h3>
       {phone === 'can' && (
         <ol className="list-decimal space-y-1 pl-5 text-secondary-foreground">
           <li>Turn on Bluetooth on both devices.</li>
-          <li>Press “Use passkey” and choose the phone or tablet.</li>
+          <li>Press “Use passkey”. If you are asked where, choose the phone or tablet.</li>
           <li>Scan the code with its camera.</li>
         </ol>
       )}

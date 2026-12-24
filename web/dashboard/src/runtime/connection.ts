@@ -22,7 +22,7 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { parseVersion } from '@/lib/engine-version';
 import { LockStop, STOP_TEXT, type Stop } from '@/lock/stop';
 import { actionFor, type ConnectionLock } from '@/lock/tab';
-import { USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
+import { SESSION_ENDED, USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
 import type {
   ConnectionCreateResponse,
   FrameIn,
@@ -56,7 +56,6 @@ export const CHECK_TIMEOUT_MS = 5_000;
 // Every page reopens its socket at once after a CP restart: spread their checks.
 export const OPEN_JITTER_MS = 2_000;
 const SHARE_MS = 1_000;
-const SESSION_ENDED = 4001;
 // 12 + 4 + 10 s stays inside the host's ICE failure (about 30 s) and Firefox's DTLS close (about 25
 // s).
 export const RESTART_START_MS = 12_000;
@@ -993,6 +992,7 @@ export class ResourceConnection {
               ? this.words.ended
               : 'Access was revoked.'
             : 'The connection ended.',
+          ...(revoked ? { revoked: true } : {}),
         });
         if (!revoked && this.again()) await this.connect(true);
         return;
@@ -1365,7 +1365,7 @@ export class ResourceConnection {
       const a = this.attempt;
       this.endAttempt('revoked');
       if (this.d.guest !== undefined) this.endRevoked(a);
-      else this.set({ status: 'closed', path: null, detail: 'Access was revoked.' });
+      else this.set({ status: 'closed', path: null, detail: 'Access was revoked.', revoked: true });
       return;
     }
     if (!machine.online || (this.attempt !== null && !this.signalingOpen)) {

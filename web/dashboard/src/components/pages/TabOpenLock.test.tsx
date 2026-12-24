@@ -493,7 +493,7 @@ describe('with the real lock and a machine that is locked', () => {
       resource: TRM,
       share_id: SHR,
     });
-    await until(() => screen.queryByText(STOP_TEXT.identity) !== null);
+    await until(() => screen.queryByText(STOP_TEXT.owner) !== null);
     expect(p.createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });

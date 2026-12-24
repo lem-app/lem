@@ -5,9 +5,7 @@
 # The gate, locally: what gate.yml's fast tier runs for the paths
 # this checkout changes against origin/main, each check in containers, at once.
 #
-#   scripts/gate.sh              # what the change needs on the batch that lands it;
-#                                # a push to its own pull request runs that
-#                                # without the browser shards
+#   scripts/gate.sh              # what the change needs on its pull request
 #   scripts/gate.sh --all        # every check, whatever changed
 #   scripts/gate.sh --full       # plan as the merge queue does; the full-tier
 #                                # suites are only named: they are CI's
@@ -35,7 +33,7 @@ cd "$REPO_ROOT"
 # credentials (90 in ten minutes), which half the suite on one topology
 # overruns. The other lanes in fewer shards than CI's.
 E2E_CP_LANES_FAST="chromium:1/6 chromium:2/6 chromium:3/6 chromium:4/6 chromium:5/6 chromium:6/6"
-E2E_CP_LANES_QUEUE="$E2E_CP_LANES_FAST probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut lock:1/2 lock:2/2"
+E2E_CP_LANES_QUEUE="$E2E_CP_LANES_FAST probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut lock:1/3 lock:2/3 lock:3/3"
 
 run_check() {
   # The harness tests' seam, honoured only inside their container.
@@ -120,8 +118,9 @@ lib_users() {
 # What the change touches of what an independent review reads before it merges
 # (ci-paths.sh: its reviewed areas, and CI's own files), from paths on stdin.
 # REVIEW_TOO is read as well, though its changes need no more suites: the
-# dashboard's half of Lock, and of the wire format.
-REVIEW_TOO='^web/dashboard/src/(lock/|api/wire[.]ts$)'
+# dashboard's half of Lock, and of the wire format; which tests stop nobody, and
+# what lets them.
+REVIEW_TOO='^web/dashboard/src/(lock/|api/wire[.]ts$)|^quarantine[.]json$|^web/tests-runtime/tests/(lib/deal[.]mjs$|meta/held)'
 review_note() {
   local list
   list="$(mktemp)"
@@ -269,7 +268,7 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, the tests' networks, new fixed waits in tests"
+echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, the tests' networks, statuses lost to a pipe or a bare !, new fixed waits in tests, the quarantined tests"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-doc-refs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-docs.sh >>"$LOGS/always.log" 2>&1 &&
@@ -279,7 +278,9 @@ scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-pr-diff.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-undone-work.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-networks.sh >>"$LOGS/always.log" 2>&1 &&
-  scripts/check-test-waits.sh >>"$LOGS/always.log" 2>&1 ||
+  scripts/check-lost-status.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-test-waits.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-quarantine.sh >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }
 
 pids=()

@@ -23,6 +23,8 @@ const (
 	ErrAlgorithm Refusal = "algorithm"
 	ErrPublicKey Refusal = "public-key"
 	ErrBrowser   Refusal = "browser-key"
+	// No names key where there must be one, or another than the lock has.
+	ErrNamesKey Refusal = "names-key"
 
 	// Verifying a passkey's assertion.
 	ErrClientData   Refusal = "client-data"
@@ -51,7 +53,9 @@ const (
 	// browser that sees a different one.
 	ErrHead Refusal = "head"
 	// No room for a Change that does more than take away.
-	ErrChainFull   Refusal = "chain-full"
+	ErrChainFull Refusal = "chain-full"
+	// What is written beside a passkey that stays was altered.
+	ErrLabels      Refusal = "labels"
 	ErrRPIDChanged Refusal = "rp-id-changed"
 	ErrEpoch       Refusal = "epoch"
 	ErrSequence    Refusal = "sequence"
@@ -64,8 +68,6 @@ const (
 	ErrProofTime Refusal = "proof-time"
 	ErrHighS     Refusal = "high-s"
 	ErrProof     Refusal = "proof"
-	// No browser whose pass is good now vouches for this machine's key.
-	ErrNotEndorsed Refusal = "not-endorsed"
 	// The pass's browser did not let this tab open this.
 	ErrDelegation Refusal = "delegation"
 )

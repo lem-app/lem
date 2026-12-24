@@ -28,7 +28,7 @@ type Config struct {
 	Machine lock.Machine
 	// The owner's account: a lock made for another is not this machine's.
 	Account string
-	// The machine's own public key, which an endorsement and a tab's proof name.
+	// The machine's own public key, which a tab's proof names.
 	Key [32]byte
 	// The machine's own wall clock, which the control plane does not set.
 	Now func() time.Time
@@ -50,6 +50,14 @@ type Gate struct {
 	// What broke may pass, a full disk say, so the next look tries again.
 	again bool
 	used  used
+	news  []Event
+	// How far the lock was read into news, how far News gave it, and how far it is on disk as told.
+	heard, given, told *toldTo
+	// How far each start since then gave it, the oldest first, and whether this one is among them.
+	starts  []string
+	counted bool
+	// Told, on a goroutine of its own, that there is news.
+	onNews func()
 
 	secret    protocol.MachineSecret
 	epoch     uint32
@@ -89,6 +97,11 @@ func (s stamp) same(o stamp) bool {
 func Open(cfg Config) (*Gate, error) {
 	g := &Gate{cfg: cfg, box: protocol.SecretBinding{CPOrigin: cfg.Machine.CPOrigin, MachineID: cfg.Machine.MachineID,
 		KeyVersion: cfg.Machine.KeyVersion}}
+	g.told, g.starts = readTold(cfg.Dir)
+	if g.told != nil {
+		heard := *g.told
+		g.heard = &heard
+	}
 	if err := g.load(); err != nil {
 		return nil, err
 	}
@@ -141,6 +154,9 @@ func (g *Gate) loadGuarded() error {
 		// It says nothing about the file, so what is known of the lock stays known.
 		g.fail(err)
 		return g.follow()
+	}
+	if err == nil {
+		g.hear(c, b)
 	}
 	g.seen, g.content, g.built = at, c, b
 	g.broken, g.again = nil, false

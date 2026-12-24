@@ -32,8 +32,10 @@ import {
   MAX_WORKSPACES,
   MINTED_MACHINE,
   freshId,
+  holds,
   leaf,
   leaves,
+  paneCount,
   panesOf,
   split,
   workspaceOf,
@@ -43,8 +45,10 @@ import {
   type TreeNode,
 } from './layout/model';
 import {
+  bringPane,
   closeEmpty as closeEmptyOp,
   closePane as closePaneOp,
+  closePaneIn,
   closeWorkspace as closeWorkspaceOp,
   createWorkspace as createWorkspaceOp,
   evenSizes,
@@ -62,6 +66,7 @@ import {
   splitPane,
   swapLeaves,
   type Edit,
+  type LeafAt,
   type Refusal,
   type Side,
 } from './layout/ops';
@@ -120,6 +125,8 @@ interface TabBase {
   label: string;
   guest?: GuestInfo;
   elsewhere?: true;
+  // Only as a workspace that has it away draws it (awayTab): the workspace where it is live.
+  liveIn?: Item;
   suspended?: Suspended;
   // Its connection was relay only by the person's choice, which a resume keeps.
   relayOnly?: true;
@@ -214,6 +221,23 @@ export interface IdleTab extends TabBase {
   host: null;
 }
 
+// The pane where it is away: no connection and no frame of its own.
+export const awayTab = (t: Tab, liveIn: Item): IdleTab => ({
+  id: t.id,
+  seq: t.seq,
+  machineId: t.machineId,
+  machineAlias: t.machineAlias,
+  ref: t.ref,
+  label: t.label,
+  ...(t.guest === undefined ? {} : { guest: t.guest }),
+  liveIn,
+  idle: 'ready',
+  item: t.item,
+  since: 0,
+  conn: null,
+  host: null,
+});
+
 export const KEYS_WAIT_MS = 10_000;
 
 export class WorkspaceFull extends Error {
@@ -252,13 +276,27 @@ export interface WorkspaceView {
   tiles: Tiles | null;
 }
 
-export interface Tiles {
+export interface OpenTiles {
   workspaces: readonly Item[];
   current: Item;
   index: number;
   selected: string;
   zoom: string | null;
+  // Each pane's workspace: the one where it is live.
+  live: ReadonlyMap<string, Item>;
 }
+
+// The panes of `w` that are live there.
+export const livePanes = (w: Item, live: OpenTiles['live']): string[] =>
+  panesOf(w.root).filter((id) => live.get(id)?.id === w.id);
+
+// How the workspace shown draws a pane it has: as it is, or away.
+export function drawnTab(t: Tab, tiles: Pick<OpenTiles, 'current' | 'live'>): Tab {
+  const at = tiles.live.get(t.id);
+  return at === undefined || at.id === tiles.current.id || !holds(tiles.current, t.id) ? t : awayTab(t, at);
+}
+
+export type Tiles = OpenTiles | (Omit<OpenTiles, 'current'> & { current: null });
 
 export type PanePlace =
   | { workspace: string }
@@ -267,9 +305,7 @@ export type PanePlace =
   | { edge: Side }
   | { swap: string };
 
-export type OpenAt = { beside: string; side: Side } | { edge: Side };
-
-type PlaceAt = OpenAt | { replace: string };
+type PlaceAt = LeafAt | { replace: string };
 
 const ROLE_RANK: Record<ShareRole, number> = { 'terminal.viewer': 0, 'terminal.typist': 1, 'app.user': 1 };
 
@@ -395,8 +431,7 @@ export class Workspaces {
     this.store = store;
     this.v2 = opts.panes !== false;
     if (this.v2) {
-      const c = currentOf(this.model, readCurrent(store, userId), 0);
-      this.current = c.item.id;
+      this.current = readCurrent(store, userId);
       this.view = { ...this.view, tiles: this.tilesOf() };
     }
     this.view = { ...this.view, rail: readRail(store, userId) };
@@ -443,6 +478,7 @@ export class Workspaces {
     // The model is what changes; the view follows it, never the reverse.
     if (this.v2) {
       this.view.tiles = this.tilesOf();
+      if (this.view.full !== null && this.isAway(this.view.full)) this.view.full = null;
       const p = project(this.model, this.current, this.currentAt, this.view.focus).doc;
       const has = (id: string) => (id !== '' && this.view.tabs.some((t) => t.id === id) ? id : null);
       this.view.layout = p.layout;
@@ -470,9 +506,8 @@ export class Workspaces {
   private keptIds(): Set<string> {
     const kept = new Set<string>();
     if (this.shown) for (const id of this.onScreen()) if (id !== null && id !== '') kept.add(id);
-    if (this.v2)
-      for (const k of leaves(currentOf(this.model, this.current, this.currentAt).item.root).map(keyOf))
-        if (k !== '') kept.add(k);
+    const root = this.v2 ? this.root : null;
+    if (root !== null) for (const id of panesOf(root)) if (!this.isAway(id)) kept.add(id);
     return kept;
   }
 
@@ -604,15 +639,23 @@ export class Workspaces {
 
   private tilesOf(): Tiles {
     const { item, index } = currentOf(this.model, this.current, this.currentAt);
+    if (item === null)
+      return { workspaces: [], current: null, index, selected: '', zoom: null, live: new Map() };
     const keys = leaves(item.root).map(keyOf);
     const sel = this.selectedIn.get(item.id);
     const z = this.zoomIn.get(item.id);
+    const live = new Map<string, Item>();
+    for (const p of this.model.panes) {
+      const w = this.model.workspaces[workspaceOf(this.model, p.id)];
+      if (w !== undefined) live.set(p.id, w);
+    }
     return {
       workspaces: this.model.workspaces,
       current: item,
       index,
       selected: sel !== undefined && keys.includes(sel) ? sel : (keys[0] ?? ''),
       zoom: z !== undefined && keys.length > 1 && keys.includes(z) ? z : null,
+      live,
     };
   }
 
@@ -671,8 +714,8 @@ export class Workspaces {
     const dir = v.layout === 'split' ? 'row' : 'column';
     let w: [number, number] = [5000, 5000];
     if (this.v2) {
-      const r = currentOf(this.model, this.current, this.currentAt).item.root;
-      const [a, b] = r.kind === 'split' && r.dir === dir && r.children.length === 2 ? r.children : [];
+      const r = this.root;
+      const [a, b] = r?.kind === 'split' && r.dir === dir && r.children.length === 2 ? r.children : [];
       if (a !== undefined && b !== undefined) w = [a.weight, b.weight];
     }
     return split(dir, [leaf(v.panes[0], w[0]), leaf(v.panes[1], w[1])]);
@@ -758,7 +801,7 @@ export class Workspaces {
     for (const id of [...this.zoomIn.keys()])
       if (!next.workspaces.some((w) => w.id === id)) this.zoomIn.delete(id);
     const c = currentOf(next, this.current, this.currentAt);
-    this.setCurrent(c.item.id, c.index);
+    this.setCurrent(c.item?.id ?? '', c.index);
     for (const t of gone) {
       t.conn?.close('user');
       if (t.elsewhere === true) writeElsewhere(this.store, this.userId, t.id, false);
@@ -770,8 +813,30 @@ export class Workspaces {
     return null;
   }
 
+  private get root(): TreeNode | null {
+    return currentOf(this.model, this.current, this.currentAt).item?.root ?? null;
+  }
+
+  // Empty while there is no workspace.
   private get here(): string {
-    return currentOf(this.model, this.current, this.currentAt).item.id;
+    return currentOf(this.model, this.current, this.currentAt).item?.id ?? '';
+  }
+
+  private holdsHere(paneId: string): boolean {
+    const root = this.root;
+    return root !== null && panesOf(root).includes(paneId);
+  }
+
+  // In the workspace shown, and live in another.
+  private isAway(paneId: string): boolean {
+    return this.holdsHere(paneId) && this.model.workspaces[workspaceOf(this.model, paneId)]?.id !== this.here;
+  }
+
+  // A pane of the workspace shown, live or away.
+  pick(key: string): void {
+    if (key !== '' && !this.isAway(key)) return this.show(key);
+    if (this.view.tiles?.zoom != null) this.zoom(null);
+    this.select(key);
   }
 
   select(key: string): void {
@@ -802,20 +867,25 @@ export class Workspaces {
   }
 
   splitPane(paneId: string, side: Side): Refusal | null {
-    const w = this.model.workspaces[workspaceOf(this.model, paneId)];
-    const why = this.apply(splitPane(this.model, paneId, side));
-    if (why !== null || w === undefined) return why;
-    this.zoomIn.delete(w.id);
-    this.selectedIn.set(w.id, '');
+    const at = this.leafIn(paneId);
+    const why = this.apply(splitPane(this.model, paneId, side, at));
+    if (why !== null || at === undefined) return why;
+    this.zoomIn.delete(at);
+    this.selectedIn.set(at, '');
     this.update({});
     return null;
   }
 
   closeLeaf(key: string): Refusal | null {
     if (key === '') return this.apply(closeEmptyOp(this.model, this.here));
-    if (!this.model.panes.some((p) => p.id === key)) return 'missing';
-    this.close(key);
-    return null;
+    if (this.keysTo?.id === key) this.keysTo = null;
+    if (this.view.full === key) this.restore();
+    return this.apply(closePaneIn(this.model, key, this.here), false);
+  }
+
+  // The workspace whose leaf of the pane an act is about: the one shown, else where it is live.
+  private leafIn(paneId: string): string | undefined {
+    return this.holdsHere(paneId) ? this.here : this.model.workspaces[workspaceOf(this.model, paneId)]?.id;
   }
 
   zoom(paneId: string | null): void {
@@ -839,17 +909,20 @@ export class Workspaces {
   movePane(paneId: string, to: PanePlace): Refusal | null {
     if (!this.v2) return 'missing';
     const here = this.here;
+    const from = this.leafIn(paneId);
     let e: Edit;
+    let target = here;
     if ('newWorkspace' in to) {
-      const made = newTabId();
-      const at = createWorkspaceOp(this.model, made, here);
-      e = at.ok ? fillEmpty(at.layout, paneId, made) : at;
+      target = newTabId();
+      const at = createWorkspaceOp(this.model, target, here);
+      e = at.ok ? fillEmpty(at.layout, paneId, target, from) : at;
     } else if ('workspace' in to) {
-      const t = this.model.workspaces.find((w) => w.id === to.workspace);
+      target = to.workspace;
+      const t = this.model.workspaces.find((w) => w.id === target);
       e =
         t !== undefined && leaves(t.root).some((x) => x.pane === null)
-          ? fillEmpty(this.model, paneId, to.workspace)
-          : movePaneOp(this.model, paneId, { workspace: to.workspace });
+          ? fillEmpty(this.model, paneId, target, from)
+          : movePaneOp(this.model, paneId, { workspace: target }, from);
     } else if ('edge' in to) e = moveToEdge(this.model, paneId, here, to.edge);
     else if ('swap' in to) e = swapLeaves(this.model, here, paneId, to.swap);
     else e = moveBeside(this.model, paneId, here, to.beside, to.side);
@@ -858,17 +931,18 @@ export class Workspaces {
     this.zoomIn.delete(here);
     // A pane that goes to another workspace is followed there, so the person sees where it went.
     if ('newWorkspace' in to || 'workspace' in to) {
-      this.show(paneId);
+      if (this.model.workspaces[workspaceOf(this.model, paneId)]?.id === target) this.show(paneId);
+      else this.goTo(target, paneId);
       return null;
     }
-    if (workspaceOf(this.model, paneId) === this.model.workspaces.findIndex((w) => w.id === this.here))
-      this.selectedIn.set(this.here, paneId);
+    if (this.holdsHere(paneId)) this.selectedIn.set(this.here, paneId);
     this.update({});
     return null;
   }
 
   nudge(paneId: string, side: Side): Refusal | null {
-    const root = currentOf(this.model, this.current, this.currentAt).item.root;
+    const root = this.root;
+    if (root === null) return 'missing';
     const next = neighbour(root, paneId, side);
     if (next !== null) return this.movePane(paneId, { swap: next });
     if (spansEdge(root, paneId, side)) return 'missing';
@@ -876,8 +950,8 @@ export class Workspaces {
   }
 
   canNudge(paneId: string, side: Side): boolean {
-    const root = currentOf(this.model, this.current, this.currentAt).item.root;
-    if (leaves(root).length < 2) return false;
+    const root = this.root;
+    if (root === null || leaves(root).length < 2) return false;
     return neighbour(root, paneId, side) !== null || !spansEdge(root, paneId, side);
   }
 
@@ -895,11 +969,10 @@ export class Workspaces {
     const v = this.view;
     if (v.full !== null) return [v.full];
     const t = v.tiles;
-    if (t === null) return [];
-    if (t.zoom !== null) return [t.zoom];
+    if (t === null || t.current === null) return [];
     const keys = leaves(t.current.root).map(keyOf);
-    const one = this.narrow || this.cramped ? [t.selected] : keys;
-    return one.filter((k) => k !== '');
+    const one = t.zoom !== null ? [t.zoom] : this.narrow || this.cramped ? [t.selected] : keys;
+    return one.filter((k) => k !== '' && !this.isAway(k));
   }
 
   open(
@@ -907,15 +980,36 @@ export class Workspaces {
     machineAlias: string,
     resource: InventoryItem,
     transport: Transport = 'auto',
-    at?: OpenAt,
   ): Promise<string> {
     const existing = this.tabOf(resource.ref.id);
     if (existing) {
-      if (at !== undefined && this.v2)
-        this.movePane(existing.id, 'edge' in at ? { edge: at.edge } : { beside: at.beside, side: at.side });
       this.show(existing.id);
       return Promise.resolve(existing.id);
     }
+    return this.openFirst(machineId, machineAlias, resource, transport);
+  }
+
+  // In the workspace shown: its empty pane, or `at`. Live in another, it is away there from now on.
+  openHere(machineId: string, machineAlias: string, resource: InventoryItem, at?: LeafAt): Promise<string> {
+    const existing = this.tabOf(resource.ref.id);
+    if (!existing) return this.openFirst(machineId, machineAlias, resource, 'auto', at);
+    return this.bring(existing.id, at) === 'panes' ? this.refuse() : Promise.resolve(existing.id);
+  }
+
+  // The pane live in the workspace shown, which gets a leaf of it where it has none.
+  bring(paneId: string, at?: LeafAt): Refusal | null {
+    const why = this.apply(bringPane(this.model, paneId, this.here, at));
+    if (why === null) this.show(paneId);
+    return why;
+  }
+
+  private openFirst(
+    machineId: string,
+    machineAlias: string,
+    resource: InventoryItem,
+    transport: Transport,
+    at?: LeafAt,
+  ): Promise<string> {
     const inFlight = this.opening.get(resource.ref.id);
     if (inFlight) return inFlight;
     if (this.full()) return this.refuse();
@@ -967,7 +1061,11 @@ export class Workspaces {
   // An app's frame origin derives from this page's user, never the owner's ID: it differs from the
   // owner's frame of the same app,
   // and sign-out clears it with the rest.
-  openShared(share: ShareItem, names: { label: string; machine: string; owner: string }): Promise<string> {
+  openShared(
+    share: ShareItem,
+    names: { label: string; machine: string; owner: string },
+    here = false,
+  ): Promise<string> {
     // The document keeps one pane per shared resource, so a second would be shown but never saved.
     const same = this.view.tabs.find((t) => t.guest?.shareId === share.id);
     const existing = !this.v2
@@ -982,6 +1080,7 @@ export class Workspaces {
       (accessEnded(existing) ||
         (existing.guest?.shareId !== share.id &&
           (existing.idle !== null || ROLE_RANK[share.role] > ROLE_RANK[existing.guest?.role ?? share.role])));
+    if (existing !== undefined && here && this.bring(existing.id) === 'panes') return this.refuse();
     if (existing !== undefined && !gives) {
       this.show(existing.id);
       return Promise.resolve(existing.id);
@@ -1010,7 +1109,7 @@ export class Workspaces {
 
   // The model's panes count too: a pane past the cap would be closed unsaid.
   full(): boolean {
-    const have = this.v2 ? Math.max(this.view.tabs.length, this.model.panes.length) : this.view.tabs.length;
+    const have = this.v2 ? Math.max(this.view.tabs.length, paneCount(this.model)) : this.view.tabs.length;
     return have + this.opening.size + this.besides.size >= MAX_TABS;
   }
 
@@ -1052,8 +1151,7 @@ export class Workspaces {
     const v = this.view;
     const on = v.tabs.filter((t) => t.ref.id === resourceId);
     if (this.v2) {
-      const here = new Set(v.tiles === null ? [] : leaves(v.tiles.current.root).map(keyOf));
-      return on.find((t) => here.has(t.id)) ?? on[0];
+      return on.find((t) => this.holdsHere(t.id)) ?? on[0];
     }
     const other = v.focus === 0 ? 1 : 0;
     return on.find((t) => t.id === v.panes[v.focus]) ?? on.find((t) => t.id === v.panes[other]) ?? on[0];
@@ -1153,7 +1251,8 @@ export class Workspaces {
       const there = replacePane(this.model, at.replace, doc);
       if (there.ok) return there;
     } else if (at !== undefined) {
-      const there = insertPane(this.model, doc, 'edge' in at ? { edge: at.edge, workspace: this.here } : at);
+      const beside = 'beside' in at && at.beside !== '' ? this.leafIn(at.beside) : this.here;
+      const there = insertPane(this.model, doc, beside ?? this.here, at);
       if (there.ok) return there;
     }
     const o = openPane(this.model, doc, this.here, newTabId());

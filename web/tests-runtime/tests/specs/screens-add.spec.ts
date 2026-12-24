@@ -59,6 +59,30 @@ for (const w of WIDTHS) {
   });
 }
 
+for (const w of WIDTHS) {
+  test(`the /add page, Lock not checked, at ${w}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: height(w) });
+    const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const k = await linkKeys(rid, secret, true);
+    await plant(rid, true, await machineHello(k, rid, enrollingKeys(), 'build-box'));
+    await signIn(page, 'u1', '/machines');
+    await page.route(`${D}/v1/me`, async (r) => {
+      const answer = await r.fetch();
+      await r.fulfill({ response: answer, json: { ...((await answer.json()) as object), lock: true } });
+    });
+    await page.route(`${D}/v1/machines`, async (r) => {
+      const answer = await r.fetch();
+      const { machines } = (await answer.json()) as { machines: object[] };
+      await r.fulfill({ response: answer, json: { machines: machines.map((m) => ({ ...m, online: false, last_seen: 0 })) } });
+    });
+    await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Add without Lock' })).toBeVisible({ timeout: 60_000 });
+    await snap(page, `add-page-unchecked-${w}`);
+  });
+}
+
 // A machine named as one the account has: its key fingerprint shows beside the name.
 test('the /add page, a name the account has, at 1280', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: height(1280) });

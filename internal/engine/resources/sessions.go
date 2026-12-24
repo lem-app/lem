@@ -41,7 +41,7 @@ type sessionList struct {
 	Sessions []SessionRow `json:"sessions"`
 	// There are sessions past what is given.
 	More bool `json:"more"`
-	// The agents found on the machine, by the names their sessions have.
+	// The agents set up on the machine, by the names their sessions have.
 	Agents []string `json:"agents,omitempty"`
 }
 
@@ -67,6 +67,10 @@ type SessionsPage struct {
 	last   []byte
 	at     time.Time
 	titles map[agentRun]title
+
+	// The terminals followed for this page, and what ends each (followPanes).
+	followMu sync.Mutex
+	follows  map[string]func()
 }
 
 // agentRun is a session in the process that has it. The one alone does not say which file a title
@@ -97,10 +101,11 @@ func (m *Manager) openSessions(l lease, ref protocol.Ref) (*SessionsPage, error)
 		return nil, err
 	}
 	changed, unwatch := m.agents.Watch()
-	p := &SessionsPage{m: m, l: l, ref: ref, changed: changed, done: make(chan struct{})}
+	p := &SessionsPage{m: m, l: l, ref: ref, changed: changed, done: make(chan struct{}), follows: map[string]func(){}}
 	p.close = sync.OnceFunc(func() {
 		close(p.done)
 		unwatch()
+		p.setPanes(nil)
 	})
 	unregister, ok := m.register(ref.ID, p.close)
 	if !ok {
@@ -146,6 +151,7 @@ func (p *SessionsPage) Next() ([]byte, error) {
 			return nil, agent.ErrClosed
 		default:
 		}
+		p.followPanes()
 		if _, err := p.m.ownerOnly(p.l, p.ref); err != nil || !p.m.agentView() {
 			return nil, agent.ErrOff
 		}
@@ -158,25 +164,23 @@ func (p *SessionsPage) Next() ([]byte, error) {
 }
 
 // line is the list as it goes to the page. A pane of a terminal multiplexer is in it by the
-// terminal that shows it, and in none while no terminal does.
+// terminal that shows it, and in none while no terminal does. Of several that show it, that is the
+// one made first, whatever the page and however often it asks: an id begins with when it was made.
 func (p *SessionsPage) line() []byte {
 	rows, titles := []SessionRow{}, map[agentRun]title{}
-	for _, s := range p.m.agents.Live() {
-		if !p.m.ResourceExists(protocol.Ref{Kind: protocol.KindTerminal, ID: s.Terminal}) {
+	live, listed := p.m.agents.Live(), map[string]bool{}
+	slices.SortFunc(live, func(a, b agent.Live) int { return cmp.Compare(a.Terminal, b.Terminal) })
+	for _, s := range live {
+		if listed[s.In] || !p.m.ResourceExists(protocol.Ref{Kind: protocol.KindTerminal, ID: s.Terminal}) {
 			continue
 		}
+		listed[s.In] = true
 		t := p.title(s)
 		titles[agentRun{s.PID, s.ID}] = t
 		rows = append(rows, sessionRow(s, t.text))
 	}
 	p.titles = titles
-	var agents []string
-	for _, a := range p.m.cfg.AgentSetup.All() {
-		if a.Here() {
-			agents = append(agents, a.ID())
-		}
-	}
-	return encodeSessions(rows, agents)
+	return encodeSessions(rows, p.m.cfg.AgentSetup.Ready())
 }
 
 // title is what the agent calls session s now, "" while it does not say. Claude Code's plugin is

@@ -37,6 +37,9 @@ type passkey struct {
 	// Labels: 16 bytes, and whether it can be synced.
 	AAGUID   string `json:"aaguid"`
 	Syncable bool   `json:"syncable"`
+	// The second version's.
+	Transports byte   `json:"transports,omitempty"`
+	SealedName string `json:"sealed_name,omitempty"`
 }
 
 type passFields struct {
@@ -59,6 +62,8 @@ type trust struct {
 	RPID      string    `json:"rp_id"`
 	Origins   []string  `json:"origins"`
 	Passkeys  []passkey `json:"passkeys"`
+	// With one, all zeros even, it is the second version.
+	NamesKey string `json:"names_key_id,omitempty"`
 }
 
 type statementCase struct {
@@ -175,8 +180,15 @@ func lp(b []byte) []byte {
 
 func unb64(s string) []byte { return must(base64.RawURLEncoding.DecodeString(s)) }
 
-func (t trust) encode(domain string) []byte {
-	return cat(tag(domain), unb64(t.LockID), lp([]byte(t.AccountID)), u32(t.Seq), unb64(t.Epoch), unb64(t.Prev), flagByte(t.Locked), t.set())
+func (t trust) version() string {
+	if t.NamesKey != "" {
+		return "-v2"
+	}
+	return "-v1"
+}
+
+func (t trust) encode(kind string) []byte {
+	return cat(tag(kind+t.version()), unb64(t.LockID), lp([]byte(t.AccountID)), u32(t.Seq), unb64(t.Epoch), unb64(t.Prev), flagByte(t.Locked), t.set())
 }
 
 func (t trust) set() []byte {
@@ -187,8 +199,11 @@ func (t trust) set() []byte {
 	b = append(b, byte(len(t.Passkeys)))
 	for _, p := range t.Passkeys {
 		b = cat(b, lp(unb64(p.ID)), u32(uint32(p.Alg)), lp(unb64(p.Key)), u64(p.AddedAt), unb64(p.AAGUID), flagByte(p.Syncable))
+		if t.NamesKey != "" {
+			b = cat(b, []byte{p.Transports}, lp(unb64(p.SealedName)))
+		}
 	}
-	return b
+	return cat(b, unb64(t.NamesKey))
 }
 
 func flagByte(v bool) []byte {
@@ -206,11 +221,11 @@ func changeWithPass(t trust, p passFields) []byte {
 // The first state, always at sequence 1 and locked, with the lock ID for its epoch, and the pass signed
 // with it.
 func (t trust) first(p passFields) []byte {
-	return cat(tag("lem-lock-first-v1"), unb64(t.LockID), lp([]byte(t.AccountID)), t.set(), lp(p.encode()))
+	return cat(tag("lem-lock-first"+t.version()), unb64(t.LockID), lp([]byte(t.AccountID)), t.set(), lp(p.encode()))
 }
 
-func (t trust) change() []byte { return t.encode("lem-lock-change-v1") }
-func (t trust) state() []byte  { return t.encode("lem-lock-state-v1") }
+func (t trust) change() []byte { return t.encode("lem-lock-change") }
+func (t trust) state() []byte  { return t.encode("lem-lock-state") }
 func (t trust) head() string   { return b64(hash(cat(tag("lem-lock-head-v1"), t.state()))) }
 
 // What follows this state when nothing but the number changes, bent as the case asks.
@@ -321,6 +336,12 @@ func genesis(k *ecdsa.PrivateKey, first []byte) []byte {
 }
 
 func build() corpus {
+	c := firstVersion()
+	secondVersion(&c)
+	return c
+}
+
+func firstVersion() corpus {
 	phone, laptop, windows := es256("phone"), es256("laptop"), authenticator{id: stream("windows id", 32), alg: -257, key: rsaKey("windows", 2048)}
 	browser, otherBrowser := p256Key("browser"), p256Key("other browser")
 
@@ -1181,9 +1202,7 @@ type vouchFields struct {
 }
 
 type vouchCase struct {
-	ID string `json:"id"`
-	// "endorsement" or "tab".
-	Do    string `json:"do"`
+	ID    string `json:"id"`
 	State string `json:"state"`
 	Now   int64  `json:"now"`
 	// The signed pass it stands under.
@@ -1198,23 +1217,16 @@ type vouchCase struct {
 	Want    string `json:"want"`
 }
 
-func (f vouchFields) vouch(do string, pass []byte) []byte {
-	name := map[string]string{"endorsement": "endorsement", "tab": "delegation"}[do]
-	b := cat(tag("lem-lock-"+name+"-v1"), lp([]byte(f.CPOrigin)), lp([]byte(f.AccountID)), lp([]byte(f.MachineID)), u32(f.KeyVersion), unb64(f.MachineKey), hash(pass))
-	if do == "tab" {
-		b = cat(b, lp([]byte(f.Resource)), lp([]byte(f.Action)), lp(unb64(f.TabKey)))
-	}
-	return b
+func (f vouchFields) vouch(pass []byte) []byte {
+	return cat(tag("lem-lock-delegation-v1"), lp([]byte(f.CPOrigin)), lp([]byte(f.AccountID)), lp([]byte(f.MachineID)), u32(f.KeyVersion), unb64(f.MachineKey), hash(pass),
+		lp([]byte(f.Resource)), lp([]byte(f.Action)), lp(unb64(f.TabKey)))
 }
 
 func (f vouchFields) message(vouch []byte) []byte {
 	return cat(tag("lem-lock-tab-v1"), hash(vouch), lp([]byte(f.ConnectionID)), unb64(f.PermitHash), unb64(f.HostFingerprint), unb64(f.BrowserFingerprint))
 }
 
-func (f vouchFields) blob(do string, signedPass, sig []byte) []byte {
-	if do == "endorsement" {
-		return cat(tag("lem-lock-endorsed-v1"), lp(signedPass), lp(sig))
-	}
+func (f vouchFields) blob(signedPass, sig []byte) []byte {
 	return cat(tag("lem-lock-delegated-v1"), lp(signedPass), lp(unb64(f.TabKey)), lp(sig))
 }
 
@@ -1224,175 +1236,150 @@ func vouchCases(c *corpus, pass passFields, base trust, phone authenticator, bro
 		return b64(ed25519.NewKeyFromSeed(stream(label, 32)).Public().(ed25519.PublicKey))
 	}
 	tabKey := p256Key("tab")
-	endorsed := vouchFields{machine: machine{CPOrigin: origin, MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC", KeyVersion: 2}, MachineKey: edKey("machine"), AccountID: account}
-	tab := endorsed
-	tab.Resource, tab.Action, tab.TabKey = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VW", "app.open", b64(point(tabKey))
-	tab.ConnectionID, tab.PermitHash = b64(stream("connection", 16)), some("permit")
-	tab.HostFingerprint, tab.BrowserFingerprint = some("host certificate"), some("browser certificate")
+	fields := vouchFields{machine: machine{CPOrigin: origin, MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC", KeyVersion: 2}, MachineKey: edKey("machine"), AccountID: account,
+		Resource: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VW", Action: "app.open", TabKey: b64(point(tabKey)),
+		ConnectionID: b64(stream("connection", 16)), PermitHash: some("permit"),
+		HostFingerprint: some("host certificate"), BrowserFingerprint: some("browser certificate")}
 
 	enc := pass.encode()
 	signedPass := newAttempt(phone, enc).signed()
-	for _, k := range []struct {
-		do, not string
-		fields  vouchFields
-	}{{"endorsement", "not-endorsed", endorsed}, {"tab", "delegation", tab}} {
-		// What was signed, and for what the check is asked.
-		type made struct {
-			vouched, tab, asked vouchFields
-			by, tabBy           *ecdsa.PrivateKey
-			statement, pass     []byte
-			blob                func([]byte) []byte
-			sig                 func(ecdsaSig) []byte
-			vouchSig            func(ecdsaSig) []byte
-			state               string
-			now                 int64
-		}
-		add := func(id, want string, bend func(*made)) {
-			m := made{vouched: k.fields, tab: k.fields, asked: k.fields, by: browser, tabBy: tabKey, statement: enc, pass: signedPass, state: "base", now: now,
-				sig: ecdsaSig.raw, vouchSig: ecdsaSig.raw}
-			if bend != nil {
-				bend(&m)
-			}
-			vouched := m.vouched.vouch(k.do, m.statement)
-			v := vouchCase{ID: k.do + "-" + id, Do: k.do, State: m.state, Now: m.now, Pass: b64(m.pass), Fields: m.asked, Want: want}
-			v.Vouch = b64(m.asked.vouch(k.do, m.statement))
-			blob := m.vouched.blob(k.do, m.pass, m.vouchSig(rawSign(m.by, vouched)))
-			if m.blob != nil {
-				blob = m.blob(blob)
-			}
-			v.Blob = b64(blob)
-			if k.do == "tab" {
-				v.Message = b64(m.asked.message(m.asked.vouch(k.do, m.statement)))
-				v.Sig = b64(m.sig(rawSign(m.tabBy, m.tab.message(m.tab.vouch(k.do, m.statement)))))
-			}
-			c.Vouches = append(c.Vouches, v)
-		}
-		add("valid", "", nil)
-		add("signed-by-another-browser", k.not, func(m *made) { m.by = otherBrowser })
-		add("high-s", k.not, func(m *made) { m.vouchSig = func(s ecdsaSig) []byte { return s.half(true).raw() } })
-		add("trailing-byte", "encoding", func(m *made) { m.blob = func(b []byte) []byte { return cat(b, []byte{0}) } })
-		add("of-the-other-kind", "kind", func(m *made) {
-			m.blob = func([]byte) []byte {
-				if k.do == "tab" {
-					return endorsed.blob("endorsement", signedPass, rawSign(browser, endorsed.vouch("endorsement", enc)).raw())
-				}
-				return tab.blob("tab", signedPass, rawSign(browser, tab.vouch("tab", enc)).raw())
-			}
-		})
-		// The other kind's message under this kind's name.
-		add("signed-as-the-other-kind", k.not, func(m *made) {
-			m.blob = func([]byte) []byte {
-				own, other := "endorsement", "delegation"
-				if k.do == "tab" {
-					own, other = other, own
-				}
-				body := k.fields.vouch(k.do, enc)[len(tag("lem-lock-"+own+"-v1")):]
-				return k.fields.blob(k.do, signedPass, rawSign(browser, cat(tag("lem-lock-"+other+"-v1"), body)).raw())
-			}
-		})
-		add("with-a-change-for-a-pass", map[string]string{"endorsement": "not-endorsed", "tab": "kind"}[k.do], func(m *made) {
-			m.statement = base.next(nil).change()
-			m.pass = newAttempt(phone, m.statement).signed()
-		})
-
-		// Made for one thing and used for another: by the machine, the control plane or the tab.
-		other := func(id string, change func(*vouchFields)) {
-			add("made-for-another-"+id, k.not, func(m *made) { change(&m.asked); m.tab = m.asked })
-		}
-		other("origin", func(f *vouchFields) { f.CPOrigin = "https://lem.example:8443" })
-		other("machine", func(f *vouchFields) { f.MachineID = "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD" })
-		other("key-version", func(f *vouchFields) { f.KeyVersion = 3 })
-		other("machine-key", func(f *vouchFields) { f.MachineKey = edKey("another machine") })
-		add("made-for-another-account", k.not, func(m *made) { m.vouched.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC" })
-		// Signed and asked alike: the pass's browser is signed in to another account too.
-		add("of-another-account", k.not, func(m *made) {
-			m.asked.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC"
-			m.vouched, m.tab = m.asked, m.asked
-		})
-		longer := pass
-		longer.NotAfter--
-		add("made-under-another-pass", k.not, func(m *made) {
-			m.blob = func([]byte) []byte {
-				return k.fields.blob(k.do, signedPass, rawSign(browser, k.fields.vouch(k.do, longer.encode())).raw())
-			}
-		})
-
-		asked := func(id string, change func(*vouchFields)) {
-			add(id, "binding", func(m *made) { change(&m.asked); m.vouched, m.tab = m.asked, m.asked })
-		}
-		asked("origin-not-one", func(f *vouchFields) { f.CPOrigin = "https://App.lem.example" })
-		asked("machine-empty", func(f *vouchFields) { f.MachineID = "" })
-		asked("key-version-zero", func(f *vouchFields) { f.KeyVersion = 0 })
-		asked("machine-key-of-small-order", func(f *vouchFields) { f.MachineKey = b64(cat([]byte{1}, make([]byte, 31))) })
-
-		// The pass was good once, or never.
-		over := func(want string) string {
-			if k.do == "endorsement" {
-				return "not-endorsed"
-			}
-			return want
-		}
-		add("pass-last-second", "", func(m *made) { m.now = now + 29*day - 1 })
-		add("pass-over", over("expired"), func(m *made) { m.now = now + 29*day })
-		add("passes-cancelled", over("epoch"), func(m *made) { m.state = "base-passes-cancelled" })
-		add("passkey-removed", over("not-signed"), func(m *made) { m.state = "base-phone-removed" })
-		add("lock-off", over("not-locked"), func(m *made) { m.state = "base-unlocked" })
-
-		// The browser that vouches has seen another state than the one that reads.
-		under := func(id, want, state string, statement []byte) {
-			add(id, want, func(m *made) {
-				m.state, m.statement, m.pass = state, statement, newAttempt(phone, statement).signed()
-			})
-		}
-		// Signed out others like the Change that was taken, from the same state.
-		dropped := base.next(func(t *trust) { t.Epoch = epoch("dropped") })
-		after := pass
-		after.Epoch = dropped.Epoch
-		under("pass-signed-with-a-raise-dropped", over("epoch"), "base-passes-cancelled", changeWithPass(dropped, after))
-		under("pass-after-a-raise-dropped", over("epoch"), "base-passes-cancelled", after.encode())
-		// A machine that was off has not seen the Change, and a tab cannot bring it.
-		renewed := pass
-		renewed.IssuedAt, renewed.NotAfter = now, now+30*day
-		more := base.next(func(t *trust) { t.Passkeys = append(t.Passkeys, es256("laptop").entry()) })
-		c.States["base-passkey-added"] = b64(more.state())
-		under("pass-signed-with-an-added-passkey", "", "base", changeWithPass(more, renewed))
-		under("pass-renewed-after-a-passkey-was-added", "", "base", renewed.encode())
-		under("pass-renewed-where-the-passkey-was-added", "", "base-passkey-added", renewed.encode())
-
-		if k.do != "tab" {
-			continue
-		}
-		other("resource", func(f *vouchFields) { f.Resource = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY" })
-		other("action", func(f *vouchFields) { f.Action = "terminal.attach" })
-		add("another-tab-key", "delegation", func(m *made) {
-			m.tabBy = otherBrowser
-			m.asked.TabKey = b64(point(otherBrowser))
-			m.blob = func([]byte) []byte {
-				return m.asked.blob("tab", signedPass, rawSign(browser, m.vouched.vouch("tab", enc)).raw())
-			}
-		})
-		add("signed-by-another-tab", "proof", func(m *made) { m.tabBy = otherBrowser })
-		add("signed-by-the-pass-browser", "proof", func(m *made) { m.tabBy = browser })
-		add("tab-high-s", "high-s", func(m *made) { m.sig = func(s ecdsaSig) []byte { return s.half(true).raw() } })
-		add("tab-signature-short", "proof", func(m *made) { m.sig = func(s ecdsaSig) []byte { return s.raw()[:63] } })
-		add("tab-key-off-curve", "browser-key", func(m *made) {
-			key := point(tabKey)
-			key[64] ^= 1
-			m.asked.TabKey = b64(key)
-			m.vouched, m.tab = m.asked, m.asked
-		})
-		proves := func(id string, change func(*vouchFields)) {
-			add("proves-another-"+id, "proof", func(m *made) { change(&m.tab) })
-		}
-		proves("connection", func(f *vouchFields) { f.ConnectionID = b64(stream("other connection", 16)) })
-		proves("permit", func(f *vouchFields) { f.PermitHash = some("other permit") })
-		proves("host-certificate", func(f *vouchFields) { f.HostFingerprint = some("other host certificate") })
-		proves("browser-certificate", func(f *vouchFields) { f.BrowserFingerprint = some("other browser certificate") })
-		proves("delegation", func(f *vouchFields) { f.Resource = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY" })
-		asked("connection-empty", func(f *vouchFields) { f.ConnectionID = "" })
-		asked("resource-empty", func(f *vouchFields) { f.Resource = "" })
-		asked("action-empty", func(f *vouchFields) { f.Action = "" })
+	// What was signed, and for what the check is asked.
+	type made struct {
+		vouched, tab, asked vouchFields
+		by, tabBy           *ecdsa.PrivateKey
+		statement, pass     []byte
+		blob                func([]byte) []byte
+		sig                 func(ecdsaSig) []byte
+		vouchSig            func(ecdsaSig) []byte
+		state               string
+		now                 int64
 	}
+	add := func(id, want string, bend func(*made)) {
+		m := made{vouched: fields, tab: fields, asked: fields, by: browser, tabBy: tabKey, statement: enc, pass: signedPass, state: "base", now: now,
+			sig: ecdsaSig.raw, vouchSig: ecdsaSig.raw}
+		if bend != nil {
+			bend(&m)
+		}
+		vouched := m.vouched.vouch(m.statement)
+		v := vouchCase{ID: "tab-" + id, State: m.state, Now: m.now, Pass: b64(m.pass), Fields: m.asked, Want: want}
+		v.Vouch = b64(m.asked.vouch(m.statement))
+		blob := m.vouched.blob(m.pass, m.vouchSig(rawSign(m.by, vouched)))
+		if m.blob != nil {
+			blob = m.blob(blob)
+		}
+		v.Blob = b64(blob)
+		v.Message = b64(m.asked.message(m.asked.vouch(m.statement)))
+		v.Sig = b64(m.sig(rawSign(m.tabBy, m.tab.message(m.tab.vouch(m.statement)))))
+		c.Vouches = append(c.Vouches, v)
+	}
+	add("valid", "", nil)
+	add("signed-by-another-browser", "delegation", func(m *made) { m.by = otherBrowser })
+	add("high-s", "delegation", func(m *made) { m.vouchSig = func(s ecdsaSig) []byte { return s.half(true).raw() } })
+	add("trailing-byte", "encoding", func(m *made) { m.blob = func(b []byte) []byte { return cat(b, []byte{0}) } })
+	add("of-another-kind", "kind", func(m *made) {
+		m.blob = func(b []byte) []byte {
+			return cat(tag("lem-lock-connection-v1"), b[len(tag("lem-lock-delegated-v1")):])
+		}
+	})
+	add("signed-as-another-kind", "delegation", func(m *made) {
+		m.blob = func([]byte) []byte {
+			signed := fields.vouch(enc)[len(tag("lem-lock-delegation-v1")):]
+			return fields.blob(signedPass, rawSign(browser, cat(tag("lem-lock-connection-v1"), signed)).raw())
+		}
+	})
+	add("with-a-change-for-a-pass", "kind", func(m *made) {
+		m.statement = base.next(nil).change()
+		m.pass = newAttempt(phone, m.statement).signed()
+	})
+
+	// Made for one thing and used for another: by the machine, the control plane or the tab.
+	other := func(id string, change func(*vouchFields)) {
+		add("made-for-another-"+id, "delegation", func(m *made) { change(&m.asked); m.tab = m.asked })
+	}
+	other("origin", func(f *vouchFields) { f.CPOrigin = "https://lem.example:8443" })
+	other("machine", func(f *vouchFields) { f.MachineID = "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD" })
+	other("key-version", func(f *vouchFields) { f.KeyVersion = 3 })
+	other("machine-key", func(f *vouchFields) { f.MachineKey = edKey("another machine") })
+	add("made-for-another-account", "delegation", func(m *made) { m.vouched.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC" })
+	// Signed and asked alike: the pass's browser is signed in to another account too.
+	add("of-another-account", "delegation", func(m *made) {
+		m.asked.AccountID = "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC"
+		m.vouched, m.tab = m.asked, m.asked
+	})
+	longer := pass
+	longer.NotAfter--
+	add("made-under-another-pass", "delegation", func(m *made) {
+		m.blob = func([]byte) []byte {
+			return fields.blob(signedPass, rawSign(browser, fields.vouch(longer.encode())).raw())
+		}
+	})
+
+	asked := func(id string, change func(*vouchFields)) {
+		add(id, "binding", func(m *made) { change(&m.asked); m.vouched, m.tab = m.asked, m.asked })
+	}
+	asked("origin-not-one", func(f *vouchFields) { f.CPOrigin = "https://App.lem.example" })
+	asked("machine-empty", func(f *vouchFields) { f.MachineID = "" })
+	asked("key-version-zero", func(f *vouchFields) { f.KeyVersion = 0 })
+	asked("machine-key-of-small-order", func(f *vouchFields) { f.MachineKey = b64(cat([]byte{1}, make([]byte, 31))) })
+
+	// The pass was good once, or never.
+	add("pass-last-second", "", func(m *made) { m.now = now + 29*day - 1 })
+	add("pass-over", "expired", func(m *made) { m.now = now + 29*day })
+	add("passes-cancelled", "epoch", func(m *made) { m.state = "base-passes-cancelled" })
+	add("passkey-removed", "not-signed", func(m *made) { m.state = "base-phone-removed" })
+	add("lock-off", "not-locked", func(m *made) { m.state = "base-unlocked" })
+
+	// The browser that vouches has seen another state than the one that reads.
+	under := func(id, want, state string, statement []byte) {
+		add(id, want, func(m *made) {
+			m.state, m.statement, m.pass = state, statement, newAttempt(phone, statement).signed()
+		})
+	}
+	// Signed out others like the Change that was taken, from the same state.
+	dropped := base.next(func(t *trust) { t.Epoch = epoch("dropped") })
+	after := pass
+	after.Epoch = dropped.Epoch
+	under("pass-signed-with-a-raise-dropped", "epoch", "base-passes-cancelled", changeWithPass(dropped, after))
+	under("pass-after-a-raise-dropped", "epoch", "base-passes-cancelled", after.encode())
+	// A machine that was off has not seen the Change, and a tab cannot bring it.
+	renewed := pass
+	renewed.IssuedAt, renewed.NotAfter = now, now+30*day
+	more := base.next(func(t *trust) { t.Passkeys = append(t.Passkeys, es256("laptop").entry()) })
+	c.States["base-passkey-added"] = b64(more.state())
+	under("pass-signed-with-an-added-passkey", "", "base", changeWithPass(more, renewed))
+	under("pass-renewed-after-a-passkey-was-added", "", "base", renewed.encode())
+	under("pass-renewed-where-the-passkey-was-added", "", "base-passkey-added", renewed.encode())
+
+	other("resource", func(f *vouchFields) { f.Resource = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY" })
+	other("action", func(f *vouchFields) { f.Action = "terminal.attach" })
+	add("another-tab-key", "delegation", func(m *made) {
+		m.tabBy = otherBrowser
+		m.asked.TabKey = b64(point(otherBrowser))
+		m.blob = func([]byte) []byte {
+			return m.asked.blob(signedPass, rawSign(browser, m.vouched.vouch(enc)).raw())
+		}
+	})
+	add("signed-by-another-tab", "proof", func(m *made) { m.tabBy = otherBrowser })
+	add("signed-by-the-pass-browser", "proof", func(m *made) { m.tabBy = browser })
+	add("tab-high-s", "high-s", func(m *made) { m.sig = func(s ecdsaSig) []byte { return s.half(true).raw() } })
+	add("tab-signature-short", "proof", func(m *made) { m.sig = func(s ecdsaSig) []byte { return s.raw()[:63] } })
+	add("tab-key-off-curve", "browser-key", func(m *made) {
+		key := point(tabKey)
+		key[64] ^= 1
+		m.asked.TabKey = b64(key)
+		m.vouched, m.tab = m.asked, m.asked
+	})
+	proves := func(id string, change func(*vouchFields)) {
+		add("proves-another-"+id, "proof", func(m *made) { change(&m.tab) })
+	}
+	proves("connection", func(f *vouchFields) { f.ConnectionID = b64(stream("other connection", 16)) })
+	proves("permit", func(f *vouchFields) { f.PermitHash = some("other permit") })
+	proves("host-certificate", func(f *vouchFields) { f.HostFingerprint = some("other host certificate") })
+	proves("browser-certificate", func(f *vouchFields) { f.BrowserFingerprint = some("other browser certificate") })
+	proves("delegation", func(f *vouchFields) { f.Resource = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY" })
+	asked("connection-empty", func(f *vouchFields) { f.ConnectionID = "" })
+	asked("resource-empty", func(f *vouchFields) { f.Resource = "" })
+	asked("action-empty", func(f *vouchFields) { f.Action = "" })
 
 	// A delegation is not a pass, and its tab cannot prove an operation or ask for the secret: under
 	// the pass above it, both want the pass's own key.

@@ -86,7 +86,7 @@ cr_base() {
 }
 CR_SCRIPT=scripts/ci-reuse.sh
 reuse() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash "$CR_SCRIPT" "$1" "${2:-$CR_SHA}" 2>/dev/null; }
-proven() { reuse "$@" | grep -x 'proven=true' >/dev/null; }  # no -q: an early exit would cut the script's output (SIGPIPE, a flake)
+proven() { reuse "$@" | grep -x 'proven=true' >/dev/null; }
 unproven() { local o; o="$(reuse "$@")" && grep -qx 'proven=false' <<<"$o" && ! grep -q '^run=' <<<"$o"; }
 # without CHECK: the script with that check's line taken out proves the
 # scenario set up now (each forged case passes once its check is gone).
@@ -497,7 +497,7 @@ event_free() { # the workflows directory
     else
       body="$(cat "$d/$f")"
       # The decision step, alone: its own lines, from its id to its run.
-      if [ "$f" = runtime-e2e.yml ] || [ "$f" = e2e.yml ]; then
+      if [[ "$f" != macos* ]]; then
         body="$(awk -v want='        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' '
           /^        id: retried$/ {s = 1; next}
           s && /^        run: / {s = 0; if ($0 != want) print "a decision step that is not retried-pass.sh: github.event"; next}
@@ -505,7 +505,7 @@ event_free() { # the workflows directory
           END {if (s) print "a decision step with no run: github.event"}' <<<"$body")"
       fi
       [ "$(grep -cxF "    if: github.event_name == 'push'" <<<"$body")" = 1 ] || bad=1
-      grep -A1 -x '  reuse:' <<<"$body" | grep -qxF "    if: github.event_name == 'push'" || bad=1
+      grep -A1 -x '  reuse:' <<<"$body" | grep -xF "    if: github.event_name == 'push'" >/dev/null || bad=1
     fi
     # A suite's verdict is for a run of the workflow itself, and tests nothing:
     # that one condition, once (section 29 holds it to the verdict).
@@ -520,8 +520,8 @@ event_free() { # the workflows directory
       grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.' |
       grep -vxF "    if: github.event_name == 'push'" |
       grep -vxF "        exclude: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{\"part\":\"chromium 1/5\"},{\"part\":\"chromium 2/5\"},{\"part\":\"chromium 3/5\"},{\"part\":\"chromium 4/5\"},{\"part\":\"chromium 5/5\"}]' || '[]') }}" |
-      grep -vxF "        exclude: \${{ fromJSON(inputs.tier == 'fast' && '[{\"lanes\":\"probe:1/4\"},{\"lanes\":\"probe:2/4\"},{\"lanes\":\"probe:3/4 probe:4/4\"},{\"lanes\":\"samesite:1/3\"},{\"lanes\":\"samesite:2/3 allowance\"},{\"lanes\":\"samesite:3/3\"},{\"lanes\":\"cut\"},{\"lanes\":\"lock:1/2\"},{\"lanes\":\"lock:2/2\"},{\"lanes\":\"firefox:1/3 webkit:1/3\"},{\"lanes\":\"firefox:2/3 webkit:2/3\"},{\"lanes\":\"firefox:3/3 webkit:3/3\"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{\"lanes\":\"firefox:1/3 webkit:1/3\"},{\"lanes\":\"firefox:2/3 webkit:2/3\"},{\"lanes\":\"firefox:3/3 webkit:3/3\"}]' || '[]') }}" |
-      grep -vxF '          RT_ALL_ENGINES: "1"' | { if [ "$f" = e2e.yml ]; then grep -vxF "$E2E_SIZE"; else cat; fi; } | grep -q . && bad=1
+      grep -vxF "        exclude: \${{ fromJSON(inputs.tier == 'fast' && '[{\"lanes\":\"probe:1/4\"},{\"lanes\":\"probe:2/4\"},{\"lanes\":\"probe:3/4 probe:4/4\"},{\"lanes\":\"samesite:1/3\"},{\"lanes\":\"samesite:2/3 allowance\"},{\"lanes\":\"samesite:3/3\"},{\"lanes\":\"cut\"},{\"lanes\":\"lock:1/3\"},{\"lanes\":\"lock:2/3\"},{\"lanes\":\"lock:3/3\"},{\"lanes\":\"firefox:1/3 webkit:1/3\"},{\"lanes\":\"firefox:2/3 webkit:2/3\"},{\"lanes\":\"firefox:3/3 webkit:3/3\"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{\"lanes\":\"firefox:1/3 webkit:1/3\"},{\"lanes\":\"firefox:2/3 webkit:2/3\"},{\"lanes\":\"firefox:3/3 webkit:3/3\"}]' || '[]') }}" |
+      grep -vxF '          RT_ALL_ENGINES: "1"' | { if [ "$f" = e2e.yml ]; then grep -vxF "$E2E_SIZE"; else cat; fi; } | grep . >/dev/null && bad=1
   done
   [ "$bad" = 0 ]
 }

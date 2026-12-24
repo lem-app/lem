@@ -19,7 +19,7 @@ sv_jobs() { sed -n '/^jobs:$/,$p' "$1" | sed -nE 's/^  ([A-Za-z0-9_-]+):$/\1/p';
 sv_block() { sed -n '/^jobs:$/,$p' "$1" | sed -n '/^  verdict:$/,/^  [A-Za-z0-9_-]*:$/p' | sed '1!{/^  [A-Za-z0-9_-]*:$/d}'; }
 sv_script() { # the verdict step's run script, unindented
   sv_block "$1" | awk -v s="$SV_STEP" '$0 == s {p = 1; next} p && /^        run: \|$/ {r = 1; next}
-    r && /^          / {sub(/^          /, ""); print; next} r {exit}'
+    r && /^          / {sub(/^          /, ""); print; next} r {p = r = 0}'
 }
 verdicts_ok() { # the workflows directory
   local d="$1" f y b call want id others needs script first=""
@@ -107,7 +107,7 @@ sv_gate_needs() { # e2e's full size: everything planned and green
   for j in $SVG_JOBS; do o="$(jq -c --arg j "$j" '.[$j] = {result: "success", outputs: {}}' <<<"$o")"; done
   for j in $SVG_SUITES; do o="$(jq -c --arg j "${j%%:*}" --arg r "$(sv_ends "${j#*:}" "$1")" '.[$j].outputs.jobs = $r' <<<"$o")"; done
   jq -c --arg k "$(grep -oE '[a-z0-9-]+:[a-z0-9_]+' "$SVG" | sed 's/.*://' | sort -u | tr '\n' ' ')" \
-    '.plan.outputs = ([$k | split(" ")[] | select(. != "") | {(.): "true"}] | add) + {plan_ok: "true", risky: "true", e2e_full: "true", full: "true", browsers_later: "false"}' <<<"$o"
+    '.plan.outputs = ([$k | split(" ")[] | select(. != "") | {(.): "true"}] | add) + {plan_ok: "true", risky: "true", e2e_full: "true", full: "true"}' <<<"$o"
 }
 SVG_NEEDS="$(sv_gate_needs skipped)" SVG_BY_HAND="$(sv_gate_needs success)"
 sv_gate() { # the step's script, a jq edit of the needs, [event], [the needs]
@@ -214,7 +214,7 @@ check "suite verdicts: a step that passes on any result mix holding success fail
 # e2e.yml's own step, on its needs: reuse, the lanes (e2e), the full sizes.
 SVE=/tmp/sv-e2e.sh
 sv_script_named() { sv_block "$1" | awk -v s="$2" '$0 == s {p = 1; next} p && /^        run: \|$/ {r = 1; next}
-  r && /^          / {sub(/^          /, ""); print; next} r {exit}'; }
+  r && /^          / {sub(/^          /, ""); print; next} r {p = r = 0}'; }
 sv_script_named .github/workflows/e2e.yml "$SV_E2E_STEP" >"$SVE"
 sv_e2e() { # script, event, attempt, reuse (none: no job), proven (-: empty), lanes, full size
   local o
@@ -283,7 +283,7 @@ check "suite verdicts guard: ci-full-green.sh reading a shard beside bundle.yml'
 # a job, lane or shard added or dropped fails until this list changes with
 # it. Each `k/N` set in the names is whole, 1 to N.
 SV_PINNED='go.yml|go;go (harness tests);go -race (control plane, protocol);go -race (engine, installer);go -race (terminal holder, screen);go verdict;reuse
-e2e.yml|e2e (chromium:1/6);e2e (chromium:2/6);e2e (chromium:3/6);e2e (chromium:4/6);e2e (chromium:5/6);e2e (chromium:6/6);e2e (cut);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3);e2e (lock:1/2);e2e (lock:2/2);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e full size (chromium);e2e full size (firefox webkit);e2e full size (probe samesite);e2e verdict;reuse
+e2e.yml|e2e (chromium:1/6);e2e (chromium:2/6);e2e (chromium:3/6);e2e (chromium:4/6);e2e (chromium:5/6);e2e (chromium:6/6);e2e (cut);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3);e2e (lock:1/3);e2e (lock:2/3);e2e (lock:3/3);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e full size (chromium);e2e full size (firefox webkit);e2e full size (probe samesite);e2e verdict;reuse
 runtime-e2e.yml|reuse;runtime-e2e (chromium 1/5);runtime-e2e (chromium 2/5);runtime-e2e (chromium 3/5);runtime-e2e (chromium 4/5);runtime-e2e (chromium 5/5);runtime-e2e (firefox 1/4);runtime-e2e (firefox 2/4);runtime-e2e (firefox 3/4);runtime-e2e (firefox 4/4);runtime-e2e verdict;runtime-e2e (webkit 1/6);runtime-e2e (webkit 2/6);runtime-e2e (webkit 3/6);runtime-e2e (webkit 4/6);runtime-e2e (webkit 5/6);runtime-e2e (webkit 6/6)
 bundle.yml|bundle (part 1);bundle (part 2);bundle (part 3);bundle (part 4);bundle (part 5);bundle verdict;reuse
 installer.yml|installer (debian12, ubuntu2204, alma9);installer verdict;release pipeline;reuse
@@ -324,7 +324,7 @@ sv_expand() { # workflow file: every job's name as main's push run expands it, o
 # Each matrix exclude expression, as written (sv_expand reads main's push
 # run as excluding nothing).
 SV_EXCLUDES="$(cat <<'EXCLUDES'
-e2e.yml|exclude: ${{ fromJSON(inputs.tier == 'fast' && '[{"lanes":"probe:1/4"},{"lanes":"probe:2/4"},{"lanes":"probe:3/4 probe:4/4"},{"lanes":"samesite:1/3"},{"lanes":"samesite:2/3 allowance"},{"lanes":"samesite:3/3"},{"lanes":"cut"},{"lanes":"lock:1/2"},{"lanes":"lock:2/2"},{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || '[]') }}
+e2e.yml|exclude: ${{ fromJSON(inputs.tier == 'fast' && '[{"lanes":"probe:1/4"},{"lanes":"probe:2/4"},{"lanes":"probe:3/4 probe:4/4"},{"lanes":"samesite:1/3"},{"lanes":"samesite:2/3 allowance"},{"lanes":"samesite:3/3"},{"lanes":"cut"},{"lanes":"lock:1/3"},{"lanes":"lock:2/3"},{"lanes":"lock:3/3"},{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{"lanes":"firefox:1/3 webkit:1/3"},{"lanes":"firefox:2/3 webkit:2/3"},{"lanes":"firefox:3/3 webkit:3/3"}]' || '[]') }}
 runtime-e2e.yml|exclude: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{"part":"chromium 1/5"},{"part":"chromium 2/5"},{"part":"chromium 3/5"},{"part":"chromium 4/5"},{"part":"chromium 5/5"}]' || '[]') }}
 EXCLUDES
 )"
@@ -360,6 +360,7 @@ Format (prettier --check)|'!cancelled()'
 Lint (eslint)|${{ !cancelled() && steps.live.outcome != 'failure' }}
 Lint (eslint)|'!cancelled()'
 No queue commit's message skips main's CI (scripts/check-pr-title.sh)|github.event_name == 'merge_group'
+Quarantined tests to the job summary|${{ always() && steps.live.outcome != 'failure' }}
 Record the tree under test|github.event_name == 'pull_request' || github.event_name == 'merge_group'
 Retried tests to the job summary|${{ always() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}
 Retried tests to the job summary|${{ always() && steps.live.outcome != 'failure' }}
@@ -367,7 +368,6 @@ Run the full-size tests (scripts/e2e.sh, these lanes)|needs.reuse.outputs.proven
 Teardown leaves nothing (scripts/e2e-teardown-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
 Tests (vitest)|${{ !cancelled() && steps.live.outcome != 'failure' }}
 Tests (vitest)|'!cancelled()'
-The browser shards are left to a batch|steps.paths.outputs.browsers_later == 'true'
 The clean script's guards (scripts/e2e-clean-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
 The full-ci label is on|steps.now.outputs.full_label == 'true'
 The full-ci label, the title and the base, as they are now (scripts/pr-now.sh)|github.event_name == 'pull_request'
@@ -381,10 +381,15 @@ Upload logs|${{ always() && steps.live.outcome != 'failure' }}
 Upload logs|${{ failure() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}
 Upload logs|${{ failure() && steps.live.outcome != 'failure' }}
 Upload the pictures of Lock's screens|${{ !cancelled() && startsWith(matrix.lanes, 'lock:') && steps.live.outcome != 'failure' }}
+Upload the quarantined tests' record|${{ always() && steps.live.outcome != 'failure' }}
+Upload the retried tests' first attempts|${{ always() && needs.reuse.outputs.proven == 'true' && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload the retried tests' first attempts|${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload the retried tests' first attempts|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload the retried tests' record|${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+Upload the retried tests' record|${{ always() && needs.reuse.outputs.proven == 'true' && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload the retried tests' record|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+Upload what passed only on its retry|${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+Upload what passed only on its retry|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 What a pass only on retry does (scripts/retried-pass.sh)|needs.reuse.outputs.proven == 'true'
 launchd state and logs|${{ always() && steps.live.outcome != 'failure' }}
 IFS_PINNED

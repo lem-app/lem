@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import type { Page } from '@playwright/test';
+import { lostChannels } from '../lib/channels.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import {
   accountItem,
@@ -27,6 +28,7 @@ import {
   paneItem,
   closePane,
 } from '../lib/rt.ts';
+import { untilShown } from '../lib/panes.ts';
 
 async function made(...rs: Res[]): Promise<number[]> {
   const all = (await cpState()).connections;
@@ -85,7 +87,6 @@ const entries = (page: Page) => page.locator('[data-ws-entry]');
 
 const showWorkspace = (page: Page, n: number) => entries(page).nth(n).getByRole('button').first().click();
 
-const head = (page: Page, r: Res) => workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
 
 const filled = (page: Page) => workspace(page).locator('[data-testid="pane-head"]:not([data-pane=""])');
 
@@ -108,28 +109,6 @@ async function framesOf(page: Page, r: Res): Promise<number> {
   return page.frames().filter((f) => f.url() === url).length;
 }
 
-// Shown again, the dashboard reads the workspace again only if its last read
-// was 2 s ago or more.
-const shownAgain = (page: Page) =>
-  page.evaluate(() => {
-    for (const v of ['hidden', 'visible']) {
-      Object.defineProperty(document, 'visibilityState', { value: v, configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-    }
-  });
-async function untilShown(page: Page, done: () => Promise<boolean>): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        await shownAgain(page);
-        await page.waitForTimeout(300);
-        return done();
-      },
-      { timeout: 20_000, intervals: [2100] },
-    )
-    .toBe(true);
-}
-
 test('a reload brings the workspace back as it was left, and connects only the panes shown', async ({ page, browserName }) => {
   test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -148,6 +127,7 @@ test('a reload brings the workspace back as it was left, and connects only the p
   for (const r of [RES.termA, RES.a1, RES.a2]) expect(local, 'a pane kept in the browser').not.toContain(r.id);
   const before = await made(RES.termA, RES.a1, RES.a2);
 
+  const lost = await lostChannels(page);
   const address = page.url();
   await page.reload();
   await expect(page).toHaveURL(address);
@@ -161,13 +141,14 @@ test('a reload brings the workspace back as it was left, and connects only the p
   await expect(entries(page).nth(1)).toContainText(RES.a1.label);
   await page.waitForTimeout(1500);
   const after = await made(RES.termA, RES.a1, RES.a2);
-  expect(after.map((n, i) => n - (before[i] ?? 0)), 'one connection per pane shown, none for the pane not shown').toEqual([1, 0, 1]);
+  const due = [1 + (await lost(RES.termA)), 0, 1 + (await lost(RES.a2))];
+  expect(after.map((n, i) => n - (before[i] ?? 0)), 'one connection per pane shown and one more per channel the browser lost, none for the pane not shown').toEqual(due);
   expect(page.frames().filter((f) => f.url().endsWith('/__bb/start') || f.url().endsWith('/__bb/term'))).toHaveLength(2);
 
   await showWorkspace(page, 1);
   await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   await contentFrame(page, RES.a1);
-  expect((await made(RES.a1))[0]).toBe((before[1] ?? 0) + 1);
+  expect((await made(RES.a1))[0]).toBe((before[1] ?? 0) + 1 + (await lost(RES.a1)));
   await expect(wb.getByTestId(`slot-${RES.a1.id}`)).toBeVisible();
 
   await closePane(page, RES.a1);
@@ -255,8 +236,8 @@ test('the control plane out of reach: the workspace works, says "Not saved", and
   await setHooks(page, ['workspace-503']);
   await page.reload();
   // Not read: the page works on, and writes nothing over what is stored.
-  await expect(workspace(page).getByTestId('workspace-unsaved')).toBeVisible();
-  await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+  await expect(workspace(page).getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(workspace(page).getByTestId('workspace-unsaved')).toHaveCount(0);
   await expect(filled(page)).toHaveCount(0);
   await open(page, RES.a1);
   await expect(workspace(page).getByTestId('workspace-unsaved')).toBeVisible();
@@ -295,7 +276,7 @@ test('another user signing in never sees the first user workspace, and it is rem
   await p1.close(); // no sign-out
   const p2 = await context.newPage();
   await signIn(p2, 'u2', '/workspaces');
-  await expect(workspace(p2).getByTestId('empty-pane'), "another user's workspace was shown").toBeVisible();
+  await expect(workspace(p2).getByRole('button', { name: 'New workspace' }), "another user's workspace was shown").toBeVisible();
   await expect(filled(p2)).toHaveCount(0);
   await expect(p2.getByTestId(`tab-${RES.termA.id}`)).toHaveCount(0);
   expect((await localKeys(p2)).filter((k) => k.includes(U1)), "the first user's workspace state stayed in this browser").toEqual([]);
@@ -411,10 +392,11 @@ test('a stored workspace whose terminal has ended comes back without that tab, q
   expect((await cpState()).connections.filter((c) => c.resource === gone)).toEqual([]);
 });
 
-test('the empty pane: a list of what there is; what is open is marked, and chosen again opens nothing new', async ({ page }) => {
+test('the empty pane: a list of what there is, narrowed by the words typed, less what is here already', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await go(page, '/workspaces');
+  await workspace(page).getByRole('button', { name: 'New workspace' }).click();
   const empty = workspace(page).getByTestId('empty-pane');
   const list = empty.getByRole('list', { name: 'Terminals and apps' });
   const item = (r: Res) => list.locator(`[data-resource="${r.id}"]`);
@@ -427,20 +409,10 @@ test('the empty pane: a list of what there is; what is open is marked, and chose
   await item(RES.a2).click();
   await expect(tab(page, RES.a2)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   await expect(empty).toHaveCount(0);
-  const before = await made(RES.a2);
 
   await splitRight(page, RES.a2);
-  await expect(item(RES.a2)).toContainText('open');
-  await expect(item(RES.a1)).not.toContainText('open');
-  await item(RES.a2).click();
-  await expect(head(page, RES.a2)).toHaveCount(1);
-  await expect(tab(page, RES.a2)).toHaveAttribute('data-status', 'open');
-  await page.waitForTimeout(1000);
-  expect(await storedRefs(page)).toEqual([RES.a2.id]);
-  expect(await made(RES.a2)).toEqual(before);
-  expect(await framesOf(page, RES.a2)).toBe(1);
-
-  await expect(empty).toBeVisible();
+  await expect(item(RES.a1)).toBeVisible();
+  await expect(item(RES.a2)).toHaveCount(0);
   await list.getByRole('button', { name: 'New terminal' }).click();
   await expect(page.getByRole('dialog', { name: 'New terminal' })).toBeVisible();
 });

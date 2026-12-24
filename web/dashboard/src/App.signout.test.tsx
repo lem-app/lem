@@ -89,6 +89,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -281,5 +282,65 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
     keep();
     render(<App cfg={CFG} />);
     await waitFor(() => expect(kept()).toEqual(NONE), { timeout: 3000 });
+  });
+});
+
+describe('a session that ends under the page', () => {
+  const signedIn = () => Response.json(SESSION);
+  const signedOut = () => screen.findByRole('link', { name: 'Sign in with Google' }, { timeout: 3000 });
+  const inShell = () => screen.findAllByRole('navigation', { name: 'Main' }, { timeout: 3000 });
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 50)));
+
+  it('while it loads: the first 401 leads to the sign-in screen', async () => {
+    keep();
+    let calls = 0;
+    serve(
+      async () => (calls++ === 0 ? signedIn() : problem(401, 'unauthenticated')),
+      () => problem(401, 'unauthenticated'),
+    );
+    render(<App cfg={CFG} />);
+    await signedOut();
+    expect(kept()).toEqual(NONE);
+  });
+
+  it('once it has settled: the next 401 does', async () => {
+    let over = false;
+    serve(
+      async () => (over ? problem(401, 'unauthenticated') : signedIn()),
+      () => (over ? problem(401, 'unauthenticated') : problem(404, 'not_found')),
+    );
+    render(<App cfg={CFG} />);
+    await inShell();
+    await settle();
+    over = true;
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 60_000);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await signedOut();
+  });
+
+  it('a 401 of a session that is still there (its cookie changed under the request) leaves the page', async () => {
+    let refused = 0;
+    serve(
+      async () => signedIn(),
+      () => (refused++, problem(401, 'unauthenticated')),
+    );
+    render(<App cfg={CFG} />);
+    await inShell();
+    await settle();
+    expect(refused).toBeGreaterThan(0);
+    expect(screen.queryByRole('link', { name: 'Sign in with Google' })).toBeNull();
+  });
+
+  it('a step-up asked for is no end: the session is not even looked at', async () => {
+    let looks = 0;
+    serve(
+      async () => (looks++ === 0 ? signedIn() : problem(401, 'unauthenticated')),
+      () => problem(401, 'reauth_required'),
+    );
+    render(<App cfg={CFG} />);
+    await inShell();
+    await settle();
+    expect(looks).toBe(1);
+    expect(screen.queryByRole('link', { name: 'Sign in with Google' })).toBeNull();
   });
 });

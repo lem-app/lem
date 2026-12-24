@@ -426,28 +426,6 @@ test('sessions_ask: a terminal shown in a tab of its own does not take it from t
     }
 });
 
-test('agent_others: a terminal takes a boolean after init, from its origin only; any other value is refused', async () => {
-    for (const kind of ['terminal', 'app']) {
-        const got = [];
-        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onAgentOthers: (on) => got.push(on) } });
-        s.send({ v: 1, t: 'agent_others', on: true });
-        await settle();
-        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
-        await settle();
-        s.send({ v: 1, t: 'agent_others', on: true }, { origin: 'https://evil.test' });
-        s.send({ v: 1, t: 'agent_others', on: true }, { source: { postMessage() {} } });
-        for (const on of ['true', 1, null, {}]) s.send({ v: 1, t: 'agent_others', on });
-        s.send({ v: 1, t: 'agent_others' });
-        s.send({ v: 1, t: 'agent_others', on: true, who: 'u_1' });
-        await settle();
-        assert.deepEqual(got, [], 'before init, another origin, another source, or not a boolean');
-        s.send({ v: 1, t: 'agent_others', on: true });
-        s.send({ v: 1, t: 'agent_others', on: false });
-        await settle();
-        assert.deepEqual(got, kind === 'terminal' ? [true, false] : []);
-    }
-});
-
 test('agent_bar, agent_layout: a terminal takes them after init, from its origin only; an app never', async () => {
     for (const kind of ['terminal', 'app']) {
         const got = [];
@@ -525,12 +503,15 @@ test('agent_start: a terminal takes it after init, from its origin only; an app 
         s.send(start, { source: { postMessage() {} } });
         s.send({ ...start, do: 'claude; id' });
         s.send({ ...start, cwd: '/srv' });
+        s.send({ ...start, agent: 'bash' });
         await settle();
         assert.deepEqual(got, [], 'before init, another origin, another source, or not in the schema');
         s.send(start);
         s.send({ v: 1, t: 'agent_start', do: 'resume', again: true });
+        s.send({ v: 1, t: 'agent_start', do: 'start', agent: 'opencode' });
+        s.send({ v: 1, t: 'agent_start', do: 'hold' });
         await settle();
-        assert.deepEqual(got, kind === 'terminal' ? [['start', 'a\nb', false], ['resume', '', true]] : []);
+        assert.deepEqual(got, kind === 'terminal' ? [['claude-code', 'start', 'a\nb', false], ['claude-code', 'resume', '', true], ['opencode', 'start', '', false], ['claude-code', 'hold', '', false]] : []);
     }
 });
 
@@ -538,7 +519,7 @@ test('agent_start: a terminal takes it after init, from its origin only; an app 
 test('agent_start: a terminal shown in a tab of its own does not take it from the tab\'s shell', async () => {
     for (const [origin, want] of [[tabOf('terminal'), []], [CP, ['resume']]]) {
         const got = [];
-        const s = setup({ config: TAB_CONFIG, hooks: { onAgentStart: (what) => got.push(what) } });
+        const s = setup({ config: TAB_CONFIG, hooks: { onAgentStart: (_agent, what) => got.push(what) } });
         s.send(initFor('terminal'), { origin });
         await settle();
         s.send({ v: 1, t: 'agent_start', do: 'resume' }, { origin });
@@ -954,6 +935,22 @@ test('a failed send on a connection already replaced ends nothing', async () => 
     assert.equal(s.frame.pc, pc2);
     assert.notEqual(s.frame.session, null);
     assert.deepEqual(events, ['end']);
+});
+
+// Chromium can take an open channel back to connecting for good, its messages still coming in:
+// waited for, it would hold the connection until the relay is tried.
+test('a channel the browser takes back to connecting ends the connection at the hello', async () => {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    const pc = FakePC.instances[1];
+    const dc = { readyState: 'open', send() {}, close() { this.readyState = 'closed'; } };
+    pc.ondatachannel({ channel: dc });
+    dc.readyState = 'connecting';
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    await settle();
+    assert.equal(s.frame.pc, null);
+    assert.deepEqual(states(s), ['closed']);
 });
 
 test('a send the open channel refuses ends no session: the frame is not told, and the connection stays', async () => {
@@ -1372,6 +1369,89 @@ test('state: disconnected once when ICE goes, open with the path when it is back
     pc.oniceconnectionstatechange();
     await settle();
     assert.deepEqual(states(), ['open', 'disconnected', 'open']);
+});
+
+/** pc's ICE transport as a browser with the event has it. Its stats are cached: they still name
+ * the first pair after another is selected. */
+function iceOf(pc, local) {
+    const ice = {
+        onselectedcandidatepairchange: null,
+        getSelectedCandidatePair: () => ({ local: { type: ice.local }, remote: { type: 'srflx' } }),
+        local,
+        select(type) { ice.local = type; ice.onselectedcandidatepairchange?.(); },
+    };
+    pc.sctp = { transport: { iceTransport: ice } };
+    pc.getStats = async () => statsOf(local);
+    return ice;
+}
+const statsOf = (local) => new Map([
+    ['p', { type: 'candidate-pair', selected: true, localCandidateId: 'l', remoteCandidateId: 'r' }],
+    ['l', { candidateType: local }], ['r', { candidateType: 'srflx' }],
+]);
+const paths = (s) => s.posted.filter((p) => p.msg.t === 'state' && p.msg.s === 'open').map((p) => p.msg.path);
+
+async function offered() {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    return { s, pc: FakePC.instances[1] };
+}
+
+test('state: open again with the path when the browser selects another pair, either way', async () => {
+    for (const [first, then, said] of [['relay', 'host', ['relay', 'direct']], ['host', 'relay', ['direct', 'relay']]]) {
+        const { s, pc } = await offered();
+        const ice = iceOf(pc, first);
+        handshake(channelOn(pc));
+        await settle();
+        ice.select(then);
+        await settle();
+        assert.deepEqual(paths(s), said);
+        assert.equal(s.sessions.length, 1);
+    }
+});
+
+test('state: a pair selected while the first path is looked up is the one said last', async () => {
+    const { s, pc } = await offered();
+    const ice = iceOf(pc, 'relay');
+    handshake(channelOn(pc));
+    ice.select('host');
+    await settle();
+    assert.equal(paths(s).at(-1), 'direct');
+});
+
+test('state: a pair selected while ICE is down does not call the connection back, one after the end says nothing', async () => {
+    const { s, pc } = await offered();
+    const ice = iceOf(pc, 'host');
+    handshake(channelOn(pc));
+    await settle();
+    pc.iceConnectionState = 'disconnected';
+    pc.oniceconnectionstatechange();
+    ice.select('relay');
+    await settle();
+    assert.deepEqual(states(s), ['open', 'disconnected']);
+    pc.iceConnectionState = 'connected';
+    pc.oniceconnectionstatechange();
+    await settle();
+    assert.deepEqual(paths(s), ['direct', 'relay']);
+    s.frame.teardown('closed');
+    ice.select('host');
+    await settle();
+    assert.deepEqual(states(s), ['open', 'disconnected', 'open', 'closed']);
+});
+
+test('state: a browser that does not tell of another pair is asked once more, and then no more', async (t) => {
+    const { s, pc } = await offered();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let local = 'relay';
+    pc.getStats = async () => statsOf(local);
+    handshake(channelOn(pc));
+    await settle();
+    local = 'host';
+    t.mock.timers.tick(1000);
+    await settle();
+    t.mock.timers.tick(60_000);
+    await settle();
+    assert.deepEqual(paths(s), ['relay', 'direct']);
 });
 
 test('a candidate that comes while the restart answer is being made is applied, in order', async () => {

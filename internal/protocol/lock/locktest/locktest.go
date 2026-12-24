@@ -7,6 +7,8 @@
 package locktest
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -47,6 +49,12 @@ type Passkey struct {
 }
 
 func NewPasskey() *Passkey { return &Passkey{id: random(16), key: newKey()} }
+
+// Credential is its ID and its private key, for an authenticator that is to hold it.
+func (p *Passkey) Credential() (id, pkcs8 []byte, err error) {
+	pkcs8, err = x509.MarshalPKCS8PrivateKey(p.key)
+	return p.id, pkcs8, err
+}
 
 // Impostor is another key that goes by the same credential ID.
 func (p *Passkey) Impostor() *Passkey { return &Passkey{id: p.id, key: newKey()} }
@@ -177,6 +185,19 @@ func Remove(i int) func(*lock.Trust) {
 	}
 }
 
+// Name names passkey i under the lock's names key, and gives a lock from before names that key.
+func Name(key [32]byte, i int, name string) func(*lock.Trust) {
+	return func(t *lock.Trust) {
+		t.NamesKeyID = lock.NamesKeyID(t.LockID, key)
+		padded, nonce := make([]byte, 64), random(12)
+		copy(padded, name)
+		p := &t.Passkeys[i]
+		data := binary.BigEndian.AppendUint32(lp(append(append([]byte(lock.DomainLabel), 0), t.LockID[:]...), string(p.CredentialID)), uint32(p.Algorithm))
+		g := must(cipher.NewGCM(must(aes.NewCipher(key[:]))))
+		p.SealedName = g.Seal(nonce, nonce, padded, lp(data, string(p.PublicKey)))
+	}
+}
+
 func Text(s lock.Signed) string { return protocol.EncodeBase64URL(must(s.Encode())) }
 
 func Take(head [32]byte, changes ...lock.Signed) wire.LockTake {
@@ -232,22 +253,12 @@ type Tab struct {
 	delegation []byte
 }
 
-// The machine's key stands where a proof has the head.
-func (l *Lock) vouch(domain string, b *Browser, m lock.MachineIdentity) []byte {
-	return l.message(domain, b, m.Machine, m.Key)
-}
-
-// Endorse is b's word that the machine has this key.
-func (l *Lock) Endorse(b *Browser, m lock.MachineIdentity) []byte {
-	sig := b.sign(l.vouch(lock.DomainEndorsement, b, m))
-	return lp(lp(append([]byte(lock.DomainEndorsed), 0), string(must(b.Pass.Encode()))), string(sig))
-}
-
 // Delegate lets a tab open one resource under b's pass.
 func (l *Lock) Delegate(b *Browser, m lock.MachineIdentity, resource, action string) *Tab {
 	t := &Tab{b: NewBrowser()}
 	pub := string(must(t.b.key.PublicKey.Bytes()))
-	t.delegated = lp(lp(lp(l.vouch(lock.DomainDelegation, b, m), resource), action), pub)
+	// The machine's key stands where a proof has the head.
+	t.delegated = lp(lp(lp(l.message(lock.DomainDelegation, b, m.Machine, m.Key), resource), action), pub)
 	t.delegation = lp(append([]byte(lock.DomainDelegated), 0), string(must(b.Pass.Encode())))
 	t.delegation = lp(lp(t.delegation, pub), string(b.sign(t.delegated)))
 	return t

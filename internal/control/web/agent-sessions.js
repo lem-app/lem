@@ -15,6 +15,7 @@ import { sanitizeText } from './lem-wire.js';
 export const SESSIONS = Object.freeze({ line: 64 << 10, rows: 64, title: 120, folder: 512, every: 300, retry: 2000, retryMax: 60000 });
 
 const TERMINAL = /^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+const AGENTS = ['claude-code', 'opencode'];
 const STATES = ['idle', 'working', 'blocked'];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -47,7 +48,8 @@ export function sessionList(line) {
         }
         sessions.push({ terminal: r.terminal, title: lineText(r.title, SESSIONS.title), folder: sanitizeText(r.folder, SESSIONS.folder), state: r.state, since: r.since });
     }
-    return { sessions, more };
+    const agents = Array.isArray(v.agents) ? AGENTS.filter((a) => v.agents.includes(a)) : [];
+    return { sessions, more, ...(agents.length === 0 ? {} : { agents }) };
 }
 
 export class SessionsStream {
@@ -175,8 +177,8 @@ export class SessionsStream {
     flush() {
         this.tellTimer = 0;
         this.toldAt = this.now();
-        const { sessions, more } = this.next;
+        const list = this.next;
         this.next = null;
-        this.post({ v: 1, t: 'sessions', s: 'list', sessions, more });
+        this.post({ v: 1, t: 'sessions', s: 'list', ...list });
     }
 }

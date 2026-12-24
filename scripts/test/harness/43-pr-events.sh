@@ -12,7 +12,7 @@
 declare -F not >/dev/null || not() { ! "$@"; }
 GY=.github/workflows/gate.yml
 types_of() { sed -n 's/^    types: \[\(.*\)\]$/\1/p' "$1" | tr -d ' ' | tr ',' '\n'; }
-gate_starts() { types_of "$GY" | grep -qx "$1"; }
+gate_starts() { types_of "$GY" | grep -x "$1" >/dev/null; }
 check "event: opened starts one Gate run" gate_starts opened
 check "event: opened with a label: the label starts no second run" not gate_starts labeled
 check "event: opened with full-ci: one run, whose plan reads the label live" \
@@ -52,7 +52,7 @@ pn() { GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE="$1" ATTEMPT="${2:-
 ga_state true
 check "pr-now: full-ci on, run again: full_label=true" test "$(pn main 2)" = full_label=true
 check "pr-now: full-ci on, a push's own run: full_label=false" test "$(pn main 1)" = full_label=false
-check "pr-now: ... and it says what runs the full tier" eval 'GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 bash scripts/pr-now.sh 2>&1 >/dev/null | grep -qF "full-ci is on: \"Re-run all jobs\" runs the full tier"'
+check "pr-now: ... and it says what runs the full tier" eval 'GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 bash scripts/pr-now.sh 2>&1 >/dev/null | grep -F "full-ci is on: \"Re-run all jobs\" runs the full tier" >/dev/null'
 check "pr-now: no attempt named: fails, no plan" not pn main 0
 echo false >"$GA/full"
 check "pr-now: full-ci off: full_label=false" test "$(pn main)" = full_label=false
@@ -80,7 +80,7 @@ check "pr-now: the title fixed and read again passes" test "$(pn main)" = full_l
 plan_step() { # the title file's text
   local run
   run="$(awk '/^        id: now$/ {p = 1} p && /^        run: / {sub(/^        run: /, ""); print; exit}' "$GY")"
-  awk '/^        id: now$/ {p = 1} p {print} p && /^        run: / {exit}' "$GY" | grep -qxF '        shell: bash' || return 2
+  awk '/^        id: now$/ {p = 1} p {print} p && /^        run: / {exit}' "$GY" | grep -xF '        shell: bash' >/dev/null || return 2
   echo "$1" >"$GA/title"
   (export GA PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 GITHUB_OUTPUT=/tmp/ga-out; : >/tmp/ga-out
     bash --noprofile --norc -eo pipefail -c "$run" >/dev/null 2>&1)
@@ -163,7 +163,7 @@ qe merge -q --no-ff -m "$(printf 'Merge pull request #1 from o/b1\n\nengine: one
 qe merge -q --no-ff -m "$(printf 'Merge pull request #2 from o/b2\n\nengine: two')" b2
 cat >"$QEBIN/gh" <<'EOF2'
 #!/usr/bin/env bash
-S=/tmp/qe; shift
+S=/tmp/qe; shift; asked="$*"
 [ -f "$S/down" ] && exit 1
 p="$1"; shift
 case "$p" in graphql) k=graphql ;; */runs*) k=runs ;; *) k=pulls ;; esac
@@ -171,6 +171,8 @@ f="$(cat "$S/fail.$k" 2>/dev/null || echo 0)"; [ "$f" = 0 ] || { echo $((f - 1))
 if [ "$p" = graphql ]; then
   n=""; jqx=.; while [ $# -gt 0 ]; do case "$1" in -F) [[ "$2" == n=* ]] && n="${2#n=}"; shift 2 ;; --jq) jqx="$2"; shift 2 ;; *) shift 2 ;; esac; done
   c="$(cat "$S/changed.$n" 2>/dev/null || true)"
+  # "itself TIME": GitHub's own move, given to a query that asks for that event.
+  [[ "$c" != "itself "* ]] || { c="${c#itself }"; [[ "$asked" == *AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT* ]] || c=""; }
   j="$(jq -n --arg c "$c" '{data: {repository: {pullRequest: {timelineItems: {nodes: (if $c == "" then [] else [{createdAt: $c}] end)}}}}}')"
 else
   jqx="$2"
@@ -197,6 +199,8 @@ echo 2026-12-20T09:00:00Z >"$QE/changed.2"
 check "queue-entries: a retarget before the run: passes (the run tested the new base)" qe_run
 echo 2026-12-20T11:30:00Z >"$QE/changed.2"
 check "queue-entries: the second entry retargeted after its run: refused" not qe_run
+echo "itself 2026-12-20T11:30:00Z" >"$QE/changed.2"
+check "queue-entries: ... by GitHub itself, when the branch below it merged: refused" not qe_run
 qe_reset; echo 2026-12-20T10:00:00Z >"$QE/changed.1"
 check "queue-entries: retargeted the same second as its run: refused" not qe_run
 qe_reset; rm "$QE/created.1"
