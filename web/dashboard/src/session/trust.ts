@@ -5,13 +5,11 @@ import { ProblemError, type Api } from '@/api/client';
 import type { MeResponse } from '@/api/types';
 import { forget, keep, read } from './waiting';
 
-// endsAt: when the sign-in here is over at the latest, in Unix milliseconds.
-export type Trust = { trusted: true } | { trusted: false; endsAt: number };
-
-// The control plane's word, and the only place the page takes it from. A long session names no end.
-export function trustOf(session: Pick<MeResponse, 'short_session'>): Trust {
+// When the sign-in here is over at the latest, in Unix milliseconds; null in a browser that is trusted. The
+// control plane's word, and the only place the page takes it from: a long session names no end.
+export function endOf(session: Pick<MeResponse, 'short_session'>): number | null {
   const short = session.short_session;
-  return short === undefined ? { trusted: true } : { trusted: false, endsAt: short.ends_at };
+  return short === undefined ? null : short.ends_at;
 }
 
 // This tab is on its way to a sign-in that is to end in the question. left: the session it goes from, if
@@ -26,7 +24,7 @@ export function toAsk(
   session: Pick<MeResponse, 'session_id' | 'short_session'>,
 ): boolean {
   const left = read(tab, 'ask');
-  return !trustOf(session).trusted && left !== null && left !== session.session_id;
+  return endOf(session) !== null && left !== null && left !== session.session_id;
 }
 
 type Asked = Pick<MeResponse, 'session_id' | 'short_session' | 'step_up_fresh'>;
@@ -41,7 +39,7 @@ interface No {
 // take back what the person has just signed in again for. In a short session step_up_fresh means only that.
 function stands(no: No, session: Asked | null): boolean {
   if (session === null || session.session_id !== no.session) return false;
-  return trustOf(session).trusted || no.steppedUp || !session.step_up_fresh;
+  return endOf(session) === null || no.steppedUp || !session.step_up_fresh;
 }
 
 export function owesNo(tab: Storage | null, session: Asked): boolean {

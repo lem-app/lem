@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { MeResponse, ProblemCode } from '@/api/types';
-import { askOnReturn, owesNo, sayNo, toAsk, trustOf } from './trust';
+import { askOnReturn, endOf, owesNo, sayNo, toAsk } from './trust';
 import { forget } from './waiting';
 
 const SHORT = { short_session: { ends_at: 1_800_000_000_000 } };
@@ -13,11 +13,11 @@ beforeEach(() => sessionStorage.clear());
 
 describe('whether this browser is trusted', () => {
   it('a short session is not, and says when it ends', () => {
-    expect(trustOf(SHORT)).toEqual({ trusted: false, endsAt: 1_800_000_000_000 });
+    expect(endOf(SHORT)).toBe(1_800_000_000_000);
   });
 
   it('a long one is', () => {
-    expect(trustOf({})).toEqual({ trusted: true });
+    expect(endOf({})).toBeNull();
   });
 });
 

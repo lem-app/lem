@@ -63,7 +63,7 @@ import {
   type SessionProbe,
   type SignOutDeps,
 } from '@/session/signout';
-import { askOnReturn, owesNo, sayNo, toAsk, trustOf } from '@/session/trust';
+import { askOnReturn, endOf, owesNo, sayNo, toAsk } from '@/session/trust';
 import { takeTrip, type PressedFor, type Trip } from '@/session/step-up';
 import { pressHolds, pressTrust } from '@/session/trust-press';
 import { forgetBrowser, markTrusted, markUntrusted, pendOrigins, untrustedUser } from '@/session/untrusted';
@@ -378,18 +378,18 @@ export function App({
     };
     // What the control plane last said of this browser, here and in what it keeps.
     const follow = (p: PageSignIn, me: MeResponse, first: boolean) => {
-      const was = p.trust;
-      const trust = trustOf(me);
+      const was = p.told.now().is;
       p.told.tell(me);
-      end?.follow(trust.trusted ? null : trust.endsAt);
+      const { is } = p.told.now();
+      end?.follow(endOf(me));
       sessionId.current = me.session_id ?? null;
-      if (trust.trusted) {
+      if (is === 'trusted') {
         markTrusted(localStorage);
-        if (first || !was.trusted) void pusherFor(p.userId).start();
+        if (first || was === 'short') void pusherFor(p.userId).start();
         return;
       }
       markUntrusted(localStorage, p.userId);
-      if (!first && !was.trusted) return;
+      if (!first && was === 'short') return;
       notifierFor(p.userId).turnOff();
       forgetPush();
       void dropPush();
@@ -439,10 +439,10 @@ export function App({
           }
           forget(tabStorage(), 'no');
         }
-        if (trustOf(session).trusted || !(pressed || toAsk(tabStorage(), session))) {
+        if (endOf(session) === null || !(pressed || toAsk(tabStorage(), session))) {
           forget(tabStorage(), 'ask');
           if (pressed) channel.postMessage('trust');
-          if (trustOf(session).trusted && trip?.trust === session.session_id)
+          if (endOf(session) === null && trip?.trust === session.session_id)
             pressedFor.current = trip?.what ?? null;
           return session;
         }
@@ -536,7 +536,7 @@ export function App({
           setBoot((b) => (b.state === 'in' ? { ...b, session: me } : b));
         },
         over: () => {
-          if (!p.trust.trusted) return doSignOut({ ended: true });
+          if (p.told.now().is === 'short') return doSignOut({ ended: true });
           p.end();
           workspace.current = null;
           signedOut();
@@ -585,7 +585,7 @@ export function App({
       if (signingOut.current) return;
       signingOut.current = true;
       const left: Left | undefined = !ended
-        ? page.current?.trust.trusted === false
+        ? page.current?.told.now().is === 'short'
           ? { by: 'person', provider: provider.current }
           : undefined
         : pastEnd();
@@ -623,7 +623,7 @@ export function App({
   const current = boot.state === 'in' ? boot : null;
   const pageApi = current?.api ?? null;
   // The provider to name as the person signs out: by then it is too late to ask.
-  const untrusted = current !== null && !trustOf(current.session).trusted;
+  const untrusted = current !== null && endOf(current.session) !== null;
   useEffect(() => {
     const [only, other] = cfg.providers;
     provider.current = other === undefined ? (only ?? null) : null;

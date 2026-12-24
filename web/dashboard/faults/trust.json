@@ -140,7 +140,7 @@
     {
       "id": "look-ends-as-trusted",
       "file": "App.tsx",
-      "find": "if (!p.trust.trusted) return doSignOut({ ended: true });",
+      "find": "if (p.told.now().is === 'short') return doSignOut({ ended: true });",
       "put": "",
       "test": {
         "file": "App.trust.test.tsx",
@@ -220,8 +220,8 @@
     {
       "id": "end-rounded-up",
       "file": "session/told.ts",
-      "find": "Math.floor(t.endsAt / 1000)",
-      "put": "Math.ceil(t.endsAt / 1000)",
+      "find": "Math.floor(end / 1000)",
+      "put": "Math.ceil(end / 1000)",
       "test": {
         "file": "session/told.test.ts",
         "name": "goes by the sign-in and the answer that the control plane last gave"
@@ -230,8 +230,8 @@
     {
       "id": "end-not-rounded",
       "file": "session/told.ts",
-      "find": "Math.floor(t.endsAt / 1000)",
-      "put": "t.endsAt / 1000",
+      "find": "Math.floor(end / 1000)",
+      "put": "end / 1000",
       "test": {
         "file": "session/told.test.ts",
         "name": "goes by the sign-in and the answer that the control plane last gave"
@@ -260,8 +260,8 @@
     {
       "id": "short-is-trusted",
       "file": "session/trust.ts",
-      "find": "short === undefined ? { trusted: true } :",
-      "put": "short === undefined || true ? { trusted: true } :",
+      "find": "short === undefined ? null :",
+      "put": "short === undefined || true ? null :",
       "test": {
         "file": "session/trust.test.ts",
         "name": "whether this browser is trusted > a short session is not, and says when it ends"
@@ -270,7 +270,7 @@
     {
       "id": "refused-once-for-good-though-short",
       "file": "session/page.ts",
-      "find": "() => !this.trust.trusted",
+      "find": "() => told.now().is === 'short'",
       "put": "() => false",
       "test": {
         "file": "session/page.test.ts",
@@ -290,8 +290,8 @@
     {
       "id": "press-without-a-step-up",
       "file": "session/trust-press.ts",
-      "find": "!trustOf(session).trusted &&\n    session.step_up_fresh",
-      "put": "!trustOf(session).trusted",
+      "find": "endOf(session) !== null &&\n    session.step_up_fresh",
+      "put": "endOf(session) !== null",
       "test": {
         "file": "session/trust-press.test.ts",
         "name": "a press on Trust > holds in the session it was made in, after a step-up, in a browser that is not trusted yet"
@@ -300,7 +300,7 @@
     {
       "id": "press-where-trusted",
       "file": "session/trust-press.ts",
-      "find": "!trustOf(session).trusted &&",
+      "find": "endOf(session) !== null &&",
       "put": "",
       "test": {
         "file": "session/trust-press.test.ts",
@@ -490,7 +490,7 @@
     {
       "id": "asked-where-trusted",
       "file": "session/trust.ts",
-      "find": "!trustOf(session).trusted && left !== null",
+      "find": "endOf(session) !== null && left !== null",
       "put": "left !== null",
       "test": {
         "file": "session/trust.test.ts",
