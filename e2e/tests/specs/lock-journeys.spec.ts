@@ -1295,6 +1295,8 @@ test.describe('a browser the person does not trust', () => {
     await live(own);
     const address = own.url();
     await own.close();
+    await paneHead(me.page, t).getByRole('button', { name: 'Use here' }).click();
+    await expect(tab(me.page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     await go(me.page, '/');
     await expect(unlockButton(me.page)).toHaveCount(0);
     await stopTrusting(me.page);

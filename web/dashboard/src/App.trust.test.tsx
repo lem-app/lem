@@ -604,10 +604,10 @@ describe("It's my device, on the way to turning Lock on", { timeout: 15_000 }, (
     expect(s.short).toBe(true);
   });
 
-  it('nor in another sign-in', async () => {
+  it.each([true, false])('nor in another sign-in, short: %s', async (short) => {
     inSettings();
     const to = await mine();
-    const other = server();
+    const other = server({ short });
     comeBack(other, to);
     await screen.findByRole('button', { name: 'Turn on Lock' });
     expect(onLock()).toBeNull();
