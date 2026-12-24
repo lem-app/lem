@@ -17,12 +17,14 @@ COPY internal ./internal
 COPY e2e/probe ./e2e/probe
 COPY e2e/userd ./e2e/userd
 COPY e2e/termload ./e2e/termload
+COPY e2e/oldlock ./e2e/oldlock
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     go build -trimpath -o /out/lem ./cmd/lem \
  && go build -trimpath -o /out/lem-control ./cmd/lem-control \
  && go build -trimpath -o /out/fakeoidc ./internal/cp/oidctest/fakeoidc \
  && go build -trimpath -o /out/lem-e2e-userd ./e2e/userd \
  && go build -trimpath -o /out/termload ./e2e/termload \
+ && go build -trimpath -o /out/lem-oldlock ./e2e/oldlock \
  && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe
 # An engine that offers control versions 1 to 3 only, as v0.1.8 does, for
 # the protocol suite. The sed must change exactly the one line, or the build
@@ -34,6 +36,14 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && [ "$(diff "$f" /tmp/control-proto3.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto3.go"}}' "$PWD/$f" >/tmp/proto3.json \
  && go build -trimpath -overlay /tmp/proto3.json -o /out/lem-proto3 ./cmd/lem
+# Likewise one from before a lock's passkeys had names, for the lock lane.
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+    f=internal/engine/host/control.go \
+ && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockNames}$' "$f")" = 1 ] \
+ && sed '/^var supportedProto = /s/, wire.VersionLockNames}$/}/' "$f" >/tmp/control-proto12.go \
+ && [ "$(diff "$f" /tmp/control-proto12.go | grep -c '^[<>]')" = 2 ] \
+ && printf '{"Replace":{"%s":"/tmp/control-proto12.go"}}' "$PWD/$f" >/tmp/proto12.json \
+ && go build -trimpath -overlay /tmp/proto12.json -o /out/lem-proto12 ./cmd/lem
 COPY e2e/testapp /testapp
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     cd /testapp && go build -trimpath -o /out/testapp .
@@ -105,6 +115,8 @@ RUN apt-get update -qq \
  && install -d -o 10001 -g 10001 -m 0700 /run/user/10001
 COPY --from=go-build /out/lem /usr/local/bin/lem
 COPY --from=go-build /out/lem-proto3 /usr/local/bin/lem-proto3
+COPY --from=go-build /out/lem-proto12 /usr/local/bin/lem-proto12
+COPY --from=go-build /out/lem-oldlock /usr/local/bin/lem-oldlock
 COPY --from=lem-v023 /out/lem-v0.2.3 /usr/local/bin/lem-v0.2.3
 COPY --from=go-build /out/lem-e2e-userd /usr/local/bin/lem-e2e-userd
 # The engine asks the user manager for its terminal holder by this name.

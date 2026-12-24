@@ -19,11 +19,14 @@ import {
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
+import { tidyLabel } from '@/lock/label';
+import { defaultName } from '@/lock/passkey-kind';
 import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView } from '@/lock/keeper';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { Names } from './Names';
 import { passkeyName } from './passkey-name';
+import { canBeCalled, PasskeyNameField } from './PasskeyName';
 import { isOn, lockRows, lockTitle, rowName, untold, UNTOLD, type LockRow } from './standing';
 import { UnlockCard } from './UnlockCard';
 
@@ -45,7 +48,7 @@ type Step =
   // The very machines that were asked and are shown: one listed later is not locked unseen.
   | { s: 'ready'; machines: MachineSummary[]; offline: ReadonlySet<string> }
   | { s: 'creating' }
-  | { s: 'created'; again: () => void }
+  | { s: 'created'; again: (called?: string) => void }
   | { s: 'using' }
   // why: null where it threw, which useAttempt has the words for.
   | { s: 'not-on'; why: string | null; made: boolean }
@@ -67,6 +70,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const name = useRef(passkeyName(session.user));
   // A passkey is in the person's password manager, whatever came of it.
   const made = useRef(false);
+  const [called, setCalled] = useState('');
   const listed = inv.machines;
   const list = useRef(listed);
   list.current = listed;
@@ -105,15 +109,20 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     setStep({ s: 'creating' });
     void run((signal) => {
       const k = passkeys(signal);
+      let from: Awaited<ReturnType<typeof k.create>> | null = null;
       const create: typeof k.create = async (o) => {
-        const c = await k.create(o);
+        from = await k.create(o);
         made.current = true;
-        return c;
+        return from;
       };
       // Left meanwhile: going on with the signal over ends it without a dialog.
-      return lock.turnOn({ ...k, create }, name.current, machines, (again) =>
-        signal.aborted ? again() : setStep({ s: 'created', again }),
-      );
+      return lock.turnOn({ ...k, create }, name.current, machines, (again, passkey) => {
+        void defaultName(passkey, from ?? {}, []).then((n) => {
+          setCalled(n);
+          if (signal.aborted) again();
+          else setStep({ s: 'created', again });
+        });
+      });
     }).then((out) => {
       if ((typeof out === 'object' && out !== null) || signed(lock.view)) {
         void keep.run(typeof out === 'object' && out !== null ? out.locked : []);
@@ -200,6 +209,9 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
             </li>
           </ul>
         )}
+        {(step.s === 'created' || (step.s === 'using' && !handing)) && (
+          <PasskeyNameField value={called} passkeys={[]} disabled={step.s === 'using'} onChange={setCalled} />
+        )}
         {step.s === 'checking' && <Busy>Checking your machines…</Busy>}
         {step.s === 'creating' && <Busy>Waiting for your passkey…</Busy>}
         {step.s === 'using' && <Busy>Turning on Lock…</Busy>}
@@ -260,12 +272,12 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         {(step.s === 'created' || (step.s === 'using' && !handing)) && (
           <Button
             data-arm="use"
-            disabled={step.s === 'using'}
+            disabled={step.s === 'using' || !canBeCalled(called, [])}
             aria-disabled={!armed}
             onClick={guard('use', () => {
               if (step.s !== 'created') return;
               setStep({ s: 'using' });
-              step.again();
+              step.again(tidyLabel(called));
             })}
           >
             {say(

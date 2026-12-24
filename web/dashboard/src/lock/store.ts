@@ -42,6 +42,16 @@ export interface KnownMachine {
   head: Uint8Array | null;
   // When that report came, in Unix seconds.
   at: number;
+  // The newest version of Lock's statements it reads, by the same report. None: it is from before names.
+  reads?: number;
+  // It has the names key of its lock.
+  named?: boolean;
+  // The person added this machine here, locked it or compared its code, so what the lock's passkeys are called
+  // may go to it. Any other machine is one that the control plane named.
+  vouched?: boolean;
+  // The ID of the names key under which this browser gave the lock its first name, with this machine in the
+  // person's list. It may have that key and no other: another browser's first name may be taken instead.
+  begun?: Uint8Array;
 }
 
 type Kept = Pick<KeptChain, 'lockId' | 'changes'>;
@@ -107,7 +117,11 @@ export function replaced(kept: KeptChain | null, next: KeptChain, over: Uint8Arr
 
 export function later(kept: KnownMachine | null, next: KnownMachine): KnownMachine {
   if (kept === null || next.keyVersion > kept.keyVersion) return next;
-  return next.keyVersion === kept.keyVersion && same(next.machineKey, kept.machineKey) ? next : kept;
+  if (next.keyVersion !== kept.keyVersion || !same(next.machineKey, kept.machineKey)) return kept;
+  const vouched = kept.vouched && !next.vouched;
+  const begun = next.begun === undefined ? kept.begun : undefined;
+  if (!vouched && begun === undefined) return next;
+  return { ...next, ...(vouched && { vouched }), ...(begun && { begun }) };
 }
 
 const MAX_ENDED = 8;

@@ -52,6 +52,14 @@ describe('what is kept of Lock', () => {
     for (const next of [machine(2, 2), machine(2, 1), machine(1, 1)]) expect(later(kept, next)).toBe(kept);
   });
 
+  it('what a person vouched for stays with the same key, and goes with it', () => {
+    const [first, second] = [bytes(7), bytes(8)];
+    const kept = { ...machine(1, 2), vouched: true, begun: first };
+    expect(later(kept, machine(1, 2))).toEqual(kept);
+    expect(later(kept, { ...machine(1, 2), begun: second })).toEqual({ ...kept, begun: second });
+    expect(later(kept, machine(2, 3))).toEqual(machine(2, 3));
+  });
+
   it('a lock that was put away is there once, and the oldest go first', () => {
     let ended: KeptChain[] = [];
     for (let i = 1; i <= 10; i++) ended = putAway(ended, chain(i));

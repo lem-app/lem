@@ -22,6 +22,8 @@ const PASSKEY: PasskeyView = {
   addedAt: 1_790_000_000,
   aaguid: new Uint8Array(16),
   syncable: true,
+  name: '',
+  was: '',
   state: 'in',
   acceptedBy: [],
   usedHere: false,

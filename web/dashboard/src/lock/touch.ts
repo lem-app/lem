@@ -9,7 +9,7 @@
 import { verifyAssertion } from './assertion';
 import { edited, extend, openChain, type Chain, type Edit, type History, type OwnChain } from './chain';
 import { LockError, same } from './codec';
-import { decodeSigned, getOptions, lockOf, signedStatement, type Asserted } from './passkey';
+import { decodeSigned, getOptions, lockOf, MAX_STATEMENT, signedStatement, type Asserted } from './passkey';
 import { keepsAll, MAX_LIFE, verifyPass, type State } from './state';
 import {
   challenge,
@@ -43,6 +43,7 @@ async function ask(
   touch: Touch,
   only: readonly Passkey[],
 ): Promise<Answer> {
+  if (statement.length > MAX_STATEMENT) throw new LockError('size');
   const a = await touch(getOptions(rpId, await challenge(statement), only));
   // Silence may also come as a handle of no bytes.
   const said = only.length === 0 || Boolean(a.response.userHandle?.byteLength);

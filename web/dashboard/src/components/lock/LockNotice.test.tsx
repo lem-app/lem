@@ -27,6 +27,8 @@ const passkey = (n: number, aaguid = new Uint8Array(16)): PasskeyView => ({
   state: 'in',
   acceptedBy: [],
   usedHere: false,
+  name: '',
+  was: '',
 });
 const news = (n: Partial<News>): News => ({
   what: 'added',

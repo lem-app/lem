@@ -11,6 +11,8 @@
 #   lock-cli.sh lock-off      lem lock off, on a terminal, its question answered yes
 #   lock-cli.sh damage-lock   a lock file that cannot be read, as a failing disk
 #                             leaves it
+#   lock-cli.sh make-old-lock a lock from before names, in /logs (e2e/oldlock)
+#   lock-cli.sh old-lock      the machine is locked with that one
 set -euo pipefail
 : "${MACHINE:?}" "${XDG_STATE_HOME:?}"
 out=/logs/${MACHINE}-lock.txt
@@ -39,8 +41,17 @@ case "${1:-}" in
     mv "$XDG_STATE_HOME/lem/lock.json.damaged" "$XDG_STATE_HOME/lem/lock.json"
     echo "lock.json damaged" >"$said"
     ;;
+  old-lock)
+    (umask 077 && cp /logs/old-lock.json "$XDG_STATE_HOME/lem/lock.json.old" && : >"$XDG_STATE_HOME/lem/lock.exists")
+    mv "$XDG_STATE_HOME/lem/lock.json.old" "$XDG_STATE_HOME/lem/lock.json"
+    echo "old lock taken" >"$said"
+    ;;
+  make-old-lock)
+    lem-oldlock "$XDG_STATE_HOME/lem/enrollment.json" /logs
+    echo "old lock made" >"$said"
+    ;;
   *)
-    echo "lock-cli.sh: lock-status, lock-off or damage-lock" >&2
+    echo "lock-cli.sh: lock-status, lock-off, damage-lock, make-old-lock or old-lock" >&2
     exit 2
     ;;
 esac

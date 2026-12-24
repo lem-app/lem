@@ -7,18 +7,19 @@
 // knows has signed changes anything.
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import type { OperationOutcome } from '@/api/operations';
+import type { HeldSecret, OperationOutcome } from '@/api/operations';
 import type { HostKey, LockCode, MachineSummary, OperationDoc } from '@/api/types';
 import type { AskDeps } from './ask';
 import type { News } from './news';
 import type { Created } from './passkey';
+import type { NamesKeyStore } from './passkey-names';
 import type { KnownMachine, LockStore } from './store';
 import type { Passkey } from './statements';
 import type { ConnectionAsk, ConnectionLock } from './tab';
 import type { Touch } from './touch';
 
 import { LockStop, type Stop } from './stop';
-import { keepTransports, withTransports } from './transports';
+import { keepTransports, transportBits } from './transports';
 
 export type { News } from './news';
 export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
@@ -69,16 +70,28 @@ export interface MachineView {
 }
 
 export interface PasskeyView extends Passkey {
-  // adding, removing: signed here, and no machine has shown that it took it. removed: gone from the
+  // What the owner calls it, or nothing: it has no name, or this browser cannot read it now. was: what it was
+  // called first, where that is something else.
+  name: string;
+  was: string;
+  // adding, removing, renaming: signed here, and no machine has shown that it took it. removed: gone from the
   // lock, and still listed for as long as a machine in acceptedBy may let it in: each that has not signed
   // for the removal, also one that was never heard here.
-  state: 'in' | 'adding' | 'removing' | 'removed';
+  state: 'in' | 'adding' | 'removing' | 'renaming' | 'removed';
   acceptedBy: readonly string[];
   // The pass this browser holds was signed with it. Of its use anywhere else nothing is known.
   usedHere: boolean;
 }
 
-export type Change = { add: Passkey } | { remove: Uint8Array } | { signOut: true } | { off: true };
+// name: one that isLabel takes. An empty one for an added passkey is none.
+export type Change =
+  | { add: Passkey; name: string }
+  | { rename: Uint8Array; name: string }
+  | { remove: Uint8Array }
+  | { signOut: true }
+  | { off: true };
+
+export type ChangeKind = 'add' | 'rename' | 'remove' | 'signOut' | 'off';
 
 // How a press ended. All but 'done' and 'lost' left everything as it was, with nothing signed sent.
 export type Outcome =
@@ -105,6 +118,8 @@ export type Outcome =
   | 'locked'
   // This browser has no pass that is good now.
   | 'needs-unlock'
+  // No name can be given now: LockView.names says why.
+  | 'no-names'
   // The only passkey that could sign is the one to be removed.
   | 'no-passkey-stays';
 
@@ -143,10 +158,14 @@ export interface LockView {
   // Empty until this browser holds the chain itself.
   passkeys: readonly PasskeyView[];
   // A Change of this browser's that no machine has shown it took.
-  pending: 'add' | 'remove' | 'signOut' | 'off' | null;
+  pending: ChangeKind | null;
   // What this browser's last Change was, where another took its place: nothing of it happened. Until the
   // next change().
-  lost: 'add' | 'remove' | 'signOut' | 'off' | null;
+  lost: ChangeKind | null;
+  // What stands in the way of giving a passkey a name. waitsFor: machines of a lock without names that have
+  // not said that they read one with them; handed it, they would let nobody in. away: the lock has names, and
+  // no machine that knows them has told this browser.
+  names: { waitsFor: readonly string[]; away: 'offline' | 'none' | null };
   // This browser knows the lock of another account, and the person has not said that this one is meant.
   account: boolean;
   // The lock kept here may be one nobody can use any more: a machine it was on has signed that it has it
@@ -194,6 +213,10 @@ export interface KeeperDeps extends AskDeps {
   store: LockStore;
   // Runs one operation, proven like any other.
   run: (machineId: string, doc: OperationDoc) => Promise<OperationOutcome>;
+  // What opens the names of a lock's passkeys, for as long as this browser is signed in.
+  names: NamesKeyStore;
+  // The machine's operation secret, asked for where this page has none yet.
+  secret: (machineId: string) => Promise<HeldSecret>;
   // A passkey this browser removed is gone from the lock, by a machine's word: the password manager may
   // hide it.
   gone?: (credentialId: Uint8Array) => void;
@@ -234,13 +257,13 @@ export interface Lock {
   unlock(k: Pick<Passkeys, 'touch'>, machineId?: string): Promise<Outcome>;
   // Two touches: a new passkey, and its first use. Nothing is locked before the second. name: what the
   // password manager shows beside the passkey. created: the passkey is there, and the second touch
-  // waits for a press of its own, which calls again. A lock that was made is no machine locked: each is
+  // waits for a press of its own, which calls again with what it is to be called. A lock that was made is no machine locked: each is
   // named in the answer, and shows in the view as soon as it is locked.
   turnOn(
     k: Passkeys,
     name: string,
     machines: readonly MachineSummary[],
-    created: (again: () => void) => void,
+    created: (again: (name?: string) => void, passkey: Passkey) => void,
   ): Promise<Exclude<Outcome, 'done'> | TurnedOn>;
   // One Change, one touch, handed to every machine that is there. It is made on the newest state, which
   // a machine is asked for first. The screen that offers it calls look() when it opens: those that said
@@ -320,6 +343,7 @@ export const OFF: LockView = {
   passkeys: [],
   pending: null,
   lost: null,
+  names: { waitsFor: [], away: null },
   account: false,
   mayRetire: false,
   awaits: false,
@@ -374,16 +398,19 @@ export const forMachine = (lock: Lock, machineId: string, guest = false): Connec
 // The browser's own dialogs. signal closes them.
 export const passkeys = (signal?: AbortSignal): Passkeys => ({
   touch: async (publicKey) => {
-    const allowCredentials = publicKey.allowCredentials?.map(withTransports);
-    const c = await navigator.credentials.get({ publicKey: { ...publicKey, allowCredentials }, signal });
+    const c = await navigator.credentials.get({ publicKey, signal });
     if (c === null) throw new DOMException('no passkey answered', 'NotAllowedError');
     return c as unknown as Awaited<ReturnType<Touch>>;
   },
   create: async (publicKey) => {
     const c = await navigator.credentials.create({ publicKey, signal });
     if (c === null) throw new DOMException('no passkey was made', 'NotAllowedError');
-    keepTransports(c as PublicKeyCredential);
-    return c as unknown as Created;
+    const made = c as unknown as Created;
+    keepTransports({
+      credentialId: new Uint8Array(made.rawId),
+      transports: transportBits(made.response.getTransports?.() ?? []),
+    });
+    return made;
   },
 });
 

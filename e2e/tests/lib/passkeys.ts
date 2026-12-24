@@ -226,6 +226,23 @@ export async function keepSilent(page: Page): Promise<() => Promise<number[]>> {
   return () => named.jsonValue();
 }
 
+/**
+ * For each time the page asks from here on, how many passkeys it named: Device.signed also counts Chromium
+ * looking for which of several is there. Lasts until the page is loaded again.
+ */
+export async function presses(page: Page): Promise<() => Promise<number[]>> {
+  const named = await page.evaluateHandle(() => {
+    const real = navigator.credentials.get.bind(navigator.credentials);
+    const asked: number[] = [];
+    navigator.credentials.get = (options) => {
+      asked.push(options?.publicKey?.allowCredentials?.length ?? 0);
+      return real(options);
+    };
+    return asked;
+  });
+  return () => named.jsonValue();
+}
+
 /** An authenticator that offers whatever passkey it has, for all that the page asked for some by name. */
 export async function ignoreNames(page: Page): Promise<void> {
   await page.evaluate(() => {

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// How to reach the passkeys made in this browser, as it said when it made them. The lock's own history has
-// no room for it, so another browser asks without, and nothing is guessed in its place.
+// The passkeys made in this browser and how to reach them, for a lock whose own history has no room for
+// that yet. Another browser asks without, and nothing is guessed in its place.
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { TRANSPORTS, type Passkey } from './statements';
 
 const KEY = 'lem.passkey-transports.v1';
 const MOST = 32;
@@ -32,25 +33,31 @@ const idOf = (b: BufferSource): string =>
     ArrayBuffer.isView(b) ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : new Uint8Array(b),
   );
 
-export function keepTransports(c: PublicKeyCredential): void {
-  const transports = (c.response as Partial<AuthenticatorAttestationResponse>).getTransports?.() ?? [];
-  if (transports.length === 0) return;
-  const id = idOf(c.rawId);
+// One that this page does not know is left out: no text of a browser's own is ever signed.
+export const transportBits = (names: readonly string[]): number =>
+  TRANSPORTS.reduce((bits, name, i) => (names.includes(name) ? bits | (1 << i) : bits), 0);
+
+export const transportNames = (bits: number): string[] =>
+  TRANSPORTS.filter((_, i) => (bits & (1 << i)) !== 0);
+
+export function keepTransports({
+  credentialId,
+  transports = 0,
+}: Pick<Passkey, 'credentialId' | 'transports'>): void {
+  if (transports === 0) return;
+  const id = idOf(credentialId);
   try {
-    const next = [...read().filter(([k]) => k !== id), [id, transports]].slice(-MOST);
+    const next = [...read().filter(([k]) => k !== id), [id, transportNames(transports)]].slice(-MOST);
     localStorage.setItem(KEY, JSON.stringify(next));
   } catch {
     // It is asked for without, as in any other browser.
   }
 }
 
-export const madeHere = (id: Uint8Array): boolean => {
-  const name = encodeBase64Url(id);
-  return read().some(([k]) => k === name);
-};
+export const keptTransports = (credentialId: BufferSource): number =>
+  transportBits(read().find(([k]) => k === idOf(credentialId))?.[1] ?? []);
 
-export function withTransports(d: PublicKeyCredentialDescriptor): PublicKeyCredentialDescriptor {
-  const id = idOf(d.id);
-  const transports = read().find(([k]) => k === id)?.[1];
-  return transports === undefined ? d : { ...d, transports: transports as AuthenticatorTransport[] };
-}
+export const madeHere = (credentialId: BufferSource): boolean => {
+  const id = idOf(credentialId);
+  return read().some(([k]) => k === id);
+};

@@ -50,6 +50,12 @@ type Passkey struct {
 
 func NewPasskey() *Passkey { return &Passkey{id: random(16), key: newKey()} }
 
+// Credential is its ID and its private key, for an authenticator that is to hold it.
+func (p *Passkey) Credential() (id, pkcs8 []byte, err error) {
+	pkcs8, err = x509.MarshalPKCS8PrivateKey(p.key)
+	return p.id, pkcs8, err
+}
+
 // Impostor is another key that goes by the same credential ID.
 func (p *Passkey) Impostor() *Passkey { return &Passkey{id: p.id, key: newKey()} }
 

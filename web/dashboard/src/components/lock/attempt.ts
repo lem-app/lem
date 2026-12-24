@@ -20,7 +20,12 @@ export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   locked: 'Lock is on already. Use your passkey instead.',
   'needs-unlock': 'Use your passkey first.',
   'no-passkey-stays': 'Add another passkey first.',
+  'no-names': 'The machines that know the names are offline. Try again once one is online.',
 };
+
+// No machine has them, and whether another browser does nobody can say.
+export const NO_NAMES_LEFT =
+  'No machine in your list has the passkey names. In a browser that still shows them, verify a machine. Without one, they are lost.';
 
 export const FAILED = 'That did not work. Try again.';
 

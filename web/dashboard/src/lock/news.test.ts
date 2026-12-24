@@ -133,7 +133,7 @@ describe('a passkey that another browser added', () => {
     const c = new Browser(cp);
     await c.unlock(phone);
     a.here();
-    expect(await a.lock.change({ add: await passkey() }, phone, all)).toBe('done');
+    expect(await a.lock.change({ add: await passkey(), name: '' }, phone, all)).toBe('done');
     expect(a.bar()).toBeNull();
     expect(await a.hear()).toBeNull();
     expect(await b.hear()).toMatch(/^Passkey added: Apple Passwords, .*2027\.$/);
@@ -156,7 +156,7 @@ describe('a passkey that another browser added', () => {
     const { b, m, phone, all } = await two();
     await stranger([m], phone, withKey(m, await passkey()));
     b.here();
-    expect(await b.lock.change({ add: await passkey() }, phone, all)).toBe('done');
+    expect(await b.lock.change({ add: await passkey(), name: '' }, phone, all)).toBe('done');
     expect(b.bar()).toMatch(/^Passkey added: Apple/);
     b.page();
     await vi.waitFor(() => expect(b.bar()).toMatch(/^Passkey added: Apple/));
@@ -259,7 +259,7 @@ describe('other Changes', () => {
     const { b, cp, m, phone, all } = await two();
     cp.drop = (q) => q.request.length > 92;
     b.here();
-    expect(await b.lock.change({ add: await passkey() }, phone, all)).toBe('done');
+    expect(await b.lock.change({ add: await passkey(), name: '' }, phone, all)).toBe('done');
     b.lock.close();
     cp.drop = () => false;
     b.page();
@@ -301,7 +301,7 @@ describe('other Changes', () => {
     await b.press();
     expect(b.bar()).toBeNull();
     a.here();
-    expect(await a.lock.change({ add: await passkey() }, next, all)).toBe('done');
+    expect(await a.lock.change({ add: await passkey(), name: '' }, next, all)).toBe('done');
     expect(await b.hear()).toMatch(/^Passkey added/);
   });
 

@@ -18,12 +18,15 @@ import {
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { same } from '@/lock/codec';
-import { passkeys } from '@/lock/keeper';
+import { passkeys, type LockView } from '@/lock/keeper';
+import { tidyLabel } from '@/lock/label';
 import { createdPasskey } from '@/lock/passkey';
+import { called, defaultName } from '@/lock/passkey-kind';
 import type { Passkey } from '@/lock/statements';
 import { failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { passkeyName } from './passkey-name';
+import { canBeCalled, PasskeyNameField } from './PasskeyName';
 
 const MOST = 8;
 
@@ -41,6 +44,8 @@ function signalUnknown(rpId: string, credentialId: Uint8Array): void {
   const c = globalThis.PublicKeyCredential as { signalUnknownCredential?: Signal } | undefined;
   c?.signalUnknownCredential?.({ rpId, credentialId: encodeBase64Url(credentialId) }).catch(() => {});
 }
+
+const canName = ({ names: n }: LockView) => n.waitsFor.length === 0 && !n.away;
 
 type Step =
   | { s: 'checking' }
@@ -65,6 +70,8 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
   const active = useActive();
   const [step, setStep] = useState<Step>({ s: 'checking' });
   const [note, setNote] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const names = canName(view);
   const { busy, failed, run } = useAttempt();
   const machines = useRef(active);
   machines.current = active;
@@ -136,12 +143,19 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
           return 'declined';
         }
         made.current = m;
+        setName(await defaultName(m.passkey, created, lock.view.passkeys.map(called)));
         setStep({ s: 'made' });
         if (signal.aborted) return 'declined';
+        // The name goes in with the signature, so the person sees it first.
+        if (canName(lock.view)) return m;
       }
       // It stays so if this throws, for then nobody can say how far it came.
       m.sent = true;
-      const o = await lock.change({ add: m.passkey }, k, machines.current);
+      const o = await lock.change(
+        { add: m.passkey, name: names ? tidyLabel(name) : '' },
+        k,
+        machines.current,
+      );
       m.sent = o === 'done' || o === 'lost';
       return o;
     });
@@ -171,6 +185,9 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
         </DialogDescription>
       </DialogHeader>
       <DialogBody>
+        {isMade && names && (
+          <PasskeyNameField value={name} passkeys={view.passkeys} disabled={busy} onChange={setName} />
+        )}
         {step.s === 'checking' && <Busy>Checking your machines…</Busy>}
         {busy && <Busy>Waiting for your passkey…</Busy>}
         {step.s === 'stopped' && <Alert variant="warning">{step.why}</Alert>}
@@ -197,7 +214,7 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
         ) : (
           <Button
             data-arm="passkey"
-            disabled={busy || step.s === 'checking'}
+            disabled={busy || step.s === 'checking' || (isMade && names && !canBeCalled(name, view.passkeys))}
             aria-disabled={!armed}
             onClick={guard('passkey', () => void go())}
           >

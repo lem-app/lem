@@ -6,7 +6,7 @@
 // not of the screen. The control plane here is the honest one: but for the landing forged below, what
 // a lying one could do is for the unit tests and the engine's.
 
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
@@ -40,13 +40,14 @@ import {
   uniq,
   unnamed,
   workspace,
+  LOGS,
   MACHINES,
   type MachineName,
   type Person,
   type Res,
 } from '../lib/lem.ts';
 import { addMachines, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
-import { Device, holdTouch, ignoreNames, keepSilent, type Credential } from '../lib/passkeys.ts';
+import { Device, holdTouch, ignoreNames, keepSilent, presses, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
 
@@ -127,7 +128,7 @@ const lockRow = (page: Page, m: MachineName): Locator =>
 const lockSection = (page: Page): Locator => page.getByRole('region', { name: /^Lock($| is on$|ed on )/ });
 
 /** pictured: takes the pictures of the way there too. */
-async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promise<void> {
+async function turnOn({ page, device }: Seat, { pictured = false, name = '' } = {}): Promise<void> {
   const shoot = (state: string, tall = false) => (pictured ? picture(page, state, { tall }) : undefined);
   await openSettings(page, 'Lock');
   await expect(lockSection(page).getByRole('button', { name: 'Turn on Lock' })).toBeVisible();
@@ -142,6 +143,7 @@ async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promis
   const created = page.getByRole('dialog', { name: 'Passkey created' });
   await expect(created).toBeVisible({ timeout: 30_000 });
   await shoot('turn-on-second-touch');
+  if (name !== '') await created.getByLabel('Name', { exact: true }).fill(name);
   await created.getByRole('button', { name: 'Use passkey' }).click();
   const done = page.getByRole('dialog', { name: /^Lock/ }).getByRole('button', { name: 'Done' });
   await expect(done).toBeVisible({ timeout: 60_000 });
@@ -236,7 +238,7 @@ const createPasskey = (page: Page) =>
  * Adds a passkey in Settings with `by`, one the lock has already, and gives the new one back: a device
  * holds one passkey of a lock, so the new one is some other device's. This one is left with `by`.
  */
-async function addPasskey({ page, device }: Seat, by: Credential): Promise<Credential> {
+async function addPasskey({ page, device }: Seat, by: Credential, name = ''): Promise<Credential> {
   await openSettings(page, 'Lock');
   await page.getByRole('button', { name: 'Add passkey', exact: true }).click();
   // One that holds a passkey of the lock makes no other.
@@ -245,6 +247,7 @@ async function addPasskey({ page, device }: Seat, by: Credential): Promise<Crede
   const made = page.getByRole('dialog', { name: 'Passkey created' });
   await expect(made).toBeVisible({ timeout: 30_000 });
   await picture(page, 'passkey-made');
+  if (name !== '') await made.getByLabel('Name', { exact: true }).fill(name);
   await expect.poll(async () => (await device.passkeys()).length).toBe(1);
   const [added] = await device.passkeys();
   if (added === undefined) throw new Error('no passkey made');
@@ -256,6 +259,60 @@ async function addPasskey({ page, device }: Seat, by: Credential): Promise<Crede
     .getByRole('button', { name: 'Done' })
     .click({ timeout: 60_000 });
   return added;
+}
+
+const passkeyRows = (page: Page): Locator =>
+  page.getByRole('list', { name: 'Passkeys', exact: true }).getByRole('listitem');
+
+/** Gives the passkey in this row another name, with one touch, and waits until a machine has it. */
+async function renamePasskey({ page }: Seat, row: Locator, name: string): Promise<void> {
+  const asked = await presses(page);
+  await row.getByRole('button', { name: /^Rename / }).click();
+  const dialog = page.getByRole('dialog', { name: 'Rename passkey' });
+  await dialog.getByLabel('Name', { exact: true }).fill(name);
+  await picture(page, 'passkey-rename');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden({ timeout: 60_000 });
+  await expect(passkeyRows(page).filter({ hasText: name })).toContainText('added', { timeout: 60_000 });
+  expect(await asked(), 'touches for a rename').toHaveLength(1);
+}
+
+/** What the engine says at the machine, once it says it. */
+const statusSays = (m: MachineName, what: RegExp) =>
+  expect.poll(async () => (await lockStatus(m)).text, { timeout: 60_000, message: `lem lock status on ${m}` }).toMatch(what);
+
+/** Everything the page sends the control plane and gets from it, but for its own files. */
+function overheard(context: BrowserContext): string[] {
+  const all: string[] = [];
+  context.on('request', (q) => {
+    if (q.url().includes('/v1/')) all.push(`${q.url()} ${q.postData() ?? ''}`);
+  });
+  context.on('response', async (r) => {
+    if (r.url().includes('/v1/')) all.push(await r.text().catch(() => ''));
+  });
+  context.on('page', (p) =>
+    p.on('websocket', (ws) => {
+      ws.on('framesent', ({ payload }) => all.push(payload.toString()));
+      ws.on('framereceived', ({ payload }) => all.push(payload.toString()));
+    }),
+  );
+  return all;
+}
+
+/** While body runs, machine b's engine is this checkout's without the last control version (lem-proto12). */
+async function beforeNames(page: Page, body: () => Promise<void>): Promise<void> {
+  const flag = `${LOGS}/b-engine-proto12`;
+  const at = log('b-engine.log').length;
+  writeFileSync(flag, '');
+  await ask('restart b-engine');
+  try {
+    await expect.poll(() => log('b-engine.log').slice(at), { timeout: 60_000 }).toContain('lem-proto12');
+    await allOnline(page);
+    await body();
+  } finally {
+    rmSync(flag, { force: true });
+    await ask('restart b-engine');
+  }
 }
 
 const marked = async (page: Page, r: Res): Promise<string> => {
@@ -792,6 +849,99 @@ test.describe('a share', () => {
 });
 
 test.describe('the passkeys', () => {
+  test('named as Lock is turned on and renamed in another browser: every browser that unlocked and each machine say the name, and the control plane hears none', async ({
+    seat,
+  }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    const heard = overheard(me.context);
+    const [name, next] = [uniq('Home'), uniq('Family')];
+    await turnOn(me, { name });
+    await expect(passkeyRows(me.page)).toContainText(name);
+    for (const m of ['a', 'b', 'c'] as const) await statusSays(m, new RegExp(name));
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+
+    const other = await seat();
+    heard.push(...overheard(other.context));
+    await openSettings(other.page, 'Lock');
+    await expect(other.page.getByText(name)).toHaveCount(0);
+    await me.device.syncTo(other.device);
+    await unlockAnew(other, t);
+    await openSettings(other.page, 'Lock');
+    await expect(passkeyRows(other.page)).toContainText(name, { timeout: 60_000 });
+    await picture(other.page, 'passkeys-named', { tall: true });
+    await renamePasskey(other, passkeyRows(other.page).first(), next);
+    for (const m of ['a', 'b', 'c'] as const) await statusSays(m, new RegExp(next));
+    // A rename ends nothing.
+    await go(me.page, '/');
+    await expect(unlockButton(me.page)).toHaveCount(0);
+    await openSettings(me.page, 'Lock');
+    await expect(passkeyRows(me.page)).toContainText(next, { timeout: 60_000 });
+
+    await ask('dump control meter');
+    heard.push(log('control-meter.log'));
+    expect(heard.length).toBeGreaterThan(20);
+    for (const n of [name, next])
+      for (const as of ['utf8', 'base64url'] as const)
+        expect(
+          heard.some((x) => x.includes(Buffer.from(n).toString(as).replace(/.$/, ''))),
+          `the control plane was told ${n} as ${as}`,
+        ).toBe(false);
+  });
+
+  test('of a lock from before names: it opens as it was, is given none while one machine cannot read them, and is then renamed and joined by another', async ({
+    seat,
+  }) => {
+    test.setTimeout(420_000);
+    const before = await seat();
+    const t = await createTerminal(before.page, await machineId(before.page, 'a'));
+    await ask('make-old-lock a');
+    for (const m of ['a', 'b', 'c'] as const) {
+      await ask(`old-lock ${m}`);
+      await locks(m, 'on');
+    }
+    const id = await lockId('a');
+    const old = JSON.parse(log('old-lock-passkey.json')) as Credential;
+    const me = await seat();
+    await me.device.add([old]);
+    await unlockAnew(me, t);
+    await open(me.page, t);
+
+    await beforeNames(me.page, async () => {
+      await openSettings(me.page, 'Lock');
+      await passkeyRows(me.page)
+        .first()
+        .getByRole('button', { name: /^Rename / })
+        .click();
+      const dialog = me.page.getByRole('dialog', { name: 'Rename passkey' });
+      await expect(dialog.getByRole('list', { name: 'Update these machines first.' })).toContainText(MACHINES.b, {
+        timeout: 60_000,
+      });
+      await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+      await picture(me.page, 'passkey-rename-waits');
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      // The rest goes on, in what the machine from before names reads.
+      await addPasskey(me, old);
+      await expect(passkeyRows(me.page)).toHaveCount(2);
+      const at = await head('a');
+      await expect.poll(() => head('b'), { timeout: 60_000, message: 'the head of b' }).toBe(at);
+    });
+    await allOnline(me.page);
+
+    await openSettings(me.page, 'Lock');
+    await renamePasskey(me, passkeyRows(me.page).first(), 'Family');
+    for (const m of ['a', 'b', 'c'] as const) {
+      await statusSays(m, /Family/);
+      expect(await lockId(m), 'the lock is the one it was').toBe(id);
+    }
+    await addPasskey(me, old, 'Work phone');
+    await expect(passkeyRows(me.page)).toHaveCount(3);
+    await picture(me.page, 'passkeys-three', { tall: true });
+    for (const m of ['a', 'b', 'c'] as const) await statusSays(m, /Work phone/);
+    await open(me.page, t);
+    await marked(me.page, t);
+  });
+
   test('a second one added and the first removed: the first no longer unlocks, the second does', async ({ seat }) => {
     test.setTimeout(300_000);
     const me = await seat();
