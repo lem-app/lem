@@ -1077,6 +1077,7 @@ var versionNames = map[int]string{
 	VersionSealed:     "sealed operations: the control plane relays operations it holds no key to, answered under the machine's signature",
 	VersionLock:       "Lock: what a browser shows a machine that asks for a pass, why it was refused, and the machine's lock",
 	VersionNames:      "sealed names: a terminal's and an app's name, as the machine sealed it",
+	VersionLockNames:  "the names of a lock's passkeys: a browser asks for the key that opens them, as the machine sealed it",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.

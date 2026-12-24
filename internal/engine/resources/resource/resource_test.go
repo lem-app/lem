@@ -55,7 +55,7 @@ func TestInvalidLabelsRefused(t *testing.T) {
 
 // A stored label may be blank: it was made before the rule.
 func TestValidateNewLabelRefusesBlank(t *testing.T) {
-	for _, blank := range []string{" ", "    ", " ", " 　 "} {
+	for _, blank := range []string{" ", "    ", " ", " 　 ", "\u2800", "\u034f", "\ufe0f", "\U000e0100"} {
 		if err := ValidateNewLabel(blank); CodeOf(err) != ErrInvalidArgument {
 			t.Errorf("new label %q: %v", blank, err)
 		}
@@ -63,7 +63,7 @@ func TestValidateNewLabelRefusesBlank(t *testing.T) {
 			t.Errorf("stored label %q: %v", blank, err)
 		}
 	}
-	for _, ok := range []string{"a", " a ", "shell 2"} {
+	for _, ok := range []string{"a", " a ", "shell 2", "\u2764\ufe0f"} {
 		if err := ValidateNewLabel(ok); err != nil {
 			t.Errorf("new label %q: %v", ok, err)
 		}

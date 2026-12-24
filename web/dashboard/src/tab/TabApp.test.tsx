@@ -842,6 +842,11 @@ describe('a machine that Lock kept this tab from', () => {
     }
   });
 
+  it('with its own pass over: says so', () => {
+    down('over');
+    expect(screen.getByTestId('tab-down').textContent).toBe("This tab's access has ended.Open again");
+  });
+
   it('with another key: says so', () => {
     down('identity');
     expect(screen.getByTestId('tab-down').textContent).toBe(`${LOCK_TEXT.identity}Open again`);

@@ -4,12 +4,14 @@
 package protocol
 
 import (
+	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"io"
 )
 
 // What a browser and a machine tell each other about Lock is relayed by a control plane that has no
@@ -25,10 +27,13 @@ const (
 	lockShownInfo     = "lem-lock-shown-v1"
 	lockTakeInfo      = "lem-lock-take-v1"
 	lockAnswerInfo    = "lem-lock-answer-v1"
+	lockNamesInfo     = "lem-lock-names-wrap-v1"
 
 	lockRequestHead = SecretKeyLen + 4
 	// As relayed; longer runs of Changes go in several.
 	MaxLockRequest = 90000
+
+	LockNamesWrapLen = opNonceLen + 32 + 16
 )
 
 // LockKey is what a browser seals to: made from the operation secret, so there is no second key to
@@ -48,6 +53,45 @@ func (s MachineSecret) LockKey(b OpBinding) (*ecdh.PrivateKey, error) {
 			return key, nil
 		}
 	}
+}
+
+// WrapLockNames seals the key a lock's names are under for whoever holds this machine's operation
+// secret, which with Lock on is a browser that showed a pass. The report it goes in is no secret from
+// the control plane. r supplies the nonce: nil, except in the vectors.
+func (s MachineSecret) WrapLockNames(r io.Reader, b OpBinding, lockID, key [32]byte) ([]byte, error) {
+	g, err := s.lockNames(b)
+	if err != nil {
+		return nil, err
+	}
+	return sealNonce(r, g, key[:], lockID[:])
+}
+
+// The browser's side, for tests and the probe.
+func (s MachineSecret) UnwrapLockNames(b OpBinding, lockID [32]byte, wrapped []byte) (key [32]byte, err error) {
+	g, err := s.lockNames(b)
+	if err != nil {
+		return key, err
+	}
+	if len(wrapped) != LockNamesWrapLen {
+		return key, reject(ReasonSize, "a wrapped names key of another length")
+	}
+	p, err := g.Open(nil, wrapped[:opNonceLen], wrapped[opNonceLen:], lockID[:])
+	if err != nil {
+		return key, err
+	}
+	return [32]byte(p), nil
+}
+
+func (s MachineSecret) lockNames(b OpBinding) (cipher.AEAD, error) {
+	in, err := b.encode(appendDomain(nil, lockNamesInfo))
+	if err != nil {
+		return nil, err
+	}
+	k, err := hkdf.Key(sha256.New, s[:], nil, string(in), 32)
+	if err != nil {
+		return nil, err
+	}
+	return gcm(k)
 }
 
 // The browser's side of the next two is for tests and the probe.

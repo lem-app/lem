@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest';
 import { LockStop, STOP_TEXT, type LockView, type MachineView } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
-import { at, button, count, flush, known, showLocked } from '@/test-lock-screens';
+import { at, button, count, flush, known, showLocked, split, unread } from '@/test-lock-screens';
 import { machine } from '@/test-utils';
 import { LockMachines, WRONG_CODE } from './LockMachines';
 
@@ -33,6 +33,42 @@ const more = async (name: string) => {
 };
 
 describe('machines and Lock', () => {
+  it('says what to do with a machine that cannot use the lock', async () => {
+    await draw({ m_a: at('locked', { behind: true, stuck: true }), m_b: at('locked', { behind: true }) });
+    expect(row('alpha').textContent).toBe('alphaCannot use your lock. Remove it, then add it again.');
+    expect(row('beta').textContent).toBe('betaWaiting for a change');
+  });
+
+  it('gives no advice where it cannot tell what is wrong, and none that would not help', async () => {
+    await draw({ m_a: unread, m_b: at('locked', { stuck: true, unwritable: true }) });
+    expect(row('alpha').textContent).toBe('alphaCould not be checked');
+    expect(row('beta').textContent).toBe('betaCannot save changes. Check its disk.');
+  });
+
+  it('with Lock off, one that will never take that is not said to when it is back', async () => {
+    const m_a = split([], { stands: 'offline', on: true });
+    await draw({ m_a, m_b: { ...unread, stands: 'offline' } }, { state: 'off' });
+    expect(row('alpha').textContent).toBe('alphaStill locked. Remove it, then add it again.');
+    expect(row('beta').textContent).toBe('betaStill locked');
+  });
+
+  it('with Lock off, a machine whose key changed is said to be that before anything else', async () => {
+    const m_a = at('changed', { on: true });
+    await draw({ m_a, m_b: { ...unread, stands: 'changed' } }, { state: 'off' });
+    for (const name of ['alpha', 'beta'])
+      expect(row(name).querySelector('.text-red-700')?.textContent).toBe('Machine key changed');
+  });
+
+  it('with Lock off it keeps the machines that were away and are locked still', async () => {
+    const m = { m_a: at('unlocked'), m_b: at('offline', { on: true, behind: true }) };
+    const lock = await draw(m, { state: 'off' });
+    expect(screen.getAllByRole('listitem').map((l) => l.textContent)).toEqual([
+      'betaLocked until it is back online',
+    ]);
+    act(() => lock.show(known({ m_a: at('unlocked'), m_b: at('unlocked') })));
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
   it('with Lock off there is nothing', async () => {
     await draw({ m_a: at('unlocked', { off: true }) }, { state: 'off' });
     expect(screen.queryByRole('list')).toBeNull();
@@ -49,6 +85,13 @@ describe('machines and Lock', () => {
     expect(row('alpha').textContent).toBe('alphaOffline');
     expect(row('beta').textContent).toBe('betaOffline');
     expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('a machine that answers with another key says so, and offers to compare it', async () => {
+    await draw({ m_a: at('changed') });
+    expect(row('alpha').textContent).toBe('alphaMachine key changedVerify');
+    await act(async () => button('Verify alpha').click());
+    expect(screen.getByRole('dialog', { name: 'Verify machine' })).toBeTruthy();
   });
 
   it('a browser that is not unlocked can lock nothing', async () => {

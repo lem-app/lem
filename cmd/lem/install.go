@@ -406,13 +406,14 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// state is the schema every engine writes; the reads entry is the newest it reads, which the
-// rollback floor compares with the schema on disk.
+// lock and state are the schemas every engine writes; the reads entries are the newest it reads, which
+// the rollback floor compares with the schema on disk.
 func formats() []release.Format {
 	return []release.Format{
 		{Kind: "enrollment", Schema: devstate.EnrollmentSchema},
 		{Kind: "install", Schema: install.RecordSchema},
 		{Kind: "lock", Schema: gate.FileSchema},
+		{Kind: "lock" + release.ReadsSuffix, Schema: gate.NamesSchema},
 		{Kind: "state", Schema: state.ReleaseSchema},
 		{Kind: "state" + release.ReadsSuffix, Schema: state.SchemaVersion},
 	}

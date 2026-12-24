@@ -14,12 +14,15 @@ import {
   humanFingerprint,
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
-import type { LinkClaim, LinkHello } from '@/api/types';
+import type { LinkClaim, LinkHello, MachineSummary } from '@/api/types';
 import { LockStop, type Lock } from '@/lock/keeper';
 import { ascii, concat, isNameText, sha256 } from './codec';
 
 export const LINK_MS = 600_000;
 export const POLL_MS = 1_000;
+// A machine added a moment ago is listed before it is online.
+export const STARTING_MS = 15_000;
+const AGAIN_MS = 2_000;
 const RESPONDER = 'lem-link-v1 responder';
 const INITIATOR = 'lem-link-v1 initiator';
 const NONCE = 12;
@@ -239,6 +242,7 @@ export const LINK_TEXT = {
 // this browser asked for.
 
 export interface EnrolApi extends LinkApi {
+  machines(): Promise<{ machines: MachineSummary[] }>;
   claimLink(rid: string, tenantId: string, alias: string): Promise<LinkClaim>;
 }
 
@@ -250,6 +254,8 @@ export type EnrolState =
   | { s: 'confirm'; hostname: string; fingerprint: string }
   // This browser needs a touch before it may name the lock: resume() goes on.
   | { s: 'unlock'; hostname: string; fingerprint: string }
+  // No machine said whether there is a lock: retry() asks again, withoutLock() goes on.
+  | { s: 'unsure'; hostname: string; fingerprint: string }
   | { s: 'adding'; hostname: string; fingerprint: string }
   | { s: 'added'; hostname: string; fingerprint: string; machineId: string }
   // Another account added it first.
@@ -281,7 +287,7 @@ export function enrolCommand(installCommand: string | null, token: string): stri
     : `${installCommand} -s -- ${token}`;
 }
 
-export type EnrolLock = Pick<Lock, 'forNew' | 'added' | 'forget'>;
+export type EnrolLock = Pick<Lock, 'view' | 'look' | 'forNew' | 'added' | 'forget'>;
 
 interface Pending {
   k: LinkKeys;
@@ -430,11 +436,45 @@ export class EnrolFlow {
     await this.enrol();
   }
 
+  async retry(): Promise<void> {
+    if (this.state.s === 'unsure') await this.enrol();
+  }
+
+  // The person said to add it though Lock could not be checked.
+  async withoutLock(): Promise<void> {
+    if (this.state.s === 'unsure') await this.enrol(true);
+  }
+
+  // A browser that knows no lock asks the machines, as before turning one on. True: what they said leaves it
+  // open whether there is one.
+  private async unsure(): Promise<boolean> {
+    if (!this.lock.view.offered) return false;
+    const until = Date.now() + STARTING_MS;
+    try {
+      for (;;) {
+        const list = await this.api.machines().catch(() => null);
+        if (list === null) return true;
+        // One that is there and says nothing may be locked, whatever the others say.
+        const said = await this.lock.look(
+          list.machines.filter((m) => m.status === 'active'),
+          true,
+        );
+        // One says there is no lock, and this browser knew one: another that has it may be away.
+        if (said !== 'silent') return said === 'locked' || this.lock.view.mayRetire;
+        if (this.stopped || Date.now() >= until) return true;
+        await new Promise((r) => setTimeout(r, AGAIN_MS));
+      }
+    } catch (e) {
+      if (e instanceof LockStop && (e.what === 'old' || e.what === 'busy')) return true;
+      throw e;
+    }
+  }
+
   private unsay(machineId: string): void {
     this.lock.forget(machineId).catch(() => {});
   }
 
-  private async enrol(): Promise<void> {
+  private async enrol(without = false): Promise<void> {
     const p = this.pending;
     if (p === null || this.stopped) return;
     this.pending = null;
@@ -444,6 +484,15 @@ export class EnrolFlow {
     let known: ReturnType<Lock['forNew']>;
     try {
       known = this.lock.forNew();
+      if (known === null && !without) {
+        const unsure = await this.unsure();
+        known = this.lock.forNew();
+        if (known === null && unsure) {
+          this.pending = p;
+          this.set({ s: 'unsure', hostname, fingerprint });
+          return;
+        }
+      }
     } catch (e) {
       if (e instanceof LockStop && e.what === 'unlock') {
         this.pending = p;
@@ -451,6 +500,7 @@ export class EnrolFlow {
       } else this.end({ s: 'failed', text: e instanceof LockStop ? e.message : ENROL_TEXT.failed });
       return;
     }
+    if (this.stopped) return;
     let claim: LinkClaim;
     try {
       claim = await this.api.claimLink(p.ridText, this.owner.tenant, aliasOf(hostname));

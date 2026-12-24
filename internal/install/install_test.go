@@ -884,6 +884,41 @@ func TestNoWayBackPastALock(t *testing.T) {
 	}
 }
 
+// An engine from before a lock's passkeys had names reads no lock that has them, and would admit nobody.
+// Until there is one, the update asks nothing and the way back is open.
+func TestNoWayBackPastALocksNames(t *testing.T) {
+	locking := func(v string, reads int) releasetest.Spec {
+		return releasetest.Spec{Version: v, Formats: []release.Format{{Kind: "enrollment", Schema: 1}, {Kind: "install", Schema: 1},
+			{Kind: "lock", Schema: 1}, {Kind: "lockreads", Schema: reads}, {Kind: "state", Schema: 1}}}
+	}
+	m := installed(t, "0.1.0")
+	m.StateSchema(1)
+	update := func(o install.UpdateOptions) error { return m.Installer().Update(ctx, o) }
+	written := func(schema string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(m.L.StateDir(), "lock.json"), []byte(`{"schema":`+schema+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := update(install.UpdateOptions{From: m.Release(locking("0.2.0", 1))}); err != nil {
+		t.Fatal(err)
+	}
+	written("1")
+	if err := update(install.UpdateOptions{From: m.Release(locking("0.3.0", 2))}); err != nil {
+		t.Fatalf("with a lock from before names: %v", err)
+	}
+	if err := update(install.UpdateOptions{Rollback: true}); err != nil {
+		t.Fatalf("back, with no name given: %v", err)
+	}
+	if err := update(install.UpdateOptions{From: m.Release(locking("0.3.0", 2))}); err != nil {
+		t.Fatal(err)
+	}
+	written("2")
+	if err := update(install.UpdateOptions{Rollback: true}); !errors.Is(err, install.ErrRollbackFloor) || link(t, lib(m, "current")) != "0.3.0" {
+		t.Fatalf("back to an engine that reads no names: %v", err)
+	}
+}
+
 func TestCrashRollbackReadsASharedState(t *testing.T) {
 	crash := func(bad string) func(string) installtest.Engine {
 		return func(v string) installtest.Engine { return installtest.Engine{Connects: true, CrashLoop: v == bad} }

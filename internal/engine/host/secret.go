@@ -62,7 +62,7 @@ func (a *Engine) onSecretRequest(m *wire.SecretRequestMsg) {
 	if c == nil {
 		return
 	}
-	c.sendNames(sl.Binding.Epoch)
+	c.sendNames()
 	a.logf("secret request %s: answered", m.ID)
 	a.sendOn(c, &wire.SecretResult{Envelope: env(), RequestID: m.ID, Sealed: protocol.EncodeBase64URL(sealed),
 		Epoch: sl.Binding.Epoch, Sig: protocol.EncodeBase64URL(a.cfg.Key.Sign(msg))})

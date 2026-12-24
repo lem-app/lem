@@ -384,6 +384,7 @@ export function App({
         },
         undefined,
         session.lock === true,
+        session.user,
       );
       page.current = p;
       p.api.onSignedOut = () => void look();

@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { ProblemError } from '@/api/client';
 import { resourceRename } from '@/api/operations';
 import { useLem } from '@/app-context';
+import { Busy } from '@/components/lock/AddPasskey';
 import { Button } from '@/components/ui/button';
 import { Alert, FieldError, Input, Label } from '@/components/ui/card';
 import {
@@ -37,13 +38,24 @@ interface RenameFormProps {
   title: string;
   description: ReactNode;
   current: string | null;
-  blocked: string | null;
+  blocked: ReactNode;
   clash: (name: string) => string | null;
   save: (name: string) => Promise<string | null>;
   close: () => void;
+  // Saving raises the browser's own dialog.
+  asks?: { icon: ReactNode; waiting: string };
 }
 
-function RenameForm({ title, description, current, blocked, clash, save, close }: RenameFormProps) {
+export function RenameForm({
+  title,
+  description,
+  current,
+  blocked,
+  clash,
+  save,
+  close,
+  asks,
+}: RenameFormProps) {
   const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,24 +126,25 @@ function RenameForm({ title, description, current, blocked, clash, save, close }
             {invalid !== null && <FieldError id={errorId}>{invalid}</FieldError>}
           </div>
           {blocked !== null && (
-            <p id={blockedId} className="text-xs text-muted-foreground">
+            <div id={blockedId} className="text-xs text-muted-foreground">
               {blocked}
-            </p>
+            </div>
           )}
           {error !== null && (
             <Alert variant="destructive" role="alert">
               {error}
             </Alert>
           )}
-          <AllowanceNote />
+          {asks !== undefined && busy && <Busy>{asks.waiting}</Busy>}
+          {asks === undefined && <AllowanceNote />}
         </DialogBody>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={close}>
             Cancel
           </Button>
           <Button type="submit" disabled={!canSave}>
-            {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
-            {busy ? 'Saving…' : 'Save'}
+            {asks?.icon ?? (busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />)}
+            {busy && asks === undefined ? 'Saving…' : 'Save'}
           </Button>
         </DialogFooter>
       </form>
