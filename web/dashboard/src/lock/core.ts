@@ -12,7 +12,18 @@ import { opKey } from '@/lib/ids';
 import { secretRequestHash } from '@/machine/operate';
 import { askLock, OUTDATED, type Hand } from './ask';
 import { sealBox } from './box';
-import { compare, extend, loadChain, newLock, openChain, settle, type Chain, type OwnChain } from './chain';
+import {
+  compare,
+  extend,
+  headOf,
+  indexOf,
+  loadChain,
+  newLock,
+  openChain,
+  settle,
+  type Chain,
+  type OwnChain,
+} from './chain';
 import {
   attempt,
   changeIn,
@@ -172,9 +183,6 @@ interface Making {
 type Mine = Pick<Me, 'key' | 'browserKey'>;
 
 const NONE = new Uint8Array();
-const headOf = (c: Chain): Uint8Array => c.heads.at(-1) ?? NONE;
-const indexOf = (c: Chain, head: Uint8Array | null): number =>
-  head === null ? -1 : c.heads.findIndex((h) => same(h, head));
 const b64 = encodeBase64Url;
 const keepsNot = (set: readonly Passkey[], p: Pick<Passkey, 'credentialId'>) =>
   !set.some((q) => same(p.credentialId, q.credentialId));
