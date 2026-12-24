@@ -195,7 +195,7 @@ function NameMenu({
   );
 }
 
-function AgentState({ state, words }: { state: AgentShown; words: boolean }) {
+export function AgentState({ state, words }: { state: AgentShown; words: boolean }) {
   const mark = AGENT_ICON[state];
   return (
     <span
@@ -217,7 +217,7 @@ function AgentState({ state, words }: { state: AgentShown; words: boolean }) {
 }
 
 // One control with two halves: the raised one is the view on screen, or both are.
-function ViewSwitch({
+export function ViewSwitch({
   host,
   layout,
   phone,

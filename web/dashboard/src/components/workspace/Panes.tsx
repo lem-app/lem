@@ -8,7 +8,6 @@ import {
   ArrowClockwiseIcon,
   ArrowSquareInIcon,
   ArrowSquareOutIcon,
-  ArrowsInSimpleIcon,
   CircleNotchIcon,
   EyeSlashIcon,
   HourglassIcon,
@@ -38,7 +37,7 @@ import { useAskAgain } from '@/components/lock/ask-again';
 import { AccountCard, UnlockCard } from '@/components/lock/UnlockCard';
 import { OWN_TAB, useOpenOwnTab } from '@/components/own-tab/OwnTab';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
-import { FullPresence, GuestBar, useSharedByMe } from '@/components/sharing/Presence';
+import { useSharedByMe } from '@/components/sharing/Presence';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { useMenuShield, type MenuItem } from '@/components/ui/menu';
@@ -751,7 +750,6 @@ export function FrameSlot({
   tab,
   place,
   area,
-  bare,
   keys = false,
   covered = false,
   onGive,
@@ -760,7 +758,6 @@ export function FrameSlot({
   tab: Tab;
   place: string;
   area?: CSSProperties;
-  bare: boolean;
   keys?: boolean;
   covered?: boolean;
   onGive?: () => void;
@@ -771,12 +768,11 @@ export function FrameSlot({
     const el = ref.current;
     if (el !== null && tab.idle === null && tab.host.el.parentElement === null) void tab.conn.start(el);
   }, [tab]);
-  // In full screen there is no pane's bar over it.
   useLayoutEffect(() => {
     const host = tab.host;
-    host?.agentShown(!bare);
+    host?.agentShown(true);
     return () => host?.agentShown(false);
-  }, [tab.host, bare]);
+  }, [tab.host]);
   const [held, press] = usePress();
   const cover = covered || held;
   const locked = cardStop(useConn(tab)) !== null;
@@ -788,8 +784,8 @@ export function FrameSlot({
     <div
       className={cn(
         'relative flex min-h-0 flex-col overflow-hidden bg-surface',
-        t === undefined && !bare && 'rounded-b-xl border border-t-0',
-        t === undefined && !bare && (keys ? 'border-brand' : 'border-border'),
+        t === undefined && 'rounded-b-xl border border-t-0',
+        t === undefined && (keys ? 'border-brand' : 'border-border'),
         // The padding a divider's hit area reaches over is the slot's own, so a press there is
         // never the frame's.
         t !== undefined && cn('absolute', tab.ref.kind === 'terminal' ? 'bg-black' : 'bg-surface'),
@@ -831,31 +827,6 @@ export function FrameSlot({
       {/* It refuses a guest's links itself: a share of a terminal shares no ports. */}
       {tab.ref.kind === 'terminal' && !locked && <LinkAsk tab={tab} />}
       {tab.ref.kind === 'terminal' && !locked && <AgentOthers tab={tab} />}
-    </div>
-  );
-}
-
-export function ExitFull({ tab, onExit }: { tab: Tab; onExit: () => void }) {
-  const exit = (
-    <Button
-      size="icon-sm"
-      variant="outline"
-      className="pointer-events-auto opacity-60 shadow-sm hover:opacity-100 focus-visible:opacity-100"
-      aria-label={`Exit full screen: ${tab.label} on ${tab.machineAlias}`}
-      title="Exit full screen"
-      onClick={onExit}
-      data-testid="exit-full"
-    >
-      <ArrowsInSimpleIcon aria-hidden="true" />
-    </Button>
-  );
-  // Someone else's terminal or app keeps Lem's mark and its owner's name in
-  // full screen, above the frame: nothing the frame draws is under them.
-  if (tab.guest !== undefined) return <GuestBar tab={tab} exit={exit} />;
-  return (
-    <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.375rem)] right-[calc(env(safe-area-inset-right)+0.375rem)] z-20 flex items-start gap-1.5 [&>*]:pointer-events-auto">
-      <FullPresence tab={tab} />
-      {exit}
     </div>
   );
 }

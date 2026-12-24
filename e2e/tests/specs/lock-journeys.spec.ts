@@ -426,7 +426,7 @@ test.describe('the screens', () => {
     await me.page.getByRole('menuitem', { name: 'Full screen' }).click();
     await expect(row).toBeVisible();
     // Chromium resizes no window that is full screen, and the pictures below are of several widths.
-    await me.page.evaluate(() => document.exitFullscreen());
+    await me.page.getByTestId('exit-full').click();
     await row.getByRole('button', { name: 'Use passkey' }).click();
     const failed = me.page.getByRole('dialog', { name: 'Unlock your machines' });
     await expect(failed.getByRole('alert')).toHaveText('No passkey was used.', { timeout: 30_000 });

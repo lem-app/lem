@@ -13,6 +13,7 @@ import { fakeClock } from '@/test-notify';
 import { signalsOf } from '@/runtime/terminal-signals';
 import type { Tab } from '@/runtime/workspace';
 import { TestPaneHeader, renderSignedIn } from '@/test-utils';
+import { FullBar } from './FullBar';
 import { needsUser } from './phone-row';
 
 const OPEN = { status: 'open', path: 'direct', transport: 'auto', reconnectsLeft: 3, detail: '' };
@@ -151,6 +152,23 @@ describe('The header row', () => {
     expect(halves()).toEqual(['Agent true', 'Terminal true']);
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
     expect(t.host.agentLayout).toHaveBeenLastCalledWith('agent');
+  });
+
+  it.each([
+    ['the owner', {}],
+    ['a guest', { guest: GUEST }],
+  ])('full screen has the state and the same control, for %s', (_, over) => {
+    const t = term('api', over);
+    const onKeys = vi.fn();
+    t.say({ state: 'busy', layout: 'agent' });
+    renderSignedIn(<FullBar tab={t.tab} onExit={() => {}} onKeys={onKeys} />, {
+      api: { machines: async () => ({ machines: [] }), resources: async () => ({ resources: [] }) as never },
+    });
+    expect(state().textContent).toBe('Working');
+    expect(halves()).toEqual(['Agent true', 'Terminal false']);
+    fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+    expect(t.host.agentLayout).toHaveBeenCalledWith('terminal');
+    expect(onKeys).toHaveBeenCalledTimes(1);
   });
 
   it('its name opens the menu where the press ends, and only in the pane the user is in', () => {

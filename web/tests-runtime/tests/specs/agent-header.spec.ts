@@ -179,14 +179,6 @@ test.describe('on a phone', () => {
       await expect.poll(bars).toEqual([1, 0]);
       await page.setViewportSize({ width: 390, height: 720 });
       await expect.poll(bars).toEqual([1, 0]);
-      // Full screen has no pane's bar.
-      await phoneMore(page).tap();
-      await page.getByRole('menuitem', { name: 'Full screen', exact: true }).click();
-      await expect.poll(bars).toEqual([0, 1]);
-      await page.evaluate(() => void document.exitFullscreen?.().catch(() => {}));
-      const exit = page.getByRole('button', { name: 'Exit full screen' });
-      if (await exit.isVisible()) await exit.click();
-      await expect.poll(bars).toEqual([1, 0]);
       await switchTo(page, 'Terminal').tap();
       await expect(view(f)).toBeHidden();
       await agent.session(null);
@@ -459,7 +451,7 @@ test('Ctrl+` changes the view in a tab of its own too, and the program has none 
   await expect.poll(() => typed(t0)).toBe('ls');
 });
 
-test('Ctrl+` changes the view in full screen too, where the frame has its own bar', async ({ page, browserName }) => {
+test('full screen has the same control for the two views, and Ctrl+` changes them there too', async ({ page, browserName }) => {
   // The page's own full screen where a headless browser has no other.
   if (browserName !== 'chromium')
     await page.addInitScript(() => Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false }));
@@ -469,7 +461,17 @@ test('Ctrl+` changes the view in full screen too, where the frame has its own ba
   const f = await terminal(page);
   await expect(views(page)).toBeVisible();
   await fullScreen(page, RES.termA);
-  await expect(own(f)).toBeVisible();
+  await expect(head(page)).toHaveCount(0);
+  await expect(own(f)).toBeHidden();
+  const bar = page.getByTestId('full-bar');
+  await expect(bar.getByTestId('agent-state')).toHaveText('Ready');
+  const half = (name: 'Agent' | 'Terminal') => bar.getByRole('group', { name: 'View' }).getByRole('button', { name, exact: true });
+  await half('Agent').click();
+  await expect(view(f)).toBeVisible();
+  await expect(half('Agent')).toHaveAttribute('aria-pressed', 'true');
+  await half('Terminal').click();
+  await expect(view(f)).toBeHidden();
+  await expect(half('Terminal')).toHaveAttribute('aria-pressed', 'true');
   await f.locator('.xterm').click();
   await expect(f.locator('.xterm-helper-textarea')).toBeFocused();
   const t0 = Date.now();
