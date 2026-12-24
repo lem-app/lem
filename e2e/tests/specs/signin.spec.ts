@@ -81,7 +81,7 @@ test('sign out everywhere: the recent sign-ins, then every session of the user e
   const pa = await alice.newPage();
   await signIn(pa, 'alice');
 
-  await openSettings(p1);
+  await openSettings(p1, 'Security');
   const list = p1.getByRole('list', { name: 'Sessions' });
   // Another spec may have left more of bob's sessions, so the count is not asserted.
   await expect(list.getByRole('listitem').first()).toBeVisible();

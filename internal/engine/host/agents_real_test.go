@@ -1092,6 +1092,22 @@ func TestRealOpenCodeCompactsAndIsToldAgain(t *testing.T) {
 	}
 }
 
+// New session's Resume types opencode -c: the folder's last conversation, or a new one where there is none.
+func TestRealOpenCodeGoesOnWithTheLast(t *testing.T) {
+	parallel(t)
+	h := newAgentHarness(t, nil)
+	oc := newOpenCode(h)
+	_, _, v := oc.opened("first", "-c")
+	v.done("send", line{"text": "SAY before it"})
+	id := v.session(false)
+	terminal := h.realTerminalNamed("resumed")
+	oc.start(terminal, "-c")
+	again := h.view(terminal)
+	if got := again.session(false); got != id || !again.told("SAY before it") {
+		t.Fatalf("went on with %s, not %s: %v", got, id, again.lines)
+	}
+}
+
 func (oc *openCode) removePlugin() {
 	oc.h.t.Helper()
 	oc.lem("plugin", "remove", "opencode", "--yes")

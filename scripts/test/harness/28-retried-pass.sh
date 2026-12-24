@@ -205,10 +205,30 @@ check "check-retried-pass guard: a step with the switch and no upload is refused
 check "check-retried-pass guard: ... in a run: block too" rp_job '|\n          ./scripts/go-test.sh'
 check "check-retried-pass guard: ... round another script too" rp_job '|\n          ./scripts/of-ours.sh'
 check "check-retried-pass guard: --retries in a script fails" crp_plant scripts/e2e.sh x 'pnpm exec playwright test --retries=3'
-check "check-retried-pass guard: once-more.sh inside once-more.sh fails" \
-  crp_plant .github/workflows/bundle.yml 's#once-more.sh "bundle" #once-more.sh "bundle" ./scripts/once-more.sh "bundle" #'
-check "check-retried-pass guard: once-more.sh around another suite fails" crp_plant .github/workflows/go.yml 's#^        run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh$#        run: ./scripts/once-more.sh "go" ./scripts/go-test.sh#'
-check "check-retried-pass guard: a suite's script that calls once-more.sh fails" crp_plant scripts/bundle-test.sh x './scripts/once-more.sh "x" ./scripts/release-test.sh'
+crp_script() { # what it is, the file, its text: a tree of that one file is refused
+  rm -rf "$CT" && mkdir -p "$CT/$(dirname "$2")" && printf '%b\n' "$3" >"$CT/$2"
+  ! bash scripts/check-retried-pass.sh "$CT" >/dev/null 2>/tmp/crp && grep -qF "scripts/check-retried-pass.sh" /tmp/crp
+}
+while IFS='|' read -r what file text; do
+  check "check-retried-pass guard: $what fails" crp_script "$what" "$file" "$(sed 's/ OR / || /g' <<<"$text")"
+done <<'EOF'
+until|scripts/x.sh|until ./scripts/go-test.sh; do sleep 5; done
+while, its body on lines of its own|scripts/x.sh|while :; do\n  if ./scripts/go-test.sh; then break; fi\ndone
+for|scripts/x.sh|for i in 1 2 3; do ./scripts/go-test.sh && break; done
+a loop inside a list|scripts/x.sh|true && for i in 1 2; do\n  scripts/e2e.sh\ndone
+a loop after another|scripts/x.sh|for i in 1; do :; done; for i in 1 2; do\n  scripts/e2e.sh\ndone
+twice on one line|scripts/x.sh|./scripts/go-test.sh OR ./scripts/go-test.sh
+twice on two lines|scripts/x.sh|if ! ./scripts/go-test.sh; then\n  ./scripts/go-test.sh\nfi
+twice in a library|scripts/lib/x.sh|scripts/bundle-test.sh\nbash scripts/bundle-test.sh
+a Makefile|Makefile|e2e:\n\t./scripts/e2e.sh OR ./scripts/e2e.sh
+package.json|package.json|{"scripts": {"t": "scripts/e2e.sh OR scripts/e2e.sh"}}
+an action.yaml of ours|.github/actions/a/action.yaml|runs:\n  using: composite\n  steps:\n    - run: ./scripts/go-test.sh OR ./scripts/go-test.sh
+a workflow named .yaml|.github/workflows/go.yaml|jobs:\n  go:\n    steps:\n      - run: ./scripts/go-test.sh OR ./scripts/go-test.sh
+an action not named, by its name|.github/workflows/go.yml|jobs:\n  go:\n    steps:\n      - uses: some/again@3d3c42e5aac5ba805825da76410c181273ba90b1
+... in a workflow named .yaml|.github/workflows/go.yaml|jobs:\n  go:\n    steps:\n      - { uses: some/again@3d3c42e5aac5ba805825da76410c181273ba90b1 }
+a config in .mjs|e2e/tests/playwright.config.mjs|export default { retries: 3 }
+a config in .js|web/tests-runtime/tests/playwright.config.js|module.exports = { retries: 1 }
+EOF
 for w in go bundle installer gate e2e runtime-e2e flake-watch; do
   check "check-retried-pass guard: $w.yml: a record with nowhere to go fails" crp_plant ".github/workflows/$w.yml" '0,/^          LEM_RETRIED_OUT: /{/^          LEM_RETRIED_OUT: /d}'
   check "check-retried-pass guard: $w.yml: a record not uploaded fails" crp_plant ".github/workflows/$w.yml" '0,/^ .*runner.temp }}\/retried$/!{0,/^ .*runner.temp }}\/retried$/{/^ .*runner.temp }}\/retried$/d}}'

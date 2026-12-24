@@ -81,7 +81,7 @@ jobs:
           LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
           LEM_RETRIED_OUT: ${{ runner.temp }}/retried
-        run: ./scripts/once-more.sh "installer" ./scripts/installer-test.sh
+        run: ./scripts/installer-test.sh
       - name: Upload what passed only on its retry
         if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -134,7 +134,7 @@ jobs:
         env:
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
           LEM_RETRIED_OUT: ${{ runner.temp }}/retried
-        run: ./scripts/once-more.sh "release pipeline" ./scripts/release-test.sh
+        run: ./scripts/release-test.sh
       - name: Upload what passed only on its retry
         if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

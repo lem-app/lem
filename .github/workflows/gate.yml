@@ -215,7 +215,18 @@ jobs:
       - name: Every test network is the picker's (scripts/check-networks.sh)
         run: ./scripts/check-networks.sh
       - name: No check's status is lost (scripts/check-lost-status.sh)
+        env:
+          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/check-lost-status.sh
+      - name: Upload what an image build needed a retry for
+        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-gate-checks-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
       - name: The runbooks name what the tree has (scripts/check-doc-refs.sh)
         run: ./scripts/check-doc-refs.sh
       - name: What the documents name is there (scripts/check-docs.sh)

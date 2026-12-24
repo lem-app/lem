@@ -525,12 +525,15 @@ test('agent_start: a terminal takes it after init, from its origin only; an app 
         s.send(start, { source: { postMessage() {} } });
         s.send({ ...start, do: 'claude; id' });
         s.send({ ...start, cwd: '/srv' });
+        s.send({ ...start, agent: 'bash' });
         await settle();
         assert.deepEqual(got, [], 'before init, another origin, another source, or not in the schema');
         s.send(start);
         s.send({ v: 1, t: 'agent_start', do: 'resume', again: true });
+        s.send({ v: 1, t: 'agent_start', do: 'start', agent: 'opencode' });
+        s.send({ v: 1, t: 'agent_start', do: 'hold' });
         await settle();
-        assert.deepEqual(got, kind === 'terminal' ? [['start', 'a\nb', false], ['resume', '', true]] : []);
+        assert.deepEqual(got, kind === 'terminal' ? [['claude-code', 'start', 'a\nb', false], ['claude-code', 'resume', '', true], ['opencode', 'start', '', false], ['claude-code', 'hold', '', false]] : []);
     }
 });
 
@@ -538,7 +541,7 @@ test('agent_start: a terminal takes it after init, from its origin only; an app 
 test('agent_start: a terminal shown in a tab of its own does not take it from the tab\'s shell', async () => {
     for (const [origin, want] of [[tabOf('terminal'), []], [CP, ['resume']]]) {
         const got = [];
-        const s = setup({ config: TAB_CONFIG, hooks: { onAgentStart: (what) => got.push(what) } });
+        const s = setup({ config: TAB_CONFIG, hooks: { onAgentStart: (_agent, what) => got.push(what) } });
         s.send(initFor('terminal'), { origin });
         await settle();
         s.send({ v: 1, t: 'agent_start', do: 'resume' }, { origin });

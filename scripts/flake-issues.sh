@@ -33,7 +33,7 @@ scripts/retried-report.sh --json "$tmp/rows.json" "$tmp/got/runs" >/dev/null || 
 [ "$rc" -le 1 ] || exit "$rc"
 # One test in several engines is one issue.
 jq -c --arg at "$AT" '
-  def plain: gsub("[`@[:cntrl:]]"; "") | .[:240];
+  def plain: gsub("[`@[:cntrl:]]"; "") | .[:240] | gsub("^\\s+|\\s+$"; "");
   map(.test |= plain | .engine |= gsub("[^A-Za-z0-9 ,-]"; "")[:40]) | group_by(.test)[] | {
     test: .[0].test,
     error: ([.[].first[]?] | max_by(.record | split("/")[0] | tonumber) | (.error // "") | gsub("[`\r]"; "") | split("\n") | .[:25] | map(.[:300]) | join("\n")),
@@ -61,8 +61,14 @@ put() { # TITLE ISSUE, "" for a new one: with $tmp/body
 many="$(issue_of "$MANY")"
 told_in "$many" >"$tmp/told"
 : >"$tmp/new"
+lost=0
 while IFS= read -r row; do
   title="$(jq -r .test <<<"$row")"
+  if [ -z "$title" ]; then
+    echo "flake-issues: no issue for a record whose test has no name left to give one: $(jq -r '.times | join(" ")' <<<"$row")" >&2
+    lost=1
+    continue
+  fi
   issue="$(issue_of "$title")"
   jq -r '.times[]' <<<"$row" | { grep -vxF -f <(told_in "$issue"; cat "$tmp/told"; echo none) || true; } >"$tmp/times"
   [ -s "$tmp/times" ] || continue
@@ -112,3 +118,4 @@ else
     put "$title" ""
   done <"$tmp/new"
 fi
+exit "$lost"

@@ -5,7 +5,6 @@
 # written, for go-tests.sh.
 #
 #   go test -json ... | perl go-events.pl STATE [-v]
-#   perl go-events.pl STATE -p PACKAGE <log     # a test binary's own, under -test.v=test2json
 #
 # Prints what go test would: a line for a package that passed, and for one that
 # failed each failed test's whole output under "==> PACKAGE TEST failed:".
@@ -16,11 +15,8 @@ use strict;
 use warnings;
 use JSON::PP;
 
-my ($state, @opts) = @ARGV;
-my ($verbose, $package);
-while (defined(my $o = shift @opts)) {
-  if ($o eq '-v') { $verbose = 1 } elsif ($o eq '-p') { $package = shift @opts } else { die "go-events: unknown option $o\n" }
-}
+my ($state, $v) = @ARGV;
+my $verbose = ($v // '') eq '-v';
 binmode STDOUT;
 $| = 1;
 
@@ -34,6 +30,8 @@ sub event {
     # that it ran and whose output it shows. 66 is how such a program ends.
     my $seen = $p->{tail} . $text;
     $no{"a data race in $name"} = 1 if $seen =~ /WARNING: DATA RACE|race detected during execution of test|exit status 66\b/;
+    # A panic too, which ends such a program and not always its test.
+    $no{"a panic in $name"} = 1 if $seen =~ /(^|\s)(panic|fatal error): /;
     $p->{tail} = substr($seen, -40);
     $p->{closed} = 1 if $frame && !length $test && $text =~ /^(PASS|FAIL)$/;
     print $text if $verbose;
@@ -61,49 +59,22 @@ sub shown {
   $p->{out} = {};
 }
 
-if (defined $package) {
-  # test2json's framing: a mark before each line the testing package wrote.
-  local $/;
-  my ($first, @pieces) = split /\x16/, <STDIN> // '';
-  my $at = '';
-  event('output', $package, '', $first // '', 0);
-  for (@pieces) {
-    my ($line, $rest) = /^([^\n]*\n?)(.*)$/s;
-    if ($line =~ /^=== (RUN|PAUSE|CONT|NAME) +(\S*)$/) {
-      $at = $2;
-      event('run', $package, $at, '', 0) if $1 eq 'RUN';
-    } elsif ($line =~ /^ *--- (PASS|FAIL|SKIP): (\S+) \(/) {
-      my ($how, $test) = (lc $1, $2);
-      event('output', $package, $test, $line, 1);
-      event($how, $package, $test, '', 0);
-      $line = '';
-    } elsif ($line =~ /^(PASS|FAIL)$/) {
-      $at = '';
-      event('output', $package, '', $line, 1);
-      event('output', $package, '', $rest, 0);
-      event(lc $1, $package, '', '', 0);
-      next;
-    }
-    event('output', $package, $at, $line . $rest, 0);
+while (my $line = <STDIN>) {
+  my $e = eval { decode_json($line) };
+  if (ref $e ne 'HASH' || !defined $e->{Action}) {
+    print $line;
+    $no{'go test -json printed what is no event'} = 1;
+    next;
   }
-} else {
-  while (my $line = <STDIN>) {
-    my $e = eval { decode_json($line) };
-    if (ref $e ne 'HASH' || !defined $e->{Action}) {
-      print $line;
-      $no{'go test -json printed what is no event'} = 1;
-      next;
-    }
-    my $text = $e->{Output} // '';
-    utf8::encode($text);
-    if ($e->{Action} =~ /^build-/) {
-      print $text;
-      $no{($e->{ImportPath} // 'a package') . ' did not build'} = 1 if $e->{Action} eq 'build-fail';
-      next;
-    }
-    $no{"$e->{Package} did not build"} = 1 if defined $e->{FailedBuild};
-    event($e->{Action}, $e->{Package} // '', $e->{Test} // '', $text, ($e->{OutputType} // '') eq 'frame');
+  my $text = $e->{Output} // '';
+  utf8::encode($text);
+  if ($e->{Action} =~ /^build-/) {
+    print $text;
+    $no{($e->{ImportPath} // 'a package') . ' did not build'} = 1 if $e->{Action} eq 'build-fail';
+    next;
   }
+  $no{"$e->{Package} did not build"} = 1 if defined $e->{FailedBuild};
+  event($e->{Action}, $e->{Package} // '', $e->{Test} // '', $text, ($e->{OutputType} // '') eq 'frame');
 }
 
 open my $out, '>', $state or die "go-events: $state: $!\n";

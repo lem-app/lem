@@ -4,8 +4,7 @@
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 # Who a pass on retry is left to: one issue a test (scripts/flake-issues.sh,
-# flake-issues.yml), and which failed runs may be queued once more
-# (scripts/ci-failed-why.sh).
+# flake-issues.yml).
 FI=/tmp/fi
 rm -rf "$FI" && mkdir -p "$FI/bin" "$FI/art"
 
@@ -37,11 +36,6 @@ done
 field() { local a; for a in "${args[@]}"; do [ "${a%%=*}" != "$1" ] || printf '%s\n' "${a#*=}"; done; }
 labels() { field 'labels[]' | jq -R . | jq -sc .; }
 [ ! -e down ] || [[ "$method $url" != $(cat down) ]] || { echo "gh: HTTP 502" >&2; exit 1; }
-if [[ "$url" == */actions/jobs/*/logs ]]; then
-  id="${url#*/jobs/}"
-  cat "log/${id%%/*}" 2>/dev/null || { echo "gh: HTTP ${NOLOG:-404}" >&2; exit 1; }
-  exit
-fi
 case "$method $url" in
   GET*/actions/workflows/gate.yml/runs*) find art -mindepth 1 -maxdepth 1 -type d -printf "%f\n" | jq -R '{id: tonumber, run_attempt: 1, event: "merge_group", status: "completed"}' | jq -s '{workflow_runs: .}' ;;
   GET*/actions/workflows/*/runs*) echo '{"workflow_runs": []}' ;;
@@ -49,11 +43,10 @@ case "$method $url" in
   "GET repos/o/r/labels/"*) grep -qxF "${url##*/}" labels || { echo "gh: HTTP 404" >&2; exit 1; }; echo '{}' ;;
   "POST repos/o/r/labels") field name >>labels; echo '{}' ;;
   GET*/issues\?*) cat issues.json ;;
-  POST*/issues) jq --arg t "$(field title)" --arg b "$(field body)" --argjson l "$(labels)" \
+  # GitHub trims a title, and takes no empty one.
+  POST*/issues) t="$(field title | sed 's/^ *//; s/ *$//')"; [ -n "$t" ] || { echo "gh: HTTP 422" >&2; exit 1; }; jq --arg t "$t" --arg b "$(field body)" --argjson l "$(labels)" \
     '. + [{number: (length + 1), title: $t, body: $b, state: "open", labels: ($l | map({name: .})), html_url: "https://github.com/o/r/issues/\(length + 1)"}]' issues.json >i2 && mv i2 issues.json; echo '{}' ;;
   PATCH*/issues/*) jq --argjson n "${url##*/}" --arg s "$(field state)" --arg b "$(field body)" 'map(if .number == $n then .state = $s | .body = $b else . end)' issues.json >i2 && mv i2 issues.json; echo '{}' ;;
-  GET*/actions/runs/*/jobs*) cat jobs.json ;;
-  GET*/check-runs/*/annotations*) id="${url#*/check-runs/}"; cat "said/${id%%/*}" ;;
   *) echo "fake gh: $method $url" >&2; exit 9 ;;
 esac | jq -rc "$q"
 EOF2
@@ -122,6 +115,14 @@ fi_rec 32 gate-go-1 go "$(printf 'x%.0s' {1..300})"
 check "flake issues: a name past GitHub's limit is cut, and found again" \
   eval 'fi_run && fi_rec 33 gate-go-1 go "$(printf "x%.0s" {1..300})" && fi_run && fi_is "[length, (.[0].title | length < 257)]" "[1,true]"'
 fi_reset
+fi_rec 35 gate-go-1 go "$(printf 'x%.0s' {1..239}) y"
+check "flake issues: one cut at a space is found again" eval 'fi_run && fi_rec 36 gate-go-1 go "$(printf "x%.0s" {1..239}) y" && fi_run && fi_is length 1'
+fi_reset
+fi_rec 37 gate-go-1 go '@@'
+fi_rec 37 gate-go-2 go 'internal/x › TestZ'
+check "flake issues: a name with nothing left is told and red, and the others have their issues" \
+  eval '! fi_run && fi_is "map(.title)" "[\"internal/x › TestZ\"]" && grep "no issue for a record.*runs/37 " "$FI/out" >/dev/null'
+fi_reset
 for i in $(seq 1001 1130); do fi_rec "$i" gate-go-1 go 'internal/x › TestA'; done
 check "flake issues: a body keeps the last hundred" eval 'fi_run && [ "$(jq -r ".[0].body" "$FI/issues.json" | grep -c "^- http")" = 100 ] && jq -r ".[0].body" "$FI/issues.json" | grep "runs/1130 " >/dev/null'
 for d in 'GET*/issues[?]*' 'POST*/issues' 'GET*/artifacts*' 'GET*/gate.yml/runs*' 'POST*/labels'; do
@@ -143,7 +144,7 @@ fi_wf_ok() {
   [ "$b" = "actions:read,contents:read,issues:write" ] && [ "$(grep -c 'permissions:' "$f")" = 2 ] || return 1
   grep -qxF "      github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'merge_group' ||" "$f" &&
     grep -qxF "      github.event.workflow_run.head_branch == 'main' && contains(fromJSON('[\"push\", \"schedule\", \"workflow_dispatch\"]'), github.event.workflow_run.event))" "$f" || return 1
-  grep -qxF '          ref: ${{ github.sha }}' "$f" && grep -qx '  cancel-in-progress: false' "$f" &&
+  grep -qxF '          ref: ${{ github.sha }}' "$f" && [ "$(grep -A2 'concurrency:' "$f" | paste -sd,)" = "    concurrency:,      group: flake-issues,      cancel-in-progress: false" ] &&
     [ "$(grep -v '^ *#' "$f" | grep -c 'workflow_run\.')" = 3 ] && ! grep -E 'pull_request|secrets\.' "$f" >/dev/null || return 1
   [ "$(grep -c '^ *uses: ' "$f")" = "$(grep -cE '^ *uses: [a-z0-9-]+/[a-z0-9-]+@[0-9a-f]{40} # v' "$f")" ]
 }
@@ -156,62 +157,6 @@ check "flake issues guard: contents: write fails" fi_wplant 's/^      contents: 
 check "flake issues guard: the run's own commit checked out fails" fi_wplant 's/ref: ${{ github.sha }}/ref: ${{ github.event.workflow_run.head_sha }}/'
 check "flake issues guard: a workflow left out fails" fi_wplant '/^      - Installer$/d'
 check "flake issues guard: one cut short by the next fails" fi_wplant 's/cancel-in-progress: false/cancel-in-progress: true/'
+check "flake issues guard: a skipped run in the place of a waiting one fails" fi_wplant 's/^    concurrency:/concurrency:/; s/^      group:/  group:/; s/^      cancel-in/  cancel-in/'
 
-# --- scripts/ci-failed-why.sh
-fi_why() { PATH="$FI/bin:$PATH" REPO=o/r bash scripts/ci-failed-why.sh 5 >"$FI/out" 2>"$FI/err"; }
-fi_job() { # ID NAME CONCLUSION ANNOTATION [LOG]: $FI_STEP is the step that ended it, $FI_END that step's end, $FI_TOOK the job's minutes
-  jq --argjson i "$1" --arg n "$2" --arg c "$3" --arg s "${FI_STEP:-Run the tests}" --arg e "${FI_END:-$3}" --argjson t "${FI_TOOK:-31}" '.jobs += [{id: $i, name: $n, conclusion: $c, run_attempt: 1,
-    started_at: (1767225600 | todate), completed_at: (1767225600 + $t * 60 | todate),
-    steps: [{name: "Checkout", status: "completed", conclusion: "success"} | select($s != "Checkout"), ({name: $s} + if $e == "none" then {status: "in_progress", conclusion: null} else {status: "completed", conclusion: $e} end)]}]' "$FI/jobs.json" >"$FI/j2" && mv "$FI/j2" "$FI/jobs.json"
-  jq -n --arg m "${4#*|}" --arg t "${4%%|*}" '[{annotation_level: "failure", title: $t, message: $m}]' >"$FI/said/$1"
-  [ $# -lt 5 ] || printf '2026-01-01T00:00:00.0Z %s\n' "${@:5}" >"$FI/log/$1"
-}
-fi_jobs() { rm -rf "$FI"/{said,log,down}; mkdir -p "$FI"/{said,log}; echo '{"jobs": []}' >"$FI/jobs.json"; }
-fi_class() { # WANT, then fi_job's: that job alone, and the gate that sums it up
-  local want="$1"
-  shift
-  fi_jobs
-  fi_job "$@"
-  fi_job 9 gate failure '|Process completed with exit code 1.' 'x'
-  if fi_why; then [ "$want" != change ]; else [ "$want" = change ]; fi && [ "$(jq -r .class "$FI/out")" = "$want" ]
-}
-FI_LIMIT='|The job has exceeded the maximum execution time of 30m0s'
-FI_ART='|Failed to CreateArtifact: Unable to make request: ETIMEDOUT'
-FI_LOST='|The hosted runner lost communication with the server. Anything in your workflow'
-FI_GIT="|fatal: unable to access 'https://github.com/o/r/': Failed to connect to github.com port 443"
-check "failed why: a job past its time limit" fi_class time-limit 1 'e2e / e2e (cut)' cancelled "$FI_LIMIT" '=== RUN TestHangs'
-check "failed why: ... and that the change may be why" eval 'jq -r .cause "$FI/out" | grep "the change may be the cause" >/dev/null'
-check "failed why: ... of which GitHub kept no log" fi_class time-limit 1 e2e cancelled "$FI_LIMIT"
-check "failed why: ... where a test had failed: the change's" fi_class change 1 e2e cancelled "$FI_LIMIT" '--- FAIL: TestA (0.1s)'
-check "failed why guard: a time limit in a failed job's own words is the change's" fi_class change 1 go failure "$FI_LIMIT" 'vet: x.go:1: bad'
-check "failed why guard: ... or in a job stopped before it" eval '! FI_TOOK=12 fi_class time-limit 1 go cancelled "$FI_LIMIT" x'
-check "failed why: a lost runner" eval 'FI_END=none fi_class infrastructure 1 go failure "$FI_LOST"'
-check "failed why guard: ... of a job whose steps all ended is the change's words" fi_class change 1 go failure "$FI_LOST" x
-check "failed why: the artifact service" eval 'FI_STEP="Upload logs" fi_class infrastructure 1 go failure "$FI_ART" "ok all"'
-check "failed why guard: ... in the words of a step of ours is the change's" fi_class change 1 go failure "$FI_ART" x
-check "failed why: ... that refused what it was sent: the change's" \
-  eval 'FI_STEP="Upload logs" fi_class change 1 go failure "|Failed to CreateArtifact: (409) Conflict: an artifact with this name already exists" x'
-check "failed why: a fetch from github.com" eval 'FI_STEP=Checkout fi_class infrastructure 1 go failure "$FI_GIT" x'
-check "failed why guard: ... in the words of a step of ours is the change's" fi_class change 1 go failure "$FI_GIT" x
-check "failed why guard: a build that says it failed on infrastructure is the change's" \
-  fi_class change 1 images failure 'an image build failed on infrastructure|image registry' 'debian:nosuchtag: not found'
-check "failed why: a test that failed is the change's" fi_class change 1 go failure '|Process completed with exit code 1.' 'FAIL a'
-for l in 'FAIL a check' '    --- FAIL: TestA/x (0.1s)' '  ✘  3 [chromium] › a' 'harness-test: 2 failed' 'WARNING: DATA RACE' 'PASSED ONLY ON RETRY: [go] a'; do
-  check "failed why guard: ... whatever else the job says: $l" eval 'FI_STEP="Upload logs" fi_class change 1 go failure "$FI_ART" x "$l"'
-done
-check "failed why guard: a log that cannot be read is no evidence" \
-  eval '! NOLOG=502 FI_STEP="Upload logs" fi_class infrastructure 1 go failure "$FI_ART" && ! NOLOG=502 fi_class time-limit 1 go cancelled "$FI_LIMIT"'
-fi_jobs
-FI_STEP="Upload logs" fi_job 1 a failure "$FI_ART" x
-fi_job 2 b failure '|Process completed with exit code 1.' 'FAIL a'
-check "failed why guard: one of two that is the change's: not again" eval '! fi_why && [ "$(jq -r .class "$FI/out" | paste -sd,)" = infrastructure,change ]'
-fi_jobs
-FI_STEP="Upload logs" fi_job 1 a failure "$FI_ART" x
-fi_job 2 b cancelled '|The operation was canceled.' x
-check "failed why: a job stopped because another failed says nothing" eval 'fi_why && [ "$(wc -l <"$FI/out")" = 1 ]'
-fi_jobs
-check "failed why guard: a run with no failed job is not queued again" not fi_why
-FI_STEP="Upload logs" fi_job 1 a failure "$FI_ART" x
-echo 'GET*/annotations*' >"$FI/down"
-check "failed why guard: GitHub failing is no evidence" not fi_why
 rm -rf "$FI"

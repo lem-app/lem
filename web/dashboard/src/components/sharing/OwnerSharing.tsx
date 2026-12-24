@@ -4,6 +4,7 @@
 import { useEffect, useRef } from 'react';
 import type { ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
+import { Collapsible } from '@/components/Collapsible';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Alert, Skeleton } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
@@ -24,7 +25,7 @@ import {
 import { useToast } from '@/lib/toasts';
 import { GUEST_LINE } from '@/lock/shares';
 import { useOwnedSeen, useReports } from './actions';
-import { Group } from './bits';
+import { Group, Rows } from './bits';
 import { OwnerShareRow } from './OwnerShares';
 import { canOpenShared, openShared } from './SharedPage';
 
@@ -120,51 +121,38 @@ function SharingList() {
       onReview={review}
     />
   );
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (new URLSearchParams(location.search).get('section') !== 'sharing') return;
-    history.replaceState(null, '', location.pathname);
-    heading.current?.scrollIntoView?.({ block: 'start' });
-    heading.current?.focus();
-  }, []);
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="sharing-title">
-      <div className="flex flex-col gap-0.5">
-        <h2
-          id="sharing-title"
-          ref={heading}
-          tabIndex={-1}
-          className="text-base font-semibold tracking-tight focus:outline-none"
-        >
-          Sharing
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          {apps
-            ? 'Terminals and apps you share, and invitations you sent. Share one from its menu.'
-            : 'Terminals you share, and invitations you sent. Share a terminal from its menu.'}
-        </p>
-      </div>
+    <section className="flex flex-col gap-8" aria-label="Sharing">
+      <p className="text-sm text-muted-foreground">
+        {apps
+          ? 'Terminals and apps you share, and invitations you sent. Share one from its menu.'
+          : 'Terminals you share, and invitations you sent. Share a terminal from its menu.'}
+      </p>
       {owned.state === 'loading' && <Skeleton className="h-16 rounded-xl" />}
       {owned.state === 'error' && <Alert variant="destructive">{owned.message}</Alert>}
       {owned.state === 'ok' && waiting.length + stopped.length + active.length + invited.length === 0 && (
         <p className="text-sm text-muted-foreground">You aren't sharing anything.</p>
       )}
-      <Group level={3} title="Waiting for you" count={waiting.length}>
+      <Group title="Waiting for you" count={waiting.length}>
         {waiting.map(row)}
       </Group>
-      <Group level={3} title="Shared" count={active.length}>
+      <Group title="Shared" count={active.length}>
         {active.map(row)}
       </Group>
-      <Group level={3} title="Ended when Lock changed" count={stopped.length}>
-        {stopped.map(row)}
-      </Group>
-      {stopped.length > 0 && <p className="text-xs text-muted-foreground">{GUEST_LINE}</p>}
-      <Group level={3} title="Invitations" count={invited.length}>
+      {stopped.length > 0 && (
+        <div className="flex flex-col gap-3">
+          <Group title="Ended when Lock changed" count={stopped.length}>
+            {stopped.map(row)}
+          </Group>
+          <p className="text-xs text-muted-foreground">{GUEST_LINE}</p>
+        </div>
+      )}
+      <Group title="Invitations" count={invited.length}>
         {invited.map(row)}
       </Group>
-      <Group level={3} title="History" count={ended.length}>
-        {ended.map(row)}
-      </Group>
+      <Collapsible fold="share-history" label="History" count={ended.length}>
+        <Rows label="History">{ended.map(row)}</Rows>
+      </Collapsible>
     </section>
   );
 }

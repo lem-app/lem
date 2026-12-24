@@ -236,7 +236,7 @@ test('sharing: who has the terminal, and confirming who accepted', async ({ page
   await page.unroute(`${D}/v1/shares/*/revoke`);
   await owner(page);
 
-  await go(page, '/settings');
+  await go(page, '/settings/sharing');
   await page.getByRole('button', { name: 'Review' }).first().click();
   const c = page.getByRole('dialog', { name: 'Give access?' });
   await expect(c).toBeVisible();
@@ -257,7 +257,7 @@ test('sharing: who has the terminal, and confirming who accepted', async ({ page
     await page.unroute(`${D}/v1/shares/*/confirm`);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await go(page, '/settings');
+    await go(page, '/settings/sharing');
     await page.getByRole('button', { name: 'Review' }).first().click();
     await expect(c).toBeVisible();
   }
@@ -275,7 +275,7 @@ test('sharing: back from the sign-in Give access needs', async ({ page }) => {
   await owner(page);
   await signIn(page);
   // A full load, as the sign-in's return is.
-  await page.goto(`${D}/settings?confirm=${sid(3)}`);
+  await page.goto(`${D}/settings/sharing?confirm=${sid(3)}`);
   await expect(page.getByRole('dialog', { name: 'Give access?' })).toBeVisible();
   await dialogShot(page, '12-confirm-signed-in');
 });
@@ -292,7 +292,7 @@ test('sharing: confirming an account with no verified email, made today', async 
   });
   await owner(page, [fresh]);
   await signIn(page);
-  await go(page, '/settings');
+  await go(page, '/settings/sharing');
   await page.getByRole('button', { name: 'Review' }).click();
   await expect(page.getByRole('dialog', { name: 'Give access?' })).toBeVisible();
   await dialogShot(page, '17-confirm-risky');
@@ -311,7 +311,7 @@ test('sharing: Home, Activity, Settings, and the note when someone accepts', asy
   await needs.getByRole('button', { name: 'Review' }).first().click();
   await expect(page.getByRole('dialog', { name: 'Give access?' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await go(page, '/settings');
+  await go(page, '/settings/sharing');
   await expect(page.getByRole('heading', { name: 'Sharing' })).toBeVisible();
   await shot(page, '21-settings-sharing');
 

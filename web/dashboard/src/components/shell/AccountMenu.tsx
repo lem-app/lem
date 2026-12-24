@@ -8,6 +8,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { navigate } from '@/lib/router';
+import { SETTINGS_PATH } from '@/lib/settings-pages';
 import { cn } from '@/lib/utils';
 
 export function initials(name: string): string {
@@ -59,9 +60,9 @@ export function AccountMenu({
       onSelect: () => dialogs.open({ kind: 'activity' }),
     },
     {
-      label: 'Settings & security',
+      label: 'Settings',
       icon: <GearSixIcon aria-hidden="true" />,
-      onSelect: () => navigate('/settings'),
+      onSelect: () => navigate(SETTINGS_PATH),
     },
     ...(view
       ? ([
