@@ -95,6 +95,8 @@ type Service struct {
 	agentView   func(ctx context.Context, userID string) bool
 	pages       pageStyle
 
+	failures *failures
+
 	mu        sync.Mutex
 	providers map[string]*provider
 
@@ -130,6 +132,7 @@ func New(o Options) *Service {
 		latest:      o.LatestEngineVersion,
 		agentView:   o.AgentView,
 		providers:   map[string]*provider{},
+		failures:    newFailures(),
 		pages:       newPageStyle(o.Config.PublicOrigin, o.Fonts),
 	}
 	if s.now == nil {
@@ -452,7 +455,9 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	f := flowSignIn
 	name, known := s.pageProvider(slug)
 	fail := func(typ audit.Type, reason string, actor, sid string) {
-		if err := s.db.Record(ctx, audit.Event{Type: typ, Reason: reason, ActorID: actor, SessionSID: sid, ClientIP: ipAddr}); err != nil {
+		if typ == audit.SignInFailed {
+			s.recordSignInFailed(ctx, reason, ipAddr)
+		} else if err := s.db.Record(ctx, audit.Event{Type: typ, Reason: reason, ActorID: actor, SessionSID: sid, ClientIP: ipAddr}); err != nil {
 			slog.Error("cp: audit", "err", err)
 		}
 		s.ProblemOr(w, r, "bad_request", callbackPage(f, name, known, reason, r.URL.Query().Get("error")))
@@ -597,9 +602,7 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		EmailTrustedIssuers: s.emailTrustedIssuers()},
 		token.NewID("u", now), token.NewID("t", now), "Personal", now)
 	if errors.Is(err, store.ErrAccountExists) {
-		if err := s.db.Record(ctx, audit.Event{Type: audit.SignInFailed, Reason: "account_exists", ClientIP: ip}); err != nil {
-			slog.Error("cp: audit", "err", err)
-		}
+		s.recordSignInFailed(ctx, "account_exists", ip)
 		s.accountExists(w, iss.DisplayName)
 		return
 	}
