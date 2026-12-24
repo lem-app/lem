@@ -486,6 +486,10 @@ where the owner who turns Lock on is usually not. It is shown there instead: the
 `lem lock status` say when Lock came on, by the machine's own clock, and with which passkey, and
 `lem lock off` turns it off with no network.
 
+Both also say which passkeys were added and removed since, and that Lock was turned off, each with
+the passkey that signed it. `lem lock status` shows the last five. The date beside one is what its signer
+wrote; the log has the machine's own.
+
 A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
 key's fingerprint. A lock ID and a head are shown by their own first 100 bits. The dashboard shows

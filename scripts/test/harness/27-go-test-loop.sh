@@ -163,7 +163,7 @@ expand_pkgs() { # patterns, one a line: their packages as the fake go lists them
     esac
   done | sort -u
 }
-GO_RACE_ALL="./cmd/lem/... ./internal/agentsetup/... ./internal/cp/... ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/host/... ./internal/engine/resources/... ./internal/engine/session/... ./internal/install/... ./internal/protocol/... ./internal/release/..."
+GO_RACE_ALL="./cmd/lem/... ./internal/agentsetup/... ./internal/cp/... ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/gate/... ./internal/engine/host/... ./internal/engine/push/... ./internal/engine/resources/... ./internal/engine/session/... ./internal/install/... ./internal/protocol/... ./internal/release/..."
 race_split_ok() {
   local all cp engine holder
   all="$(gorace 1)" && cp="$(gorace cp)" && engine="$(gorace engine)" && holder="$(gorace holder)" || return 1
