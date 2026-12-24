@@ -63,13 +63,11 @@ export const IN_FORCE: Question = {
 
 /* A look goes by the answers that its own asking got, and not by the records. */
 
-type Told = 'nothing' | 'its word' | "another key's";
-
-// Whether that is enough to say that there is no lock. each: for a machine that is to be added. Accident A2: else
-// another key's answer is one too. Accident A9: an answer counts to the end of the look, though the machine was
-// called offline, fell silent or was forgotten since.
-export const heardEnough = (told: readonly Told[], each: boolean): boolean =>
-  each ? told.every((t) => t === 'its word') : told.length === 0 || told.some((t) => t !== 'nothing');
+// Whether that is enough to say that there is no lock. gaveWord: of each machine, whether it answered, under its
+// own key. each: for a machine that is to be added. Accident A9: an answer counts to the end of the look, though
+// the machine was called offline, fell silent or was forgotten since.
+export const heardEnough = (gaveWord: readonly boolean[], each: boolean): boolean =>
+  each ? gaveWord.every(Boolean) : gaveWord.length === 0 || gaveWord.some(Boolean);
 
 /* The names of the passkeys. */
 

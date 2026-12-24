@@ -347,12 +347,12 @@ export interface Lock {
   // Asks all the machines that are there, and says as soon as it is known whether there is a lock: before
   // Lock is offered, a passkey added or a machine added. The others go on arriving in the view. It is what
   // machines say now and never what this browser remembers. locked: one that is reached has a lock.
-  // silent: there are machines, and none answered that settles it. While no lock is known here a made-up
-  // answer counts like any other: one that says "on" stops Lock from being turned on, as silence would, and
-  // one that says "off" is what turning Lock on for the first time has to rest on. Not at page load. Throws
-  // 'old' where every machine that is there is too old for Lock, and 'busy' where the control plane takes no
-  // more for now, as every method here that asks a machine may: no machine stands otherwise for that.
-  // each: 'none' only where every one of them that is there said so, under the key it is held to.
+  // silent: there are machines, and none settles it by an answer under the key it is held to. While no lock is
+  // known here a made-up answer counts like any other: one that says "on" stops Lock from being turned on, as
+  // silence would, and one that says "off" is what turning Lock on for the first time has to rest on. Not at
+  // page load. Throws 'old' where every machine that is there is too old for Lock, and 'busy' where the
+  // control plane takes no more for now, as every method here that asks a machine may: no machine stands
+  // otherwise for that. each: 'none' only where every one of them that is there said so.
   look(machines: readonly MachineSummary[], each?: boolean): Promise<'none' | 'locked' | 'silent'>;
   // The page's machine list, each time it is read. While machines lack something this browser holds signed,
   // it is sent to those that are there, without a touch. While this browser is locked and none has

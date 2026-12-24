@@ -262,13 +262,13 @@
       }
     },
     {
-      "id": "look-trusted",
-      "file": "lock/questions.ts",
-      "find": "each ? told.every((t) => t === 'its word') : told.length === 0 || told.some((t) => t !== 'nothing');",
-      "put": "each ? told.every((t) => t === 'its word') : told.length === 0 || told.some((t) => t === 'its word');",
+      "id": "look-any-key",
+      "file": "lock/core.ts",
+      "find": "s !== null && this.machines.trusted(there[i] ?? '')",
+      "put": "s !== null && (!each || this.machines.trusted(there[i] ?? ''))",
       "test": {
         "file": "lock/every-machine.test.ts",
-        "name": "looking > known accident A2: takes an \"off\" under another key for no lock, but not where a machine is to be added"
+        "name": "turning Lock on again > asks for no touch where only another key answers for the one machine, which has another lock since"
       }
     },
     {
@@ -863,19 +863,19 @@
     },
     {
       "id": "look-each-not",
-      "file": "lock/questions.ts",
-      "find": "each ? told.every((t) => t === 'its word') : told.length === 0 || told.some((t) => t !== 'nothing');",
-      "put": "each ? told.every((t) => t !== 'nothing') : told.length === 0 || told.some((t) => t !== 'nothing');",
+      "file": "lock/core.ts",
+      "find": "s !== null && this.machines.trusted(there[i] ?? '')",
+      "put": "s !== null && (each || this.machines.trusted(there[i] ?? ''))",
       "test": {
         "file": "lock/every-machine.test.ts",
-        "name": "looking > known accident A2: takes an \"off\" under another key for no lock, but not where a machine is to be added"
+        "name": "looking > takes an \"off\" under another key for silence, also where a machine is to be added"
       }
     },
     {
       "id": "look-one-is-enough",
       "file": "lock/questions.ts",
-      "find": "each ? told.every((t) => t === 'its word') : told.length === 0 || told.some((t) => t !== 'nothing');",
-      "put": "told.some((t) => t === 'its word' || (!each && t !== 'nothing'));",
+      "find": "each ? gaveWord.every(Boolean) : gaveWord.length === 0 || gaveWord.some(Boolean);",
+      "put": "gaveWord.some(Boolean);",
       "test": {
         "file": "machine/link.test.ts",
         "name": "EnrolFlow > a browser that knows no lock > takes one that is called too old for one that said nothing, whatever another says"
@@ -884,8 +884,8 @@
     {
       "id": "look-by-the-record",
       "file": "lock/core.ts",
-      "find": "        if (s === null) return 'nothing';",
-      "put": "        if (this.machines.at(there[i] ?? '').answered !== true) return 'nothing';",
+      "find": "s !== null && this.machines.trusted(there[i] ?? '')",
+      "put": "this.machines.at(there[i] ?? '').answered === true && this.machines.trusted(there[i] ?? '')",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "looking > known accident A9: goes by what a machine said to it, though that one is called offline before the last has answered"

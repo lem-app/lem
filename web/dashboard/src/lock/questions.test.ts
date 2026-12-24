@@ -162,15 +162,13 @@ describe('with nobody to ask', () => {
 });
 
 it.each([
-  [['nothing'], false, false],
-  [['its word', 'nothing'], true, false],
-  [["another key's"], true, false],
-  [['its word', "another key's"], true, false],
-  [['its word', 'its word'], true, true],
+  [[false], false, false],
+  [[true, false], true, false],
+  [[true, true], true, true],
   [[], true, true],
 ] as const)(
-  'a look that got %o is enough: %s, and where a machine is to be added: %s',
-  (told, alone, each) => {
-    expect([q.heardEnough(told, false), q.heardEnough(told, true)]).toEqual([alone, each]);
+  'a look in which the machines gave their word, %o, is enough: %s, and where one is to be added: %s',
+  (gaveWord, alone, each) => {
+    expect([q.heardEnough(gaveWord, false), q.heardEnough(gaveWord, true)]).toEqual([alone, each]);
   },
 );
