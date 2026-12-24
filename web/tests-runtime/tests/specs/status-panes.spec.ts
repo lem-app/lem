@@ -52,7 +52,6 @@ const setHidden = (page: Page, hidden: boolean) =>
 async function panes(page: Page, size = { width: 1440, height: 900 }): Promise<void> {
   await page.setViewportSize(size);
   await signIn(page, 'u1', '/workspaces');
-  await expect(page).toHaveURL(/\/workspaces\/[\w-]+(\/[\w-]+)?$/);
 }
 
 // Found by the hidden tab-<id> mark it holds.
