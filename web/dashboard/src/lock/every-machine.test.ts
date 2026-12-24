@@ -415,6 +415,19 @@ describe('turning Lock on again', () => {
     expect(next.created).toBeNull();
   });
 
+  it('asks for no touch where only another key answers for the one machine, which has another lock since', async () => {
+    const { b, cp, all, phone, at, planted } = await locked('mch_1');
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    await anotherLock(cp, 'mch_1');
+    expect(at('mch_1').state).toBe('on');
+    b.here();
+    await planted('mch_1');
+    const next = new FakeAuthenticator();
+    expect(await b.lock.turnOn(next, 'Lem', all, go)).toBe('no-machine');
+    expect(next.touches).toBe(0);
+    expect(b.lock.view.state).toBe('off');
+  });
+
   it('tells of a machine by what it signed last, and not where it fell silent since', async () => {
     const { cp, all, silent } = await world('mch_1', 'mch_2');
     const { lock } = new Browser(cp);
@@ -436,11 +449,11 @@ describe('turning Lock on again', () => {
 });
 
 describe('looking', () => {
-  it('known accident A2: takes an "off" under another key for no lock, but not where a machine is to be added', async () => {
+  it('takes an "off" under another key for silence, also where a machine is to be added', async () => {
     const { b, all, phone, planted } = await locked('mch_1');
     expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
     await planted('mch_1');
-    expect(await b.lock.look(all)).toBe('none');
+    expect(await b.lock.look(all)).toBe('silent');
     expect(row(b.lock, 'mch_1')?.stands).toBe('changed');
     expect(await b.lock.look(all, true)).toBe('silent');
   });
