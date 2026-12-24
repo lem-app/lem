@@ -27,8 +27,8 @@
 # the newest such run alone (lem_green_full): its red hides behind nothing
 # older, and the rule above is not asked. It counts when it ended green on its
 # first attempt, with its verdict green, a job of every suite, and no job other
-# than green. What a call always skips is let by: a suite's reuse job, never
-# asked in full.yml, and its own verdict, which full.yml's takes the place of.
+# than green. A called suite's own verdict is always skipped and let by: the
+# run's takes its place.
 # The suites are held by their names in full.yml and not by their shards, or a
 # host could never take the commit that deals them anew; the run's verdict and
 # scripts/ci-full-green.sh hold every shard.
@@ -84,7 +84,7 @@ lem_green_full() {
   [ "$attempt" = 1 ] || { echo "lem-green: full.yml run $id on $1 is green on attempt $attempt, not its first: start a new run" >&2; return 1; }
   got="$("$3" "$id")" || { echo "lem-green: could not read the jobs of full.yml run $id" >&2; return 2; }
   bad="$(awk -F'\t' '
-    $2 == "success" || $2 == "skipped" && $1 ~ /^[a-z0-9-]+ \/ (reuse|[a-z0-9-]+ verdict)$/ {next}
+    $2 == "success" || $2 == "skipped" && $1 ~ /^[a-z0-9-]+ \/ [a-z0-9-]+ verdict$/ {next}
     {print "\"" $1 "\" (" $2 ")"}' <<<"$got" | paste -sd, -)"
   [ -z "$bad" ] || { echo "lem-green: full.yml run $id on $1 has jobs that are not green: $bad" >&2; missing=1; }
   [ "$(lem_green_latest "full verdict" <<<"$got")" = success ] || { echo "lem-green: full.yml run $id on $1 has no green job \"full verdict\"" >&2; missing=1; }

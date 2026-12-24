@@ -85,9 +85,6 @@ e2e / e2e (lock:2/2)
 e2e / e2e (firefox:1/3 webkit:1/3)
 e2e / e2e (firefox:2/3 webkit:2/3)
 e2e / e2e (firefox:3/3 webkit:3/3)
-e2e / e2e full size (chromium)
-e2e / e2e full size (firefox webkit)
-e2e / e2e full size (probe samesite)
 bundle / bundle (part 1)
 bundle / bundle (part 2)
 bundle / bundle (part 3)
@@ -150,13 +147,12 @@ runs="$(api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" | j
 printf '%s\n' "$runs"
 
 # full_jobs: a run's jobs (name<TAB>conclusion) on stdin; says what is wrong.
-# Skipped, a call's reuse job and its own verdict alone are let by: full.yml
-# never asks the one, and its verdict takes the place of the other.
+# Skipped, a called suite's own verdict alone is let by: full.yml's takes its place.
 full_jobs() {
   awk -F'\t' '
     NR == FNR {want[$0]; next}
     $1 in want {n[$1]++}
-    $2 == "success" || $2 == "skipped" && $1 ~ /^[a-z0-9-]+ \/ (reuse|[a-z0-9-]+ verdict)$/ {next}
+    $2 == "success" || $2 == "skipped" && $1 ~ /^[a-z0-9-]+ \/ [a-z0-9-]+ verdict$/ {next}
     {print "\"" $1 "\" is " $2}
     END {for (j in want) if (n[j] != 1) print "\"" j "\" is there " n[j] + 0 " times, not once"}' <(full_want) -
 }

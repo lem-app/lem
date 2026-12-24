@@ -35,7 +35,7 @@ fr_base() {
   rm -rf "$FRF" && mkdir -p "$FRF"
   : >"$FR_RUNS"
   bash scripts/ci-full-green.sh --full-want | awk -v OFS='\t' '{print 700, $0, "success", 9000 + NR}' >"$FR_JOBS"
-  for s in 'go / reuse' 'go / go verdict' 'e2e / e2e verdict' 'macos / reuse'; do printf '700\t%s\tskipped\t9100\n' "$s" >>"$FR_JOBS"; done
+  for s in 'go / go verdict' 'e2e / e2e verdict' 'macos-installer / macos-installer verdict'; do printf '700\t%s\tskipped\t9100\n' "$s" >>"$FR_JOBS"; done
   echo '{"status":"behind"}' | frx "repos/lem-app/lem/compare/main...$FR_S"
 }
 fr_job() { # NAME CONCLUSION (- drops it)
@@ -113,9 +113,9 @@ for c in skipped failure cancelled neutral ''; do
 done
 fr_base
 fr_run
-printf '700\te2e / e2e (${{ matrix.lanes }})\tskipped\t9200\n' >>"$FR_JOBS"
+printf '700\te2e / e2e (${{ matrix.lanes }})\tskipped\t9200\n700\tgo / reuse\tskipped\t9201\n' >>"$FR_JOBS"
 FR_ANY_SKIP='s/\$2 == "skipped" && .* \{next\}/$2 == "skipped" {next}/'
-fr_refused "a matrix skipped whole beside its jobs" "$FR_ANY_SKIP" "$FR_ANY_SKIP"
+fr_refused "a matrix skipped whole and a result taken from elsewhere, beside its jobs" "$FR_ANY_SKIP" "$FR_ANY_SKIP"
 FR_NO_RC='s/^  \[ "\$concl" = success \] \|\| no .*$/  :/'
 FR_NO_HC='s/^  \[ "\$concl" = success \] \|\| \{ .*$/  :/'
 for c in cancelled failure timed_out; do
