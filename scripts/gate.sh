@@ -38,9 +38,10 @@ run_check() {
       local id
       id="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
         -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)" &&
-        lem_dashboard_run "$id"
+        lem_dashboard_run "$id" &&
+        { [ "$GATE_LOCK_NET" = 0 ] ||
+          { scripts/faults.sh && LEM_LOCK_SAME_SEEDED=4000 LEM_LOCK_SAME_JOURNEYS=300 scripts/lock-same.sh; }; }
       ;;
-    lock_net) scripts/faults.sh && LEM_LOCK_SAME_SEEDED=4000 LEM_LOCK_SAME_JOURNEYS=300 scripts/lock-same.sh ;;
     go)
       LEM_GO_TEST_RACE=0 scripts/go-test.sh || return
       local r
@@ -224,10 +225,11 @@ else
   # every check of a whole gate is to start at once (lib/cores.sh).
   GATE_E2E_LANES="$(sed -n 's/^e2e=//p' <<<"$plan" | jq -r 'map(select(. != "smoke")) | join(" ")' |
     sed 's#probe:1/4 probe:2/4 probe:3/4 probe:4/4#probe:1/2 probe:2/2#; s#samesite:1/3 samesite:2/3 allowance samesite:3/3#samesite:1/2 samesite:2/2 allowance#')"
-  export GATE_E2E_LANES
+  export GATE_E2E_LANES GATE_LOCK_NET=0
+  [[ "$suites" != *" lock-net "* ]] || GATE_LOCK_NET=1
   asked() {
     case "$1" in
-      dashboard) [[ "$suites" == *" web "* ]] ;;
+      dashboard) [[ "$suites" == *" web "* || "$suites" == *" lock-net "* ]] ;;
       go) [[ "$suites" == *" go "* || "$suites" == *" race-"* ]] ;;
       runtime) [[ "$suites" == *" page "* ]] ;;
       e2e) [[ "$suites" == *" smoke "* ]] ;;
@@ -238,7 +240,7 @@ else
   need() { asked "$1" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
 
   checks=()
-  for c in dashboard lock_net go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done
+  for c in dashboard go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done
   if [[ " ${checks[*]} " == *" burn_in "* ]]; then
     bp="$(scripts/burn-in.sh --plan "${paths[@]}")" || { echo "gate: scripts/burn-in.sh --plan gave no specs" >&2; exit 1; }
     GATE_BURN_IN_SPECS="$(sed -n 's/^specs=//p' <<<"$bp")" GATE_BURN_IN_REPEAT="$(sed -n 's/^repeat=//p' <<<"$bp")"
@@ -251,7 +253,7 @@ else
     fi
   fi
   RACE="$(grep -oE ' race-[a-z]+' <<<"${suites// /  }" | sed 's/ race-//' | paste -sd' ')"
-  echo "==> gate: classes $(sed -n 's/^classes=//p' <<<"$plan"): always${checks[*]:+, ${checks[*]}}${RACE:+ (go with -race: $RACE)}${GATE_E2E_LANES:+ (e2e_cp: $GATE_E2E_LANES)}"
+  echo "==> gate: classes $(sed -n 's/^classes=//p' <<<"$plan"): always${checks[*]:+, ${checks[*]}}${RACE:+ (go with -race: $RACE)}$([ "$GATE_LOCK_NET" = 0 ] || echo " (dashboard with scripts/faults.sh and scripts/lock-same.sh)")${GATE_E2E_LANES:+ (e2e_cp: $GATE_E2E_LANES)}"
   for c in bundle installer macos; do
     if asked "$c"; then echo "==> also on the pull request, CI's to run: $c"; fi
   done
