@@ -58,18 +58,7 @@ import {
   type Kept,
   type TurnedOn,
 } from './keeper';
-import {
-  withOwn,
-  newsOf,
-  noted,
-  parseNote,
-  readNote,
-  saw,
-  watchNote,
-  writeNote,
-  type News,
-  type Note,
-} from './news';
+import { NewsReader, readNote, watchNote, withOwn, type News } from './news';
 import { holds, Machines, type Of, type Seen, type Where } from './machines';
 import { mayOffer, type Place } from './offer';
 import { phaseOf, type Phase } from './phase';
@@ -209,16 +198,13 @@ export class LockKeeper implements Lock {
   private over = false;
   private readonly outs = signOuts();
   private readonly unwatch: (() => void)[];
-  // The note, and the text in the store it goes with: another text there is another tab's.
-  private note: Note | null = null;
-  private noteText: string | null = null;
-  private marked: readonly string[] = [];
-  private reviewing: News | null = null;
+  private readonly reader: NewsReader;
 
   constructor(private readonly d: KeeperDeps) {
     this.names = new PasskeyNames(d.names);
     this.stored = knewLock(d.accountId) ? 'loading' : 'done';
     const page = {
+      now: this.now,
       isOver: () => this.over,
       isIn: () => this.isIn,
       isLive: () => this.live,
@@ -229,10 +215,14 @@ export class LockKeeper implements Lock {
       phase: () => this.phase(),
       ids: (of: Of) => this.ids(of),
       answeredFor: () => this.answeredFor,
+      view: () => this.snap,
+      load: () => this.load(),
       keep: (m: KnownMachine) => this.keep(m),
       refresh: () => this.refresh(),
+      draw: () => this.draw(),
       turn: <T>(fn: () => Promise<T>) => this.turn(fn),
     };
+    this.reader = new NewsReader(d.accountId, page);
     this.leftovers = new Leftovers(d, this.machines, page);
     this.namesKey = new NamesKey(d, this.names, this.machines, page);
     this.snap = { ...OFF, offered: d.offered, kept: this.kept, account: this.stranger };
@@ -263,7 +253,7 @@ export class LockKeeper implements Lock {
     this.until = null;
     this.shown = [];
     this.machines.close();
-    this.note = this.reviewing = null;
+    this.reader.close();
     this.snap = { ...OFF, offered: this.d.offered, kept: 'loading' };
     for (const fn of [...this.listeners]) fn();
   }
@@ -307,13 +297,13 @@ export class LockKeeper implements Lock {
       this.me = this.ofNow(me);
       this.pending = pending;
       this.ended = old;
-      if (this.note === null || text !== this.noteText) this.note = parseNote(text);
+      this.reader.take(text);
       this.machines.load(machines);
       this.stored = 'done';
     } catch (e) {
       this.stored = e instanceof LockError && e.code === 'newer' ? 'newer' : 'storage';
     }
-    this.noteText = text;
+    this.reader.hasRead(text);
     await this.refresh();
   }
 
@@ -381,8 +371,8 @@ export class LockKeeper implements Lock {
     if (chain !== null) await this.names.open(chain, this.pending);
     if (this.over) return;
     this.until = until;
-    if (this.isBehind) this.reload();
-    else if (chain !== null) this.put(noted(this.note, chain, this.phase() === 'freed', this.now()));
+    if (this.reader.isBehind) this.reload();
+    else if (chain !== null) this.reader.keepUp(chain);
     if (me === null && (this.phase() === 'held' || this.shown.length > 0)) void this.holder().catch(() => {});
     this.draw();
     void this.namesKey.learn();
@@ -395,57 +385,18 @@ export class LockKeeper implements Lock {
     this.leftovers.callOld();
   }
 
-  // Another tab wrote the note since this one read it.
-  private get isBehind(): boolean {
-    return readNote(this.d.accountId) !== this.noteText;
-  }
-
-  // A note that cannot be written holds in this page alone, and the news comes again in the next.
-  private put(next: Note): void {
-    if (next === this.note) return;
-    this.note = next;
-    const text = JSON.stringify(next);
-    if (writeNote(this.d.accountId, text)) this.noteText = text;
-  }
-
-  // On what the tabs of this browser noted last. Within a turn.
-  private async renote(fn: (note: Note) => Note): Promise<void> {
-    if (this.isBehind) await this.load();
-    if (this.note !== null) this.put(fn(this.note));
-  }
-
-  private get news(): News | null {
-    const { chain, note } = this;
-    if (chain === null || note === null) return null;
-    return this.isBehind ? this.snap.news : newsOf(chain, note, this.phase() === 'freed', this.now());
-  }
-
   async saw(news: News, marked = false): Promise<void> {
     await this.ready();
-    await this.turn(async () => {
-      this.reviewing = null;
-      if (marked) this.marked = [...this.marked, ...this.freshIn(this.snap.passkeys)];
-      const { chain } = this;
-      if (chain !== null) await this.renote((n) => saw(n, this.chain ?? chain, news, this.now()));
-      this.draw();
-    });
+    await this.turn(() => this.reader.saw(news, marked));
   }
 
   review(news: News): void {
-    this.reviewing = news;
-    this.draw();
-  }
-
-  // Of a lock that took another's place, all but the passkey that was used here.
-  private freshIn(passkeys: LockView['passkeys']): string[] {
-    const { news } = this;
-    const fresh =
-      news?.what === 'again' ? passkeys.filter((p) => p.state === 'in' && !p.usedHere) : (news?.added ?? []);
-    return fresh.map((p) => b64(p.credentialId));
+    this.reader.review(news);
   }
 
   private draw(): void {
-    const { chain, me, news } = this;
+    const { chain, me } = this;
+    const { news } = this.reader;
     const machines = new Map<string, MachineView>();
     for (const id of this.ids('known or answered')) machines.set(id, this.row(id));
     const holding = this.machines.which(HAS_LOCK, ({ where }) => where === 'locked');
@@ -482,8 +433,8 @@ export class LockKeeper implements Lock {
       offered: this.d.offered,
       machines,
       news,
-      fresh: [...this.freshIn(passkeys), ...this.marked],
-      reviewing: this.reviewing,
+      fresh: this.reader.fresh(passkeys),
+      reviewing: this.reader.reviewing,
     };
     for (const fn of [...this.listeners]) fn();
   }
@@ -1341,7 +1292,7 @@ export class LockKeeper implements Lock {
         await this.names.keep(id, namesKey);
         await this.turn(async () => {
           this.leftovers.stillMade(passkey.credentialId);
-          await this.renote((n) => withOwn(n, b64(headOf(chain))));
+          await this.reader.renote((n) => withOwn(n, b64(headOf(chain))));
           first = await this.adopt(chain, { ...mine, pass: signed }, over);
           if (!first) return;
           await this.judgeAll();
@@ -1471,7 +1422,7 @@ export class LockKeeper implements Lock {
         this.turn(async () => {
           this.stillIn();
           if (added !== null) this.leftovers.stillMade(added);
-          await this.renote((n) => withOwn(n, b64(next)));
+          await this.reader.renote((n) => withOwn(n, b64(next)));
           // Before it goes anywhere: after a reload the same bytes have to be sent again.
           if (begins && edit.namesKeyId !== undefined && namesKey !== null)
             await this.names.keep(edit.namesKeyId, namesKey);

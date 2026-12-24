@@ -704,7 +704,7 @@
     {
       "id": "own-change-is-news",
       "file": "lock/core.ts",
-      "find": "          await this.renote((n) => withOwn(n, b64(next)));\n",
+      "find": "          await this.reader.renote((n) => withOwn(n, b64(next)));\n",
       "put": "          void next;\n",
       "test": {
         "file": "lock/news.test.ts",
@@ -714,7 +714,7 @@
     {
       "id": "own-lock-is-news",
       "file": "lock/core.ts",
-      "find": "          await this.renote((n) => withOwn(n, b64(headOf(chain))));\n",
+      "find": "          await this.reader.renote((n) => withOwn(n, b64(headOf(chain))));\n",
       "put": "",
       "test": {
         "file": "lock/news.test.ts",
