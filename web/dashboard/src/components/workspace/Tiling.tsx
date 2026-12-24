@@ -49,7 +49,7 @@ import {
   WorkspaceFull,
   frameAway,
   type Tab,
-  type Tiles,
+  type OpenTiles,
   type WorkspaceView,
 } from '@/runtime/workspace';
 import { useCardPane } from './conn';
@@ -196,7 +196,7 @@ export function Tiling({
   typing = false,
 }: {
   view: WorkspaceView;
-  tiles: Tiles;
+  tiles: OpenTiles;
   slots: readonly Tab[];
   visible: boolean;
   narrow: boolean;
