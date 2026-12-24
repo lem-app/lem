@@ -228,15 +228,17 @@ unset OR_PART OR_AGAIN
 check "one retry, sections: these tests say which section a check failed in" \
   eval '(HT_NOW=20-x HT_FAILED="" fails=0; bad "a check" 2>/dev/null; [ "$HT_FAILED" = "20-x a check"$'"'\\n'"' ])'
 
-# scripts/e2e.sh: the probe's failed tests, on the topology that is up.
+# scripts/e2e.sh: the probe's shard, on a new topology.
 sed -n '/^probe_again() {/,/^}$/p' scripts/e2e.sh >"$OR/probe.sh"
 or_probe() { # PASS, the first log, the retry's log, its status
   rm -rf "$OR/out" "$OR/phases"; mkdir -p "$OR/lane"
   printf '%s\n' "$2" >"$OR/lane/probe.log"
   LEM_RETRIED_PASS="$1" LEM_RETRIED_OUT="$OR/out" OUT="$OR/lane" AGAIN="$3" CODE="$4" bash -c 'set -euo pipefail
     . scripts/lib/retried.sh; . scripts/lib/go-tests.sh; . /tmp/or/probe.sh
-    phase() { echo "$*" >>/tmp/or/phases; printf "%s\n" "$AGAIN" >"$OUT/$1.log"; [ "$CODE" = 0 ] || rc=1; }
-    rc=1; if probe_again -test.v=test2json -test.run X; then exit 0; fi; [ "$rc" = 1 ] && exit 1; exit 1' >"$OR/said" 2>&1
+    phase() { echo "$*" >>/tmp/or/phases; [ "$1" != egress-first ] || { [ -z "${EGRESS:-}" ] || rc=1; return 0; }
+      printf "%s\n" "$AGAIN" >"$OUT/$1.log"; [ "$CODE" = 0 ] || rc=1; }
+    for f in collect_logs lem_teardown_project start_topology; do eval "$f() { echo $f >>/tmp/or/phases; }"; done
+    E2E_PROJECT=p egress_args=(EGRESS) rc=1; probe_again -test.v=test2json -test.run X; exit "$rc"' >"$OR/said" 2>&1
 }
 or_log() { # NAME=HOW...: a test binary's log under -test.v=test2json
   local w end=PASS
@@ -249,7 +251,10 @@ or_log() { # NAME=HOW...: a test binary's log under -test.v=test2json
 PF="$(or_log TestSharing/view=fail TestSharing=fail TestApp=pass)" PP="$(or_log TestSharing/view=pass TestSharing=pass TestApp=pass)"
 check "one retry, probe: failed, then passed: green where reported, and recorded" \
   eval 'or_probe report "$PF" "$PP" 0 && [ "$(or_rows "$OR/out" "map(.test)")" = "[\"e2e/probe › TestSharing/view\"]" ]'
-check "one retry, probe: ... the same shard, whole, once" test "$(cat "$OR/phases")" = 'probe-again probe -test.v=test2json -test.run X'
+check "one retry, probe: ... the same shard, whole, once, on a new topology" \
+  test "$(paste -sd, "$OR/phases")" = 'egress-first probe EGRESS,collect_logs,lem_teardown_project,start_topology,probe-again probe -test.v=test2json -test.run X'
+check "one retry, probe: a lookup outside the first topology is red still" \
+  eval '! EGRESS=1 or_probe report "$PF" "$PP" 0 && [ "$(wc -l <"$OR/phases")" = 1 ]'
 check "one retry, probe: ... red elsewhere" not or_probe strict "$PF" "$PP" 0
 check "one retry, probe: failed twice is red" not or_probe report "$PF" "$PF" 1
 check "one retry, probe: a subtest skipped on the retry did not pass" not or_probe report "$PF" "$(or_log TestSharing/view=skip TestSharing=pass TestApp=pass)" 0
