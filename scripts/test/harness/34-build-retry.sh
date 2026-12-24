@@ -3,9 +3,9 @@
 # Copyright (c) 2025 Lem
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
-# A build that fails is tried again, a bounded number of times, and nothing
-# but the build is: a dropped connection while images are fetched must not
-# cost the run, and a build that is wrong must still fail with its error.
+# A build that the network or the daemon failed is tried again, a bounded number
+# of times, and nothing else is: a dropped connection while images are fetched
+# must not cost the run, and a build that is wrong fails at once, with its error.
 br_fake() { # how many bakes fail
   fake_reset
   cat >"$FAKE/metadata" <<'EOF2'
@@ -29,28 +29,32 @@ rec="$(br_build)" || rec="failed"
 check "build retry: a build that fails once passes on the next attempt" \
   test "$rec|$(br_bakes)" = "lem-e2e/dns:t sha256:man2|2"
 check "build retry: the failed attempt is said, with what it printed" \
-  bash -c 'grep -q "failed to solve: failure 1" "$1" && grep -q "attempt 1 of 3 failed" "$1"' _ "$FAKE/err"
+  bash -c 'grep -q "failure 1" "$1" && grep -q "attempt 1 of 3 failed (exit 1): infrastructure, image registry" "$1"' _ "$FAKE/err"
 
 br_fake 9
 rec="$(br_build)" && rec="passed:$rec"
 check "build retry: a build that always fails fails, after three attempts" test "$rec|$(br_bakes)" = "|3"
-check "build retry: the last attempt's error is shown" grep -q "failed to solve: failure 7" "$FAKE/err"
+check "build retry: the last attempt's error is shown" grep -q "failure 7" "$FAKE/err"
 
 # The default: three attempts on a runner, one everywhere else, where the
 # person at the keyboard sees the error at once.
 br_tries() { # environment, then the count of failures before a success
   rm -f /tmp/br-n
-  env -u LEM_BUILD_ATTEMPTS "${@:1:$#-1}" LEM_BUILD_BACKOFF=0 BR_FAILS="${!#}" bash -c '. scripts/lib/build.sh
-    lem_build_retry bash -c "echo x >>/tmp/br-n; [ \$(wc -l </tmp/br-n) -gt \$BR_FAILS ]" 2>/dev/null'
+  env -u LEM_BUILD_ATTEMPTS LEM_RETRIED_PASS=strict "${@:1:$#-1}" LEM_BUILD_BACKOFF=0 BR_FAILS="${!#}" bash -c '. scripts/lib/build.sh
+    lem_build_retry bash -c "echo x >>/tmp/br-n; [ \$(wc -l </tmp/br-n) -gt \$BR_FAILS ] || { echo \"\${BR_SAYS:-toomanyrequests: slow down}\" >&2; exit 1; }" 2>/dev/null'
   echo "$? $(wc -l </tmp/br-n | tr -d ' ')"
 }
 check "build retry: on a runner, three attempts" test "$(br_tries GITHUB_ACTIONS=true 9)" = "1 3"
 check "build retry: on a runner, the third attempt may pass" test "$(br_tries GITHUB_ACTIONS=true 2)" = "0 3"
+mkdir -p /tmp/br-slow && printf '#!/bin/sh\nsleep 0.3\nexec %s "$@"\n' "$(command -v tee)" >/tmp/br-slow/tee && chmod +x /tmp/br-slow/tee
+check "build retry: what it said is read to its end before it is judged" test "$(br_tries GITHUB_ACTIONS=true PATH="/tmp/br-slow:$PATH" 2)" = "0 3"
+rm -rf /tmp/br-slow
+check "build retry: in a job without the switch, one attempt" test "$(br_tries GITHUB_ACTIONS=true LEM_RETRIED_PASS= 9)" = "1 1"
 check "build retry: off a runner, one attempt" test "$(br_tries GITHUB_ACTIONS= 9)" = "1 1"
 check "build retry: LEM_BUILD_ATTEMPTS sets the bound" test "$(br_tries GITHUB_ACTIONS= LEM_BUILD_ATTEMPTS=2 9)" = "1 2"
 check "build retry: a bound that is no number is one attempt" test "$(br_tries GITHUB_ACTIONS=true LEM_BUILD_ATTEMPTS=x 9)" = "1 1"
 check "build retry: the failing command's own status is returned" \
-  bash -c '. scripts/lib/build.sh; LEM_BUILD_ATTEMPTS=2 LEM_BUILD_BACKOFF=0 lem_build_retry sh -c "exit 7" 2>/dev/null; [ $? = 7 ]'
+  bash -c '. scripts/lib/build.sh; LEM_BUILD_ATTEMPTS=2 LEM_BUILD_BACKOFF=0 lem_build_retry sh -c "echo toomanyrequests: x >&2; exit 7" 2>/dev/null; [ $? = 7 ]'
 check "build retry: the bake is retried" grep -q '^  if ! lem_build_retry docker buildx bake ' scripts/lib/build.sh
 
 # br_bare FILE...: the lines that build or pull with no retry, as a command,
@@ -86,7 +90,7 @@ br_harness() { # how many builds fail; prints the status, the builds and the run
   fake_reset
   echo 'Driver: docker' >"$FAKE/driver"
   echo "$1" >"$FAKE/build_fails"
-  env -u LEM_BUILDER -u LEM_BUILD_ATTEMPTS GITHUB_ACTIONS=true LEM_BUILD_BACKOFF=0 bash scripts/harness-test.sh 12- >/dev/null 2>"$FAKE/err"
+  env -u LEM_BUILDER -u LEM_BUILD_ATTEMPTS LEM_RETRIED_PASS=strict GITHUB_ACTIONS=true LEM_BUILD_BACKOFF=0 bash scripts/harness-test.sh 12- >/dev/null 2>"$FAKE/err"
   echo "$? $(grep -c '^buildx build ' "$FAKE/calls") $(grep -c '^run ' "$FAKE/calls")"
 }
 check "build retry: harness-test.sh survives a first build that fails on a runner" test "$(br_harness 1)" = "0 2 1"

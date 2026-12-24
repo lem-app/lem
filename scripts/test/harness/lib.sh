@@ -7,8 +7,8 @@
 REPO=/work/repo
 cd "$REPO"
 fails=0
-ok() { echo "ok   $1"; HT_ASKED=$((${HT_ASKED:-0} + 1)); }
-bad() { echo "FAIL $1" >&2; HT_ASKED=$((${HT_ASKED:-0} + 1)) fails=$((fails + 1)); }
+ok() { echo "ok   $1"; HT_ASKED=$((${HT_ASKED:-0} + 1)) HT_NAMES+="$1"$'\n'; }
+bad() { echo "FAIL $1" >&2; HT_ASKED=$((${HT_ASKED:-0} + 1)) fails=$((fails + 1)) HT_NAMES+="$1"$'\n' HT_FAILED+="$HT_NOW $1"$'\n'; }
 check() { # name, then a command that must succeed
   local name="$1"
   shift
@@ -104,7 +104,7 @@ case "$key" in
     n="$(cat "$F/bake_fails" 2>/dev/null || echo 0)"
     if [ "$n" -gt 0 ]; then
       echo $((n - 1)) >"$F/bake_fails"
-      echo "ERROR: target certs: failed to solve: failure $n" >&2
+      echo "ERROR: target certs: failed to solve: debian:x: failed to resolve source metadata for docker.io/library/debian:x: 503 Service Unavailable: failure $n" >&2
       exit 1
     fi
     while [ $# -gt 0 ]; do [ "$1" = --metadata-file ] && cp "$F/metadata" "$2"; shift; done ;;
@@ -113,7 +113,7 @@ case "$key" in
     n="$(cat "$F/build_fails" 2>/dev/null || echo 0)"
     if [ "$n" -gt 0 ]; then
       echo $((n - 1)) >"$F/build_fails"
-      echo "ERROR: failed to build: failure $n" >&2
+      echo "ERROR: failed to build: failed to resolve source metadata for docker.io/library/debian:x: 503 Service Unavailable: failure $n" >&2
       exit 1
     fi ;;
   buildx_inspect) [ -f "$F/driver" ] || exit 1; cat "$F/driver" ;;

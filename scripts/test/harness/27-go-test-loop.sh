@@ -14,8 +14,8 @@ not_called() { ! grep -qF -- "$1" "$FAKE/calls"; }
 
 gorun
 check "go-test: no arguments: the full run (vet, darwin, node, race, test keys)" \
-  bash -c 'for s in "go vet ./..." "go test -c -o" "node --test" "go test -race -count=1" \
-    "-tags lem_testkeys ./internal/release" "go test -count=1 -timeout \"\$TEST_TIMEOUT\" \"\$@\" \$SLOW_PKGS ./..."; do grep -qF -- "$s" "$1" || exit 1; done' _ "$FAKE/calls"
+  bash -c 'for s in "go vet ./..." "go test -c -o" "node --test" "go_tests \"\$RACE_PKGS\" -race -count=1" \
+    "go_tests \"./internal/release/..." "go_tests \"\$SLOW_PKGS ./...\" -count=1 -timeout \"\$TEST_TIMEOUT\" \"\$@\""; do grep -qF -- "$s" "$1" || exit 1; done' _ "$FAKE/calls"
 check "go-test: no arguments: no inner loop" not_called "inner loop"
 gorun -v
 check "go-test: flags without a selection: still the full run" called "go vet ./..."
@@ -107,10 +107,11 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-exec sh "$@"
+GO_AGAIN="$(mktemp -d)/again" exec sh "$@"
 DOCKER
 cat >"$GB/go" <<'GO'
 #!/usr/bin/env bash
+[ "${2:-}" != -json ] || set -- test "${@:3}"
 echo "go $*" >>/tmp/gocalls
 case "$1 ${2:-}" in
   "list -f") echo example/ok; echo; echo example/also; [ -z "${GO_LINK_FAIL:-}" ] || echo example/bad ;;
