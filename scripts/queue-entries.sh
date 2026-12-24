@@ -15,12 +15,14 @@
 #
 # Run in the checkout of the queue's head, with refs/remotes/origin/<branch>
 # fetched (gate.yml's plan step does). The evidence is GitHub's: a run's
-# creation time and the pull request's BaseRefChangedEvent, which nothing in
+# creation time and the pull request's change of base, which nothing in
 # the pull request's files can write.
 
 set -euo pipefail
 # shellcheck source=lib/gh-retry.sh
 . "$(dirname "$0")/lib/gh-retry.sh"
+# shellcheck source=lib/base-change.sh
+. "$(dirname "$0")/lib/base-change.sh"
 
 no() { echo "queue-entries: $*" >&2; [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error title=Queue entry refused::$*" >&2; exit 1; }
 [[ "${REPO:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "queue-entries: REPO is '${REPO:-}'" >&2; exit 2; }
@@ -30,7 +32,6 @@ base="$(git merge-base HEAD "refs/remotes/origin/$branch")" || no "no merge base
 entries="$(git rev-list --first-parent "$base..HEAD")"
 [ -n "$entries" ] || no "no entry between $branch and HEAD"
 
-QUERY='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(itemTypes:[BASE_REF_CHANGED_EVENT],last:1){nodes{... on BaseRefChangedEvent{createdAt}}}}}}'
 for c in $entries; do
   read -r _ p1 p2 extra <<<"$(git rev-list --parents -n 1 "$c")"
   [ -n "${p2:-}" ] && [ -z "${extra:-}" ] || no "$c is not the merge commit of one pull request"
@@ -45,8 +46,8 @@ for c in $entries; do
   [ -n "$run" ] || no "pull request $n has no pull request Gate run on $p2"
   IFS=$'\t' read -r id created <<<"$run"
   [[ "$created" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || no "run $id has no creation time"
-  changed="$(gh_retry gh api graphql -f query="$QUERY" -f o="${REPO%/*}" -f r="${REPO#*/}" -F n="$n" \
-    --jq '.data.repository.pullRequest.timelineItems.nodes[0].createdAt // "never"')" || no "pull request $n's base changes could not be read"
+  changed="$(gh_retry gh api graphql -f query="$BASE_CHANGE_QUERY" -f o="${REPO%/*}" -f r="${REPO#*/}" -F n="$n" \
+    --jq "$BASE_CHANGE_TIME")" || no "pull request $n's base changes could not be read"
   [ "$changed" = never ] || [[ "$changed" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || no "pull request $n's base change has no time"
   if [ "$changed" != never ] && ! [[ "$created" > "$changed" ]]; then
     no "pull request $n's base changed at $changed, after its Gate run $id ($created) began: that run tested another base. Push, or close and reopen the pull request, for a run on $branch, then queue it again."

@@ -158,8 +158,7 @@ type Manager struct {
 	whoSeq uint64
 	// Guests' readings of a terminal's agent, by whom, under attMu.
 	guestAgents map[string]map[*agent.Sub]string
-	// The terminals whose multiplexer's focus is followed, while a page reads their agent. Taken
-	// before the hub's lock.
+	// The terminals whose multiplexer's focus is followed. Taken before the hub's lock.
 	followMu sync.Mutex
 	follows  map[string]*follower
 
@@ -524,6 +523,20 @@ func (m *Manager) ResourceExists(ref protocol.Ref) bool {
 	}
 	i := st.Find(ref.ID)
 	return i >= 0 && st.Resources[i].Ref.Kind == ref.Kind && active(st.Resources[i])
+}
+
+// terminalsHere are the ids of the terminals that have not ended.
+func (m *Manager) terminalsHere() (ids []string) {
+	st := m.cfg.Store.Snapshot()
+	if st == nil {
+		return nil
+	}
+	for _, r := range st.Resources {
+		if r.Terminal != nil && active(r) {
+			ids = append(ids, r.Ref.ID)
+		}
+	}
+	return ids
 }
 
 func findByKey(st *state.State, principal, key string) *resource.Operation {

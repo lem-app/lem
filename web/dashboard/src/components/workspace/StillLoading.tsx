@@ -6,34 +6,15 @@
 // a forged `failed` cannot put Reload under a click aimed at the app.
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-} from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react';
 import { Button } from '@/components/ui/button';
+import { useHeld } from '@/lib/use-held';
 import { cn } from '@/lib/utils';
 import type { ResourceConnection } from '@/runtime/connection';
 
 export const STILL_LOADING_MS = 8_000;
 
 export const ARM_MS = 500;
-
-function useHeld(on: boolean, ms: number): boolean {
-  const [held, setHeld] = useState(false);
-  useEffect(() => {
-    if (!on) {
-      setHeld(false);
-      return;
-    }
-    const t = setTimeout(() => setHeld(true), ms);
-    return () => clearTimeout(t);
-  }, [on, ms]);
-  return on && held;
-}
 
 export function StillLoading({
   conn,
