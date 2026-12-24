@@ -243,7 +243,8 @@ export function OwnerShareRow({
   const machine = alias ?? machineName(share);
   const vague = on === 'unconfirmed' || on === 'maybe';
   const word = on === 'ended' ? 'Ended' : vague ? 'Not confirmed' : stateWord(share);
-  const there = lock.view.machines.get(share.machine_id)?.stands !== 'offline';
+  const stands = lock.view.machines.get(share.machine_id)?.stands;
+  const there = stands !== 'offline' && stands !== 'changed';
   const detail = lockDetail(share, on, there) ?? rowDetail(share, word);
   const again = on === 'ended' ? keepable(share) : null;
 

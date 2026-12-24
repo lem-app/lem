@@ -5,11 +5,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useLem } from '@/app-context';
 import { LockStop, passkeys, type Outcome, type Passkeys } from '@/lock/keeper';
 import { createdPasskey } from '@/lock/passkey';
+import { called, defaultName } from '@/lock/passkey-kind';
 import type { Passkey } from '@/lock/statements';
 import { useAttempt } from './attempt';
 import { passkeyName } from './passkey-name';
 
-export type Created = Passkey | 'there' | 'none' | 'unusable' | null;
+export type Created = { passkey: Passkey; name: string } | 'there' | 'none' | 'unusable' | null;
 
 /** A passkey made at one press, and confirmed at the next by one that is there already. Whatever ends it
  * between the two, Lock hears that the person is done with it. sign: that one touch. */
@@ -64,7 +65,8 @@ export function useNewPasskey(
       try {
         if (!lock.view.trusted && created.authenticatorAttachment === 'platform')
           throw new LockStop('refused');
-        is = createdPasskey(created, Math.floor(Date.now() / 1000));
+        const passkey = createdPasskey(created, Math.floor(Date.now() / 1000));
+        is = { passkey, name: await defaultName(passkey, created, lock.view.passkeys.map(called)) };
       } catch {
         leave();
         is = 'unusable';

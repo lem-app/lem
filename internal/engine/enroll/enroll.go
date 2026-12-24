@@ -75,6 +75,8 @@ type Result struct {
 	Enrollment *devstate.Enrollment
 	Browser    string
 	Account    string
+	// The browser that added it named the account's lock.
+	Locked bool
 }
 
 const maxResponse = 256 << 10
@@ -243,7 +245,7 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if err := c.Dir.SaveEnrollment(e); err != nil {
 		return nil, err
 	}
-	return &Result{Enrollment: e, Browser: name, Account: display.Sanitize(res.Account, 254)}, nil
+	return &Result{Enrollment: e, Browser: name, Account: display.Sanitize(res.Account, 254), Locked: en.Lock != nil}, nil
 }
 
 // The link and its QR code, on the terminal only: no log or pipe gets them.
@@ -262,7 +264,11 @@ func (r *Result) Lines() []string {
 	if r.Account != "" {
 		who += ", account " + r.Account + ", as the service reports it"
 	}
-	return []string{who + ".", "Not you? Take this machine back at once: " + Undo}
+	lock := "Lock is not on for this machine."
+	if r.Locked {
+		lock = "Lock is on for this machine."
+	}
+	return []string{who + ".", lock, "Not you? Take this machine back at once: " + Undo}
 }
 
 func (c *Config) defaults() error {

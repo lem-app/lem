@@ -874,18 +874,19 @@ function Detail({ conn }: { conn: ResourceConnection }) {
   );
 }
 
-// This tab has nothing a machine signed about its lock, so it gives no reason: only the dashboard can
-// find one.
+// This tab has nothing a machine signed about its lock, so it gives no reason but the one it has itself, the
+// end of its pass: only the dashboard can find another.
 export const LOCK_TEXT = {
   refused: 'This machine could not be opened.',
   identity: STOP_TEXT.identity,
+  over: STOP_TEXT.over,
 } as const;
 
 function LockDown({ snap, shell }: { snap: ConnSnapshot; shell: Pick<TabShell, 'open'> }) {
   return (
     <>
       <p className="font-medium" role="status" data-testid="tab-lock-down">
-        {snap.lock === 'identity' ? LOCK_TEXT.identity : LOCK_TEXT.refused}
+        {LOCK_TEXT[snap.lock === 'identity' || snap.lock === 'over' ? snap.lock : 'refused']}
       </p>
       <Button size="sm" onClick={() => void shell.open(null, null, { refused: true })}>
         Open again

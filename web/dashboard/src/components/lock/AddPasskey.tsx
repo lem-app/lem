@@ -17,12 +17,14 @@ import {
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { same } from '@/lock/codec';
-import { MOST } from '@/lock/keeper';
+import { MOST, type LockView } from '@/lock/keeper';
+import { tidyLabel } from '@/lock/label';
 import type { Passkey } from '@/lock/statements';
 import { failure, OUTCOME_TEXT } from './attempt';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { OwnDeviceQuestion, useOwnDevice } from './OwnDevice';
 import { useNewPasskey } from './new-passkey';
+import { canBeCalled, PasskeyNameField } from './PasskeyName';
 
 export const ADD_TEXT = {
   full: `There are ${MOST} passkeys already, the most there can be. Remove one first.`,
@@ -39,6 +41,8 @@ const READY = {
   any: 'Create one on this device, a phone or a security key. Then confirm with a passkey you already have.',
   elsewhere: 'Create one on a phone or a security key. Then confirm with a passkey you already have.',
 } as const;
+
+const canName = ({ names: n }: LockView) => n.waitsFor.length === 0 && !n.away;
 
 type Step =
   | { s: 'checking' }
@@ -59,10 +63,12 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
   const own = useOwnDevice('add-passkey');
   const [step, setStep] = useState<Step>({ s: 'checking' });
   const [note, setNote] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const names = canName(view);
   const machines = useRef(active);
   machines.current = active;
   const { busy, failed, create, confirm, leave, stop, pressing } = useNewPasskey(here, (made, k) =>
-    lock.change({ add: made }, k, machines.current),
+    lock.change({ add: made, name: names ? tidyLabel(name) : '' }, k, machines.current),
   );
 
   // A passkey added elsewhere has to be known first: the device that holds it would put the new one in
@@ -111,7 +117,10 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
     else if (made === 'unusable')
       setNote(here ? ADD_TEXT.unusable : `${ADD_TEXT.unusable} Choose another device.`);
     else if (made === 'none') setNote(ADD_TEXT.none);
-    else if (made !== null) setStep({ s: 'made', passkey: made });
+    else if (made !== null) {
+      setName(made.name);
+      setStep({ s: 'made', passkey: made.passkey });
+    }
   };
 
   const add = async (passkey: Passkey) => {
@@ -149,6 +158,9 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
         )}
       </DialogHeader>
       <DialogBody>
+        {isMade && names && (
+          <PasskeyNameField value={name} passkeys={view.passkeys} disabled={busy} onChange={setName} />
+        )}
         {step.s === 'checking' && <Busy>Checking your machines…</Busy>}
         {busy && <Busy>Waiting for your passkey…</Busy>}
         {step.s === 'stopped' && <Alert variant="warning">{step.why}</Alert>}
@@ -175,7 +187,7 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
         {step.s !== 'stopped' && (
           <Button
             data-arm="passkey"
-            disabled={busy || step.s === 'checking'}
+            disabled={busy || step.s === 'checking' || (isMade && names && !canBeCalled(name, view.passkeys))}
             aria-disabled={!armed}
             onClick={guard('passkey', () => void (step.s === 'made' ? add(step.passkey) : make()))}
           >

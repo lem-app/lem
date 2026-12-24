@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomePage } from '@/components/pages/HomePage';
 import { ARM_MS } from '@/lib/arming';
 import type { LockView, Outcome, Passkeys } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
+import { at as at_, split } from '@/test-lock-screens';
 import { list, machine, renderSignedIn } from '@/test-utils';
-import { DAY, REMIND, reminderText, UnlockHere } from './Reminder';
+import { SPLIT_TEXT } from './SplitNotice';
+import { DAY, REMIND, Reminder, reminderText, UnlockHere } from './Reminder';
 
 const NOW = new Date(2026, 5, 10, 9, 0, 0).getTime();
 const HOUR = DAY / 24;
@@ -38,8 +40,14 @@ async function show(
   first: Partial<LockView>,
   session: object = {},
   lock = fakeLock(first),
-  ui = <UnlockHere />,
+  page = <UnlockHere />,
 ) {
+  const ui = (
+    <>
+      <Reminder />
+      {page}
+    </>
+  );
   const r = renderSignedIn(ui, {
     api: {
       machines: async () => ({ machines: [machine('m_1', 'studio')] }),
@@ -156,6 +164,27 @@ describe('a control plane that lies about the end', () => {
 });
 
 describe('on Home', () => {
+  it('asks whether the person changed accounts, and offers no try that cannot work', async () => {
+    await show({ account: true }, {}, undefined, <HomePage />);
+    expect(screen.getByTestId('account-card')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('tells of a split', async () => {
+    await show(
+      pass(20 * DAY, {
+        machines: new Map([
+          ['m_1', split([])],
+          ['m_2', at_('locked')],
+        ]),
+      }),
+      {},
+      undefined,
+      <HomePage />,
+    );
+    expect(screen.getByText(SPLIT_TEXT.title)).toBeTruthy();
+  });
+
   it('is there with an end that is near, alone, and never beside the card', async () => {
     const { lock } = await show(pass(HOUR), {}, undefined, <HomePage />);
     expect(row()).not.toBeNull();
@@ -176,15 +205,27 @@ describe('every passkey lost, from the reminder', () => {
     expect(screen.getByTestId('all-lost')).toBeTruthy();
     act(() => lock.show({ state: 'locked', until: null }));
     expect(screen.getByTestId('all-lost')).toBeTruthy();
-    expect(card()).toBeNull();
+    expect(within(screen.getByRole('dialog')).queryByTestId('unlock-card')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(card()).not.toBeNull();
+    expect(within(screen.getByRole('dialog')).getByTestId('unlock-card')).toBeTruthy();
+    expect(document.activeElement?.textContent).toContain('Use passkey');
   });
 
-  it.each([
-    ['the pass is renewed elsewhere', { state: 'open', until: at(30 * DAY) }],
-    ['Lock goes off', { state: 'off', until: null }],
-  ] as const)('closes when %s, and does not come back by itself', async (_, then) => {
+  it('stays at its last step once every machine is off, until the person closes it', async () => {
+    const { lock } = await show(pass(HOUR));
+    lock.answer('unlock', async () => 'declined');
+    await armed();
+    await press();
+    fireEvent.click(screen.getByRole('button', { name: 'I lost my passkeys' }));
+    act(() => lock.show({ state: 'off', until: null }));
+    expect(screen.getByTestId('all-lost').textContent).toContain('In Settings, turn on Lock again.');
+    expect(screen.getByTestId('may-turn-on').textContent).toContain('You can turn on Lock again now.');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('closes when the pass is renewed elsewhere, and does not come back by itself', async () => {
+    const then = { state: 'open', until: at(30 * DAY) } as const;
     const { lock } = await show(pass(HOUR));
     lock.answer('unlock', async () => 'declined');
     await armed();
@@ -255,7 +296,7 @@ describe('Unlock', () => {
 
   it('asks nobody where the list could not be read', async () => {
     const lock = fakeLock(pass(HOUR, { checked: false }));
-    renderSignedIn(<UnlockHere />, {
+    renderSignedIn(<Reminder />, {
       api: {
         machines: async () => {
           throw new Error('down');
@@ -277,19 +318,19 @@ describe('Unlock', () => {
   it.each([
     ['declined', 'No passkey was used.'],
     ['other-passkey', 'That passkey is for a different lock. Try again.'],
-  ] as const)('gives its place to the card when the try ends with %s', async (why, words) => {
+  ] as const)('shows the card in a dialog when the try ends with %s', async (why, words) => {
     const { lock } = await show(pass(HOUR));
     lock.answer('unlock', async () => why);
     await armed();
     await press();
-    expect(card()?.textContent).toContain(words);
-    expect(row()).toBeNull();
+    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toContain(words);
     // Unlocked after all, from the card: nothing of the failed try is left.
     act(() => lock.show({ until: at(30 * DAY) }));
     expect(card()).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('gives its place to the card when the core throws, and shows none of its text', async () => {
+  it('shows the card too when the core throws, and shows none of its text', async () => {
     const { lock } = await show(pass(HOUR));
     lock.answer('unlock', async () => {
       throw new Error('from elsewhere');

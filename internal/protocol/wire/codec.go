@@ -49,7 +49,9 @@ const (
 	VersionLock = 11
 	// Names sealed by the machine: an inventory item's name, beside a label that says only what it is.
 	VersionNames = 12
-	MaxVersion   = VersionNames
+	// What the owner calls each passkey of a lock: a lock.request may ask for the key that opens it.
+	VersionLockNames = 13
+	MaxVersion       = VersionLockNames
 )
 
 // What a sealed name's item has as its label. A dashboard loaded before there were sealed names

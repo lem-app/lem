@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { nextName } from '@/lib/names';
+import type { Created } from './passkey';
 import type { Passkey } from './statements';
+import { transportBits } from './transports';
 
 // Who keeps a passkey, by the ID its maker gives itself. A label that the browser reported and nothing
 // proves: one that is not here, or is all zeros, is simply a passkey.
@@ -28,10 +31,14 @@ const KEEPERS: Readonly<Record<string, string>> = {
 // These keep it in one browser's profile or one computer, where no phone or other browser reaches it.
 const STAY: readonly string[] = ['Chrome on a Mac', 'Browser on a Mac', 'Edge on a Mac', 'Windows Hello'];
 
-export function keeperName(p: Pick<Passkey, 'aaguid'>): string {
+export const UNKNOWN = 'Passkey';
+
+export function knownKeeper(p: Pick<Passkey, 'aaguid'>): string | undefined {
   const hex = Array.from(p.aaguid, (b) => b.toString(16).padStart(2, '0')).join('');
-  return KEEPERS[hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')] ?? 'Passkey';
+  return KEEPERS[hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')];
 }
+
+export const keeperName = (p: Pick<Passkey, 'aaguid'>): string => knownKeeper(p) ?? UNKNOWN;
 
 export const staysPut = (p: Pick<Passkey, 'aaguid' | 'syncable'>): boolean =>
   !p.syncable && STAY.includes(keeperName(p));
@@ -42,3 +49,52 @@ export const addedOn = (p: Pick<Passkey, 'addedAt'>): string =>
     month: 'short',
     year: 'numeric',
   });
+
+// With the time: two passkeys of one day are told apart by it, in the password manager too.
+export const addedAt = (p: Pick<Passkey, 'addedAt'>): string =>
+  new Date(p.addedAt * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+export const called = (p: Pick<Passkey, 'aaguid'> & { name: string }): string => p.name || keeperName(p);
+
+const ON_THE_MAC: Readonly<Record<string, string>> = {
+  'Chrome on a Mac': 'Mac · Chrome',
+  'Edge on a Mac': 'Mac · Edge',
+};
+const WIRED = transportBits(['usb', 'nfc', 'ble']);
+const HYBRID = transportBits(['hybrid']);
+
+// Only what a page can know. A passkey that syncs is one on every device, so it is never called after one,
+// and no browser says which computer it runs on.
+function baseName(p: Passkey, here: boolean, brave: boolean): string {
+  const keeper = keeperName(p);
+  if (keeper !== UNKNOWN && !STAY.includes(keeper)) return keeper;
+  if (STAY.includes(keeper) && !p.syncable) {
+    if (keeper === 'Windows Hello') return 'Windows PC';
+    if (!here) return keeper;
+    return ON_THE_MAC[keeper] ?? (brave ? 'Mac · Brave' : keeper);
+  }
+  if (here) return UNKNOWN;
+  const by = p.transports ?? 0;
+  return (by & WIRED) !== 0 && (by & HYBRID) === 0 ? 'Security key' : 'Another device';
+}
+
+async function isBrave(): Promise<boolean> {
+  const { brave } = navigator as { brave?: { isBrave?: () => Promise<boolean> } };
+  try {
+    return (await brave?.isBrave?.()) === true;
+  } catch {
+    return false;
+  }
+}
+
+// What a passkey just made is called unless the person says otherwise.
+export async function defaultName(
+  p: Passkey,
+  made: Pick<Created, 'authenticatorAttachment'>,
+  taken: readonly string[],
+): Promise<string> {
+  const from = made.authenticatorAttachment;
+  // A browser that does not say where it was made leaves nothing to say of another device.
+  const here = from !== 'cross-platform';
+  return nextName(baseName(p, here, from === 'platform' && (await isBrave())), taken);
+}

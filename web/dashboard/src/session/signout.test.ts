@@ -9,7 +9,8 @@ import { FakeIdb } from '@/test-idb';
 
 // The prefix of every workspace key in this browser; only the rail's state is kept.
 const WORKSPACE_KEY = 'lem.workspace';
-import { flagOf, IdbLockStore, setFlag, signOuts, type Me } from '@/lock/store';
+import { readNote, writeNote } from '@/lock/news';
+import { flagOf, IdbLockStore, keepOffAt, offAt, setFlag, signOuts, type Me } from '@/lock/store';
 import { noteTrust } from '@/lock/trust';
 import {
   BACKOFF_KEY,
@@ -242,7 +243,9 @@ describe('sign-out', () => {
         await store.keepChain(chain);
         await store.keepMachine(machine('u1'));
         await store.keepMachine(machine('u2'));
-        await store.keepMe('u1', me);
+        await store.keepMe('u1', me, chain);
+        writeNote('u1', '{}');
+        keepOffAt(bytes, 1);
         if (waiting)
           expect(await store.keepPending('u1', bytes, { lockId: bytes, changes: [] })).toBe('kept');
         noteTrust('u1', { is: 'short', session: 'sd_1', endsAt: 2_000_000_000 });
@@ -252,6 +255,8 @@ describe('sign-out', () => {
         expect(await store.pending('u1')).toEqual(waiting ? bytes : null);
         expect(await store.machines('u1')).toHaveLength(waiting ? 1 : 0);
         expect(flagOf('u1')).toBe(waiting ? 'on' : null);
+        expect(readNote('u1')).toBe(waiting ? '{}' : null);
+        expect(offAt(bytes)).toBe(waiting ? 1 : null);
         expect(await store.machines('u2'), 'another account’s').toHaveLength(1);
         expect(flagOf('u2')).toBe('on');
       } finally {

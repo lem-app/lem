@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { HomePage } from '@/components/pages/HomePage';
 import { LockStop, OFF, STOP_TEXT, type Outcome, type TurnedOn } from '@/lock/keeper';
+import type { Passkey } from '@/lock/statements';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import {
   ALPHA,
@@ -31,6 +32,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+
+const PASSKEY: Passkey = {
+  credentialId: new Uint8Array(16).fill(1),
+  algorithm: -7,
+  publicKey: new Uint8Array(91).fill(1),
+  addedAt: 1_790_000_000,
+  aaguid: new Uint8Array(16),
+  syncable: true,
+};
 
 const hurry = (name: string) =>
   act(async () => {
@@ -133,7 +143,7 @@ describe('Turning Lock on', () => {
     const again = vi.fn();
     let end: (o: Exclude<Outcome, 'done'> | TurnedOn) => void = () => {};
     lock.answer('turnOn', (_k, _name, _machines, created) => {
-      created(again);
+      created(again, PASSKEY);
       return new Promise((r) => (end = r));
     });
     await open(lock);
@@ -143,8 +153,14 @@ describe('Turning Lock on', () => {
     );
     await wait();
     expect(again).not.toHaveBeenCalled();
+    const name = screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
+    expect(name.value).toBe('Passkey');
+    expect(document.activeElement).not.toBe(name);
+    await act(async () => void fireEvent.change(name, { target: { value: ' ' } }));
+    expect(button('Use passkey').disabled).toBe(true);
+    await act(async () => void fireEvent.change(name, { target: { value: 'My  Mac ' } }));
     await press('Use passkey');
-    expect(again).toHaveBeenCalledTimes(1);
+    expect(again.mock.calls).toEqual([['My Mac']]);
     expect(screen.queryByRole('dialog', { name: 'Lock is on' })).toBeNull();
     lock.show({ state: 'open', ...known({ m_a: at('locked'), m_b: at('locked') }) });
     await act(async () => end({ locked: ['m_a'], notLocked: ['m_b'] }));
@@ -171,7 +187,7 @@ describe('Turning Lock on', () => {
       lock.answer('turnOn', async (k, _name, _machines, created) => {
         await k.create({} as PublicKeyCredentialCreationOptions);
         // The second dialog: a signal that is over ends it.
-        created(() => again(signal?.aborted));
+        created(() => again(signal?.aborted), PASSKEY);
         return new Promise((r) => (end = r));
       });
       await open(lock);
@@ -197,7 +213,7 @@ describe('Turning Lock on', () => {
     });
     lock.answer('turnOn', async (k, _name, _machines, created) => {
       await k.create({} as PublicKeyCredentialCreationOptions);
-      await new Promise<void>((r) => created(r));
+      await new Promise<unknown>((r) => created(r, PASSKEY));
       return then();
     });
   };
@@ -333,7 +349,7 @@ describe('Turning Lock on', () => {
     const lock = answered();
     const again = vi.fn();
     lock.answer('turnOn', (_k, _name, _machines, created) => {
-      created(again);
+      created(again, PASSKEY);
       return new Promise(() => {});
     });
     await open(lock);
@@ -457,6 +473,9 @@ describe('Turning Lock off', () => {
     expect(within(d).getByRole('list', { name: 'Not off yet' }).textContent).toBe('beta');
     expect(d.textContent).toContain('Keep your passkey');
     expect(d.textContent).not.toContain('delete');
+    act(() => lock.show(known({ m_a: at('unlocked'), m_b: at('locked', { stuck: true }) })));
+    expect(within(d).queryByRole('list', { name: 'Not off yet' })).toBeNull();
+    expect(within(d).getByRole('list', { name: 'Still locked' }).textContent).toBe('beta');
     act(() => lock.show({ state: 'off', ...known({ m_a: at('unlocked'), m_b: at('unlocked') }) }));
     expect(screen.getByRole('dialog', { name: 'Lock is off' }).textContent).toContain('You can now delete');
   });

@@ -396,6 +396,7 @@ type LockRequestMsg struct {
 	Envelope
 	Request string `json:"request"`
 	Permit  string `json:"permit"`
+	Names   bool   `json:"names,omitempty"`
 }
 
 type LockResult struct {
@@ -416,10 +417,11 @@ type BrowserLockResult struct {
 
 // The plaintext a browser seals to a machine's lock key.
 type LockTake struct {
-	Head    string   `json:"head"`
-	First   string   `json:"first,omitempty"`
-	Genesis string   `json:"genesis,omitempty"`
-	Changes []string `json:"changes"`
+	Head     string   `json:"head"`
+	First    string   `json:"first,omitempty"`
+	Genesis  string   `json:"genesis,omitempty"`
+	Changes  []string `json:"changes"`
+	NamesKey string   `json:"names_key,omitempty"`
 }
 
 // The plaintext of a lock.result.
@@ -437,6 +439,9 @@ type LockReport struct {
 	// Last, once every Change was given. Absent, the machine could not read them; empty, it has none.
 	Shares    []LockShare `json:"shares,omitzero"`
 	SharesCut bool        `json:"shares_cut,omitempty"`
+	// Both only for a browser that asked for names.
+	Reads    int    `json:"reads,omitempty"`
+	NamesKey string `json:"names_key,omitempty"`
 }
 
 // A share as the machine holds it. Ended, it lets nobody in until the owner proves it again.
@@ -837,6 +842,7 @@ type LockCreateRequest struct {
 	MachineID string `json:"machine_id"`
 	Key       string `json:"key"`
 	Request   string `json:"request"`
+	Names     bool   `json:"names,omitempty"`
 }
 
 type LockCreateResponse struct {

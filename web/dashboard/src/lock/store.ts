@@ -12,6 +12,9 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { same } from './codec';
 import type { History } from './chain';
 import { forgetMade } from './made';
+import { forgetNote } from './news';
+import { decodeSigned } from './passkey';
+import { passIn, type Passkey } from './statements';
 import { forgetTransports } from './transports';
 
 // This browser's own key, which nothing can export, and the pass that names it.
@@ -45,8 +48,21 @@ export interface KnownMachine {
   lockId: Uint8Array | null;
   // The head it signed for, and so what it accepts. Null: it has no lock.
   head: Uint8Array | null;
+  // Where that is on a branch of its own: the passkeys of the state it signed for, and the first head of the
+  // branch, that of state number at.
+  branch?: { passkeys: readonly Passkey[]; at: number; head: Uint8Array };
   // When that report came, in Unix seconds.
   at: number;
+  // The newest version of Lock's statements it reads, by the same report. None: it is from before names.
+  reads?: number;
+  // It has the names key of its lock.
+  named?: boolean;
+  // The person added this machine here, locked it or compared its code, so what the lock's passkeys are called
+  // may go to it. Any other machine is one that the control plane named.
+  vouched?: boolean;
+  // The ID of the names key under which this browser gave the lock its first name, with this machine in the
+  // person's list. It may have that key and no other: another browser's first name may be taken instead.
+  begun?: Uint8Array;
 }
 
 type Kept = Pick<KeptChain, 'lockId' | 'changes'>;
@@ -72,8 +88,10 @@ export interface LockStore {
   // Calls when another page of this browser has written here. Every write below tells the other pages once
   // it is on the disk. The flag beside the database tells nobody: a page that needs it reads it.
   watch(fn: () => void): () => void;
-  // These two give back what is kept now, which is not always what was asked for.
-  keepChain(c: KeptChain): Promise<KeptChain>;
+  // These two give back what is kept now, which is not always what was asked for. me: the pass that came with
+  // the history and holds on it, kept in one transaction with it and only where the history kept is that very
+  // one, so that no tab finds the one without the other. A later pass for the same state stays.
+  keepChain(c: KeptChain, me?: Me): Promise<KeptChain>;
   keepMachine(m: KnownMachine): Promise<KnownMachine>;
   // One at a time: 'other' where another tab's is still on its way. on: the history it was made on. 'over'
   // where the one kept has gone on since: another tab may have moved it during the touch, and no machine
@@ -81,7 +99,9 @@ export interface LockStore {
   keepPending(account: string, change: Uint8Array, on: Kept): Promise<'kept' | 'other' | 'over'>;
   // Only the one that was settled. What is over stays so, so this needs no look at the history.
   dropPending(account: string, change: Uint8Array): Promise<void>;
-  keepMe(account: string, me: Me): Promise<void>;
+  // Not where the history kept is another than on: a tab that took it further kept the pass that goes with it,
+  // and this one is over. Looked at in one transaction with the write.
+  keepMe(account: string, me: Me, on: Kept): Promise<boolean>;
   // Every account's key and pass. Chains and pins stay: they are no secret and let nobody in, and
   // without them the next sign-in here would believe whatever lock it is shown. So does a pending
   // Change: it counts by its passkey and not by who hands it over, and somebody who removed a stolen
@@ -109,6 +129,19 @@ export function longer(kept: KeptChain | null, next: KeptChain): KeptChain {
   return follows ? next : kept;
 }
 
+// Another tab had a touch since, on the state that this pass is for.
+export function outdone(kept: Me | null, me: Me): boolean {
+  if (kept === null || kept.outs !== me.outs) return false;
+  const pass = (m: Me) => passIn(decodeSigned(m.pass).statement);
+  try {
+    const [a, b] = [pass(kept), pass(me)];
+    return same(a.lockId, b.lockId) && same(a.epoch, b.epoch) && a.issuedAt > b.issuedAt;
+  } catch {
+    // What cannot be read opens nothing.
+    return false;
+  }
+}
+
 export function replaced(kept: KeptChain | null, next: KeptChain, over: Uint8Array | null): KeptChain {
   if (kept === null) return next;
   if (same(kept.lockId, next.lockId)) return longer(kept, next);
@@ -117,7 +150,11 @@ export function replaced(kept: KeptChain | null, next: KeptChain, over: Uint8Arr
 
 export function later(kept: KnownMachine | null, next: KnownMachine): KnownMachine {
   if (kept === null || next.keyVersion > kept.keyVersion) return next;
-  return next.keyVersion === kept.keyVersion && same(next.machineKey, kept.machineKey) ? next : kept;
+  if (next.keyVersion !== kept.keyVersion || !same(next.machineKey, kept.machineKey)) return kept;
+  const vouched = kept.vouched && !next.vouched;
+  const begun = next.begun === undefined ? kept.begun : undefined;
+  if (!vouched && begun === undefined) return next;
+  return { ...next, ...(vouched && { vouched }), ...(begun && { begun }) };
 }
 
 const MAX_ENDED = 8;
@@ -140,6 +177,9 @@ function request<T>(r: IDBRequest<T>): Promise<T> {
 }
 
 const CHANNEL = 'lem-lock';
+
+// For what goes to a machine next: it is on the disk by then.
+const STRICT = { durability: 'strict' } as const;
 
 export class IdbLockStore implements LockStore {
   // Made with the first watcher, and hears every page but this one.
@@ -225,7 +265,6 @@ export class IdbLockStore implements LockStore {
   pending = (account: string) => this.get<Uint8Array>(PENDING, account);
   me = (account: string) => this.get<Me>(ME, account);
   machine = (account: string, id: string) => this.get<KnownMachine>(MACHINES, [account, id]);
-  keepChain = (c: KeptChain) => this.put<KeptChain>(CHAINS, c.account, (kept) => longer(kept, c));
   keepMachine = (m: KnownMachine) =>
     this.put<KnownMachine>(MACHINES, [m.account, m.machineId], (kept) => later(kept, m));
 
@@ -247,23 +286,26 @@ export class IdbLockStore implements LockStore {
   ended = async (account: string) => (await this.get<KeptChain[]>(ENDED, account)) ?? [];
 
   replaceChain(next: KeptChain, over: Uint8Array | null): Promise<KeptChain> {
-    return this.runAll([CHAINS, ENDED, PENDING], 'readwrite', async (tx) => {
-      const old = (await request(tx.objectStore(CHAINS).get(next.account))) as KeptChain | undefined;
-      const c = replaced(old ?? null, next, over);
-      if (c === old) return c;
-      if (old !== undefined && !same(old.lockId, c.lockId)) {
-        const ended = (await request(tx.objectStore(ENDED).get(c.account))) as KeptChain[] | undefined;
-        await request(tx.objectStore(ENDED).put(putAway(ended ?? [], old), c.account));
-      }
-      await request(tx.objectStore(PENDING).delete(c.account));
-      await request(tx.objectStore(CHAINS).put(c, c.account));
-      return c;
-    });
+    return this.runAll(
+      [CHAINS, ENDED, PENDING],
+      'readwrite',
+      async (tx) => {
+        const old = (await request(tx.objectStore(CHAINS).get(next.account))) as KeptChain | undefined;
+        const c = replaced(old ?? null, next, over);
+        if (c === old) return c;
+        if (old !== undefined && !same(old.lockId, c.lockId)) {
+          const ended = (await request(tx.objectStore(ENDED).get(c.account))) as KeptChain[] | undefined;
+          await request(tx.objectStore(ENDED).put(putAway(ended ?? [], old), c.account));
+        }
+        await request(tx.objectStore(PENDING).delete(c.account));
+        await request(tx.objectStore(CHAINS).put(c, c.account));
+        return c;
+      },
+      STRICT,
+    );
   }
 
   keepPending(account: string, change: Uint8Array, on: Kept): Promise<'kept' | 'other' | 'over'> {
-    // On the disk before it goes to any machine.
-    const strict = { durability: 'strict' } as const;
     return this.runAll(
       [CHAINS, PENDING],
       'readwrite',
@@ -276,7 +318,7 @@ export class IdbLockStore implements LockStore {
         await request(s.put(change, account));
         return 'kept';
       },
-      strict,
+      STRICT,
     );
   }
 
@@ -287,8 +329,27 @@ export class IdbLockStore implements LockStore {
     });
   }
 
-  async keepMe(account: string, me: Me): Promise<void> {
-    await this.put<Me>(ME, account, () => me);
+  keepChain(c: KeptChain, me?: Me): Promise<KeptChain> {
+    return this.runAll([CHAINS, ME], 'readwrite', async (tx) => {
+      const chains = tx.objectStore(CHAINS);
+      const next = longer(((await request(chains.get(c.account))) as KeptChain | undefined) ?? null, c);
+      await request(chains.put(next, c.account));
+      if (me !== undefined && sameHistory(next, c)) {
+        const mes = tx.objectStore(ME);
+        const kept = ((await request(mes.get(c.account))) as Me | undefined) ?? null;
+        if (!outdone(kept, me)) await request(mes.put(me, c.account));
+      }
+      return next;
+    });
+  }
+
+  keepMe(account: string, me: Me, on: Kept): Promise<boolean> {
+    return this.runAll([CHAINS, ME], 'readwrite', async (tx) => {
+      const chain = (await request(tx.objectStore(CHAINS).get(account))) as KeptChain | undefined;
+      if (!sameHistory(chain ?? null, on)) return false;
+      await request(tx.objectStore(ME).put(me, account));
+      return true;
+    });
   }
 
   async forgetMe(): Promise<void> {
@@ -352,6 +413,26 @@ export const knewAny = (): boolean => flags().some(([account]) => knewLock(accou
 // Whether a lock of another account is in force.
 export const knowsOther = (account: string): boolean => flags().some(([a, f]) => a !== account && f === 'on');
 
+const OFF_AT = 'lem.lock-off.v1:';
+
+// When this browser turned a lock off, in Unix seconds. No signed statement has that time, so a browser that
+// only learned of it does not know it.
+export function keepOffAt(lockId: Uint8Array, at: number): void {
+  try {
+    localStorage.setItem(OFF_AT + encodeBase64Url(lockId), String(at));
+  } catch {
+    // The date is left out then.
+  }
+}
+
+export function offAt(lockId: Uint8Array): number | null {
+  try {
+    return Number(localStorage.getItem(OFF_AT + encodeBase64Url(lockId))) || null;
+  } catch {
+    return null;
+  }
+}
+
 // The passkeys Lem offers to add. here: one on this device, after another device's opened the lock. second:
 // one beside the lock's only passkey, where that cannot sync.
 export type Offer = 'here' | 'second';
@@ -377,7 +458,14 @@ export function keepAnswer(account: string, o: Offer, lockId: Uint8Array): void 
 
 // What forget() leaves goes on being known.
 export async function forgetLock(account: string, store: LockStore): Promise<void> {
-  if (flagOf(account) !== null && !(await store.forget(account))) setFlag(account, null);
+  if (flagOf(account) !== null) {
+    const kept = [await store.chain(account), ...(await store.ended(account))];
+    if (!(await store.forget(account))) {
+      setFlag(account, null);
+      for (const c of kept) if (c !== null) localStorage.removeItem(OFF_AT + encodeBase64Url(c.lockId));
+      forgetNote(account);
+    }
+  }
   for (const o of ['here', 'second'] as const) localStorage.removeItem(offerKey(account, o));
   forgetMade(account);
   forgetTransports();

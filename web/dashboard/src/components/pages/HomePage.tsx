@@ -6,6 +6,7 @@ import type { TerminalItem } from '@/api/types';
 import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { UnlockHere } from '@/components/lock/Reminder';
+import { SplitNotice } from '@/components/lock/SplitNotice';
 import { AddFirstMachine, MachinesSection } from '@/components/MachineList';
 import { HomeSessions } from '@/components/SessionList';
 import { Button } from '@/components/ui/button';
@@ -63,6 +64,7 @@ export function HomePage() {
   return (
     <div className="flex flex-col gap-8">
       <UnlockHere className="self-center" />
+      <SplitNotice />
       <PageHeader title="Your environment" description="Open your apps or pick up where you left off." />
       {none ? (
         <AddFirstMachine />

@@ -4,12 +4,12 @@
 // @vitest-environment node
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { edited, extend, loadChain, newLock, openChain, settle, type History } from './chain';
 import { concat, LockError, sha256, text } from './codec';
 import { signProof } from './proof';
 import { MAX_LIFE, verifyPass } from './state';
-import { encodeFirst, ES256, type Passkey } from './statements';
+import { encodeFirst, ES256, RS256, type Passkey } from './statements';
 import { begin, join, newChange, newPass, type Touch } from './touch';
 
 const now = 1_800_000_000;
@@ -343,6 +343,63 @@ describe('a Change that may be lost', () => {
     expect(a.epoch).not.toEqual(b.epoch);
     const origins = [`${origin}:8443`];
     expect(await edited(state, { origins })).toMatchObject({ epoch: state.epoch, origins, locked: true });
+  });
+
+  it('asks for no touch for what no machine would read', async () => {
+    // The most of each that a statement may have: names of 244 and 255 characters, RSA keys of 4096 bits.
+    const lockId = new Uint8Array(32).fill(1);
+    const longest = 'u'.repeat(255);
+    const host = `${'a'.repeat(52)}.${`${'b'.repeat(63)}.`.repeat(2)}${'c'.repeat(63)}`;
+    const size = (n: number) => [0x82, n >> 8, n & 0xff];
+    const algorithm = [0x30, 0x0d, 6, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 1, 5, 0];
+    const before = [
+      0x30,
+      ...size(546),
+      ...algorithm,
+      3,
+      ...size(527),
+      0,
+      0x30,
+      ...size(522),
+      2,
+      ...size(513),
+    ];
+    const passkey = (n: number): Passkey => ({
+      credentialId: new Uint8Array(1023).fill(n),
+      algorithm: RS256,
+      publicKey: Uint8Array.of(...before, 0, ...new Uint8Array(511).fill(0x80 + n), 1, 2, 3, 1, 0, 1),
+      addedAt: now,
+      aaguid: new Uint8Array(16),
+      syncable: false,
+      sealedName: new Uint8Array(92),
+    });
+    const { browserKey } = await browser();
+    const eight = [...Array(8).keys()];
+    const first = {
+      lockId,
+      accountId: longest,
+      rpId: host,
+      origins: eight.map((n) => `https://a${n}.${host}`),
+      passkeys: eight.map(passkey),
+      namesKeyId: lockId,
+      pass: { lockId, accountId: longest, browserKey, issuedAt: now, notAfter: now + 60, epoch: lockId },
+    };
+    const touch = vi.fn();
+    expect(await refusal(() => begin(first, touch))).toBe('size');
+    expect(touch).not.toHaveBeenCalled();
+    // One passkey fewer is asked for.
+    await begin({ ...first, passkeys: first.passkeys.slice(1) }, touch).catch(() => {});
+    expect(touch).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the names key a lock has, whatever is asked for', async () => {
+    const { chain } = await inside();
+    const [id, another] = [new Uint8Array(32).fill(1), new Uint8Array(32).fill(2)];
+    const named = await edited(chain.state, { namesKeyId: id });
+    expect(named.namesKeyId).toEqual(id);
+    const state = { ...chain.state, namesKeyId: id };
+    for (const e of [{ namesKeyId: another }, {}, { signOut: true }, { off: true }])
+      expect((await edited(state, e)).namesKeyId).toEqual(id);
   });
 
   it('signs everybody out when it removes a passkey, asked to or not', async () => {

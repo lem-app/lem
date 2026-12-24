@@ -86,6 +86,17 @@ func (r *reader) tag(domain string) {
 	r.b = rest
 }
 
+// Whether it is the second of an encoding's two versions.
+func (r *reader) version(v tags) bool {
+	second := hasTag(r.b, v.v2)
+	if second {
+		r.tag(v.v2)
+	} else {
+		r.tag(v.v1)
+	}
+	return second
+}
+
 func (r *reader) u8() int     { return int(r.take(1)[0]) }
 func (r *reader) u32() uint32 { return binary.BigEndian.Uint32(r.take(4)) }
 func (r *reader) u64() uint64 { return binary.BigEndian.Uint64(r.take(8)) }

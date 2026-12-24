@@ -9,6 +9,8 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary, TabMeResponse } from '@/api/types';
+import { MAX_LIFE } from '@/lock/state';
+import type { LockStop } from '@/lock/stop';
 import { writeHandover, type ConnectionLock, type Handover } from '@/lock/tab';
 import type { FrameHost } from '@/runtime/frame-host';
 import { delegated, pinOnly } from '@/test-handover';
@@ -294,6 +296,16 @@ describe('from the dashboard’s lock to the machine', () => {
     const shown = await machine.shown((await tab?.answer(ask)) ?? '');
     // A tab's proof, not a member's.
     expect(shown?.[0]).toBe(2);
+
+    const why = () =>
+      tab?.refused('pass_required').then(
+        () => null,
+        (e: unknown) => (e as LockStop).what,
+      );
+    vi.spyOn(Date, 'now').mockReturnValue(clock() * 1000);
+    expect(await why(), 'no reason, for the code is the control plane’s').toBe('refused');
+    vi.mocked(Date.now).mockReturnValue((clock() + MAX_LIFE) * 1000);
+    expect(await why(), 'the end that its own pass names').toBe('over');
   });
 });
 

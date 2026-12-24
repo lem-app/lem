@@ -103,9 +103,9 @@ test('the machine is held to the key that was handed over, after a reload and a 
   // Not the key the control plane will name.
   const { x = '' } = generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' });
   await gotoTab(p, `${land}&d=${handover(k, x, ORDINARY)}&n=${n}`);
-  await expect(text(p)).toHaveText("This machine's identity doesn't match.", { timeout: 30_000 });
+  await expect(text(p)).toHaveText("This machine's identity doesn't match. Verify it in Settings, under Lock.", { timeout: 30_000 });
   await p.reload();
-  await expect(text(p)).toHaveText("This machine's identity doesn't match.", { timeout: 30_000 });
+  await expect(text(p)).toHaveText("This machine's identity doesn't match. Verify it in Settings, under Lock.", { timeout: 30_000 });
   await rt('end', { host: await hostOf(R), state: 'signed_out' });
   await p.reload();
   await expect(p.getByTestId('tab-ended')).toBeVisible({ timeout: 30_000 });
@@ -146,7 +146,7 @@ for (const w of [320, 1280]) {
     await p.setViewportSize({ width: w, height: w < 600 ? 640 : 800 });
     const { x = '' } = generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' });
     await gotoTab(p, `${land}&d=${handover(k, x, ORDINARY)}&n=${n}`);
-    await expect(text(p)).toHaveText("This machine's identity doesn't match.", { timeout: 30_000 });
+    await expect(text(p)).toHaveText("This machine's identity doesn't match. Verify it in Settings, under Lock.", { timeout: 30_000 });
     await p.screenshot({ path: `./results/screens/preview/tab-lock-key-${w}.png` });
   });
 }

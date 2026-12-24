@@ -131,7 +131,7 @@ describe('how long an unlock lasts', () => {
   });
 
   it.each([
-    ['a passkey added', async (lock: LockKeeper) => ({ add: await newOne(lock) })],
+    ['a passkey added', async (lock: LockKeeper) => ({ add: await newOne(lock), name: 'Phone' })],
     ['the others signed out', () => ({ signOut: true }) as const],
   ])('is short too with %s', async (_, change) => {
     const { lock } = await unlocked(short('sd_1'));

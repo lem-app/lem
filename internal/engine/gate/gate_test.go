@@ -416,7 +416,7 @@ func (r *rig) closed(what string) {
 	if _, err := Inspect(r.dir, account); err == nil {
 		r.t.Errorf("%s: lem lock status finds nothing wrong", what)
 	}
-	b, err := r.g.Report(0, "", nil)
+	b, err := r.g.Report(0, "", nil, false)
 	var rep wire.LockReport
 	if err != nil || json.Unmarshal(b, &rep) != nil || rep.State != "unreadable" || rep.Head != "" {
 		r.t.Errorf("%s: reported as %s (%v)", what, b, err)
@@ -684,7 +684,7 @@ func TestAReportWithNoDescriptorsLeft(t *testing.T) {
 	held = held[1:]
 	state := func(g *Gate) string {
 		var rep wire.LockReport
-		b, err := g.Report(0, "", nil)
+		b, err := g.Report(0, "", nil, false)
 		if err != nil || json.Unmarshal(b, &rep) != nil {
 			t.Errorf("report: %s %v", b, err)
 		}
@@ -919,7 +919,7 @@ func TestReport(t *testing.T) {
 	r := newRig(t)
 	report := func(from uint32) (rep wire.LockReport) {
 		t.Helper()
-		b, err := r.g.Report(from, "", nil)
+		b, err := r.g.Report(from, "", nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}

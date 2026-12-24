@@ -85,7 +85,8 @@ func (h *Hub) createLock(w http.ResponseWriter, r *http.Request, p auth.Principa
 		httpx.Problem(w, "unauthenticated")
 		return
 	}
-	if !a.p.send(&wire.LockRequestMsg{Envelope: wire.Envelope{ID: requestID}, Request: req.Request, Permit: issued.Permit}) {
+	if !a.p.send(&wire.LockRequestMsg{Envelope: wire.Envelope{ID: requestID}, Request: req.Request, Permit: issued.Permit,
+		Names: req.Names && a.proto >= wire.VersionLockNames}) {
 		h.dropOp(o)
 		httpx.Problem(w, "unavailable")
 		return

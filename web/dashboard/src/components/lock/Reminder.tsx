@@ -1,25 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLem, useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
+import { Dialog, DialogBody } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
+import { cn } from '@/lib/utils';
 import { passkeys } from '@/lock/keeper';
 import { AllLost } from './AllLost';
-import { useAttempt } from './attempt';
-import { useLost } from './lost';
 import { AddPasskeyDialog } from './AddPasskey';
+import { useAttempt, type Ended } from './attempt';
+import { useBack, useLost } from './lost';
 import { PasskeyOffer } from './PasskeyOffer';
-import { UnlockCard } from './UnlockCard';
-
-interface Place {
-  onLost: () => void;
-  // The card's. The row is as wide as the page.
-  className?: string;
-}
+import { AccountCard, UnlockCard } from './UnlockCard';
 
 const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
@@ -64,33 +60,28 @@ function useNow(until: number | null): number {
   return now;
 }
 
-// The one place on a page for unlocking this browser: the card without a pass, the reminder in its last
-// days, and between them the offer of a passkey on this device. The way back stays though the pass may end
-// meanwhile.
+// The one place on a page for unlocking this browser, and once it is unlocked for the offer of a passkey on
+// this device. The way back stays though the pass may end meanwhile.
 export function UnlockHere({ className }: { className?: string }) {
-  const { state } = useLock();
+  const { state, account } = useLock();
   const [lost, setLost] = useLost();
+  const button = useBack(lost);
   if (lost) return <AllLost onBack={() => setLost(false)} className={className} />;
-  const onLost = () => setLost(true);
-  if (state === 'locked') return <UnlockCard onLost={onLost} className={className} />;
-  return (
-    <>
-      <Reminder onLost={onLost} className={className} />
-      <OfferHere />
-    </>
-  );
+  if (account) return <AccountCard className={className} />;
+  if (state !== 'locked') return <OfferHere />;
+  return <UnlockCard onLost={() => setLost(true)} button={button} className={className} />;
 }
 
-function useReminder(): string | null {
-  const view = useLock();
-  const until = view.trusted && view.state === 'open' ? view.until : null;
-  return reminderText(until, useNow(until));
+function useReminder(): { until: number | null; text: string | null } {
+  const { state, trusted, until: end } = useLock();
+  const until = trusted && state === 'open' ? end : null;
+  return { until, text: reminderText(until, useNow(until)) };
 }
 
 // Never beside the reminder: the two would ask for two things at once.
 function OfferHere() {
   const { offer } = useLock();
-  const due = useReminder() !== null;
+  const due = useReminder().text !== null;
   const [adding, setAdding] = useState(false);
   return (
     <>
@@ -105,13 +96,55 @@ function OfferHere() {
   );
 }
 
-// A try that fails puts the card in its place, until the pass is renewed or over.
-function Reminder({ onLost, className }: Place) {
-  const text = useReminder();
-  return text === null ? null : <Row text={text} onLost={onLost} className={className} />;
+// In the shell, for whatever page the person is on: when the pass ends, every pane does. The row stays one
+// row; a try that fails gets the card in a dialog, until the pass is renewed or Lock is off.
+export function Reminder({ className }: { className?: string }) {
+  const { state } = useLock();
+  const { until, text } = useReminder();
+  const [failed, setFailed] = useState<(Ended & { until: number }) | null>(null);
+  const [lost, setLost] = useLost();
+  const button = useBack(lost);
+  const over = failed !== null && ((state === 'off' && !lost) || (until !== null && until > failed.until));
+  if (over) setFailed(null);
+  const close = () => {
+    setFailed(null);
+    setLost(false);
+  };
+  return (
+    <>
+      {text !== null && until !== null && (
+        <Row text={text} onFailed={(last) => setFailed({ ...last, until })} className={className} />
+      )}
+      {failed !== null && !over && (
+        <Dialog open aria-label="Unlock your machines" aria-labelledby={undefined} onOpenChange={close}>
+          <DialogBody className="py-6">
+            {lost ? (
+              <AllLost bare onBack={() => setLost(false)} />
+            ) : (
+              <UnlockCard
+                bare
+                last={failed}
+                button={button}
+                onUnlocked={close}
+                onLost={() => setLost(true)}
+              />
+            )}
+          </DialogBody>
+        </Dialog>
+      )}
+    </>
+  );
 }
 
-function Row({ text, onLost, className }: Place & { text: string }) {
+function Row({
+  text,
+  onFailed,
+  className,
+}: {
+  text: string;
+  onFailed: (last: Ended) => void;
+  className?: string;
+}) {
   const { lock } = useLem();
   const { checked, asking } = useLock();
   const { machines } = useInventory();
@@ -124,11 +157,15 @@ function Row({ text, onLost, className }: Place & { text: string }) {
   }, [lock, checked, machines]);
   const { armed, guard, say } = useArming(text, (asking && !checked) || busy);
 
-  if (failed !== null) return <UnlockCard last={{ failed, outcome }} onLost={onLost} className={className} />;
+  const told = useRef(onFailed);
+  told.current = onFailed;
+  useEffect(() => {
+    if (failed !== null) told.current({ failed, outcome });
+  }, [failed, outcome]);
 
   const unlock = () => void run((signal) => lock.unlock(passkeys(signal)));
   return (
-    <Alert icon={null} className="px-3 py-2">
+    <Alert icon={null} className={cn('px-3 py-2', className)} data-testid="pass-ending">
       <div className="flex items-center justify-between gap-2">
         <p className="whitespace-nowrap text-[13px]">{text}</p>
         <Button

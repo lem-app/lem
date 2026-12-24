@@ -259,6 +259,7 @@ export interface LockCreateRequest {
   machine_id: string;
   key: string;
   request: string;
+  names?: true;
 }
 
 export type LockCreateResponse = SecretCreateResponse;
@@ -288,6 +289,8 @@ export interface LockReport {
   refused?: 'fork' | 'gap' | 'refused' | 'ended' | 'unreadable' | 'unwritable';
   shares?: LockShare[];
   shares_cut?: true;
+  reads?: number;
+  names_key?: string;
 }
 
 export interface LockShare {
@@ -306,6 +309,7 @@ export interface LockTake {
   first?: string;
   genesis?: string;
   changes: string[];
+  names_key?: string;
 }
 
 export type ProblemCode =

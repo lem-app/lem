@@ -5,6 +5,7 @@
 
 import { concat, LockError, prefixed, Reader } from './codec';
 import { checkPasskey, ES256, RS256, type Passkey } from './statements';
+import { keptTransports, transportBits, transportNames } from './transports';
 
 export interface NewPasskey {
   rpId: string;
@@ -50,6 +51,8 @@ export function createOptions(p: NewPasskey): PublicKeyCredentialCreationOptions
 
 // For navigator.credentials.get({ publicKey }): any of this account's passkeys, or only those given.
 // An authenticator need not say which lock a passkey is of when it was asked for by name.
+// Transports narrow what a browser tries, and only the one that made a passkey was told them for itself:
+// elsewhere the passkey may be on a phone, whatever the lock's history says.
 export function getOptions(
   rpId: string,
   challenge: Uint8Array,
@@ -58,7 +61,10 @@ export function getOptions(
   return {
     rpId,
     challenge: new Uint8Array(challenge),
-    allowCredentials: descriptors(only),
+    allowCredentials: descriptors(only).map((d) => {
+      const transports = transportNames(keptTransports(d.id));
+      return transports.length === 0 ? d : { ...d, transports: transports as AuthenticatorTransport[] };
+    }),
     userVerification: 'required',
   };
 }
@@ -70,10 +76,13 @@ interface Attached {
 
 export interface Created extends Attached {
   rawId: ArrayBuffer;
+  // 'platform' for one that this device made, by the browser's word.
+  authenticatorAttachment?: string | null;
   response: Pick<
     AuthenticatorAttestationResponse,
     'getPublicKey' | 'getPublicKeyAlgorithm' | 'getAuthenticatorData'
-  >;
+  > &
+    Partial<Pick<AuthenticatorAttestationResponse, 'getTransports'>>;
 }
 
 // rpIdHash ‖ flags ‖ signCount, then the new credential: its AAGUID first.
@@ -102,6 +111,7 @@ export function createdPasskey(c: Created, addedAt: number): Passkey {
     algorithm: c.response.getPublicKeyAlgorithm(),
     publicKey: new Uint8Array(key),
     addedAt,
+    transports: transportBits(c.response.getTransports?.() ?? []),
     ...labels(new Uint8Array(c.response.getAuthenticatorData())),
   };
   checkPasskey(p);
@@ -121,8 +131,10 @@ export interface Asserted extends Attached {
   response: Pick<AuthenticatorAssertionResponse, 'authenticatorData' | 'clientDataJSON' | 'signature'>;
 }
 
+export const MAX_STATEMENT = 16384;
+
 const LIMITS = {
-  statement: 16384,
+  statement: MAX_STATEMENT,
   credentialId: 1023,
   authenticatorData: 1024,
   clientData: 4096,

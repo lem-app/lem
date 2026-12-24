@@ -55,7 +55,7 @@ async function unlocked(o: Partial<KeeperDeps> = {}): Promise<LockKeeper> {
 async function add(lock: LockKeeper, here: boolean) {
   const passkey = createdPasskey(await new FakeAuthenticator().create(lock.newPasskey('Lem', here)), clock());
   await lock.made(passkey.credentialId, here);
-  expect(await lock.change({ add: passkey }, phone, ALL)).toBe('done');
+  expect(await lock.change({ add: passkey, name: '' }, phone, ALL)).toBe('done');
   lock.leave(passkey.credentialId);
 }
 
@@ -139,9 +139,9 @@ describe('a passkey on this device', () => {
     const here = new FakeAuthenticator();
     const passkey = createdPasskey(await here.create(lock.newPasskey('Lem', true)), clock());
     await lock.made(passkey.credentialId, true);
-    await lock.change({ add: passkey }, here, ALL).catch(() => {});
+    await lock.change({ add: passkey, name: '' }, here, ALL).catch(() => {});
     expect(cp.machines.get('mch_1')?.chain?.state.passkeys).toHaveLength(1);
-    expect(await lock.change({ add: passkey }, phone, ALL)).toBe('done');
+    expect(await lock.change({ add: passkey, name: '' }, phone, ALL)).toBe('done');
     const had = [encodeBase64Url(phone.credentialId)];
     expect([here.asked.at(-1), phone.asked.at(-1)]).toEqual([had, had]);
     expect(cp.machines.get('mch_1')?.chain?.state.passkeys).toHaveLength(2);

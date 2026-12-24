@@ -165,8 +165,11 @@ export async function handLine(m: MachineName, token: string, timeoutMs = 120_00
 
 /** Every machine, by name: after a control-plane restart each engine redials on its own backoff,
  * and the next spec may pick any of them. */
-export async function allOnline(page: Page, timeout = 120_000): Promise<void> {
-  const want: string[] = Object.values(MACHINES);
+export async function allOnline(
+  page: Page,
+  timeout = 120_000,
+  want: string[] = Object.values(MACHINES),
+): Promise<void> {
   await expect
     .poll(
       async () => {

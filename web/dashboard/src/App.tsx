@@ -549,6 +549,7 @@ export function App({
         },
         undefined,
         session.lock === true,
+        session.user,
         new ToldTrust(session),
       );
       page.current = p;

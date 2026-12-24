@@ -40,15 +40,19 @@ afterEach(() => {
 
 const MACHINES = known({ m_a: at('unlocked'), m_b: at('unlocked') });
 const off = (trusted = false) => fakeLock({ ...MACHINES, state: 'off', offered: true, trusted });
-const PASSKEY = {
+const PASSKEY: PasskeyView = {
   credentialId: new Uint8Array(16),
-  aaguid: new Uint8Array(16),
+  publicKey: new Uint8Array(1),
+  algorithm: -7,
   addedAt: 1,
+  aaguid: new Uint8Array(16),
   syncable: true,
+  name: '',
+  was: '',
   usedHere: false,
   state: 'in',
   acceptedBy: [],
-} as unknown as PasskeyView;
+};
 const on = (): FakeLock =>
   fakeLock({
     ...known({ m_a: at('locked') }),
@@ -212,7 +216,7 @@ describe('turning Lock on', () => {
     });
     lock.answer('turnOn', async (k: Passkeys, _name, _machines, created) => {
       await k.create({} as PublicKeyCredentialCreationOptions);
-      await new Promise<void>((again) => created(again));
+      await new Promise<void>((resolve) => created(() => resolve(), PASSKEY));
       return { locked: ['m_a', 'm_b'], notLocked: [] };
     });
     await visit(lock);

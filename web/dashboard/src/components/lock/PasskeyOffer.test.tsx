@@ -9,6 +9,7 @@ import { dismissed, FakeAuthenticator, fakeLock, type FakeLock } from '@/test-lo
 import { armedPage, at, button, count, flush, known, press, showLocked, wait } from '@/test-lock-screens';
 import { ADD_TEXT } from './AddPasskey';
 import { LockSection } from './LockSection';
+import { Reminder } from './Reminder';
 import { UnlockCard } from './UnlockCard';
 
 const key = (n: number, over: Partial<PasskeyView> = {}): PasskeyView => ({
@@ -18,6 +19,8 @@ const key = (n: number, over: Partial<PasskeyView> = {}): PasskeyView => ({
   addedAt: Date.UTC(2026, 10, 28, 12) / 1000,
   aaguid: new Uint8Array(16),
   syncable: true,
+  name: '',
+  was: '',
   state: 'in',
   acceptedBy: [],
   usedHere: false,
@@ -103,7 +106,13 @@ describe('the row', () => {
   });
 
   it('gives way to the reminder', async () => {
-    await draw({ ...HERE, until: Math.floor(Date.now() / 1000) + 3600 });
+    await draw(
+      { ...HERE, until: Math.floor(Date.now() / 1000) + 3600 },
+      <>
+        <Reminder />
+        <HomePage />
+      </>,
+    );
     expect(screen.getByText(/^Passkey due by /)).toBeTruthy();
     expect(row()).toBeNull();
   });

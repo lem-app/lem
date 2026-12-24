@@ -8,6 +8,8 @@ import { LockStop, type Outcome } from '@/lock/keeper';
 
 export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   declined: 'No passkey was used.',
+  'not-made': 'No passkey was created.',
+  'no-screen-lock': 'This device needs a screen lock or PIN first. Set one, then try again.',
   'other-passkey': 'That passkey is for a different lock. Try again.',
   elsewhere:
     "No passkey was used. This lock's passkey works only where it was created. Unlock there and add another.",
@@ -20,7 +22,12 @@ export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   locked: 'Lock is on already. Use your passkey instead.',
   'needs-unlock': 'Use your passkey first.',
   'no-passkey-stays': 'Add another passkey first.',
+  'no-names': 'The machines that know the names are offline. Try again once one is online.',
 };
+
+// No machine has them, and whether another browser does nobody can say.
+export const NO_NAMES_LEFT =
+  'No machine in your list has the passkey names. In a browser that still shows them, verify a machine. Without one, they are lost.';
 
 export const FAILED = 'That did not work. Try again.';
 
