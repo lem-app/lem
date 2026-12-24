@@ -125,6 +125,12 @@ interface Begun {
   namesKey: Uint8Array;
 }
 
+// The lock that the second touch signed.
+interface First {
+  chain: OwnChain;
+  namesKeyId: Uint8Array;
+}
+
 // Who a touch is asked for here, and from when to when what it signs is good.
 interface Signer {
   mine: Mine;
@@ -1149,80 +1155,115 @@ export class LockKeeper implements Lock {
     const there = machines.filter((m) => m.online).map((m) => m.machine_id);
     if (there.length === 0) return 'no-machine';
     this.newEnough(there);
-    const { accountId, rpId, cpOrigin } = this.d;
-    const flag = flagOf(accountId);
+    const flag = flagOf(this.d.accountId);
     if (this.begun === null) {
-      const lock = await newLock();
-      const { lockId } = lock;
-      const outcome = await making(async () => {
-        const made = await k.create(
-          createOptions({ rpId, lockId, name, existing: [], where: this.keptWhere(false) }),
-        );
-        await this.leftovers.holdNew(new Uint8Array(made.rawId), lockId);
-        this.begun = { lock, passkey: createdPasskey(made, this.now()), namesKey: newNamesKey() };
-      });
+      const outcome = await this.makePasskey(k, name);
       if (outcome !== 'done') return outcome;
     }
     const { begun } = this;
     if (begun === null) return 'no-machine';
-    // Once more before anything is signed: a second lock beside a first would shut one of them out. Accident
-    // A6: while a lock is on here, also those that said nothing a moment ago are waited for again.
-    const now = await this.lookAt(this.phase() === 'held' ? there : this.notSilent(there));
-    if (now !== 'none') return this.locked ? 'locked' : 'no-machine';
+    if ((await this.lookAgain(there)) !== 'none') return this.locked ? 'locked' : 'no-machine';
     this.newEnough(there);
     const mine = await this.holder();
     const called = await new Promise<string>((resolve) => created((c = '') => resolve(c), begun.passkey));
-    // Another tab may have been first meanwhile.
-    if (this.locked || flagOf(accountId) !== flag) return 'locked';
+    const no = this.overtaken(begun, flag);
+    if (no !== null) return no;
     const over = this.chain?.state.lockId ?? null;
-    const { lock, passkey, namesKey } = begun;
-    const { lockId } = lock;
-    if (!this.leftovers.sign(passkey.credentialId)) {
-      this.begun = null;
-      return 'lost';
-    }
-    const { from, until } = this.term();
+    const signer = this.signer(mine);
     const { signIn } = this;
     let first = true;
     let handed = false;
     const outcome = await attempt(async () => {
-      const { browserKey } = mine;
-      const pass = {
-        lockId,
-        accountId,
-        browserKey,
-        issuedAt: from,
-        notAfter: until,
-        epoch: lockId,
-      };
-      const sealedName = called === '' ? NONE : await sealLabel(lockId, namesKey, passkey, called);
-      const id = await namesKeyId(lockId, namesKey);
-      const passkeys = [{ ...passkey, sealedName }];
-      const state = { lockId, accountId, rpId, origins: [cpOrigin], passkeys, namesKeyId: id, pass };
-      const signed = await begin(state, k.touch);
-      this.begun = null;
-      const genesis = await lock.genesis(encodeFirst(state));
-      const chain = await loadChain(lockId, { first: signed, genesis, changes: [] });
-      await verifyPass(chain.state, signed, this.now());
+      const made = await this.signFirst(begun, called, signer, k.touch);
       handed = true;
-      await saved(async () => {
-        await this.names.keep(id, namesKey);
-        await this.turn(async () => {
-          this.leftovers.stillMade(passkey.credentialId);
-          await this.reader.renote((n) => withOwn(n, b64(headOf(chain))));
-          first = await this.adopt(chain, passFor(mine, signed, signIn), over);
-          if (!first) return;
-          await this.judgeAll();
-        });
-      });
+      const me = passFor(mine, made.chain.first, signIn);
+      first = await saved(() => this.keepFirst(made, begun, me, over));
     });
     // What was signed, if anything, never left this page.
-    if (!handed) this.leftovers.unsign(passkey.credentialId);
+    if (!handed) this.leftovers.unsign(begun.passkey.credentialId);
     if (outcome !== 'done') return outcome;
     if (!first) {
-      await this.names.drop({ lockId, namesKeyId: await namesKeyId(lockId, namesKey) });
+      const { lockId } = begun.lock;
+      await this.names.drop({ lockId, namesKeyId: await namesKeyId(lockId, begun.namesKey) });
       return 'locked';
     }
+    return this.lockAll(there, machines);
+  }
+
+  private async makePasskey(k: Pick<Passkeys, 'create'>, name: string): Promise<Outcome> {
+    const { rpId } = this.d;
+    const lock = await newLock();
+    const { lockId } = lock;
+    return making(async () => {
+      const made = await k.create(
+        createOptions({ rpId, lockId, name, existing: [], where: this.keptWhere(false) }),
+      );
+      await this.leftovers.holdNew(new Uint8Array(made.rawId), lockId);
+      this.begun = { lock, passkey: createdPasskey(made, this.now()), namesKey: newNamesKey() };
+    });
+  }
+
+  // Before anything is signed: a second lock beside a first would shut one of them out. Accident A6: while a
+  // lock is on here, also those that said nothing a moment ago are waited for again.
+  private lookAgain(there: readonly string[]): Promise<'none' | 'locked' | 'silent'> {
+    return this.lookAt(this.phase() === 'held' ? there : this.notSilent(there));
+  }
+
+  // What another page did while the person was asked for the second press: it made a lock first, or told the
+  // password manager that this passkey opens nothing.
+  private overtaken({ passkey }: Begun, flag: ReturnType<typeof flagOf>): 'locked' | 'lost' | null {
+    if (this.locked || flagOf(this.d.accountId) !== flag) return 'locked';
+    if (this.leftovers.sign(passkey.credentialId)) return null;
+    this.begun = null;
+    return 'lost';
+  }
+
+  private async signFirst(
+    { lock, passkey, namesKey }: Begun,
+    called: string,
+    { who, term }: Signer,
+    touch: Touch,
+  ): Promise<First> {
+    const { accountId, rpId, cpOrigin } = this.d;
+    const { lockId } = lock;
+    const pass = {
+      lockId,
+      accountId,
+      browserKey: who.browserKey,
+      issuedAt: term.from,
+      notAfter: term.until,
+      epoch: lockId,
+    };
+    const sealedName = called === '' ? NONE : await sealLabel(lockId, namesKey, passkey, called);
+    const id = await namesKeyId(lockId, namesKey);
+    const passkeys = [{ ...passkey, sealedName }];
+    const state = { lockId, accountId, rpId, origins: [cpOrigin], passkeys, namesKeyId: id, pass };
+    const signed = await begin(state, touch);
+    this.begun = null;
+    const genesis = await lock.genesis(encodeFirst(state));
+    const chain = await loadChain(lockId, { first: signed, genesis, changes: [] });
+    await verifyPass(chain.state, signed, this.now());
+    return { chain, namesKeyId: id };
+  }
+
+  // False where another tab was first with another lock.
+  private async keepFirst(
+    { chain, namesKeyId: id }: First,
+    { passkey, namesKey }: Begun,
+    me: Me | null,
+    over: Uint8Array | null,
+  ): Promise<boolean> {
+    await this.names.keep(id, namesKey);
+    return this.turn(async () => {
+      this.leftovers.stillMade(passkey.credentialId);
+      await this.reader.renote((n) => withOwn(n, b64(headOf(chain))));
+      if (!(await this.adopt(chain, me, over))) return false;
+      await this.judgeAll();
+      return true;
+    });
+  }
+
+  private async lockAll(there: readonly string[], machines: readonly MachineSummary[]): Promise<TurnedOn> {
     await Promise.allSettled(there.map((id) => this.lockUp(id, false)));
     // By what each has signed, and not by how the asking went.
     const ids = machines.map((m) => m.machine_id);
