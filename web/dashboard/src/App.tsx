@@ -4,7 +4,7 @@
 import { ArrowClockwiseIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HttpApi, signInUrl, type Api } from '@/api/client';
-import type { SignalingSocket } from '@/api/signaling';
+import { SESSION_ENDED, type SignalingSocket } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
 import { LemLogo } from '@/components/brand';
 import { ProviderButtons } from '@/components/ProviderButtons';
@@ -323,6 +323,27 @@ export function App({
     const clearInBackground = (userId: string | null = null) => {
       setTimeout(() => void clearOnLoad(deps(channel), userId).catch(() => {}), 0);
     };
+    const signedOut = () => {
+      // An invitation's token or a machine's link stays only if this load brought it, on its
+      // page: one kept from before may be someone else's.
+      forgetOnSignOut(
+        tabStorage(),
+        invitationCaptured && location.pathname === INVITATION_PATH,
+        addCaptured && location.pathname === ADD_PATH,
+      );
+      if (live) setBoot({ state: 'signed-out' });
+      clearInBackground();
+    };
+    // A step-up in another tab changes the cookie under a request on its way, which is refused too:
+    // GET /v1/me tells that from a session that is over.
+    const look = async () => {
+      const p = page.current;
+      if (p === null || (await api.me().catch(() => undefined)) !== null) return;
+      if (p.ended || signingOut.current) return;
+      p.end();
+      workspace.current = null;
+      signedOut();
+    };
     const start = async () => {
       // The logout is sent again only for the session it was meant to end; a newer sign-in drops
       // it.
@@ -335,15 +356,7 @@ export function App({
       }
       const session = await api.me();
       if (session === null) {
-        // An invitation's token or a machine's link stays only if this load brought it, on its
-        // page: one kept from before may be someone else's.
-        forgetOnSignOut(
-          tabStorage(),
-          invitationCaptured && location.pathname === INVITATION_PATH,
-          addCaptured && location.pathname === ADD_PATH,
-        );
-        if (live) setBoot({ state: 'signed-out' });
-        clearInBackground();
+        signedOut();
         return;
       }
       // The labels and every signature use this origin; the CP must agree.
@@ -373,6 +386,10 @@ export function App({
         session.lock === true,
       );
       page.current = p;
+      p.api.onSignedOut = () => void look();
+      p.signaling.onClose((code) => {
+        if (code === SESSION_ENDED) void look();
+      });
       void pusherFor(session.user.id).start();
       workspace.current = p.workspace;
       workspaceSync.current = p.sync;
