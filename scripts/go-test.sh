@@ -49,6 +49,7 @@
 #   LEM_GO_TEST_DARWIN=0 scripts/go-test.sh   # without the darwin cross-build
 #   LEM_GO_TEST_RACE=cp scripts/go-test.sh    # only the race pass over RACE_CP (=engine: RACE_ENGINE
 #                                             # but RACE_HOLDER; =holder: RACE_HOLDER)
+#   LEM_GO_TEST_RUN=0 scripts/go-test.sh      # gofmt, build and vet, and every test linked: none runs
 #   LEM_GO_TEST_CPUS=64 LEM_GO_TEST_MEMORY=96g scripts/go-test.sh
 #                                             # a larger share of the machine for one run
 
@@ -85,6 +86,8 @@ RACE_TIMEOUT=15m
 TEST_TIMEOUT=30m
 DARWIN="${LEM_GO_TEST_DARWIN:-1}"
 case "$DARWIN" in 0 | 1) ;; *) echo "LEM_GO_TEST_DARWIN is 0 or 1, not $DARWIN" >&2; exit 2 ;; esac
+RUN_TESTS="${LEM_GO_TEST_RUN:-1}"
+case "$RUN_TESTS" in 0 | 1) ;; *) echo "LEM_GO_TEST_RUN is 0 or 1, not $RUN_TESTS" >&2; exit 2 ;; esac
 # scripts/agents-test.sh's image has the coding agents too.
 DOCKERFILE="${LEM_GO_TEST_DOCKERFILE:-docker/go.Dockerfile}"
 case "$DOCKERFILE" in docker/go.Dockerfile | docker/agents.Dockerfile) ;; *) echo "LEM_GO_TEST_DOCKERFILE is docker/go.Dockerfile or docker/agents.Dockerfile, not $DOCKERFILE" >&2; exit 2 ;; esac
@@ -426,6 +429,7 @@ docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   "${SCRATCH[@]}" "${LIMITS[@]}" \
   --env RACE="$RACE" \
   --env DARWIN="$DARWIN" \
+  --env RUN_TESTS="$RUN_TESTS" \
   --env RACE_PKGS="$RACE_CP $RACE_ENGINE" \
   --env RACE_TIMEOUT="$RACE_TIMEOUT" \
   --env TEST_TIMEOUT="$TEST_TIMEOUT" \
@@ -450,6 +454,10 @@ docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     echo "darwin/arm64 test binaries linked: $(grep -c . "$tc/pkgs") packages"; rm -rf "$tc"
     else
       echo "==> darwin/arm64: skipped (LEM_GO_TEST_DARWIN=0, a pull request: the merge queue runs it)"
+    fi
+    if [ "$RUN_TESTS" = 0 ]; then
+      echo "==> no test runs (LEM_GO_TEST_RUN=0)"
+      exit 0
     fi
     echo "==> node --test (internal/control/web/test: protocol, wire, labels, frame, worker)"
     node --test "internal/control/web/test/*.test.mjs"

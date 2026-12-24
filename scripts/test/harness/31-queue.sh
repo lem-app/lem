@@ -10,7 +10,9 @@
 # that text; `run list` answers from QU_RUNS, lines "id status conclusion
 # head" (run 1, finished, on the head, unless given), those of the commit
 # asked for; the enqueue is refused unless it expects the head GitHub has
-# (QU_HEAD_NOW). aaa and bbb stand for whole commits.
+# (QU_HEAD_NOW). aaa and bbb stand for whole commits. The green Gate ran every
+# job there is. Main has no full run, so it is shut to all but a pull request
+# labelled as its fix, which each is here unless QU_SHUT is set.
 QU=/tmp/qu
 QU_A="$(printf 'a%.0s' {1..40})" QU_B="$(printf 'b%.0s' {1..40})"
 S7="7@$QU_A"
@@ -39,6 +41,7 @@ case "$1 $2" in
       jq -Rn --arg c "$c" '[inputs | split(" ") | select(.[3] == $c) |
         {databaseId: (.[0] | tonumber), status: .[1], conclusion: .[2]}]' | jq -r "$q"
     ;;
+  "run view") printf '%s\n' "$QU_JOBS" ;;
   "api graphql")
     # Never moved to another base; a watched pull request's state from QU_WATCH.
     case "$*" in *BASE_REF_CHANGED_EVENT*) echo never; exit 0 ;; *'pullRequest(number'*) echo "${QU_WATCH:-MERGED none}"; exit 0 ;; esac
@@ -46,18 +49,20 @@ case "$1 $2" in
     case " $* " in *" id=PR_node "*" oid=${QU_HEAD_NOW:-$QU_A} "*) echo 3 >"$QU/enqueued"; echo 3 ;; *) echo "GraphQL: head changed" >&2; exit 1 ;; esac
     ;;
   # A pull request's files from $QU/files.<number>.
+  "api repos/"*/labels) [ -n "${QU_SHUT:-}" ] || echo fixes-main; exit 0 ;;
   "api repos/"*) n="${2%/files}"; cat "$QU/files.${n##*/}" 2>/dev/null; exit 0 ;;
   *) exit 1 ;;
 esac
 EOF
 chmod +x "$QU/bin/gh"
-export QU QU_A
+QU_JOBS="$(bash scripts/ci-paths.sh --jobs --all; sed -nE "s/^job pull +[^ ]+ +//p" scripts/ci-table.txt)"
+export QU QU_A QU_JOBS
 qu() { # each successive checks call's rows, then queue.sh's arguments after --
   rm -f "$QU"/checks.* "$QU/n" "$QU/enqueued" "$QU/calls"
   local i=0
   while [ "$1" != -- ]; do i=$((i + 1)); printf '%b' "$1" >"$QU/checks.$i"; shift; done
   shift
-  PATH="$QU/bin:$PATH" LEM_QUEUE_POLL=0 LEM_QUEUE_WAIT_MAX="${QU_MAX:-60}" scripts/queue.sh "$@" >"$QU/out" 2>&1
+  PATH="$QU/bin:$PATH" REPO=o/r LEM_QUEUE_POLL=0 LEM_QUEUE_WAIT_MAX="${QU_MAX:-60}" scripts/queue.sh "$@" >"$QU/out" 2>&1
 }
 queued() { [ -f "$QU/enqueued" ]; }
 qu_refused() { ! qu "$@" && ! queued; }
@@ -65,6 +70,12 @@ qu_red() { qu_refused "$@" && grep -qx "queue: #7: gate failed" "$QU/out"; }
 qu_unfinished() { QU_MAX=0 qu_refused "$@" && grep -q "#7: the wait is over and it is not queued: its gate has not finished" "$QU/out"; }
 PR=pull_request
 check "queue.sh: a green gate is queued, and seen merged" eval 'qu "plan fail $PR\ngate pass $PR\n" -- $S7 && queued && grep -qx "queue: #7 queued at position 3" "$QU/out" && grep -qx "queue: #7 merged" "$QU/out"'
+check "queue.sh: a red main refuses it, whatever its gate, and says the way out" \
+  eval 'QU_SHUT=1 qu_refused "gate pass $PR\n" -- $S7 && grep -q "main is shut: no full run of it has ended" "$QU/out" && grep -q "gh pr revert .*fixes-main" "$QU/out"'
+sed '/scripts\/main-open.sh "\$n"/d' scripts/queue.sh >scripts/qu-mutant.sh
+check "queue.sh plant: ... not without the rule" \
+  eval '! cmp -s scripts/queue.sh scripts/qu-mutant.sh && ! QU_SHUT=1 qu_refused "gate pass $PR\n" -- $S7 || { rm -f "$QU/n" "$QU/enqueued"; QU_SHUT=1 REPO=o/r PATH="$QU/bin:$PATH" LEM_QUEUE_POLL=0 bash scripts/qu-mutant.sh $S7 >/dev/null 2>&1 && queued; }'
+rm scripts/qu-mutant.sh
 check "queue.sh: a failed gate is refused" qu_red "gate fail $PR\n" -- $S7
 check "queue.sh: a skipped gate is refused" qu_red "gate skipping $PR\n" -- $S7
 check "queue.sh: a cancelled gate is not queued" qu_unfinished "gate cancel $PR\n" -- $S7

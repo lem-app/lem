@@ -8,10 +8,8 @@
 #   scripts/ci-reuse.sh <suite> <sha>     # REPO=<owner/name>, GH_TOKEN for gh
 #   scripts/ci-reuse.sh --candidate <suite> <sha>
 #                                         # for a release candidate (ci-full-green.sh)
-#   scripts/ci-reuse.sh --staging <suite> <sha>
-#                                         # for staging alone (ci-queue-proof.sh):
-#                                         # a candidate's rule, for a push that
-#                                         # changes CI itself too
+#
+# Read for a commit from before full.yml alone: the queue has run no suite since.
 #
 # Prints proven=true|false and reason= for $GITHUB_OUTPUT. Fails closed:
 # anything it cannot prove, an API error included, is proven=false and main
@@ -23,10 +21,9 @@
 
 set -uo pipefail
 
-CANDIDATE=0 STAGING=0
+CANDIDATE=0
 case "${1:-}" in
   --candidate) CANDIDATE=1; shift ;;
-  --staging) CANDIDATE=1 STAGING=1; shift ;;
 esac
 SUITE="${1:-}"
 SHA="${2:-}"
@@ -66,8 +63,8 @@ jobs_of() {
 }
 
 if ! jobs_of "$SUITE" >/dev/null || ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-  echo "usage: REPO=<owner/name> scripts/ci-reuse.sh [--candidate|--staging] <runtime|go|bundle|installer|macos|macos_installer|e2e> <40-hex sha>" >&2
-  echo "       (--candidate and --staging also take dashboard and license-headers)" >&2
+  echo "usage: REPO=<owner/name> scripts/ci-reuse.sh [--candidate] <runtime|go|bundle|installer|macos|macos_installer|e2e> <40-hex sha>" >&2
+  echo "       (--candidate also takes dashboard and license-headers)" >&2
   exit 2
 fi
 
@@ -98,14 +95,12 @@ read -r kind pref before <<<"${pushes[0]:-}"
 hex40 "$before" || no "the queue's push of $SHA has no commit before it"  # check:before
 
 # 2. The whole group the push brought, not only the last pull request's
-# merge; a change to CI itself gets a full run on main, which staging alone
-# does not wait for.
+# merge; a change to CI itself gets a full run on main.
 d="$(api "repos/$REPO/compare/$before...$SHA")" || no "no diff for $before...$SHA: $(apierr)"
 [ "$(jq -r '.status' <<<"$d" 2>/dev/null)" = ahead ] || no "$SHA is not ahead of $before, main before the queue's push"  # check:ahead
 # A renamed file under its old name too: a move out of scripts/ changes it.
 mapfile -t files < <(jq -r '.files[]? | .filename, (.previous_filename // empty)' <<<"$d" 2>/dev/null)
 [ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -lt 300 ] || no "the push's diff lists ${#files[@]} files (none, or perhaps cut short)"  # check:file-count
-[ "$STAGING" = 1 ] ||
 ! grep -qE '^(\.github|scripts)/' <<<"$(printf '%s\n' "${files[@]}")" || no "the push changes CI itself (.github/ or scripts/): main runs everything"  # check:not-ci
 
 # 3. The newest gate.yml run on this very commit, of any event: a later red
@@ -137,10 +132,6 @@ got="$(jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv' <<<"$j" 2>/dev/nul
 green() { awk -F'\t' -v j="$1" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got"; }
 green gate || no "run $run: its gate job is not green"  # check:gate
 mapfile -t want < <(jobs_of "$SUITE")
-# A change to CI needs every browser, and may itself have dropped one.
-if [ "$STAGING $SUITE" = "1 e2e" ] && grep -qE '^(\.github|scripts)/' <<<"$(printf '%s\n' "${files[@]}")"; then
-  mapfile -t want < <(CANDIDATE=0 jobs_of e2e)
-fi
 for w in "${want[@]}"; do green "$w" || no "run $run: \"$w\" is not green (the plan did not ask for $SUITE, or it failed)"; done  # check:suite
 for w in "${want[@]}"; do [[ "$w" != *" / "* ]] || ! awk -F'\t' -v p="${w%% / *} / " 'index($1, p) == 1 && $2 != "success" && $2 != "skipped" {f = 1} END {exit !f}' <<<"$got" || no "run $run: a job of ${w%% / *} ended neither green nor skipped"; done  # check:suite-jobs
 # A called workflow's own reuse job skips its jobs on a proof from elsewhere:

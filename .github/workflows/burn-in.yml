@@ -2,9 +2,8 @@
 # Copyright (c) 2025 Lem
 #
 # The runtime specs a pull request adds or edits, every test ten times with
-# no retry, on each engine. In the queue one test that passes only on retry
-# throws out its whole group; a new test that fails one run in ten is caught
-# here instead.
+# no retry, on each engine: a new test that fails one run in ten is caught
+# here, not by the next change's Gate or main's full run.
 
 name: Burn-in
 

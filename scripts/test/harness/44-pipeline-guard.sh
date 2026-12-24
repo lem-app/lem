@@ -49,7 +49,7 @@ block cd x && gh pr merge 5
 block bash -c 'gh pr merge 5'
 block gh api graphql -f query='mutation{enqueuePullRequest(input:{pullRequestId:"x"}){clientMutationId}}'
 block gh api -X PUT repos/o/r/pulls/5/merge
-allow gh pr edit 5 --title t --add-label full-ci
+allow gh pr edit 5 --title t --add-label fixes-main
 allow gh pr view 5 --json state
 allow gh pr checks 5
 allow gh pr create --title t --body b --label ci

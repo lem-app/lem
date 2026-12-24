@@ -4,18 +4,11 @@
 # Go is deliberately not installed on the runner: scripts/go-test.sh runs
 # everything in a container that cannot reach the internet.
 #
-# Where this workflow runs, gate.yml skips its go, harness and race jobs, so
-# the jobs here must hold every step of theirs.
-#
 # No `continue-on-error`: a red gate must be red.
 
 name: Go
 
 on:
-  push:
-    branches: [main]
-  schedule:
-    - cron: "11 3 * * *"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -23,33 +16,24 @@ on:
         description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
         type: boolean
         default: true
+      only:
+        description: The names of the jobs to run, a JSON list; empty, all of them
+        type: string
+        default: ""
     outputs:
       jobs:
         description: How each job ended, by id, for gate.yml
-        value: reuse=${{ jobs.reuse.result }} go=${{ jobs.go.result }} go-race-cp=${{ jobs.go-race-cp.result }} go-race-engine=${{ jobs.go-race-engine.result }} go-race-holder=${{ jobs.go-race-holder.result }} go-harness=${{ jobs.go-harness.result }}
+        value: go=${{ jobs.go.result }} go-race-cp=${{ jobs.go-race-cp.result }} go-race-engine=${{ jobs.go-race-engine.result }} go-race-holder=${{ jobs.go-race-holder.result }} go-harness=${{ jobs.go-harness.result }}
 
-# No concurrency group: no push run may replace another; a call runs under
-# gate.yml's.
+# No concurrency group: a call runs under its caller's.
 
 permissions:
   contents: read
 
 jobs:
-  # The jobs run unless the queue's run that put this commit on main is
-  # proven to have passed this suite.
-  reuse:
-    if: github.event_name == 'push'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/reuse.yml
-    with:
-      suite: go
-
   go:
     name: go
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
+    if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -68,12 +52,15 @@ jobs:
           persist-credentials: false
 
       - name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
-        run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh
+        env:
+          LEM_GO_TEST_RACE: "0"
+          # The merge queue's build and main's run have the darwin cross-build.
+          LEM_GO_TEST_DARWIN: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+        run: ./scripts/go-test.sh
 
   go-race-cp:
     name: go -race (control plane, protocol)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
+    if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -race (control plane, protocol)') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -96,8 +83,7 @@ jobs:
 
   go-race-engine:
     name: go -race (engine, installer)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
+    if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -race (engine, installer)') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -120,8 +106,7 @@ jobs:
 
   go-race-holder:
     name: go -race (terminal holder, screen)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
+    if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -race (terminal holder, screen)') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -144,8 +129,7 @@ jobs:
 
   go-harness:
     name: go (harness tests)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
+    if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go (harness tests)') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -164,16 +148,19 @@ jobs:
           persist-credentials: false
 
       - name: Harness script tests (scripts/harness-test.sh)
+        env:
+          # Well under this job's limit, on a pull request alone. 360 s is 1.8
+          # times the 200 s it takes on most runners; the slowest take 1.3 times.
+          LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '360' || '' }}
         run: ./scripts/harness-test.sh
 
-  # Under a name no re-shard changes. A proven reuse counts on the first
-  # attempt only, as lem-green counts one.
+  # Under a name no re-shard changes.
   verdict:
     name: go verdict
-    # For main's own runs. Not always(): in a cancelled run it would only wait
+    # For a run started by hand. Not always(): in a cancelled run it would only wait
     # for a runner. Neither skipped nor cancelled is green to any reader.
     if: ${{ !cancelled() && !inputs.called }}
-    needs: [reuse, go, go-race-cp, go-race-engine, go-race-holder, go-harness]
+    needs: [go, go-race-cp, go-race-engine, go-race-holder, go-harness]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -187,19 +174,9 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Every job passed, or all were skipped for a proven reuse
-        shell: bash
+      - name: Every job passed
         env:
-          NEEDS: ${{ toJSON(needs) }}
-          ATTEMPT: ${{ github.run_attempt }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          reuse="$(jq -r '.reuse.result // "none"' <<<"$NEEDS")"
-          rest="$(jq -r '[del(.reuse)[].result] | unique | join(" ")' <<<"$NEEDS")"
-          proven="$(jq -r '.reuse.outputs.proven // "none"' <<<"$NEEDS")"
-          echo "reuse: $reuse (proven: $proven), attempt $ATTEMPT; the other jobs: ${rest:-none}"
-          case "$reuse:$rest" in
-            none:success | success:success | skipped:success) exit 0 ;;
-            success:skipped) [ "$proven" != true ] || [ "$ATTEMPT" != 1 ] || exit 0 ;;
-          esac
-          echo "::error::not every job of this workflow passed"
-          exit 1
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || { echo "::error::not every job of this workflow passed"; exit 1; }; done

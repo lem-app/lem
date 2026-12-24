@@ -42,29 +42,30 @@ check "reviewed: one moved before its Gate began is queued" qg_ok "7 MERGEABLE|7
 qg_world; qg_set states.7 "OPEN QUEUED" "OPEN none"; qg_left failed_checks >"$QG/timeline.7"
 check "reviewed: one the queue found red is not queued again" qg_once "GitHub's reason: failed_checks"
 
-# A green Gate that left out browser shards the change needs, as one of before
-# the pull request's own Gate ran them did.
+# A green Gate that left out a job the change needs, as one planned by an older
+# table did.
 qv_ran() { # each job of the green run, as "conclusion name"
   printf '%s\n' "$@" | jq -Rn '{jobs: [inputs | capture("^(?<conclusion>[a-z]+) (?<name>.*)$")]}' >"$QG/ran"
 }
-QV_DASH=web/dashboard/src/components/MachineView.tsx QV_CP=internal/cp/auth/oidc.go
-QV_PARTIAL="#7's green Gate left out browser shards its change needs"
-qv files.7 "$QV_DASH"; qv_ran "success dashboard" "skipped runtime (chromium 1/8)" "skipped e2e (smoke)"
-check "reviewed: a dashboard change whose green Gate ran no Chromium job is refused, with how to start another" eval '
-  qv_no "$QV_PARTIAL" && qg_says "gh pr close 7 && gh pr reopen 7, and once its new Gate has started: scripts/queue.sh 7@$QG_A"'
-check "reviewed plant: ... not without the rule" qv_without '/|| verdict=partial$/d'
-qv files.7 "$QV_DASH"; qv_ran "success runtime (chromium 1/8)" "skipped e2e (smoke)"
-check "reviewed: ... nor one without the smoke lane" qv_no "$QV_PARTIAL"
-qv files.7 "$QV_DASH"; qv_ran "success runtime (chromium 1/8)" "success e2e (smoke)"
-check "reviewed: ... one with both is queued" qg_ok "7 MERGEABLE|7 queued a"
-qv files.7 "$QV_CP"; qv_ran "success runtime (chromium 1/8)" "success e2e (smoke)"
-check "reviewed: a control plane change without its Chromium lanes is refused" qv_no "$QV_PARTIAL"
-qv files.7 "$QV_CP"; qv_ran "success runtime (chromium 1/8)" "success e2e / e2e (chromium:1/6)"
-check "reviewed: ... with them, as the full-ci label runs them, it is queued" qg_ok "7 MERGEABLE|7 queued a"
+qv_needs() { echo "$1" >/tmp/qv-files; bash scripts/ci-paths.sh --jobs --files /tmp/qv-files; }
+QV_DASH=web/dashboard/src/components/MachineView.tsx QV_LOCK=web/dashboard/src/lock/core.ts
+QV_PARTIAL="#7's green Gate left out what its change needs"
+mapfile -t QV_JOBS < <(qv_needs "$QV_DASH" | sed 's/^/success /')
+qv files.7 "$QV_DASH"; qv_ran "${QV_JOBS[@]/success e2e/skipped e2e}"
+check "reviewed: a dashboard change whose green Gate skipped its smoke lane is refused, with how to start another" eval '
+  qv_no "$QV_PARTIAL: e2e / e2e (smoke)" && qg_says "gh pr close 7 && gh pr reopen 7, and once its new Gate has started: scripts/queue.sh 7@$QG_A"'
+check "reviewed plant: ... not without the rule" qv_without 's/^    whole "\$n" "\$live" || .*//'
+qv files.7 "$QV_DASH"; qv_ran "${QV_JOBS[@]}"
+check "reviewed: ... one with every job is queued" qg_ok "7 MERGEABLE|7 queued a"
+qv files.7 "$QV_LOCK"; qv_ran "${QV_JOBS[@]}"
+check "reviewed: a Lock change with no more than a dashboard page's jobs is refused" qv_no "$QV_PARTIAL"
+mapfile -t QV_JOBS < <(qv_needs "$QV_LOCK" | sed 's/^/success /')
+qv files.7 "$QV_LOCK"; qv_ran "${QV_JOBS[@]}"
+check "reviewed: ... with its own, it is queued" qg_ok "7 MERGEABLE|7 queued a"
 qv files.7 "$QV_DASH"
 check "reviewed: a run whose jobs cannot be read is not queued" eval '! qg && ! grep -q queued "$QG/log"'
 qv
-check "reviewed: a change to documents alone needs no browser shard" qg_ok "7 MERGEABLE|7 queued a"
+check "reviewed: a change to documents alone needs no job" qg_ok "7 MERGEABLE|7 queued a"
 
 qv moved.7 ""
 check "reviewed: an empty answer about its base is no word on it" qv_no "GitHub did not say when its base last changed"

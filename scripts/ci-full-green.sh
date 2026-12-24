@@ -7,7 +7,8 @@
 #
 #   scripts/ci-full-green.sh <sha> [<tag>]   # REPO=<owner/name>, GH_TOKEN for gh
 #   scripts/ci-full-green.sh --want          # the table below
-#   scripts/ci-full-green.sh --full-want     # the jobs a run of full.yml must hold
+#   scripts/ci-full-green.sh --full-want     # the jobs a run of full.yml must hold (ci-table.txt)
+#   scripts/ci-full-green.sh --run <run>     # full.yml's own verdict on that run, which is its own
 #   scripts/ci-full-green.sh --candidate-suites
 #
 # Only runs from main's own triggers count, never a pull request's. A suite
@@ -30,6 +31,7 @@ set -uo pipefail
 GH="${GH:-gh}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 REUSE="${REUSE:-$(dirname "$0")/ci-reuse.sh}"
+TABLE="${CI_TABLE:-$(dirname "$0")/ci-table.txt}"
 
 # <workflow file>|<its suite for ci-reuse.sh, or - (never reused)>|<jobs that must be green; ';' between>
 want() {
@@ -46,59 +48,7 @@ ci.yml|-|license-headers
 WANT
 }
 
-full_want() {
-  cat <<'WANT'
-static / license-headers
-dashboard / dashboard
-go / go
-go / go -race (control plane, protocol)
-go / go -race (engine, installer)
-go / go -race (terminal holder, screen)
-go / go (harness tests)
-runtime / runtime-e2e (chromium 1/5)
-runtime / runtime-e2e (chromium 2/5)
-runtime / runtime-e2e (chromium 3/5)
-runtime / runtime-e2e (chromium 4/5)
-runtime / runtime-e2e (chromium 5/5)
-runtime / runtime-e2e (firefox 1/4)
-runtime / runtime-e2e (firefox 2/4)
-runtime / runtime-e2e (firefox 3/4)
-runtime / runtime-e2e (firefox 4/4)
-runtime / runtime-e2e (webkit 1/6)
-runtime / runtime-e2e (webkit 2/6)
-runtime / runtime-e2e (webkit 3/6)
-runtime / runtime-e2e (webkit 4/6)
-runtime / runtime-e2e (webkit 5/6)
-runtime / runtime-e2e (webkit 6/6)
-e2e / e2e (chromium:1/3)
-e2e / e2e (chromium:2/3)
-e2e / e2e (chromium:3/3)
-e2e / e2e (probe:1/4)
-e2e / e2e (probe:2/4)
-e2e / e2e (probe:3/4 probe:4/4)
-e2e / e2e (samesite:1/3)
-e2e / e2e (samesite:2/3 allowance)
-e2e / e2e (samesite:3/3)
-e2e / e2e (cut)
-e2e / e2e (lock:1/2)
-e2e / e2e (lock:2/2)
-e2e / e2e (firefox:1/3 webkit:1/3)
-e2e / e2e (firefox:2/3 webkit:2/3)
-e2e / e2e (firefox:3/3 webkit:3/3)
-bundle / bundle (part 1)
-bundle / bundle (part 2)
-bundle / bundle (part 3)
-bundle / bundle (part 4)
-bundle / bundle (part 5)
-installer / installer (debian12, ubuntu2204, alma9)
-installer / release pipeline
-macos / darwin unit tests (macos-15 arm64)
-macos-installer / test releases with the darwin tarball (ubuntu)
-macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64)
-macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
-full verdict
-WANT
-}
+full_want() { awk '$1 == "job" && $2 != "pull" {sub(/^job +[a-z]+ +[^ ]+ +/, ""); print}' "$TABLE"; }
 
 # The queue's suite for each workflow, for a candidate.
 candidate_suite() {
@@ -117,6 +67,7 @@ candidate_suite() {
 }
 
 [ "${1:-}" = --want ] && { want; exit 0; }
+[ "$(full_want | grep -cx 'full verdict')" = 1 ] || { echo "full-green: $TABLE does not name the jobs of full.yml" >&2; exit 1; }
 [ "${1:-}" = --full-want ] && { full_want; exit 0; }
 # Each workflow and the queue's suite that proves it for a candidate
 # (scripts/ci-queue-proof.sh asks the queue for the same suites for staging).
@@ -126,6 +77,30 @@ if [ "${1:-}" = --candidate-suites ]; then
     echo "$wf|$cs"
   done
   exit
+fi
+# full_jobs WANTED: a run's jobs (name<TAB>conclusion) on stdin; says what is wrong.
+# Skipped, a called suite's own verdict alone is let by: full.yml's takes its place.
+full_jobs() {
+  awk -F'\t' '
+    NR == FNR {want[$0]; next}
+    $1 in want {n[$1]++}
+    $2 == "success" || $2 == "skipped" && $1 ~ /^[a-z0-9-]+ \/ [a-z0-9-]+ verdict$/ {next}
+    {print "\"" $1 "\" is " $2}
+    END {for (j in want) if (n[j] != 1) print "\"" j "\" is there " n[j] + 0 " times, not once"}' <(printf '%s\n' "$1") -
+}
+api() { "$GH" api "$@"; }
+
+if [ "${1:-}" = --run ]; then
+  [[ "${2:-}" =~ ^[0-9]+$ ]] && [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "usage: REPO=<owner/name> scripts/ci-full-green.sh --run <run>" >&2; exit 2; }
+  # GitHub's list can be some seconds behind the jobs that have just ended.
+  for wait in 5 10 20 40 0; do
+    got="$(api --paginate "repos/$REPO/actions/runs/$2/jobs?filter=latest&per_page=100" | jq -r '.jobs[] | select(.name != "full verdict") | [.name, (.conclusion // "-")] | @tsv')" &&
+      bad="$(full_jobs "$(full_want | grep -vx 'full verdict')" <<<"$got")" || bad="its jobs could not be read"
+    [ -n "$bad" ] || { echo "full-green: run $2 holds every job of scripts/ci-table.txt, green"; exit 0; }
+    sleep "${FULL_GREEN_WAIT:-$wait}"
+  done
+  echo "full-green: run $2: $(paste -sd';' - <<<"$bad")" >&2
+  exit 1
 fi
 SHA="${1:-}"
 TAG="${2:-}"
@@ -137,8 +112,6 @@ if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0
   exit 2
 fi
 
-api() { "$GH" api "$@"; }
-
 st="$(api "repos/$REPO/compare/main...$SHA" | jq -r .status)" || { echo "full-green: no comparison with main" >&2; exit 1; }
 case "$st" in identical | behind) ;; *) echo "full-green: $SHA is not on main ($st)" >&2; exit 1 ;; esac
 runs="$(api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" | jq -r '.workflow_runs[]
@@ -146,16 +119,6 @@ runs="$(api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" | j
   | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event, (.head_sha // "-"), (.run_attempt // "-" | tostring), (.head_branch // "-")] | @tsv')" || { echo "full-green: no run list" >&2; exit 1; }
 printf '%s\n' "$runs"
 
-# full_jobs: a run's jobs (name<TAB>conclusion) on stdin; says what is wrong.
-# Skipped, a called suite's own verdict alone is let by: full.yml's takes its place.
-full_jobs() {
-  awk -F'\t' '
-    NR == FNR {want[$0]; next}
-    $1 in want {n[$1]++}
-    $2 == "success" || $2 == "skipped" && $1 ~ /^[a-z0-9-]+ \/ [a-z0-9-]+ verdict$/ {next}
-    {print "\"" $1 "\" is " $2}
-    END {for (j in want) if (n[j] != 1) print "\"" j "\" is there " n[j] + 0 " times, not once"}' <(full_want) -
-}
 full="$(awk -F'\t' -v s="$SHA" '$1 == ".github/workflows/full.yml" && $7 == s && $9 == "main"' <<<"$runs" | sort -t$'\t' -k5,5r -k2,2nr | sed -n 1p)"
 if [ -n "$full" ]; then
   IFS=$'\t' read -r _ id status concl _ _ _ attempt _ <<<"$full"
@@ -164,7 +127,7 @@ if [ -n "$full" ]; then
   [ "$concl" = success ] || no "ended $concl"
   [ "$attempt" = 1 ] || no "is green on attempt $attempt, not its first: start a new run (gh workflow run full.yml)"
   got="$(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" | jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv')" || no "has no job list"
-  bad="$(full_jobs <<<"$got")" || no "has jobs that cannot be read"
+  bad="$(full_jobs "$(full_want)" <<<"$got")" || no "has jobs that cannot be read"
   [ -z "$bad" ] || no "does not hold every job green: $(paste -sd';' - <<<"$bad")"
   echo "full-green: full.yml run $id is green on $SHA, every job of it"
   exit 0

@@ -114,7 +114,7 @@ check "gate --dry-run, no list given: what the checkout changes, untracked inclu
 check "gate --quick: the same" test "$(pc_own --quick)" = "$PC_SAYS internal/cp/auth/"$'\303\251'".go, install.sh"
 rm /tmp/pc-bin/git
 check "gate --dry-run: none for layout, copy and documents" \
-  test -z "$(pc_gate "" web/dashboard/src/components/AccountMenu.tsx web/dashboard/src/api/wired.ts README.md)"
+  test -z "$(pc_gate "" web/dashboard/src/components/AccountMenu.tsx web/dashboard/src/lib/format.ts README.md)"
 
 # ---- lib/build.sh: room on the disk before a build ----
 mkdir -p /tmp/pc-bin

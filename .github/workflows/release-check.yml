@@ -97,13 +97,14 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: Checkout (scripts/ci-full-green.sh, scripts/ci-reuse.sh)
+      - name: Checkout (scripts/ci-full-green.sh, scripts/ci-reuse.sh, scripts/ci-table.txt)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci-full-green.sh
             scripts/ci-reuse.sh
+            scripts/ci-table.txt
           sparse-checkout-cone-mode: false
 
       - name: On main, each workflow's run on it green with every job it must hold (scripts/ci-full-green.sh)

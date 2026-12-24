@@ -18,6 +18,7 @@ cat >"$QU/bin2/gh" <<'EOF'
 arg() { local i j; for ((i = 2; i < $#; i++)); do [ "${!i}" != "$1" ] || { j=$((i + 1)); echo "${!j}"; }; done; }
 case "$1 $2" in
   "pr view") echo "$3" >"$QU/cur" ;;
+  "api repos/"*/labels | "api repos/"*/runs?*) ;;
   "api repos/"*)
     [ -z "${QU_FILES_FAIL:-}" ] || { echo "HTTP 502" >&2; exit 1; }
     if [ -n "${QU_FILES_502:-}" ] && [ ! -f "$QU/f502" ]; then touch "$QU/f502"; echo "HTTP 502: Bad gateway" >&2; exit 1; fi
@@ -41,7 +42,7 @@ case "$1 $2" in
     esac ;;
   "run view")
     # The green Gate's own jobs, or a queue run's failed ones.
-    case "$*" in *'== "success"'*) printf 'runtime (chromium 1/8)\ne2e (smoke)\ne2e / e2e (chromium:1/6)\n' ;; *--log-failed*) cat "$QU/log" 2>/dev/null ;; *) cat "$QU/jobs" 2>/dev/null ;; esac
+    case "$*" in *'== "success"'*) printf '%s\n' "$QU_JOBS" ;; *--log-failed*) cat "$QU/log" 2>/dev/null ;; *) cat "$QU/jobs" 2>/dev/null ;; esac
     exit 0 ;;
 esac
 exec "$QU/bin/gh" "$@"
@@ -55,7 +56,7 @@ qr() { # files of each "N=path,path", then -- and queue.sh's arguments; the gate
   shift
   qr_go "$@"
 }
-qr_go() { PATH="$QU/bin2:$QU/bin:$PATH" LEM_QUEUE_POLL=0 LEM_QUEUE_WAIT_MAX="${QU_MAX:-60}" bash "${QR_SH:-scripts/queue.sh}" "$@" >"$QU/out" 2>&1; }
+qr_go() { PATH="$QU/bin2:$QU/bin:$PATH" REPO=o/r LEM_QUEUE_POLL=0 LEM_QUEUE_WAIT_MAX="${QU_MAX:-60}" bash "${QR_SH:-scripts/queue.sh}" "$@" >"$QU/out" 2>&1; }
 order() { [ "$(paste -sd' ' "$QU/order" 2>/dev/null)" = "$1" ]; }
 
 check "queue.sh: files that cannot be read refuse" eval 'QU_FILES_FAIL=1 qr 7=docs/a.md -- $S7; [ $? = 1 ] && [ ! -f "$QU/order" ]'
@@ -63,9 +64,9 @@ check "queue.sh: files that cannot be read refuse" eval 'QU_FILES_FAIL=1 qr 7=do
 # 1. Several, all green: by risk, as given otherwise.
 at() { printf "%s@$QU_A " "$@"; }
 check "queue.sh: several are queued docs, tests, code, reviewed, CI" eval '
-  qr 5=internal/engine/x.go 6=docs/a.md 7=web/tests-runtime/tests/specs/a.spec.ts 9=scripts/a.sh 10=web/dashboard/src/a.tsx 11=README.md -- $(at 5 9 6 7 10 11) &&
+  qr 5=internal/engine/x.go 6=docs/a.md 7=web/tests-runtime/tests/specs/a.spec.ts 9=scripts/a.sh 10=web/dashboard/src/lib/a.ts 11=README.md -- $(at 5 9 6 7 10 11) &&
   order "6 11 7 10 5 9" && grep -qx "queue: in this order: #6 #11 #7 #10 #5 #9 " "$QU/out"'
-check "queue.sh: a rename out of scripts/ counts as a change to CI" eval 'qr 7=lib/x.sh,scripts/x.sh 8=internal/cp/x.go -- $(at 7 8) && order "8 7"'
+check "queue.sh: a rename out of scripts/ counts as a change to CI" eval 'qr 7=docs/x.md,scripts/x.sh 8=internal/cp/x.go -- $(at 7 8) && order "8 7"'
 check "queue.sh: one whose gate failed is skipped, the rest still queued" eval '
   qr -- --help; printf "docs/a.md\n" | tee "$QU/files.6" >"$QU/files.7"
   printf "gate fail pull_request\n" >"$QU/checks.1"; printf "gate pass pull_request\n" >"$QU/checks.2"
@@ -93,14 +94,14 @@ GOLOG='go\ttest\t2026-12-20T00:00:00Z --- FAIL: TestHolderEcho (0.31s)\ngo\ttest
 check "queue.sh: a failure in the pull request's own package is in its diff" eval '
   qr_left internal/engine/holder/echo.go "go\thttps://x/job/1\n" "$GOLOG" && grep -q "job: go https://x/job/1" "$QU/out" &&
   grep -q "test: --- FAIL: TestHolderEcho" "$QU/out" && grep -q "hint: likely in the pull request.s own diff" "$QU/out"'
-check "queue.sh: a failure its paths run, not in its diff, is in its reach" eval '
-  qr_left web/dashboard/src/a.tsx "runtime (chromium 1/8)\thttps://x/job/2\n" "r\tt\t2026-12-20T00:00:00Z   1) [chromium] › specs/other.spec.ts:10:3 › it stays\n" &&
+check "queue.sh: a failed build of what it changes, not in its diff, is in its reach" eval '
+  qr_left web/dashboard/src/a.tsx "build\thttps://x/job/2\n" "r\tt\t2026-12-20T00:00:00Z   1) [chromium] › specs/other.spec.ts:10:3 › it stays\n" &&
   grep -q "test: 1) \[chromium\] › specs/other.spec.ts" "$QU/out" && grep -q "hint: likely in what its paths run" "$QU/out"'
-check "queue.sh: a failure in a suite its paths do not run is unrelated" eval '
-  qr_left docs/a.md "runtime (chromium 1/8)\thttps://x/job/2\n" "r\tt\t2026-12-20T00:00:00Z   1) [chromium] › specs/other.spec.ts:10:3 › it stays\n" &&
+check "queue.sh: a failed build of a change with nothing to build is unrelated" eval '
+  qr_left docs/a.md "build\thttps://x/job/2\n" "r\tt\t2026-12-20T00:00:00Z   1) [chromium] › specs/other.spec.ts:10:3 › it stays\n" &&
   grep -q "hint: likely unrelated to it" "$QU/out"'
 check "queue.sh: a spec of the pull request's own is in its diff" eval '
-  qr_left web/tests-runtime/tests/specs/mine.spec.ts "runtime (chromium 1/8)\thttps://x/job/2\n" "r\tt\t2026-12-20T00:00:00Z   ✘ 3 [chromium] › specs/mine.spec.ts:4:1 › x\n" &&
+  qr_left web/tests-runtime/tests/specs/mine.spec.ts "build\thttps://x/job/2\n" "r\tt\t2026-12-20T00:00:00Z   ✘ 3 [chromium] › specs/mine.spec.ts:4:1 › x\n" &&
   grep -q "hint: likely in the pull request.s own diff" "$QU/out"'
 check "queue.sh: one that left red is not queued again" eval '
   qr_left docs/a.md "" "" && [ "$(grep -c "enqueuePullRequest" "$QU/calls")" = 1 ]'

@@ -13,9 +13,11 @@
 # COMMIT is all 40 digits: fewer could be made to match another. That it was
 # reviewed is for whoever runs this to know. Refused: a pull request that is not
 # open, is a draft, has another head than COMMIT, conflicts with main, has a red
-# gate or a green one without the browser shards its change needs, or stands on another's branch. A stack lands from the bottom up: when the
-# lower one has merged, GitHub moves the next onto main, which needs a Gate run
-# of its own there.
+# gate or a green one without the jobs its change needs (scripts/ci-table.txt),
+# stands on another's branch, or would go into a main that is shut
+# (scripts/main-open.sh, which says the way in for the fix). A stack lands from
+# the bottom up: when the lower one has merged, GitHub moves the next onto main,
+# which needs a Gate run of its own there.
 #
 # Several are queued as each turns green, and those green at once in the order
 # that costs least when one fails, since every entry behind a failed one is built
@@ -112,22 +114,15 @@ gate() { # N COMMIT, sets verdict
   fi
 }
 
-# A browser test that passes only on its retry is red in a pull request's Gate
-# and not in the queue's, so a Gate without the shards the change needs has not
-# shown what the queue would let through.
-whole() { # N RUN
-  local plan ran
+# The queue runs no suite: what the pull request's own Gate left out runs only
+# on main. queue-entries.sh refuses such an entry there; here it costs no queue run.
+whole() { # N RUN, sets lacks
+  local jobs ran
   files_of "$1"
-  plan="$(CI_TIER=fast bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$1")" || exit 1
-  grep -qE '^(runtime|e2e|e2e_cp)=true$' <<<"$plan" || return 0
+  jobs="$(bash "$REPO_ROOT/scripts/ci-paths.sh" --jobs --files "$SCRATCH/files.$1")" || exit 1
   ran="$(api gh run view "$2" --json jobs -q '.jobs[] | select(.conclusion == "success") | .name')" || exit 1
-  ran_for runtime '^runtime \(chromium ' &&
-    # The full-ci label's run has every Chromium lane in place of the smoke lane.
-    ran_for e2e '^e2e (\(smoke\)|/ e2e \(chromium:)' &&
-    ran_for e2e_cp '^e2e / e2e \(chromium:'
-}
-ran_for() { # PLAN-KEY JOB, over whole's plan and ran
-  ! grep -qx "$1=true" <<<"$plan" || grep -qE "$2" <<<"$ran"
+  lacks="$(grep . <<<"$jobs" | grep -vxF -f <(printf '%s\n' "$ran") || true)"
+  [ -z "$lacks" ]
 }
 
 refuse() { echo "queue: $*" >&2; return 1; }
@@ -152,12 +147,13 @@ enqueue() { # N
     refuse "#$n stands on $base${on:+ (#$on)}, not on main. Land that one first; GitHub then moves #$n onto main. Start its Gate there: $(gate_anew "$n" "$commit")" || return
   fi
   [ "$mergeable" != CONFLICTING ] || refuse "#$n conflicts with main: merge main into it, and have that read" || return
+  (cd "$REPO_ROOT" && bash scripts/main-open.sh "$n") || return 1
   gate "$n" "$commit"
   case "$verdict" in
     pass) ;;
     pending) return 3 ;;
     stale) refuse "#$n was moved onto main after its Gate began, so that run tested another base. Start one on main: $(gate_anew "$n" "$commit")" || return ;;
-    partial) refuse "#$n's green Gate left out browser shards its change needs. Start one that runs them: $(gate_anew "$n" "$commit")" || return ;;
+    partial) refuse "#$n's green Gate left out what its change needs: $(paste -sd';' - <<<"$lacks"). Start one that runs them: $(gate_anew "$n" "$commit")" || return ;;
     *) refuse "#$n: gate failed" || return ;;
   esac
   [ "$mergeable" = MERGEABLE ] || return 3
@@ -231,11 +227,11 @@ report_exit() { # N
     done <"$SCRATCH/files.$1"
   done
   if [ "$where" != diff ]; then
-    plan="$(CI_TIER=queue bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$1" 2>/dev/null)" || plan=""
+    plan="$(bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$1" 2>/dev/null)" || plan=""
     while IFS=$'\t' read -r j _; do
       [ -n "$j" ] || continue
       k="$(sed -E 's/[ (/].*//; s/-/_/g' <<<"$j")"
-      if grep -qxE "($k|full)=true" <<<"$plan"; then where=reach; fi
+      if grep -qx "$k=true" <<<"$plan"; then where=reach; fi
     done <<<"$jobs"
   fi
   case "$where" in

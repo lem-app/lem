@@ -321,11 +321,11 @@ check "quarantine-may.txt: Lock, own tabs, guests, shares and the gate's own sec
   eval '[ -s scripts/quarantine-may.txt ] && ! grep -v "^  › " scripts/quarantine-may.txt | grep -E "^(own-tab|two-tabs|early-ready|keyboard-tab|agent-(guest|ask|decide|copy|attach)|workspace-tiling|status-panes|restart|connection|find|signout|screens-(sharing|open-ask|file-viewer)|1[0-8]-|2[0-689]-|[3-9][0-9]-|[^#]*lock)" >&2'
 q_wired() { # gate.yml: the check on every event, with what it reads GitHub by and no more
   local job
-  job="$(sed -n '/^  license-headers:$/,/^  [a-z]/p' "$1")"
-  [ "$(sed -n '/^    permissions:$/,/^    [a-z]*:$/p' <<<"$job" | grep '^      ' | tr -d ' ' | paste -sd' ')" = "contents:read actions:read issues:read" ] &&
+  job="$(sed -n '/^  static:$/,/^  [a-z]/p' "$1")"
+  [ "$(sed -n '/^    permissions:$/,/^    [a-z]*:$/p' <<<"$job" | grep '^      ' | tr -d ' ' | paste -sd' ')" = "contents:read pull-requests:read actions:read issues:read" ] &&
     [ "$(grep -A3 '(scripts/check-quarantine.sh)$' <<<"$job" | tail -n 3)" = "$(printf '        env:\n          GH_TOKEN: ${{ github.token }}\n        run: ./scripts/check-quarantine.sh')" ]
 }
-check "gate.yml: license-headers runs check-quarantine.sh, reading runs and issues" q_wired .github/workflows/gate.yml
+check "gate.yml: static runs check-quarantine.sh, reading runs and issues" q_wired .github/workflows/gate.yml
 sed 's#run: ./scripts/check-quarantine.sh#& --no-issue#' .github/workflows/gate.yml >"$Q/gate.yml"
 check "gate.yml guard: the check without the issue is caught" not q_wired "$Q/gate.yml"
 sed 's/^      issues: read/      issues: write/' .github/workflows/gate.yml >"$Q/gate.yml"
@@ -340,9 +340,7 @@ done
 rm scripts/gate-mutant.sh
 check "gate.sh --dry-run: an independent review reads the may list and its tagged tests first" q_reviewed scripts/quarantine-may.txt
 echo quarantine.json >"$Q/files"
-for t in fast queue; do
-  check "ci-paths: the list alone waits for no suite ($t)" eval "[ \"\$(CI_TIER=$t bash scripts/ci-paths.sh --files '$Q/files' | grep '=true\$')\" = plan_ok=true ]"
-done
+check "ci-paths: the list alone waits for no suite" eval '[ -z "$(bash scripts/ci-paths.sh --jobs --files "$Q/files")" ]'
 check "ci-paths: the list is a change to tests" eval '[ "$(bash scripts/ci-paths.sh --classify "$Q/files")" = "tests quarantine.json" ]'
 echo web/quarantine.json >"$Q/files"
-check "ci-paths: another file of its name is not the list" eval 'bash scripts/ci-paths.sh --files "$Q/files" | grep -x full=true >/dev/null'
+check "ci-paths: another file of its name is not the list" eval '! bash scripts/ci-paths.sh --files "$Q/files" 2>/dev/null'

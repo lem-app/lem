@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
-# needs: 13-
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 # A fake gh answers each API path (its last argument) from a file; a missing
@@ -289,8 +288,6 @@ check "ci-reuse: an API error (no run record): runs" unproven go
 usage() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-reuse.sh "$@" >/dev/null 2>&1; [ $? = 2 ]; }
 check "ci-reuse: a candidate-only suite without --candidate is a usage error" usage dashboard "$CR_SHA"
 check "ci-reuse: a short sha is a usage error" usage go 1111111
-check "ci-paths: ci-reuse.sh itself runs everything" is_all scripts/ci-reuse.sh
-check "ci-paths: ci-full-green.sh itself runs everything" is_all scripts/ci-full-green.sh
 
 # Each of main's workflows has a push run on S, every job green (the jobs
 # the table names, their shards beside them, a reusable workflow's reuse
@@ -470,83 +467,54 @@ fg_base
 { fg_wf go.yml | sed "s/\$/${FT}success/"; fg_shards go.yml | sed "s/\$/${FT}skipped/"; } | fg_rows "$(fg_id go.yml)"
 check "full-green: go skipped with no reuse job: refused, though proven" not green_full
 
-# In the reused workflows and gate.yml's runtime job, nothing may depend on
-# the event outside this allowlist: the reuse job's own `if`, runtime-e2e's
-# Chromium exclusion on a pull request and in the queue (gate.yml's runtime
-# job runs those specs there), e2e's lanes excluded by the gate's plan (main
-# reuses only a run of every lane), RT_ALL_ENGINES, the queue's liveness
-# check, and the retried-pass steps: the queue and a push to main must
-# judge alike, so the result main reuses was judged as main judges. Only
-# e2e's full sizes differ, as written: main's lanes run them, or, when main
-# reuses the queue's lanes, its e2e-full job runs them alone.
-E2E_SIZE="$(cat <<'SIZE'
-          E2E_FULL: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && '1' || '' }}
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
-          E2E_FULL: "1"
-          E2E_FULL_ONLY: "1"
-          EVENT: ${{ github.event_name }}
-SIZE
-)"
+# What a suite tests is the same whoever starts it: a change's own Gate, where
+# its security suites run before it merges, and main's full run. A line of its
+# workflow may ask for the event, the ref or an input only as one of these.
+event_lines() {
+  cat <<'LINES'
+        part: ${{ fromJSON(inputs.parts || '*
+        lanes: ${{ fromJSON(inputs.lanes || '*
+    if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go*
+    if: ${{ !cancelled() && !inputs.called }}
+          RT_ALL_ENGINES: "1"
+          E2E_FULL: ${{ github.event_name != 'pull_request' && '1' || '' }}
+          LEM_GO_TEST_DARWIN: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '360' || '' }}
+LINES
+}
 event_free() { # the workflows directory
-  local d="$1" f bad=0 body
-  for f in runtime-e2e.yml e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml gate.yml; do
-    [ -f "$d/$f" ] || return 1
-    if [ "$f" = gate.yml ]; then
-      body="$(awk '/^  runtime:$/ {p = 1; print; next} p && /^  [a-z]/ {p = 0} p' "$d/$f")"
-      [ -n "$body" ] || return 1
-    else
-      body="$(cat "$d/$f")"
-      # The decision step, alone: its own lines, from its id to its run.
-      if [ "$f" = runtime-e2e.yml ] || [ "$f" = e2e.yml ]; then
-        body="$(awk -v want='        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' '
-          /^        id: retried$/ {s = 1; next}
-          s && /^        run: / {s = 0; if ($0 != want) print "a decision step that is not retried-pass.sh: github.event"; next}
-          !s {print}
-          END {if (s) print "a decision step with no run: github.event"}' <<<"$body")"
-      fi
-      [ "$(grep -cxF "    if: github.event_name == 'push'" <<<"$body")" = 1 ] || bad=1
-      grep -A1 -x '  reuse:' <<<"$body" | grep -xF "    if: github.event_name == 'push'" >/dev/null || bad=1
-    fi
-    # A suite's verdict is for a run of the workflow itself, and tests nothing:
-    # that one condition, once (section 29 holds it to the verdict).
-    if [ "$f" != gate.yml ] && [ "$f" != macos.yml ]; then
-      [ "$(grep -cxF '    if: ${{ !cancelled() && !inputs.called }}' <<<"$body")" = 1 ] || bad=1
-      body="$(grep -vxF '    if: ${{ !cancelled() && !inputs.called }}' <<<"$body")"
-    fi
-    # The queue's liveness check stops a replaced run and changes nothing a
-    # run tests: allowed as written, nowhere else.
+  local d="$1" f body l a ok
+  for f in runtime-e2e.yml e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml; do
+    body="$(cat "$d/$f")" || return 1
+    # What decides on a pass at the second try, alone: from its id to its run.
+    body="$(awk -v want='        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' '
+      /^        id: retried$/ {s = 1; next}
+      s && /^        run: / {s = 0; if ($0 != want) print "not retried-pass.sh: github.event"; next}
+      !s {print}
+      END {if (s) print "no run: github.event"}' <<<"$body")"
+    # The queue's liveness check stops a replaced run and changes nothing a run tests.
     body="${body//"$QUEUE_LIVE"/}"
-    grep -vE '^[[:space:]]*#' <<<"$body" |
-      grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.' |
-      grep -vxF "    if: github.event_name == 'push'" |
-      grep -vxF "        exclude: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{\"part\":\"chromium 1/5\"},{\"part\":\"chromium 2/5\"},{\"part\":\"chromium 3/5\"},{\"part\":\"chromium 4/5\"},{\"part\":\"chromium 5/5\"}]' || '[]') }}" |
-      grep -vxF "        exclude: \${{ fromJSON(inputs.tier == 'fast' && '[{\"lanes\":\"probe:1/4\"},{\"lanes\":\"probe:2/4\"},{\"lanes\":\"probe:3/4 probe:4/4\"},{\"lanes\":\"samesite:1/3\"},{\"lanes\":\"samesite:2/3 allowance\"},{\"lanes\":\"samesite:3/3\"},{\"lanes\":\"cut\"},{\"lanes\":\"lock:1/2\"},{\"lanes\":\"lock:2/2\"},{\"lanes\":\"firefox:1/3 webkit:1/3\"},{\"lanes\":\"firefox:2/3 webkit:2/3\"},{\"lanes\":\"firefox:3/3 webkit:3/3\"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{\"lanes\":\"firefox:1/3 webkit:1/3\"},{\"lanes\":\"firefox:2/3 webkit:2/3\"},{\"lanes\":\"firefox:3/3 webkit:3/3\"}]' || '[]') }}" |
-      grep -vxF '          RT_ALL_ENGINES: "1"' | { if [ "$f" = e2e.yml ]; then grep -vxF "$E2E_SIZE"; else cat; fi; } | grep . >/dev/null && bad=1
+    while IFS= read -r l; do
+      ok=0
+      while IFS= read -r a; do [ "$l" = "$a" ] || { [[ "$a" == *'*' && "$l" == "${a%'*'}"* && "$l" != *github.* ]]; } && ok=1; done < <(event_lines)
+      [ "$ok" = 1 ] || return 1
+    done < <(grep -vE '^[[:space:]]*#' <<<"$body" |
+      grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.')
   done
-  [ "$bad" = 0 ]
 }
 WFT=/tmp/wf
-check "reused suites: no event-dependent step in the workflows as they are" event_free .github/workflows
+check "suites: the same for a pull request and for main, but for the lines written here" event_free .github/workflows
 plant() { # file, after this line (fixed string), insert this line
   rm -rf "$WFT" && cp -r .github/workflows "$WFT"
   awk -v a="$2" -v l="$3" '{print} $0 == a && !d {print l; d = 1}' "$WFT/$1" >"$WFT/x" && mv "$WFT/x" "$WFT/$1"
+  ! cmp -s ".github/workflows/$1" "$WFT/$1"
 }
-plant bundle.yml '    steps:' "      - if: github.event_name == 'push'"
-check "reused suites: a main-only step in bundle.yml fails the guard" not event_free "$WFT"
-plant installer.yml '    steps:' "    if: github.event_name == 'push'"
-check "reused suites: a second event \`if\` in installer.yml fails the guard" not event_free "$WFT"
-plant go.yml '    steps:' '    env: { E2E_FULL: "${{ github.ref == '"'"'refs/heads/main'"'"' }}" }'
-check "reused suites: a value from github.ref in go.yml fails the guard" not event_free "$WFT"
-plant gate.yml '          RT_SPLIT: "2"' '          RT_ALL_ENGINES: ${{ github.event_name }}'
-check "reused suites: an event-dependent env in gate.yml's runtime job fails the guard" not event_free "$WFT"
-plant runtime-e2e.yml '          RT_SPLIT: "2"' '          EVENT: ${{ github.event_name }}'
-check "reused suites: runtime-e2e's run step reading the event, as the decision step does, fails the guard" not event_free "$WFT"
-plant runtime-e2e.yml '          WHAT: ${{ matrix.part }}' '          REF: ${{ github.ref }}'
-check "reused suites: another step reading the ref fails the guard" not event_free "$WFT"
-plant macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
-check "reused suites: a step reading GITHUB_EVENT_NAME in macos.yml fails the guard" not event_free "$WFT"
-plant e2e.yml '          E2E_LANES: ${{ matrix.lanes }}' "          E2E_SMALL: \${{ github.event_name == 'merge_group' && '1' || '' }}"
-check "reused suites: another event-dependent value in e2e.yml fails the guard" not event_free "$WFT"
-plant go.yml '    steps:' '      - env: { E2E_FULL_ONLY: "1" }'
-check "reused suites: e2e's full-size lines in go.yml fail the guard" not event_free "$WFT"
-
+event_differs() { plant "$@" && ! event_free "$WFT"; }
+event_plant() { check "suites plant: $1 fails" event_differs "${@:2}"; }
+event_plant "a main-only step in bundle.yml" bundle.yml '    steps:' "      - if: github.event_name == 'push'"
+event_plant "a value from github.ref in go.yml" go.yml '    steps:' '    env: { X: "${{ github.ref }}" }'
+event_plant "runtime-e2e's run step reading the event, as the decision step does," runtime-e2e.yml '          RT_SPLIT: "2"' '          EVENT: ${{ github.event_name }}'
+event_plant "a step reading GITHUB_EVENT_NAME in macos.yml" macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
+event_plant "another event-dependent value in e2e.yml" e2e.yml '          E2E_LANES: ${{ matrix.lanes }}' "          E2E_SMALL: \${{ github.event_name == 'pull_request' && '1' || '' }}"
+event_plant "e2e's full-size line in go.yml" go.yml '    steps:' '      - env: { E2E_FULL_ONLY: "1" }'
+event_plant "a job of go.yml left out of a pull request" go.yml '  go-race-cp:' "    if: \${{ !inputs.only || contains(fromJSON(inputs.only), 'go') || github.event_name == 'pull_request' }}"

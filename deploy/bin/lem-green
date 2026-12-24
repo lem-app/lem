@@ -12,7 +12,8 @@
 # never from the commit's check runs, which anyone who can push may add to.
 # That the commit is main's is the caller's to show.
 #
-# A job skipped by main's run (reuse.yml found its pull request had run it
+# A job skipped by main's run (on a commit from before full.yml, whose reuse.yml
+# found its pull request had run it
 # green on the same tree) counts only when all hold:
 #   1. the workflow's suite column is not `-`;
 #   2. the run is its first attempt: a re-run's skip counts for nothing;
@@ -206,9 +207,10 @@ lem_green_judge() {
 }
 
 # Staging alone: publish-main.yml's green run on the commit says the merge
-# queue's run of it proved every suite (scripts/ci-queue-proof.sh), by its job
-# "staging may deploy" green on its newest attempt: skipped, it did not.
-# Main's own runs are then not awaited.
+# queue's run of it was green (scripts/ci-queue-proof.sh), by its job
+# "staging may deploy" green on its newest attempt: skipped, it was not.
+# Main's own runs, and so every suite the change's paths do not ask for, are
+# then not awaited.
 # lem-promote and releases never take this.
 #
 # lem_green_queue SHA RUNS.tsv JOBS_FN; exit 0: proven; 1: not; 2: a failed fetch.
@@ -220,7 +222,7 @@ lem_green_queue() {
   [ -n "$key" ] || { echo "lem-green: no green run of publish-main.yml on $sha" >&2; return 1; }
   got="$("$jobs_fn" "$key")" || { echo "lem-green: could not read the jobs of publish-main.yml run $key" >&2; return 2; }
   c="$(lem_green_latest "$LEM_GREEN_QUEUE_JOB" <<<"$got")"
-  [ "$c" = success ] || { echo "lem-green: publish-main.yml run $key on $sha has \"$LEM_GREEN_QUEUE_JOB\" ${c:-missing}: the merge queue did not prove every suite" >&2; return 1; }
+  [ "$c" = success ] || { echo "lem-green: publish-main.yml run $key on $sha has \"$LEM_GREEN_QUEUE_JOB\" ${c:-missing}: the merge queue did not prove it" >&2; return 1; }
 }
 
 lem_green_jobs_file() { awk -F'\t' -v k="$1" '$1 == k {print $2 "\t" $3 "\t" $4}' "$LEM_GREEN_JOBS"; }

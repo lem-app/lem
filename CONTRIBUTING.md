@@ -53,6 +53,13 @@ scripts/go-test.sh        # proves the setup works: Go build, vet and tests in D
 `scripts/gate.sh` runs what the pull-request gate runs for your change. Afterwards,
 `scripts/e2e-clean.sh --mine` removes what this checkout left in Docker.
 
+What a pull request runs is decided by its paths, in [`scripts/ci-table.txt`](scripts/ci-table.txt):
+the first class a path matches names its suites, and a change to security code runs all of that
+code's own. A path no class matches is refused, so a new kind of file adds a line there. The merge
+queue then checks that the merged tree builds, and [`full.yml`](.github/workflows/full.yml) runs every
+suite on main, one run for all that merged meanwhile. While that run is red, nothing merges but its
+fix: a `gh pr revert`, labelled `fixes-main`. A release takes only a commit on which every suite passed.
+
 ## Pull requests
 
 Push your branch to your fork and open a pull request against `main`, titled `area: what changed`

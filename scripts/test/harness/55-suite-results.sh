@@ -2,25 +2,23 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 # needs: 16-
-# needs: 29-
 # Sourced by scripts/test/harness-test.sh; not run alone. It reads what
-# sections 16 (ci-reuse.sh against a made-up GitHub) and 29 (sv_expand)
-# define: scripts/harness-test.sh 16- 29- 55-
+# section 16 (ci-reuse.sh against a made-up GitHub) defines:
+# scripts/harness-test.sh 16- 55-
 
 # Every way a job of a suite can end badly in the queue's run, for every
-# suite: ci-reuse.sh, which main's reuse, a release candidate's check and
-# staging's proof all go through, takes none of them. The names come from
-# the workflows, never from ci-reuse.sh.
+# suite: ci-reuse.sh takes none of them. The runs it still reads are those of
+# commits older than full.yml, so the names are what those runs hold.
 SR_CANDIDATE_E2E='^e2e / e2e \((firefox|webkit):'
 sr_names() { # suite: its jobs in a queue run that planned everything
   case "$1" in
-    runtime) sv_expand .github/workflows/gate.yml | grep '^runtime (chromium '
-      sv_expand .github/workflows/runtime-e2e.yml | grep -v '^runtime-e2e (chromium ' | sed 's#^#runtime-full / #' ;;
-    go) sv_expand .github/workflows/go.yml | sed 's#^#go-full / #' ;;
-    e2e) sv_expand .github/workflows/e2e.yml | grep -v '^e2e full size ' | sed 's#^#e2e / #' ;;
-    macos_installer) sv_expand .github/workflows/macos-installer.yml | sed 's#^#macos-installer / #' ;;
-    bundle | installer) sv_expand ".github/workflows/$1.yml" | sed "s#^#$1 / #" ;;
-  esac | grep -vE ' / (reuse|[a-z0-9-]+ verdict)$'
+    runtime) tr ';' '\n' <<<"$CR_FULL" | grep -E '^runtime( \(chromium|-full / )' ;;
+    go) tr ';' '\n' <<<"$CR_FULL" | grep '^go-full / ' ;;
+    macos_installer) tr ';' '\n' <<<"$CR_FULL" | grep '^macos-installer / ' ;;
+    e2e) printf 'e2e / e2e (%s)\n' chromium:{1..6}/6 'probe:1/4' 'probe:2/4' 'probe:3/4 probe:4/4' 'lock:1/2' 'lock:2/2' \
+      'samesite:1/3' 'samesite:2/3 allowance' 'samesite:3/3' 'cut' 'firefox:1/3 webkit:1/3' 'firefox:2/3 webkit:2/3' 'firefox:3/3 webkit:3/3' ;;
+    bundle | installer) tr ';' '\n' <<<"$CR_FULL" | grep "^$1 / " ;;
+  esac
 }
 SR_SUITES="runtime go bundle installer macos_installer e2e"
 SR_ALL="gate;macos / darwin unit tests (macos-15 arm64);$(for s in $SR_SUITES; do sr_names "$s"; done | paste -sd';')"
@@ -60,34 +58,4 @@ for s in $SR_SUITES; do
   check "suite results: $s with any job failed, cancelled, timed out, skipped or missing is taken by neither" sr_every "$s"
 done
 
-# A shard in the workflow and not in ci-reuse.sh, or the reverse, would let a
-# run without it pass: the two lists are the same, for each suite.
-sr_lists_ok() { # ci-reuse.sh, the workflows' directory
-  local s got want
-  for s in $SR_SUITES; do
-    want="$(cd "$2/../.." && sr_names "$s" | sort)"
-    ! grep -q UNREADABLE <<<"$want" || { echo "$s: a matrix that cannot be read" >&2; return 1; }
-    got="$(sv_reuse_jobs "$1" "$s" | sort)"
-    [ -n "$got" ] && [ "$got" = "$want" ] || { echo "$s: ci-reuse.sh's jobs are not the workflow's" >&2; return 1; }
-    got="$(CANDIDATE=1 sv_reuse_jobs "$1" "$s" | sort)"
-    [ "$s" != e2e ] || want="$(grep -vE "$SR_CANDIDATE_E2E" <<<"$want")"
-    [ "$got" = "$want" ] || { echo "$s: a candidate's jobs are not the workflow's" >&2; return 1; }
-  done
-}
-check "suite results: ci-reuse.sh names every job and shard of every suite, and no other" sr_lists_ok scripts/ci-reuse.sh .github/workflows
-SRD=/tmp/sr
-srplant() { # workflow file, sed script: the lists disagree once the workflow alone changes
-  rm -rf "$SRD" && mkdir -p "$SRD/.github" && cp -r .github/workflows "$SRD/.github/workflows" && sed -i "$2" "$SRD/.github/workflows/$1"
-  ! cmp -s ".github/workflows/$1" "$SRD/.github/workflows/$1" && ! sr_lists_ok scripts/ci-reuse.sh "$SRD/.github/workflows" 2>/dev/null
-}
-check "suite results guard: a bundle part added to its matrix alone fails" srplant bundle.yml 's/^        part: \[1, 2, 3, 4, 5\]$/        part: [1, 2, 3, 4, 5, 6]/'
-check "suite results guard: the installer's job renamed alone fails" srplant installer.yml 's/^    name: installer (debian12, ubuntu2204, alma9)$/    name: installer (debian12, alma9)/'
-check "suite results guard: a WebKit shard dropped from its matrix alone fails" srplant runtime-e2e.yml '/^          - "webkit 6\/6"$/d'
-check "suite results guard: an e2e lane dropped from its matrix alone fails" srplant e2e.yml '/^          - "cut"$/d'
-check "suite results guard: a job of go.yml renamed alone fails" srplant go.yml 's/^    name: go (harness tests)$/    name: go (harness)/'
-srmutant() { # sed script: the lists disagree once ci-reuse.sh alone changes
-  sed "$1" scripts/ci-reuse.sh >/tmp/sr-reuse.sh && ! cmp -s scripts/ci-reuse.sh /tmp/sr-reuse.sh && ! sr_lists_ok /tmp/sr-reuse.sh .github/workflows 2>/dev/null
-}
-check "suite results guard: a Firefox shard left out of ci-reuse.sh fails" srmutant "s/(firefox %s\\/4)\\\\n' 1 2 3 4 ;;/(firefox %s\\/4)\\\\n' 1 2 3 ;;/"
-check "suite results guard: a lane every plan runs left out of a candidate's e2e fails" srmutant "s/ 'samesite:3\\/3' 'cut'\$/ 'samesite:3\\/3'/"
 cr_base

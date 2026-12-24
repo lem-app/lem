@@ -115,13 +115,13 @@ tw_mutant "timer-sleep" 's/r = "timer-sleep"/r = ""/' e2e/tests/specs/a.spec.ts 
 # with the history they diff against.
 pd_wired() { # gate.yml
   local job
-  job="$(sed -n '/^  license-headers:$/,/^  [a-z]/p' "$1")"
+  job="$(sed -n '/^  static:$/,/^  [a-z]/p' "$1")"
   grep -qxF '          fetch-depth: 0' <<<"$job" &&
     grep -qxF '        run: ./scripts/check-pr-diff.sh' <<<"$job" &&
     grep -qxF '        run: ./scripts/check-test-waits.sh' <<<"$job" &&
     ! grep -q '^        if:.*check-pr-diff\|continue-on-error' <<<"$job"
 }
-check "check-pr-diff and check-test-waits: wired into gate.yml's license-headers job" pd_wired .github/workflows/gate.yml
+check "check-pr-diff and check-test-waits: wired into gate.yml's static job" pd_wired .github/workflows/gate.yml
 sed '/run: .\/scripts\/check-test-waits.sh/d' .github/workflows/gate.yml >/tmp/pd-gate.yml
 pd_unwired() { ! pd_wired "$1"; }
 check "check-pr-diff wiring guard: a gate.yml without check-test-waits fails" pd_unwired /tmp/pd-gate.yml
