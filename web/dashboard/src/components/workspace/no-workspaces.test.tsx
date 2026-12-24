@@ -11,9 +11,14 @@ import type { SyncHandle, SyncStatus } from '@/runtime/workspace-sync';
 import { L, layoutOf, row } from '@/test-layout';
 import { renderSignedIn } from '@/test-utils';
 import { CFG } from '@/test-workspace';
+import { FIRST_READ_MS, useWithoutWorkspace } from './sync-status';
 import { WorkspaceList } from './WorkspaceList';
 
 const NONE: Layout = { workspaces: [], panes: [] };
+
+function View() {
+  return <WorkspaceView visible without={useWithoutWorkspace()} />;
+}
 
 function setup(layout: Layout, sync?: SyncHandle) {
   const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', null);
@@ -21,7 +26,7 @@ function setup(layout: Layout, sync?: SyncHandle) {
   renderSignedIn(
     <>
       <WorkspaceList mount="sidebar" />
-      <WorkspaceView visible />
+      <View />
     </>,
     { api: {}, lem: { workspace: ws, workspaceSync: sync } },
   );
@@ -36,6 +41,7 @@ function reading() {
       return status;
     },
     refused: false,
+    over: false,
     tryAgain: vi.fn(),
     subscribe: (fn: () => void) => {
       fns.add(fn);
@@ -59,7 +65,10 @@ const closeFromMenu = (label: string) => {
 };
 
 beforeEach(() => history.replaceState(null, '', '/workspaces'));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe('no workspaces', () => {
   it('one button makes the first, with its empty pane; that pane closed, there are none again', () => {
@@ -91,21 +100,48 @@ describe('no workspaces', () => {
     expect(count(ws)).toBe(0);
   });
 
-  it('is not said before a read succeeded: Loading, then Try again once it failed', () => {
+  it('is not said before a read succeeded: Loading once it is late, Try again once it failed', () => {
+    vi.useFakeTimers();
     const { sync, become } = reading();
     const ws = setup(NONE, sync);
+    const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+    wait(FIRST_READ_MS - 1);
+    expect(screen.queryByTestId('no-workspaces')).toBeNull();
+    wait(1);
     expect(view().getByText('Loading…')).toBeTruthy();
     expect(make()).toBeNull();
     become('unsaved');
     expect(view().queryByText('Loading…')).toBeNull();
     expect(view().getByText('Failed to load.')).toBeTruthy();
     expect(view().queryByText('No workspaces')).toBeNull();
+    expect(view().queryByText('Not saved')).toBeNull();
     expect(make()).toBeNull();
     fireEvent.click(view().getByRole('button', { name: 'Try again' }));
     expect(sync.tryAgain).toHaveBeenCalledOnce();
+    become('loading');
+    expect(view().getByText('Loading…')).toBeTruthy();
     act(() => ws.adoptLayout(NONE));
     become('saved');
     expect(view().getByText('No workspaces')).toBeTruthy();
     expect(make()).toBeTruthy();
+  });
+
+  it('a retry after a quick failure says Loading at once', () => {
+    vi.useFakeTimers();
+    const { sync, become } = reading();
+    setup(NONE, sync);
+    become('unsaved');
+    act(() => void vi.advanceTimersByTime(0));
+    become('loading');
+    expect(view().getByText('Loading…')).toBeTruthy();
+  });
+
+  it('a workspace made here while the read fails is not saved, and that is said', () => {
+    const { sync, become } = reading();
+    const ws = setup(NONE, sync);
+    become('unsaved');
+    act(() => void ws.newWorkspace());
+    expect(view().getByText('Not saved')).toBeTruthy();
+    expect(view().queryByText('Failed to load.')).toBeNull();
   });
 });

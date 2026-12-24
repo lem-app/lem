@@ -14,6 +14,7 @@ import { asTaken, createBox, drawPicture, isSent, shownMessage } from './agent-b
 import { CHANGES, CUT, HIDDEN, arrange, button, changeCounts, countsInto, diffRows, fileOf, isObject, make, member, pathOf, shortPath, shownText } from './agent-diff.js';
 import { createDecide } from './agent-decide.js';
 import { meantPath } from './agent-file.js';
+import { agentNames } from './agent-names.js';
 import { AgentPanel, panelKey } from './agent-panel.js';
 import { AgentStream, ID, TurnMark, working } from './agent-stream.js';
 import { MD, markdown } from './markdown.js';
@@ -158,7 +159,6 @@ export function layoutNow({ present, choice, width, asking }) {
     return base === 'agent' && asking ? 'asking' : base;
 }
 
-const AGENT_NAMES = new Map([['claude-code', 'Claude Code']]);
 const STATUS_WORDS = { idle: 'Ready', busy: 'Working', waiting: 'Needs you' };
 
 // What a tab keeps of one conversation; nothing, of an entry that cannot be read.
@@ -415,10 +415,10 @@ export class AgentView {
         foot.append(this.down);
         this.ask = make('div', 'lem-agent-ask');
         this.ask.hidden = true;
-        const askText = make('span', '', 'Claude is asking something in the terminal');
-        askText.setAttribute('role', 'status');
+        this.askText = make('span');
+        this.askText.setAttribute('role', 'status');
         this.askOpen = button('', 'Open terminal', () => this.peekTerminal());
-        this.ask.append(askText, this.askOpen);
+        this.ask.append(this.askText, this.askOpen);
         this.boxEl = make('div', 'lem-agent-box');
         // What the agent asks lies on the box, where the eyes and the thumb are.
         this.decide = createDecide({
@@ -1116,7 +1116,12 @@ export class AgentView {
 
     say() {
         const { session, state } = this.model;
-        this.name.textContent = session === null && !this.ended ? '' : AGENT_NAMES.get(session?.agent) ?? (this.ended ? this.name.textContent : 'Agent');
+        if (session !== null) {
+            const { full, short } = agentNames(session.agent);
+            this.name.textContent = full;
+            const asking = `${short} is asking`;
+            if (this.askText.textContent !== asking) this.askText.textContent = asking;
+        } else if (!this.ended) this.name.textContent = '';
         this.status.textContent = this.ended ? 'Ended' : !this.stream.live ? 'Reconnecting' : state === null ? '' : STATUS_WORDS[state.status];
         this.status.dataset.status = this.ended || !this.stream.live ? '' : state?.status ?? '';
         this.tell();

@@ -252,6 +252,7 @@ describe('no workspaces', () => {
     await tick();
     expect(api.workspace).toHaveBeenCalledTimes(1);
     sync.tryAgain();
+    expect(sync.status).toBe('loading');
     await tick();
     expect(ws.toLayout()).toEqual(stored);
     expect(sync.status).toBe('saved');

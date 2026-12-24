@@ -5,7 +5,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, open, signIn, phoneMore, workspace } from '../lib/rt.ts';
+import { D, RES, open, setHooks, signIn, phoneMore, workspace } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -66,5 +66,27 @@ test('no workspaces', async ({ page }) => {
     await page.setViewportSize({ width, height });
     await expect(workspace(page).getByRole('button', { name: 'New workspace' })).toBeVisible();
     await snap(page, `${width}-none`);
+  }
+});
+
+test('the first read, late and failed', async ({ page }) => {
+  await signIn(page, 'u1', '/workspaces');
+  const sizes = [
+    [1280, 800],
+    [390, 844],
+  ] as const;
+  await setHooks(page, ['workspace-503']);
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${D}/workspaces`);
+    await expect(workspace(page).getByText('Failed to load.')).toBeVisible();
+    await snap(page, `${width}-failed`);
+  }
+  await page.route('**/v1/workspace', () => {});
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${D}/workspaces`);
+    await expect(workspace(page).getByText('Loading…')).toBeVisible();
+    await snap(page, `${width}-loading`);
   }
 });
