@@ -5,6 +5,7 @@ package resources
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -218,11 +220,17 @@ func TestReadInHerdrsFocusedPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	ff := e.m.terminals.(fronter)
+	// The shell's child is in front before it execs herdr, and the kernel shows the program's
+	// environment last.
 	if !eventually(10*time.Second, func() bool {
 		_, _, front, err := ff.FolderInFront(context.Background(), id)
-		return err == nil && front != 0
+		if err != nil || front == 0 {
+			return false
+		}
+		env, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(front), "environ"))
+		return err == nil && bytes.Contains(env, []byte("HERDR_SOCKET_PATH="+sock+"\x00"))
 	}) {
-		t.Fatal("the holder never said a program was in front")
+		t.Fatal("the holder never said herdr was in front")
 	}
 	r, err := e.readFile(id, "a.txt", false)
 	if err != nil {

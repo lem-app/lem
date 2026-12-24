@@ -94,6 +94,14 @@ for (const w of WIDTHS) {
       await expect(strip(f)).toContainText('Starting…');
       await expect(f.locator('.lem-test-rows')).toContainText('$');
       await shot(page, 'unsaid');
+      await page.goto(D);
+      const d = await dialog(page);
+      const t0 = Date.now();
+      await d.getByRole('button', { name: 'Resume' }).click();
+      const resumed = await made(page, t0);
+      await expect(strip(resumed.f)).toContainText('Starting…');
+      await expect(resumed.f.locator('.lem-test-rows')).toContainText('$');
+      await shot(page, 'unsaid-resume');
     });
 
     test(`right after starting at ${w} px`, async ({ page }) => {

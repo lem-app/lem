@@ -137,6 +137,7 @@ func runEngine(stderr io.Writer) int {
 		Policy:        store,
 		Resources:     host.FromManager(m),
 		EngineVersion: engineVersion(),
+		LockChanged:   pushes.LockChanged,
 		Logger:        logger,
 	})
 	if err != nil {

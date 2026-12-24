@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentNames } from '../agent-names.js';
-import { AgentStart, START, atPrompt } from '../agent-start.js';
+import { AgentStart, START, atPrompt, PromptLine } from '../agent-start.js';
 
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -21,7 +21,7 @@ function setup({ of = 'claude-code', what = 'start', text = 'hello', states = ['
     };
     const host = {
         opened: () => now.opened, asks: () => now.asks, ask: () => (now.loading ? null : ask), agent: () => now.agent,
-        prompt: () => now.prompt, full: () => now.full, held: () => now.held === true, type: (l) => { typed.push(l); said.push(l); },
+        prompt: () => now.prompt, changed: () => now.changed === true, full: () => now.full, held: () => now.held === true, type: (l) => { typed.push(l); said.push(l); },
         show: (w) => { now.shown = w; }, told: (is) => said.push(is),
     };
     const s = new AgentStart({ host, agent: of, name: agentNames(of).short, what, text, again, touched, later: (fn, ms) => { timers.set(++n, { fn, ms }); return n; }, cancel: (t) => timers.delete(t) });
@@ -277,4 +277,90 @@ test('words on their way there count as typed: nothing is typed by itself, and S
 test('the message is sent by itself by the first page alone', () => {
     assert.equal(setup().s.sends, true);
     for (const what of ['start', 'wait']) assert.equal(setup({ what, again: true }).s.sends, false);
+});
+
+test('a prompt line changed by anyone counts as typed in, whenever it was', async () => {
+    for (const over of [{ what: 'hold' }, { prompt: false }, { states: ['not_installed'] }]) {
+        const { s, typed, said, now, pass } = setup(over);
+        await settle();
+        now.changed = now.prompt = true;
+        s.step();
+        s.answered();
+        await settle();
+        pass(START.prompt);
+        s.press();
+        assert.deepEqual(typed, []);
+        assert.deepEqual(said, ['typed']);
+        assert.equal(now.shown.startable, false);
+    }
+});
+
+test('a line changed since the screen was last looked at is not typed after', async () => {
+    const { s, typed, now, pass } = setup({ prompt: false });
+    await settle();
+    pass(START.prompt);
+    assert.equal(now.shown.startable, true);
+    now.changed = true;
+    s.press();
+    assert.deepEqual(typed, []);
+    assert.deepEqual(now.shown, { label: 'Claude was not started', name: 'Claude', text: 'hello', startable: false });
+});
+
+test('started again, a line changed by who knows whom still says what to type', async () => {
+    const { s, typed, now } = setup({ again: true, text: '', changed: true });
+    await settle();
+    s.step();
+    assert.deepEqual(typed, []);
+    assert.deepEqual(now.shown, { label: 'Type claude to start', name: 'Claude', text: '', startable: false });
+    s.typed();
+    assert.equal(now.shown.label, 'Claude was not started');
+});
+
+test('what is held says so with no message too', async () => {
+    const { now } = setup({ what: 'hold', text: '' });
+    await settle();
+    assert.deepEqual(now.shown, { label: 'Starting…', name: 'Claude', text: '', startable: false });
+});
+
+// rows: the screen's, a wrapped one with a leading '+'. The cursor is at the last one's end, less back.
+const screen = (rows, { back = 0, paste = true, type = 'normal' } = {}) => {
+    const lines = rows.map((r) => ({ isWrapped: r.startsWith('+'), text: r.replace(/^\+/, '') }));
+    return {
+        modes: { bracketedPasteMode: paste },
+        buffer: { active: { type, baseY: 0, cursorY: rows.length - 1, cursorX: lines.at(-1).text.length - back,
+            getLine: (y) => lines[y] && { isWrapped: lines[y].isWrapped, translateToString: () => (lines[y + 1]?.isWrapped ? lines[y].text : lines[y].text.padEnd(20)) } } },
+    };
+};
+
+test('the prompt line is changed by whatever stands there that did not before', () => {
+    const after = (...looks) => {
+        const line = new PromptLine();
+        return looks.map(([term, whole = true]) => line.changed(term, whole)).at(-1);
+    };
+    const shell = [screen(['$ '])];
+    const echo = (rows) => [screen(rows, { paste: false })];
+    for (const [what, looks, want] of [
+        ['nothing', [shell, shell], false],
+        ['words', [shell, [screen(['$ rm -rf '])]], true],
+        ['a blank alone', [shell, [screen(['$  '])]], true],
+        ['words taken back', [shell, [screen(['$ rm'])], shell], true],
+        ['the cursor in them', [[screen(['$ rm'])], [screen(['$ rm'], { back: 2 })]], true],
+        ['words that wrap', [[screen(['$ aaaa'])], [screen(['$ aaaa', '+b'])]], true],
+        ['the row it is in', [shell, [screen(['motd', '$ '])]], false],
+        ['a narrower screen', [[screen(['long name $ '])], [screen(['long na', '+me $ '])]], false],
+        ['the first row a prompt has', [[screen([''])], shell], false],
+        ['a row cleared to be drawn again', [shell, [screen([''])], shell], false],
+        ['a half-drawn past', [shell, [screen(['$ old']), false], shell], false],
+        ['a program with the whole screen', [shell, [screen(['menu'], { type: 'alternate' })], shell], false],
+        ['what the shell shows at the right, cleared and drawn again', [[screen(['$     12:00'], { back: 9 })], shell, [screen(['$   12:00'], { back: 7 })]], false],
+        ['words before the cursor, with the prompt as it was', [shell, [screen(['$ rm'], { back: 2 })]], true],
+        ['words before the prompt was there, and more at the right', [echo(['rm ']), [screen(['$ rm    12:00'], { back: 8 })]], true],
+        ['words before the prompt was there', [echo(['rm -rf ']), [screen(['rm -rf $ rm -rf '])]], true],
+        // zsh marks an unfinished line with a % and spaces to the row's end before its prompt.
+        ['words before a prompt zsh is slow to draw', [echo(['rm -rf ']), echo(['rm -rf %            ', '+       ']),
+            [screen(['rm -rf %            ', '~ % rm -rf '])]], true],
+        ['no words before a prompt zsh is slow to draw', [echo(['%                   ']), echo(['']), echo(['~ % ']), [screen(['~ % '])]], false],
+        ['what the shell said before it', [echo(['Last login']), shell], false],
+        ['a prompt drawn before its editor waits', [echo(['$ ']), shell], false],
+    ]) assert.equal(after(...looks), want, what);
 });

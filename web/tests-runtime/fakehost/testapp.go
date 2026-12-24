@@ -468,6 +468,12 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		s.termWrite(id, echo+"$ ")
 		return
 	}
+	if shellPrompt() == lineEditor {
+		for _, t := range liveTerms(s.claims.Res) {
+			t.s.termWrite(t.id, echo)
+		}
+		return
+	}
 	s.termWrite(id, echo)
 }
 
