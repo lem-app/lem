@@ -97,7 +97,7 @@ test('Match the terminal is the terminal\'s colours and the page\'s sans-serif, 
   expect(d.code).toContain('Fira Code');
 });
 
-test('a bad Agent view value is refused: by the dashboard from storage, and by the frame from a message', async ({ page }) => {
+test('a bad Agent view value is refused: by the dashboard from storage, and by the frame from a message', { tag: '@security' }, async ({ page }) => {
   await page.addInitScript(
     (key) => localStorage.setItem(key, JSON.stringify({ agent: { theme: 'url(https://evil.test/x)', size: '99px', bg: 'red' } })),
     KEY,
