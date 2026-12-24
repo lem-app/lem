@@ -13,6 +13,7 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
+import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { CommandBox, PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -37,11 +38,15 @@ import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { useInventory } from '@/lib/inventory';
 import { canUpdate, useMachineUpdate } from '@/lib/machine-update';
 import { stopped } from '@/lib/resource-status';
-import { navigate } from '@/lib/router';
+import { machinePath, navigate } from '@/lib/router';
+import { leavePage, problemCode } from '@/lib/sharing';
 import { ProgramCopySetting } from './ProgramCopySetting';
 
 const isTerminal = (r: InventoryItem): r is TerminalItem => r.ref.kind === 'terminal';
 const isApp = (r: InventoryItem): r is AppItem => r.ref.kind === 'app';
+
+// Back from a step-up the dialog asked for: it opens again, for one more click.
+const REMOVE_MACHINE_RESUME = 'remove=machine';
 
 function RemoveMachineDialog({
   machineId,
@@ -68,6 +73,10 @@ function RemoveMachineDialog({
       navigate('/machines');
     } catch (e) {
       setBusy(false);
+      if (problemCode(e) === 'reauth_required') {
+        leavePage.to(stepUpUrl(`${machinePath(machineId)}?${REMOVE_MACHINE_RESUME}`));
+        return;
+      }
       setError(e instanceof Error ? e.message : 'Failed.');
     }
   }
@@ -158,7 +167,11 @@ export function MachineView({ machineId }: { machineId: string }) {
   const inv = useInventory();
   const dialogs = useDialogs();
   const res = inv.resources[machineId];
-  const [removing, setRemoving] = useState(false);
+  const [removing, setRemoving] = useState(() => location.search === `?${REMOVE_MACHINE_RESUME}`);
+  useEffect(() => {
+    if (location.search === `?${REMOVE_MACHINE_RESUME}`)
+      history.replaceState(history.state, '', location.pathname);
+  }, []);
   const { notice, clear } = useListNotice(machineId);
   const waiting = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.waiting);
 

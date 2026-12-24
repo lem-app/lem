@@ -344,6 +344,23 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
       ]);
     });
 
+    it('a document that was offered nothing is no reason to hold back the next', () => {
+      const f = frame('terminal', true);
+      f.host.post(INIT);
+      f.host.post(OFFER);
+      f.host.reload();
+      f.host.post(INIT);
+      f.host.startAgent('opencode', 'start', 'hello');
+      f.host.reload();
+      const w = f.host.el.contentWindow;
+      if (w === null) throw new Error('no frame window');
+      const post = vi.spyOn(w, 'postMessage');
+      f.host.post(INIT);
+      expect(post.mock.calls.map(([m]) => m as FrameOut).filter((m) => m.t === 'agent_start')).toEqual([
+        { ...START, do: 'start', agent: 'opencode', text: 'hello' },
+      ]);
+    });
+
     it('dismissed meanwhile, nothing is told', () => {
       const { host, starts, begin, said } = begun();
       said('done');
@@ -907,30 +924,6 @@ describe("FrameHost: a terminal's agent bar", () => {
     spy(w());
     f.host.post(INIT);
     expect(sent).toEqual([INIT, { v: 1, t: 'agent_bar', on: true }]);
-  });
-
-  it('tells whether others may type: after init, on a change only, and again after a reload', () => {
-    const f = frame();
-    const w = () => f.host.el.contentWindow as Window;
-    const sent: unknown[] = [];
-    const spy = (win: Window) =>
-      vi.spyOn(win, 'postMessage').mockImplementation((m: unknown) => void sent.push(m));
-    spy(w());
-    f.host.agentOthers(true);
-    expect(sent).toEqual([]);
-    f.host.post(INIT);
-    f.host.agentOthers(true);
-    f.host.agentOthers(false);
-    expect(sent.slice(1)).toEqual([
-      { v: 1, t: 'agent_others', on: true },
-      { v: 1, t: 'agent_others', on: false },
-    ]);
-    f.host.agentOthers(true);
-    f.host.reload();
-    sent.length = 0;
-    spy(w());
-    f.host.post(INIT);
-    expect(sent).toEqual([INIT, { v: 1, t: 'agent_others', on: true }]);
   });
 });
 

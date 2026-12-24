@@ -181,6 +181,10 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 		}
 		next := content{Ended: g.content.Ended, SecretEpoch: g.epoch + 1, Chain: c}
 		next.endShares()
+		if g.heard == nil {
+			// So that the engine, if it stops right after, finds this lock new.
+			g.begin(toldTo{})
+		}
 		if err := g.commit(next); err != nil {
 			return err
 		}

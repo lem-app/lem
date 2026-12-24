@@ -557,7 +557,6 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 	httpx.Reply(w, r, http.StatusOK, "resource.list.response", res)
 }
 
-// No step-up: containment stays one click away.
 func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	if !httpx.EmptyBody(w, r, "machine.revoke.request") {
 		return
@@ -570,6 +569,11 @@ func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 	}
 	if err != nil {
 		httpx.Internal(w, r, err)
+		return
+	}
+	// A removed machine must be added again by hand, and loses its lock: a stolen cookie alone must not do it.
+	if !h.fresh(p.Session) {
+		httpx.Problem(w, "reauth_required")
 		return
 	}
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)

@@ -39,7 +39,11 @@ async function plant(page: Page, stall: Stall): Promise<void> {
         if (!first || c?.iceServers === undefined) return;
         first = false;
         if (s === 'no-datachannel') Object.defineProperty(this, 'ondatachannel', { set() {}, get: () => null });
-        else this.getStats = () => new Promise<RTCStatsReport>(() => {});
+        else {
+          // A browser whose stats alone name the path.
+          Object.defineProperty(this, 'sctp', { get: () => null });
+          this.getStats = () => new Promise<RTCStatsReport>(() => {});
+        }
       }
     };
   }, stall);

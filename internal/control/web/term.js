@@ -2361,7 +2361,6 @@ export class EarlyHooks {
             onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
             // Settings: they may come right after init, before the terminal is built.
             onAgentBar: hold('onAgentBar'),
-            onAgentOthers: hold('onAgentOthers'),
             onSessionsAsk: hold('onSessionsAsk'),
             onOpenAnswer: (...args) => this.real?.onOpenAnswer?.(...args),
             onAgentPush: hold('onAgentPush'),
@@ -2530,8 +2529,6 @@ function terminal(frame, trip, early) {
     let agentView = null;
     // Kept: it is told before there is an agent.
     let agentBarThere = false;
-    // Whether the dashboard said someone else may type here: until it does, no one.
-    let agentOthers = false;
     let agentPush = null;
     let boxHeld = null;
     const gated = (e) => {
@@ -4325,7 +4322,6 @@ function terminal(frame, trip, early) {
                 },
             });
             agentView.look(look);
-            agentView.othersType(agentOthers);
             agentView.barThere(agentBarThere);
             if (agentPush !== null) agentView.push(agentPush);
             firstMessage();
@@ -4364,6 +4360,7 @@ function terminal(frame, trip, early) {
 
     // A new session the dashboard asked for in this terminal (agent-start.js), null for none.
     let agentStart = null;
+    let promptLine = null;
     let startOver = false;
     let startShow = null;
     // Words in an input method, and not in the terminal yet.
@@ -4391,6 +4388,7 @@ function terminal(frame, trip, early) {
     function startAgent(agent, what, text, again) {
         import('./agent-start.js').then((m) => {
             if (startOver) return;
+            promptLine ??= new m.PromptLine();
             startShow ??= m.startStrip({
                 start: () => {
                     agentStart?.press();
@@ -4411,6 +4409,7 @@ function terminal(frame, trip, early) {
                 ask: () => agentAsk,
                 agent: () => stream?.agent === true,
                 prompt: () => m.atPrompt(term, drawing === null),
+                changed: () => promptLine.changed(term, drawing === null),
                 held: () => composing || dictation?.holding === true,
                 full: () => term.buffer.active.type !== 'normal',
                 type: (line) => send(TAG_STDIN, new TextEncoder().encode(line)),
@@ -6292,10 +6291,6 @@ function terminal(frame, trip, early) {
             agentView?.barThere(on);
         },
         onAgentLayout(layout) { agentView?.turn(layout); },
-        onAgentOthers(on) {
-            agentOthers = on;
-            agentView?.othersType(on);
-        },
         onAgentStart(agent, what, text, again) { startAgent(agent, what, text, again); },
         onAgentPush(sub) {
             agentPush = sub;
