@@ -47,7 +47,8 @@ check "reviewed: one the queue found red is not queued again" qg_once "GitHub's 
 # test merge the pull request already had, and then one on main is made. In
 # $QG: `main` and `merge`, what main is and what the test merge is on; `on.N`,
 # what run N is on; `going`, the reads a new run is still going for; `nomerge`,
-# the reopenings that make no merge. A run on main has the jobs in `ran.new`.
+# the reopenings that make no merge; `noreopen`, those that fail; `slow`, the
+# seconds closing takes. A run on main has the jobs in `ran.new`.
 mkdir -p "$QG/bin2"
 cat >"$QG/bin2/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -61,9 +62,9 @@ take() { # FILE: one off its count, while there is one
 }
 case "$*" in
   "pr view"*author*) jq -n --arg a "$(cat "$QG/author" 2>/dev/null || echo someone)" '{author: {login: $a}}' | jq -r "$q" ;;
-  "pr close "*) echo "$3 closed" >>"$QG/log" ;;
+  "pr close "*) echo "$3 closed" >>"$QG/log"; sleep "$(cat "$QG/slow" 2>/dev/null || echo 0)" ;;
   "pr reopen "*)
-    [ ! -f "$QG/noreopen" ] || { echo "GraphQL: Could not open the pull request" >&2; exit 1; }
+    ! take noreopen || { echo "GraphQL: Could not open the pull request" >&2; exit 1; }
     echo "$3 reopened" >>"$QG/log"
     [ ! -f "$QG/norun" ] || exit 0
     echo $((last + 1)) >"$QG/last"
@@ -125,11 +126,36 @@ qv_old "$QV_DASH"; qg_set merge new; qg_set going 999999; cp "$QG/ran" "$QG/ran.
 check "renewed: ... as soon as its plan has skipped them" eval 'qn_no "run 2 $QN_STILL (runtime, e2e)" && qn_closed 1'
 qv_old "$QV_CP"; qg_set merge new; qv_jobs "success runtime (chromium 1/8)" "success e2e (smoke)" "skipped e2e" >"$QG/ran.new"
 check "renewed: ... or the one suite" qn_no "run 2 $QN_STILL (e2e_cp)"
+qv_old "$QV_CP"; qg_set merge new; qg_set going 4
+qv_jobs "success runtime (chromium 1/8)" "skipped e2e (smoke)" "success e2e / e2e (chromium:1/6)" >"$QG/ran.new"
+check "renewed: ... but the smoke lane skipped for the Chromium lanes is not left out" qn_ok "$QN_ONCE|7 queued a"
 
 qv_old "$QV_DASH"; qg_set author app/dependabot
 check "renewed: a Dependabot one is refused, and never closed" eval '
   qn_no "a Dependabot pull request'"'"'s branch goes when it is closed" && ! grep -q closed "$QG/log"'
-qv_old "$QV_DASH"; touch "$QG/noreopen"
+qv_old "$QV_DASH"; qg_set noreopen 1
+check "renewed: a reopening that fails, whatever for, is tried again" qn_ok "$QN_ONCE|$QN_ONCE|7 queued a"
+qn_signal() { # SIGNAL: to queue.sh and all it started, while it closes
+  local pid i
+  qv_old "$QV_DASH"; qg_set merge new; qg_set slow 1
+  PATH="$QG/bin2:$PATH" LEM_QUEUE_POLL=0 setsid bash "${QG_SH:-scripts/queue.sh}" "7@$QG_A" >"$QG/out" 2>&1 &
+  pid=$!
+  for ((i = 0; i < 100; i++)); do ! grep -qs closed "$QG/log" || break; sleep 0.1; done
+  kill -s "$1" -- "-$pid" || return
+  ! wait "$pid" || return
+  for ((i = 0; i < 30; i++)); do ! grep -q reopened "$QG/log" || return 0; sleep 0.1; done
+  return 1
+}
+for sig in TERM HUP; do
+  check "renewed: $sig while it closes the pull request leaves it reopened" qn_signal "$sig"
+done
+sed "/^    trap '' INT TERM HUP$/d" scripts/queue.sh >"$QV_WITHOUT"
+check "renewed plant: ... not without the signals held off" eval '
+  ! cmp -s scripts/queue.sh "$QV_WITHOUT" && ! QG_SH="$QV_WITHOUT" qn_signal TERM && grep -q closed "$QG/log"'
+sed '/^    SCRATCH="$(mktemp -d)" || exit$/,+1d' scripts/queue.sh >"$QV_WITHOUT"
+check "renewed plant: ... nor without a folder of its own" eval '
+  ! cmp -s scripts/queue.sh "$QV_WITHOUT" && ! QG_SH="$QV_WITHOUT" qn_signal TERM && grep -q closed "$QG/log"'
+qv_old "$QV_DASH"; qg_set noreopen 99
 check "renewed: one that could not be reopened is said to be closed" qn_no "#7 is closed now and could not be reopened: gh pr reopen 7"
 qv_old "$QV_DASH"; touch "$QG/norun"
 check "renewed: no new Gate begun is refused" eval 'qn_no "#7 was closed and reopened, and no Gate began in 1 s" && qn_closed 1'

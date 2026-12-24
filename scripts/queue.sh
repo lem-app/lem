@@ -135,17 +135,21 @@ whole() { # N RUN [going], sets lacks: the suites it left out, or, still going, 
   jobs="$(api gh run view "$2" --json jobs -q '.jobs[] | .conclusion + " " + .name')" || exit 1
   ran_for "${3:-}" runtime 'runtime \(chromium ' 'runtime \(chromium '
   # The full-ci label's run has every Chromium lane in place of the smoke lane.
-  ran_for "${3:-}" e2e 'e2e (\(smoke\)|/ e2e \(chromium:)' 'e2e \(smoke\)'
+  ran_for "${3:-}" e2e 'e2e (\(smoke\)|/ e2e \(chromium:)' 'e2e \(smoke\)' 'e2e$'
   ran_for "${3:-}" e2e_cp 'e2e / e2e \(chromium:' 'e2e$'
   [ -z "$lacks" ]
 }
-ran_for() { # GOING PLAN-KEY JOB JOB-WHEN-SKIPPED, over whole's plan and jobs
+ran_for() { # GOING PLAN-KEY JOB JOB-WHEN-SKIPPED..., over whole's plan and jobs
+  local skipped
   grep -qx "$2=true" <<<"$plan" || return 0
   if [ -n "$1" ]; then
-    ! grep -qE "^skipped $4" <<<"$jobs" || lacks+="${lacks:+, }$2"
-  else
-    grep -qE "^success $3" <<<"$jobs" || lacks+="${lacks:+, }$2"
+    for skipped in "${@:4}"; do
+      grep -qE "^skipped $skipped" <<<"$jobs" || return 0
+    done
+  elif grep -qE "^success $3" <<<"$jobs"; then
+    return 0
   fi
+  lacks+="${lacks:+, }$2"
 }
 
 refuse() { echo "queue: $*" >&2; return 1; }
@@ -175,11 +179,19 @@ newer_run() { # COMMIT RUN, sets run
   run="$(awk -v m="$2" '$1 + 0 > m + 0 {m = $1; f = 1} END {if (f) print m}' <<<"$runs")"
   [ -n "$run" ]
 }
-reopen() { # N; an interrupt between the two would leave it closed
+reopen() { # N; a signal between the two would leave it closed
   (
     trap '' INT TERM HUP
+    # The signal still ends the script, whose folder goes with it.
+    SCRATCH="$(mktemp -d)" || exit
+    trap 'rm -rf "$SCRATCH"' EXIT
     api gh pr close "$1" >/dev/null || refuse "#$1 could not be closed to start its Gate anew" || exit
-    api gh pr reopen "$1" >/dev/null || refuse "#$1 is closed now and could not be reopened: gh pr reopen $1"
+    for try in 1 2 3 4; do
+      if gh pr reopen "$1" >/dev/null 2>"$SCRATCH/err"; then exit 0; fi
+      sleep $((BACKOFF * try))
+    done
+    cat "$SCRATCH/err" >&2
+    refuse "#$1 is closed now and could not be reopened: gh pr reopen $1"
   )
 }
 
