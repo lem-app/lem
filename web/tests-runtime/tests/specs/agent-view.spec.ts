@@ -367,6 +367,74 @@ test('made narrow and wide again, the words being read stay where they are, and 
   await expect.poll(async () => Math.abs((await at()) - from), 'made narrow behind the terminal').toBeLessThanOrEqual(2 * line);
 });
 
+test('close to the end and made wider, the reader is not taken along with what comes, and is back where they were', async ({ page }) => {
+  await agent.session();
+  await agent.say(...Array.from({ length: 60 }, (_, i) => says(`m${i}`, Array.from({ length: i % 3 === 0 ? 900 : 90 }, (_, n) => `w${i}x${n}`).join(' '))));
+  await page.setViewportSize({ width: 620, height: 720 });
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('w59x89');
+  const framed = () => f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const resize = async (width: number) => {
+    const was = await scroller(f).evaluate((s) => s.clientWidth);
+    await page.setViewportSize({ width, height: 720 });
+    await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).not.toBe(was);
+    await framed();
+  };
+  const words = () => units(f).filter({ hasText: 'w59x89' }).evaluate((u) => u.getBoundingClientRect().bottom);
+  const wideFrom = async (up: number) => {
+    await scroller(f).focus();
+    await page.keyboard.press('End');
+    await framed();
+    await scroller(f).evaluate((s, up) => { s.scrollTop = -up; }, up);
+    await framed();
+    const from = await words();
+    await resize(1280);
+    return from;
+  };
+  for (const [i, up] of [22, 60, 150].entries()) {
+    await wideFrom(up);
+    const read = await words();
+    await agent.say(says(`n${i}`, 'one more '.repeat(60)));
+    await expect(units(f).last()).toContainText('one more');
+    await framed();
+    expect(Math.abs((await words()) - read), `${up} px above the end, a message came`).toBeLessThanOrEqual(1);
+    await resize(620);
+    const from = await wideFrom(up);
+    await resize(620);
+    expect(Math.abs((await words()) - from), `${up} px above the end, there and back`).toBeLessThanOrEqual(1);
+  }
+  // To the end by the user's own key, and told once more of the scroll there.
+  await wideFrom(22);
+  await page.keyboard.press('End');
+  await scroller(f).evaluate((s) => { s.dispatchEvent(new Event('scroll')); });
+  await agent.say(says('z', 'the latest '.repeat(200)));
+  await expect(units(f).last()).toContainText('the latest');
+  await framed();
+  expect(await scroller(f).evaluate((s) => Math.abs(s.scrollTop)), 'not taken to the latest').toBeLessThanOrEqual(1);
+});
+
+test('a scroll through a message of 1,000 paragraphs measures few of them', async ({ page }) => {
+  await agent.session();
+  await agent.say(...Array.from({ length: 30 }, (_, i) => says(`m${i}`, `message ${i}`)), says('long', Array.from({ length: 1000 }, (_, i) => `paragraph ${i}`).join('\n\n')));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('paragraph 999');
+  const most = await scroller(f).evaluate(async (s) => {
+    const measure = Element.prototype.getBoundingClientRect;
+    let n = 0;
+    Element.prototype.getBoundingClientRect = function () { n++; return measure.call(this); };
+    const counts: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      s.scrollTop -= 60;
+      n = 0;
+      await new Promise((r) => s.addEventListener('scroll', () => r(null), { once: true }));
+      counts.push(n);
+    }
+    Element.prototype.getBoundingClientRect = measure;
+    return Math.max(...counts);
+  });
+  expect(most).toBeLessThanOrEqual(100);
+});
+
 test('no blank is seen over the first message on the way to it', async ({ page }) => {
   await agent.session();
   await agent.say(...Array.from({ length: 120 }, (_, i) => says(`m${i}`, i < 80 ? `message ${i}` : `message ${i}\n\n`.repeat(20))));

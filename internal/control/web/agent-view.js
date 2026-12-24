@@ -260,6 +260,24 @@ class Lane {
 
 const onPage = (el) => el.isConnected && el.getClientRects().length > 0;
 
+// The first of els, each below the one before, that ends below y; one that is not shown is passed over.
+function firstBelow(els, y) {
+    let found;
+    let lo = 0;
+    let hi = els.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        let at = mid;
+        while (at < hi && !onPage(els[at])) at++;
+        if (at === hi) hi = mid;
+        else if (els[at].getBoundingClientRect().bottom > y) {
+            found = els[at];
+            hi = mid;
+        } else lo = at + 1;
+    }
+    return found;
+}
+
 // host: what the terminal's page does for the view.
 //   resource()            the terminal's id
 //   link(address), open(href, event)   markdown()'s, with the terminal page's own rules
@@ -288,6 +306,8 @@ export class AgentView {
         this.stick = true;
         this.owed = 0;
         this.reading = { width: 0, lines: [] };
+        // Where another width left the view at the end, which the reader had not gone to.
+        this.leftAt = null;
         // The height of what was taken away below, which the list keeps.
         this.pad = 0;
         // Room for what is not drawn above: see above().
@@ -1456,6 +1476,8 @@ export class AgentView {
         else this.hold(this.firstInSight(), fn);
     }
 
+    wentToEnd() { return this.atEnd() && this.scroller.scrollTop !== this.leftAt; }
+
     atEnd() { return this.b === this.main.units.length && Math.abs(this.scroller.scrollTop) <= 8; }
 
     // Draws the units round `at` alone and puts that one at the top; past the last, the end.
@@ -1464,6 +1486,7 @@ export class AgentView {
         this.box.fit();
         const units = this.main.units;
         this.drawn = true;
+        this.leftAt = null;
         this.dirty.clear();
         for (const u of units.slice(this.a, this.b)) u.el = null;
         this.a = at < units.length ? at : this.step(units.length, -1);
@@ -1530,7 +1553,14 @@ export class AgentView {
         this.owed = Math.abs(left) < 1 ? left : 0;
     }
 
+    // Left at the end by another width, the reader still reads what they did before.
     noteReading() {
+        if (this.stick) return;
+        if (this.scroller.scrollTop === this.leftAt) {
+            this.reading.width = this.scroller.clientWidth;
+            return;
+        }
+        this.leftAt = null;
         const { top } = this.scroller.getBoundingClientRect();
         this.reading = {
             width: this.scroller.clientWidth,
@@ -1551,13 +1581,14 @@ export class AgentView {
         const now = line.el.getBoundingClientRect();
         const top = line.top < 0 ? line.top * (now.height / line.height) : line.top;
         this.moveBy(now.top - this.scroller.getBoundingClientRect().top - top);
+        this.leftAt = this.atEnd() ? this.scroller.scrollTop : null;
     }
 
     keep = (on, fn) => {
         // What is under a press stays under it, at the end too.
         const line = on.closest('.lem-agent-unit') ?? on;
         this.hold([line], fn);
-        this.stick = this.atEnd();
+        this.stick = this.wentToEnd();
         this.settle();
     };
 
@@ -1565,16 +1596,9 @@ export class AgentView {
     // again, and then the next one stands for it.
     firstInSight() {
         const top = this.scroller.getBoundingClientRect().top;
-        const units = this.main.units;
-        let lo = this.a;
-        let hi = this.b - 1;
-        while (lo < hi) {
-            const mid = (lo + hi) >> 1;
-            if (units[mid].el.getBoundingClientRect().bottom > top) hi = mid;
-            else lo = mid + 1;
-        }
+        const units = this.main.units.slice(this.a, this.b).map((u) => u.el);
         const found = [];
-        for (let e = units[lo]?.el; e; e = [...e.children].find((c) => c.getBoundingClientRect().bottom > top)) {
+        for (let e = firstBelow(units, top) ?? units.at(-1); e; e = firstBelow(e.children, top)) {
             found.unshift(e);
             if (e.getBoundingClientRect().top >= top) break;
         }
@@ -1687,7 +1711,7 @@ export class AgentView {
         if (this.stick && this.b < this.main.units.length && Math.abs(this.scroller.scrollTop) <= 8) return;
         this.rewrapped();
         this.fill();
-        this.stick = this.atEnd();
+        this.stick = this.wentToEnd();
         this.settle();
     }
 
