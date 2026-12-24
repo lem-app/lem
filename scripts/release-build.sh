@@ -106,10 +106,13 @@ CANDIDATE_RECORD=""
 if [ "$CI" = 0 ] && [[ "$VERSION" != *-* ]]; then
   # shellcheck source=release/candidate.sh
   . "$REPO_ROOT/scripts/release/candidate.sh"
+  # shellcheck source=release/quarantine.sh
+  . "$REPO_ROOT/scripts/release/quarantine.sh"
   command -v gh >/dev/null 2>&1 || die "gh (the GitHub CLI) is required to find $TAG's candidate"
   release_candidate_check "$TAG" "$SHA" || die "refusing $TAG: a stable release ships what its candidate shipped (docs/release/README.md, step 2)"
   [ -z "$RELEASE_CANDIDATE" ] ||
     die "$TAG has a published candidate, $RELEASE_CANDIDATE, on $SHA: a stable release is that candidate's files, promoted, not built: scripts/release-promote.sh $TAG $SHA"
+  release_quarantine_check "$TAG" "$SHA" || die "refusing $TAG: a quarantined test may be telling of the product (docs/release/README.md, step 1)"
   CANDIDATE_RECORD="no candidate: released without one; the tag's reason: $RELEASE_NO_CANDIDATE"
 fi
 

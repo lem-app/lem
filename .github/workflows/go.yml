@@ -23,6 +23,10 @@ on:
         description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
         type: boolean
         default: true
+      retried_pass:
+        description: What a pass only on retry does, as gate.yml decided it (scripts/retried-pass.sh)
+        type: string
+        default: strict
     outputs:
       jobs:
         description: How each job ended, by id, for gate.yml
@@ -67,8 +71,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          GIVEN: ${{ inputs.retried_pass }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
       - name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
+        env:
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-go-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
 
   go-race-cp:
     name: go -race (control plane, protocol)
@@ -91,8 +115,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          GIVEN: ${{ inputs.retried_pass }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
       - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
+        env:
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-go-race-cp-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
 
   go-race-engine:
     name: go -race (engine, installer)
@@ -115,8 +159,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          GIVEN: ${{ inputs.retried_pass }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
       - name: go test -race over the engine, cmd/lem, the installer and release code, but the holder's job (scripts/go-test.sh)
+        env:
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-go-race-engine-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
 
   go-race-holder:
     name: go -race (terminal holder, screen)
@@ -139,8 +203,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          GIVEN: ${{ inputs.retried_pass }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
       - name: go test -race over the terminal holder and the screen, each in two halves at once (scripts/go-test.sh)
+        env:
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: LEM_GO_TEST_RACE=holder ./scripts/go-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-go-race-holder-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
 
   go-harness:
     name: go (harness tests)
@@ -163,8 +247,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          GIVEN: ${{ inputs.retried_pass }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
       - name: Harness script tests (scripts/harness-test.sh)
+        env:
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/harness-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-go-harness-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
 
   # Under a name no re-shard changes. A proven reuse counts on the first
   # attempt only, as lem-green counts one.

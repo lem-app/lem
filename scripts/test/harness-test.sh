@@ -21,7 +21,7 @@ HARNESS="$(cd "$(dirname "$0")" && pwd)/harness"
 
 # Measured seconds of each section on CI's runner, to deal the parts by; one
 # not listed counts 3.
-SECONDS_OF="20-staging=108 73-quarantine=80 38-candidate-green=94 16-ci-reuse=92 54-host-limit=45 29-suite-verdicts=42 64-cores=40 55-suite-results=38 30-deps-images=37 62-clean-ups=28 36-go-test-bounds=23 57-queue-covers=16 48-main-only=14 59-harness-parts=9 49-undone-work=8 47-check-pr-diff=7 17-gate-yml=6 45-queue-rules=6 28-retried-pass=6 23-subnet-reservations=5 33-check-doc-refs=5"
+SECONDS_OF="20-staging=108 73-quarantine=80 38-candidate-green=94 16-ci-reuse=92 54-host-limit=45 29-suite-verdicts=42 64-cores=40 55-suite-results=38 30-deps-images=37 62-clean-ups=28 36-go-test-bounds=23 28-retried-pass=45 76-one-retry=22 57-queue-covers=16 48-main-only=14 59-harness-parts=9 49-undone-work=8 47-check-pr-diff=7 17-gate-yml=6 45-queue-rules=6 23-subnet-reservations=5 33-check-doc-refs=5"
 
 # parts N: each section in exactly one, the longest first to the lightest part.
 parts() {
@@ -53,6 +53,7 @@ fi
 # A helper no section loaded would make every `not helper` pass: a command that
 # is not there is written down, and fails the run at its end.
 HT_NOW=lib
+HT_FAILED="" HT_SUMS=""
 HT_MISSING="$(mktemp)"
 command_not_found_handle() {
   echo "$HT_NOW: no such command: $1" | tee -a "$HT_MISSING" >&2
@@ -93,7 +94,7 @@ load() {
   bash -n "$1" || { bad "$HT_N does not parse"; return; }
   { cat "$1"; printf '\nHT_END=1\n'; } >"$HT_TMP/harness/$HT_N.sh"
   # A section may stop where its helpers end, by `[ -z "$HT_HELPERS" ] || return 0`.
-  HT_HELPERS="${2:-}" HT_END="" HT_ASKED=0
+  HT_HELPERS="${2:-}" HT_END="" HT_ASKED=0 HT_NAMES=""
   if [ -n "$HT_HELPERS" ]; then ok() { :; }; bad() { :; }; check() { :; }; fi
   # shellcheck source=/dev/null
   . "$HT_TMP/harness/$HT_N.sh"
@@ -101,6 +102,7 @@ load() {
   if [ -z "$HT_HELPERS" ]; then
     [ -n "$HT_END" ] || bad "$HT_N stopped before its last line"
     [ "$HT_ASKED" -gt 0 ] || bad "$HT_N checked nothing"
+    HT_SUMS+="$HT_N $HT_ASKED $(sort <<<"$HT_NAMES" | cksum | cut -d' ' -f1)"$'\n'
   fi
   HT_TIMES+="$(awk -v a="$HT_BEGAN" -v b="$EPOCHREALTIME" 'BEGIN {printf "%.1f", b - a}') $HT_N${2:+ (its helpers)}"$'\n'
 }
@@ -119,6 +121,8 @@ HT_NOW=end
 [ ! -s "$HT_MISSING" ] || bad "a helper is missing: name the section that has it in a \`# needs:\` line"
 
 sort -rn <<<"$HT_TIMES" | sed -n 's/^\([0-9.]*\) /harness-test: seconds \1 /p'
+sed -n 's/./harness-test: asked &/p' <<<"$HT_SUMS"
+sed -n 's/./harness-test: failed &/p' <<<"$HT_FAILED"
 echo "harness-test: $fails failed"
 HT_DONE=1
 rm -rf "$HT_TMP"

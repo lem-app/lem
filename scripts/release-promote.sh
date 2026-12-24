@@ -16,7 +16,8 @@
 # release-check.yml passed on the tag (the release-promotable-vX.Y.Z
 # artifact of its one successful run for the push of the tag), and the
 # latest published candidate is on SHA
-# (scripts/release/candidate.sh). A stable tag released without a candidate
+# (scripts/release/candidate.sh), and no quarantined test holds the release
+# back (scripts/release/quarantine.sh). A stable tag released without a candidate
 # ("No-candidate:") is built with scripts/release-build.sh instead.
 #
 # Then (docs/release/README.md, steps 3 and 4): sign the two printed files,
@@ -72,6 +73,8 @@ fi
 
 # shellcheck source=release/promoted.sh
 . "$REPO_ROOT/scripts/release/promoted.sh"
+# shellcheck source=release/quarantine.sh
+. "$REPO_ROOT/scripts/release/quarantine.sh"
 release_gh_repo || die "cannot tell origin's GitHub repository"
 
 W="$(mktemp -d)"
@@ -82,6 +85,7 @@ PUB="$W/lem-release.pub"
 git show "$SHA:lem-release.pub" >"$PUB" 2>/dev/null || die "$SHA has no lem-release.pub (docs/release/README.md)"
 
 release_candidate_check "$TAG" "$SHA" || die "refusing $TAG (docs/release/README.md, step 2)"
+release_quarantine_check "$TAG" "$SHA" || die "refusing $TAG: a quarantined test may be telling of the product (docs/release/README.md, step 1)"
 RC="$RELEASE_CANDIDATE"
 [ -n "$RC" ] ||
   die "$TAG has no published candidate (its tag says why): a release without one is built, not promoted: scripts/release-build.sh $TAG $SHA --ci-hashes DIR"

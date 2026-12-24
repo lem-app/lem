@@ -419,10 +419,18 @@ mkdir -p "$R/scripts"
 cp -a "$SRC/scripts/." "$R/scripts/"
 cp "$SRC/install.sh" "$R/install.sh" && bash "$PINKEY" install-sh "$R/install.sh" "$KEY"
 cp "$PUB" "$R/lem-release.pub"
+echo '[]' >"$R/quarantine.json"
 (cd "$R" && git add -A && git commit -qm one && git remote add origin "$T/origin.git" && git push -q origin main 2>/dev/null)
 SHA1="$(git -C "$R" rev-parse HEAD)"
 (cd "$R" && echo two >two && git add two && git commit -qm two && git push -q origin main 2>/dev/null)
 SHA2="$(git -C "$R" rev-parse HEAD)"
+held='[{"id": "runtime › webkit › a.spec.ts › x", "since": "2026-12-23", "until": "9999-01-01", "issue": 900, "cause": "unknown"}]'
+main_holds() { # LIST: origin's main gets that quarantine.json, and no checkout is touched
+  local tree
+  tree="$(git -C "$T/origin.git" ls-tree main | sed "s/ blob [0-9a-f]*\tquarantine.json\$/ blob $(git -C "$T/origin.git" hash-object -w --stdin <<<"$1")\tquarantine.json/" | git -C "$T/origin.git" mktree)" &&
+    git -C "$T/origin.git" update-ref refs/heads/main "$(git -C "$T/origin.git" commit-tree -p main -m "quarantine.json" "$tree")"
+}
+main_held_nothing() { git -C "$T/origin.git" update-ref refs/heads/main main~1; } # main_holds undone, its commit with it
 git -C "$R" tag v0.1.0 "$SHA2" && git -C "$R" push -q origin v0.1.0 2>/dev/null
 # CI's release-hashes artifact; its content does not matter to the guards.
 CIH="$T/cihashes"
@@ -581,6 +589,9 @@ pub_refuses "no comparison record" "has no CI-COMPARED record" 'rm CI-COMPARED'
 pub_refuses "a comparison record of other hashes" "has no CI-COMPARED record" 'echo "x y" >>SHA256SUMS'
 pub_refuses "a draft of this tag exists already" "a draft release v0.1.0 exists" ':' GH_INIT=draft
 pub_refuses "this tag is published already" "already published" ':' GH_INIT=published
+main_holds "$held"
+pub_refuses "a stable release built without a candidate, a quarantined test of unknown cause" "its cause is unknown" ':'
+main_held_nothing
 pub_refuses "LEM_RELEASE_VERIFY outside the release-test image" "honoured only inside the release-test image" ':' LEM_RELEASE_TEST_CONTAINER=
 git -C "$R" tag -f v0.1.0 "$SHA1" >/dev/null && git -C "$R" push -qf origin v0.1.0 2>/dev/null
 pub_refuses "guard: the tag moved on origin since the build" "it moved since the build" ':'
@@ -890,6 +901,9 @@ promote_refuses "a candidate's manifest signed by another key" "does not verify 
 promote_refuses "a candidate's manifest signed with another release's trusted comment" \
   'signed with the trusted comment "lem-release v3 0.8.3", not "lem-release v3 0.8.3-rc.1"' v0.8.3
 promote_refuses "a candidate that lists a file it did not publish" "v0.8.2-rc.1 lists lem-0.8.2-rc.1-src.tar.gz, which it did not publish" v0.8.2
+main_holds "$held"
+promote_refuses "a quarantined test of unknown cause (scripts/release/quarantine.sh)" "runtime › webkit › a.spec.ts › x (#900): its cause is unknown" v0.4.0
+main_held_nothing
 promote_refuses "GitHub's API failing (fail closed)" "cannot list the published releases" v0.4.0 GH_FAIL_API=1
 check "promote: an existing output directory is refused, not overwritten" bash -c "
   $(declare -f promote cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
@@ -940,6 +954,11 @@ pub_promoted_refuses "a file changed after the promotion" "is not the file the c
 pub_promoted_refuses "a PROMOTED record of other files" "PROMOTED record does not match its SHA256SUMS" 'echo "x y" >>SHA256SUMS'
 pub_promoted_refuses "promoted from another manifest of the candidate than GitHub serves" "from another manifest of v0.4.0-rc.10" \
   'sed -i "s/^candidate .*/candidate $(printf %064d 0)/" PROMOTED'
+main_holds "$held"
+check "publish: a test quarantined since the promotion holds it back, and nothing is created" bash -c "
+  $(declare -f pub_promoted cand); T=$T R=$R FBR=$FBR SHA2=$SHA2 PUB=$PUB
+  ! out=\$(pub_promoted $P 2>&1) && grep -qF 'its cause is unknown' <<<\"\$out\" && ! grep -qE '^gh release (create|upload|edit|delete)' $T/ghr.log"
+main_held_nothing
 check "verify (release-verify.yml): the published v0.4.0 is its candidate's files (scripts/release/promoted.sh)" bash -c "
   $(declare -f cand); T=$T R=$R FBR=$FBR
   cand bash scripts/release/promoted.sh v0.4.0 $SHA2 $P/lem-release.txt 2>&1 | grep -q 'v0.4.0 is v0.4.0-rc.10.s files, byte for byte'"
@@ -985,6 +1004,9 @@ build_refuses "a stable tag with a published candidate: promoted, not built" \
   "promoted, not built: scripts/release-promote.sh v0.4.0 $SHA2" v0.4.0
 build_refuses "a stable tag on another commit than its candidate" "its latest published candidate v0.5.0-rc.2 is on $SHA1" v0.5.0
 build_refuses "a stable tag with no candidate and no reason" "No-candidate: <why>" v0.6.0
+main_holds "$held"
+build_refuses "a stable tag without a candidate, a quarantined test of unknown cause" "its cause is unknown" v0.7.0
+main_held_nothing
 check "build: the override builds without a candidate, logs and records the reason" bash -c "
   $(declare -f rbuild cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
   out=\$(rbuild v0.7.0 2>&1) || { echo \"\$out\" >&2; exit 1; }
