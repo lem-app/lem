@@ -267,7 +267,7 @@ export class LockedMachine {
 
   report(from: number): LockReport {
     const key = encodeBase64Url(this.lockKey);
-    if (this.state === 'joining' && this.chain === null && this.waits !== null)
+    if (this.state === 'joining' && this.waits !== null)
       return {
         state: 'joining',
         key,
@@ -297,7 +297,7 @@ export class LockedMachine {
   async take(t: LockTake): Promise<LockReport['refused']> {
     try {
       const changes = t.changes.map(decodeBase64Url);
-      const held = this.chain ?? (this.state === 'off' ? this.offered : null);
+      const held = this.chain ?? (this.state === 'off' || this.state === 'joining' ? this.offered : null);
       let next: Chain;
       if (t.first !== undefined && t.genesis !== undefined && this.chain === null) {
         const h = { first: decodeBase64Url(t.first), genesis: decodeBase64Url(t.genesis), changes };
@@ -321,10 +321,14 @@ export class LockedMachine {
         this.offered = next;
         return undefined;
       }
+      const { waits } = this;
+      if (waits !== null && !next.heads.some((h) => same(h, waits.head))) {
+        this.offered = next;
+        return 'gap';
+      }
       const anew = this.chain !== null && !same(next.state.epoch, this.chain.state.epoch);
       this.chain = next;
-      const { waits } = this;
-      if (waits !== null && next.heads.some((h) => same(h, waits.head))) {
+      if (waits !== null) {
         this.waits = null;
         this.state = 'on';
       }

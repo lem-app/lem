@@ -49,8 +49,9 @@ func (g *Gate) commit(c content) error {
 const offerLife = 10 * time.Minute
 
 // offer is the chain of a lock this machine does not have, verified and kept in memory alone. The
-// machine is as it was until a browser with a pass starts it at this very head, so whoever holds a
-// part of the chain back holds the start back and gets no machine on an earlier state.
+// machine is as it was until a browser with a pass starts it at this very head, or, where it was added
+// with this lock, until the chain has the head it was added with. So whoever holds a part of the chain
+// back holds the start back and gets no machine on an earlier state.
 type offer struct {
 	chain       *chain
 	built       built
@@ -204,8 +205,9 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 // Why Changes were not taken.
 const (
 	refusedFork = "fork"
-	refusedGap  = "gap"
-	refusedBad  = "refused"
+	// One before is missing, or, for a machine that joins, the head it was added with is not there yet.
+	refusedGap = "gap"
+	refusedBad = "refused"
 	// This lock was turned off here, or taken off at the machine, and does not start again.
 	refusedEnded = "ended"
 	// The Changes were taken, if any came with it.
@@ -245,39 +247,52 @@ func (g *Gate) Take(t wire.LockTake) (refused string) {
 	return refused
 }
 
-// The first part of a chain, for a machine that has only the lock ID and head it was added with.
-// Each part is checked from that ID, so it matters to nobody who brings it.
+// join is for a machine that has only the lock ID and head it was added with. Each part is checked from
+// that ID, so it matters to nobody who brings it. Nothing is written before the head is there: this lock may
+// have two true histories, and a machine that kept the one without its head would wait for good.
 func (g *Gate) join(t wire.LockTake, refused *string) error {
-	if t.First == "" {
-		*refused = refusedGap
-		return nil
-	}
 	id, err := hash32(g.content.Joining.LockID)
 	if err != nil {
 		return err
 	}
-	c := g.content
-	next, b, err := g.chainFrom(id, t)
+	want, err := hash32(g.content.Joining.Head)
 	if err != nil {
 		return err
 	}
-	c.Chain = next
+	var next *chain
+	var b built
+	if t.First != "" {
+		if next, b, err = g.chainFrom(id, t); err != nil {
+			return err
+		}
+	} else {
+		if g.offer == nil || g.offer.chain.LockID != g.content.Joining.LockID {
+			*refused = refusedGap
+			return nil
+		}
+		if next, b, err = g.offer.chain.extend(g.offer.built, t, refused); err != nil || *refused != "" {
+			return err
+		}
+		if next == nil {
+			next, b = g.offer.chain, g.offer.built
+		}
+	}
+	if !slices.Contains(b.heads, want) {
+		g.offer = &offer{chain: next, built: b, at: g.cfg.Now()}
+		*refused = refusedGap
+		return nil
+	}
+	c := g.content
+	c.Chain, c.Joining = next, nil
 	c.Ended = slices.Clone(c.Ended)
-	c.arrived(b.heads)
 	if !b.state.Locked() {
 		c.end(c.Chain.LockID)
 	}
-	return g.commit(c)
-}
-
-// Whether the chain is as long now as the one the machine was added with.
-func (c *content) arrived(heads [][32]byte) {
-	if c.Joining == nil {
-		return
+	if err := g.commit(c); err != nil {
+		return err
 	}
-	if want, err := hash32(c.Joining.Head); err == nil && slices.Contains(heads, want) {
-		c.Joining = nil
-	}
+	g.offer = nil
+	return nil
 }
 
 // extend is the chain with the Changes in t after it, or nil when it has them all.
@@ -324,7 +339,7 @@ func (c *chain) extend(b built, t wire.LockTake, refused *string) (*chain, built
 }
 
 func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
-	if g.content.Chain == nil {
+	if g.content.Joining != nil {
 		return g.join(t, refused)
 	}
 	next, after, err := g.content.Chain.extend(g.built, t, refused)
@@ -343,7 +358,6 @@ func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
 		c.SecretEpoch, c.Endorsement = g.epoch+1, ""
 		c.endShares()
 	}
-	c.arrived(after.heads)
 	return g.commit(c)
 }
 
@@ -473,14 +487,11 @@ func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare) ([]b
 	case g.broken != nil && (c == nil || g.broken.Code == Unreadable):
 		// Never "off", which a browser believes.
 		r.State = string(g.broken.Code)
-	case c == nil && g.content.Joining != nil:
+	case g.content.Joining != nil:
 		r.State, r.LockID, r.Head = "joining", g.content.Joining.LockID, g.content.Joining.Head
 	case c != nil:
 		if g.on {
 			r.State = "on"
-		}
-		if g.content.Joining != nil {
-			r.State = "joining"
 		}
 		r.LockID, r.Head, r.Seq = c.LockID, c.Head, g.built.state.Trust().Seq
 		if from == 0 {

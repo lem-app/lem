@@ -425,9 +425,9 @@ take (`more`).
 
 A Change counts by the passkey that signed it, so whoever hands one over needs no pass. One the
 machine has is passed over. `refused` says why none was taken: `fork` when the machine took another
-Change for the same state, `gap` when one before is missing, `refused` when it does not verify,
-`ended` when they are of a lock that was turned off here, `unreadable`, and `unwritable` when its disk
-did not take them.
+Change for the same state, `gap` when one before is missing or a joining machine has not reached its
+head, `refused` when it does not verify, `ended` when they are of a lock that was turned off here,
+`unreadable`, and `unwritable` when its disk did not take them.
 
 A machine that cannot read its lock never reports `off`. It reports `unreadable` when the file is
 damaged, and `unwritable` when its disk or memory fails and it has not read the lock before.
@@ -475,14 +475,16 @@ The browser that adds a machine names the lock's ID and head in its sealed reply
 only if it checked the chain itself. The machine writes both down before it is enrolled. From its
 first moment it lets nobody in, with the code `machine_behind`, until it holds the chain up to that head: a
 control plane that brings a chain cut short could otherwise have it trust a passkey that was
-removed. Its report says `joining`. Any browser of the owner's brings the chain: `first` and
-`genesis` with the first Changes, and the rest in as many parts as they take. An engine from before
+removed. Its report says `joining`, with that ID and head and nothing of a chain. Any browser of the
+owner's brings the chain: `first` and `genesis` with the first Changes, and the rest in as many parts
+as they take. An engine from before
 Lock does not read a reply that names a lock, and is not added.
 
-A browser hands a joining machine no history that lacks the head it waits for, which is in the
-machine's report. The machine does not refuse one: handed a true branch of its lock without that head,
-it stays shut, since that branch never reaches it. The way out is to remove the machine and add it
-again.
+A lock may have two true histories, where two browsers changed it at once. The machine writes nothing
+down before the chain holds the head it was added with, which need not be the last. It answers `gap` to
+each part until then, and keeps the parts in memory only, for 10 minutes from the last one. A part with
+`first` starts over. So a history without that head changes nothing, and the next browser's is taken. A
+browser sends none that lacks it.
 
 This is also the way back for a machine whose lock was turned off with `lem lock off`: that lock's ID does
 not start there again at anybody's word over the network, so the owner removes the machine and adds it

@@ -282,6 +282,7 @@ async function addAgain(page: Page, m: 'b', who: Person): Promise<void> {
   await expect(page).toHaveURL(`${D}/machines`);
   await ask(`reenrol ${m}-engine`);
   await addMachine(page, m, who);
+  await allOnline(page);
   await locks(m, 'on');
 }
 

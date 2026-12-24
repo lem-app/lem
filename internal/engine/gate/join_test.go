@@ -108,7 +108,7 @@ func TestJoining(t *testing.T) {
 	}
 	r.waits("after another lock's chain")
 
-	if got := r.g.Take(l.JoinTake(at1.Head(), l.Changes[0])); got != "" {
+	if got := r.g.Take(l.JoinTake(at1.Head(), l.Changes[0])); got != refusedGap {
 		t.Fatalf("the first part: %q", got)
 	}
 	r.waits("on a chain cut short")
@@ -117,10 +117,12 @@ func TestJoining(t *testing.T) {
 	}
 	r.open()
 	r.waits("on a chain cut short, after a restart")
-	if rep := r.report(0); rep.Seq != 2 || len(rep.Changes) != 1 {
-		t.Errorf("what it holds so far: %+v", rep)
-	}
+	r.take(l, refusedGap, l.Changes[1])
+	r.waits("on the end of a chain with no beginning")
 
+	if got := r.g.Take(l.JoinTake(at1.Head(), l.Changes[0])); got != refusedGap {
+		t.Fatalf("the first part again: %q", got)
+	}
 	r.take(l, "", l.Changes[1])
 	_, err := r.enter(r.browser)
 	r.want(err, PassRequired, "a pass from before the removal")
@@ -702,7 +704,7 @@ func TestJoiningTakesNoTab(t *testing.T) {
 	at1 := *l
 	l.Change(r.passkey, locktest.Remove(1))
 	r.join(l)
-	if got := r.g.Take(l.JoinTake(at1.Head(), l.Changes[0])); got != "" {
+	if got := r.g.Take(l.JoinTake(at1.Head(), l.Changes[0])); got != refusedGap {
 		t.Fatalf("the first part: %q", got)
 	}
 	p := conn()
@@ -731,7 +733,7 @@ func TestJoiningOnABranchThatEndsOff(t *testing.T) {
 	off := branch.Change(r.passkey, locktest.TurnOff)
 	l.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
 	r.join(l)
-	if got := r.g.Take(branch.JoinTake(branch.Head(), off)); got != "" {
+	if got := r.g.Take(branch.JoinTake(branch.Head(), off)); got != refusedGap {
 		t.Fatalf("the branch: %q", got)
 	}
 	for range 2 {
@@ -742,4 +744,83 @@ func TestJoiningOnABranchThatEndsOff(t *testing.T) {
 		r.want(err, MachineBehind, "a permit alone")
 		r.open()
 	}
+}
+
+// A browser on the other side of a split, with a true history of this lock, comes first.
+func TestJoiningKeepsNoHistoryWithoutItsHead(t *testing.T) {
+	r := newRig(t)
+	l := r.newLock()
+	other := *l
+	theirs := other.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	l.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.join(l)
+	file := func() []byte {
+		b, err := r.dir.ReadFile(File, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	before, waiting := file(), fmt.Sprintf("%+v", r.report(0))
+	for range 2 {
+		if got := r.g.Take(other.JoinTake(other.Head(), theirs)); got != refusedGap {
+			t.Errorf("a history without the head it waits for: %q", got)
+		}
+		r.waits("after the other side's history")
+		if !bytes.Equal(before, file()) || fmt.Sprintf("%+v", r.report(0)) != waiting || r.g.Status().Trust != nil {
+			t.Error("a history that was refused changed something")
+		}
+	}
+	// The next one starts over, and may be longer than the head it was added with.
+	after := *l
+	last := after.Change(r.passkey, locktest.NewEpoch)
+	if got := r.g.Take(after.JoinTake(after.Head(), l.Changes[0], last)); got != "" {
+		t.Fatalf("the history it waits for, and one Change more: %q", got)
+	}
+	r.lock = &after
+	after.Grant(r.passkey, r.browser, r.now, time.Hour)
+	r.mustEnter(r.browser)
+	if rep := r.report(0); rep.State != "on" || rep.Seq != 3 {
+		t.Errorf("joined: %+v", rep)
+	}
+}
+
+// What an engine from before wrote where the wrong history came first.
+func TestJoiningWithAWrongHistoryOnDisk(t *testing.T) {
+	r := newRig(t)
+	l := r.newLock()
+	other := *l
+	theirs := other.Change(r.passkey, locktest.TurnOff)
+	l.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.join(l)
+	c := r.g.content
+	kept, _, err := r.g.chainFrom(l.ID, other.JoinTake(other.Head(), theirs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Chain = kept
+	c.Ended = append(c.Ended, kept.LockID)
+	if err := write(r.dir, c); err != nil {
+		t.Fatal(err)
+	}
+	r.open()
+	r.waits("with the other side's history on disk")
+	if got := r.g.Take(l.JoinTake(l.Head(), l.Changes...)); got != "" {
+		t.Fatalf("the history it waits for: %q", got)
+	}
+	r.mustEnter(r.browser)
+}
+
+func TestJoiningForgetsAPartInTime(t *testing.T) {
+	r := newRig(t)
+	l := r.newLock()
+	first := *l
+	l.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	r.join(l)
+	if got := r.g.Take(first.JoinTake(first.Head())); got != refusedGap {
+		t.Fatalf("the first part: %q", got)
+	}
+	r.now = r.now.Add(offerLife + time.Second)
+	r.take(l, refusedGap, l.Changes[0])
+	r.waits("on a part that is long over")
 }

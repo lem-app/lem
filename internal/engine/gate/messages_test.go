@@ -137,13 +137,17 @@ func TestLockMessagesAreTheMachines(t *testing.T) {
 		}
 		t.Run(c.ID, func(t *testing.T) {
 			offered, joined := on(t, false), on(t, true)
-			for _, p := range c.Parts {
+			for i, p := range c.Parts {
 				take := opened[wire.LockTake](t, text[p])
 				if got := offered.Take(take); got != "" {
 					t.Fatalf("%s on offer: refused %q", p, got)
 				}
-				if got := joined.Take(take); got != "" {
-					t.Fatalf("%s where the machine joins: refused %q", p, got)
+				want := refusedGap
+				if i == len(c.Parts)-1 {
+					want = ""
+				}
+				if got := joined.Take(take); got != want {
+					t.Fatalf("%s where the machine joins: refused %q, want %q", p, got, want)
 				}
 			}
 			if !offered.Off() || offered.offer == nil || offered.offer.chain.Head != whole.Head {

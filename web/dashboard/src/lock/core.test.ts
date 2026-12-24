@@ -16,7 +16,7 @@ import {
   memoryStorage,
   MemoryLockStore,
 } from '@/test-lock';
-import { loadChain } from './chain';
+import { extend, loadChain } from './chain';
 import { hasPass } from './changes';
 import { concat, same } from './codec';
 import type { LockKeeper } from './core';
@@ -114,8 +114,8 @@ const there = <T>(x: T | null | undefined): T => {
   return x;
 };
 
-// A Change made at machine m, past every browser here.
-async function signed(m: LockedMachine, passkeys: readonly Passkey[], phone: FakeAuthenticator) {
+// Changes made at machine m, past every browser here.
+async function signed(m: LockedMachine, passkeys: readonly Passkey[], phone: FakeAuthenticator, n = 1) {
   const { state, ...chain } = there(m.chain);
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
     'sign',
@@ -123,14 +123,10 @@ async function signed(m: LockedMachine, passkeys: readonly Passkey[], phone: Fak
   ]);
   const browserKey = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
   const who = { accountId: 'u_1', browserKey };
-  const change = await newChange(
-    await loadChain(state.lockId, chain),
-    { passkeys },
-    who,
-    now - 60,
-    phone.touch,
-  );
-  await m.lock(state.lockId, { ...chain, changes: [...chain.changes, change] });
+  let own = await loadChain(state.lockId, chain);
+  for (let i = 0; i < n; i++)
+    own = await extend(own, [await newChange(own, { passkeys }, who, now - 60, phone.touch)]);
+  await m.lock(state.lockId, own);
 }
 
 const go = (again: () => void) => again();
@@ -1112,12 +1108,43 @@ describe('a Change', () => {
     again.state = 'joining';
     cp.machines.set('mch_2', two).set('mch_3', again);
     c.here();
+    const take = vi.spyOn(again, 'take');
     await c.lock.look(listed('mch_3'));
-    expect(again.chain).toBeNull();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(take).not.toHaveBeenCalled();
     b.here();
     await b.lock.look(listed('mch_3'));
     await vi.waitFor(() => expect(again.state).toBe('on'));
     expect(again.chain?.heads.at(-1)).toEqual(head);
+  });
+
+  it('of more than one part reaches a machine that is added, which keeps none before it has them all', async () => {
+    const { b, cp, m, phone } = await locked('mch_1');
+    // A few Changes of this size fill a part.
+    const more = await Promise.all(Array.from({ length: 7 }, () => anotherPasskey(b)));
+    const long = more.map(({ passkey }) => ({
+      ...passkey,
+      credentialId: crypto.getRandomValues(new Uint8Array(1000)),
+    }));
+    await signed(m, [...there(m.chain).state.passkeys, ...long], phone, 6);
+    await b.lock.look(listed('mch_1'));
+    const added = await LockedMachine.make('mch_2');
+    const { id, head } = there(b.lock.forNew());
+    added.waits = { lockId: id, head };
+    added.state = 'joining';
+    cp.machines.set('mch_2', added);
+    const answers: unknown[] = [];
+    const take = added.take.bind(added);
+    added.take = async (t) => {
+      const refused = await take(t);
+      answers.push([t.first !== undefined, added.chain === null, refused]);
+      return refused;
+    };
+    await b.lock.look(listed('mch_2'));
+    await vi.waitFor(() => expect(added.state).toBe('on'));
+    expect(added.chain?.heads.at(-1)).toEqual(head);
+    expect(answers[0]).toEqual([true, true, 'gap']);
+    expect(answers.at(-1)).toEqual([false, false, undefined]);
   });
 
   it('that a machine is behind by, in many parts, never looks like a split on the way', async () => {

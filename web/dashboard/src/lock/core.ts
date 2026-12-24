@@ -906,6 +906,7 @@ export class LockKeeper implements Lock {
 
   // The Changes a machine lacks, the pending one too.
   private async give(machineId: string): Promise<void> {
+    let sent = 0;
     for (let n = 0; n < MAX_PARTS; n++) {
       const { chain, pending } = this;
       const m = this.known.get(machineId);
@@ -916,13 +917,17 @@ export class LockKeeper implements Lock {
       const whole = old ?? (pending === null ? chain : await extend<Chain>(chain, [pending]));
       // It was added with this lock and has no more than its ID yet.
       const none = m.state === 'joining' && seen?.report.seq === undefined;
-      // It keeps the first true history it is handed. One that does not lead to the head it was added with
-      // would leave it waiting for good.
+      // It takes none that lacks the head it was added with.
       if (none && indexOf(whole, m.head) < 0) return;
-      const at = none ? 0 : indexOf(whole, m.head);
+      const at = none ? sent : indexOf(whole, m.head);
       const missing = whole.changes.slice(at);
       if (at < 0 || (missing.length === 0 && !none)) return;
-      const { s } = await this.hand(machineId, m.lockKey, m, whole, at, none);
+      const { s, end } = await this.hand(machineId, m.lockKey, m, whole, at, none && sent === 0);
+      if (none && s?.report.refused === 'gap' && end > sent && end < whole.changes.length) {
+        // It says so to each part before the one with that head.
+        sent = end;
+        continue;
+      }
       if (s === null || s.report.refused !== undefined) return;
       if (!none && s.report.head === b64(m.head ?? NONE)) return;
       if (none && s.report.seq === undefined) return;
