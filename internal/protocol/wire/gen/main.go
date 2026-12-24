@@ -1115,6 +1115,24 @@ func wsPanes(n int) ([]wire.WorkspacePane, []string) {
 	return panes, ids
 }
 
+// Eight panes in every workspace, live in the first, until n leaves have one.
+func manyAway(n int) *wire.WorkspaceStateV2 {
+	d := &wire.WorkspaceStateV2{}
+	var ids []string
+	d.Panes, ids = wsPanes(8)
+	for w := 0; n > 0; w++ {
+		here := ids[:min(n, len(ids))]
+		n -= len(here)
+		d.Workspaces = append(d.Workspaces, wire.WorkspaceItem{ID: fmt.Sprintf("ws_many_%02d", w)})
+		cells := wsFlat(w, "row", here)
+		for i := range cells[1:] {
+			cells[i+1].Away = w
+		}
+		d.Cells = append(d.Cells, cells...)
+	}
+	return d
+}
+
 // Not the exact maximum, but within 1 KB of it against a margin of over 8 KB under the cap.
 func maximalWorkspace() *wire.WorkspaceStateV2 {
 	long := func(prefix string, i int) string {
@@ -1180,6 +1198,10 @@ func workspaceVectors() ([]byte, error) {
 			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}}, Panes: eight, Cells: wsChain(0, append(append([]string{}, eightIDs...), ""))}},
 		{"terminal-other-machine", 0, "the same terminal ID on two machines is two terminals", wsEdit(func(d *wire.WorkspaceStateV2) {
 			d.Panes[3].Ref = termID
+		})},
+		{"pane-away", 0, "a terminal live in one workspace, away in the other", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes = append(d.Panes[:2:2], d.Panes[3:]...)
+			d.Cells[1].Away, d.Cells[6].Pane = 1, "pn_term_01"
 		})},
 		{"near-maximal", 0, "the near-maximal document: within 1 KB of the largest the schema and the workspace rules allow", maximalWorkspace()},
 
@@ -1249,6 +1271,7 @@ func workspaceVectors() ([]byte, error) {
 		})},
 
 		{"split-and-pane", 4, "a split that also names a pane", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[2].Pane = "pn_app_01a" })},
+		{"split-away", 4, "a split that is away", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[2].Away = 1 })},
 		{"split-one-child", 4, "", wsEdit(func(d *wire.WorkspaceStateV2) {
 			d.Cells = append(d.Cells[:4:4], d.Cells[5:]...)
 			d.Cells[3].Weight = 10000
@@ -1281,6 +1304,16 @@ func workspaceVectors() ([]byte, error) {
 			d.Panes = append(d.Panes[:2:2], d.Panes[3:]...)
 			d.Cells[6].Pane = "pn_app_01a"
 		})},
+		{"pane-live-nowhere", 6, "its one leaf is away", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[1].Away = 1 })},
+		{"pane-away-gap", 6, "away 2 with no 1", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Panes = append(d.Panes[:2:2], d.Panes[3:]...)
+			d.Cells[1].Away, d.Cells[6].Pane = 2, "pn_term_01"
+		})},
+		{"pane-away-same-workspace", 6, "live and away in one workspace", wsEdit(func(d *wire.WorkspaceStateV2) {
+			d.Cells[4].Pane, d.Cells[4].Away = "pn_term_01", 1
+		})},
+		{"empty-away", 6, "an empty pane that is away", wsEdit(func(d *wire.WorkspaceStateV2) { d.Cells[4].Away = 1 })},
+		{"fifty-one-leaves", 6, "51 leaves with a pane", manyAway(51)},
 
 		{"terminal-twice", 7, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Panes[2].Kind, d.Panes[2].Ref = "terminal", termID })},
 		{"terminal-twice-one-shared", 7, "", wsEdit(func(d *wire.WorkspaceStateV2) { d.Panes[3].MachineID, d.Panes[3].Ref = machineID, termID })},
@@ -1378,6 +1411,8 @@ func workspaceRejects() ([]Case, error) {
 		r("cell-workspace-20", state(one, ``, `{"workspace":20,"weight":10000}`), "workspace indices are 0 to 19"),
 		r("cell-parent-15", state(one, ``, `{"workspace":0,"parent":15,"weight":10000}`), "a workspace has at most 15 cells"),
 		r("cell-parent-negative", state(one, ``, `{"workspace":0,"parent":-1,"weight":10000}`), "no parent is no member"),
+		r("cell-away-0", state(one, pane, leaf(`,"away":0`)), "live is no member"),
+		r("cell-away-20", state(one, pane, leaf(`,"away":20`)), "a pane is in at most 20 workspaces"),
 		r("cell-weight-999", state(one, ``, `{"workspace":0,"weight":999}`), "a child is at least 10 %"),
 		r("cell-weight-10001", state(one, ``, `{"workspace":0,"weight":10001}`), "weights are ten-thousandths"),
 		r("cell-no-weight", state(one, ``, `{"workspace":0}`), "every cell has a weight, the root's 10000"),
@@ -1465,7 +1500,8 @@ func examples() map[string][]example {
 			{id: "lock", version: wire.VersionLock, note: "a machine with Lock on, to a browser that sent lock",
 				v: wire.OperationResult{Envelope: env(), RequestID: reqID, State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}, Reason: "principal", Lock: "machine_behind"}},
 		},
-		"control/lock.request": {exV(wire.VersionLock, "read", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit})},
+		"control/lock.request": {exV(wire.VersionLock, "read", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit}),
+			exV(wire.VersionLockNames, "names", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Names: true})},
 		"control/lock.result": {exV(wire.VersionLock, "ok", wire.LockResult{Envelope: env(), RequestID: reqID, Sealed: lockReport, Sig: b64sig("lock sig")}),
 			exV(wire.VersionLock, "refused", wire.LockResult{Envelope: env(), RequestID: reqID, Reason: "signature"})},
 		"control/secret.request": {exV(wire.VersionLock, "lock", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit, Lock: lockShown}), exV(wire.VersionSealed, "ok", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit})},
@@ -1618,9 +1654,10 @@ func examples() map[string][]example {
 			ex("update-in-the-clear", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-15", Request: b64([]byte(clearUpdate))})},
 		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
 		"http/secret.create.request":     {ex("ok", wire.SecretCreateRequest{MachineID: machineID, Key: "seckey-1", EPK: b64(append([]byte{4}, bytesOf("epk", 64)...))})},
-		"http/lock.create.request":       {ex("ok", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk})},
-		"http/lock.create.response":      {ex("ok", wire.LockCreateResponse{Key: "lockkey-1", HostKey: hostKey})},
-		"http/secret.create.response":    {ex("ok", wire.SecretCreateResponse{Key: "seckey-1", HostKey: hostKey})},
+		"http/lock.create.request": {ex("ok", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk}),
+			ex("names", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk, Names: true})},
+		"http/lock.create.response":   {ex("ok", wire.LockCreateResponse{Key: "lockkey-1", HostKey: hostKey})},
+		"http/secret.create.response": {ex("ok", wire.SecretCreateResponse{Key: "seckey-1", HostKey: hostKey})},
 		"http/machine.list.response": {ex("ok", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now))},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "revoked", Online: false, KeyVersion: 2},

@@ -17,6 +17,7 @@ import {
   ProhibitIcon,
   ShieldWarningIcon,
   SignInIcon,
+  SquaresFourIcon,
   TerminalWindowIcon,
   WifiSlashIcon,
   type Icon,
@@ -47,10 +48,11 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { atStart, granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import { cardStop, STOP_TEXT, type CardStop } from '@/lock/keeper';
+import { cardStop, STOP_TEXT, stopText, type CardStop } from '@/lock/keeper';
 import { RESTARTED_TEXT } from '@/runtime/connection';
 import type { Side } from '@/runtime/layout/ops';
-import type { FramedTab, Tab } from '@/runtime/workspace';
+import type { Item } from '@/runtime/layout/model';
+import type { FramedTab, Tab, Workspaces } from '@/runtime/workspace';
 import {
   ELSEWHERE_TEXT,
   HELD_TEXT,
@@ -71,6 +73,7 @@ import { CopyAsk } from './CopyAsk';
 import { AgentOthers } from './AgentOthers';
 import { LinkAsk } from './LinkAsk';
 import { tapGive } from './tiling/drag';
+import { useGoTo } from './WorkspaceList';
 
 export const kindIcon = (tab: Tab): Icon =>
   tab.ref.kind === 'terminal' ? TerminalWindowIcon : AppWindowIcon;
@@ -92,15 +95,22 @@ export interface OwnTab {
   run: () => void;
 }
 
-/** The pane in a browser tab of its own, or back from there; null where there is no such thing. */
+const isElsewhere = (tab: Tab): boolean => tab.elsewhere === true || tab.liveIn !== undefined;
+
+const bringBack = (workspace: Workspaces, tab: Tab): void => {
+  if (tab.liveIn === undefined) workspace.useHere(tab.id);
+  else workspace.bring(tab.id);
+};
+
+/** The pane in a browser tab of its own or live in another workspace, or back from there; null where there is no such thing. */
 export function useOwnTab(tab: Tab): { ownTab: OwnTab | null; moved: () => void } {
   const { session, workspace } = useLem();
   const moved = () => workspace.elsewhere(tab.id);
   const openOwn = useOpenOwnTab(tab.machineId, tab.ref.id, moved);
-  if (tab.elsewhere === true)
+  if (isElsewhere(tab))
     return {
       moved,
-      ownTab: { name: USE_HERE, icon: ArrowSquareInIcon, back: true, run: () => workspace.useHere(tab.id) },
+      ownTab: { name: USE_HERE, icon: ArrowSquareInIcon, back: true, run: () => bringBack(workspace, tab) },
     };
   return {
     moved,
@@ -132,10 +142,9 @@ export function usePaneMenu(tab: Tab): { files: MenuItem[]; setup: MenuItem[]; a
       files: [],
       setup: [],
       // The rest of a resource's details are its owner's: a guest has the connection.
-      about:
-        tab.elsewhere === true
-          ? []
-          : [{ label: 'Details', onSelect: () => dialogs.open({ kind: 'connection', tabId: tab.id }) }],
+      about: isElsewhere(tab)
+        ? []
+        : [{ label: 'Details', onSelect: () => dialogs.open({ kind: 'connection', tabId: tab.id }) }],
     };
   const share: MenuItem[] = shareable
     ? [
@@ -390,8 +399,30 @@ function ReloadPane({ tab, conn, left }: { tab: Tab; conn: NonNullable<Tab['conn
 
 export const USE_HERE = 'Use here';
 
+function InWorkspace({ paneId, liveIn }: { paneId: string; liveIn: Item }) {
+  const go = useGoTo(paneId);
+  // The label of one with no name is its first pane's, which can be this very pane.
+  const name = liveIn.name || 'another workspace';
+  return (
+    <span className="flex items-baseline gap-1">
+      In{' '}
+      <button
+        type="button"
+        className="relative min-w-0 rounded underline decoration-input underline-offset-4 before:absolute before:-inset-x-3 before:-inset-y-2.5 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={`Go to ${name}`}
+        title={`Go to ${name}`}
+        onClick={go}
+      >
+        <span className="block truncate">{name}</span>
+      </button>
+    </span>
+  );
+}
+
 function Elsewhere({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperties }) {
   const { workspace } = useLem();
+  const { liveIn } = tab;
+  const Where = liveIn === undefined ? ArrowSquareOutIcon : SquaresFourIcon;
   return (
     <div
       className={cn(at, 'flex items-center justify-center p-1.5 sm:p-4')}
@@ -403,12 +434,12 @@ function Elsewhere({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperti
           aria-hidden="true"
           className="grid size-10 place-items-center rounded-full bg-muted text-secondary-foreground"
         >
-          <ArrowSquareOutIcon className="size-5" weight="regular" />
+          <Where className="size-5" weight="regular" />
         </span>
-        <p className="font-medium" role="status">
-          {ELSEWHERE_TEXT}
+        <p className="max-w-full font-medium" role="status">
+          {liveIn === undefined ? ELSEWHERE_TEXT : <InWorkspace paneId={tab.id} liveIn={liveIn} />}
         </p>
-        <Button size="sm" variant="outline" onClick={() => workspace.useHere(tab.id)}>
+        <Button size="sm" className="max-md:h-11" variant="outline" onClick={() => bringBack(workspace, tab)}>
           <ArrowSquareInIcon aria-hidden="true" />
           {USE_HERE}
         </Button>
@@ -471,7 +502,7 @@ export function PaneState({
   const inv = useInventory();
   const { workspace } = useLem();
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
-  if (tab.elsewhere === true) return <Elsewhere tab={tab} at={at} area={area} />;
+  if (isElsewhere(tab)) return <Elsewhere tab={tab} at={at} area={area} />;
   if (s.status === 'open' && s.restarted === true)
     return (
       <Note at={at} area={area}>
@@ -552,7 +583,7 @@ export function PaneState({
               : tab.idle === 'offline'
                 ? `${atStart(tab.machineAlias)} is offline. ${tab.label} connects once it is back.`
                 : s.lock !== undefined && tab.guest === undefined
-                  ? STOP_TEXT[s.lock]
+                  ? stopText(s.lock, lock, tab.machineId)
                   : s.detail !== ''
                     ? s.detail
                     : `${where} is not connected.`}

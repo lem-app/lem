@@ -28,6 +28,7 @@ describe('help with a passkey on a phone', () => {
     render(<PhoneHelp />);
     expect(await text()).toContain('Bluetooth');
     expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    expect(await text()).toContain('If you are asked where, choose the phone or tablet.');
   });
 
   it('where the browser has it not built in: another browser, at this very address', async () => {
@@ -42,6 +43,15 @@ describe('help with a passkey on a phone', () => {
     render(<PhoneHelp />);
     expect(await text()).toContain('finds none here');
     expect(await text()).not.toContain('Chrome');
+  });
+
+  it('comes into a region that was there before it, or a screen reader would not tell of it', async () => {
+    browser(async () => ({ hybridTransport: true }));
+    render(<PhoneHelp />);
+    const region = screen.getByRole('status');
+    expect(region.textContent).toBe('');
+    await text();
+    expect(screen.getByRole('status')).toBe(region);
   });
 
   it('holds no control: the card has the one button', async () => {

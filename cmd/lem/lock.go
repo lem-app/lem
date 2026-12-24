@@ -79,7 +79,7 @@ func runLockStatus(stdout, stderr io.Writer) int {
 			lock.ShortHash(st.Trust.LockID), lock.ShortHash(st.Head), st.Trust.Seq, hex.EncodeToString(st.Trust.Epoch[:8]))
 		sayTo(stdout, "  turned on:      %s by this machine's clock, with passkey %s\n", st.Since.Format("2006-01-02 15:04 MST"), st.By)
 		for _, p := range st.Trust.Passkeys {
-			sayTo(stdout, "  passkey:        %s\n", passkeyLine(p))
+			sayTo(stdout, "  passkey:        %s\n", passkeyLine(p, st.Called(p)))
 		}
 		for _, e := range st.Latest {
 			sayTo(stdout, "  changed:        %s\n", eventLine(e))
@@ -100,12 +100,15 @@ func runLockStatus(stdout, stderr io.Writer) int {
 	return code
 }
 
-func passkeyLine(p lock.Passkey) string {
+func passkeyLine(p lock.Passkey, called string) string {
 	where := "on one device"
 	if p.Syncable {
 		where = "can sync between devices"
 	}
-	return p.Name() + ", added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
+	if called != "" {
+		called += ", "
+	}
+	return called + p.Name() + ", added " + time.Unix(int64(p.AddedAt), 0).UTC().Format("2006-01-02") + ", " + where
 }
 
 func eventLine(e gate.Event) string {

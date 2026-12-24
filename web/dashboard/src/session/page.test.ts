@@ -218,6 +218,20 @@ describe('PageSignIn: the Workspaces view is the tiling, whatever the deployment
 });
 
 describe('PageSignIn: the machines’ secrets', () => {
+  it("calls the passkeys of a lock that is over old, under the account's own name", () => {
+    const signalCurrentUserDetails = vi.fn(async () => {});
+    vi.stubGlobal('PublicKeyCredential', { signalCurrentUserDetails });
+    const user = { id: 'u_1', issuer: 'i', name: 'Ada', email: 'ada@example.com' };
+    const page = new PageSignIn(CFG, new HttpApi(foreignCP([])), 'u_1', () => {}, null, true, user);
+    (page.lock as unknown as { d: KeeperDeps }).d.old?.(Uint8Array.of(1, 2, 3), null);
+    const name = 'Old: Lock turned off, ada@example.com';
+    const rpId = new URL(CFG.cpOrigin).hostname;
+    expect(signalCurrentUserDetails.mock.calls).toEqual([
+      [{ rpId, userId: 'AQID', name, displayName: name }],
+    ]);
+    page.end();
+  });
+
   it('one that a machine replaced is dropped, and no other', () => {
     const page = new PageSignIn(CFG, new HttpApi(foreignCP([])), 'u_1', () => {}, null);
     const held = { epoch: 1, keyVersion: 1, pub: new Uint8Array(32), key: {} } as unknown as HeldSecret;

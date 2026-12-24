@@ -41,6 +41,10 @@ type Passkey struct {
 	// Labels like AddedAt, and no proof of either.
 	AAGUID   [16]byte
 	Syncable bool
+	// How a browser may reach it, zero when that is not known, and its name as SealName leaves it,
+	// empty when it has none. Only a statement with a names key holds either.
+	Transports uint8
+	SealedName []byte
 }
 
 func (p Passkey) check() error {
@@ -49,6 +53,9 @@ func (p Passkey) check() error {
 	}
 	if p.AddedAt > maxSafe {
 		return ErrNumber
+	}
+	if p.Transports > maxTransports || len(p.SealedName) != 0 && len(p.SealedName) != SealedNameLen {
+		return ErrPasskeys
 	}
 	_, err := p.key()
 	return err

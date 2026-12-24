@@ -19,6 +19,8 @@ type used struct {
 	Floor uint64 `json:"floor"`
 }
 
+func (used) schema() int { return FileSchema }
+
 // Many times what one person's browsers can ask in the ten minutes a key is kept.
 const maxUsed = 8192
 

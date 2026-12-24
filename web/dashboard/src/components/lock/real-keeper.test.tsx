@@ -56,7 +56,7 @@ async function world() {
   expect(on).toEqual({ locked: ['m_a', 'm_b'], notLocked: [] });
   const other = new FakeAuthenticator();
   const passkey = createdPasskey(await other.create(before.newPasskey('Lem')), NOW);
-  expect(await before.change({ add: passkey }, phone, BOTH)).toBe('done');
+  expect(await before.change({ add: passkey, name: '' }, phone, BOTH)).toBe('done');
   await Promise.all(BOTH.map((m) => before.taken(m.machine_id)));
   before.close();
   const lock = lockPage(cp, { store, clock, timers });
@@ -123,7 +123,7 @@ it('a control plane that answers for an absent machine under a key of its own hi
   cp.machines.set('m_b', impostor);
   await act(async () => void (await lock.look(BOTH)));
   await act(async () => void lock.taken('m_b').catch(() => {}));
-  await waitFor(() => expect(lock.view.machines.get('m_b')?.stands).toBe('offline'));
+  await waitFor(() => expect(lock.view.machines.get('m_b')?.stands).toBe('changed'));
   expect(screen.getByRole('heading', { name: 'Not removed everywhere yet' })).toBeTruthy();
   expect(names('May still open')).toEqual(['beta']);
   await act(async () => button('Done').click());

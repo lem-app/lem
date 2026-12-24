@@ -10,7 +10,7 @@ import type { DashboardConfig } from '@/lib/config';
 import { STOP_TEXT, type LockView, type Stop } from '@/lock/keeper';
 import { Workspaces, type Tab } from '@/runtime/workspace';
 import { fakeLock } from '@/test-lock';
-import { at, known } from '@/test-lock-screens';
+import { at, known, split, unread } from '@/test-lock-screens';
 import { list, renderSignedIn } from '@/test-utils';
 import { ALPHA, BUILD, CFG, fake, open, SHELL } from '@/test-workspace';
 import { PaneState } from './Panes';
@@ -56,6 +56,15 @@ async function setup(state: LockView['state'], items: InventoryItem[] = [SHELL])
 const stop = (tab: Tab | undefined, lock: Stop) =>
   act(() => fake(tab).set({ status: 'failed', path: null, detail: 'raw', lock }));
 const frameBox = (id: string) => screen.getByTestId(`slot-${id}`).querySelector('iframe')?.parentElement;
+
+it('a pane in full screen warns too of a pass about to end', async () => {
+  const { ws, lock, tabs } = await setup('open');
+  act(() => lock.show({ checked: true, until: Math.floor(Date.now() / 1000) + 3600 }));
+  // Else the shell around it does.
+  expect(screen.queryByTestId('pass-ending')).toBeNull();
+  act(() => ws.maximize(tabs[0]?.id ?? ''));
+  expect(screen.getByTestId('pass-ending').textContent).toContain('Passkey due by');
+});
 
 describe('A pane that Lock kept from connecting', () => {
   it('has the card, with its frame put away and nothing of it to press', async () => {
@@ -131,6 +140,17 @@ describe('A pane that Lock kept from connecting', () => {
     const { tabs } = await setup('off');
     stop(tabs[0], 'account');
     expect(screen.getByTestId('account-card')).toBeTruthy();
+  });
+
+  it.each([
+    [split([]), 'This machine has different passkeys than this browser. Compare them in Settings.'],
+    [unread, "This machine's passkeys could not be checked."],
+    [at('locked', { stuck: true, unwritable: true }), 'This machine cannot save changes. Check its disk.'],
+  ])('stuck: it says how, and a split sends nobody to a machine', async (m, says) => {
+    const { lock, tabs } = await setup('open');
+    act(() => lock.show({ kept: 'known', machines: new Map([[tabs[0]?.machineId ?? '', m]]) }));
+    stop(tabs[0], 'stuck');
+    expect(screen.getByText(says)).toBeTruthy();
   });
 
   it.each(['identity', 'stuck', 'ended', 'old', 'clock', 'silent', 'busy', 'refused', 'storage'] as const)(

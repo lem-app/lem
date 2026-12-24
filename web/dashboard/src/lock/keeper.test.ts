@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeLock } from '@/test-lock';
-import { mayAsk, type LockView, type MachineView } from './keeper';
+import { attempt } from './changes';
+import { mayAsk, passkeys, signalGone, signalName, type LockView, type MachineView } from './keeper';
 
 const at = (stands: MachineView['stands'], off: boolean): MachineView => ({
   stands,
   off,
+  on: stands === 'locked',
   behind: false,
+  stuck: false,
+  split: false,
+  unread: false,
+  unwritable: false,
+  branch: null,
   other: false,
   shares: null,
   sharesCut: false,
@@ -36,5 +43,78 @@ describe('what a page may ask of a machine by itself', () => {
     // Called so by the control plane, for an engine that can sign nothing.
     expect(asks(locked, at('unlocked', false))).toBe(false);
     expect(asks(locked, at('unlocked', true))).toBe(true);
+  });
+});
+
+describe('a browser that can use no passkeys', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['has nobody to ask', undefined],
+    ['answers with nothing', { get: async () => null, create: async () => null }],
+  ])('is told apart from a dialog that was closed, where it %s', async (_, credentials) => {
+    vi.stubGlobal('navigator', { credentials });
+    const k = passkeys();
+    const asks = [
+      () => k.touch({} as PublicKeyCredentialRequestOptions),
+      () => k.create({} as PublicKeyCredentialCreationOptions),
+    ];
+    for (const ask of asks) expect(await attempt(async () => void (await ask()))).toBe('unsupported');
+    vi.stubGlobal('PublicKeyCredential', {});
+    if (credentials !== undefined)
+      for (const ask of asks) expect(await attempt(async () => void (await ask()))).toBe('declined');
+  });
+});
+
+describe('a password manager is told that a passkey is gone', () => {
+  afterEach(() => void vi.unstubAllGlobals());
+  const chromium = { userAgentData: { brands: [] } };
+
+  // Each Apple browser and Firefox on a Mac or an iPhone reaches Apple's passwords, which may take another
+  // lock's passkey along.
+  it.each([
+    ['Chromium', chromium, 1],
+    ['any browser that reaches Apple passwords', {}, 0],
+  ])('by %s', async (_, navigator, times) => {
+    const signal = vi.fn(async () => {});
+    vi.stubGlobal('navigator', navigator);
+    vi.stubGlobal('PublicKeyCredential', { signalUnknownCredential: signal });
+    signalGone('app.lem.test')(Uint8Array.of(1, 2, 3));
+    expect(signal.mock.calls).toEqual(Array(times).fill([{ rpId: 'app.lem.test', credentialId: 'AQID' }]));
+  });
+
+  it('and nothing goes wrong where it cannot be, or refuses', async () => {
+    vi.stubGlobal('navigator', chromium);
+    vi.stubGlobal('PublicKeyCredential', undefined);
+    signalGone('app.lem.test')(Uint8Array.of(1));
+    vi.stubGlobal('PublicKeyCredential', {});
+    signalGone('app.lem.test')(Uint8Array.of(1));
+    const refused = vi.fn(() => Promise.reject(new DOMException('busy', 'NotAllowedError')));
+    vi.stubGlobal('PublicKeyCredential', { signalUnknownCredential: refused });
+    signalGone('app.lem.test')(Uint8Array.of(1));
+    await new Promise((r) => setTimeout(r));
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the name a password manager shows', () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it('is changed for one lock, by its ID, in any browser that can, and deletes nothing', () => {
+    const [name, unknown, all] = [vi.fn(async () => {}), vi.fn(), vi.fn()];
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('PublicKeyCredential', {
+      signalCurrentUserDetails: name,
+      signalUnknownCredential: unknown,
+      signalAllAcceptedCredentials: all,
+    });
+    signalName('app.lem.test')(Uint8Array.of(1, 2, 3), 'Old');
+    expect(name.mock.calls).toEqual([
+      [{ rpId: 'app.lem.test', userId: 'AQID', name: 'Old', displayName: 'Old' }],
+    ]);
+    expect(unknown).not.toHaveBeenCalled();
+    expect(all).not.toHaveBeenCalled();
+    vi.stubGlobal('PublicKeyCredential', undefined);
+    signalName('app.lem.test')(Uint8Array.of(1), 'Old');
   });
 });

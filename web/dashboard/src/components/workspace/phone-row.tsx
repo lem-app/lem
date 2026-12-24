@@ -9,10 +9,10 @@ import { useCallback, useSyncExternalStore, type ReactNode } from 'react';
 import { useLem } from '@/app-context';
 import type { MenuItem, Submenu } from '@/components/ui/menu';
 import { navigate, WORKSPACES_PATH } from '@/lib/router';
-import { leaves, panesOf } from '@/runtime/layout/model';
+import { leaves } from '@/runtime/layout/model';
 import { keyOf } from '@/runtime/layout/ops';
 import { peekSignals, subscribeAny } from '@/runtime/terminal-signals';
-import type { Tab } from '@/runtime/workspace';
+import { drawnTab, livePanes, type Tab } from '@/runtime/workspace';
 import { SUSPENDED_TEXT } from './conn';
 import { kindIcon } from './Panes';
 import { STATE_ICON, STATE_WORD } from './TabSignals';
@@ -81,7 +81,8 @@ export function usePhoneItems(): (MenuItem | Submenu)[] {
     .map(keyOf)
     .filter((k) => k !== tiles.selected);
   const panes = others.map((k): MenuItem => {
-    const t = tabs.find((x) => x.id === k);
+    const tab = tabs.find((x) => x.id === k);
+    const t = tab === undefined ? undefined : drawnTab(tab, tiles);
     const needs = t !== undefined && needsUser(t);
     const name = t === undefined ? 'Empty pane' : `${t.label} on ${t.machineAlias}`;
     const state = t === undefined || needs ? null : said(t);
@@ -90,16 +91,12 @@ export function usePhoneItems(): (MenuItem | Submenu)[] {
       id: `pane-${k}`,
       label: word === null ? name : `${name} · ${word}`,
       icon: t === undefined ? <PlusIcon aria-hidden="true" /> : paneIcon(t, needs),
-      onSelect: () => {
-        if (t !== undefined) return workspace.show(t.id);
-        if (tiles.zoom !== null) workspace.zoom(null);
-        workspace.select('');
-      },
+      onSelect: () => workspace.pick(k),
     };
   });
   const needy = new Set(tabs.filter(needsUser).map((t) => t.id));
   const calls = tiles.workspaces.map(
-    (w) => w.id !== tiles.current.id && panesOf(w.root).some((p) => needy.has(p)),
+    (w) => w.id !== tiles.current.id && livePanes(w, tiles.live).some((p) => needy.has(p)),
   );
   const [first, ...rest] = panes;
   return [
@@ -112,7 +109,11 @@ export function usePhoneItems(): (MenuItem | Submenu)[] {
         ...tiles.workspaces.map((w, i): MenuItem => {
           const label = workspaceLabel(w, tabs);
           const word =
-            calls[i] === true ? STATE_WORD.blocked : hasSuspended(w, tabs) ? SUSPENDED_TEXT.title : null;
+            calls[i] === true
+              ? STATE_WORD.blocked
+              : hasSuspended(w, tabs, tiles.live)
+                ? SUSPENDED_TEXT.title
+                : null;
           return {
             id: w.id,
             // On the name's own line: a second line would read as a note under a control.

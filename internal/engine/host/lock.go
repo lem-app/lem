@@ -326,7 +326,7 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 		}
 		a.logf("lock request %s: changes taken: %t %s", m.ID, refused == "", refused)
 	}
-	report, err := a.gate.Report(req.From, refused, a.lockShares())
+	report, err := a.gate.Report(req.From, refused, a.lockShares(), m.Names)
 	if err != nil {
 		refuse(err)
 		return

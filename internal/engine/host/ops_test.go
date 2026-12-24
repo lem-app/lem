@@ -457,10 +457,10 @@ func TestShareGrantInTheClear(t *testing.T) {
 	}
 }
 
-// An engine lists only the versions it serves: the first, the sealed one, Lock's and the names'.
+// An engine lists only the versions it serves: the first, the sealed one, Lock's, the names' and that of a lock's own names.
 func TestEngineOffersItsVersions(t *testing.T) {
-	if fmt.Sprint(supportedProto) != fmt.Sprint([]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames}) ||
-		wire.VersionSealed != 10 || wire.VersionLock != 11 || wire.VersionNames != 12 {
+	if fmt.Sprint(supportedProto) != fmt.Sprint([]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames}) ||
+		wire.VersionSealed != 10 || wire.VersionLock != 11 || wire.VersionNames != 12 || wire.VersionLockNames != 13 {
 		t.Fatalf("offered %v", supportedProto)
 	}
 }

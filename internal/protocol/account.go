@@ -355,7 +355,7 @@ type MachineNames struct {
 func EncodeNames(ms []MachineNames) ([]byte, error) {
 	b := binary.BigEndian.AppendUint16(nil, uint16(len(ms)))
 	for _, m := range ms {
-		if !validLabel(m.Name) {
+		if !ValidLabel(m.Name) {
 			return nil, fieldErr("name", "must be a label")
 		}
 		var err error
@@ -383,7 +383,7 @@ func ParseNames(b []byte) ([]MachineNames, error) {
 			NameKey: NameKey(r.take(NameKeyLen)), Pub: [32]byte(r.take(32))}
 		m.Name = string(r.take(r.u16()))
 		r.need(m.MachineID > last && m.KeyVersion >= 1 && (m.Epoch == 0) == (m.NameKey == NameKey{}))
-		r.need(!r.bad && strictPoint(m.Pub[:]) && validLabel(m.Name))
+		r.need(!r.bad && strictPoint(m.Pub[:]) && ValidLabel(m.Name))
 		last = m.MachineID
 		out = append(out, m)
 	}

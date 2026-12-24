@@ -111,6 +111,9 @@ The control plane upgrades first; engines may lag one release.
   decide within the maintenance window.
 - **Pages still open from the newer release** keep its dashboard, and can send fields the older
   control plane refuses (400): they cannot connect again until they are reloaded.
+- **Once a lock has passkey names**, a dashboard from before them cannot read it. A browser that has
+  unlocked says that it cannot read its Lock data, and reloading does not help: put the release with
+  names back. The machines keep their locks meanwhile.
 
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.

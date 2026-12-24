@@ -656,6 +656,43 @@ describe('what this browser keeps (names-store.ts)', () => {
     });
   });
 
+  describe('the names key of a lock', () => {
+    const id = new Uint8Array(32).fill(3);
+    const key = crypto.getRandomValues(new Uint8Array(32));
+
+    it('is there on the next page, and never as bytes in the store', async () => {
+      await store.keepLockNamesKey(id, key);
+      expect(await new AccountStore(acct).lockNamesKey(id)).toEqual(key);
+      const [kept] = [...must(idb.dbs.get(NAMES_DB)?.get('locks')).values()] as {
+        under: CryptoKey;
+        sealed: ArrayBuffer;
+      }[];
+      if (kept === undefined) throw new Error('nothing kept');
+      expect(kept.under.extractable).toBe(false);
+      expect(Buffer.from(kept.sealed).includes(Buffer.from(key))).toBe(false);
+      await store.dropLockNamesKey(id);
+      expect(await store.lockNamesKey(id)).toBeNull();
+    });
+
+    it('goes at sign-out and with another account, and is not brought back', async () => {
+      await store.keepLockNamesKey(id, key);
+      await store.load();
+      expect(await store.lockNamesKey(id)).toEqual(key);
+      await new AccountStore({ ...acct, id: 'u_other' }).load();
+      expect(await store.lockNamesKey(id)).toBeNull();
+      await store.keepLockNamesKey(id, key);
+      await store.forget();
+      expect(await new AccountStore(acct).lockNamesKey(id)).toBeNull();
+      await expect(store.keepLockNamesKey(id, key)).rejects.toThrow();
+      expect(await new AccountStore(acct).lockNamesKey(id)).toBeNull();
+    });
+
+    it('that cannot be kept is an error, for it may be the only copy', async () => {
+      vi.stubGlobal('indexedDB', undefined);
+      await expect(store.keepLockNamesKey(id, key)).rejects.toThrow();
+    });
+  });
+
   it('goes at sign-out', async () => {
     await store.keep(await held());
     await forgetAccounts();

@@ -19,7 +19,7 @@ import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { fakeApi } from '@/test-notify';
-import { at as standing, known } from '@/test-lock-screens';
+import { at as standing, known, split } from '@/test-lock-screens';
 import { shareN } from '@/test-sharing';
 import { SettingsPage, WIDE_PX } from './SettingsPage';
 
@@ -255,6 +255,7 @@ describe('Settings: the list and its pages', () => {
   const offline = standing('offline');
   const both = known({ m_a: locked, m_b: locked });
   const some = known({ m_a: locked, m_b: standing('unlocked') });
+  const none = known({ m_a: standing('unlocked'), m_b: standing('unlocked') });
   it.each<[string, Partial<LockView>, string]>([
     ['every machine locked', { state: 'open', kept: 'known', ...both }, 'On'],
     ['every machine locked, to be unlocked here', { state: 'locked', kept: 'known', ...both }, 'On'],
@@ -271,7 +272,18 @@ describe('Settings: the list and its pages', () => {
     ],
     ['no machine', { state: 'open', kept: 'known' }, ''],
     ['a lock nobody can use any more', { state: 'locked', kept: 'known', mayRetire: true, ...some }, ''],
-    ['turned off', { state: 'off', kept: 'known', offered: true, ...some }, 'Off'],
+    ['turned off', { state: 'off', kept: 'known', offered: true, ...none }, 'Off'],
+    ['turned off, and one still locked', { state: 'off', kept: 'known', ...some }, ''],
+    [
+      'one of two on another side',
+      { state: 'open', kept: 'known', ...known({ m_a: locked, m_b: split([]) }) },
+      '1 of 2 machines',
+    ],
+    [
+      'all on another side',
+      { state: 'open', kept: 'known', ...known({ m_a: split([]), m_b: split([]) }) },
+      '0 of 2 machines',
+    ],
     ['never met, and nobody asked', { offered: true }, ''],
     ['not read yet', { state: 'open', kept: 'loading', ...both }, ''],
     ['not to be read', { state: 'open', kept: 'unreadable', ...both }, ''],
