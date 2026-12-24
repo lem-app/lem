@@ -324,6 +324,26 @@ describe('a Change that may be lost', () => {
     expect(await edited(state, { origins })).toMatchObject({ epoch: state.epoch, origins, locked: true });
   });
 
+  it('asks for no touch for what no machine would read', async () => {
+    const { chain, who, phone } = await inside();
+    const touches = phone.touches();
+    const long = () => authenticator(null, crypto.getRandomValues(new Uint8Array(1023)));
+    const many = await Promise.all(Array.from({ length: 15 }, long));
+    const passkeys = [...chain.state.passkeys, ...many.map((m) => m.entry)];
+    expect(await refusal(() => newChange(chain, { passkeys }, who, now, phone.touch))).toBe('size');
+    expect(phone.touches()).toBe(touches);
+  });
+
+  it('keeps the names key a lock has, whatever is asked for', async () => {
+    const { chain } = await inside();
+    const [id, another] = [new Uint8Array(32).fill(1), new Uint8Array(32).fill(2)];
+    const named = await edited(chain.state, { namesKeyId: id });
+    expect(named.namesKeyId).toEqual(id);
+    const state = { ...chain.state, namesKeyId: id };
+    for (const e of [{ namesKeyId: another }, {}, { signOut: true }, { off: true }])
+      expect((await edited(state, e)).namesKeyId).toEqual(id);
+  });
+
   it('signs everybody out when it removes a passkey, asked to or not', async () => {
     const { lock, phone, who, chain, pass } = await inside();
     const laptop = await authenticator(lock.lockId);

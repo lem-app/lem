@@ -9,7 +9,7 @@ import { machineUp } from '@/lib/resource-status';
 import { same } from '@/lock/codec';
 import { passkeys, type PasskeyView } from '@/lock/keeper';
 import { tidyLabel } from '@/lock/label';
-import { failure, OUTCOME_TEXT } from './attempt';
+import { failure, NO_NAMES_LEFT, OUTCOME_TEXT } from './attempt';
 import { MachineNames, useActive } from './MachineNames';
 import { nameProblem } from './PasskeyName';
 
@@ -57,9 +57,11 @@ export function RenamePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
         <MachineNames label="Update these machines first." ids={up} />
         <MachineNames label="Waiting for" ids={waitsFor.filter((id) => !up.includes(id))} />
       </span>
-    ) : away ? (
+    ) : away === null ? null : away === 'none' ? (
+      NO_NAMES_LEFT
+    ) : (
       OUTCOME_TEXT['no-names']
-    ) : null;
+    );
 
   return (
     <RenameForm

@@ -13,7 +13,17 @@ import { secretRequestHash } from '@/machine/operate';
 import { askLock, OUTDATED, type Hand } from './ask';
 import { sealBox } from './box';
 import { compare, extend, loadChain, newLock, openChain, settle, type Chain, type OwnChain } from './chain';
-import { attempt, changeIn, editOf, hasPass, kindOf, madeOn, passkeysAt, passkeyViews } from './changes';
+import {
+  attempt,
+  changeIn,
+  editOf,
+  hasPass,
+  holdsChange,
+  kindOf,
+  madeOn,
+  passkeysAt,
+  passkeyViews,
+} from './changes';
 import { concat, LockError, same } from './codec';
 import { namesKeyId, newNamesKey, openNamesKey, sealLabel } from './label';
 import { PasskeyNames } from './passkey-names';
@@ -259,7 +269,7 @@ export class LockKeeper implements Lock {
       if (chain !== null && waiting !== null && !same(madeOn(waiting), headOf(chain))) {
         // The page that was to drop it ended first, or another Change took its place. It can go to no
         // machine any more, and kept it would stop every later one.
-        if (!chain.changes.some((c) => same(c, waiting))) await this.losing(chain, waiting);
+        if (!(await holdsChange(chain, waiting))) await this.losing(chain, waiting);
         await store.dropPending(accountId, waiting);
         pending = null;
       }
@@ -394,7 +404,7 @@ export class LockKeeper implements Lock {
       passkeys,
       pending: this.due !== null && chain !== null ? kindOf(chain, this.due) : null,
       lost: this.lost,
-      names: { waitsFor: this.waitsFor, away: this.on && this.nameless },
+      names: { waitsFor: this.waitsFor, away: this.on && this.nameless ? this.whoHasNames : null },
       account: this.stranger,
       mayRetire: this.mayRetire,
       awaits: this.wanted(this.listed).length > 0,
@@ -421,6 +431,24 @@ export class LockKeeper implements Lock {
   private get nameless(): boolean {
     const state = this.chain?.state;
     return state?.namesKeyId !== undefined && this.names.key(state) === null;
+  }
+
+  private get whoHasNames(): 'offline' | 'none' {
+    const has = [...this.listed].filter((id) => {
+      const m = this.known.get(id);
+      return m === undefined || !['never', 'unlocked', 'other'].includes(this.placed(m));
+    });
+    const lacks = (id: string) => {
+      const m = this.known.get(id);
+      return (
+        m !== undefined &&
+        this.answers.get(id) === true &&
+        this.where(id) === 'locked' &&
+        readsNames(m) &&
+        !m.named
+      );
+    };
+    return has.length > 0 && has.every(lacks) ? 'none' : 'offline';
   }
 
   // Not while this browser is locked: no machine then gives it the secret that opens the names key.
@@ -452,7 +480,8 @@ export class LockKeeper implements Lock {
   // Of a machine at the state this browser holds: it has no key to the names, and may be given it.
   private lacksNames(m: KnownMachine): boolean {
     const { chain } = this;
-    if (chain === null || !this.on || !m.vouched || !readsNames(m) || m.named) return false;
+    if (chain === null || !this.on || !readsNames(m) || m.named) return false;
+    if (!m.vouched && !same(m.begun ?? NONE, chain.state.namesKeyId ?? NONE)) return false;
     return this.names.key(chain.state) !== null && this.placed(m) === 'locked';
   }
 
@@ -463,10 +492,13 @@ export class LockKeeper implements Lock {
     });
   }
 
-  // This lock's names begin here, so its machines are those that this browser has held to their keys until now.
-  private async vouchAll(): Promise<void> {
-    for (const m of [...this.known.values()])
-      if (['locked', 'behind', 'joining'].includes(this.placed(m))) await this.keep({ ...m, vouched: true });
+  // The lock's names begin here, and these machines were in the person's list as they pressed.
+  private async beginNames(begun: Uint8Array, listed: readonly KnownMachine[]): Promise<void> {
+    for (const { machineId } of listed) {
+      const m = this.known.get(machineId);
+      if (m !== undefined && ['locked', 'behind', 'joining'].includes(this.placed(m)))
+        await this.keep({ ...m, begun });
+    }
   }
 
   // Another Change took the place of this browser's own.
@@ -944,7 +976,7 @@ export class LockKeeper implements Lock {
   // on: that is sealed to a secret from before, which the control plane may have been given.
   private async giveNames(machineId: string): Promise<void> {
     const m = this.known.get(machineId);
-    if (m === undefined || m.lockKey === null || !this.believed(machineId) || !this.lacksNames(m)) return;
+    if (m === undefined || m.lockKey === null || !this.lacksNames(m)) return;
     const key = this.chain === null ? null : this.names.key(this.chain.state);
     if (key === null) return;
     const take = { head: b64(m.head ?? NONE), changes: [], names_key: b64(key) };
@@ -1327,6 +1359,10 @@ export class LockKeeper implements Lock {
     const who = { accountId: this.d.accountId, browserKey: mine.browserKey };
     const begins = chain.state.namesKeyId === undefined && this.waitsFor.length === 0;
     const namesKey = begins ? newNamesKey() : this.names.key(chain.state);
+    // Before the touch: whatever the control plane lists while the passkey dialog is up, nobody has seen.
+    const listed = machines.flatMap((m) =>
+      m.status === 'revoked' ? [] : (this.known.get(m.machine_id) ?? []),
+    );
     this.lost = null;
     let made = NONE;
     let kept = 'over' as 'kept' | 'other' | 'over';
@@ -1342,7 +1378,7 @@ export class LockKeeper implements Lock {
         kept = await this.d.store.keepPending(this.d.accountId, made, on);
         if (kept !== 'kept') return this.load();
         this.pending = made;
-        if (begins && edit.namesKeyId !== undefined) await this.vouchAll();
+        if (begins && edit.namesKeyId !== undefined) await this.beginNames(edit.namesKeyId, listed);
         if (this.me === null && hasPass(made)) await this.keepMe({ ...mine, pass: made });
         await this.refresh();
       });
@@ -1352,7 +1388,10 @@ export class LockKeeper implements Lock {
     // Else another Change arrived during the touch, and no machine can take this one any more.
     if (kept === 'kept') await this.send(there);
     // Another tab may have settled it, so the history says what became of it.
-    if ((kept === 'kept' && this.pending !== null) || this.chain?.changes.some((x) => same(x, made)))
+    if (
+      (kept === 'kept' && this.pending !== null) ||
+      (this.chain !== null && (await holdsChange(this.chain, made)))
+    )
       return 'done';
     await this.losing(chain, made);
     this.draw();

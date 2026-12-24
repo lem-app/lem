@@ -3,7 +3,7 @@
 
 // @vitest-environment node
 
-import { decodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url, humanFingerprint } from '@lem/runtime/lem-protocol.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import {
@@ -16,9 +16,10 @@ import {
   MemoryLockStore,
   MemoryNamesStore,
 } from '@/test-lock';
+import { ASK_MS } from './ask';
 import type { Chain } from './chain';
 import { changeIn } from './changes';
-import { same } from './codec';
+import { concat, prefixed, same } from './codec';
 import type { LockKeeper } from './core';
 import { LockStop, type KeeperDeps } from './keeper';
 import { openLabel } from './label';
@@ -183,6 +184,15 @@ describe('the names of a new lock', () => {
     expect(await without(b.lock.lockMachine('mch_2'))).toBe('old');
   });
 
+  it('leave a machine that went back to an engine from before them to be updated, not unlocked', async () => {
+    const { b, phone, all, machines } = await named('Mac', 'mch_1', 'mch_2');
+    const [, back] = machines;
+    if (back === undefined) throw new Error('no machine');
+    back.old = true;
+    expect(await rename(b.lock, phone, 'Family', all)).toBe('done');
+    expect(await without(b.lock.heed('mch_2', 'pass_required'))).toBe('old');
+  });
+
   it('ask for no passkey where every machine is from before them', async () => {
     const { cp, machines, all } = await world('mch_1');
     for (const m of machines) m.old = true;
@@ -259,7 +269,7 @@ describe('a rename', () => {
     const other = new Browser(cp);
     await other.lock.look(all);
     await other.lock.unlock(phone);
-    expect(other.lock.view.names.away).toBe(true);
+    expect(other.lock.view.names.away).not.toBeNull();
     const { touches } = phone;
     expect(await rename(other.lock, phone, 'X', all)).toBe('no-names');
     expect(phone.touches).toBe(touches);
@@ -273,7 +283,7 @@ describe('a rename', () => {
 describe('a lock from before names', () => {
   it('goes over to them with its first rename, and nothing of it is made again', async () => {
     const { cp, b, phone, all, machines, made } = await old('mch_1', 'mch_2');
-    expect(b.lock.view.names).toEqual({ waitsFor: [], away: false });
+    expect(b.lock.view.names).toEqual({ waitsFor: [], away: null });
     expect(machines.some(isNamed)).toBe(false);
     expect(await rename(b.lock, phone, 'Family', all)).toBe('done');
     for (const m of machines) {
@@ -365,7 +375,254 @@ describe('a lock from before names', () => {
   });
 });
 
+// The control plane's own machine, with the lock as the others have it.
+async function plant(cp: FakeControlPlane): Promise<LockedMachine> {
+  const fake = await LockedMachine.make('mch_9');
+  const chain = cp.machines.get('mch_1')?.chain;
+  if (chain == null) throw new Error('no chain');
+  await fake.lock(chain.state.lockId, chain);
+  cp.machines.set('mch_9', fake);
+  return fake;
+}
+
+const revoked = (id: string) => listed(id).map((m) => ({ ...m, status: 'revoked' }) as MachineSummary);
+
+// Every machine is asked again, twice, so that whatever is due to one gets there.
+async function asks(b: Browser, all: MachineSummary[]) {
+  for (let n = 0; n < 2; n++) {
+    now += 60;
+    b.lock.online(all);
+    await b.lock.look(all);
+    await Promise.all(all.map((m) => b.lock.taken(m.machine_id).catch(() => {})));
+  }
+}
+
+describe('with the first name the key goes', () => {
+  it('to no machine that the list hides', async () => {
+    const { cp, b, phone, all, machines } = await old('mch_1');
+    const fake = await plant(cp);
+    const both = [...all, ...revoked('mch_9')];
+    b.lock.online(both);
+    await vi.waitFor(() => expect(b.lock.view.machines.get('mch_9')?.stands).toBe('locked'));
+    expect(await rename(b.lock, phone, 'Family', both)).toBe('done');
+    await asks(b, both);
+    expect(machines[0]?.namesKey).not.toBeNull();
+    expect(b.lock.view.machines.get('mch_9')?.stands).toBe('locked');
+    expect(fake.namesKey).toBeNull();
+  });
+
+  it('to none that was listed only once the passkey dialog was up', async () => {
+    const { cp, b, phone, all, machines } = await old('mch_1');
+    const both = [...all, ...listed('mch_9')];
+    let fake: LockedMachine | undefined;
+    const slow = Object.assign(Object.create(phone) as FakeAuthenticator, {
+      touch: async (o: PublicKeyCredentialRequestOptions) => {
+        fake = await plant(cp);
+        b.lock.online(both);
+        await vi.waitFor(() => expect(b.lock.view.machines.get('mch_9')?.stands).toBe('locked'));
+        return phone.touch(o);
+      },
+    });
+    expect(await rename(b.lock, slow, 'Family', all)).toBe('done');
+    await asks(b, both);
+    expect(machines[0]?.namesKey).not.toBeNull();
+    expect(b.lock.view.machines.get('mch_9')?.stands).toBe('locked');
+    expect(fake?.namesKey).toBeNull();
+  });
+
+  it('to none that had no lock then, whoever gave it one since', async () => {
+    const { cp, b, phone, all, machines } = await old('mch_1');
+    const two = await LockedMachine.make('mch_2');
+    cp.machines.set('mch_2', two);
+    const both = [...all, ...listed('mch_2')];
+    await b.lock.look(both);
+    await vi.waitFor(() => expect(b.lock.view.machines.get('mch_2')?.off).toBe(true));
+    expect(await rename(b.lock, phone, 'Family', both)).toBe('done');
+    const chain = machines[0]?.chain;
+    if (chain == null) throw new Error('no chain');
+    await two.lock(chain.state.lockId, chain);
+    await asks(b, both);
+    expect(b.lock.view.machines.get('mch_2')?.stands).toBe('locked');
+    expect(two.namesKey).toBeNull();
+    // Until the person locks it from here.
+    await b.lock.lockMachine('mch_2');
+    await vi.waitFor(() => expect(two.namesKey).not.toBeNull());
+  });
+
+  it('nowhere from a browser whose first name was not taken: it has that of another then', async () => {
+    const { cp, b, phone, all, machines } = await old('mch_1');
+    const other = new Browser(cp);
+    await other.lock.look(all);
+    await other.lock.unlock(phone);
+    b.here();
+    const fake = await plant(cp);
+    const both = [...all, ...listed('mch_9')];
+    b.lock.online(both);
+    await vi.waitFor(() => expect(b.lock.view.machines.get('mch_9')?.stands).toBe('locked'));
+    // Held back until the other's is in.
+    cp.drop = (q) => q.request.length > 92;
+    expect(await rename(b.lock, phone, 'Mine', both)).toBe('done');
+    cp.drop = () => false;
+    other.here();
+    expect(await rename(other.lock, phone, 'Theirs', all)).toBe('done');
+    await vi.waitFor(() => expect(machines[0]?.namesKey).not.toBeNull());
+    b.here();
+    await asks(b, all);
+    await vi.waitFor(() => expect(shows(b.lock)).toEqual(['Theirs']));
+    expect(b.lock.view.lost).toBe('rename');
+    const chain = machines[0]?.chain;
+    if (chain == null) throw new Error('no chain');
+    await fake.lock(chain.state.lockId, chain);
+    await asks(b, both);
+    expect(b.lock.view.machines.get('mch_9')?.stands).toBe('locked');
+    expect(fake.namesKey).toBeNull();
+  });
+});
+
+// The same signature with the other of the two numbers that are good, as anybody can write it.
+function otherS(signed: Uint8Array): Uint8Array {
+  const N = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+  const { statement, credentialId, authenticatorData, clientData, signature } = decodeSigned(signed);
+  const r = signature.subarray(4, 4 + (signature[3] ?? 0));
+  const s = N - BigInt(`0x${Buffer.from(signature.subarray(6 + r.length)).toString('hex')}`);
+  const hex = s.toString(16);
+  const bytes = Uint8Array.from(Buffer.from(hex.padStart(hex.length + (hex.length % 2), '0'), 'hex'));
+  const whole = (bytes[0] ?? 0) > 0x7f ? concat(Uint8Array.of(0), bytes) : bytes;
+  const body = concat(Uint8Array.of(2, r.length), r, Uint8Array.of(2, whole.length), whole);
+  const parts = [statement, credentialId, authenticatorData, clientData];
+  return concat(...[...parts, concat(Uint8Array.of(0x30, body.length), body)].map(prefixed));
+}
+
 describe('the key to the names', () => {
+  it('is kept where a machine has the rename with the other signature that is good', async () => {
+    const { cp, b, phone, all, machines } = await old('mch_1', 'mch_2');
+    const [one, two] = machines;
+    if (one === undefined || two === undefined) throw new Error('no machine');
+    const take = two.take.bind(two);
+    two.take = async (t) => (t.names_key === undefined ? take(t) : 'refused');
+    const soon = {
+      set: (fn: () => void, ms: number) => ms === ASK_MS && setTimeout(fn, 100),
+      clear: () => {},
+    };
+    b.lock.close();
+    b.lock = b.page({ timers: soon });
+    await b.lock.look(all);
+    // The first takes it and its answer is held back; the second is brought it by the control plane.
+    let brought = false;
+    cp.relay = async (r, q) => {
+      if (brought) return q.machine_id === 'mch_1' ? [] : [r];
+      const [c] = one.chain?.changes ?? [];
+      const at = one.chain?.heads.at(-1);
+      if (q.machine_id !== 'mch_1' || c === undefined || at === undefined) return [r];
+      brought = true;
+      expect(await take({ head: encodeBase64Url(at), changes: [encodeBase64Url(otherS(c))] })).toBe(
+        undefined,
+      );
+      return [];
+    };
+    expect(await rename(b.lock, phone, 'Family', all)).toBe('done');
+    expect(brought).toBe(true);
+    expect(two.chain?.changes[0]).not.toEqual(one.chain?.changes[0]);
+    expect(b.lock.view.lost).toBeNull();
+    expect(b.names.keys.size).toBe(1);
+    expect(shows(b.lock)).toEqual(['Family']);
+  });
+
+  it('is kept by the next page too, where another tab has gone on with that signature', async () => {
+    const { cp, b, phone, all, machines } = await old('mch_1');
+    cp.drop = (q) => q.request.length > 92;
+    expect(await rename(b.lock, phone, 'Family', all)).toBe('done');
+    b.lock.close();
+    const [made, kept] = [await b.store.pending('u_1'), await b.store.chain('u_1')];
+    if (made === null || kept === null) throw new Error('nothing kept');
+    await b.store.keepChain({ ...kept, changes: [otherS(made)] });
+    cp.drop = () => false;
+    const next = b.page();
+    await next.look(all);
+    await vi.waitFor(() => expect(shows(next)).toEqual(['Family']));
+    expect(next.view.lost).toBeNull();
+    await next.taken('mch_1');
+    expect(machines[0]?.chain?.state.namesKeyId).toBeDefined();
+    expect(b.names.keys.size).toBe(1);
+  });
+
+  it('is never exchanged for another by this page, also where nobody has it', async () => {
+    const { cp, phone, all, machines } = await named('Mac', 'mch_1');
+    const [m] = machines;
+    await vi.waitFor(() => expect(m?.namesKey).not.toBeNull());
+    const id = m?.chain?.state.namesKeyId;
+    if (m === undefined || id === undefined) throw new Error('no names');
+    m.namesKey = null;
+    const b = new Browser(cp);
+    await b.lock.look(all);
+    await b.lock.unlock(phone);
+    b.lock.online(all);
+    await vi.waitFor(() => expect(b.lock.view.names.away).toBe('none'));
+    const { passkey } = await another(b);
+    expect(await rename(b.lock, phone, 'X', all)).toBe('no-names');
+    expect(await b.lock.change({ add: passkey, name: 'Phone' }, phone, all)).toBe('done');
+    expect(await b.lock.change({ remove: passkey.credentialId }, phone, all)).toBe('done');
+    expect(await b.lock.change({ signOut: true }, phone, all)).toBe('done');
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    const { changes = [] } = m.chain ?? {};
+    expect(changes.length).toBe(4);
+    for (const c of changes) expect(changeIn(c).namesKeyId).toEqual(id);
+  });
+
+  it('may come back with a machine that is away, and with none where each says that it has none', async () => {
+    const { cp, phone, all, machines } = await named('Mac', 'mch_1', 'mch_2');
+    for (const m of machines) await vi.waitFor(() => expect(m.namesKey).not.toBeNull());
+    for (const m of machines) m.namesKey = null;
+    const b = new Browser(cp);
+    await b.lock.look(all);
+    await b.lock.unlock(phone);
+    const one = all.map((m) => (m.machine_id === 'mch_2' ? { ...m, online: false } : m));
+    b.lock.online(one);
+    await vi.waitFor(() => expect(b.lock.view.machines.get('mch_2')?.stands).toBe('offline'));
+    expect(b.lock.view.names.away).toBe('offline');
+    b.lock.online(all);
+    await b.lock.look(all);
+    await vi.waitFor(() => expect(b.lock.view.names.away).toBe('none'));
+    // The control plane leaves the question out: that is no word of the machine's.
+    const create = cp.api.createLock.bind(cp.api);
+    cp.api.createLock = (q) => create({ ...q, names: undefined });
+    await b.lock.look(all);
+    await vi.waitFor(() => expect(b.lock.view.names.away).toBe('offline'));
+  });
+
+  it('goes to a machine that was added here, once it has the lock', async () => {
+    const { cp, b, all } = await named('Mac', 'mch_1');
+    const added = await LockedMachine.make('mch_2');
+    const at = b.lock.forNew();
+    if (at === null) throw new Error('no lock');
+    added.waits = { lockId: at.id, head: at.head };
+    added.state = 'joining';
+    cp.machines.set('mch_2', added);
+    await b.lock.added('mch_2', added.machineKey, 1);
+    b.lock.online([...all, ...listed('mch_2')]);
+    await vi.waitFor(() => expect(added.namesKey).not.toBeNull());
+  });
+
+  it('goes to no machine whose code was not the right one', async () => {
+    const { cp, b, all } = await named('Mac', 'mch_1');
+    const fake = await plant(cp);
+    const both = [...all, ...listed('mch_9')];
+    b.lock.online(both);
+    await vi.waitFor(() => expect(b.lock.view.machines.get('mch_9')?.stands).toBe('locked'));
+    const code = await humanFingerprint(fake.machineKey);
+    expect(
+      await b.lock.trust(
+        'mch_9',
+        code.replace(/^./, (c) => (c === 'A' ? 'B' : 'A')),
+      ),
+    ).toBe(false);
+    await asks(b, both);
+    expect(fake.namesKey).toBeNull();
+    expect(await b.lock.trust('mch_9', code)).toBe(true);
+    await asks(b, both);
+    expect(fake.namesKey).not.toBeNull();
+  });
+
   it('is in this browser before the first statement under it leaves, and gets to a machine from the next page', async () => {
     const { cp, b, phone, all, machines } = await old('mch_1');
     const [m] = machines;
@@ -397,7 +654,7 @@ describe('the key to the names', () => {
     await other.lock.look(all);
     await other.lock.unlock(phone);
     await other.lock.look(all);
-    expect(other.lock.view.names.away).toBe(true);
+    expect(other.lock.view.names.away).not.toBeNull();
     expect(other.names.keys.size).toBe(0);
   });
 

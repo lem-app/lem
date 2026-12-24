@@ -11,7 +11,7 @@ import { ADD_TEXT } from './AddPasskey';
 import { PasskeyList } from './PasskeyList';
 
 // A machine of the lock cannot read names yet.
-const NAMELESS: Partial<LockView> = { names: { waitsFor: ['m_b'], away: false } };
+const NAMELESS: Partial<LockView> = { names: { waitsFor: ['m_b'], away: null } };
 const DAY = Date.UTC(2026, 10, 28, 12) / 1000;
 const key = (n: number, over: Partial<PasskeyView> = {}): PasskeyView => ({
   credentialId: new Uint8Array(16).fill(n),
@@ -223,6 +223,14 @@ describe('removing one', () => {
     expect(screen.getByRole('heading', { name: 'Passkey not removed' })).toBeTruthy();
   });
 
+  it('is not what the list calls one without a name', async () => {
+    await draw({ passkeys: [key(1, { name: 'Family', aaguid: APPLE }), key(2, { aaguid: APPLE })] });
+    await openRename('Family');
+    await type('apple passwords');
+    expect(screen.getByText('Another passkey has this name.')).toBeTruthy();
+    expect(save().disabled).toBe(true);
+  });
+
   it.each([
     ['declined', 'No passkey was used.'],
     ['no-passkey-stays', 'Add another passkey first.'],
@@ -330,7 +338,7 @@ describe('what the owner calls them', () => {
     const lock = fakeLock({
       ...OPEN,
       passkeys: two,
-      names: { waitsFor: ['m_a', 'm_b'], away: false },
+      names: { waitsFor: ['m_a', 'm_b'], away: null },
     });
     showLocked(<PasskeyList />, lock, [machine('m_a', 'alpha'), machine('m_b', 'beta', { online: false })]);
     await flush();
@@ -338,10 +346,13 @@ describe('what the owner calls them', () => {
     expect(names('Update these machines first.')).toEqual(['alpha']);
     expect(names('Waiting for')).toEqual(['beta']);
     expect(field().disabled).toBe(true);
-    act(() => lock.show({ names: { waitsFor: [], away: true } }));
+    act(() => lock.show({ names: { waitsFor: [], away: 'offline' } }));
     expect(screen.getByRole('dialog').textContent).toContain('The machines that know the names are offline.');
     expect(field().disabled).toBe(true);
-    act(() => lock.show({ names: { waitsFor: [], away: false } }));
+    act(() => lock.show({ names: { waitsFor: [], away: 'none' } }));
+    expect(screen.getByRole('dialog').textContent).toContain('If there is none, they are lost.');
+    expect(field().disabled).toBe(true);
+    act(() => lock.show({ names: { waitsFor: [], away: null } }));
     expect(field().disabled).toBe(false);
   });
 
@@ -430,7 +441,7 @@ describe('adding one', () => {
   });
 
   it('has no name where names cannot be given yet', async () => {
-    const lock = await openAdd({ names: { waitsFor: [], away: true } });
+    const lock = await openAdd({ names: { waitsFor: [], away: 'offline' } });
     await press('Create passkey');
     await vi.waitFor(() => expect(count(lock, 'change')).toBe(1));
     expect(screen.queryByRole('textbox')).toBeNull();

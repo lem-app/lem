@@ -161,7 +161,7 @@ export interface LockView {
   // What stands in the way of giving a passkey a name. waitsFor: machines of a lock without names that have
   // not said that they read one with them; handed it, they would let nobody in. away: the lock has names, and
   // no machine that knows them has told this browser.
-  names: { waitsFor: readonly string[]; away: boolean };
+  names: { waitsFor: readonly string[]; away: 'offline' | 'none' | null };
   // This browser knows the lock of another account, and the person has not said that this one is meant.
   account: boolean;
   // The lock kept here may be one nobody can use any more: a machine it was on has signed that it has it
@@ -327,7 +327,7 @@ export const OFF: LockView = {
   passkeys: [],
   pending: null,
   lost: null,
-  names: { waitsFor: [], away: false },
+  names: { waitsFor: [], away: null },
   account: false,
   mayRetire: false,
   awaits: false,

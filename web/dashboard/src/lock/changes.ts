@@ -13,6 +13,7 @@ import {
   decodeChange,
   decodeChangeWithPass,
   decodeFirst,
+  head,
   isChangeWithPass,
   type Passkey,
   type Trust,
@@ -27,6 +28,12 @@ export const hasPass = (signed: Uint8Array): boolean => isChangeWithPass(decodeS
 export function changeIn(signed: Uint8Array): Trust {
   const { statement } = decodeSigned(signed);
   return isChangeWithPass(statement) ? decodeChangeWithPass(statement).change : decodeChange(statement);
+}
+
+// By the state it makes: a machine may hold it with the other of the two signatures that are good.
+export async function holdsChange(chain: Chain, signed: Uint8Array): Promise<boolean> {
+  const made = await head(changeIn(signed));
+  return chain.heads.some((h) => same(h, made));
 }
 
 const has = (set: readonly Passkey[], id: Uint8Array) => set.some((q) => same(q.credentialId, id));

@@ -6,6 +6,7 @@ import { FieldError, Input, Label } from '@/components/ui/card';
 import { LABEL_MAX_BYTES, nameTooLong } from '@/lib/names';
 import type { PasskeyView } from '@/lock/keeper';
 import { isLabel, sameLabel, tidyLabel } from '@/lock/label';
+import { called } from '@/lock/passkey-kind';
 
 const others = (all: readonly PasskeyView[]) => all.filter((p) => p.state !== 'removed');
 
@@ -16,8 +17,7 @@ export function nameProblem(typed: string, passkeys: readonly PasskeyView[]): st
   const long = nameTooLong(name);
   if (long !== null) return long;
   if (!isLabel(name)) return 'A name cannot have # or hidden characters in it.';
-  if (others(passkeys).some((p) => p.name !== '' && sameLabel(p.name, name)))
-    return 'Another passkey has this name.';
+  if (others(passkeys).some((p) => sameLabel(called(p), name))) return 'Another passkey has this name.';
   return null;
 }
 

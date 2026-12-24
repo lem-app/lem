@@ -344,6 +344,8 @@ export class LockedMachine {
         return undefined;
       }
       const anew = this.chain !== null && !same(next.state.epoch, this.chain.state.epoch);
+      const namesKeyOf = (c: Chain | null) => c?.state.namesKeyId ?? new Uint8Array();
+      if (!same(namesKeyOf(next), namesKeyOf(this.chain))) this.namesKey = null;
       this.chain = next;
       const { waits } = this;
       if (waits !== null && next.heads.some((h) => same(h, waits.head))) {

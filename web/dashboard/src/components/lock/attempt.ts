@@ -23,6 +23,10 @@ export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   'no-names': 'The machines that know the names are offline. Try again once one is online.',
 };
 
+// No machine has them, and whether another browser does nobody can say.
+export const NO_NAMES_LEFT =
+  'None of your machines has the passkey names. Open Lem in a browser that still shows them. If there is none, they are lost.';
+
 export const FAILED = 'That did not work. Try again.';
 
 // Lock's own stops have words of their own; any other error gives no detail away.
