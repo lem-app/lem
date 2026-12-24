@@ -250,6 +250,16 @@ describe('a lock is over', () => {
     // Else a machine is added without the lock, for the host to open.
     expect(() => b.lock.forNew()).toThrow(LockStop);
   });
+
+  it('though a machine on the list was never heard', async () => {
+    const { b, all, silent, at } = await locked('mch_1');
+    silent.add('mch_2');
+    b.lock.online([...all, ...listed('mch_2')]);
+    await at('mch_1').unlock();
+    await hear(b.lock, all);
+    expect(b.lock.view.state).toBe('off');
+    expect(b.lock.forNew()).toBeNull();
+  });
 });
 
 describe('a lock is still in force', () => {
@@ -434,6 +444,38 @@ describe('looking', () => {
     expect(row(b.lock, 'mch_1')?.stands).toBe('changed');
     expect(await b.lock.look(all, true)).toBe('silent');
   });
+
+  it.each<[string, (lock: LockKeeper, silent: Set<string>) => unknown]>([
+    [
+      'is called offline',
+      (lock) =>
+        lock.online([
+          { machine_id: 'mch_1', online: false, status: 'active' } as unknown as MachineSummary,
+          ...listed('mch_2'),
+        ]),
+    ],
+    ['falls silent', (lock, silent) => (silent.add('mch_1'), lock.look(listed('mch_1')))],
+    ['is forgotten', (lock) => lock.forget('mch_1')],
+  ])(
+    'known accident A9: goes by what a machine said to it, though that one %s before the last has answered',
+    async (_, then) => {
+      const { cp, all, silent } = await world('mch_1', 'mch_2');
+      const { lock } = new Browser(cp);
+      const { relay } = cp;
+      let answer = () => {};
+      const slow = new Promise<void>((r) => (answer = r));
+      cp.relay = async (m, q) => {
+        if (m.machine_id === 'mch_2') await slow;
+        return relay(m, q);
+      };
+      const look = lock.look(all, true);
+      await vi.waitFor(() => expect(row(lock, 'mch_1')?.stands).toBe('unlocked'));
+      await then(lock, silent);
+      await vi.waitFor(() => expect(row(lock, 'mch_1')?.stands).not.toBe('unlocked'));
+      answer();
+      expect(await look).toBe('none');
+    },
+  );
 
   it('known accident A8: a machine that is forgotten leaves the lock it showed, until a reload', async () => {
     const { cp, all } = await locked('mch_1');
@@ -647,6 +689,38 @@ describe('the key to the names', () => {
     expect(row(c.lock, 'mch_1')?.stands).toBe('changed');
     expect(secret).not.toHaveBeenCalled();
   });
+
+  it('is called lost though another key answers for a machine that is off', async () => {
+    const { cp, all, phone, at, planted } = await locked('mch_1', 'mch_2');
+    await vi.waitFor(() => expect(at('mch_1').namesKey).not.toBeNull());
+    at('mch_1').namesKey = null;
+    await at('mch_2').unlock();
+    const c = new Browser(cp);
+    await hear(c.lock, all);
+    expect(await c.lock.unlock(phone)).toBe('done');
+    c.lock.online(all);
+    await hear(c.lock, all);
+    await vi.waitFor(() => expect(c.lock.view.names.away).toBe('none'));
+    await planted('mch_2');
+    await hear(c.lock, all);
+    expect(row(c.lock, 'mch_2')?.stands).toBe('changed');
+    expect(c.lock.view.names.away).toBe('none');
+  });
+
+  it('is called lost by the machines on the list, and not before there is one, whatever else this browser knows', async () => {
+    const { cp, all, phone, silent, at } = await locked('mch_1', 'mch_2');
+    await vi.waitFor(() => expect(at('mch_1').namesKey).not.toBeNull());
+    at('mch_1').namesKey = null;
+    silent.add('mch_2');
+    const c = new Browser(cp);
+    await hear(c.lock, all);
+    expect(await c.lock.unlock(phone)).toBe('done');
+    await c.lock.added('mch_2', at('mch_2').machineKey, 1);
+    await quiet();
+    expect(c.lock.view.names.away).toBe('offline');
+    c.lock.online(listed('mch_1'));
+    await vi.waitFor(() => expect(c.lock.view.names.away).toBe('none'));
+  });
 });
 
 describe('a press on Unlock', () => {
@@ -704,6 +778,19 @@ describe('a press on Unlock', () => {
     c.store.replaceChain = () => Promise.reject(new DOMException('aborted', 'NotAllowedError'));
     expect(await stop(c.lock.unlock(phone))).toBe('unsaved');
     expect(c.lock.view.state).toBe('locked');
+  });
+
+  it('goes over to a newer lock though another key answers for one that has it', async () => {
+    const { b, cp, all, planted } = await locked('mch_1', 'mch_2');
+    const next = await anotherLock(cp, 'mch_1', 'mch_2');
+    b.here();
+    const lock = b.page();
+    await hear(lock, all);
+    await planted('mch_1');
+    await hear(lock, all);
+    expect(row(lock, 'mch_1')?.stands).toBe('changed');
+    expect(await lock.unlock(next.phone)).toBe('done');
+    expect(there(lock.forNew()).id).toEqual(next.id);
   });
 });
 
@@ -899,6 +986,33 @@ describe('by itself a page', () => {
     expect(row(b.lock, 'mch_2')?.stands).toBe('changed');
     expect(given).toBeLessThanOrEqual(1);
   });
+
+  it('waits for no machine that it does not know and that is too old, while a person may press Unlock', async () => {
+    const { b, cp } = await locked('mch_1');
+    now += 31 * DAY;
+    cp.refuse = (q) => (q.machine_id === 'mch_9' ? 'engine_outdated' : null);
+    const lock = b.page();
+    lock.online(listed('mch_9'));
+    await quiet();
+    expect(row(lock, 'mch_9')?.stands).toBe('unlocked');
+    expect(lock.view).toMatchObject({ state: 'locked', checked: false, awaits: false });
+  });
+
+  it('asks a machine for news no second time at once, where only another key answered', async () => {
+    const { b, all, asked, planted } = await locked('mch_1');
+    await planted('mch_1');
+    await hear(b.lock, all);
+    b.lock.online(all);
+    await quiet();
+    now += 2 * 60 * 60;
+    const before = asked('mch_1');
+    b.lock.online(all);
+    await quiet();
+    expect(asked('mch_1')).toBe(before + 1);
+    b.lock.online(all);
+    await quiet();
+    expect(asked('mch_1')).toBe(before + 1);
+  });
 });
 
 describe('a Change', () => {
@@ -969,5 +1083,49 @@ describe('a Change', () => {
     await planted('mch_2');
     await hear(b.lock, all);
     expect(has(b.lock, passkey)?.acceptedBy).toEqual(['mch_1']);
+  });
+
+  it('that removes a passkey names no machine that was off before another tab made the lock', async () => {
+    const { cp, all, silent } = await world('mch_1', 'mch_2');
+    const b = new Browser(cp);
+    b.lock.online(all);
+    await hear(b.lock, all);
+    silent.add('mch_2');
+    const tab = b.page();
+    const phone = new FakeAuthenticator();
+    const one = listed('mch_1');
+    expect(await tab.turnOn(phone, 'Lem', one, go)).toHaveProperty('locked', ['mch_1']);
+    const passkey = await another(tab);
+    expect(await tab.change({ add: passkey, name: '' }, phone, one)).toBe('done');
+    expect(await tab.change({ remove: passkey.credentialId }, phone, one)).toBe('done');
+    await quiet();
+    b.store.wrote();
+    await quiet();
+    expect(b.lock.view.state).toBe('open');
+    expect(has(b.lock, passkey)).toBeUndefined();
+  });
+
+  it('that removes a passkey names a machine that was added since and that only another key answered for', async () => {
+    const { b, all, phone, planted } = await locked('mch_1');
+    const passkey = await another(b.lock);
+    expect(await b.lock.change({ add: passkey, name: '' }, phone, all)).toBe('done');
+    expect(await b.lock.change({ remove: passkey.credentialId }, phone, all)).toBe('done');
+    await vi.waitFor(() => expect(has(b.lock, passkey)).toBeUndefined());
+    await b.lock.added('mch_2', (await LockedMachine.make('mch_2')).machineKey, 1);
+    expect(has(b.lock, passkey)?.acceptedBy).toEqual(['mch_2']);
+    await planted('mch_2');
+    await hear(b.lock, listed('mch_1', 'mch_2'));
+    expect(row(b.lock, 'mch_2')?.stands).toBe('changed');
+    expect(has(b.lock, passkey)?.acceptedBy).toEqual(['mch_2']);
+  });
+
+  it('that adds a passkey is noted for a machine of the list that was never heard, before anything is signed', async () => {
+    const { b, all, silent } = await locked('mch_1');
+    silent.add('mch_2');
+    b.lock.online([...all, ...listed('mch_2')]);
+    await quiet();
+    const passkey = await another(b.lock);
+    await b.lock.made(passkey.credentialId, true);
+    expect(madeFor('u_1', b64(passkey.credentialId))?.machines).toEqual(['mch_1', 'mch_2']);
   });
 });

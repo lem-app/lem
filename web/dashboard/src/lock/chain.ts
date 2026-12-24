@@ -22,6 +22,10 @@ export interface Chain extends History {
   heads: readonly Uint8Array[];
 }
 
+export const headOf = (c: Chain): Uint8Array => c.heads.at(-1) ?? new Uint8Array();
+export const indexOf = (c: Chain, head: Uint8Array | null): number =>
+  head === null ? -1 : c.heads.findIndex((h) => same(h, head));
+
 declare const own: unique symbol;
 // The owner's, as far as this browser can know: a touch showed it (join), or it comes from this
 // browser's own store (loadChain). A Chain alone is only sound: the control plane can make one, with

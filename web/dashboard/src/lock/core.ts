@@ -7,12 +7,23 @@
 
 import { decodeBase64Url, encodeBase64Url, humanFingerprint, permitHash } from '@lem/runtime/lem-protocol.js';
 import { OperationUnsettled, TIMERS } from '@/api/operations';
-import type { HostKey, LockCode, LockReport, LockTake, MachineSummary } from '@/api/types';
+import type { HostKey, LockCode, LockTake, MachineSummary } from '@/api/types';
 import { opKey } from '@/lib/ids';
 import { secretRequestHash } from '@/machine/operate';
 import { askLock, OUTDATED, type Hand } from './ask';
 import { sealBox } from './box';
-import { compare, extend, loadChain, newLock, openChain, settle, type Chain, type OwnChain } from './chain';
+import {
+  compare,
+  extend,
+  headOf,
+  indexOf,
+  loadChain,
+  newLock,
+  openChain,
+  settle,
+  type Chain,
+  type OwnChain,
+} from './chain';
 import {
   attempt,
   changeIn,
@@ -69,6 +80,7 @@ import {
   type News,
   type Note,
 } from './news';
+import { holds, Machines, type Of, type Said, type Seen, type Where } from './machines';
 import { mayOffer, type Place } from './offer';
 import { createdPasskey, createOptions, decodeSigned } from './passkey';
 import { staysPut } from './passkey-kind';
@@ -99,6 +111,31 @@ import {
   type Me,
   type Offer,
 } from './store';
+import {
+  ANSWERED_FOR,
+  CHECKED,
+  everyOne,
+  HAS_LOCK,
+  haveNoNames,
+  heardEnough,
+  IN_FORCE,
+  lacking,
+  MADE_AND_LEFT,
+  MAY_HAVE_NAMES,
+  MAY_RETIRE,
+  maybeGiven,
+  newEnough,
+  NOWHERE,
+  OVER,
+  REMOVED,
+  REPLACED,
+  STILL_OURS,
+  tellsNews,
+  underLock,
+  UNHEARD,
+  upToDate,
+  WAITS_FOR,
+} from './questions';
 import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
 import { joined, sharesIn } from './report';
 import { begin, join, newChange, newPass, type Touch } from './touch';
@@ -118,38 +155,6 @@ const MAX_PARTS = 1300;
 const AGAIN_S = 30;
 // A machine that was not heard for this long is asked what other browsers did.
 const NEWS_S = 60 * 60;
-
-// Where a machine stands beside the lock kept here, which decides what it is handed and what stops a pane.
-// A person sees three words of it.
-type Where =
-  // At the very state this browser holds.
-  | 'locked'
-  | 'behind'
-  | 'joining'
-  // Nothing from here can bring it along: it took other Changes, or has a lock that was given up here.
-  | 'fork'
-  | 'other'
-  // It says that it is off, and never had this lock, or had it and has it no more.
-  | 'never'
-  | 'unlocked'
-  | 'unreadable'
-  | 'unwritable'
-  // It last answered under another key than the one it is known by.
-  | 'identity'
-  | 'unknown';
-
-// A machine's last report, put together from its parts, and the key that signed every one of them.
-interface Seen {
-  machineKey: Uint8Array;
-  keyVersion: number;
-  report: LockReport;
-  // What comes after the state number it was asked from.
-  changes: Uint8Array[];
-  from: number;
-  at: number;
-  // Made once for each report, so that a new one can be told from the last.
-  told: ReturnType<typeof sharesIn>;
-}
 
 // A passkey made for a lock that has not begun: the second touch did not come.
 interface Begun {
@@ -172,9 +177,6 @@ interface Making {
 type Mine = Pick<Me, 'key' | 'browserKey'>;
 
 const NONE = new Uint8Array();
-const headOf = (c: Chain): Uint8Array => c.heads.at(-1) ?? NONE;
-const indexOf = (c: Chain, head: Uint8Array | null): number =>
-  head === null ? -1 : c.heads.findIndex((h) => same(h, head));
 const b64 = encodeBase64Url;
 const keepsNot = (set: readonly Passkey[], p: Pick<Passkey, 'credentialId'>) =>
   !set.some((q) => same(p.credentialId, q.credentialId));
@@ -184,6 +186,9 @@ const lacks = (set: readonly Passkey[], p: Passkey) => !set.some((q) => sameKey(
 // The first version of Lock's statements that has names, and how a machine says that it reads it.
 const NAMES = 2;
 const readsNames = (m: Pick<KnownMachine, 'reads'>): boolean => (m.reads ?? 0) >= NAMES;
+
+// Those of a machine that has nothing to do with the lock kept here.
+const APART: readonly Where[] = ['never', 'unlocked', 'other'];
 
 const STOPS: Record<Exclude<Where, 'locked'>, Stop> = {
   behind: 'stuck',
@@ -217,15 +222,10 @@ export class LockKeeper implements Lock {
   private lost: LockView['lost'] = null;
   // Locks that others took the place of. None is ever gone back to.
   private ended: OwnChain[] = [];
-  private readonly known = new Map<string, KnownMachine>();
-  private readonly seen = new Map<string, Seen>();
-  // Whether each answered when it was last asked.
-  private readonly answers = new Map<string, boolean>();
+  private readonly machines = new Machines(() => ({ chain: this.chain, ended: this.ended }));
   // Locks that machines showed a browser that holds none. The control plane can make one with the owner's
   // passkey in it, so each is what to ask the passkey about and nothing more. First the one to ask about.
   private shown: Chain[] = [];
-  // Which of them each machine showed last, by the key it signed with: a machine has one lock at a time.
-  private readonly showed = new Map<string, Uint8Array>();
   private begun: Begun | null = null;
   // The passkey that turnOn() made last, until the person is done with it.
   private turning: Uint8Array | null = null;
@@ -244,14 +244,6 @@ export class LockKeeper implements Lock {
   private readonly refused = new Set<string>();
   private readonly asking = new Map<string, Promise<Seen | null>>();
   private readonly bringing = new Map<string, Promise<unknown>>();
-  // Every machine on the page's list, there or not.
-  private listed: ReadonlySet<string> | null = null;
-  // Those the control plane says are too old for Lock. That is its word, so it names a row and explains why
-  // nothing was signed, and decides nothing.
-  private readonly outdated = new Set<string>();
-  // When each was last asked, and which the control plane last called online.
-  private readonly asked = new Map<string, number>();
-  private up: ReadonlySet<string> | null = null;
   // The store has been read, or there was nothing in it to read.
   private hasRead = false;
   private unread: LockView['unread'] | null = null;
@@ -306,9 +298,7 @@ export class LockKeeper implements Lock {
     this.chain = this.me = this.pending = this.begun = this.spare = null;
     this.until = null;
     this.shown = [];
-    this.showed.clear();
-    this.known.clear();
-    this.seen.clear();
+    this.machines.close();
     this.note = this.reviewing = null;
     this.snap = { ...OFF, offered: this.d.offered, kept: 'loading' };
     for (const fn of [...this.listeners]) fn();
@@ -354,8 +344,7 @@ export class LockKeeper implements Lock {
       this.pending = pending;
       this.ended = old;
       if (this.note === null || text !== this.noteText) this.note = parseNote(text);
-      this.known.clear();
-      for (const m of machines) this.known.set(m.machineId, m);
+      this.machines.load(machines);
       this.unread = null;
     } catch (e) {
       this.unread = e instanceof LockError && e.code === 'newer' ? 'newer' : 'storage';
@@ -378,8 +367,10 @@ export class LockKeeper implements Lock {
   // Each machine known here last signed that it is off, and one of them had this lock: it was taken off at the
   // machines themselves, which no Change tells. One that is only silent goes by what it signed last.
   private get freed(): boolean {
-    const all = [...this.known.values()].map((m) => this.placed(m));
-    return all.includes('unlocked') && all.every((w) => w === 'unlocked' || w === 'never');
+    return (
+      this.machines.some(OVER, ({ where }) => where === 'unlocked') &&
+      this.machines.all(OVER, ({ where }) => where === 'unlocked' || where === 'never')
+    );
   }
 
   // A Change for a lock that is over goes to no machine any more.
@@ -408,9 +399,7 @@ export class LockKeeper implements Lock {
   // The lock kept here is over, and a machine this browser knows has signed for another since. By what is
   // stored: neither its silence nor an answer under another key undoes it.
   private get newer(): boolean {
-    return (
-      this.chain !== null && !this.on && [...this.known.values()].some((m) => this.placed(m) === 'other')
-    );
+    return this.chain !== null && !this.on && this.machines.some(REPLACED, ({ where }) => where === 'other');
   }
 
   // Another account's lock is known here, and none of this one's.
@@ -461,12 +450,10 @@ export class LockKeeper implements Lock {
 
   // Every machine there is has answered on this visit, and none is under this lock.
   private nowhere(lockId: Uint8Array): boolean {
-    const without = (id: string) => {
-      const r = this.seen.get(id)?.report;
-      if (this.answers.get(id) !== true || !this.trusted(id)) return false;
+    return this.machines.all(NOWHERE, ({ heard }) => {
+      const r = heard?.report;
       return r?.state === 'off' || (r?.state === 'on' && r.lock_id !== b64(lockId));
-    };
-    return Boolean(this.listed?.size) && this.everyone.every(without);
+    });
   }
 
   // The passkeys that open nothing any more, by what passkeys of this very lock have signed. Never one for
@@ -535,8 +522,8 @@ export class LockKeeper implements Lock {
   private draw(): void {
     const { chain, me, news } = this;
     const machines = new Map<string, MachineView>();
-    for (const id of new Set([...this.known.keys(), ...this.answers.keys()])) machines.set(id, this.row(id));
-    const holding = [...machines.keys()].filter((id) => this.where(id) === 'locked');
+    for (const id of this.ids('known or answered')) machines.set(id, this.row(id));
+    const holding = this.machines.which(HAS_LOCK, ({ where }) => where === 'locked');
     const called = (p: Passkey) =>
       this.live ? { name: this.names.name(p), was: this.names.was(p) } : { name: '', was: '' };
     const passkeys =
@@ -544,18 +531,17 @@ export class LockKeeper implements Lock {
         ? passkeyViews(chain, this.pending, holding, called, this.live ? me?.pass : undefined)
         : [];
     const ever = chain === null ? [] : chain.heads.flatMap((_, i) => passkeysAt(chain, i));
-    if (chain !== null && this.on)
-      for (const id of new Set([...this.known.keys(), ...(this.listed ?? [])])) {
+    if (chain !== null && this.on) {
+      const unheard = this.machines.which(UNHEARD, () => false);
+      for (const id of this.ids('known or listed')) {
         // By the head it last signed for under its own key, whoever has answered in its place since. One that
         // took other Changes, or was never heard here, may take any passkey that was ever in.
-        const m = this.known.get(id);
-        const where = m === undefined ? this.where(id) : this.placed(m);
-        const lockId = m?.lockId ?? null;
-        const forked = where === 'fork' && lockId !== null && same(lockId, chain.state.lockId);
-        const unheard = where === 'unknown' && !this.outdated.has(id);
-        const at = m === undefined ? -1 : indexOf(chain, m.head);
-        const then =
-          (forked ? m?.branch?.passkeys : undefined) ?? (forked || unheard ? ever : passkeysAt(chain, at));
+        const { pin, heard } = this.machines.at(id);
+        const forked = pin !== null && this.machines.placed(id) === 'fork' && this.machines.ours(pin);
+        // What a machine without a pin has said, it said before this browser had a lock to hold it to.
+        const mayBeAny = forked || (unheard.includes(id) && (pin !== null || heard === null));
+        const at = pin === null ? -1 : indexOf(chain, pin.head);
+        const then = (forked ? pin.branch?.passkeys : undefined) ?? (mayBeAny ? ever : passkeysAt(chain, at));
         for (const p of then.filter((q, i) => lacks(then.slice(0, i), q))) {
           if (!lacks(chain.state.passkeys, p)) continue;
           const n = passkeys.findIndex((q) => sameKey(p, q));
@@ -566,6 +552,7 @@ export class LockKeeper implements Lock {
           else passkeys[n] = { ...was, acceptedBy: [...was.acceptedBy, id] };
         }
       }
+    }
     this.snap = {
       kept: this.kept,
       unread: this.unread ?? 'storage',
@@ -580,7 +567,7 @@ export class LockKeeper implements Lock {
       offer: this.passkeyOffer,
       account: this.stranger,
       mayRetire: this.mayRetire,
-      awaits: this.wanted(this.listed ?? new Set()).length > 0,
+      awaits: this.wanted('listed').length > 0,
       offered: this.d.offered,
       machines,
       news,
@@ -595,13 +582,10 @@ export class LockKeeper implements Lock {
   private get waitsFor(): string[] {
     const { chain } = this;
     if (chain === null || !this.on || chain.state.namesKeyId !== undefined) return [];
-    const ids = [...(this.listed ?? [])];
-    return (ids.length > 0 ? ids : [...this.known.keys()]).filter((id) => {
-      const m = this.known.get(id);
-      const stands = m === undefined ? 'unknown' : this.placed(m);
-      if (stands === 'unknown' && this.outdated.has(id)) return false;
-      return !['never', 'unlocked', 'other'].includes(stands) && (m === undefined || !readsNames(m));
-    });
+    return this.machines.which(
+      WAITS_FOR,
+      ({ where, pin }) => !APART.includes(where) && (pin === null || !readsNames(pin)),
+    );
   }
 
   private get nameless(): boolean {
@@ -610,21 +594,25 @@ export class LockKeeper implements Lock {
   }
 
   private get whoHasNames(): 'offline' | 'none' {
-    const has = [...(this.listed ?? [])].filter((id) => {
-      const m = this.known.get(id);
-      return m === undefined || !['never', 'unlocked', 'other'].includes(this.placed(m));
-    });
-    const lacks = (id: string) => {
-      const m = this.known.get(id);
-      return (
-        m !== undefined &&
-        this.answers.get(id) === true &&
-        this.where(id) === 'locked' &&
-        readsNames(m) &&
-        !m.named
-      );
-    };
-    return has.length > 0 && has.every(lacks) ? 'none' : 'offline';
+    const may = this.machines.which(MAY_HAVE_NAMES, ({ where }) => !APART.includes(where));
+    const none = this.machines.all(
+      haveNoNames(may),
+      ({ where, pin }) => where === 'locked' && pin !== null && readsNames(pin) && !pin.named,
+    );
+    return none ? 'none' : 'offline';
+  }
+
+  private ids(of: Of): string[] {
+    return this.machines.which(everyOne(of), () => true);
+  }
+
+  private get answeredFor(): [string, Seen][] {
+    return this.machines
+      .which(ANSWERED_FOR, () => true)
+      .flatMap((id): [string, Seen][] => {
+        const { heard } = this.machines.at(id);
+        return heard === null ? [] : [[id, heard]];
+      });
   }
 
   // Not while this browser is locked: no machine then gives it the secret that opens the names key.
@@ -632,11 +620,11 @@ export class LockKeeper implements Lock {
     if (this.learning) return;
     this.learning = true;
     try {
-      for (const [id, { report, keyVersion }] of [...this.seen]) {
+      for (const [id, { report, keyVersion }] of this.answeredFor) {
         const { chain } = this;
         const wrapped = report.names_key;
         if (chain === null || !this.on || !this.live || !this.nameless) return;
-        if (wrapped === undefined || !this.believed(id) || this.shut.has(wrapped)) continue;
+        if (wrapped === undefined || !this.machines.believed(id) || this.shut.has(wrapped)) continue;
         this.shut.add(wrapped);
         const s = await this.d.secret(id).catch(() => null);
         if (this.over) return;
@@ -654,25 +642,27 @@ export class LockKeeper implements Lock {
   }
 
   // Of a machine at the state this browser holds: it has no key to the names, and may be given it.
-  private lacksNames(m: KnownMachine): boolean {
+  private lacksNames(machineId: string): boolean {
     const { chain } = this;
-    if (chain === null || !this.on || !readsNames(m) || m.named) return false;
+    const m = this.machines.at(machineId).pin;
+    if (chain === null || !this.on || m === null || !readsNames(m) || m.named) return false;
     if (!m.vouched && !same(m.begun ?? NONE, chain.state.namesKeyId ?? NONE)) return false;
-    return this.names.key(chain.state) !== null && this.placed(m) === 'locked';
+    return this.names.key(chain.state) !== null && this.machines.placed(machineId) === 'locked';
   }
 
   private async vouch(machineId: string): Promise<void> {
     await this.turn(async () => {
-      const m = this.known.get(machineId);
-      if (m !== undefined && !m.vouched && this.believed(machineId)) await this.keep({ ...m, vouched: true });
+      const m = this.machines.at(machineId).pin;
+      if (m !== null && !m.vouched && this.machines.believed(machineId))
+        await this.keep({ ...m, vouched: true });
     });
   }
 
   // The lock's names begin here, and these machines were in the person's list, under the lock, as they pressed.
-  private async beginNames(begun: Uint8Array, listed: readonly KnownMachine[]): Promise<void> {
-    for (const { machineId } of listed) {
-      const m = this.known.get(machineId);
-      if (m !== undefined) await this.keep({ ...m, begun });
+  private async beginNames(begun: Uint8Array, listed: readonly string[]): Promise<void> {
+    for (const machineId of listed) {
+      const m = this.machines.at(machineId).pin;
+      if (m !== null) await this.keep({ ...m, begun });
     }
   }
 
@@ -726,14 +716,13 @@ export class LockKeeper implements Lock {
 
   // A machine as a screen shows it.
   private row(machineId: string): MachineView {
-    const m = this.known.get(machineId);
-    const s = this.seen.get(machineId);
-    const where = this.where(machineId);
-    const heard = this.trusted(machineId) ? s?.report.state : undefined;
-    const last = m === undefined || m.at === 0 ? heard : m.state;
+    const { pin: m, heard: s } = this.machines.at(machineId);
+    const where = this.machines.where(machineId);
+    const heard = this.machines.trusted(machineId) ? s?.report.state : undefined;
+    const last = m === null || m.at === 0 ? heard : m.state;
     const off = last === 'off';
-    const placed = m === undefined ? 'unknown' : this.placed(m);
-    const split = m !== undefined && this.forked(m);
+    const placed = this.machines.placed(machineId);
+    const split = m !== null && this.machines.forked(m);
     return {
       stands: this.word(machineId, where, off),
       off,
@@ -741,26 +730,29 @@ export class LockKeeper implements Lock {
       behind: ['behind', 'joining', 'fork', 'unreadable', 'unwritable'].includes(placed),
       stuck: ['fork', 'unreadable', 'unwritable'].includes(placed) || this.balks(machineId, placed),
       split,
-      unread: !split && placed === 'fork' && m !== undefined && this.ours(m),
+      unread: !split && placed === 'fork' && m !== null && this.machines.ours(m),
       unwritable: placed === 'unwritable',
       branch: split && m.head !== null && m.branch ? { id: b64(m.head), passkeys: m.branch.passkeys } : null,
       other: where === 'other',
-      ...(s !== undefined && this.believed(machineId) ? s.told : sharesIn(undefined)),
+      ...(s !== null && this.machines.believed(machineId) ? s.told : sharesIn(undefined)),
     };
   }
 
   // It was handed what it lacks and did not take it. A gap is only asked for again.
   private balks(machineId: string, placed: Where): boolean {
-    const no = this.believed(machineId) ? this.seen.get(machineId)?.report.refused : undefined;
+    const no = this.machines.believed(machineId)
+      ? this.machines.at(machineId).heard?.report.refused
+      : undefined;
     return ['behind', 'joining'].includes(placed) && no !== undefined && no !== 'gap';
   }
 
   private word(machineId: string, where: Where, off: boolean): Standing {
     // First: whoever names another key also says who is there, and could hide it so.
     if (where === 'identity') return 'changed';
-    if (this.up !== null && !this.up.has(machineId)) return 'offline';
-    if (where === 'unknown') return this.outdated.has(machineId) ? 'unlocked' : 'offline';
-    if (this.answers.get(machineId) === false) return 'offline';
+    if (this.machines.isAway(machineId)) return 'offline';
+    const { outdated, answered } = this.machines.at(machineId);
+    if (where === 'unknown') return outdated ? 'unlocked' : 'offline';
+    if (answered === false) return 'offline';
     return off ? 'unlocked' : 'locked';
   }
 
@@ -770,10 +762,10 @@ export class LockKeeper implements Lock {
   private get mayRetire(): boolean {
     const { chain } = this;
     if (!this.on && !this.mislaid) return false;
-    const off = [...this.seen].some(([id, { report }]) => {
-      if (this.answers.get(id) !== true || !this.trusted(id) || report.state !== 'off') return false;
+    const off = this.machines.some(MAY_RETIRE, ({ heard, pin }) => {
+      if (heard?.report.state !== 'off') return false;
       if (chain === null) return true;
-      const had = this.known.get(id)?.lockId ?? null;
+      const had = pin?.lockId ?? null;
       return had !== null && same(had, chain.state.lockId);
     });
     return off && !this.inForce;
@@ -783,94 +775,25 @@ export class LockKeeper implements Lock {
   // it cannot read.
   private get inForce(): boolean {
     const { chain } = this;
-    return [...this.seen].some(([id, { report: r }]) => {
-      if (this.answers.get(id) !== true || r.state === 'off' || !this.trusted(id)) return false;
+    return this.machines.some(IN_FORCE, ({ heard }) => {
+      const r = heard?.report;
+      if (r === undefined || r.state === 'off') return false;
       // It was away when this lock was turned off, and has yet to be told.
       const old = chain !== null && !this.on && r.lock_id === b64(chain.state.lockId) && r.head !== undefined;
       return !(old && indexOf(chain, decodeBase64Url(r.head ?? '')) >= 0);
     });
   }
 
-  // The key that signed this machine's last report is the one this browser holds it to.
-  private believed(machineId: string): boolean {
-    const [m, s] = [this.known.get(machineId), this.seen.get(machineId)];
-    return m !== undefined && s !== undefined && this.holds(m, s);
-  }
-
-  private holds(m: KnownMachine, s: Pick<Seen, 'machineKey' | 'keyVersion'>): boolean {
-    return m.keyVersion === s.keyVersion && same(m.machineKey, s.machineKey);
-  }
-
-  // The first key a machine is seen with is taken for its own. Only another one, later, is not.
-  private trusted(machineId: string): boolean {
-    return !this.known.has(machineId) || this.believed(machineId);
-  }
-
-  private where(machineId: string): Where {
-    const m = this.known.get(machineId);
-    if (m === undefined) {
-      const r = this.seen.get(machineId)?.report;
-      if (r === undefined) return 'unknown';
-      return r.state === 'off' ? 'never' : 'other';
-    }
-    return this.seen.has(machineId) && !this.believed(machineId) ? 'identity' : this.placed(m);
-  }
-
-  // By what this machine last signed, whoever has answered in its place since.
-  private placed(m: KnownMachine): Where {
-    if (m.at === 0) return 'unknown';
-    if (m.state === 'unreadable' || m.state === 'unwritable') return m.state;
-    const { chain } = this;
-    const { lockId } = m;
-    const ours = this.ours(m);
-    if (m.state === 'off') return ours ? 'unlocked' : 'never';
-    if (chain === null || !ours) {
-      if (this.old(m) !== null) return 'behind';
-      return lockId !== null && this.gaveUp(lockId) ? 'fork' : 'other';
-    }
-    if (m.state === 'joining') return m.state;
-    const at = indexOf(chain, m.head);
-    if (at < 0) return 'fork';
-    return at === chain.heads.length - 1 ? 'locked' : 'behind';
-  }
-
-  private ours({ lockId }: KnownMachine): boolean {
-    return this.chain !== null && lockId !== null && same(lockId, this.chain.state.lockId);
-  }
-
-  // By two histories that were both checked, and hold another Change for one and the same state. A head this
-  // browser does not know is no more than a machine's word, and may as well be ahead of the chain kept here.
-  private forked(m: KnownMachine): boolean {
-    const here = m.branch && this.chain?.heads[m.branch.at];
-    return (
-      this.placed(m) === 'fork' && this.ours(m) && here !== undefined && !same(here, m.branch?.head ?? NONE)
-    );
-  }
-
-  // Another took its place, and it is never gone back to.
-  private gaveUp(lockId: Uint8Array): boolean {
-    return this.ended.some((c) => same(c.state.lockId, lockId));
-  }
-
-  // The lock this machine is still under, where that was turned off and another has taken its place.
-  private old(m: KnownMachine): OwnChain | null {
-    const { lockId, head } = m;
-    if (m.state !== 'on' || lockId === null) return null;
-    return (
-      this.ended.find((c) => same(c.state.lockId, lockId) && !c.state.locked && indexOf(c, head) >= 0) ?? null
-    );
-  }
-
   private silence(machineId: string): LockStop {
-    return new LockStop(this.outdated.has(machineId) ? 'old' : 'silent');
+    return new LockStop(this.machines.at(machineId).outdated ? 'old' : 'silent');
   }
 
   // Why it goes no further with a machine that stands there after it was handed what it lacks.
   private stopAt(machineId: string, where: Where): LockStop {
-    if (this.answers.get(machineId) !== true) return this.silence(machineId);
-    const m = this.known.get(machineId);
+    const { answered, pin } = this.machines.at(machineId);
+    if (answered !== true) return this.silence(machineId);
     const named = this.chain?.state.namesKeyId !== undefined;
-    if (named && (where === 'behind' || where === 'joining') && m !== undefined && !readsNames(m))
+    if (named && (where === 'behind' || where === 'joining') && pin !== null && !readsNames(pin))
       return new LockStop('old');
     return new LockStop(where === 'locked' ? 'stuck' : STOPS[where]);
   }
@@ -890,7 +813,7 @@ export class LockKeeper implements Lock {
   private consult(machineId: string): Promise<Seen | null> {
     const running = this.asking.get(machineId);
     if (running !== undefined) return running;
-    this.asked.set(machineId, this.now());
+    this.machines.setAsked(machineId, this.now());
     const p = this.ask(machineId).finally(() => {
       if (this.asking.get(machineId) === p) this.asking.delete(machineId);
       if (!this.over && this.asking.size === 0) this.draw();
@@ -925,12 +848,12 @@ export class LockKeeper implements Lock {
         if (got !== null) await this.judge(machineId, got);
       } catch (e) {
         // What it said could not be kept, so what the view has of it is not from now.
-        this.answers.set(machineId, false);
+        this.machines.setAnswered(machineId, false);
         this.draw();
         throw e;
       }
       // After it was judged: until then the view has what the machine said before.
-      this.answers.set(machineId, got !== null);
+      this.machines.setAnswered(machineId, got !== null);
       await this.refresh();
     });
     this.sweep();
@@ -942,7 +865,7 @@ export class LockKeeper implements Lock {
     if (r.state !== 'on' || r.head === undefined) return false;
     const head = decodeBase64Url(r.head);
     if (indexOf(ours, head) >= 0) return false;
-    const m = this.known.get(machineId);
+    const m = this.machines.at(machineId).pin;
     if (m?.branch !== undefined && m.head !== null && same(m.head, head)) return false;
     const [next] = changes;
     try {
@@ -963,7 +886,7 @@ export class LockKeeper implements Lock {
       const first = chain.heads[at];
       return first && { passkeys: chain.state.passkeys, at, head: first };
     }
-    const was = this.known.get(machineId);
+    const was = this.machines.at(machineId).pin;
     return was?.head != null && same(was.head, head) ? was.branch : undefined;
   }
 
@@ -972,8 +895,7 @@ export class LockKeeper implements Lock {
     let whole: Seen | null = null;
     for (let n = 0, at = from; n < MAX_PARTS && !this.over; n++) {
       const a = await askLock(this.d, machineId, at, n === 0 ? hand : undefined);
-      if (a === OUTDATED) this.outdated.add(machineId);
-      else this.outdated.delete(machineId);
+      this.machines.setOutdated(machineId, a === OUTDATED);
       if (a === OUTDATED || a === null) return null;
       const changes = (a.report.changes ?? []).map(decodeBase64Url);
       if (whole === null) {
@@ -998,25 +920,23 @@ export class LockKeeper implements Lock {
   private async judge(machineId: string, s: Seen): Promise<void> {
     if (this.over) return;
     const r = s.report;
-    this.seen.set(machineId, s);
+    this.machines.hear(machineId, s);
     const ours = this.chain;
     if (ours === null) {
       const chain = await this.open(s);
-      const by = `${machineId} ${s.keyVersion} ${b64(s.machineKey)}`;
       if (r.state === 'off') {
-        this.showed.delete(by);
+        this.machines.show(machineId, s, null);
         if (chain?.state.locked === false) this.turnedOff.set(b64(chain.state.lockId), chain);
       } else if (chain?.state.locked) {
-        this.showed.set(by, chain.state.lockId);
+        this.machines.show(machineId, s, chain.state.lockId);
         this.offer(chain);
       }
-      const has = [...this.showed.values()];
-      this.shown = this.shown.filter((c) => has.some((id) => same(id, c.state.lockId)));
-      if (this.believed(machineId) || (this.mislaid && this.trusted(machineId)))
+      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));
+      if (this.machines.believed(machineId) || (this.mislaid && this.machines.trusted(machineId)))
         await this.keep(this.asReported(machineId, s));
       return;
     }
-    if (!this.trusted(machineId)) return;
+    if (!this.machines.trusted(machineId)) return;
     let theirs: Chain | null = null;
     if (r.lock_id === b64(ours.state.lockId) && r.head !== undefined && r.seq !== undefined) {
       const head = decodeBase64Url(r.head);
@@ -1111,7 +1031,8 @@ export class LockKeeper implements Lock {
       keyVersion: s.keyVersion,
       lockKey: decodeBase64Url(key),
       state,
-      lockId: lock_id === undefined ? (this.known.get(machineId)?.lockId ?? null) : decodeBase64Url(lock_id),
+      lockId:
+        lock_id === undefined ? (this.machines.at(machineId).pin?.lockId ?? null) : decodeBase64Url(lock_id),
       head: head === undefined ? null : decodeBase64Url(head),
       at: s.at,
       reads,
@@ -1120,8 +1041,8 @@ export class LockKeeper implements Lock {
   }
 
   private async keep(m: KnownMachine): Promise<void> {
-    const was = this.known.get(m.machineId)?.lockKey ?? null;
-    this.known.set(m.machineId, await this.d.store.keepMachine(m));
+    const was = this.machines.at(m.machineId).pin?.lockKey ?? null;
+    this.machines.pin(await this.d.store.keepMachine(m));
     // It makes its lock key from its secret, so a new one means a new secret.
     if (m.lockKey !== null && (was === null || !same(was, m.lockKey))) this.d.renewed?.(m.machineId);
   }
@@ -1171,19 +1092,20 @@ export class LockKeeper implements Lock {
     const isNamed = (m: KnownMachine) =>
       named === null ||
       (named.key_version === m.keyVersion && same(decodeBase64Url(named.pub), m.machineKey));
-    let m = this.known.get(machineId) ?? null;
+    let m = this.machines.at(machineId).pin;
     if (m !== null && !isNamed(m)) throw new LockStop('identity');
     if (m === null || m.lockKey === null) {
       if ((await this.consult(machineId)) === null) {
-        if (!this.outdated.has(machineId)) throw new LockStop('silent');
+        if (!this.machines.at(machineId).outdated) throw new LockStop('silent');
         // It is opened as without Lock. Were it said of one that is locked, that one lets nobody in.
         if (m === null && named === null) return null;
         if (m === null && named !== null)
           await this.keep(this.fresh(machineId, decodeBase64Url(named.pub), named.key_version));
       }
-      m = this.known.get(machineId) ?? null;
+      m = this.machines.at(machineId).pin;
       if (this.mislaid && this.shown.length > 0) throw new LockStop('unlock');
-      if (m === null || !isNamed(m) || this.where(machineId) === 'identity') throw new LockStop('identity');
+      if (m === null || !isNamed(m) || this.machines.where(machineId) === 'identity')
+        throw new LockStop('identity');
     }
     if (!this.live && m.state !== 'off') throw new LockStop('unlock');
     return m;
@@ -1197,8 +1119,8 @@ export class LockKeeper implements Lock {
     await this.ready();
     const { chain, me } = this;
     if (chain === null || !this.on) return this.d.offered || knewLock(this.d.accountId) ? NOTHING : undefined;
-    const m = this.known.get(machineId);
-    if (m === undefined || m.lockKey === null || me === null || !this.live) return NOTHING;
+    const m = this.machines.at(machineId).pin;
+    if (m === null || m.lockKey === null || me === null || !this.live) return NOTHING;
     const at: Machine = this.identity(machineId, m);
     const head = headOf(chain);
     const sig = await signProof(
@@ -1239,7 +1161,7 @@ export class LockKeeper implements Lock {
     const said = await this.consult(machineId);
     if (said === null) throw this.silence(machineId);
     if (this.chain === null) {
-      if (said.report.state === 'off' && this.trusted(machineId)) return;
+      if (said.report.state === 'off' && this.machines.trusted(machineId)) return;
       throw new LockStop(this.shown.length > 0 ? 'unlock' : 'refused');
     }
     const stands = await this.brought(machineId);
@@ -1264,18 +1186,18 @@ export class LockKeeper implements Lock {
   }
 
   private async bring(machineId: string): Promise<Where> {
-    const stands = this.where(machineId);
+    const stands = this.machines.where(machineId);
     if (stands === 'behind' || stands === 'joining' || (this.pending !== null && stands === 'locked'))
       await this.give(machineId);
     await this.giveNames(machineId);
-    return this.where(machineId);
+    return this.machines.where(machineId);
   }
 
   // Alone, once the machine has signed that it is on at this very state. It never goes with what turns Lock
   // on: that is sealed to a secret from before, which the control plane may have been given.
   private async giveNames(machineId: string): Promise<void> {
-    const m = this.known.get(machineId);
-    if (m === undefined || m.lockKey === null || !this.lacksNames(m)) return;
+    const m = this.machines.at(machineId).pin;
+    if (m === null || m.lockKey === null || !this.lacksNames(machineId)) return;
     const key = this.chain === null ? null : this.names.key(this.chain.state);
     if (key === null) return;
     const take = { head: b64(m.head ?? NONE), changes: [], names_key: b64(key) };
@@ -1287,14 +1209,13 @@ export class LockKeeper implements Lock {
     let sent = 0;
     for (let n = 0; n < MAX_PARTS; n++) {
       const { chain, pending } = this;
-      const m = this.known.get(machineId);
-      const seen = this.seen.get(machineId);
-      if (chain === null || m === undefined || m.lockKey === null || !this.believed(machineId)) return;
+      const { pin: m, heard } = this.machines.at(machineId);
+      if (chain === null || m === null || m.lockKey === null || !this.machines.believed(machineId)) return;
       // Out of a lock that is over first, or it can take no other.
-      const old = this.old(m);
+      const old = this.machines.old(m);
       const whole = old ?? (pending === null ? chain : await extend<Chain>(chain, [pending]));
       // It was added with this lock and has no more than its ID yet.
-      const none = m.state === 'joining' && seen?.report.seq === undefined;
+      const none = m.state === 'joining' && heard?.report.seq === undefined;
       // It takes none that lacks the head it was added with.
       if (none && indexOf(whole, m.head) < 0) return;
       const at = none ? sent : indexOf(whole, m.head);
@@ -1424,15 +1345,16 @@ export class LockKeeper implements Lock {
   // The lock to go over to: that of this machine, where it has another than the one kept here, or that of
   // any where the one kept here is over, or no machine known here has it any more.
   private async otherLock(machineId?: string): Promise<Chain | null> {
-    const has = (m: KnownMachine) => m.state !== 'off' && !['other', 'unknown'].includes(this.placed(m));
-    const ours = this.on && [...this.known.values()].some(has);
-    const ids = machineId !== undefined ? [machineId] : ours ? [] : [...this.known.keys()];
+    const ours =
+      this.on &&
+      this.machines.some(STILL_OURS, ({ where, pin }) => pin?.state !== 'off' && where !== 'other');
+    const ids = machineId !== undefined ? [machineId] : ours ? [] : this.ids('known');
     for (const id of ids) {
-      if (this.chain === null || this.where(id) !== 'other') continue;
+      if (this.chain === null || this.machines.where(id) !== 'other') continue;
       // What it said while this browser held another chain is only what came after that one's.
-      if (this.seen.get(id)?.report.first === undefined) await this.consult(id);
-      const s = this.seen.get(id);
-      const chain = s !== undefined && this.where(id) === 'other' ? await this.open(s) : null;
+      if (this.machines.at(id).heard?.report.first === undefined) await this.consult(id);
+      const s = this.machines.at(id).heard;
+      const chain = s !== null && this.machines.where(id) === 'other' ? await this.open(s) : null;
       if (chain?.state.locked) return chain;
     }
     return null;
@@ -1473,7 +1395,7 @@ export class LockKeeper implements Lock {
       throw e;
     }
     this.shown = [];
-    this.showed.clear();
+    this.machines.showNone();
     if (kept === next) {
       if (this.chain !== null && !same(this.chain.state.lockId, state.lockId))
         this.ended = [...this.ended, this.chain];
@@ -1490,12 +1412,12 @@ export class LockKeeper implements Lock {
 
   // A machine has answered since the page opened, under the key it is known by.
   private get checked(): boolean {
-    return [...this.seen.keys()].some((id) => this.trusted(id));
+    return this.machines.some(CHECKED, () => true);
   }
 
   // Until enough of the machines have answered, or none did.
   private async hear(enough: () => boolean): Promise<void> {
-    const all = [...new Set([...this.known.keys(), ...(this.up ?? [])])].map((id) => this.consult(id));
+    const all = this.ids('known or online').map((id) => this.consult(id));
     await new Promise<void>((resolve, reject) => {
       for (const p of all)
         void p.then(
@@ -1508,7 +1430,7 @@ export class LockKeeper implements Lock {
 
   // What was reported before this browser could tell what to make of it.
   private async judgeAll(): Promise<void> {
-    for (const [id, s] of [...this.seen]) await this.judge(id, s);
+    for (const [id, s] of this.answeredFor) await this.judge(id, s);
     await this.refresh();
   }
 
@@ -1538,10 +1460,9 @@ export class LockKeeper implements Lock {
     }
     const { begun } = this;
     if (begun === null) return 'no-machine';
-    // Once more before anything is signed: a second lock beside a first would shut one of them out. Those
-    // that said nothing a moment ago are not waited for again.
-    const heard = there.filter((id) => this.answers.get(id) !== false);
-    const now = await this.lookAt(heard.length > 0 && !this.on ? heard : there);
+    // Once more before anything is signed: a second lock beside a first would shut one of them out. Accident
+    // A6: while a lock is on here, also those that said nothing a moment ago are waited for again.
+    const now = await this.lookAt(this.on ? there : this.notSilent(there));
     if (now !== 'none') return this.locked ? 'locked' : 'no-machine';
     this.newEnough(there);
     const mine = await this.holder();
@@ -1598,16 +1519,17 @@ export class LockKeeper implements Lock {
     }
     await Promise.allSettled(there.map((id) => this.lockUp(id, false)));
     // By what each has signed, and not by how the asking went.
-    const on = (id: string) => this.answers.get(id) === true && this.where(id) === 'locked';
     const ids = machines.map((m) => m.machine_id);
-    return { locked: ids.filter(on), notLocked: ids.filter((id) => !on(id)) };
+    const locked = this.machines.which(upToDate(ids), ({ where }) => where === 'locked');
+    return { locked, notLocked: ids.filter((id) => !locked.includes(id)) };
   }
 
   // A new lock needs a machine that reads its statements. One that answers and does not say so is from before
   // locks had names.
   private newEnough(there: readonly string[]): void {
-    const heard = there.flatMap((id) => (this.outdated.has(id) ? [] : (this.seen.get(id)?.report ?? [])));
-    if (heard.length > 0 && !heard.some(readsNames)) throw new LockStop('old');
+    const ids = there.filter((id) => !this.machines.at(id).outdated);
+    if (!this.machines.some(newEnough(ids), ({ heard }) => heard !== null && readsNames(heard.report)))
+      throw new LockStop('old');
   }
 
   async lockMachine(machineId: string): Promise<void> {
@@ -1618,13 +1540,13 @@ export class LockKeeper implements Lock {
   // ask: false for one that answered a moment ago. What it signs after the start is what counts.
   private async lockUp(machineId: string, ask: boolean): Promise<void> {
     if (!this.on || !this.live) throw new LockStop('unlock');
-    if (ask || this.answers.get(machineId) !== true)
+    if (ask || this.machines.at(machineId).answered !== true)
       if ((await this.consult(machineId)) === null) throw this.silence(machineId);
     await this.vouch(machineId);
     let stands = await this.brought(machineId);
     if (stands === 'never') {
-      const m = this.known.get(machineId);
-      if (this.chain?.state.namesKeyId !== undefined && m !== undefined && !readsNames(m))
+      const m = this.machines.at(machineId).pin;
+      if (this.chain?.state.namesKeyId !== undefined && m !== null && !readsNames(m))
         throw new LockStop('old');
       const no = await this.start(machineId);
       // Its answer may be lost: by then the machine has a new secret. What it reports is what counts.
@@ -1638,8 +1560,8 @@ export class LockKeeper implements Lock {
   // What the machine said against it, if it said so.
   private async start(machineId: string): Promise<Stop | null> {
     const { chain, me } = this;
-    const m = this.known.get(machineId);
-    if (chain === null || me === null || m === undefined || m.lockKey === null) return null;
+    const m = this.machines.at(machineId).pin;
+    if (chain === null || me === null || m === null || m.lockKey === null) return null;
     this.noteGiven(m);
     // The first pass brings the lock with it. With any other the machine has to have been given the chain.
     if (chain.changes.length > 0 || !same(me.pass, chain.first)) {
@@ -1693,9 +1615,10 @@ export class LockKeeper implements Lock {
     const begins = chain.state.namesKeyId === undefined && this.waitsFor.length === 0;
     const namesKey = begins ? newNamesKey() : this.names.key(chain.state);
     // Before the touch: what a machine is while the passkey dialog is up, nobody has seen.
-    const listed = machines
-      .flatMap((m) => (m.status === 'revoked' ? [] : (this.known.get(m.machine_id) ?? [])))
-      .filter((m) => ['locked', 'behind', 'joining'].includes(this.placed(m)));
+    const listed = this.machines.which(
+      underLock(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id)),
+      ({ where }) => ['locked', 'behind', 'joining'].includes(where),
+    );
     this.lost = null;
     let made = NONE;
     let kept = 'over' as 'kept' | 'other' | 'over';
@@ -1743,14 +1666,18 @@ export class LockKeeper implements Lock {
     return 'lost';
   }
 
+  // A press waits for none that said nothing a moment ago, unless there is no other.
+  private notSilent(there: readonly string[]): readonly string[] {
+    const heard = there.filter((id) => this.machines.at(id).answered !== false);
+    return heard.length > 0 ? heard : there;
+  }
+
   private async newest(there: readonly string[]): Promise<boolean> {
-    // Every one of them, for any may have a Change the others lack. Not those that said nothing a moment
-    // ago: the press waits for this.
-    const heard = there.filter((id) => this.answers.get(id) !== false);
-    const asked = heard.length > 0 ? heard : there;
+    // Every one of them, for any may have a Change the others lack.
+    const asked = this.notSilent(there);
     await Promise.all(asked.map((id) => this.consult(id)));
-    const at = asked.filter((id) => this.answers.get(id) === true);
-    if (at.some((id) => this.where(id) === 'locked')) return true;
+    const at = asked.filter((id) => this.machines.at(id).answered === true);
+    if (this.machines.some(upToDate(at), ({ where }) => where === 'locked')) return true;
     for (const id of at) if ((await this.brought(id)) === 'locked') return true;
     return false;
   }
@@ -1771,15 +1698,15 @@ export class LockKeeper implements Lock {
     const answered = (await this.anew(machineId)) !== null;
     if (answered && this.chain === null) {
       // It lost what it knew, and cannot tell what the machine has.
-      if (this.shown.length > 0 || (this.mislaid && this.where(machineId) !== 'never'))
+      if (this.shown.length > 0 || (this.mislaid && this.machines.where(machineId) !== 'never'))
         throw new LockStop('unlock');
       return;
     }
     if (answered) await this.brought(machineId);
     const there = (): boolean => {
       if (this.over) throw new LockStop('silent');
-      if (this.answers.get(machineId) !== true || this.due !== null) return false;
-      const stands = this.where(machineId);
+      if (this.machines.at(machineId).answered !== true || this.due !== null) return false;
+      const stands = this.machines.where(machineId);
       if (stands === 'behind' || stands === 'joining' || stands === 'unknown') return false;
       if (this.on ? stands === 'locked' : stands === 'unlocked' || stands === 'never') return true;
       throw this.stopAt(machineId, stands);
@@ -1817,7 +1744,7 @@ export class LockKeeper implements Lock {
       void letGo();
       throw new LockStop('storage');
     }
-    this.noteFor(id, b64(lockId), this.everyone);
+    this.noteFor(id, b64(lockId), this.ids('known or listed'));
     this.making.set(id, { lockId, here, noted: madeFor(accountId, id) !== null, signed: 0, letGo });
   }
 
@@ -1835,10 +1762,6 @@ export class LockKeeper implements Lock {
     }
   }
 
-  private get everyone(): string[] {
-    return [...this.known.keys(), ...(this.listed ?? [])];
-  }
-
   // False where the person gave it up, or another page told the password manager that it opens nothing: it
   // must be in no lock now.
   private sign(credentialId: Uint8Array): boolean {
@@ -1847,7 +1770,7 @@ export class LockKeeper implements Lock {
     const m = this.making.get(id);
     if (m === undefined) return true;
     if (m.noted && madeFor(this.d.accountId, id) === null) return false;
-    if (m.noted) this.noteFor(id, b64(m.lockId), this.everyone);
+    if (m.noted) this.noteFor(id, b64(m.lockId), this.ids('known or listed'));
     m.signed++;
     return true;
   }
@@ -1930,23 +1853,24 @@ export class LockKeeper implements Lock {
         const mine = chain && { lockId: chain.state.lockId, changes: chain.changes };
         if (this.over || pending !== null) return;
         if (mine === null ? kept !== null : !sameHistory(kept, mine)) return;
-        const past = (name: string) => {
-          const { machineId, key } = nameOf(name);
-          const where = this.where(machineId);
-          const without = where === 'never' || where === 'unlocked' || where === 'locked';
-          const seen = this.seen.get(machineId);
-          const itself = key === undefined || (seen !== undefined && b64(seen.machineKey) === key);
-          return without && itself && this.answers.get(machineId) === true;
-        };
+        const past = ({ where }: Said) => where === 'never' || where === 'unlocked' || where === 'locked';
         for (const id of allMade(accountId)) {
           const [credentialId, made] = [decodeBase64Url(id), madeFor(accountId, id)];
           if (this.isKnown(credentialId)) dropMade(accountId, id);
-          else if (made !== null && this.listed !== null) {
-            const all = [...this.everyone, ...made.machines];
-            if (all.every(past)) this.tell(credentialId, decodeBase64Url(made.lockId));
+          else if (made !== null) {
+            const given = made.machines.map(nameOf);
+            const itself = ({ id: machineId, heard }: Said) =>
+              given
+                .filter((g) => g.machineId === machineId && g.key !== undefined)
+                .every((g) => heard !== null && b64(heard.machineKey) === g.key);
+            if (
+              this.machines.all(MADE_AND_LEFT, past) &&
+              this.machines.all(maybeGiven(given.map((g) => g.machineId)), (m) => past(m) && itself(m))
+            )
+              this.tell(credentialId, decodeBase64Url(made.lockId));
           }
         }
-        if (chain !== null && this.listed?.size && this.everyone.every(past))
+        if (chain !== null && this.machines.all(REMOVED, past))
           for (const { credentialId } of this.spent) this.tell(credentialId, chain.state.lockId);
       }),
     );
@@ -1964,7 +1888,7 @@ export class LockKeeper implements Lock {
     await this.ready();
     if (!this.on && !this.mislaid) {
       // Without a pin a pane opens it too, as before there was a lock.
-      if (this.chain === null || !this.known.has(machineId)) return null;
+      if (this.chain === null || this.machines.at(machineId).pin === null) return null;
       if ((await this.consult(machineId)) === null) throw this.silence(machineId);
       const stands = await this.brought(machineId);
       if (stands === 'unlocked' || stands === 'never') return 'off';
@@ -1972,7 +1896,7 @@ export class LockKeeper implements Lock {
     }
     // What it said in another session will not do: it may have another key to seal to since, or have taken
     // a Change that ended this browser's pass, and the tab could not find out.
-    if (!this.believed(machineId)) await this.consult(machineId);
+    if (!this.machines.believed(machineId)) await this.consult(machineId);
     const m = await this.machine(machineId, null);
     const action = actionFor(resource);
     if (action === null) throw new LockStop('refused');
@@ -2000,7 +1924,7 @@ export class LockKeeper implements Lock {
     this.away(new Set(there));
     if (machines.length > 0 && there.length === 0) return 'silent';
     const said = await this.lookAt(there, each);
-    if (said === 'silent' && there.length > 0 && there.every((id) => this.outdated.has(id)))
+    if (said === 'silent' && there.length > 0 && there.every((id) => this.machines.at(id).outdated))
       throw new LockStop('old');
     return said;
   }
@@ -2018,65 +1942,67 @@ export class LockKeeper implements Lock {
       asked.forEach((p, i) => {
         p.then((s) => {
           // By this answer itself: another machine's may be from before.
-          if (s === null || s.report.state === 'off' || !this.trusted(there[i] ?? '')) return;
+          if (s === null || s.report.state === 'off' || !this.machines.trusted(there[i] ?? '')) return;
           if (this.said(true) === 'locked') resolve('locked');
         }).catch(() => {});
       });
     });
     const all = Promise.all(asked).then((a) => {
-      const heard = a.filter((s, i) => s !== null && (!each || this.trusted(there[i] ?? ''))).length;
-      return this.said(heard === a.length || (!each && heard > 0));
+      const told = a.map((s, i) => {
+        if (s === null) return 'nothing';
+        return this.machines.trusted(there[i] ?? '') ? 'its word' : "another key's";
+      });
+      return this.said(heardEnough(told, each));
     });
     return Promise.race([one, all]);
   }
 
   // Whoever is not there cannot be asked, and what it said before is no answer any more.
   private away(there: ReadonlySet<string>): void {
-    this.up = there;
-    for (const said of [this.answers, this.outdated])
-      for (const id of [...said.keys()]) if (!there.has(id)) said.delete(id);
+    this.machines.away(there);
     this.draw();
   }
 
   online(machines: readonly MachineSummary[]): void {
     const up = new Set(machines.filter((m) => m.online).map((m) => m.machine_id));
-    const were = this.up;
-    this.up = up;
-    this.listed = new Set(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id));
+    const were = this.ids('online');
+    this.machines.setOnline(up);
+    this.machines.setListed(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id));
     const run = async () => {
       await this.loaded;
       if (this.over) return;
       this.away(up);
-      const due = (id: string) => were?.has(id) !== true || this.now() - (this.asked.get(id) ?? 0) >= AGAIN_S;
-      await this.send(this.wanted(up).filter(due));
-      await this.hark(up);
+      const due = (id: string) =>
+        !were.includes(id) || this.now() - (this.machines.at(id).askedAt ?? 0) >= AGAIN_S;
+      await this.send(this.wanted([...up]).filter(due));
+      await this.hark([...up]);
     };
     run().catch(() => {});
   }
 
-  private async hark(up: ReadonlySet<string>): Promise<void> {
-    const since = (at: number | undefined) => this.now() - (at ?? 0);
-    const due = [...up].filter((id) => {
-      const m = this.known.get(id);
-      if (!this.on || m === undefined || !['locked', 'behind'].includes(this.placed(m))) return false;
-      const heard = this.trusted(id) && since(this.seen.get(id)?.at) < NEWS_S;
-      return !heard && since(this.asked.get(id)) >= AGAIN_S;
-    });
+  private async hark(up: readonly string[]): Promise<void> {
+    if (!this.on) return;
+    const since = (at: number | null | undefined) => this.now() - (at ?? 0);
+    const due = this.machines.which(
+      tellsNews(up),
+      ({ id, where, heard }) =>
+        ['locked', 'behind'].includes(where) &&
+        since(heard?.at) >= NEWS_S &&
+        since(this.machines.at(id).askedAt) >= AGAIN_S,
+    );
     await Promise.all(due.map((id) => this.consult(id).catch(() => null)));
   }
 
   // Of the machines that are there: those that have not signed for everything this browser holds signed,
   // those it has heard nothing from since Lock is on, such as one that was off at the time; and all it
   // knows while a Change is on its way, or while a person may press Unlock and none has answered yet.
-  private wanted(ids: ReadonlySet<string>): string[] {
+  private wanted(of: Of): string[] {
     const all = this.due !== null || (this.on && !this.live && !this.checked);
-    return [...ids].filter((id) => {
-      if (all && this.known.has(id)) return true;
-      const stands = this.chain === null ? null : this.where(id);
-      const m = this.known.get(id);
-      if (m !== undefined && this.lacksNames(m)) return true;
-      return stands === 'behind' || (this.on && stands === 'unknown' && !this.outdated.has(id));
-    });
+    const lacks =
+      this.chain === null ? [] : this.machines.which(lacking(of, this.on), ({ where }) => where === 'behind');
+    return this.ids(of).filter(
+      (id) => (all && this.machines.at(id).pin !== null) || this.lacksNames(id) || lacks.includes(id),
+    );
   }
 
   forNew(): { id: Uint8Array; head: Uint8Array } | null {
@@ -2090,9 +2016,8 @@ export class LockKeeper implements Lock {
     await this.ready();
     if (!this.on) return;
     await this.turn(async () => {
-      const pin = this.known.get(machineId);
-      if (pin !== undefined && !this.holds(pin, { machineKey: key, keyVersion }))
-        throw new LockStop('identity');
+      const { pin } = this.machines.at(machineId);
+      if (pin !== null && !holds(pin, { machineKey: key, keyVersion })) throw new LockStop('identity');
       if (pin?.vouched !== true)
         await this.keep({ ...(pin ?? this.fresh(machineId, key, keyVersion)), vouched: true });
       await this.refresh();
@@ -2106,7 +2031,7 @@ export class LockKeeper implements Lock {
     keyVersion,
     lockKey: null,
     state: 'off',
-    lockId: this.known.get(machineId)?.lockId ?? null,
+    lockId: this.machines.at(machineId).pin?.lockId ?? null,
     head: null,
     at: 0,
   });
@@ -2117,7 +2042,7 @@ export class LockKeeper implements Lock {
     if (s === null) throw this.silence(machineId);
     const plain = (x: string) => x.toUpperCase().replace(/[^A-Z2-7]/g, '');
     if (plain(code) !== plain(await humanFingerprint(s.machineKey))) return false;
-    if (this.believed(machineId)) await this.vouch(machineId);
+    if (this.machines.believed(machineId)) await this.vouch(machineId);
     else await this.repin(machineId, s);
     void this.giveNames(machineId).catch(() => {});
     return true;
@@ -2138,10 +2063,9 @@ export class LockKeeper implements Lock {
   async forget(machineId: string): Promise<void> {
     await this.ready();
     await this.turn(async () => {
-      if (this.known.has(machineId)) await this.d.store.dropMachine(this.d.accountId, machineId);
-      this.known.delete(machineId);
-      this.seen.delete(machineId);
-      this.answers.delete(machineId);
+      if (this.machines.at(machineId).pin !== null)
+        await this.d.store.dropMachine(this.d.accountId, machineId);
+      this.machines.forget(machineId);
       this.draw();
     });
   }
