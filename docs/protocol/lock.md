@@ -322,8 +322,8 @@ The library stores nothing and shows nothing. The browser also:
   got it, or that it is off. Every machine is each one the browser knows, each one in a list it has
   read since the page opened, and each one it noted beside the passkey before the passkey could be
   signed for, or before it gave that machine anything signed: a browser can lose its database, and the
-  control plane can leave a machine out of the list. It notes a machine it has heard with the key it
-  holds it to, and an answer under another key does not count. Never while a lock other than the
+  control plane can leave a machine out of the list. With a machine it gives anything to, it notes the
+  key it holds it to, and an answer under another key does not count. Never while a lock other than the
   passkey's own may be on, or another account has a passkey noted here, as some systems then delete
   that one's passkey instead. A passkey the person gave up is not signed for, and what a touch under
   way signs for it is given to nobody.

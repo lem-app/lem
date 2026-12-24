@@ -404,6 +404,32 @@ describe('made to be added', () => {
       expect(gone).toEqual([]);
     });
 
+    it('nor where what was noted at the press was lost with the power', async () => {
+      const { lock, passkey, id } = await made();
+      const first = storage.getItem(NOTE(id)) ?? '';
+      expect(await lock.change({ add: passkey }, phone, listed('mch_1'))).toBe('done');
+      lock.close();
+      storage.setItem(NOTE(id), first);
+      lostDatabase(id);
+      await unlocked(listed('mch_2'));
+      expect(gone).toEqual([]);
+    });
+
+    it('nor where another machine was given it after the one that took it', async () => {
+      const { lock, passkey, id } = await made();
+      expect(await lock.change({ add: passkey }, phone, listed('mch_1'))).toBe('done');
+      cp.drop = handed;
+      await lock.look(listed('mch_2'));
+      await vi.waitFor(() => expect(storage.getItem(NOTE(id))).toContain('mch_2:'));
+      await settled();
+      lock.close();
+      cp.drop = () => false;
+      expect(cp.machines.get('mch_2')?.chain?.state.passkeys).toHaveLength(1);
+      lostDatabase(id);
+      await unlocked(listed('mch_2'));
+      expect(gone).toEqual([]);
+    });
+
     it('nor before a list of the machines was read, for one may have joined since the note', async () => {
       await forgotten(['mch_2']);
       await unlocked(null);
@@ -472,8 +498,7 @@ describe('made to be added', () => {
         cp.drop = (q) => handed(q) && q.machine_id !== 'mch_3';
         lock.online(listed('mch_1', 'mch_2', 'mch_3'));
         await lock.lockMachine('mch_3');
-        await settled();
-        expect(three.chain?.state.passkeys).toHaveLength(2);
+        await vi.waitFor(() => expect(three.chain?.state.passkeys).toHaveLength(2));
         expect(cp.machines.get('mch_2')?.chain?.state.passkeys).toHaveLength(1);
         lock.close();
         await settled();
@@ -731,6 +756,18 @@ describe('made to turn Lock on', () => {
     await onAndOff();
     note(id(), lockId);
     await visit();
+    expect(gone).toEqual([]);
+  });
+
+  it('nor by a page that heard the machine when it was off, and does not now', async () => {
+    const before = await visit();
+    const lock = page(new MemoryLockStore());
+    expect(await lock.turnOn(phone, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
+    lock.close();
+    lostDatabase(id(), { flags: true });
+    cp.drop = (q) => q.machine_id === 'mch_1';
+    await before.look(ALL);
+    await settled();
     expect(gone).toEqual([]);
   });
 

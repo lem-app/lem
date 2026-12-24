@@ -3,7 +3,7 @@
 
 // The passkeys made in this browser that no history kept here has shown yet. A page can end between
 // making one and its being signed for, and a later page then has to know of it. A note says that one was
-// made, for which lock and which machines there were to sign for, never that nothing was signed for it: a
+// made, for which lock and which machines may have been given it, never that nothing was signed for it: a
 // computer that loses power can lose the last thing written. Each has an entry of its own, so that no page
 // writes over another's.
 

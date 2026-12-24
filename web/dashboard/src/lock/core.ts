@@ -1167,7 +1167,7 @@ export class LockKeeper implements Lock {
       const outcome = await attempt(async () => {
         const made = await k.create(createOptions({ rpId, lockId, name, existing: [] }));
         this.turning = new Uint8Array(made.rawId);
-        await this.hold(this.turning, lockId, false, machines);
+        await this.hold(this.turning, lockId, false);
         this.begun = { lock, passkey: createdPasskey(made, this.now()) };
       });
       if (outcome !== 'done') return outcome;
@@ -1406,13 +1406,7 @@ export class LockKeeper implements Lock {
     await this.hold(credentialId, this.chain.state.lockId, here);
   }
 
-  // machines: those it is about to be signed for, where this page may not know them yet.
-  private async hold(
-    credentialId: Uint8Array,
-    lockId: Uint8Array,
-    here: boolean,
-    machines: readonly MachineSummary[] = [],
-  ): Promise<void> {
+  private async hold(credentialId: Uint8Array, lockId: Uint8Array, here: boolean): Promise<void> {
     const { accountId } = this.d;
     const id = b64(credentialId);
     const letGo = await holdMade(accountId);
@@ -1420,7 +1414,7 @@ export class LockKeeper implements Lock {
       void letGo();
       throw new LockStop('storage');
     }
-    this.note(id, b64(lockId), [...this.everyone, ...machines.map((m) => m.machine_id)]);
+    this.note(id, b64(lockId), this.everyone);
     this.making.set(id, { lockId, here, noted: madeFor(accountId, id) !== null, signed: 0, letGo });
   }
 
@@ -1439,8 +1433,7 @@ export class LockKeeper implements Lock {
   }
 
   private get everyone(): string[] {
-    const known = [...this.known.values()].map((m) => named(m.machineId, b64(m.machineKey)));
-    return [...known, ...(this.listed ?? [])];
+    return [...this.known.keys(), ...(this.listed ?? [])];
   }
 
   // False where the person gave it up, or another page told the password manager that it opens nothing: it
