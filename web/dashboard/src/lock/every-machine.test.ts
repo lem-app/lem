@@ -404,15 +404,29 @@ describe('turning Lock on again', () => {
     expect(during).toBe(0);
   });
 
-  it('known accident A7: is stopped as too old by what answers under another key than the machine has', async () => {
+  it('is stopped as too old where the one machine that answers is, whatever another key says for a second', async () => {
+    const { b, all, phone, at, planted } = await locked('mch_1', 'mch_2');
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    at('mch_1').old = true;
+    await planted('mch_2');
+    await hear(b.lock, all);
+    expect(row(b.lock, 'mch_2')?.stands).toBe('changed');
+    const next = new FakeAuthenticator();
+    expect(await stop(b.lock.turnOn(next, 'Lem', all, go))).toBe('old');
+    expect(next.created).toBeNull();
+  });
+
+  it('is stopped as unheard, and not as too old, where only another key answers and that engine is', async () => {
     const { b, all, phone, planted } = await locked('mch_1');
     expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
     (await planted('mch_1')).old = true;
     await hear(b.lock, all);
     expect(row(b.lock, 'mch_1')?.stands).toBe('changed');
     const next = new FakeAuthenticator();
-    expect(await stop(b.lock.turnOn(next, 'Lem', all, go))).toBe('old');
-    expect(next.created).toBeNull();
+    expect(await b.lock.turnOn(next, 'Lem', all, go)).toBe('no-machine');
+    // The look alone stands between this and a lock that is on at no machine.
+    expect(next.touches).toBe(0);
+    expect(b.lock.view.state).toBe('off');
   });
 
   it('asks for no touch where only another key answers for the one machine, which has another lock since', async () => {
