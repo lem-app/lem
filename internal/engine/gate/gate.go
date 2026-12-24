@@ -28,7 +28,7 @@ type Config struct {
 	Machine lock.Machine
 	// The owner's account: a lock made for another is not this machine's.
 	Account string
-	// The machine's own public key, which an endorsement and a tab's proof name.
+	// The machine's own public key, which a tab's proof names.
 	Key [32]byte
 	// The machine's own wall clock, which the control plane does not set.
 	Now func() time.Time

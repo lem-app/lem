@@ -63,7 +63,7 @@ test('another user never sees the workspace', async ({ browser }) => {
   await expect.poll(async () => docRefs((await workspaceDoc(one)).state), { timeout: 15_000 }).toEqual([t.id]);
   const two = await (await browser.newContext()).newPage();
   await signIn(two, 'bob', '/workspace');
-  await expect(workspace(two).getByRole('button', { name: 'Empty pane', exact: true })).toBeVisible();
+  await expect(workspace(two).getByRole('button', { name: 'New workspace' })).toBeVisible();
   await expect(tab(two, t), "bob was shown alice's workspace").toHaveCount(0);
   expect(docRefs((await workspaceDoc(two)).state), "bob's document has alice's pane").not.toContain(t.id);
   // Bob's page must not have written over alice's document.

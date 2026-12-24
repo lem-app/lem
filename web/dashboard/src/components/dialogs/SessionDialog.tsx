@@ -2,7 +2,8 @@
 // Copyright (c) 2025 Lem
 
 import { ArrowUpIcon, CircleNotchIcon } from '@phosphor-icons/react';
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { agentNames } from '@lem/runtime/agent-names.js';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
@@ -11,11 +12,20 @@ import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/d
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { TERMINAL_NAME, namesOn, nextName } from '@/lib/names';
-import { firstMessage, folderError, messageTooLong, seenFolders } from '@/lib/new-session';
+import {
+  AGENTS,
+  agentOf,
+  agentsOn,
+  firstMessage,
+  folderError,
+  messageTooLong,
+  seenFolders,
+} from '@/lib/new-session';
 import { useToast } from '@/lib/toasts';
 import { cn } from '@/lib/utils';
 import { coarseNow } from '@/lib/viewport';
-import { startSession, useSessions } from '@/runtime/sessions';
+import { pageStorage, readAgent, writeAgent } from '@/runtime/persist';
+import { SessionsContext, agentsSaid, startSession, useSessions } from '@/runtime/sessions';
 import { FULL_NOTICE } from '@/runtime/workspace';
 import { AllowanceNote } from './AllowanceNote';
 import type { DialogProps } from './controller';
@@ -33,15 +43,18 @@ const PICK = 'h-8 w-auto min-w-0 border-transparent bg-transparent pl-2 pr-6 sha
 const composes = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
 export function SessionDialog({ close }: DialogProps<'session'>) {
-  const { workspace } = useLem();
+  const { workspace, session } = useLem();
   const create = useCreateResource();
   const runOn = useRunOn(undefined);
   const inv = useInventory();
   const view = useSessions();
+  const source = useContext(SessionsContext);
   const toast = useToast();
   const live = useLive();
   const [text, setText] = useState('');
   const [chosen, setChosen] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [last] = useState(() => readAgent(pageStorage(), session.user.id));
   const [other, setOther] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +70,9 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
   const folders = chosen?.startsWith('/') && !seen.includes(chosen) ? [chosen, ...seen] : seen;
   const folder = chosen ?? seen[0] ?? HOME;
   const cwd = folder === HOME ? undefined : folder === OTHER ? other : folder;
+  const said = agentsOn(view, machine?.machine_id);
+  const agents = said ?? AGENTS;
+  const agent = agentOf(agents, picked, last);
   const needs = machine === undefined ? null : newerEngineNeeded('sessions', machine.engine_version);
   const message = firstMessage(text);
   const wrong =
@@ -86,8 +102,13 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
       else setError(out.kind === 'error' ? out.message : 'Failed.');
       return;
     }
+    if (picked === agent) writeAgent(pageStorage(), session.user.id, agent);
     close();
-    startSession(workspace, machine, out.item, how, how === 'start' ? message : '').catch(() => {
+    const which =
+      said !== null || picked !== null || source === null
+        ? agent
+        : async () => agentOf((await agentsSaid(source, machine.machine_id)) ?? AGENTS, null, last);
+    startSession(workspace, machine, out.item, which, how, how === 'start' ? message : '').catch(() => {
       toast({ key: 'new-session', text: "Couldn't open the new terminal.", tone: 'warning' });
     });
   };
@@ -124,9 +145,26 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
             <RunOnUnavailable runOn={runOn} onLeave={close} />
           ) : (
             <div className="rounded-xl border border-input bg-surface focus-within:border-foreground/40">
+              {agents.length > 1 && (
+                <div className="px-2 pt-2">
+                  <Select
+                    aria-label="Agent"
+                    className={PICK}
+                    value={agent}
+                    disabled={busy}
+                    onChange={(e) => setPicked(e.target.value)}
+                  >
+                    {agents.map((a) => (
+                      <option key={a} value={a}>
+                        {agentNames(a).full}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
               <Textarea
                 aria-label="Message"
-                placeholder="Message Claude"
+                placeholder={`Message ${agentNames(agent).short}`}
                 rows={4}
                 value={text}
                 disabled={busy}

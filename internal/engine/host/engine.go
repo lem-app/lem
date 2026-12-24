@@ -315,13 +315,19 @@ func (a *Engine) version() int {
 	return c.version()
 }
 
-func (a *Engine) send(msg any) {
+func (a *Engine) session() *ctrl {
 	a.mu.Lock()
-	c := a.ctrl
-	a.mu.Unlock()
-	if c == nil {
-		return
+	defer a.mu.Unlock()
+	return a.ctrl
+}
+
+func (a *Engine) send(msg any) {
+	if c := a.session(); c != nil {
+		a.sendOn(c, msg)
 	}
+}
+
+func (a *Engine) sendOn(c *ctrl, msg any) {
 	if err := c.send(msg); err != nil {
 		a.logf("control: send %T: %v", msg, err)
 	}

@@ -64,8 +64,6 @@ const (
 	ErrProofTime Refusal = "proof-time"
 	ErrHighS     Refusal = "high-s"
 	ErrProof     Refusal = "proof"
-	// No browser whose pass is good now vouches for this machine's key.
-	ErrNotEndorsed Refusal = "not-endorsed"
 	// The pass's browser did not let this tab open this.
 	ErrDelegation Refusal = "delegation"
 )

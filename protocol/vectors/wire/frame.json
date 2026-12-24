@@ -939,9 +939,21 @@
       "ok": true
     },
     {
+      "id": "agent_start-hold",
+      "name": "agent_start",
+      "json": "{\"v\":1,\"t\":\"agent_start\",\"do\":\"hold\",\"text\":\"a\"}",
+      "ok": true
+    },
+    {
       "id": "agent_start-again",
       "name": "agent_start",
       "json": "{\"v\":1,\"t\":\"agent_start\",\"do\":\"resume\",\"again\":true}",
+      "ok": true
+    },
+    {
+      "id": "agent_start-agent",
+      "name": "agent_start",
+      "json": "{\"v\":1,\"t\":\"agent_start\",\"do\":\"start\",\"agent\":\"opencode\",\"text\":\"a\"}",
       "ok": true
     },
     {
@@ -2394,6 +2406,12 @@
       "ok": true
     },
     {
+      "id": "sessions-agents",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[],\"more\":false,\"agents\":[\"claude-code\",\"opencode\"]}",
+      "ok": true
+    },
+    {
       "id": "sessions-longest",
       "name": "sessions",
       "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[{\"terminal\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"title\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"folder\":\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"state\":\"working\",\"since\":1797888789000}],\"more\":false}",
@@ -3843,6 +3861,27 @@
       "note": "whether there are others is always said"
     },
     {
+      "id": "sessions-agent-other",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[],\"more\":false,\"agents\":[\"bash\"]}",
+      "ok": false,
+      "note": "an agent is one Lem has a plugin for"
+    },
+    {
+      "id": "sessions-agents-empty",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"sessions\":[],\"more\":false,\"agents\":[]}",
+      "ok": false,
+      "note": "with none there is no agents"
+    },
+    {
+      "id": "sessions-cannot-with-agents",
+      "name": "sessions",
+      "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"cannot\",\"agents\":[\"opencode\"]}",
+      "ok": false,
+      "note": "agents come with a list"
+    },
+    {
       "id": "sessions-no-list",
       "name": "sessions",
       "json": "{\"v\":1,\"t\":\"sessions\",\"s\":\"list\",\"more\":false}",
@@ -3911,6 +3950,20 @@
       "json": "{\"v\":1,\"t\":\"agent_start\",\"do\":\"claude; id\"}",
       "ok": false,
       "note": "do is one of its words, never a line to type"
+    },
+    {
+      "id": "agent-start-program",
+      "name": "agent_start",
+      "json": "{\"v\":1,\"t\":\"agent_start\",\"do\":\"start\",\"agent\":\"bash\"}",
+      "ok": false,
+      "note": "agent is one Lem has a plugin for, never a program"
+    },
+    {
+      "id": "agent-start-agent-line",
+      "name": "agent_start",
+      "json": "{\"v\":1,\"t\":\"agent_start\",\"do\":\"start\",\"agent\":\"opencode; id\"}",
+      "ok": false,
+      "note": "agent is one of its words, never a line to type"
     },
     {
       "id": "agent-start-folder",

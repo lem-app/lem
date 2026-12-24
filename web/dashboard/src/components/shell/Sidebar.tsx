@@ -88,7 +88,7 @@ function RailWorkspaces({ current, count }: { current: boolean; count: number })
             ? `${workspaceLabel(w, tabs)} · ${SUSPENDED_TEXT.title}`
             : workspaceLabel(w, tabs),
           icon:
-            current && w.id === t.current.id ? (
+            current && w.id === t.current?.id ? (
               <CheckIcon aria-hidden="true" />
             ) : (
               <span className="size-3.5" />
