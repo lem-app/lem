@@ -268,6 +268,20 @@ func moveCases(r *rig) []moveCase {
 	is("off by hand twice", offered, nextOn(l), byHand, byHand)
 	is("a machine added with a lock after another was here", take(next.JoinTake(next.Head())), nextOn(next), byHand, joined, offered)
 	is("a machine added again with the lock that was taken off it", joined, offered, byHand, joined, offered)
+
+	l = r.newLock()
+	firstHead = l.Head()
+	one = l.Change(r.passkey, add())
+	oneHead := l.Head()
+	two = l.Change(r.passkey, add())
+	grant(l)
+	whenPressed := *l
+	parts := []move{take(l.JoinTake(firstHead)), take(locktest.Take(oneHead, one)), take(locktest.Take(l.Head(), two)), start(l)}
+	came := l.Change(r.passkey, add())
+	is("a chain in parts, started at its head though a Change was made meanwhile, which comes after", append(parts[:4:4], take(locktest.Take(l.Head(), came)))...)
+	*l = whenPressed
+	came = l.Change(r.passkey, locktest.NewEpoch)
+	is("the same with a Change that ends every pass, the one of the start too", append(parts[:4:4], take(locktest.Take(l.Head(), came)), start(l))...)
 	return cases
 }
 

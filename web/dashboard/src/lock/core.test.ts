@@ -1370,7 +1370,8 @@ describe('a Change', () => {
       return refused;
     };
     await b.lock.look(listed('mch_2'));
-    await vi.waitFor(() => expect(added.state).toBe('on'));
+    await quiet();
+    expect(added.state).toBe('on');
     expect(added.chain?.heads.at(-1)).toEqual(head);
     expect(answers[0]).toEqual([true, true, 'gap']);
     expect(answers.at(-1)).toEqual([false, false, undefined]);
@@ -2982,38 +2983,156 @@ describe('a machine that gets the lock late', () => {
     expect(parts).toBeLessThanOrEqual(whole);
   }, 60_000);
 
-  it('known fault F1: is not started where a Change arrives on the way, for the proof is over the state with it, and is at the next press', async () => {
-    const { b, cp, m, phone } = await late(8);
+  /** Another browser that is in, while this one is. */
+  async function another({ b, cp, phone }: Pick<Awaited<ReturnType<typeof late>>, 'b' | 'cp' | 'phone'>) {
     const c = new Browser(cp);
     await stop(c.lock.heed('mch_1', 'pass_required'));
     expect(await c.lock.unlock(phone)).toBe('done');
     b.here();
-    const before = must(b.lock.forNew()).head;
+    return c;
+  }
+
+  /** What goes on as the machine takes the first part, and what each start of it then is of. */
+  function meanwhile(m: LockedMachine, during: () => Promise<unknown>) {
     const take = m.take.bind(m);
     m.take = async (t) => {
       m.take = take;
-      c.here();
-      const { passkey } = await anotherPasskey(c);
-      expect(await c.lock.change({ add: passkey, name: '' }, phone, listed('mch_1'))).toBe('done');
-      b.here();
-      await b.lock.look(listed('mch_1'));
+      await during();
       return take(t);
     };
     const said: unknown[] = [];
     const begin = m.start.bind(m);
     m.start = (args, asked, shown) => {
-      m.start = begin;
-      const given = must(m.offered).heads.at(-1);
-      said.push({ given, named: decodeBase64Url(args.head), proven: shown.slice(1, 33) });
+      said.push({
+        given: must(m.offered).heads.at(-1),
+        named: decodeBase64Url(args.head),
+        proven: shown.slice(1, 33),
+      });
       return begin(args, asked, shown);
     };
-    expect(await stop(b.lock.lockMachine('mch_2'))).toBe('refused');
+    return said;
+  }
+
+  it('is started at the first press where a Change arrives on the way, on the lock as it was then, and has the Change after', async () => {
+    const w = await late(8);
+    const { b, m, phone } = w;
+    const c = await another(w);
+    const before = must(b.lock.forNew()).head;
+    const said = meanwhile(m, async () => {
+      c.here();
+      const { passkey } = await anotherPasskey(c);
+      expect(await c.lock.change({ add: passkey, name: '' }, phone, listed('mch_1'))).toBe('done');
+      b.here();
+      await b.lock.look(listed('mch_1'));
+    });
+    expect(await stop(b.lock.lockMachine('mch_2'))).toBe('none');
     const after = must(b.lock.forNew()).head;
     expect(after).not.toEqual(before);
-    expect(said).toEqual([{ given: before, named: before, proven: after }]);
-    expect(m.state).toBe('off');
-    expect(await stop(b.lock.lockMachine('mch_2'))).toBe('none');
+    expect(said).toEqual([{ given: before, named: before, proven: before }]);
+    expect(m.state).toBe('on');
     expect(m.chain?.heads.at(-1)).toEqual(after);
+  }, 60_000);
+
+  it('is said to be behind where the control plane keeps the Change after the start back, and has it once it does not', async () => {
+    const w = await late(8);
+    const { b, cp, m, phone } = w;
+    const before = must(b.lock.forNew()).head;
+    const said = meanwhile(m, () => b.lock.change({ signOut: true }, phone, listed('mch_1')));
+    const begin = m.start.bind(m);
+    m.start = (...a) => {
+      cp.drop = (q) => q.machine_id === 'mch_2' && decodeBase64Url(q.request).length > 69;
+      return begin(...a);
+    };
+    expect(await stop(b.lock.lockMachine('mch_2'))).toBe('silent');
+    expect(said).toHaveLength(1);
+    expect([m.state, m.chain?.heads.at(-1)]).toEqual(['on', before]);
+    expect(where(b.lock, 'mch_2')).toBe('behind');
+    cp.drop = () => false;
+    await b.lock.look(listed('mch_1', 'mch_2'));
+    await quiet();
+    expect(where(b.lock, 'mch_2')).toBe('locked');
+    expect(m.chain?.heads.at(-1)).toEqual(must(b.lock.forNew()).head);
+  }, 60_000);
+
+  it('is started by its own press where another machine was started meanwhile, and a Change came after that', async () => {
+    const { b, cp, phone } = await late(8);
+    const last = await LockedMachine.make('mch_3');
+    cp.machines.set('mch_3', last);
+    await b.lock.look(listed('mch_1', 'mch_2', 'mch_3'));
+    let reached = () => {};
+    const isReached = new Promise<void>((r) => (reached = r));
+    const prove = b.lock.operation.bind(b.lock);
+    vi.spyOn(b.lock, 'operation').mockImplementation(async (id, a) => {
+      if (id === 'mch_2') await isReached;
+      else {
+        reached();
+        expect(await first).toBe('none');
+        expect(await b.lock.change({ signOut: true }, phone, listed('mch_1'))).toBe('done');
+        // Of any other operation the proof is over the lock as it is now.
+        const other = await prove('mch_1', { ...a, key: 'op_other' });
+        const shown = await must(cp.machines.get('mch_1')).shown(must(other));
+        expect(shown?.slice(1, 33)).toEqual(must(b.lock.forNew()).head);
+      }
+      return prove(id, a);
+    });
+    const first = stop(b.lock.lockMachine('mch_2'));
+    expect(await stop(b.lock.lockMachine('mch_3'))).toBe('none');
+    expect(last.chain?.heads.at(-1)).toEqual(must(b.lock.forNew()).head);
+  }, 60_000);
+
+  it('is started also where this browser itself ends every pass on the way, by the pass from before', async () => {
+    const { b, m, phone } = await late(8);
+    const said = meanwhile(m, () => b.lock.change({ signOut: true }, phone, listed('mch_1')));
+    expect(await stop(b.lock.lockMachine('mch_2'))).toBe('none');
+    expect(said).toHaveLength(1);
+    expect(m.chain?.heads.at(-1)).toEqual(must(b.lock.forNew()).head);
+  }, 60_000);
+
+  it('is not started by a pass that another browser ended on the way', async () => {
+    const w = await late(8);
+    const { b, m, phone } = w;
+    const c = await another(w);
+    meanwhile(m, async () => {
+      c.here();
+      expect(await c.lock.change({ signOut: true }, phone, listed('mch_1'))).toBe('done');
+      b.here();
+      await b.lock.look(listed('mch_1'));
+    });
+    expect(await stop(b.lock.lockMachine('mch_2'))).toBe('refused');
+    expect(m.state).toBe('off');
+    expect(await stop(b.lock.lockMachine('mch_2'))).toBe('unlock');
+  }, 60_000);
+
+  it('is not started, nor shown a pass, once the lock was taken off by hand everywhere else on the way', async () => {
+    const { b, cp, m } = await late(8);
+    const shown = vi.spyOn(m, 'shown');
+    const said = meanwhile(m, async () => {
+      await must(cp.machines.get('mch_1')).unlock();
+      await b.lock.look(listed('mch_1'));
+      expect(b.lock.view.state).toBe('off');
+    });
+    expect(await stop(b.lock.lockMachine('mch_2'))).not.toBe('none');
+    expect(m.state).toBe('off');
+    expect(said).toEqual([]);
+    for (const r of shown.mock.results) expect(await r.value).toBeNull();
+  }, 60_000);
+
+  it('is not started on a lock that another took the place of on the way', async () => {
+    const { b, cp, m } = await late(8);
+    const other = await LockedMachine.make('mch_3');
+    cp.machines.set('mch_3', other);
+    const c = new Browser(cp);
+    const phone = new FakeAuthenticator();
+    expect(await c.lock.turnOn(phone, 'Lem', listed('mch_3'), go)).toHaveProperty('locked', ['mch_3']);
+    b.here();
+    meanwhile(m, async () => {
+      await b.lock.look(listed('mch_1', 'mch_3'));
+      await vi.waitFor(() => expect(where(b.lock, 'mch_3')).toBe('other'));
+      expect(await b.lock.unlock(phone, 'mch_3')).toBe('done');
+    });
+    await stop(b.lock.lockMachine('mch_2'));
+    expect(must(b.lock.forNew()).id).toEqual(other.chain?.state.lockId);
+    expect(m.state).toBe('off');
   }, 60_000);
 
   it.each([0, 1])('and had it taken off by hand says so, after %i changes', async (n) => {
