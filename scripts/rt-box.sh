@@ -195,7 +195,7 @@ for i in "${!boxes[@]}"; do
   wait "${waits[$i]}" || true
   code="$(cat "$OUT/box-$n.code")"
   wait "${logs[$i]}" || true
-  k="$(sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' "$OUT/box-$n.log" | head -1)"
+  k="$(sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' "$OUT/box-$n.log" | sed -n 1p)"
   ran=$((ran + ${k:-0}))
   if [ "$code" != 0 ]; then
     failed=1

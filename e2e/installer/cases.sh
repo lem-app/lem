@@ -142,7 +142,7 @@ outside_diff() { # after an outside-HOME check: what changed, when anything did
   now="$(outside)"
   [ "$now" = "$base_outside" ] && return 0
   note "outside HOME (- before, + now):"
-  diff <(echo "$base_outside") <(echo "$now") | grep '^[<>]' | sed 's/^</       | -/; s/^>/       | +/' | head -n 40
+  diff <(echo "$base_outside") <(echo "$now") | grep '^[<>]' | sed 's/^</       | -/; s/^>/       | +/' | sed -n 1,40p
 }
 tree_sum() { # a digest of the installation: library, units, config
   find "$LIB" "$UNITS" "$H/.config/lem" "$H/.local/bin" -xdev \( -type f -o -type l \) 2>/dev/null | LC_ALL=C sort |
@@ -333,8 +333,7 @@ case_terminal() {
   # Up to the hand-over: what install.sh itself printed.
   local upto=/var/tmp/lemt.upto
   cut_at() { sed "/$1/q" "$OUT" >"$upto"; }
-  # has TEXT FILE: TEXT on the screen, the escape sequences taken out. Without -q, which leaves at
-  # the first match: sed then ends by a broken pipe, which pipefail makes a miss of it.
+  # has TEXT FILE: TEXT on the screen, the escape sequences taken out.
   has() { sed "s/${esc}\[[0-9;?]*[A-Za-z]//g" "$2" | grep -F -- "$1" >/dev/null; }
   home_same() { [ "$(home_list)" = "$before" ]; }
   run_tty() { # [ENV...]: install.sh (or SCRIPT) at an 80 by 24 terminal, ENV after the terminal's
@@ -382,7 +381,7 @@ lem install.sh: the verified release stays in $LIB/.staging-X until the next lem
       ok "install.sh, $1: today's plain text, byte for byte"
     else
       bad "install.sh, $1: today's plain text, byte for byte"
-      diff <(echo "$want") <(own "$2") | sed 's/^/       | /' | head -n 12
+      diff <(echo "$want") <(own "$2") | sed 's/^/       | /' | sed -n 1,12p
     fi
   }
   as_user env LEM_DOWNLOAD_URL="$URL/v0.1.0" sh "$REL/install.sh"
@@ -748,7 +747,7 @@ check "chain: lem install says why an OpenCode too old for it gets none, and wha
 check "chain: ... and adds nothing" test ! -e "$LIB/agent/opencode" -a ! -e "$H/.config/opencode/plugins"
 opencode_is 2.6.7
 su -l "$U" -c 'systemctl --user restart lem-engine.service' </dev/null
-engine_said() { journalctl --no-pager _UID="$UIDN" _PID="$(engine_pid)" 2>/dev/null | grep -qF -- "$1"; }
+engine_said() { journalctl --no-pager _UID="$UIDN" _PID="$(engine_pid)" 2>/dev/null | grep -F -- "$1" >/dev/null; }
 for _ in $(seq 1 100); do engine_said 'agent plugin: opencode: added' && break; sleep 0.2; done
 check "chain: an engine that starts adds the plugin to an agent that came since, and says so in its log" \
   engine_said 'agent plugin: opencode: added'
