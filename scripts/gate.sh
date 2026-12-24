@@ -120,8 +120,9 @@ lib_users() {
 # What the change touches of what an independent review reads before it merges
 # (ci-paths.sh: its reviewed areas, and CI's own files), from paths on stdin.
 # REVIEW_TOO is read as well, though its changes need no more suites: the
-# dashboard's half of Lock, and of the wire format.
-REVIEW_TOO='^web/dashboard/src/(lock/|api/wire[.]ts$)'
+# dashboard's half of Lock, and of the wire format; which tests stop nobody, and
+# what lets them.
+REVIEW_TOO='^web/dashboard/src/(lock/|api/wire[.]ts$)|^quarantine[.]json$|^web/tests-runtime/tests/(lib/deal[.]mjs$|meta/held)'
 review_note() {
   local list
   list="$(mktemp)"

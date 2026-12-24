@@ -72,7 +72,7 @@ end() {
   echo "check-quarantine: $(jq length "$LIST") of at most $CAP tests in quarantine"
   exit 0
 }
-INSTEAD="Fix the test or its cause; to stop the bleeding now, take the change that brought it out of the batch (scripts/rollup.sh --drop N BATCH)"
+INSTEAD="Fix the test or its cause; to stop the bleeding now, revert the change that brought it"
 
 [ -f "$LIST" ] || { no "$LIST is gone: nothing says which tests are quarantined. An empty list is []"; end; }
 jq -e 'type == "array" and all(.[]; type == "object")' "$LIST" >/dev/null 2>&1 || { no "$LIST is not a JSON array of entries. scripts/quarantine.sh add writes one"; end; }
@@ -247,22 +247,20 @@ seen_in() { # RUN ATTEMPT
       }' "$SCRATCH/log"
   done | sort -u
 }
-# What a run is to a proof: strict and reported are the batch's, the merge
-# queue's and main's, by what a pass only on retry does there
-# (scripts/retried-pass.sh).
+# What a run is to a proof. Only one on a commit main has shows a flake: on any
+# other the failure may be the change's doing.
 RUN_KIND='
 def kind:
   if .status != "completed" then "running"
   elif .head_repository.full_name != $repo then "own"
-  elif .path == ".github/workflows/gate.yml" and .event == "pull_request" and .head_branch == "land/rollup-" + .head_sha then "strict"
-  elif .path == ".github/workflows/gate.yml" and .event == "merge_group" and (.head_branch | startswith("gh-readonly-queue/main/")) then "reported"
+  elif .path == ".github/workflows/gate.yml" and .event == "merge_group" and (.head_branch | startswith("gh-readonly-queue/main/")) then "main"
   elif .head_branch != "main" then "own"
-  elif .path == ".github/workflows/runtime-e2e.yml" and .event == "push" then "reported"
-  elif .path == ".github/workflows/runtime-e2e.yml" then "strict"
+  elif .path == ".github/workflows/runtime-e2e.yml" then "main"
   elif .path == ".github/workflows/flake-watch.yml" then "watch"
   else "own" end;'
 
-BROKEN="broken, not flaky. Find the change that broke it (scripts/rollup.sh --blame), or fix the test"
+ON_MAIN="show it on main: gh workflow run runtime-e2e.yml --ref main, and name that run if the test fails and passes there"
+BROKEN="broken, not flaky. Find the change that broke it, or fix the test. If it turned a pull request red that has nothing to do with it, $ON_MAIN"
 watch_proof() { # ID RUN
   local row
   rm -rf "$SCRATCH/watch"
@@ -275,35 +273,25 @@ watch_proof() { # ID RUN
     *) PROOF=flaky ;;
   esac
 }
-# The commits a change adds, by hash and by the author's date, which a rebase
-# and an amend leave as it is.
-TZ=UTC0 git log --date=format-local:%Y-%m-%dT%H:%M:%SZ --format='%H%n%ad' "$base_ref..HEAD" >"$SCRATCH/own"
-# Sets PROOF: flaky, or `half SHA SECONDS` for a pass only on retry where that
-# stops nobody. Else it has said why not.
+# Sets PROOF where the run shows a flake. Else it has said why not.
 proof_of() { # ID RUN-URL
-  local id="$1" named="${2##*/runs/}" run attempt sha at kind row runs seen latest n
+  local id="$1" named="${2##*/runs/}" run attempt sha kind row runs seen latest n
   run="${named%%/*}" attempt="${named##*/}" PROOF=""
-  row="$(read_gh "repos/$REPO/actions/runs/$run/attempts/$attempt" | jq -r --arg repo "$REPO" "$RUN_KIND"' "\(.head_sha) \(.created_at) \(kind)"')" || { unread "$id" "run $run"; return; }
-  read -r sha at kind <<<"$row"
+  row="$(read_gh "repos/$REPO/actions/runs/$run/attempts/$attempt" | jq -r --arg repo "$REPO" "$RUN_KIND"' "\(.head_sha) \(kind)"')" || { unread "$id" "run $run"; return; }
+  read -r sha kind <<<"$row"
   case "$kind" in
-    strict | reported) ;;
-    watch) watch_proof "$id" "$run"; return ;;
+    main | watch) ;;
     running) no "$id: run $run has not ended. Add it when it has"; return ;;
-    *) no "$id: run $run is one pull request's own, and the failure may be that change's doing. Name a run of a batch, of the merge queue, of main or of the flake watch"; return ;;
+    *) no "$id: run $run is one pull request's own, and the failure may be that change's doing. If it is flaky, $ON_MAIN. A queue run that merged and the flake watch count too"; return ;;
   esac
-  read_gh --paginate "repos/$REPO/compare/main...$sha?per_page=100" --jq '.commits[] | .sha, .commit.author.date' >"$SCRATCH/theirs" || { unread "$id" "what run $run ran on"; return; }
-  if grep -qxFf "$SCRATCH/own" "$SCRATCH/theirs"; then
-    no "$id: run $run ran on commits of this very change that main does not have, and the failure may be their doing. Name a run without them; an entry comes in a pull request of its own (scripts/quarantine.sh add)"
-    return
-  fi
+  git merge-base --is-ancestor "$sha" "$base_ref" 2>/dev/null ||
+    { no "$id: run $run ran on ${sha:0:12}, which $base_ref does not have, and the failure may be the doing of what never merged. If it is flaky, $ON_MAIN"; return; }
+  if [ "$kind" = watch ]; then watch_proof "$id" "$run"; return; fi
   seen="$(seen_in "$run" "$attempt")" || { unread "$id" "run $run"; return; }
-  if grep -qx retried <<<"$seen"; then
-    if [ "$kind" = strict ]; then PROOF=flaky; else PROOF="half $sha $(date -u -d "$at" +%s)"; fi
-    return
-  fi
+  if grep -qx retried <<<"$seen"; then PROOF=flaky; return; fi
   grep -qx failed <<<"$seen" || { no "$id: it did not fail in run $run, attempt $attempt. Name the run and attempt where it did"; return; }
   runs="$(read_gh --paginate "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" |
-    jq -r --arg repo "$REPO" "$RUN_KIND"' .workflow_runs[] | select(kind == "strict" or kind == "reported") | "\(.id) \(.run_attempt)"')" || { unread "$id" "the runs of $sha"; return; }
+    jq -r --arg repo "$REPO" "$RUN_KIND"' .workflow_runs[] | select(kind == "main") | "\(.id) \(.run_attempt)"')" || { unread "$id" "the runs of $sha"; return; }
   while read -r run latest; do
     for ((n = ${latest:-0}; n >= 1; n--)); do
       [ "$run/attempts/$n" != "$named" ] || continue
@@ -314,17 +302,11 @@ proof_of() { # ID RUN-URL
   no "$id: it failed every time on ${sha:0:12}: $BROKEN"
 }
 proven() { # ENTRY
-  local id url halves=""
-  id="$(field "$1" id)"
+  local url
   while IFS= read -r url; do
-    proof_of "$id" "$url"
-    [ -n "$PROOF" ] && [ "$PROOF" != flaky ] || return 0
-    halves+="$PROOF"$'\n'
+    proof_of "$(field "$1" id)" "$url"
+    [ -z "$PROOF" ] || return 0
   done < <(jq -r '.evidence[]' <<<"$1")
-  awk -v within="$((DAYS * 86400))" '
-    $1 == "half" { for (i = 1; i <= n; i++) { d = at[i] - $3; if (sha[i] != $2 && d <= within && d >= -within) two = 1 }; sha[++n] = $2; at[n] = $3 }
-    END { exit !two }' <<<"$halves" ||
-    no "$id: it passed on retry where that is reported and stops nobody. It goes in on the second time within $DAYS days, on another commit: name both runs"
 }
 
 # FILE TITLE: nothing where main has no such test, else 1 where it is tagged there, else 0.
