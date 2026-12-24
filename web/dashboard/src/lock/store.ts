@@ -12,7 +12,6 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { same } from './codec';
 import type { History } from './chain';
 import { forgetMade } from './made';
-import { forgetNote } from './news';
 import { decodeSigned } from './passkey';
 import { passIn, type Passkey } from './statements';
 import { forgetTransports } from './transports';
@@ -456,19 +455,21 @@ export function keepAnswer(account: string, o: Offer, lockId: Uint8Array): void 
   }
 }
 
-// What forget() leaves goes on being known.
-export async function forgetLock(account: string, store: LockStore): Promise<void> {
+// What forget() leaves goes on being known. True where it left nothing.
+export async function forgetLock(account: string, store: LockStore): Promise<boolean> {
+  let all = true;
   if (flagOf(account) !== null) {
     const kept = [await store.chain(account), ...(await store.ended(account))];
-    if (!(await store.forget(account))) {
+    all = !(await store.forget(account));
+    if (all) {
       setFlag(account, null);
       for (const c of kept) if (c !== null) localStorage.removeItem(OFF_AT + encodeBase64Url(c.lockId));
-      forgetNote(account);
     }
   }
   for (const o of ['here', 'second'] as const) localStorage.removeItem(offerKey(account, o));
   forgetMade(account);
   forgetTransports();
+  return all;
 }
 
 const OUTS = 'lem.lock-outs.v1';

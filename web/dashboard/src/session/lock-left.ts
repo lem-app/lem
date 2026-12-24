@@ -3,6 +3,7 @@
 
 // A sign-in in a browser the person does not trust leaves nothing of Lock behind it, however it ended.
 
+import { forgetNote } from '@/lock/news';
 import { forgetPasses, forgetLock, IdbLockStore, type LockStore } from '@/lock/store';
 import { cleared, leftOver } from '@/lock/trust';
 import { forgetAccounts } from '@/machine/names-store';
@@ -18,7 +19,7 @@ export async function clearUntrusted(
   const names = await forgetAccounts();
   for (const account of accounts)
     try {
-      await forgetLock(account, store);
+      if (await forgetLock(account, store)) forgetNote(account);
       if (names) cleared(account);
     } catch {
       // It stays noted.
