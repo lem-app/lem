@@ -72,7 +72,7 @@ COPY web/tests-runtime/config/playwright-entry.sh /usr/local/bin/playwright-entr
 # retry guard's test and the quarantine's again.
 COPY web/tests-runtime/tests/lib ./lib
 COPY web/tests-runtime/tests/meta ./meta
-RUN sh meta/run.sh & retry=$! && node --test meta/held.test.mjs && wait "$retry"
+RUN sh meta/run.sh & retry=$! && { node --test meta/held.test.mjs >/tmp/held 2>&1 || { cat /tmp/held; echo "held.test.mjs failed:"; grep '✖' /tmp/held | sort -u; exit 1; }; } && wait "$retry"
 COPY web/tests-runtime/tests ./
 COPY quarantine.json ./
 RUN pnpm exec tsc --noEmit -p . && node --test meta/deal.test.mjs
