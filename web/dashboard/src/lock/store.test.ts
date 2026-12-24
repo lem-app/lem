@@ -4,7 +4,17 @@
 // @vitest-environment node
 
 import { describe, expect, it, vi } from 'vitest';
-import { IdbLockStore, later, longer, putAway, replaced, type KeptChain, type KnownMachine } from './store';
+import { FakeIdb } from '@/test-idb';
+import {
+  IdbLockStore,
+  later,
+  longer,
+  putAway,
+  replaced,
+  type KeptChain,
+  type KnownMachine,
+  type Me,
+} from './store';
 
 const bytes = (n: number) => new Uint8Array(32).fill(n);
 const chain = (lock: number, ...changes: number[]): KeptChain => ({
@@ -88,4 +98,29 @@ describe('what is kept of Lock', () => {
       ['readwrite', 'strict'],
     ]);
   });
+
+  it.each([false, true])(
+    'of one account goes with its key and its pass, with a Change on its way: %s',
+    async (waits) => {
+      vi.stubGlobal('indexedDB', new FakeIdb().asFactory());
+      const store = new IdbLockStore();
+      const me: Me = {
+        key: {} as CryptoKey,
+        browserKey: bytes(5),
+        pass: bytes(6),
+        outs: '0',
+        session: 'sd_1',
+      };
+      for (const account of ['u_1', 'u_2']) {
+        await store.keepChain({ ...chain(1), account });
+        await store.keepMe(account, me, chain(1));
+      }
+      if (waits) await store.keepPending('u_1', bytes(3), chain(1));
+      expect(await store.forget('u_1')).toBe(waits);
+      expect(await store.me('u_1')).toBeNull();
+      expect(await store.chain('u_1')).toEqual(waits ? chain(1) : null);
+      expect(await store.me('u_2')).toEqual(me);
+      vi.unstubAllGlobals();
+    },
+  );
 });

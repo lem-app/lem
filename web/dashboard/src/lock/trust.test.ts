@@ -22,7 +22,7 @@ import type { KeeperDeps, Passkeys } from './keeper';
 import { createdPasskey, decodeSigned } from './passkey';
 import { MAX_LIFE } from './state';
 import { passIn, SHORT_LIFE, type Pass } from './statements';
-import { flagOf, keepAnswer } from './store';
+import { flagOf, keepAnswer, type KeptChain, type Me } from './store';
 import type { BrowserTrust } from './trust';
 
 const START = 1_800_000_000;
@@ -230,6 +230,24 @@ describe('an unlock of 30 days', () => {
     expect(await store.me('u_1')).toBeNull();
   });
 
+  it('is deleted by the next page, where the person stopped trusting the browser with none open', async () => {
+    (await unlocked(trusted('sd_1'))).lock.close();
+    const { lock } = await visit(short('sd_1'));
+    expect(await shows(lock)).toBe(false);
+    expect(await store.me('u_1')).toBeNull();
+  });
+
+  it('from before a pass named its sign-in opens nothing where they do not, though it ends before that does', async () => {
+    (await unlocked(trusted('sd_1'))).lock.close();
+    const old = (await store.me('u_1')) as Me;
+    delete old.session;
+    await store.keepMe('u_1', old, (await store.chain('u_1')) as KeptChain);
+    now += MAX_LIFE - 3600;
+    expect(await shows((await visit(trusted('sd_1'))).lock)).toBe(true);
+    expect(await shows((await visit(short('sd_1'))).lock)).toBe(false);
+    expect(await store.me('u_1')).toBeNull();
+  });
+
   it('is over at once, and deleted, when the person stops trusting the browser', async () => {
     const untrusted = vi.fn();
     const { lock, trust } = await unlocked(trusted('sd_1'), { untrusted });
@@ -402,6 +420,22 @@ describe('a Change still on its way', () => {
 
   it('brings no pass of 30 days to a browser no longer trusted', async () => {
     await leavesThePass((await underWay()).lock);
+  });
+
+  it('brings none either to a page that no one told, though what it has could not be deleted', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    now += 60;
+    cp.drop = (q) => q.request.length > 92;
+    await lock.change({ signOut: true }, phone, ALL);
+    const other = await visit(trusted('sd_1'));
+    const before = await kept();
+    store.dropMe = () => Promise.reject(new Error('disk'));
+    other.trust.say(short('sd_1'));
+    cp.drop = () => false;
+    await lock.taken('mch_1');
+    expect(lock.view.pending).toBeNull();
+    expect(await kept()).toEqual(before);
+    expect(await shows(lock)).toBe(false);
   });
 
   it('nor one under a key it has no more, where it is trusted again', async () => {

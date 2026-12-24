@@ -4,7 +4,8 @@
 /**
  * Seeded journeys of two browsers, one of them with two tabs, over three machines and one that is added: each
  * step, with all that the page shows after it, what it asked, what was kept and where the machines stand. Any
- * request or answer can be late, and an answer can be lost. The same seed tells the same journey, however busy
+ * request or answer can be late, and an answer can be lost. In every third the person also starts and stops
+ * trusting a browser. The same seed tells the same journey, however busy
  * the machine is that runs it (test-still.ts).
  */
 
@@ -17,9 +18,11 @@ import type { LockKeeper } from '@/lock/core';
 import { LockStop, type Change, type Passkeys } from '@/lock/keeper';
 import { createdPasskey } from '@/lock/passkey';
 import { forgetPasses } from '@/lock/store';
+import type { BrowserTrust } from '@/lock/trust';
 import {
   FakeAuthenticator,
   FakeControlPlane,
+  FakeTrust,
   LockedMachine,
   lockPage,
   memoryStorage,
@@ -33,9 +36,11 @@ const b64 = encodeBase64Url;
 const STEPS = 16;
 const ACCOUNT = 'u_1';
 const ADDED = 'mch_4';
+const HOUR = 60 * 60;
 
 export async function journey(seed: number): Promise<string[]> {
   const { roll, pick } = dice(seed);
+  const isOfTrust = seed % 3 === 0;
   const told = new Told();
   let now = 1_800_000_000;
   const ids = ['mch_1', 'mch_2', 'mch_3'];
@@ -103,10 +108,11 @@ export async function journey(seed: number): Promise<string[]> {
       vi.stubGlobal('localStorage', storage);
       vi.stubGlobal('navigator', locks);
     };
-    const open = () => {
+    const open = (trust = new FakeTrust()) => {
       here();
       return lockPage(cp, {
         store,
+        trust,
         names,
         timers,
         clock: () => now,
@@ -121,14 +127,26 @@ export async function journey(seed: number): Promise<string[]> {
       told.say('keeps', await store.chain(ACCOUNT), await store.ended(ACCOUNT), await store.pending(ACCOUNT));
       told.say('knows', await store.machines(ACCOUNT), (await store.me(ACCOUNT))?.pass);
       told.say('notes', Object.entries(storage));
+      const me = isOfTrust ? await store.me(ACCOUNT) : null;
+      if (me !== null) told.say('its sign-in', me.session, me.outs);
     };
     return { here, open, kept, store };
   };
   const [mine, elsewhere] = [browser(), browser()];
-  const tabs = [mine, mine, elsewhere].map((b) => ({ b, page: b.open() }));
+  const tabs = [mine, mine, elsewhere].map((b) => {
+    const trust = new FakeTrust();
+    return { b, trust, page: b.open(trust) };
+  });
   type Tab = (typeof tabs)[number];
 
   const phone = new FakeAuthenticator();
+  let signIns = 1;
+  // Only this tab is told. The others go by what it noted, and by the pass it deleted.
+  const trusts = (tab: Tab, session = tab.trust.now().session) => {
+    const is: BrowserTrust['is'] = pick(['trusted', 'short']);
+    told.say(is, session, `in ${tabs.indexOf(tab)}`);
+    tab.trust.say({ is, session, endsAt: now + pick([2 * HOUR, 12 * HOUR]) });
+  };
   // The person signs out, here or in another tab, while the passkey dialog is up.
   const inHand = (tab: Tab): Passkeys => ({
     create: phone.create,
@@ -137,6 +155,7 @@ export async function journey(seed: number): Promise<string[]> {
         told.say('signs out meanwhile');
         await forgetPasses(tab.b.store);
       }
+      if (isOfTrust && roll() < 0.15) trusts(tab);
       return phone.touch(o);
     },
   });
@@ -207,7 +226,7 @@ export async function journey(seed: number): Promise<string[]> {
     for (const t of tabs.filter(({ b }) => b === tab.b)) {
       t.page.close();
       await settle();
-      t.page = t.b.open();
+      t.page = t.b.open(t.trust);
     }
     await act(tab, 'signed out', () => null);
   };
@@ -271,7 +290,7 @@ export async function journey(seed: number): Promise<string[]> {
       async (t) => {
         t.page.close();
         await settle();
-        t.page = t.b.open();
+        t.page = t.b.open(t.trust);
         await act(t, 'opened anew', () => null);
       },
     ],
@@ -298,6 +317,20 @@ export async function journey(seed: number): Promise<string[]> {
       },
     ],
   ];
+  if (isOfTrust)
+    steps.push(
+      [14, (t) => act(t, 'trust or not', () => trusts(t))],
+      [
+        6,
+        async (t) => {
+          t.page.close();
+          await settle();
+          trusts(t, `sd_${++signIns}`);
+          t.page = t.b.open(t.trust);
+          await act(t, 'signed in anew', () => null);
+        },
+      ],
+    );
   const all = steps.reduce((n, [weight]) => n + weight, 0);
   const [first] = tabs;
   if (first === undefined) return [];
