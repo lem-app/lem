@@ -933,7 +933,7 @@ describe('by itself a page', () => {
     expect([asked('mch_1'), asked('mch_2')]).toEqual([there(before[0]) + 1, before[1]]);
   });
 
-  it('known accident A5: does not go back to a machine added with the lock whose hand-over failed', async () => {
+  it('brings the lock to a machine added with it whose hand-over failed, once that is there', async () => {
     const { b, cp, all, asked } = await locked('mch_1');
     const added = await LockedMachine.make('mch_2');
     const at = there(b.lock.forNew());
@@ -945,17 +945,20 @@ describe('by itself a page', () => {
     b.lock.online(both);
     await vi.waitFor(() => expect(row(b.lock, 'mch_2')?.behind).toBe(true));
     await quiet();
-    cp.drop = () => false;
+    expect(added.state).toBe('joining');
+    expect(b.lock.view.awaits).toBe(true);
+    // Not at once: it was asked a moment ago.
     const before = asked('mch_2');
-    now += 2 * 60 * 60;
     b.lock.online(both);
     await quiet();
     expect(asked('mch_2')).toBe(before);
-    expect(added.state).toBe('joining');
-    expect(b.lock.view.awaits).toBe(false);
-    // Whoever opens it puts it right.
-    expect(await stop(b.lock.heed('mch_2', 'pass_required'))).toBe('none');
+    cp.drop = () => false;
+    now += 31;
+    b.lock.online(both);
+    await quiet();
     expect(added.state).toBe('on');
+    expect(row(b.lock, 'mch_2')).toMatchObject({ stands: 'locked', behind: false });
+    expect(b.lock.view.awaits).toBe(false);
   });
 
   it('hands a machine nothing more once another key answers in its place', async () => {
