@@ -4,7 +4,7 @@
     {
       "id": "turn-on-skips-silent",
       "file": "lock/core.ts",
-      "find": "this.on ? there : this.notSilent(there)",
+      "find": "this.phase() === 'held' ? there : this.notSilent(there)",
       "put": "this.notSilent(there)",
       "test": {
         "file": "lock/every-machine.test.ts",
@@ -343,9 +343,9 @@
     },
     {
       "id": "freed-never-counts",
-      "file": "lock/core.ts",
-      "find": "where === 'unlocked' || where === 'never')\n    );",
-      "put": "where === 'unlocked')\n    );",
+      "file": "lock/phase.ts",
+      "find": "where === 'unlocked' || where === 'never')",
+      "put": "where === 'unlocked')",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a lock is over > though a machine that this browser knows never had it"
@@ -843,9 +843,9 @@
     },
     {
       "id": "freed-by-one",
-      "file": "lock/core.ts",
-      "find": "      this.machines.some(OVER, ({ where }) => where === 'unlocked') &&\n      this.machines.all(OVER, ({ where }) => where === 'unlocked' || where === 'never')",
-      "put": "      this.machines.some(OVER, ({ where }) => where === 'unlocked')",
+      "file": "lock/phase.ts",
+      "find": "      machines.some(OVER, ({ where }) => where === 'unlocked') &&\n      machines.all(OVER, ({ where }) => where === 'unlocked' || where === 'never')",
+      "put": "      machines.some(OVER, ({ where }) => where === 'unlocked')",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a lock that was taken off at the machines > is over once the last of them has signed it, and none that is only silent counts"
@@ -934,8 +934,8 @@
     {
       "id": "wanted-not-all-while-due",
       "file": "lock/core.ts",
-      "find": "const all = this.due !== null || (this.on",
-      "put": "const all = (this.on",
+      "find": "const all = this.due !== null || (this.phase()",
+      "put": "const all = (this.phase()",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > is sent again when a machine comes online, or is still there after a while"
@@ -944,7 +944,7 @@
     {
       "id": "wanted-not-all-while-locked",
       "file": "lock/core.ts",
-      "find": "const all = this.due !== null || (this.on && !this.live && !this.checked);",
+      "find": "const all = this.due !== null || (this.phase() === 'held' && !this.live && !this.checked);",
       "put": "const all = this.due !== null;",
       "test": {
         "file": "lock/every-machine.test.ts",
@@ -1064,8 +1064,8 @@
     {
       "id": "tell-beside-a-newer",
       "file": "lock/core.ts",
-      "find": "      this.newer ||\n      this.mislaid ||",
-      "put": "      this.mislaid ||",
+      "find": "      phase === 'replaced' ||\n      phase === 'mislaid' ||",
+      "put": "      phase === 'mislaid' ||",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to turn Lock on > nor is it where this browser had a lock before, which is off"
@@ -1074,8 +1074,8 @@
     {
       "id": "tell-while-mislaid",
       "file": "lock/core.ts",
-      "find": "      this.newer ||\n      this.mislaid ||",
-      "put": "      this.newer ||",
+      "find": "      phase === 'replaced' ||\n      phase === 'mislaid' ||",
+      "put": "      phase === 'replaced' ||",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to turn Lock on > is left alone where another page turned Lock on: some systems delete that lock’s passkey"
@@ -1114,7 +1114,7 @@
     {
       "id": "tell-one-in-the-lock",
       "file": "lock/core.ts",
-      "find": "    if (other || (!isOver && this.isKnown(credentialId))) return;",
+      "find": "    if (other || (phase !== 'ended' && this.isKnown(credentialId))) return;",
       "put": "    if (other) return;",
       "test": {
         "file": "lock/made.test.ts",
@@ -1144,7 +1144,7 @@
     {
       "id": "for-new-unread",
       "file": "lock/core.ts",
-      "find": "if (this.unread || !this.hasRead || this.state === 'locked')",
+      "find": "if (this.stored !== 'done' || this.state === 'locked')",
       "put": "if (this.state === 'locked')",
       "test": {
         "file": "lock/core.test.ts",
@@ -1403,9 +1403,9 @@
     },
     {
       "id": "freed-never-heard",
-      "file": "lock/core.ts",
-      "find": "this.machines.all(OVER,",
-      "put": "this.machines.all({ ...OVER, silent: 'yes', tooOld: 'yes' },",
+      "file": "lock/phase.ts",
+      "find": "machines.all(OVER,",
+      "put": "machines.all({ ...OVER, silent: 'yes', tooOld: 'yes' },",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a lock is still in force > while a machine that was added with it was never heard, though the others signed that they are off"
@@ -1413,9 +1413,9 @@
     },
     {
       "id": "newer-silent",
-      "file": "lock/core.ts",
-      "find": "this.machines.some(REPLACED, ({ where }) => where === 'other')",
-      "put": "this.machines.some(REPLACED, ({ id, where }) => where === 'other' && this.machines.at(id).answered === true)",
+      "file": "lock/phase.ts",
+      "find": "machines.some(REPLACED, ({ where }) => where === 'other')",
+      "put": "machines.some(REPLACED, ({ id, where }) => where === 'other' && machines.at(id).answered === true)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "two locks are never made where there is one > though the one kept here is over and a machine has another since, silent or not"
@@ -1662,6 +1662,176 @@
       }
     },
     {
+      "id": "phase-none-as-mislaid",
+      "file": "lock/phase.ts",
+      "find": "if (flag === 'on') return 'mislaid';",
+      "put": "if (flag !== 'over') return 'mislaid';",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > none"
+      }
+    },
+    {
+      "id": "phase-gone-as-mislaid",
+      "file": "lock/phase.ts",
+      "find": "if (flag === 'on') return 'mislaid';",
+      "put": "if (flag === 'on' || flag === 'over') return 'mislaid';",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > gone"
+      }
+    },
+    {
+      "id": "phase-mislaid-as-none",
+      "file": "lock/phase.ts",
+      "find": "if (flag === 'on') return 'mislaid';",
+      "put": "if (flag === 'on') return 'none';",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > mislaid"
+      }
+    },
+    {
+      "id": "phase-held-as-freed",
+      "file": "lock/phase.ts",
+      "find": "isFreed ? 'freed' : 'held'",
+      "put": "'freed'",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > held"
+      }
+    },
+    {
+      "id": "phase-freed-as-held",
+      "file": "lock/phase.ts",
+      "find": "isFreed ? 'freed' : 'held'",
+      "put": "'held'",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > freed"
+      }
+    },
+    {
+      "id": "phase-freed-as-ended",
+      "file": "lock/phase.ts",
+      "find": "isFreed ? 'freed' : 'held'",
+      "put": "isFreed ? 'ended' : 'held'",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > freed"
+      }
+    },
+    {
+      "id": "phase-ended-as-replaced",
+      "file": "lock/phase.ts",
+      "find": "? 'replaced' : 'ended'",
+      "put": "? 'replaced' : 'replaced'",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > ended"
+      }
+    },
+    {
+      "id": "phase-replaced-as-ended",
+      "file": "lock/phase.ts",
+      "find": "? 'replaced' : 'ended'",
+      "put": "? 'ended' : 'ended'",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > replaced"
+      }
+    },
+    {
+      "id": "phase-accepted-as-gone",
+      "file": "lock/phase.ts",
+      "find": "flag === 'over' ? 'gone' : 'none'",
+      "put": "flag !== null ? 'gone' : 'none'",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "without a history the phase is by the flag > none for accepted"
+      }
+    },
+    {
+      "id": "phase-by-the-flag-first",
+      "file": "lock/phase.ts",
+      "find": "if (chain === null) {",
+      "put": "if (chain === null || flagOf(accountId) === null) {",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "without another word from anybody > a page that holds a lock goes by that, and not by a flag that is gone"
+      }
+    },
+    {
+      "id": "phase-kept",
+      "file": "lock/core.ts",
+      "find": "return phaseOf(this.d.accountId, this.chain, this.machines);",
+      "put": "return ((this as unknown as { was?: Phase }).was ??= phaseOf(this.d.accountId, this.chain, this.machines));",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "without another word from anybody > a page goes by the flag as another tab has it now"
+      }
+    },
+    {
+      "id": "replaced-shown-off",
+      "file": "lock/core.ts",
+      "find": "      case 'replaced':\n        return 'locked';",
+      "put": "      case 'replaced':\n        return 'off';",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > replaced"
+      }
+    },
+    {
+      "id": "replaced-asks-none",
+      "file": "lock/core.ts",
+      "find": "      case 'ended':\n      case 'replaced':\n        return this.inForce;",
+      "put": "      case 'ended':\n      case 'replaced':\n        return false;",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > replaced"
+      }
+    },
+    {
+      "id": "mislaid-shown-off",
+      "file": "lock/core.ts",
+      "find": "return this.mayRetire && this.shown.length === 0 ? 'off' : 'locked';",
+      "put": "return this.shown.length === 0 ? 'off' : 'locked';",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "what is kept here > is unreadable where the store does not open, and what is gone is never \"no lock\""
+      }
+    },
+    {
+      "id": "mislaid-opened-as-off",
+      "file": "lock/core.ts",
+      "find": "['held', 'mislaid'].includes(this.phase())",
+      "put": "this.phase() === 'held'",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a lock that is > mislaid"
+      }
+    },
+    {
+      "id": "goes-on-unread",
+      "file": "lock/core.ts",
+      "find": "    if (isUnread(this.stored)) throw new LockStop(this.stored);\n    if (this.stranger)",
+      "put": "    if (this.stranger)",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "what this browser kept > that cannot be read is no reason to go on without a lock"
+      }
+    },
+    {
+      "id": "touch-though-unread",
+      "file": "lock/core.ts",
+      "find": "    if (isUnread(this.stored)) throw new LockStop(this.stored);\n    if (this.over)",
+      "put": "    if (this.over)",
+      "test": {
+        "file": "lock/phase.test.ts",
+        "name": "a store that cannot be read is not touched for: the lock in it may be another than a machine shows"
+      }
+    },
+    {
       "id": "keep-me-though-further",
       "file": "lock/core.ts",
       "find": "if (!(await this.d.store.keepMe(this.d.accountId, me, at))) return false;",
@@ -1769,6 +1939,316 @@
       "test": {
         "file": "machine/link.test.ts",
         "name": "EnrolFlow > a browser that knows no lock > asks where it knew a lock and lost what it kept of it, though a machine says there is none: the control plane leaves out that it offers one"
+      }
+    },
+    {
+      "id": "replaced-by-fork",
+      "file": "lock/phase.ts",
+      "find": "where === 'other') ?",
+      "put": "where === 'other' || where === 'fork') ?",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was turned off, while a machine took another Change > shows as off, and no passkey is made for a new one before that machine is out of it"
+      }
+    },
+    {
+      "id": "state-mislaid-no-shown",
+      "file": "lock/core.ts",
+      "find": "this.mayRetire && this.shown.length === 0 ? 'off'",
+      "put": "this.mayRetire ? 'off'",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a browser that lost what it kept of a lock > goes by the lock a machine showed it, though that one is silent now and another signs that it is off"
+      }
+    },
+    {
+      "id": "locked-freed-no",
+      "file": "lock/core.ts",
+      "find": "      case 'freed':\n      case 'ended':\n      case 'replaced':\n        return this.inForce;",
+      "put": "      case 'freed':\n        return false;\n      case 'ended':\n      case 'replaced':\n        return this.inForce;",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > makes room for no other while a machine last told this page of one"
+      }
+    },
+    {
+      "id": "locked-ended-no",
+      "file": "lock/core.ts",
+      "find": "      case 'freed':\n      case 'ended':\n      case 'replaced':\n        return this.inForce;",
+      "put": "      case 'ended':\n        return false;\n      case 'freed':\n      case 'replaced':\n        return this.inForce;",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was turned off, while a machine took another Change > shows as off, and no passkey is made for a new one before that machine is out of it"
+      }
+    },
+    {
+      "id": "stored-stays-unread",
+      "file": "lock/core.ts",
+      "find": "      this.stored = 'done';\n",
+      "put": "      if (!isUnread(this.stored)) this.stored = 'done';\n",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a store > that could not be read, and then can, is gone by again"
+      }
+    },
+    {
+      "id": "stored-stays-done",
+      "file": "lock/core.ts",
+      "find": "      this.stored = e instanceof",
+      "put": "      if (this.stored !== 'done') this.stored = e instanceof",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a store > that could be read, and then cannot, stops the page: another tab may have ended what it holds"
+      }
+    },
+    {
+      "id": "stored-done-without-flag",
+      "file": "lock/core.ts",
+      "find": "    if (!knewLock(accountId)) return;\n    // Before",
+      "put": "    if (!knewLock(accountId)) {\n      this.stored = 'done';\n      return;\n    }\n    // Before",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a store that could not be read > is no store without a lock, though another tab takes the flag away"
+      }
+    },
+    {
+      "id": "close-unreads",
+      "file": "lock/core.ts",
+      "find": "    this.over = true;\n",
+      "put": "    this.over = true;\n    this.stored = 'loading';\n",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a page that is closed > has a machine added without Lock only where it never had one"
+      }
+    },
+    {
+      "id": "close-reads",
+      "file": "lock/core.ts",
+      "find": "    this.over = true;\n",
+      "put": "    this.over = true;\n    this.stored = 'done';\n",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a page that is closed > asks for no touch, and says why its store could not be read"
+      }
+    },
+    {
+      "id": "readable-over-first",
+      "file": "lock/core.ts",
+      "find": "    if (isUnread(this.stored)) throw new LockStop(this.stored);\n    if (this.over) throw new LockStop('storage');",
+      "put": "    if (this.over) throw new LockStop('storage');\n    if (isUnread(this.stored)) throw new LockStop(this.stored);",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a page that is closed > asks for no touch, and says why its store could not be read"
+      }
+    },
+    {
+      "id": "readable-no-over",
+      "file": "lock/core.ts",
+      "find": "    if (this.over) throw new LockStop('storage');\n  }\n\n  async unlock",
+      "put": "  }\n\n  async unlock",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a page that is closed > asks for no touch, and says why its store could not be read"
+      }
+    },
+    {
+      "id": "unlock-target-before",
+      "file": "lock/core.ts",
+      "find": "if (target === undefined && this.phase() !== 'held') return 'no-machine';",
+      "put": "if (target === undefined && chain === null) return 'no-machine';",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines, or turned off, is not touched for"
+      }
+    },
+    {
+      "id": "judge-gone-kept",
+      "file": "lock/core.ts",
+      "find": "(this.phase() === 'mislaid' && this.machines.trusted",
+      "put": "(['gone', 'mislaid'].includes(this.phase()) && this.machines.trusted",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a browser whose lock ended, and that lost what it kept, holds no machine to a key by itself"
+      }
+    },
+    {
+      "id": "machine-mislaid-shown",
+      "file": "lock/core.ts",
+      "find": "      if (this.phase() === 'mislaid' && this.shown.length > 0) throw new LockStop('unlock');\n",
+      "put": "",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a browser that lost what it kept opens no machine as off while another shows a lock"
+      }
+    },
+    {
+      "id": "taken-gone-too",
+      "file": "lock/core.ts",
+      "find": "(this.phase() === 'mislaid' && this.machines.where(machineId)",
+      "put": "(['gone', 'mislaid'].includes(this.phase()) && this.machines.where(machineId)",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a browser whose lock ended takes a machine under a new key that is off for off"
+      }
+    },
+    {
+      "id": "tell-freed-other",
+      "file": "lock/core.ts",
+      "find": "(phase === 'held' && chain !== null &&",
+      "put": "(['held', 'freed'].includes(phase) && chain !== null &&",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > is no other lock to a passkey made for the next one, which is called unknown once it is given up"
+      }
+    },
+    {
+      "id": "in-force-freed-not-old",
+      "file": "lock/core.ts",
+      "find": "        this.phase() !== 'held' &&\n        r.lock_id",
+      "put": "        ['ended', 'replaced'].includes(this.phase()) &&\n        r.lock_id",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > as another tab heard is over here too, whatever the machine said here before"
+      }
+    },
+    {
+      "id": "in-force-replaced-not-old",
+      "file": "lock/core.ts",
+      "find": "        this.phase() !== 'held' &&\n        r.lock_id",
+      "put": "        ['ended', 'freed'].includes(this.phase()) &&\n        r.lock_id",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "once a lock was turned off > a machine that has yet to leave it is no lock in force, though another has a new one"
+      }
+    },
+    {
+      "id": "lock-up-freed",
+      "file": "lock/core.ts",
+      "find": "if (this.phase() !== 'held' || !this.live)",
+      "put": "if (!['held', 'freed'].includes(this.phase()) || !this.live)",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > is given to no machine and asked nothing of, though this browser still has a pass for it"
+      }
+    },
+    {
+      "id": "added-freed",
+      "file": "lock/core.ts",
+      "find": "    if (this.phase() !== 'held') return;\n    await this.turn",
+      "put": "    if (!['held', 'freed'].includes(this.phase())) return;\n    await this.turn",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > is given to no machine and asked nothing of, though this browser still has a pass for it"
+      }
+    },
+    {
+      "id": "new-passkey-freed",
+      "file": "lock/core.ts",
+      "find": "if (this.chain === null || this.phase() !== 'held') throw new LockStop('unlock');\n    const {",
+      "put": "if (this.chain === null || !['held', 'freed'].includes(this.phase())) throw new LockStop('unlock');\n    const {",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > is given to no machine and asked nothing of, though this browser still has a pass for it"
+      }
+    },
+    {
+      "id": "made-freed",
+      "file": "lock/core.ts",
+      "find": "if (this.chain === null || this.phase() !== 'held') throw new LockStop('unlock');\n    await",
+      "put": "if (this.chain === null || !['held', 'freed'].includes(this.phase())) throw new LockStop('unlock');\n    await",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > is given to no machine and asked nothing of, though this browser still has a pass for it"
+      }
+    },
+    {
+      "id": "waits-for-freed",
+      "file": "lock/core.ts",
+      "find": "if (chain === null || this.phase() !== 'held' || chain.state.namesKeyId",
+      "put": "if (chain === null || chain.state.namesKeyId",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > has no names to wait for, nor any that are away"
+      }
+    },
+    {
+      "id": "offer-freed",
+      "file": "lock/core.ts",
+      "find": "open: this.phase() === 'held' && this.live",
+      "put": "open: this.live",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > is given to no machine and asked nothing of, though this browser still has a pass for it"
+      }
+    },
+    {
+      "id": "passkeys-freed",
+      "file": "lock/core.ts",
+      "find": "      chain !== null && this.phase() === 'held'\n        ?",
+      "put": "      chain !== null\n        ?",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > is given to no machine and asked nothing of, though this browser still has a pass for it"
+      }
+    },
+    {
+      "id": "removed-freed",
+      "file": "lock/core.ts",
+      "find": "    if (chain !== null && this.phase() === 'held') {",
+      "put": "    if (chain !== null) {",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > has no removed passkey that a machine never heard may still take"
+      }
+    },
+    {
+      "id": "away-names-freed",
+      "file": "lock/core.ts",
+      "find": "away: this.phase() === 'held' && this.nameless",
+      "put": "away: this.nameless",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a lock that was taken off at its machines > has no names to wait for, nor any that are away"
+      }
+    },
+    {
+      "id": "wanted-freed",
+      "file": "lock/core.ts",
+      "find": "(this.phase() === 'held' && !this.live && !this.checked)",
+      "put": "(this.chain !== null && !this.live && !this.checked)",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "once a lock was turned off > nothing is on its way to a machine that was never heard, nor on a page opened since"
+      }
+    },
+    {
+      "id": "lacking-always-on",
+      "file": "lock/core.ts",
+      "find": "lacking(of, this.phase() === 'held')",
+      "put": "lacking(of, true)",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "once a lock was turned off > nothing is on its way to a machine that was never heard, nor on a page opened since"
+      }
+    },
+    {
+      "id": "holder-ahead-no",
+      "file": "lock/core.ts",
+      "find": "(this.phase() === 'held' || this.shown.length > 0)) void",
+      "put": "(this.shown.length > 0)) void",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "a page that has a lock and no pass makes its key before the press"
+      }
+    },
+    {
+      "id": "taken-phase-once",
+      "file": "lock/core.ts",
+      "find": "    const there = (): boolean => {\n      if (this.over) throw new LockStop('silent');\n      if (this.machines.at(machineId).answered !== true || this.due !== null) return false;\n      const stands = this.machines.where(machineId);\n      if (stands === 'behind' || stands === 'joining' || stands === 'unknown') return false;\n      if (this.phase() === 'held' ? stands === 'locked' :",
+      "put": "    const phase = this.phase();\n    const there = (): boolean => {\n      if (this.over) throw new LockStop('silent');\n      if (this.machines.at(machineId).answered !== true || this.due !== null) return false;\n      const stands = this.machines.where(machineId);\n      if (stands === 'behind' || stands === 'joining' || stands === 'unknown') return false;\n      if (phase === 'held' ? stands === 'locked' :",
+      "test": {
+        "file": "lock/phase-callers.test.ts",
+        "name": "once a lock was turned off > a pane that waited for its machine since before goes on as that one says that it is off"
       }
     }
   ]
