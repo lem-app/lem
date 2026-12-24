@@ -175,13 +175,17 @@ mr_world() { # runs as "name|path|status|conclusion|id" ...: main's newest commi
   mr_full "10|push|success|$MR_H"
   mr_runs "$MR_H" "$@"
 }
-mr_full() { # runs of full.yml that ended, as "id|event|conclusion|sha" ...
-  local r id ev c sha rows=()
+mr_full() { # runs of full.yml, as "id|event|conclusion|sha[|status|attempt]" ...
+  local r id ev c sha st at rows=()
   for r in "$@"; do
-    IFS='|' read -r id ev c sha <<<"$r"
-    rows+=("{\"name\":\"Full\",\"path\":\".github/workflows/full.yml\",\"id\":$id,\"event\":\"$ev\",\"status\":\"completed\",\"conclusion\":\"$c\",\"created_at\":\"2026-12-20T00:00:00Z\",\"head_branch\":\"main\",\"head_sha\":\"$sha\",\"head_repository\":{\"full_name\":\"lem-app/lem\"},\"html_url\":\"https://github.test/run/$id\"}")
+    IFS='|' read -r id ev c sha st at <<<"$r"
+    [ "$c" = - ] && c=null || c="\"$c\""
+    rows+=("{\"name\":\"Full\",\"path\":\".github/workflows/full.yml\",\"id\":$id,\"event\":\"$ev\",\"status\":\"${st:-completed}\",\"conclusion\":$c,\"run_attempt\":${at:-1},\"created_at\":\"2026-12-20T00:00:00Z\",\"head_branch\":\"main\",\"head_sha\":\"$sha\",\"head_repository\":{\"full_name\":\"lem-app/lem\"},\"html_url\":\"https://github.test/run/$id\"}")
   done
-  mrx "repos/lem-app/lem/actions/workflows/full.yml/runs?branch=main&status=completed&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "${rows[*]}")]}"
+  mrx "repos/lem-app/lem/actions/workflows/full.yml/runs?branch=main&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "${rows[*]}")]}"
+  # What GitHub answers when it is asked for the ended ones alone.
+  jq '.workflow_runs |= map(select(.status == "completed"))' "$MRF/$(mrp "repos/lem-app/lem/actions/workflows/full.yml/runs?branch=main&per_page=100")" \
+    >"$MRF/$(mrp "repos/lem-app/lem/actions/workflows/full.yml/runs?branch=main&status=completed&per_page=100")"
 }
 mr_runs() { # SHA, runs as mr_world's: that commit's push runs
   local sha="$1" r rows=() n p st c id
@@ -316,3 +320,7 @@ mr_full_red failure; mr_issue; mr_in
 check "main red: while full.yml's newest is red, green pushes of the rest do not close it" eval 'mr_wrote "^PATCH repos/lem-app/lem/issues/7 body=@" && ! mr_wrote "state=closed"'
 mr_full_red failure; mr_full "20|pull_request|failure|$MR_R" "10|schedule|success|$MR_G"; mr_in
 check "main red: a full run of another event never counts" mr_none
+for a in "-|$MR_R|in_progress|2" "cancelled|$MR_R|completed|2"; do
+  mr_full_red failure; mr_full "20|push|$a" "10|push|success|$MR_G"; mr_issue; mr_in
+  check "main red: the red run started again (${a%%|*}) does not close the issue" mr_none
+done

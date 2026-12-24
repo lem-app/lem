@@ -9,17 +9,24 @@
 #
 #   class <name> <kind> <suites> <pattern>
 #     What a pull request runs for a path the pattern matches (`-`: only the
-#     static checks). A path's class is the first that matches it, and a change
-#     gets the suites of all its paths. A path no class matches fails the plan.
+#     static checks; `every`: all of them). A path's class is the first that
+#     matches it, and a change gets the suites of all its paths. A path no class
+#     matches fails the plan, so a new directory needs a line here.
 #     Kind `security`: its paths decide who may see or do what, or hold off
 #     hostile content. It runs every suite with tests of that, in Firefox and
 #     WebKit too where the browser is what holds it, so they pass before the
 #     merge, and an independent review reads the change first. `review`: only
 #     the review. `open`: neither.
 #
+#   browsers-before-merge <yes|no>
+#     Whether a class's Firefox and WebKit suites (page-ffwk, ffwk) run on the
+#     pull request too. `no`: on main alone, but for a class of `every`.
+#
 # A release takes only a commit on which every job of full.yml here is green, so
 # taking a job out, or a security path to another class, loosens a control: that
 # waits for the maintainer's yes.
+
+browsers-before-merge yes
 
 job both static      static / license-headers
 job both web         dashboard / dashboard
@@ -74,37 +81,42 @@ job both macos       macos-installer / curl | sh, update over HTTPS, rollback, u
 job pull burn-in     burn-in / burn-in plan
 job main verdict     full verdict
 
-class github-text          review   -                                                                  ^\.github/(ISSUE_TEMPLATE/|pull_request_template\.md$)
-class quarantine           open     -                                                                  ^quarantine\.json$
-class docs                 open     -                                                                  ^(docs/assets/|third_party/(bitbang/LICENSE|vendored\.sha256$)|NOTICE$)|(^|/)\.gitignore$
-class docs-go-reads        open     go                                                                 ^(README\.md$|docs/protocol/)
-class licences             open     bundle,installer                                                   ^(LICENSE|THIRD_PARTY_NOTICES\.md)$
-class docs                 open     -                                                                  \.md$|^docs/
-class release              security go,race-engine,harness,installer,macos                             ^(install\.sh|lem-release\.pub)$|^internal/(install|release|units|canary)/|^scripts/(release|installer-|test/release-)|^docker/(release|installer|macos-)|^e2e/(installer|macos)/|_darwin(_test)?\.go$
-class relay-config         security go,harness,e2e,samesite,probe,cut,bundle                           ^deploy/(coturn/|pins\.env$)
-class deploy               security go,harness,bundle                                                  ^deploy/|^internal/deploytest/|^scripts/bundle-test\.sh$
-class ci                   security go,harness,smoke                                                   ^(\.github|scripts|docker|\.claude)/
-class dashboard-guard-test review   web                                                                ^web/dashboard/src/((App|SignedOut)|(runtime|session|tab|api|admin|lock|machine|components/(lock|own-tab|sharing|workspace|shell|dialogs))/).*\.test\.tsx?$
-class dashboard-test       open     web                                                                ^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$
-class lock-go              security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock               ^internal/(protocol/lock|engine/gate)/|^internal/(engine/host|cp/live)/locks?(_test)?\.go$|^cmd/lem/lock
-class lock                 security web,page,page-ffwk,smoke,lock                                      ^web/dashboard/src/((components/)?lock/|components/settings/LockPage\.|lib/root-lock)|^e2e/tests/(specs/lock-|lib/(lock|passkeys)\.ts$)
-class frames-go            security web,go,race-cp,page,page-ffwk,e2e,samesite,ffwk,lock               ^internal/cp/serve/
-class frames               security web,go,page,page-ffwk,e2e,samesite,ffwk,lock                       ^internal/control/web/(lem-|app-frame|device-shim|ws-shim|label-|clear\.|machine\.|open-stream|connection|runtime-common)
-class frames               security web,page,page-ffwk,e2e,samesite,ffwk,lock                          ^web/dashboard/([^/]+\.html|vite[^/]*\.config\.ts|term-page\.ts|package\.json|pnpm-lock\.yaml)$|^web/dashboard/src/((main|App|SignedOut)\.|(runtime|session|tab|api|admin|components/(own-tab|sharing))/|components/(pages/TabOpen|settings/SharingPage|workspace/(CopyAsk|LinkAsk|OpenAsk|Panes|conn|keys))|lib/(config|own-tab|open-resource|sharing|share-store)\.)
-class wire                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock ^(internal/protocol|protocol)/|^go\.(mod|sum)$
-class cp-tests             open     go,race-cp                                                         ^internal/cp/(cptest|oidctest)/
-class control-plane        security go,race-cp,e2e,samesite,ffwk,probe,cut,lock                        ^(internal/cp|cmd/lem-control)/
-class engine               security go,race-engine,race-holder,e2e,probe,cut,lock                      ^internal/(engine|agentplugin|agentsetup|vtfidelity)/|^cmd/lem/
-class viewer               security web,go,page,page-ffwk,smoke                                        ^internal/control/web/(viewer|markdown|svg|paths|folder|agent-(file|files|diff))\.js$|^internal/control/web/vendor/
-class terminal             security web,go,page,page-ffwk,smoke                                        ^internal/control/([^/]+$|web/(term\.|keybar|dictation|agent-(ask|box|decide|panel|sessions|start|stream|view)\.))
-class terminal-look        review   web,go,page,smoke                                                  ^internal/control/
-class sign-in              security web,page,page-ffwk,e2e,ffwk                                        ^web/dashboard/src/(components/(ProviderButtons|SecurityLists|settings/(SignIns|SignInProviders|SecurityPage|AccountPage|AccountSection|ThisBrowser))|lib/(router|arming))\.
-class machine              security web,page,page-ffwk,e2e,ffwk                                        ^web/dashboard/src/(machine/|(components/(AddPage|UpdateMachine|MachineNotices|settings/MachineChanges|dialogs/AddMachineDialog)|lib/(add-link|machine-update))\.)
-class dashboard-rules      open     web,harness                                                        ^web/dashboard/scripts/
-class dashboard-shell      review   web,page,smoke                                                     ^web/dashboard/src/((runtime|components/(workspace|shell|dialogs))/|components/pages/HomePage\.tsx$|lib/viewport\.ts$|(index|theme)\.css$)
-class dashboard            open     web,page,smoke                                                     ^web/dashboard/
-class spec                 open     web,burn-in                                                        ^web/tests-runtime/tests/specs/
-class page-harness         open     web,harness,page                                                   ^web/tests-(runtime|draw)/
-class cut-test             open     web,harness,cut                                                    ^e2e/tests/specs/cut\.spec\.ts$
-class e2e-tests            open     web,harness,e2e,samesite                                           ^e2e/(tests|testapp|userd|config|images|fakeoidc)/|^e2e/(compose\.yaml|known-failing\.txt)$
-class probe-tests          open     go,harness,probe                                                   ^e2e/
+class github-text          review   -                                                  ^\.github/(ISSUE_TEMPLATE/|pull_request_template\.md$)
+class quarantine           open     -                                                  ^quarantine\.json$
+class docs                 open     -                                                  ^(docs/assets/|third_party/(bitbang/LICENSE|vendored\.sha256$)|NOTICE$)|(^|/)\.gitignore$
+class docs-go-reads        open     go                                                 ^(README\.md$|docs/protocol/)
+class licences             open     bundle,installer                                   ^(LICENSE|THIRD_PARTY_NOTICES\.md)$
+class docs                 open     -                                                  \.md$|^docs/
+class release-build        security go,race-engine,harness,installer,macos,bundle      ^internal/release/|^scripts/(release|test/release-)
+class release              security go,race-engine,harness,installer,macos             ^(install\.sh|lem-release\.pub)$|^internal/(install|units|canary)/|^scripts/installer-|^docker/(release|installer|macos-)|^e2e/(installer|macos)/|_darwin(_test)?\.go$
+class relay-config         security go,harness,e2e,samesite,probe,cut,bundle           ^deploy/(coturn/|pins\.env$)
+class deploy               security go,harness,bundle                                  ^deploy/|^internal/deploytest/|^scripts/bundle-test\.sh$
+class pipeline             security every                                              ^scripts/(ci-table\.txt|(ci-paths|queue-entries|main-open|ci-full-green)\.sh)$|^\.github/workflows/(gate|full|ci|dashboard|go|runtime-e2e|e2e|bundle|installer|macos|macos-installer)\.yml$
+class ci                   security go,harness,smoke                                   ^(\.github|scripts|docker|\.claude)/
+class dashboard-guard-test review   web                                                ^web/dashboard/src/((App|SignedOut)|(runtime|session|tab|api|admin|lock|machine|components/(lock|own-tab|sharing|workspace|shell|dialogs))/).*\.test\.tsx?$
+class dashboard-test       open     web                                                ^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$
+class lock-go              security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock ^internal/(protocol/lock|engine/gate)/|^internal/(engine/host|cp/live)/locks?(_test)?\.go$|^cmd/lem/lock
+class lock                 security web,page,page-ffwk,smoke,lock                      ^web/dashboard/src/((components/)?lock/|components/settings/LockPage\.|lib/root-lock)|^e2e/tests/(specs/lock-|lib/(lock|passkeys)\.ts$)
+class frames-go            security web,go,race-cp,page,page-ffwk,e2e,samesite,ffwk,lock,bundle ^internal/cp/serve/
+class frames               security web,go,page,page-ffwk,e2e,samesite,ffwk,lock,cut   ^internal/control/web/(lem-|app-frame|device-shim|ws-shim|label-|clear\.|machine\.|open-stream|connection|runtime-common)
+class frames               security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut      ^web/dashboard/([^/]+\.html|vite[^/]*\.config\.ts|term-page\.ts|package\.json|pnpm-lock\.yaml)$|^web/dashboard/src/((main|App|SignedOut)\.|(runtime|session|tab|api|admin|components/(own-tab|sharing))/|components/(pages/TabOpen|settings/SharingPage|workspace/(CopyAsk|LinkAsk|OpenAsk|Panes|conn|keys))|lib/(config|own-tab|open-resource|sharing|share-store)\.)
+class deps                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk,bundle,installer,macos ^go\.(mod|sum)$
+class wire                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk ^(internal/protocol|protocol)/
+class cp-tests             open     go,race-cp                                         ^internal/cp/(cptest|oidctest)/
+class control-plane        security go,race-cp,e2e,samesite,ffwk,probe,cut,lock,bundle ^(internal/cp|cmd/lem-control)/
+class engine-install       security go,race-engine,race-holder,e2e,probe,cut,lock,installer,macos ^cmd/lem/(install|main|enroll|holder|plugin|open|selfupdate)(_test)?\.go$|^internal/engine/resources/(update(_test)?\.go$|ptyholder/|internal/hostuser/)|^internal/(agentsetup|agentplugin)/
+class engine               security go,race-engine,race-holder,e2e,probe,cut,lock      ^internal/(engine|vtfidelity)/|^cmd/lem/
+class viewer               security web,go,page,page-ffwk,smoke                        ^internal/control/web/(viewer|markdown|svg|paths|folder|agent-(file|files|diff))\.js$|^internal/control/web/vendor/
+class terminal             security web,go,page,page-ffwk,smoke                        ^internal/control/([^/]+$|web/(term\.|keybar|dictation|agent-(ask|box|decide|panel|sessions|start|stream|view)\.))
+class terminal-look        review   web,go,page,smoke                                  ^internal/control/
+class sign-in              security web,page,page-ffwk,e2e,ffwk,lock                   ^web/dashboard/src/(components/(ProviderButtons|SecurityLists|settings/(SignIns|SignInProviders|SecurityPage|AccountPage|AccountSection|ThisBrowser))|lib/(router|arming))\.
+class machine              security web,page,page-ffwk,e2e,ffwk,lock,cut               ^web/dashboard/src/(machine/|(components/(AddPage|UpdateMachine|MachineNotices|settings/MachineChanges|dialogs/AddMachineDialog)|lib/(add-link|machine-update))\.)
+class dashboard-rules      open     web,harness                                        ^web/dashboard/scripts/
+class account              security web,page,page-ffwk,e2e,samesite,ffwk               ^web/dashboard/src/components/(dialogs/ActivityDialog|shell/AccountMenu)\.
+class dashboard-shell      review   web,page,smoke                                     ^web/dashboard/src/((runtime/(layout/)?|components/(workspace/(tiling/)?|shell/|dialogs/))[^/]+$|components/pages/HomePage\.tsx$|lib/viewport\.ts$|(index|theme)\.css$)
+class dashboard            open     web,page,smoke                                     ^web/dashboard/(([^/]+|src/([^/]+|(lib/|components/((pages|settings|ui)/)?)[^/]+))$|src/assets/)
+class spec                 open     web,burn-in                                        ^web/tests-runtime/tests/specs/
+class page-harness         open     web,harness,page                                   ^web/tests-(runtime|draw)/
+class cut-test             open     web,harness,cut                                    ^e2e/tests/specs/cut\.spec\.ts$
+class e2e-tests            open     web,harness,e2e,samesite                           ^e2e/(tests|testapp|userd|config|images|fakeoidc)/|^e2e/(compose\.yaml|known-failing\.txt)$
+class probe-tests          open     go,harness,probe                                   ^e2e/

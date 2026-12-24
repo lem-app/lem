@@ -23,7 +23,7 @@ check "ci-paths: README.md and docs/protocol run Go, whose tests read them" eval
 check "ci-paths: the notices, shipped in every tarball, run the bundle and the installers" eval 'runs "bundle installer" THIRD_PARTY_NOTICES.md && runs "bundle installer" LICENSE'
 check "ci-paths: a dashboard page: its check, the runtime in Chromium, the smoke lane" runs "web page smoke" web/dashboard/src/components/MachineView.tsx
 check "ci-paths: CI, a script or an image: Go, the harness tests, the smoke lane" \
-  eval 'for f in .github/workflows/e2e.yml scripts/gate.sh docker/go.Dockerfile .claude/settings.json; do runs "go harness smoke" "$f" || exit 1; done'
+  eval 'for f in .github/workflows/release-check.yml scripts/gate.sh docker/go.Dockerfile .claude/settings.json; do runs "go harness smoke" "$f" || exit 1; done'
 check "ci-paths: a change gets the suites of all its paths" runs "go web page smoke" README.md web/dashboard/src/components/MachineView.tsx
 check "ci-paths: the Chromium lanes take the smoke lane's place" runs "web harness e2e samesite go page" e2e/tests/specs/sharing.spec.ts web/dashboard/src/components/MachineView.tsx README.md
 check "ci-paths: a release carries the unit templates" eval 'for f in internal/units/lem-engine.service internal/units/gg.lem.engine.plist; do has installer "$f" && has macos "$f" || exit 1; done'
@@ -37,7 +37,8 @@ check "ci-paths: ... and one that is gone has nothing to repeat" runs web web/te
 
 # A path no class matches is no plan, and the refusal says what to do.
 refused() { ! suites "$@" >"$CP/out" 2>"$CP/err" && ! grep -q plan_ok "$CP/out"; }
-for f in newdir/file.txt pkg/new/thing.go attic.txt internal/new/x.go; do
+for f in newdir/file.txt pkg/new/thing.go attic.txt internal/new/x.go web/dashboard/new/x.ts web/dashboard/src/new/x.ts web/dashboard/src/components/new/X.tsx \
+  web/dashboard/src/components/workspace/new/x.ts; do
   check "ci-paths: $f, of no class, is refused" refused "$f"
 done
 check "ci-paths: ... beside a path that has one too" refused docs/a.md newdir/file.txt
@@ -96,7 +97,7 @@ check "ci-paths: an unknown base fails, with no plan" test -z "$(in_git no-such-
 # What queue.sh orders by.
 sorted_as() { printf '%s\n' "$2" >"$CP/files"; [ "$(bash scripts/ci-paths.sh --classify "$CP/files")" = "$1 $2" ]; }
 for c in "docs docs/a.md" "tests web/dashboard/src/lib/a.test.ts" "reviewed web/dashboard/src/lock/a.test.ts" "tests quarantine.json" "code web/dashboard/src/components/MachineView.tsx" \
-  "reviewed internal/cp/auth/auth.go" "reviewed internal/control/web/draw.js" "ci scripts/gate.sh"; do
+  "reviewed internal/cp/auth/auth.go" "reviewed internal/control/web/draw.js" "ci scripts/gate.sh" "ci scripts/ci-table.txt"; do
   check "ci-paths --classify: ${c#* } is ${c% *}" sorted_as "${c% *}" "${c#* }"
 done
 

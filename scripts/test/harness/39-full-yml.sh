@@ -69,9 +69,11 @@ MOP=/tmp/main-open
 rm -rf "$MOP" && mkdir -p "$MOP/bin"
 cat >"$MOP/bin/gh" <<'EOF2'
 #!/usr/bin/env bash
+set -o pipefail
 [ "$1" = api ] || exit 1
 case "$2" in
-  repos/o/r/actions/workflows/full.yml/runs\?branch=main\&status=completed\&*) jq -r "$4" "$MOP/runs" ;;
+  repos/o/r/actions/workflows/full.yml/runs\?branch=main\&*) # as GitHub does, only the ended ones where it is asked for those
+    if [[ "$2" == *"&status=completed&"* ]]; then jq '.workflow_runs |= map(select(.status == "completed"))' "$MOP/runs"; else cat "$MOP/runs"; fi | jq -r "$4" ;;
   repos/o/r/issues/9/labels) jq -r "$4" "$MOP/labels" ;;
   *) exit 1 ;;
 esac
@@ -91,7 +93,7 @@ mop_runs() { # "id conclusion sha [a jq edit]" ...
   local r id c s e out=()
   for r in "$@"; do
     read -r id c s e <<<"$r"
-    out+=("$(jq -nc --argjson id "$id" --arg c "$c" --arg s "$s" '{id: $id, conclusion: $c, head_sha: $s, run_attempt: 1, event: "push", head_branch: "main",
+    out+=("$(jq -nc --argjson id "$id" --arg c "$c" --arg s "$s" '{id: $id, status: "completed", conclusion: $c, head_sha: $s, run_attempt: 1, event: "push", head_branch: "main",
       head_repository: {full_name: "o/r"}, html_url: "https://x/\($id)"}'" | ${e:-.}")")
   done
   printf '%s\n' "${out[@]}" | jq -s '{workflow_runs: .}' >"$MOP/runs"
@@ -120,6 +122,18 @@ check "main open: green once its failed jobs ran a second time" mop 9
 mop_runs "8 success $MOP_H .run_attempt=3"
 check "main shut: green only on a third attempt" mop_shut "its newest full run is green only on attempt 3"
 check "main shut plant: ... and open without the rule" mop_without '/^\[ "\$attempt" -le 2 \]/d'
+# A run's attempt takes the place of the one before it, a red one too.
+for e in 'in_progress null' 'queued null' 'in_progress ""' 'completed "cancelled"'; do
+  mop_runs "8 failure $MOP_H .run_attempt=2|.status=\"${e% *}\"|.conclusion=${e#* }" "7 success $MOP_G"
+  check "main shut: its newest full run was started again, ${e% *} ${e#* }" mop_shut "its newest full run"
+  check "main shut plant: ... and open where a second attempt is let by as a first" mop_without 's/\.run_attempt > 1 or //'
+done
+mop_runs "8 null $MOP_H .run_attempt=2|.status=\"in_progress\"|.conclusion=null" "7 success $MOP_G"
+check "main shut plant: ... and open where GitHub is asked for the ended runs alone" mop_without 's/branch=main&/branch=main\&status=completed\&/'
+mop_runs "8 failure $MOP_H .status=\"in_progress\"|.conclusion=null" "7 success $MOP_G"
+check "main open: a first attempt still running says nothing yet" mop 9
+mop_runs "9 failure $MOP_H .status=\"in_progress\"|.conclusion=null" "8 failure $MOP_H" "7 success $MOP_G"
+check "main shut: a new run going, the red one before it still counts" mop_shut "its newest full run ended failure"
 mop_runs "7 success $MOP_G"
 check "main shut: a merge over three hours old, no green full run at or after it" eval 'NOW=1800010861 mop_shut "${MOP_H:0:7}"'
 NOW=1800010861 check "main shut plant: ... and open without the rule" mop_without '/^  \[ "\$age" -le "\$MAX_AGE" \]/d'

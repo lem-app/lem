@@ -8,21 +8,26 @@
 # it merges. Each security class of the table, the suites that hold its tests,
 # and paths of it: written here a second time, so that a suite taken out of a
 # row, or a path moved to a lighter one, fails until this list says so too.
-SF_CLASSES='release|go race-engine harness installer macos|install.sh lem-release.pub internal/release/archive.go internal/install/update.go internal/units/lem-engine.service scripts/release/package.sh scripts/release-build.sh docker/release.Dockerfile e2e/installer/cases.sh internal/engine/pty/pty_darwin.go
+SF_CLASSES='release-build|go race-engine harness installer macos bundle|internal/release/archive.go scripts/release/package.sh scripts/release-build.sh scripts/test/release-publish-test.sh
+release|go race-engine harness installer macos|install.sh lem-release.pub internal/install/update.go internal/units/lem-engine.service internal/canary/a.go scripts/installer-test.sh docker/release.Dockerfile docker/installer.Dockerfile docker/macos-x e2e/installer/cases.sh e2e/macos/install.sh internal/engine/pty/pty_darwin.go
 relay-config|go harness e2e samesite probe cut bundle|deploy/coturn/turnserver.conf deploy/pins.env
-deploy|go harness bundle|deploy/nginx/lem.conf deploy/bin/lem-green deploy/control/compose.yaml deploy/host/provision.sh internal/deploytest/a.go
-ci|go harness smoke|.github/workflows/full.yml scripts/ci-table.txt scripts/ci-paths.sh scripts/main-open.sh docker/go.Dockerfile .claude/settings.json
+deploy|go harness bundle|deploy/nginx/lem.conf deploy/bin/lem-green deploy/control/compose.yaml deploy/host/provision.sh internal/deploytest/a.go scripts/bundle-test.sh
+pipeline|every|scripts/ci-table.txt scripts/ci-paths.sh scripts/queue-entries.sh scripts/main-open.sh scripts/ci-full-green.sh .github/workflows/gate.yml .github/workflows/full.yml .github/workflows/ci.yml .github/workflows/dashboard.yml .github/workflows/go.yml .github/workflows/runtime-e2e.yml .github/workflows/e2e.yml .github/workflows/bundle.yml .github/workflows/installer.yml .github/workflows/macos.yml .github/workflows/macos-installer.yml
+ci|go harness smoke|.github/workflows/release-check.yml scripts/queue.sh scripts/gate.sh docker/go.Dockerfile .claude/settings.json
 lock-go|web go race-cp race-engine page page-ffwk smoke lock|internal/protocol/lock/chain.go internal/engine/gate/gate.go internal/engine/host/lock.go internal/cp/live/locks.go cmd/lem/lock.go
-lock|web page page-ffwk smoke lock|web/dashboard/src/lock/core.ts web/dashboard/src/components/lock/UnlockCard.tsx web/dashboard/src/lib/root-lock.ts web/dashboard/src/components/settings/LockPage.tsx e2e/tests/specs/lock-base.spec.ts
-frames-go|web go race-cp page page-ffwk e2e samesite ffwk lock|internal/cp/serve/csp.go
-frames|web page page-ffwk e2e samesite ffwk lock|web/dashboard/index.html web/dashboard/tab.html web/dashboard/vite.tab.config.ts web/dashboard/package.json web/dashboard/pnpm-lock.yaml web/dashboard/src/main.tsx web/dashboard/src/runtime/frame-host.ts web/dashboard/src/session/a.ts web/dashboard/src/tab/main.tsx web/dashboard/src/api/client.ts web/dashboard/src/admin/App.tsx web/dashboard/src/components/sharing/ShareDialog.tsx web/dashboard/src/components/settings/SharingPage.tsx web/dashboard/src/components/own-tab/OwnTab.tsx web/dashboard/src/components/workspace/OpenAsk.tsx web/dashboard/src/lib/open-resource.ts internal/control/web/lem-frame.js internal/control/web/app-frame.js internal/control/web/device-shim.js
-wire|web go race-cp race-engine race-holder page page-ffwk e2e probe cut lock|internal/protocol/wire/msg.go protocol/vectors/a.json go.mod go.sum
-control-plane|go race-cp e2e samesite ffwk probe cut lock|internal/cp/auth/oidc.go internal/cp/authz/authz.go internal/cp/token/token.go internal/cp/signing/sign.go internal/cp/live/permit.go internal/cp/sealed/a.go internal/cp/turn/a.go internal/cp/relay/a.go internal/cp/adminweb/page.go internal/cp/apackagenotyetwritten/x.go cmd/lem-control/main.go
-engine|go race-engine race-holder e2e probe cut lock|internal/engine/host/control.go internal/engine/enroll/enroll.go internal/engine/tlstrust/a.go internal/agentplugin/opencode/tui.js internal/agentsetup/link.go cmd/lem/main.go
-viewer|web go page page-ffwk smoke|internal/control/web/viewer.js internal/control/web/markdown.js internal/control/web/svg.js internal/control/web/paths.js internal/control/web/agent-diff.js internal/control/web/vendor/a.js
-terminal|web go page page-ffwk smoke|internal/control/web/term.js internal/control/web/term.html internal/control/web/keybar.js internal/control/web/dictation.js internal/control/web/agent-ask.js internal/control/web/agent-decide.js
-sign-in|web page page-ffwk e2e ffwk|web/dashboard/src/components/ProviderButtons.tsx web/dashboard/src/components/SecurityLists.tsx web/dashboard/src/components/settings/SignIns.tsx web/dashboard/src/components/settings/SignInProviders.tsx web/dashboard/src/components/settings/SecurityPage.tsx web/dashboard/src/components/settings/ThisBrowser.tsx web/dashboard/src/lib/router.ts web/dashboard/src/lib/arming.ts
-machine|web page page-ffwk e2e ffwk|web/dashboard/src/machine/link.ts web/dashboard/src/machine/operate.ts web/dashboard/src/components/dialogs/AddMachineDialog.tsx web/dashboard/src/components/UpdateMachine.tsx web/dashboard/src/components/MachineNotices.tsx web/dashboard/src/lib/machine-update.ts web/dashboard/src/lib/add-link.ts'
+lock|web page page-ffwk smoke lock|web/dashboard/src/lock/core.ts web/dashboard/src/components/lock/UnlockCard.tsx web/dashboard/src/lib/root-lock.ts web/dashboard/src/components/settings/LockPage.tsx e2e/tests/specs/lock-base.spec.ts e2e/tests/lib/lock.ts e2e/tests/lib/passkeys.ts
+frames-go|web go race-cp page page-ffwk e2e samesite ffwk lock bundle|internal/cp/serve/csp.go
+frames|web page page-ffwk e2e samesite ffwk lock cut|web/dashboard/index.html web/dashboard/tab.html web/dashboard/admin.html web/dashboard/vite.config.ts web/dashboard/vite.tab.config.ts web/dashboard/term-page.ts web/dashboard/package.json web/dashboard/pnpm-lock.yaml web/dashboard/src/main.tsx web/dashboard/src/App.tsx web/dashboard/src/SignedOut.tsx web/dashboard/src/runtime/frame-host.ts web/dashboard/src/session/a.ts web/dashboard/src/tab/main.tsx web/dashboard/src/api/client.ts web/dashboard/src/admin/App.tsx web/dashboard/src/components/own-tab/OwnTab.tsx web/dashboard/src/components/sharing/ShareDialog.tsx web/dashboard/src/components/pages/TabOpenPage.tsx web/dashboard/src/components/settings/SharingPage.tsx web/dashboard/src/components/workspace/CopyAsk.tsx web/dashboard/src/components/workspace/LinkAsk.tsx web/dashboard/src/components/workspace/OpenAsk.tsx web/dashboard/src/components/workspace/Panes.tsx web/dashboard/src/components/workspace/conn.ts web/dashboard/src/components/workspace/keys.ts web/dashboard/src/lib/config.ts web/dashboard/src/lib/own-tab.ts web/dashboard/src/lib/open-resource.ts web/dashboard/src/lib/sharing.ts web/dashboard/src/lib/share-store.ts internal/control/web/lem-frame.js internal/control/web/app-frame.js internal/control/web/device-shim.js internal/control/web/ws-shim.js internal/control/web/label-sw.js internal/control/web/clear.js internal/control/web/machine.js internal/control/web/open-stream.js internal/control/web/connection.js internal/control/web/runtime-common.js
+deps|web go race-cp race-engine race-holder page page-ffwk e2e probe cut lock samesite ffwk bundle installer macos|go.mod go.sum
+wire|web go race-cp race-engine race-holder page page-ffwk e2e probe cut lock samesite ffwk|internal/protocol/wire/msg.go protocol/vectors/a.json
+control-plane|go race-cp e2e samesite ffwk probe cut lock bundle|internal/cp/auth/oidc.go internal/cp/authz/authz.go internal/cp/token/token.go internal/cp/signing/sign.go internal/cp/live/permit.go internal/cp/sealed/a.go internal/cp/turn/a.go internal/cp/relay/a.go internal/cp/adminweb/page.go internal/cp/apackagenotyetwritten/x.go cmd/lem-control/main.go
+engine-install|go race-engine race-holder e2e probe cut lock installer macos|cmd/lem/install.go cmd/lem/main.go cmd/lem/enroll.go cmd/lem/holder.go cmd/lem/plugin.go cmd/lem/open.go cmd/lem/selfupdate.go internal/engine/resources/update.go internal/engine/resources/ptyholder/client.go internal/engine/resources/internal/hostuser/account.go internal/agentsetup/link.go internal/agentplugin/opencode/tui.js
+engine|go race-engine race-holder e2e probe cut lock|internal/engine/host/control.go internal/engine/enroll/enroll.go internal/engine/tlstrust/a.go internal/vtfidelity/a.go cmd/lem/engine.go
+viewer|web go page page-ffwk smoke|internal/control/web/viewer.js internal/control/web/markdown.js internal/control/web/svg.js internal/control/web/paths.js internal/control/web/folder.js internal/control/web/agent-file.js internal/control/web/agent-files.js internal/control/web/agent-diff.js internal/control/web/vendor/a.js
+terminal|web go page page-ffwk smoke|internal/control/web.go internal/control/web/term.js internal/control/web/term.html internal/control/web/keybar.js internal/control/web/dictation.js internal/control/web/agent-ask.js internal/control/web/agent-box.js internal/control/web/agent-decide.js internal/control/web/agent-panel.js internal/control/web/agent-sessions.js internal/control/web/agent-start.js internal/control/web/agent-stream.js internal/control/web/agent-view.js
+sign-in|web page page-ffwk e2e ffwk lock|web/dashboard/src/components/ProviderButtons.tsx web/dashboard/src/components/SecurityLists.tsx web/dashboard/src/components/settings/SignIns.tsx web/dashboard/src/components/settings/SignInProviders.tsx web/dashboard/src/components/settings/SecurityPage.tsx web/dashboard/src/components/settings/AccountPage.tsx web/dashboard/src/components/settings/AccountSection.tsx web/dashboard/src/components/settings/ThisBrowser.tsx web/dashboard/src/lib/router.ts web/dashboard/src/lib/arming.ts
+machine|web page page-ffwk e2e ffwk lock cut|web/dashboard/src/machine/link.ts web/dashboard/src/machine/operate.ts web/dashboard/src/components/AddPage.tsx web/dashboard/src/components/UpdateMachine.tsx web/dashboard/src/components/MachineNotices.tsx web/dashboard/src/components/settings/MachineChanges.tsx web/dashboard/src/components/dialogs/AddMachineDialog.tsx web/dashboard/src/lib/add-link.ts web/dashboard/src/lib/machine-update.ts
+account|web page page-ffwk e2e samesite ffwk|web/dashboard/src/components/dialogs/ActivityDialog.tsx web/dashboard/src/components/shell/AccountMenu.tsx'
 sf_ok() ( # the table, [one class alone]
   local name want paths f s i kinds=() names=() asks=() res=()
   [ "$(awk '$1 == "class" && $3 == "security" {print $2}' "$1" | sort -u)" = "$(cut -d'|' -f1 <<<"$SF_CLASSES" | sort)" ] ||
@@ -37,17 +42,41 @@ sf_ok() ( # the table, [one class alone]
     done
   done <<<"$SF_CLASSES"
 )
-sf_planner_ok() { # ci-paths.sh reads the table so too: a path of each class
-  local name want paths got s
+sf_planner_ok() ( # the table: ci-paths.sh plans a path of each class so too, but for what the table leaves until after the merge
+  local name want paths got s after late=""
+  export CI_TABLE="$1"
+  ! grep -qx 'browsers-before-merge no' "$1" || late=" page-ffwk ffwk "
   while IFS='|' read -r name want paths; do
-    got=" $(suites "${paths%% *}") "
+    got=" $(suites "${paths%% *}") " after="$late"
+    if [ "$want" = every ]; then want="$(sed -nE 's/^job both +([^ ]+) .*/\1/p' "$1" | sort -u | grep -vx static)" after=""; fi
     for s in $want; do
+      [[ "$after" != *" $s "* ]] || continue
       [[ "$got" == *" $s "* ]] || { echo "${paths%% *} is not planned $s" >&2; return 1; }
     done
   done <<<"$SF_CLASSES"
-}
+)
 check "security first: each security class runs every suite of its own before the merge" sf_ok scripts/ci-table.txt
-check "security first: ... as ci-paths.sh plans it" sf_planner_ok
+check "security first: ... as ci-paths.sh plans it" sf_planner_ok scripts/ci-table.txt
+# Each job asked of a pull request is one its Gate run has, as queue-entries.sh looks for it.
+sf_in_gate() {
+  local j
+  printf '%s\n' scripts/ci-table.txt >"$CP/files"
+  while read -r j; do grep -qxE "  ${j%% / *}:" .github/workflows/gate.yml && [ "${j%% / *}" != static ] || { echo "$j is no job of a Gate run" >&2; return 1; }; done < <(bash scripts/ci-paths.sh --jobs --files "$CP/files")
+}
+check "security first: a class of every suite asks for no job a Gate run does not have" sf_in_gate
+# Firefox and WebKit before the merge are one line of the table. `no` takes
+# those two suites, and nothing else, from every class but one that runs all.
+sf_browsers() { sed "s/^browsers-before-merge .*/browsers-before-merge $1/" scripts/ci-table.txt >"$CP/sf-browsers"; }
+sf_suites() { CI_TABLE="$CP/sf-browsers" suites "$1"; }
+check "security first: the table says once whether Firefox and WebKit run before the merge" test "$(grep -cxE 'browsers-before-merge (yes|no)' scripts/ci-table.txt)" = 1
+sf_browsers yes
+check "security first: ... yes: they do" eval 'sf_planner_ok "$CP/sf-browsers" && [[ " $(sf_suites internal/cp/serve/csp.go) " == *" ffwk "*" page-ffwk "* ]]'
+sf_browsers no
+check "security first: ... no: they do not, and every other suite still does" eval 'sf_planner_ok "$CP/sf-browsers" && [[ "$(sf_suites internal/cp/serve/csp.go)" != *ffwk* ]]'
+sf_browsers maybe
+check "security first: ... anything else is no plan" eval '! sf_suites docs/a.md 2>/dev/null'
+sed '/^browsers-before-merge /d' scripts/ci-table.txt >"$CP/sf-browsers"
+check "security first: ... nor is nothing" eval '! sf_suites docs/a.md 2>/dev/null'
 sf_plant() { # sed script on the table, what it is caught for, [the class to look at]
   sed -E "$1" scripts/ci-table.txt >"$CP/sf-table"
   ! cmp -s scripts/ci-table.txt "$CP/sf-table" && ! sf_ok "$CP/sf-table" "${3:-}" 2>"$CP/sf-why" && grep -q "$2" "$CP/sf-why"

@@ -241,6 +241,52 @@ sv_table_ok() { # the table, the workflows' directory
   # full.yml's own verdict is the one job more.
   [ "$n" -gt 40 ] && [ "$(sv_table "$1" | grep -cE '^(both|main) ')" = $((n + 1)) ] || { echo "the table names a job no workflow has" >&2; return 1; }
 }
+# And all of them: the table and the workflows it names could shrink together, so
+# what a full run holds is written here too, a shard's number left out.
+SV_FULL='bundle / bundle (part)
+dashboard / dashboard
+e2e / e2e (allowance)
+e2e / e2e (chromium)
+e2e / e2e (cut)
+e2e / e2e (firefox)
+e2e / e2e (lock)
+e2e / e2e (probe)
+e2e / e2e (samesite)
+e2e / e2e (webkit)
+full verdict
+go / go
+go / go (harness tests)
+go / go -race (control plane, protocol)
+go / go -race (engine, installer)
+go / go -race (terminal holder, screen)
+installer / installer (debian12, ubuntu2204, alma9)
+installer / release pipeline
+macos / darwin unit tests (macos-15 arm64)
+macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify'"'"'s steps)
+macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64)
+macos-installer / test releases with the darwin tarball (ubuntu)
+runtime / runtime-e2e (chromium)
+runtime / runtime-e2e (firefox)
+runtime / runtime-e2e (webkit)
+static / license-headers'
+sv_full_ok() { # the table: every one of those, on main and before a merge; `pull` alone for two that only a change can have
+  local only
+  only="$(sed -nE 's/^job pull +([^ ]+) .*/\1/p' "$1" | grep -vxE 'smoke|burn-in')" || true
+  [ -z "$only" ] || { echo "full.yml does not run $(paste -sd' ' <<<"$only")" >&2; return 1; }
+  diff <(sort <<<"$SV_FULL") <(sv_table "$1" | sed -nE 's/^(both|main) //p' | awk '
+    /^e2e \/ e2e \(/ {s = $0; sub(/^[^(]*\(/, "", s); sub(/\)$/, "", s); n = split(s, l, " "); for (i = 1; i <= n; i++) {sub(/:.*/, "", l[i]); print "e2e / e2e (" l[i] ")"}; next}
+    {sub(/^runtime \/ runtime-e2e \([a-z]+ .*/, substr($0, 1, index($0, ")") - 1)); sub(/ [0-9]+(\/[0-9]+)?\)?$/, ")"); print}' | sort -u) >&2 ||
+    { echo "the table's full run is not the one pinned" >&2; return 1; }
+}
+check "suite verdicts: a full run holds every suite there is" sv_full_ok scripts/ci-table.txt
+sv_shrunk() { # suite, a part of its jobs' names: the plant, in the table and in its workflow, is caught
+  sed "$1" scripts/ci-table.txt >/tmp/sv-table && ! cmp -s scripts/ci-table.txt /tmp/sv-table && ! sv_full_ok /tmp/sv-table 2>/dev/null
+}
+check "suite verdicts guard: Lock's lanes left to pull requests alone fail" sv_shrunk 's/^job both lock /job pull lock /'
+check "suite verdicts guard: ... or gone from the table, whatever the workflow says" sv_shrunk '/^job both lock /d'
+check "suite verdicts guard: the release pipeline's job gone fails" sv_shrunk '/ release pipeline$/d'
+check "suite verdicts guard: an engine's shards gone fail" sv_shrunk '/(webkit [1-6]\/6)$/d'
+check "suite verdicts guard: a lane that shares a runner gone fails" sv_shrunk 's/ webkit:[1-3]\/3)$/)/'
 check "suite verdicts: the table's jobs are the workflows', every shard set whole" sv_table_ok scripts/ci-table.txt .github/workflows
 # A job is green when its test step is skipped, so each condition on a step is
 # pinned here, by the step's name.

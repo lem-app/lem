@@ -16,9 +16,10 @@
 #
 # Red: the newest full.yml run of main that ended failed, whatever started it
 # (one run stands for every merge up to its commit; cancelled, it was replaced
-# and says nothing); or another push run failed on main's newest commit, or on
-# RUN_SHA, an older commit of main whose long run ended after a newer push,
-# unless the newest commit is already green.
+# and says nothing; started again, it closes nothing until it is green); or
+# another push run failed on main's newest commit, or on RUN_SHA, an older
+# commit of main whose long run ended after a newer push, unless the newest
+# commit is already green.
 #
 # What it writes is read from GitHub's records, the jobs' logs and the watch's
 # report, never run: a line of them goes into a code block, its backquotes
@@ -50,11 +51,12 @@ runs_of() {
      | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .name, .html_url, .head_sha] | @tsv' |
     sort -t$'\t' -k1,1 -k5,5r | awk -F'\t' -v f="$FULL" '$1 != f && !seen[$1]++'
 }
-# full_runs: main's runs of full.yml that ended and were not replaced, the newest first.
+# full_runs: main's runs of full.yml, the newest first, but for one not ended or
+# replaced on its first attempt. One started again is not green until that ends so.
 full_runs() {
-  api "repos/$REPO/actions/workflows/full.yml/runs?branch=main&status=completed&per_page=100" --jq \
-    '.workflow_runs[] | select(.head_branch == "main" and .head_repository.full_name == "'"$REPO"'" and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch") and .conclusion != "cancelled")
-     | [.path, (.id | tostring), .status, .conclusion, .created_at, .name, .html_url, .head_sha] | @tsv' | sort -t$'\t' -k2,2nr
+  api "repos/$REPO/actions/workflows/full.yml/runs?branch=main&per_page=100" --jq \
+    '.workflow_runs[] | select(.head_branch == "main" and .head_repository.full_name == "'"$REPO"'" and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch") and (.run_attempt > 1 or (.status == "completed" and .conclusion != "cancelled")))
+     | [.path, (.id | tostring), .status, (if (.conclusion // "") == "" then "-" else .conclusion end), .created_at, .name, .html_url, .head_sha] | @tsv' | sort -t$'\t' -k2,2nr
 }
 # since_green GREEN RED FAILED-JOBS: the merges after the one commit up to the
 # other, and the failed jobs each one's paths reach (scripts/ci-table.txt): the

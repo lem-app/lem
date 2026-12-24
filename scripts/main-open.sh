@@ -3,10 +3,10 @@
 # Copyright (c) 2025 Lem
 #
 # Whether main takes another change. It does not while the newest full.yml run
-# of main that ended is red, nor once a commit of main is three hours old with no
-# green full run at or after it: that finds a run that never started too. What
-# GitHub does not say is a no. gate.yml asks for each queue entry, queue.sh
-# before it queues one.
+# of main is red or, started again, not green yet; nor once a commit of main is
+# three hours old with no green full run at or after it: that finds a run that
+# never started too. What GitHub does not say is a no. gate.yml asks for each
+# queue entry, queue.sh before it queues one.
 #
 #   GH_TOKEN=... REPO=<owner/name> scripts/main-open.sh        # HEAD's entry
 #   scripts/main-open.sh <pull request>
@@ -45,13 +45,18 @@ shut() {
   exit 1
 }
 
-runs="$(gh_retry gh api "repos/$REPO/actions/workflows/full.yml/runs?branch=main&status=completed&per_page=50" --jq '.workflow_runs[]
+# A run started again takes the place of what it ended as before: until its new
+# attempt is green it is not. On its first attempt one that has not ended, or that
+# a newer one replaced, says nothing.
+runs="$(gh_retry gh api "repos/$REPO/actions/workflows/full.yml/runs?branch=main&per_page=50" --jq '.workflow_runs[]
   | select(.head_branch == "main" and .head_repository.full_name == "'"$REPO"'" and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch"))
-  | select(.conclusion != "cancelled") | [.id, .conclusion, .run_attempt, .head_sha, .html_url] | @tsv')" ||
+  | select(.run_attempt > 1 or (.status == "completed" and .conclusion != "cancelled"))
+  | [.id, .status, (if (.conclusion // "") == "" then "none" else .conclusion end), .run_attempt, .head_sha, .html_url] | @tsv')" ||
   shut "the runs of full.yml could not be read"
 runs="$(sort -rn <<<"$runs")"
-IFS=$'\t' read -r id concl attempt sha url <<<"$runs"
+IFS=$'\t' read -r id status concl attempt sha url <<<"$runs"
 [[ "$id" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || shut "no full run of it has ended"
+[ "$status" = completed ] || shut "its newest full run was started again and is $status on ${sha:0:9} ($url)"
 [ "$concl" = success ] || shut "its newest full run ended $concl on ${sha:0:9} ($url)"
 [ "$attempt" -le 2 ] || shut "its newest full run is green only on attempt $attempt ($url): what fails twice is no flake"
 

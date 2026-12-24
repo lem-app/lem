@@ -55,9 +55,10 @@ scripts/go-test.sh        # proves the setup works: Go build, vet and tests in D
 
 What a pull request runs is decided by its paths, in [`scripts/ci-table.txt`](scripts/ci-table.txt):
 the first class a path matches names its suites, and a change to security code runs all of that
-code's own. A path no class matches is refused, so a new kind of file adds a line there. The merge
-queue then checks that the merged tree builds, and [`full.yml`](.github/workflows/full.yml) runs every
-suite on main, one run for all that merged meanwhile. While that run is red, nothing merges but its
+code's own; a change to what decides that runs every suite. A path no class matches is refused, so a
+new directory adds a line there. The merge queue then checks that the merged tree builds, and
+[`full.yml`](.github/workflows/full.yml) runs every suite on main, one run for all that merged
+meanwhile. While that run is red, nothing merges but its
 fix: a `gh pr revert`, labelled `fixes-main`. A release takes only a commit on which every suite passed.
 
 ## Pull requests

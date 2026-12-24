@@ -125,7 +125,7 @@ if [ -n "$full" ]; then
   no() { echo "full-green: full.yml run $id, the newest on $SHA, $*" >&2; exit 1; }
   [ "$status" = completed ] || no "is $status: wait for it, then re-run this job"
   [ "$concl" = success ] || no "ended $concl"
-  [ "$attempt" = 1 ] || no "is green on attempt $attempt, not its first: start a new run (gh workflow run full.yml)"
+  [ "$attempt" = 1 ] || no "is green on attempt $attempt, not its first: start a new run (gh workflow run full.yml) or tag the newest green commit"
   got="$(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" | jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv')" || no "has no job list"
   bad="$(full_jobs "$(full_want)" <<<"$got")" || no "has jobs that cannot be read"
   [ -z "$bad" ] || no "does not hold every job green: $(paste -sd';' - <<<"$bad")"

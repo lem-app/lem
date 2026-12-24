@@ -33,7 +33,7 @@ BURN_IN_SPEC='^web/tests-runtime/tests/specs/.+\.spec\.ts$' # scripts/burn-in.sh
 
 bad() { echo "ci-paths: $*" >&2; exit 2; }
 job_suite=() job_name=() class_name=() class_kind=() class_suites=() class_re=()
-known=" "
+known=" " browsers=""
 while read -r kind a b c d; do
   case "$kind" in
     '' | '#'*) ;;
@@ -42,12 +42,20 @@ while read -r kind a b c d; do
       [ "$a" != main ] || continue
       known+="$b "
       job_suite+=("$b") job_name+=("$c${d:+ $d}") ;;
+    browsers-before-merge)
+      [[ -z "$browsers" && "$a" =~ ^(yes|no)$ && -z "$b" ]] || bad "$TABLE: browsers-before-merge is yes or no, once: $a $b"
+      browsers="$a" ;;
     class)
+      [ -n "$browsers" ] || bad "$TABLE: no browsers-before-merge before its classes"
       [[ "$b" =~ ^(open|review|security)$ && -n "$d" ]] || bad "$TABLE: not a class: $a $b $c $d"
       rc=0
       [[ "" =~ $d ]] || rc=$?
       [ "$rc" -le 1 ] || bad "$TABLE: class $a: not a pattern: $d"
-      [ "$c" != - ] || c=""
+      case "$c" in
+        -) c="" ;;
+        every) c="$(tr ' ' '\n' <<<"$known" | sort -u | grep -vxE 'static|burn-in|' | paste -sd,)" ;;
+        *) [ "$browsers" = yes ] || c="$(tr , '\n' <<<"$c" | grep -vxE 'page-ffwk|ffwk' | paste -sd,)" ;;
+      esac
       for s in ${c//,/ }; do [[ "$known" == *" $s "* ]] || bad "$TABLE: class $a asks for $s, which is no suite of a pull request"; done
       class_name+=("$a") class_kind+=("$b") class_suites+=("${c//,/ }") class_re+=("$d") ;;
     *) bad "$TABLE: a line that is neither a job nor a class: $kind $a" ;;
@@ -86,7 +94,7 @@ if [ "${1:-}" = --classify ]; then
     [ -n "$f" ] || continue
     class_of "$f" || exit 1
     case "${class_name[K]}:${class_kind[K]}:${class_suites[K]}" in
-      ci:*) w=ci ;;
+      ci:* | pipeline:*) w=ci ;;
       *:security:* | *:review:*) w=reviewed ;;
       quarantine:* | *test* | spec:* | page-harness:*) w=tests ;;
       docs*:* | *:) w=docs ;;
@@ -106,7 +114,7 @@ while IFS= read -r f; do
   if [[ $f =~ $BURN_IN_SPEC ]] && [ -f "$f" ]; then spec=1; fi
 done <<<"$files"
 [ "$unclassed" = 0 ] || exit 1
-if [ "$all" = 1 ]; then suites=" $(printf '%s\n' "${job_suite[@]}" | sort -u | grep -vx burn-in | paste -sd' ') "; fi
+if [ "$all" = 1 ]; then suites=" $(printf '%s\n' "${job_suite[@]}" | sort -u | grep -vxE 'static|burn-in' | paste -sd' ') "; fi
 # A spec that is gone has nothing to repeat.
 [ "$spec" = 1 ] || suites="${suites/ burn-in / }"
 # The Chromium lanes hold every spec the smoke lane does.
