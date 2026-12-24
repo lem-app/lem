@@ -94,7 +94,10 @@ func (s *Service) Trust(w http.ResponseWriter, r *http.Request, _ Principal) {
 }
 
 // Untrust is both a no and a change of mind. It needs no step-up: it only takes away.
-func (s *Service) Untrust(w http.ResponseWriter, r *http.Request, _ Principal) {
+func (s *Service) Untrust(w http.ResponseWriter, r *http.Request, p Principal) {
+	if s.onUntrust != nil {
+		s.onUntrust(p.Session.SID)
+	}
 	value, _ := cookieValue(r, SessionCookie)
 	s.answerTrust(w, r, "unauthenticated", value, func(old []byte, now time.Time, ip string) (store.Session, error) {
 		sess, tabs, err := s.db.UntrustSession(r.Context(), old, now, s.shortAbsolute(),
