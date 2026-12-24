@@ -149,6 +149,7 @@ class PageUser {
 export class HttpApi implements Api {
   private readonly fetch: Fetch;
   private readonly user: PageUser | null;
+  onSignedOut: (() => void) | null = null;
   // What reads the names a machine sealed.
   names: {
     machines(list: readonly MachineSummary[]): void;
@@ -178,6 +179,7 @@ export class HttpApi implements Api {
 
   private refused(problem: Problem, retryAfter: number | null = null): ProblemError {
     if (problem.code === 'user_mismatch' && this.user !== null) this.user.foreign();
+    if (problem.code === 'unauthenticated') this.onSignedOut?.();
     return new ProblemError(problem, retryAfter);
   }
 

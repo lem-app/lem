@@ -938,6 +938,7 @@ type WorkspaceCell struct {
 	Weight    int    `json:"weight"`
 	Split     string `json:"split,omitempty"`
 	Pane      string `json:"pane,omitempty"`
+	Away      int    `json:"away,omitempty"`
 }
 
 type workspaceV1 WorkspaceState
