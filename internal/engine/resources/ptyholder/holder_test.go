@@ -302,6 +302,9 @@ func (h *holderProc) stop() {
 		_ = h.cmd.Process.Kill()
 		<-h.done
 	}
+	if s := h.logText(); strings.Contains(s, "WARNING: DATA RACE") {
+		h.t.Errorf("a data race in the holder:\n%s", s)
+	}
 }
 
 func (h *holderProc) logText() string {
