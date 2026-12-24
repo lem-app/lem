@@ -1,24 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { ArrowsInSimpleIcon } from '@phosphor-icons/react';
+import { ArrowsInSimpleIcon, DotsThreeIcon } from '@phosphor-icons/react';
 import { FullPresence, GuestBar } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
+import { MenuButton } from '@/components/ui/menu';
 import type { Tab } from '@/runtime/workspace';
-import { shownState, useAgentBar } from './agent-bar';
+import { shownState, showLayout, useAgentBar, useRoomForBoth } from './agent-bar';
 import { AgentState, ViewSwitch } from './AgentControls';
 import { fine, useConn } from './conn';
 import { useShownSignals } from './TabSignals';
 
 export function FullBar({ tab, onExit, onKeys }: { tab: Tab; onExit: () => void; onKeys: () => void }) {
-  const agent = useAgentBar(tab.host);
+  const { host } = tab;
+  const agent = useAgentBar(host);
+  const room = useRoomForBoth();
   const conn = useConn(tab);
   const sig = useShownSignals(tab, conn);
   const state = agent !== null && fine(conn) && (
     <AgentState state={shownState(agent.state, sig.state, tab.guest !== undefined)} words />
   );
-  const views = agent !== null && tab.host !== null && (
-    <ViewSwitch host={tab.host} layout={agent.layout} phone={false} compact={false} onKeys={onKeys} />
+  const views = agent !== null && host !== null && (
+    <ViewSwitch host={host} layout={agent.layout} phone={false} compact={false} onKeys={onKeys} />
+  );
+  // Kept while both are shown, or the control beside it would move under the pointer.
+  const more = agent !== null && host !== null && room && (
+    <MenuButton
+      size="icon-sm"
+      variant="ghost"
+      aria-label="More"
+      menuLabel="More"
+      items={[
+        {
+          label: 'Show both',
+          disabled: agent.layout === 'both',
+          onSelect: () => showLayout(host, 'both', onKeys),
+        },
+      ]}
+      data-testid="full-more"
+    >
+      <DotsThreeIcon aria-hidden="true" />
+    </MenuButton>
   );
   const exit = (
     <Button
@@ -40,6 +62,7 @@ export function FullBar({ tab, onExit, onKeys }: { tab: Tab; onExit: () => void;
       <GuestBar tab={tab}>
         {state}
         {views}
+        {more}
         {exit}
       </GuestBar>
     );
@@ -55,6 +78,7 @@ export function FullBar({ tab, onExit, onKeys }: { tab: Tab; onExit: () => void;
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {views}
           <FullPresence tab={tab} />
+          {more}
           {exit}
         </span>
       </div>

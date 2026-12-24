@@ -58,6 +58,15 @@ export const AGENT_ICON: Partial<Record<AgentShown, { icon: Icon; className: str
 // in internal/control/web/agent-view.js.
 export const AGENT_BOTH_MIN = 720;
 
+const onResize = (fn: () => void) => {
+  window.addEventListener('resize', fn);
+  return () => window.removeEventListener('resize', fn);
+};
+
+/** Whether a frame as wide as the window has the room for both views. */
+export const useRoomForBoth = (): boolean =>
+  useSyncExternalStore(onResize, () => window.innerWidth >= AGENT_BOTH_MIN);
+
 export type AgentView = 'agent' | 'terminal';
 
 export const AGENT_VIEW: { view: AgentView; label: string; icon: Icon }[] = [

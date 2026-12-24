@@ -282,3 +282,21 @@ for (const w of WIDTHS) {
     });
   }
 }
+
+for (const w of (process.env.RT_PREVIEW_WIDTHS || '768,1280').split(',').map(Number).filter((n) => n >= 768)) {
+  for (const guest of [false, true]) {
+    test(`full screen, More open, ${guest ? 'a guest' : 'the owner'}, ${w} px`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: 800 });
+      await agent.session();
+      await agent.say(...STORY);
+      if (guest) await openAsViewer(page, { typist: true });
+      const f = guest ? await resourceFrame(page, RES.termA) : await terminal(page);
+      await activateFrame(page, f);
+      await fullScreen(page, RES.termA);
+      await page.getByTestId('full-more').click();
+      await expect(page.getByRole('menuitem', { name: 'Show both' })).toBeVisible();
+      await drawn(page);
+      await page.screenshot({ path: `${OUT}/full-more-${guest ? 'guest' : 'owner'}-${w}.png` });
+    });
+  }
+}

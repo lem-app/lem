@@ -30,7 +30,7 @@ import { Button } from '@/components/ui/button';
 import { Popover } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip } from '@/components/ui/tooltip';
-import { shownState, showLayout, useAgentBar } from '@/components/workspace/agent-bar';
+import { shownState, showLayout, useAgentBar, useRoomForBoth } from '@/components/workspace/agent-bar';
 import { AgentState, ViewSwitch } from '@/components/workspace/AgentControls';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
 import {
@@ -623,6 +623,7 @@ function Bar({
   const { host } = shell;
   const agent = useAgentBar(host);
   const narrow = useNarrow();
+  const room = useRoomForBoth();
   const dot = shared || agent !== null;
   const giveKeys = () => shell.giveKeys();
   return (
@@ -709,7 +710,7 @@ function Bar({
           keys={shell}
           appearance={me.kind === 'terminal' ? (back) => setLook({ back }) : null}
           both={
-            agent !== null && host !== null && agent.layout !== 'both' && !narrow
+            agent !== null && host !== null && agent.layout !== 'both' && room
               ? () => showLayout(host, 'both', giveKeys)
               : null
           }

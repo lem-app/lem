@@ -8,7 +8,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, U1, U2, activateFrame, choosePane, fullScreen, hostLog, paneHead, paneItem, phoneMore, pressChrome, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
+import { D, RES, U1, U2, activateFrame, choosePane, fullScreen, hostLog, paneHead, paneItem, phoneMore, pressChrome, setGlobalHooks, signIn, splitOpen, workspace, paneMenu, menusSettled } from '../lib/rt.ts';
 import { STORY, agent, state, terminal, view } from '../lib/agent.ts';
 import { ACCOUNT_FLOOR, guestOf, live, measureBar, shellAt, tabRt } from '../lib/tab-shell.ts';
 
@@ -457,6 +457,32 @@ test('full screen has the same control for the two views, and Ctrl+` changes the
   await expect.poll(() => typed(t0)).toBe('ls');
 });
 
+for (const [what, width, split] of [['at 768 px', 768, false], ['of two at 1280 px', 1280, true]] as const) {
+  test(`a pane ${what} is too narrow for both views, and full screen has them in More`, async ({ page, browserName }) => {
+    if (browserName !== 'chromium')
+      await page.addInitScript(() => Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false }));
+    await page.setViewportSize({ width, height: 800 });
+    await agent.session();
+    await agent.say(...STORY);
+    const f = await terminal(page);
+    if (split) await splitOpen(page, RES.termA, RES.termB);
+    await choosePane(page, RES.termA);
+    await expect.poll(() => f.evaluate(() => innerWidth)).toBeLessThan(720);
+    const menu = await paneMenu(page, RES.termA);
+    await expect(menu.getByRole('menuitem', { name: 'Full screen', exact: true })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Show both' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await menusSettled(page);
+    await fullScreen(page, RES.termA);
+    await page.getByTestId('full-bar').getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: 'Show both' }).click();
+    await expect(view(f)).toBeVisible();
+    await expect(f.locator('.xterm')).toBeVisible();
+    for (const name of ['Agent', 'Terminal'])
+      await expect(page.getByTestId('full-bar').getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+}
+
 /** The own tab's bar: its height, the controls off the screen, those under it, and whether the page scrolls sideways. */
 const row = async (p: Page) => {
   const m = await measureBar(p);
@@ -492,6 +518,15 @@ test('a tab of its own has the same state and control for the two views in its b
   await expect(conversation).toBeVisible();
   await expect(f.locator('.xterm')).toBeVisible();
   for (const name of ['Agent', 'Terminal'] as const) await expect(half(name)).toHaveAttribute('aria-pressed', 'true');
+
+  await half('Agent').click();
+  for (const [width, offered] of [[719, 0], [720, 1]] as const) {
+    await own.setViewportSize({ width, height: 720 });
+    await bar.getByTestId('tab-more').click();
+    await expect(own.getByTestId('tab-more-panel')).toBeVisible();
+    await expect(own.getByRole('button', { name: 'Show both' }), `at ${width} px`).toHaveCount(offered);
+    await own.keyboard.press('Escape');
+  }
 
   for (const width of [390, 320]) {
     await own.setViewportSize({ width, height: 720 });

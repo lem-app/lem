@@ -4,9 +4,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { MAX_ICE_PER_CID, ResourceFrame, iceServersFor, offerMode, relayTiers, relayUrlTier, selectedPath } from '../lem-frame.js';
+import { D_TO_F, MAX_ICE_PER_CID, ResourceFrame, iceServersFor, offerMode, relayTiers, relayUrlTier, selectedPath } from '../lem-frame.js';
 import { FLAG_SYN, SwspChannel } from '../connection.js';
 import { encodeBase64Url } from '../lem-protocol.js';
+import { FRAME_CONTRACT } from '../lem-wire.js';
 
 const ROOT = new URL('../../../../', import.meta.url);
 const origins = JSON.parse(readFileSync(new URL('protocol/vectors/origin-v1.json', ROOT), 'utf8'));
@@ -424,6 +425,12 @@ test('sessions_ask: a terminal shown in a tab of its own does not take it from t
         await settle();
         assert.deepEqual(got, want, origin);
     }
+});
+
+test('the messages taken from the dashboard are the schema\'s to a frame, and no other', () => {
+    const { messages } = FRAME_CONTRACT.channels.frame;
+    const toFrame = Object.keys(messages).filter((t) => ['D→frame', 'both'].includes(messages[t].dir));
+    assert.deepEqual([...D_TO_F].sort(), toFrame.sort());
 });
 
 test('agent_layout: a terminal takes it after init, from its origin only; an app never', async () => {

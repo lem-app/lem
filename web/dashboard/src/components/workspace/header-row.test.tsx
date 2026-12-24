@@ -169,6 +169,10 @@ describe('The header row', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
     expect(t.host.agentLayout).toHaveBeenCalledWith('terminal');
     expect(onKeys).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Show both' }));
+    expect(t.host.agentLayout).toHaveBeenLastCalledWith('both');
+    expect(onKeys).toHaveBeenCalledTimes(2);
   });
 
   it('its name opens the menu where the press ends, and only in the pane the user is in', () => {
