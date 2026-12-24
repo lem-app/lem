@@ -10,7 +10,7 @@
 #   scripts/ci-paths.sh                 # this checkout vs origin/main, untracked included
 #   scripts/ci-paths.sh <base> <head>
 #   scripts/ci-paths.sh --files <file>  # one path a line
-#   CI_TIER=push|fast|queue CI_FULL=1 scripts/ci-paths.sh ...
+#   CI_TIER=fast|queue CI_FULL=1 scripts/ci-paths.sh ...
 #   scripts/ci-paths.sh --classify <file>  # "<class> <path>" for each path, one a line
 #
 # --classify sorts paths by what a failure there costs, for queue.sh:
@@ -18,12 +18,9 @@
 # ci (.github/ or scripts/: ci-reuse.sh's test, which makes main run everything).
 #
 # Prints name=true|false lines for $GITHUB_OUTPUT and plan_ok=true last; the
-# gate refuses a plan without it. The fast tier is a batch's (scripts/rollup.sh)
-# and never runs a full-tier suite. The push tier is any other pull request's:
-# the fast one without the browser shards, which cost most of it and run on the
-# batch and in the queue; browsers_later=true says the change needs some. The
-# queue tier, the default so a caller that names none gets more, adds the
-# full-tier suites the paths reach.
+# gate refuses a plan without it. The fast tier is a pull request's and never
+# runs a full-tier suite. The queue tier, the default so a caller that names none
+# gets more, adds the full-tier suites the paths reach.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -36,16 +33,7 @@ cd "$REPO_ROOT"
 KEYS="go go_race_cp harness dashboard runtime e2e e2e_cp risky runtime_full e2e_full go_full bundle installer macos macos_installer full"
 
 TIER="${CI_TIER:-queue}"
-case "$TIER" in push | fast | queue) ;; *) echo "ci-paths: CI_TIER is '$TIER', not push, fast or queue" >&2; exit 2 ;; esac
-# The fast tier's own answer with the shards taken out, so that the two cannot
-# drift apart in anything else.
-if [ "$TIER" = push ]; then
-  plan="$(CI_TIER=fast bash "$0" "$@")"
-  later=false
-  if grep -qE '^(runtime|e2e|e2e_cp)=true$' <<<"$plan"; then later=true; fi
-  sed -E "s/^(runtime|e2e|e2e_cp)=true\$/\\1=false/; s/^tier=fast\$/tier=push/; s/^browsers_later=false\$/browsers_later=$later/" <<<"$plan"
-  exit 0
-fi
+case "$TIER" in fast | queue) ;; *) echo "ci-paths: CI_TIER is '$TIER', not fast or queue" >&2; exit 2 ;; esac
 FULL_KEYS="runtime_full e2e_full go_full bundle installer macos macos_installer"
 
 # In the queue e2e_cp holds the smoke lane and go_full holds go, the harness
@@ -61,7 +49,6 @@ everything() {
     fi
   done
   echo "burn_in=$burn_in"
-  echo "browsers_later=false"
   echo "tier=$TIER"
   echo "plan_ok=true"
 }
@@ -293,6 +280,5 @@ echo "macos=$(tf full_if ENGINE MACOS OWN_MACOS)"
 echo "macos_installer=$(tf full_if ENGINE MACOS_INSTALLER OWN_MACOS_INSTALLER)"
 echo "full=false"
 echo "burn_in=$burn_in"
-echo "browsers_later=false"
 echo "tier=$TIER"
 echo "plan_ok=true"

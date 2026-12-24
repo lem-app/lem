@@ -252,13 +252,15 @@ export interface WorkspaceView {
   tiles: Tiles | null;
 }
 
-export interface Tiles {
+export interface OpenTiles {
   workspaces: readonly Item[];
   current: Item;
   index: number;
   selected: string;
   zoom: string | null;
 }
+
+export type Tiles = OpenTiles | (Omit<OpenTiles, 'current'> & { current: null });
 
 export type PanePlace =
   | { workspace: string }
@@ -395,8 +397,7 @@ export class Workspaces {
     this.store = store;
     this.v2 = opts.panes !== false;
     if (this.v2) {
-      const c = currentOf(this.model, readCurrent(store, userId), 0);
-      this.current = c.item.id;
+      this.current = readCurrent(store, userId);
       this.view = { ...this.view, tiles: this.tilesOf() };
     }
     this.view = { ...this.view, rail: readRail(store, userId) };
@@ -470,9 +471,8 @@ export class Workspaces {
   private keptIds(): Set<string> {
     const kept = new Set<string>();
     if (this.shown) for (const id of this.onScreen()) if (id !== null && id !== '') kept.add(id);
-    if (this.v2)
-      for (const k of leaves(currentOf(this.model, this.current, this.currentAt).item.root).map(keyOf))
-        if (k !== '') kept.add(k);
+    const root = this.v2 ? this.root : null;
+    if (root !== null) for (const id of panesOf(root)) kept.add(id);
     return kept;
   }
 
@@ -604,6 +604,7 @@ export class Workspaces {
 
   private tilesOf(): Tiles {
     const { item, index } = currentOf(this.model, this.current, this.currentAt);
+    if (item === null) return { workspaces: [], current: null, index, selected: '', zoom: null };
     const keys = leaves(item.root).map(keyOf);
     const sel = this.selectedIn.get(item.id);
     const z = this.zoomIn.get(item.id);
@@ -671,8 +672,8 @@ export class Workspaces {
     const dir = v.layout === 'split' ? 'row' : 'column';
     let w: [number, number] = [5000, 5000];
     if (this.v2) {
-      const r = currentOf(this.model, this.current, this.currentAt).item.root;
-      const [a, b] = r.kind === 'split' && r.dir === dir && r.children.length === 2 ? r.children : [];
+      const r = this.root;
+      const [a, b] = r?.kind === 'split' && r.dir === dir && r.children.length === 2 ? r.children : [];
       if (a !== undefined && b !== undefined) w = [a.weight, b.weight];
     }
     return split(dir, [leaf(v.panes[0], w[0]), leaf(v.panes[1], w[1])]);
@@ -758,7 +759,7 @@ export class Workspaces {
     for (const id of [...this.zoomIn.keys()])
       if (!next.workspaces.some((w) => w.id === id)) this.zoomIn.delete(id);
     const c = currentOf(next, this.current, this.currentAt);
-    this.setCurrent(c.item.id, c.index);
+    this.setCurrent(c.item?.id ?? '', c.index);
     for (const t of gone) {
       t.conn?.close('user');
       if (t.elsewhere === true) writeElsewhere(this.store, this.userId, t.id, false);
@@ -770,8 +771,13 @@ export class Workspaces {
     return null;
   }
 
+  private get root(): TreeNode | null {
+    return currentOf(this.model, this.current, this.currentAt).item?.root ?? null;
+  }
+
+  // Empty while there is no workspace.
   private get here(): string {
-    return currentOf(this.model, this.current, this.currentAt).item.id;
+    return currentOf(this.model, this.current, this.currentAt).item?.id ?? '';
   }
 
   select(key: string): void {
@@ -868,7 +874,8 @@ export class Workspaces {
   }
 
   nudge(paneId: string, side: Side): Refusal | null {
-    const root = currentOf(this.model, this.current, this.currentAt).item.root;
+    const root = this.root;
+    if (root === null) return 'missing';
     const next = neighbour(root, paneId, side);
     if (next !== null) return this.movePane(paneId, { swap: next });
     if (spansEdge(root, paneId, side)) return 'missing';
@@ -876,8 +883,8 @@ export class Workspaces {
   }
 
   canNudge(paneId: string, side: Side): boolean {
-    const root = currentOf(this.model, this.current, this.currentAt).item.root;
-    if (leaves(root).length < 2) return false;
+    const root = this.root;
+    if (root === null || leaves(root).length < 2) return false;
     return neighbour(root, paneId, side) !== null || !spansEdge(root, paneId, side);
   }
 
@@ -895,7 +902,7 @@ export class Workspaces {
     const v = this.view;
     if (v.full !== null) return [v.full];
     const t = v.tiles;
-    if (t === null) return [];
+    if (t === null || t.current === null) return [];
     if (t.zoom !== null) return [t.zoom];
     const keys = leaves(t.current.root).map(keyOf);
     const one = this.narrow || this.cramped ? [t.selected] : keys;
@@ -1052,7 +1059,7 @@ export class Workspaces {
     const v = this.view;
     const on = v.tabs.filter((t) => t.ref.id === resourceId);
     if (this.v2) {
-      const here = new Set(v.tiles === null ? [] : leaves(v.tiles.current.root).map(keyOf));
+      const here = new Set(this.root === null ? [] : panesOf(this.root));
       return on.find((t) => here.has(t.id)) ?? on[0];
     }
     const other = v.focus === 0 ? 1 : 0;

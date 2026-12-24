@@ -50,7 +50,7 @@ const PAGES: { label: string; path: string; icon: Icon }[] = [
   { label: 'Home', path: '/', icon: HouseIcon },
   { label: 'Apps', path: '/apps', icon: AppWindowIcon },
   { label: 'Terminals', path: '/terminals', icon: TerminalWindowIcon },
-  { label: 'Workspace', path: '/workspace', icon: LayoutIcon },
+  { label: 'Workspaces', path: '/workspace', icon: LayoutIcon },
   { label: 'Machines', path: '/machines', icon: HardDrivesIcon },
   { label: 'Settings & security', path: '/settings', icon: GearSixIcon },
 ];

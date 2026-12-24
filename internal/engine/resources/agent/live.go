@@ -16,6 +16,8 @@ const (
 type Live struct {
 	// A terminal's id, or a pane's key (Config.Pane).
 	Terminal string
+	// Where the agent itself runs: Terminal, or the pane Terminal follows.
+	In string
 	// The agent's own process, by the kernel's word.
 	PID int
 	// Which agent it is, its own id of the conversation, the folder it began in, and what it calls
@@ -33,7 +35,7 @@ func (h *Hub) Live() []Live {
 	var out []Live
 	for id, t := range h.terms {
 		if s := h.shownIn(t); s != nil {
-			out = append(out, Live{Terminal: id, PID: s.pid, Agent: s.who.Agent, ID: s.who.ID, Cwd: s.who.Cwd, Title: s.title, State: s.does, Since: s.since})
+			out = append(out, Live{Terminal: id, In: s.term, PID: s.pid, Agent: s.who.Agent, ID: s.who.ID, Cwd: s.who.Cwd, Title: s.title, State: s.does, Since: s.since})
 		}
 	}
 	return out
