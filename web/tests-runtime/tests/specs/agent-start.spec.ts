@@ -198,6 +198,23 @@ test('an answer that comes after the user started Claude changes nothing', async
   expect(await typed(res)).toBe('claude\r');
 });
 
+// The two cross on their way, so the frame has to know too: told here past the dashboard's own check.
+test('nor does one that crosses the frame\'s word that it has typed', async ({ page }) => {
+  const { res, f } = await sendUnsaid(page);
+  await expect(strip(f)).toContainText('Waiting for Claude', { timeout: 45_000 });
+  expect(await typed(res)).toBe('claude\r');
+  await f.evaluate(() => addEventListener('message', (e) => {
+    if (e.data.t === 'agent_start') requestAnimationFrame(() => requestAnimationFrame(() => { document.documentElement.dataset['taken'] = ''; }));
+  }));
+  await (await f.frameElement()).evaluate((el) => {
+    const { contentWindow, src } = el as HTMLIFrameElement;
+    contentWindow!.postMessage({ v: 1, t: 'agent_start', do: 'start', agent: 'opencode', again: true, text: 'hello' }, new URL(src).origin);
+  });
+  await expect(f.locator('html')).toHaveAttribute('data-taken', '');
+  await expect(strip(f)).toContainText('Waiting for Claude');
+  expect(await typed(res)).toBe('claude\r');
+});
+
 test('nor what is typed in another tab', async ({ page, context }) => {
   const stored: string[] = [];
   page.on('response', (r) => {
