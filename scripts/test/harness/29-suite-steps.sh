@@ -4,9 +4,10 @@
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 # A suite is green when its test step is, so the step is pinned whole: its
-# condition, its environment and what it runs. A suite's own workflow file runs
-# no more than that suite before the merge, which a step that cannot fail would
-# pass. Every other step that runs something is pinned by its name.
+# condition, its environment and what it runs, with its job's condition and
+# matrix. A suite's own workflow file runs no more than that suite before the
+# merge, which a step that cannot fail would pass. Every other step that runs
+# something is pinned by its name.
 SS_FILES="ci dashboard go runtime-e2e e2e bundle installer macos macos-installer burn-in"
 # Steps that test nothing: they set up, or say what a test step did.
 SS_OTHER='This queue group is still live
@@ -44,7 +45,7 @@ ss_steps() { # workflow file: its steps that run something, by job, and whatever
     !j {if ($0 ~ /^(env|defaults) *:/) {top = 1; print} else if ($0 ~ /^[^ ]/) top = 0; else if (top) print; next}
     /^  [^ ]/ {out(); job = $1; sub(/:$/, "", job); s = 0; odd = 0; next}
     /^    steps:$/ {s = 1; odd = 0; next}
-    /^    [^ ]/ {out(); s = 0; odd = ($1 !~ /^(name|if|needs|runs-on|timeout-minutes|strategy|permissions|outputs):$/); if (odd) print job ": " $0; next}
+    /^    [^ ]/ {out(); s = 0; odd = ($1 !~ /^(name|needs|runs-on|timeout-minutes|permissions|outputs):$/); if (odd) print job ": " $0; next}
     !s {if (odd) print; next}
     /^      - / {out(); step = substr($0, 7); next}
     {step = step "\n" substr($0, 7)}
@@ -112,6 +113,7 @@ dashboard
     node scripts/check-rules.mjs --self-test
     node scripts/check-rules.mjs
 == go.yml
+go:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go') }}
 go (This queue group is still live)
 go (What a pass only on retry does (scripts/retried-pass.sh))
 go
@@ -121,6 +123,7 @@ go
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh
+go-race-cp:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -race (control plane, protocol)') }}
 go-race-cp (This queue group is still live)
 go-race-cp (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-cp
@@ -129,6 +132,7 @@ go-race-cp
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh
+go-race-engine:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -race (engine, installer)') }}
 go-race-engine (This queue group is still live)
 go-race-engine (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-engine
@@ -137,6 +141,7 @@ go-race-engine
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh
+go-race-holder:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -race (terminal holder, screen)') }}
 go-race-holder (This queue group is still live)
 go-race-holder (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-holder
@@ -145,6 +150,7 @@ go-race-holder
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: LEM_GO_TEST_RACE=holder ./scripts/go-test.sh
+go-harness:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go (harness tests)') }}
 go-harness (This queue group is still live)
 go-harness (What a pass only on retry does (scripts/retried-pass.sh))
 go-harness
@@ -154,9 +160,15 @@ go-harness
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/harness-test.sh
+verdict:     if: ${{ !cancelled() && !inputs.called }}
 verdict (This queue group is still live)
 verdict (Every job passed)
 == runtime-e2e.yml
+runtime-e2e:     strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        part: ${{ fromJSON(inputs.parts || '["webkit 1/6", "webkit 2/6", "webkit 3/6", "webkit 4/6", "webkit 5/6", "webkit 6/6", "firefox 1/4", "firefox 2/4", "firefox 3/4", "firefox 4/4", "chromium 1/5", "chromium 2/5", "chromium 3/5", "chromium 4/5", "chromium 5/5"]') }}
 runtime-e2e (This queue group is still live)
 runtime-e2e (What a pass only on retry does (scripts/retried-pass.sh))
 runtime-e2e
@@ -181,9 +193,15 @@ runtime-e2e
   run: ./scripts/runtime-e2e.sh --fully-parallel
 runtime-e2e (Retried tests to the job summary)
 runtime-e2e (Quarantined tests to the job summary)
+verdict:     if: ${{ !cancelled() && !inputs.called }}
 verdict (This queue group is still live)
 verdict (Every job passed)
 == e2e.yml
+e2e:     strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        lanes: ${{ fromJSON(inputs.lanes || '["chromium:1/6", "chromium:2/6", "chromium:3/6", "chromium:4/6", "chromium:5/6", "chromium:6/6", "probe:1/4", "probe:2/4", "probe:3/4 probe:4/4", "samesite:1/3", "samesite:2/3 allowance", "samesite:3/3", "cut", "lock:1/3", "lock:2/3", "lock:3/3", "firefox:1/3 webkit:1/3", "firefox:2/3 webkit:2/3", "firefox:3/3 webkit:3/3"]') }}
 e2e (This queue group is still live)
 e2e (What a pass only on retry does (scripts/retried-pass.sh))
 e2e
@@ -206,9 +224,15 @@ e2e
 - name: The clean script's guards (scripts/e2e-clean-test.sh)
   if: matrix.lanes == 'samesite:2/3 allowance'
   run: ./scripts/e2e-clean-test.sh
+verdict:     if: ${{ !cancelled() && !inputs.called }}
 verdict (This queue group is still live)
 verdict (Every job passed)
 == bundle.yml
+bundle:     strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [1, 2, 3, 4, 5]
 bundle (This queue group is still live)
 bundle (What a pass only on retry does (scripts/retried-pass.sh))
 bundle
@@ -219,6 +243,7 @@ bundle
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/bundle-test.sh
+verdict:     if: ${{ !cancelled() && !inputs.called }}
 verdict (This queue group is still live)
 verdict (Every job passed)
 == installer.yml
@@ -239,6 +264,7 @@ release
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/release-test.sh
+verdict:     if: ${{ !cancelled() && !inputs.called }}
 verdict (This queue group is still live)
 verdict (Every job passed)
 == macos.yml
@@ -318,6 +344,7 @@ shipped
     keys="$(printf '%16s' "$(sed -n 1p internal/release/testdata/minisign/test-a.pub | awk '{print $NF}')" | tr ' ' 0)"
     bash e2e/macos/shipped-test.sh --install-sh https://127.0.0.1:8443/v0.1.0/install.sh \
       --version 0.1.0 --mirror https://127.0.0.1:8443/v0.1.0 --keys "$keys" --test-build
+verdict:     if: ${{ !cancelled() && !inputs.called }}
 verdict (This queue group is still live)
 verdict (Every job passed)
 == burn-in.yml
@@ -332,6 +359,10 @@ plan
     set -euo pipefail
     [ "$EVENT" = pull_request ] || { echo "burn-in: a pull request's, not a $EVENT run's" >&2; exit 1; }
     scripts/burn-in.sh --plan HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
+burn-in:     if: needs.plan.outputs.specs != ''
+burn-in:     strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 burn-in (This queue group is still live)
 burn-in
 - name: Repeat the changed specs (scripts/burn-in.sh)
@@ -392,6 +423,10 @@ CMDS
 check "suite steps guard: e2e.yml's lanes swapped for one fail" ss_plant e2e 's/^( +E2E_LANES: ).*/\1cut/'
 check "suite steps guard: ... the runtime's shard" ss_plant runtime-e2e 's/^( +RT_SHARD: ).*/\11\/99/'
 check "suite steps guard: ... the bundle's part" ss_plant bundle 's/^( +BUNDLE_PART: ).*/\11/'
+check "suite steps guard: a shard left out of e2e.yml's matrix fails" ss_plant e2e 's/^      matrix:$/&\n        exclude:\n          - lanes: cut/'
+check "suite steps guard: ... or of the runtime's" ss_plant runtime-e2e 's/^      matrix:$/&\n        exclude:\n          - part: webkit 1\/6/'
+check "suite steps guard: ... or of the bundle's" ss_plant bundle 's/^      matrix:$/&\n        exclude:\n          - part: 1/'
+check "suite steps guard: a job that never runs fails" ss_plant installer '0,/^    steps:$/s//    if: false\n&/'
 check "suite steps guard: a new step that runs something fails" ss_plant e2e '0,/^      - name: Run the end-to-end/s//      - run: echo true >scripts\/e2e.sh\n&/'
 check "suite steps guard: a shell for all of a job's steps fails" ss_plant e2e 's/^    steps:$/    defaults:\n      run:\n        shell: bash +e {0}\n&/'
 check "suite steps guard: ... or of the file's" ss_plant e2e 's/^jobs:$/defaults:\n  run:\n    shell: bash +e {0}\n&/'

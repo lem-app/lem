@@ -190,6 +190,19 @@ check "reviewed: a green Gate with the jobs its change needs is queued, and neve
 qv_all web/dashboard/src/lock/core.ts
 qv files.7 web/dashboard/src/lock/core.ts; qv_ran "${QV_JOBS[@]}"
 check "reviewed: ... a Lock change's own too" qg_ok "7 MERGEABLE|7 queued a"
+# A runtime spec that the pull request deletes is still in this checkout, so the
+# burn-in is asked for here; its Gate, of the merged tree, rightly had none.
+QV_SPEC=web/tests-runtime/tests/specs/qv-gone.spec.ts
+mkdir -p "${QV_SPEC%/*}" && touch "$QV_SPEC"
+qv_all "$QV_SPEC"
+qv_deleted() { qv files.7 "$QV_SPEC"; qv_ran "${QV_JOBS[@]/success burn-in \/ burn-in plan/skipped burn-in}"; }
+qv_deleted
+check "reviewed: one that deletes a runtime spec is queued without its burn-in" eval '
+  [[ " ${QV_JOBS[*]} " == *" burn-in / burn-in plan "* ]] && qg_ok "7 MERGEABLE|7 queued a"'
+qv_deleted; sed "/grep -vxF 'burn-in . burn-in plan'/d" scripts/queue.sh >"$QV_WITHOUT"
+check "reviewed plant: ... and without the rule never would be" eval '
+  ! cmp -s scripts/queue.sh "$QV_WITHOUT" && ! QG_SH="$QV_WITHOUT" qg && qg_says "(burn-in / burn-in plan)"'
+rm -f "$QV_SPEC"
 qv files.7 "$QV_DASH"
 check "reviewed: a run whose jobs cannot be read is not queued" eval '! qg && ! grep -q queued "$QG/log"'
 qv

@@ -131,6 +131,9 @@ whole() { # N RUN [going], sets lacks: the jobs it left out, or, still going, sk
   local jobs ran
   files_of "$1"
   jobs="$(bash "$REPO_ROOT/scripts/ci-paths.sh" --jobs --files "$SCRATCH/files.$1")" || exit 1
+  # Asked for where a changed spec is still in the tree, which this checkout,
+  # not the merged one, cannot tell: scripts/queue-entries.sh does, in the queue.
+  jobs="$(grep -vxF 'burn-in / burn-in plan' <<<"$jobs" || true)"
   ran="$(api gh run view "$2" --json jobs -q '.jobs[] | .conclusion + " " + .name')" || exit 1
   if [ -n "${3:-}" ]; then
     # A suite skipped whole goes by its call's name alone.
