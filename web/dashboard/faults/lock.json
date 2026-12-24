@@ -1660,6 +1660,16 @@
         "file": "lock/core.test.ts",
         "name": "two tabs > of which one adds a passkey during a touch in the other both list it after that, with no word between them"
       }
+    },
+    {
+      "id": "unsure-by-the-offer-alone",
+      "file": "machine/link.ts",
+      "find": "if (!offered && kept === 'none') return false;",
+      "put": "if (!offered) return false;",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > asks where it knew a lock and lost what it kept of it, though a machine says there is none: the control plane leaves out that it offers one"
+      }
     }
   ]
 }
