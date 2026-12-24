@@ -24,6 +24,7 @@ import { Kbd, modShortcut } from '@/components/ui/kbd';
 import { useInventory } from '@/lib/inventory';
 import { sharedBadge, useSharing } from '@/lib/share-store';
 import { navigate, type Route } from '@/lib/router';
+import { SETTINGS_PAGES, SETTINGS_PATH } from '@/lib/settings-pages';
 import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
 import { NavLink, NewCount, WorkspaceCount } from './nav';
@@ -32,11 +33,11 @@ const TITLES: Record<Route['name'], string> = {
   home: 'Home',
   apps: 'Apps',
   terminals: 'Terminals',
-  workspace: 'Workspace',
+  workspace: 'Workspaces',
   machines: 'Machines',
   machine: 'Machines',
   add: 'Add machine',
-  settings: 'Settings & security',
+  settings: 'Settings',
   shared: 'Shared with me',
   invitation: 'Invitation',
   tab: 'Open in its own tab',
@@ -49,6 +50,11 @@ function crumbs(route: Route, alias: string | undefined): Crumb[] {
   if (route.name === 'machine')
     return [{ label: 'Machines', path: '/machines' }, { label: alias ?? route.machineId }];
   if (route.name === 'add') return [{ label: 'Machines', path: '/machines' }, { label: TITLES.add }];
+  if (route.name === 'settings' && route.page !== undefined)
+    return [
+      { label: TITLES.settings, path: SETTINGS_PATH },
+      { label: SETTINGS_PAGES.find((p) => p.id === route.page)?.name ?? '' },
+    ];
   return [{ label: TITLES[route.name] }];
 }
 
@@ -95,7 +101,9 @@ function revealCurrent(strip: HTMLElement): void {
   if (!current) return;
   const a = current.getBoundingClientRect();
   const b = strip.getBoundingClientRect();
-  if (a.right > b.right) strip.scrollLeft += a.right - b.right;
+  // The end padding is as wide as the fade over it.
+  const end = b.right - parseFloat(getComputedStyle(strip).paddingRight);
+  if (a.right > end) strip.scrollLeft += a.right - end;
   else if (a.left < b.left) strip.scrollLeft -= b.left - a.left;
 }
 
@@ -131,7 +139,7 @@ function MobileNav({ route, workspaces }: { route: Route; workspaces: number }) 
         route.name === 'workspace',
         LayoutIcon,
         <>
-          Workspace
+          Workspaces
           <WorkspaceCount n={workspaces} />
         </>,
       )}
@@ -152,7 +160,7 @@ function MobileNav({ route, workspaces }: { route: Route; workspaces: number }) 
             <NewCount n={sharedBadge(snap)} what="new" />
           </>,
         )}
-      {item('/settings', route.name === 'settings', GearSixIcon, 'Settings')}
+      {item(SETTINGS_PATH, route.name === 'settings', GearSixIcon, 'Settings')}
     </nav>
   );
 }

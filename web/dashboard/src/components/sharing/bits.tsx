@@ -129,31 +129,26 @@ export function Identity({
   );
 }
 
-export function Group({
-  title,
-  count,
-  children,
-  level = 2,
-}: {
-  title: string;
-  count: number;
-  children: ReactNode;
-  level?: 2 | 3;
-}) {
+export function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
   const id = useId();
   if (count === 0) return null;
-  const H = level === 2 ? 'h2' : 'h3';
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2">
-      <H id={id} className={level === 2 ? 'text-base font-semibold tracking-tight' : 'text-sm font-semibold'}>
+      <h2 id={id} className="text-base font-semibold tracking-tight">
         {title} <span className="font-normal text-muted-foreground">({count})</span>
-      </H>
-      <Card>
-        <ul aria-label={title} className="flex flex-col divide-y divide-border px-4">
-          {children}
-        </ul>
-      </Card>
+      </h2>
+      <Rows label={title}>{children}</Rows>
     </section>
+  );
+}
+
+export function Rows({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Card>
+      <ul aria-label={label} className="flex flex-col divide-y divide-border px-4">
+        {children}
+      </ul>
+    </Card>
   );
 }
 

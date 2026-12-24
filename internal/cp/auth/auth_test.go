@@ -310,6 +310,7 @@ func TestReturnToIsLocalOnly(t *testing.T) {
 		}
 	}
 	for _, v := range []string{"/", "/machines", "/enroll?x=1", "/a/b",
+		"/settings/account", "/settings/security", "/settings/lock", "/settings/sharing", "/settings/appearance", "/settings/notifications",
 		"/workspaces/" + strings.Repeat("a", 31) + "-/" + strings.Repeat("_", 32)} {
 		if got := auth.SafeReturnTo(v); got != v {
 			t.Errorf("SafeReturnTo(%q) = %q", v, got)

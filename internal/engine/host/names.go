@@ -18,6 +18,7 @@ type sealedNames struct {
 
 	mu    sync.Mutex
 	names *protocol.Names
+	epoch uint32
 	// One key seals only so many names, so a name is sealed when it is new and not at each report.
 	kept map[wire.Ref]sealedName
 
@@ -44,7 +45,7 @@ func (s *sealedNames) setSecret(km protocol.MachineSecret, epoch uint32) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.names, s.kept = names, nil
+	s.names, s.epoch, s.kept = names, epoch, nil
 	return err
 }
 
@@ -59,8 +60,8 @@ func (s *sealedNames) replace(km protocol.MachineSecret, epoch uint32) error {
 }
 
 // seal puts in each item its label's sealed form. One that cannot be sealed gets none: the browser
-// shows what the item is, and the rest of the report goes out.
-func (s *sealedNames) seal(items []wire.InventoryItem) {
+// shows what the item is, and the rest of the report goes out. It returns the secret's epoch.
+func (s *sealedNames) seal(items []wire.InventoryItem) uint32 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	kept := make(map[wire.Ref]sealedName, len(items))
@@ -77,4 +78,5 @@ func (s *sealedNames) seal(items []wire.InventoryItem) {
 		it.Name = n.sealed
 	}
 	s.kept = kept
+	return s.epoch
 }

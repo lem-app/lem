@@ -29,8 +29,9 @@ import { hasAccess } from '@/lock/shares';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { LockDelivery } from '@/components/lock/LockDelivery';
 import { Reminder } from '@/components/lock/Reminder';
+import { useWithoutWorkspace } from '@/components/workspace/sync-status';
 import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
-import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
+import { canonicalWorkspace, navigate, parseRoute, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import type { Workspaces } from '@/runtime/workspace';
 import { useKeyboardLayout, useStillWhilePressed } from '@/lib/viewport';
@@ -60,7 +61,7 @@ function Page({ route }: { route: Route }) {
     case 'add':
       return <AddPage />;
     case 'settings':
-      return <SettingsPage />;
+      return <SettingsPage page={route.page} />;
     case 'shared':
       return <SharedRoute />;
     case 'invitation':
@@ -106,14 +107,22 @@ function Layout() {
     () => workspace.snapshot.tiles?.workspaces.length ?? 0,
   );
   const onWorkspace = route.name === 'workspace';
-  const focusView = onWorkspace && prefs.focus;
+  // With no pane there is no pane header, which is a phone's bar and the way out of the focus view.
+  const without = useWithoutWorkspace();
+  const bare = onWorkspace && without !== null;
+  const focusView = onWorkspace && !bare && prefs.focus;
   const flush = edgeToEdge(prefs);
   const rail = !focusView && !prefs.sidebar;
   const full =
     useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkspace;
   const { kb, away } = useStillWhilePressed(useKeyboardLayout(useChromeAway(onWorkspace, full)));
   const inventory = useContext(InventoryContext);
-  const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
+  const page =
+    route.name === 'machine'
+      ? `machine:${route.machineId}`
+      : route.name === 'settings'
+        ? `settings:${route.page ?? ''}`
+        : route.name;
   useEffect(() => inventory?.refresh(), [page, inventory]);
   useEffect(() => {
     if (inventory === null) return;
@@ -136,7 +145,7 @@ function Layout() {
     <div
       className={cn(
         'fixed inset-0 flex overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
-        (away || onWorkspace) && 'pt-[env(safe-area-inset-top)]',
+        bare ? 'md:pt-[env(safe-area-inset-top)]' : (away || onWorkspace) && 'pt-[env(safe-area-inset-top)]',
       )}
       style={
         onWorkspace && kb !== null
@@ -173,7 +182,7 @@ function Layout() {
         <TopBar
           route={route}
           workspaces={workspaces}
-          className={cn((full || away || onWorkspace) && 'hidden')}
+          className={cn(bare ? 'md:hidden' : (full || away || onWorkspace) && 'hidden')}
         />
         <main
           ref={scroller}
@@ -210,7 +219,7 @@ function Layout() {
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             <Page route={route} />
           </div>
-          <WorkspaceView visible={onWorkspace} settled={settled} typing={away} />
+          <WorkspaceView visible={onWorkspace} settled={settled} typing={away} without={without} />
         </main>
       </div>
     </div>
@@ -225,6 +234,8 @@ function localStorageOrNull(): Storage | null {
   }
 }
 
+const STARTS_LATE: ReadonlySet<Route['name']> = new Set<Route['name']>(['workspace', 'tab']);
+
 function useSessionsStore(
   on: boolean,
   workspace: Workspaces,
@@ -233,10 +244,17 @@ function useSessionsStore(
   const [store, setStore] = useState<SessionsStore | null>(null);
   useEffect(() => {
     if (!on) return;
-    const channels = new MachineChannels({ workspace, inventory });
+    const channels = new MachineChannels({
+      workspace,
+      inventory,
+      startLate: STARTS_LATE.has(parseRoute(location.pathname).name),
+    });
     const made = new SessionsStore(channels, inventory);
     setStore(made);
+    const end = () => made.close();
+    workspace.signal.addEventListener('abort', end);
     return () => {
+      workspace.signal.removeEventListener('abort', end);
       made.close();
       channels.close();
       setStore(null);

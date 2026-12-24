@@ -56,14 +56,19 @@ export const isOff = (r: LockRow) => r.stands === 'unlocked';
 function counted(rows: readonly LockRow[], is: (r: LockRow) => boolean, all: string, some: string): string {
   const n = rows.filter(is).length;
   if (rows.length > 0 && n === rows.length) return all;
-  return `${some} ${n} of ${rows.length} ${rows.length === 1 ? 'machine' : 'machines'}`;
+  return `${some}${n} of ${rows.length} ${rows.length === 1 ? 'machine' : 'machines'}`;
 }
 
-export const lockTitle = (rows: readonly LockRow[]): string =>
-  counted(rows, isLocked, 'Lock is on', 'Locked on');
+const lockedOn =
+  (all: string, some: string) =>
+  (rows: readonly LockRow[]): string =>
+    counted(rows, isLocked, all, some);
+
+export const lockTitle = lockedOn('Lock is on', 'Locked on ');
+export const lockBrief = lockedOn('On', '');
 
 export const offTitle = (rows: readonly LockRow[]): string =>
-  counted(rows, isOff, 'Lock is off', 'Lock is off on');
+  counted(rows, isOff, 'Lock is off', 'Lock is off on ');
 
 export function standingText(r: LockRow): string {
   if (!isOn(r)) return STANDING_TEXT[r.stands];

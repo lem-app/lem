@@ -463,7 +463,7 @@ done
 hl_bypass() { # DIR: the scripts that hold one
   local f
   for f in $(find "$1" -name '*.sh' -not -path '*/test/*' -not -path '*/hooks/*' -not -path '*/lib/*'); do
-    ! grep -E '(exec|command|env|nohup|setsid|xargs|timeout)( +[^ |;&]+)* +docker +(run|network create|compose [^|;&]*(up|run))( |$)' "$f" | grep -qv -- '--network none' || echo "$f"
+    ! grep -E '(exec|command|env|nohup|setsid|xargs|timeout)( +[^ |;&]+)* +docker +(run|network create|compose [^|;&]*(up|run))( |$)' "$f" | grep -v -- '--network none' >/dev/null || echo "$f"
   done
   for f in $(grep -lE '(^|[^a-z`-])docker +(run|create|network create) +(-|")' $(find "$1" -name '*.sh' -not -path '*/test/*' -not -path '*/hooks/*' -not -path '*/lib/*')); do
     grep -q '^ *\. .*lib/build\.sh"$' "$f" || echo "$f"

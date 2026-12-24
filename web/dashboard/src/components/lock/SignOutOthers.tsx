@@ -7,6 +7,7 @@
 import { FingerprintIcon } from '@phosphor-icons/react';
 import { useEffect, useMemo, useState } from 'react';
 import { stepUpUrl } from '@/api/client';
+import { settingsPath } from '@/lib/settings-pages';
 import { leavePage, problemCode } from '@/lib/sharing';
 import { useLem, useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
@@ -82,8 +83,8 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
     await end();
   };
 
-  // Settings again after the sign-in.
-  const again = () => leavePage.to(stepUpUrl('/settings'));
+  // Its page again after the sign-in.
+  const again = () => leavePage.to(stepUpUrl(settingsPath('security')));
 
   const open = useNotTaken(true);
   const [title, text] = signIn

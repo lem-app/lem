@@ -5,9 +5,7 @@
 # The gate, locally: what gate.yml's fast tier runs for the paths
 # this checkout changes against origin/main, each check in containers, at once.
 #
-#   scripts/gate.sh              # what the change needs on the batch that lands it;
-#                                # a push to its own pull request runs that
-#                                # without the browser shards
+#   scripts/gate.sh              # what the change needs on its pull request
 #   scripts/gate.sh --all        # every check, whatever changed
 #   scripts/gate.sh --full       # plan as the merge queue does; the full-tier
 #                                # suites are only named: they are CI's
@@ -269,7 +267,7 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, the tests' networks, new fixed waits in tests"
+echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, the tests' networks, statuses lost to a pipe or a bare !, new fixed waits in tests"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-doc-refs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-docs.sh >>"$LOGS/always.log" 2>&1 &&
@@ -279,6 +277,7 @@ scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-pr-diff.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-undone-work.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-networks.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-lost-status.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-test-waits.sh >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }
 

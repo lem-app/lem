@@ -14,6 +14,8 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertRow } from '@/components/ui/card';
 import { Reminder } from '@/components/lock/Reminder';
 import { ExitFull, giveTab, type BesideAction } from '@/components/workspace/Panes';
+import { NoWorkspaces } from '@/components/workspace/NoWorkspaces';
+import { useSyncStatus, type Without } from '@/components/workspace/sync-status';
 import { TabSignalKeeper } from '@/components/workspace/TabSignals';
 import { Tiling } from '@/components/workspace/Tiling';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
@@ -44,7 +46,6 @@ import {
   watchPress,
 } from '@/lib/viewport';
 import { WorkspaceFull, frameAway, type Tab } from '@/runtime/workspace';
-import type { SyncStatus } from '@/runtime/workspace-sync';
 import { cn } from '@/lib/utils';
 
 const NEW_TERMINAL_NAME = 'shell';
@@ -115,11 +116,6 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
 }
 
 const noSubscribe = () => () => {};
-
-function useSyncStatus(): SyncStatus {
-  const sync = useLem().workspaceSync;
-  return useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.status ?? 'saved');
-}
 
 // Where the panes meet the edges, a notice keeps its own room from them.
 const noticeRoom = (flush: boolean): string => (flush ? 'm-2 w-auto' : 'max-md:m-2 max-md:w-auto');
@@ -194,12 +190,14 @@ export function WorkspaceView({
   visible,
   settled = true,
   typing = false,
+  without = null,
 }: {
   visible: boolean;
   // False while the address names a workspace not found yet: the one kept in its place connects
   // nothing.
   settled?: boolean;
   typing?: boolean;
+  without?: Without | null;
 }) {
   const { workspace } = useLem();
   const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
@@ -445,7 +443,7 @@ export function WorkspaceView({
         </Alert>
       )}
       {!full && <RefusedWrite flush={flush} />}
-      {status === 'unsaved' && !full && (
+      {status === 'unsaved' && without !== 'failed' && !full && (
         <p
           className={cn(
             'flex shrink-0 items-center gap-1 self-end px-1 text-xs text-muted-foreground',
@@ -463,21 +461,25 @@ export function WorkspaceView({
       {slots.map((t) => (
         <TabSignalKeeper key={`signals-${t.id}`} tab={t} active={visible && isShown(t.id) && keys === t.id} />
       ))}
-      <Tiling
-        view={view}
-        tiles={view.tiles}
-        slots={slots}
-        visible={visible}
-        narrow={narrow}
-        keys={keys}
-        granted={granted}
-        tried={line?.tried ?? null}
-        onGive={() => workspace.gaveKeys()}
-        onFull={enter}
-        beside={beside}
-        said={setSaid}
-        typing={typing && !full}
-      />
+      {view.tiles.current === null ? (
+        without !== null && <NoWorkspaces why={without} />
+      ) : (
+        <Tiling
+          view={view}
+          tiles={view.tiles}
+          slots={slots}
+          visible={visible}
+          narrow={narrow}
+          keys={keys}
+          granted={granted}
+          tried={line?.tried ?? null}
+          onGive={() => workspace.gaveKeys()}
+          onFull={enter}
+          beside={beside}
+          said={setSaid}
+          typing={typing && !full}
+        />
+      )}
       {full && kb === null && <Reminder className="m-1.5" />}
     </section>
   );

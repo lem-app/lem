@@ -52,18 +52,18 @@ async function show(view: Partial<LockView>) {
   return Object.assign(lock, { store, api: lem.api });
 }
 const has = (name: string) => screen.queryByRole('button', { name }) !== null;
-const title = () => screen.queryAllByRole('heading', { level: 2 })[0]?.textContent;
+const section = (name: string | RegExp) => screen.queryByRole('region', { name }) !== null;
 
 describe('Lock in Settings', () => {
   it('is not there where it is not offered and no lock is known', async () => {
     const lock = await show({ offered: false });
-    expect(title()).toBeUndefined();
+    expect(section(/^Lock/)).toBe(false);
     expect(count(lock, 'look')).toBe(0);
   });
 
   it('offers to turn it on, and asks no machine before a press', async () => {
     const lock = await show({ offered: true });
-    expect(title()).toBe('Lock');
+    expect(section('Lock')).toBe(true);
     expect(has('Turn on Lock')).toBe(true);
     expect(screen.getByText(/^Require your passkey to open your machines/)).toBeTruthy();
     expect(has('Turn off')).toBe(false);
@@ -76,7 +76,7 @@ describe('Lock in Settings', () => {
     expect(has('Turn off')).toBe(false);
     expect(has('Turn on Lock')).toBe(false);
     act(() => lock.show({ state: 'open', checked: true }));
-    expect(title()).toBe('Locked on 1 of 2 machines');
+    expect(section('Locked on 1 of 2 machines')).toBe(true);
     // Not so on the one that is not locked.
     expect(screen.queryByText(/^Require your passkey to open your machines/)).toBeNull();
     expect(has('Turn off')).toBe(true);
@@ -207,7 +207,7 @@ describe('Lock in Settings', () => {
 
   it('offers nothing before it was read', async () => {
     await show({ offered: true, kept: 'loading' });
-    expect(title()).toBe('Lock');
+    expect(section('Lock')).toBe(true);
     expect(has('Turn on Lock')).toBe(false);
   });
 

@@ -27,6 +27,7 @@ import {
   openButton,
   openFromMachine,
   openSettings,
+  settingsList,
   originOf,
   paneHead,
   paneMenuItem,
@@ -142,7 +143,7 @@ const lockSection = (page: Page): Locator => page.getByRole('region', { name: /^
 /** pictured: takes the pictures of the way there too. */
 async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promise<void> {
   const shoot = (state: string, tall = false) => (pictured ? picture(page, state, { tall }) : undefined);
-  await openSettings(page);
+  await openSettings(page, 'Lock');
   await expect(lockSection(page).getByRole('button', { name: 'Turn on Lock' })).toBeVisible();
   await shoot('settings-off', true);
   await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
@@ -250,7 +251,7 @@ const createPasskey = (page: Page) =>
  * holds one passkey of a lock, so the new one is some other device's. This one is left with `by`.
  */
 async function addPasskey({ page, device }: Seat, by: Credential): Promise<Credential> {
-  await openSettings(page);
+  await openSettings(page, 'Lock');
   await page.getByRole('button', { name: 'Add passkey', exact: true }).click();
   // One that holds a passkey of the lock makes no other.
   await device.drop();
@@ -310,6 +311,14 @@ test.describe('the screens', () => {
     for (const m of ['a', 'c'] as const) await expect(lockRow(me.page, m)).toContainText('Locked', { timeout: 60_000 });
     await expect(lockRow(me.page, 'b')).toContainText('Offline');
     await picture(me.page, 'settings-on-one-machine-offline', { tall: true });
+    const size = me.page.viewportSize();
+    if (size === null) throw new Error('a page without a size');
+    await me.page.setViewportSize({ width: 390, height: 844 });
+    await go(me.page, '/settings');
+    await expect(settingsList(me.page).getByRole('link', { name: 'Lock' })).toHaveText('Lock2 of 3 machines');
+    await picture(me.page, 'settings-list-one-machine-offline');
+    await go(me.page, '/settings/lock');
+    await me.page.setViewportSize(size);
     const touches = me.device.signed;
     await ask('start b-engine');
     // Nobody comes back to this page or loads it again: it learns by itself that the machine is there.
@@ -334,7 +343,7 @@ test.describe('the screens', () => {
     atB.letNobodyIn();
 
     await damageLock('b');
-    await openSettings(me.page);
+    await openSettings(me.page, 'Lock');
     await expect(lockRow(me.page, 'b')).toContainText('Cannot use your lock.', { timeout: 90_000 });
     await picture(me.page, 'settings-stuck', { tall: true });
     await addAgain(me.page, 'b', owner);
@@ -371,7 +380,7 @@ test.describe('the screens', () => {
       if (r.status() === 429) refused.push(new URL(r.url()).pathname);
     });
     await turnOn(me);
-    await openSettings(me.page);
+    await openSettings(me.page, 'Lock');
     await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
     await me.page
       .getByRole('dialog', { name: 'Turn off Lock?' })
@@ -500,7 +509,7 @@ test.describe('the screens', () => {
     await turnOn(me);
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
     const word = await marked(me.page, t);
-    await openSettings(me.page);
+    await openSettings(me.page, 'Lock');
     await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
     const dialog = me.page.getByRole('dialog', { name: 'Turn off Lock?' });
     await expect(dialog).toBeVisible();
@@ -546,16 +555,17 @@ test.describe('the screens', () => {
       await signIn(me.page, owner);
       await unlock(me);
       await open(me.page, t);
-      await openSettings(me.page);
+      await openSettings(me.page, 'Lock');
       await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
       await me.page
         .getByRole('dialog', { name: 'Turn off Lock?' })
         .getByRole('button', { name: 'Turn off Lock' })
         .click();
       for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
-      await me.page.goto(`${D}/settings`);
-      await expect(me.page.getByRole('region', { name: 'Account' })).toBeVisible();
-      await expect(lockSection(me.page), 'what offers to turn Lock on').toHaveCount(0);
+      await me.page.goto(`${D}/settings/lock`);
+      await expect(me.page).toHaveURL(`${D}/settings`);
+      await expect(settingsList(me.page).getByRole('link', { name: 'Account' })).toBeVisible();
+      await expect(settingsList(me.page).getByRole('link', { name: 'Lock' }), 'the page that offers to turn Lock on').toHaveCount(0);
     } finally {
       await ask('offer-lock true');
     }
@@ -840,13 +850,13 @@ test.describe('the passkeys', () => {
     for (const m of ['a', 'c'] as const) await ask(`stop ${m}-engine`);
     await ask('start b-engine');
     await other.page.goto(`${D}/`);
-    await openSettings(other.page);
+    await openSettings(other.page, 'Lock');
     await expect(lockRow(other.page, 'b')).toContainText('Locked', { timeout: 90_000 });
     await addPasskey(other, first);
     for (const m of ['a', 'c'] as const) await ask(`start ${m}-engine`);
 
     await me.page.goto(`${D}/`);
-    await openSettings(me.page);
+    await openSettings(me.page, 'Lock');
     await expect(lockRow(me.page, 'b')).toContainText('Has different passkeys', { timeout: 90_000 });
     const theirs = me.page
       .getByRole('list', { name: 'Passkeys', exact: true })
@@ -873,7 +883,7 @@ test.describe('the passkeys', () => {
     await expect(notice).toHaveCount(0);
 
     // The browser that made the other change still has the machine that was removed, and can forget it.
-    await other.page.goto(`${D}/settings`);
+    await other.page.goto(`${D}/settings/lock`);
     const there = other.page.getByTestId('split-machines');
     await expect(there.getByRole('list', { name: 'Machines' }).last()).toContainText(MACHINES.b, { timeout: 90_000 });
     await expect(lockSection(other.page).getByRole('button', { name: 'Turn off' })).toHaveCount(0);
@@ -980,7 +990,7 @@ test.describe('the passkeys', () => {
     await live(own);
 
     const a = door('a');
-    await openSettings(me.page);
+    await openSettings(me.page, 'Security');
     const press = me.page.getByRole('button', { name: 'Sign out other browsers', exact: true });
     await press.click();
     const ask = me.page.getByRole('alertdialog', { name: 'Sign out other browsers?' });
@@ -1046,7 +1056,7 @@ test.describe('two at once', () => {
 
     const touches = [];
     for (const p of tabs) {
-      await openSettings(p);
+      await openSettings(p, 'Lock');
       await lockSection(p).getByRole('button', { name: 'Turn on Lock' }).click();
       await expect(p.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('list', { name: 'Machines' })).toBeVisible(
         { timeout: 60_000 },
@@ -1065,7 +1075,7 @@ test.describe('two at once', () => {
     // Not the words of the dialog that lost: what both tabs show in the end, also when loaded again.
     for (const p of tabs) {
       await p.reload();
-      await openSettings(p);
+      await openSettings(p, 'Lock');
       for (const m of ['a', 'b', 'c'] as const)
         await expect(lockRow(p, m)).toContainText('Locked', { timeout: 60_000 });
     }
@@ -1087,7 +1097,7 @@ test.describe('the code of a machine', () => {
     test.setTimeout(180_000);
     const me = await seat();
     await turnOn(me);
-    await openSettings(me.page);
+    await openSettings(me.page, 'Lock');
     await verify(me.page, 'b', { wrong: 'a' });
     await expect(lockRow(me.page, 'b')).toContainText('Locked');
   });

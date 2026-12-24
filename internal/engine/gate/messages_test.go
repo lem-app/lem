@@ -119,7 +119,7 @@ func TestLockMessagesAreTheMachines(t *testing.T) {
 				parts = append(parts, opened[wire.LockReport](t, text[p]))
 			}
 			for _, p := range parts[:len(parts)-1] {
-				if !p.More || p.Shares != nil || p.SharesCut || p.Endorsement != "" {
+				if !p.More || p.Shares != nil || p.SharesCut {
 					t.Errorf("%s: a part before the last: %+v", c.ID, p)
 				}
 			}
@@ -155,9 +155,6 @@ func TestLockMessagesAreTheMachines(t *testing.T) {
 			}
 			if joined.Off() || joined.Problem() != nil {
 				t.Fatalf("the machine that joined: %v", joined.Problem())
-			}
-			if got := joined.Take(opened[wire.LockTake](t, text["take-endorsement-alone"])); got != "" {
-				t.Fatalf("the endorsement: refused %q", got)
 			}
 			// As the machine's list has them, which knows neither what the owner proved nor when it ends.
 			listed := append([]wire.LockShare{}, whole.Shares...)

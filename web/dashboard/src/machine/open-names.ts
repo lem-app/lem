@@ -16,6 +16,9 @@ import { nameKeyOf, openName, placeholder, type Account, type HeldNameKey } from
 export const ASK_AGAIN_MS = 15_000;
 export const ASK_AGAIN_MAX_MS = 5 * 60_000;
 
+// A machine gives the key of its new secret, and the control plane may still have the names from before.
+export const READ_AGAIN_MS = 2_000;
+
 // What one page asks for at most, a third of the allowance: where there are more machines, the names of
 // the rest come later.
 export const ASKS_A_MINUTE = 20;
@@ -45,6 +48,8 @@ export class Names {
   private readonly asking = new Set<string>();
   // The names that did not open with the key a machine gave last.
   private readonly answered = new Map<string, ReadonlySet<string>>();
+  // Whose list is read once more if its names do not open with that key.
+  private readonly rereads = new Set<string>();
   private readonly notBefore = new Map<string, number>();
   private readonly pauses = new Map<string, number>();
   private readonly offline = new Set<string>();
@@ -99,6 +104,7 @@ export class Names {
     this.turns.set(machineId, this.turn(machineId) + 1);
     this.keys.delete(machineId);
     this.answered.delete(machineId);
+    this.rereads.delete(machineId);
     this.rested(machineId);
     void this.d.store.dropNameKey(machineId);
   }
@@ -165,14 +171,13 @@ export class Names {
       this.waiting.add(machineId);
       return;
     }
+    if (this.asking.has(machineId) || this.offline.has(machineId)) return;
     const answered = this.answered.get(machineId);
-    if (
-      this.asking.has(machineId) ||
-      this.offline.has(machineId) ||
-      (answered !== undefined && shut.every((n) => answered.has(n))) ||
-      this.now() < (this.notBefore.get(machineId) ?? 0)
-    )
+    if (answered !== undefined && shut.every((n) => answered.has(n))) {
+      if (this.rereads.delete(machineId)) setTimeout(() => this.tell(machineId), READ_AGAIN_MS);
       return;
+    }
+    if (this.now() < (this.notBefore.get(machineId) ?? 0)) return;
     this.asking.add(machineId);
     const tried = this.keys.get(machineId) ?? null;
     try {
@@ -222,6 +227,7 @@ export class Names {
     this.d.secrets.keep(machineId, secret);
     if ((await this.take(machineId, secret, turn)) === null) return false;
     this.answered.set(machineId, new Set(shut));
+    this.rereads.add(machineId);
     this.rested(machineId);
     return true;
   }

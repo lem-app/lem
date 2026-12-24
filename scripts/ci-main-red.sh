@@ -58,7 +58,7 @@ if [ -n "$WATCH" ]; then
     '.workflow_runs[] | select(.head_branch == "main" and .head_repository.full_name == "'"$REPO"'" and (.event == "schedule" or .event == "workflow_dispatch"))
      | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .name, .html_url, .head_sha] | @tsv')"
   run="$(awk -F'\t' -v id="$WATCH" '$2 == id' <<<"$runs")"
-  newest="$(awk -F'\t' '$3 == "completed" && $4 != "cancelled" {print $2}' <<<"$runs" | sort -rn | head -1)"
+  newest="$(awk -F'\t' '$3 == "completed" && $4 != "cancelled" {print $2}' <<<"$runs" | sort -rn | sed -n 1p)"
   # An older run tried again says nothing of main as it is.
   if [ -z "$run" ] || [ "$newest" != "$WATCH" ]; then
     echo "main-red: run $WATCH is not the newest flake watch of main that ended: nothing changes"
@@ -107,7 +107,7 @@ else
 fi
 
 issue="$(api --paginate "repos/$REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq \
-  '.[] | select(.pull_request == null and .title == "'"$TITLE"'") | .number' | head -1)"
+  '.[] | select(.pull_request == null and .title == "'"$TITLE"'") | .number' | sed -n 1p)"
 
 if [ -z "$failed" ]; then
   if [ "$green" = 0 ]; then

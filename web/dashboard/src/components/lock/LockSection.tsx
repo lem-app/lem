@@ -5,6 +5,7 @@ import { useLock } from '@/app-context';
 import { SettingsSection } from '@/components/pages/SettingsSection';
 import { Alert, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
+import { lockShown } from '@/lib/settings-pages';
 import { STOP_TEXT } from '@/lock/keeper';
 import { useAskAgain } from './ask-again';
 import { LockMachines } from './LockMachines';
@@ -34,13 +35,13 @@ export function LockSection() {
 
   if (view.account)
     return (
-      <SettingsSection title="Lock">
+      <SettingsSection title="Lock" underPageTitle>
         <AccountCard />
       </SettingsSection>
     );
   if (view.kept === 'loading')
     return (
-      <SettingsSection title="Lock">
+      <SettingsSection title="Lock" underPageTitle>
         <div role="status" aria-label="Loading Lock">
           <Skeleton className="h-16 rounded-xl" />
         </div>
@@ -48,17 +49,17 @@ export function LockSection() {
     );
   if (view.kept === 'unreadable')
     return (
-      <SettingsSection title="Lock">
+      <SettingsSection title="Lock" underPageTitle>
         <Alert variant="destructive">{STOP_TEXT.storage}</Alert>
       </SettingsSection>
     );
   const off = view.state === 'off';
-  // One that is still locked is told of even where Lock is no longer offered.
-  if (off && !view.offered && !rows.some((r) => r.on)) return null;
+  if (!lockShown(view)) return null;
   const open = view.state === 'open';
   return (
     <SettingsSection
       title={open ? lockTitle(rows) : 'Lock'}
+      underPageTitle={!open}
       description={off && view.offered ? WHAT : undefined}
       action={open && !stranded && <TurnOff />}
     >

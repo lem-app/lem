@@ -83,7 +83,7 @@ test('signed in: every page is the viewport, the sidebar whole, the page scrolli
     await expectSidebarFits(page, `${path} at ${TABLET.width} x ${TABLET.height}: the sidebar fits`);
   }
   await page.setViewportSize(SHORT);
-  for (const path of ['/', '/settings']) {
+  for (const path of ['/', '/settings/appearance']) {
     await go(page, path);
     await expectStill(page, `${path} at ${SHORT.width} x ${SHORT.height}: the document does not scroll`);
     await expectSidebarFits(page, `${path} at ${SHORT.width} x ${SHORT.height}: the sidebar fits`);
@@ -166,7 +166,7 @@ test('the root is no scroller: a wheel or a drag anywhere moves neither the docu
   }
   await page.evaluate(() => document.getElementById('stand-in')?.remove());
   await page.setViewportSize(SHORT);
-  await go(page, '/settings');
+  await go(page, '/settings/appearance');
   const box = await page.locator('[data-page-scroll]').boundingBox();
   if (box === null) throw new Error('no page scroller');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -253,7 +253,7 @@ test('a drag that nothing under it scrolls cannot pan the page; a scroller keeps
   }
   expect(await dragCancelled(page, '[data-page-scroll]', 60), 'the home page at its top, finger down').toBe(true);
   await page.setViewportSize(SHORT);
-  await go(page, '/settings');
+  await go(page, '/settings/appearance');
   await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('[data-page-scroll]')?.scrollTop)).toBe(0);
   expect(await dragCancelled(page, '[data-page-scroll]', -60), 'settings, finger up').toBe(false);
   expect(await dragCancelled(page, '[data-page-scroll]', 60), 'settings at its top, finger down').toBe(true);

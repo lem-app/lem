@@ -5,6 +5,7 @@
 // to the session: neither is ever typed.
 
 import { sanitizeText } from '@lem/runtime/lem-wire.js';
+import type { AgentId } from '@/api/types';
 import type { SessionsSnapshot } from '@/runtime/sessions';
 
 const FOLDERS_MAX = 12;
@@ -20,6 +21,23 @@ export function folderError(path: string): string | null {
   if (/[#;]/.test(path) || sanitizeText(path, PATH_MAX_BYTES) !== path)
     return 'A path with #, ; or a hidden character cannot be used here.';
   return null;
+}
+
+// Those a machine may have, for as long as it has not said which.
+export const AGENTS: readonly AgentId[] = ['claude-code', 'opencode'];
+
+// The agents set up on a machine, null until it has said which. It says so over a running terminal.
+export function agentsOn(
+  view: SessionsSnapshot | null,
+  machineId: string | undefined,
+): readonly AgentId[] | null {
+  return view?.machines.find((m) => m.machine.machine_id === machineId)?.agents ?? null;
+}
+
+// The first of these that is there: the one chosen, the one last used, Claude Code.
+export function agentOf(agents: readonly AgentId[], chosen: string | null, last: string | null): AgentId {
+  const there = (id: string | null) => agents.find((a) => a === id);
+  return there(chosen) ?? there(last) ?? there('claude-code') ?? agents[0] ?? 'claude-code';
 }
 
 // The folders of the sessions a machine lists, the latest first. They are listed to be shown: a long

@@ -11,7 +11,7 @@ import { NoticesStore } from '@/lib/notices';
 import { START_MS } from '@/runtime/machine-channel';
 import { aMachine, aTerminal } from '@/runtime/test-sessions';
 import { Workspaces } from '@/runtime/workspace';
-import { setVisible } from '@/test-channel';
+import { FakeLink, setVisible } from '@/test-channel';
 import { fakeLock } from '@/test-lock';
 import { list, machine, renderSignedIn } from '@/test-utils';
 import { CFG } from '@/test-workspace';
@@ -64,7 +64,11 @@ it('warns of a pass about to end once on every page, a workspace included', asyn
 
 const A = aMachine('a');
 
-async function shell(agentView: boolean | undefined) {
+async function shell(
+  agentView: boolean | undefined,
+  ms = START_MS * 2,
+  made: Awaited<ReturnType<Workspaces['machineConnection']>> = null,
+) {
   const answers: Record<string, () => Promise<unknown>> = {
     machines: async () => ({ machines: [A] }),
     resources: async () => ({
@@ -80,7 +84,7 @@ async function shell(agentView: boolean | undefined) {
     get: (_, name) => answers[String(name)] ?? (() => new Promise(() => {})),
   });
   const workspace = new Workspaces(CFG as unknown as DashboardConfig, api, {} as never, 'u_1', localStorage);
-  const machineConnection = vi.spyOn(workspace, 'machineConnection').mockResolvedValue(null);
+  const machineConnection = vi.spyOn(workspace, 'machineConnection').mockResolvedValue(made);
   const lem = {
     cfg: { installCommand: null, cpOrigin: 'https://app.lem.test' },
     api,
@@ -96,9 +100,11 @@ async function shell(agentView: boolean | undefined) {
     signOutTo: () => {},
     machineNotices: new NoticesStore(api, { notices: [], more: false }),
   } as unknown as Lem;
-  render(<AppShell lem={lem} />);
-  await act(async () => vi.advanceTimersByTimeAsync(START_MS * 2));
-  return machineConnection;
+  const { rerender } = render(<AppShell lem={lem} />);
+  await act(async () => vi.advanceTimersByTimeAsync(ms));
+  const turnOff = () =>
+    rerender(<AppShell lem={{ ...lem, session: { ...lem.session, agent_view: false } }} />);
+  return Object.assign(machineConnection, { workspace, turnOff });
 }
 
 describe('the Agent view', () => {
@@ -115,5 +121,34 @@ describe('the Agent view', () => {
     expect(await shell(false)).not.toHaveBeenCalled();
     cleanup();
     expect(await shell(undefined)).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the sign-in ends', (s: Awaited<ReturnType<typeof shell>>) => s.workspace.closeAll()],
+    ['the Agent view is turned off', (s: Awaited<ReturnType<typeof shell>>) => s.turnOff()],
+  ])('takes the sessions off the page as %s', async (_, end) => {
+    const link = new FakeLink(A.machine_id, 'trm_1');
+    const made = await shell(true, 0, { conn: link, host: link.host } as never);
+    const title = 'Fix the login';
+    const sessions = [{ terminal: 'trm_1', title, folder: '/w', state: 'idle' as const, since: 1 }];
+    act(() => {
+      link.set('open');
+      link.say({ s: 'list', sessions, more: false });
+    });
+    expect(screen.getAllByText(title).length).toBeGreaterThan(0);
+    act(() => end(made));
+    expect(screen.queryByText(title)).toBeNull();
+  });
+
+  it('asks as soon as the machines are known', async () => {
+    expect(await shell(true, 0)).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['/workspaces', '/tab/abc'])('asks late on %s', async (path) => {
+    history.replaceState(null, '', path);
+    const asks = await shell(true, START_MS - 1);
+    expect(asks).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(asks).toHaveBeenCalledTimes(1);
   });
 });

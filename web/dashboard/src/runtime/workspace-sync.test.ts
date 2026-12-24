@@ -129,8 +129,10 @@ describe('WorkspaceSync', () => {
     );
     const sync = new WorkspaceSync(new FakeWs(), api, U);
     sync.start();
+    expect(sync.over).toBe(false);
     await tick(10 * 60_000);
     expect(api.workspace).toHaveBeenCalledTimes(1);
+    expect(sync.over).toBe(true);
   });
 
   it('changes are written once, DEBOUNCE_MS after the last, over the revision last known', async () => {

@@ -378,7 +378,24 @@ func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the control plane never registered the session")
 	}
+	go s.keepAlive(FastTiming.Idle / 3)
 	return s
+}
+
+// keepAlive pings as an engine does: one that is silent for Timing.Idle is dropped as gone.
+func (s *Socket) keepAlive(every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-s.closed:
+			return
+		case <-tick.C:
+			if !s.frozen.Load() {
+				_ = s.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
+			}
+		}
+	}
 }
 
 // Greet returns at hello_ack, for a test that holds the registration.

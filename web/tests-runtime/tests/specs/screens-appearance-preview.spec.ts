@@ -20,7 +20,7 @@ test('the terminal preview in Settings, in a light and a dark page', async ({ pa
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width: w, height: h });
       await signIn(page);
-      await page.goto(`${page.url().split('/').slice(0, 3).join('/')}/settings`);
+      await page.goto(`${page.url().split('/').slice(0, 3).join('/')}/settings/appearance`);
       const preview = page.getByRole('img', { name: 'Terminal preview' });
       await expect(preview).toBeVisible();
       // The terminal's own theme follows the page's here, so each picture shows a light and a dark one.
