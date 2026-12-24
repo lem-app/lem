@@ -122,7 +122,7 @@ IIDFILE="$(mktemp)"
 started=$SECONDS
 lem_builder
 mapfile -t DEPS < <(lem_deps_contexts web/tests-runtime/images/Dockerfile)
-docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BAKE_PROGRESS:-quiet}" "${LABELS[@]}" "${DEPS[@]}" \
+lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BAKE_PROGRESS:-quiet}" "${LABELS[@]}" "${DEPS[@]}" \
   --iidfile "$IIDFILE" --target box --file web/tests-runtime/images/Dockerfile --tag "$IMAGE" "${RT_BOX_CONTEXT:-.}" >/dev/null
 IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"

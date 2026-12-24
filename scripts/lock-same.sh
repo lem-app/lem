@@ -48,7 +48,7 @@ git archive "$base" -- "${TREE[@]}" | tar -xf - -C "$WORK/tree"
 tar -cf - "${WRITERS[@]}" | tar -xf - -C "$WORK/tree"
 
 image() { # context, tag
-  docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
+  lem_build_retry docker buildx build --load -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     -f "$1/web/dashboard/Dockerfile" -t "$2:local-$LEM_CHECKOUT_ID" "$1"
 }
 was="$(image "$WORK/tree" lem-dashboard-base)"

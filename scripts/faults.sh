@@ -28,7 +28,7 @@ lem_args files "$@"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-image="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
+image="$(lem_build_retry docker buildx build --load -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)"
 faults() { docker run --rm --network none "$image" node scripts/faults.mjs "$@"; }
 faults --browser >"$WORK/browser"
