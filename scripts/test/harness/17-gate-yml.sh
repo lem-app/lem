@@ -228,7 +228,7 @@ go_yml_ok() {
   local r
   r="$(go_yml_jobs "$1")"
   grep -qxF 'go-harness: ./scripts/harness-test.sh' <<<"$r" &&
-    grep -qxF 'go: ./scripts/go-test.sh' <<<"$r" && grep -qxF '          LEM_GO_TEST_RACE: "0"' "$1" &&
+    grep -qxF 'go: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh' <<<"$r" &&
     grep -qxF 'go-race-cp: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh' <<<"$r" &&
     grep -qxF 'go-race-engine: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh' <<<"$r" &&
     grep -qxF 'go-race-holder: LEM_GO_TEST_RACE=holder ./scripts/go-test.sh' <<<"$r"

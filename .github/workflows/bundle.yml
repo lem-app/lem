@@ -13,6 +13,10 @@ on:
         description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
         type: boolean
         default: true
+      retried_pass:
+        description: What a pass only on retry does, as gate.yml decided it (scripts/retried-pass.sh)
+        type: string
+        default: strict
     outputs:
       jobs:
         description: How each job ended, by id, for gate.yml
@@ -50,11 +54,30 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          GIVEN: ${{ inputs.retried_pass }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
       - name: Run the bundle test (scripts/bundle-test.sh, part ${{ matrix.part }})
         env:
           BUNDLE_PART: ${{ matrix.part }}
           BUNDLE_OUT: ${{ runner.temp }}/bundle-out
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/bundle-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-bundle-${{ matrix.part }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Upload logs
         if: ${{ failure() && steps.live.outcome != 'failure' }}

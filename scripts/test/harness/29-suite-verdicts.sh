@@ -314,6 +314,7 @@ Upload the pictures of Lock's screens|${{ !cancelled() && startsWith(matrix.lane
 Upload the quarantined tests' record|${{ always() && steps.live.outcome != 'failure' }}
 Upload the retried tests' first attempts|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload the retried tests' record|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+Upload what passed only on its retry|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 launchd state and logs|${{ always() && steps.live.outcome != 'failure' }}
 IFS_PINNED
 )"

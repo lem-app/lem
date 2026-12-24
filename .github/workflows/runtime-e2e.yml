@@ -82,6 +82,7 @@ jobs:
           RT_SHARD: ${{ steps.part.outputs.shard }}
           RT_SPLIT: "2"
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         # Split by test, not by file: the largest spec files would otherwise set
         # the wall time. Safe because each test empties the workspaces and undoes
         # the hooks it set.
@@ -110,7 +111,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retried-tests-runtime-${{ steps.part.outputs.engine }}-${{ strategy.job-index }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rt-out/playwright*/retried.json
+          path: |
+            ${{ runner.temp }}/rt-out/playwright*/retried.json
+            ${{ runner.temp }}/retried
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload the retried tests' first attempts

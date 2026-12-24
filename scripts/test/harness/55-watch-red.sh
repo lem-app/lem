@@ -156,11 +156,11 @@ check "retried-report: ... also beside one that is news" fa_news
 fa_ok() { # workflows directory
   local f want got
   for f in e2e runtime-e2e; do
-    want="$(sed -n "/- name: Upload the retried tests' record/,/if-no-files-found/p" "$1/$f.yml" | sed "s/' record/' first attempts/; s/retried-tests-/retried-traces-/; s/retried\.json/retried\//")"
+    want="$(sed -n "/- name: Upload the retried tests' record/,/if-no-files-found/p" "$1/$f.yml" | sed "s/' record/' first attempts/; s/retried-tests-/retried-traces-/; s/retried\.json/retried\//" | sed '/^          path: |$/{N;s/|\n *//;n;d}')"
     got="$(sed -n "/- name: Upload the retried tests' first attempts/,/if-no-files-found/p" "$1/$f.yml")"
     [ -n "$want" ] && [ "$got" = "$want" ] || { echo "$f.yml: a record without its first attempts" >&2; return 1; }
   done
-  grep -qxF '          path: ${{ runner.temp }}/rt-out/playwright*/retried/' "$1/flake-watch.yml"
+  grep -A1 -xF '            ${{ runner.temp }}/rt-out/playwright*/retried/' "$1/flake-watch.yml" | grep -xF '            ${{ runner.temp }}/retried' >/dev/null
 }
 check "the retried tests' first attempts are uploaded wherever their record is" fa_ok .github/workflows
 fa_plant() { rm -rf "$FR/wf" && cp -r .github/workflows "$FR/wf" && sed -i "/first attempts/,/if-no-files-found/d" "$FR/wf/$1.yml" && ! cmp -s ".github/workflows/$1.yml" "$FR/wf/$1.yml" && ! fa_ok "$FR/wf" 2>/dev/null; }

@@ -24,6 +24,8 @@ LEM_CHECKOUT_LABEL=org.lem.checkout
 LEM_CHECKOUT="${REPO_ROOT:-$(git rev-parse --show-toplevel)}"
 LEM_CHECKOUT_ID="$(printf '%s' "$LEM_CHECKOUT" | sha256sum | cut -c1-8)"
 export LEM_CHECKOUT LEM_CHECKOUT_ID
+# shellcheck source=retried.sh
+. "$(dirname "${BASH_SOURCE[0]}")/retried.sh"
 
 # Many runs share one machine: agents in several checkouts start whole suites
 # at once, beside the programs of the person whose machine it is. A run is
@@ -629,21 +631,42 @@ lem_make_network() {
 # lem_build_retry COMMAND...: a build pulls base images and packages, and a
 # runner's network drops a connection now and then, which fails the job before
 # any test has run. On a runner the build alone is tried up to three times
-# (LEM_BUILD_ATTEMPTS, anywhere); elsewhere once, so the person at the
-# keyboard sees the error at once. Each attempt prints what it printed, so a
-# build that is wrong still fails, with its own error from the last attempt.
+# (LEM_BUILD_ATTEMPTS, anywhere), and only where it says that the network or
+# the daemon failed it (lem_infra_cause) and the job has the switch that decides
+# on a record of it (LEM_RETRIED_PASS); a push, which proves nothing, on any
+# runner. Elsewhere once, so the person at the keyboard sees the error at once.
+# Each attempt prints what it printed, so a build that is wrong fails with its
+# own error.
 lem_build_retry() {
-  local n="${LEM_BUILD_ATTEMPTS:-}" i=1 rc
-  [ -n "$n" ] || { [ "${GITHUB_ACTIONS:-}" = true ] && n=3 || n=1; }
+  local n="${LEM_BUILD_ATTEMPTS:-}" i=1 rc log cause="" first=""
+  if [ -z "$n" ]; then
+    n=1
+    if [ "${GITHUB_ACTIONS:-}" = true ] && { [ -n "${LEM_RETRIED_PASS:-}" ] || [ "$1 ${2:-}" = "docker push" ]; }; then n=3; fi
+  fi
   case "$n" in *[!0-9]*) n=1 ;; esac
+  [ "$n" -gt 1 ] || { "$@"; return; }
+  log="$(mktemp)" || return 1
   while :; do
-    "$@" && return 0
-    rc=$?
-    [ "$i" -lt "$n" ] || return "$rc"
-    echo "lem: build attempt $i of $n failed (exit $rc); trying again in $((i * ${LEM_BUILD_BACKOFF:-10})) s" >&2
+    rc=0
+    (set -o pipefail; "$@" 2>&1 >&3 | tee "$log" >&2) 3>&1 || rc=$?
+    [ "$rc" != 0 ] || break
+    # A push holds nothing the change can break: all it can fail on is the registry.
+    if [ "$1 ${2:-}" = "docker push" ]; then cause="image registry"; else cause="$(lem_infra_cause "$log")"; fi || {
+      echo "lem: build attempt $i of $n failed (exit $rc) and names no fault of the network's or the daemon's: not tried again (lem_infra_cause, scripts/lib/retried.sh)" >&2
+      break
+    }
+    [ -n "$first" ] || { first="$cause"; cp -- "$log" "$log.first"; }
+    echo "lem: build attempt $i of $n failed (exit $rc): infrastructure, $cause" >&2
+    [ "$i" -lt "$n" ] || break
+    echo "lem: trying again in $((i * ${LEM_BUILD_BACKOFF:-10})) s" >&2
     sleep "$((i * ${LEM_BUILD_BACKOFF:-10}))"
     i=$((i + 1))
   done
+  if [ "$rc" = 0 ] && [ -n "$first" ] && [ "${LEM_RETRIED_PASS:-}" = report ]; then
+    lem_retried_row infrastructure "an image build: $first" ERROR "$log.first" || rc=1
+  fi
+  rm -f -- "$log" "$log.first"
+  return "$rc"
 }
 
 # lem_compose_build COMPOSE-COMMAND... prints "<tag> <image ID>", the IDs from

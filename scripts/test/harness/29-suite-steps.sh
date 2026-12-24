@@ -113,29 +113,46 @@ dashboard
     node scripts/check-rules.mjs
 == go.yml
 go (This queue group is still live)
+go (What a pass only on retry does (scripts/retried-pass.sh))
 go
 - name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
   env:
-    LEM_GO_TEST_RACE: "0"
     LEM_GO_TEST_DARWIN: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-  run: ./scripts/go-test.sh
+    LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
+  run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh
 go-race-cp (This queue group is still live)
+go-race-cp (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-cp
 - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
+  env:
+    LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh
 go-race-engine (This queue group is still live)
+go-race-engine (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-engine
 - name: go test -race over the engine, cmd/lem, the installer and release code, but the holder's job (scripts/go-test.sh)
+  env:
+    LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh
 go-race-holder (This queue group is still live)
+go-race-holder (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-holder
 - name: go test -race over the terminal holder and the screen, each in two halves at once (scripts/go-test.sh)
+  env:
+    LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: LEM_GO_TEST_RACE=holder ./scripts/go-test.sh
 go-harness (This queue group is still live)
+go-harness (What a pass only on retry does (scripts/retried-pass.sh))
 go-harness
 - name: Harness script tests (scripts/harness-test.sh)
   env:
     LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '360' || '' }}
+    LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/harness-test.sh
 verdict (This queue group is still live)
 verdict (Every job passed)
@@ -160,6 +177,7 @@ runtime-e2e
     RT_SHARD: ${{ steps.part.outputs.shard }}
     RT_SPLIT: "2"
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/runtime-e2e.sh --fully-parallel
 runtime-e2e (Retried tests to the job summary)
 runtime-e2e (Quarantined tests to the job summary)
@@ -175,6 +193,7 @@ e2e
     E2E_LANES: ${{ matrix.lanes }}
     E2E_FULL: ${{ github.event_name != 'pull_request' && '1' || '' }}
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/e2e.sh
 e2e (Retried tests to the job summary)
 e2e
@@ -191,24 +210,34 @@ verdict (This queue group is still live)
 verdict (Every job passed)
 == bundle.yml
 bundle (This queue group is still live)
+bundle (What a pass only on retry does (scripts/retried-pass.sh))
 bundle
 - name: Run the bundle test (scripts/bundle-test.sh, part ${{ matrix.part }})
   env:
     BUNDLE_PART: ${{ matrix.part }}
     BUNDLE_OUT: ${{ runner.temp }}/bundle-out
+    LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/bundle-test.sh
 verdict (This queue group is still live)
 verdict (Every job passed)
 == installer.yml
 installer (This queue group is still live)
+installer (What a pass only on retry does (scripts/retried-pass.sh))
 installer
 - name: The installer, bootstrap and against a real systemd --user (scripts/installer-test.sh)
   env:
     LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out
+    LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/installer-test.sh
 release (This queue group is still live)
+release (What a pass only on retry does (scripts/retried-pass.sh))
 release
 - name: Release pipeline tests (scripts/release-test.sh)
+  env:
+    LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/release-test.sh
 verdict (This queue group is still live)
 verdict (Every job passed)
@@ -344,7 +373,10 @@ while read -r f c; do
 done <<'CMDS'
 ci \.\/scripts\/check-license-headers\.sh
 dashboard pnpm exec vitest run
-go \.\/scripts\/go-test\.sh
+go LEM_GO_TEST_RACE=0 \.\/scripts\/go-test\.sh
+go LEM_GO_TEST_RACE=cp \.\/scripts\/go-test\.sh
+go LEM_GO_TEST_RACE=engine \.\/scripts\/go-test\.sh
+go LEM_GO_TEST_RACE=holder \.\/scripts\/go-test\.sh
 go \.\/scripts\/harness-test\.sh
 runtime-e2e \.\/scripts\/runtime-e2e\.sh
 e2e \.\/scripts\/e2e\.sh
