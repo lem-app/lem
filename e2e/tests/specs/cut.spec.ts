@@ -11,6 +11,7 @@ import { test, expect } from '../lib/fixtures.ts';
 import {
   LOGS,
   MACHINES,
+  PROVIDERS,
   activateFrame,
   closeTab,
   ask,
@@ -226,7 +227,15 @@ test('the session ends during a cut: the connection ends on the engine, no resta
     await expect
       .poll(() => engineSince(at), { timeout: 20_000, message: 'the engine kept the connection after the session ended' })
       .toContain(`connection ${cid}: ended (revoked)`);
-    await expect(tab(page, t), 'the terminal outlived the session').not.toHaveAttribute('data-status', 'open', { timeout: 20_000 });
+    const signInLink = page.getByRole('link', { name: PROVIDERS.idp });
+    await expect(signInLink, 'the page went to the sign-in screen').toBeVisible({ timeout: 20_000 });
+    const opened = page.locator('[data-testid^="tab-"][data-status="open"]');
+    for (const until = Date.now() + 5000; Date.now() < until; ) {
+      expect(await opened.count(), 'a terminal is open after the session ended').toBe(0);
+      expect(await signInLink.isVisible(), 'the page left the sign-in screen').toBe(true);
+      // wait-ok: one look could fall between two states.
+      await page.waitForTimeout(100);
+    }
     // wait-ok: the assertion is that no restart is taken; 15 s is long enough for ICE to go
     // disconnected and a restart to be asked and done.
     await page.waitForTimeout(15_000);
