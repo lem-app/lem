@@ -93,6 +93,36 @@ Anything running as your user on the machine has your authority there: it can co
 terminal holder and read the engine's key and state. That includes a container that mounts your home or runtime
 directory.
 
+### Lock's limits
+
+Lock is optional. With it on, a machine admits your browsers only once you have unlocked them with one of the
+lock's passkeys. Each machine checks this itself, against passkeys it keeps, so a sign-in alone does not open
+it, and neither does a permit from the control plane, which holds no passkey. The sign-in is still needed as
+well. The limits, with the rest of them in [the protocol](./docs/protocol/lock.md#what-lock-does-not-do):
+
+- **Lock relies on the dashboard's code being genuine**, like everything else you do in it. The control plane
+  serves that code, and the passkey's prompt does not show what is signed.
+- **People you share with need no passkey.** The control plane says who they are, until the share ends.
+- **A removed passkey stops working at each machine when that machine hears of it.** Your browsers bring the
+  change, through the control plane. Until it arrives the machine goes on admitting the removed passkey, with no
+  time limit. Settings names the machine.
+- **An unlocked browser opens every machine of the lock** for whoever can use that browser, until its pass ends:
+  after 30 days in a browser you trust, and after 12 hours at most in any other. Signing out, or no longer
+  trusting the browser, deletes the pass there. Closing a browser you do not trust normally signs it out, but
+  the pass stays in its files until Lem is opened there again. A terminal or app in a tab of its own is signed
+  out with the browser, and deletes its key when that tab is next open. Machines accept a pass or key copied
+  from the browser's files before that until the pass ends.
+- **One browser's pass cannot be cancelled alone.** **Sign out other browsers** in Settings ends all but yours,
+  and every share, at each machine that has heard of it.
+- **A browser that has never seen your lock** goes by what it is first told: whether there is a lock, and
+  each machine's key. `lem lock status` on the machine prints the key to compare.
+- **A machine that was offline when you turned Lock on is not locked** until you lock it in Settings. A machine
+  without Lock goes by the control plane's word on who its owner is, for turning Lock on too. `lem lock status`
+  shows a lock that is not yours, and `lem lock off` takes it off.
+- **Lock does not undo what was done at a machine before**, such as a program left running.
+- **At the machine itself**, `lem lock off` turns Lock off there without a passkey. If you lose every passkey,
+  running it on each machine is the only way back.
+
 ### Browser isolation
 
 The dashboard holds your session cookie but no private key. Every terminal and every app runs in
