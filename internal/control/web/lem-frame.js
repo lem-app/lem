@@ -200,7 +200,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_bar', 'agent_layout', 'agent_others', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'wheel', 'touch', 'look', 'go']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'agent_others', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'wheel', 'touch', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -360,7 +360,6 @@ export class ResourceFrame {
         else if (t === 'files' && this.kind === 'terminal') this.hooks.onFiles?.();
         else if (t === 'agent_ask' && this.kind === 'terminal') this.hooks.onAgentAsk?.();
         else if (t === 'agent_start' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentStart?.(msg.agent ?? 'claude-code', msg.do, msg.text ?? '', msg.again === true);
-        else if (t === 'agent_bar' && this.kind === 'terminal') this.hooks.onAgentBar?.(msg.on);
         else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
         else if (t === 'agent_others' && this.kind === 'terminal') this.hooks.onAgentOthers?.(msg.on === true);
         // Never an app's: its realm is app script's, which is told nothing of the machine's agents.

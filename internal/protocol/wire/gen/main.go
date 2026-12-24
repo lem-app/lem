@@ -1812,7 +1812,6 @@ func examples() map[string][]example {
 		"frame/agent_started": {ex("typed", wire.FrameAgentStarted{FrameEnvelope: fenv(), Is: "typed"}), ex("done", wire.FrameAgentStarted{FrameEnvelope: fenv(), Is: "done"})},
 		"frame/agent_setup":   {ex("on", wire.FrameAgentSetup{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentSetup{FrameEnvelope: fenv()})},
 		"frame/agent":         {ex("idle", wire.FrameAgent{FrameEnvelope: fenv(), State: "idle", Layout: "agent"}), ex("waiting", wire.FrameAgent{FrameEnvelope: fenv(), State: "waiting", Layout: "terminal"}), ex("both", wire.FrameAgent{FrameEnvelope: fenv(), State: "busy", Layout: "both"}), ex("none", wire.FrameAgent{FrameEnvelope: fenv(), State: "none", Layout: "none"})},
-		"frame/agent_bar":     {ex("on", wire.FrameAgentBar{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentBar{FrameEnvelope: fenv()})},
 		"frame/agent_others":  {ex("on", wire.FrameAgentOthers{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentOthers{FrameEnvelope: fenv()})},
 		"frame/sessions_ask":  {ex("on", wire.FrameSessionsAsk{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameSessionsAsk{FrameEnvelope: fenv()})},
 		"frame/open_ask": {ex("ok", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "https://github.com/login/device"}),

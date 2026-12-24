@@ -43,21 +43,12 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "string"
             }
           },
-          "when": "a terminal's: what the bar of its coding agent's conversation shows, so that the pane's own bar can show it in its place. state: none when the session has said none; layout: none when there is no such bar, and both only where the frame has the width for the conversation beside the terminal. Sent when it changes. D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for the state; nothing of the session's text is carried. It grants nothing"
+          "when": "a terminal's: what the bar over the frame is to show of its coding agent. state: none when the session has said none; layout: none when there is no conversation, and both only where the frame has the width for the conversation beside the terminal. Sent when it changes. D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for the state; nothing of the session's text is carried. It grants nothing"
         },
         "agent_ask": {
           "dir": "D→frame",
           "fields": {},
           "when": "a terminal's: the user chose Agent view in its pane's menu, or in its Details while a session is shown. The frame opens its question about the Claude Code plugin and takes the keys for it, but only on the owner's typing stream whose SYN reply offers it (agent_setup). It carries nothing and grants nothing: only a person's press on the frame's own question, with the digest of what it showed, makes the engine change anything"
-        },
-        "agent_bar": {
-          "dir": "D→frame",
-          "fields": {
-            "on": {
-              "type": "boolean"
-            }
-          },
-          "when": "a terminal's: whether the pane's own bar shows what agent says. Only while it does (on true) does the frame leave its own bar out, so with a D that does not know agent the frame keeps it. Sent when it changes, and again after each init while true: before there is an agent, so that the frame's bar does not come and go as a session starts"
         },
         "agent_layout": {
           "dir": "D→frame",
@@ -71,7 +62,7 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "string"
             }
           },
-          "when": "a terminal's: the user pressed Agent, Terminal or Both in the pane's own bar. It changes the layout and nothing more: it gives no keys. On a touch screen the terminal takes none until a press on its grid; elsewhere it may take those a focus after it gives, as a press in the frame's own bar would"
+          "when": "a terminal's: the user asked for Agent, Terminal or both in the bar over the frame. It changes the layout and nothing more: it gives no keys. On a touch screen the terminal takes none until a press on its grid; elsewhere it may take those a focus after it gives, as a press in the frame would"
         },
         "agent_others": {
           "dir": "D→frame",

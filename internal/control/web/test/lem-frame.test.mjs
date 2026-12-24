@@ -448,27 +448,24 @@ test('agent_others: a terminal takes a boolean after init, from its origin only;
     }
 });
 
-test('agent_bar, agent_layout: a terminal takes them after init, from its origin only; an app never', async () => {
+test('agent_layout: a terminal takes it after init, from its origin only; an app never', async () => {
     for (const kind of ['terminal', 'app']) {
         const got = [];
-        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onAgentBar: (on) => got.push(on), onAgentLayout: (l) => got.push(l), onFocus: () => got.push('focus') } });
-        const both = (over) => {
-            s.send({ v: 1, t: 'agent_bar', on: true }, over);
-            s.send({ v: 1, t: 'agent_layout', layout: 'terminal' }, over);
-        };
-        both();
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onAgentLayout: (l) => got.push(l), onFocus: () => got.push('focus') } });
+        const ask = (over) => s.send({ v: 1, t: 'agent_layout', layout: 'terminal' }, over);
+        ask();
         await settle();
         s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
         await settle();
-        both({ origin: 'https://evil.test' });
-        both({ source: { postMessage() {} } });
+        ask({ origin: 'https://evil.test' });
+        ask({ source: { postMessage() {} } });
         s.send({ v: 1, t: 'agent_layout', layout: 'asking' });
         s.send({ v: 1, t: 'agent_layout', layout: 'terminal', keys: true });
         await settle();
         assert.deepEqual(got, [], 'before init, another origin, another source, or not in the schema');
-        both();
+        ask();
         await settle();
-        assert.deepEqual(got, kind === 'terminal' ? [true, 'terminal'] : []);
+        assert.deepEqual(got, kind === 'terminal' ? ['terminal'] : []);
     }
 });
 

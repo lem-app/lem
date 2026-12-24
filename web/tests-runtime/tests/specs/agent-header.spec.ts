@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The pane's own bar shows the coding agent's state and the control for its two views, and the frame
-// leaves its bar out: always one of the two. On a phone the control gives the terminal no keys. The
+// The bar over a terminal's frame, the pane's, full screen's or its own tab's, shows the coding
+// agent's state and the control for its two views. On a phone the control gives the terminal no keys. The
 // key that changes view reaches neither the page nor the program, and what is typed next goes to
 // the view it changed to.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, choosePane, fullScreen, hostLog, paneHead, paneItem, phoneMore, pressChrome, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
+import { D, RES, U1, U2, activateFrame, choosePane, fullScreen, hostLog, paneHead, paneItem, phoneMore, pressChrome, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
 import { STORY, agent, state, terminal, view } from '../lib/agent.ts';
-import { live, shellAt, tabRt } from '../lib/tab-shell.ts';
+import { ACCOUNT_FLOOR, guestOf, live, measureBar, shellAt, tabRt } from '../lib/tab-shell.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -24,7 +24,6 @@ test.afterEach(async () => {
 const head = (page: Page) => paneHead(page, RES.termA);
 const views = (page: Page) => head(page).getByRole('group', { name: 'View' });
 const word = (page: Page) => head(page).getByTestId('agent-state');
-const own = (f: Frame) => f.locator('.lem-agent-bar');
 const typed = async (t0: number) => (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l['data'])).join('');
 
 async function opened(page: Page): Promise<Frame> {
@@ -63,7 +62,6 @@ test.describe('on a phone', () => {
       test(`at ${width} px one row has the way back, the name, the machine, the state and the two views`, async ({ page }) => {
         const f = await opened(page);
         await expect(views(page)).toBeVisible();
-        await expect(own(f)).toBeHidden();
         const name = head(page).getByTestId('pane-name');
         await expect(name).toHaveAccessibleName(`${RES.termA.label} on alpha`);
         // What the program calls itself, longer than any phone is wide.
@@ -148,41 +146,17 @@ test.describe('on a phone', () => {
       await expect.poll(() => typed(t0)).toBe('claudemore');
     });
 
-    test.describe('a small one', () => {
-      test.use({ viewport: { width: 320, height: 640 } });
-
-      test('a dashboard that does not know the message leaves the frame its own bar', async ({ page }) => {
-        await page.addInitScript(() => {
-          // One such takes no notice of what the frame says, and says nothing of a bar of its own.
-          const unknown = window === window.top ? 'agent' : 'agent_bar';
-          window.addEventListener('message', (e) => {
-            if ((e.data as { t?: string } | null)?.t === unknown) e.stopImmediatePropagation();
-          }, true);
-        });
-        const f = await opened(page);
-        await expect(own(f)).toBeVisible();
-        expect((await own(f).boundingBox())?.height).toBe(44);
-        expect(await own(f).evaluate((b) => b.scrollWidth <= b.clientWidth && [...b.querySelectorAll('span, button')].filter((c) => (c as HTMLElement).offsetParent !== null).every((c) => c.getBoundingClientRect().height <= 44))).toBe(true);
-        await expect(f.locator('.lem-agent-switch').getByRole('button', { name: 'Both' })).toBeHidden();
-        await agent.say(state('busy'));
-        await expect(f.locator('.lem-agent-status')).toHaveText('Working');
-        await expect(own(f)).toBeVisible();
-        await expect(views(page)).toHaveCount(0);
-      });
-    });
-
-    test('turned on its side and back there is always one bar, and it goes with the session', async ({ page }) => {
+    test('turned on its side and back the control stays, and it goes with the session', async ({ page }) => {
       const f = await opened(page);
-      const bars = async () => [await views(page).count(), (await own(f).isVisible()) ? 1 : 0];
-      await expect.poll(bars).toEqual([1, 0]);
+      await expect(views(page)).toBeVisible();
       await page.setViewportSize({ width: 700, height: 390 });
-      await expect.poll(bars).toEqual([1, 0]);
+      await expect(views(page)).toBeVisible();
       await page.setViewportSize({ width: 390, height: 720 });
-      await expect.poll(bars).toEqual([1, 0]);
+      await expect(views(page)).toBeVisible();
       await switchTo(page, 'Terminal').tap();
       await expect(view(f)).toBeHidden();
       await agent.session(null);
-      await expect.poll(bars, { timeout: 15_000 }).toEqual([0, 0]);
+      await expect(views(page)).toHaveCount(0, { timeout: 15_000 });
     });
   });
 });
@@ -231,7 +205,6 @@ test.describe('on a desktop', () => {
     const f = await terminal(page);
     await expect(views(page).getByRole('button')).toHaveCount(2);
     expect(await lit(page)).toEqual(['Terminal']);
-    await expect(own(f)).toBeHidden();
     await expect(word(page)).toHaveText('Ready');
     await expect(head(page).getByTestId('pane-machine')).toHaveText('alpha');
     await switchTo(page, 'Agent').click();
@@ -437,7 +410,7 @@ test('Ctrl+` changes the view in a tab of its own too, and the program has none 
   await own.setViewportSize({ width: 1280, height: 800 });
   const f = own.locator('iframe').first().contentFrame();
   const conversation = f.locator('.lem-agent');
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await expect(own.getByTestId('agent-switch')).toBeVisible();
   await f.locator('.xterm').click();
   await expect(f.locator('.xterm-helper-textarea')).toBeFocused();
   const t0 = Date.now();
@@ -462,7 +435,6 @@ test('full screen has the same control for the two views, and Ctrl+` changes the
   await expect(views(page)).toBeVisible();
   await fullScreen(page, RES.termA);
   await expect(head(page)).toHaveCount(0);
-  await expect(own(f)).toBeHidden();
   const bar = page.getByTestId('full-bar');
   await expect(bar.getByTestId('agent-state')).toHaveText('Ready');
   const half = (name: 'Agent' | 'Terminal') => bar.getByRole('group', { name: 'View' }).getByRole('button', { name, exact: true });
@@ -485,7 +457,13 @@ test('full screen has the same control for the two views, and Ctrl+` changes the
   await expect.poll(() => typed(t0)).toBe('ls');
 });
 
-test('a tab of its own keeps the bar in its frame, with every layout there is room for', async ({ page, context }) => {
+/** The own tab's bar: its height, the controls off the screen, those under it, and whether the page scrolls sideways. */
+const row = async (p: Page) => {
+  const m = await measureBar(p);
+  return [m.bar, m.out, m.below, m.sideways];
+};
+
+test('a tab of its own has the same state and control for the two views in its bar, and both views in More', async ({ page, context }) => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
   await tabRt('reset');
   await agent.session();
@@ -493,11 +471,64 @@ test('a tab of its own keeps the bar in its frame, with every layout there is ro
   await signIn(page);
   const own = await shellAt(context, RES.termA);
   await live(own);
-  const bar = own.locator('iframe').first().contentFrame().locator('.lem-agent-bar');
-  await expect(bar).toBeVisible();
-  await expect(bar.locator('.lem-agent-status')).toHaveText('Ready');
-  for (const name of ['Agent', 'Terminal', 'Both']) await expect(bar.getByRole('button', { name, exact: true })).toBeVisible();
-  await own.setViewportSize({ width: 390, height: 720 });
-  await expect(bar).toBeVisible();
-  await expect(bar.getByRole('button', { name: 'Both', exact: true })).toBeHidden();
+  await own.setViewportSize({ width: 1280, height: 800 });
+  const f = own.locator('iframe').first().contentFrame();
+  const conversation = f.locator('.lem-agent');
+  const bar = own.getByTestId('tab-bar');
+  const half = (name: 'Agent' | 'Terminal') => bar.getByRole('group', { name: 'View' }).getByRole('button', { name, exact: true });
+  await expect(bar.getByTestId('agent-state')).toHaveText('Ready');
+  await expect(half('Terminal')).toHaveAttribute('aria-pressed', 'true');
+  await half('Agent').click();
+  await expect(conversation).toBeVisible();
+  await own.keyboard.type('words');
+  await expect(f.locator('.lem-box-field')).toHaveValue('words');
+  await half('Terminal').click();
+  await expect(conversation).toBeHidden();
+  const t0 = Date.now();
+  await own.keyboard.type('ls');
+  await expect.poll(() => typed(t0)).toBe('ls');
+  await bar.getByTestId('tab-more').click();
+  await own.getByRole('button', { name: 'Show both' }).click();
+  await expect(conversation).toBeVisible();
+  await expect(f.locator('.xterm')).toBeVisible();
+  for (const name of ['Agent', 'Terminal'] as const) await expect(half(name)).toHaveAttribute('aria-pressed', 'true');
+
+  for (const width of [390, 320]) {
+    await own.setViewportSize({ width, height: 720 });
+    await expect(half('Agent')).toHaveAttribute('aria-pressed', 'true');
+    await expect(half('Terminal')).toHaveAttribute('aria-pressed', 'false');
+    await agent.say(state('waiting', { waiting_for: 'input' }));
+    await expect(bar.getByTestId('agent-state')).toHaveText('Needs you');
+    await expect.poll(() => row(own), `the bar at ${width} px`).toEqual([32, 0, 0, false]);
+    await agent.say(state('idle'));
+    await bar.getByTestId('tab-more').click();
+    await expect(own.getByTestId('tab-more-panel')).toBeVisible();
+    await expect(own.getByRole('button', { name: 'Show both' })).toHaveCount(0);
+    await own.keyboard.press('Escape');
+  }
 });
+
+for (const guest of [false, true]) {
+  test(`on a phone ${guest ? "a guest's" : "the owner's"} own tab with long names has the control in one row`, async ({ page, context }) => {
+    await setGlobalHooks(['own-tab', 'lem-shell']);
+    await tabRt('reset');
+    if (guest) await guestOf(context);
+    await tabRt('me-names', {
+      resource_label: 'production-database-maintenance-shell',
+      account_name: 'Bartholomew Fitzgerald-Wolcott',
+      ...(guest ? { role: 'terminal.typist', owner_name: 'Alexandria Montgomery-Featherstonehaugh' } : {}),
+    });
+    await agent.session();
+    await agent.say(...STORY, state('waiting', { waiting_for: 'input' }));
+    await signIn(page, guest ? 'u2' : 'u1');
+    const own = await shellAt(context, RES.termA, '/__lem/tab/start', guest ? U2 : U1);
+    await live(own);
+    for (const width of [390, 320]) {
+      await own.setViewportSize({ width, height: 720 });
+      await expect(own.getByTestId('agent-switch')).toBeVisible();
+      await expect.poll(() => row(own), `the bar at ${width} px`).toEqual([32, 0, 0, false]);
+      const m = await measureBar(own, ['tab-account']);
+      expect(m.parts['tab-account']?.width, `the account at ${width} px`).toBeGreaterThanOrEqual(ACCOUNT_FLOOR);
+    }
+  });
+}

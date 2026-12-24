@@ -159,8 +159,6 @@ export function layoutNow({ present, choice, width, asking }) {
     return base === 'agent' && asking ? 'asking' : base;
 }
 
-const STATUS_WORDS = { idle: 'Ready', busy: 'Working', waiting: 'Needs you' };
-
 // What a tab keeps of one conversation; nothing, of an entry that cannot be read.
 export function readKept(key) {
     let kept = null;
@@ -287,7 +285,7 @@ function firstBelow(els, y) {
 //   bare(px)              whether the grid shows nothing in its last px
 //   leaveTerminal()       closes what lies over the grid
 //   laid()                the layout changed
-//   tell(state, layout)   what the pane's own bar is to show, each of the schema's fixed words
+//   tell(state, layout)   what the bar over the frame is to show, each of the schema's fixed words
 //   mark(status)          the session's state for the terminal's tab, one of a program status's words
 
 export class AgentView {
@@ -338,8 +336,6 @@ export class AgentView {
         this.taken = false;
         // The layout was changed from outside the frame, with no press in it.
         this.turned = false;
-        // The pane's own bar shows what this one does.
-        this.there = false;
         this.told = 'none none';
         this.turnMark = new TurnMark();
         this.marked = 'none';
@@ -388,20 +384,6 @@ export class AgentView {
     get model() { return this.stream.model; }
 
     build() {
-        this.bar = make('div', 'lem-agent-bar');
-        this.bar.hidden = true;
-        const title = make('div', 'lem-agent-title');
-        this.name = make('span', 'lem-agent-name');
-        this.status = make('span', 'lem-agent-status');
-        this.status.setAttribute('role', 'status');
-        title.append(this.name, this.status);
-        const group = make('div', 'lem-agent-switch');
-        group.setAttribute('role', 'group');
-        group.setAttribute('aria-label', 'Layout');
-        this.buttons = new Map(LAYOUTS.map((l) => [l, button('', { agent: 'Agent', terminal: 'Terminal', both: 'Both' }[l], () => this.choose(l))]));
-        group.append(...this.buttons.values());
-        this.bar.append(title, group);
-
         this.pane = make('div', 'lem-agent');
         this.pane.hidden = true;
         this.scroller = make('div', 'lem-agent-scroll');
@@ -472,7 +454,7 @@ export class AgentView {
             machine: this.host.machine,
         });
         this.pane.append(this.workingSaid, this.scroller, foot, this.panel.element, this.ask, this.decide.said, this.decide.element, this.boxEl, this.dropping);
-        document.body.append(this.bar, this.pane);
+        document.body.append(this.pane);
         this.drops();
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
@@ -628,7 +610,7 @@ export class AgentView {
         this.gone();
     }
 
-    owns(node) { return node instanceof Node && (this.pane.contains(node) || this.bar.contains(node)); }
+    owns(node) { return node instanceof Node && this.pane.contains(node); }
     // Whether the terminal is out of sight behind the conversation.
     get front() { return this.layout === 'agent' || (this.layout === 'both' && this.panel.open); }
     // Whether the frame's keys are the view's.
@@ -700,7 +682,7 @@ export class AgentView {
 
     // Asked for by the pane's own bar, outside the frame: a layout and no keys. On a touch screen
     // the terminal has them at a press on its grid, as while the agent asks. Elsewhere the press on
-    // that bar counts as one on this, so the keys the dashboard gives after it are the terminal's.
+    // that bar counts as one here, so the keys the dashboard gives after it are the terminal's.
     turn(layout) {
         // Pressed where it is already: whoever types there goes on.
         if (this.layout === null || (layout === 'terminal' && this.layout === 'terminal')) return;
@@ -744,10 +726,6 @@ export class AgentView {
         const was = this.layout;
         this.layout = next;
         if (next !== was && (next === 'agent' || next === 'both')) this.taken = false;
-        const wide = innerWidth >= VIEW.both;
-        this.buttons.get('both').hidden = !wide;
-        const pressed = next === 'asking' ? 'agent' : next;
-        for (const [l, b] of this.buttons) b.setAttribute('aria-pressed', String(l === pressed));
         this.ask.hidden = next === 'asking' ? this.taken : !this.asks;
         this.askOpen.hidden = next === 'both' && !this.panel.open;
         this.tell();
@@ -818,27 +796,14 @@ export class AgentView {
         return found;
     }
 
-    // The pane's bar can show the state and the switch, and the conversation has the room. This bar
-    // goes only once that one says it shows them, and is back before it goes.
     tell() {
         const shown = this.layout !== null;
         const layout = !shown ? 'none' : this.layout === 'asking' ? 'agent' : this.layout;
         const state = !shown ? 'none' : this.ended ? 'ended' : !this.stream.live ? 'reconnecting' : this.model.state?.status ?? 'none';
         if (`${state} ${layout}` !== this.told) {
             this.told = `${state} ${layout}`;
-            this.host.tell(Object.hasOwn(STATUS_WORDS, state) || ['ended', 'reconnecting'].includes(state) ? state : 'none', layout);
+            this.host.tell(['idle', 'busy', 'waiting', 'ended', 'reconnecting'].includes(state) ? state : 'none', layout);
         }
-        const there = shown && this.there;
-        // Keys the bar had stay in the frame, and go to no one else with it.
-        const had = there && document.hasFocus() && this.bar.contains(document.activeElement);
-        this.bar.hidden = this.layout === null || there;
-        document.body.classList.toggle('lem-agent-barless', there);
-        if (had && this.keys) this.focus();
-    }
-
-    barThere(on) {
-        this.there = on;
-        this.tell();
     }
 
     // Over what is not the question: a dialog is the last thing on the screen, so the bar is
@@ -965,7 +930,7 @@ export class AgentView {
         this.dots.hidden = !on || step !== null;
         this.showStep(step);
         const turn = !this.ended && this.stream.live && (this.model.state?.status === 'busy' || this.expecting);
-        const word = on || (turn && this.workingSaid.textContent !== '') ? STATUS_WORDS.busy : '';
+        const word = on || (turn && this.workingSaid.textContent !== '') ? 'Working' : '';
         if (this.workingSaid.textContent !== word) this.workingSaid.textContent = word;
     }
 
@@ -1143,15 +1108,12 @@ export class AgentView {
     }
 
     say() {
-        const { session, state } = this.model;
+        const { session } = this.model;
         if (session !== null) {
-            const { full, short } = agentNames(session.agent);
-            this.name.textContent = full;
+            const { short } = agentNames(session.agent);
             const asking = `${short} is asking`;
             if (this.askText.textContent !== asking) this.askText.textContent = asking;
-        } else if (!this.ended) this.name.textContent = '';
-        this.status.textContent = this.ended ? 'Ended' : !this.stream.live ? 'Reconnecting' : state === null ? '' : STATUS_WORDS[state.status];
-        this.status.dataset.status = this.ended || !this.stream.live ? '' : state?.status ?? '';
+        }
         this.tell();
     }
 

@@ -6,12 +6,12 @@ import { FullPresence, GuestBar } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
 import type { Tab } from '@/runtime/workspace';
 import { shownState, useAgentBar } from './agent-bar';
+import { AgentState, ViewSwitch } from './AgentControls';
 import { fine, useConn } from './conn';
-import { AgentState, ViewSwitch } from './PaneHeader';
 import { useShownSignals } from './TabSignals';
 
 export function FullBar({ tab, onExit, onKeys }: { tab: Tab; onExit: () => void; onKeys: () => void }) {
-  const agent = useAgentBar(tab);
+  const agent = useAgentBar(tab.host);
   const conn = useConn(tab);
   const sig = useShownSignals(tab, conn);
   const state = agent !== null && fine(conn) && (

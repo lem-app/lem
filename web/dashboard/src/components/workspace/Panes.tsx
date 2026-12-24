@@ -23,7 +23,6 @@ import {
 } from '@phosphor-icons/react';
 import {
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -768,11 +767,6 @@ export function FrameSlot({
     const el = ref.current;
     if (el !== null && tab.idle === null && tab.host.el.parentElement === null) void tab.conn.start(el);
   }, [tab]);
-  useLayoutEffect(() => {
-    const host = tab.host;
-    host?.agentShown(true);
-    return () => host?.agentShown(false);
-  }, [tab.host]);
   const [held, press] = usePress();
   const cover = covered || held;
   const locked = cardStop(useConn(tab)) !== null;

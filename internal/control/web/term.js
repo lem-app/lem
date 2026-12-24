@@ -2360,7 +2360,6 @@ export class EarlyHooks {
             onAgentAsk: (...args) => this.real?.onAgentAsk?.(...args),
             onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
             // Settings: they may come right after init, before the terminal is built.
-            onAgentBar: hold('onAgentBar'),
             onAgentOthers: hold('onAgentOthers'),
             onSessionsAsk: hold('onSessionsAsk'),
             onOpenAnswer: (...args) => this.real?.onOpenAnswer?.(...args),
@@ -2528,8 +2527,6 @@ function terminal(frame, trip, early) {
     const sinks = () => [term.textarea, pasteField, pasteLayer];
     // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
     let agentView = null;
-    // Kept: it is told before there is an agent.
-    let agentBarThere = false;
     // Whether the dashboard said someone else may type here: until it does, no one.
     let agentOthers = false;
     let agentPush = null;
@@ -4326,7 +4323,6 @@ function terminal(frame, trip, early) {
             });
             agentView.look(look);
             agentView.othersType(agentOthers);
-            agentView.barThere(agentBarThere);
             if (agentPush !== null) agentView.push(agentPush);
             firstMessage();
             // The stream may have ended, or become another's, meanwhile.
@@ -6285,11 +6281,6 @@ function terminal(frame, trip, early) {
             window.focus();
             if (stream?.agentSetup === true && agentAsk !== null) agentAsk.open();
             else say('The Agent view is not available here');
-        },
-        // The pane's own bar shows the agent's state and the switch, or no longer.
-        onAgentBar(on) {
-            agentBarThere = on;
-            agentView?.barThere(on);
         },
         onAgentLayout(layout) { agentView?.turn(layout); },
         onAgentOthers(on) {

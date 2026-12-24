@@ -24,7 +24,6 @@
  * font where code follows it, set by the page from values it has checked.
  */
 body[data-agent] {
-    --bar: 36px;
     --ag-bg: var(--lem-agent-bg);
     --ag-fg: color-mix(in srgb, var(--lem-agent-text) 45%, var(--lem-agent-ink));
     --ag-mute: color-mix(in srgb, var(--ag-fg) 68%, var(--ag-bg));
@@ -59,38 +58,16 @@ body[data-agent][data-agent-look="dark"] {
     --ag-green: #4ade80; --ag-red: #f87171; --ag-blue: #fb923c;
     --ag-add: #4ade8029; --ag-del: #f8717129; --ag-lift: #161616;
 }
-@media (pointer: coarse) { body[data-agent] { --bar: 44px; } }
-body[data-agent].lem-agent-barless { --bar: 0px; }
-body[data-agent] #stage { top: var(--bar); }
 body[data-agent="agent"] #stage { visibility: hidden; }
 body[data-agent="both"] #stage { left: 50%; }
-body[data-agent] .lem-find, body[data-agent] .lem-notice { top: calc(var(--bar) + 8px); }
-
-.lem-agent-bar {
-    position: fixed; top: 0; left: 0; right: 0; z-index: 8; box-sizing: border-box; height: var(--bar);
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px 0 12px;
-    background: var(--ag-bg); color: var(--ag-fg); border-bottom: 1px solid var(--ag-edge);
-    font: 13px var(--ag-font); white-space: nowrap;
-}
-.lem-agent-title { display: flex; gap: 8px; min-width: 0; overflow: hidden; }
-.lem-agent-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.lem-agent-status { flex: none; color: var(--ag-mute); }
-.lem-agent-status[data-status="waiting"] { color: var(--ag-fg); }
-.lem-agent-switch { flex: none; display: flex; height: 100%; }
-.lem-agent-switch button {
-    height: 100%; margin: 0; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; border-top: 2px solid transparent;
-    background: none; color: var(--ag-mute); font: inherit; cursor: pointer;
-}
-.lem-agent-switch button[aria-pressed="true"] { color: var(--ag-fg); border-bottom-color: var(--ag-ring); }
-.lem-agent-switch button:hover { color: var(--ag-fg); }
 
 .lem-agent {
-    position: fixed; top: var(--bar); left: 0; right: 0; bottom: var(--lem-agent-below, 0px); z-index: 8;
+    position: fixed; top: 0; left: 0; right: 0; bottom: var(--lem-agent-below, 0px); z-index: 8;
     display: grid; grid-template: minmax(0, 1fr) repeat(4, auto) / minmax(0, 1fr); background: var(--ag-bg); color: var(--ag-fg);
     font: var(--ag-size)/1.55 var(--ag-font); -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }
 /* Beside the Files panel kept open, as the terminal is. */
-body.lem-files-docked :is(.lem-agent, .lem-agent-bar) { right: var(--files-dock); }
+body.lem-files-docked .lem-agent { right: var(--files-dock); }
 body[data-agent="both"] .lem-agent { right: 50%; border-right: 1px solid var(--ag-edge); }
 /* The panel has the terminal's half, which keeps its size behind it. */
 body[data-agent="both"].lem-agent-paneled .lem-agent { right: 0; border-right: 0; }
@@ -176,7 +153,7 @@ body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md 
 body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md :is(pre, code) { background: var(--ag-fill); }
 
 .lem-agent button { font: inherit; color: inherit; margin: 0; cursor: pointer; touch-action: manipulation; }
-.lem-agent button:focus-visible, .lem-agent-switch button:focus-visible { outline: 2px solid var(--ag-ring); outline-offset: -2px; }
+.lem-agent button:focus-visible { outline: 2px solid var(--ag-ring); outline-offset: -2px; }
 /*
  * Copy, of a message and of a code block, over none of their words: beside a message of the user's,
  * at the right of the agent's, whose lines end short of it, and in the edge of a code block, which
@@ -491,7 +468,7 @@ body[data-agent="asking"] .lem-agent-ask { height: 44px; border-top: 0; border-b
     --lem-agent-font: var(--ag-font); --lem-agent-size: var(--ag-size);
 }
 /* A rule written against the terminal's colours by name draws in the view's own. */
-.lem-agent, .lem-agent-bar {
+.lem-agent {
     --lem-agent-bg: var(--ag-bg); --lem-agent-text: var(--ag-fg); --lem-agent-green: var(--ag-green);
     --lem-agent-red: var(--ag-red); --lem-agent-blue: var(--ag-blue);
 }

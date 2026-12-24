@@ -963,57 +963,6 @@
       "ok": true
     },
     {
-      "id": "agent_bar-on",
-      "name": "agent_bar",
-      "json": "{\"v\":1,\"t\":\"agent_bar\",\"on\":true}",
-      "ok": true
-    },
-    {
-      "id": "agent_bar-unknown-member",
-      "name": "agent_bar",
-      "json": "{\"v\":1,\"t\":\"agent_bar\",\"on\":true,\"x_unknown\":1}",
-      "ok": false,
-      "note": "unknown members are refused"
-    },
-    {
-      "id": "agent_bar-missing-v",
-      "name": "agent_bar",
-      "json": "{\"t\":\"agent_bar\",\"on\":true}",
-      "ok": false
-    },
-    {
-      "id": "agent_bar-missing-t",
-      "name": "agent_bar",
-      "json": "{\"v\":1,\"on\":true}",
-      "ok": false
-    },
-    {
-      "id": "agent_bar-missing-on",
-      "name": "agent_bar",
-      "json": "{\"v\":1,\"t\":\"agent_bar\"}",
-      "ok": false
-    },
-    {
-      "id": "agent_bar-case-folded-duplicate",
-      "name": "agent_bar",
-      "json": "{\"v\":1,\"t\":\"agent_bar\",\"on\":true,\"On\":true}",
-      "ok": false,
-      "note": "a member duplicated under ASCII case folding"
-    },
-    {
-      "id": "agent_bar-other-version",
-      "name": "agent_bar",
-      "json": "{\"v\":2,\"t\":\"agent_bar\",\"on\":true}",
-      "ok": false,
-      "note": "one version per channel"
-    },
-    {
-      "id": "agent_bar-off",
-      "name": "agent_bar",
-      "json": "{\"v\":1,\"t\":\"agent_bar\",\"on\":false}",
-      "ok": true
-    },
-    {
       "id": "agent_others-on",
       "name": "agent_others",
       "json": "{\"v\":1,\"t\":\"agent_others\",\"on\":true}",

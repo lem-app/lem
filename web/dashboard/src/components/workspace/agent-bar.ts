@@ -69,7 +69,7 @@ export const inView = (layout: AgentLayout, view: AgentView): boolean => layout 
 
 export type AgentHost = NonNullable<Tab['host']>;
 
-/** Asks the frame for a layout, and gives it the keys as a press on its own bar would. */
+/** Asks the frame for a layout, and gives it the keys as a press in it would. */
 export function showLayout(host: AgentHost, layout: AgentLayout, giveKeys: () => void): void {
   host.agentLayout(layout);
   // On a touch screen they would raise the keyboard, which only a press in the frame may.
@@ -91,7 +91,6 @@ export function isViewKey(e: KeyLike & { type: string; isTrusted: boolean }): bo
 const unwatched = () => () => {};
 
 // What the terminal's frame says of its coding agent; null where it says there is none.
-export function useAgentBar(tab: Tab | null): AgentBar | null {
-  const host = tab?.ref.kind === 'terminal' ? tab.host : null;
+export function useAgentBar(host: AgentHost | null): AgentBar | null {
   return useSyncExternalStore(host?.onAgent ?? unwatched, () => host?.agent() ?? null);
 }

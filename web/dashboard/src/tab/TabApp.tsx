@@ -30,14 +30,24 @@ import { Button } from '@/components/ui/button';
 import { Popover } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip } from '@/components/ui/tooltip';
+import { shownState, showLayout, useAgentBar } from '@/components/workspace/agent-bar';
+import { AgentState, ViewSwitch } from '@/components/workspace/AgentControls';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
-import { chipTone, connecting, pathWord, reconnecting, statusLabel, tone } from '@/components/workspace/conn';
+import {
+  chipTone,
+  connecting,
+  fine,
+  pathWord,
+  reconnecting,
+  statusLabel,
+  tone,
+} from '@/components/workspace/conn';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useArming, useSeenToEnd } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import { useKeyboardLayout } from '@/lib/viewport';
+import { useKeyboardLayout, useNarrow } from '@/lib/viewport';
 import { STOP_TEXT } from '@/lock/stop';
 import { guestText, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
 import { keysBack } from '@/runtime/focus-guard';
@@ -335,7 +345,15 @@ export function Interstitial({
 
 // Each name another person chose sits in its own truncating box, so none can push a mark of Lem's
 // aside.
-function Marks({ me, live }: { me: TabMeResponse; live?: Pick<TabShell, 'frame' | 'giveKeys'> }) {
+function Marks({
+  me,
+  live,
+  views = false,
+}: {
+  me: TabMeResponse;
+  live?: Pick<TabShell, 'frame' | 'giveKeys'>;
+  views?: boolean;
+}) {
   const guest = me.share_id !== undefined;
   const owner = plain(me.owner_name ?? '');
   const role = guest ? knownRole(me.role) : undefined;
@@ -354,7 +372,10 @@ function Marks({ me, live }: { me: TabMeResponse; live?: Pick<TabShell, 'frame' 
           by {owner}
         </span>
       )}
-      <span className="min-w-12 max-w-64 truncate font-medium" data-testid="tab-resource">
+      <span
+        className={cn('min-w-12 max-w-64 truncate font-medium', guest && views && 'max-[359px]:hidden')}
+        data-testid="tab-resource"
+      >
         {resourceName(me)}
       </span>
       {live !== undefined && (
@@ -599,14 +620,25 @@ function Bar({
   const shared = me.share_id !== undefined;
   const ownerName = plain(me.owner_name ?? '');
   const people = usePresenceOf(source, me.resource, true)?.people ?? [];
+  const { host } = shell;
+  const agent = useAgentBar(host);
+  const narrow = useNarrow();
+  const dot = shared || agent !== null;
+  const giveKeys = () => shell.giveKeys();
   return (
     <header
       className="flex h-[calc(2rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-border bg-background px-2 pt-[env(safe-area-inset-top)] text-xs sm:gap-2"
       data-testid="tab-bar"
     >
-      <Marks me={me} live={shell} />
+      <Marks me={me} live={shell} views={agent !== null} />
+      {agent !== null && fine(snap) && (
+        <AgentState state={shownState(agent.state, null, shared)} words={!narrow} />
+      )}
       <PresenceNote source={source} resource={me.resource} />
       <span className="ml-auto flex items-center gap-1 sm:shrink-0 sm:gap-2" data-testid="tab-bar-right">
+        {agent !== null && host !== null && (
+          <ViewSwitch host={host} layout={agent.layout} phone={false} compact={false} onKeys={giveKeys} />
+        )}
         <PresenceIndicator me={me} shell={shell} />
         <button
           type="button"
@@ -614,10 +646,10 @@ function Bar({
           className={cn(
             'inline-flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-medium max-sm:max-w-32 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             chipTone[tone(snap)],
-            shared &&
+            dot &&
               'max-sm:relative max-sm:h-8 max-sm:w-5 max-sm:shrink-0 max-sm:justify-center max-sm:rounded-md max-sm:border-transparent max-sm:bg-transparent max-sm:p-0 max-sm:before:absolute max-sm:before:inset-y-0 max-sm:before:-inset-x-2 max-sm:before:content-[""]',
           )}
-          aria-label={shared ? statusLabel(snap) : undefined}
+          aria-label={dot ? statusLabel(snap) : undefined}
           data-testid="tab-status"
           data-status={snap.status}
           title={title}
@@ -633,15 +665,12 @@ function Bar({
         >
           <Dot tone={tone(snap)} pulse={connecting(snap)} />
           {path === null ? (
-            <span className={cn('truncate', shared && 'max-sm:sr-only')}>{statusLabel(snap)}</span>
+            <span className={cn('truncate', dot && 'max-sm:sr-only')}>{statusLabel(snap)}</span>
           ) : (
             <>
               <span className="hidden sm:inline">Connected · </span>
               <span
-                className={cn(
-                  'inline-block truncate max-sm:first-letter:uppercase',
-                  shared && 'max-sm:sr-only',
-                )}
+                className={cn('inline-block truncate max-sm:first-letter:uppercase', dot && 'max-sm:sr-only')}
               >
                 {path}
               </span>
@@ -679,6 +708,11 @@ function Bar({
           people={people.length}
           keys={shell}
           appearance={me.kind === 'terminal' ? (back) => setLook({ back }) : null}
+          both={
+            agent !== null && host !== null && agent.layout !== 'both' && !narrow
+              ? () => showLayout(host, 'both', giveKeys)
+              : null
+          }
         >
           <p className="truncate px-2 py-1 font-medium sm:hidden" data-testid="tab-more-account">
             {accountName(me)}
@@ -757,12 +791,14 @@ function More({
   people,
   keys,
   appearance,
+  both,
 }: {
   children: ReactNode;
   hideWide: boolean;
   people: number;
   keys: Pick<TabShell, 'frame' | 'giveKeys'>;
   appearance: ((back: boolean) => void) | null;
+  both: (() => void) | null;
 }) {
   const { open, close, hand, press } = useBarPanel(keys);
   return (
@@ -789,6 +825,20 @@ function More({
       </Button>
       <Popover open={open} onClose={close} testId="tab-more-panel" backdropTestId="tab-more-backdrop">
         {children}
+        {both !== null && (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="justify-start"
+            data-testid="tab-more-both"
+            onClick={() => {
+              hand();
+              both();
+            }}
+          >
+            Show both
+          </Button>
+        )}
         {appearance !== null && (
           <Button
             size="xs"
