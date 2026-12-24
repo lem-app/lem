@@ -3110,6 +3110,186 @@
         "file": "lock/core.test.ts",
         "name": "a Change > that removes a passkey names every machine that may still take it"
       }
+    },
+    {
+      "id": "pass-after-a-sign-out-in-a-short-sign-in",
+      "file": "lock/pass.ts",
+      "find": "if (now === null || me.outs !== now.outs) return false;",
+      "put": "if (now === null || (now.browser.is === 'trusted' && me.outs !== now.outs)) return false;",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass > counts for nothing after a sign-out, in the same sign-in too: short"
+      }
+    },
+    {
+      "id": "pass-in-a-closed-page",
+      "file": "lock/pass.ts",
+      "find": "if (now === null || me.outs !== now.outs) return false;",
+      "put": "if (now === null) return true;\n  if (me.outs !== now.outs) return false;",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass > is not for a page that is closed"
+      }
+    },
+    {
+      "id": "pass-a-minute-past-the-sign-in",
+      "file": "lock/pass.ts",
+      "find": "termOf(me.pass).notAfter <= browser.endsAt",
+      "put": "termOf(me.pass).notAfter <= browser.endsAt + 60",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass > ends no later than the sign-in, to the second"
+      }
+    },
+    {
+      "id": "pass-short-bound-by-trust",
+      "file": "lock/pass.ts",
+      "find": "notAfter - issuedAt > SHORT_LIFE ? null",
+      "put": "browser.is === 'trusted' ? null",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is bound to its sign-in where the person trusted the browser during a Change"
+      }
+    },
+    {
+      "id": "pass-asked-about-before-the-check",
+      "file": "lock/pass.ts",
+      "find": "  try {\n    if (on !== null) await verifyPass(on, me.pass, at);\n  } catch (e) {\n    if (e instanceof LockError) return false;\n    throw e;\n  }\n  return mayUse(me, now());\n}\n",
+      "put": "  const may = mayUse(me, now());\n  try {\n    if (on !== null) await verifyPass(on, me.pass, at);\n  } catch (e) {\n    if (e instanceof LockError) return false;\n    throw e;\n  }\n  return may;\n}\n",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass to keep > is not kept where the person signs out while it is checked"
+      }
+    },
+    {
+      "id": "pass-unchecked-is-over",
+      "file": "lock/pass.ts",
+      "find": "    throw e;\n",
+      "put": "    return false;\n",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass to keep > is not called over where it could not be checked"
+      }
+    },
+    {
+      "id": "pass-kept-past-its-end",
+      "file": "lock/pass.ts",
+      "find": "verifyPass(on, me.pass, at)",
+      "put": "verifyPass(on, me.pass, Math.min(at, termOf(me.pass).notAfter - 1))",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass to keep > is over at its end, though the sign-in goes on"
+      }
+    },
+    {
+      "id": "settled-pass-in-a-closed-page",
+      "file": "lock/core.ts",
+      "find": "this.over ? null : { outs: signOuts(), browser: this.browser };",
+      "put": "({ outs: signOuts(), browser: this.browser });",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > comes from no page that was closed while it was checked"
+      }
+    },
+    {
+      "id": "pass-of-a-later-page-dropped",
+      "file": "lock/core.ts",
+      "find": "if (!may && kept?.outs === this.outs) await",
+      "put": "if (!may && kept !== null) await",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > since a sign-out stays, whatever a page from before it reads"
+      }
+    },
+    {
+      "id": "pass-of-ended-trust-taken-up",
+      "file": "lock/core.ts",
+      "find": "this.me = may ? kept : null;",
+      "put": "this.me = may || kept?.outs === this.outs ? kept : null;",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > comes with a Change, where the one before it ended with the trust and could not be deleted"
+      }
+    },
+    {
+      "id": "settled-pass-taken-up-unasked",
+      "file": "lock/core.ts",
+      "find": "      await this.use(await store.me(accountId));\n",
+      "put": "      this.me = await store.me(accountId);\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > comes with a Change, where the one before it ended with the trust and could not be deleted"
+      }
+    },
+    {
+      "id": "pending-pass-checked-on-the-old-state",
+      "file": "lock/core.ts",
+      "find": "mayKeep(me, before ? null : on.state,",
+      "put": "mayKeep(me, on.state,",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is there while its Change is on its way, where there was none"
+      }
+    },
+    {
+      "id": "pass-over-sign-out-asked-first",
+      "file": "lock/core.ts",
+      "find": "    if (!(await mayKeep(me, before ? null : on.state, this.now(), () => this.signIn))) return;\n    this.stillIn();\n",
+      "put": "    this.stillIn();\n    if (!(await mayKeep(me, before ? null : on.state, this.now(), () => this.signIn))) return;\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is not written once the person signed out while it was checked"
+      }
+    },
+    {
+      "id": "unlock-bound-after-the-touch",
+      "file": "lock/core.ts",
+      "find": "this.keepPass(passFor(mine, pass, signIn))",
+      "put": "this.keepPass(passFor(mine, pass, this.signIn))",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is never bound to the sign-in that began during the touch: an unlock"
+      }
+    },
+    {
+      "id": "join-bound-after-the-touch",
+      "file": "lock/core.ts",
+      "find": "passFor(mine, joined.pass, signIn)",
+      "put": "passFor(mine, joined.pass, this.signIn)",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is never bound to the sign-in that began during the touch: the first here"
+      }
+    },
+    {
+      "id": "turn-on-bound-after-the-touch",
+      "file": "lock/core.ts",
+      "find": "passFor(mine, signed, signIn)",
+      "put": "passFor(mine, signed, this.signIn)",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is never bound to the sign-in that began during the touch: turning Lock on"
+      }
+    },
+    {
+      "id": "pending-pass-tried-again",
+      "file": "lock/core.ts",
+      "find": "else if (again && !before) {",
+      "put": "else if (again) {",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > that came with a Change is tried once, where another tab has the history further"
+      }
+    },
+    {
+      "id": "touch-for-a-pass-that-is-over",
+      "file": "lock/core.ts",
+      "find": "    if (until <= this.now()) throw new LockStop('clock');\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is asked for no more once the sign-in is over"
+      }
     }
   ]
 }

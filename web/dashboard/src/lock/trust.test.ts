@@ -23,7 +23,7 @@ import type { KeeperDeps, Passkeys } from './keeper';
 import { createdPasskey, decodeSigned } from './passkey';
 import { MAX_LIFE } from './state';
 import { passIn, SHORT_LIFE, type Pass } from './statements';
-import { flagOf, keepAnswer, type KeptChain, type Me } from './store';
+import { flagOf, forgetPasses, keepAnswer, type KeptChain, type Me } from './store';
 import type { BrowserTrust } from './trust';
 
 const START = 1_800_000_000;
@@ -461,6 +461,168 @@ describe('a Change still on its way', () => {
     const { lock, trust } = await underWay();
     trust.say(trusted('sd_1'));
     await leavesThePass(lock);
+  });
+});
+
+describe('a pass that is kept', () => {
+  const meanwhile = (during: () => unknown): Passkeys => ({
+    create: phone.create,
+    touch: async (o) => {
+      const signed = await phone.touch(o);
+      await during();
+      await quiet();
+      return signed;
+    },
+  });
+
+  it.each(['an unlock', 'the first here', 'turning Lock on'])(
+    'is never bound to the sign-in that began during the touch: %s',
+    async (what) => {
+      if (what === 'turning Lock on') await notYetLocked();
+      const { lock, trust } = await visit(short('sd_1'));
+      await lock.look(ALL);
+      if (what === 'an unlock') expect(await lock.unlock(phone)).toBe('done');
+      const k = meanwhile(() => trust.say(short('sd_2')));
+      await (what === 'turning Lock on' ? turnOn(lock, k) : lock.unlock(k));
+      expect(await store.me('u_1')).toBeNull();
+      expect(await shows(lock)).toBe(false);
+    },
+  );
+
+  it('is bound to its sign-in where the person trusted the browser during a Change', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    const k = meanwhile(() => trust.say(trusted('sd_1')));
+    expect(await lock.change({ signOut: true }, k, ALL)).toBe('done');
+    expect((await kept())?.notAfter).toBe(START - BACK + SHORT_LIFE);
+    expect(await shows(lock)).toBe(true);
+    lock.close();
+    expect(await shows((await visit(trusted('sd_2'))).lock)).toBe(false);
+  });
+
+  it('since a sign-out stays, whatever a page from before it reads', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    await forgetPasses(store);
+    const next = await unlocked(trusted('sd_1'));
+    const mine = await kept();
+    expect(mine).not.toBeNull();
+    store.wrote();
+    await quiet();
+    expect(await shows(lock)).toBe(false);
+    expect(await kept()).toEqual(mine);
+    expect(await shows(next.lock)).toBe(true);
+  });
+
+  it('comes with a Change, where the one before it ended with the trust and could not be deleted', async () => {
+    const { lock, trust } = await unlocked(trusted('sd_1'));
+    store.dropMe = () => Promise.reject(new Error('disk'));
+    trust.say(short('sd_1'));
+    await quiet();
+    const [mine, notes] = [store, localStorage];
+    store = new MemoryLockStore();
+    vi.stubGlobal('localStorage', memoryStorage());
+    const elsewhere = await unlocked(trusted('sd_9'));
+    const add = await newOne(elsewhere.lock);
+    expect(await elsewhere.lock.change({ add, name: '' }, phone, ALL)).toBe('done');
+    elsewhere.lock.close();
+    store = mine;
+    vi.stubGlobal('localStorage', notes);
+    await lock.look(ALL);
+    expect(lock.view.state).toBe('locked');
+    expect(await lock.change({ signOut: true }, phone, ALL)).toBe('done');
+    expect(lock.view).toMatchObject({ state: 'open', until: START - BACK + SHORT_LIFE });
+  });
+
+  it('is there while its Change is on its way, where there was none', async () => {
+    const { lock } = await visit(short('sd_1'));
+    await lock.look(ALL);
+    await lock.unlock(phone);
+    await store.forgetMe();
+    store.wrote();
+    await quiet();
+    cp.drop = (q) => q.request.length > 92;
+    expect(await lock.change({ signOut: true }, phone, ALL)).toBe('done');
+    expect(lock.view.pending).toBe('signOut');
+    expect((await kept())?.notAfter).toBe(START - BACK + SHORT_LIFE);
+  });
+
+  it('that came with a Change is tried once, where another tab has the history further', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    const add = await newOne(lock);
+    await store.forgetMe();
+    store.wrote();
+    await quiet();
+    cp.drop = (q) => q.request.length > 92;
+    const keepMe = vi.spyOn(store, 'keepMe').mockResolvedValue(false);
+    expect(await lock.change({ add, name: '' }, phone, ALL)).toBe('done');
+    expect(keepMe).toHaveBeenCalledTimes(1);
+  });
+
+  it('is asked for no more once the sign-in is over', async () => {
+    const { lock } = await visit(short('sd_1', START));
+    await lock.look(ALL);
+    const touch = vi.fn(phone.touch);
+    await expect(lock.unlock({ touch })).rejects.toMatchObject({ what: 'clock' });
+    expect(touch).not.toHaveBeenCalled();
+  });
+
+  it('is not written once the person signed out while it was checked', async () => {
+    // The last look at the clock before a pass is written is for the check.
+    const unlocks = async (signOutAt: number) => {
+      let [looks, isSigned, isWritten] = [0, false, false];
+      const { keepMe } = store;
+      const { lock } = await visit(trusted('sd_1'), {
+        now: () => {
+          if (isSigned && !isWritten && looks++ === signOutAt) queueMicrotask(() => void forgetPasses(store));
+          return now * 1000;
+        },
+      });
+      await lock.look(ALL);
+      store.keepMe = (...a) => {
+        isWritten = true;
+        return keepMe(...a);
+      };
+      const k = meanwhile(() => (isSigned = true));
+      const outcome = await lock.unlock(k).catch((e: unknown) => e);
+      lock.close();
+      store.keepMe = keepMe;
+      return { looks, isWritten, outcome };
+    };
+    const { looks, outcome } = await unlocks(Infinity);
+    expect(outcome).toBe('done');
+    await store.forgetMe();
+    expect(await unlocks(looks - 1)).toMatchObject({ isWritten: false, outcome: { what: 'storage' } });
+    expect(await store.me('u_1')).toBeNull();
+  });
+
+  it('comes from no page that was closed while it was checked', async () => {
+    // closeAt: which look at the trust, of those from the handing on until the history is kept, closes the page.
+    const settled = async (closeAt: number) => {
+      const { lock, trust } = await unlocked(trusted('sd_1'));
+      const { now: told } = trust;
+      const { keepChain } = store;
+      let [looks, isHanded, brings] = [0, false, null as boolean | null];
+      trust.now = () => {
+        if (isHanded && brings === null && looks++ === closeAt) queueMicrotask(() => lock.close());
+        return told();
+      };
+      store.keepChain = (c, me) => {
+        brings ??= me !== undefined;
+        return keepChain(c, me);
+      };
+      cp.relay = (r, q) => {
+        isHanded ||= q.request.length > 92;
+        return [r];
+      };
+      await lock.change({ signOut: true }, phone, ALL).catch(() => {});
+      await quiet();
+      store.keepChain = keepChain;
+      lock.close();
+      return { looks, brings };
+    };
+    const { looks, brings } = await settled(Infinity);
+    expect(brings).toBe(true);
+    // The last is the question itself, and the one before it is as the pass is made ready.
+    expect((await settled(looks - 2)).brings).toBe(false);
   });
 });
 
