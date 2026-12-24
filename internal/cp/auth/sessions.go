@@ -34,7 +34,7 @@ func (s *Service) LogoutAll(w http.ResponseWriter, r *http.Request, p Principal)
 }
 
 // LogoutOthers ends every session of the user but the one that asks. A copy of its cookie is that same
-// session, and lasts until the next step-up.
+// session, and lasts until the next step-up or Trust.
 func (s *Service) LogoutOthers(w http.ResponseWriter, r *http.Request, p Principal) {
 	// It spares whoever asks: a stolen cookie alone could keep ending the owner's sign-ins, the one that
 	// would end it included.
@@ -79,12 +79,12 @@ func (s *Service) shortAbsolute() time.Duration {
 	return min(s.cfg.SessionAbsolute, s.cfg.ShortSessionAbsolute)
 }
 
-func (s *Service) trustUntil(signedIn time.Time) time.Time {
-	return signedIn.Add(min(s.cfg.ReauthWindow, config.TrustWindow))
+func (s *Service) trustUntil(steppedUp time.Time) time.Time {
+	return steppedUp.Add(min(s.cfg.ReauthWindow, config.TrustWindow))
 }
 
-// Trust makes the session that asks a long one: once after each sign-in or step-up, and only soon
-// after it, so that whoever finds the browser open later cannot.
+// Trust makes the session that asks a long one: once after each step-up, and only soon after it. The
+// sign-in does not count, however recent: its person may have left the question open and gone.
 func (s *Service) Trust(w http.ResponseWriter, r *http.Request, _ Principal) {
 	value := token.Secret()
 	s.answerTrust(w, r, "reauth_required", value, func(old []byte, now time.Time, ip string) (store.Session, error) {
@@ -97,8 +97,12 @@ func (s *Service) Trust(w http.ResponseWriter, r *http.Request, _ Principal) {
 func (s *Service) Untrust(w http.ResponseWriter, r *http.Request, _ Principal) {
 	value, _ := cookieValue(r, SessionCookie)
 	s.answerTrust(w, r, "unauthenticated", value, func(old []byte, now time.Time, ip string) (store.Session, error) {
-		return s.db.UntrustSession(r.Context(), old, now, s.shortAbsolute(),
+		sess, tabs, err := s.db.UntrustSession(r.Context(), old, now, s.shortAbsolute(),
 			audit.Event{Type: audit.SessionUntrusted, ClientIP: ip})
+		if s.onTabsEnded != nil {
+			s.onTabsEnded(tabs)
+		}
+		return sess, err
 	})
 }
 

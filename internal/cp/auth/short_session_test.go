@@ -14,6 +14,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -178,12 +179,33 @@ func TestUntrustNeverLengthens(t *testing.T) {
 	ends(t, b.Principal().Session, end, end)
 }
 
+func TestUntrustIsRecordedOncePerAnswer(t *testing.T) {
+	h := cptest.New(t)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	recorded := func(what string, want int) {
+		t.Helper()
+		for range 5 {
+			closesWithBrowser(t, sessionCookie(t, post(t, b, "/v1/session/untrust")))
+		}
+		evs, err := h.Core.DB.AuditEvents(t.Context(), audit.SessionUntrusted)
+		if err != nil || len(evs) != want {
+			t.Fatalf("%s: %d rows %v, want %d", what, len(evs), err, want)
+		}
+	}
+	recorded("a long session", 1)
+	b.StepUp(cptest.Alice.Subject)
+	recorded("a short session after a step-up", 2)
+}
+
 func TestTrust(t *testing.T) {
 	h := cptest.New(t, cptest.WithShortSignIns)
 	b, copied := h.NewBrowser(), h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
+	h.Clock.Advance(time.Minute)
+	b.StepUp(cptest.Alice.Subject)
 	copied.Jar[auth.SessionCookie] = b.Jar[auth.SessionCookie]
-	signIn := h.Clock.Now()
+	stepUp := h.Clock.Now()
 	sid := b.Principal().Session.SID
 	const late = config.TrustWindow - time.Second
 	h.Clock.Advance(late)
@@ -195,7 +217,7 @@ func TestTrust(t *testing.T) {
 	if s.Short || s.SID != sid {
 		t.Fatalf("the trusted session: %+v", s)
 	}
-	end := signIn.Add(config.DefaultSessionAbsolute)
+	end := stepUp.Add(config.DefaultSessionAbsolute)
 	ends(t, s, h.Clock.Now().Add(config.DefaultSessionIdle), end)
 	signedOut(t, "a copy of the cookie from before the trust", copied)
 	evs, err := h.Core.DB.AuditEvents(t.Context(), audit.SessionTrusted)
@@ -203,11 +225,9 @@ func TestTrust(t *testing.T) {
 		t.Errorf("audit %+v %v", evs, err)
 	}
 
-	// Trusted again after a step-up, a long session is no longer than it was.
 	h.Clock.Advance(24 * time.Hour)
 	b.StepUp(cptest.Alice.Subject)
-	post(t, b, "/v1/session/trust")
-	ends(t, b.Principal().Session, h.Clock.Now().Add(config.DefaultSessionIdle), end)
+	refusesTrust(t, "a long session after a step-up", h, b, b.Principal().Session)
 }
 
 func refusesTrust(t *testing.T, what string, h *cptest.Harness, b *cptest.Browser, was store.Session) {
@@ -224,11 +244,35 @@ func refusesTrust(t *testing.T, what string, h *cptest.Harness, b *cptest.Browse
 	signedIn(t, what+": the session it was refused in", b)
 }
 
+// The next person at the browser, straight after its owner signed in and left the question open.
+func TestTrustNeedsAStepUp(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	refusesTrust(t, "straight after the sign-in", h, b, b.Principal().Session)
+	b.StepUp(cptest.Alice.Subject)
+	h.Clock.Advance(config.TrustWindow)
+	refusesTrust(t, "ten minutes after a step-up", h, b, b.Principal().Session)
+	b.StepUp(cptest.Alice.Subject)
+	post(t, b, "/v1/session/trust")
+}
+
+// It would sign the owner out and leave the copy signed in.
+func TestTrustFromACopyOfALongSessionsCookie(t *testing.T) {
+	h := cptest.New(t)
+	b, copied := h.NewBrowser(), h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	copied.Jar[auth.SessionCookie] = b.Jar[auth.SessionCookie]
+	refusesTrust(t, "the copy", h, copied, b.Principal().Session)
+	signedIn(t, "the owner's browser", b)
+}
+
 // Someone at a browser that was never trusted, after the person left it without an answer.
 func TestTrustAfterTheWindow(t *testing.T) {
 	h := cptest.New(t, cptest.WithShortSignIns)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
+	b.StepUp(cptest.Alice.Subject)
 	was := b.Principal().Session
 	h.Clock.Advance(config.TrustWindow)
 	refusesTrust(t, "at the end of the window", h, b, was)
@@ -241,6 +285,7 @@ func TestTrustAfterAnAnswer(t *testing.T) {
 	h := cptest.New(t, cptest.WithShortSignIns)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
+	b.StepUp(cptest.Alice.Subject)
 	was := b.Principal().Session
 	post(t, b, "/v1/session/untrust")
 	refusesTrust(t, "straight after Not now", h, b, was)
@@ -250,19 +295,20 @@ func TestTrustAfterAnAnswer(t *testing.T) {
 	b.StepUp(cptest.Alice.Subject)
 	ends(t, stored(t, h, was.SID), was.IdleExpiresAt, was.AbsoluteExpireAt)
 	post(t, b, "/v1/session/trust")
-	refusesTrust(t, "a second yes to one sign-in", h, b, b.Principal().Session)
+	refusesTrust(t, "a second yes to one step-up", h, b, b.Principal().Session)
 	post(t, b, "/v1/session/untrust")
 	refusesTrust(t, "after Stop trusting", h, b, b.Principal().Session)
 }
 
-// The clock stepped back after the sign-in: the window must not grow by the error.
-func TestTrustWithASignInInTheFuture(t *testing.T) {
+// The clock stepped back after the step-up: the window must not grow by the error.
+func TestTrustWithAStepUpInTheFuture(t *testing.T) {
 	h := cptest.New(t, cptest.WithShortSignIns)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
+	b.StepUp(cptest.Alice.Subject)
 	was := b.Principal().Session
 	h.Clock.Advance(-time.Hour)
-	refusesTrust(t, "a sign-in an hour from now", h, b, was)
+	refusesTrust(t, "a step-up an hour from now", h, b, was)
 }
 
 // A deployment that asks for a more recent sign-in asks for it here too.
@@ -271,8 +317,6 @@ func TestTrustKeepsAShorterReauthWindow(t *testing.T) {
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
 	was := b.Principal().Session
-	h.Clock.Advance(config.MinReauthWindow)
-	refusesTrust(t, "after a sign-in", h, b, was)
 	b.StepUp(cptest.Alice.Subject)
 	h.Clock.Advance(config.MinReauthWindow)
 	refusesTrust(t, "after a step-up", h, b, was)
@@ -335,6 +379,190 @@ func TestUntrustedDuringAStepUp(t *testing.T) {
 	}
 }
 
+// The answer lands after the callback has read the session and before it writes it: the callback
+// records the use of a session a minute old between the two.
+func TestUntrustedBetweenAStepUpsReadAndWrite(t *testing.T) {
+	h := cptest.New(t)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	cb := b.Authorize(b.StartStepUp(), cptest.Alice.Subject)
+	h.Clock.Advance(time.Minute)
+	if _, err := h.Core.DB.SQL().Exec(`CREATE TRIGGER untrusted_meanwhile AFTER UPDATE OF last_seen_at ON sessions
+		BEGIN UPDATE sessions SET short = 1, trust_until = NULL WHERE sid = NEW.sid; END`); err != nil {
+		t.Fatal(err)
+	}
+	resp := b.Callback(cb)
+	if resp.Status != http.StatusFound {
+		t.Fatalf("step-up: %d %s", resp.Status, resp.Body)
+	}
+	closesWithBrowser(t, sessionCookie(t, resp))
+	if !b.Principal().Session.Short {
+		t.Fatal("the step-up made the session long")
+	}
+}
+
+// Each needs a recent sign-in, and says whether it was refused for want of one.
+var needRecentSignIn = map[string]func(*testing.T, *cptest.Browser) bool{
+	"connecting a provider": func(t *testing.T, b *cptest.Browser) bool {
+		return startLink(t, b, "other") == auth.StepUpURL("/settings")
+	},
+	"disconnecting a provider": func(t *testing.T, b *cptest.Browser) bool {
+		return reauthRequired(t, disconnect(b, "gh"))
+	},
+	"signing out others": func(t *testing.T, b *cptest.Browser) bool {
+		return reauthRequired(t, b.Do(http.MethodPost, "/auth/logout-others", nil))
+	},
+	"adding a machine": func(t *testing.T, b *cptest.Browser) bool {
+		_, _, resp := b.OpenLine()
+		return reauthRequired(t, resp)
+	},
+}
+
+func reauthRequired(t *testing.T, resp *cptest.Response) bool {
+	t.Helper()
+	if resp.Status == http.StatusUnauthorized && resp.Error() == "reauth_required" {
+		return true
+	}
+	if resp.Status != http.StatusNoContent {
+		t.Fatalf("%d %s", resp.Status, resp.Body)
+	}
+	return false
+}
+
+func withTwoProviders(t *testing.T) (*cptest.Harness, *cptest.Browser) {
+	t.Helper()
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	h.Clock.Advance(time.Second)
+	b.StepUp(cptest.Alice.Subject)
+	if resp := b.Callback(b.Authorize(startLink(t, b, "gh"), cptest.AliceGH.Login)); resp.Status != http.StatusFound {
+		t.Fatalf("connecting the second provider: %d %s", resp.Status, resp.Body)
+	}
+	b.Login("idp", cptest.Alice.Subject)
+	h.Clock.Advance(time.Second)
+	return h, b
+}
+
+// The next person at the browser, minutes after its owner signed in and left.
+func TestUntrustedBrowserNeedsAStepUp(t *testing.T) {
+	for state, answers := range map[string][]string{
+		"no answer":            nil,
+		"after Not now":        {"untrust"},
+		"after Stop trusting":  {"step-up", "trust", "untrust"},
+		"Not now to a step-up": {"step-up", "untrust"},
+	} {
+		for action, needsStepUp := range needRecentSignIn {
+			t.Run(state+"/"+action, func(t *testing.T) {
+				h, b := withTwoProviders(t)
+				for _, a := range answers {
+					if a == "step-up" {
+						b.StepUp(cptest.Alice.Subject)
+						continue
+					}
+					post(t, b, "/v1/session/"+a)
+				}
+				if !needsStepUp(t, b) {
+					t.Error("accepted without a step-up")
+				}
+				h.Clock.Advance(time.Second)
+				b.StepUp(cptest.Alice.Subject)
+				if needsStepUp(t, b) {
+					t.Error("refused after a step-up")
+				}
+			})
+		}
+	}
+	for action, needsStepUp := range needRecentSignIn {
+		t.Run("trusted/"+action, func(t *testing.T) {
+			_, b := withTwoProviders(t)
+			b.StepUp(cptest.Alice.Subject)
+			post(t, b, "/v1/session/trust")
+			if needsStepUp(t, b) {
+				t.Error("refused in a browser just trusted")
+			}
+		})
+	}
+}
+
+func TestPageIsToldThatAnUntrustedBrowserNeedsAStepUp(t *testing.T) {
+	h, b := withTwoProviders(t)
+	told := func(what string, want bool) {
+		t.Helper()
+		if got := cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response").StepUpFresh; got != want {
+			t.Errorf("%s: step_up_fresh %v, want %v", what, got, want)
+		}
+	}
+	told("before an answer", false)
+	post(t, b, "/v1/session/untrust")
+	told("after Not now", false)
+	h.Clock.Advance(time.Second)
+	b.StepUp(cptest.Alice.Subject)
+	told("after a step-up", true)
+	post(t, b, "/v1/session/trust")
+	told("after Trust", true)
+}
+
+// The line was left on the screen, or copied from it, when the answer was given.
+func TestInstallLineOpenedBeforeUntrust(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	tenant := b.Principal().Tenant.ID
+	h.Clock.Advance(time.Second)
+	b.StepUp(cptest.Alice.Subject)
+	rid, secret, resp := b.OpenLine()
+	if resp.Status != http.StatusNoContent {
+		t.Fatalf("open: %d %s", resp.Status, resp.Body)
+	}
+	h.NewEngine("192.0.2.77").StartLine(rid, secret)
+	post(t, b, "/v1/session/untrust")
+	line := protocol.EncodeBase64URL(rid[:])
+	if r := b.Claim(line, tenant); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
+		t.Fatalf("claim after Untrust: %d %s", r.Status, r.Body)
+	}
+	h.Clock.Advance(time.Second)
+	b.StepUp(cptest.Alice.Subject)
+	if r := b.Claim(line, tenant); r.Status != http.StatusOK {
+		t.Fatalf("claim after a step-up: %d %s", r.Status, r.Body)
+	}
+}
+
+// The line is opened at the end of the window, and the machine takes minutes to install.
+func TestInstallLineOutlastsTheStepUp(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	tenant := b.Principal().Tenant.ID
+	h.Clock.Advance(time.Second)
+	b.StepUp(cptest.Alice.Subject)
+	h.Clock.Advance(auth.StepUpMaxAge)
+	rid, secret, resp := b.OpenLine()
+	if resp.Status != http.StatusNoContent {
+		t.Fatalf("open: %d %s", resp.Status, resp.Body)
+	}
+	h.Clock.Advance(5 * time.Minute)
+	h.NewEngine("192.0.2.78").StartLine(rid, secret)
+	if r := b.Claim(protocol.EncodeBase64URL(rid[:]), tenant); r.Status != http.StatusOK {
+		t.Fatalf("claim: %d %s", r.Status, r.Body)
+	}
+}
+
+// The provider's page was left open when the answer was given in another tab.
+func TestUntrustedWhileConnectingAProvider(t *testing.T) {
+	_, b := withTwoProviders(t)
+	b.StepUp(cptest.Alice.Subject)
+	cb := b.Authorize(startLink(t, b, "other"), cptest.Bob.Subject)
+	post(t, b, "/v1/session/untrust")
+	problem(t, b.Callback(cb), http.StatusBadRequest, "bad_request")
+	if got := reasons(t, b.H, audit.IdentityLinkFailed); len(got) != 1 || got[0] != "session" {
+		t.Errorf("audit %v", got)
+	}
+	if n := identities(t, b.H, b.Principal().User.ID); n != 2 {
+		t.Errorf("%d sign-ins connected, want the 2 there were", n)
+	}
+}
+
 func TestShortSessionSignsOut(t *testing.T) {
 	h := cptest.New(t, cptest.WithShortSignIns)
 	b, own, kept := h.NewBrowser(), h.NewBrowser(), h.NewBrowser()
@@ -345,6 +573,8 @@ func TestShortSessionSignsOut(t *testing.T) {
 
 	b.Login("idp", cptest.Alice.Subject)
 	own.Login("idp", cptest.Alice.Subject)
+	own.StepUp(cptest.Alice.Subject)
+	post(t, own, "/v1/session/trust")
 	post(t, own, "/auth/logout-others")
 	signedOut(t, "after Sign out other browsers", b)
 	signedIn(t, "the browser that asked", own)
@@ -388,7 +618,9 @@ func TestPageIsToldWhetherItCanTrust(t *testing.T) {
 	yes, no, late := h.NewBrowser(), h.NewBrowser(), h.NewBrowser()
 	for _, b := range []*cptest.Browser{yes, no, late} {
 		b.Login("idp", cptest.Alice.Subject)
-		told("after a sign-in", b, true)
+		told("after a sign-in", b, false)
+		b.StepUp(cptest.Alice.Subject)
+		told("after a step-up", b, true)
 	}
 	post(t, yes, "/v1/session/trust")
 	told("after Trust", yes, false)
@@ -404,5 +636,5 @@ func TestPageIsToldWhetherItCanTrust(t *testing.T) {
 	h.Clock.Advance(time.Second)
 	told("at the end of the window", late, false)
 	h.Clock.Advance(-time.Hour)
-	told("with the sign-in in the future", late, false)
+	told("with the step-up in the future", late, false)
 }

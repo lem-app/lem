@@ -624,8 +624,11 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - A pass in a browser that is not trusted stays on its disk when the browser closes, until a page of the
   dashboard is opened there again. Whoever copies the browser's files before that, or runs code in it, can
   use it to its end, 12 hours after the touch at most.
-- A tab that was opened on a pass of 30 days keeps it when the person stops trusting the browser. Whoever
-  opens that tab's own address there gets in to its one resource for as long as the sign-in lives, also
-  after the browser was closed.
+- When a person stops trusting a browser, the control plane ends the tabs that sign-in had opened. A tab
+  deletes its delegation once a page of it hears of that. Until then the one it got on a pass of 30 days
+  stays on the disk, and the machine takes it to the pass's end from whoever copies the browser's files
+  or runs code in it, wherever the control plane still arranges a connection.
+- A tab that was being opened at that moment may still land, up to a minute later, with a delegation on the
+  pass of 30 days. It lives as long as the sign-in, 12 hours at most, also after the browser was closed.
 - A browser with a pass can open every terminal and app on every machine of the lock. There is no
   way to cancel one browser's pass alone: a new epoch ends them all.

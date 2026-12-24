@@ -64,7 +64,7 @@ func TestEnvOnlyAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ShortSessionAbsolute != config.DefaultShortSessionAbsolute || c.SignInShort != config.DefaultSignInShort {
+	if c.ShortSessionAbsolute != config.DefaultShortSessionAbsolute || !c.SignInShort {
 		t.Fatalf("short sessions: %+v", c)
 	}
 	if c.SessionIdle != config.DefaultSessionIdle || c.SessionAbsolute != config.DefaultSessionAbsolute ||

@@ -105,15 +105,19 @@ screen. A frame never receives your session cookie or a permit.
 
 After each sign-in Lem asks whether you trust the browser. Until you say so, the session ends when the
 browser closes and after 12 hours at most; a browser that reopens its last tabs may keep it until then.
-In a browser you trust, it ends after 7 days without use and after 30 days at most. Only a sign-in in
-the last 10 minutes can be answered, and only once, so whoever finds the browser later cannot trust it
-without signing in. **Sign out** in a browser you do not trust also removes what Lem kept there, except
-for what Lock keeps and the data of apps opened in their own tab. It does not sign you out of your
-sign-in provider.
+In a browser you trust, it ends after 7 days without use and after 30 days at most. **Sign out** in a
+browser you do not trust also removes what Lem kept there, except for what Lock keeps and the data of
+apps opened in their own tab. It does not sign you out of your sign-in provider.
 
-Adding a machine needs a sign-in within the last 10 minutes; removing one needs only a live session. The
-sign-ins page lists your sessions and has **Sign out everywhere**. Your account is only as safe as your
-sign-in provider's: turn on two-factor authentication there.
+Trusting a browser needs a step-up, a trip back to your sign-in provider, within the last 10 minutes. The
+dashboard makes one for every Trust; the control plane also takes one made for something else, such as
+sharing or adding a machine. A provider you are still signed in to there may let the step-up through
+without asking for anything.
+
+Adding a machine needs a sign-in within the last 10 minutes; in a browser you do not trust, the sign-in
+that opened the session does not count. Removing one needs only a live session. The sign-ins page lists
+your sessions and has **Sign out everywhere**. Your account is only as safe as your sign-in provider's:
+turn on two-factor authentication there.
 
 ### A lost or copied machine key
 

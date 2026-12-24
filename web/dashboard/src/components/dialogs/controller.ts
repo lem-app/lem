@@ -24,8 +24,7 @@ export type DialogRequest =
   | { kind: 'activity' }
   // Here and not where their buttons are: turning Lock on or off changes what that place shows, and
   // they have to outlive it.
-  // pressed: "It's my device", before the person signed in again for it.
-  | { kind: 'lock-on'; pressed?: true }
+  | { kind: 'lock-on' }
   | { kind: 'lock-off' }
   | {
       kind: 'share';

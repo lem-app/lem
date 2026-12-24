@@ -59,7 +59,7 @@ const SILENT = OUTCOME_TEXT['no-machine'];
 const SAVED_HERE =
   'This device saved the passkey, so anyone who can unlock it could use it. Once Lock is on, add a passkey on your phone or a security key, then remove this one.';
 
-export function TurnOnDialog({ request, close }: DialogProps<'lock-on'>) {
+export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const { lock, session } = useLem();
   const inv = useInventory();
   const view = useLock();
@@ -71,7 +71,7 @@ export function TurnOnDialog({ request, close }: DialogProps<'lock-on'>) {
   const name = useRef(passkeyName(session.user));
   // A passkey is in the person's password manager, whatever came of it.
   const made = useRef(false);
-  const own = useOwnDevice('lock-on', request.pressed === true);
+  const own = useOwnDevice('lock-on');
   const [savedHere, setSavedHere] = useState(false);
   const listed = inv.machines;
   const list = useRef(listed);
@@ -191,7 +191,7 @@ export function TurnOnDialog({ request, close }: DialogProps<'lock-on'>) {
   })();
 
   const early = step.s === 'checking' || step.s === 'stopped' || step.s === 'ready';
-  if (early && own.asks && !own.returning) return <OwnDeviceQuestion own={own} close={close} />;
+  if (early && own.asks) return <OwnDeviceQuestion own={own} close={close} />;
   if (step.s === 'locked' && view.state !== 'open')
     return (
       <Dialog open onOpenChange={(open) => !open && close()}>

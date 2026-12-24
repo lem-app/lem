@@ -5,6 +5,8 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { shareAnswers, shareForm } from '../lib/sharing.ts';
+import { machineLink } from '../lib/machine-link.ts';
 import { D, accountMenu, setHooks, signIn, signOut } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -86,8 +88,8 @@ test('the question, and a browser that is not trusted', async ({ page }) => {
     r.fulfill({ status: 401, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: 'Recent sign-in required', status: 401, code: 'reauth_required' }) }),
   );
   await card(page).getByRole('button', { name: 'Trust', exact: true }).click();
-  await expect(card(page).getByRole('button', { name: 'Sign in again' })).toBeVisible();
-  await shots(page, 'question-late');
+  await expect(card(page).getByRole('alert')).toBeVisible();
+  await shots(page, 'question-refused');
   await card(page).getByRole('button', { name: 'Not now' }).click();
   await expect(accountMenu(page)).toBeVisible();
   await shots(page, 'home-untrusted');
@@ -97,13 +99,34 @@ test('the question, and a browser that is not trusted', async ({ page }) => {
   await shots(page, 'signed-out');
 });
 
+test('one more sign-in, to add a machine and to share', async ({ page }) => {
+  await shareAnswers(page);
+  await hosted(page, 12 * HOURS);
+  await page.goto(D + (await machineLink()));
+  await page.getByRole('link', { name: 'Sign in with Google' }).click();
+  await card(page).getByRole('button', { name: 'Not now' }).click();
+  await expect(page.getByText("You'll sign in again first.")).toBeVisible();
+  await shots(page, 'add-link');
+  await page.goto(`${D}/machines`);
+  await page.getByRole('button', { name: 'Add machine' }).first().click();
+  await expect(page.getByText('Sign in again to add a machine.')).toBeVisible();
+  await shots(page, 'add-dialog');
+  await page.keyboard.press('Escape');
+  const d = await shareForm(page);
+  await d.getByRole('textbox', { name: 'Email' }).fill('bob@example.com');
+  await shots(page, 'share');
+  await d.getByRole('button', { name: 'Invite' }).click();
+  await expect(d.getByText('You signed in again. Invite them to go on.')).toBeVisible();
+  await shots(page, 'share-back');
+});
+
 test('a browser that is trusted', async ({ page }) => {
   await hosted(page, 12 * HOURS);
   await page.goto(D);
   await page.getByRole('link', { name: 'Sign in with Google' }).click();
   await card(page).getByRole('button', { name: 'Trust', exact: true }).click();
   await expect(accountMenu(page)).toBeVisible();
-  await shots(page, 'home-trusted');
+  await shots(page, 'back-trusted');
   await settings(page, 'trusted');
 });
 
@@ -112,6 +135,6 @@ test('the last ten minutes, and the end', async ({ page }) => {
   await signIn(page);
   await expect(page.getByTestId('ending-soon')).toBeVisible();
   await shots(page, 'ending');
-  await expect(page.getByText('You were signed out after 12 hours.')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^You were signed out at /)).toBeVisible({ timeout: 60_000 });
   await shots(page, 'ended');
 });

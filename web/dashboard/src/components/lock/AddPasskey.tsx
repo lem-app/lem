@@ -51,21 +51,12 @@ type Step =
   // It was made, and nothing signed has it in.
   | { s: 'left' };
 
-// pressed: "It's my device", before the person signed in again for it.
-export function AddPasskeyDialog({
-  here = false,
-  pressed = false,
-  close,
-}: {
-  here?: boolean;
-  pressed?: boolean;
-  close: () => void;
-}) {
+export function AddPasskeyDialog({ here = false, close }: { here?: boolean; close: () => void }) {
   const { lock } = useLem();
   const view = useLock();
   const inv = useInventory();
   const active = useActive();
-  const own = useOwnDevice('add-passkey', pressed);
+  const own = useOwnDevice('add-passkey');
   const [step, setStep] = useState<Step>({ s: 'checking' });
   const [note, setNote] = useState<string | null>(null);
   const machines = useRef(active);
@@ -139,7 +130,7 @@ export function AddPasskeyDialog({
   const { armed, guard, say } = useArming(step.s, busy || (step.s !== 'ready' && !isMade));
 
   const early = step.s === 'checking' || step.s === 'stopped' || step.s === 'ready';
-  if (early && !busy && own.asks && !own.returning) return <OwnDeviceQuestion own={own} close={close} />;
+  if (early && !busy && own.asks) return <OwnDeviceQuestion own={own} close={close} />;
   if (step.s === 'signed') {
     const isIn = view.passkeys.some((p) => p.state === 'in' && same(p.credentialId, step.id));
     return <Ended is={isIn ? 'in' : view.lost === 'add' ? 'lost' : 'waiting'} close={close} />;

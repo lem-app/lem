@@ -13,7 +13,6 @@ import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { leavePage } from '@/lib/sharing';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
-import { toAsk } from '@/session/trust';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { fakeApi } from '@/test-notify';
 import { SettingsPage } from './SettingsPage';
@@ -88,6 +87,7 @@ function renderWith({
       ],
     },
     session: {
+      session_id: 'sd_1',
       user: {
         id: 'u_1',
         issuer: 'https://id.example',
@@ -318,22 +318,30 @@ describe('Settings: whether this browser is trusted', () => {
     expect(screen.queryByRole('link', { name: 'Trust this browser' })).toBeNull();
   });
 
-  it('not trusted: says until when, and trusting goes through the provider first, then to the question', () => {
-    sessionStorage.clear();
-    const untrustBrowser = vi.fn(async () => {});
-    renderWith({ endsAt: TONIGHT, untrustBrowser });
+  it('not trusted: says until when, and trusting goes through the provider', () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    renderWith({ endsAt: TONIGHT });
     expect(
       screen.getByText(`You're signed in here until ${at}, or until you close this browser.`),
     ).toBeTruthy();
-    const link = screen.getByRole('link', { name: 'Trust this browser' });
-    expect(link.getAttribute('href')).toBe('/auth/step-up?return_to=%2Fsettings');
-    link.addEventListener('click', (e) => e.preventDefault());
-    const open = { short_session: { ends_at: TONIGHT }, can_trust: true };
-    expect(toAsk(sessionStorage, open)).toBe(false);
-    fireEvent.click(link);
-    expect(toAsk(sessionStorage, open)).toBe(true);
     expect(screen.queryByRole('button', { name: 'Stop trusting' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Trust this browser' }));
+    expect(to.mock.calls).toEqual([
+      [expect.stringMatching(/^\/auth\/step-up\?return_to=%2Fsettings%3Ftrust%3D[0-9a-f-]{36}$/)],
+    ]);
+    to.mockRestore();
     sessionStorage.clear();
+  });
+
+  it('not trusted: where the press cannot be kept it goes nowhere, and says so', () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    vi.stubGlobal('sessionStorage', undefined);
+    renderWith({ endsAt: TONIGHT });
+    fireEvent.click(screen.getByRole('button', { name: 'Trust this browser' }));
+    expect(screen.getByRole('alert').textContent).toBe("This browser couldn't be trusted. Try again.");
+    expect(to).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    to.mockRestore();
   });
 
   it('not trusted: no notifications are offered', () => {

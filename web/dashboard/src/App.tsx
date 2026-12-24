@@ -29,6 +29,7 @@ import { navigate } from '@/lib/router';
 import type { Lock } from '@/lock/keeper';
 import { knewAny } from '@/lock/store';
 import { ADD_PATH } from '@/lib/add-link';
+import { clock } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { AccountStore, forgetAccounts } from '@/machine/names-store';
 import type { Names } from '@/machine/open-names';
@@ -62,15 +63,16 @@ import {
   type SessionProbe,
   type SignOutDeps,
 } from '@/session/signout';
-import { askOnReturn, forgetAsk, toAsk, trustOf } from '@/session/trust';
-import { forgetBrowser, markTrusted, markUntrusted, untrustedUser } from '@/session/untrusted';
+import { askOnReturn, forgetAsk, forgetNo, owesNo, sayNo, toAsk, trustOf } from '@/session/trust';
+import { forgetPress, pressHolds, pressTrust, takePress, type PressedFor } from '@/session/trust-press';
+import { forgetBrowser, markTrusted, markUntrusted, pendOrigins, untrustedUser } from '@/session/untrusted';
 
 // How a browser that is not trusted was signed out.
-type Left = { by: 'limit' } | { by: 'person'; provider: Provider | null };
+type Left = { by: 'limit'; at: number } | { by: 'person'; provider: Provider | null };
 
 type Boot =
   | { state: 'loading' }
-  | { state: 'asking'; api: Api; answered: () => void }
+  | { state: 'asking'; failed: boolean; trust: () => boolean; sayNo: () => Promise<void> }
   | { state: 'signed-out'; notice?: string; left?: Left }
   | { state: 'error'; message: string }
   | {
@@ -230,7 +232,7 @@ function LeftLines({ how, cleared }: { how: Left; cleared: boolean }) {
   if (how.by === 'limit')
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        You were signed out after 12 hours.
+        You were signed out at {clock(how.at)}.
       </p>
     );
   const { provider } = how;
@@ -299,6 +301,7 @@ export function App({
   const signingOut = useRef(false);
   const signOutRef = useRef<(then?: string) => void>(() => {});
   const sessionId = useRef<string | null>(null);
+  const pressedFor = useRef<PressedFor | null>(null);
   const page = useRef<PageSignIn | null>(null);
   const provider = useRef<Provider | null>(null);
   const lookAgain = useRef<(tell?: boolean) => Promise<void>>(async () => {});
@@ -346,10 +349,15 @@ export function App({
     const forgetSharing = () => {
       forgetOnSignOut(tabStorage(), false);
       restartAnswered(tabStorage());
+      forgetNo(tabStorage());
+      forgetPress(tabStorage());
+      pressedFor.current = null;
     };
-    const pastEnd = () => {
+    const pastEnd = (): Left | undefined => {
       const trust = page.current?.trust;
-      return trust?.trusted === false && Date.now() >= trust.endsAt;
+      return trust?.trusted === false && Date.now() >= trust.endsAt
+        ? { by: 'limit', at: trust.endsAt }
+        : undefined;
     };
     channel.onmessage = (e: MessageEvent) => {
       if (e.data === 'trust') {
@@ -359,7 +367,7 @@ export function App({
       }
       // Another tab signed out: this tab's frames go first.
       if (e.data !== 'signout') return;
-      const left: Left | undefined = pastEnd() ? { by: 'limit' } : undefined;
+      const left = pastEnd();
       forgetSharing();
       page.current?.end();
       workspace.current?.closeAll();
@@ -402,7 +410,9 @@ export function App({
     };
     // The session this page goes by, once the question that follows a sign-in is out of the way.
     const signedIn = async (): Promise<MeResponse | null> => {
-      for (;;) {
+      const press = takePress(tabStorage());
+      let pressed = false;
+      for (let loaded = true; ; loaded = false) {
         let me = await api.me();
         if (me === null && untrustedUser(localStorage) !== null) {
           await new Promise((r) => setTimeout(r, COOKIE_MS));
@@ -411,27 +421,56 @@ export function App({
         if (me === null) return null;
         // The labels and every signature use this origin; the CP must agree.
         assertOwnOrigin(me, cfg.cpOrigin);
-        if (!toAsk(tabStorage(), me)) {
-          forgetAsk(tabStorage());
-          return me;
-        }
+        const session = me;
         const asked = api.forUser(
-          me.user.id,
+          session.user.id,
           () => {
             if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
           },
           () => true,
         );
+        const no = () => {
+          forgetPress(tabStorage());
+          return sayNo(tabStorage(), session, asked, () => void lookAgain.current(true));
+        };
+        if (loaded) {
+          // Before a Not now still to be heard: the press is the later word.
+          if (press !== null && pressHolds(press, session)) {
+            forgetNo(tabStorage());
+            pressed = true;
+            // Refused, or its answer lost: the next look says which.
+            await asked.trustBrowser().catch(() => {});
+            continue;
+          }
+          if (owesNo(tabStorage(), session)) {
+            forgetAsk(tabStorage());
+            await no();
+            channel.postMessage('trust');
+            continue;
+          }
+          forgetNo(tabStorage());
+        }
+        if (trustOf(session).trusted || !(pressed || toAsk(tabStorage(), session))) {
+          forgetAsk(tabStorage());
+          if (pressed) channel.postMessage('trust');
+          if (trustOf(session).trusted && press?.session === session.session_id)
+            pressedFor.current = press?.what ?? null;
+          return session;
+        }
+        const failed = pressed;
         await new Promise<void>((resolve) => {
           answer = resolve;
-          const answered = () => {
-            forgetAsk(tabStorage());
+          const trust = () => pressTrust(tabStorage(), session, location.pathname);
+          const notNow = async () => {
+            await no();
             channel.postMessage('trust');
             resolve();
           };
-          if (live) setBoot({ state: 'asking', api: asked, answered });
+          if (live) setBoot({ state: 'asking', failed, trust, sayNo: notNow });
         });
         answer = null;
+        pressed = false;
+        forgetAsk(tabStorage());
       }
     };
     // Pending clears run once D is interactive, never ahead of it: an origin that cannot clear
@@ -453,6 +492,7 @@ export function App({
       await clearUntrusted(session?.session_id ?? null);
       if (session === null) {
         forgetAsk(tabStorage());
+        forgetNo(tabStorage());
         forgetEnded(localStorage);
         // An invitation's token or a machine's link stays only if this load brought it, on its
         // page: one kept from before may be someone else's.
@@ -473,7 +513,10 @@ export function App({
         await clearRecorded(deps(channel), (o) => o.user_id !== session.user.id);
       }
       const before = untrustedUser(localStorage);
-      if (before !== null && before !== session.user.id) forgetBrowser(localStorage);
+      if (before !== null && before !== session.user.id) {
+        pendOrigins(localStorage);
+        forgetBrowser(localStorage);
+      }
       forgetWorkspaces(localStorage, session.user.id);
       // Unmounted meanwhile: no workspace (nor its sync) outlives this run.
       if (!live) return;
@@ -539,11 +582,11 @@ export function App({
         ? page.current?.trust.trusted === false
           ? { by: 'person', provider: provider.current }
           : undefined
-        : pastEnd()
-          ? { by: 'limit' }
-          : undefined;
+        : pastEnd();
       forgetOnSignOut(tabStorage(), then === INVITATION_PATH);
       restartAnswered(tabStorage());
+      forgetNo(tabStorage());
+      forgetPress(tabStorage());
       void signOut(deps(channel), sessionId.current)
         .catch((): LogoutOutcome => ({ kind: 'pending', status: null }))
         .then((o) => {
@@ -617,7 +660,8 @@ export function App({
       </Splash>
     );
   const retryLogout = () => sendPendingLogout({ storage: localStorage, logout: sendLogout, session: probe });
-  if (boot.state === 'asking') return <TrustQuestion api={boot.api} answered={boot.answered} />;
+  if (boot.state === 'asking')
+    return <TrustQuestion failed={boot.failed} trust={boot.trust} sayNo={boot.sayNo} />;
   if (boot.state === 'signed-out')
     return (
       <SignedOut
@@ -677,12 +721,17 @@ export function App({
           signOutRef.current();
         },
         sessionChanged: () => lookAgain.current(true),
+        takePressedFor: () => {
+          const what = pressedFor.current;
+          pressedFor.current = null;
+          return what;
+        },
         // A new sign-in, for confirming this one makes it no longer. Where the provider is not known the
         // person picks it.
         signInAgain: () => {
           const by = provider.current;
           if (by === null) return signOutRef.current(location.pathname);
-          askOnReturn(tabStorage());
+          askOnReturn(tabStorage(), boot.session.session_id);
           leavePage.to(signInUrl(signInReturn(location.pathname), by.slug));
         },
       }}

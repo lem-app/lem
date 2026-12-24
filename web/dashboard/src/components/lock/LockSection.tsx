@@ -7,9 +7,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { SettingsSection } from '@/components/pages/SettingsSection';
 import { Alert, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
-import { tabStorage } from '@/lib/sharing';
 import { STOP_TEXT } from '@/lock/keeper';
-import { takePress } from '@/session/trust-press';
 import { useAskAgain } from './ask-again';
 import { LockMachines } from './LockMachines';
 import { useLockRows } from './MachineNames';
@@ -30,17 +28,17 @@ export function LockSection() {
   const rows = useLockRows();
   const read = useInventory().machines.state === 'ok';
   const knows = view.kept !== 'none';
-  const { session } = useLem();
+  const { takePressedFor } = useLem();
   const dialogs = useDialogs();
-  const [pressed, setPressed] = useState(() => takePress(tabStorage(), session));
+  const [goesOn, setGoesOn] = useState(takePressedFor);
   const off = view.state === 'off';
   const open = view.state === 'open';
   const offers = view.kept !== 'loading' && view.offered && (off || (!open && view.mayRetire));
   useEffect(() => {
-    if (pressed !== 'lock-on' || !offers) return;
-    setPressed(null);
-    dialogs.open({ kind: 'lock-on', pressed: true });
-  }, [pressed, offers, dialogs]);
+    if (goesOn !== 'lock-on' || !offers) return;
+    setGoesOn(null);
+    dialogs.open({ kind: 'lock-on' });
+  }, [goesOn, offers, dialogs]);
 
   // Never where no lock is known: with Lock off nobody is asked before a press.
   useAskAgain(knows && read);
@@ -78,7 +76,7 @@ export function LockSection() {
           <TurnOn />
         </div>
       )}
-      <PasskeyList pressed={pressed === 'add-passkey'} />
+      <PasskeyList goesOn={goesOn === 'add-passkey'} />
       <LockMachines />
     </SettingsSection>
   );

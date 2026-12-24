@@ -203,15 +203,25 @@ export class HttpApi implements Api {
     expect: K | null,
     okStatus: number,
     body?: { name: string; value: object },
-    signal?: AbortSignal,
-    // A status that means "nothing yet": its empty body is null.
-    emptyStatus?: number,
-    resend = this.mayBeTrusted(),
+    {
+      signal,
+      emptyStatus,
+      keepalive = false,
+      resend = this.mayBeTrusted(),
+    }: {
+      signal?: AbortSignal;
+      // A status that means "nothing yet": its empty body is null.
+      emptyStatus?: number;
+      // So that it outlives the page.
+      keepalive?: boolean;
+      resend?: boolean;
+    } = {},
   ): Promise<HttpBodies[K] | null> {
     const init: RequestInit = {
       method,
       credentials: 'same-origin',
       redirect: 'error',
+      keepalive,
       headers: this.headers(
         path,
         body
@@ -238,7 +248,12 @@ export class HttpApi implements Api {
       if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from ${path}`);
       if (resend && this.cookieChanged(problem)) {
         await new Promise((r) => setTimeout(r, COOKIE_MS));
-        return this.call(method, path, expect, okStatus, body, signal, emptyStatus, false);
+        return this.call(method, path, expect, okStatus, body, {
+          signal,
+          emptyStatus,
+          keepalive,
+          resend: false,
+        });
       }
       // Only the connection create's wait is read: it is the one a pane waits out (the relay
       // credential limit); no other answer may hold a pane up.
@@ -270,7 +285,9 @@ export class HttpApi implements Api {
 
   async machines(opts: { signal?: AbortSignal } = {}): Promise<MachineListResponse> {
     const r = must(
-      await this.call('GET', '/v1/machines', 'machine.list.response', 200, undefined, opts.signal),
+      await this.call('GET', '/v1/machines', 'machine.list.response', 200, undefined, {
+        signal: opts.signal,
+      }),
     );
     this.names?.machines(r.machines);
     return r;
@@ -353,7 +370,10 @@ export class HttpApi implements Api {
   }
 
   async untrustBrowser(): Promise<void> {
-    await this.call('POST', '/v1/session/untrust', null, 204);
+    await this.call('POST', '/v1/session/untrust', null, 204, undefined, {
+      keepalive: true,
+      resend: false,
+    });
   }
 
   async disconnectIdentity(provider: string): Promise<void> {
@@ -542,15 +562,9 @@ export class HttpApi implements Api {
   }
 
   async linkHello(rid: string): Promise<LinkHello | null> {
-    return this.call(
-      'GET',
-      `/v1/links/${encodeURIComponent(rid)}`,
-      'link.hello.response',
-      200,
-      undefined,
-      undefined,
-      204,
-    );
+    return this.call('GET', `/v1/links/${encodeURIComponent(rid)}`, 'link.hello.response', 200, undefined, {
+      emptyStatus: 204,
+    });
   }
 
   async replyLink(rid: string, mac: string, sealed: string): Promise<void> {

@@ -12,6 +12,7 @@ import type { Names } from '@/machine/open-names';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
 import { trustOf, type Trust } from '@/session/trust';
+import type { PressedFor } from '@/session/trust-press';
 
 export interface Lem {
   cfg: DashboardConfig;
@@ -29,6 +30,8 @@ export interface Lem {
   // This browser is trusted or no longer is: read again, here and in its other tabs.
   sessionChanged: () => Promise<void>;
   signInAgain: () => void;
+  // What the person goes on with, now that they came back from trusting this browser for it. Once.
+  takePressedFor: () => PressedFor | null;
 }
 
 export const LemContext = createContext<Lem | null>(null);

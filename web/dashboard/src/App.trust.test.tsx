@@ -1,14 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { DashboardConfig, Provider } from './lib/config';
 import { IdbLockStore } from './lock/store';
 import { notifyKey } from './runtime/notify';
+import {
+  Pusher,
+  forgetPush,
+  pushEnv,
+  type PushDeps,
+  type PushKey,
+  type PushSubscriptionLike,
+} from './runtime/push';
+import { recordOrigin, pendingClears } from './session/origins';
 import { SESSION_CHANNEL } from './session/signout';
-import { askOnReturn, toAsk } from './session/trust';
+import { askOnReturn, owesNo, toAsk } from './session/trust';
+import { leavePage } from './lib/sharing';
+import { markUntrusted } from './session/untrusted';
 import { FakeIdb } from './test-idb';
 
 const GOOGLE: Provider = { slug: 'google', name: 'Google', mark: 'google' };
@@ -24,6 +35,9 @@ const CFG: DashboardConfig = {
   staging: false,
 };
 const USER = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1';
+const OTHER = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ';
+// Each its own: a page of an earlier test may still have a Not now to send.
+let sessions = 0;
 const HOUR = 60 * 60_000;
 
 const json = (v: object, status = 200) =>
@@ -45,8 +59,17 @@ class FakeSocket extends EventTarget {
 }
 
 // The control plane's side of it: what a session is, and what each answer does.
-function server({ short = true, open = true, endsIn = 12 * HOUR } = {}) {
-  const s = { short, open, out: false, endsAt: Date.now() + endsIn, seen: [] as string[], trustFails: 0 };
+function server({ short = true, endsIn = 12 * HOUR } = {}) {
+  const s = {
+    id: `sd_${String(++sessions).padStart(20, 'A')}`,
+    short,
+    steppedUp: false,
+    untrusts: 0,
+    out: false,
+    endsAt: Date.now() + endsIn,
+    seen: [] as string[],
+    trustFails: 0,
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -62,20 +85,21 @@ function server({ short = true, open = true, endsIn = 12 * HOUR } = {}) {
           return json({
             user: { id: USER, issuer: 'https://id.example', name: 'Ada' },
             tenant: { id: 't_01JDX5Q0Z8K3M4N5P6R7S8T9U1', name: 'Ada' },
-            step_up_fresh: true,
+            step_up_fresh: !s.short || s.steppedUp,
             cp_origin: CFG.cpOrigin,
-            session_id: `sd_${'A'.repeat(20)}`,
+            session_id: s.id,
             ...(s.short ? { short_session: { ends_at: s.endsAt } } : {}),
-            ...(s.short && s.open ? { can_trust: true } : {}),
+            lock: true,
           });
         case '/v1/session/trust':
           if (s.trustFails-- > 0) return problem(503, 'unavailable');
-          if (!s.open) return problem(401, 'reauth_required');
-          s.short = s.open = false;
+          if (!s.short || !s.steppedUp) return problem(401, 'reauth_required');
+          s.short = false;
           return new Response(null, { status: 204 });
         case '/v1/session/untrust':
+          s.untrusts++;
           s.short = true;
-          s.open = false;
+          s.steppedUp = false;
           return new Response(null, { status: 204 });
         case '/v1/sessions':
           return json({ provider: 'GitHub', sessions: [] });
@@ -89,12 +113,50 @@ function server({ short = true, open = true, endsIn = 12 * HOUR } = {}) {
   return s;
 }
 
+// The next request to a path has its answer replaced, or lost. `heard`: the control plane acts on it.
+function spoil(path: string, answer: Response | null, heard = false) {
+  const was = globalThis.fetch;
+  vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(i).endsWith(path)) return was(i, init);
+    vi.stubGlobal('fetch', was);
+    if (heard) await was(i, init);
+    if (answer === null) throw new TypeError('offline');
+    return answer;
+  });
+}
+
 const question = () => screen.findByRole('heading', { name: 'Trust this browser?' });
 // The sidebar's and the top bar's: no stylesheet hides either here.
 const inside = async () =>
   (await screen.findAllByRole('button', { name: /^Account menu/ }))[0] as HTMLElement;
 const asked = () => screen.queryByRole('heading', { name: 'Trust this browser?' }) !== null;
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+// Trust is pressed, and the page is left for the provider.
+let left: string[] = [];
+function pressTrust(): string {
+  press('Trust');
+  const to = new URL(left.at(-1) ?? '', CFG.cpOrigin);
+  expect(to.pathname).toBe('/auth/step-up');
+  cleanup();
+  return to.searchParams.get('return_to') ?? '';
+}
+function load(path: string) {
+  history.replaceState(null, '', path);
+  render(<App cfg={CFG} />);
+}
+// As the control plane: only a step-up that was completed comes back to where it was to.
+function comeBack(s: { steppedUp: boolean }, to: string) {
+  s.steppedUp = true;
+  load(to);
+}
+async function asking() {
+  const s = server();
+  askOnReturn(sessionStorage);
+  render(<App cfg={CFG} />);
+  await question();
+  return s;
+}
 
 async function signOutHere() {
   fireEvent.click(await inside());
@@ -106,17 +168,20 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   FakeSocket.all = [];
+  left = [];
+  vi.spyOn(leavePage, 'to').mockImplementation((url) => void left.push(url));
   history.replaceState(null, '', '/');
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.stubGlobal('indexedDB', new FakeIdb().asFactory());
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe('Trust this browser?', () => {
-  it.each(['/settings', '/i', '/add', `/tab/t${'a'.repeat(20)}`])(
+  it.each(['/', '/settings', '/i', '/add', `/tab/t${'a'.repeat(20)}`])(
     'comes before %s, and nothing of the account is read or opened until it is answered',
     async (path) => {
       history.replaceState(null, '', path);
@@ -127,9 +192,12 @@ describe('Trust this browser?', () => {
       expect(document.activeElement).toBe(document.body);
       expect(s.seen).toEqual(['/v1/me']);
       expect(FakeSocket.all).toEqual([]);
-      press('Trust');
+      const to = pressTrust();
+      expect(s.seen, 'the press alone asked for something').toEqual(['/v1/me']);
+      expect(s.short).toBe(true);
+      comeBack(s, to);
       await inside();
-      expect(location.pathname).toBe(path);
+      expect(location.pathname + location.search).toBe(path);
       expect(s.short).toBe(false);
       expect(asked()).toBe(false);
     },
@@ -145,7 +213,8 @@ describe('Trust this browser?', () => {
     expect(s.seen).toContain('/v1/session/untrust');
     expect(s.short).toBe(true);
     cleanup();
-    askOnReturn(sessionStorage);
+    // Gone to sign in once more, and back without having done so.
+    askOnReturn(sessionStorage, s.id);
     render(<App cfg={CFG} />);
     await inside();
     expect(asked()).toBe(false);
@@ -163,9 +232,130 @@ describe('Trust this browser?', () => {
     });
     press('Not now');
     await inside();
-    expect(s.open).toBe(true);
+    expect(s.untrusts).toBe(0);
     vi.stubGlobal('fetch', was);
-    await waitFor(() => expect(s.open).toBe(false), { timeout: 3000 });
+    await waitFor(() => expect(s.untrusts).toBe(1), { timeout: 3000 });
+  });
+
+  it.each([429, 500, 503])('Not now answered with %s was not heard, and is sent again', async (status) => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/untrust', problem(status, 'unavailable'));
+    press('Not now');
+    await inside();
+    expect(s.untrusts).toBe(0);
+    await waitFor(() => expect(s.untrusts).toBe(1), { timeout: 3000 });
+  });
+
+  it('Not now that was not heard is sent as the page loads again, before anything is shown', async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/untrust', null);
+    press('Not now');
+    await inside();
+    expect(s.untrusts).toBe(0);
+    cleanup();
+    // Gone to sign in for a new question, and back without having done so.
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(s.untrusts).toBe(1);
+    expect(asked()).toBe(false);
+  });
+
+  it('Not now is not asked again while it is still to be heard, whatever the tab was to ask', async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/untrust', null);
+    press('Not now');
+    await inside();
+    cleanup();
+    askOnReturn(sessionStorage);
+    spoil('/v1/session/untrust', null);
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(s.untrusts).toBe(0);
+    expect(asked()).toBe(false);
+  });
+
+  it('Not now still to be heard is dropped with the sign-in it was for', async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/untrust', null);
+    press('Not now');
+    fireEvent.click(await inside());
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+    expect(s.untrusts).toBe(0);
+    expect(
+      owesNo(sessionStorage, { session_id: s.id, step_up_fresh: false, short_session: { ends_at: 1 } }),
+    ).toBe(false);
+    await screen.findByRole('link', { name: 'Sign in with Google' }, { timeout: 5000 });
+    expect(s.seen).not.toContain('/v1/session/untrust');
+  });
+
+  it('Not now still to be heard is dropped once the person has stepped up for something else', async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/untrust', null);
+    press('Not now');
+    await inside();
+    cleanup();
+    s.steppedUp = true;
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(sessionStorage.getItem('lem.trust-no.v1')).toBeNull();
+    // Past the first page's own first retry too.
+    await new Promise((r) => setTimeout(r, 1500)); // wait-ok: proves an absence
+    expect(s.untrusts).toBe(0);
+    expect(s.steppedUp).toBe(true);
+    // Long after, when that step-up no longer counts, it is not taken for one that is still owed.
+    cleanup();
+    s.steppedUp = false;
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(s.untrusts).toBe(0);
+  });
+
+  it("another tab's Trust that came first: Not now is told to the session it left", async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    s.short = false;
+    spoil('/v1/session/untrust', problem(401, 'unauthenticated'));
+    press('Not now');
+    await inside();
+    expect(s.short).toBe(true);
+  });
+
+  it('Trust in a browser another tab has trusted meanwhile goes on', async () => {
+    const s = await asking();
+    const to = pressTrust();
+    s.short = false;
+    comeBack(s, to);
+    await inside();
+    expect(asked()).toBe(false);
+    expect(s.seen).not.toContain('/v1/session/trust');
+  });
+
+  it('a Trust whose answer was lost: the browser is trusted, and the page goes on', async () => {
+    const s = await asking();
+    const to = pressTrust();
+    spoil('/v1/session/trust', null, true);
+    comeBack(s, to);
+    await inside();
+    expect(s.short).toBe(false);
+    expect(asked()).toBe(false);
   });
 
   it('is not shown where the browser is trusted, nor in a tab that did not sign in', async () => {
@@ -191,44 +381,130 @@ describe('Trust this browser?', () => {
     await question();
   });
 
-  it('a Trust the server refuses trusts nothing: a new sign-in, or on without', async () => {
-    const s = server();
-    askOnReturn(sessionStorage);
-    render(<App cfg={CFG} />);
+  it('a press given up at the provider trusts nothing: the question is there again', async () => {
+    const s = await asking();
+    const to = pressTrust();
+    load('/');
     await question();
-    s.open = false;
-    press('Trust');
-    await screen.findByText('Sign in again to trust this browser.');
-    expect(screen.queryByRole('button', { name: 'Trust' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeTruthy();
-    press('Not now');
-    await inside();
+    expect(screen.queryByRole('alert')).toBeNull();
+    cleanup();
+    // The person signs in again after all, but for something else.
+    comeBack(s, '/settings');
+    await question();
+    cleanup();
+    comeBack(s, to);
+    await question();
+    expect(s.seen).not.toContain('/v1/session/trust');
     expect(s.short).toBe(true);
   });
 
-  it('a Trust that failed can be tried again', async () => {
+  it('a press counts once', async () => {
+    const s = await asking();
+    const to = pressTrust();
+    comeBack(s, to);
+    await inside();
+    cleanup();
+    s.short = true;
+    comeBack(s, to);
+    await inside();
+    expect(s.seen.filter((p) => p === '/v1/session/trust')).toHaveLength(1);
+    expect(s.short).toBe(true);
+    expect(location.search).toBe('');
+  });
+
+  it('a press is for the sign-in it was made in', async () => {
+    await asking();
+    const to = pressTrust();
+    const other = server();
+    comeBack(other, to);
+    await question();
+    expect(other.seen).not.toContain('/v1/session/trust');
+  });
+
+  it('Not now after a press that was given up takes it back', async () => {
+    const s = await asking();
+    press('Trust');
+    press('Not now');
+    await inside();
+    cleanup();
+    comeBack(s, new URL(left[0] ?? '', CFG.cpOrigin).searchParams.get('return_to') ?? '');
+    await inside();
+    expect(s.seen).not.toContain('/v1/session/trust');
+    expect(s.short).toBe(true);
+  });
+
+  it('a sign-out takes a press with it', async () => {
+    server();
+    load('/settings');
+    fireEvent.click(await screen.findByRole('button', { name: 'Trust this browser' }));
+    expect(sessionStorage.getItem('lem.trust-press.v1')).not.toBeNull();
+    await signOutHere();
+    expect(Object.keys(sessionStorage)).toEqual([]);
+  });
+
+  it('a press is a later word than a Not now still to be heard, also one said after a step-up', async () => {
     const s = server();
-    s.trustFails = 1;
+    s.steppedUp = true;
     askOnReturn(sessionStorage);
     render(<App cfg={CFG} />);
     await question();
-    press('Trust');
+    spoil('/v1/session/untrust', null);
+    press('Not now');
+    await inside();
+    cleanup();
+    load('/settings');
+    spoil('/v1/session/untrust', null);
+    fireEvent.click(await screen.findByRole('button', { name: 'Trust this browser' }));
+    cleanup();
+    const untrusts = s.untrusts;
+    comeBack(s, new URL(left[0] ?? '', CFG.cpOrigin).searchParams.get('return_to') ?? '');
+    await screen.findByText('You trust this browser.');
+    // Past the first retry of the page that heard the Not now.
+    await new Promise((r) => setTimeout(r, 1500)); // wait-ok: proves an absence
+    expect(s.untrusts).toBe(untrusts);
+    expect(s.short).toBe(false);
+  });
+
+  it('a Trust the server refuses trusts nothing, and can be tried again or left', async () => {
+    const s = await asking();
+    s.trustFails = 1;
+    comeBack(s, pressTrust());
     await screen.findByText("This browser couldn't be trusted. Try again.");
-    press('Trust');
+    expect(s.short).toBe(true);
+    comeBack(s, pressTrust());
     await inside();
     expect(s.short).toBe(false);
   });
 
-  it('answered in another tab: this one goes on without it', async () => {
+  it('from Settings: applied on the way back, and the other tabs hear of it', async () => {
     const s = server();
+    load('/settings');
+    fireEvent.click(await screen.findByRole('button', { name: 'Trust this browser' }));
+    const to = new URL(left[0] ?? '', CFG.cpOrigin).searchParams.get('return_to') ?? '';
+    cleanup();
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    const heard = vi.fn();
+    other.onmessage = (e) => heard(e.data);
+    comeBack(s, to);
+    await screen.findByText('You trust this browser.');
+    expect(asked()).toBe(false);
+    await waitFor(() => expect(heard).toHaveBeenCalledWith('trust'));
+    other.close();
+  });
+
+  it('answered in another tab: this one goes on without it', async () => {
+    server();
     askOnReturn(sessionStorage);
     render(<App cfg={CFG} />);
     await question();
-    s.open = false;
     const other = new BroadcastChannel(SESSION_CHANNEL);
     other.postMessage('trust');
     await inside();
     other.close();
+    cleanup();
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(asked(), 'a reload asks what was answered').toBe(false);
   });
 
   it('every sign-in from the sign-in page ends in it', async () => {
@@ -238,21 +514,130 @@ describe('Trust this browser?', () => {
     const link = await screen.findByRole('link', { name: 'Sign in with Google' });
     link.addEventListener('click', (e) => e.preventDefault());
     fireEvent.click(link);
-    expect(toAsk(sessionStorage, { short_session: { ends_at: 1 }, can_trust: true })).toBe(true);
+    expect(toAsk(sessionStorage, { session_id: s.id, short_session: { ends_at: 1 } })).toBe(true);
+  });
+});
+
+describe("It's my device, on the way to turning Lock on", { timeout: 15_000 }, () => {
+  const OWN = 'Is this your own device?';
+  const onLock = () => screen.queryByRole('dialog', { name: OWN }) ?? screen.queryByRole('dialog');
+  const turnOn = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on Lock' }));
+    await screen.findByRole('dialog', { name: OWN });
+  };
+  async function mine(): Promise<string> {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    await turnOn();
+    const own = screen.getByRole('button', { name: "It's my device" });
+    await waitFor(() => expect(own.getAttribute('aria-disabled')).toBe('false'), {
+      timeout: 4000,
+    });
+    fireEvent.pointerDown(own);
+    fireEvent.click(own, { detail: 1 });
+    const to = new URL(left.at(-1) ?? '', CFG.cpOrigin);
+    expect(to.pathname).toBe('/auth/step-up');
+    cleanup();
+    return to.searchParams.get('return_to') ?? '';
+  }
+  const inSettings = () => {
+    const s = server();
+    load('/settings');
+    return s;
+  };
+
+  it('trusts the browser on the way back, and only then goes on, once', async () => {
+    const s = inSettings();
+    const to = await mine();
+    expect(s.seen).not.toContain('/v1/session/trust');
+    comeBack(s, to);
+    await screen.findByRole('dialog');
+    expect(screen.queryByRole('dialog', { name: OWN })).toBeNull();
+    expect(s.short).toBe(false);
+    press('Cancel');
+    for (const path of ['/apps', '/settings'])
+      act(() => {
+        history.pushState(null, '', path);
+        dispatchEvent(new PopStateEvent('popstate'));
+      });
+    await screen.findByRole('button', { name: 'Turn on Lock' });
+    expect(onLock()).toBeNull();
+    cleanup();
+    load('/settings');
+    await screen.findByText('You trust this browser.');
+    await screen.findByRole('button', { name: 'Turn on Lock' });
+    expect(onLock()).toBeNull();
+  });
+
+  it('goes on where another tab trusted the browser meanwhile', async () => {
+    const s = inSettings();
+    const to = await mine();
+    s.short = false;
+    comeBack(s, to);
+    await screen.findByRole('dialog');
+    expect(screen.queryByRole('dialog', { name: OWN })).toBeNull();
+  });
+
+  it('a Trust that fails is said, and Lock goes no further, also once a second one is heard', async () => {
+    const s = inSettings();
+    const to = await mine();
+    s.trustFails = 1;
+    comeBack(s, to);
+    await screen.findByText("This browser couldn't be trusted. Try again.");
+    expect(onLock()).toBeNull();
+    expect(s.short).toBe(true);
+    comeBack(s, pressTrust());
+    await screen.findByText('You trust this browser.');
+    await screen.findByRole('button', { name: 'Turn on Lock' });
+    expect(onLock()).toBeNull();
+  });
+
+  it('a press given up is not made good by signing in for something else', async () => {
+    const s = inSettings();
+    const to = await mine();
+    comeBack(s, '/settings');
+    await screen.findByRole('button', { name: 'Turn on Lock' });
+    cleanup();
+    comeBack(s, to);
+    await screen.findByRole('button', { name: 'Turn on Lock' });
+    expect(onLock()).toBeNull();
+    expect(s.seen).not.toContain('/v1/session/trust');
+    expect(s.short).toBe(true);
+  });
+
+  it('nor in another sign-in', async () => {
+    inSettings();
+    const to = await mine();
+    const other = server();
+    comeBack(other, to);
+    await screen.findByRole('button', { name: 'Turn on Lock' });
+    expect(onLock()).toBeNull();
+    expect(other.seen).not.toContain('/v1/session/trust');
+  });
+
+  it('is a later word than a Not now still to be heard', async () => {
+    const s = inSettings();
+    const to = await mine();
+    sessionStorage.setItem('lem.trust-no.v1', JSON.stringify({ session: s.id, steppedUp: true }));
+    comeBack(s, to);
+    await screen.findByRole('dialog');
+    expect(screen.queryByRole('dialog', { name: OWN })).toBeNull();
+    expect(owesNo(sessionStorage, { session_id: s.id, step_up_fresh: true })).toBe(false);
+    expect(s.untrusts).toBe(0);
+    expect(s.short).toBe(false);
   });
 });
 
 describe('a browser that is not trusted', () => {
   it('turns off the notifications an earlier sign-in had on', async () => {
     localStorage.setItem(notifyKey(USER), 'on');
-    server({ open: false });
+    server();
     render(<App cfg={CFG} />);
     await inside();
     expect(localStorage.getItem(notifyKey(USER))).toBeNull();
   });
 
   it('Sign out leaves nothing of the account, says so, and names the provider it cannot sign out of', async () => {
-    const s = server({ open: false });
+    const s = server();
     render(<App cfg={CFG} />);
     await inside();
     await waitFor(() => expect(s.seen).toContain('/v1/sessions'));
@@ -273,7 +658,7 @@ describe('a browser that is not trusted', () => {
       const store = new IdbLockStore();
       await store.keepChain({ account: USER, lockId: bytes, first: bytes, genesis: bytes, changes: [] });
       if (waiting) await store.keepPending(USER, bytes, { lockId: bytes, changes: [] });
-      server({ open: false });
+      server();
       render(<App cfg={CFG} />);
       await inside();
       await signOutHere();
@@ -293,12 +678,13 @@ describe('a browser that is not trusted', () => {
 
   it('ended by the server under an open page: the signed-out page, once, and nothing is asked after', async () => {
     history.replaceState(null, '', '/apps');
-    const s = server({ open: false, endsIn: 1500 });
+    const s = server({ endsIn: 1500 });
     render(<App cfg={CFG} />);
     await inside();
-    await screen.findByText(/^You'll be signed out here at /);
+    const at = new Date(s.endsAt).toLocaleTimeString(undefined, { timeStyle: 'short' });
+    await screen.findByText(`Signs out at ${at}`);
     s.out = true;
-    await screen.findByText('You were signed out after 12 hours.', {}, { timeout: 5000 });
+    await screen.findByText(`You were signed out at ${at}.`, {}, { timeout: 5000 });
     expect(location.pathname).toBe('/apps');
     const calls = s.seen.length;
     await new Promise((r) => setTimeout(r, 1500));
@@ -312,10 +698,103 @@ describe('a browser that is not trusted', () => {
     render(<App cfg={CFG} />);
     await screen.findByText('You trust this browser.');
     s.short = true;
-    s.open = false;
     const other = new BroadcastChannel(SESSION_CHANNEL);
     other.postMessage('trust');
     await screen.findByText(/^You're signed in here until /);
     other.close();
+  });
+});
+
+describe('what another user left in a browser they did not trust', () => {
+  it('goes, but for the list of apps still to be cleared', async () => {
+    markUntrusted(localStorage, OTHER);
+    localStorage.setItem('lem.look.v1', '{}');
+    const app = { user_id: OTHER, core: 'a'.repeat(20) };
+    recordOrigin(localStorage, app);
+    server({ short: false });
+    render(<App cfg={CFG} />);
+    // No frame loads here, so clearing the app fails as it does where it takes too long.
+    await screen.findAllByRole('button', { name: /^Account menu/ }, { timeout: 9000 });
+    expect(localStorage.getItem('lem.look.v1')).toBeNull();
+    expect(pendingClears(localStorage)).toEqual([app]);
+  }, 15_000);
+});
+
+describe('push notifications an earlier sign-in turned on', () => {
+  const deps = pushEnv.deps;
+  afterEach(() => {
+    forgetPush();
+    pushEnv.deps = deps;
+  });
+
+  async function subscribed() {
+    forgetPush();
+    let sub: PushSubscriptionLike | null = null;
+    let key: PushKey | null = null;
+    const given: string[] = [];
+    const ended: string[] = [];
+    const d: PushDeps = {
+      manager: {
+        getSubscription: async () => sub,
+        subscribe: async (o) => {
+          sub = {
+            endpoint: 'https://web.push.apple.com/1',
+            options: { applicationServerKey: o.applicationServerKey.slice().buffer },
+            getKey: (name) => new Uint8Array(name === 'auth' ? 16 : 65).fill(4).buffer,
+            unsubscribe: async () => {
+              sub = null;
+              return true;
+            },
+          };
+          return sub;
+        },
+      },
+      notification: { permission: 'granted', requestPermission: async () => 'granted' },
+      subtle: crypto.subtle,
+      store: {
+        get: async () => key,
+        put: async (k) => void (key = k),
+        clear: async () => void (key = null),
+      },
+      standalone: undefined,
+      give: (p) => void given.push(p.endpoint),
+      end: (e) => void ended.push(e),
+      nudge: () => {},
+      onNudge: () => {},
+    };
+    expect(await new Pusher(USER, d).turnOn()).toBe('on');
+    given.length = 0;
+    pushEnv.deps = () => d;
+    return { given, ended, kept: () => sub !== null || key !== null };
+  }
+
+  it('are handed to the terminals where the browser is trusted', async () => {
+    const push = await subscribed();
+    server({ short: false });
+    render(<App cfg={CFG} />);
+    await inside();
+    await waitFor(() => expect(push.given).toEqual(['https://web.push.apple.com/1']));
+    expect(push.kept()).toBe(true);
+  });
+
+  it('are ended, and handed to nobody, where it is not', async () => {
+    const push = await subscribed();
+    server();
+    render(<App cfg={CFG} />);
+    await inside();
+    await waitFor(() => expect(push.kept()).toBe(false));
+    expect(push.given).toEqual([]);
+  });
+
+  it('are ended, and the machines told, as the person stops trusting it', async () => {
+    const push = await subscribed();
+    server({ short: false });
+    history.replaceState(null, '', '/settings');
+    render(<App cfg={CFG} />);
+    await waitFor(() => expect(push.given).toHaveLength(1));
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop trusting' }));
+    await screen.findByText(/^You're signed in here until /);
+    await waitFor(() => expect(push.kept()).toBe(false));
+    expect(push.ended).toEqual(['https://web.push.apple.com/1']);
   });
 });

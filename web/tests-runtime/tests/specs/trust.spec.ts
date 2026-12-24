@@ -6,6 +6,8 @@
 
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { shareAnswers, shareForm } from '../lib/sharing.ts';
+import { machineLink } from '../lib/machine-link.ts';
 import { D, RES, accountMenu, contentFrame, cpState, open, plant, probe, setHooks, signIn, signOut, storageOf } from '../lib/rt.ts';
 
 const HOUR = 3600_000;
@@ -23,18 +25,56 @@ async function signInByHand(page: Page, path = '/'): Promise<void> {
 }
 
 const inside = (page: Page) => expect(accountMenu(page)).toBeVisible();
+const trustByHand = (page: Page) => page.request.post(`${D}/v1/session/trust`, { headers: { Origin: D } });
 const isShort = async (page: Page) => 'short_session' in ((await (await page.request.get(`${D}/v1/me`)).json()) as object);
 
-test('the question comes before a deep link, by keyboard, and Trust goes on to it', async ({ page, context }) => {
+test('the question comes before a deep link, by keyboard, and Trust signs in again and goes on to it', async ({ page, context }) => {
   await shortFor(context);
   await signInByHand(page, '/settings');
   await expect(card(page)).toBeVisible();
   await expect(page.getByRole('main')).toHaveCount(0);
   expect(await page.evaluate(() => document.activeElement === document.body), 'a button was focused in advance').toBe(true);
+  expect((await trustByHand(page)).status(), 'the sign-in alone was enough').toBe(401);
   await answer(page, 'Trust').focus();
-  await page.keyboard.press('Enter');
+  await Promise.all([page.waitForRequest(/\/auth\/step-up/), page.keyboard.press('Enter')]);
   await expect(page.getByText('You trust this browser.')).toBeVisible();
-  expect(new URL(page.url()).pathname).toBe('/settings');
+  expect(page.url()).toBe(`${D}/settings`);
+  await expect(card(page)).toHaveCount(0);
+  expect(await isShort(page)).toBe(false);
+});
+
+for (const [how, back] of [
+  ['by Back', (page: Page) => page.goBack()],
+  ['by the way home its page gives', (page: Page) => page.goto(D)],
+] as const) {
+  test(`the sign-in for Trust given up ${how}: nothing is trusted, whatever the person signs in for next`, async ({ page, context }) => {
+    await shortFor(context);
+    await signInByHand(page, '/settings');
+    await expect(card(page)).toBeVisible();
+    await page.route('**/auth/step-up*', (r) => r.fulfill({ contentType: 'text/html', body: '<h1>Provider</h1>' }));
+    await answer(page, 'Trust').click();
+    await expect(page.getByRole('heading', { name: 'Provider' })).toBeVisible();
+    await page.unroute('**/auth/step-up*');
+    await back(page);
+    await expect(card(page)).toBeVisible();
+    await expect(card(page).getByRole('alert')).toHaveCount(0);
+    await page.goto(`${D}/auth/step-up?return_to=%2Fsettings`);
+    await expect(card(page)).toBeVisible();
+    expect(await isShort(page)).toBe(true);
+    await answer(page, 'Trust').click();
+    await expect(page.getByText('You trust this browser.')).toBeVisible();
+  });
+}
+
+test('a Trust that is refused all the same: the question again, saying so', async ({ page, context }) => {
+  await shortFor(context);
+  await signInByHand(page);
+  await page.route('**/v1/session/trust', (r) => r.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: 'Unavailable', status: 503, code: 'unavailable' }) }));
+  await answer(page, 'Trust').click();
+  await expect(card(page).getByRole('alert')).toHaveText("This browser couldn't be trusted. Try again.");
+  await page.unroute('**/v1/session/trust');
+  await answer(page, 'Trust').click();
+  await inside(page);
   expect(await isShort(page)).toBe(false);
 });
 
@@ -59,18 +99,26 @@ test('Not now is the last word until the person signs in again', async ({ page, 
   await page.reload();
   await inside(page);
   await expect(card(page)).toHaveCount(0);
-  const refused = await page.request.post(`${D}/v1/session/trust`, { headers: { Origin: D } });
-  expect(refused.status()).toBe(401);
-  // Even where this tab is made to believe that it is to ask.
-  await page.evaluate(() => sessionStorage.setItem('lem.trust-ask.v1', '1'));
-  await page.reload();
+  expect((await trustByHand(page)).status()).toBe(401);
+  await page.goto(`${D}/settings`);
+  await Promise.all([page.waitForRequest(/\/auth\/step-up/), page.getByRole('button', { name: 'Trust this browser' }).click()]);
+  await expect(page.getByText('You trust this browser.')).toBeVisible();
+});
+
+test('Not now that did not get through is the last word once the page loads again', async ({ page, context }) => {
+  await shortFor(context);
+  await signInByHand(page);
+  await page.route('**/v1/session/untrust', (r) => r.abort());
+  await answer(page, 'Not now').click();
+  await inside(page);
+  // The page's own timers end with it: from here only the next load can send it.
+  await page.goto('about:blank');
+  await page.unroute('**/v1/session/untrust');
+  await page.goto(D);
   await inside(page);
   await expect(card(page)).toHaveCount(0);
-
-  await page.goto(`${D}/settings`);
-  await page.getByRole('link', { name: 'Trust this browser' }).click();
-  await answer(page, 'Trust').click();
-  await expect(page.getByText('You trust this browser.')).toBeVisible();
+  expect((await trustByHand(page)).status(), 'Trust was taken after Not now').toBe(401);
+  expect(await isShort(page)).toBe(true);
 });
 
 test('a sign-in to confirm something else does not ask', async ({ page, context }) => {
@@ -79,8 +127,72 @@ test('a sign-in to confirm something else does not ask', async ({ page, context 
   await answer(page, 'Not now').click();
   await inside(page);
   await page.goto(`${D}/auth/step-up?return_to=%2Fsettings`);
-  await expect(page.getByRole('link', { name: 'Trust this browser' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Trust this browser' })).toBeVisible();
   await expect(card(page)).toHaveCount(0);
+});
+
+const FIRST = "You'll sign in again first.";
+
+const freshly = async (page: Page) => ((await (await page.request.get(`${D}/v1/me`)).json()) as { step_up_fresh: boolean }).step_up_fresh;
+
+for (const heard of [true, false]) {
+  test(`adding a machine after Not now${heard ? '' : ' that did not get through'}: one more sign-in, said before it, and it is added`, async ({ page, context }) => {
+    await shortFor(context);
+    await signInByHand(page, await machineLink());
+    if (!heard) await page.route('**/v1/session/untrust', (r) => r.abort());
+    await answer(page, 'Not now').click();
+    await expect(page.getByText(FIRST)).toBeVisible();
+    // Going to sign in and coming back is quick here: the page that comes back is the one that must not send it.
+    await Promise.all([
+      page.waitForRequest(/\/auth\/step-up/).then(() => page.unroute('**/v1/session/untrust')),
+      page.getByRole('button', { name: 'Add', exact: true }).click(),
+    ]);
+    await expect(page.getByRole('heading', { name: /^Add build-box to / })).toBeVisible();
+    await expect(page.getByText(FIRST)).toHaveCount(0);
+    await expect(card(page)).toHaveCount(0);
+    await page.waitForTimeout(1500); // wait-ok: past the first retry, that nothing is sent has no event
+    expect(await freshly(page), 'the sign-in was taken back').toBe(true);
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
+    expect(await isShort(page)).toBe(true);
+  });
+}
+
+test('after Trust a machine is added with no second sign-in', async ({ page, context }) => {
+  await shortFor(context);
+  await signInByHand(page, await machineLink());
+  await answer(page, 'Trust').click();
+  await expect(page.getByRole('heading', { name: /^Add build-box to / })).toBeVisible();
+  await expect(page.getByText(FIRST)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
+});
+
+test('Add machine after Not now: asks for the sign-in, and comes back with a line to run', async ({ page, context }) => {
+  await shortFor(context);
+  await signInByHand(page, '/machines');
+  await answer(page, 'Not now').click();
+  await page.getByRole('button', { name: 'Add machine' }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Add machine' });
+  await expect(dialog.getByText('Sign in again to add a machine.')).toBeVisible();
+  await dialog.getByRole('link', { name: "Confirm it's you" }).click();
+  await expect(dialog.locator('code', { hasText: 'lem1_' })).toBeVisible();
+});
+
+test('sharing after Not now: one more sign-in, said in the form, which comes back filled in', async ({ page, context }) => {
+  await shareAnswers(page);
+  await shortFor(context);
+  await signInByHand(page);
+  await answer(page, 'Not now').click();
+  await inside(page);
+  const d = await shareForm(page);
+  await d.getByRole('textbox', { name: 'Email' }).fill('bob@example.com');
+  await expect(d.getByText("You'll confirm it's you before it's sent.")).toBeVisible();
+  await d.getByRole('button', { name: 'Invite' }).click();
+  await expect(d.getByText('You signed in again. Invite them to go on.')).toBeVisible();
+  await expect(d.getByRole('textbox', { name: 'Email' })).toHaveValue('bob@example.com');
+  await d.getByRole('button', { name: 'Invite' }).click();
+  await expect(page.getByRole('dialog', { name: 'Send this link to bob@example.com' })).toBeVisible();
 });
 
 for (const width of [320, 390]) {
@@ -93,6 +205,25 @@ for (const width of [320, 390]) {
     expect(no.y).toBe(yes.y);
     expect(Math.min(yes.height, no.height)).toBeGreaterThanOrEqual(36);
     expect(no.x + no.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+for (const width of [320, 390]) {
+  test(`at ${width} px the bar of the last ten minutes is one line, with its button beside it`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await shortFor(context, 5 * 60_000);
+    await signIn(page);
+    const bar = page.getByTestId('ending-soon');
+    const line = bar.locator('p');
+    await expect(line).toBeVisible();
+    // The longest time there is to show.
+    await line.evaluate((e) => (e.textContent = (e.textContent ?? '').replace(/ at .*[^.]/, ' at 12:58 PM')));
+    const lines = await line.evaluate((e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight));
+    expect(Math.round(lines)).toBe(1);
+    const [text, button] = await Promise.all([line.boundingBox(), bar.getByRole('button', { name: 'Sign in again' }).boundingBox()]);
+    if (text === null || button === null) throw new Error('no bar');
+    expect(button.x).toBeGreaterThanOrEqual(text.x + text.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
@@ -143,16 +274,9 @@ test('Sign out leaves nothing of the account that Lem can clear', async ({ page,
 test('the server ends the session under an open terminal: the signed-out page, and nothing is asked after', async ({ page, context }) => {
   await shortFor(context, 20_000);
   await signIn(page);
-  const bar = page.getByTestId('ending-soon');
-  await expect(bar).toBeVisible();
-  const size = page.viewportSize();
-  await page.setViewportSize({ width: 320, height: 640 });
-  const [line, button] = await Promise.all([bar.getByText(/^You'll be signed out here at/).boundingBox(), bar.getByRole('button', { name: 'Sign in again' }).boundingBox()]);
-  if (line === null || button === null || size === null) throw new Error('no bar');
-  expect(button.x, 'the bar is not one row on a phone').toBeGreaterThanOrEqual(line.x + line.width);
-  await page.setViewportSize(size);
+  await expect(page.getByTestId('ending-soon')).toBeVisible();
   await open(page, RES.termA);
-  await expect(page.getByText('You were signed out after 12 hours.')).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByText(/^You were signed out at .*\d.*\.$/)).toBeVisible({ timeout: 40_000 });
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
   expect(page.frames().filter((f) => f.url().includes('.u.lem.test')), 'a terminal stayed').toEqual([]);
   const before = (await cpState()).requests.length;

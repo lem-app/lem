@@ -74,6 +74,7 @@ type Options struct {
 	ProviderTimeout     time.Duration
 	Now                 func() time.Time
 	OnSessionRevoked    RevocationListener
+	OnTabsEnded         func([]store.TabSession)
 	LatestEngineVersion string
 	// nil: off for everyone.
 	AgentView func(ctx context.Context, userID string) bool
@@ -82,14 +83,15 @@ type Options struct {
 }
 
 type Service struct {
-	cfg       *config.Config
-	db        *store.DB
-	client    *http.Client
-	now       func() time.Time
-	onRevoked RevocationListener
-	latest    string
-	agentView func(ctx context.Context, userID string) bool
-	pages     pageStyle
+	cfg         *config.Config
+	db          *store.DB
+	client      *http.Client
+	now         func() time.Time
+	onRevoked   RevocationListener
+	onTabsEnded func([]store.TabSession)
+	latest      string
+	agentView   func(ctx context.Context, userID string) bool
+	pages       pageStyle
 
 	mu        sync.Mutex
 	providers map[string]*provider
@@ -116,15 +118,16 @@ func (p *provider) github() bool { return p.iss.Kind == config.KindGitHub }
 // Providers are discovered on first use, so an unreachable one fails its sign-in, not the server's start.
 func New(o Options) *Service {
 	s := &Service{
-		cfg:       o.Config,
-		db:        o.DB,
-		client:    providerClient(o.HTTPClient, o.ProviderTimeout),
-		now:       o.Now,
-		onRevoked: o.OnSessionRevoked,
-		latest:    o.LatestEngineVersion,
-		agentView: o.AgentView,
-		providers: map[string]*provider{},
-		pages:     newPageStyle(o.Config.PublicOrigin, o.Fonts),
+		cfg:         o.Config,
+		db:          o.DB,
+		client:      providerClient(o.HTTPClient, o.ProviderTimeout),
+		now:         o.Now,
+		onRevoked:   o.OnSessionRevoked,
+		onTabsEnded: o.OnTabsEnded,
+		latest:      o.LatestEngineVersion,
+		agentView:   o.AgentView,
+		providers:   map[string]*provider{},
+		pages:       newPageStyle(o.Config.PublicOrigin, o.Fonts),
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -293,7 +296,14 @@ func (s *Service) StepUpFresh(sess store.Session) bool {
 	age := s.now().Sub(sess.LastAuthAt)
 	// A last callback in the future (the clock stepped back) is not fresh, or it would stay
 	// fresh for as long as the clock error.
-	return age >= 0 && age <= s.cfg.ReauthWindow
+	return age >= 0 && age <= s.cfg.ReauthWindow && VouchedFor(sess)
+}
+
+// VouchedFor is StepUpFresh without the time limit. A browser its person does not trust may be in
+// other hands a minute after the sign-in: there only a step-up counts, which sets TrustUntil, and
+// only until the next answer, which clears it.
+func VouchedFor(sess store.Session) bool {
+	return !sess.Short || sess.TrustUntil != nil
 }
 
 func StepUpURL(returnTo string) string {
@@ -483,11 +493,12 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Before the code is spent: a link completes only in the session that started it, so a
-	// callback carried into another session (another user signed in meanwhile) attaches nothing.
+	// callback carried into another session (another user signed in meanwhile) attaches nothing, and
+	// neither does one whose browser its person has since said they do not trust.
 	var linker Principal
 	if a.LinkSID != "" {
 		lp, err := s.Authenticate(r)
-		if err != nil || !linkSessionMatches(lp, a.LinkSID) {
+		if err != nil || !linkSessionMatches(lp, a.LinkSID) || !VouchedFor(lp.Session) {
 			fail(failType, "session", "", failSID)
 			return
 		}
@@ -630,7 +641,6 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 	if s.cfg.SignInShort {
 		absolute = s.shortAbsolute()
 	}
-	trustUntil := s.trustUntil(now)
 	value := token.Secret()
 	sess := store.Session{
 		SID: token.RandomID16(), UserID: u.ID, AuthTime: c.AuthTime, LastAuthAt: now, CreatedAt: now, LastSeenAt: now,
@@ -640,7 +650,6 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		CreatedAgent:     AgentSummary(r.UserAgent()),
 		Issuer:           c.Issuer,
 		Short:            s.cfg.SignInShort,
-		TrustUntil:       &trustUntil,
 	}
 	if sess.IdleExpiresAt.After(sess.AbsoluteExpireAt) {
 		sess.IdleExpiresAt = sess.AbsoluteExpireAt

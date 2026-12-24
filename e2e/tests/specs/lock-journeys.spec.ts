@@ -1134,7 +1134,7 @@ test.describe('a browser the person does not trust', () => {
   const stopTrusting = async (page: Page) => {
     await openSettings(page);
     await page.getByRole('button', { name: 'Stop trusting' }).click();
-    await expect(page.getByRole('link', { name: 'Trust this browser' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Trust this browser' })).toBeVisible({ timeout: 15_000 });
   };
 
   /** Every page goes, and each cookie that a browser drops as it closes. What is on disk stays. */
@@ -1223,15 +1223,16 @@ test.describe('a browser the person does not trust', () => {
     await picture(me.page, 'own-device', { widths: [320, 390, 1280] });
     await ownDevice(me.page).getByRole('button', { name: 'Cancel' }).click();
     await expect(me.page.getByRole('dialog')).toHaveCount(0);
-    await expect(me.page.getByRole('link', { name: 'Trust this browser' })).toBeVisible();
+    await expect(me.page.getByRole('button', { name: 'Trust this browser' })).toBeVisible();
     expect(await me.device.passkeys()).toEqual([]);
 
-    // The no a moment ago took back what the last sign-in allowed.
     await askToTurnOn(me.page);
     await ownDevice(me.page).getByRole('button', { name: "It's my device" }).click({ delay: 50 });
     await me.page.locator(`button[data-sub="${owner}"]`).click({ timeout: 30_000 });
     await expect(me.page.getByRole('dialog', { name: 'Turn on Lock' })).toBeVisible({ timeout: 30_000 });
+    await expect(ownDevice(me.page)).toHaveCount(0);
     await expect(me.page.getByText('You trust this browser.')).toBeVisible();
+    await picture(me.page, 'own-device-return', { widths: [320, 390, 1280] });
     await finishTurningOn(me);
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');
     await me.page.reload();
@@ -1280,7 +1281,7 @@ test.describe('a browser the person does not trust', () => {
     await expect(done).toBeVisible({ timeout: 60_000 });
     await done.click();
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');
-    await expect(me.page.getByRole('link', { name: 'Trust this browser' })).toBeVisible();
+    await expect(me.page.getByRole('button', { name: 'Trust this browser' })).toBeVisible();
     expect(await me.device.passkeys()).toEqual([]);
   });
 
@@ -1289,6 +1290,11 @@ test.describe('a browser the person does not trust', () => {
     const me = await seat();
     await turnOn(me);
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    await open(me.page, t);
+    const own = await ownTab(me, t);
+    await live(own);
+    const address = own.url();
+    await own.close();
     await go(me.page, '/');
     await expect(unlockButton(me.page)).toHaveCount(0);
     await stopTrusting(me.page);
@@ -1301,6 +1307,9 @@ test.describe('a browser the person does not trust', () => {
     await openFromMachine(me.page, unnamed(t));
     await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
     await expect(tab(me.page, t)).not.toHaveAttribute('data-status', 'open');
+    const again = await me.context.newPage();
+    await again.goto(address);
+    await expect(again.getByRole('heading', { name: 'Signed out of Lem' })).toBeVisible({ timeout: 30_000 });
     a.letNobodyIn();
     await unlock(me);
     await open(me.page, t);

@@ -60,7 +60,9 @@ type Handlers struct {
 	opens      *ratelimit.Window
 	// A recent sign-in, for what gives a machine to an account.
 	fresh func(auth.Principal) bool
-	claim Claimer
+	// The browser is trusted, or stepped up since its person last said it is not.
+	vouched func(auth.Principal) bool
+	claim   Claimer
 
 	mu       sync.Mutex
 	meetings map[string]*meeting
@@ -68,12 +70,12 @@ type Handlers struct {
 	enrollments map[string]string
 }
 
-func New(now func() time.Time, trustProxyHeaders bool, fresh func(auth.Principal) bool) *Handlers {
+func New(now func() time.Time, trustProxyHeaders bool, fresh, vouched func(auth.Principal) bool) *Handlers {
 	return &Handlers{
 		now: now, trustProxy: trustProxyHeaders, meetings: map[string]*meeting{}, enrollments: map[string]string{},
 		engine: ratelimit.New(EnginePerNetPerMinute, time.Minute),
 		opens:  ratelimit.New(OpensPerUserPerHour, time.Hour),
-		fresh:  fresh,
+		fresh:  fresh, vouched: vouched,
 	}
 }
 
@@ -272,7 +274,8 @@ func (h *Handlers) MachineReply(enrollment string) (*wire.LinkReplyResponse, err
 
 // POST /v1/links/{rid}/claim. A browser that checked a machine's first message files the
 // machine under its account. A line's rid is its opener's only; a shown link's goes to the first
-// account that claims it, with a recent sign-in, and any other is then told it is taken.
+// account that claims it, with a recent sign-in, and any other is then told it is taken. A line was
+// opened with one: its machine may take longer to install, but not outlast an Untrust.
 func (h *Handlers) Claim(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	v, ok := httpx.Decode(w, r, "link.claim.request")
 	if !ok {
@@ -304,7 +307,7 @@ func (h *Handlers) Claim(w http.ResponseWriter, r *http.Request, p auth.Principa
 		h.mu.Unlock()
 		httpx.Problem(w, "conflict")
 		return
-	case m.shown && !h.fresh(p):
+	case m.shown && !h.fresh(p), m.enrol && !h.vouched(p):
 		h.mu.Unlock()
 		httpx.Problem(w, "reauth_required")
 		return

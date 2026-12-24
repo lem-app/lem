@@ -86,7 +86,6 @@ export interface MeResponse {
   agent_view?: boolean;
   // Read through session/trust.ts alone.
   short_session?: { ends_at: number };
-  can_trust?: boolean;
 }
 
 export type SharingLimit =
