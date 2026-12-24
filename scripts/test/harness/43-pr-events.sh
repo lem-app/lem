@@ -12,7 +12,7 @@
 declare -F not >/dev/null || not() { ! "$@"; }
 GY=.github/workflows/gate.yml
 types_of() { sed -n 's/^    types: \[\(.*\)\]$/\1/p' "$1" | tr -d ' ' | tr ',' '\n'; }
-gate_starts() { types_of "$GY" | grep -qx "$1"; }
+gate_starts() { types_of "$GY" | grep -x "$1" >/dev/null; }
 check "event: opened starts one Gate run" gate_starts opened
 check "event: opened with a label: the label starts no second run" not gate_starts labeled
 check "event: opened with full-ci: one run, whose plan reads the label live" \
@@ -52,7 +52,7 @@ pn() { GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE="$1" ATTEMPT="${2:-
 ga_state true
 check "pr-now: full-ci on, run again: full_label=true" test "$(pn main 2)" = full_label=true
 check "pr-now: full-ci on, a push's own run: full_label=false" test "$(pn main 1)" = full_label=false
-check "pr-now: ... and it says what runs the full tier" eval 'GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 bash scripts/pr-now.sh 2>&1 >/dev/null | grep -qF "full-ci is on: \"Re-run all jobs\" runs the full tier"'
+check "pr-now: ... and it says what runs the full tier" eval 'GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 bash scripts/pr-now.sh 2>&1 >/dev/null | grep -F "full-ci is on: \"Re-run all jobs\" runs the full tier" >/dev/null'
 check "pr-now: no attempt named: fails, no plan" not pn main 0
 echo false >"$GA/full"
 check "pr-now: full-ci off: full_label=false" test "$(pn main)" = full_label=false
@@ -80,7 +80,7 @@ check "pr-now: the title fixed and read again passes" test "$(pn main)" = full_l
 plan_step() { # the title file's text
   local run
   run="$(awk '/^        id: now$/ {p = 1} p && /^        run: / {sub(/^        run: /, ""); print; exit}' "$GY")"
-  awk '/^        id: now$/ {p = 1} p {print} p && /^        run: / {exit}' "$GY" | grep -qxF '        shell: bash' || return 2
+  awk '/^        id: now$/ {p = 1} p {print} p && /^        run: / {exit}' "$GY" | grep -xF '        shell: bash' >/dev/null || return 2
   echo "$1" >"$GA/title"
   (export GA PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 GITHUB_OUTPUT=/tmp/ga-out; : >/tmp/ga-out
     bash --noprofile --norc -eo pipefail -c "$run" >/dev/null 2>&1)

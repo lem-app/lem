@@ -116,7 +116,7 @@ pt_jobs_read() { # gate.yml
   local uses
   uses="$(grep -E "outputs\.tier" "$1" | grep -vxE ' +tier: \$\{\{ (needs\.plan|steps\.paths)\.outputs\.tier \}\}')"
   [ -n "$uses" ] && [ "$(grep -c "^      tier: \${{ needs.plan.outputs.tier }}\$" "$1")" = 1 ] && gate_e2e_tier "$1" &&
-    ! grep -vF "needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push'" <<<"$uses" | grep -q .
+    ! grep -vF "needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push'" <<<"$uses" | grep . >/dev/null
 }
 check "tiers: a job that asks for the tier takes a push for what a batch is" pt_jobs_read "$GY"
 sed "s/(needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push')/needs.plan.outputs.tier == 'fast'/" "$GY" >"$PT/fast-only.yml"

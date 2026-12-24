@@ -371,7 +371,7 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
         # nor the closing ok line fails the run: no test is left out unseen.
         names="$(go test -race -list . "$p")"
         names="$(printf "%s\n" "$names" | grep -v "^ok " || true)"
-        if printf "%s\n" "$names" | grep -Ev "^(Test|Fuzz|Example|Benchmark)[^[:space:]]*\$" | grep -q .; then
+        if printf "%s\n" "$names" | grep -Ev "^(Test|Fuzz|Example|Benchmark)[^[:space:]]*\$" | grep . >/dev/null; then
           echo "go-test: $p lists what is no test name:" >&2
           printf "%s\n" "$names" | grep -Ev "^(Test|Fuzz|Example|Benchmark)[^[:space:]]*\$" >&2
           exit 1

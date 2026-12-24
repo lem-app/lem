@@ -50,7 +50,7 @@ if [ -n "${3:-}" ]; then
   bash "$tsrc/scripts/release/package.sh" "$tsrc" "$OUT/tmux-0.0.11" 0.0.11 "$(printf '%040x' 11)" "$DATE" "$EPOCH" \
     >"$W/tmuxera.log" 2>&1 || { cat "$W/tmuxera.log" >&2; exit 1; }
   rm -rf "$OUT/tmux-0.0.11/SHA256SUMS" "$OUT/tmux-0.0.11/lem-0.0.11-src.tar.gz" "$OUT/tmux-0.0.11/unreleased"
-  head -n 1 "$OUT/tmux-0.0.11/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the tmux-era release is not grammar v2" >&2; exit 1; }
+  head -n 1 "$OUT/tmux-0.0.11/lem-release.txt" | grep -x 'lem-release v2' >/dev/null || { echo "the tmux-era release is not grammar v2" >&2; exit 1; }
   grep -q " lem_0.0.11_darwin_arm64.tar.gz\$" "$OUT/tmux-0.0.11/lem-release.txt" || { echo "no darwin tarball in the tmux-era release" >&2; exit 1; }
   minisign -S -s "$KEYS/test-a.key" -m "$OUT/tmux-0.0.11/lem-release.txt" -t "lem-release v2 0.0.11" >/dev/null
   minisign -S -s "$KEYS/test-a.key" -m "$OUT/tmux-0.0.11/install.sh" -t "lem install.sh v1 0.0.11" >/dev/null

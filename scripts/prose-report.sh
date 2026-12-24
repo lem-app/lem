@@ -61,7 +61,7 @@ row scripts "$HASHES" '*.sh' 'deploy/bin/*'
 row workflows "$HASHES" '.github/workflows/*'
 
 # The newest version the changelog gives a date to is out.
-released="$(sed -nE 's/^## \[([0-9]+\.[0-9]+)\.[0-9]+\] - [0-9].*/\1/p' CHANGELOG.md | head -1)"
+released="$(sed -nE 's/^## \[([0-9]+\.[0-9]+)\.[0-9]+\] - [0-9].*/\1/p' CHANGELOG.md | sed -n 1p)"
 due="$({ git grep -nIiE '(delete|remove)([[:space:]]+[a-z]+){0,3}[[:space:]]+after[[:space:]]+v[0-9]+\.[0-9]+' HEAD -- "${NOT_OURS[@]}" ':!*.md' ':!scripts/prose-report.sh' ':!scripts/test' || true; } |
   awk -v r="${released:-0.0}" '
     match(tolower($0), /after[ \t]+v[0-9]+\.[0-9]+/) {

@@ -59,7 +59,7 @@ check "batch only: a batch of one runs the browser shards in its Gate" \
   eval 'pt_is fast one feat/x && grep -qx runtime=true "$PT/out" && grep -qx browsers_later=false "$PT/out"'
 bo_marker() { # gate.yml: the marker's step stands in the plan job, on the plan's word alone
   awk '/^  plan:$/ {p = 1; next} p && /^  [^ ]/ {exit} p' "$1" |
-    grep -xF -A1 '      - name: The browser shards are left to a batch' | grep -qxF "        if: steps.paths.outputs.browsers_later == 'true'"
+    grep -xF -A1 '      - name: The browser shards are left to a batch' | grep -xF "        if: steps.paths.outputs.browsers_later == 'true'" >/dev/null
 }
 check "batch only: the plan job tells it by its own step" bo_marker "$GY"
 sed "s/^        if: steps.paths.outputs.browsers_later == 'true'\$/        if: false/" "$GY" >/tmp/bo-gate.yml

@@ -325,6 +325,7 @@ describe('ResourceConnection', () => {
     s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'revoked' });
     await flush();
     expect(s.creates.length).toBe(1);
+    expect(s.conn.snapshot).toMatchObject({ status: 'closed', revoked: true });
     expect(s.posted.at(-1)).toEqual({ v: 1, t: 'close', cid: base.cid, reason: 'revoked' });
   });
 

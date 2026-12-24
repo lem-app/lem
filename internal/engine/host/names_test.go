@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/canary"
 	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -207,6 +209,109 @@ func TestNamesFollowTheSecret(t *testing.T) {
 		t.Fatal("Lock turned off at the machine left the secret as it was")
 	}
 	opens("once Lock is turned off at the machine")
+}
+
+// A browser reads the names once it has their key, and the control plane takes what a machine sends in
+// the order it came: the names go first, or the browser reads those it can no longer open.
+func TestNamesGoBeforeTheirKey(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.report(terminalItem(trmA, "build"))
+	r.res.mu.Lock()
+	r.res.slow = 200 * time.Millisecond
+	r.res.mu.Unlock()
+	asks := func(when string, m *wire.SecretRequestMsg) {
+		t.Helper()
+		r.session().send(m)
+		if a := r.secretResult(m.ID); a.Sealed == "" {
+			t.Fatalf("%s: no secret: %+v", when, a)
+		}
+		r.mu.Lock()
+		log := slices.Clone(r.log)
+		r.mu.Unlock()
+		for _, v := range log {
+			if s, ok := v.(*wire.InventorySnapshot); ok && slices.Equal(r.namesIn(s), []string{"build"}) {
+				return
+			}
+			if a, ok := v.(*wire.SecretResult); ok && a.RequestID == m.ID {
+				t.Errorf("%s the key came before the names it opens", when)
+				return
+			}
+		}
+	}
+	r.turnOn()
+	m, priv := r.secretRequest(nil)
+	m.Lock = r.shown(r.lock.Secret(r.browser, lock.SecretProof{Machine: r.machine(), Head: r.lock.Head(),
+		RequestHash: protocol.SecretRequestHash(priv.PublicKey().Bytes())}))
+	asks("with Lock turned on", m)
+	if err := gate.Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = r.secretRequest(nil)
+	asks("with Lock turned off at the machine", m)
+}
+
+// A machine whose secret was lost makes another, of the same epoch.
+func TestNamesOfAnotherSecretWithTheSameEpoch(t *testing.T) {
+	s := newSealedNames("https://lem.test", "u_owner", testMachine, 1)
+	under := func(b byte) *protocol.Names {
+		t.Helper()
+		if err := s.setSecret(protocol.MachineSecret{b}, 1); err != nil {
+			t.Fatal(err)
+		}
+		if s.seal([]wire.InventoryItem{terminalItem(trmA, "build")}) != s.current() {
+			t.Fatal("not sealed under the secret now")
+		}
+		return s.current()
+	}
+	if under(1) == under(2) {
+		t.Error("the names sealed under one secret pass for those of the other")
+	}
+}
+
+// Whoever is refused the secret has the machine report nothing, though its names are due.
+func TestNoNamesForWhoeverIsRefusedTheSecret(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.report(terminalItem(trmA, "build"))
+	r.turnOn()
+	r.find(func(v any) bool {
+		s, ok := v.(*wire.InventorySnapshot)
+		return ok && slices.Equal(r.namesIn(s), []string{"build"})
+	}, "the names once Lock is on")
+	c := r.engine.session()
+	c.snapMu.Lock()
+	c.named = nil
+	c.snapMu.Unlock()
+	reports := func() (n int) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for _, v := range r.log {
+			if _, ok := v.(*wire.InventorySnapshot); ok {
+				n++
+			}
+		}
+		return n
+	}
+	before := reports()
+	noPass, _ := r.secretRequest(nil)
+	guest, _ := r.secretRequest(func(c *protocol.OperationClaims) { c.Subject = guestSub })
+	for what, m := range map[string]*wire.SecretRequestMsg{"no pass": noPass, "a guest": guest} {
+		r.session().send(m)
+		if a := r.secretResult(m.ID); a.Sealed != "" || a.Reason == "" {
+			t.Errorf("%s: %+v", what, a)
+		}
+		if n := reports(); n != before {
+			t.Errorf("%s: refused, with %d reports", what, n-before)
+		}
+	}
+	m, priv := r.secretRequest(nil)
+	m.Lock = r.shown(r.lock.Secret(r.browser, lock.SecretProof{Machine: r.machine(), Head: r.lock.Head(),
+		RequestHash: protocol.SecretRequestHash(priv.PublicKey().Bytes())}))
+	r.session().send(m)
+	if a := r.secretResult(m.ID); a.Sealed == "" || reports() != before+1 {
+		t.Errorf("with its proof: %+v and %d reports, want one", a, reports()-before)
+	}
 }
 
 func TestNamesFitTheReport(t *testing.T) {

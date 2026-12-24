@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentBar, InventoryItem, MachineSummary, SessionRow } from '@/api/types';
 import { channels, FakeLink, setVisible } from '@/test-channel';
 import { app } from '@/test-utils';
-import { RETRY_MS, START_MS } from './machine-channel';
+import { HIDDEN_MS, MOST, RETRY_MS, START_MS } from './machine-channel';
 import {
   AGENT_WAIT_MS,
   openSession,
@@ -221,7 +221,113 @@ describe('SessionsStore', () => {
     expect(x.live().map((l) => l.machineId)).toEqual(['m_a', 'm_b']);
   });
 
-  it('a lost connection takes its list along, and never leaves an empty one', async () => {
+  const LISTED = { s: 'list' as const, sessions: [row('1')], more: false };
+  async function listing() {
+    const x = await asking([[A, [aTerminal('1')]]]);
+    x.link(A).say(LISTED);
+    return { ...x, keys: () => x.store.getSnapshot().sessions.map((s) => s.key) };
+  }
+
+  it('keeps what a machine last said while it is asked again, until it says something else', async () => {
+    const x = await listing();
+    const pane = new FakeLink(A.machine_id, 'trm_1', 'open');
+    x.setPanes([x.pane(pane)]);
+    pane.say(LISTED);
+    x.setPanes([]);
+    expect(x.keys(), 'its pane was closed').toEqual(['m_a/trm_1']);
+    await later(0);
+    x.link(A).set('failed');
+    expect(x.keys(), 'it could not be reached').toEqual(['m_a/trm_1']);
+    await later(RETRY_MS);
+    expect(x.keys(), 'it is tried again').toEqual(['m_a/trm_1']);
+    setVisible(false);
+    await later(HIDDEN_MS);
+    expect(x.live()).toHaveLength(0);
+    expect(x.keys(), 'the page was hidden').toEqual(['m_a/trm_1']);
+    setVisible(true);
+    await later(0);
+    x.link(A).set('open');
+    expect(x.keys(), 'it is connected to again').toEqual(['m_a/trm_1']);
+    x.link(A).say({ ...LISTED, sessions: [] });
+    expect(x.is(A)).toEqual({ state: 'listed', sessions: [], more: false });
+  });
+
+  it('says that a machine is not being read beside what it last said, until it answers', async () => {
+    const x = await listing();
+    x.link(A).set('failed');
+    expect(x.is(A)).toMatchObject({ state: 'listed', why: 'failed' });
+    expect(x.keys()).toEqual(['m_a/trm_1']);
+    await later(RETRY_MS);
+    expect(x.is(A), 'it is tried again').toMatchObject({ why: 'failed' });
+    x.link(A).set('open');
+    x.link(A).say(LISTED);
+    expect(x.is(A)).not.toHaveProperty('why');
+
+    const last = aMachine('last');
+    const others = Array.from({ length: MOST - 1 }, (_, i) => aMachine(`m${i}`));
+    const y = await asking([A, ...others, last].map((m) => [m, [aTerminal('1')]]));
+    const pane = new FakeLink(last.machine_id, 'trm_1', 'open');
+    y.setPanes([y.pane(pane)]);
+    pane.say(LISTED);
+    expect(y.is(last)).not.toHaveProperty('why');
+    y.setPanes([]);
+    expect(y.is(last)).toMatchObject({
+      state: 'listed',
+      sessions: [{ title: 'Fix the login' }],
+      why: 'limit',
+    });
+    y.link(A).say({ s: 'cannot' });
+    await later(0);
+    y.link(last).set('open');
+    y.link(last).say(LISTED);
+    expect(y.is(last)).not.toHaveProperty('why');
+  });
+
+  // Planted: a machine that is not the one it was, or that this browser may not read, on its own
+  // connection and on a pane's.
+  it.each([
+    ['identity_failed', undefined, 'failed'],
+    ['failed', 'identity', 'failed'],
+    ['failed', 'unlock', 'locked'],
+    ['closed', 'revoked', 'failed'],
+  ] as const)('forgets a machine stopped for %s, %s', async (status, by, why) => {
+    const more = by === undefined ? {} : by === 'revoked' ? { revoked: true as const } : { lock: by };
+    const x = await listing();
+    x.link(A).set(status, more);
+    expect(x.is(A)).toEqual({ state: 'unavailable', why });
+    await later(RETRY_MS);
+    expect(x.keys()).toEqual([]);
+
+    const y = await listing();
+    const pane = new FakeLink(A.machine_id, 'trm_1', 'open');
+    y.setPanes([y.pane(pane)]);
+    pane.say(LISTED);
+    pane.set('connecting');
+    expect(y.keys()).toEqual(['m_a/trm_1']);
+    pane.set(status, more);
+    expect(y.keys(), "a pane's").toEqual([]);
+  });
+
+  it('forgets a machine that is offline, has no running terminal or gives no list', async () => {
+    for (const end of [
+      (x: Awaited<ReturnType<typeof listing>>) => {
+        x.link(A).set('failed');
+        x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
+      },
+      (x: Awaited<ReturnType<typeof listing>>) => x.setMachines([[A, [aTerminal('1', { state: 'exited' })]]]),
+      (x: Awaited<ReturnType<typeof listing>>) => x.link(A).say({ s: 'cannot' }),
+    ]) {
+      const x = await listing();
+      expect(x.keys()).toEqual(['m_a/trm_1']);
+      end(x);
+      expect(x.keys()).toEqual([]);
+      x.setMachines([[A, [aTerminal('1')]]]);
+      await later(0);
+      expect(x.keys()).toEqual([]);
+    }
+  });
+
+  it('never shows an empty list for a machine that is lost', async () => {
     const x = await asking([[A, [aTerminal('1')]]]);
     x.link(A).say({ s: 'list', sessions: [row('1')], more: false });
     // Lost sight of by the control plane, and still connected here.
