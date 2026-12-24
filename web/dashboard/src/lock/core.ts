@@ -60,7 +60,7 @@ import {
 } from './keeper';
 import { NewsReader, readNote, watchNote, withOwn, type News } from './news';
 import { holds, Machines, type Of, type Seen, type Where } from './machines';
-import { mayOffer, type Place } from './offer';
+import { Offers } from './offer';
 import { phaseOf, type Phase } from './phase';
 import { createdPasskey, createOptions, decodeSigned } from './passkey';
 import { staysPut } from './passkey-kind';
@@ -76,8 +76,6 @@ import { MAX_LIFE, verifyPass } from './state';
 import { encodeFirst, type Passkey } from './statements';
 import {
   flagOf,
-  hasAnswered,
-  keepAnswer,
   knewAny,
   knewLock,
   keepOffAt,
@@ -181,10 +179,7 @@ export class LockKeeper implements Lock {
   // The last passkey did not show which lock it is of, so the next press asks for any: it then has to say.
   private unsaid = false;
   private readonly leftovers: Leftovers;
-  // What opened the lock on this page last.
-  private opened: (NonNullable<Place['by']> & { lockId: Uint8Array; makesHere: boolean }) | null = null;
-  // The offers that were answered on this page, for a storage that keeps nothing.
-  private readonly refused = new Set<string>();
+  private readonly offers: Offers;
   private readonly asking = new Map<string, Promise<Seen | null>>();
   private readonly bringing = new Map<string, Promise<unknown>>();
   private stored: Stored;
@@ -208,6 +203,7 @@ export class LockKeeper implements Lock {
       isOver: () => this.over,
       isIn: () => this.isIn,
       isLive: () => this.live,
+      isChecked: () => this.checked,
       isShown: () => this.shown.length > 0,
       chain: () => this.chain,
       ended: () => this.ended,
@@ -222,6 +218,7 @@ export class LockKeeper implements Lock {
       draw: () => this.draw(),
       turn: <T>(fn: () => Promise<T>) => this.turn(fn),
     };
+    this.offers = new Offers(d, page);
     this.reader = new NewsReader(d.accountId, page);
     this.leftovers = new Leftovers(d, this.machines, page);
     this.namesKey = new NamesKey(d, this.names, this.machines, page);
@@ -426,7 +423,7 @@ export class LockKeeper implements Lock {
         waitsFor: this.namesKey.waitsFor,
         away: this.phase() === 'held' && this.namesKey.nameless ? this.namesKey.whoHasNames : null,
       },
-      offer: this.passkeyOffer,
+      offer: this.offers.passkeyOffer,
       account: this.stranger,
       mayRetire: this.mayRetire,
       awaits: this.wanted('listed').length > 0,
@@ -458,45 +455,8 @@ export class LockKeeper implements Lock {
     return this.namesKey.dropLost(chain, pending);
   }
 
-  private get passkeyOffer(): Offer | null {
-    const { chain, opened } = this;
-    if (chain === null) return null;
-    const { lockId, passkeys } = chain.state;
-    const by = opened !== null && same(opened.lockId, lockId) ? opened : null;
-    const { accountId } = this.d;
-    return mayOffer({
-      open: this.phase() === 'held' && this.live,
-      checked: this.checked,
-      pending: this.pending !== null,
-      passkeys,
-      by,
-      makesHere: by?.makesHere === true,
-      answered: (o) => this.refused.has(`${o} ${b64(lockId)}`) || hasAnswered(accountId, o, lockId),
-    });
-  }
-
   answered(o: Offer): void {
-    if (this.chain === null) return;
-    const { lockId } = this.chain.state;
-    this.refused.add(`${o} ${b64(lockId)}`);
-    keepAnswer(this.d.accountId, o, lockId);
-    this.draw();
-  }
-
-  private async openedBy(by: Awaited<ReturnType<Touch>> | undefined): Promise<void> {
-    this.opened = null;
-    const state = this.chain?.state;
-    if (state === undefined || by === undefined) return;
-    const id = new Uint8Array(by.rawId);
-    const makes = (await this.d.makesHere?.()) === true;
-    if (this.over) return;
-    this.opened = {
-      lockId: state.lockId,
-      attachment: by.authenticatorAttachment ?? null,
-      syncable: state.passkeys.some((p) => p.syncable && same(p.credentialId, id)),
-      makesHere: makes,
-    };
-    this.draw();
+    this.offers.answered(o);
   }
 
   // A machine as a screen shows it.
@@ -1108,7 +1068,7 @@ export class LockKeeper implements Lock {
       await this.turn(() => this.judgeAll());
       // A Change that ended every pass arrived while the person was touching.
       if (!this.live) return 'needs-unlock';
-      this.openedBy(by[0]).catch(() => {});
+      this.offers.openedBy(by[0]).catch(() => {});
     }
     this.unsaid = outcome === 'again';
     // Perhaps this one was made up, and the next is the owner's. A device that holds none of the passkeys
