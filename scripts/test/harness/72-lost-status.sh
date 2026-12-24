@@ -60,6 +60,10 @@ LS_Y='jobs:\n  a:\n    steps:\n      - name: b\n        run: |\n'
 ls_pair "a bare ! in a workflow's step" .github/workflows/a.yml "$LS_BANG" "$LS_Y" '          ! a x; b' '          ! a x || exit 1; b'
 ls_pair "a step whose shell is bash, which sets pipefail" .github/workflows/a.yml "$LS_GREP" \
   "${LS_Y/        run/        shell: bash\\n        run}" '          a | grep -q x || exit 1' '          a | grep x >/dev/null || exit 1'
+LS_RUN='jobs:\n  a:\n    steps:\n      - name: b\n        shell: bash\n'
+ls_pair "a run: in single quotes" .github/workflows/a.yml "$LS_GREP" "$LS_RUN" "        run: 'a ''b'' | grep -q x && c' # d" "        run: 'a ''b'' | grep x >/dev/null && c' # d"
+ls_pair "a run: in double quotes" .github/workflows/a.yml "$LS_GREP" "$LS_RUN" '        run: "a \"b\" | grep -q x && c"' '        run: "a \"b\" | grep x >/dev/null && c"'
+check "check-lost-status refuses a quoted run: of several lines" ls_refused .github/workflows/a.yml 6 'write it as a block' < <(printf '%b        run: "a |\n          grep -q x"\n' "$LS_RUN")
 check "check-lost-status: a step with no shell named has no pipefail" ls_check .github/workflows/a.yml < <(printf '%b          a | grep -q x || exit 1\n' "$LS_Y")
 LS_READ='`x="$(... | sed -n 1p)"`' LS_PASS="only the loop's last pass"
 ls_pair "q before an e in a cluster" scripts/a.sh "$LS_GREP" "$LS_U" 'a | grep -qFe x && b' 'a | grep -Fe -q >/dev/null && b'

@@ -61,8 +61,8 @@ FIX
   printf '%s\n' "lem-go-test-11|$A" "lem-go-test-22|$B" >"$FAKE/hnetworks"
   printf 'sha256:aa\nsha256:bb\nsha256:mm\n' >"$FAKE/image_ids"
   cat >"$FAKE/images" <<FIX
-sha256:aa|$A|lem-e2e/control:dev-$idA lem-dashboard:local-$idA
-sha256:bb|$B|lem-e2e/control:dev-$idB lem-rt-dns:local-$idB
+sha256:aa|$A|lem-e2e/control:dev-$idA lem-dashboard:local-$idA lem-lost-status:$idA-0123456789ab
+sha256:bb|$B|lem-e2e/control:dev-$idB lem-rt-dns:local-$idB lem-lost-status:$idB-0123456789ab
 sha256:mm|$M|lem-e2e/control:dev-$idM
 FIX
 }
@@ -74,16 +74,16 @@ clean_in() {
 # The names of a checkout's leftovers, for the checks below.
 names_of() {
   case "$1" in
-    A) printf '%s\n' "lem-e2e-$idA-aa1111-smoke" "lem-rt-$idA-dd4444-1" lem-go-test-11 "lem-e2e/control:dev-$idA" "lem-dashboard:local-$idA" ;;
-    B) printf '%s\n' "lem-e2e-$idB-bb2222-smoke" lem-rt "lem-rt-$idB-ee5555-2" lem-go-test-22 "lem-e2e/control:dev-$idB" "lem-rt-dns:local-$idB" ;;
+    A) printf '%s\n' "lem-e2e-$idA-aa1111-smoke" "lem-rt-$idA-dd4444-1" lem-go-test-11 "lem-e2e/control:dev-$idA" "lem-dashboard:local-$idA" "lem-lost-status:$idA-0123456789ab" ;;
+    B) printf '%s\n' "lem-e2e-$idB-bb2222-smoke" lem-rt "lem-rt-$idB-ee5555-2" lem-go-test-22 "lem-e2e/control:dev-$idB" "lem-rt-dns:local-$idB" "lem-lost-status:$idB-0123456789ab" ;;
     M) printf '%s\n' "lem-e2e-$idM-cc3333-smoke" "lem-e2e/control:dev-$idM" ;;
   esac
 }
-# has OUT WHO: each of WHO's names is a listed item; lacks OUT WHO: none is,
+# has OUT WHO: each of WHO's names is listed as one to remove; lacks OUT WHO: none is,
 # and no line names WHO's id.
 has() {
   local n
-  while read -r n; do grep -qxF -- "  $n" <<<"$1" || return 1; done < <(names_of "$2")
+  while read -r n; do grep -qxF -- "  $n" <<<"${1%%and keeps, as not Lem*}" || return 1; done < <(names_of "$2")
 }
 lacks() {
   local n id

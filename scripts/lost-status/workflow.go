@@ -5,6 +5,7 @@ package main
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -13,11 +14,26 @@ var (
 	blockValue = regexp.MustCompile(`^[|>][-+]?\s*$`)
 	stepBegins = regexp.MustCompile(`^\s*- `)
 	bashShell  = regexp.MustCompile(`^\s*(?:- )?shell:\s*bash\s*$`)
+	quoted     = regexp.MustCompile(`^(?:'((?:[^']|'')*)'|("(?:[^"\\]|\\.)*"))\s*(?:#.*)?$`)
 	expression = regexp.MustCompile(`\$\{\{.*?\}\}`)
 )
 
 func indent(row string) int {
 	return len(row) - len(strings.TrimLeft(row, " "))
+}
+
+// unquoted is the text of a YAML string in quotes. Of its escapes in double
+// quotes, Go lacks a few that no command needs: such a string is not read.
+func unquoted(value string) (string, bool) {
+	parts := quoted.FindStringSubmatch(value)
+	if parts == nil {
+		return "", false
+	}
+	if parts[2] == "" {
+		return strings.ReplaceAll(parts[1], "''", "'"), true
+	}
+	text, err := strconv.Unquote(parts[2])
+	return text, err == nil
 }
 
 // checkWorkflow checks each `run:`. GitHub runs one under `bash -e`, and with
@@ -44,6 +60,14 @@ func checkWorkflow(file script, code string) {
 			}
 			body = strings.Join(rows[first:row], "\n") + "\n"
 			file.firstLine = uint(first + 1)
+		}
+		if strings.HasPrefix(body, "'") || strings.HasPrefix(body, `"`) {
+			text, ok := unquoted(body)
+			if !ok {
+				file.report.refuse(file.file, file.firstLine, "cannot be read: this quoted `run:` does not end on its line, or holds an escape this does not know: write it as a block, `run: |`")
+				continue
+			}
+			body = text
 		}
 		ends := row
 		for ends < len(rows) && indent(rows[ends]) == width && !stepBegins.MatchString(rows[ends]) {

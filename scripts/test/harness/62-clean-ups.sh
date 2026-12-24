@@ -11,7 +11,7 @@
 cu_unknown_images() { # e2e-clean.sh
   local lem_tag
   eval "$(grep '^lem_tag=' "$1")"
-  grep -rhoE 'lem-[a-z-]+:local-\$LEM_CHECKOUT_ID' "$REPO"/scripts/*.sh | sed 's/\$LEM_CHECKOUT_ID$/0123abcd/' | grep -vE "$lem_tag"
+  grep -rhoE 'lem-[a-z-]+:(local-)?\$LEM_CHECKOUT_ID' "$REPO"/scripts/*.sh | sed 's/\$LEM_CHECKOUT_ID$/0123abcd/' | grep -vE "$lem_tag"
 }
 check "e2e-clean.sh knows every image a script tags for its checkout" test -z "$(cu_unknown_images "$REPO/scripts/e2e-clean.sh")"
 # Planted: one it was not told of.
