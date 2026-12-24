@@ -3019,6 +3019,53 @@ describe('a machine that gets the lock late', () => {
     expect(m.chain?.heads.at(-1)).toEqual(after);
   }, 60_000);
 
+  it('is said to be behind where the control plane keeps the Change after the start back, and has it once it does not', async () => {
+    const w = await late(8);
+    const { b, cp, m, phone } = w;
+    const before = must(b.lock.forNew()).head;
+    const said = meanwhile(m, () => b.lock.change({ signOut: true }, phone, listed('mch_1')));
+    const begin = m.start.bind(m);
+    m.start = (...a) => {
+      cp.drop = (q) => q.machine_id === 'mch_2' && decodeBase64Url(q.request).length > 69;
+      return begin(...a);
+    };
+    expect(await stop(b.lock.lockMachine('mch_2'))).toBe('silent');
+    expect(said).toHaveLength(1);
+    expect([m.state, m.chain?.heads.at(-1)]).toEqual(['on', before]);
+    expect(where(b.lock, 'mch_2')).toBe('behind');
+    cp.drop = () => false;
+    await b.lock.look(listed('mch_1', 'mch_2'));
+    await quiet();
+    expect(where(b.lock, 'mch_2')).toBe('locked');
+    expect(m.chain?.heads.at(-1)).toEqual(must(b.lock.forNew()).head);
+  }, 60_000);
+
+  it('is started by its own press where another machine was started meanwhile, and a Change came after that', async () => {
+    const { b, cp, phone } = await late(8);
+    const last = await LockedMachine.make('mch_3');
+    cp.machines.set('mch_3', last);
+    await b.lock.look(listed('mch_1', 'mch_2', 'mch_3'));
+    let reached = () => {};
+    const isReached = new Promise<void>((r) => (reached = r));
+    const prove = b.lock.operation.bind(b.lock);
+    vi.spyOn(b.lock, 'operation').mockImplementation(async (id, a) => {
+      if (id === 'mch_2') await isReached;
+      else {
+        reached();
+        expect(await first).toBe('none');
+        expect(await b.lock.change({ signOut: true }, phone, listed('mch_1'))).toBe('done');
+        // Of any other operation the proof is over the lock as it is now.
+        const other = await prove('mch_1', { ...a, key: 'op_other' });
+        const shown = await must(cp.machines.get('mch_1')).shown(must(other));
+        expect(shown?.slice(1, 33)).toEqual(must(b.lock.forNew()).head);
+      }
+      return prove(id, a);
+    });
+    const first = stop(b.lock.lockMachine('mch_2'));
+    expect(await stop(b.lock.lockMachine('mch_3'))).toBe('none');
+    expect(last.chain?.heads.at(-1)).toEqual(must(b.lock.forNew()).head);
+  }, 60_000);
+
   it('is started also where this browser itself ends every pass on the way, by the pass from before', async () => {
     const { b, m, phone } = await late(8);
     const said = meanwhile(m, () => b.lock.change({ signOut: true }, phone, listed('mch_1')));

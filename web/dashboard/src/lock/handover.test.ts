@@ -105,6 +105,27 @@ describe('a chain that is handed over', () => {
       ]);
   });
 
+  it('is sealed to the key and version that the machine gave last', async () => {
+    const hands = new Handover({} as AskDeps, new Machines(() => ({ chain: null, ended: [] })), {} as Page);
+    const ask = vi.spyOn(hands, 'ask').mockResolvedValue(null);
+    const lockKey = new Uint8Array(65).fill(7);
+    const last = { ...to('off'), keyVersion: 2, lockKey };
+    await hands.handOver('mch_1', () => Promise.resolve({ to: last, whole: chainOf(1, 10), at: null }));
+    expect(ask.mock.calls[0]?.[1]).toMatchObject({ keyVersion: 2, lockKey });
+  });
+
+  it('goes without the lock itself to a machine that is only behind', async () => {
+    const whole = chainOf(150, 400);
+    let at = 0;
+    const lacking = () => (at < 150 ? { to: to('on', whole.heads[at]), whole, at } : null);
+    const { parts } = await handed('on', lacking, (n) => {
+      at = Math.min(n * 64, 150);
+      return { head: b64(there(whole.heads[at])) };
+    });
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) expect([p.first, p.genesis]).toEqual([undefined, undefined]);
+  });
+
   it('is what the machine lacks by then, asked before each part', async () => {
     const short = chainOf(1, 10);
     const long = chainOf(2, 10);
@@ -142,6 +163,17 @@ describe('a machine is handed no more', () => {
   it('where it still waits for the lock it was added with, though it refused nothing', async () => {
     const { end, parts } = await handed('joining', joining, () => ({}));
     expect([end, parts.length]).toEqual(['stopped', 1]);
+  });
+
+  it('where it says to the very first part that one is missing', async () => {
+    const { end, parts } = await offered(whole, () => ({ refused: 'gap' }));
+    expect([end, parts.length]).toEqual(['stopped', 1]);
+  });
+
+  it('where it has all of it, and still says that one is missing', async () => {
+    const { end, parts } = await handed('joining', joining, () => ({ refused: 'gap' }));
+    expect(end).toBe('stopped');
+    expect(parts.flatMap((p) => p.changes)).toHaveLength(150);
   });
 
   it.each(['refused', 'fork', 'unwritable'] as const)('once it says %s', async (refused) => {
