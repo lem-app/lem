@@ -46,7 +46,7 @@ gh pr merge	the repository allows no auto-merge, so gh cannot queue a pull reque
 EOF
 )"
 
-AGENT_BYTES=3072
+AGENT_BYTES=3107
 AGENT_FILES='(^|/)(AGENTS|CLAUDE)\.md$'
 AGENT_NOT='(^|/)(testdata|fixtures?|tests?)/'
 

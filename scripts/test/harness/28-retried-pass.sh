@@ -350,7 +350,9 @@ check "retried-collect: the fixtures collect" collect ''
 check "retried-collect: completed runs only, each once by id, its newest attempt" test "$(paste -sd, "$GB/out/runs.txt")" = "11 2,21 1"
 check "retried-collect: the window is the last 48 hours, completed runs, from the queue and main's pushes" \
   bash -c 'grep -qF "repos/lem-app/lem/actions/workflows/gate.yml/runs?event=merge_group&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100" "$1" &&
-    grep -qF "workflows/full.yml/runs?event=push&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100&branch=main" "$1"' _ "$GF/calls"
+    grep -qF "workflows/full.yml/runs?event=push&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100&branch=main" "$1" &&
+ "$GF/calls"
+    grep -qF "workflows/full.yml/runs?event=schedule&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100&branch=main" "$1"' _ "$GF/calls"
 check "retried-collect: every attempt's record of a run, nothing expired or of another kind" \
   test "$(cd "$GB/out/runs" && find . -name retried.json | sort | paste -sd' ')" = "./11/retried-tests-runtime-webkit-1-1/playwright/retried.json ./11/retried-tests-runtime-webkit-1-2/playwright/retried.json ./21/retried-tests-runtime-chromium-1-1/playwright/retried.json"
 check "retried-collect: a run still going is left for the next night's overlapping window" not grep -q 'runs/12/artifacts' "$GF/calls"

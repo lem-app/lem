@@ -110,7 +110,7 @@ const sessionsWith = (agents: string[]) =>
   hostSessions(RES.termA, { raw: `${JSON.stringify({ sessions: [{ terminal: RES.termA.id, title: 'Fix it', folder: FOLDER, state: 'idle', since: Date.now() - 60_000 }], more: false, agents })}\n` });
 
 // As after a restart: which agents there are is said over a terminal, and none has said it yet.
-async function sendUnsaid(page: Page): ReturnType<typeof made> {
+async function sendUnsaid(page: Page, how: 'Send' | 'Resume' = 'Send'): ReturnType<typeof made> {
   await deafens(page);
   await hostSessions(RES.termA, { raw: '' });
   await signIn(page);
@@ -121,8 +121,8 @@ async function sendUnsaid(page: Page): ReturnType<typeof made> {
   await expect(d.getByLabel('Agent').locator('option')).toHaveText(['Claude Code', 'OpenCode']);
   await expect(d.getByLabel('Agent')).toHaveValue('claude-code');
   const t0 = Date.now();
-  await d.getByRole('textbox', { name: 'Message' }).fill('hello');
-  await d.getByRole('button', { name: 'Send' }).click();
+  if (how === 'Send') await d.getByRole('textbox', { name: 'Message' }).fill('hello');
+  await d.getByRole('button', { name: how }).click();
   const m = await made(page, t0);
   await expect(m.f.locator('.lem-test-rows')).toContainText('$');
   return m;
@@ -160,6 +160,36 @@ test('nor when the frame is loaded again before it has', async ({ page }) => {
   await expect(strip(f)).toContainText(/OpenCode/i);
   expect(await typed(first.res)).toBe('rm -rf ');
   await expect(strip(f)).toContainText('Type opencode to start');
+});
+
+test('nor what is typed in another tab', async ({ page, context }) => {
+  const stored: string[] = [];
+  page.on('response', (r) => {
+    if (r.url().endsWith('/v1/workspace') && r.request().method() === 'PUT' && r.ok()) stored.push(r.request().postData() ?? '');
+  });
+  const { res, f } = await sendUnsaid(page);
+  await expect.poll(() => stored.some((w) => w.includes(res.id)), 'the workspace is stored, for another tab to open').toBe(true);
+  const two = await context.newPage();
+  await two.goto(page.url());
+  await expect.poll(async () => (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === res.id).length).toBe(2);
+  const other = await resourceFrame(two, res);
+  await expect(other.locator('.lem-test-rows')).toContainText('$');
+  await atTerminal(two, other);
+  await two.keyboard.type('rm -rf ');
+  await expect.poll(() => typed(res)).toBe('rm -rf ');
+  await expect(f.locator('.lem-test-rows')).toContainText('rm -rf');
+  await sessionsWith(['opencode']);
+  await expect(strip(f)).toContainText('OpenCode was not started', { timeout: 30_000 });
+  await expect(strip(f).getByRole('button', { name: 'Start OpenCode' })).toBeHidden();
+  expect(await typed(res)).toBe('rm -rf ');
+});
+
+test('Resume says that it is starting before the machine has said', async ({ page }) => {
+  const { res, f } = await sendUnsaid(page, 'Resume');
+  await expect(strip(f)).toContainText('Starting…');
+  await sessionsWith(['opencode']);
+  await expect.poll(() => typed(res)).toBe('opencode -c\r');
+  await expect(strip(f)).toBeHidden();
 });
 
 test('a message dismissed before the machine has said starts nothing', async ({ page }) => {
@@ -286,6 +316,26 @@ test('once the user has typed, a prompt starts nothing after their words', async
 });
 
 // Planted: what types is still on its way when the user types at the prompt.
+test('nor after words typed before zsh, slow to draw its prompt, shows them again', async ({ page }) => {
+  await shell({ prompt: false });
+  const { res, f } = await send(page);
+  const rows = f.locator('.lem-test-rows');
+  await expect(rows).toContainText('$');
+  await expect(strip(f)).toContainText('Starting Claude');
+  const opened = (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === res.id);
+  const resized = (await hostLog('resize')).filter((l) => l['terminal'] === res.id);
+  const cols = Number([...opened, ...resized].at(-1)!['cols']);
+  await hostPrint(res, '\r\x1b[Krm -rf ');
+  await expect(rows).toContainText('rm -rf');
+  await hostPrint(res, `\x1b[7m%\x1b[27m${' '.repeat(cols - 1)}\r \r`);
+  await expect(rows).toContainText('rm -rf %');
+  await hostPrint(res, '\r\x1b[J~ % \x1b[K\x1b[?1h\x1b=\x1b[?2004hr\x08rm -rf ');
+  await expect(rows).toContainText('~ % rm -rf');
+  await expect(strip(f)).toContainText('Claude was not started');
+  await expect(startClaude(f)).toBeHidden();
+  expect(await typed(res)).toBe('');
+});
+
 test('what the user typed before the page could start Claude is not run', async ({ page }) => {
   const release = await heldBack(page);
   const { res, f } = await send(page);
