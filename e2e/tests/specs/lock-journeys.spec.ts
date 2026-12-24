@@ -71,7 +71,6 @@ const TAKEN = join(tmpdir(), 'lem-lock-owners');
 // once for each account, or twice where a journey removes it.
 const ACCOUNTS_BETWEEN_RESTARTS = 6;
 
-const test = base.extend<{ owner: Person; seat: (who?: Person) => Promise<Seat>; asked: Asked }>({
 const test = base.extend<{ owner: Person; seat: (who?: Person, device?: { synced: boolean }) => Promise<Seat>; asked: Asked }>({
   asked: async ({}, use) => {
     const asked: Asked = { browsers: 0, at: [], refused: [] };
