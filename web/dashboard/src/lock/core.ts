@@ -174,6 +174,10 @@ interface Making {
   letGo: () => Promise<void>;
 }
 
+// What came of reading the store. done: also where there was nothing in it to read.
+type Stored = 'loading' | LockView['unread'] | 'done';
+const isUnread = (s: Stored): s is LockView['unread'] => s === 'storage' || s === 'newer';
+
 type Mine = Pick<Me, 'key' | 'browserKey'>;
 
 const NONE = new Uint8Array();
@@ -244,9 +248,7 @@ export class LockKeeper implements Lock {
   private readonly refused = new Set<string>();
   private readonly asking = new Map<string, Promise<Seen | null>>();
   private readonly bringing = new Map<string, Promise<unknown>>();
-  // The store has been read, or there was nothing in it to read.
-  private hasRead = false;
-  private unread: LockView['unread'] | null = null;
+  private stored: Stored;
   private loaded: Promise<void>;
   // One at a time: whatever reads the chain or the pass and then writes it.
   private last: Promise<unknown> = Promise.resolve();
@@ -267,7 +269,7 @@ export class LockKeeper implements Lock {
 
   constructor(private readonly d: KeeperDeps) {
     this.names = new PasskeyNames(d.names);
-    this.hasRead = !knewLock(d.accountId);
+    this.stored = knewLock(d.accountId) ? 'loading' : 'done';
     this.snap = { ...OFF, offered: d.offered, kept: this.kept, account: this.stranger };
     this.loaded = this.load();
     const reload = () => this.reload();
@@ -345,12 +347,11 @@ export class LockKeeper implements Lock {
       this.ended = old;
       if (this.note === null || text !== this.noteText) this.note = parseNote(text);
       this.machines.load(machines);
-      this.unread = null;
+      this.stored = 'done';
     } catch (e) {
-      this.unread = e instanceof LockError && e.code === 'newer' ? 'newer' : 'storage';
+      this.stored = e instanceof LockError && e.code === 'newer' ? 'newer' : 'storage';
     }
     this.noteText = text;
-    this.hasRead = true;
     await this.refresh();
   }
 
@@ -384,13 +385,13 @@ export class LockKeeper implements Lock {
   }
 
   private get kept(): Kept {
-    if (this.unread) return 'unreadable';
-    if (!this.hasRead) return 'loading';
+    if (this.stored === 'loading') return 'loading';
+    if (this.stored !== 'done') return 'unreadable';
     return knewLock(this.d.accountId) || this.shown.length > 0 ? 'known' : 'none';
   }
 
   private get state(): LockView['state'] {
-    if (!this.hasRead || this.unread) return 'off';
+    if (this.stored !== 'done') return 'off';
     if (this.on) return this.live ? 'open' : 'locked';
     if (this.newer || (this.mislaid && !this.mayRetire)) return 'locked';
     return this.chain === null && this.shown.length > 0 ? 'locked' : 'off';
@@ -555,7 +556,7 @@ export class LockKeeper implements Lock {
     }
     this.snap = {
       kept: this.kept,
-      unread: this.unread ?? 'storage',
+      unread: this.stored === 'newer' ? 'newer' : 'storage',
       state: this.state,
       until: this.on && this.live ? this.until : null,
       checked: this.checked,
@@ -1076,7 +1077,7 @@ export class LockKeeper implements Lock {
     await this.loaded;
     await this.last;
     if (this.over) throw new LockStop('refused');
-    if (this.unread) throw new LockStop(this.unread);
+    if (isUnread(this.stored)) throw new LockStop(this.stored);
     if (this.stranger) throw new LockStop('account');
   }
 
@@ -1277,7 +1278,8 @@ export class LockKeeper implements Lock {
   // has no lock that this passkey opens.
   private async readable(): Promise<void> {
     await this.loaded;
-    if (this.over || this.unread) throw new LockStop(this.unread ?? 'storage');
+    if (isUnread(this.stored)) throw new LockStop(this.stored);
+    if (this.over) throw new LockStop('storage');
   }
 
   async unlock(k: Pick<Passkeys, 'touch'>, machineId?: string): Promise<Outcome> {
@@ -2008,7 +2010,7 @@ export class LockKeeper implements Lock {
   forNew(): { id: Uint8Array; head: Uint8Array } | null {
     if (this.on && this.chain !== null) return { id: this.chain.state.lockId, head: headOf(this.chain) };
     // Not read yet is not "no lock".
-    if (this.unread || !this.hasRead || this.state === 'locked') throw new LockStop('unlock');
+    if (this.stored !== 'done' || this.state === 'locked') throw new LockStop('unlock');
     return null;
   }
 

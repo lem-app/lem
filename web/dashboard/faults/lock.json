@@ -1144,7 +1144,7 @@
     {
       "id": "for-new-unread",
       "file": "lock/core.ts",
-      "find": "if (this.unread || !this.hasRead || this.state === 'locked')",
+      "find": "if (this.stored !== 'done' || this.state === 'locked')",
       "put": "if (this.state === 'locked')",
       "test": {
         "file": "lock/core.test.ts",
