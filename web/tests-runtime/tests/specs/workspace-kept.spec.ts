@@ -27,6 +27,7 @@ import {
   paneItem,
   closePane,
 } from '../lib/rt.ts';
+import { untilShown } from '../lib/panes.ts';
 
 async function made(...rs: Res[]): Promise<number[]> {
   const all = (await cpState()).connections;
@@ -85,7 +86,6 @@ const entries = (page: Page) => page.locator('[data-ws-entry]');
 
 const showWorkspace = (page: Page, n: number) => entries(page).nth(n).getByRole('button').first().click();
 
-const head = (page: Page, r: Res) => workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
 
 const filled = (page: Page) => workspace(page).locator('[data-testid="pane-head"]:not([data-pane=""])');
 
@@ -106,28 +106,6 @@ async function splitRight(page: Page, r: Res): Promise<void> {
 async function framesOf(page: Page, r: Res): Promise<number> {
   const url = (await originOf(r)) + (r.id.startsWith('trm_') ? '/__bb/term' : '/__bb/start');
   return page.frames().filter((f) => f.url() === url).length;
-}
-
-// Shown again, the dashboard reads the workspace again only if its last read
-// was 2 s ago or more.
-const shownAgain = (page: Page) =>
-  page.evaluate(() => {
-    for (const v of ['hidden', 'visible']) {
-      Object.defineProperty(document, 'visibilityState', { value: v, configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-    }
-  });
-async function untilShown(page: Page, done: () => Promise<boolean>): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        await shownAgain(page);
-        await page.waitForTimeout(300);
-        return done();
-      },
-      { timeout: 20_000, intervals: [2100] },
-    )
-    .toBe(true);
 }
 
 test('a reload brings the workspace back as it was left, and connects only the panes shown', async ({ page, browserName }) => {
@@ -411,7 +389,7 @@ test('a stored workspace whose terminal has ended comes back without that tab, q
   expect((await cpState()).connections.filter((c) => c.resource === gone)).toEqual([]);
 });
 
-test('the empty pane: a list of what there is; what is open is marked, and chosen again opens nothing new', async ({ page }) => {
+test('the empty pane: a list of what there is, narrowed by the words typed, less what is here already', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await go(page, '/workspaces');
@@ -428,20 +406,10 @@ test('the empty pane: a list of what there is; what is open is marked, and chose
   await item(RES.a2).click();
   await expect(tab(page, RES.a2)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   await expect(empty).toHaveCount(0);
-  const before = await made(RES.a2);
 
   await splitRight(page, RES.a2);
-  await expect(item(RES.a2)).toContainText('open');
-  await expect(item(RES.a1)).not.toContainText('open');
-  await item(RES.a2).click();
-  await expect(head(page, RES.a2)).toHaveCount(1);
-  await expect(tab(page, RES.a2)).toHaveAttribute('data-status', 'open');
-  await page.waitForTimeout(1000);
-  expect(await storedRefs(page)).toEqual([RES.a2.id]);
-  expect(await made(RES.a2)).toEqual(before);
-  expect(await framesOf(page, RES.a2)).toBe(1);
-
-  await expect(empty).toBeVisible();
+  await expect(item(RES.a1)).toBeVisible();
+  await expect(item(RES.a2)).toHaveCount(0);
   await list.getByRole('button', { name: 'New terminal' }).click();
   await expect(page.getByRole('dialog', { name: 'New terminal' })).toBeVisible();
 });

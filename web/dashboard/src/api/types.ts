@@ -492,6 +492,7 @@ export interface WorkspaceCellDoc {
   weight: number;
   split?: 'row' | 'column';
   pane?: string;
+  away?: number;
 }
 
 export interface WorkspaceStateV2 {

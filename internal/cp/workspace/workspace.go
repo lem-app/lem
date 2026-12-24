@@ -7,10 +7,12 @@
 package workspace
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/auth"
@@ -157,6 +159,7 @@ const (
 	WeightTotal = 10000
 	MaxChildren = 8
 	MaxLeaves   = 8
+	MaxPanes    = 50
 )
 
 func Check(st wire.WorkspaceState) error {
@@ -204,20 +207,25 @@ func checkV2(d wire.WorkspaceStateV2) error {
 	if len(starts) != n {
 		return refuse(2, "cells on %d workspaces of %d", len(starts), n)
 	}
-	named := make(map[string]int, len(d.Panes))
+	shown := make(map[string][]place, len(d.Panes))
 	for w, s := range starts {
 		e := len(d.Cells)
 		if w+1 < n {
 			e = starts[w+1]
 		}
-		if err := checkTree(w, d.Cells[s:e], panes, named); err != nil {
+		if err := checkTree(w, d.Cells[s:e], panes, shown); err != nil {
 			return err
 		}
 	}
+	total := 0
 	for _, p := range d.Panes {
-		if named[p.ID] != 1 {
-			return refuse(6, "pane %s is in %d leaves", p.ID, named[p.ID])
+		if err := checkPlaces(p.ID, shown[p.ID]); err != nil {
+			return err
 		}
+		total += len(shown[p.ID])
+	}
+	if total > MaxPanes {
+		return refuse(6, "%d leaves with a pane", total)
 	}
 	resources := make(map[[3]string]bool, len(d.Panes))
 	shares := make(map[string]bool, len(d.Panes))
@@ -239,13 +247,33 @@ func checkV2(d wire.WorkspaceStateV2) error {
 	return nil
 }
 
-func checkTree(w int, cells []wire.WorkspaceCell, panes map[string]bool, named map[string]int) error {
+type place struct{ workspace, away int }
+
+func checkPlaces(pane string, at []place) error {
+	if len(at) == 0 {
+		return refuse(6, "pane %s is in no leaf", pane)
+	}
+	slices.SortFunc(at, func(a, b place) int { return cmp.Compare(a.away, b.away) })
+	in := make(map[int]bool, len(at))
+	for i, p := range at {
+		if p.away != i {
+			return refuse(6, "pane %s: away %d where %d is due", pane, p.away, i)
+		}
+		if in[p.workspace] {
+			return refuse(6, "pane %s twice in workspace %d", pane, p.workspace)
+		}
+		in[p.workspace] = true
+	}
+	return nil
+}
+
+func checkTree(w int, cells []wire.WorkspaceCell, panes map[string]bool, shown map[string][]place) error {
 	kids := make([]int, len(cells))
 	sums := make([]int, len(cells))
 	path := make([]int, 0, len(cells))
 	leaves, empty := 0, 0
 	for k, c := range cells {
-		if c.Split != "" && c.Pane != "" {
+		if c.Split != "" && (c.Pane != "" || c.Away != 0) {
 			return refuse(4, "workspace %d cell %d is a split and a leaf", w, k)
 		}
 		if k == 0 {
@@ -284,13 +312,16 @@ func checkTree(w int, cells []wire.WorkspaceCell, panes map[string]bool, named m
 		}
 		leaves++
 		if c.Pane == "" {
+			if c.Away != 0 {
+				return refuse(6, "workspace %d cell %d is away with no pane", w, k)
+			}
 			empty++
 			continue
 		}
 		if !panes[c.Pane] {
 			return refuse(6, "workspace %d cell %d shows no pane of the document", w, k)
 		}
-		named[c.Pane]++
+		shown[c.Pane] = append(shown[c.Pane], place{w, c.Away})
 	}
 	for k, c := range cells {
 		if c.Split == "" {
