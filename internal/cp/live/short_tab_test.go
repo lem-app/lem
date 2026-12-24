@@ -84,6 +84,20 @@ func TestTabOfAnUntrustedBrowserNeedsARun(t *testing.T) {
 	}
 }
 
+// A control plane of the version before keeps no run with the tabs it opens.
+func TestTabOfTheVersionBeforeInAnUntrustedBrowser(t *testing.T) {
+	parallel(t)
+	w := tabWorld(t)
+	answerTrust(t, w.alice, "untrust")
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	if _, err := w.h.Core.DB.SQL().Exec(`UPDATE tab_sessions SET run_hash = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	opensNothing(t, "with a run", c)
+	c.run = ""
+	opensNothing(t, "without a run", c)
+}
+
 // Another open of the resource in the next run: its run is the one that counts from then on.
 func TestTabOpenedAgainInTheNextRun(t *testing.T) {
 	parallel(t)
