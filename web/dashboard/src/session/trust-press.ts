@@ -9,11 +9,15 @@ import { trustOf } from './trust';
 
 const KEY = 'lem.trust-press.v1';
 const PARAM = 'trust';
+// The control plane goes back to no address with a query on Home, nor to one with a % in it.
+const BACK = '/settings';
 const GOOD_MS = 10 * 60_000;
 
 export interface Press {
   session: string;
   nonce: string;
+  // Where the person was.
+  path: string;
   at: number;
 }
 
@@ -25,13 +29,18 @@ export function pressTrust(
   pathname: string,
 ): boolean {
   if (tab === null || session.session_id === undefined) return false;
-  const press: Press = { session: session.session_id, nonce: crypto.randomUUID(), at: Date.now() };
+  const press: Press = {
+    session: session.session_id,
+    nonce: crypto.randomUUID(),
+    path: signInReturn(pathname),
+    at: Date.now(),
+  };
   try {
     tab.setItem(KEY, JSON.stringify(press));
   } catch {
     return false;
   }
-  leavePage.to(stepUpUrl(`${signInReturn(pathname)}?${PARAM}=${press.nonce}`));
+  leavePage.to(stepUpUrl(`${BACK}?${PARAM}=${press.nonce}`));
   return true;
 }
 
@@ -56,6 +65,7 @@ export function takePress(tab: Storage | null): Press | null {
     const press = JSON.parse(tab?.getItem(KEY) ?? 'null') as Press | null;
     forgetPress(tab);
     if (press === null || press.nonce !== nonce) return null;
+    history.replaceState(history.state, '', press.path);
     const age = Date.now() - press.at;
     return age >= 0 && age < GOOD_MS ? press : null;
   } catch {

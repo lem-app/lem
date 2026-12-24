@@ -28,12 +28,21 @@ const back = (path: string) => {
 };
 
 describe('a press on Trust', () => {
-  it('is there after the step-up it left for, once, and leaves nothing in the address', () => {
-    const url = pressed();
-    expect(url).toMatch(/^\/settings\?trust=/);
-    expect(back(`${url}&section=sharing#x`)?.session).toBe('sd_a');
+  // SafeReturnTo (internal/cp/auth/returnto.go) sends '/?…' and any % to Home, and the press would be lost.
+  it.each(['/', '/settings', '/machines/m%3A1', '/workspaces/AAAAAAAA/BBBBBBBB'])(
+    'on %s is there after the step-up it left for, once, and the person is where they were',
+    (path) => {
+      const url = pressed(path);
+      expect(url).toMatch(/^\/settings\?trust=[0-9a-f-]{36}$/);
+      expect(back(url)?.session).toBe('sd_a');
+      expect(location.pathname + location.search).toBe(path);
+      expect(back(url)).toBeNull();
+    },
+  );
+
+  it('leaves the rest of the address alone', () => {
+    expect(back('/settings?section=sharing&trust=1#x')).toBeNull();
     expect(location.pathname + location.search + location.hash).toBe('/settings?section=sharing#x');
-    expect(back(url)).toBeNull();
   });
 
   it.each([
@@ -89,7 +98,7 @@ describe('a press on Trust', () => {
   });
 
   it('holds in the session it was made in, after a step-up, in a browser that is not trusted yet', () => {
-    const press = { session: 'sd_a', nonce: 'n', at: 0 };
+    const press = { session: 'sd_a', nonce: 'n', path: '/', at: 0 };
     expect(pressHolds(press, HERE)).toBe(true);
     expect(pressHolds(press, { ...HERE, session_id: 'sd_b' })).toBe(false);
     expect(pressHolds(press, { ...HERE, step_up_fresh: false })).toBe(false);

@@ -179,7 +179,7 @@ afterEach(() => {
 });
 
 describe('Trust this browser?', () => {
-  it.each(['/settings', '/i', '/add', `/tab/t${'a'.repeat(20)}`])(
+  it.each(['/', '/settings', '/i', '/add', `/tab/t${'a'.repeat(20)}`])(
     'comes before %s, and nothing of the account is read or opened until it is answered',
     async (path) => {
       history.replaceState(null, '', path);
