@@ -130,7 +130,7 @@ it('no recent sign-in: it is asked for before any passkey, and leads back to Set
   expect(title()).toBe('Sign in again first');
   expect(screen.queryByRole('button', { name: 'Sign out others' })).toBeNull();
   await act(async () => button('Sign in again').click());
-  expect(to).toHaveBeenCalledWith('/auth/step-up?return_to=%2Fsettings');
+  expect(to).toHaveBeenCalledWith('/auth/step-up?return_to=%2Fsettings%2Fsecurity');
   expect(order).toEqual([]);
 });
 
