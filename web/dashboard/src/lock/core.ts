@@ -1047,7 +1047,7 @@ export class LockKeeper implements Lock {
     let mine: Me | undefined;
     if (pending !== null) {
       const s = await settle(ours, pending, theirs);
-      if (s.what === 'send' || s.what === 'fork') return;
+      if (s.what === 'send') return;
       next = s.chain;
       if (s.what === 'taken') {
         const { me } = this;
