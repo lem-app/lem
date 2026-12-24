@@ -689,8 +689,11 @@ export class LockKeeper implements Lock {
       if (s.what === 'taken') {
         if (this.me !== null && hasPass(pending)) {
           const me = passFor(this.me, pending, this.signIn);
-          // A Change after it may have ended every pass, this one too.
-          if (me !== null && (await mayKeep(me, next.state, this.now(), this.signInNow))) mine = me;
+          // A later Change may have ended every pass, this one too. Where that cannot be found out it is
+          // not kept, and its Change is settled all the same.
+          const on = next.state;
+          const may = me !== null && (await mayKeep(me, on, this.now(), this.signInNow).catch(() => false));
+          if (may) mine = me;
         }
         if (!next.state.locked) keepOffAt(next.state.lockId, this.now());
       }

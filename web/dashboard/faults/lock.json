@@ -764,7 +764,7 @@
     {
       "id": "pending-pass-unverified",
       "file": "lock/core.ts",
-      "find": "(await mayKeep(me, next.state, this",
+      "find": "(await mayKeep(me, on, this",
       "put": "(await mayKeep(me, null, this",
       "test": {
         "file": "lock/core.test.ts",
@@ -774,8 +774,8 @@
     {
       "id": "pending-pass-signed-out",
       "file": "lock/core.ts",
-      "find": "next.state, this.now(), this.signInNow)",
-      "put": "next.state, this.now(), () => this.signIn)",
+      "find": "me, on, this.now(), this.signInNow)",
+      "put": "me, on, this.now(), () => this.signIn)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > keeps no pass once the browser is signed out before it is settled"
@@ -2844,8 +2844,8 @@
     {
       "id": "settled-pass-though-trust-ended",
       "file": "lock/core.ts",
-      "find": "next.state, this.now(), this.signInNow)",
-      "put": "next.state, this.now(), () => ({ ...this.signIn, browser: { is: 'trusted', session: this.browser.session } }))",
+      "find": "me, on, this.now(), this.signInNow)",
+      "put": "me, on, this.now(), () => ({ ...this.signIn, browser: { is: 'trusted', session: this.browser.session } }))",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "a Change still on its way > brings none either to a page that no one told, though what it has could not be deleted"
@@ -3289,6 +3289,16 @@
       "test": {
         "file": "lock/trust.test.ts",
         "name": "a pass that is kept > is asked for no more once the sign-in is over"
+      }
+    },
+    {
+      "id": "settled-change-hangs-on-its-pass",
+      "file": "lock/core.ts",
+      "find": "this.signInNow).catch(() => false));",
+      "put": "this.signInNow));",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > does not come with a Change that a machine took where it could not be checked, and the Change stands"
       }
     }
   ]

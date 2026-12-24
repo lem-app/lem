@@ -594,6 +594,41 @@ describe('a pass that is kept', () => {
     expect(await store.me('u_1')).toBeNull();
   });
 
+  it('does not come with a Change that a machine took where it could not be checked, and the Change stands', async () => {
+    // breaksAt: which signature, of those looked at from the handing on until the history is kept.
+    const settled = async (breaksAt: number) => {
+      const { lock } = await unlocked(trusted('sd_1'));
+      const { keepChain } = store;
+      let [looks, isHanded, brings] = [0, false, null as boolean | null];
+      const { prototype } = SubtleCrypto;
+      const { verify } = prototype;
+      const spy = vi.spyOn(prototype, 'verify').mockImplementation(function (this: SubtleCrypto, ...a) {
+        if (isHanded && brings === null && looks++ === breaksAt)
+          return Promise.reject(new Error('no crypto'));
+        return verify.apply(this, a);
+      });
+      store.keepChain = (c, me) => {
+        brings ??= me !== undefined;
+        return keepChain(c, me);
+      };
+      cp.relay = (r, q) => {
+        isHanded ||= q.request.length > 92;
+        return [r];
+      };
+      const outcome = await lock.change({ signOut: true }, phone, ALL);
+      await quiet();
+      spy.mockRestore();
+      store.keepChain = keepChain;
+      const { pending, state } = lock.view;
+      lock.close();
+      return { looks, brings, outcome, pending, state };
+    };
+    const { looks, ...whole } = await settled(Infinity);
+    expect(whole).toEqual({ brings: true, outcome: 'done', pending: null, state: 'open' });
+    // The last is the pass itself.
+    expect(await settled(looks - 1)).toMatchObject({ ...whole, brings: false, state: expect.any(String) });
+  });
+
   it('comes from no page that was closed while it was checked', async () => {
     // closeAt: which look at the trust, of those from the handing on until the history is kept, closes the page.
     const settled = async (closeAt: number) => {
