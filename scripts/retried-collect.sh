@@ -7,7 +7,7 @@
 #
 #   REPO=<owner/name> GH_TOKEN=... scripts/retried-collect.sh <dest>
 #
-# The window is 48 hours, twice the nightly interval, so a run still going, a
+# The window is 48 hours (LEM_RETRIED_HOURS), twice the nightly interval, so a run still going, a
 # later attempt or a late cron start falls in the next night's window. What the
 # newest nightly or manual watch before this one already listed goes to
 # <dest>/told.json, so the overlap is not reported as news twice. A cancelled
@@ -19,7 +19,9 @@ shopt -s inherit_errexit
 dest="${1:?name the destination directory}"
 [[ "${REPO:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "retried-collect: REPO is '${REPO:-}', not owner/name" >&2; exit 2; }
 now="$(date -u -d "${NOW:-now}" +%s)"
-since="$(date -u -d "@$((now - 48 * 3600))" +%Y-%m-%dT%H:%M:%SZ)"
+hours="${LEM_RETRIED_HOURS:-48}"
+[[ "$hours" =~ ^[1-9][0-9]?$ ]] || { echo "retried-collect: LEM_RETRIED_HOURS is '$hours', not a number of hours" >&2; exit 2; }
+since="$(date -u -d "@$((now - hours * 3600))" +%Y-%m-%dT%H:%M:%SZ)"
 mkdir -p "$dest/runs"
 
 list_runs() { # workflow file, event, branch or empty: "id attempt" lines
