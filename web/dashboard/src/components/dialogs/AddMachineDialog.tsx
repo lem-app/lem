@@ -234,7 +234,7 @@ function AddMachineBody({
 }
 
 export const UNSURE_TEXT =
-  'None of your machines could say whether Lock is on. Added without Lock, this one opens in any browser signed in to your account.';
+  'Not all of your machines could say whether Lock is on. Added without Lock, this one opens in any browser signed in to your account.';
 
 export function UnsureButtons({ flow }: { flow: EnrolFlow | null }) {
   const { armed, guard, say } = useArming();
