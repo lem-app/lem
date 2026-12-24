@@ -98,9 +98,9 @@ read -r -d '' SPEC_AWK <<'AWK' || true
 {
   match($0, /^ */); d = RLENGTH
   while (sp > 0 && ind[sp] >= d) sp--
-  tag = 0; title = ""
+  tag = 0
   if (match($0, /^ *(for \(.*\) )?test(\.describe)?(\.(only|skip|fixme|fail|slow|serial|parallel))?\(['"`]/)) {
-    q = substr($0, RLENGTH, 1); rest = substr($0, RLENGTH + 1); closed = 0
+    q = substr($0, RLENGTH, 1); rest = substr($0, RLENGTH + 1); title = ""; closed = 0
     for (i = 1; i <= length(rest) && !closed; i++) {
       c = substr(rest, i, 1)
       if (c == "\\") { i++; title = title substr(rest, i, 1) }
@@ -117,9 +117,9 @@ read -r -d '' SPEC_AWK <<'AWK' || true
       print ($0 ~ /test\.describe/ ? "describe" : "test") "\t" sec[sp] "\t" path[sp]
     }
   }
-  code = $0; sub(/^[ \t]*[*].*/, "", code); sub(/(^|[ \t])\/[\/*].*/, "", code)
+  code = $0; gsub(/\/[*]([^*]|[*]+[^*\/])*[*]+\//, "", code); sub(/^[ \t]*[*]([ \t].*)?$/, "", code); sub(/(^|[ \t])\/(\/|[*]+)([ \t].*)?$/, "", code)
   if (code ~ /['"`]@security['"`]/ && !tag) print "error\t0\t" NR ": @security counts only as test('title', { tag: '@security' }, ... or test.describe('title', { tag: '@security' }, ... on one line. Write it so"
-  if (title ~ /evil\.test/ && !sec[sp]) print "error\t0\t" NR ": its title names evil.test, and neither it nor a describe around it is tagged { tag: '@security' }. Tag it, or take the file off " MAY
+  if (code ~ /evil\.test/ && !(sp > 0 && sec[sp])) print "error\t0\t" NR ": it names evil.test outside any test or describe tagged { tag: '@security' }. Tag it, or take the file off " MAY
 }
 AWK
 spec_tests() { awk -v MAY="$MAY" "$SPEC_AWK"; }

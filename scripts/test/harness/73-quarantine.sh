@@ -132,11 +132,16 @@ q_no "a test in a describe tagged @security" "it is tagged @security: security t
 qlist
 Q_SPEC="$Q/work/web/tests-runtime/tests/specs/pane-pacing.spec.ts" Q_MAY="$Q/work/scripts/quarantine-may.txt"
 echo "test('a link to evil.test', async () => {});" >>"$Q_SPEC"
-q_no "a test on the may list with evil.test in its title and no tag" "its title names evil.test" '/its title names evil.test/d'
+q_no "a test on the may list with evil.test in its title and no tag" "it names evil.test outside any test" '/it names evil.test outside/d'
+qg checkout -- web
+sed -i "s/goto('\/')/goto('https:\/\/evil.test\/')/" "$Q_SPEC"
+q_no "a test on the may list that goes to evil.test in its body and has no tag" "pane-pacing.spec.ts:4: it names evil.test outside any test" '/it names evil.test outside/d'
+sed -i "s/  await page.goto('https:/  \/* first *\/ await page.goto('https:/" "$Q_SPEC"
+check "quarantine refuses: the same, behind a comment on its line" eval '! qc && grep -qF "pane-pacing.spec.ts:4: it names evil.test" "$Q/out"'
 qg checkout -- web
 sed -i "1i // The page is not hostile here, nor evil.test, and no '@security' is read in a comment." "$Q_SPEC"
-sed -i "s/goto('\/')/goto('https:\/\/evil.test\/'); \/\/ hostile/" "$Q_SPEC"
-q_ok "no word in a comment or a body stops a change"
+sed -i "s/goto('\/');/goto('\/'); \/\/ hostile, as evil.test is/; 5i \  \/* evil.test *\/\n  \/** evil.test\n   * evil.test\n   *\/" "$Q_SPEC"
+q_ok "no word in a comment stops a change"
 qg checkout -- web && sed -i "s/, { tag: '@security' }, async/, { tag: ['@security'] }, async/; s/evil/good/" "$Q_SPEC"
 sed -i '/a share is gone/d' "$Q_MAY"
 q_no "the tag written so that it is not read" "@security counts only as" '/@security counts only as/d'
