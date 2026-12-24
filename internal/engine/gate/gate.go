@@ -51,6 +51,8 @@ type Gate struct {
 	again bool
 	used  used
 	news  []Event
+	// Told, on a goroutine of its own, that there is news.
+	onNews func()
 
 	secret    protocol.MachineSecret
 	epoch     uint32
@@ -145,7 +147,7 @@ func (g *Gate) loadGuarded() error {
 	}
 	// At the start, and after a file that could not be read, there is nothing to compare with.
 	if err == nil && g.key != nil && CodeOf(g.problem()) != Unreadable {
-		g.news = append(g.news, since(g.content, g.built, c, b)...)
+		g.tell(since(g.content, g.built, c, b))
 	}
 	g.seen, g.content, g.built = at, c, b
 	g.broken, g.again = nil, false

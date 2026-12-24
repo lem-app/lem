@@ -42,6 +42,24 @@ func (e Event) String() string {
 	return "turned on with passkey " + e.By
 }
 
+// OnNews sets who is told each time there is news. The gate reads its file whenever it is asked
+// anything, so news can come with a connection as well as with the Change itself.
+func (g *Gate) OnNews(f func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.onNews = f
+	if len(g.news) > 0 {
+		go f()
+	}
+}
+
+func (g *Gate) tell(news []Event) {
+	g.news = append(g.news, news...)
+	if len(news) > 0 && g.onNews != nil {
+		go g.onNews()
+	}
+}
+
 // News is what happened to the lock since it was last asked for, while the engine ran.
 func (g *Gate) News() []Event {
 	g.mu.Lock()

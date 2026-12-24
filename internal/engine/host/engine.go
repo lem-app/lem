@@ -86,6 +86,8 @@ type Engine struct {
 	names    *sealedNames
 	// The answers given, for a browser that asks again.
 	replies *replyLog
+	// Held from asking for the lock's news to having told all of it, so that it is told in order.
+	newsMu sync.Mutex
 
 	addresses *addressList
 
@@ -202,7 +204,7 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.hooks.listAddresses != nil {
 		list = cfg.hooks.listAddresses
 	}
-	return &Engine{
+	a := &Engine{
 		cfg:       cfg,
 		addresses: &addressList{list: list, late: addressesLate, logf: cfg.Logger.Printf},
 		replies:   replies,
@@ -216,7 +218,9 @@ func New(cfg Config) (*Engine, error) {
 		guests:    guestBudget(cfg, "engine"),
 		resources: map[string]*resourceEntry{},
 		opSlots:   make(chan struct{}, ops),
-	}, nil
+	}
+	g.OnNews(a.lockNews)
+	return a, nil
 }
 
 func (a *Engine) Run(ctx context.Context) error {
