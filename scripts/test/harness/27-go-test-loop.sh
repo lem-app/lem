@@ -213,6 +213,6 @@ race_limit_ok() {
   for job in go-race-cp go-race-engine go-race-holder; do
     [ "$(awk -v j="  $job:" '$0 == j {f = 1; next} f && /^  [a-z]/ {f = 0} f && /timeout-minutes:/ {print $2}' .github/workflows/go.yml)" -ge "$((m + 3))" ] || return 1
   done
-  [ "$m" -ge 10 ] && grep -c -- '-timeout "$RACE_TIMEOUT"' scripts/go-test.sh | grep -qx 3
+  [ "$m" -ge 10 ] && grep -c -- '-timeout "$RACE_TIMEOUT"' scripts/go-test.sh | grep -x 3 >/dev/null
 }
 check "go-test: the race pass's limit sits below each race job's, with room, and every race run has it" race_limit_ok

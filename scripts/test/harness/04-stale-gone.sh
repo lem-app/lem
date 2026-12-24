@@ -17,7 +17,7 @@ printf 'sha256:a1\nsha256:a2\nsha256:a3\nsha256:a4\nsha256:a5\n' >"$FAKE/image_i
 out="$(clean --stale --dry-run)"
 tags="$(sed -n '/^image tags/,/^untagged/p' <<<"$out")"
 if grep -q 'dev-a1' <<<"$tags" && grep -q 'dev-a2' <<<"$tags" && ! grep -q 'dev-a[345]' <<<"$tags" &&
-  grep -A3 'cannot tell' <<<"$out" | grep -q "$G/locked/wt" && grep -A3 'cannot tell' <<<"$out" | grep -q "$G/no-such-parent/wt"; then
+  grep -A3 'cannot tell' <<<"$out" | grep "$G/locked/wt" >/dev/null && grep -A3 'cannot tell' <<<"$out" | grep "$G/no-such-parent/wt" >/dev/null; then
   ok "stale: picks the gone checkouts only, and lists those it cannot tell about"
 else
   bad "stale: picks the gone checkouts only, and lists those it cannot tell about"

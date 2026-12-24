@@ -241,11 +241,11 @@ test('what is written as the agent asks goes on, with a way to the terminal over
   await field(f).click();
   await page.keyboard.type('fix the ');
   await agent.say(state('waiting', { waiting_for: 'permission' }));
-  await expect(f.getByText('Claude is asking something in the terminal')).toBeVisible();
+  await expect(f.getByText('Claude is asking')).toBeVisible();
   await expect(f.getByRole('button', { name: 'Open terminal' })).toBeVisible();
   await page.keyboard.type('login ');
   await agent.say(state('busy'));
-  await expect(f.getByText('Claude is asking something in the terminal')).toBeHidden();
+  await expect(f.getByText('Claude is asking')).toBeHidden();
   await page.keyboard.type('test');
   await expect(field(f)).toHaveValue('fix the login test');
   expect(await typed(t0)).toBe('');
@@ -385,7 +385,7 @@ test('the draft stays through every layout and the end of the session', async ({
   await showBoth(f);
   await layoutButton(f, 'Agent').click();
   await agent.say(state('waiting', { waiting_for: 'permission' }));
-  await expect(f.getByText('Claude is asking something in the terminal')).toBeVisible();
+  await expect(f.getByText('Claude is asking')).toBeVisible();
   await agent.say(state('idle'));
   await expect(field(f)).toBeVisible();
   await agent.session(null);

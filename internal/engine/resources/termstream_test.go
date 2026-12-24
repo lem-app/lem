@@ -12,7 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
+	"runtime/pprof"
 	"strings"
 	"testing"
 	"time"
@@ -396,8 +396,9 @@ func TestResizeBehindAReassertGoesOnTheNewSubscription(t *testing.T) {
 		s.Resize(120, 40)
 	}()
 	waiting := func() bool {
-		buf := make([]byte, 1<<20)
-		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		var stacks strings.Builder
+		_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
+		for _, g := range strings.Split(stacks.String(), "\n\n") {
 			if strings.Contains(g, "(*TermStream).Resize") && strings.Contains(g, "sync.(*Mutex).Lock") {
 				return true
 			}

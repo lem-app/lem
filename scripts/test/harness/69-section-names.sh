@@ -44,5 +44,5 @@ SN_DIR="$(mktemp -d)"
 cp scripts/test/harness/*.sh "$SN_DIR"
 sed -i 's/^CP_GIT=/G=/' "$SN_DIR/13-ci-paths.sh"
 check "section names guard: 13-ci-paths setting 02-stale-evidence's G is found, and told what to do" \
-  eval 'sn_clashes "$SN_DIR" | grep -qx "13-ci-paths sets G, which is 02-stale-evidence.s, .*: give it a name of its own"'
+  eval 'sn_clashes "$SN_DIR" | grep -x "13-ci-paths sets G, which is 02-stale-evidence.s, .*: give it a name of its own" >/dev/null'
 rm -rf "${SN_DIR:?}"

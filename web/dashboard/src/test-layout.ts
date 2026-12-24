@@ -168,7 +168,7 @@ function randomTree(r: R, ids: (string | null)[]): TreeNode {
 export function randomLayout(r: R, start = 0): Layout {
   const n = r.int(30);
   const panes = Array.from({ length: n }, (_, i) => randomPane(r, start + i));
-  const nw = 1 + r.int(6);
+  const nw = r.int(7);
   const buckets: (string | null)[][] = Array.from({ length: nw }, () => []);
   for (const p of panes) buckets[r.int(nw)]?.push(p.id);
   for (const b of buckets) if (r.chance(0.3)) b.splice(r.int(b.length + 1), 0, null);
@@ -188,7 +188,7 @@ export function randomLayout(r: R, start = 0): Layout {
  * (chains), else any earlier split, now and then any earlier cell or none.
  */
 export function randomState(r: R, deep = false): WorkspaceStateV2 {
-  const nw = 1 + r.int(20);
+  const nw = r.int(21);
   const workspaces = Array.from({ length: nw }, (_, i) =>
     r.chance(0.1) ? { id: wid(r.int(nw)) } : r.chance(0.2) ? { id: wid(i), name: 'build' } : { id: wid(i) },
   );
@@ -255,8 +255,14 @@ function deepCells(r: R, np: number): WorkspaceCellDoc[] {
   return cells;
 }
 
+const edited = (l: Layout, e: Edit): Layout => (e.ok ? e.layout : l);
+
 /** A random edit of `l`, as the tiling's controls could make it; ids from `n`. */
 export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
+  if (l.workspaces.length === 0) {
+    if (r.chance(0.5)) return edited(l, createWorkspace(l, wid(n.next++), null));
+    return edited(l, openPane(l, tpane(n.next++), '', wid(n.next++)));
+  }
   const ws = r.pick(l.workspaces);
   const panes = l.panes.map((p) => p.id);
   const anyPane = () => r.pick(panes);
@@ -278,8 +284,7 @@ export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
           : kind === 1
             ? apane(id, r.int(5))
             : apane(id, r.int(5), 1, { share_id: shareId(r.int(4)) });
-      const o = openPane(l, p, ws.id, wid(n.next++));
-      e = o.ok ? { ok: true, layout: o.layout } : o;
+      e = openPane(l, p, ws.id, wid(n.next++));
       break;
     }
     case 3:
@@ -350,5 +355,5 @@ export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
       );
     }
   }
-  return e.ok ? e.layout : l;
+  return edited(l, e);
 }

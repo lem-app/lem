@@ -44,7 +44,7 @@ import { cn } from '@/lib/utils';
 import { leaves } from '@/runtime/layout/model';
 import { keyOf, type Side } from '@/runtime/layout/ops';
 import { useSessions } from '@/runtime/sessions';
-import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
+import { WorkspaceFull, type OpenTiles, type Tab } from '@/runtime/workspace';
 import {
   AGENT_BOTH_MIN,
   AGENT_ICON,
@@ -949,7 +949,7 @@ export function PaneChips({
   compact,
   settling = false,
 }: {
-  tiles: Tiles;
+  tiles: OpenTiles;
   compact: boolean;
   settling?: boolean;
 }) {

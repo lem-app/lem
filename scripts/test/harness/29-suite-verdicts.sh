@@ -19,7 +19,7 @@ sv_jobs() { sed -n '/^jobs:$/,$p' "$1" | sed -nE 's/^  ([A-Za-z0-9_-]+):$/\1/p';
 sv_block() { sed -n '/^jobs:$/,$p' "$1" | sed -n '/^  verdict:$/,/^  [A-Za-z0-9_-]*:$/p' | sed '1!{/^  [A-Za-z0-9_-]*:$/d}'; }
 sv_script() { # the verdict step's run script, unindented
   sv_block "$1" | awk -v s="$SV_STEP" '$0 == s {p = 1; next} p && /^        run: \|$/ {r = 1; next}
-    r && /^          / {sub(/^          /, ""); print; next} r {exit}'
+    r && /^          / {sub(/^          /, ""); print; next} r {p = r = 0}'
 }
 verdicts_ok() { # the workflows directory
   local d="$1" f y b call want id others needs script first=""
@@ -214,7 +214,7 @@ check "suite verdicts: a step that passes on any result mix holding success fail
 # e2e.yml's own step, on its needs: reuse, the lanes (e2e), the full sizes.
 SVE=/tmp/sv-e2e.sh
 sv_script_named() { sv_block "$1" | awk -v s="$2" '$0 == s {p = 1; next} p && /^        run: \|$/ {r = 1; next}
-  r && /^          / {sub(/^          /, ""); print; next} r {exit}'; }
+  r && /^          / {sub(/^          /, ""); print; next} r {p = r = 0}'; }
 sv_script_named .github/workflows/e2e.yml "$SV_E2E_STEP" >"$SVE"
 sv_e2e() { # script, event, attempt, reuse (none: no job), proven (-: empty), lanes, full size
   local o

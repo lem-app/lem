@@ -115,9 +115,9 @@ host="$(go env GOHOSTARCH)"
 keys="$("$W/engine-$host/lem" version --keys | tr '\n' ' ' | sed 's/ $//')"
 [ -n "$keys" ] || keys=none
 if [ -n "$TAGS" ]; then
-  "$W/engine-$host/lem" version | grep -q 'TEST BUILD' || die "a lem_testkeys build does not say it is one"
+  "$W/engine-$host/lem" version | grep 'TEST BUILD' >/dev/null || die "a lem_testkeys build does not say it is one"
 else
-  if "$W/engine-$host/lem" version | grep -q 'TEST BUILD'; then die "a release build calls itself a test build"; fi
+  if "$W/engine-$host/lem" version | grep 'TEST BUILD' >/dev/null; then die "a release build calls itself a test build"; fi
 fi
 
 cp "$B/install.sh" "$OUT/install.sh"

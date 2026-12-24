@@ -103,6 +103,17 @@ describe('the address of the Workspaces view', () => {
     expect(at()).toEqual([wid(0), pid(1)]);
   });
 
+  it('the last workspace closed is /workspaces in its place, and the next one made takes it over', () => {
+    const { ws, settled } = page(workspacePath(wid(0), pid(1)), layoutOf(L(1)));
+    const before = history.length;
+    act(() => ws.close(pid(1)));
+    expect(location.pathname).toBe(WORKSPACES_PATH);
+    expect(settled()).toBe(true);
+    act(() => void ws.newWorkspace());
+    expect(location.pathname).toBe(workspacePath(ws.currentWorkspace));
+    expect(history.length).toBe(before);
+  });
+
   it('from another page, a chosen workspace is one entry', () => {
     const { ws } = page('/apps');
     const before = history.length;

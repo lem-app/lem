@@ -23,6 +23,7 @@ import {
   ASKS_A_MINUTE,
   isPlaceholder,
   Names,
+  READ_AGAIN_MS,
   type NamesDeps,
 } from './open-names';
 
@@ -191,6 +192,29 @@ describe('the names a machine sealed', () => {
       expect(labels(await names.open(r))).toEqual(['after']);
       expect(labels(await names.open(old)), 'an old name played back').toEqual([HIDDEN_A]);
       expect(labels(await page().names.open(old)), 'and on the next page').toEqual([HIDDEN_A]);
+    });
+
+    it('the key before the names sealed under it: the list is read once more, and only once', async () => {
+      const old = await report(m, { [A]: 'build' });
+      m = m.renewed();
+      const { names, told } = page();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await names.open(old);
+        await vi.waitFor(() => expect(told).toHaveLength(1));
+        expect(labels(await names.open(old))).toEqual([HIDDEN_A]);
+        await vi.advanceTimersByTimeAsync(READ_AGAIN_MS);
+        expect(told).toHaveLength(2);
+        for (let i = 0; i < 3; i++) {
+          await names.open(old);
+          await vi.advanceTimersByTimeAsync(10 * READ_AGAIN_MS);
+        }
+        expect(told, 'names that never open').toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(labels(await names.open(await report(m, { [A]: 'build' }, 1)))).toEqual(['build']);
+      expect(ask).toHaveBeenCalledTimes(1);
     });
 
     it('told so: the old key is gone at once, from this browser too', async () => {

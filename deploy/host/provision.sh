@@ -57,7 +57,7 @@ step "packages"
 export DEBIAN_FRONTEND=noninteractive
 need_pkgs=()
 for p in ca-certificates curl gnupg openssl nftables unattended-upgrades jq git; do
-  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || need_pkgs+=("$p")
+  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep 'install ok installed' >/dev/null || need_pkgs+=("$p")
 done
 if [ "${#need_pkgs[@]}" -gt 0 ]; then
   apt-get update -qq
@@ -68,7 +68,7 @@ fi
 step "Docker Engine (download.docker.com)"
 # Refuse rather than replace a Docker someone else installed.
 for p in docker.io docker-compose podman-docker; do
-  if dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed'; then
+  if dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep 'install ok installed' >/dev/null; then
     echo "provision: Ubuntu's $p is installed; it conflicts with Docker's docker-ce. Remove it (apt-get remove $p) and run this again." >&2
     exit 1
   fi
@@ -78,7 +78,7 @@ want_fpr=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 if [ ! -s "$key" ]; then
   install -d -m 0755 /etc/apt/keyrings
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$key.new"
-  fpr="$(gpg --show-keys --with-colons "$key.new" | awk -F: '$1 == "fpr" {print $10; exit}')"
+  fpr="$(gpg --show-keys --with-colons "$key.new" | awk -F: '$1 == "fpr" {print $10}' | sed -n 1p)"
   [ "$fpr" = "$want_fpr" ] || { rm -f "$key.new"; echo "provision: Docker's key has fingerprint $fpr, not $want_fpr" >&2; exit 1; }
   mv "$key.new" "$key"
   chmod 0644 "$key"
@@ -98,7 +98,7 @@ if [ "$(cat "$src" 2>/dev/null)" != "$want_src" ]; then
 fi
 docker_pkgs=()
 for p in docker-ce docker-ce-cli containerd.io docker-compose-plugin; do
-  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || docker_pkgs+=("$p")
+  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep 'install ok installed' >/dev/null || docker_pkgs+=("$p")
 done
 if [ "${#docker_pkgs[@]}" -gt 0 ]; then
   apt-get install -y -qq "${docker_pkgs[@]}" >/dev/null
@@ -135,7 +135,7 @@ for u in fwupd-refresh.timer multipathd.socket fwupd-refresh.service fwupd.servi
   systemctl disable --now "$u" >/dev/null 2>&1 || true
   if systemctl mask "$u" >/dev/null 2>&1; then changed "masked $u"; fi
 done
-if dpkg-query -W -f='${Status}' update-notifier-common 2>/dev/null | grep -q 'install ok installed'; then
+if dpkg-query -W -f='${Status}' update-notifier-common 2>/dev/null | grep 'install ok installed' >/dev/null; then
   if apt-get purge -y -qq update-notifier-common >/dev/null 2>&1; then
     changed "purged update-notifier-common"
   else
@@ -144,7 +144,7 @@ if dpkg-query -W -f='${Status}' update-notifier-common 2>/dev/null | grep -q 'in
 fi
 
 step "host firewall (nftables table inet lem_host)"
-ext_if="$(ip -o route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')"
+ext_if="$(ip -o route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | sed -n 1p)"
 [ -n "$ext_if" ] || { echo "provision: no default route" >&2; exit 1; }
 tmp="$(mktemp)"
 # Never Ubuntu's nftables.service: its /etc/nftables.conf starts with

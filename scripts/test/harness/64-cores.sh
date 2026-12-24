@@ -380,7 +380,7 @@ co_takes() {
   done
   # What a browser costs is the engine's.
   for s in "rt-box.sh box" "runtime-e2e.sh topology" "e2e.sh lane"; do
-    grep -A9 "^lem_cores_browser ${s#* } " "scripts/${s% *}" | grep -q '"$REPLY"' && grep -qE '^ *lem_cores_take "\$(PART|REPLY)"' "scripts/${s% *}" || { echo "$s" >&2; return 1; }
+    grep -A9 "^lem_cores_browser ${s#* } " "scripts/${s% *}" | grep '"$REPLY"' >/dev/null && grep -qE '^ *lem_cores_take "\$(PART|REPLY)"' "scripts/${s% *}" || { echo "$s" >&2; return 1; }
   done
   grep -q '^lem_dashboard_run ' scripts/dev.sh && grep -q '^        lem_dashboard_run ' scripts/gate.sh
 }
@@ -388,7 +388,7 @@ check "cores: every suite takes what it starts" co_takes
 co_told() { # the script that decides how many start, before it does
   local s
   for s in "gate.sh RT_SPLIT=" "rt-box.sh ^DEFAULT_SHARDS=" "e2e.sh ^  run_lanes "; do
-    grep -A2 '^ *lem_cores_on || true$' "scripts/${s%% *}" | grep -q -- "${s#* }" || { echo "$s" >&2; return 1; }
+    grep -A2 '^ *lem_cores_on || true$' "scripts/${s%% *}" | grep -- "${s#* }" >/dev/null || { echo "$s" >&2; return 1; }
   done
 }
 check "cores: what starts several asks first whether they can be counted" co_told
