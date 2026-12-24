@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// How to reach the passkeys made in this browser, for a lock whose own history has no room for it yet.
-// Another browser asks without, and nothing is guessed in its place.
+// The passkeys made in this browser and how to reach them, for a lock whose own history has no room for
+// that yet. Another browser asks without, and nothing is guessed in its place.
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { TRANSPORTS, type Passkey } from './statements';
@@ -40,7 +40,10 @@ export const transportBits = (names: readonly string[]): number =>
 export const transportNames = (bits: number): string[] =>
   TRANSPORTS.filter((_, i) => (bits & (1 << i)) !== 0);
 
-export function keepTransports({ credentialId, transports = 0 }: Passkey): void {
+export function keepTransports({
+  credentialId,
+  transports = 0,
+}: Pick<Passkey, 'credentialId' | 'transports'>): void {
   if (transports === 0) return;
   const id = idOf(credentialId);
   try {
@@ -53,3 +56,8 @@ export function keepTransports({ credentialId, transports = 0 }: Passkey): void 
 
 export const keptTransports = (credentialId: BufferSource): number =>
   transportBits(read().find(([k]) => k === idOf(credentialId))?.[1] ?? []);
+
+export const madeHere = (credentialId: BufferSource): boolean => {
+  const id = idOf(credentialId);
+  return read().some(([k]) => k === id);
+};

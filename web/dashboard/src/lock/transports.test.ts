@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeAuthenticator } from '@/test-lock';
+import { passkeys } from './keeper';
 import { createdPasskey, getOptions } from './passkey';
 import type { Passkey } from './statements';
-import { keepTransports, keptTransports } from './transports';
+import { keepTransports, keptTransports, madeHere } from './transports';
 
 const id = Uint8Array.from({ length: 16 }, (_, i) => i);
 const asked = (...only: Pick<Passkey, 'credentialId' | 'transports'>[]) =>
@@ -22,6 +23,7 @@ async function made(said?: string[]): Promise<Passkey> {
 }
 
 beforeEach(() => localStorage.clear());
+afterEach(() => vi.unstubAllGlobals());
 
 describe('how a passkey is reached', () => {
   it('is what the browser said when it made it, and nothing that Lem does not know', async () => {
@@ -45,6 +47,17 @@ describe('how a passkey is reached', () => {
     ]);
     // The history has the last word, also where it says that nobody knows.
     expect(asked({ credentialId: id, transports: 0 })).toEqual([{ type: 'public-key', id }]);
+  });
+
+  it('is kept for each passkey made here, whatever its lock has room for', async () => {
+    const create = vi.fn(() =>
+      Promise.resolve({ rawId: id.slice().buffer, response: { getTransports: () => ['internal'] } }),
+    );
+    vi.stubGlobal('navigator', { credentials: { create } });
+    expect(madeHere(id)).toBe(false);
+    await passkeys().create({} as PublicKeyCredentialCreationOptions);
+    expect(madeHere(id)).toBe(true);
+    expect(keptTransports(id)).toBe(32);
   });
 
   it('is left out where what was kept cannot be read', () => {

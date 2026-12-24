@@ -78,7 +78,7 @@ export class FakeAuthenticator implements Passkeys {
   readonly asked: string[][] = [];
   created: PublicKeyCredentialCreationOptions | null = null;
 
-  constructor(readonly origin = 'https://app.lem.test') {}
+  constructor(public origin = 'https://app.lem.test') {}
 
   private data = async (rpId: string, flags: number, ...rest: Uint8Array[]) =>
     concat(await sha256(text(rpId)), Uint8Array.of(flags, 0, 0, 0, 0), ...rest);

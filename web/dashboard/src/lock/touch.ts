@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 // Asking a passkey, in the one order that is safe: check the history, touch, and see from the
-// passkey itself, or from what it signed before, that the history is its own lock's. Until then nothing may be stored, sent or
-// trusted: the control plane can show a lock of its own with the owner's real passkey in the set,
-// and a touch signs for that one as readily.
+// passkey itself, or from what it signed before, that the history is its own lock's. Until then
+// nothing may be stored, sent or trusted: the control plane can show a lock of its own with the
+// owner's real passkey in the set, and a touch signs for that one as readily.
 
 import { verifyAssertion } from './assertion';
 import { edited, extend, openChain, type Chain, type Edit, type History, type OwnChain } from './chain';

@@ -18,6 +18,7 @@ import type { ConnectionAsk, ConnectionLock } from './tab';
 import type { Touch } from './touch';
 
 import { LockStop, type Stop } from './stop';
+import { keepTransports, transportBits } from './transports';
 
 export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
 
@@ -385,7 +386,12 @@ export const passkeys = (signal?: AbortSignal): Passkeys => ({
   create: async (publicKey) => {
     const c = await navigator.credentials.create({ publicKey, signal });
     if (c === null) throw new DOMException('no passkey was made', 'NotAllowedError');
-    return c as unknown as Created;
+    const made = c as unknown as Created;
+    keepTransports({
+      credentialId: new Uint8Array(made.rawId),
+      transports: transportBits(made.response.getTransports?.() ?? []),
+    });
+    return made;
   },
 });
 
