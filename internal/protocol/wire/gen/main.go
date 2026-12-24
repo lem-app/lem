@@ -1769,7 +1769,7 @@ func examples() map[string][]example {
 			ex("start", wire.FrameTouch{FrameEnvelope: fenv(), Phase: "start", X: 195, Y: 300})},
 		"frame/files":     {ex("ok", wire.FrameFiles{FrameEnvelope: fenv()})},
 		"frame/agent_ask": {ex("ok", wire.FrameAgentAsk{FrameEnvelope: fenv()})},
-		"frame/agent_start": {ex("start", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Text: "Fix the login test;\n$(date)"}), ex("resume", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "resume"}), ex("wait", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "wait", Again: true, Text: "a"}), ex("again", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "resume", Again: true}), ex("agent", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Agent: "opencode", Text: "a"}),
+		"frame/agent_start": {ex("start", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Text: "Fix the login test;\n$(date)"}), ex("resume", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "resume"}), ex("wait", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "wait", Again: true, Text: "a"}), ex("hold", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "hold", Text: "a"}), ex("again", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "resume", Again: true}), ex("agent", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Agent: "opencode", Text: "a"}),
 			ex("longest", wire.FrameAgentStart{FrameEnvelope: fenv(), Do: "start", Text: strings.Repeat("\n", 32768)})},
 		"frame/agent_started": {ex("typed", wire.FrameAgentStarted{FrameEnvelope: fenv(), Is: "typed"}), ex("done", wire.FrameAgentStarted{FrameEnvelope: fenv(), Is: "done"})},
 		"frame/agent_setup":   {ex("on", wire.FrameAgentSetup{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentSetup{FrameEnvelope: fenv()})},

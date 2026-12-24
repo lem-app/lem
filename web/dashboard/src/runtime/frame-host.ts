@@ -244,7 +244,15 @@ export class FrameHost implements FrameHostLike {
   private others = false;
   private barShown = false;
   // A new session asked for in this terminal, until its frame says it is done with it.
-  private starting: { agent: AgentId; do: AgentStart; again: boolean; text: string } | null = null;
+  // agent is null until the machine has said which it has.
+  private starting: {
+    agent: AgentId | null;
+    do: Exclude<AgentStart, 'hold'>;
+    again: boolean;
+    text: string;
+  } | null = null;
+  // This document may have reached the machine, and typed there. Until its offer it cannot have.
+  private offered = false;
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
@@ -353,7 +361,7 @@ export class FrameHost implements FrameHostLike {
         if (!this.inited || this.starting === null) return;
         const { is } = e.data as { is: unknown };
         if (is === 'done') this.starting = null;
-        else if (is === 'typed') this.starting.do = 'wait';
+        else if (is === 'typed' && this.starting.agent !== null) this.starting.do = 'wait';
         return;
       }
       // From terminal frames only; display only, in this page's own words. Not from a document that
@@ -448,9 +456,16 @@ export class FrameHost implements FrameHostLike {
   // Starts a coding agent in this terminal, just made for it, once its frame has its init. Never a
   // guest's: this types. A frame loaded again types and sends nothing by itself: the one before may
   // have, and its word of it is lost where it was still on its way.
-  startAgent(agent: AgentId, how: 'start' | 'resume', text: string): void {
+  // With null it holds the message and types nothing, until nameAgent() says which agent.
+  startAgent(agent: AgentId | null, how: 'start' | 'resume', text: string): void {
     if (!this.own) return;
     this.starting = { agent, do: how, again: false, text };
+    if (this.inited) this.tellStart();
+  }
+
+  nameAgent(agent: AgentId): void {
+    if (this.starting === null || this.starting.agent !== null) return;
+    this.starting.agent = agent;
     if (this.inited) this.tellStart();
   }
 
@@ -460,8 +475,8 @@ export class FrameHost implements FrameHostLike {
     this.post({
       v: 1,
       t: 'agent_start',
-      do: how,
-      ...(agent === 'claude-code' ? {} : { agent }),
+      do: agent === null ? 'hold' : how,
+      ...(agent === null || agent === 'claude-code' ? {} : { agent }),
       ...(again ? { again } : {}),
       ...(text === '' ? {} : { text }),
     });
@@ -519,9 +534,10 @@ export class FrameHost implements FrameHostLike {
 
   post(msg: FrameOut): void {
     this.el.contentWindow?.postMessage(msg, this.origin);
-    // Until its offer a frame reaches no machine, and can have typed nothing there.
-    if (msg.t === 'offer' && this.starting !== null) this.starting.again = true;
+    if (msg.t === 'offer') this.offered = true;
     if (msg.t !== 'init') return;
+    if (this.offered && this.starting !== null) this.starting.again = true;
+    this.offered = false;
     this.inited = true;
     if (this.kind === 'terminal' && this.barShown) this.post({ v: 1, t: 'agent_bar', on: true });
     if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });

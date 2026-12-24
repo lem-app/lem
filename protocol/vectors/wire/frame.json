@@ -939,6 +939,12 @@
       "ok": true
     },
     {
+      "id": "agent_start-hold",
+      "name": "agent_start",
+      "json": "{\"v\":1,\"t\":\"agent_start\",\"do\":\"hold\",\"text\":\"a\"}",
+      "ok": true
+    },
+    {
       "id": "agent_start-again",
       "name": "agent_start",
       "json": "{\"v\":1,\"t\":\"agent_start\",\"do\":\"resume\",\"again\":true}",

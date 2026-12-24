@@ -531,8 +531,9 @@ test('agent_start: a terminal takes it after init, from its origin only; an app 
         s.send(start);
         s.send({ v: 1, t: 'agent_start', do: 'resume', again: true });
         s.send({ v: 1, t: 'agent_start', do: 'start', agent: 'opencode' });
+        s.send({ v: 1, t: 'agent_start', do: 'hold' });
         await settle();
-        assert.deepEqual(got, kind === 'terminal' ? [['claude-code', 'start', 'a\nb', false], ['claude-code', 'resume', '', true], ['opencode', 'start', '', false]] : []);
+        assert.deepEqual(got, kind === 'terminal' ? [['claude-code', 'start', 'a\nb', false], ['claude-code', 'resume', '', true], ['opencode', 'start', '', false], ['claude-code', 'hold', '', false]] : []);
     }
 });
 

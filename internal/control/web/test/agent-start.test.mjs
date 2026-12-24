@@ -54,6 +54,23 @@ test('what is no line of its own types nothing', async () => {
     }
 });
 
+test('held until it is known whose it is, it shows the message, types nothing and tells what the user typed', async () => {
+    const { s, typed, said, now, pass } = setup({ of: 'claude-code', what: 'hold' });
+    await settle();
+    s.step();
+    pass(START.plugin);
+    pass(START.prompt);
+    s.type();
+    s.press();
+    const held = { label: 'Starting…', name: 'Claude', text: 'hello', startable: false };
+    assert.deepEqual(now.shown, held);
+    s.typed();
+    s.typed();
+    assert.deepEqual([typed, said, now.shown], [[], ['typed'], held]);
+    s.end();
+    assert.deepEqual([said, now.shown], [['typed', 'done'], null]);
+});
+
 // Planted: a program of the page's own choosing.
 test('an agent that is not one of the frame\'s own types nothing, and is offered no Start', async () => {
     for (const of of ['bash', 'pi', 'opencode; id', 'toString', '__proto__', '', null]) {

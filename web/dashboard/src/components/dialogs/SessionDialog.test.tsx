@@ -8,7 +8,7 @@ import type { AgentId, MachineSummary, OperationDoc } from '@/api/types';
 import { encodeOperation } from '@/api/wire';
 import { FakeSessions, aMachine, aSession, aTerminal, listed } from '@/runtime/test-sessions';
 import { agentKey } from '@/runtime/persist';
-import type { AgentSession } from '@/runtime/sessions';
+import { AGENT_WAIT_MS, type AgentSession } from '@/runtime/sessions';
 import { FULL_NOTICE } from '@/runtime/workspace';
 import { fakeWorkspace, list, OpenDialog, renderSignedIn } from '@/test-utils';
 
@@ -36,12 +36,13 @@ async function setup(
     return { ok: true, target: NEW.ref };
   });
   const startAgent = vi.fn();
+  const nameAgent = vi.fn();
   const workspace = {
     ...fakeWorkspace(),
     full: () => full,
     snapshot: {
       waiting: 0,
-      tabs: machines.map((m) => ({ machineId: m.machine_id, ref: NEW.ref, host: { startAgent } })),
+      tabs: machines.map((m) => ({ machineId: m.machine_id, ref: NEW.ref, host: { startAgent, nameAgent } })),
       full: null,
       tiles: null,
     },
@@ -71,7 +72,7 @@ async function setup(
   const path = (value: string) =>
     fireEvent.change(within(dialog).getByLabelText('Folder path'), { target: { value } });
   const press = (name: string) => act(async () => void fireEvent.click(button(name)));
-  return { dialog, message, folder, button, write, pick, path, press, say, startAgent, workspace };
+  return { dialog, message, folder, button, write, pick, path, press, say, startAgent, nameAgent, workspace };
 }
 
 beforeEach(() => {
@@ -279,9 +280,11 @@ describe('New session', () => {
     await d.press('Send');
     await waitFor(() => expect(d.workspace.open).toHaveBeenCalled());
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(d.startAgent).not.toHaveBeenCalled();
+    expect(d.startAgent.mock.calls).toEqual([[null, 'start', 'hello']]);
+    expect(d.nameAgent).not.toHaveBeenCalled();
     await d.say(['claude-code', 'opencode']);
-    expect(d.startAgent.mock.calls).toEqual([['opencode', 'start', 'hello']]);
+    expect(d.nameAgent.mock.calls).toEqual([['opencode']]);
+    expect(d.startAgent).toHaveBeenCalledTimes(1);
     expect(last()).toBe('opencode');
   });
 
@@ -293,8 +296,30 @@ describe('New session', () => {
     const d = await setup([], [ALPHA], false, null);
     await d.press('Resume');
     await d.say([...says]);
-    await waitFor(() => expect(d.startAgent.mock.calls).toEqual([[agent, 'resume', '']]));
+    await waitFor(() => expect(d.nameAgent.mock.calls).toEqual([[agent]]));
+    expect(d.startAgent.mock.calls).toEqual([[null, 'resume', '']]);
     expect(last()).toBe(was);
+  });
+
+  it.each([
+    [null, 'claude-code'],
+    ['opencode', 'opencode'],
+  ] as const)('with %j last used, a machine that never says starts %s after a while', async (was, agent) => {
+    if (was !== null) remembers(was);
+    const d = await setup([], [ALPHA], false, null);
+    vi.useFakeTimers();
+    try {
+      await d.press('Resume');
+      await act(async () => void (await vi.advanceTimersByTimeAsync(AGENT_WAIT_MS - 1)));
+      expect(d.startAgent.mock.calls).toEqual([[null, 'resume', '']]);
+      expect(d.nameAgent).not.toHaveBeenCalled();
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+      expect(d.nameAgent.mock.calls).toEqual([[agent]]);
+      await d.say(['claude-code', 'opencode']);
+      expect(d.nameAgent).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('what the machine says while the dialog is open is what is offered', async () => {

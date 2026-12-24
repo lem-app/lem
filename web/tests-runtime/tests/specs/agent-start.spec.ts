@@ -35,11 +35,13 @@ async function dialog(page: Page): Promise<ReturnType<typeof sessionDialog>> {
   return sessionDialog(page);
 }
 
+// Deaf, a frame answers no ping, and the dashboard loads it again.
+const deafens = (page: Page) => page.addInitScript(() => addEventListener('message', (e) => {
+  if (document.documentElement.dataset['deaf'] !== undefined) e.stopImmediatePropagation();
+}));
+
 async function send(page: Page, text = 'hello'): ReturnType<typeof made> {
-  // Deaf, a frame answers no ping, and the dashboard loads it again.
-  await page.addInitScript(() => addEventListener('message', (e) => {
-    if (document.documentElement.dataset['deaf'] !== undefined) e.stopImmediatePropagation();
-  }));
+  await deafens(page);
   const d = await dialog(page);
   const t0 = Date.now();
   await d.getByLabel('Message').fill(text);
@@ -104,10 +106,12 @@ test('a session starts in the folder of the last one, and its first message is t
   expect(await cpSaw(t0, [secret])).toEqual([]);
 });
 
-const sayAgents = (agents: string[]) => hostSessions(RES.termA, { raw: `${JSON.stringify({ sessions: [], more: false, agents })}\n` });
+const sessionsWith = (agents: string[]) =>
+  hostSessions(RES.termA, { raw: `${JSON.stringify({ sessions: [{ terminal: RES.termA.id, title: 'Fix it', folder: FOLDER, state: 'idle', since: Date.now() - 60_000 }], more: false, agents })}\n` });
 
 // As after a restart: which agents there are is said over a terminal, and none has said it yet.
-test('a machine that has not said which agents it has: nothing is typed until it has, and then the one it has', async ({ page }) => {
+async function sendUnsaid(page: Page): ReturnType<typeof made> {
+  await deafens(page);
   await hostSessions(RES.termA, { raw: '' });
   await signIn(page);
   await setHooks(page, ['agent-view']);
@@ -119,16 +123,54 @@ test('a machine that has not said which agents it has: nothing is typed until it
   const t0 = Date.now();
   await d.getByRole('textbox', { name: 'Message' }).fill('hello');
   await d.getByRole('button', { name: 'Send' }).click();
-  const { res, f } = await made(page, t0);
-  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  const m = await made(page, t0);
+  await expect(m.f.locator('.lem-test-rows')).toContainText('$');
+  return m;
+}
+
+test('a machine that has not said which agents it has: the message waits, and the one it has is started once it says', async ({ page }) => {
+  const { res, f } = await sendUnsaid(page);
+  await expect(strip(f)).toContainText('Starting…');
+  await expect(strip(f)).toContainText('hello');
   expect(await typed(res)).toBe('');
-  await sayAgents(['opencode']);
+  await sessionsWith(['opencode']);
   await expect(strip(f)).toContainText('Waiting for OpenCode');
   expect(await typed(res)).toBe('opencode\r');
 });
 
-const sessionsWith = (agents: string[]) =>
-  hostSessions(RES.termA, { raw: `${JSON.stringify({ sessions: [{ terminal: RES.termA.id, title: 'Fix it', folder: FOLDER, state: 'idle', since: Date.now() - 60_000 }], more: false, agents })}\n` });
+test('what the user types before the machine has said is not run', async ({ page }) => {
+  const { res, f } = await sendUnsaid(page);
+  await atTerminal(page, f);
+  await page.keyboard.type('rm -rf ');
+  await expect.poll(() => typed(res)).toBe('rm -rf ');
+  await sessionsWith(['opencode']);
+  await expect(strip(f)).toContainText(/OpenCode/i);
+  expect(await typed(res)).toBe('rm -rf ');
+  await expect(strip(f)).toContainText('OpenCode was not started');
+});
+
+test('nor when the frame is loaded again before it has', async ({ page }) => {
+  const first = await sendUnsaid(page);
+  await atTerminal(page, first.f);
+  await page.keyboard.type('rm -rf ');
+  await expect.poll(() => typed(first.res)).toBe('rm -rf ');
+  const f = await loadedAgain(page, first);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await sessionsWith(['opencode']);
+  await expect(strip(f)).toContainText(/OpenCode/i);
+  expect(await typed(first.res)).toBe('rm -rf ');
+  await expect(strip(f)).toContainText('Type opencode to start');
+});
+
+test('a message dismissed before the machine has said starts nothing', async ({ page }) => {
+  const { res, f } = await sendUnsaid(page);
+  await strip(f).getByRole('button', { name: 'Dismiss' }).click();
+  await expect(strip(f)).toBeHidden();
+  await sessionsWith(['opencode']);
+  await expect(page.getByRole('complementary').getByText('Fix it')).toBeVisible();
+  await expect(strip(f)).toBeHidden();
+  expect(await typed(res)).toBe('');
+});
 
 test('of several agents the one picked starts, has the first message, and is picked the next time', async ({ page }) => {
   await sessionsWith(['claude-code', 'opencode', 'pi']);

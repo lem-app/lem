@@ -132,19 +132,25 @@ export function agentsSaid(source: SessionsSource, machineId: string): Promise<r
   });
 }
 
-// Opens the terminal just made for a new session and has its frame start the agent there. agent is
-// asked for once it is open: the machine may say only then which it has.
+// Opens the terminal just made for a new session and has its frame start the agent there. Where the
+// machine is yet to say which it has, the frame knows of the session meanwhile, so that whatever is
+// typed there, or a frame loaded again, still keeps the agent's line from being typed.
 export async function startSession(
   workspace: Pick<Workspaces, 'open' | 'snapshot'>,
   machine: MachineSummary,
   terminal: InventoryItem,
-  agent: () => Promise<AgentId>,
+  agent: AgentId | (() => Promise<AgentId>),
   how: 'start' | 'resume',
   text: string,
 ): Promise<void> {
   await openInWorkspace(workspace, machine, terminal);
-  const which = await agent();
-  hostOf(workspace, machine, terminal)?.startAgent(which, how, text);
+  const host = hostOf(workspace, machine, terminal);
+  if (typeof agent === 'string') {
+    host?.startAgent(agent, how, text);
+    return;
+  }
+  host?.startAgent(null, how, text);
+  host?.nameAgent(await agent());
 }
 
 // Once, on the first word of an agent: from then on the layout is the user's to choose.

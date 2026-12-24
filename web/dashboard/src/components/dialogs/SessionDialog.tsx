@@ -104,10 +104,10 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
     }
     if (picked === agent) writeAgent(pageStorage(), session.user.id, agent);
     close();
-    const which = async () =>
+    const which =
       said !== null || picked !== null || source === null
         ? agent
-        : agentOf((await agentsSaid(source, machine.machine_id)) ?? AGENTS, null, last);
+        : async () => agentOf((await agentsSaid(source, machine.machine_id)) ?? AGENTS, null, last);
     startSession(workspace, machine, out.item, which, how, how === 'start' ? message : '').catch(() => {
       toast({ key: 'new-session', text: "Couldn't open the new terminal.", tone: 'warning' });
     });

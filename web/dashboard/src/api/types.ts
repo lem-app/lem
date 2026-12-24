@@ -782,7 +782,7 @@ export interface TerminalTimings {
 export type AgentId = 'claude-code' | 'opencode';
 
 // What a terminal's frame is asked to start; it types one of its own lines, or nothing.
-export type AgentStart = 'start' | 'resume' | 'wait';
+export type AgentStart = 'start' | 'resume' | 'wait' | 'hold';
 
 // What the pane's bar shows of the coding agent in its terminal.
 export type AgentLayout = 'agent' | 'terminal' | 'both';

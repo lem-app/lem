@@ -85,6 +85,17 @@ for (const w of WIDTHS) {
       await shot(page, 'opencode');
     });
 
+    test(`before the machine has said its agents at ${w} px`, async ({ page }) => {
+      await hostSessions(RES.termA, { raw: '' });
+      await signIn(page);
+      await setHooks(page, ['agent-view']);
+      await page.goto(D);
+      const { f } = await start(page);
+      await expect(strip(f)).toContainText('Starting…');
+      await expect(f.locator('.lem-test-rows')).toContainText('$');
+      await shot(page, 'unsaid');
+    });
+
     test(`right after starting at ${w} px`, async ({ page }) => {
       await home(page);
       const { res, f } = await start(page);

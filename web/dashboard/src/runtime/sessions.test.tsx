@@ -152,6 +152,12 @@ describe('SessionsStore', () => {
     expect(agents()).toEqual(['claude-code']);
   });
 
+  it('a machine that gives no list is taken to have Claude Code alone', async () => {
+    const x = await asking([[A, [aTerminal('1')]]]);
+    x.link(A).say({ s: 'cannot' });
+    expect(x.store.getSnapshot().machines[0]?.agents).toEqual(['claude-code']);
+  });
+
   // Planted: a machine that names a terminal of another machine, one there is not, and an app.
   it('shows a row only by a terminal of the machine that was asked', async () => {
     const x = await asking([
