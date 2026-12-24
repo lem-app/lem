@@ -967,6 +967,28 @@ const asking = async (f: Frame) => {
   await agent.say(state('waiting', { waiting_for: 'permission' }));
   await expect.poll(() => layout(f)).toBe('asking');
 };
+/** The agent asks in the terminal, whose history is scrolled back. */
+async function historyAsAsked(page: Page): Promise<Frame> {
+  const f = await terminal(page);
+  await activateFrame(page, f);
+  await f.locator('.xterm').click();
+  await page.keyboard.type('alt\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  await layoutButton(f, 'Agent').click();
+  await asking(f);
+  await f.locator('.xterm').hover({ position: { x: 200, y: 200 } });
+  await page.mouse.wheel(0, -600);
+  await expect(f.locator('.lem-history')).toBeVisible();
+  return f;
+}
+async function fromHistory(page: Page): Promise<Frame> {
+  const f = await historyAsAsked(page);
+  await f.locator('.lem-history').click({ position: { x: 200, y: 200 } });
+  await expect(f.getByText('Claude is asking')).toBeHidden();
+  await layoutButton(f, 'Agent').click();
+  await expect.poll(() => layout(f)).toBe('agent');
+  return f;
+}
 // What holds the keys in each state, and the last press before it, on the bar or the pane.
 const HELD: Record<string, (page: Page) => Promise<Frame>> = {
   'asking, after the connection came back': async (page) => {
@@ -979,17 +1001,15 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
     return f;
   },
   'asking, with the history scrolled back': async (page) => {
-    const f = await terminal(page);
-    await activateFrame(page, f);
-    await f.locator('.xterm').click();
-    await page.keyboard.type('alt\r');
-    await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
-    await layoutButton(f, 'Agent').click();
-    await asking(f);
-    await f.locator('.xterm').hover({ position: { x: 200, y: 200 } });
-    await page.mouse.wheel(0, -600);
-    await expect(f.locator('.lem-history')).toBeVisible();
+    const f = await historyAsAsked(page);
     await f.getByText('Claude is asking').click();
+    return f;
+  },
+  'the conversation, chosen from the history scrolled back and pressed': fromHistory,
+  'asking again, after the conversation was chosen from the history': async (page) => {
+    const f = await fromHistory(page);
+    await agent.say(state('busy'));
+    await asking(f);
     return f;
   },
   // The grid had the keys when the dashboard took them, and the session came back meanwhile.
