@@ -596,6 +596,9 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
   holds for web push. A push for the lock may therefore be replaced by a later "A session needs you" and
   never seen. `lem lock status` shows the last changes regardless, and
   Settings the passkeys that the lock has now.
+- A start counts as one of a change's three tellings even when nothing could be sent, so three restarts
+  during an outage just after a change use them up and the phone is not told; the log and
+  `lem lock status` still show it.
 - A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
   passkey from a machine until a browser that has the Change opens that machine.
 - An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in
