@@ -642,6 +642,36 @@
       }
     },
     {
+      "id": "note-unread-is-none",
+      "file": "lock/local.ts",
+      "find": "export const mustRead = (key: string): string | null => localStorage.getItem(key);",
+      "put": "export const mustRead = (key: string): string | null => read<string | null>(key, null, (t) => t);",
+      "test": {
+        "file": "lock/local.test.ts",
+        "name": "a storage that is closed to the page > never has a flag taken for written, nor the note of a passkey for absent or gone"
+      }
+    },
+    {
+      "id": "flag-unwritten-is-kept",
+      "file": "lock/store.ts",
+      "find": "if (f === null || flagOf(account) !== f) mustWrite(FLAG + account, f);",
+      "put": "if (f === null) mustWrite(FLAG + account, f);\n  else if (flagOf(account) !== f) write(FLAG + account, f);",
+      "test": {
+        "file": "lock/local.test.ts",
+        "name": "a storage that is closed to the page > never has a flag taken for written, nor the note of a passkey for absent or gone"
+      }
+    },
+    {
+      "id": "offer-unread-is-open",
+      "file": "lock/store.ts",
+      "find": "read(offerKey(account, o), true, ",
+      "put": "read(offerKey(account, o), false, ",
+      "test": {
+        "file": "lock/local.test.ts",
+        "name": "a storage that is closed to the page > has every offer answered, for one that cannot be sent away is worse than none"
+      }
+    },
+    {
       "id": "unsign-though-kept",
       "file": "lock/core.ts",
       "find": "if (added !== null && kept !== 'kept') this.leftovers.unsign(added);",
