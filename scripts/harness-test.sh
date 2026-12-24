@@ -9,6 +9,10 @@
 #
 # A section that uses another's helpers says so in its head (`# needs:`), and a
 # partial run loads them by itself.
+#
+# In a run of all of them a section that fails runs once more, alone. A pass
+# then is a record in LEM_RETRIED_OUT where LEM_RETRIED_PASS is report, and
+# fails the run anywhere else.
 
 set -euo pipefail
 
@@ -25,6 +29,8 @@ done
 . "$REPO_ROOT/scripts/lib/build.sh"
 # shellcheck source=lib/cores.sh
 . "$REPO_ROOT/scripts/lib/cores.sh"
+
+lem_retried_ready || exit
 
 IMAGE="lem-harness-test:local-$LEM_CHECKOUT_ID"
 IIDFILE="$(mktemp)"
@@ -51,9 +57,9 @@ fi
 # section plants files where another reads.
 PARTS="${LEM_HARNESS_PARTS:-4}"
 LOGS="$(mktemp -d)"
-shown=0
+shown=0 again=()
 finish() {
-  local i left=()
+  local i left=("${again[@]}")
   for ((i = shown + 1; i <= PARTS; i++)); do left+=("$NAME-$i"); done
   # Its end is bounded, since no signal ends it: one that does not answer is
   # killed, as it inherits their being ignored. `timeout` starts the program and
@@ -68,7 +74,15 @@ trap finish EXIT
 # The first signal has the others ignored before anything else, since they come
 # in twos: one more, while this leaves, would end it with containers running.
 trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
-pids=() rc=0 began=$SECONDS
+# failed_in LOG: "SECTION CHECK" for each check that failed in a part, or
+# nothing where one of them was in no section, or the part did not come to its end.
+failed_in() {
+  local n
+  n="$(sed -n '$s/^harness-test: \([1-9][0-9]*\) failed$/\1/p' "$1")"
+  [ -n "$n" ] && [ "$(grep -cE '^harness-test: failed [0-9][0-9]-[a-z0-9-]+ ' "$1")" = "$n" ] &&
+    sed -n 's/^harness-test: failed //p' "$1"
+}
+pids=() rc=0 once_more=1 began=$SECONDS
 for ((i = 1; i <= PARTS; i++)); do
   # Here and not in the part's own process, which would outlive a run stopped
   # while it waits and then start.
@@ -83,12 +97,26 @@ for ((i = 1; i <= PARTS; i++)); do
   pids+=("$!")
 done
 for ((i = 1; i <= PARTS; i++)); do
-  wait "${pids[$((i - 1))]}" || rc=1
+  wait "${pids[$((i - 1))]}" || { rc=1; failed_in "$LOGS/$i" >>"$LOGS/failed" || once_more=0; }
   echo "== part $i of $PARTS"
   cat "$LOGS/$i"
   shown=$i
 done
 took=$((SECONDS - began))
+if [ "$rc" = 1 ] && [ "$once_more" = 1 ]; then
+  mapfile -t sections < <(cut -d' ' -f1 "$LOGS/failed" | sort -u)
+  echo "== once more: ${sections[*]}"
+  cat "$LOGS"/[0-9]* >"$LOGS/first"
+  again=("$NAME-again")
+  lem_cores_take harness-test
+  if run "$NAME-again" "${sections[@]}" 2>&1 | tee "$LOGS/again" && grep -qx 'harness-test: 0 failed' "$LOGS/again"; then
+    while read -r section name; do
+      printf '%s › %s\tFAIL %s\n' "$section" "$name" "$name"
+    done <"$LOGS/failed" | lem_retried "script checks" "$LOGS/first" && rc=0
+  fi
+  again=()
+  lem_cores_give
+fi
 
 echo "== the sections, by their seconds"
 sed -n 's/^harness-test: seconds //p' "$LOGS"/[0-9]* | grep -v '(its helpers)$' | sort -rn >"$LOGS/seconds" || true

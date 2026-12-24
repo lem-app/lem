@@ -26,6 +26,8 @@ lem_args probe "$@"
 . "$REPO_ROOT/scripts/lib/build.sh"
 # shellcheck source=lib/cores.sh
 . "$REPO_ROOT/scripts/lib/cores.sh"
+# shellcheck source=lib/go-tests.sh
+. "$REPO_ROOT/scripts/lib/go-tests.sh"
 set -a
 # shellcheck source=../deploy/pins.env
 . "$REPO_ROOT/deploy/pins.env"
@@ -539,6 +541,22 @@ phase() {
   if [ "$1" = playwright ] && ! lem_retried_record_ok "$copied" "$OUT/playwright-$name" "$OUT/$name.log"; then rc=1; fi
 }
 
+# probe_again: the tests of the probe that failed run once more, alone, on the
+# same topology. The probe is one package, whose last line go test would give.
+probe_again() {
+  local package names name
+  { cat "$OUT/probe.log"; printf 'FAIL\te2e/probe\t0s\n'; } >"$OUT/probe-first.log"
+  go_failed "$OUT/probe-first.log" >"$OUT/probe-failed" || return 1
+  read -r package names <"$OUT/probe-failed"
+  rc=0
+  # shellcheck disable=SC2086
+  phase probe-again probe -test.v -test.timeout 45m -test.run "^($(tr ' ' '|' <<<"$names"))\$"
+  # shellcheck disable=SC2086
+  if [ "$rc" != 0 ] || ! go_passed "$OUT/probe-again.log" $names; then rc=1; return 1; fi
+  for name in $names; do printf '%s › %s\t--- FAIL: %s \n' "$package" "$name" "$name"; done |
+    lem_retried "go, end to end" "$OUT/probe-first.log"
+}
+
 # The lock lane's tests are what shows that a machine refuses a browser, so
 # none may drop out unseen: how many there are, and the reasons for which one
 # may be skipped, a pattern. No reason: none may.
@@ -603,7 +621,12 @@ for ph in $PHASES; do
       if [ "${E2E_LANE:-}" = lock ] && [ -n "${E2E_SHARD:-}" ]; then limit=(--global-timeout=1200000); fi
       phase browsers playwright pnpm exec playwright test "${projects[@]}" "${pw_shard[@]}" "${limit[@]}" ${PW_ARGS:-}
       ;;
-    probe) phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@" ;;
+    probe)
+      before="$rc"
+      phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@"
+      # A person's own choice of tests is told what it did, once.
+      if [ "$rc" != "$before" ] && [ $# = 0 ] && probe_again; then rc="$before"; fi
+      ;;
     revoke) phase revoke playwright pnpm exec playwright test --project=revoke ;;
     # scripts/term-bench.sh's measurements, with its TERM_BENCH_* settings. No
     # lane has this phase: it asserts nothing about Lem.

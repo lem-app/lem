@@ -497,7 +497,7 @@ event_free() { # the workflows directory
     else
       body="$(cat "$d/$f")"
       # The decision step, alone: its own lines, from its id to its run.
-      if [ "$f" = runtime-e2e.yml ] || [ "$f" = e2e.yml ]; then
+      if [[ "$f" != macos* ]]; then
         body="$(awk -v want='        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' '
           /^        id: retried$/ {s = 1; next}
           s && /^        run: / {s = 0; if ($0 != want) print "a decision step that is not retried-pass.sh: github.event"; next}

@@ -21,7 +21,7 @@ HARNESS="$(cd "$(dirname "$0")" && pwd)/harness"
 
 # Measured seconds of each section on CI's runner, to deal the parts by; one
 # not listed counts 3.
-SECONDS_OF="20-staging=108 38-candidate-green=94 16-ci-reuse=92 56-rollup=80 54-host-limit=45 29-suite-verdicts=42 64-cores=40 55-suite-results=38 30-deps-images=37 62-clean-ups=28 36-go-test-bounds=23 57-push-tier=16 48-main-only=14 59-harness-parts=9 49-undone-work=8 47-check-pr-diff=7 17-gate-yml=6 45-queue-rules=6 28-retried-pass=6 23-subnet-reservations=5 33-check-doc-refs=5"
+SECONDS_OF="20-staging=108 38-candidate-green=94 16-ci-reuse=92 56-rollup=80 54-host-limit=45 29-suite-verdicts=42 64-cores=40 55-suite-results=38 30-deps-images=37 62-clean-ups=28 36-go-test-bounds=23 76-one-retry=18 57-push-tier=16 48-main-only=14 59-harness-parts=9 49-undone-work=8 47-check-pr-diff=7 17-gate-yml=6 45-queue-rules=6 28-retried-pass=6 23-subnet-reservations=5 33-check-doc-refs=5"
 
 # parts N: each section in exactly one, the longest first to the lightest part.
 parts() {
@@ -53,6 +53,7 @@ fi
 # A helper no section loaded would make every `not helper` pass: a command that
 # is not there is written down, and fails the run at its end.
 HT_NOW=lib
+HT_FAILED=""
 HT_MISSING="$(mktemp)"
 command_not_found_handle() {
   echo "$HT_NOW: no such command: $1" | tee -a "$HT_MISSING" >&2
@@ -119,6 +120,7 @@ HT_NOW=end
 [ ! -s "$HT_MISSING" ] || bad "a helper is missing: name the section that has it in a \`# needs:\` line"
 
 sort -rn <<<"$HT_TIMES" | sed -n 's/^\([0-9.]*\) /harness-test: seconds \1 /p'
+sed -n 's/./harness-test: failed &/p' <<<"$HT_FAILED"
 echo "harness-test: $fails failed"
 HT_DONE=1
 rm -rf "$HT_TMP"

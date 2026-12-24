@@ -342,7 +342,17 @@ jobs:
         env:
           LEM_GO_TEST_RACE: "0"
           LEM_GO_TEST_DARWIN: ${{ (needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push') && '0' || '1' }}
+          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/go-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-gate-go-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
 
   harness:
     name: harness tests
@@ -370,7 +380,17 @@ jobs:
           # must not put a queue out. 360 s is 1.8 times the 200 s it takes on
           # most runners; the slowest take 1.3 times.
           LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '360' || '' }}
+          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/harness-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-gate-harness-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
 
   go-race-cp:
     name: go -race (control plane, protocol)
@@ -395,7 +415,17 @@ jobs:
       - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
         env:
           LEM_GO_TEST_RACE: cp
+          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/go-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-gate-go-race-cp-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
 
   runtime:
     name: runtime (chromium ${{ matrix.shard }}/8)
@@ -431,6 +461,7 @@ jobs:
           # workspaces and undoes the hooks it set.
           RT_SPLIT: "2"
           LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/runtime-e2e.sh --fully-parallel
       - name: Retried tests to the job summary
         if: ${{ always() && steps.live.outcome != 'failure' }}
@@ -454,7 +485,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retried-tests-runtime-chromium-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rt-out/playwright*/retried.json
+          path: |
+            ${{ runner.temp }}/rt-out/playwright*/retried.json
+            ${{ runner.temp }}/retried
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload the retried tests' first attempts
@@ -499,6 +532,7 @@ jobs:
           E2E_OUT: ${{ runner.temp }}/e2e-out
           E2E_LANES: smoke
           LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/e2e.sh
       - name: Retried tests to the job summary
         if: ${{ always() && steps.live.outcome != 'failure' }}
@@ -521,7 +555,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retried-tests-e2e-smoke-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried.json
+          path: |
+            ${{ runner.temp }}/e2e-out/*/playwright-*/retried.json
+            ${{ runner.temp }}/retried
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload the retried tests' first attempts
@@ -570,6 +606,8 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/go.yml
+    with:
+      retried_pass: ${{ needs.plan.outputs.retried_pass }}
 
   bundle:
     needs: plan
@@ -578,6 +616,8 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/bundle.yml
+    with:
+      retried_pass: ${{ needs.plan.outputs.retried_pass }}
 
   installer:
     needs: plan
@@ -586,6 +626,8 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/installer.yml
+    with:
+      retried_pass: ${{ needs.plan.outputs.retried_pass }}
 
   macos:
     needs: plan

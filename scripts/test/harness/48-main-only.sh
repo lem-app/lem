@@ -53,9 +53,10 @@ mo_scope_ok() { # e2e.sh, e2e dir (its tree), e2e.yml
   # lanes then skip.
   [ "$(grep -c "^        if: needs.reuse.outputs.proven == 'true'\$" <<<"$full")" = 3 ] &&
     [ "$(grep -c "^        if: \${{ always() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}\$" <<<"$full")" = 1 ] &&
+    [ "$(grep -c "^        if: \${{ always() && needs.reuse.outputs.proven == 'true' && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}\$" <<<"$full")" = 2 ] &&
     [ "$(grep -c "^        if: \${{ failure() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}\$" <<<"$full")" = 1 ] &&
     [ "$(grep -c "^        if: needs.reuse.outputs.proven != 'true'\$" <<<"$full")" = 1 ] &&
-    [ "$(grep -c '^      - ' <<<"$full")" = 7 ] || { echo "e2e.yml's e2e-full: its steps not on the proof" >&2; return 1; }
+    [ "$(grep -c '^      - ' <<<"$full")" = 9 ] || { echo "e2e.yml's e2e-full: its steps not on the proof" >&2; return 1; }
 }
 # The image holds e2e's specs, lib and Go outside the tree (docker/harness-test.Dockerfile).
 MO_SRC=/work/e2e-src

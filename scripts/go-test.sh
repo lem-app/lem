@@ -32,6 +32,12 @@
 # Only RACE_CP and RACE_ENGINE run under -race: the rest of the module,
 # imported upstream code, is not race-clean.
 #
+# A test that fails in the full run or a race pass runs once more, alone, under
+# the same flags. A pass then is a record in LEM_RETRIED_OUT where
+# LEM_RETRIED_PASS is report, and fails the run anywhere else. Never tried
+# again: a data race, a build, vet or gofmt failure, and a package that ended
+# before its last test (scripts/lib/go-tests.sh).
+#
 # The darwin/arm64 build, vet and test link keep Linux-only code out of the
 # engine, installer and release code; macos.yml runs their tests natively.
 #
@@ -63,6 +69,7 @@ lem_args passed "$@"
 . "$REPO_ROOT/scripts/lib/build.sh"
 # shellcheck source=lib/cores.sh
 . "$REPO_ROOT/scripts/lib/cores.sh"
+lem_retried_ready || exit
 
 # The run uses the image by the ID just built: a build elsewhere moving the tag
 # cannot change what runs.
@@ -271,9 +278,11 @@ sweep_networks() {
 # only on a network this run made, which is there for as long as it is.
 NETWORK_MADE=0
 FORMATTED=
+GO_TESTS="$(cat scripts/lib/go-tests.sh)"
+GO_LOG="$(mktemp)"
 cleanup() {
   trap '' INT TERM HUP
-  [ -z "$FORMATTED" ] || rm -f "$FORMATTED"
+  rm -f "$GO_LOG" ${FORMATTED:+"$FORMATTED"}
   if [ "$NETWORK_MADE" = 1 ]; then
     lem_clean "$CONTAINER" -- "$NETWORK"
   fi
@@ -282,6 +291,17 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'trap "" INT TERM HUP; exit 143' INT TERM HUP
+
+# tests_end CODE: the run ends as its test container did, and 90 is a pass
+# that took a retry.
+tests_end() {
+  local package name
+  [ "$1" = 90 ] || exit "$1"
+  while read -r _ package name; do
+    printf '%s › %s\t--- FAIL: %s \n' "${package#github.com/lem-app/lem/}" "$name" "$name"
+  done < <(grep '^lem-retried: ' "$GO_LOG") | lem_retried "$([ "$RACE" = 0 ] || [ "$RACE" = 1 ] && echo go || echo "go -race")" "$GO_LOG"
+  exit
+}
 
 sweep_networks
 lem_make_network go-test "$NETWORK" --label "$LEM_LABEL=go-test" \
@@ -336,6 +356,7 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
     engine) RACE_PKGS="$RACE_ENGINE" RACE_EXCLUDE="$RACE_HOLDER" ;;
     holder) RACE_PKGS="$RACE_HOLDER" ;;
   esac
+  rc=0
   docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
@@ -346,7 +367,8 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
     --env RACE_EXCLUDE="$RACE_EXCLUDE" \
     --env RACE_TIMEOUT="$RACE_TIMEOUT" \
     "$IMAGE_ID" \
-    sh -c 'set -e
+    sh -c "$GO_TESTS"'
+      set -e; go_tests_begin
       if [ "$RACE" != holder ]; then
         pkgs="$RACE_PKGS"
         if [ -n "$RACE_EXCLUDE" ]; then
@@ -356,7 +378,7 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
         echo "==> go test -race $RACE_PKGS${RACE_EXCLUDE:+, but $RACE_EXCLUDE} (LEM_GO_TEST_RACE=$RACE)"
         # No exec: go would be process 1, and the engine takes a process whose
         # parent is 1 for one whose parent has ended.
-        go test -race -count=1 -timeout "$RACE_TIMEOUT" "$@" $pkgs
+        go_tests "$pkgs" -race -count=1 -timeout "$RACE_TIMEOUT" "$@"
         exit 0
       fi
       # Each package in two processes at once, every other test of its list
@@ -383,7 +405,7 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
           [ -n "$re" ] || continue
           k=$((k + 1))
           echo "==> go test -race $p, half $((half + 1)) of its tests (LEM_GO_TEST_RACE=$RACE)"
-          go test -race -count=1 -timeout "$RACE_TIMEOUT" "$@" -run "^($re)\$" "$p" >"$out/$k" 2>&1 &
+          go_tests "$p" -race -count=1 -timeout "$RACE_TIMEOUT" "$@" -run "^($re)\$" >"$out/$k" 2>&1 &
           pids="$pids $!"
         done
       done
@@ -394,8 +416,8 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
         cat "$out/$k"
       done
       exit "$fail"' \
-    go-test "$@"
-  exit 0
+    go-test "$@" 2>&1 | tee "$GO_LOG" || rc=$?
+  tests_end "$rc"
 fi
 
 if [ "$SELECT" = 1 ]; then
@@ -419,6 +441,7 @@ fi
 
 # The test-key pass keeps its own arguments: a `-tags` there would replace
 # lem_testkeys.
+rc=0
 docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --network "$NETWORK" \
@@ -431,7 +454,8 @@ docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --env TEST_TIMEOUT="$TEST_TIMEOUT" \
   --env SLOW_PKGS="$RACE_HOLDER" \
   "$IMAGE_ID" \
-  sh -c 'set -e
+  sh -c "$GO_TESTS"'
+    set -e; go_tests_begin
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
     go vet -tags lem_testkeys ./internal/release/... ./cmd/lem/...
@@ -455,13 +479,14 @@ docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     node --test "internal/control/web/test/*.test.mjs"
     if [ "$RACE" = 1 ]; then
     echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the engine"
-    go test -race -count=1 -timeout "$RACE_TIMEOUT" "$@" $RACE_PKGS
+    go_tests "$RACE_PKGS" -race -count=1 -timeout "$RACE_TIMEOUT" "$@"
     else
       echo "==> go test -race: skipped (LEM_GO_TEST_RACE=0, the pull-request gate)"
     fi
     echo "==> go test -tags lem_testkeys (the test-key build)"
-    go test -count=1 -timeout "$TEST_TIMEOUT" -tags lem_testkeys ./internal/release/... ./cmd/lem/...
+    go_tests "./internal/release/... ./cmd/lem/..." -count=1 -timeout "$TEST_TIMEOUT" -tags lem_testkeys
     # The slowest packages first: go starts tests in the order named (each
     # package once), and one of these started last runs on alone, waiting.
-    echo "==> go test ./...";  go test -count=1 -timeout "$TEST_TIMEOUT" "$@" $SLOW_PKGS ./...' \
-  go-test "$@"
+    echo "==> go test ./...";  go_tests "$SLOW_PKGS ./..." -count=1 -timeout "$TEST_TIMEOUT" "$@"' \
+  go-test "$@" 2>&1 | tee "$GO_LOG" || rc=$?
+tests_end "$rc"

@@ -119,6 +119,7 @@ jobs:
           E2E_LANES: ${{ matrix.lanes }}
           E2E_FULL: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && '1' || '' }}
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/e2e.sh
 
       - name: Retried tests to the job summary
@@ -157,7 +158,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retried-tests-e2e-${{ strategy.job-index }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried.json
+          path: |
+            ${{ runner.temp }}/e2e-out/*/playwright-*/retried.json
+            ${{ runner.temp }}/retried
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload the retried tests' first attempts
@@ -254,6 +257,7 @@ jobs:
           E2E_FULL: "1"
           E2E_FULL_ONLY: "1"
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/e2e.sh
 
       - name: Retried tests to the job summary
@@ -274,6 +278,25 @@ jobs:
             while IFS= read -r l; do echo "::$level title=passed only on retry ($lane)::$l"; done <"$f"
           done
           [ "$found" = 1 ] || echo "no test needed a retry"
+
+      - name: Upload the retried tests' record
+        if: ${{ always() && needs.reuse.outputs.proven == 'true' && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-e2e-full-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/e2e-out/*/playwright-*/retried.json
+            ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Upload the retried tests' first attempts
+        if: ${{ always() && needs.reuse.outputs.proven == 'true' && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-traces-e2e-full-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried/
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Upload logs
         if: ${{ failure() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}
