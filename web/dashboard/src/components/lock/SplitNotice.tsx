@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
 import { sameKey } from '@/lock/state';
 import type { Passkey } from '@/lock/statements';
-import { useActive, useSides, type Side } from './MachineNames';
+import { useActive, useLockRows, useSides, type Side } from './MachineNames';
 import { addedOn, keeperName } from './passkey-kind';
 
 export const SPLIT_TEXT = {
@@ -16,7 +16,7 @@ export const SPLIT_TEXT = {
   onlyHere: 'only here',
   gone: 'Not in your account',
   next: 'Keep the list you recognise. Remove the other machines and add them again from a browser that shows that list.',
-  // Only where every machine this browser knows is on another side.
+  // Only where every machine this browser knows is proven to be on another side.
   alone:
     "If this browser's list is the wrong one, clear this site's data in it, then sign in and unlock again.",
 };
@@ -25,8 +25,9 @@ export const SPLIT_TEXT = {
 // which side is the owner's, this one's own included, so the person is shown both and says.
 export function SplitNotice() {
   const sides = useSides();
+  const rows = useLockRows();
   if (sides.length === 0) return null;
-  const alone = sides[0]?.machines.length === 0;
+  const alone = rows.every((r) => r.branch !== null);
   return (
     <Alert variant="warning" data-testid="split-machines">
       <p className="font-medium">{SPLIT_TEXT.title}</p>

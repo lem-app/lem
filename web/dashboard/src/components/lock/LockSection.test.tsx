@@ -146,6 +146,19 @@ describe('Lock in Settings', () => {
     expect(screen.queryByRole('button', { name: /^Remove Passkey/ })).toBeNull();
   });
 
+  it.each([
+    ['could not be checked', unread],
+    ['cannot write', at('locked', { stuck: true, unwritable: true })],
+    ['is not locked', at('unlocked')],
+    ['was not locked when last heard', at('offline', { off: true })],
+    ['was never heard', undefined],
+  ])('sends nobody to clear this browser while a machine %s', async (_, m_b) => {
+    const m = { m_a: split([]), ...(m_b && { m_b }) };
+    await show({ ...KNOWN, ...known(m), state: 'open' });
+    expect(screen.getByText(SPLIT_TEXT.next)).toBeTruthy();
+    expect(screen.queryByText(SPLIT_TEXT.alone)).toBeNull();
+  });
+
   it('one that was removed from the account is said to be, and can be forgotten', async () => {
     const m = { m_a: split([]), m_b: split([]), m_gone: at('offline', { on: true }) };
     const lock = await show({ ...KNOWN, ...known(m), state: 'open' });
