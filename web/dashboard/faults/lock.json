@@ -3570,6 +3570,56 @@
         "file": "lock/core.test.ts",
         "name": "a Change > that another browser was faster than is not called done"
       }
+    },
+    {
+      "id": "forget-leaves-what-was-made",
+      "file": "lock/store.ts",
+      "find": "  forgetMade(account);\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "what is left in a browser the person does not trust > is nothing of Lock, with nobody signed in"
+      }
+    },
+    {
+      "id": "forget-leaves-the-transports",
+      "file": "lock/store.ts",
+      "find": "  forgetTransports();\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "what is left in a browser the person does not trust > is nothing of Lock, with nobody signed in"
+      }
+    },
+    {
+      "id": "offer-by-this-page-alone",
+      "file": "lock/core.ts",
+      "find": "isTrusted: () => this.browser.is === 'trusted',",
+      "put": "isTrusted: () => this.d.trust.now().is === 'trusted',",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a passkey on this device > nor in a page that no one told that the person took their trust back"
+      }
+    },
+    {
+      "id": "names-key-of-the-lock-dropped-with-a-lost-change",
+      "file": "lock/names-key.ts",
+      "find": "if (!same(made.namesKeyId ?? NONE, chain.state.namesKeyId ?? NONE)) await",
+      "put": "await",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "a rename > that another Change came before is lost, and the name is the old one"
+      }
+    },
+    {
+      "id": "trust-by-the-sign-in-of-the-note",
+      "file": "lock/trust.ts",
+      "find": "session: told.session, endsAt: note.endsAt",
+      "put": "session: note.session, endsAt: note.endsAt",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > goes by its own sign-in, and by the end that the other tab noted"
+      }
     }
   ]
 }
