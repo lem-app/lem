@@ -5,6 +5,7 @@
 
 import { decodeBase64Url, encodeBase64Url, humanFingerprint } from '@lem/runtime/lem-protocol.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HeldSecret } from '@/api/operations';
 import type { MachineSummary } from '@/api/types';
 import {
   FakeAuthenticator,
@@ -16,7 +17,7 @@ import {
   MemoryLockStore,
   MemoryNamesStore,
 } from '@/test-lock';
-import { givingUp, holdStill } from '@/test-still';
+import { givingUp, holdStill, quiet } from '@/test-still';
 import { ASK_MS } from './ask';
 import type { Chain } from './chain';
 import { changeIn } from './changes';
@@ -26,6 +27,7 @@ import { LockStop, type KeeperDeps } from './keeper';
 import { openLabel } from './label';
 import { createdPasskey, decodeSigned } from './passkey';
 import { decodeFirst } from './statements';
+import { forgetPasses } from './store';
 
 holdStill();
 
@@ -710,6 +712,83 @@ describe('the key to the names', () => {
     await other.lock.look(all);
     expect(other.lock.view.names.away).not.toBeNull();
     expect(other.names.keys.size).toBe(0);
+  });
+
+  describe('is learned from a machine that gives its secret', () => {
+    /** Another browser, whose machine's secret is held back until it is let go. */
+    async function learner(over: Partial<HeldSecret> = {}) {
+      const { cp, phone, all, machines } = await named('Mac', 'mch_1');
+      const [m] = machines;
+      if (m === undefined) throw new Error('no machine');
+      await vi.waitFor(() => expect(m.namesKey).not.toBeNull());
+      const b = new Browser(cp);
+      let letGo = () => {};
+      const held = new Promise<void>((r) => (letGo = r));
+      const secret = vi.fn(async (): Promise<HeldSecret> => {
+        await held;
+        const key = await crypto.subtle.importKey('raw', new Uint8Array(m.secret), 'HKDF', false, [
+          'deriveKey',
+        ]);
+        return { key, epoch: m.epoch, pub: m.machineKey, keyVersion: m.keyVersion, ...over };
+      });
+      b.lock.close();
+      b.lock = b.page({ secret });
+      await b.lock.look(all);
+      await quiet();
+      return { b, phone, all, secret, letGo };
+    }
+
+    it('and only while this browser is in', async () => {
+      const { b, phone, all, secret, letGo } = await learner();
+      letGo();
+      expect(await b.lock.unlock(phone)).toBe('done');
+      await vi.waitFor(() => expect(shows(b.lock)).toEqual(['Mac']));
+      expect(b.names.keys.size).toBe(1);
+
+      b.names.keys.clear();
+      await forgetPasses(b.store);
+      secret.mockClear();
+      const later = b.page({ secret });
+      await later.look(all);
+      await quiet();
+      expect(later.view).toMatchObject({ state: 'locked', names: { away: 'offline' } });
+      expect(secret).not.toHaveBeenCalled();
+    });
+
+    it('and is not kept once the person signed out meanwhile', async () => {
+      const { b, phone, secret, letGo } = await learner();
+      expect(await b.lock.unlock(phone)).toBe('done');
+      await vi.waitFor(() => expect(secret).toHaveBeenCalled());
+      await forgetPasses(b.store);
+      letGo();
+      await quiet();
+      expect(b.names.keys.size).toBe(0);
+    });
+
+    it('and not by a secret of another key than the one that answered', async () => {
+      const { b, phone, secret, letGo } = await learner({ keyVersion: 7 });
+      letGo();
+      expect(await b.lock.unlock(phone)).toBe('done');
+      await quiet();
+      expect(secret).toHaveBeenCalled();
+      expect(b.names.keys.size).toBe(0);
+    });
+  });
+
+  it('goes to no machine that went back to an engine from before them', async () => {
+    const { b, all, machines } = await named('Mac', 'mch_1');
+    const [m] = machines;
+    if (m === undefined) throw new Error('no machine');
+    await vi.waitFor(() => expect(m.namesKey).not.toBeNull());
+    m.namesKey = null;
+    m.old = true;
+    await b.lock.look(all);
+    await quiet();
+    const take = vi.spyOn(m, 'take');
+    await asks(b, all);
+    await b.lock.trust('mch_1', await humanFingerprint(m.machineKey));
+    await quiet();
+    expect(take.mock.calls.filter(([t]) => t.names_key !== undefined)).toEqual([]);
   });
 
   it('opens a name beside its own passkey and no other', async () => {

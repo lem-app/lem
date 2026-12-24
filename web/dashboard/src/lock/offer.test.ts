@@ -118,6 +118,25 @@ describe('a passkey on this device', () => {
     expect(again.view.offer).toBe('here');
   });
 
+  it('not in a new lock for what opened the one before', async () => {
+    const lock = await unlocked();
+    expect(lock.view.offer).toBe('here');
+    expect(await lock.change({ off: true }, phone, ALL)).toBe('done');
+    expect(await lock.turnOn(new FakeAuthenticator(), 'Lem', ALL, (go) => go())).toHaveProperty('locked');
+    await quiet();
+    expect(lock.view).toMatchObject({ state: 'open', offer: null });
+  });
+
+  it('not in a page that was closed before this device said whether it can make one', async () => {
+    let say: (is: boolean) => void = () => {};
+    const lock = await unlocked({ makesHere: () => new Promise((r) => (say = r)) });
+    lock.close();
+    const { view } = lock;
+    say(true);
+    await quiet();
+    expect(lock.view).toBe(view);
+  });
+
   it('goes with a "Not now" where the storage is full too', async () => {
     const lock = await unlocked();
     vi.spyOn(localStorage, 'setItem').mockImplementation(() => {

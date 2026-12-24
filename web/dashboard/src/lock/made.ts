@@ -7,6 +7,8 @@
 // computer that loses power can lose the last thing written. Each has an entry of its own, so that no page
 // writes over another's.
 
+import { keysFrom, mustRead, mustWrite, write } from './local';
+
 const KEY = 'lem.lock-made.v1:';
 
 const of = (account: string): string => `${KEY}${account} `;
@@ -26,41 +28,27 @@ export function nameOf(name: string): { machineId: string; key: string | undefin
 }
 
 export function madeFor(account: string, id: string): MadeFor | null {
-  const [lockId, ...machines] = localStorage.getItem(of(account) + id)?.split(' ') ?? [];
+  const [lockId, ...machines] = mustRead(of(account) + id)?.split(' ') ?? [];
   return lockId === undefined ? null : { lockId, machines };
 }
 
 export function noteMade(account: string, id: string, { lockId, machines }: MadeFor): void {
-  try {
-    localStorage.setItem(of(account) + id, [lockId, ...machines].join(' '));
-  } catch {
-    // The storage is full. No later page tells the password manager of it, and none by an older note, which
-    // has too few machines.
-    dropMade(account, id);
-  }
+  // Where the storage is full, no later page tells the password manager of it, and none by an older note, which
+  // has too few machines.
+  if (!write(of(account) + id, [lockId, ...machines].join(' '))) dropMade(account, id);
 }
 
-export const dropMade = (account: string, id: string): void => localStorage.removeItem(of(account) + id);
-
-function notes(): string[] {
-  try {
-    return Object.keys(localStorage).filter((k) => k.startsWith(KEY));
-  } catch {
-    return [];
-  }
-}
+export const dropMade = (account: string, id: string): void => mustWrite(of(account) + id, null);
 
 export function allMade(account: string): string[] {
   const key = of(account);
-  return notes()
-    .filter((k) => k.startsWith(key))
-    .map((k) => k.slice(key.length));
+  return keysFrom(key).map((k) => k.slice(key.length));
 }
 
 export const forgetMade = (account: string): void => allMade(account).forEach((id) => dropMade(account, id));
 
 // Whether another account has any, as one has that is turning Lock on now.
-export const othersMade = (account: string): boolean => notes().some((k) => !k.startsWith(of(account)));
+export const othersMade = (account: string): boolean => keysFrom(KEY).some((k) => !k.startsWith(of(account)));
 
 const name = (account: string): string => `lem-lock-made ${account}`;
 

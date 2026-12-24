@@ -4,6 +4,7 @@
 // How long a pass may last here, by whether the person trusts this browser. That one is short is also noted
 // in this browser: for its other pages, and so that the next sign-in here finds what this one could not clear.
 
+import { keysFrom, mustWrite, read } from './local';
 import { MAX_LIFE } from './state';
 import { SHORT_LIFE } from './statements';
 
@@ -37,15 +38,12 @@ interface Note {
   endsAt: number;
 }
 
-function noted(account: string): Note | null {
-  try {
-    const [session, end] = (localStorage.getItem(SHORT + account) ?? '').split(' ');
+const noted = (account: string): Note | null =>
+  read(SHORT + account, null, (text) => {
+    const [session, end] = (text ?? '').split(' ');
     const endsAt = Number(end);
     return session && Number.isSafeInteger(endsAt) ? { session, endsAt } : null;
-  } catch {
-    return null;
-  }
-}
+  });
 
 // Another page of this browser may have heard first that it is not trusted.
 export function trustNow(account: string, told: BrowserTrust): BrowserTrust {
@@ -59,26 +57,23 @@ export function trustNow(account: string, told: BrowserTrust): BrowserTrust {
 export function noteTrust(account: string, t: BrowserTrust): boolean {
   const was = noted(account);
   try {
-    if (t.is === 'trusted') localStorage.removeItem(SHORT + account);
-    if (t.is === 'short') localStorage.setItem(SHORT + account, `${t.session} ${t.endsAt}`);
+    if (t.is === 'trusted') mustWrite(SHORT + account, null);
+    if (t.is === 'short') mustWrite(SHORT + account, `${t.session} ${t.endsAt}`);
   } catch {
     // A pass names its sign-in itself. Only the clearing hangs on the note.
   }
   return t.is === 'short' && was?.session !== t.session;
 }
 
-const withKey = (prefix: string): string[] =>
-  Object.keys(localStorage)
-    .filter((k) => k.startsWith(prefix))
-    .map((k) => k.slice(prefix.length));
+const withKey = (prefix: string): string[] => keysFrom(prefix).map((k) => k.slice(prefix.length));
 
 // The accounts whose short sign-in here was another than this one. Each stays among them until cleared().
 export function leftOver(session: string | null): string[] {
   try {
     for (const account of withKey(SHORT)) {
       if (session !== null && noted(account)?.session === session) continue;
-      localStorage.setItem(LEFT + account, '1');
-      localStorage.removeItem(SHORT + account);
+      mustWrite(LEFT + account, '1');
+      mustWrite(SHORT + account, null);
     }
     return withKey(LEFT);
   } catch {
@@ -86,4 +81,4 @@ export function leftOver(session: string | null): string[] {
   }
 }
 
-export const cleared = (account: string): void => localStorage.removeItem(LEFT + account);
+export const cleared = (account: string): void => mustWrite(LEFT + account, null);

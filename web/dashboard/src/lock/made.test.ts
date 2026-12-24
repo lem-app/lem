@@ -226,6 +226,21 @@ describe('made to be added', () => {
       expect(gone).toEqual([]);
     });
 
+    it('is not noted by a page that ended as it was made, which holds up no other', async () => {
+      const { lock, id } = await made();
+      lock.close();
+      const next = page();
+      expect(await next.look(ALL)).toBe('locked');
+      const late = createdPasskey(await new FakeAuthenticator().create(next.newPasskey('Lem', true)), NOW);
+      const making = next.made(late.credentialId, true);
+      next.close();
+      await expect(making).rejects.toMatchObject({ what: 'storage' });
+      await quiet();
+      expect(allMade('u_1')).toEqual([id]);
+      await visit();
+      expect(gone).toEqual([id]);
+    });
+
     it('is not signed for once another page has called it unknown', async () => {
       const { lock, passkey, id } = await made();
       storage.removeItem(NOTE(id));

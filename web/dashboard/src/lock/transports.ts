@@ -5,6 +5,7 @@
 // that yet. Another browser asks without, and nothing is guessed in its place.
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { mustWrite, read, write } from './local';
 import type { Created } from './passkey';
 import { TRANSPORTS, type Passkey } from './statements';
 
@@ -20,13 +21,11 @@ const isKept = (v: unknown): v is Kept =>
   Array.isArray(v[1]) &&
   v[1].every((t) => typeof t === 'string');
 
-function read(): Kept[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+function kept(): Kept[] {
+  return read(KEY, [], (text) => {
+    const v: unknown = JSON.parse(text ?? '[]');
     return Array.isArray(v) ? v.filter(isKept) : [];
-  } catch {
-    return [];
-  }
+  });
 }
 
 const idOf = (b: BufferSource): string =>
@@ -47,12 +46,9 @@ export function keepTransports({
 }: Pick<Passkey, 'credentialId' | 'transports'>): void {
   if (transports === 0) return;
   const id = idOf(credentialId);
-  try {
-    const next = [...read().filter(([k]) => k !== id), [id, transportNames(transports)]].slice(-MOST);
-    localStorage.setItem(KEY, JSON.stringify(next));
-  } catch {
-    // It is asked for without, as in any other browser.
-  }
+  const next = [...kept().filter(([k]) => k !== id), [id, transportNames(transports)]].slice(-MOST);
+  // Where that fails it is asked for without, as in any other browser.
+  write(KEY, JSON.stringify(next));
 }
 
 // On the device this browser runs on, as far as it says. What saved the passkey in the browser's place may
@@ -64,11 +60,11 @@ export function onThisDevice(c: Created): boolean {
 }
 
 export const keptTransports = (credentialId: BufferSource): number =>
-  transportBits(read().find(([k]) => k === idOf(credentialId))?.[1] ?? []);
+  transportBits(kept().find(([k]) => k === idOf(credentialId))?.[1] ?? []);
 
 export const madeHere = (credentialId: BufferSource): boolean => {
   const id = idOf(credentialId);
-  return read().some(([k]) => k === id);
+  return kept().some(([k]) => k === id);
 };
 
-export const forgetTransports = (): void => localStorage.removeItem(KEY);
+export const forgetTransports = (): void => mustWrite(KEY, null);

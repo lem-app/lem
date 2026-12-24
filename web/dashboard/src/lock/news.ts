@@ -7,6 +7,9 @@
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { Chain } from './chain';
 import { passkeysAt } from './changes';
+import type { LockView } from './keeper';
+import { mustWrite, read, write } from './local';
+import type { Phase } from './phase';
 import { keepsAll } from './state';
 import type { Passkey } from './statements';
 
@@ -44,23 +47,14 @@ const AHEAD_S = 5 * 60;
 const KEY = 'lem.lock-seen.v1:';
 
 export function readNote(account: string): string | null {
-  try {
-    return localStorage.getItem(KEY + account);
-  } catch {
-    return null;
-  }
+  return read(KEY + account, null, (text) => text);
 }
 
 export function writeNote(account: string, text: string): boolean {
-  try {
-    localStorage.setItem(KEY + account, text);
-    return true;
-  } catch {
-    return false;
-  }
+  return write(KEY + account, text);
 }
 
-export const forgetNote = (account: string): void => localStorage.removeItem(KEY + account);
+export const forgetNote = (account: string): void => mustWrite(KEY + account, null);
 
 export function watchNote(account: string, fn: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
@@ -184,4 +178,97 @@ export function saw(note: Note, chain: Chain, news: News, now: number): Note {
     at: now,
     own: note.own.filter((h) => after.includes(h) || !heads.includes(h)),
   };
+}
+
+// What it goes by of the page.
+export interface Page {
+  now(): number;
+  chain(): Chain | null;
+  phase(): Phase;
+  view(): Pick<LockView, 'news' | 'passkeys'>;
+  load(): Promise<void>;
+  draw(): void;
+}
+
+export class NewsReader {
+  // The note, and the text in the store it goes with: another text there is another tab's.
+  private note: Note | null = null;
+  private noteText: string | null = null;
+  private marked: readonly string[] = [];
+  reviewing: News | null = null;
+
+  constructor(
+    private readonly account: string,
+    private readonly page: Page,
+  ) {}
+
+  take(text: string | null): void {
+    if (this.note === null || text !== this.noteText) this.note = parseNote(text);
+  }
+
+  // Also where nothing could be made of the rest of the store.
+  hasRead(text: string | null): void {
+    this.noteText = text;
+  }
+
+  keepUp(chain: Chain): void {
+    this.put(noted(this.note, chain, this.page.phase() === 'freed', this.page.now()));
+  }
+
+  // Another tab wrote the note since this one read it.
+  get isBehind(): boolean {
+    return readNote(this.account) !== this.noteText;
+  }
+
+  // A note that cannot be written holds in this page alone, and the news comes again in the next.
+  private put(next: Note): void {
+    if (next === this.note) return;
+    this.note = next;
+    const text = JSON.stringify(next);
+    if (writeNote(this.account, text)) this.noteText = text;
+  }
+
+  // On what the tabs of this browser noted last. Within a turn.
+  async renote(fn: (note: Note) => Note): Promise<void> {
+    if (this.isBehind) await this.page.load();
+    if (this.note !== null) this.put(fn(this.note));
+  }
+
+  get news(): News | null {
+    const { note } = this;
+    const chain = this.page.chain();
+    if (chain === null || note === null) return null;
+    return this.isBehind
+      ? this.page.view().news
+      : newsOf(chain, note, this.page.phase() === 'freed', this.page.now());
+  }
+
+  async saw(news: News, marked: boolean): Promise<void> {
+    this.reviewing = null;
+    if (marked) this.marked = [...this.marked, ...this.freshIn(this.page.view().passkeys)];
+    const chain = this.page.chain();
+    if (chain !== null) await this.renote((n) => saw(n, this.page.chain() ?? chain, news, this.page.now()));
+    this.page.draw();
+  }
+
+  review(news: News): void {
+    this.reviewing = news;
+    this.page.draw();
+  }
+
+  // Of a lock that took another's place, all but the passkey that was used here.
+  private freshIn(passkeys: LockView['passkeys']): string[] {
+    const { news } = this;
+    const fresh =
+      news?.what === 'again' ? passkeys.filter((p) => p.state === 'in' && !p.usedHere) : (news?.added ?? []);
+    return fresh.map((p) => encodeBase64Url(p.credentialId));
+  }
+
+  fresh(passkeys: LockView['passkeys']): string[] {
+    return [...this.freshIn(passkeys), ...this.marked];
+  }
+
+  close(): void {
+    this.note = this.reviewing = null;
+  }
 }
