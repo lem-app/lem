@@ -7,7 +7,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, U1, U2, go, screenshotPage, setHooks, signIn } from '../lib/rt.ts';
+import { D, RES, U1, U2, drawn, go, screenshotPage, setHooks, signIn } from '../lib/rt.ts';
 
 const PAGES = ['Account', 'Security', 'Lock', 'Sharing', 'Appearance', 'Notifications'];
 const address = (name: string) => `${D}/settings/${name.toLowerCase()}`;
@@ -150,7 +150,7 @@ test('pictures: the list on a phone, and each page on both', async ({ page }) =>
   test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
   const shot = async (name: string) => {
     await expect(page.getByRole('main').getByRole('status', { name: /^Loading/ })).toHaveCount(0);
-    await page.waitForTimeout(400);
+    await drawn(page);
     await screenshotPage(page, `./results/screens/preview/settings-${name}.png`);
   };
   await everything(page);
