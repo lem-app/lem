@@ -414,7 +414,7 @@ jobs:
           persist-credentials: false
       - name: The tests see each fault (scripts/faults.sh)
         run: ./scripts/faults.sh
-      # Fewer than by hand, where all of them take four times as long.
+      # Fewer than by hand, where all of them take three times as long.
       - name: The page does what it did (scripts/lock-same.sh)
         if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
         env:
