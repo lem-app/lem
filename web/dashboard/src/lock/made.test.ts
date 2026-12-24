@@ -135,6 +135,37 @@ describe('made to be added', () => {
       await vi.waitFor(() => expect(gone).toEqual([id]));
     });
 
+    it('is called unknown where a machine answers before the browser let go of what the page looked at last', async () => {
+      const { lock, id } = await made();
+      lock.close();
+      const { locks } = navigator;
+      let [held, answered] = [() => {}, () => {}];
+      const looked = new Promise<void>((r) => (held = r));
+      const second = new Promise<void>((r) => (answered = r));
+      vi.stubGlobal('navigator', {
+        locks: {
+          request: (name: string, o: LockOptions, run: (l: Lock | null) => Promise<unknown>) =>
+            locks.request(name, o, async (l) => {
+              await run(l);
+              held();
+              await second;
+              await settled();
+            }),
+        },
+      });
+      cp.relay = async (m, q) => {
+        if (q.machine_id === 'mch_2') await looked;
+        return [m];
+      };
+      const next = page();
+      next.online(ALL);
+      await next.look(ALL);
+      await vi.waitFor(() => expect(next.view.machines.get('mch_2')?.stands).toBe('locked'));
+      expect(gone).toEqual([]);
+      answered();
+      await vi.waitFor(() => expect(gone).toEqual([id]));
+    });
+
     it('is so again after a touch that was closed', async () => {
       const { lock, passkey, id } = await made();
       phone.refuse = true;
