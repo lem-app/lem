@@ -454,8 +454,8 @@
     {
       "id": "first-names-after-the-touch",
       "file": "lock/core.ts",
-      "find": "await this.namesKey.beginNames(first, names.listed);",
-      "put": "await this.namesKey.beginNames(first, this.ids('known'));",
+      "find": "await this.namesKey.beginNames(beginsId, names.listed);",
+      "put": "await this.namesKey.beginNames(beginsId, this.ids('known'));",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "with the first name the key goes > to no machine that the list hides"
@@ -464,7 +464,7 @@
     {
       "id": "first-names-none",
       "file": "lock/core.ts",
-      "find": "    if (first !== undefined) await this.namesKey.beginNames(first, names.listed);\n",
+      "find": "    if (beginsId !== undefined) await this.namesKey.beginNames(beginsId, names.listed);\n",
       "put": "",
       "test": {
         "file": "lock/names-core.test.ts",
@@ -494,7 +494,7 @@
     {
       "id": "names-key-kept-late",
       "file": "lock/core.ts",
-      "find": "if (first !== undefined && names.key !== null) await this.names.keep(first, names.key);",
+      "find": "if (beginsId !== undefined && names.key !== null) await this.names.keep(beginsId, names.key);",
       "put": "",
       "test": {
         "file": "lock/names-core.test.ts",
@@ -3304,8 +3304,8 @@
     {
       "id": "unlock-one-turn-late",
       "file": "lock/core.ts",
-      "find": "    const signer = this.signer(await this.holder());\n    const { signIn } = this;\n",
-      "put": "    await null;\n    const signer = this.signer(await this.holder());\n    const { signIn } = this;\n",
+      "find": "    const terms = this.termsOrStop(await this.holder());\n    const { signIn } = this;\n",
+      "put": "    await null;\n    const terms = this.termsOrStop(await this.holder());\n    const { signIn } = this;\n",
       "test": {
         "file": "lock/press.test.ts",
         "name": "between a press and its passkey dialog > unlocking the lock kept here asks nobody"
@@ -3324,8 +3324,8 @@
     {
       "id": "turn-on-one-turn-late",
       "file": "lock/core.ts",
-      "find": "    const no = this.overtaken(begun, flag);\n",
-      "put": "    await null;\n    const no = this.overtaken(begun, flag);\n",
+      "find": "    // Another tab may have been first meanwhile.\n    if (this.locked ||",
+      "put": "    await null;\n    // Another tab may have been first meanwhile.\n    if (this.locked ||",
       "test": {
         "file": "lock/press.test.ts",
         "name": "between a press and its passkey dialog > turning Lock on makes the ID of the lock, and at the second press seals the name of its passkey"
@@ -3364,7 +3364,7 @@
     {
       "id": "unlock-goes-over-to-none",
       "file": "lock/core.ts",
-      "find": "await this.goOver(target, over, signer, signIn, touch);",
+      "find": "await this.goOver(target, over, terms, signIn, touch);",
       "put": "void 0;",
       "test": {
         "file": "lock/core.test.ts",
@@ -3374,8 +3374,8 @@
     {
       "id": "unlock-ours-before-another",
       "file": "lock/core.ts",
-      "find": "      if (target !== undefined) await this.goOver(target, over, signer, signIn, touch);\n      else if (chain !== null) await this.passAnew(chain, signer, signIn, touch);\n",
-      "put": "      if (chain !== null) await this.passAnew(chain, signer, signIn, touch);\n      else if (target !== undefined) await this.goOver(target, over, signer, signIn, touch);\n",
+      "find": "      if (target !== undefined) await this.goOver(target, over, terms, signIn, touch);\n      else if (chain !== null) await this.passAnew(chain, terms, signIn, touch);\n",
+      "put": "      if (chain !== null) await this.passAnew(chain, terms, signIn, touch);\n      else if (target !== undefined) await this.goOver(target, over, terms, signIn, touch);\n",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a lock that was taken off at the machines > and made anew elsewhere asks for the passkey of the new one, whatever it is pressed for"
@@ -3384,7 +3384,7 @@
     {
       "id": "unlock-no-pass-anew",
       "file": "lock/core.ts",
-      "find": "await this.passAnew(chain, signer, signIn, touch);",
+      "find": "await this.passAnew(chain, terms, signIn, touch);",
       "put": "void 0;",
       "test": {
         "file": "lock/core.test.ts",
@@ -3394,8 +3394,8 @@
     {
       "id": "unlock-passes-none-over",
       "file": "lock/core.ts",
-      "find": "if (other === null && target !== undefined) this.passOver(target, outcome);",
-      "put": "",
+      "find": "      this.shown = [...this.shown.filter((c) => c !== target), target];\n",
+      "put": "      void 0;\n",
       "test": {
         "file": "lock/core.test.ts",
         "name": "the passkeys an unlock asks for > move on to the next lock that is shown where a device has none of those asked for"
@@ -3444,7 +3444,7 @@
     {
       "id": "turn-on-though-overtaken",
       "file": "lock/core.ts",
-      "find": "    const no = this.overtaken(begun, flag);\n    if (no !== null) return no;\n",
+      "find": "    // Another tab may have been first meanwhile.\n    if (this.locked || flagOf(this.d.accountId) !== flag) return 'locked';\n    // Or another page told the password manager that the passkey opens nothing.\n    if (!this.leftovers.sign(begun.passkey.credentialId)) {\n      this.begun = null;\n      return 'lost';\n    }\n",
       "put": "",
       "test": {
         "file": "lock/made.test.ts",
@@ -3454,8 +3454,8 @@
     {
       "id": "turn-on-overtaken-before-the-press",
       "file": "lock/core.ts",
-      "find": "    const called = await new Promise<string>((resolve) => created((c = '') => resolve(c), begun.passkey));\n    const no = this.overtaken(begun, flag);\n    if (no !== null) return no;\n",
-      "put": "    const no = this.overtaken(begun, flag);\n    if (no !== null) return no;\n    const called = await new Promise<string>((resolve) => created((c = '') => resolve(c), begun.passkey));\n",
+      "find": "    const called = await new Promise<string>((resolve) => created((c = '') => resolve(c), begun.passkey));\n    // Another tab may have been first meanwhile.\n    if (this.locked || flagOf(this.d.accountId) !== flag) return 'locked';\n    // Or another page told the password manager that the passkey opens nothing.\n    if (!this.leftovers.sign(begun.passkey.credentialId)) {\n      this.begun = null;\n      return 'lost';\n    }\n",
+      "put": "    // Another tab may have been first meanwhile.\n    if (this.locked || flagOf(this.d.accountId) !== flag) return 'locked';\n    // Or another page told the password manager that the passkey opens nothing.\n    if (!this.leftovers.sign(begun.passkey.credentialId)) {\n      this.begun = null;\n      return 'lost';\n    }\n    const called = await new Promise<string>((resolve) => created((c = '') => resolve(c), begun.passkey));\n",
       "test": {
         "file": "lock/core.test.ts",
         "name": "two locks are never made where there is one > though another tab makes it before the second touch, or during it"
@@ -3464,8 +3464,8 @@
     {
       "id": "turn-on-term-before-the-press",
       "file": "lock/core.ts",
-      "find": "    const called = await new Promise<string>((resolve) => created((c = '') => resolve(c), begun.passkey));\n    const no = this.overtaken(begun, flag);\n    if (no !== null) return no;\n    const over = this.chain?.state.lockId ?? null;\n    const signer = this.signer(mine);\n",
-      "put": "    const signer = this.signer(mine);\n    const called = await new Promise<string>((resolve) => created((c = '') => resolve(c), begun.passkey));\n    const no = this.overtaken(begun, flag);\n    if (no !== null) return no;\n    const over = this.chain?.state.lockId ?? null;\n",
+      "find": "    const called = await new Promise<string>((resolve) => created((c = '') => resolve(c), begun.passkey));\n    // Another tab may have been first meanwhile.\n    if (this.locked || flagOf(this.d.accountId) !== flag) return 'locked';\n    // Or another page told the password manager that the passkey opens nothing.\n    if (!this.leftovers.sign(begun.passkey.credentialId)) {\n      this.begun = null;\n      return 'lost';\n    }\n    const over = this.chain?.state.lockId ?? null;\n    const terms = this.termsOrStop(mine);\n",
+      "put": "    const terms = this.termsOrStop(mine);\n    const called = await new Promise<string>((resolve) => created((c = '') => resolve(c), begun.passkey));\n    // Another tab may have been first meanwhile.\n    if (this.locked || flagOf(this.d.accountId) !== flag) return 'locked';\n    // Or another page told the password manager that the passkey opens nothing.\n    if (!this.leftovers.sign(begun.passkey.credentialId)) {\n      this.begun = null;\n      return 'lost';\n    }\n    const over = this.chain?.state.lockId ?? null;\n",
       "test": {
         "file": "lock/core.test.ts",
         "name": "turning Lock on > has its pass run from the second press"
@@ -3484,7 +3484,7 @@
     {
       "id": "turn-on-keeps-nothing",
       "file": "lock/core.ts",
-      "find": "first = await saved(() => this.keepFirst(made, begun, me, over));",
+      "find": "isOurs = await saved(() => this.keepLock(made, begun, me, over));",
       "put": "void me;",
       "test": {
         "file": "lock/core.test.ts",
@@ -3514,7 +3514,7 @@
     {
       "id": "turn-on-locks-though-another-was-first",
       "file": "lock/core.ts",
-      "find": "    if (!first) {",
+      "find": "    if (!isOurs) {",
       "put": "    if (Date.now() < 0) {",
       "test": {
         "file": "lock/core.test.ts",
@@ -3534,7 +3534,7 @@
     {
       "id": "change-keeps-nothing",
       "file": "lock/core.ts",
-      "find": "      await saved(() => this.turn(() => this.keepChange(it, edit.namesKeyId, next, signer.mine)));\n",
+      "find": "      await saved(() => this.turn(() => this.keepChange(it, edit.namesKeyId, next, terms.mine)));\n",
       "put": "      void next;\n",
       "test": {
         "file": "lock/core.test.ts",
@@ -3544,8 +3544,8 @@
     {
       "id": "change-names-key-last",
       "file": "lock/core.ts",
-      "find": "    if (first !== undefined && names.key !== null) await this.names.keep(first, names.key);\n    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n",
-      "put": "    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    if (first !== undefined && names.key !== null) await this.names.keep(first, names.key);\n",
+      "find": "    if (beginsId !== undefined && names.key !== null) await this.names.keep(beginsId, names.key);\n    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n",
+      "put": "    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    if (beginsId !== undefined && names.key !== null) await this.names.keep(beginsId, names.key);\n",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "the key to the names > that could not be written leaves no Change under it"
@@ -3664,8 +3664,8 @@
     {
       "id": "own-change-noted-late",
       "file": "lock/core.ts",
-      "find": "    await this.reader.renote((n) => withOwn(n, b64(next)));\n    const first = names.begins ? namesKeyId : undefined;\n    if (first !== undefined && names.key !== null) await this.names.keep(first, names.key);\n    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    this.pending = made;\n    this.spare",
-      "put": "    const first = names.begins ? namesKeyId : undefined;\n    if (first !== undefined && names.key !== null) await this.names.keep(first, names.key);\n    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    await this.reader.renote((n) => withOwn(n, b64(next)));\n    this.pending = made;\n    this.spare",
+      "find": "    await this.reader.renote((n) => withOwn(n, b64(next)));\n    const beginsId = names.begins ? namesKeyId : undefined;\n    if (beginsId !== undefined && names.key !== null) await this.names.keep(beginsId, names.key);\n    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    this.pending = made;\n    this.spare",
+      "put": "    const beginsId = names.begins ? namesKeyId : undefined;\n    if (beginsId !== undefined && names.key !== null) await this.names.keep(beginsId, names.key);\n    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    await this.reader.renote((n) => withOwn(n, b64(next)));\n    this.pending = made;\n    this.spare",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > is noted as made here before it is written, and so is a new lock"
@@ -3734,8 +3734,8 @@
     {
       "id": "turn-on-lost-for-good",
       "file": "lock/core.ts",
-      "find": "return null;\n    this.begun = null;\n    return 'lost';",
-      "put": "return null;\n    return 'lost';",
+      "find": "      this.begun = null;\n      return 'lost';",
+      "put": "      return 'lost';",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to turn Lock on > is not signed for once another page has called it unknown"
@@ -3744,8 +3744,8 @@
     {
       "id": "change-kept-said-last",
       "file": "lock/core.ts",
-      "find": "    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    this.pending = made;\n    this.spare = null;\n    if (first !== undefined) await this.namesKey.beginNames(first, names.listed);\n    if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, this.signIn), chain);\n    await this.refresh();\n  }",
-      "put": "    const kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (kept !== 'kept') {\n      it.kept = kept;\n      return this.load();\n    }\n    this.pending = made;\n    this.spare = null;\n    if (first !== undefined) await this.namesKey.beginNames(first, names.listed);\n    if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, this.signIn), chain);\n    await this.refresh();\n    it.kept = kept;\n  }",
+      "find": "    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    this.pending = made;\n    this.spare = null;\n    if (beginsId !== undefined) await this.namesKey.beginNames(beginsId, names.listed);\n    if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, this.signIn), chain);\n    await this.refresh();\n  }",
+      "put": "    const kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (kept !== 'kept') {\n      it.kept = kept;\n      return this.load();\n    }\n    this.pending = made;\n    this.spare = null;\n    if (beginsId !== undefined) await this.namesKey.beginNames(beginsId, names.listed);\n    if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, this.signIn), chain);\n    await this.refresh();\n    it.kept = kept;\n  }",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to be added > and was signed for > nor where the Change was kept, and what came after it went wrong"
@@ -3764,8 +3764,8 @@
     {
       "id": "change-bound-at-the-press",
       "file": "lock/core.ts",
-      "find": "    const signer = this.signer(await this.holder());\n    const names = this.namesFor(chain, machines);\n    this.lost = null;\n    const added = 'add' in c ? c.add.credentialId : null;\n    // Another page told the password manager that it opens nothing.\n    if (added !== null && !this.leftovers.sign(added)) return 'lost';\n    const it: Making = { chain, added, names, made: NONE, kept: 'over' };\n    const outcome = await attempt(async () => {\n      const edit = await editOf(chain.state, c, names.key);\n      it.made = await newChange(chain, edit, signer.who, signer.term, k.touch);\n      const next = headOf(await extend<Chain>(chain, [it.made]));\n      await saved(() => this.turn(() => this.keepChange(it, edit.namesKeyId, next, signer.mine)));\n    });\n    // What was signed, if anything, never left this page.\n    if (added !== null && it.kept !== 'kept') this.leftovers.unsign(added);\n    return outcome === 'done' ? this.handOn(it, there) : outcome;\n  }\n\n  // Before the touch: what a machine is while the passkey dialog is up, nobody has seen.\n  private namesFor(chain: OwnChain, machines: readonly MachineSummary[]): NamesOf {\n    const begins = chain.state.namesKeyId === undefined && this.namesKey.waitsFor.length === 0;\n    const key = begins ? newNamesKey() : this.names.key(chain.state);\n    const listed = this.machines.which(\n      underLock(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id)),\n      ({ where }) => ['locked', 'behind', 'joining'].includes(where),\n    );\n    return { key, begins, listed };\n  }\n\n  // Before it goes anywhere: after a reload the same bytes have to be sent again.\n  private async keepChange(\n    it: Making,\n    namesKeyId: Uint8Array | undefined,\n    next: Uint8Array,\n    mine: Mine,\n  ): Promise<void> {\n    const { chain, added, names, made } = it;\n    this.stillIn();\n    if (added !== null) this.leftovers.stillMade(added);\n    await this.reader.renote((n) => withOwn(n, b64(next)));\n    const first = names.begins ? namesKeyId : undefined;\n    if (first !== undefined && names.key !== null) await this.names.keep(first, names.key);\n    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    this.pending = made;\n    this.spare = null;\n    if (first !== undefined) await this.namesKey.beginNames(first, names.listed);\n    if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, this.signIn), chain);",
-      "put": "    const signer = this.signer(await this.holder());\n    Object.assign(signer.mine, { by: this.signIn });\n    const names = this.namesFor(chain, machines);\n    this.lost = null;\n    const added = 'add' in c ? c.add.credentialId : null;\n    // Another page told the password manager that it opens nothing.\n    if (added !== null && !this.leftovers.sign(added)) return 'lost';\n    const it: Making = { chain, added, names, made: NONE, kept: 'over' };\n    const outcome = await attempt(async () => {\n      const edit = await editOf(chain.state, c, names.key);\n      it.made = await newChange(chain, edit, signer.who, signer.term, k.touch);\n      const next = headOf(await extend<Chain>(chain, [it.made]));\n      await saved(() => this.turn(() => this.keepChange(it, edit.namesKeyId, next, signer.mine)));\n    });\n    // What was signed, if anything, never left this page.\n    if (added !== null && it.kept !== 'kept') this.leftovers.unsign(added);\n    return outcome === 'done' ? this.handOn(it, there) : outcome;\n  }\n\n  // Before the touch: what a machine is while the passkey dialog is up, nobody has seen.\n  private namesFor(chain: OwnChain, machines: readonly MachineSummary[]): NamesOf {\n    const begins = chain.state.namesKeyId === undefined && this.namesKey.waitsFor.length === 0;\n    const key = begins ? newNamesKey() : this.names.key(chain.state);\n    const listed = this.machines.which(\n      underLock(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id)),\n      ({ where }) => ['locked', 'behind', 'joining'].includes(where),\n    );\n    return { key, begins, listed };\n  }\n\n  // Before it goes anywhere: after a reload the same bytes have to be sent again.\n  private async keepChange(\n    it: Making,\n    namesKeyId: Uint8Array | undefined,\n    next: Uint8Array,\n    mine: Mine,\n  ): Promise<void> {\n    const { chain, added, names, made } = it;\n    this.stillIn();\n    if (added !== null) this.leftovers.stillMade(added);\n    await this.reader.renote((n) => withOwn(n, b64(next)));\n    const first = names.begins ? namesKeyId : undefined;\n    if (first !== undefined && names.key !== null) await this.names.keep(first, names.key);\n    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    this.pending = made;\n    this.spare = null;\n    if (first !== undefined) await this.namesKey.beginNames(first, names.listed);\n    if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, (mine as unknown as { by: SignIn }).by), chain);",
+      "find": "    const terms = this.termsOrStop(await this.holder());\n    const names = this.namesFor(chain, machines);\n    this.lost = null;\n    const added = 'add' in c ? c.add.credentialId : null;\n    // Another page told the password manager that it opens nothing.\n    if (added !== null && !this.leftovers.sign(added)) return 'lost';\n    const it: Making = { chain, added, names, made: NONE, kept: 'over' };\n    const outcome = await attempt(async () => {\n      const edit = await editOf(chain.state, c, names.key);\n      it.made = await newChange(chain, edit, terms.who, terms.term, k.touch);\n      const next = headOf(await extend<Chain>(chain, [it.made]));\n      await saved(() => this.turn(() => this.keepChange(it, edit.namesKeyId, next, terms.mine)));\n    });\n    // What was signed, if anything, never left this page.\n    if (added !== null && it.kept !== 'kept') this.leftovers.unsign(added);\n    return outcome === 'done' ? this.handOn(it, there) : outcome;\n  }\n\n  // Before the touch: what a machine is while the passkey dialog is up, nobody has seen.\n  private namesFor(chain: OwnChain, machines: readonly MachineSummary[]): NamesOf {\n    const begins = chain.state.namesKeyId === undefined && this.namesKey.waitsFor.length === 0;\n    const key = begins ? newNamesKey() : this.names.key(chain.state);\n    const listed = this.machines.which(\n      underLock(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id)),\n      ({ where }) => ['locked', 'behind', 'joining'].includes(where),\n    );\n    return { key, begins, listed };\n  }\n\n  // Before it goes anywhere: after a reload the same bytes have to be sent again.\n  private async keepChange(\n    it: Making,\n    namesKeyId: Uint8Array | undefined,\n    next: Uint8Array,\n    mine: Mine,\n  ): Promise<void> {\n    const { chain, added, names, made } = it;\n    this.stillIn();\n    if (added !== null) this.leftovers.stillMade(added);\n    await this.reader.renote((n) => withOwn(n, b64(next)));\n    const beginsId = names.begins ? namesKeyId : undefined;\n    if (beginsId !== undefined && names.key !== null) await this.names.keep(beginsId, names.key);\n    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    this.pending = made;\n    this.spare = null;\n    if (beginsId !== undefined) await this.namesKey.beginNames(beginsId, names.listed);\n    if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, this.signIn), chain);",
+      "put": "    const terms = this.termsOrStop(await this.holder());\n    Object.assign(terms.mine, { by: this.signIn });\n    const names = this.namesFor(chain, machines);\n    this.lost = null;\n    const added = 'add' in c ? c.add.credentialId : null;\n    // Another page told the password manager that it opens nothing.\n    if (added !== null && !this.leftovers.sign(added)) return 'lost';\n    const it: Making = { chain, added, names, made: NONE, kept: 'over' };\n    const outcome = await attempt(async () => {\n      const edit = await editOf(chain.state, c, names.key);\n      it.made = await newChange(chain, edit, terms.who, terms.term, k.touch);\n      const next = headOf(await extend<Chain>(chain, [it.made]));\n      await saved(() => this.turn(() => this.keepChange(it, edit.namesKeyId, next, terms.mine)));\n    });\n    // What was signed, if anything, never left this page.\n    if (added !== null && it.kept !== 'kept') this.leftovers.unsign(added);\n    return outcome === 'done' ? this.handOn(it, there) : outcome;\n  }\n\n  // Before the touch: what a machine is while the passkey dialog is up, nobody has seen.\n  private namesFor(chain: OwnChain, machines: readonly MachineSummary[]): NamesOf {\n    const begins = chain.state.namesKeyId === undefined && this.namesKey.waitsFor.length === 0;\n    const key = begins ? newNamesKey() : this.names.key(chain.state);\n    const listed = this.machines.which(\n      underLock(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id)),\n      ({ where }) => ['locked', 'behind', 'joining'].includes(where),\n    );\n    return { key, begins, listed };\n  }\n\n  // Before it goes anywhere: after a reload the same bytes have to be sent again.\n  private async keepChange(\n    it: Making,\n    namesKeyId: Uint8Array | undefined,\n    next: Uint8Array,\n    mine: Mine,\n  ): Promise<void> {\n    const { chain, added, names, made } = it;\n    this.stillIn();\n    if (added !== null) this.leftovers.stillMade(added);\n    await this.reader.renote((n) => withOwn(n, b64(next)));\n    const beginsId = names.begins ? namesKeyId : undefined;\n    if (beginsId !== undefined && names.key !== null) await this.names.keep(beginsId, names.key);\n    const on = { lockId: chain.state.lockId, changes: chain.changes };\n    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);\n    if (it.kept !== 'kept') return this.load();\n    this.pending = made;\n    this.spare = null;\n    if (beginsId !== undefined) await this.namesKey.beginNames(beginsId, names.listed);\n    if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, (mine as unknown as { by: SignIn }).by), chain);",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "a pass that is kept > comes with a Change into the sign-in in which that is kept, where there was none"

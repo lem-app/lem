@@ -105,7 +105,7 @@ import {
 } from './questions';
 import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
 import { sharesIn } from './report';
-import { begin, join, newChange, newPass, type Newcomer, type Touch } from './touch';
+import { begin, join, newChange, newPass, passUnder, type Newcomer, type Touch } from './touch';
 import { madeHere } from './transports';
 import { noteTrust, passEnd, trustNow, type BrowserTrust, type Term } from './trust';
 import { delegate, type MachineIdentity } from './vouch';
@@ -126,7 +126,7 @@ interface Begun {
 }
 
 // The lock that the second touch signed.
-interface First {
+interface NewLock {
   chain: OwnChain;
   namesKeyId: Uint8Array;
 }
@@ -149,8 +149,8 @@ interface Making {
   kept: 'kept' | 'other' | 'over';
 }
 
-// Who a touch is asked for here, and from when to when what it signs is good.
-interface Signer {
+// What a pass that a touch signs here is for: this browser's key, who is signed in, and from when to when.
+interface Terms {
   mine: Mine;
   who: Newcomer;
   term: Term;
@@ -976,7 +976,7 @@ export class LockKeeper implements Lock {
   }
 
   // Before the touch, for it is what the passkey signs.
-  private signer(mine: Mine): Signer {
+  private termsOrStop(mine: Mine): Terms {
     const { accountId, cpOrigin: origin } = this.d;
     return { mine, who: { accountId, browserKey: mine.browserKey, origin }, term: this.term() };
   }
@@ -996,7 +996,7 @@ export class LockKeeper implements Lock {
     const target = other ?? (chain === null ? this.shown[0] : undefined);
     if (target === undefined && this.phase() !== 'held') return 'no-machine';
     const over = chain?.state.lockId ?? null;
-    const signer = this.signer(await this.holder());
+    const terms = this.termsOrStop(await this.holder());
     const { signIn } = this;
     const by: Awaited<ReturnType<Touch>>[] = [];
     const touch: Touch = async (o) => {
@@ -1005,8 +1005,8 @@ export class LockKeeper implements Lock {
       return a;
     };
     const outcome = await attempt(async () => {
-      if (target !== undefined) await this.goOver(target, over, signer, signIn, touch);
-      else if (chain !== null) await this.passAnew(chain, signer, signIn, touch);
+      if (target !== undefined) await this.goOver(target, over, terms, signIn, touch);
+      else if (chain !== null) await this.passAnew(chain, terms, signIn, touch);
     });
     if (outcome === 'done') {
       await this.turn(() => this.judgeAll());
@@ -1014,7 +1014,10 @@ export class LockKeeper implements Lock {
       if (!this.live) return 'needs-unlock';
       this.offers.openedBy(by[0]).catch(() => {});
     }
-    if (other === null && target !== undefined) this.passOver(target, outcome);
+    // Perhaps this one was made up, and the next is the owner's. A device that holds none of the passkeys
+    // asked for offers nothing, which reads as declined.
+    if (['other-passkey', 'removed', 'declined'].includes(outcome) && other === null && target !== undefined)
+      this.shown = [...this.shown.filter((c) => c !== target), target];
     this.unsaid = outcome === 'again';
     const asked = (target ?? chain)?.state.passkeys;
     return outcome === 'declined' && asked?.every((p) => staysPut(p) && !this.isHere(p))
@@ -1031,7 +1034,7 @@ export class LockKeeper implements Lock {
   private async goOver(
     target: Chain,
     over: Uint8Array | null,
-    { mine, who, term }: Signer,
+    { mine, who, term }: Terms,
     signIn: SignIn,
     touch: Touch,
   ): Promise<void> {
@@ -1042,19 +1045,12 @@ export class LockKeeper implements Lock {
 
   private async passAnew(
     chain: OwnChain,
-    { mine, who, term }: Signer,
+    { mine, who, term }: Terms,
     signIn: SignIn,
     touch: Touch,
   ): Promise<void> {
     const pass = await newPass(chain, who, term, touch);
     await saved(() => this.turn(() => this.keepPass(passFor(mine, pass, signIn))));
-  }
-
-  // Perhaps this one was made up, and the next is the owner's. A device that holds none of the passkeys
-  // asked for offers nothing, which reads as declined.
-  private passOver(target: Chain, outcome: Outcome): void {
-    if (['other-passkey', 'removed', 'declined'].includes(outcome))
-      this.shown = [...this.shown.filter((c) => c !== target), target];
   }
 
   // Made in this browser, or used in it last.
@@ -1184,23 +1180,28 @@ export class LockKeeper implements Lock {
     this.newEnough(there);
     const mine = await this.holder();
     const called = await new Promise<string>((resolve) => created((c = '') => resolve(c), begun.passkey));
-    const no = this.overtaken(begun, flag);
-    if (no !== null) return no;
+    // Another tab may have been first meanwhile.
+    if (this.locked || flagOf(this.d.accountId) !== flag) return 'locked';
+    // Or another page told the password manager that the passkey opens nothing.
+    if (!this.leftovers.sign(begun.passkey.credentialId)) {
+      this.begun = null;
+      return 'lost';
+    }
     const over = this.chain?.state.lockId ?? null;
-    const signer = this.signer(mine);
+    const terms = this.termsOrStop(mine);
     const { signIn } = this;
-    let first = true;
+    let isOurs = true;
     let handed = false;
     const outcome = await attempt(async () => {
-      const made = await this.signFirst(begun, called, signer, k.touch);
+      const made = await this.signAndClearBegun(begun, called, terms, k.touch);
       handed = true;
       const me = passFor(mine, made.chain.first, signIn);
-      first = await saved(() => this.keepFirst(made, begun, me, over));
+      isOurs = await saved(() => this.keepLock(made, begun, me, over));
     });
     // What was signed, if anything, never left this page.
     if (!handed) this.leftovers.unsign(begun.passkey.credentialId);
     if (outcome !== 'done') return outcome;
-    if (!first) {
+    if (!isOurs) {
       const { lockId } = begun.lock;
       await this.names.drop({ lockId, namesKeyId: await namesKeyId(lockId, begun.namesKey) });
       return 'locked';
@@ -1227,31 +1228,15 @@ export class LockKeeper implements Lock {
     return this.lookAt(this.phase() === 'held' ? there : this.notSilent(there));
   }
 
-  // What another page did while the person was asked for the second press: it made a lock first, or told the
-  // password manager that this passkey opens nothing.
-  private overtaken({ passkey }: Begun, flag: ReturnType<typeof flagOf>): 'locked' | 'lost' | null {
-    if (this.locked || flagOf(this.d.accountId) !== flag) return 'locked';
-    if (this.leftovers.sign(passkey.credentialId)) return null;
-    this.begun = null;
-    return 'lost';
-  }
-
-  private async signFirst(
+  private async signAndClearBegun(
     { lock, passkey, namesKey }: Begun,
     called: string,
-    { who, term }: Signer,
+    { who, term }: Terms,
     touch: Touch,
-  ): Promise<First> {
+  ): Promise<NewLock> {
     const { accountId, rpId, cpOrigin } = this.d;
     const { lockId } = lock;
-    const pass = {
-      lockId,
-      accountId,
-      browserKey: who.browserKey,
-      issuedAt: term.from,
-      notAfter: term.until,
-      epoch: lockId,
-    };
+    const pass = passUnder({ lockId, accountId, epoch: lockId }, who, term);
     const sealedName = called === '' ? NONE : await sealLabel(lockId, namesKey, passkey, called);
     const id = await namesKeyId(lockId, namesKey);
     const passkeys = [{ ...passkey, sealedName }];
@@ -1265,8 +1250,8 @@ export class LockKeeper implements Lock {
   }
 
   // False where another tab was first with another lock.
-  private async keepFirst(
-    { chain, namesKeyId: id }: First,
+  private async keepLock(
+    { chain, namesKeyId: id }: NewLock,
     { passkey, namesKey }: Begun,
     me: Me | null,
     over: Uint8Array | null,
@@ -1366,7 +1351,7 @@ export class LockKeeper implements Lock {
     if (!(await this.newest(there))) return 'no-machine';
     const { chain } = this;
     if (chain === null || this.phase() !== 'held') return 'needs-unlock';
-    const signer = this.signer(await this.holder());
+    const terms = this.termsOrStop(await this.holder());
     const names = this.namesFor(chain, machines);
     this.lost = null;
     const added = 'add' in c ? c.add.credentialId : null;
@@ -1375,9 +1360,9 @@ export class LockKeeper implements Lock {
     const it: Making = { chain, added, names, made: NONE, kept: 'over' };
     const outcome = await attempt(async () => {
       const edit = await editOf(chain.state, c, names.key);
-      it.made = await newChange(chain, edit, signer.who, signer.term, k.touch);
+      it.made = await newChange(chain, edit, terms.who, terms.term, k.touch);
       const next = headOf(await extend<Chain>(chain, [it.made]));
-      await saved(() => this.turn(() => this.keepChange(it, edit.namesKeyId, next, signer.mine)));
+      await saved(() => this.turn(() => this.keepChange(it, edit.namesKeyId, next, terms.mine)));
     });
     // What was signed, if anything, never left this page.
     if (added !== null && it.kept !== 'kept') this.leftovers.unsign(added);
@@ -1406,14 +1391,14 @@ export class LockKeeper implements Lock {
     this.stillIn();
     if (added !== null) this.leftovers.stillMade(added);
     await this.reader.renote((n) => withOwn(n, b64(next)));
-    const first = names.begins ? namesKeyId : undefined;
-    if (first !== undefined && names.key !== null) await this.names.keep(first, names.key);
+    const beginsId = names.begins ? namesKeyId : undefined;
+    if (beginsId !== undefined && names.key !== null) await this.names.keep(beginsId, names.key);
     const on = { lockId: chain.state.lockId, changes: chain.changes };
     it.kept = await this.d.store.keepPending(this.d.accountId, made, on);
     if (it.kept !== 'kept') return this.load();
     this.pending = made;
     this.spare = null;
-    if (first !== undefined) await this.namesKey.beginNames(first, names.listed);
+    if (beginsId !== undefined) await this.namesKey.beginNames(beginsId, names.listed);
     if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, this.signIn), chain);
     await this.refresh();
   }

@@ -63,7 +63,7 @@ export interface Holder {
   browserKey: Uint8Array;
 }
 
-const passUnder = (
+export const passUnder = (
   s: Pick<State, 'lockId' | 'accountId' | 'epoch'>,
   who: Holder,
   { from, until }: Term,
