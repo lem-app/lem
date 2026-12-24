@@ -388,6 +388,24 @@ describe('the key of a pass of 30 days, once the browser is no longer trusted', 
     await unlockedAgain(lock);
   });
 
+  it('nor where another tab unlocked during that Change', async () => {
+    const { lock, trust } = await unlocked(trusted('sd_1'));
+    trust.say(short('sd_1'));
+    await quiet();
+    trust.say(trusted('sd_1'));
+    const other = await visit(trusted('sd_1'));
+    await other.lock.look(ALL);
+    const touch: Passkeys['touch'] = async (o) => {
+      expect(await other.lock.unlock(phone)).toBe('done');
+      store.wrote();
+      await quiet();
+      return phone.touch(o);
+    };
+    expect(await lock.change({ signOut: true }, { touch }, ALL)).toBe('done');
+    trust.say(short('sd_1'));
+    await unlockedAgain(lock);
+  });
+
   it('nor in a page that has not yet dropped it', async () => {
     const { lock } = await unlocked(trusted('sd_1'));
     expect(await lock.change({ signOut: true }, phone, ALL)).toBe('done');

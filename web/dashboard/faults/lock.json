@@ -2878,7 +2878,7 @@
       "put": "          this.pending = made;\n",
       "test": {
         "file": "lock/trust.test.ts",
-        "name": "the key of a pass of 30 days, once the browser is no longer trusted > nor where it went during a Change that is still on its way"
+        "name": "the key of a pass of 30 days, once the browser is no longer trusted > nor where another tab unlocked during that Change"
       }
     },
     {
