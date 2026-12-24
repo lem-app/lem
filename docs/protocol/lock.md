@@ -659,6 +659,31 @@ Both also say which passkeys were added and removed since, and that Lock was tur
 the passkey that signed it. `lem lock status` shows the last five. The date beside one is what its signer
 wrote; the log has the machine's own.
 
+A running engine tells the owner's phone as well, by the push notifications the owner turned on there
+for the Agent view, and whether the Agent view is on now or not. Without one turned on there is no push.
+
+| The machine took              | The notification                  |
+| ----------------------------- | --------------------------------- |
+| a `lock.start`                | "Lock was turned on"              |
+| a passkey added               | "A passkey was added to Lock"     |
+| a passkey removed             | "A passkey was removed from Lock" |
+| a Change that turns Lock off  | "Lock was turned off"             |
+
+- It goes from the machine to the push service, sealed to the phone. The control plane is told nothing
+  of it, and no answer to a browser says that it was sent. The push service learns that this phone was
+  sent a message, and when. The message has the size and headers of an agent's.
+- It names no passkey, person or machine. Several passkeys added or removed at once, by one Change or
+  more, are counted: "2 passkeys were added to Lock". A tap opens Lock in Settings.
+- A Change the machine had, one it refuses, and what was in the lock a machine was added with send none.
+- Each machine sends its own. Those for one change have one `tag`, a hash of the kind and the head, for
+  the browser to show them as one.
+- The first three of a kind in an hour go out at once. What comes after waits until the limit allows,
+  and goes out as one, with its count.
+- One the push service does not take is sent again after 5 minutes, then 30 minutes, 2 hours and 12
+  hours. What has not reached every one of the owner's phones when the engine stops is told to all of
+  them again at its next start, at three starts in all.
+- `lem lock off`, at the machine, sends none.
+
 `lem lock status` gives each passkey's name, where the machine has the names key, and its code. The code is a
 hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
@@ -678,11 +703,12 @@ and keeps the chain, for the owner's other machines.
 | `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the names key |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
+| `lock-told.json` | the lock ID and the head up to which the owner was told what changed. How far each start since then told it, three at most. Without it, the news begins with the next Change |
 
 `lock.json` is in format 2 from the first statement with names on, and in format 1 before. An engine from
 before names reads only the first, so a lock that has none can still go back to one.
 
-The two JSON files hold a SHA-256 of their content and are written whole, with `fsync`, before
+`lock.json` and `lock-used.json` hold a SHA-256 of their content and are written whole, with `fsync`, before
 anything acts on them. The state is made anew from the passkeys' signatures at each start. The new
 secret's epoch is written with the Change that calls for it, so a crash before the secret is
 replaced is made good at the next start. When `lock-used.json` is lost the machine makes a new
@@ -713,6 +739,18 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
   on a branch of it, at a machine that has Lock off. That lets nobody in whom the control plane could
   not let in there already, and the machine's report shows that it is behind or on a fork.
 - `lem lock off` does not keep it off: the control plane can turn Lock on again with another lock.
+- Lock cannot keep someone with a pass from silencing the push: a pass opens a terminal, and from there they
+  can delete the phone's address or stop the engine. What they cannot erase is the signed history,
+  which the owner's other browsers show.
+- Lem asks the push service to keep each push for 24 hours for a phone that is off. "A session needs you"
+  can so arrive up to a day late. Apple limits how many it keeps for such a phone, and for its own push
+  notifications says that it keeps one for each app, usually the latest; it does not say whether that
+  holds for web push. A push for the lock may therefore be replaced by a later "A session needs you" and
+  never seen. `lem lock status` shows the last changes regardless, and
+  Settings the passkeys that the lock has now.
+- A start counts as one of a change's three tellings even when nothing could be sent, so three restarts
+  during an outage just after a change use them up and the phone is not told; the log and
+  `lem lock status` still show it.
 - A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
   passkey from a machine until a browser that has the Change opens that machine.
 - An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in
@@ -755,7 +793,5 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
   deletes its delegation once a page of it hears of that. Until then the one it got on a pass of 30 days
   stays on the disk, and the machine takes it to the pass's end from whoever copies the browser's files
   or runs code in it, wherever the control plane still arranges a connection.
-- A tab that was being opened at that moment may still land, up to a minute later, with a delegation on the
-  pass of 30 days. It lives as long as the sign-in, 12 hours at most, also after the browser was closed.
 - A browser with a pass can open every terminal and app on every machine of the lock. There is no
   way to cancel one browser's pass alone: a new epoch ends them all.

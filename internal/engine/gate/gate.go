@@ -51,6 +51,11 @@ type Gate struct {
 	again bool
 	used  used
 	news  []Event
+	// How far the lock was read into news, how far News gave it, and how far it is on disk as told.
+	heard, given, told *toldTo
+	// How far each start since then gave it, the oldest first, and whether this one is among them.
+	starts  []string
+	counted bool
 	// Told, on a goroutine of its own, that there is news.
 	onNews func()
 
@@ -92,6 +97,11 @@ func (s stamp) same(o stamp) bool {
 func Open(cfg Config) (*Gate, error) {
 	g := &Gate{cfg: cfg, box: protocol.SecretBinding{CPOrigin: cfg.Machine.CPOrigin, MachineID: cfg.Machine.MachineID,
 		KeyVersion: cfg.Machine.KeyVersion}}
+	g.told, g.starts = readTold(cfg.Dir)
+	if g.told != nil {
+		heard := *g.told
+		g.heard = &heard
+	}
 	if err := g.load(); err != nil {
 		return nil, err
 	}
@@ -145,9 +155,8 @@ func (g *Gate) loadGuarded() error {
 		g.fail(err)
 		return g.follow()
 	}
-	// At the start, and after a file that could not be read, there is nothing to compare with.
-	if err == nil && g.key != nil && CodeOf(g.problem()) != Unreadable {
-		g.tell(since(g.content, g.built, c, b))
+	if err == nil {
+		g.hear(c, b)
 	}
 	g.seen, g.content, g.built = at, c, b
 	g.broken, g.again = nil, false

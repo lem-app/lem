@@ -3,8 +3,9 @@
 
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Api } from '@/api/client';
+import { ProblemError, type Api } from '@/api/client';
 import { awaitInventory, runOperation } from '@/api/operations';
+import { leavePage } from '@/lib/sharing';
 import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { fakeLock } from '@/test-lock';
 import { MachineView } from './MachineView';
@@ -80,14 +81,47 @@ describe('the machine page', () => {
 describe('removing the machine', () => {
   it('a failure shows in the dialog, which stays', async () => {
     const revokeMachine = vi.fn(async () => {
-      throw new Error('Sign in again to do that.');
+      throw new Error('No answer.');
     });
     renderView({ revokeMachine });
     fireEvent.click(await screen.findByRole('button', { name: 'Remove machine' }));
     const ask = screen.getByRole('alertdialog', { name: 'Remove alpha' });
     fireEvent.click(within(ask).getByRole('button', { name: 'Remove alpha' }));
-    expect(await within(ask).findByText('Sign in again to do that.')).toBeTruthy();
+    expect(await within(ask).findByText('No answer.')).toBeTruthy();
     expect(location.pathname).toBe('/machines/m_1');
+  });
+
+  it('without a recent sign-in: straight to the step-up, back to this dialog', async () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    const revokeMachine = vi.fn(async () => {
+      throw new ProblemError({
+        type: 'about:blank',
+        title: 'Recent sign-in required',
+        status: 401,
+        code: 'reauth_required',
+      });
+    });
+    renderView({ revokeMachine });
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove machine' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove alpha' }));
+    await waitFor(() =>
+      expect(to).toHaveBeenCalledWith(
+        `/auth/step-up?return_to=${encodeURIComponent('/machines/m_1?remove=machine')}`,
+      ),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    to.mockRestore();
+  });
+
+  it('back from the step-up: the dialog again, for one more click; nothing removed by itself', async () => {
+    history.replaceState(null, '', '/machines/m_1?remove=machine');
+    const revokeMachine = vi.fn(async () => {});
+    renderView({ revokeMachine });
+    const ask = await screen.findByRole('alertdialog', { name: 'Remove alpha' });
+    expect(location.search).toBe('');
+    expect(revokeMachine).not.toHaveBeenCalled();
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove alpha' }));
+    await waitFor(() => expect(revokeMachine).toHaveBeenCalledWith('m_1'));
   });
 
   it('what this browser knows of it for Lock goes with it, and only once it is removed', async () => {

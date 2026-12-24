@@ -114,7 +114,11 @@ async function setup(page: Page): Promise<World> {
 async function type(w: World, s: string, delay = KEY_MS) {
   await spied(w.page);
   const t0 = Date.now();
-  await w.page.keyboard.type(s, { delay });
+  for (const key of s) {
+    await w.page.keyboard.type(key);
+    // By the page's own clock: however busy it is, the guard has read between one key and the next.
+    await w.page.evaluate((ms) => new Promise((r) => setTimeout(r, ms)), delay); // wait-ok: how fast the user types
+  }
   await sleep(600);
   const stdin = await hostLog('stdin');
   const of = (r: Res) =>

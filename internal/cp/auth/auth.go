@@ -74,6 +74,7 @@ type Options struct {
 	ProviderTimeout     time.Duration
 	Now                 func() time.Time
 	OnSessionRevoked    RevocationListener
+	OnUntrust           func(sid string)
 	OnTabsEnded         func([]store.TabSession)
 	LatestEngineVersion string
 	// nil: off for everyone.
@@ -88,6 +89,7 @@ type Service struct {
 	client      *http.Client
 	now         func() time.Time
 	onRevoked   RevocationListener
+	onUntrust   func(sid string)
 	onTabsEnded func([]store.TabSession)
 	latest      string
 	agentView   func(ctx context.Context, userID string) bool
@@ -123,6 +125,7 @@ func New(o Options) *Service {
 		client:      providerClient(o.HTTPClient, o.ProviderTimeout),
 		now:         o.Now,
 		onRevoked:   o.OnSessionRevoked,
+		onUntrust:   o.OnUntrust,
 		onTabsEnded: o.OnTabsEnded,
 		latest:      o.LatestEngineVersion,
 		agentView:   o.AgentView,

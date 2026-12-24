@@ -236,9 +236,6 @@ function textInto(box, text, keep) {
 // terminal beside it stands still meanwhile.
 const WORD_NODES = 12000;
 
-// Over a user's message this page did not send, while someone else may type here: it may be
-// theirs. Who wrote it is not known, so it says only what this page knows.
-const NOT_MINE = 'Not sent from this page';
 // This page's sends still looked for: a few at most, the oldest let go first.
 const SENDING_MAX = 8;
 
@@ -256,6 +253,26 @@ class Lane {
         this.el = null;
         this.steps = 0;
     }
+}
+
+const onPage = (el) => el.isConnected && el.getClientRects().length > 0;
+
+// The first of els, each below the one before, that ends below y; one that is not shown is passed over.
+function firstBelow(els, y) {
+    let found;
+    let lo = 0;
+    let hi = els.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        let at = mid;
+        while (at < hi && !onPage(els[at])) at++;
+        if (at === hi) hi = mid;
+        else if (els[at].getBoundingClientRect().bottom > y) {
+            found = els[at];
+            hi = mid;
+        } else lo = at + 1;
+    }
+    return found;
 }
 
 // host: what the terminal's page does for the view.
@@ -285,6 +302,9 @@ export class AgentView {
         this.b = 0;
         this.stick = true;
         this.owed = 0;
+        this.reading = { width: 0, lines: [] };
+        // Where another width left the view at the end, which the reader had not gone to.
+        this.leftAt = null;
         // The height of what was taken away below, which the list keeps.
         this.pad = 0;
         // Room for what is not drawn above: see above().
@@ -336,19 +356,13 @@ export class AgentView {
         this.stepSaid = '';
         this.ticking = 0;
         this.placing = 0;
-        // A message carries where it was written, not by whom: a guest who may type writes from a
-        // Lem page and in the terminal as the owner does. So while someone else may type here,
-        // only the words this page sent (sending, until the session's copy comes back; the ids of
-        // those copies in mine) go unmarked; every other, and this page's own after a reload, says
-        // it was not sent from this page.
+        // The words this page sent, until the session's copy comes back, and the ids of those
+        // copies: they are not new to the user, and go with the files they were sent with.
         this.sending = [];
         this.mine = new Set();
         // The files this page sent with a message of mine, by the message's id: shown as files, a
         // picture as itself. A page that did not send them knows only what the words say.
         this.attached = new Map();
-        // Whether someone else may type here. Until the dashboard says so, every user message is
-        // this user's own, as it is in a terminal nobody else types in, and carries no mark.
-        this.others = false;
         this.restTimer = 0;
         this.layout = null;
         this.onScreen = true;
@@ -476,7 +490,9 @@ export class AgentView {
             e.stopPropagation();
             if (!e.repeat) this.panel.toggle();
         }, true);
-        new ResizeObserver(() => this.layPanel(() => {})).observe(this.pane);
+        const sized = new ResizeObserver(() => this.layPanel(() => {}));
+        sized.observe(this.pane);
+        sized.observe(this.scroller);
         // Focus on the grid is no press: a browser puts it there by itself, with the window or
         // with a key at nobody.
         document.addEventListener('pointerdown', (e) => {
@@ -755,6 +771,7 @@ export class AgentView {
             this.fitPanel();
         };
         const was = this.panel.open;
+        this.rewrapped();
         if (!this.visible || !this.drawn || this.stick) lay();
         else this.hold(this.firstInSight(), lay);
         if (this.panel.open !== was) {
@@ -1004,13 +1021,6 @@ export class AgentView {
         this.unshown = false;
         const since = running.size === 1 ? Date.now() : null;
         for (const id of running) if (this.began.has(id)) this.began.get(id).since = since;
-    }
-
-    othersType(on) {
-        if (on === this.others) return;
-        this.others = on;
-        for (const unit of this.at.values()) if (unit.kind === 'message') this.touch(unit);
-        this.soon();
     }
 
     // Takes one of this page's sent words off the list: the record of it, undefined when not there.
@@ -1466,6 +1476,8 @@ export class AgentView {
         else this.hold(this.firstInSight(), fn);
     }
 
+    wentToEnd() { return this.atEnd() && this.scroller.scrollTop !== this.leftAt; }
+
     atEnd() { return this.b === this.main.units.length && Math.abs(this.scroller.scrollTop) <= 8; }
 
     // Draws the units round `at` alone and puts that one at the top; past the last, the end.
@@ -1474,6 +1486,7 @@ export class AgentView {
         this.box.fit();
         const units = this.main.units;
         this.drawn = true;
+        this.leftAt = null;
         this.dirty.clear();
         for (const u of units.slice(this.a, this.b)) u.el = null;
         this.a = at < units.length ? at : this.step(units.length, -1);
@@ -1521,11 +1534,14 @@ export class AgentView {
     hold(on, fn) {
         const tops = on.map((e) => e.getBoundingClientRect().top);
         fn();
-        const at = on.findIndex((e) => e.isConnected && e.getClientRects().length > 0);
-        if (at < 0) return;
+        const at = on.findIndex(onPage);
+        if (at >= 0) this.moveBy(on[at].getBoundingClientRect().top - tops[at]);
+    }
+
+    moveBy(px) {
         // Safari scrolls by whole pixels: what it left out is made up the next time, or a long
         // answer read while it is written would creep.
-        const by = on[at].getBoundingClientRect().top - tops[at] + this.owed;
+        const by = px + this.owed;
         // To set it, even to what it is, would end the way of a wheel or a key there.
         if (Math.abs(by) < 1) {
             this.owed = by;
@@ -1537,11 +1553,42 @@ export class AgentView {
         this.owed = Math.abs(left) < 1 ? left : 0;
     }
 
+    // Left at the end by another width, the reader still reads what they did before.
+    noteReading() {
+        if (this.stick) return;
+        if (this.scroller.scrollTop === this.leftAt) {
+            this.reading.width = this.scroller.clientWidth;
+            return;
+        }
+        this.leftAt = null;
+        const { top } = this.scroller.getBoundingClientRect();
+        this.reading = {
+            width: this.scroller.clientWidth,
+            lines: this.firstInSight().map((el) => {
+                const r = el.getBoundingClientRect();
+                return { el, top: r.top - top, height: r.height };
+            }),
+        };
+    }
+
+    // The browser tells of another width once all is wrapped to it, and what was in sight is then
+    // known only from before. A line that began above the view has as much of it above as it had.
+    rewrapped() {
+        const { width, lines } = this.reading;
+        if (!this.visible || !this.drawn || this.stick || width === this.scroller.clientWidth) return;
+        const line = lines.find(({ el }) => onPage(el));
+        if (line === undefined) return;
+        const now = line.el.getBoundingClientRect();
+        const top = line.top < 0 ? line.top * (now.height / line.height) : line.top;
+        this.moveBy(now.top - this.scroller.getBoundingClientRect().top - top);
+        this.leftAt = this.atEnd() ? this.scroller.scrollTop : null;
+    }
+
     keep = (on, fn) => {
         // What is under a press stays under it, at the end too.
         const line = on.closest('.lem-agent-unit') ?? on;
         this.hold([line], fn);
-        this.stick = this.atEnd();
+        this.stick = this.wentToEnd();
         this.settle();
     };
 
@@ -1549,16 +1596,9 @@ export class AgentView {
     // again, and then the next one stands for it.
     firstInSight() {
         const top = this.scroller.getBoundingClientRect().top;
-        const units = this.main.units;
-        let lo = this.a;
-        let hi = this.b - 1;
-        while (lo < hi) {
-            const mid = (lo + hi) >> 1;
-            if (units[mid].el.getBoundingClientRect().bottom > top) hi = mid;
-            else lo = mid + 1;
-        }
+        const units = this.main.units.slice(this.a, this.b).map((u) => u.el);
         const found = [];
-        for (let e = units[lo]?.el; e; e = [...e.children].find((c) => c.getBoundingClientRect().bottom > top)) {
+        for (let e = firstBelow(units, top) ?? units.at(-1); e; e = firstBelow(e.children, top)) {
             found.unshift(e);
             if (e.getBoundingClientRect().top >= top) break;
         }
@@ -1571,6 +1611,7 @@ export class AgentView {
             this.comeBack();
             return;
         }
+        this.rewrapped();
         const units = this.main.units;
         // More than one go draws: those out of sight would be drawn and measured only to be taken away.
         if (this.stick && units.length - this.b > VIEW.more) {
@@ -1668,13 +1709,15 @@ export class AgentView {
         this.whenStill();
         // At the end still, of what is drawn: the next frame has the rest.
         if (this.stick && this.b < this.main.units.length && Math.abs(this.scroller.scrollTop) <= 8) return;
+        this.rewrapped();
         this.fill();
-        this.stick = this.atEnd();
+        this.stick = this.wentToEnd();
         this.settle();
     }
 
     // What has been in sight counts as seen; the button says how much has not.
     settle() {
+        this.noteReading();
         const units = this.main.units;
         if (this.stick) this.seen = units.length;
         else {
@@ -1800,14 +1843,8 @@ export class AgentView {
         unit.el.dataset.role = item.role;
         if (unit.form === null) {
             const body = make('div');
-            const who = user ? make('div', 'lem-agent-who') : null;
-            unit.el.append(...(who === null ? [] : [who]), body, this.copyButton(() => unit.form.text));
-            unit.form = { body, who };
-        }
-        if (unit.form.who !== null) {
-            const theirs = this.others && !this.mine.has(item.id);
-            unit.form.who.hidden = !theirs;
-            unit.form.who.textContent = theirs ? NOT_MINE : '';
+            unit.el.append(body, this.copyButton(() => unit.form.text));
+            unit.form = { body };
         }
         unit.el.classList.toggle('lem-agent-empty', this.empty(unit));
         // The user's own words are as typed, never read as Markdown; the files that end them are

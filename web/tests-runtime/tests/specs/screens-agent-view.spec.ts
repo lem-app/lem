@@ -7,6 +7,7 @@
 import { expect, test } from '../lib/fixtures.ts';
 import { D, activateFrame, drawn, hostPrint, nameOn, paneHead, phoneMore, RES, resourceFrame, signIn, splitOpen, paneMenu, menusSettled } from '../lib/rt.ts';
 import { STORY, agent, edited, layoutButton, live, result, says, sent, state, terminal, tool, units, user, view, showBoth } from '../lib/agent.ts';
+import { openAsViewer } from '../lib/viewer.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 
@@ -73,6 +74,25 @@ for (const w of WIDTHS) {
       });
     });
   }
+}
+
+for (const w of WIDTHS) {
+  const phone = w < 600;
+  test.describe(`a guest who may type, ${w} px`, () => {
+    test.use({ viewport: { width: w, height: phone ? 720 : 800 }, deviceScaleFactor: phone ? 2 : 1, hasTouch: phone, isMobile: phone });
+    test(`a guest who may type at ${w} px, after a reload`, async ({ page }) => {
+      await agent.session();
+      await agent.say(...STORY, sent('w1', 'Run the tests again'));
+      await openAsViewer(page, { typist: true });
+      await page.reload();
+      const f = await resourceFrame(page, RES.termA);
+      await activateFrame(page, f, { tap: phone });
+      if (!phone) await layoutButton(f, 'Agent').click();
+      await expect(units(f).last()).toContainText('Run the tests again');
+      await drawn(page);
+      await page.screenshot({ path: `${OUT}/agent-${w}-guest.png` });
+    });
+  });
 }
 
 // At work, back at its end, and with the work opened.
