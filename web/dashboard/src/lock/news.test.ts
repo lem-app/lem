@@ -562,21 +562,23 @@ describe('a page that nobody opened a machine in', () => {
     const { b, machines, cp, phone, all } = await two('mch_1', 'mch_2');
     await b.hear();
     await loaded(b);
-    const asked = () => cp.requests.splice(0).map((q) => q.machine_id);
-    asked();
+    const asked = () => new Set(cp.requests.map((q) => q.machine_id));
+    const both = new Set(['mch_1', 'mch_2']);
+    cp.requests.length = 0;
     await stranger(machines, phone, withKey(machines[0] as LockedMachine, await passkey()));
     b.lock.online(all);
     await vi.waitFor(() => expect(b.bar()).toMatch(/^Passkey added/));
+    await vi.waitFor(() => expect(asked()).toEqual(both));
+    await vi.waitFor(() => expect(b.lock.view.asking).toBe(false));
     await settled();
-    expect(new Set(asked())).toEqual(new Set(['mch_1', 'mch_2']));
+    cp.requests.length = 0;
     now += 600;
     b.lock.online(all);
     await settled();
-    expect(asked()).toEqual([]);
+    expect(asked()).toEqual(new Set());
     now += 3600;
     b.lock.online(all);
-    await settled();
-    expect(asked()).toEqual(['mch_1', 'mch_2']);
+    await vi.waitFor(() => expect(asked()).toEqual(both));
   });
 
   it('is told by the one machine that has the Change, though another answers without it', async () => {

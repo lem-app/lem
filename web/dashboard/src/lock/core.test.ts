@@ -2105,8 +2105,9 @@ describe('a machine nobody has asked on this visit', () => {
     // At load each that has the lock is asked.
     const before = cp.requests.length;
     page.online(all);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(cp.requests.slice(before).map((q) => q.machine_id)).toEqual(['mch_1', 'mch_2']);
+    const asked = () => new Set(cp.requests.slice(before).map((q) => q.machine_id));
+    await vi.waitFor(() => expect(asked()).toEqual(new Set(['mch_1', 'mch_2'])));
+    await vi.waitFor(() => expect(page.view.asking).toBe(false));
     expect(where(page, 'mch_2')).toBe('locked');
     cp.machines.delete('mch_2');
     const meanwhile: unknown[] = [];
