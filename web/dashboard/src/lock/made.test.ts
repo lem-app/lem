@@ -19,6 +19,7 @@ import {
   MemoryLockStore,
   WebLocks,
 } from '@/test-lock';
+import { givingUp, holdStill, quiet } from '@/test-still';
 import { ASK_MS } from './ask';
 import type { LockKeeper } from './core';
 import type { Outcome } from './keeper';
@@ -41,6 +42,8 @@ let store: MemoryLockStore;
 let cp: FakeControlPlane;
 let phone: FakeAuthenticator;
 
+holdStill();
+
 beforeEach(async () => {
   gone = [];
   storage = memoryStorage();
@@ -51,21 +54,15 @@ beforeEach(async () => {
   phone = new FakeAuthenticator();
 });
 
-// A machine whose answer is held back is given up soon.
-const timers: Timers = {
-  set: (fn: () => void, ms: number) => (ms === ASK_MS ? setTimeout(fn, 200) : null),
-  clear: (t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>),
-};
+const timers: Timers = givingUp(ASK_MS);
 const page = (own = store, waits = timers): LockKeeper =>
   lockPage(cp, { store: own, clock, timers: waits, gone: (id) => void gone.push(b64(id)) });
 
-// Everything a page does by itself once a machine has answered.
-const settled = () => new Promise((r) => setTimeout(r, 30));
 async function visit(machines = ALL, list = ALL): Promise<LockKeeper> {
   const lock = page();
   lock.online(list);
   await lock.look(machines);
-  await settled();
+  await quiet();
   return lock;
 }
 
@@ -164,7 +161,7 @@ describe('made to be added', () => {
       lock.close();
       const next = page();
       await vi.waitFor(() => expect(next.view.kept).toBe('known'));
-      await settled();
+      await quiet();
       expect(gone).toEqual([]);
       next.online(ALL);
       await next.look(ALL);
@@ -185,7 +182,7 @@ describe('made to be added', () => {
               await run(l);
               held();
               await second;
-              await settled();
+              await quiet();
             }),
         },
       });
@@ -279,7 +276,7 @@ describe('made to be added', () => {
       expect(await lock.change({ add: passkey, name: '' }, phone, ALL)).toBe('done');
       expect(lock.view.pending).toBe('add');
       expect(lock.leave(passkey.credentialId)).toBe(false);
-      await settled();
+      await quiet();
       lock.close();
       await visit();
       expect(gone).toEqual([]);
@@ -293,7 +290,7 @@ describe('made to be added', () => {
       lock.leave(passkey.credentialId);
       expect(behind.view.pending).toBeNull();
       await behind.look(ALL);
-      await settled();
+      await quiet();
       expect(gone).toEqual([]);
     });
 
@@ -310,12 +307,12 @@ describe('made to be added', () => {
       await lock.look(listed('mch_1'));
       await vi.waitFor(() => expect(lock.view.lost).toBe('add'));
       lock.leave(passkey.credentialId);
-      await settled();
+      await quiet();
       await lock.look(listed('mch_1'));
-      await settled();
+      await quiet();
       expect(gone).toEqual([]);
       await lock.look(ALL);
-      await settled();
+      await quiet();
       expect(gone).toEqual([]);
     });
 
@@ -333,7 +330,7 @@ describe('made to be added', () => {
       phone.refuse = true;
       expect(await lock.change({ add: passkey, name: '' }, phone, listed('mch_1'))).toBe('declined');
       expect(lock.leave(passkey.credentialId)).toBe(false);
-      await settled();
+      await quiet();
       expect(gone).toEqual([]);
     });
 
@@ -348,14 +345,14 @@ describe('made to be added', () => {
         return [m];
       };
       const looked = behind.look(ALL);
-      await settled();
+      await quiet();
       cp.relay = (m) => [m];
       const { lock, passkey } = await made();
       expect(await lock.change({ add: passkey, name: '' }, phone, ALL)).toBe('done');
       lock.close();
       pass();
       await looked;
-      await settled();
+      await quiet();
       expect(gone).toEqual([]);
     });
 
@@ -375,7 +372,7 @@ describe('made to be added', () => {
         return chain(a);
       };
       await next.look(ALL);
-      await settled();
+      await quiet();
       expect(gone).toEqual([]);
     });
 
@@ -420,7 +417,7 @@ describe('made to be added', () => {
       await lock.look(listed('mch_2'));
       expect(await lock.unlock(phone)).toBe('done');
       await lock.look(listed('mch_2'));
-      await settled();
+      await quiet();
     }
 
     it('nor where the database was lost and the list leaves out the machine that took it', async () => {
@@ -446,7 +443,7 @@ describe('made to be added', () => {
       cp.drop = handed;
       await lock.look(listed('mch_2'));
       await vi.waitFor(() => expect(storage.getItem(NOTE(id))).toContain('mch_2:'));
-      await settled();
+      await quiet();
       lock.close();
       cp.drop = () => false;
       expect(cp.machines.get('mch_2')?.chain?.state.passkeys).toHaveLength(1);
@@ -526,7 +523,7 @@ describe('made to be added', () => {
         await vi.waitFor(() => expect(three.chain?.state.passkeys).toHaveLength(2));
         expect(cp.machines.get('mch_2')?.chain?.state.passkeys).toHaveLength(1);
         lock.close();
-        await settled();
+        await quiet();
         lostDatabase(id);
       }
 
@@ -603,13 +600,13 @@ describe('made to be added', () => {
       };
       const touch = async (o: Parameters<FakeAuthenticator['touch']>[0]) => {
         leave();
-        await settled();
+        await quiet();
         return phone.touch(o);
       };
       const out = await lock.change({ add: passkey, name: '' }, { touch }, ALL).catch((e: unknown) => e);
       expect(out).not.toBe('done');
       expect(phone.touches - touches).toBe(when === 'before' ? 0 : 1);
-      await settled();
+      await quiet();
       await vi.waitFor(() => expect(gone).toContain(b64(passkey.credentialId)));
       expect(await store.pending('u_1')).toBeNull();
       for (const m of cp.machines.values()) expect(m.chain?.state.passkeys).toHaveLength(1);
@@ -677,7 +674,7 @@ describe('made to turn Lock on', () => {
     const lock = page();
     const touch = async (o: Parameters<FakeAuthenticator['touch']>[0]) => {
       lock.leaveNew();
-      await settled();
+      await quiet();
       return phone.touch(o);
     };
     const create = phone.create.bind(phone);
@@ -792,7 +789,7 @@ describe('made to turn Lock on', () => {
     lostDatabase(id(), { flags: true });
     cp.drop = (q) => q.machine_id === 'mch_1';
     await before.look(ALL);
-    await settled();
+    await quiet();
     expect(gone).toEqual([]);
   });
 

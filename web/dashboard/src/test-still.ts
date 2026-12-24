@@ -2,8 +2,9 @@
 // Copyright (c) 2025 Lem
 
 /**
- * What makes a run of the Lock page the same twice, for the records that same.test.ts compares: Web Crypto
- * works in parallel, and a busy machine ends its calls in another order each time.
+ * What makes a run of the Lock page the same twice, for the records that same.test.ts compares and for a test
+ * that something does not happen: Web Crypto works in parallel, and a busy machine ends its calls in another
+ * order each time, and later than any wait.
  */
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
@@ -37,27 +38,54 @@ export function holdStill(): void {
     },
   });
   Object.defineProperty(crypto, 'subtle', { configurable: true, value: inTurn });
-  const { setTimeout } = globalThis;
+  const { setTimeout, clearTimeout } = globalThis;
+  const waiting = new Set<unknown>();
+  const over = (timer: unknown) => {
+    if (waiting.delete(timer)) ended();
+  };
   // The fake Web Locks poll with it.
   globalThis.setTimeout = ((fn: () => void, ms?: number) => {
     begun();
-    return setTimeout(() => {
-      ended();
+    const timer = setTimeout(() => {
+      over(timer);
       fn();
     }, ms);
+    waiting.add(timer);
+    return timer;
   }) as typeof globalThis.setTimeout;
+  globalThis.clearTimeout = (timer) => {
+    over(timer);
+    clearTimeout(timer);
+  };
 }
 
 /** Something was added that quiet() cannot see: a request that is held. */
 export const stirred = (): void => void moved++;
 
-/** Until nothing runs any more. */
+/** Until nothing runs any more: what has not happened by then does not happen. After holdStill(). */
 export async function quiet(): Promise<void> {
   for (let calm = 0; calm < 3;) {
     const before = moved;
     await new Promise((r) => setImmediate(r));
     calm = running === 0 && moved === before ? calm + 1 : 0;
   }
+}
+
+/** Timers for a page that gives up an answer that is held back, once nothing else runs. */
+export function givingUp(after: number) {
+  const waiting = new Set<object>();
+  return {
+    set: (fn: () => void, ms: number): object | null => {
+      if (ms !== after) return null;
+      const timer = {};
+      waiting.add(timer);
+      void quiet().then(() => {
+        if (waiting.delete(timer)) fn();
+      });
+      return timer;
+    },
+    clear: (timer: unknown): void => void waiting.delete(timer as object),
+  };
 }
 
 /** The same numbers for the same seed, from 0 up to 1. */

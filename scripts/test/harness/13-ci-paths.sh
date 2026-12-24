@@ -51,10 +51,15 @@ check "ci-paths: the control plane alone: no WebKit/Firefox e2e" lacks e2e_full 
 check "ci-paths: the control plane alone: no smoke lane (its set is bigger)" lacks e2e internal/cp/adminweb/page.go
 check "ci-paths: a dashboard page: the smoke lane, not the full tier" bash -c '[ "$1" = "dashboard e2e plan_ok runtime " ]' _ "$(plan web/dashboard/src/components/MachineView.tsx)"
 for f in web/dashboard/src/lock/core.ts web/dashboard/src/components/lock/standing.ts web/dashboard/src/test-lock.ts \
-  web/dashboard/faults/lock.json web/tests-runtime/tests/specs/lock-store.spec.ts; do
+  web/dashboard/faults/lock.json web/tests-runtime/tests/specs/lock-store.spec.ts \
+  web/dashboard/src/api/operations.ts web/dashboard/src/machine/operate.ts scripts/lock-same.sh; do
   check "ci-paths: $f puts the planted faults to the tests of Lock" has lock_net "$f"
 done
-check "ci-paths: another page of the dashboard does not" lacks lock_net web/dashboard/src/components/MachineView.tsx
+for f in web/dashboard/src/components/MachineView.tsx web/dashboard/src/App.tsx web/dashboard/pnpm-lock.yaml \
+  cmd/lem/main.go internal/engine/x.go internal/cp/live/x.go internal/control/web/term.js scripts/lib/build.sh newdir/file.txt; do
+  check "ci-paths: $f does not" lacks lock_net "$f"
+done
+check "ci-paths: a Lock page beside what runs everything does" has lock_net newdir/file.txt web/dashboard/src/lock/core.ts
 for f in web/dashboard/package.json web/dashboard/pnpm-lock.yaml web/dashboard/tab.html web/dashboard/index.html \
   web/dashboard/vite.tab.config.ts web/dashboard/src/lib/root-lock.ts web/dashboard/src/lib/open-resource.ts \
   web/dashboard/term-page.ts \
@@ -153,7 +158,7 @@ fhas() { local k="$1"; shift; [[ " $(fplan "$@") " == *" $k "* ]]; }
 flacks() { ! fhas "$@"; }
 FULL_TIER="runtime_full e2e_full go_full bundle installer macos macos_installer"
 no_full_tier() { local k p; p=" $1 "; for k in $FULL_TIER; do [[ "$p" != *" $k "* ]] || return 1; done; }
-check "ci-paths fast: everything is the gate tier whole, with no full-tier suite and no race pass" bash -c '[ "$1" = "dashboard e2e e2e_cp full go harness lock_net plan_ok risky runtime " ]' _ "$FAST_ALL"
+check "ci-paths fast: everything is the gate tier whole, with no full-tier suite and no race pass" bash -c '[ "$1" = "dashboard e2e e2e_cp full go harness plan_ok risky runtime " ]' _ "$FAST_ALL"
 check "ci-paths fast: the full-ci label's everything is still the full tier" bash -c '[[ " $1 " == *" go_full "* && " $1 " == *" macos_installer "* ]]' _ "$EVERYTHING"
 for f in .github/workflows/gate.yml scripts/ci-paths.sh scripts/lib/build.sh newdir/file.txt pkg/new/thing.go; do
   check "ci-paths fast: $f runs the whole fast tier" fis_all "$f"

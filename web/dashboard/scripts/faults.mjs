@@ -56,6 +56,8 @@ async function run({ file, find, put, test, suite }, isPlanted) {
       reporters: [{}],
       // It would give one fault the code of the one before.
       fsModuleCache: false,
+      // Many run at once: time is no sign of a fault.
+      testTimeout: 60_000,
       ...(test && { maxWorkers: 1, testNamePattern: `^${literal(test.name)}$` }),
     },
     { plugins: isPlanted ? [plant] : [], cacheDir: `node_modules/.vite/faults-${process.pid}` },
@@ -93,7 +95,11 @@ async function judge(f) {
   if (ran !== 1)
     return `with it, ${ran} tests of src/${file} ran under the name "${name}". Name one, and see that the code loads.`;
   if (red.length === 0) return `"${name}" stays green with it, so nothing holds this any more.`;
-  if ((await run(f, false)).red.length > 0) return `"${name}" is red without it too.`;
+  const said = (t) => t.result().errors?.[0]?.message ?? '';
+  if (said(red[0]).startsWith('Test timed out'))
+    return `"${name}" only runs out of time with it. Have it fail at what is wrong.`;
+  const [alone] = (await run(f, false)).red;
+  if (alone) return `"${name}" is red without it too: ${said(alone)}`;
   return null;
 }
 
@@ -126,7 +132,9 @@ async function main(ids) {
   // A whole suite has every core for itself, and one test keeps two busy: with none to spare, what a fault
   // does can come after the test has looked.
   const cores = Number(process.env.VITEST_MAX_WORKERS) || availableParallelism();
-  const width = todo.every((f) => f.test) ? Math.ceil(cores / 2) : 1;
+  const width = todo.every((f) => f.test)
+    ? Number(process.env.LEM_FAULTS_AT_ONCE) || Math.ceil(cores / 2)
+    : 1;
   const worker = async () => {
     for (let f = queue.shift(); f; f = queue.shift()) await one(f);
   };

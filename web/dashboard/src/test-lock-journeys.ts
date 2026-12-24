@@ -14,8 +14,9 @@ import type { LockResult } from '@/api/signaling';
 import type { MachineSummary } from '@/api/types';
 import { ASK_MS } from '@/lock/ask';
 import type { LockKeeper } from '@/lock/core';
-import { LockStop, type Change } from '@/lock/keeper';
+import { LockStop, type Change, type Passkeys } from '@/lock/keeper';
 import { createdPasskey } from '@/lock/passkey';
+import { forgetPasses } from '@/lock/store';
 import {
   FakeAuthenticator,
   FakeControlPlane,
@@ -38,7 +39,16 @@ export async function journey(seed: number): Promise<string[]> {
   const told = new Told();
   let now = 1_800_000_000;
   const ids = ['mch_1', 'mch_2', 'mch_3'];
-  const cp = new FakeControlPlane(await Promise.all(ids.map((id) => LockedMachine.make(id))), () => now);
+  const meet = async (id: string) => {
+    const m = await LockedMachine.make(id);
+    const take = m.take.bind(m);
+    m.take = (t) => {
+      told.say('is given', id, t);
+      return take(t);
+    };
+    return m;
+  };
+  const cp = new FakeControlPlane(await Promise.all(ids.map(meet)), () => now);
   const machine = (id: string) => cp.machines.get(id) as LockedMachine;
   if (roll() < 0.25) machine(pick(ids)).old = true;
   let lossy = 0;
@@ -119,6 +129,17 @@ export async function journey(seed: number): Promise<string[]> {
   type Tab = (typeof tabs)[number];
 
   const phone = new FakeAuthenticator();
+  // The person signs out, here or in another tab, while the passkey dialog is up.
+  const inHand = (tab: Tab): Passkeys => ({
+    create: phone.create,
+    touch: async (o) => {
+      if (roll() < 0.05) {
+        told.say('signs out meanwhile');
+        await forgetPasses(tab.b.store);
+      }
+      return phone.touch(o);
+    },
+  });
   const made: { id: Uint8Array; tab: Tab }[] = [];
   const hidden = new Map<string, LockedMachine>();
   const list = (): MachineSummary[] =>
@@ -126,7 +147,11 @@ export async function journey(seed: number): Promise<string[]> {
       .filter(() => roll() < 0.9)
       .map(
         (machine_id) =>
-          ({ machine_id, online: roll() < 0.85, status: 'active' }) as unknown as MachineSummary,
+          ({
+            machine_id,
+            online: roll() < 0.85,
+            status: roll() < 0.06 ? 'revoked' : 'active',
+          }) as unknown as MachineSummary,
       );
 
   const act = async (tab: Tab, what: string, run: (page: LockKeeper) => unknown) => {
@@ -145,7 +170,7 @@ export async function journey(seed: number): Promise<string[]> {
       told.say('machine', m.id, m.state, m.chain?.state.seq, m.chain?.heads.at(-1), m.namesKey !== null);
   };
   const change = (tab: Tab, what: string, c: Change) =>
-    act(tab, what, (page) => page.change(c, phone, list()));
+    act(tab, what, (page) => page.change(c, inHand(tab), list()));
 
   const add = async (tab: Tab) => {
     if (tab.page.view.state !== 'open') return;
@@ -162,9 +187,8 @@ export async function journey(seed: number): Promise<string[]> {
     if (cp.machines.has(ADDED) || tab.page.view.state !== 'open') return;
     const at = tab.page.forNew();
     if (at === null) return;
-    const m = await LockedMachine.make(ADDED);
-    m.waits = { lockId: at.id, head: at.head };
-    m.state = 'joining';
+    const m = await meet(ADDED);
+    await m.join(at.id, at.head);
     cp.machines.set(ADDED, m);
     ids.push(ADDED);
     await act(tab, 'added', (page) => page.added(ADDED, m.machineKey, 1));
@@ -174,8 +198,18 @@ export async function journey(seed: number): Promise<string[]> {
     const own = hidden.get(id);
     if (own === undefined) hidden.set(id, machine(id));
     else hidden.delete(id);
-    cp.machines.set(id, own ?? (await LockedMachine.make(id)));
+    cp.machines.set(id, own ?? (await meet(id)));
     told.say(own ? 'its own key again' : 'another key', id);
+  };
+  const signOut = async (tab: Tab) => {
+    tab.b.here();
+    await forgetPasses(tab.b.store);
+    for (const t of tabs.filter(({ b }) => b === tab.b)) {
+      t.page.close();
+      await settle();
+      t.page = t.b.open();
+    }
+    await act(tab, 'signed out', () => null);
   };
   const byHand = async () => {
     const m = machine(pick(ids));
@@ -194,7 +228,7 @@ export async function journey(seed: number): Promise<string[]> {
   const steps: [weight: number, (tab: Tab) => unknown][] = [
     [12, (t) => act(t, 'look', (page) => page.look(list(), roll() < 0.2))],
     [12, (t) => act(t, 'list', (page) => page.online(list()))],
-    [9, (t) => act(t, 'unlock', (page) => page.unlock(phone))],
+    [9, (t) => act(t, 'unlock', (page) => page.unlock(inHand(t)))],
     [8, add],
     [6, (t) => change(t, 'rename', { ...renew, name: `Phone ${Math.floor(roll() * 9)}` })],
     [5, (t) => change(t, 'sign out others', { signOut: true })],
@@ -204,7 +238,7 @@ export async function journey(seed: number): Promise<string[]> {
       (t) =>
         act(t, 'turn on', async (page) => {
           const all = list();
-          const done = await page.turnOn(phone, 'Lem', all, (again) => again('Phone'));
+          const done = await page.turnOn(inHand(t), 'Lem', all, (again) => again('Phone'));
           page.leaveNew();
           return done;
         }),
@@ -231,6 +265,7 @@ export async function journey(seed: number): Promise<string[]> {
     [4, join],
     [4, swap],
     [3, byHand],
+    [2, signOut],
     [
       5,
       async (t) => {

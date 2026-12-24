@@ -42,6 +42,8 @@ type moveCase struct {
 
 // One of take, start, off_by_hand and join, and how the machine stands after it.
 type move struct {
+	// Seconds that go by before it.
+	After     int64          `json:"after,omitempty"`
 	Take      *wire.LockTake `json:"take,omitempty"`
 	Start     *moveStart     `json:"start,omitempty"`
 	OffByHand bool           `json:"off_by_hand,omitempty"`
@@ -72,10 +74,13 @@ type moved struct {
 	NewKey bool `json:"new_key,omitempty"`
 	// It has the key to the names of the passkeys.
 	Named bool `json:"named,omitempty"`
+	// Its report leaves out who its shares let in.
+	NoShares bool `json:"no_shares,omitempty"`
 }
 
 func (r *rig) move(m move) (then moved) {
 	r.t.Helper()
+	r.now = r.now.Add(time.Duration(m.After) * time.Second)
 	key := r.namesReport().Key
 	switch {
 	case m.Take != nil:
@@ -108,7 +113,15 @@ func (r *rig) move(m move) (then moved) {
 	rep := r.namesReport()
 	then.State, then.LockID, then.Head, then.Seq = rep.State, rep.LockID, rep.Head, uint64(rep.Seq)
 	then.NewKey, then.Named = rep.Key != key, rep.NamesKey != ""
+	then.NoShares = r.report(0, share).Shares == nil
 	return then
+}
+
+// lock.start as the browser asks for it, with its proof over this head.
+func (r *rig) startMove(l *locktest.Lock, key string, head [32]byte) move {
+	o := r.opened(key)
+	shown := l.Operation(r.browser, lock.OperationProof{Machine: here, Head: head, RequestHash: o.RequestHash, Key: o.Key, NotAfter: o.NotAfter})
+	return move{Start: &moveStart{Args: l.StartArgs(), Shown: protocol.EncodeBase64URL(shown), Key: key}}
 }
 
 // Every case, made anew with other keys, and with no word yet of what the machine says.
@@ -119,18 +132,17 @@ func moveCases(r *rig) []moveCase {
 		return take(t)
 	}
 	n := 0
-	start := func(l *locktest.Lock) move {
+	startOver := func(l *locktest.Lock, head [32]byte) move {
 		n++
-		key := fmt.Sprintf("op_%d", n)
-		o := r.opened(key)
-		shown := l.Operation(r.browser, lock.OperationProof{Machine: here, Head: l.Head(), RequestHash: o.RequestHash, Key: o.Key, NotAfter: o.NotAfter})
-		return move{Start: &moveStart{Args: l.StartArgs(), Shown: protocol.EncodeBase64URL(shown), Key: key}}
+		return r.startMove(l, fmt.Sprintf("op_%d", n), head)
 	}
+	start := func(l *locktest.Lock) move { return startOver(l, l.Head()) }
 	join := func(l *locktest.Lock) move {
 		id, head := l.ID, l.Head()
 		return move{Join: &moveJoin{LockID: protocol.EncodeBase64URL(id[:]), Head: protocol.EncodeBase64URL(head[:])}}
 	}
 	byHand := move{OffByHand: true}
+	later := func(seconds int64, m move) move { m.After = seconds; return m }
 	grant := func(l *locktest.Lock) { l.Grant(r.passkey, r.browser, r.now, time.Hour) }
 	add := func() func(*lock.Trust) { return locktest.Add(locktest.NewPasskey()) }
 	var cases []moveCase
@@ -210,10 +222,56 @@ func moveCases(r *rig) []moveCase {
 	stops := l.Change(r.passkey, locktest.TurnOff)
 	is("no key to the names once the lock is off", on, named(locktest.Take(head, name), namesKey), named(locktest.Take(l.Head(), out, anew, stops), [32]byte{8}))
 	is("a key to the names beside a Change that is refused", on, take(locktest.Take(head, name)), named(locktest.Take(l.Head(), anew), namesKey))
+
+	l = r.newLock()
+	on = start(l)
+	firstHead := l.Head()
+	started := *l
+	one, two = l.Change(r.passkey, add()), l.Change(r.passkey, add())
+	mid = started
+	mid.Adopt(one)
+	is("Changes that do not end at the head beside them", on, take(locktest.Take(firstHead, one)), take(locktest.Take(l.Head(), one)), take(locktest.Take(mid.Head(), one, two)))
+	is("nothing new beside another head", on, take(locktest.Take(mid.Head())), take(locktest.Take(l.Head(), one, two)), take(locktest.Take(firstHead, one)))
+	is("a chain on offer that does not end at the head beside it", take(l.JoinTake(mid.Head(), one, two)), take(l.JoinTake(firstHead)), take(locktest.Take(l.Head(), one)))
+	joined = join(l)
+	is("a machine added with a lock, and a chain that does not end at the head beside it", joined, take(l.JoinTake(mid.Head(), one, two)), take(l.JoinTake(firstHead)),
+		take(locktest.Take(l.Head(), one)), take(locktest.Take(l.Head(), one, two)))
+	is("no Change beside another head than that of the chain on offer", take(l.JoinTake(mid.Head(), one)), take(locktest.Take(l.Head())), take(locktest.Take(firstHead)), take(locktest.Take(mid.Head())))
+
+	offered := take(l.JoinTake(l.Head(), one, two))
+	is("a start with a proof over the first head", offered, func() move { grant(l); return startOver(l, firstHead) }(), start(l))
+	is("a start at a state with a proof over the next one", take(l.JoinTake(mid.Head(), one)), func() move { grant(&mid); return startOver(&mid, l.Head()) }())
+	l.Grant(r.passkey, r.browser, r.now.Add(-2*time.Hour), time.Hour)
+	is("a start with a pass that is over", offered, start(l))
+	grant(l)
+	ended := *l
+	epoch := l.Change(r.passkey, locktest.NewEpoch)
+	is("a start with a pass from before every pass ended", take(l.JoinTake(l.Head(), one, two, epoch)), start(l), nextOn(l))
+	*l = ended
+	grant(l)
+	is("a start with the proof of another operation", offered, func() move { m := start(l); m.Start.Key = "op_another"; return m }())
+
+	made := r.now
+	after := func(seconds int64, l *locktest.Lock) move {
+		r.now = made.Add(time.Duration(seconds) * time.Second)
+		defer func() { r.now = made }()
+		grant(l)
+		return start(l)
+	}
+	is("a chain on offer waits for ten minutes", offered, later(600, after(600, l)))
+	is("a chain on offer for longer is gone", offered, later(601, after(601, l)), offered, after(601, l))
+	is("each part of a chain on offer is waited for anew", take(l.JoinTake(mid.Head(), one)), later(600, take(locktest.Take(l.Head(), two))), later(600, after(1200, l)))
+	is("a part that comes too late", take(l.JoinTake(mid.Head(), one)), later(601, take(locktest.Take(l.Head(), two))))
+	is("a machine added with a lock waits as long for the next part", joined, take(l.JoinTake(mid.Head(), one)), later(601, take(locktest.Take(l.Head(), two))), offered)
+
+	is("off by hand where no lock ever was", byHand, take(l.JoinTake(mid.Head(), one)), byHand)
+	is("off by hand twice", offered, nextOn(l), byHand, byHand)
+	is("a machine added with a lock after another was here", take(next.JoinTake(next.Head())), nextOn(next), byHand, joined, offered)
+	is("a machine added again with the lock that was taken off it", joined, offered, byHand, joined, offered)
 	return cases
 }
 
-var printMoves = flag.Bool("print-moves", false, "print protocol/vectors/lock-moves-v1.json, made anew: do so for a new case, never to make a red test green")
+var printMoves = flag.Bool("print-moves", false, "print protocol/vectors/lock-moves-v1.json, or with TestMovesSeeded lock-moves-seeded-v1.json, made anew: do so for a new case, never to make a red test green")
 
 func TestMoves(t *testing.T) {
 	made := moves{Now: 1795000000, AccountID: account, Machine: moveMachine{here.CPOrigin, here.MachineID, here.KeyVersion}, Cases: moveCases(newRig(t))}
