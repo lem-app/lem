@@ -1650,6 +1650,16 @@
         "file": "lock/names-core.test.ts",
         "name": "the names of a new lock > are there from the first touch, for every browser that unlocks and no other"
       }
+    },
+    {
+      "id": "keep-me-though-further",
+      "file": "lock/core.ts",
+      "find": "if (!(await this.d.store.keepMe(this.d.accountId, me, at))) return false;",
+      "put": "await this.d.store.keepMe(this.d.accountId, me, at);",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two tabs > of which one adds a passkey during a touch in the other both list it after that, with no word between them"
+      }
     }
   ]
 }
