@@ -9,7 +9,7 @@
 
 import type { CDPSession, Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, open, resourceFrame, signIn, workspace, splitPane } from '../lib/rt.ts';
+import { RES, contentFrame, drawn, open, resourceFrame, signIn, workspace, splitPane } from '../lib/rt.ts';
 
 const DEVICES = [
   ['phone', { width: 390, height: 664 }],
@@ -168,6 +168,7 @@ for (const [device, viewport] of DEVICES) {
         // Back to the cover (the keys to the Workspace), then the user's own tap.
         await workspace(page).focus();
         await expect(cover).toHaveCount(1);
+        await drawn(page);
         const b = await slot.boundingBox();
         if (b === null) throw new Error('no slot box');
         const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
