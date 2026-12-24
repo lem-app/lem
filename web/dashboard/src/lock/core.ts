@@ -7,7 +7,7 @@
 
 import { decodeBase64Url, encodeBase64Url, humanFingerprint, permitHash } from '@lem/runtime/lem-protocol.js';
 import { OperationUnsettled, TIMERS } from '@/api/operations';
-import type { HostKey, LockCode, LockReport, LockTake, MachineSummary } from '@/api/types';
+import type { HostKey, LockCode, LockTake, MachineSummary } from '@/api/types';
 import { opKey } from '@/lib/ids';
 import { secretRequestHash } from '@/machine/operate';
 import { askLock, OUTDATED, type Hand } from './ask';
@@ -80,6 +80,7 @@ import {
   type News,
   type Note,
 } from './news';
+import { Machines, type Seen, type Where } from './machines';
 import { mayOffer, type Place } from './offer';
 import { createdPasskey, createOptions, decodeSigned } from './passkey';
 import { staysPut } from './passkey-kind';
@@ -129,38 +130,6 @@ const MAX_PARTS = 1300;
 const AGAIN_S = 30;
 // A machine that was not heard for this long is asked what other browsers did.
 const NEWS_S = 60 * 60;
-
-// Where a machine stands beside the lock kept here, which decides what it is handed and what stops a pane.
-// A person sees three words of it.
-type Where =
-  // At the very state this browser holds.
-  | 'locked'
-  | 'behind'
-  | 'joining'
-  // Nothing from here can bring it along: it took other Changes, or has a lock that was given up here.
-  | 'fork'
-  | 'other'
-  // It says that it is off, and never had this lock, or had it and has it no more.
-  | 'never'
-  | 'unlocked'
-  | 'unreadable'
-  | 'unwritable'
-  // It last answered under another key than the one it is known by.
-  | 'identity'
-  | 'unknown';
-
-// A machine's last report, put together from its parts, and the key that signed every one of them.
-interface Seen {
-  machineKey: Uint8Array;
-  keyVersion: number;
-  report: LockReport;
-  // What comes after the state number it was asked from.
-  changes: Uint8Array[];
-  from: number;
-  at: number;
-  // Made once for each report, so that a new one can be told from the last.
-  told: ReturnType<typeof sharesIn>;
-}
 
 // A passkey made for a lock that has not begun: the second touch did not come.
 interface Begun {
@@ -225,6 +194,7 @@ export class LockKeeper implements Lock {
   private lost: LockView['lost'] = null;
   // Locks that others took the place of. None is ever gone back to.
   private ended: OwnChain[] = [];
+  private readonly machines = new Machines(() => ({ chain: this.chain, ended: this.ended }));
   private readonly known = new Map<string, KnownMachine>();
   private readonly seen = new Map<string, Seen>();
   // Whether each answered when it was last asked.
@@ -317,6 +287,7 @@ export class LockKeeper implements Lock {
     this.showed.clear();
     this.known.clear();
     this.seen.clear();
+    this.machines.close();
     this.note = this.reviewing = null;
     this.snap = { ...OFF, offered: this.d.offered, kept: 'loading' };
     for (const fn of [...this.listeners]) fn();
@@ -364,6 +335,7 @@ export class LockKeeper implements Lock {
       if (this.note === null || text !== this.noteText) this.note = parseNote(text);
       this.known.clear();
       for (const m of machines) this.known.set(m.machineId, m);
+      this.machines.load(machines);
       this.unread = null;
     } catch (e) {
       this.unread = e instanceof LockError && e.code === 'newer' ? 'newer' : 'storage';
@@ -899,6 +871,7 @@ export class LockKeeper implements Lock {
     const running = this.asking.get(machineId);
     if (running !== undefined) return running;
     this.asked.set(machineId, this.now());
+    this.machines.setAsked(machineId, this.now());
     const p = this.ask(machineId).finally(() => {
       if (this.asking.get(machineId) === p) this.asking.delete(machineId);
       if (!this.over && this.asking.size === 0) this.draw();
@@ -934,11 +907,13 @@ export class LockKeeper implements Lock {
       } catch (e) {
         // What it said could not be kept, so what the view has of it is not from now.
         this.answers.set(machineId, false);
+        this.machines.setAnswered(machineId, false);
         this.draw();
         throw e;
       }
       // After it was judged: until then the view has what the machine said before.
       this.answers.set(machineId, got !== null);
+      this.machines.setAnswered(machineId, got !== null);
       await this.refresh();
     });
     this.sweep();
@@ -982,6 +957,7 @@ export class LockKeeper implements Lock {
       const a = await askLock(this.d, machineId, at, n === 0 ? hand : undefined);
       if (a === OUTDATED) this.outdated.add(machineId);
       else this.outdated.delete(machineId);
+      this.machines.setOutdated(machineId, a === OUTDATED);
       if (a === OUTDATED || a === null) return null;
       const changes = (a.report.changes ?? []).map(decodeBase64Url);
       if (whole === null) {
@@ -1007,15 +983,18 @@ export class LockKeeper implements Lock {
     if (this.over) return;
     const r = s.report;
     this.seen.set(machineId, s);
+    this.machines.hear(machineId, s);
     const ours = this.chain;
     if (ours === null) {
       const chain = await this.open(s);
       const by = `${machineId} ${s.keyVersion} ${b64(s.machineKey)}`;
       if (r.state === 'off') {
         this.showed.delete(by);
+        this.machines.show(machineId, s, null);
         if (chain?.state.locked === false) this.turnedOff.set(b64(chain.state.lockId), chain);
       } else if (chain?.state.locked) {
         this.showed.set(by, chain.state.lockId);
+        this.machines.show(machineId, s, chain.state.lockId);
         this.offer(chain);
       }
       const has = [...this.showed.values()];
@@ -1129,7 +1108,9 @@ export class LockKeeper implements Lock {
 
   private async keep(m: KnownMachine): Promise<void> {
     const was = this.known.get(m.machineId)?.lockKey ?? null;
-    this.known.set(m.machineId, await this.d.store.keepMachine(m));
+    const kept = await this.d.store.keepMachine(m);
+    this.known.set(m.machineId, kept);
+    this.machines.pin(kept);
     // It makes its lock key from its secret, so a new one means a new secret.
     if (m.lockKey !== null && (was === null || !same(was, m.lockKey))) this.d.renewed?.(m.machineId);
   }
@@ -1482,6 +1463,7 @@ export class LockKeeper implements Lock {
     }
     this.shown = [];
     this.showed.clear();
+    this.machines.showNone();
     if (kept === next) {
       if (this.chain !== null && !same(this.chain.state.lockId, state.lockId))
         this.ended = [...this.ended, this.chain];
@@ -2041,6 +2023,7 @@ export class LockKeeper implements Lock {
   // Whoever is not there cannot be asked, and what it said before is no answer any more.
   private away(there: ReadonlySet<string>): void {
     this.up = there;
+    this.machines.away(there);
     for (const said of [this.answers, this.outdated])
       for (const id of [...said.keys()]) if (!there.has(id)) said.delete(id);
     this.draw();
@@ -2051,6 +2034,8 @@ export class LockKeeper implements Lock {
     const were = this.up;
     this.up = up;
     this.listed = new Set(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id));
+    this.machines.setOnline(up);
+    this.machines.setListed(this.listed);
     const run = async () => {
       await this.loaded;
       if (this.over) return;
@@ -2150,6 +2135,7 @@ export class LockKeeper implements Lock {
       this.known.delete(machineId);
       this.seen.delete(machineId);
       this.answers.delete(machineId);
+      this.machines.forget(machineId);
       this.draw();
     });
   }
