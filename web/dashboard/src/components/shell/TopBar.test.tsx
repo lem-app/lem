@@ -9,7 +9,7 @@ import { TopBar } from './TopBar';
 afterEach(cleanup);
 
 describe('the navigation strip (below md)', () => {
-  it("scrolls the current page's link into view, sideways only", () => {
+  it("scrolls the current page's link clear of the fade at the strip's end, sideways only", () => {
     // jsdom lays nothing out: the strip is 0-390 wide, its current link sits
     // at 400-480, and writes to scrollLeft are recorded.
     const rect = (left: number, right: number) => ({
@@ -29,6 +29,8 @@ describe('the navigation strip (below md)', () => {
       if (this.getAttribute('aria-current') === 'page') return rect(400, 480);
       return this.tagName === 'NAV' ? rect(0, 390) : rect(0, 0);
     });
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = 'nav { padding-right: 32px }';
     const writes: number[] = [];
     const before = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollLeft');
     Object.defineProperty(Element.prototype, 'scrollLeft', {
@@ -40,8 +42,9 @@ describe('the navigation strip (below md)', () => {
       renderSignedIn(<TopBar route={{ name: 'settings' }} workspaces={0} />, {
         api: { machines: async () => ({ machines: [] }) },
       });
-      expect(writes).toEqual([90]);
+      expect(writes).toEqual([122]);
     } finally {
+      style.remove();
       rects.mockRestore();
       if (before !== undefined) Object.defineProperty(Element.prototype, 'scrollLeft', before);
       else delete (Element.prototype as { scrollLeft?: number }).scrollLeft;

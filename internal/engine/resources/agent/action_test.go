@@ -214,9 +214,12 @@ func TestActionsThatWaitAreBounded(t *testing.T) {
 	big := strings.Repeat("x", 200<<10)
 	q := r.page(termA, "", 0)
 	q.until("ready")
+	// More than its socket holds.
+	q.do(sendAs("big1", epoch, big))
+	q.do(sendAs("big2", epoch, big))
 	began := time.Now()
 	for i := 0; i < maxWaits; i++ {
-		q.do(sendAs(fmt.Sprint("q", i), epoch, big))
+		q.do(sendAs(fmt.Sprint("q", i), epoch, "x"))
 	}
 	if d := time.Since(began); d > 3*time.Second {
 		t.Fatalf("the hub was held for %v", d)

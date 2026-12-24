@@ -200,6 +200,85 @@ describe('a stored version 1', () => {
   });
 });
 
+describe('no workspaces', () => {
+  const NONE: WorkspaceState = { v: 2, workspaces: [], panes: [], cells: [] };
+
+  it('stored, they load as none, with nothing to write; the first made is written, and closing it writes none again', async () => {
+    const { api, puts, s } = cp({ revision: 4, state: NONE });
+    const { ws, sync } = device(api);
+    sync.start();
+    await tick();
+    expect(ws.snapshot.tiles).toMatchObject({ workspaces: [], current: null });
+    await tick(5000);
+    expect(puts).toEqual([]);
+    ws.newWorkspace();
+    await tick(1000);
+    expect(s.state).toEqual(encode(ws.toLayout()));
+    expect(ws.toLayout().workspaces).toHaveLength(1);
+    ws.closeLeaf('');
+    await tick(1000);
+    expect(s.state).toEqual(NONE);
+    sync.stop();
+  });
+
+  it('a user with nothing stored has none, and nothing is written for it', async () => {
+    const { api, puts } = cp({
+      revision: 0,
+      state: { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 },
+    });
+    const { ws, sync } = device(api);
+    sync.start();
+    await tick(5000);
+    expect(ws.toLayout().workspaces).toEqual([]);
+    expect(puts).toEqual([]);
+    sync.stop();
+  });
+
+  it('a first read that failed: one made and closed here writes nothing, and Try again brings the stored layout', async () => {
+    const stored = normalise(layoutOf(row(L(1), L(2)))).layout;
+    const { api, s } = cp({ revision: 4, state: encode(stored) });
+    api.workspace.mockRejectedValueOnce(
+      new ProblemError({ type: 'about:blank', title: 'x', status: 503, code: 'unavailable' }),
+    );
+    const ws = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, U, null);
+    const sync = new WorkspaceSync(ws.asLayout(), api, U, { format: V2 });
+    sync.start();
+    await tick();
+    expect(sync.status).toBe('unsaved');
+    expect(ws.loaded).toBe(false);
+    ws.newWorkspace();
+    ws.closeWorkspace(ws.workspaceIds[0] ?? '');
+    window.dispatchEvent(new Event('pagehide'));
+    await tick();
+    expect(api.workspace).toHaveBeenCalledTimes(1);
+    sync.tryAgain();
+    expect(sync.status).toBe('loading');
+    await tick();
+    expect(ws.toLayout()).toEqual(stored);
+    expect(sync.status).toBe('saved');
+    await tick(10 * DEBOUNCE_MS);
+    expect(api.putWorkspace).not.toHaveBeenCalled();
+    expect(s.revision).toBe(4);
+    sync.stop();
+  });
+
+  it('the last one closed on another device while this page is open: none here too', async () => {
+    const { api, puts, elsewhere } = cp({ revision: 1, state: encode(layoutOf(L(1))) });
+    const { ws, sync } = device(api);
+    sync.start();
+    await tick();
+    expect(ws.snapshot.tabs).toHaveLength(1);
+    elsewhere(NONE);
+    await tick(60_000);
+    window.dispatchEvent(new Event('focus'));
+    await tick(1000);
+    expect(ws.snapshot.tiles?.current).toBeNull();
+    expect(ws.snapshot.tabs).toEqual([]);
+    expect(puts).toEqual([]);
+    sync.stop();
+  });
+});
+
 describe('the conflict path', () => {
   it('another device wrote since: its change and this page’s both stand, written over its revision', async () => {
     const { api, puts, s, elsewhere } = cp({ revision: 1, state: V1DOC });
