@@ -87,7 +87,8 @@ key or not. Whoever opens one checks it then, and shows a name that breaks these
 Transports say how a browser may reach the passkey, as the browser that made it was told: 1 `usb`,
 2 `nfc`, 4 `ble`, 8 `smart-card`, 16 `hybrid`, 32 `internal`, added up, and 0 for not known. The two
 high bits are zero, so a new kind of transport needs a third version of the statements. Like the other
-labels they are never decided on.
+labels they are never decided on. A browser asks for a passkey with the transports that it was told itself
+when it made it, and with none for any other: the passkey may be on another device there.
 
 ### The names key
 

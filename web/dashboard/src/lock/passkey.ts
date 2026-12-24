@@ -49,18 +49,18 @@ export function createOptions(p: NewPasskey): PublicKeyCredentialCreationOptions
 
 // For navigator.credentials.get({ publicKey }): any of this account's passkeys, or only those given.
 // An authenticator need not say which lock a passkey is of when it was asked for by name.
-// How to reach each is in the lock's history, but for a lock from before that was: what this browser knows
-// of it then.
+// Transports narrow what a browser tries, and only the one that made a passkey was told them for itself:
+// elsewhere the passkey may be on a phone, whatever the lock's history says.
 export function getOptions(
   rpId: string,
   challenge: Uint8Array,
-  only: readonly Pick<Passkey, 'credentialId' | 'transports'>[] = [],
+  only: readonly Pick<Passkey, 'credentialId'>[] = [],
 ): PublicKeyCredentialRequestOptions {
   return {
     rpId,
     challenge: new Uint8Array(challenge),
-    allowCredentials: descriptors(only).map((d, i) => {
-      const transports = transportNames(only[i]?.transports ?? keptTransports(d.id));
+    allowCredentials: descriptors(only).map((d) => {
+      const transports = transportNames(keptTransports(d.id));
       return transports.length === 0 ? d : { ...d, transports: transports as AuthenticatorTransport[] };
     }),
     userVerification: 'required',

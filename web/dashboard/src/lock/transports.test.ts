@@ -27,26 +27,24 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('how a passkey is reached', () => {
   it('is what the browser said when it made it, and nothing that Lem does not know', async () => {
-    const { transports } = await made(['hybrid', 'internal', 'cable-v9']);
-    expect(transports).toBe(48);
-    expect(asked({ credentialId: id, transports })).toEqual([
-      { type: 'public-key', id, transports: ['hybrid', 'internal'] },
-    ]);
-    for (const said of [undefined, []])
-      expect(asked({ credentialId: id, transports: (await made(said)).transports })).toEqual([
-        { type: 'public-key', id },
-      ]);
+    expect((await made(['hybrid', 'internal', 'cable-v9'])).transports).toBe(48);
+    for (const said of [undefined, []]) expect((await made(said)).transports).toBe(0);
   });
 
-  it('is what this browser kept, under a lock whose history has no room for it', () => {
+  it('is asked by every route in a browser that did not make it, whatever the history says', () => {
+    expect(asked({ credentialId: id, transports: 32 })).toEqual([{ type: 'public-key', id }]);
+  });
+
+  it('is what this browser kept, whatever the history says', () => {
     const other = new Uint8Array(16).fill(9);
     keepTransports({ credentialId: id, transports: 48 } as Passkey);
     expect(asked({ credentialId: id }, { credentialId: other })).toEqual([
       { type: 'public-key', id, transports: ['hybrid', 'internal'] },
       { type: 'public-key', id: other },
     ]);
-    // The history has the last word, also where it says that nobody knows.
-    expect(asked({ credentialId: id, transports: 0 })).toEqual([{ type: 'public-key', id }]);
+    expect(asked({ credentialId: id, transports: 0 })).toEqual([
+      { type: 'public-key', id, transports: ['hybrid', 'internal'] },
+    ]);
   });
 
   it('is kept for each passkey made here, whatever its lock has room for', async () => {
