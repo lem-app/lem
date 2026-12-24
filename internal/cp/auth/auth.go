@@ -74,6 +74,7 @@ type Options struct {
 	ProviderTimeout     time.Duration
 	Now                 func() time.Time
 	OnSessionRevoked    RevocationListener
+	OnTabsEnded         func([]store.TabSession)
 	LatestEngineVersion string
 	// nil: off for everyone.
 	AgentView func(ctx context.Context, userID string) bool
@@ -82,14 +83,15 @@ type Options struct {
 }
 
 type Service struct {
-	cfg       *config.Config
-	db        *store.DB
-	client    *http.Client
-	now       func() time.Time
-	onRevoked RevocationListener
-	latest    string
-	agentView func(ctx context.Context, userID string) bool
-	pages     pageStyle
+	cfg         *config.Config
+	db          *store.DB
+	client      *http.Client
+	now         func() time.Time
+	onRevoked   RevocationListener
+	onTabsEnded func([]store.TabSession)
+	latest      string
+	agentView   func(ctx context.Context, userID string) bool
+	pages       pageStyle
 
 	mu        sync.Mutex
 	providers map[string]*provider
@@ -116,15 +118,16 @@ func (p *provider) github() bool { return p.iss.Kind == config.KindGitHub }
 // Providers are discovered on first use, so an unreachable one fails its sign-in, not the server's start.
 func New(o Options) *Service {
 	s := &Service{
-		cfg:       o.Config,
-		db:        o.DB,
-		client:    providerClient(o.HTTPClient, o.ProviderTimeout),
-		now:       o.Now,
-		onRevoked: o.OnSessionRevoked,
-		latest:    o.LatestEngineVersion,
-		agentView: o.AgentView,
-		providers: map[string]*provider{},
-		pages:     newPageStyle(o.Config.PublicOrigin, o.Fonts),
+		cfg:         o.Config,
+		db:          o.DB,
+		client:      providerClient(o.HTTPClient, o.ProviderTimeout),
+		now:         o.Now,
+		onRevoked:   o.OnSessionRevoked,
+		onTabsEnded: o.OnTabsEnded,
+		latest:      o.LatestEngineVersion,
+		agentView:   o.AgentView,
+		providers:   map[string]*provider{},
+		pages:       newPageStyle(o.Config.PublicOrigin, o.Fonts),
 	}
 	if s.now == nil {
 		s.now = time.Now

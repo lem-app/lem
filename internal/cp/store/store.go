@@ -578,34 +578,52 @@ func (d *DB) TouchSession(ctx context.Context, sid string, now time.Time, idle t
 // longer life goes to a new cookie, not to a copy of the old one. A long session is refused: a copy
 // of its cookie would gain the new one, and the browser it was copied from would be signed out.
 func (d *DB) TrustSession(ctx context.Context, tokenHash, newTokenHash []byte, now time.Time, idle, absolute time.Duration, e audit.Event) (Session, error) {
-	return d.answerTrust(ctx, now, e, `UPDATE sessions SET short = 0, trust_until = NULL, token_hash = ?1,
+	return d.answerTrust(ctx, now, e, nil, `UPDATE sessions SET short = 0, trust_until = NULL, token_hash = ?1,
 		idle_expires_at = min(?2, last_auth_at + ?3), absolute_expires_at = last_auth_at + ?3
 		WHERE token_hash = ?4 AND revoked_at IS NULL AND idle_expires_at > ?5 AND absolute_expires_at > ?5
 			AND short AND trust_until > ?5 AND last_auth_at <= ?5`,
 		newTokenHash, unix(now.Add(idle)), int64(absolute/time.Second), tokenHash, unix(now))
 }
 
-// UntrustSession makes the session short. Said again, it changes nothing and is not recorded:
-// nothing limits how often it is asked.
-func (d *DB) UntrustSession(ctx context.Context, tokenHash []byte, now time.Time, absolute time.Duration, e audit.Event) (Session, error) {
-	s, err := d.answerTrust(ctx, now, e, `UPDATE sessions SET short = 1, trust_until = NULL,
+// UntrustSession makes the session short and ends its tabs, whose own addresses would open again
+// after the browser closed. Said again, it changes nothing and is not recorded: nothing limits how
+// often it is asked.
+func (d *DB) UntrustSession(ctx context.Context, tokenHash []byte, now time.Time, absolute time.Duration, e audit.Event) (Session, []TabSession, error) {
+	var tabs []TabSession
+	endTabs := func(tx *sql.Tx, s Session) error {
+		var err error
+		if tabs, err = d.endTabsWhere(ctx, tx, `parent_sid = ?`, TabSignedOut, now, s.SID); err != nil {
+			return err
+		}
+		return endTabsOfSessions(ctx, tx, now, map[string]string{s.SID: TabSignedOut})
+	}
+	s, err := d.answerTrust(ctx, now, e, endTabs, `UPDATE sessions SET short = 1, trust_until = NULL,
 		idle_expires_at = min(idle_expires_at, ?1), absolute_expires_at = min(absolute_expires_at, ?1)
 		WHERE token_hash = ?2 AND revoked_at IS NULL AND idle_expires_at > ?3 AND absolute_expires_at > ?3
 			AND (NOT short OR trust_until IS NOT NULL)`,
 		unix(now.Add(absolute)), tokenHash, unix(now))
 	if errors.Is(err, ErrNotFound) {
-		return d.LiveSession(ctx, tokenHash, now)
+		s, err = d.LiveSession(ctx, tokenHash, now)
 	}
-	return s, err
+	if err != nil {
+		return Session{}, nil, err
+	}
+	return s, tabs, nil
 }
 
-func (d *DB) answerTrust(ctx context.Context, now time.Time, e audit.Event, update string, args ...any) (Session, error) {
+func (d *DB) answerTrust(ctx context.Context, now time.Time, e audit.Event, also func(*sql.Tx, Session) error,
+	update string, args ...any) (Session, error) {
 	var s Session
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		var err error
 		s, err = scanSession(tx.QueryRowContext(ctx, update+` RETURNING `+sessionCols, args...))
 		if err != nil {
 			return err
+		}
+		if also != nil {
+			if err := also(tx, s); err != nil {
+				return err
+			}
 		}
 		e.SessionSID, e.ActorID = s.SID, s.UserID
 		return insertAudit(ctx, tx, now, e)

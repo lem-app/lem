@@ -97,8 +97,12 @@ func (s *Service) Trust(w http.ResponseWriter, r *http.Request, _ Principal) {
 func (s *Service) Untrust(w http.ResponseWriter, r *http.Request, _ Principal) {
 	value, _ := cookieValue(r, SessionCookie)
 	s.answerTrust(w, r, "unauthenticated", value, func(old []byte, now time.Time, ip string) (store.Session, error) {
-		return s.db.UntrustSession(r.Context(), old, now, s.shortAbsolute(),
+		sess, tabs, err := s.db.UntrustSession(r.Context(), old, now, s.shortAbsolute(),
 			audit.Event{Type: audit.SessionUntrusted, ClientIP: ip})
+		if s.onTabsEnded != nil {
+			s.onTabsEnded(tabs)
+		}
+		return sess, err
 	})
 }
 
