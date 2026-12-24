@@ -344,6 +344,26 @@ export const knewAny = (): boolean => flags().some(([account]) => knewLock(accou
 // Whether a lock of another account is in force.
 export const knowsOther = (account: string): boolean => flags().some(([a, f]) => a !== account && f === 'on');
 
+const OFF_AT = 'lem.lock-off.v1:';
+
+// When this browser turned a lock off, in Unix seconds. No signed statement has that time, so a browser that
+// only learned of it does not know it.
+export function keepOffAt(lockId: Uint8Array, at: number): void {
+  try {
+    localStorage.setItem(OFF_AT + encodeBase64Url(lockId), String(at));
+  } catch {
+    // The date is left out then.
+  }
+}
+
+export function offAt(lockId: Uint8Array): number | null {
+  try {
+    return Number(localStorage.getItem(OFF_AT + encodeBase64Url(lockId))) || null;
+  } catch {
+    return null;
+  }
+}
+
 // The passkeys Lem offers to add. here: one on this device, after another device's opened the lock. second:
 // one beside the lock's only passkey, where that cannot sync.
 export type Offer = 'here' | 'second';

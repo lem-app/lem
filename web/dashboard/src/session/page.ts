@@ -7,12 +7,14 @@
 
 import type { HttpApi } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
+import type { MeResponse } from '@/api/types';
+import { oldPasskeyName } from '@/components/lock/passkey-name';
 import type { DashboardConfig } from '@/lib/config';
 import { AccountStore } from '@/machine/names-store';
 import { Names } from '@/machine/open-names';
 import { machineSecret, runOperation, type HeldSecret } from '@/api/operations';
 import { LockKeeper } from '@/lock/core';
-import { makesHere, mayAsk, signalGone } from '@/lock/keeper';
+import { makesHere, mayAsk, signalGone, signalName } from '@/lock/keeper';
 import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
@@ -36,6 +38,7 @@ export class PageSignIn {
     onForeign: () => void,
     store?: Storage | null,
     lockOffered = false,
+    user?: MeResponse['user'],
   ) {
     const foreign = () => {
       // The other user's page empties the rest: only this one's own is this page's to remove.
@@ -59,6 +62,9 @@ export class PageSignIn {
       names: this.accounts,
       secret: (machineId) => this.secret(machineId),
       gone: signalGone(rpId),
+      old: (lockId, at) => {
+        if (user !== undefined) signalName(rpId)(lockId, oldPasskeyName(user, at));
+      },
       makesHere,
       renewed: (machineId) => {
         this.workspace.secrets.drop(machineId);

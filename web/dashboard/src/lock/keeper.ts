@@ -231,9 +231,11 @@ export interface KeeperDeps extends AskDeps {
   names: NamesKeyStore;
   // The machine's operation secret, asked for where this page has none yet.
   secret: (machineId: string) => Promise<HeldSecret>;
-  // A passkey this browser removed is gone from the lock, by a machine's word: the password manager may
-  // hide it.
+  // A passkey opens nothing any more: the password manager may drop it.
   gone?: (credentialId: Uint8Array) => void;
+  // One of its passkeys turned this lock off, and no machine has it any more. at: when, in Unix seconds, where
+  // this browser did it.
+  old?: (lockId: Uint8Array, at: number | null) => void;
   // Whether this device can make a passkey of its own.
   makesHere?: () => Promise<boolean>;
   // The machine has another secret than when it was last heard, so what this page kept of the old one opens
@@ -474,11 +476,34 @@ export async function makesHere(): Promise<boolean> {
   }
 }
 
-// Tells the password manager, where the browser can. Nothing waits for it or hangs on it.
+// Tells the password manager, where that is safe. Nothing waits for it or hangs on it. Apple's may delete a
+// passkey of another lock with the one named, on every device of the account (WebKit bugs 302624 and 322267),
+// and each browser may reach it but Chromium's own, which alone have userAgentData.
 export const signalGone =
   (rpId: string) =>
   (credentialId: Uint8Array): void => {
+    if (!('userAgentData' in navigator)) return;
     const c = globalThis.PublicKeyCredential as
       { signalUnknownCredential?: (o: { rpId: string; credentialId: string }) => Promise<void> } | undefined;
     c?.signalUnknownCredential?.({ rpId, credentialId: encodeBase64Url(credentialId) }).catch(() => {});
+  };
+
+// Changes what the password manager calls the passkeys of one lock, whose ID is their user ID. It deletes
+// nothing.
+export const signalName =
+  (rpId: string) =>
+  (lockId: Uint8Array, name: string): void => {
+    const c = globalThis.PublicKeyCredential as
+      | {
+          signalCurrentUserDetails?: (o: {
+            rpId: string;
+            userId: string;
+            name: string;
+            displayName: string;
+          }) => Promise<void>;
+        }
+      | undefined;
+    c?.signalCurrentUserDetails?.({ rpId, userId: encodeBase64Url(lockId), name, displayName: name }).catch(
+      () => {},
+    );
   };

@@ -573,7 +573,12 @@ test.describe('the screens', () => {
       .getByRole('button', { name: 'Turn off Lock' })
       .click();
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
+    await expect
+      .poll(async () => (await mac.device.passkeys()).length, { message: 'passkeys of the lock that is off' })
+      .toBe(0);
     await mac.page.getByRole('dialog').getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
+    // As in a password manager that cannot be told.
+    await mac.device.add(old);
 
     const phone = await seat();
     await turnOn(phone);
@@ -1257,6 +1262,7 @@ test.describe('a passkey on this device', () => {
     await openFromMachine(mac.page, unnamed(t));
     await expect(unlockCard(mac.page)).toBeVisible({ timeout: 60_000 });
     await unlockButton(mac.page).click();
+    await expect(unlockCard(mac.page)).toHaveCount(0, { timeout: 30_000 });
     await open(mac.page, t);
     await expect(offer(mac.page), 'the offer in the way of what was opened').toHaveCount(0);
     await go(mac.page, '/');

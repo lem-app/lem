@@ -733,3 +733,22 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
     close: () => {},
   } as FakeLock;
 }
+
+/** The browser's own locks, shared by its pages. */
+export class WebLocks {
+  private held: { name: string; mode: string }[] = [];
+  request = async (name: string, o: LockOptions, run: (lock: object | null) => Promise<unknown>) => {
+    const mode = o.mode ?? 'exclusive';
+    const taken = () =>
+      this.held.some((h) => h.name === name && (mode === 'exclusive' || h.mode === 'exclusive'));
+    if (taken() && o.ifAvailable) return run(null);
+    while (taken()) await new Promise((r) => setTimeout(r));
+    const h = { name, mode };
+    this.held.push(h);
+    try {
+      return await run(h);
+    } finally {
+      this.held = this.held.filter((x) => x !== h);
+    }
+  };
+}

@@ -384,6 +384,7 @@ describe('adding one', () => {
     create = phone.create;
     vi.stubGlobal('navigator', {
       ...navigator,
+      userAgentData: {},
       credentials: { create: (o: { publicKey: PublicKeyCredentialCreationOptions }) => create(o.publicKey) },
     });
   });

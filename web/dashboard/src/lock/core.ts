@@ -87,7 +87,9 @@ import {
   keepAnswer,
   knewAny,
   knewLock,
+  keepOffAt,
   knowsOther,
+  offAt,
   sameHistory,
   setFlag,
   signOuts,
@@ -226,7 +228,12 @@ export class LockKeeper implements Lock {
   private turning: Uint8Array | null = null;
   // The last passkey did not show which lock it is of, so the next press asks for any: it then has to say.
   private unsaid = false;
+  // The passkeys and the locks the password manager was told of.
+  private readonly told = new Set<string>();
+  // Locks that a machine showed as turned off by one of their own passkeys, to a browser that held none.
+  private readonly turnedOff = new Map<string, Chain>();
   private readonly making = new Map<string, Making>();
+  private sweeps: Promise<void> = Promise.resolve();
   private readonly left = new Set<string>();
   // What opened the lock on this page last.
   private opened: (NonNullable<Place['by']> & { lockId: Uint8Array; makesHere: boolean }) | null = null;
@@ -430,6 +437,38 @@ export class LockKeeper implements Lock {
       const ms = Math.min((until - this.now()) * 1000, MAX_TIMER_MS);
       this.timer = timers.set(() => void this.turn(() => this.refresh()), Math.max(ms, 1000));
     }
+    this.callOld();
+  }
+
+  private callOld(): void {
+    for (const { state } of [this.chain, ...this.ended, ...this.turnedOff.values()].filter(
+      (c) => c !== null,
+    )) {
+      const id = `lock ${b64(state.lockId)}`;
+      if (state.locked || this.told.has(id) || !this.nowhere(state.lockId)) continue;
+      this.told.add(id);
+      this.d.old?.(state.lockId, offAt(state.lockId));
+    }
+  }
+
+  // Every machine there is has answered on this visit, and none is under this lock.
+  private nowhere(lockId: Uint8Array): boolean {
+    const without = (id: string) => {
+      const r = this.seen.get(id)?.report;
+      if (this.answers.get(id) !== true || !this.trusted(id)) return false;
+      return r?.state === 'off' || (r?.state === 'on' && r.lock_id !== b64(lockId));
+    };
+    return Boolean(this.listed?.size) && this.everyone.every(without);
+  }
+
+  // The passkeys that open nothing any more, by what passkeys of this very lock have signed. Never one for
+  // having answered here: the control plane chooses which lock it is asked about.
+  private get spent(): readonly Passkey[] {
+    const { chain } = this;
+    if (chain === null) return [];
+    const ever = chain.heads.flatMap((_, i) => passkeysAt(chain, i));
+    const over = chain.state.locked ? ever.filter((p) => keepsNot(chain.state.passkeys, p)) : ever;
+    return over.filter((p) => !this.told.has(b64(p.credentialId)));
   }
 
   // Another tab wrote the note since this one read it.
@@ -859,7 +898,7 @@ export class LockKeeper implements Lock {
       this.answers.set(machineId, got !== null);
       await this.refresh();
     });
-    this.sweep().catch(() => {});
+    this.sweep();
     return this.over ? null : got;
   }
 
@@ -899,8 +938,10 @@ export class LockKeeper implements Lock {
     if (ours === null) {
       const chain = await this.open(s);
       const by = `${machineId} ${s.keyVersion} ${b64(s.machineKey)}`;
-      if (r.state === 'off') this.showed.delete(by);
-      else if (chain?.state.locked) {
+      if (r.state === 'off') {
+        this.showed.delete(by);
+        if (chain?.state.locked === false) this.turnedOff.set(b64(chain.state.lockId), chain);
+      } else if (chain?.state.locked) {
         this.showed.set(by, chain.state.lockId);
         this.offer(chain);
       }
@@ -941,12 +982,9 @@ export class LockKeeper implements Lock {
       const s = await settle(ours, pending, theirs);
       if (s.what === 'send' || s.what === 'fork') return;
       next = s.chain;
-      if (s.what === 'taken') {
-        for (const p of ours.state.passkeys)
-          if (keepsNot(next.state.passkeys, p) && next.state.locked) this.d.gone?.(p.credentialId);
-        if (this.me !== null && hasPass(pending) && this.isIn)
-          await this.keepMe({ ...this.me, pass: pending });
-      }
+      if (s.what === 'taken' && this.me !== null && hasPass(pending) && this.isIn)
+        await this.keepMe({ ...this.me, pass: pending });
+      if (s.what === 'taken' && !next.state.locked) keepOffAt(next.state.lockId, this.now());
       if (s.what === 'lost') await this.losing(ours, pending);
     } else if (compare(ours, theirs) === 'ahead') {
       next = await extend(ours, theirs.changes.slice(ours.changes.length));
@@ -1749,12 +1787,12 @@ export class LockKeeper implements Lock {
     if (id !== null) this.leave(id);
   }
 
-  // Every way to call a passkey made here unknown ends here. A password manager may then delete it on all
-  // of the person's devices, so never one that a history known here has in. And never while a lock other than
-  // its own may be in force: some systems delete another account's passkey of the same site instead, and to
-  // them each lock is an account.
+  // Every way to call a passkey unknown ends here. A password manager may then delete it on all of the
+  // person's devices, so never one that a lock or a Change known here has in. And never while a lock other
+  // than its own may be in force: some systems delete another account's passkey of the same site instead, and
+  // to them each lock is an account.
   private tell(credentialId: Uint8Array, lockId: Uint8Array): void {
-    const { chain } = this;
+    const { chain, pending } = this;
     const { accountId } = this.d;
     const other =
       (this.on && chain !== null && !same(chain.state.lockId, lockId)) ||
@@ -1764,8 +1802,13 @@ export class LockKeeper implements Lock {
       this.ended.some((c) => c.state.locked) ||
       knowsOther(accountId) ||
       othersMade(accountId);
-    if (other || this.isKnown(credentialId)) return;
-    dropMade(accountId, b64(credentialId));
+    const isOver = chain !== null && !chain.state.locked;
+    if (other || (!isOver && this.isKnown(credentialId))) return;
+    if (pending !== null && !keepsNot(changeIn(pending).passkeys, { credentialId })) return;
+    const id = b64(credentialId);
+    dropMade(accountId, id);
+    if (this.told.has(id)) return;
+    this.told.add(id);
     this.d.gone?.(credentialId);
   }
 
@@ -1775,14 +1818,20 @@ export class LockKeeper implements Lock {
     );
   }
 
-  // The passkeys that a page made and never saw into a lock. Something may be signed for each, so every
-  // machine has to have signed for what leaves it out: for the present state, for a Change made on an
-  // earlier one is one that it can take no more; or for being off. And all just now: what this browser
-  // remembers of a silent one can be from before it lost power. Those are the machines known here, the listed
-  // ones, and the ones in its note, for a browser can lose its database and a list can leave one out.
-  private async sweep(): Promise<void> {
+  // One at a time: a sweep that finds the browser's lock taken by the one before it would be left out.
+  private sweep(): void {
+    this.sweeps = this.sweeps.then(() => this.sweepNow()).catch(() => {});
+  }
+
+  // The passkeys that a page made and never saw into a lock, and those that open nothing any more. Something
+  // may be signed for one of the first, and a machine that is away still takes the others. So every machine
+  // has to have signed for what leaves it out: for the present state, for a Change made on an earlier one is
+  // one that it can take no more; or for being off. And all just now: what this browser remembers of a silent
+  // one can be from before it lost power. Those are the machines known here, the listed ones and, for one that
+  // was made here, the ones in its note, for a browser can lose its database and a list can leave one out.
+  private async sweepNow(): Promise<void> {
     const { accountId, store } = this.d;
-    if (allMade(accountId).length === 0) return;
+    if (allMade(accountId).length === 0 && this.spent.length === 0) return;
     await whenNoneHeld(accountId, () =>
       this.turn(async () => {
         const { chain } = this;
@@ -1807,6 +1856,8 @@ export class LockKeeper implements Lock {
             if (all.every(past)) this.tell(credentialId, decodeBase64Url(made.lockId));
           }
         }
+        if (chain !== null && this.listed?.size && this.everyone.every(past))
+          for (const { credentialId } of this.spent) this.tell(credentialId, chain.state.lockId);
       }),
     );
   }

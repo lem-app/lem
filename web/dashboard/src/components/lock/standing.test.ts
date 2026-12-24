@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LockView, MachineView } from '@/lock/keeper';
 import { ALPHA, at, BETA, known } from '@/test-lock-screens';
-import { passkeyName } from './passkey-name';
+import { oldPasskeyName, passkeyName } from './passkey-name';
 import { lockRows, lockTitle, offTitle, standingText } from './standing';
 
 describe('The heading', () => {
@@ -62,4 +62,29 @@ it("puts when it was made in the passkey's name", () => {
   );
   expect(one).toMatch(/^ada@example\.com, .*2026.*9:05/);
   expect(one).not.toBe(two);
+});
+
+it('says that a passkey is of a lock turned off, and when, only where that is known', () => {
+  const user = { id: 'u', issuer: 'i', name: 'Ada', email: 'ada@example.com' };
+  const at = new Date(2026, 11, 23, 12).getTime() / 1000;
+  expect(oldPasskeyName(user, at)).toMatch(/^Old: Lock turned off .*23.*2026, ada@example\.com$/);
+  expect(oldPasskeyName(user, null)).toBe('Old: Lock turned off, ada@example.com');
+});
+
+it('shortens the account and never the date, to what every authenticator keeps', () => {
+  const at = new Date(2026, 11, 23, 9, 5);
+  for (const email of [
+    `${'x'.repeat(80)}@example.com`,
+    `${'é'.repeat(60)}@example.com`,
+    `${'🗝'.repeat(40)}`,
+  ]) {
+    const user = { id: 'u', issuer: 'i', name: 'Ada', email };
+    for (const name of [passkeyName(user, at), oldPasskeyName(user, at.getTime() / 1000)]) {
+      expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(64);
+      expect(name).toContain('…');
+      expect(name).toContain('2026');
+      expect(name).not.toContain('\ufffd');
+    }
+    expect(passkeyName(user, at)).toMatch(/9:05/);
+  }
 });

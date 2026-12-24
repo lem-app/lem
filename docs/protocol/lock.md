@@ -401,18 +401,24 @@ The library stores nothing and shows nothing. The browser also:
   this browser signed itself, by the head of each Change it made and never by the browser key in a pass,
   which whoever signs chooses. It believes no date before that head was seen. A browser with nothing
   kept cannot tell old from new, and says how many passkeys there are, as it does of another lock.
-- tells the password manager that a passkey it made opens nothing only where that cannot be wrong, as a
-  password manager may then delete it on all of the person's devices. While nothing signed has it in,
-  that is as soon as the person gives it up. After that, or where the page ended first, only once every
-  machine has just said, by a report it signed, that it is at the newest state and that state has not
-  got it, or that it is off. Every machine is each one the browser knows, each one in a list it has
-  read since the page opened, and each one it noted beside the passkey before the passkey could be
-  signed for, or before it gave that machine anything signed: a browser can lose its database, and the
-  control plane can leave a machine out of the list. With a machine it gives anything to, it notes the
-  key it holds it to, and an answer under another key does not count. Never while a lock other than the
-  passkey's own may be on, or another account has a passkey noted here, as some systems then delete
-  that one's passkey instead. A passkey the person gave up is not signed for, and what a touch under
-  way signs for it is given to nobody.
+- calls a passkey unknown to the password manager, which may then delete it on all of the person's devices,
+  only where that cannot be wrong. One that was made and never signed for, as soon as the person gives it
+  up. One that a Change removed, one whose lock a Change turned off, and one that something may be signed
+  for, only once every machine has just said, by a report it signed, that it is at the newest state and that
+  state has not got it, or that it is off. Every machine is each one the browser knows, each one in a list it
+  has read since the page opened, and each one it noted beside a passkey it made, before that could be signed
+  for, or before it gave that machine anything signed: a browser can lose its database, and the control plane
+  can leave a machine out of the list. With a machine it gives anything to, it notes the key it holds it to,
+  and an answer under another key does not count. Never because the wrong passkey answered, as whoever shows
+  the lock chooses which one is asked about. Never while a lock other than the passkey's own may be on, of
+  this account or another, or another account has a passkey noted here, as some systems then delete that
+  one's passkey instead (WebKit bugs 302624 and 322267); and for the same reason not in a browser that may
+  reach Apple's passwords. There the person deletes it, as the dialogs say. A passkey the person gave up is
+  not signed for, and what a touch under way signs for it is given to nobody.
+- has the password manager call the passkeys of a lock old, once a history it has checked ends with a Change
+  that turned that lock off, and every machine on the list has answered and is not under it. The request
+  names the lock's ID, which is the user ID of its passkeys and of no other's, and deletes nothing. A
+  machine's word alone is not enough, as `lem lock off` ends the lock on that machine only.
 - names the whole current set as `existing` when it makes a passkey. An authenticator that holds one
   of the lock's passkeys would otherwise put the new one in its place, as they share a user ID.
 

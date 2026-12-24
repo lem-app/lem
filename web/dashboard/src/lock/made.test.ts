@@ -17,6 +17,7 @@ import {
   lockPage,
   memoryStorage,
   MemoryLockStore,
+  WebLocks,
 } from '@/test-lock';
 import { ASK_MS } from './ask';
 import type { LockKeeper } from './core';
@@ -33,25 +34,6 @@ const listed = (...ids: string[]) =>
 const ALL = listed('mch_1', 'mch_2');
 const handed = (q: { request: string }) => q.request.length > 92;
 const b64 = encodeBase64Url;
-
-/** The browser's own locks, shared by its pages. */
-class WebLocks {
-  private held: { name: string; mode: string }[] = [];
-  request = async (name: string, o: LockOptions, run: (lock: object | null) => Promise<unknown>) => {
-    const mode = o.mode ?? 'exclusive';
-    const taken = () =>
-      this.held.some((h) => h.name === name && (mode === 'exclusive' || h.mode === 'exclusive'));
-    if (taken() && o.ifAvailable) return run(null);
-    while (taken()) await new Promise((r) => setTimeout(r));
-    const h = { name, mode };
-    this.held.push(h);
-    try {
-      return await run(h);
-    } finally {
-      this.held = this.held.filter((x) => x !== h);
-    }
-  };
-}
 
 let gone: string[];
 let storage: Storage;
@@ -189,6 +171,37 @@ describe('made to be added', () => {
       await vi.waitFor(() => expect(gone).toEqual([id]));
     });
 
+    it('is called unknown where a machine answers before the browser let go of what the page looked at last', async () => {
+      const { lock, id } = await made();
+      lock.close();
+      const { locks } = navigator;
+      let [held, answered] = [() => {}, () => {}];
+      const looked = new Promise<void>((r) => (held = r));
+      const second = new Promise<void>((r) => (answered = r));
+      vi.stubGlobal('navigator', {
+        locks: {
+          request: (name: string, o: LockOptions, run: (l: Lock | null) => Promise<unknown>) =>
+            locks.request(name, o, async (l) => {
+              await run(l);
+              held();
+              await second;
+              await settled();
+            }),
+        },
+      });
+      cp.relay = async (m, q) => {
+        if (q.machine_id === 'mch_2') await looked;
+        return [m];
+      };
+      const next = page();
+      next.online(ALL);
+      await next.look(ALL);
+      await vi.waitFor(() => expect(next.view.machines.get('mch_2')?.stands).toBe('locked'));
+      expect(gone).toEqual([]);
+      answered();
+      await vi.waitFor(() => expect(gone).toEqual([id]));
+    });
+
     it('is so again after a touch that was closed', async () => {
       const { lock, passkey, id } = await made();
       phone.refuse = true;
@@ -205,7 +218,7 @@ describe('made to be added', () => {
       lock.leave(passkey.credentialId);
       await visit();
       expect(gone).toEqual([]);
-      expect(allMade('u_1')).toEqual([]);
+      await vi.waitFor(() => expect(allMade('u_1')).toEqual([]));
     });
 
     it('is left alone where the browser cannot tell whether another page has it', async () => {
@@ -235,7 +248,7 @@ describe('made to be added', () => {
       note(id, b64(lockId));
       await visit();
       expect(gone).toEqual([]);
-      expect(allMade('u_1')).toEqual([]);
+      await vi.waitFor(() => expect(allMade('u_1')).toEqual([]));
     });
 
     it('nor where a device gave it out for a new one', async () => {
@@ -243,6 +256,18 @@ describe('made to be added', () => {
       await lock.look(ALL);
       await lock.made(phone.credentialId, true);
       lock.leave(phone.credentialId);
+      expect(gone).toEqual([]);
+    });
+
+    it('nor where that one is in a Change on its way', async () => {
+      const { lock, passkey } = await made();
+      cp.drop = handed;
+      expect(await lock.change({ add: passkey, name: '' }, phone, ALL)).toBe('done');
+      lock.close();
+      const next = await visit();
+      expect(next.view.pending).toBe('add');
+      await next.made(passkey.credentialId, true);
+      next.leave(passkey.credentialId);
       expect(gone).toEqual([]);
     });
   });
@@ -537,8 +562,8 @@ describe('made to be added', () => {
       expect(gone).toEqual([]);
       cp.drop = () => false;
       await visit();
-      expect(gone).toEqual([id]);
-      expect(allMade('u_1')).toEqual([]);
+      await vi.waitFor(() => expect(gone).toEqual([id]));
+      await vi.waitFor(() => expect(allMade('u_1')).toEqual([]));
     });
   });
 
@@ -560,7 +585,7 @@ describe('made to be added', () => {
     note(b64(new Uint8Array(20).fill(7)), b64(new Uint8Array(32).fill(9)));
     await visit();
     expect(gone).toEqual([]);
-    expect(allMade('u_1')).toHaveLength(1);
+    await vi.waitFor(() => expect(allMade('u_1')).toHaveLength(1));
   });
 
   it('is not added once the person gave it up, before the touch or during it', async () => {
@@ -585,7 +610,7 @@ describe('made to be added', () => {
       expect(out).not.toBe('done');
       expect(phone.touches - touches).toBe(when === 'before' ? 0 : 1);
       await settled();
-      expect(gone).toContain(b64(passkey.credentialId));
+      await vi.waitFor(() => expect(gone).toContain(b64(passkey.credentialId)));
       expect(await store.pending('u_1')).toBeNull();
       for (const m of cp.machines.values()) expect(m.chain?.state.passkeys).toHaveLength(1);
       lock.close();
@@ -645,7 +670,7 @@ describe('made to turn Lock on', () => {
     expect(gone).toEqual([]);
     cp.drop = () => false;
     await visit();
-    expect(gone).toEqual([id()]);
+    await vi.waitFor(() => expect(gone).toEqual([id()]));
   });
 
   it('turns nothing on once the person gave it up during the touch', async () => {
@@ -670,7 +695,7 @@ describe('made to turn Lock on', () => {
     lock.close();
     await visit();
     expect(gone).toEqual([]);
-    expect(allMade('u_1')).toEqual([]);
+    await vi.waitFor(() => expect(allMade('u_1')).toEqual([]));
   });
 
   // A computer that lost power: the machines have the lock, and this browser forgot that it signed.
@@ -755,8 +780,9 @@ describe('made to turn Lock on', () => {
     lock.close();
     await onAndOff();
     note(id(), lockId);
+    gone = [];
     await visit();
-    expect(gone).toEqual([]);
+    expect(gone).not.toContain(id());
   });
 
   it('nor by a page that heard the machine when it was off, and does not now', async () => {

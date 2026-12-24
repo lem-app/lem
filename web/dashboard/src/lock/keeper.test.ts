@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeLock } from '@/test-lock';
 import { attempt } from './changes';
-import { mayAsk, passkeys, type LockView, type MachineView } from './keeper';
+import { mayAsk, passkeys, signalGone, signalName, type LockView, type MachineView } from './keeper';
 
 const at = (stands: MachineView['stands'], off: boolean): MachineView => ({
   stands,
@@ -59,5 +59,58 @@ describe('a browser that can use no passkeys', () => {
     vi.stubGlobal('PublicKeyCredential', {});
     if (credentials !== undefined)
       for (const ask of asks) expect(await attempt(async () => void (await ask()))).toBe('declined');
+  });
+});
+
+describe('a password manager is told that a passkey is gone', () => {
+  afterEach(() => void vi.unstubAllGlobals());
+  const chromium = { userAgentData: { brands: [] } };
+
+  // Each Apple browser and Firefox on a Mac or an iPhone reaches Apple's passwords, which may take another
+  // lock's passkey along.
+  it.each([
+    ['Chromium', chromium, 1],
+    ['any browser that reaches Apple passwords', {}, 0],
+  ])('by %s', async (_, navigator, times) => {
+    const signal = vi.fn(async () => {});
+    vi.stubGlobal('navigator', navigator);
+    vi.stubGlobal('PublicKeyCredential', { signalUnknownCredential: signal });
+    signalGone('app.lem.test')(Uint8Array.of(1, 2, 3));
+    expect(signal.mock.calls).toEqual(Array(times).fill([{ rpId: 'app.lem.test', credentialId: 'AQID' }]));
+  });
+
+  it('and nothing goes wrong where it cannot be, or refuses', async () => {
+    vi.stubGlobal('navigator', chromium);
+    vi.stubGlobal('PublicKeyCredential', undefined);
+    signalGone('app.lem.test')(Uint8Array.of(1));
+    vi.stubGlobal('PublicKeyCredential', {});
+    signalGone('app.lem.test')(Uint8Array.of(1));
+    const refused = vi.fn(() => Promise.reject(new DOMException('busy', 'NotAllowedError')));
+    vi.stubGlobal('PublicKeyCredential', { signalUnknownCredential: refused });
+    signalGone('app.lem.test')(Uint8Array.of(1));
+    await new Promise((r) => setTimeout(r));
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the name a password manager shows', () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it('is changed for one lock, by its ID, in any browser that can, and deletes nothing', () => {
+    const [name, unknown, all] = [vi.fn(async () => {}), vi.fn(), vi.fn()];
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('PublicKeyCredential', {
+      signalCurrentUserDetails: name,
+      signalUnknownCredential: unknown,
+      signalAllAcceptedCredentials: all,
+    });
+    signalName('app.lem.test')(Uint8Array.of(1, 2, 3), 'Old');
+    expect(name.mock.calls).toEqual([
+      [{ rpId: 'app.lem.test', userId: 'AQID', name: 'Old', displayName: 'Old' }],
+    ]);
+    expect(unknown).not.toHaveBeenCalled();
+    expect(all).not.toHaveBeenCalled();
+    vi.stubGlobal('PublicKeyCredential', undefined);
+    signalName('app.lem.test')(Uint8Array.of(1), 'Old');
   });
 });

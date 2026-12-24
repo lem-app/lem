@@ -371,6 +371,7 @@ export function App({
         },
         undefined,
         session.lock === true,
+        session.user,
       );
       page.current = p;
       void pusherFor(session.user.id).start();
