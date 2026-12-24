@@ -412,3 +412,11 @@ it('a page that has a lock and no pass makes its key before the press', async ()
   expect(make).toHaveBeenCalledOnce();
   make.mockRestore();
 });
+
+it('a press before the store was read waits for that, and says why it could not be', async () => {
+  const { b, phone } = await locked('mch_1');
+  const touches = phone.touches;
+  b.store.chain = () => Promise.reject(new LockError('newer'));
+  expect(await stop(b.page().unlock(phone))).toBe('newer');
+  expect(phone.touches).toBe(touches);
+});

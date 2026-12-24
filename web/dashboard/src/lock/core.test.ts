@@ -37,7 +37,7 @@ import {
 import { createdPasskey, decodeSigned, getOptions, signedStatement } from './passkey';
 import { signProof, verifyBrowser } from './proof';
 import { MAX_LIFE, verifyPass } from './state';
-import { challenge, encodeFirst, type Passkey } from './statements';
+import { challenge, encodeFirst, passIn, type Passkey } from './statements';
 import { flagOf, setFlag, forgetPasses, type Me } from './store';
 import { readHandover, tabLock, newTabKey, writeHandover, type ConnectionAsk } from './tab';
 import { begin, newChange } from './touch';
@@ -262,6 +262,30 @@ describe('turning Lock on', () => {
     expect(await b.lock.turnOn(phone, 'Lem', listed('mch_1'), (again) => again())).toHaveProperty('locked');
     expect(create).not.toHaveBeenCalled();
     expect(m.state).toBe('on');
+  });
+
+  it('has its pass run from the second press', async () => {
+    const { cp } = await world();
+    const b = new Browser(cp);
+    const later = (again: () => void) => {
+      now += 600;
+      again();
+    };
+    expect(await b.lock.turnOn(new FakeAuthenticator(), 'Lem', listed('mch_1'), later)).toHaveProperty(
+      'locked',
+      ['mch_1'],
+    );
+    const { pass } = there(await b.store.me('u_1'));
+    expect(passIn(decodeSigned(pass).statement).issuedAt).toBe(now - 300);
+  });
+
+  it('leaves no lock where the key to its names could not be written', async () => {
+    const { cp, m } = await world();
+    const b = new Browser(cp);
+    b.names.keepLockNamesKey = () => Promise.reject(new DOMException('the disk is full', 'AbortError'));
+    expect(await stop(b.lock.turnOn(new FakeAuthenticator(), 'Lem', listed('mch_1'), go))).toBe('unsaved');
+    expect(await b.store.chain('u_1')).toBeNull();
+    expect(m.state).toBe('off');
   });
 
   it('makes no second lock beside one that a machine shows', async () => {

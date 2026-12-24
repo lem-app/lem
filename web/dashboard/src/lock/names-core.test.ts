@@ -701,6 +701,14 @@ describe('the key to the names', () => {
     expect(cp.requests.every((q) => q.names === true)).toBe(true);
   });
 
+  it('that could not be written leaves no Change under it', async () => {
+    const { b, phone, all, machines } = await old('mch_1');
+    b.names.keepLockNamesKey = () => Promise.reject(new DOMException('the disk is full', 'AbortError'));
+    expect(await without(rename(b.lock, phone, 'Family', all))).toBe('unsaved');
+    expect(await b.store.pending('u_1')).toBeNull();
+    expect(isNamed(machines[0])).toBe(false);
+  });
+
   it('is not taken from a machine that gives another', async () => {
     const { cp, phone, all, machines } = await named('Mac', 'mch_1');
     const [m] = machines;
