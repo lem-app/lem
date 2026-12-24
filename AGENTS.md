@@ -17,6 +17,10 @@ Sign in, and any browser reaches your terminals and apps. No VPN, no client soft
 
 ## How we work
 
+**Established practice first.** Before designing, find how mature projects and published standards
+solve the problem, and do that in its simplest form. A departure says why in its pull request. Where
+the code here falls short of the practice, the practice wins.
+
 **The code is the standard.** The next change is held to what is already here, so read the
 neighbours first and leave nothing you would not want copied.
 
