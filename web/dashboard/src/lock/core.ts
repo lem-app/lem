@@ -105,7 +105,7 @@ import {
 } from './questions';
 import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
 import { sharesIn } from './report';
-import { begin, join, newChange, newPass, type Touch } from './touch';
+import { begin, join, newChange, newPass, type Newcomer, type Touch } from './touch';
 import { madeHere } from './transports';
 import { noteTrust, passEnd, trustNow, type BrowserTrust, type Term } from './trust';
 import { delegate, type MachineIdentity } from './vouch';
@@ -123,6 +123,13 @@ interface Begun {
   lock: Awaited<ReturnType<typeof newLock>>;
   passkey: Passkey;
   namesKey: Uint8Array;
+}
+
+// Who a touch is asked for here, and from when to when what it signs is good.
+interface Signer {
+  mine: Mine;
+  who: Newcomer;
+  term: Term;
 }
 
 // What came of reading the store. done: also where there was nothing in it to read.
@@ -938,32 +945,27 @@ export class LockKeeper implements Lock {
 
   // Not ready(): the touch is the person's word on which lock is theirs, and an account that is another's
   // has no lock that this passkey opens.
-  private async readable(): Promise<void> {
-    await this.loaded;
+  private readable(): void {
     if (isUnread(this.stored)) throw new LockStop(this.stored);
     if (this.over) throw new LockStop('storage');
   }
 
+  // Before the touch, for it is what the passkey signs.
+  private signer(mine: Mine): Signer {
+    const { accountId, cpOrigin: origin } = this.d;
+    return { mine, who: { accountId, browserKey: mine.browserKey, origin }, term: this.term() };
+  }
+
   async unlock(k: Pick<Passkeys, 'touch'>, machineId?: string): Promise<Outcome> {
-    await this.readable();
-    const wanting = (): boolean =>
-      this.chain === null ? this.shown.length === 0 : this.phase() === 'held' && !this.checked;
-    let other = await this.otherLock(machineId);
-    // No passkey signs for a lock that only this browser remembers: each machine may have gone on since and
-    // refuse the pass, and whoever keeps their answers back would choose what is signed for. Asked here
-    // only where nobody was before the press, for a wait can cost the press its dialog.
-    if (other === null && wanting()) {
-      await this.hear(() => !wanting());
-      if (wanting()) return 'no-machine';
-      other = await this.otherLock(machineId);
-    }
+    await this.loaded;
+    this.readable();
+    const other = await this.otherOnceHeard(machineId);
+    if (other === 'no-machine') return other;
     const { chain } = this;
     const target = other ?? (chain === null ? this.shown[0] : undefined);
     if (target === undefined && this.phase() !== 'held') return 'no-machine';
     const over = chain?.state.lockId ?? null;
-    const mine = await this.holder();
-    const who = { accountId: this.d.accountId, browserKey: mine.browserKey, origin: this.d.cpOrigin };
-    const term = this.term();
+    const signer = this.signer(await this.holder());
     const { signIn } = this;
     const by: Awaited<ReturnType<Touch>>[] = [];
     const touch: Touch = async (o) => {
@@ -972,14 +974,8 @@ export class LockKeeper implements Lock {
       return a;
     };
     const outcome = await attempt(async () => {
-      if (target !== undefined) {
-        const joined = await join(target, who, term, touch, this.unsaid);
-        const me = passFor(mine, joined.pass, signIn);
-        await saved(() => this.turn(() => this.adopt(joined.chain, me, over)));
-      } else if (chain !== null) {
-        const pass = await newPass(chain, who, term, touch);
-        await saved(() => this.turn(() => this.keepPass(passFor(mine, pass, signIn))));
-      }
+      if (target !== undefined) await this.goOver(target, over, signer, signIn, touch);
+      else if (chain !== null) await this.passAnew(chain, signer, signIn, touch);
     });
     if (outcome === 'done') {
       await this.turn(() => this.judgeAll());
@@ -987,15 +983,54 @@ export class LockKeeper implements Lock {
       if (!this.live) return 'needs-unlock';
       this.offers.openedBy(by[0]).catch(() => {});
     }
+    if (other === null && target !== undefined) this.passOver(target, outcome);
     this.unsaid = outcome === 'again';
-    // Perhaps this one was made up, and the next is the owner's. A device that holds none of the passkeys
-    // asked for offers nothing, which reads as declined.
-    if (['other-passkey', 'removed', 'declined'].includes(outcome) && other === null && target !== undefined)
-      this.shown = [...this.shown.filter((c) => c !== target), target];
     const asked = (target ?? chain)?.state.passkeys;
     return outcome === 'declined' && asked?.every((p) => staysPut(p) && !this.isHere(p))
       ? 'elsewhere'
       : outcome;
+  }
+
+  // No passkey signs for a lock that only this browser remembers: each machine may have gone on since and
+  // refuse the pass, and whoever keeps their answers back would choose what is signed for. Asked here
+  // only where nobody was before the press, for a wait can cost the press its dialog.
+  private async otherOnceHeard(machineId?: string): Promise<Chain | null | 'no-machine'> {
+    const wanting = (): boolean =>
+      this.chain === null ? this.shown.length === 0 : this.phase() === 'held' && !this.checked;
+    const other = await this.otherLock(machineId);
+    if (other !== null || !wanting()) return other;
+    await this.hear(() => !wanting());
+    return wanting() ? 'no-machine' : await this.otherLock(machineId);
+  }
+
+  // over: the lock kept here at the press.
+  private async goOver(
+    target: Chain,
+    over: Uint8Array | null,
+    { mine, who, term }: Signer,
+    signIn: SignIn,
+    touch: Touch,
+  ): Promise<void> {
+    const joined = await join(target, who, term, touch, this.unsaid);
+    const me = passFor(mine, joined.pass, signIn);
+    await saved(() => this.turn(() => this.adopt(joined.chain, me, over)));
+  }
+
+  private async passAnew(
+    chain: OwnChain,
+    { mine, who, term }: Signer,
+    signIn: SignIn,
+    touch: Touch,
+  ): Promise<void> {
+    const pass = await newPass(chain, who, term, touch);
+    await saved(() => this.turn(() => this.keepPass(passFor(mine, pass, signIn))));
+  }
+
+  // Perhaps this one was made up, and the next is the owner's. A device that holds none of the passkeys
+  // asked for offers nothing, which reads as declined.
+  private passOver(target: Chain, outcome: Outcome): void {
+    if (['other-passkey', 'removed', 'declined'].includes(outcome))
+      this.shown = [...this.shown.filter((c) => c !== target), target];
   }
 
   // Made in this browser, or used in it last.
