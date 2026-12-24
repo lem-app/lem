@@ -55,14 +55,16 @@ was="$(image "$WORK/tree" lem-dashboard-base)"
 is="$(image . lem-dashboard)"
 
 # As many vitest at once as the run got cores, each with its share of the records.
-ALL='d="$(mktemp -d)"; n="$VITEST_MAX_WORKERS"; k=0
+# One before them, for they share what Vite makes of the packages as it starts.
+ALL='pnpm exec vitest run -t "^none$" src/lock/same.test.ts >/tmp/log 2>&1 || { cat /tmp/log >&2; exit 1; }
+d="$(mktemp -d)"; n="$VITEST_MAX_WORKERS"; k=0
 while [ "$k" -lt "$n" ]; do
   { LOCK_SAME_OUT="$d/$k" LOCK_SAME_PART="$k/$n" pnpm exec vitest run --maxWorkers 1 src/lock/same.test.ts >"$d/$k.log" 2>&1 ||
-    : >"$d/failed"; } &
+    { cat "$d/$k.log" >&2; : >"$d/failed"; }; } &
   k=$((k + 1))
 done
 wait
-if [ -e "$d/failed" ]; then cat "$d"/*.log >&2; exit 1; fi
+[ ! -e "$d/failed" ] || exit 1
 grep -h "^\(machines\|journey\) [0-9]*: \| / .*: " "$d"/*.log >&2
 cat "$d"/*[0-9] | sort -k 2'
 ONE='LOCK_SAME_OUT=/tmp/one pnpm exec vitest run --maxWorkers 1 src/lock/same.test.ts >/tmp/log 2>&1 || { cat /tmp/log >&2; exit 1; }
@@ -93,7 +95,7 @@ if cmp -s "$WORK/was" "$WORK/is"; then
   exit 0
 fi
 
-diff "$WORK/was" "$WORK/is" | sed -n 's/^> [^ ]* //p' >"$WORK/differ"
+{ diff "$WORK/was" "$WORK/is" || true; } | sed -n 's/^> [^ ]* //p' >"$WORK/differ"
 first="$(head -1 "$WORK/differ")"
 echo "==> $(wc -l <"$WORK/differ") records differ. The first: $first"
 record "$was" "$first" >"$WORK/one-was"
