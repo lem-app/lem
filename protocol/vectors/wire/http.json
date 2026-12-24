@@ -2261,6 +2261,12 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "tab.token.response-live-rekeyed-from",
+      "name": "tab.token.response",
+      "json": "{\"state\":\"live\",\"token\":\"us0PqIeepN0QTEEvk-Gny6H1MZCtn8BOWv2EUVOm8R0\",\"expires_in\":300,\"rekeyed_from\":\"TBa1A-47a30moT34KqiluCLinCUJ0KCtOR6AXWQlhzk\"}",
+      "ok": true
+    },
+    {
       "id": "tab.token.response-signed-out",
       "name": "tab.token.response",
       "json": "{\"state\":\"signed_out\"}",
@@ -2692,6 +2698,20 @@
       "json": "{\"state\":\"signed_out\",\"token\":\"lzXD3q9rcKtLy0oqEIj4gwrvLeJmhRDLgjf1Rp2LImw\"}",
       "ok": false,
       "note": "an ended state carries no token"
+    },
+    {
+      "id": "tab-token-ended-rekeyed-from",
+      "name": "tab.token.response",
+      "json": "{\"state\":\"rekeyed\",\"rekeyed_from\":\"cwbAfR4WuglXLCOXaNaDQ1cqu8cZriO72dyAQikI-4c\"}",
+      "ok": false,
+      "note": "only the exchange says which key it re-keyed from"
+    },
+    {
+      "id": "tab-token-rekeyed-from-short",
+      "name": "tab.token.response",
+      "json": "{\"state\":\"live\",\"token\":\"lzXD3q9rcKtLy0oqEIj4gwrvLeJmhRDLgjf1Rp2LImw\",\"expires_in\":300,\"rekeyed_from\":\"cwbAfR4WuglXLCOXaNaDQ1cqu8cZriO72dyAQikI-4\"}",
+      "ok": false,
+      "note": "a thumbprint is 32 bytes"
     },
     {
       "id": "tab-token-unknown-state",

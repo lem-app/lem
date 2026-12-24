@@ -1591,6 +1591,7 @@ func examples() map[string][]example {
 		"http/tab.token.request": {ex("ok", wire.TabTokenRequest{Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig})},
 		"http/tab.token.response": {
 			ex("live", wire.TabTokenResponse{State: "live", Token: b32("token"), ExpiresIn: 300}),
+			ex("live-rekeyed-from", wire.TabTokenResponse{State: "live", Token: b32("token"), ExpiresIn: 300, RekeyedFrom: b32("jkt")}),
 			ex("signed-out", wire.TabTokenResponse{State: "signed_out"}), ex("expired", wire.TabTokenResponse{State: "expired"}),
 			ex("share-ended", wire.TabTokenResponse{State: "share_ended"}), ex("gone", wire.TabTokenResponse{State: "gone"}),
 			ex("replaced", wire.TabTokenResponse{State: "replaced"}), ex("rekeyed", wire.TabTokenResponse{State: "rekeyed"}),
@@ -1995,6 +1996,8 @@ func handRejects(channel string) []Case {
 			rj("tab-connect-user", "tab.connection.create.request", `{"fp_b":"`+b32("f")+`","transport":"auto","nonce":"`+tabNonce+`","jkt":"`+b32("k")+`","sig":"`+tabSig+`","machine_id":"m"}`, "the resource comes from the tab session"),
 			rj("tab-token-live-no-token", "tab.token.response", `{"state":"live","expires_in":300}`, "live carries a token"),
 			rj("tab-token-ended-token", "tab.token.response", `{"state":"signed_out","token":"`+b32("t")+`"}`, "an ended state carries no token"),
+			rj("tab-token-ended-rekeyed-from", "tab.token.response", `{"state":"rekeyed","rekeyed_from":"`+b32("k")+`"}`, "only the exchange says which key it re-keyed from"),
+			rj("tab-token-rekeyed-from-short", "tab.token.response", `{"state":"live","token":"`+b32("t")+`","expires_in":300,"rekeyed_from":"`+b32("k")[:42]+`"}`, "a thumbprint is 32 bytes"),
 			rj("tab-token-unknown-state", "tab.token.response", `{"state":"not_found"}`, "a key no row held is the not_found problem"),
 			rj("tab-token-expires-301", "tab.token.response", `{"state":"live","token":"`+b32("t")+`","expires_in":301}`, "at most 300 s"),
 			rj("tab-nonce-short", "tab.token.request", `{"nonce":"`+tabNonce[:74]+`","jkt":"`+b32("k")+`","sig":"`+tabSig+`"}`, "a nonce is 56 bytes"),

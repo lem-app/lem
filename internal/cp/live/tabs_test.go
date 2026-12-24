@@ -154,6 +154,7 @@ type tabClient struct {
 	host  string
 	key   *tabKey
 	token string
+	from  string // the key its open says it was re-keyed from
 	ip    string
 }
 
@@ -209,7 +210,7 @@ func land(t *testing.T, h *cptest.Harness, op *open) *tabClient {
 	if tr.State != wire.TabLive || tr.Token == "" || tr.ExpiresIn != 300 {
 		t.Fatalf("exchange answered %+v", tr)
 	}
-	c.token = tr.Token
+	c.token, c.from = tr.Token, tr.RekeyedFrom
 	return c
 }
 
@@ -1162,7 +1163,43 @@ func TestTabRekey(t *testing.T) {
 	if st := second.state(); st != wire.TabLive {
 		t.Fatalf("another sign-in's open re-keyed this one: %q", st)
 	}
-	_ = third
+	if first.from != "" || second.from != first.key.jkt || third.from != "" {
+		t.Fatalf("re-keyed from %q, %q, %q: want only the second open to name a key, %q",
+			first.from, second.from, third.from, first.key.jkt)
+	}
+}
+
+// A closed browser forgets its cookie, and the sign-in it named lives on. A tab that takes its key's
+// "live" for "still the same sign-in" hands the next person what the last one was let in to.
+func TestTabExchangeTellsTheNextSignInFromTheLast(t *testing.T) {
+	parallel(t)
+	w := tabWorld(t)
+	open := func(b *cptest.Browser) *tabClient {
+		return land(t, w.h, mint(t, b, w.aliceID, w.m.ID, trm, "", ""))
+	}
+	last := open(w.alice)
+	again := w.h.NewBrowser()
+	again.Login("idp", cptest.Alice.Subject)
+	next := open(again)
+	if st := last.state(); st != wire.TabLive {
+		t.Fatalf("the last sign-in's tab %q, want it live still", st)
+	}
+	if next.host != last.host || next.from != "" {
+		t.Fatalf("the next sign-in's first open, at %s and %s, was re-keyed from %q", last.host, next.host, next.from)
+	}
+	if r := again.Do(http.MethodPost, "/auth/logout", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("logout %d", r.Status)
+	}
+	if st := next.state(); st != wire.TabSignedOut {
+		t.Fatalf("after its sign-out %q", st)
+	}
+	again.Login("idp", cptest.Alice.Subject)
+	if c := open(again); c.from != "" {
+		t.Fatalf("an open after a sign-out was re-keyed from %q", c.from)
+	}
+	if c := open(again); c.from == "" {
+		t.Fatal("the same sign-in's second open names no key")
+	}
 }
 
 func TestTabTokensPerSession(t *testing.T) {

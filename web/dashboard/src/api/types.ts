@@ -583,7 +583,8 @@ export interface TabTokenRequest {
 
 export type TabEnd = 'signed_out' | 'expired' | 'share_ended' | 'gone' | 'replaced' | 'rekeyed';
 
-export type TabTokenResponse = { state: 'live'; token: string; expires_in: number } | { state: TabEnd };
+export type TabTokenResponse =
+  { state: 'live'; token: string; expires_in: number; rekeyed_from?: string } | { state: TabEnd };
 
 export interface TabMeResponse {
   user_id: string;

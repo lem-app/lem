@@ -743,7 +743,7 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 		refuse(refusedAccess)
 		return
 	}
-	t, rekeyed, replaced, err := h.db.OpenTab(ctx, store.TabSession{ID: token.NewID("tab", now), ParentSID: was.sid,
+	t, from, replaced, err := h.db.OpenTab(ctx, store.TabSession{ID: token.NewID("tab", now), ParentSID: was.sid,
 		UserID: was.userID, MachineID: was.machineID, ResourceID: was.resource, ShareID: was.shareID, Host: host,
 		JKT: jkt, PublicKey: pub, Copy: was.copy}, now,
 		audit.Event{Type: audit.TabOpened, ActorID: was.userID, TenantID: p.Tenant.ID, SessionSID: was.sid,
@@ -762,13 +762,13 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 	h.tabs.mu.Lock()
 	delete(h.tabs.frames, host)
 	h.tabs.mu.Unlock()
-	if rekeyed {
+	if from != "" {
 		h.tabRekeyed(t.ID, jkt)
 	}
 	if len(replaced) > 0 {
 		h.tabsEnded(replaced)
 	}
-	h.replyToken(w, r, t.ID, was.sid, host, jkt)
+	h.replyToken(w, r, t.ID, was.sid, host, jkt, from)
 }
 
 func (h *Hub) principal(ctx context.Context, sid, user string) (auth.Principal, error) {
@@ -778,7 +778,7 @@ func (h *Hub) principal(ctx context.Context, sid, user string) (auth.Principal, 
 	return h.sessionAs(ctx, sid, user)
 }
 
-func (h *Hub) replyToken(w http.ResponseWriter, r *http.Request, tabID, sid, host, jkt string) {
+func (h *Hub) replyToken(w http.ResponseWriter, r *http.Request, tabID, sid, host, jkt, rekeyedFrom string) {
 	tok := token.Random(32)
 	now := h.now()
 	h.tabs.mu.Lock()
@@ -804,7 +804,7 @@ func (h *Hub) replyToken(w http.ResponseWriter, r *http.Request, tabID, sid, hos
 	h.tabs.mu.Unlock()
 	_ = h.db.TouchTab(r.Context(), tabID, now)
 	httpx.Reply(w, r, http.StatusOK, "tab.token.response", wire.TabTokenResponse{State: wire.TabLive,
-		Token: protocol.EncodeBase64URL(tok), ExpiresIn: int(TabTokenTTL / time.Second)})
+		Token: protocol.EncodeBase64URL(tok), ExpiresIn: int(TabTokenTTL / time.Second), RekeyedFrom: rekeyedFrom})
 }
 
 // A revoked parent is signed_out, never expired.
@@ -909,7 +909,7 @@ func (h *Hub) tabToken(w http.ResponseWriter, r *http.Request) {
 		httpx.Reply(w, r, http.StatusOK, "tab.token.response", wire.TabTokenResponse{State: end})
 		return
 	}
-	h.replyToken(w, r, st.ID, st.ParentSID, st.Host, st.JKT)
+	h.replyToken(w, r, st.ID, st.ParentSID, st.Host, st.JKT, "")
 }
 
 func (h *Hub) tabByToken(w http.ResponseWriter, r *http.Request) (store.TabState, bool) {

@@ -420,7 +420,7 @@ describe('a tab opened in a browser the person does not trust', () => {
       await letIn(w);
       expect(await shows(await again(w, word))).toBe(true);
       w.cp.end('signed_out');
-      w.cp.row = null;
+      w.cp.nextSignIn();
       expect(await shows(await again(w, word))).toBe(false);
     },
   );
@@ -434,11 +434,32 @@ describe('a tab opened in a browser the person does not trust', () => {
     expect(await shows(await again(w))).toBe(true);
   });
 
-  it('is not let in under the next sign-in by an unlock from when they still trusted it', async () => {
+  // Closing the browser takes the cookie. The sign-in it named is live for hours yet.
+  it.each([12, 30 * 24])(
+    'is not let in under the next sign-in by an unlock of %d hours, though the last has not ended',
+    async (hours) => {
+      const w = await world();
+      browser();
+      await letIn(w, hours * HOUR);
+      browser();
+      w.cp.nextSignIn();
+      expect(await shows(await again(w, 'none'))).toBe(false);
+      expect(await shows(await again(w, 'none'))).toBe(false);
+    },
+  );
+
+  it('nor where the answer to its first opening there was lost', async () => {
     const w = await world();
     browser();
     await letIn(w, 30 * 24 * HOUR);
-    w.cp.row = null;
+    w.cp.nextSignIn();
+    const { session } = w.cp;
+    vi.spyOn(w.cp, 'session').mockImplementationOnce(async (q) => {
+      await session.call(w.cp, q);
+      throw new Error('offline');
+    });
+    const o = await start(w);
+    await landing(w, o, { n: o.n, word: 'none' });
     expect(await shows(await again(w, 'none'))).toBe(false);
   });
 });

@@ -748,9 +748,10 @@ const (
 )
 
 type TabTokenResponse struct {
-	State     string `json:"state"`
-	Token     string `json:"token,omitempty"`
-	ExpiresIn int    `json:"expires_in,omitempty"`
+	State       string `json:"state"`
+	Token       string `json:"token,omitempty"`
+	ExpiresIn   int    `json:"expires_in,omitempty"`
+	RekeyedFrom string `json:"rekeyed_from,omitempty"`
 }
 
 type TabMeResponse struct {

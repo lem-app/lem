@@ -46,7 +46,7 @@ func (w *tabWorld) session(t *testing.T, sid string) {
 	}
 }
 
-func (w *tabWorld) open(t *testing.T, id, sid, host, jkt string) (store.TabSession, bool, []store.TabSession, error) {
+func (w *tabWorld) open(t *testing.T, id, sid, host, jkt string) (store.TabSession, string, []store.TabSession, error) {
 	t.Helper()
 	return w.db.OpenTab(context.Background(), store.TabSession{
 		ID: id, ParentSID: sid, UserID: w.user, MachineID: "m_1", ResourceID: "term_1", Host: host,
@@ -61,11 +61,11 @@ func TestTabOpenRekeys(t *testing.T) {
 	w.session(t, "sid_1")
 	ctx := context.Background()
 	a, rk, _, err := w.open(t, "tab_1", "sid_1", "tx.h", "k1")
-	if err != nil || rk || a.ID != "tab_1" {
+	if err != nil || rk != "" || a.ID != "tab_1" {
 		t.Fatalf("open %+v %v %v", a, rk, err)
 	}
 	b, rk, _, err := w.open(t, "tab_2", "sid_1", "tx.h", "k2")
-	if err != nil || !rk || b.ID != "tab_1" {
+	if err != nil || rk != "k1" || b.ID != "tab_1" {
 		t.Fatalf("re-key %+v %v %v", b, rk, err)
 	}
 	st, pub, err := w.db.TabByKey(ctx, "tx.h", "k1")
@@ -89,7 +89,7 @@ func TestTabOpenRekeys(t *testing.T) {
 	}
 	w.session(t, "sid_2")
 	c, rk, _, err := w.open(t, "tab_4", "sid_2", "tx.h", "k4")
-	if err != nil || rk || c.ID != "tab_4" {
+	if err != nil || rk != "" || c.ID != "tab_4" {
 		t.Fatalf("second parent %+v %v %v", c, rk, err)
 	}
 }

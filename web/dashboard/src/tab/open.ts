@@ -14,7 +14,7 @@ import { isShort, newTabKey, readHandover } from '@/lock/tab';
 import type { Landing } from './address';
 import type { TabApiLike } from './api';
 import { noteRun } from './run';
-import { LockHeldTooLong, locked, TabSession, type Locks, type TabSessionDeps } from './session';
+import { LockHeldTooLong, locked, type Locks, type TabSession } from './session';
 import type { Held, PendingOpen, TabStore } from './store';
 
 const T_LABEL = /^t[a-z2-7]{20}$/;
@@ -95,12 +95,11 @@ async function answered(
 }
 
 // What one sign-in let the tab do is not the next one's, who may have been asked for no passkey.
-async function letGoOfTheLast(d: Omit<TabSessionDeps, 'now'>): Promise<void> {
-  const held = await d.store.held();
+// from: the key this sign-in had here until now.
+async function letGoOfTheLast(store: TabStore, from: string | undefined): Promise<void> {
+  const held = await store.held();
   if (held === null || held.handover.delegation === null) return;
-  const { origin, api, store, locks } = d;
-  const was = await new TabSession({ origin, api, store, locks }).refresh().catch(() => null);
-  if (was?.state !== 'live' && was?.state !== 'rekeyed') await d.store.letGo();
+  if (from === undefined || from !== (await store.current())?.jkt) await store.letGo();
 }
 
 export type Landed = { state: 'live'; path: string | null } | { state: 'refused' } | { state: 'no_record' };
@@ -137,7 +136,6 @@ export async function land(
       return { state: 'refused' };
     }
   }
-  if (hold === undefined || hold === 'kept') await letGoOfTheLast(d);
   try {
     return await locked(d.locks, 'exclusive', async (held) => {
       const sig = await sign(rec.key, 'session', d.origin, [await codeHash(code)]);
@@ -146,6 +144,7 @@ export async function land(
       // Let go at LOCK_HOLD_MS: another window's later exchange may have made its key current
       // since, which this one must not overwrite.
       if (!held()) throw new LockHeldTooLong();
+      if (hold === undefined || hold === 'kept') await letGoOfTheLast(d.store, r.rekeyed_from);
       await d.store.setCurrent(
         { key: rec.key, jkt: rec.jkt, since: d.now },
         hold === 'kept' ? undefined : hold,
