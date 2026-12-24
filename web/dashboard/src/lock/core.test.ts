@@ -17,14 +17,18 @@ import {
   memoryStorage,
   MemoryLockStore,
 } from '@/test-lock';
+import { newLock } from './chain';
 import { hasPass } from './changes';
 import { concat, same } from './codec';
 import type { LockKeeper } from './core';
 import { forMachine, LockStop, type KeeperDeps, type LockView, type Standing, type Stop } from './keeper';
 import { createdPasskey } from './passkey';
 import { MAX_LIFE } from './state';
+import { encodeFirst } from './statements';
 import { flagOf, setFlag, forgetPasses } from './store';
 import { readHandover, tabLock, newTabKey, writeHandover, type ConnectionAsk } from './tab';
+import { begin } from './touch';
+import { keepTransports } from './transports';
 
 let now = 0;
 const clock = () => now;
@@ -2569,6 +2573,39 @@ describe('the passkeys an unlock asks for', () => {
     expect(await b.lock.unlock(silent(iphone), 'mch_2')).toBe('other-passkey');
   });
 
+  it('are not enough where another host had the passkey sign for a lock it made up', async () => {
+    const { b, cp, iphone } = await turnedOnElsewhere();
+    const own = cp.machines.get('mch_1')?.chain?.state.passkeys[0];
+    if (own === undefined) throw new Error('no passkey');
+    const [app, sibling] = ['https://app.lem.test', 'https://sibling.app.lem.test'];
+    const lock = await newLock();
+    const { lockId } = lock;
+    const browser = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+      'sign',
+      'verify',
+    ]);
+    const browserKey = new Uint8Array(await crypto.subtle.exportKey('raw', browser.publicKey));
+    const pass = { lockId, accountId: 'u_1', browserKey, issuedAt: now, notAfter: now + 60, epoch: lockId };
+    const state = {
+      lockId,
+      accountId: 'u_1',
+      rpId: 'app.lem.test',
+      origins: [app, sibling],
+      passkeys: [own],
+      pass,
+    };
+    const { touch } = silent(iphone);
+    iphone.origin = sibling;
+    const first = await begin(state, touch);
+    iphone.origin = app;
+    const liar = await LockedMachine.make('mch_2');
+    await liar.lock(lockId, { first, genesis: await lock.genesis(encodeFirst(state)), changes: [] });
+    cp.machines.set('mch_2', liar);
+    expect(await stop(b.lock.heed('mch_2', 'pass_required'))).toBe('unlock');
+    expect(await b.lock.unlock({ touch }, 'mch_2')).toBe('again');
+    expect((await b.store.chain('u_1'))?.lockId).not.toEqual(lockId);
+  });
+
   it('move on to the next lock that is shown where a device has none of those asked for', async () => {
     const { cp, phone, m } = await locked('mch_1');
     const theirs = await makeLock({ now });
@@ -2614,6 +2651,23 @@ describe('a passkey that only the browser it was made in has', () => {
     const cold = new Browser(cp);
     await stop(cold.lock.heed('mch_1', 'pass_required'));
     expect(await cold.lock.unlock(device())).toBe(outcome);
+  });
+
+  it('is not somewhere else in the browser that used it last, nor in the one it was made in', async () => {
+    const { cp } = await world();
+    const b = new Browser(cp);
+    const mac = Object.assign(new FakeAuthenticator(), { aaguid: chromium, syncable: false });
+    expect(await b.lock.turnOn(mac, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
+    now += MAX_LIFE + 1;
+    expect(await b.lock.unlock(device())).toBe('declined');
+    const cold = new Browser(cp);
+    await stop(cold.lock.heed('mch_1', 'pass_required'));
+    expect(await cold.lock.unlock(device())).toBe('elsewhere');
+    keepTransports({
+      rawId: mac.credentialId.slice().buffer,
+      response: { getTransports: () => ['internal'] },
+    } as unknown as PublicKeyCredential);
+    expect(await cold.lock.unlock(device())).toBe('declined');
   });
 
   it('is not all there is with another beside it', async () => {
