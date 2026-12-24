@@ -97,7 +97,7 @@ test('Match the terminal is the terminal\'s colours and the page\'s sans-serif, 
   expect(d.code).toContain('Fira Code');
 });
 
-test('a bad Agent view value is refused: by the dashboard from storage, and by the frame from a message', async ({ page }) => {
+test('a bad Agent view value is refused: by the dashboard from storage, and by the frame from a message', { tag: '@security' }, async ({ page }) => {
   await page.addInitScript(
     (key) => localStorage.setItem(key, JSON.stringify({ agent: { theme: 'url(https://evil.test/x)', size: '99px', bg: 'red' } })),
     KEY,
@@ -139,7 +139,7 @@ test('chosen in Settings, it changes an open Agent view at once, and a reload ke
   const settings = await context.newPage();
   await settings.goto(page.url());
   await setHooks(settings, ['agent-view']);
-  await settings.goto(new URL('/settings', page.url()).toString());
+  await settings.goto(new URL('/settings/appearance', page.url()).toString());
   const section = settings.getByRole('region', { name: 'Agent view' });
   const theme = section.getByLabel('Theme');
   // Read through an assertion, not allTextContents(): the latter, then selectOption, crashes the
