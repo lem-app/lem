@@ -244,8 +244,8 @@
     {
       "id": "wanted-joining",
       "file": "lock/core.ts",
-      "find": "return stands === 'behind' ||",
-      "put": "return stands === 'behind' || stands === 'joining' ||",
+      "find": "({ where }) => where === 'behind');",
+      "put": "({ where }) => where === 'behind' || where === 'joining');",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "by itself a page > known accident A5: does not go back to a machine added with the lock whose hand-over failed"
@@ -284,8 +284,8 @@
     {
       "id": "hark-any-key",
       "file": "lock/core.ts",
-      "find": "this.trusted(id) && since",
-      "put": "since",
+      "find": "since(heard?.at) >= NEWS_S",
+      "put": "since(this.machines.at(id).heard?.at) >= NEWS_S",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "by itself a page > asks a machine again that only another key answered for"
@@ -294,8 +294,8 @@
     {
       "id": "hark-fork-and-joining",
       "file": "lock/core.ts",
-      "find": "['locked', 'behind'].includes(this.placed(m))) return false;",
-      "put": "['locked', 'behind', 'joining', 'fork'].includes(this.placed(m))) return false;",
+      "find": "        ['locked', 'behind'].includes(where) &&\n        since(",
+      "put": "        ['locked', 'behind', 'joining', 'fork'].includes(where) &&\n        since(",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "by itself a page > asks none for news that took other Changes: none of its own can be taken here"
@@ -953,9 +953,9 @@
     },
     {
       "id": "wanted-never-heard",
-      "file": "lock/core.ts",
-      "find": "return stands === 'behind' || (this.on && stands === 'unknown' && !this.outdated.has(id));",
-      "put": "return stands === 'behind';",
+      "file": "lock/questions.ts",
+      "find": "  silent: on ? 'yes' : 'no',",
+      "put": "  silent: 'no',",
       "test": {
         "file": "lock/core.test.ts",
         "name": "turning Lock on > asks a machine that was off once it is there, and locks it with one press"
@@ -1014,8 +1014,8 @@
     {
       "id": "hear-listed-only",
       "file": "lock/core.ts",
-      "find": "[...new Set([...this.known.keys(), ...(this.up ?? [])])]",
-      "put": "[...(this.up ?? [])]",
+      "find": "this.ids('known or online').map(",
+      "put": "this.ids('online').map(",
       "test": {
         "file": "lock/core.test.ts",
         "name": "unlocking > spends no touch while no machine answers"
@@ -1024,8 +1024,8 @@
     {
       "id": "hear-known-only",
       "file": "lock/core.ts",
-      "find": "[...new Set([...this.known.keys(), ...(this.up ?? [])])]",
-      "put": "[...this.known.keys()]",
+      "find": "this.ids('known or online').map(",
+      "put": "this.ids('known').map(",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a press on Unlock > asks the machines of the list where this browser knows none yet"

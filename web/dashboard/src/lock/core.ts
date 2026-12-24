@@ -117,6 +117,7 @@ import {
   HAS_LOCK,
   haveNoNames,
   IN_FORCE,
+  lacking,
   MADE_AND_LEFT,
   MAY_HAVE_NAMES,
   MAY_RETIRE,
@@ -125,6 +126,7 @@ import {
   OVER,
   REMOVED,
   REPLACED,
+  tellsNews,
   underLock,
   UNHEARD,
   WAITS_FOR,
@@ -248,9 +250,8 @@ export class LockKeeper implements Lock {
   // Those the control plane says are too old for Lock. That is its word, so it names a row and explains why
   // nothing was signed, and decides nothing.
   private readonly outdated = new Set<string>();
-  // When each was last asked, and which the control plane last called online.
+  // When each was last asked.
   private readonly asked = new Map<string, number>();
-  private up: ReadonlySet<string> | null = null;
   // The store has been read, or there was nothing in it to read.
   private hasRead = false;
   private unread: LockView['unread'] | null = null;
@@ -579,7 +580,7 @@ export class LockKeeper implements Lock {
       offer: this.passkeyOffer,
       account: this.stranger,
       mayRetire: this.mayRetire,
-      awaits: this.wanted(this.listed ?? new Set()).length > 0,
+      awaits: this.wanted('listed').length > 0,
       offered: this.d.offered,
       machines,
       news,
@@ -1501,7 +1502,7 @@ export class LockKeeper implements Lock {
 
   // Until enough of the machines have answered, or none did.
   private async hear(enough: () => boolean): Promise<void> {
-    const all = [...new Set([...this.known.keys(), ...(this.up ?? [])])].map((id) => this.consult(id));
+    const all = this.ids('known or online').map((id) => this.consult(id));
     await new Promise<void>((resolve, reject) => {
       for (const p of all)
         void p.then(
@@ -2036,7 +2037,6 @@ export class LockKeeper implements Lock {
 
   // Whoever is not there cannot be asked, and what it said before is no answer any more.
   private away(there: ReadonlySet<string>): void {
-    this.up = there;
     this.machines.away(there);
     for (const said of [this.answers, this.outdated])
       for (const id of [...said.keys()]) if (!there.has(id)) said.delete(id);
@@ -2045,8 +2045,7 @@ export class LockKeeper implements Lock {
 
   online(machines: readonly MachineSummary[]): void {
     const up = new Set(machines.filter((m) => m.online).map((m) => m.machine_id));
-    const were = this.up;
-    this.up = up;
+    const were = this.ids('online');
     this.listed = new Set(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id));
     this.machines.setOnline(up);
     this.machines.setListed(this.listed);
@@ -2054,35 +2053,37 @@ export class LockKeeper implements Lock {
       await this.loaded;
       if (this.over) return;
       this.away(up);
-      const due = (id: string) => were?.has(id) !== true || this.now() - (this.asked.get(id) ?? 0) >= AGAIN_S;
-      await this.send(this.wanted(up).filter(due));
-      await this.hark(up);
+      const due = (id: string) =>
+        !were.includes(id) || this.now() - (this.machines.at(id).askedAt ?? 0) >= AGAIN_S;
+      await this.send(this.wanted([...up]).filter(due));
+      await this.hark([...up]);
     };
     run().catch(() => {});
   }
 
-  private async hark(up: ReadonlySet<string>): Promise<void> {
-    const since = (at: number | undefined) => this.now() - (at ?? 0);
-    const due = [...up].filter((id) => {
-      const m = this.known.get(id);
-      if (!this.on || m === undefined || !['locked', 'behind'].includes(this.placed(m))) return false;
-      const heard = this.trusted(id) && since(this.seen.get(id)?.at) < NEWS_S;
-      return !heard && since(this.asked.get(id)) >= AGAIN_S;
-    });
+  private async hark(up: readonly string[]): Promise<void> {
+    if (!this.on) return;
+    const since = (at: number | null | undefined) => this.now() - (at ?? 0);
+    const due = this.machines.which(
+      tellsNews(up),
+      ({ id, where, heard }) =>
+        ['locked', 'behind'].includes(where) &&
+        since(heard?.at) >= NEWS_S &&
+        since(this.machines.at(id).askedAt) >= AGAIN_S,
+    );
     await Promise.all(due.map((id) => this.consult(id).catch(() => null)));
   }
 
   // Of the machines that are there: those that have not signed for everything this browser holds signed,
   // those it has heard nothing from since Lock is on, such as one that was off at the time; and all it
   // knows while a Change is on its way, or while a person may press Unlock and none has answered yet.
-  private wanted(ids: ReadonlySet<string>): string[] {
+  private wanted(of: Of): string[] {
     const all = this.due !== null || (this.on && !this.live && !this.checked);
-    return [...ids].filter((id) => {
-      if (all && this.known.has(id)) return true;
-      const stands = this.chain === null ? null : this.where(id);
-      if (this.lacksNames(id)) return true;
-      return stands === 'behind' || (this.on && stands === 'unknown' && !this.outdated.has(id));
-    });
+    const lacks =
+      this.chain === null ? [] : this.machines.which(lacking(of, this.on), ({ where }) => where === 'behind');
+    return this.ids(of).filter(
+      (id) => (all && this.machines.at(id).pin !== null) || this.lacksNames(id) || lacks.includes(id),
+    );
   }
 
   forNew(): { id: Uint8Array; head: Uint8Array } | null {
