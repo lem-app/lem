@@ -233,7 +233,6 @@ describe('removing one', () => {
 });
 
 describe('adding one', () => {
-  const signals = vi.fn(async () => {});
   let phone: FakeAuthenticator;
   let create: Create;
   const options = {
@@ -242,10 +241,8 @@ describe('adding one', () => {
   } as unknown as PublicKeyCredentialCreationOptions;
 
   beforeEach(() => {
-    signals.mockClear();
     phone = new FakeAuthenticator();
     create = phone.create;
-    vi.stubGlobal('PublicKeyCredential', { signalUnknownCredential: signals });
     vi.stubGlobal('navigator', {
       ...navigator,
       userAgentData: {},
@@ -263,39 +260,26 @@ describe('adding one', () => {
     return lock;
   }
 
-  it('one press makes it, and a passkey that is there already signs for it', async () => {
+  async function make() {
+    await press('Create passkey');
+    await vi.waitFor(() => expect(button('Use passkey').disabled).toBe(false));
+  }
+
+  it('one press makes it, and at the next a passkey that is there already signs for it', async () => {
     const lock = await openAdd();
     lock.answer('change', async () => {
       lock.show({ pending: 'add' });
       return 'done';
     });
-    await press('Create passkey');
-    await vi.waitFor(() => expect(count(lock, 'change')).toBe(1));
-    await flush();
+    await make();
+    expect(count(lock, 'change')).toBe(0);
+    await press('Use passkey');
     expect(lock.calls.at(-1)?.args[0]).toMatchObject({ add: { credentialId: phone.credentialId } });
     // Signed is not taken.
     expect(screen.getByRole('heading', { name: 'Passkey not added yet' })).toBeTruthy();
     expect(names('Waiting for')).toEqual(['alpha', 'beta']);
     act(() => lock.show({ pending: null, passkeys: [key(1), key(2, { credentialId: phone.credentialId })] }));
     expect(screen.getByRole('heading', { name: 'Passkey added' })).toBeTruthy();
-    cleanup();
-    expect(signals).not.toHaveBeenCalled();
-  });
-
-  it('the second touch closed: another press uses the same passkey, and leaving calls it unknown', async () => {
-    const lock = await openAdd();
-    lock.answer('change', async () => 'declined');
-    await press('Create passkey');
-    await vi.waitFor(() => expect(button('Use passkey').disabled).toBe(false));
-    const made = vi.fn(create);
-    create = made;
-    await press('Use passkey');
-    await vi.waitFor(() => expect(count(lock, 'change')).toBe(2));
-    expect(made).not.toHaveBeenCalled();
-    await flush();
-    expect(signals).not.toHaveBeenCalled();
-    cleanup();
-    expect(signals).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -306,14 +290,20 @@ describe('adding one', () => {
         throw new Error('gone');
       },
     ],
-  ])('%s: a machine may have it, so it is never called unknown', async (_, change) => {
+  ])('%s: it is left to Lock, once, what the password manager hears', async (_, change) => {
     const lock = await openAdd();
     lock.answer('change', change as never);
-    await press('Create passkey');
-    await vi.waitFor(() => expect(count(lock, 'change')).toBe(1));
-    await flush();
+    await make();
+    await press('Use passkey');
     cleanup();
-    expect(signals).not.toHaveBeenCalled();
+    expect(count(lock, 'leave')).toBe(1);
+  });
+
+  it('a page that goes on elsewhere leaves it too', async () => {
+    const lock = await openAdd();
+    await make();
+    cleanup();
+    expect(lock.calls.at(-1)).toEqual({ what: 'leave', args: [phone.credentialId] });
   });
 
   it('a press before the button is armed makes nothing', async () => {
@@ -331,7 +321,7 @@ describe('adding one', () => {
     };
     await press('Create passkey');
     await flush();
-    expect(screen.getByRole('alert').textContent).toBe('No passkey was used.');
+    expect(screen.getByRole('alert').textContent).toBe('No passkey was created.');
     expect(count(lock, 'change')).toBe(0);
   });
 
@@ -342,7 +332,7 @@ describe('adding one', () => {
     };
     await press('Create passkey');
     await flush();
-    expect(screen.getByRole('alert').textContent).toBe(ADD_TEXT.here);
+    expect(screen.getByRole('alert').textContent).toBe(ADD_TEXT.other);
   });
 
   it.each(['silent', 'none'] as const)(

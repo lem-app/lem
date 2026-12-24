@@ -344,6 +344,29 @@ export function offAt(lockId: Uint8Array): number | null {
   }
 }
 
+// The passkeys Lem offers to add. here: one on this device, after another device's opened the lock. second:
+// one beside the lock's only passkey, where that cannot sync.
+export type Offer = 'here' | 'second';
+
+const offerKey = (account: string, o: Offer): string => `lem.lock-offer.v1:${o}:${account}`;
+
+// Whether the person has answered it, for this lock in this browser.
+export function hasAnswered(account: string, o: Offer, lockId: Uint8Array): boolean {
+  try {
+    return localStorage.getItem(offerKey(account, o)) === encodeBase64Url(lockId);
+  } catch {
+    return true;
+  }
+}
+
+export function keepAnswer(account: string, o: Offer, lockId: Uint8Array): void {
+  try {
+    localStorage.setItem(offerKey(account, o), encodeBase64Url(lockId));
+  } catch {
+    // It is asked again on another visit.
+  }
+}
+
 const OUTS = 'lem.lock-outs.v1';
 
 // Counts the sign-outs here: a touch that was under way in another page must not put a pass back.

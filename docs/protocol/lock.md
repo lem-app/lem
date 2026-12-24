@@ -315,12 +315,15 @@ The library stores nothing and shows nothing. The browser also:
 - treats a chain that is missing or withheld, where it knew one, as an error, and never as no Lock.
 - holds the machine, in the handshake, to the same key.
 - delegates only for an opening the person started or confirms.
-- calls a passkey unknown to the password manager, which may delete it for good, only when signatures
-  say that it is dead: a Change in this browser's chain removed it, or a Change turned the lock off and
-  every machine on the list has signed that it is off. Never because the wrong passkey answered, as
-  whoever shows the lock chooses which one is asked about. Not while it knows of another lock, and not in
-  a browser that may reach Apple's passwords, which can delete the passkey of another lock as well (WebKit
-  bugs 302624 and 322267). There the person deletes it, as the dialogs say.
+- calls a passkey unknown to the password manager, which may then delete it on all of the person's devices,
+  only where that cannot be wrong. One that was made and never signed for, as soon as the person gives it
+  up. One that a Change removed, one whose lock a Change turned off, and one that something may be signed
+  for, only once every machine on the list, and every other that this browser knows, has just said, by a
+  report it signed, that it is at the newest state and that state has not got it, or that it is off. Never
+  because the wrong passkey answered, as whoever shows the lock chooses which one is asked about. Never
+  while a lock other than the passkey's own may be on, of this account or another, as some systems then
+  delete that one's passkey instead (WebKit bugs 302624 and 322267); and for the same reason not in a
+  browser that may reach Apple's passwords. There the person deletes it, as the dialogs say.
 - has the password manager call the passkeys of a lock old, once a history it has checked ends with a Change
   that turned that lock off, and every machine on the list has answered and is not under it. The request
   names the lock's ID, which is the user ID of its passkeys and of no other's, and deletes nothing. A

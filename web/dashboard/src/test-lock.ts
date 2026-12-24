@@ -26,7 +26,7 @@ import { extend, newLock, openChain, type Chain, type History } from '@/lock/cha
 import { changeIn } from '@/lock/changes';
 import { concat, same, sha256, text } from '@/lock/codec';
 import { LockKeeper } from '@/lock/core';
-import { OFF, type KeeperDeps, type Lock, type LockView, type Passkeys } from '@/lock/keeper';
+import { OFF, type KeeperDeps, type Lock, type LockView, type Offer, type Passkeys } from '@/lock/keeper';
 import { createdPasskey, decodeSigned } from '@/lock/passkey';
 import { signProof } from '@/lock/proof';
 import { decodeFirst, encodeFirst, ES256, type Passkey } from '@/lock/statements';
@@ -72,6 +72,8 @@ export class FakeAuthenticator implements Passkeys {
   syncable = true;
   touches = 0;
   refuse = false;
+  /** Where it is: 'cross-platform' for a phone. */
+  attachment: 'platform' | 'cross-platform' = 'platform';
   /** Of each touch: the credentials it was asked for, none for any. */
   readonly asked: string[][] = [];
   created: PublicKeyCredentialCreationOptions | null = null;
@@ -98,6 +100,7 @@ export class FakeAuthenticator implements Passkeys {
     const data = await this.data(o.rp.id ?? '', this.syncable ? 0x4d : 0x45, ...id);
     return {
       rawId: buffer(this.credentialId),
+      authenticatorAttachment: this.attachment,
       response: {
         getPublicKey: () => spki,
         getPublicKeyAlgorithm: () => ES256,
@@ -119,6 +122,7 @@ export class FakeAuthenticator implements Passkeys {
     const signature = der(await signProof(this.keys.privateKey, concat(auth, await sha256(client))));
     return {
       rawId: buffer(this.credentialId),
+      authenticatorAttachment: this.attachment,
       response: {
         authenticatorData: buffer(auth),
         clientDataJSON: buffer(client),
@@ -616,9 +620,23 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
     taken: call('taken', undefined),
     trust: call('trust', true),
     accept: call('accept', undefined),
-    newPasskey: (name: string) => {
-      calls.push({ what: 'newPasskey', args: [name] });
+    newPasskey: (name: string, here = false) => {
+      calls.push({ what: 'newPasskey', args: [name, here] });
       return {} as PublicKeyCredentialCreationOptions;
+    },
+    made: call('made', undefined),
+    // Nothing signed has it, unless a test says otherwise.
+    leave: (id: Uint8Array) => {
+      calls.push({ what: 'leave', args: [id] });
+      return (answers.get('leave') as Lock['leave'] | undefined)?.(id) ?? true;
+    },
+    leaveNew: call('leaveNew', undefined),
+    answered: (o: Offer) => {
+      calls.push({ what: 'answered', args: [o] });
+      if (view.offer === o) {
+        view = { ...view, offer: null };
+        for (const fn of listeners) fn();
+      }
     },
     delegate: call('delegate', null),
     look: call('look', 'none'),
@@ -630,4 +648,23 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
     added: call('added', undefined),
     close: () => {},
   } as FakeLock;
+}
+
+/** The browser's own locks, shared by its pages. */
+export class WebLocks {
+  private held: { name: string; mode: string }[] = [];
+  request = async (name: string, o: LockOptions, run: (lock: object | null) => Promise<unknown>) => {
+    const mode = o.mode ?? 'exclusive';
+    const taken = () =>
+      this.held.some((h) => h.name === name && (mode === 'exclusive' || h.mode === 'exclusive'));
+    if (taken() && o.ifAvailable) return run(null);
+    while (taken()) await new Promise((r) => setTimeout(r));
+    const h = { name, mode };
+    this.held.push(h);
+    try {
+      return await run(h);
+    } finally {
+      this.held = this.held.filter((x) => x !== h);
+    }
+  };
 }

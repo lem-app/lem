@@ -16,6 +16,7 @@ import {
   makeLock,
   memoryStorage,
   MemoryLockStore,
+  WebLocks,
 } from '@/test-lock';
 import { newLock } from './chain';
 import { hasPass } from './changes';
@@ -65,6 +66,7 @@ beforeEach(() => {
 // Each browser has its own storage; the page that is asked next is the one whose storage is in place.
 class Browser {
   readonly storage = memoryStorage();
+  private readonly navigator = { locks: new WebLocks() };
   readonly store = new MemoryLockStore();
   lock: LockKeeper;
   readonly cp: FakeControlPlane;
@@ -77,6 +79,7 @@ class Browser {
 
   here(): this {
     vi.stubGlobal('localStorage', this.storage);
+    vi.stubGlobal('navigator', this.navigator);
     return this;
   }
 
@@ -100,6 +103,7 @@ async function locked(...ids: string[]) {
   const phone = new FakeAuthenticator();
   const all = listed(...w.machines.map((m) => m.id));
   expect(await b.lock.turnOn(phone, 'Lem', all, (again) => again())).toHaveProperty('locked');
+  b.lock.leaveNew();
   return { ...w, b, phone, all };
 }
 
@@ -865,14 +869,16 @@ describe('a Change', () => {
     cp.machines.delete('mch_2');
     const gone = vi.fn();
     const lock = b.page({ gone });
+    lock.online(all);
     expect(await lock.change({ remove: passkey.credentialId }, phone, listed('mch_1'))).toBe('done');
-    expect(gone).toHaveBeenCalledExactlyOnceWith(passkey.credentialId);
+    expect(gone).not.toHaveBeenCalled();
     expect(lock.view.machines.get('mch_2')).toMatchObject({ stands: 'locked', behind: true });
     expect(lock.view.passkeys.find((p) => p.state === 'removed')?.acceptedBy).toEqual(['mch_2']);
     cp.machines.set('mch_2', away);
     expect(await stop(lock.heed('mch_2', 'machine_behind'))).toBe('none');
     expect(away.chain?.state.passkeys).toHaveLength(1);
     expect(lock.view.passkeys).toHaveLength(1);
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledExactlyOnceWith(passkey.credentialId));
   });
 
   it('that removes a passkey names a machine that took another Change instead, for it may still take it', async () => {
@@ -2737,6 +2743,7 @@ describe('the password manager is told of a passkey', () => {
     expect(await b.lock.change({ add: passkey }, phone, all)).toBe('done');
     const gone = vi.fn();
     const lock = b.page({ gone });
+    lock.online(all);
     await lock.look(all);
     const c = new Browser(cp);
     await stop(c.lock.heed('mch_1', 'pass_required'));
@@ -2746,6 +2753,119 @@ describe('the password manager is told of a passkey', () => {
     b.here();
     await lock.look(all);
     await vi.waitFor(() => expect(gone).toHaveBeenCalledExactlyOnceWith(passkey.credentialId));
+  });
+
+  // A lock with a second passkey in it, and a page that is about to take it out.
+  async function removing() {
+    const w = await locked('mch_1', 'mch_2');
+    const { passkey } = await anotherPasskey(w.b);
+    expect(await w.b.lock.change({ add: passkey }, w.phone, w.all)).toBe('done');
+    const gone = vi.fn();
+    const lock = w.b.page({ gone });
+    lock.online(w.all);
+    await lock.look(w.all);
+    const remove = () => lock.change({ remove: passkey.credentialId }, w.phone, w.all);
+    return { ...w, passkey, gone, lock, remove };
+  }
+
+  it('that was removed, once every machine has signed for that', async () => {
+    const { cp, machines, all, passkey, gone, lock, remove } = await removing();
+    const [, two] = machines;
+    if (two === undefined) throw new Error('no machine');
+    cp.drop = (q) => q.machine_id === 'mch_2';
+    expect(await remove()).toBe('done');
+    await settled();
+    expect(two.chain?.state.passkeys).toHaveLength(2);
+    expect(gone).not.toHaveBeenCalled();
+    cp.drop = () => false;
+    await lock.look(all);
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledExactlyOnceWith(passkey.credentialId));
+    expect(two.chain?.state.passkeys).toHaveLength(1);
+  });
+
+  it("that was removed, not while another account's lock is on in this browser", async () => {
+    const { all, passkey, gone, lock, remove } = await removing();
+    localStorage.setItem('lem.lock.v1:u_2', 'on');
+    expect(await remove()).toBe('done');
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+    localStorage.removeItem('lem.lock.v1:u_2');
+    await lock.look(all);
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledExactlyOnceWith(passkey.credentialId));
+  });
+
+  it('that was removed, not while a machine is on the list that was never heard here', async () => {
+    const { all, gone, lock, remove } = await removing();
+    lock.online([...all, ...listed('mch_9')]);
+    expect(await remove()).toBe('done');
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('that was removed, not while a machine that left the list may still take it', async () => {
+    const { cp, all, passkey, gone, lock, remove } = await removing();
+    lock.online(listed('mch_1'));
+    cp.drop = (q) => q.machine_id === 'mch_2';
+    expect(await remove()).toBe('done');
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+    cp.drop = () => false;
+    await lock.look(all);
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledExactlyOnceWith(passkey.credentialId));
+  });
+
+  it('that was removed, on a later page not by what is remembered of a machine that is silent', async () => {
+    const { b, cp, all, gone, lock, remove } = await removing();
+    lock.online([]);
+    expect(await remove()).toBe('done');
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+    cp.drop = (q) => q.machine_id === 'mch_2';
+    const next = b.page({ gone });
+    next.online(all);
+    await next.look(all);
+    await settled();
+    expect(where(next, 'mch_2')).toBe('offline');
+    expect(gone).not.toHaveBeenCalled();
+    cp.drop = () => false;
+    await next.look(all);
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledTimes(1));
+  });
+
+  it('that was removed, not while another machine answers in the place of one', async () => {
+    const { b, cp, machines, all, gone, lock, remove } = await removing();
+    const [, two] = machines;
+    if (two === undefined) throw new Error('no machine');
+    lock.online([]);
+    expect(await remove()).toBe('done');
+    cp.machines.set('mch_2', await LockedMachine.make('mch_2'));
+    const next = b.page({ gone });
+    next.online(all);
+    await next.look(all);
+    await settled();
+    expect(gone).not.toHaveBeenCalled();
+    cp.machines.set('mch_2', two);
+    await next.look(all);
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledTimes(1));
+  });
+
+  it('that was removed, not once another page has put it back', async () => {
+    const { b, cp, phone, all, passkey, gone, lock, remove } = await removing();
+    localStorage.setItem('lem.lock.v1:u_2', 'on');
+    expect(await remove()).toBe('done');
+    await settled();
+    localStorage.removeItem('lem.lock.v1:u_2');
+    const other = b.page();
+    other.online(all);
+    await other.look(all);
+    cp.drop = (q) => q.machine_id === 'mch_1';
+    expect(await other.change({ add: passkey }, phone, all)).toBe('done');
+    other.close();
+    cp.drop = () => false;
+    await stop(lock.heed('mch_1', 'machine_behind'));
+    await settled();
+    expect(where(lock, 'mch_2')).toBe('locked');
+    expect(gone).not.toHaveBeenCalled();
   });
 
   it('not once there is another lock, whichever passkey answers', async () => {
@@ -2770,6 +2890,8 @@ describe('the password manager is told of a passkey', () => {
     expect(await b.lock.change({ remove: passkey.credentialId }, phone, all)).toBe('done');
     const before = vi.fn();
     const old = b.page({ gone: before });
+    old.online(all);
+    await old.look(all);
     await vi.waitFor(() => expect(before).toHaveBeenCalledExactlyOnceWith(passkey.credentialId));
     const c = new Browser(cp);
     await stop(c.lock.heed('mch_1', 'pass_required'));
@@ -2781,6 +2903,7 @@ describe('the password manager is told of a passkey', () => {
     await vi.waitFor(() => expect(where(old)).toBe('other'));
     const gone = vi.fn();
     const next = b.page({ gone });
+    next.online(all);
     await vi.waitFor(() => expect(next.view.kept).toBe('known'));
     await next.look(all);
     await settled();

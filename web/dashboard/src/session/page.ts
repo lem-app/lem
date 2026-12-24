@@ -14,7 +14,7 @@ import { AccountStore } from '@/machine/names-store';
 import { Names } from '@/machine/open-names';
 import { machineSecret, runOperation } from '@/api/operations';
 import { LockKeeper } from '@/lock/core';
-import { mayAsk, signalGone, signalName } from '@/lock/keeper';
+import { makesHere, mayAsk, signalGone, signalName } from '@/lock/keeper';
 import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
@@ -63,6 +63,7 @@ export class PageSignIn {
       old: (lockId, at) => {
         if (user !== undefined) signalName(rpId)(lockId, oldPasskeyName(user, at));
       },
+      makesHere,
       renewed: (machineId) => {
         this.workspace.secrets.drop(machineId);
         this.names.drop(machineId);

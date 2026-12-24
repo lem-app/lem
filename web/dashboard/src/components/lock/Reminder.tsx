@@ -11,6 +11,8 @@ import { passkeys } from '@/lock/keeper';
 import { AllLost } from './AllLost';
 import { useAttempt } from './attempt';
 import { useLost } from './lost';
+import { AddPasskeyDialog } from './AddPasskey';
+import { PasskeyOffer } from './PasskeyOffer';
 import { UnlockCard } from './UnlockCard';
 
 interface Place {
@@ -63,21 +65,49 @@ function useNow(until: number | null): number {
 }
 
 // The one place on a page for unlocking this browser: the card without a pass, the reminder in its last
-// days. The way back stays though the pass may end meanwhile.
+// days, and between them the offer of a passkey on this device. The way back stays though the pass may end
+// meanwhile.
 export function UnlockHere({ className }: { className?: string }) {
   const { state } = useLock();
   const [lost, setLost] = useLost();
   if (lost) return <AllLost onBack={() => setLost(false)} className={className} />;
   const onLost = () => setLost(true);
   if (state === 'locked') return <UnlockCard onLost={onLost} className={className} />;
-  return <Reminder onLost={onLost} className={className} />;
+  return (
+    <>
+      <Reminder onLost={onLost} className={className} />
+      <OfferHere />
+    </>
+  );
+}
+
+function useReminder(): string | null {
+  const view = useLock();
+  const until = view.state === 'open' ? view.until : null;
+  return reminderText(until, useNow(until));
+}
+
+// Never beside the reminder: the two would ask for two things at once.
+function OfferHere() {
+  const { offer } = useLock();
+  const due = useReminder() !== null;
+  const [adding, setAdding] = useState(false);
+  return (
+    <>
+      {offer === 'here' && !due && (
+        <Alert icon={null} className="px-2.5 py-2 sm:px-3">
+          <PasskeyOffer offer="here" onAdd={() => setAdding(true)} />
+        </Alert>
+      )}
+      {/* It stays when the row goes, which is as soon as the passkey is in. */}
+      {adding && <AddPasskeyDialog here close={() => setAdding(false)} />}
+    </>
+  );
 }
 
 // A try that fails puts the card in its place, until the pass is renewed or over.
 function Reminder({ onLost, className }: Place) {
-  const view = useLock();
-  const until = view.state === 'open' ? view.until : null;
-  const text = reminderText(until, useNow(until));
+  const text = useReminder();
   return text === null ? null : <Row text={text} onLost={onLost} className={className} />;
 }
 
