@@ -638,6 +638,8 @@ if [ "$1" = api ]; then
       t="$(git -C "$GH_ORIGIN" cat-file tag "${path##*/}")" || exit 1
       sed '1,/^$/d' <<<"$t" | jq -Rs --arg o "$(sed -n 's/^object //p' <<<"$t" | head -n 1)" --arg y "$(sed -n 's/^type //p' <<<"$t" | head -n 1)" \
         '{message: ., object: {sha: $o, type: $y}}' ;;
+    'repos/{owner}/{repo}/git/trees/'*) jq -n --arg r "${path##*/}" '{truncated: false, tree: [{path: "quarantine.json", sha: $r}]}' ;;
+    'repos/{owner}/{repo}/git/blobs/'*) jq -n --arg l "${GH_QUARANTINE:-[]}" '{content: ($l | @base64)}' ;;
     *) echo "fake gh: no answer for $path" >&2; exit 1 ;;
   esac | jq -r "$jqx"
   exit "${PIPESTATUS[0]}"
@@ -890,6 +892,8 @@ promote_refuses "a candidate's manifest signed by another key" "does not verify 
 promote_refuses "a candidate's manifest signed with another release's trusted comment" \
   'signed with the trusted comment "lem-release v3 0.8.3", not "lem-release v3 0.8.3-rc.1"' v0.8.3
 promote_refuses "a candidate that lists a file it did not publish" "v0.8.2-rc.1 lists lem-0.8.2-rc.1-src.tar.gz, which it did not publish" v0.8.2
+held='[{"id": "runtime › webkit › a.spec.ts › x", "since": "2026-12-23", "until": "9999-01-01", "issue": 900, "cause": "unknown"}]'
+promote_refuses "a quarantined test of unknown cause (scripts/release/quarantine.sh)" "runtime › webkit › a.spec.ts › x (#900): its cause is unknown" v0.4.0 GH_QUARANTINE="$held"
 promote_refuses "GitHub's API failing (fail closed)" "cannot list the published releases" v0.4.0 GH_FAIL_API=1
 check "promote: an existing output directory is refused, not overwritten" bash -c "
   $(declare -f promote cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
@@ -940,6 +944,9 @@ pub_promoted_refuses "a file changed after the promotion" "is not the file the c
 pub_promoted_refuses "a PROMOTED record of other files" "PROMOTED record does not match its SHA256SUMS" 'echo "x y" >>SHA256SUMS'
 pub_promoted_refuses "promoted from another manifest of the candidate than GitHub serves" "from another manifest of v0.4.0-rc.10" \
   'sed -i "s/^candidate .*/candidate $(printf %064d 0)/" PROMOTED'
+check "publish: a test quarantined since the promotion holds it back, and nothing is created" bash -c "
+  $(declare -f pub_promoted cand); T=$T R=$R FBR=$FBR SHA2=$SHA2 PUB=$PUB
+  ! out=\$(pub_promoted $P GH_QUARANTINE='$held' 2>&1) && grep -qF 'its cause is unknown' <<<\"\$out\" && ! grep -qE '^gh release (create|upload|edit|delete)' $T/ghr.log"
 check "verify (release-verify.yml): the published v0.4.0 is its candidate's files (scripts/release/promoted.sh)" bash -c "
   $(declare -f cand); T=$T R=$R FBR=$FBR
   cand bash scripts/release/promoted.sh v0.4.0 $SHA2 $P/lem-release.txt 2>&1 | grep -q 'v0.4.0 is v0.4.0-rc.10.s files, byte for byte'"
@@ -985,6 +992,7 @@ build_refuses "a stable tag with a published candidate: promoted, not built" \
   "promoted, not built: scripts/release-promote.sh v0.4.0 $SHA2" v0.4.0
 build_refuses "a stable tag on another commit than its candidate" "its latest published candidate v0.5.0-rc.2 is on $SHA1" v0.5.0
 build_refuses "a stable tag with no candidate and no reason" "No-candidate: <why>" v0.6.0
+build_refuses "a stable tag without a candidate, a quarantined test of unknown cause" "its cause is unknown" v0.7.0 GH_QUARANTINE="$held"
 check "build: the override builds without a candidate, logs and records the reason" bash -c "
   $(declare -f rbuild cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
   out=\$(rbuild v0.7.0 2>&1) || { echo \"\$out\" >&2; exit 1; }
