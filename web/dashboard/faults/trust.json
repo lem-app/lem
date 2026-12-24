@@ -59,9 +59,9 @@
     },
     {
       "id": "clock-never-started",
-      "file": "App.tsx",
-      "find": "return watchEnd(endsAt, () => void lookAgain.current());",
-      "put": "return;",
+      "file": "session/end.ts",
+      "find": "if (at !== null) this.unwatch = watchEnd(at, () => void this.look());",
+      "put": "",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "a browser that is not trusted > ended on a page where nothing asks for anything: it looks by itself"
@@ -69,9 +69,9 @@
     },
     {
       "id": "clock-by-the-second",
-      "file": "App.tsx",
-      "find": "return watchEnd(endsAt,",
-      "put": "return watchEnd(Math.floor(endsAt / 1000) * 1000,",
+      "file": "session/end.ts",
+      "find": "watchEnd(at,",
+      "put": "watchEnd(Math.floor(at / 1000) * 1000,",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "the look at whether the sign-in is over > is taken a second after the end, to the millisecond that the control plane named"
@@ -79,8 +79,8 @@
     },
     {
       "id": "look-not-at-the-close",
-      "file": "App.tsx",
-      "find": "if (code === SESSION_ENDED) void look();",
+      "file": "session/end.ts",
+      "find": "if (code === SESSION_ENDED) void this.look();",
       "put": "",
       "test": {
         "file": "App.trust.test.tsx",
@@ -89,9 +89,9 @@
     },
     {
       "id": "look-at-any-close",
-      "file": "App.tsx",
-      "find": "if (code === SESSION_ENDED) void look();",
-      "put": "void look();",
+      "file": "session/end.ts",
+      "find": "if (code === SESSION_ENDED) void this.look();",
+      "put": "void this.look();",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "the look at whether the sign-in is over > is not taken by any other close, nor in a trusted browser as the page is shown again"
@@ -99,8 +99,8 @@
     },
     {
       "id": "look-not-at-a-401",
-      "file": "App.tsx",
-      "find": "p.api.onSignedOut = () => void (looking === 0 && look());",
+      "file": "session/end.ts",
+      "find": "page.api.onSignedOut = () => void (this.reading === 0 && this.look());",
       "put": "",
       "test": {
         "file": "App.trust.test.tsx",
@@ -109,9 +109,9 @@
     },
     {
       "id": "look-at-its-own-401",
-      "file": "App.tsx",
-      "find": "void (looking === 0 && look())",
-      "put": "void look()",
+      "file": "session/end.ts",
+      "find": "void (this.reading === 0 && this.look())",
+      "put": "void this.look()",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "the look at whether the sign-in is over > sets off no other by its own refusal"
@@ -119,9 +119,9 @@
     },
     {
       "id": "look-dropped-while-one-runs",
-      "file": "App.tsx",
-      "find": "if (p === null || p.ended || signingOut.current) return;\n      looking++;",
-      "put": "if (p === null || p.ended || signingOut.current || looking > 0) return;\n      looking++;",
+      "file": "session/end.ts",
+      "find": "if (this.signingOut()) return;",
+      "put": "if (this.signingOut() || this.reading > 0) return;",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "the look at whether the sign-in is over > is taken again where the session ends while an answer from before is still on its way"
@@ -130,8 +130,8 @@
     {
       "id": "look-ends-nothing-trusted",
       "file": "App.tsx",
-      "find": "        p.end();\n        workspace.current = null;\n        signedOut();",
-      "put": "        workspace.current = null;\n        signedOut();",
+      "find": "          p.end();\n          workspace.current = null;\n          signedOut();",
+      "put": "          workspace.current = null;\n          signedOut();",
       "test": {
         "file": "App.signout.test.tsx",
         "name": "a session that ends under the page > as the control plane closes its socket: the sign-in of the page ends with it"
@@ -140,8 +140,8 @@
     {
       "id": "look-ends-as-trusted",
       "file": "App.tsx",
-      "find": "if (!p.trust.trusted) {",
-      "put": "if (false) {",
+      "find": "if (!p.trust.trusted) return doSignOut({ ended: true });",
+      "put": "",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "a browser that is not trusted > ended by the server under an open page: the signed-out page, once, and nothing is asked after"
@@ -149,9 +149,9 @@
     },
     {
       "id": "look-failed-is-the-end",
-      "file": "App.tsx",
-      "find": "await p.api.me().catch(() => undefined)",
-      "put": "await p.api.me().catch(() => null)",
+      "file": "session/end.ts",
+      "find": "await this.page.api.me().catch(() => undefined)",
+      "put": "await this.page.api.me().catch(() => null)",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "the look at whether the sign-in is over > that fails ends nothing"
@@ -160,8 +160,8 @@
     {
       "id": "limit-by-the-second",
       "file": "App.tsx",
-      "find": "Date.now() >= trust.endsAt",
-      "put": "Date.now() >= Math.floor(trust.endsAt / 1000) * 1000",
+      "find": "Date.now() >= at ?",
+      "put": "Date.now() >= Math.floor(at / 1000) * 1000 ?",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "the look at whether the sign-in is over > another tab signs out -1 ms from the end: the limit is given as the reason: false"
@@ -170,8 +170,8 @@
     {
       "id": "limit-never-said",
       "file": "App.tsx",
-      "find": "Date.now() >= trust.endsAt",
-      "put": "false",
+      "find": "Date.now() >= at ?",
+      "put": "false ?",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "the look at whether the sign-in is over > another tab signs out 0 ms from the end: the limit is given as the reason: true"

@@ -4,7 +4,7 @@
 import { ArrowClockwiseIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HttpApi, signInUrl, type Api } from '@/api/client';
-import { SESSION_ENDED, type SignalingSocket } from '@/api/signaling';
+import type { SignalingSocket } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
 import { LemLogo } from '@/components/brand';
 import { ProviderButtons } from '@/components/ProviderButtons';
@@ -37,7 +37,7 @@ import { notifierFor } from '@/runtime/notify';
 import { dropPush, forgetPush, pusherFor } from '@/runtime/push';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
-import { watchEnd } from '@/session/end';
+import { SignInEnd } from '@/session/end';
 import { assertOwnOrigin } from '@/session/me';
 import { PageSignIn, pageTeardown } from '@/session/page';
 import { CLEAR_KEY, pendingClears, readOrigins } from '@/session/origins';
@@ -347,7 +347,7 @@ export function App({
     const channel = new BroadcastChannel(SESSION_CHANNEL);
     let live = true;
     let answer: (() => void) | null = null;
-    let looking = 0;
+    let end: SignInEnd | null = null;
     const forgetSharing = () => {
       forgetOnSignOut(tabStorage(), false);
       restartAnswered(tabStorage());
@@ -356,15 +356,13 @@ export function App({
       pressedFor.current = null;
     };
     const pastEnd = (): Left | undefined => {
-      const trust = page.current?.trust;
-      return trust?.trusted === false && Date.now() >= trust.endsAt
-        ? { by: 'limit', at: trust.endsAt }
-        : undefined;
+      const at = end?.at ?? null;
+      return at !== null && Date.now() >= at ? { by: 'limit', at } : undefined;
     };
     channel.onmessage = (e: MessageEvent) => {
       if (e.data === 'trust') {
         if (answer !== null) answer();
-        else void look();
+        else void end?.look();
         return;
       }
       // Another tab signed out: this tab's frames go first.
@@ -382,6 +380,7 @@ export function App({
       const was = p.trust;
       const trust = trustOf(me);
       p.told.tell(me);
+      end?.follow(trust.trusted ? null : trust.endsAt);
       sessionId.current = me.session_id ?? null;
       if (trust.trusted) {
         markTrusted(localStorage);
@@ -394,32 +393,9 @@ export function App({
       forgetPush();
       void dropPush();
     };
-    // A step-up in another tab changes the cookie under a request on its way, which is refused too:
-    // GET /v1/me tells that from a session that is over.
-    const look = async () => {
-      const p = page.current;
-      if (p === null || p.ended || signingOut.current) return;
-      looking++;
-      const me = await p.api.me().catch(() => undefined);
-      looking--;
-      if (me === undefined || p.ended || !live) return;
-      if (me === null) {
-        if (signingOut.current) return;
-        if (!p.trust.trusted) {
-          doSignOut({ ended: true });
-          return;
-        }
-        p.end();
-        workspace.current = null;
-        signedOut();
-        return;
-      }
-      follow(p, me, false);
-      setBoot((b) => (b.state === 'in' ? { ...b, session: me } : b));
-    };
-    lookAgain.current = (tell = false) => {
+    lookAgain.current = async (tell = false) => {
       if (tell) channel.postMessage('trust');
-      return look();
+      await end?.look();
     };
     // The session this page goes by, once the question that follows a sign-in is out of the way.
     const signedIn = async (trip: Trip | null): Promise<MeResponse | null> => {
@@ -553,10 +529,17 @@ export function App({
         new ToldTrust(session),
       );
       page.current = p;
-      // A look's own answer is no news.
-      p.api.onSignedOut = () => void (looking === 0 && look());
-      p.signaling.onClose((code) => {
-        if (code === SESSION_ENDED) void look();
+      end = new SignInEnd(p, () => signingOut.current, {
+        there: (me) => {
+          follow(p, me, false);
+          setBoot((b) => (b.state === 'in' ? { ...b, session: me } : b));
+        },
+        over: () => {
+          if (!p.trust.trusted) return doSignOut({ ended: true });
+          p.end();
+          workspace.current = null;
+          signedOut();
+        },
       });
       follow(p, session, true);
       workspace.current = p.workspace;
@@ -613,6 +596,7 @@ export function App({
         .catch((): LogoutOutcome => ({ kind: 'pending', status: null }))
         .then((o) => {
           signingOut.current = false;
+          end?.stop();
           workspace.current = null;
           if (live) setBoot({ state: 'signed-out', notice: gaveUpNotice(o), left });
           if (!ended) navigate(then ?? '/');
@@ -621,6 +605,7 @@ export function App({
     signOutRef.current = (then) => doSignOut({ then });
     return () => {
       live = false;
+      end?.stop();
       page.current?.end();
       page.current = null;
       workspaceSync.current?.stop();
@@ -635,15 +620,9 @@ export function App({
   }, [api, cfg, deps, invitationCaptured, addCaptured]);
 
   const current = boot.state === 'in' ? boot : null;
-  const trust = current === null ? null : trustOf(current.session);
-  const endsAt = trust?.trusted === false ? trust.endsAt : null;
   const pageApi = current?.api ?? null;
-  useEffect(() => {
-    if (endsAt === null) return;
-    return watchEnd(endsAt, () => void lookAgain.current());
-  }, [endsAt]);
   // The provider to name as the person signs out: by then it is too late to ask.
-  const untrusted = endsAt !== null;
+  const untrusted = current !== null && !trustOf(current.session).trusted;
   useEffect(() => {
     const [only, other] = cfg.providers;
     provider.current = other === undefined ? (only ?? null) : null;
