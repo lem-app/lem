@@ -339,10 +339,16 @@ async function beforeNames(page: Page, body: () => Promise<void>): Promise<void>
 async function addAgain(page: Page, m: 'b', who: Person): Promise<void> {
   await go(page, `/machines/${await machineId(page, m)}`);
   await page.getByRole('button', { name: 'Remove machine' }).click();
-  await page
+  const remove = page
     .getByRole('alertdialog', { name: `Remove ${MACHINES[m]}` })
-    .getByRole('button', { name: `Remove ${MACHINES[m]}` })
-    .click();
+    .getByRole('button', { name: `Remove ${MACHINES[m]}` });
+  await remove.click();
+  // This control plane calls a sign-in recent for a minute, and this one is older or about to be.
+  await page.waitForURL((u) => u.href === `${D}/machines` || u.origin !== D);
+  if (new URL(page.url()).origin !== D) {
+    await page.locator(`button[data-sub="${who}"]`).click();
+    await remove.click();
+  }
   await expect(page).toHaveURL(`${D}/machines`);
   await ask(`reenrol ${m}-engine`);
   await addMachine(page, m, who);
