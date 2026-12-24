@@ -318,8 +318,10 @@ The library stores nothing and shows nothing. The browser also:
 - calls a passkey unknown to the password manager, which may then delete it on all of the person's devices,
   only where that cannot be wrong. One that was made and never signed for, as soon as the person gives it
   up. One that a Change removed, one whose lock a Change turned off, and one that something may be signed
-  for, only once every machine on the list, and every other that this browser knows, has just said, by a
-  report it signed, that it is at the newest state and that state has not got it, or that it is off. Never
+  for, only once every machine has just said, by a report it signed, that it is at the newest state and that
+  state has not got it, or that it is off. Every machine is each one the browser knows, each one in a list it
+  has read since the page opened, and each one it noted beside a passkey it made, before that could be signed
+  for: a browser can lose its database, and the control plane can leave a machine out of the list. Never
   because the wrong passkey answered, as whoever shows the lock chooses which one is asked about. Never
   while a lock other than the passkey's own may be on, of this account or another, as some systems then
   delete that one's passkey instead (WebKit bugs 302624 and 322267); and for the same reason not in a

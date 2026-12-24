@@ -8,6 +8,7 @@
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Timers } from '@/api/operations';
 import type { MachineSummary } from '@/api/types';
 import {
   FakeAuthenticator,
@@ -50,24 +51,57 @@ beforeEach(async () => {
 });
 
 // A machine whose answer is held back is given up soon.
-const timers = {
+const timers: Timers = {
   set: (fn: () => void, ms: number) => (ms === ASK_MS ? setTimeout(fn, 200) : null),
   clear: (t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>),
-} as never;
-const page = (own = store): LockKeeper =>
-  lockPage(cp, { store: own, clock, timers, gone: (id) => void gone.push(b64(id)) });
+};
+const page = (own = store, waits = timers): LockKeeper =>
+  lockPage(cp, { store: own, clock, timers: waits, gone: (id) => void gone.push(b64(id)) });
 
 // Everything a page does by itself once a machine has answered.
 const settled = () => new Promise((r) => setTimeout(r, 30));
-async function visit(machines = ALL): Promise<LockKeeper> {
+async function visit(machines = ALL, list = ALL): Promise<LockKeeper> {
   const lock = page();
-  lock.online(ALL);
+  lock.online(list);
   await lock.look(machines);
   await settled();
   return lock;
 }
 
 const go = (again: () => void) => again();
+
+/** A note as a page made it, planted again. */
+const note = (id: string, lockId: string, machines = ['mch_1', 'mch_2']) =>
+  noteMade('u_1', id, { lockId, machines });
+const NOTE = (id: string) => `lem.lock-made.v1:u_1 ${id}`;
+
+/** Another browser of the person's turns Lock on, with a passkey of its own. */
+async function onElsewhere(d = new FakeAuthenticator()): Promise<FakeAuthenticator> {
+  vi.stubGlobal('localStorage', memoryStorage());
+  const lock = page(new MemoryLockStore());
+  expect(await lock.turnOn(d, 'Lem', ALL, go)).toHaveProperty('locked');
+  lock.close();
+  vi.stubGlobal('localStorage', storage);
+  return d;
+}
+
+/** This browser had a lock, and turned it off. */
+async function onAndOff(d = new FakeAuthenticator()): Promise<FakeAuthenticator> {
+  const lock = page();
+  expect(await lock.turnOn(d, 'Lem', ALL, go)).toHaveProperty('locked');
+  lock.leaveNew();
+  expect(await lock.change({ off: true }, d, ALL)).toBe('done');
+  lock.close();
+  return d;
+}
+
+/** The database is lost, with the flags beside it or without; a note is left. */
+function lostDatabase(id: string, { flags = false } = {}): void {
+  const kept = storage.getItem(NOTE(id));
+  store = new MemoryLockStore();
+  if (flags) for (const k of Object.keys(storage)) storage.removeItem(k);
+  if (kept !== null) storage.setItem(NOTE(id), kept);
+}
 
 /** What this browser has on its disk now, for a computer that loses power later: gives it back. */
 async function disk(): Promise<() => Promise<void>> {
@@ -107,6 +141,7 @@ describe('made to be added', () => {
   /** A page that has heard the machines, and made a passkey. */
   async function made(): Promise<{ lock: LockKeeper; passkey: Passkey; id: string }> {
     const lock = page();
+    lock.online(ALL);
     expect(await lock.look(ALL)).toBe('locked');
     const passkey = createdPasskey(await new FakeAuthenticator().create(lock.newPasskey('Lem', true)), NOW);
     await lock.made(passkey.credentialId, true);
@@ -195,7 +230,7 @@ describe('made to be added', () => {
 
     it('is not signed for once another page has called it unknown', async () => {
       const { lock, passkey, id } = await made();
-      storage.removeItem(`lem.lock-made.v1:u_1 ${id}`);
+      storage.removeItem(NOTE(id));
       const before = phone.touches;
       expect(await lock.change({ add: passkey }, phone, ALL)).toBe('lost');
       expect(phone.touches).toBe(before);
@@ -209,7 +244,7 @@ describe('made to be added', () => {
       expect(await lock.change({ add: passkey }, phone, ALL)).toBe('done');
       expect(lock.leave(passkey.credentialId)).toBe(false);
       lock.close();
-      noteMade('u_1', id, b64(lockId));
+      note(id, b64(lockId));
       await visit();
       expect(gone).toEqual([]);
       expect(allMade('u_1')).toEqual([]);
@@ -220,6 +255,18 @@ describe('made to be added', () => {
       await lock.look(ALL);
       await lock.made(phone.credentialId, true);
       lock.leave(phone.credentialId);
+      expect(gone).toEqual([]);
+    });
+
+    it('nor where that one is in a Change on its way', async () => {
+      const { lock, passkey } = await made();
+      cp.drop = handed;
+      expect(await lock.change({ add: passkey }, phone, ALL)).toBe('done');
+      lock.close();
+      const next = await visit();
+      expect(next.view.pending).toBe('add');
+      await next.made(passkey.credentialId, true);
+      next.leave(passkey.credentialId);
       expect(gone).toEqual([]);
     });
   });
@@ -271,6 +318,140 @@ describe('made to be added', () => {
       expect(gone).toEqual([]);
     });
 
+    it('nor after one more press that was closed: the first Change may have been taken', async () => {
+      const { lock, passkey } = await made();
+      cp.relay = (m, q) => (handed(q) ? [] : [m]);
+      cp.drop = (q) => handed(q) && q.machine_id === 'mch_1';
+      expect(await lock.change({ add: passkey }, phone, listed('mch_2'))).toBe('done');
+      cp.relay = (m) => [m];
+      cp.drop = () => false;
+      expect(cp.machines.get('mch_2')?.chain?.state.passkeys).toHaveLength(2);
+      expect(await elsewhere(listed('mch_1'))).toBe('done');
+      await lock.look(listed('mch_1'));
+      await vi.waitFor(() => expect(lock.view.lost).toBe('add'));
+      phone.refuse = true;
+      expect(await lock.change({ add: passkey }, phone, listed('mch_1'))).toBe('declined');
+      expect(lock.leave(passkey.credentialId)).toBe(false);
+      await settled();
+      expect(gone).toEqual([]);
+    });
+
+    it('nor by a page that heard every machine just before the Change', async () => {
+      const behind = page(store, { set: () => null, clear: () => {} });
+      behind.online(ALL);
+      await vi.waitFor(() => expect(behind.view.kept).toBe('known'));
+      let pass = () => {};
+      const held = new Promise<void>((r) => (pass = r));
+      cp.relay = async (m, q) => {
+        if (q.machine_id === 'mch_1') await held;
+        return [m];
+      };
+      const looked = behind.look(ALL);
+      await settled();
+      cp.relay = (m) => [m];
+      const { lock, passkey } = await made();
+      expect(await lock.change({ add: passkey }, phone, ALL)).toBe('done');
+      lock.close();
+      pass();
+      await looked;
+      await settled();
+      expect(gone).toEqual([]);
+    });
+
+    it('nor by a page that was closed as it read the disk, and the browser’s data cleared', async () => {
+      const { lock, passkey, id } = await made();
+      const lockId = b64(lock.forNew()?.id ?? new Uint8Array());
+      expect(await lock.change({ add: passkey }, phone, ALL)).toBe('done');
+      lock.close();
+      note(id, lockId, []);
+      const next = page();
+      next.online([]);
+      await vi.waitFor(() => expect(next.view.kept).toBe('known'));
+      const { chain } = store;
+      store.chain = async (a) => {
+        next.close();
+        storage.removeItem('lem.lock.v1:u_1');
+        return chain(a);
+      };
+      await next.look(ALL);
+      await settled();
+      expect(gone).toEqual([]);
+    });
+
+    it('nor while a page that was closed is still writing the Change', async () => {
+      const { lock, passkey } = await made();
+      const { keepPending } = store;
+      let write = () => {};
+      const writing = new Promise<void>((begun) => {
+        store.keepPending = async (...a) => {
+          begun();
+          await new Promise<void>((r) => (write = r));
+          return keepPending(...a);
+        };
+      });
+      const change = lock.change({ add: passkey }, phone, ALL);
+      await writing;
+      lock.close();
+      await visit();
+      expect(gone).toEqual([]);
+      write();
+      await change.catch(() => {});
+      await visit();
+      expect(gone).toEqual([]);
+    });
+
+    /** Machine 1 alone took it, and this browser lost its database but not its note. */
+    async function forgotten(machines?: string[]): Promise<void> {
+      const { lock, passkey, id } = await made();
+      expect(await lock.change({ add: passkey }, phone, listed('mch_1'))).toBe('done');
+      const lockId = b64(lock.forNew()?.id ?? new Uint8Array());
+      lock.close();
+      if (machines !== undefined) note(id, lockId, machines);
+      expect(storage.getItem(NOTE(id))).not.toBeNull();
+      expect(cp.machines.get('mch_1')?.chain?.state.passkeys).toHaveLength(2);
+      expect(cp.machines.get('mch_2')?.chain?.state.passkeys).toHaveLength(1);
+      lostDatabase(id);
+    }
+
+    async function unlocked(list: readonly MachineSummary[] | null): Promise<void> {
+      const lock = page();
+      if (list !== null) lock.online(list);
+      await lock.look(listed('mch_2'));
+      expect(await lock.unlock(phone)).toBe('done');
+      await lock.look(listed('mch_2'));
+      await settled();
+    }
+
+    it('nor where the database was lost and the list leaves out the machine that took it', async () => {
+      await forgotten();
+      await unlocked(listed('mch_2'));
+      expect(gone).toEqual([]);
+    });
+
+    it('nor before a list of the machines was read, for one may have joined since the note', async () => {
+      await forgotten(['mch_2']);
+      await unlocked(null);
+      expect(gone).toEqual([]);
+    });
+
+    it('nor where the list has a machine that joined since, and it is silent', async () => {
+      await forgotten(['mch_2']);
+      cp.drop = (q) => q.machine_id === 'mch_1';
+      await unlocked(ALL);
+      expect(gone).toEqual([]);
+    });
+
+    it('nor where only what is stored of a machine tells of it', async () => {
+      const { lock, passkey, id } = await made();
+      const lockId = b64(lock.forNew()?.id ?? new Uint8Array());
+      lock.close();
+      note(id, lockId, ['mch_2']);
+      cp.drop = (q) => q.machine_id === 'mch_1';
+      await visit(listed('mch_2'), listed('mch_2'));
+      expect(gone).toEqual([]);
+      expect(b64(passkey.credentialId)).toBe(id);
+    });
+
     it('is, once another Change won and every machine has signed for that', async () => {
       const { lock, passkey, id } = await made();
       cp.drop = handed;
@@ -299,9 +480,16 @@ describe('made to be added', () => {
     lock.close();
     cp.drop = (q) => q.machine_id === 'mch_1';
     await before();
-    noteMade('u_1', id, b64(lockId));
+    note(id, b64(lockId));
     await visit();
     expect(gone).toEqual([]);
+  });
+
+  it('is left alone where its lock is not the one that is on', async () => {
+    note(b64(new Uint8Array(20).fill(7)), b64(new Uint8Array(32).fill(9)));
+    await visit();
+    expect(gone).toEqual([]);
+    expect(allMade('u_1')).toHaveLength(1);
   });
 
   it('is left alone while another account has a lock: some systems delete that one’s passkey', async () => {
@@ -314,20 +502,18 @@ describe('made to be added', () => {
   });
 });
 
-/** Lock turned on as far as the first touch, and the second closed. */
-async function begun(device = phone): Promise<LockKeeper> {
-  const lock = page();
-  lock.online(ALL);
-  await lock.look(ALL);
-  const out = await lock.turnOn(device, 'Lem', ALL, (again) => {
-    device.refuse = true;
-    again();
-  });
-  expect(out).toBe('declined');
-  return lock;
-}
-
 describe('made to turn Lock on', () => {
+  /** Lock turned on as far as the first touch, and the second closed. */
+  async function begun(): Promise<LockKeeper> {
+    const lock = page();
+    lock.online(ALL);
+    const out = await lock.turnOn(phone, 'Lem', ALL, (again) => {
+      phone.refuse = true;
+      again();
+    });
+    expect(out).toBe('declined');
+    return lock;
+  }
   const id = () => b64(phone.credentialId);
 
   it('is kept for another try, and called unknown when the person leaves it', async () => {
@@ -356,6 +542,7 @@ describe('made to turn Lock on', () => {
     const lock = page();
     expect(await lock.turnOn(phone, 'Lem', ALL, go)).toHaveProperty('locked');
     lock.leaveNew();
+    await vi.waitFor(() => expect(allMade('u_1')).toEqual([]));
     lock.close();
     await visit();
     expect(gone).toEqual([]);
@@ -366,11 +553,11 @@ describe('made to turn Lock on', () => {
   it('nor where the browser forgot the lock and a machine has it', async () => {
     const lock = page();
     expect(await lock.turnOn(phone, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
-    const note = b64(lock.forNew()?.id ?? new Uint8Array());
+    const lockId = b64(lock.forNew()?.id ?? new Uint8Array());
     lock.close();
     for (const k of Object.keys(storage)) storage.removeItem(k);
     store = new MemoryLockStore();
-    noteMade('u_1', id(), note);
+    note(id(), lockId);
     await visit();
     expect(gone).toEqual([]);
     cp.drop = (q) => q.machine_id === 'mch_1';
@@ -379,20 +566,15 @@ describe('made to turn Lock on', () => {
   });
 
   it('nor where it forgot this lock, remembers that an earlier one was turned off, and the machine that has it is silent', async () => {
-    const old = new FakeAuthenticator();
-    const earlier = page();
-    expect(await earlier.turnOn(old, 'Lem', ALL, go)).toHaveProperty('locked');
-    earlier.leaveNew();
-    expect(await earlier.change({ off: true }, old, ALL)).toBe('done');
-    earlier.close();
+    await onAndOff();
     const before = await disk();
     const lock = page();
     expect(await lock.turnOn(phone, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
-    const note = b64(lock.forNew()?.id ?? new Uint8Array());
+    const lockId = b64(lock.forNew()?.id ?? new Uint8Array());
     lock.close();
     cp.drop = (q) => q.machine_id === 'mch_1';
     await before();
-    noteMade('u_1', id(), note);
+    note(id(), lockId);
     await visit();
     expect(gone).toEqual([]);
   });
@@ -412,77 +594,73 @@ describe('made to turn Lock on', () => {
     expect(gone).toEqual([]);
   });
 
+  it('is left alone where another browser turned Lock on meanwhile', async () => {
+    const lock = await begun();
+    await onElsewhere();
+    await lock.look(ALL);
+    lock.leaveNew();
+    expect(gone).toEqual([]);
+  });
+
+  it('nor is it where this browser had a lock before, which is off', async () => {
+    await onAndOff();
+    const lock = await begun();
+    await onElsewhere();
+    await lock.look(ALL);
+    lock.leaveNew();
+    expect(gone).toEqual([]);
+  });
+
+  it('is left alone where an earlier lock was taken off at the machines only: no Change says that it is off', async () => {
+    await lockOn();
+    for (const m of cp.machines.values()) m.unlock();
+    await visit();
+    for (const m of cp.machines.values()) m.unlocked = false;
+    await onAndOff();
+    phone = new FakeAuthenticator();
+    (await begun()).leaveNew();
+    expect(gone).toEqual([]);
+  });
+
+  it('is left alone where it was in a lock that is over, and another took its place', async () => {
+    const lock = page();
+    expect(await lock.turnOn(phone, 'Lem', ALL, go)).toHaveProperty('locked');
+    const lockId = b64(lock.forNew()?.id ?? new Uint8Array());
+    lock.leaveNew();
+    expect(await lock.change({ off: true }, phone, ALL)).toBe('done');
+    lock.close();
+    await onAndOff();
+    note(id(), lockId);
+    gone = [];
+    await visit();
+    expect(gone).not.toContain(id());
+  });
+
+  it('nor where the list leaves out the machine that has it', async () => {
+    const lock = page();
+    expect(await lock.turnOn(phone, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
+    lock.close();
+    lostDatabase(id(), { flags: true });
+    await visit(listed('mch_2'), listed('mch_2'));
+    expect(gone).toEqual([]);
+  });
+
+  it('nor where the flag was lost, and the history was not', async () => {
+    const lock = page();
+    expect(await lock.turnOn(phone, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
+    const lockId = b64(lock.forNew()?.id ?? new Uint8Array());
+    lock.close();
+    for (const k of Object.keys(storage)) storage.removeItem(k);
+    note(id(), lockId, ['mch_2']);
+    await visit(listed('mch_2'), listed('mch_2'));
+    expect(gone).toEqual([]);
+  });
+
   it('is not signed for once another page has called it unknown', async () => {
     const lock = await begun();
-    storage.removeItem(`lem.lock-made.v1:u_1 ${id()}`);
+    storage.removeItem(NOTE(id()));
     const { touches } = phone;
     expect(await lock.turnOn(phone, 'Lem', ALL, go)).toBe('lost');
     expect(phone.touches).toBe(touches);
-  });
-});
-
-describe('while another lock may be on', () => {
-  async function lockOnElsewhere(): Promise<void> {
-    vi.stubGlobal('localStorage', memoryStorage());
-    const lock = page(new MemoryLockStore());
-    expect(await lock.turnOn(new FakeAuthenticator(), 'Lem', ALL, go)).toHaveProperty('locked');
-    lock.close();
-    vi.stubGlobal('localStorage', storage);
-  }
-
-  it('one that was made for an earlier lock is left alone', async () => {
-    await lockOn();
-    noteMade('u_1', b64(new Uint8Array(20).fill(7)), b64(new Uint8Array(32).fill(9)));
-    await visit();
-    expect(gone).toEqual([]);
-  });
-
-  it('one is left alone where a machine shows the lock of another browser', async () => {
-    const lock = await begun(new FakeAuthenticator());
-    await lockOnElsewhere();
-    await lock.look(ALL);
-    lock.leaveNew();
-    expect(gone).toEqual([]);
-  });
-
-  it('and where the lock that was kept here is over', async () => {
-    const first = page();
-    await first.turnOn(phone, 'Lem', ALL, go);
-    first.leaveNew();
-    expect(await first.change({ off: true }, phone, ALL)).toBe('done');
-    first.close();
-    const device = new FakeAuthenticator();
-    const lock = await begun(device);
-    await lockOnElsewhere();
-    await lock.look(ALL);
-    lock.leaveNew();
-    expect(gone).not.toContain(b64(device.credentialId));
-  });
-
-  it('and where one was given up while it was on, which a machine out of reach may have', async () => {
-    await lockOn();
-    const kept = await store.chain('u_1');
-    if (kept === null) throw new Error('no chain');
-    store.ended = async () => [kept];
-    store.chain = async () => null;
-    storage.setItem('lem.lock.v1:u_1', 'over');
-    for (const m of cp.machines.values()) m.unlock();
-    const lock = await begun(new FakeAuthenticator());
-    lock.leaveNew();
-    expect(gone).toEqual([]);
-  });
-
-  it('and one that a Change on its way puts in, though this page signed nothing for it', async () => {
-    await lockOn();
-    const lock = await visit();
-    const passkey = createdPasskey(await new FakeAuthenticator().create(lock.newPasskey('Lem')), NOW);
-    cp.drop = handed;
-    expect(await lock.change({ add: passkey }, phone, ALL)).toBe('done');
-    lock.close();
-    const next = await visit();
-    expect(next.view.pending).toBe('add');
-    await next.made(passkey.credentialId, true);
-    next.leave(passkey.credentialId);
-    expect(gone).toEqual([]);
   });
 });
