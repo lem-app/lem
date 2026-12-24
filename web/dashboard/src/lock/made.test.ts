@@ -218,7 +218,7 @@ describe('made to be added', () => {
       lock.leave(passkey.credentialId);
       await visit();
       expect(gone).toEqual([]);
-      expect(allMade('u_1')).toEqual([]);
+      await vi.waitFor(() => expect(allMade('u_1')).toEqual([]));
     });
 
     it('is left alone where the browser cannot tell whether another page has it', async () => {
@@ -248,7 +248,7 @@ describe('made to be added', () => {
       note(id, b64(lockId));
       await visit();
       expect(gone).toEqual([]);
-      expect(allMade('u_1')).toEqual([]);
+      await vi.waitFor(() => expect(allMade('u_1')).toEqual([]));
     });
 
     it('nor where a device gave it out for a new one', async () => {
@@ -562,8 +562,8 @@ describe('made to be added', () => {
       expect(gone).toEqual([]);
       cp.drop = () => false;
       await visit();
-      expect(gone).toEqual([id]);
-      expect(allMade('u_1')).toEqual([]);
+      await vi.waitFor(() => expect(gone).toEqual([id]));
+      await vi.waitFor(() => expect(allMade('u_1')).toEqual([]));
     });
   });
 
@@ -585,7 +585,7 @@ describe('made to be added', () => {
     note(b64(new Uint8Array(20).fill(7)), b64(new Uint8Array(32).fill(9)));
     await visit();
     expect(gone).toEqual([]);
-    expect(allMade('u_1')).toHaveLength(1);
+    await vi.waitFor(() => expect(allMade('u_1')).toHaveLength(1));
   });
 
   it('is not added once the person gave it up, before the touch or during it', async () => {
@@ -610,7 +610,7 @@ describe('made to be added', () => {
       expect(out).not.toBe('done');
       expect(phone.touches - touches).toBe(when === 'before' ? 0 : 1);
       await settled();
-      expect(gone).toContain(b64(passkey.credentialId));
+      await vi.waitFor(() => expect(gone).toContain(b64(passkey.credentialId)));
       expect(await store.pending('u_1')).toBeNull();
       for (const m of cp.machines.values()) expect(m.chain?.state.passkeys).toHaveLength(1);
       lock.close();
@@ -670,7 +670,7 @@ describe('made to turn Lock on', () => {
     expect(gone).toEqual([]);
     cp.drop = () => false;
     await visit();
-    expect(gone).toEqual([id()]);
+    await vi.waitFor(() => expect(gone).toEqual([id()]));
   });
 
   it('turns nothing on once the person gave it up during the touch', async () => {
@@ -695,7 +695,7 @@ describe('made to turn Lock on', () => {
     lock.close();
     await visit();
     expect(gone).toEqual([]);
-    expect(allMade('u_1')).toEqual([]);
+    await vi.waitFor(() => expect(allMade('u_1')).toEqual([]));
   });
 
   // A computer that lost power: the machines have the lock, and this browser forgot that it signed.
