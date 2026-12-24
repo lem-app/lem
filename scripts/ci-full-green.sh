@@ -7,6 +7,7 @@
 #
 #   scripts/ci-full-green.sh <sha> [<tag>]   # REPO=<owner/name>, GH_TOKEN for gh
 #   scripts/ci-full-green.sh --want          # the table below
+#   scripts/ci-full-green.sh --full-want     # the jobs a run of full.yml must hold
 #   scripts/ci-full-green.sh --candidate-suites
 #
 # Only runs from main's own triggers count, never a pull request's. A suite
@@ -19,6 +20,10 @@
 # merge queue's run of this very commit ran it green. Main still runs it, and
 # a main run of it that has already failed sends the suite back to main's
 # rule. Any other tag, or none, gets main's rule for every suite.
+#
+# A commit with a run of full.yml, main's one run of every suite, is judged by
+# the newest such run alone, a candidate's too: it ended green on its first
+# attempt, with every job of full_want green and none other than green.
 
 set -uo pipefail
 
@@ -41,6 +46,61 @@ ci.yml|-|license-headers
 WANT
 }
 
+full_want() {
+  cat <<'WANT'
+static / license-headers
+dashboard / dashboard
+go / go
+go / go -race (control plane, protocol)
+go / go -race (engine, installer)
+go / go -race (terminal holder, screen)
+go / go (harness tests)
+runtime / runtime-e2e (chromium 1/5)
+runtime / runtime-e2e (chromium 2/5)
+runtime / runtime-e2e (chromium 3/5)
+runtime / runtime-e2e (chromium 4/5)
+runtime / runtime-e2e (chromium 5/5)
+runtime / runtime-e2e (firefox 1/4)
+runtime / runtime-e2e (firefox 2/4)
+runtime / runtime-e2e (firefox 3/4)
+runtime / runtime-e2e (firefox 4/4)
+runtime / runtime-e2e (webkit 1/6)
+runtime / runtime-e2e (webkit 2/6)
+runtime / runtime-e2e (webkit 3/6)
+runtime / runtime-e2e (webkit 4/6)
+runtime / runtime-e2e (webkit 5/6)
+runtime / runtime-e2e (webkit 6/6)
+e2e / e2e (chromium:1/3)
+e2e / e2e (chromium:2/3)
+e2e / e2e (chromium:3/3)
+e2e / e2e (probe:1/4)
+e2e / e2e (probe:2/4)
+e2e / e2e (probe:3/4 probe:4/4)
+e2e / e2e (samesite:1/3)
+e2e / e2e (samesite:2/3 allowance)
+e2e / e2e (samesite:3/3)
+e2e / e2e (cut)
+e2e / e2e (lock:1/3)
+e2e / e2e (lock:2/3)
+e2e / e2e (lock:3/3)
+e2e / e2e (firefox:1/3 webkit:1/3)
+e2e / e2e (firefox:2/3 webkit:2/3)
+e2e / e2e (firefox:3/3 webkit:3/3)
+bundle / bundle (part 1)
+bundle / bundle (part 2)
+bundle / bundle (part 3)
+bundle / bundle (part 4)
+bundle / bundle (part 5)
+installer / installer (debian12, ubuntu2204, alma9)
+installer / release pipeline
+macos / darwin unit tests (macos-15 arm64)
+macos-installer / test releases with the darwin tarball (ubuntu)
+macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64)
+macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
+full verdict
+WANT
+}
+
 # The queue's suite for each workflow, for a candidate.
 candidate_suite() {
   case "$1" in
@@ -58,6 +118,7 @@ candidate_suite() {
 }
 
 [ "${1:-}" = --want ] && { want; exit 0; }
+[ "${1:-}" = --full-want ] && { full_want; exit 0; }
 # Each workflow and the queue's suite that proves it for a candidate
 # (scripts/ci-queue-proof.sh asks the queue for the same suites for staging).
 if [ "${1:-}" = --candidate-suites ]; then
@@ -73,7 +134,7 @@ candidate=0
 # release-publish.sh's candidate form, whole: anything else is a stable tag.
 [[ "$TAG" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})-rc\.[1-9][0-9]{0,8}$ ]] && candidate=1
 if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-  echo "usage: REPO=<owner/name> scripts/ci-full-green.sh <40-hex sha> [<tag>] | --want" >&2
+  echo "usage: REPO=<owner/name> scripts/ci-full-green.sh <40-hex sha> [<tag>] | --want | --full-want" >&2
   exit 2
 fi
 
@@ -83,8 +144,33 @@ st="$(api "repos/$REPO/compare/main...$SHA" | jq -r .status)" || { echo "full-gr
 case "$st" in identical | behind) ;; *) echo "full-green: $SHA is not on main ($st)" >&2; exit 1 ;; esac
 runs="$(api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" | jq -r '.workflow_runs[]
   | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")
-  | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event] | @tsv')" || { echo "full-green: no run list" >&2; exit 1; }
+  | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event, (.head_sha // "-"), (.run_attempt // "-" | tostring), (.head_branch // "-")] | @tsv')" || { echo "full-green: no run list" >&2; exit 1; }
 printf '%s\n' "$runs"
+
+# full_jobs: a run's jobs (name<TAB>conclusion) on stdin; says what is wrong.
+# Skipped, a called suite's own verdict alone is let by: full.yml's takes its place.
+full_jobs() {
+  awk -F'\t' '
+    NR == FNR {want[$0]; next}
+    $1 in want {n[$1]++}
+    $2 == "success" || $2 == "skipped" && $1 ~ /^[a-z0-9-]+ \/ [a-z0-9-]+ verdict$/ {next}
+    {print "\"" $1 "\" is " $2}
+    END {for (j in want) if (n[j] != 1) print "\"" j "\" is there " n[j] + 0 " times, not once"}' <(full_want) -
+}
+full="$(awk -F'\t' -v s="$SHA" '$1 == ".github/workflows/full.yml" && $7 == s && $9 == "main"' <<<"$runs" | sort -t$'\t' -k5,5r -k2,2nr | sed -n 1p)"
+if [ -n "$full" ]; then
+  IFS=$'\t' read -r _ id status concl _ _ _ attempt _ <<<"$full"
+  no() { echo "full-green: full.yml run $id, the newest on $SHA, $*" >&2; exit 1; }
+  [ "$status" = completed ] || no "is $status: wait for it, then re-run this job"
+  [ "$concl" = success ] || no "ended $concl"
+  [ "$attempt" = 1 ] || no "is green on attempt $attempt, not its first: start a new run (gh workflow run full.yml)"
+  got="$(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" | jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv')" || no "has no job list"
+  bad="$(full_jobs <<<"$got")" || no "has jobs that cannot be read"
+  [ -z "$bad" ] || no "does not hold every job green: $(paste -sd';' - <<<"$bad")"
+  echo "full-green: full.yml run $id is green on $SHA, every job of it"
+  exit 0
+fi
+
 missing=0
 [ "$candidate" = 0 ] || echo "full-green: $TAG is a release candidate: a suite the merge queue ran green on $SHA counts"
 # A merge whose message says to skip CI starts none of main's runs, while

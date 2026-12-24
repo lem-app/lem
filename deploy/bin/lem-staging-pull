@@ -238,9 +238,7 @@ while IFS= read -r sha; do
   # merge queue's proof not yet read or main's runs all green.
   [ -n "$(lem_green_pick "$sha" "$runs" publish-main.yml)" ] || continue
   main=1
-  while IFS='|' read -r wf _; do
-    [ -n "$(lem_green_pick "$sha" "$runs" "$wf")" ] || { main=0; break; }
-  done < <(lem_green_want)
+  lem_green_ended "$sha" "$runs" || main=0
   queue=1
   case " $queue_no " in *" $sha "*) queue=0 ;; esac
   # Main's rule reads every run's jobs: asked again only once the runs change.
