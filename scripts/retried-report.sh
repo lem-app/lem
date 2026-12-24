@@ -53,6 +53,7 @@ rows="$(jq -c 'group_by([.test, .engine])
   | map({test: .[0].test, engine: .[0].engine,
       runs: (map(.runs) | add), passed_on_retry: (map(.passed_on_retry) | add),
       failed: (map(.failed) | add), failures: (map(.failures) | add),
+      security: any(.[]; (.tags // []) | index("@security") != null),
       run_ids: (map(.run) | unique), records: (map(.record) | unique),
       first: map(select(.first_error | type == "string") | {record, error: .first_error, kept: ((.kept // []) | length)})})
   | sort_by(-.failures, .engine, .test)' <<<"$rows")"

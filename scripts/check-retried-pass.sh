@@ -14,6 +14,7 @@
 set -euo pipefail
 
 NAME=LEM_RETRIED_PASS
+SECURITY_TEST="$(cd "$(dirname "$0")" && pwd)/security-test.sh"
 if [ $# -ge 1 ]; then
   cd "$1"
   files="$(find . -type f | sed 's#^\./##' | sort)"
@@ -101,5 +102,16 @@ while IFS= read -r f; do
     /^ +(path: )?\$\{\{ runner\.temp \}\}\/retried$/ { path = 1 }
     END { told(); exit bad }' "$f" || bad=1
 done <<<"$files"
+
+# A package that moved would take its tests off the list of what holds back a
+# stable release, and nothing else would say so.
+if grep -x go.mod <<<"$files" >/dev/null; then
+  while IFS= read -r p; do
+    grep -E "^$p/[^/]*_test\.go$" <<<"$files" >/dev/null || {
+      echo "scripts/security-test.sh: $p has no Go tests: name the package its tests are in now, or take it off the list" >&2
+      bad=1
+    }
+  done < <("$SECURITY_TEST" --packages)
+fi
 [ "$bad" = 0 ] && echo "check-retried-pass: $NAME is passed through unchanged and set by no file, no test has a second retry, and every pass on one is recorded."
 exit "$bad"

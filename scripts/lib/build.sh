@@ -652,7 +652,7 @@ lem_build_retry() {
     }
     [ -n "$first" ] || { first="$cause"; cp -- "$log" "$log.first"; }
     echo "lem: build attempt $i of $n failed (exit $rc): infrastructure, $cause" >&2
-    [ "$i" -lt "$n" ] || break
+    [ "$i" -lt "$n" ] || { echo "::error title=an image build failed on infrastructure::$cause" >&2; break; }
     echo "lem: trying again in $((i * ${LEM_BUILD_BACKOFF:-10})) s" >&2
     sleep "$((i * ${LEM_BUILD_BACKOFF:-10}))"
     i=$((i + 1))

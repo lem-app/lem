@@ -37,7 +37,7 @@ named() { # the flake is named in the output and both records
   printf '%s\n' "$out" | grep -q '^PASSED ONLY ON RETRY: .*plant: flake' || no "$1: the flake is not named PASSED ONLY ON RETRY"
   grep -q '^PASSED ONLY ON RETRY: .*plant: flake' results/retried.txt 2>/dev/null || no "$1: results/retried.txt does not name the flake"
   tr -d ' \n' <results/retried.json 2>/dev/null |
-    grep -qE '^\[\{"test":"plant.spec.ts›plant:flake","engine":"","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"first_error":"Error:thefirstattemptfails.*Received:0.*","kept":\["retried/1/evidence[^"]*\.txt".*\]\}\]$' ||
+    grep -qE '^\[\{"test":"plant.spec.ts›plant:flake","engine":"","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"first_error":"Error:thefirstattemptfails.*Received:0.*","tags":\["@security"\],"kept":\["retried/1/evidence[^"]*\.txt".*\]\}\]$' ||
     no "$1: results/retried.json is not the flake's row, with what the first attempt failed with"
   [ "$(cat results/retried/1/evidence*.txt 2>/dev/null)" = 'attempt 0' ] || no "$1: the first attempt's files are not in results/retried/1"
 }
