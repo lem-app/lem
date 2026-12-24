@@ -69,8 +69,13 @@ type ctrl struct {
 
 	session protocol.Session
 
-	// The names the last snapshot went without.
+	// One snapshot at a time, and what follows is the last one's.
+	snapMu sync.Mutex
+	// The names it went without.
 	unnamed int
+	// What its names were sealed with. Not the secret's epoch: a machine that lost its secret makes another
+	// of the same one.
+	named *protocol.Names
 }
 
 func (c *ctrl) version() int {
@@ -476,6 +481,22 @@ func (c *ctrl) inventory() {
 }
 
 func (c *ctrl) sendSnapshot() {
+	c.snapMu.Lock()
+	defer c.snapMu.Unlock()
+	c.snapshot()
+}
+
+// sendNames has the names sealed under the secret now on their way before anything sent after it. The control
+// plane takes this machine's messages in turn, so whoever is given the secret then finds names it opens.
+func (c *ctrl) sendNames() {
+	c.snapMu.Lock()
+	defer c.snapMu.Unlock()
+	if c.version() >= wire.VersionNames && c.named != c.a.names.current() {
+		c.snapshot()
+	}
+}
+
+func (c *ctrl) snapshot() {
 	inv, ok := c.a.cfg.Resources.Snapshot()
 	if !ok {
 		return
@@ -491,8 +512,9 @@ func (c *ctrl) sendSnapshot() {
 	if c.version() >= wire.VersionSharing && c.version() < wire.VersionAppSharing {
 		snap.Grants, snap.AttachedBy = belowAppSharing(inv.Grants, inv.AttachedBy)
 	}
+	var named *protocol.Names
 	if c.version() >= wire.VersionNames {
-		c.a.names.seal(items)
+		named = c.a.names.seal(items)
 	}
 	// At every version: a control plane that wanted the names would choose one without sealed ones.
 	for i := range items {
@@ -503,6 +525,7 @@ func (c *ctrl) sendSnapshot() {
 		c.a.logf("control: inventory.snapshot: %v", err)
 		return
 	}
+	c.named = named
 	// Not "control:": the probe reads that prefix as the control session ending.
 	c.a.logf("inventory: snapshot seq %d sent (%d resources)", inv.Seq, len(items))
 }

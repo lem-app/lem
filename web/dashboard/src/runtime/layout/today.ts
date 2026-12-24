@@ -37,11 +37,10 @@ export function arrangement(w: Item, shows: (paneId: string) => boolean): Arrang
 const sameArrangement = (a: Arrangement, b: Arrangement): boolean =>
   a.layout === b.layout && a.slots[0] === b.slots[0] && (a.layout === 'single' || a.slots[1] === b.slots[1]);
 
-export function currentOf(l: Layout, current: string, at: number): { item: Item; index: number } {
+export function currentOf(l: Layout, current: string, at: number): { item: Item | null; index: number } {
   let index = l.workspaces.findIndex((w) => w.id === current);
   if (index < 0) index = Math.min(Math.max(0, at), l.workspaces.length - 1);
-  const item = l.workspaces[index] ?? l.workspaces[0] ?? { id: '', root: leaf(null) };
-  return { item, index: Math.max(0, index) };
+  return { item: l.workspaces[index] ?? null, index: Math.max(0, index) };
 }
 
 export function project(
@@ -59,9 +58,10 @@ export function project(
   );
   const shares = new Map(l.panes.flatMap((p) => (p.share_id === undefined ? [] : [[p.id, p.share_id]])));
   const has = new Set(tabs.map((t) => t.id));
-  const a = arrangement(item, (id) => has.has(id));
+  const a: Arrangement =
+    item === null ? { layout: 'single', slots: [null, null] } : arrangement(item, (id) => has.has(id));
   return {
-    current: item.id,
+    current: item?.id ?? '',
     index,
     shares,
     doc: {

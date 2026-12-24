@@ -959,8 +959,14 @@ func (s WorkspaceState) MarshalJSON() ([]byte, error) {
 		return nil, errors.New("wire: workspace_state version 2 without its document")
 	}
 	d := *s.V2
+	if d.Workspaces == nil {
+		d.Workspaces = []WorkspaceItem{}
+	}
 	if d.Panes == nil {
 		d.Panes = []WorkspacePane{}
+	}
+	if d.Cells == nil {
+		d.Cells = []WorkspaceCell{}
 	}
 	return json.Marshal(workspaceV2{V: 2, WorkspaceStateV2: d})
 }

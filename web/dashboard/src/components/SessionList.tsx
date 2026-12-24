@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { PlusIcon } from '@phosphor-icons/react';
+import { CircleNotchIcon, PlusIcon } from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
 import { Eyebrow } from '@/components/brand';
@@ -162,7 +162,9 @@ export function HomeSessions() {
         </>
       ) : reading || !view.settled ? (
         <div role="status" aria-label="Loading sessions">
-          <Skeleton className="h-[58px] rounded-xl" />
+          <Skeleton className="flex h-[58px] items-center rounded-xl px-4">
+            <CircleNotchIcon className="size-4 animate-spin motion-reduce:animate-none" />
+          </Skeleton>
         </div>
       ) : listed ? (
         <>

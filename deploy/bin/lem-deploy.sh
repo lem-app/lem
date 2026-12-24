@@ -167,7 +167,7 @@ lem_api_all() {
   while [ "$n" -lt 10 ]; do
     lem_api "$p" | jq -r "$2" || return 1
     link="$(cat "$LEM_DEPLOY_DIR/http/$(lem_api_key "$LEM_GITHUB_API/$p").link" 2>/dev/null)"
-    next="$(grep -o '<[^>]*>; *rel="next"' <<<"$link" | head -1 | sed 's/^<//; s/>.*//')"
+    next="$(grep -o '<[^>]*>; *rel="next"' <<<"$link" | sed -n 1p | sed 's/^<//; s/>.*//')"
     [ -n "$next" ] || return 0
     [[ "$next" == "$LEM_GITHUB_API/"* ]] || { echo "GitHub's API named a next page elsewhere: $next" >&2; return 1; }
     p="${next#"$LEM_GITHUB_API/"}"
@@ -431,7 +431,7 @@ lem_free_ok() {
 lem_health_once() {
   local id running restarts image started code body start proof="$LEM_DEPLOY_DIR/listening"
   local -a status
-  id="$(lem_compose ps --all --quiet control 2>/dev/null | head -1)"
+  id="$(lem_compose ps --all --quiet control 2>/dev/null | sed -n 1p)"
   [ -n "$id" ] || { echo "no lem-control container"; return 1; }
   read -r running restarts image started < <(docker inspect --format \
     '{{.State.Running}} {{.RestartCount}} {{.Config.Image}} {{.State.StartedAt}}' "$id" 2>/dev/null) ||

@@ -108,7 +108,7 @@ runs_serve() {
 runs_record() { runs_change "$@" || lem_say "staging: could not write $RUNS (a full disk?)"; runs_serve; }
 control_started() {
   local id
-  id="$(lem_compose ps --all --quiet control 2>/dev/null | head -1)"
+  id="$(lem_compose ps --all --quiet control 2>/dev/null | sed -n 1p)"
   [ -n "$id" ] && docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$id" 2>/dev/null | tr ' ' _
 }
 # observe: what runs now, healthy or not, into the record.

@@ -240,3 +240,27 @@ func TestSharesOfSealedNames(t *testing.T) {
 	}
 	own("the share ended", "")
 }
+
+// A machine sends its names before the key they open with, and waits for no answer in between: whoever
+// has the key finds those names in the list, never the ones from before.
+func TestNamesAreStoredBeforeTheirKeyIsPassedOn(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	sealsNames(w.m)
+	w.reconnect(t)
+	sig := w.b.Signal()
+	for i := byte(1); i <= 10; i++ {
+		w.b.Do(http.MethodPost, "/v1/secrets", cptest.SecretBody(w.m.ID, fmt.Sprintf("s-%d", i)))
+		req := cptest.Expect[wire.SecretRequestMsg](t, w.ctl, wait)
+		term := cptest.Terminal(trm)
+		term.Name = sealedName(i)
+		w.ctl.Send(&wire.InventorySnapshot{Envelope: cptest.Env(), StateID: w.m.StateID, Seq: 2, Resources: []wire.InventoryItem{term}})
+		w.ctl.Send(&wire.SecretResult{Envelope: cptest.Env(), RequestID: req.ID, Sealed: cptest.RandomB64(protocol.SecretSealedLen),
+			Epoch: uint32(i), Sig: cptest.RandomB64(64)})
+		cptest.Expect[wire.BrowserSecretResult](t, sig, wait)
+		if got, _ := w.resources(t, "?names=1"); len(got.Resources) != 1 || got.Resources[0].Name != term.Name {
+			t.Fatalf("with key %d the list has %+v", i, got.Resources)
+		}
+		cptest.Expect[wire.InventoryAck](t, w.ctl, wait)
+	}
+}

@@ -1095,7 +1095,7 @@ lem_builder_is_ours() {
   local name="${1:-$LEM_BUILDER}"
   [ "$(docker buildx inspect "$name" 2>/dev/null | awk '/^Driver:/ {print $2; exit}')" = docker-container ] || return 1
   docker inspect "buildx_buildkit_${name}0" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null |
-    grep -qx "$LEM_BUILDER_MARK"
+    grep -x "$LEM_BUILDER_MARK" >/dev/null
 }
 
 # Docker Hub refuses some of GitHub's runners outright, which no further attempt
@@ -1114,7 +1114,7 @@ lem_hub_mirror_on() {
 }
 
 lem_hub_mirror_set() {
-  docker info --format '{{json .RegistryConfig.Mirrors}}' 2>/dev/null | grep -qF "//$LEM_HUB_MIRROR_HOST"
+  docker info --format '{{json .RegistryConfig.Mirrors}}' 2>/dev/null | grep -F "//$LEM_HUB_MIRROR_HOST" >/dev/null
 }
 
 # lem_hub_mirror fails no build: without the cache, Docker Hub is still there.

@@ -553,7 +553,7 @@ test('what only the terminal shows is answered there, and no key typed meanwhile
   const f = await opened(page);
   const t0 = Date.now();
   await agent.say(state('waiting', { waiting_for: 'permission' }));
-  await expect(f.getByText('Claude is asking something in the terminal')).toBeVisible();
+  await expect(f.getByText('Claude is asking')).toBeVisible();
   await expect(f.locator('.xterm')).toBeVisible();
   // Where the question is, at the top of a screen with little on it, the bar is not.
   const bar = async () => (await f.locator('.lem-agent-ask').boundingBox())?.y ?? 0;
@@ -582,7 +582,7 @@ test('what only the terminal shows is answered there, and no key typed meanwhile
   expect((await resizes(t0)).filter((l) => l.at < t1), 'the question resized the terminal').toEqual([]);
   await f.locator('.xterm').click();
   // What lay over the top of the grid is gone before anything can be answered.
-  await expect(f.getByText('Claude is asking something in the terminal')).toBeHidden();
+  await expect(f.getByText('Claude is asking')).toBeHidden();
   await page.keyboard.type('1');
   await expect.poll(() => typed(t0)).toBe('1');
   await agent.say(state('busy'));

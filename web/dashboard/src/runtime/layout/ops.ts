@@ -76,7 +76,6 @@ export function closeWorkspace(l: Layout, id: string): Edit {
   if (w === undefined) return no('missing');
   const gone = new Set(panesOf(w.root));
   const panes = l.panes.filter((p) => !gone.has(p.id));
-  if (l.workspaces.length === 1) return done(l, { panes, workspaces: [{ ...w, root: leaf(null) }] });
   return done(l, { panes, workspaces: l.workspaces.filter((x) => x.id !== id) });
 }
 
@@ -130,9 +129,8 @@ function place(l: Layout, p: PaneDoc, into: string, newWorkspace: string): Opene
     return { ok: false, why: 'missing' };
   const i = indexOf(l, into);
   const w = l.workspaces[i];
-  if (w === undefined) return { ok: false, why: 'missing' };
   const panes = [...l.panes, p];
-  if (leaves(w.root).some((x) => x.pane === null)) {
+  if (w !== undefined && leaves(w.root).some((x) => x.pane === null)) {
     let filled = false;
     const root = mapLeaves(w.root, (x) => {
       if (filled || x.pane !== null) return x;
@@ -149,7 +147,7 @@ function place(l: Layout, p: PaneDoc, into: string, newWorkspace: string): Opene
   if (l.workspaces.some((x) => x.id === newWorkspace) || panes.some((x) => x.id === newWorkspace))
     return { ok: false, why: 'missing' };
   const workspaces = [...l.workspaces];
-  workspaces.splice(i + 1, 0, { id: newWorkspace, root: leaf(p.id) });
+  workspaces.splice(w === undefined ? workspaces.length : i + 1, 0, { id: newWorkspace, root: leaf(p.id) });
   return {
     ok: true,
     layout: normalise({ panes, workspaces }, l).layout,
