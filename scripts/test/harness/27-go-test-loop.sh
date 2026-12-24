@@ -107,7 +107,7 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-exec sh "$@"
+GO_AGAIN="$(mktemp -d)/again" exec sh "$@"
 DOCKER
 cat >"$GB/go" <<'GO'
 #!/usr/bin/env bash
