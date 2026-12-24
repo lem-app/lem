@@ -17,6 +17,9 @@
 # annotated tag's message gives the reason on a "No-candidate:" line, which
 # is logged here as a warning.
 #
+# A stable tag waits for its quarantined tests (scripts/release/quarantine.sh):
+# main's list says what holds it back, so the job is run again once it changed.
+#
 # A stable tag with a candidate is not rebuilt: the release is the
 # candidate's files, promoted (scripts/release-promote.sh), which reads this
 # run's release-promotable-vX.Y.Z artifact as its proof that the checks
@@ -35,7 +38,7 @@ permissions:
 jobs:
   build:
     name: rebuild the tagged commit
-    needs: [full-green, candidate]
+    needs: [full-green, candidate, quarantine]
     if: needs.candidate.outputs.candidate == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -66,7 +69,7 @@ jobs:
 
   promotable:
     name: a stable tag, promotable from its candidate
-    needs: [full-green, candidate]
+    needs: [full-green, candidate, quarantine]
     if: needs.candidate.outputs.candidate != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -137,3 +140,24 @@ jobs:
           SHA: ${{ github.sha }}
           TAG: ${{ github.ref_name }}
         run: bash scripts/release/candidate.sh "$TAG" "$SHA"
+
+  quarantine:
+    name: no quarantined test holds back a stable tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout (scripts/release/quarantine.sh)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: scripts/release/quarantine.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Every quarantined test's cause is the test, and none is past its date (scripts/release/quarantine.sh)
+        env:
+          SHA: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
+        run: bash scripts/release/quarantine.sh "$TAG" "$SHA"
