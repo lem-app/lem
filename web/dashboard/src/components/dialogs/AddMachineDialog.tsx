@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/dialog';
 import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
+import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { untold, UNTOLD } from '@/components/lock/standing';
@@ -233,13 +234,19 @@ function AddMachineBody({
 }
 
 export const UNSURE_TEXT =
-  'Turn on one of your machines, then try again. Added now, this one will not be locked.';
+  'None of your machines could say whether Lock is on. Added without Lock, this one opens in any browser signed in to your account.';
 
 export function UnsureButtons({ flow }: { flow: EnrolFlow | null }) {
+  const { armed, guard, say } = useArming();
   return (
     <>
-      <Button variant="outline" onClick={() => void flow?.withoutLock()}>
-        Add without Lock
+      <Button
+        variant="outline"
+        data-arm="without"
+        aria-disabled={!armed}
+        onClick={guard('without', () => void flow?.withoutLock())}
+      >
+        {say('without', 'Add without Lock')}
       </Button>
       <Button onClick={() => void flow?.retry()}>Try again</Button>
     </>

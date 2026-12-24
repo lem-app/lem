@@ -9,6 +9,9 @@ export type Stop =
   | 'unlock'
   // It answers, or is named, with another key than the one this browser knows it by.
   | 'identity'
+  // Offered as a share, or under this account, though this browser knows it as an account's own that signed
+  // in here: the way round what is known of it.
+  | 'owner'
   // It has the lock and does not go along with what this browser holds of it: it took other Changes, does
   // not take these, or cannot read or write its own.
   | 'stuck'
@@ -37,6 +40,7 @@ export const cardStop = ({ lock }: { lock?: Stop }): CardStop | null =>
 export const STOP_TEXT: Record<Stop, string> = {
   unlock: 'Use your passkey first.',
   identity: "This machine's identity doesn't match. Verify it in Settings, under Lock.",
+  owner: "This browser knows this machine from its owner's account. Open it from there.",
   stuck: 'This machine cannot use your lock. Run lem lock off in a terminal on it.',
   account: 'This browser is set up for a different Lem account.',
   clock: "This machine's clock and this browser's disagree. Set the right time on both, then try again.",

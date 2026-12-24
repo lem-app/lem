@@ -534,9 +534,10 @@ export class MemoryLockStore implements LockStore {
     this.pendings.delete(c.account);
     return c;
   };
-  keepChain = async (c: KeptChain) => {
+  keepChain = async (c: KeptChain, me?: Me) => {
     const next = longer(this.chains.get(c.account) ?? null, c);
     this.chains.set(c.account, next);
+    if (me !== undefined && sameHistory(next, c)) this.mes.set(c.account, me);
     return next;
   };
   keepMachine = async (m: KnownMachine) => {

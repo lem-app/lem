@@ -264,7 +264,8 @@ export interface Lock {
   // one that says "off" is what turning Lock on for the first time has to rest on. Not at page load. Throws
   // 'old' where every machine that is there is too old for Lock, and 'busy' where the control plane takes no
   // more for now, as every method here that asks a machine may: no machine stands otherwise for that.
-  look(machines: readonly MachineSummary[]): Promise<'none' | 'locked' | 'silent'>;
+  // each: 'none' only where every one of them that is there said so, or is too old for Lock.
+  look(machines: readonly MachineSummary[], each?: boolean): Promise<'none' | 'locked' | 'silent'>;
   // The page's machine list, each time it is read. While machines lack something this browser holds signed,
   // it is sent to those that are there, without a touch. While this browser is locked and none has
   // answered, those that are there are asked, so that a press can go straight to the dialog. While Lock is

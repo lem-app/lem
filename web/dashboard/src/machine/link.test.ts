@@ -30,7 +30,6 @@ import {
   buildReply,
   checkHello,
   enrolCommand,
-  ENROL_TEXT,
   EnrolFlow,
   linkKeys,
   linkToken,
@@ -510,10 +509,68 @@ describe('EnrolFlow', () => {
       expect(h.flow.snapshot.s).toBe('unsure');
     });
 
-    it('adds nothing where the machine list does not come', async () => {
+    it('adds nothing where the machine list does not come, and can be asked again', async () => {
       const h = await asked({ lock: fakeLock({ offered: true }) });
       await h.flow.add();
-      expect(h.flow.snapshot).toEqual({ s: 'failed', text: ENROL_TEXT.failed });
+      expect(h.flow.snapshot.s).toBe('unsure');
+      expect(h.calls).toEqual(['hello']);
+    });
+
+    it.each([
+      ['there and says nothing: it asks', true, 'unsure'],
+      ['not there: it goes on, as before turning Lock on', false, 'added'],
+    ] as const)('with one machine that says it has no lock and another %s', async (_, online, state) => {
+      vi.stubGlobal('localStorage', memoryStorage());
+      const [m, off] = [await LockedMachine.make('mch_1'), await LockedMachine.make('mch_2')];
+      const cp = new FakeControlPlane([m, off], clock);
+      await lockPage(cp, { store: new MemoryLockStore(), clock }).turnOn(
+        new FakeAuthenticator(),
+        'Lem',
+        listed(true),
+        (again) => again(),
+      );
+      expect([m.state, off.state]).toEqual(['on', 'off']);
+      vi.stubGlobal('localStorage', memoryStorage());
+      cp.drop = (q) => q.machine_id === 'mch_1';
+      const lock = lockPage(cp, { store: new MemoryLockStore(), clock });
+      const list = [...listed(online), { ...must(listed(true)[0]), machine_id: 'mch_2' }];
+      const h = await asked({ lock, machines: list });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      try {
+        const pressed = h.flow.add();
+        await vi.advanceTimersByTimeAsync(STARTING_MS * 2);
+        await pressed;
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(h.flow.snapshot.s).toBe(state);
+    });
+
+    it('asks for the passkey where the lock is learnt while the question stands', async () => {
+      const h = await fresh(false);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      try {
+        const pressed = h.flow.add();
+        await vi.advanceTimersByTimeAsync(STARTING_MS * 2);
+        await pressed;
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(h.flow.snapshot.s).toBe('unsure');
+      await h.page.look(listed(true));
+      await h.flow.withoutLock();
+      expect(h.flow.snapshot.s).toBe('unlock');
+      expect(h.calls).toEqual(['hello']);
+    });
+
+    it('adds nothing once the page is closed, whatever the machines then say', async () => {
+      const lock = fakeLock({ offered: true });
+      const h = await asked({ lock, machines: listed(true) });
+      lock.answer('look', async () => {
+        h.flow.stop();
+        return 'none';
+      });
+      await h.flow.add();
       expect(h.calls).toEqual(['hello']);
     });
 
@@ -522,7 +579,7 @@ describe('EnrolFlow', () => {
       const h = await asked({ lock, machines: listed(false, 'revoked') });
       await h.flow.add();
       expect(h.flow.snapshot.s).toBe('added');
-      expect(lock.calls.find((c) => c.what === 'look')?.args).toEqual([[]]);
+      expect(lock.calls.find((c) => c.what === 'look')?.args[0]).toEqual([]);
     });
   });
 

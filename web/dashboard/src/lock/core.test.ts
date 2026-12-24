@@ -476,14 +476,14 @@ describe('the key a machine is held to', () => {
 
   it('holds for a machine offered as a share, or under another account', async () => {
     const { b, cp } = await locked();
-    expect(await stop(b.lock.machine('mch_1', null, true))).toBe('identity');
+    expect(await stop(b.lock.machine('mch_1', null, true))).toBe('owner');
     expect(await stop(b.lock.machine('mch_7', null, true))).toBe('none');
     const other = b.page({ accountId: 'u_2' });
     expect(await stop(other.machine('mch_7', null))).toBe('account');
     expect(other.view.account).toBe(true);
     await other.accept();
     expect(await stop(other.machine('mch_7', null))).toBe('none');
-    expect(await stop(other.machine('mch_1', null))).toBe('identity');
+    expect(await stop(other.machine('mch_1', null))).toBe('owner');
     expect(cp.requests.some((q) => q.machine_id === 'mch_7')).toBe(false);
   });
 
@@ -780,6 +780,61 @@ describe('a Change', () => {
     expect((await b.store.chain('u_1'))?.changes).toHaveLength(2);
     expect(b.lock.forNew()?.head).toEqual(page.forNew()?.head);
   });
+
+  it('keeps its pass beside its history, whatever another tab writes as it is settled', async () => {
+    const { b, phone, all } = await locked();
+    const other = b.page();
+    await other.look(all);
+    const keep = b.store.keepChain;
+    // The other tab's touch ends here, on the history from before.
+    b.store.keepChain = async (...x) => {
+      b.store.keepChain = keep;
+      await other.unlock(phone);
+      return keep(...x);
+    };
+    expect(await b.lock.change({ signOut: true }, phone, all)).toBe('done');
+    expect(b.lock.view.state).toBe('open');
+    const next = b.page();
+    await next.look(all);
+    expect(next.view.state).toBe('open');
+  });
+
+  it.each(['this one', 'one made on it'])(
+    'keeps its pass where another tab has the history up to %s first, and not the pass',
+    async (which) => {
+      const { b, cp, phone, all } = await locked();
+      const other = b.page();
+      await other.look(all);
+      const c = new Browser(cp);
+      await stop(c.lock.heed('mch_1', 'pass_required'));
+      b.here();
+      const settled = async () => {
+        if (which === 'one made on it') {
+          c.here();
+          expect(await c.lock.unlock(phone)).toBe('done');
+          const { passkey } = await anotherPasskey(c, new FakeAuthenticator());
+          expect(await c.lock.change({ add: passkey }, phone, all)).toBe('done');
+          b.here();
+        }
+        await other.look(all);
+      };
+      const { keepChain, keepMe } = b.store;
+      const first =
+        <A extends unknown[], T>(run: (...a: A) => Promise<T>) =>
+        async (...a: A) => {
+          Object.assign(b.store, { keepChain, keepMe });
+          await settled();
+          return run(...a);
+        };
+      Object.assign(b.store, { keepChain: first(keepChain), keepMe: first(keepMe) });
+      expect(await b.lock.change({ signOut: true }, phone, all)).toBe('done');
+      expect((await b.store.chain('u_1'))?.changes).toHaveLength(which === 'this one' ? 1 : 2);
+      expect(b.lock.view.state).toBe('open');
+      const next = b.page();
+      await next.look(all);
+      expect(next.view.state).toBe('open');
+    },
+  );
 
   it('that another tab signs while this one reads the store is not taken for one that is over', async () => {
     const { b, cp, phone, all } = await locked();
@@ -2461,7 +2516,7 @@ describe('a tab of its own', () => {
     const { b } = await locked();
     const { pub } = await newTabKey();
     expect(await b.lock.delegate({ ...at, machineId: 'mch_9', guest: true }, pub)).toBeNull();
-    expect(await stop(b.lock.delegate({ ...at, guest: true }, pub))).toBe('identity');
+    expect(await stop(b.lock.delegate({ ...at, guest: true }, pub))).toBe('owner');
   });
 
   it('says the same whatever code it was refused with', async () => {

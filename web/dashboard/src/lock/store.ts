@@ -67,8 +67,10 @@ export interface LockStore {
   // Calls when another page of this browser has written here. Every write below tells the other pages once
   // it is on the disk. The flag beside the database tells nobody: a page that needs it reads it.
   watch(fn: () => void): () => void;
-  // These two give back what is kept now, which is not always what was asked for.
-  keepChain(c: KeptChain): Promise<KeptChain>;
+  // These two give back what is kept now, which is not always what was asked for. me: the pass that came with
+  // the history, kept in one transaction with it and only where the history kept is that very one, so that no
+  // tab finds the one without the other.
+  keepChain(c: KeptChain, me?: Me): Promise<KeptChain>;
   keepMachine(m: KnownMachine): Promise<KnownMachine>;
   // One at a time: 'other' where another tab's is still on its way. on: the history it was made on. 'over'
   // where the one kept has gone on since: another tab may have moved it during the touch, and no machine
@@ -217,7 +219,6 @@ export class IdbLockStore implements LockStore {
   pending = (account: string) => this.get<Uint8Array>(PENDING, account);
   me = (account: string) => this.get<Me>(ME, account);
   machine = (account: string, id: string) => this.get<KnownMachine>(MACHINES, [account, id]);
-  keepChain = (c: KeptChain) => this.put<KeptChain>(CHAINS, c.account, (kept) => longer(kept, c));
   keepMachine = (m: KnownMachine) =>
     this.put<KnownMachine>(MACHINES, [m.account, m.machineId], (kept) => later(kept, m));
 
@@ -276,6 +277,16 @@ export class IdbLockStore implements LockStore {
     await this.run(PENDING, 'readwrite', async (s) => {
       const kept = (await request(s.get(account))) as Uint8Array | undefined;
       if (kept !== undefined && same(kept, change)) await request(s.delete(account));
+    });
+  }
+
+  keepChain(c: KeptChain, me?: Me): Promise<KeptChain> {
+    return this.runAll([CHAINS, ME], 'readwrite', async (tx) => {
+      const chains = tx.objectStore(CHAINS);
+      const next = longer(((await request(chains.get(c.account))) as KeptChain | undefined) ?? null, c);
+      await request(chains.put(next, c.account));
+      if (me !== undefined && sameHistory(next, c)) await request(tx.objectStore(ME).put(me, c.account));
+      return next;
     });
   }
 

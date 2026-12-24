@@ -61,7 +61,7 @@ declare const store: {
   me(a: string): Promise<Me | null>;
   pending(a: string): Promise<Uint8Array | null>;
   ended(a: string): Promise<Kept[]>;
-  keepChain(c: Kept): Promise<Kept>;
+  keepChain(c: Kept, me?: Me): Promise<Kept>;
   replaceChain(c: Kept, over: Uint8Array | null): Promise<Kept>;
   keepPending(a: string, change: Uint8Array, on: Kept): Promise<string>;
   keepMe(a: string, me: Me, on: Kept): Promise<boolean>;
@@ -152,13 +152,13 @@ test('a pass renewed in one page never takes the place of the one that came with
       const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
       const me = { key: privateKey, browserKey: Uint8Array.of(1), pass: Uint8Array.of(after), outs: '0' };
       await moment(when);
-      if (after > 0) await store.keepChain(lockAfter(7, after, account));
       const said: boolean[] = [];
+      if (after > 0) said.push((await store.keepChain(lockAfter(7, after, account), me)).changes.length === after);
       for (let i = 0; i < times; i++) said.push(await store.keepMe(account, me, lockAfter(7, after, account)));
       return said;
     };
     const [came] = await Promise.all([
-      changes.evaluate(keep, [when, account, 1, 1] as const),
+      changes.evaluate(keep, [when, account, 1, 0] as const),
       renews.evaluate(keep, [when, account, 0, 4] as const),
     ]);
     expect(came).toEqual([true]);
@@ -168,4 +168,37 @@ test('a pass renewed in one page never takes the place of the one that came with
     }, account);
     expect(me).toEqual({ pass: 1, extractable: false });
   }
+});
+
+test('a pass is written in the transaction that looks at the history it goes with', async ({ context }) => {
+  const [page] = await pages(context);
+  const seen = await page.evaluate(async () => {
+    const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    const me = (pass: number) => ({ key: privateKey, browserKey: Uint8Array.of(1), pass: Uint8Array.of(pass), outs: '0' });
+    const opened: string[] = [];
+    const real = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (names, ...rest) {
+      opened.push([...(typeof names === 'string' ? [names] : names)].join());
+      return real.call(this, names, ...rest);
+    };
+    const during = async (run: () => Promise<unknown>) => {
+      opened.length = 0;
+      await run();
+      const all = [...opened];
+      return { all, pass: (await store.me('u_1'))?.pass[0] };
+    };
+    return {
+      both: await during(() => store.keepChain(lockAfter(7, 1), me(1))),
+      renewed: await during(() => store.keepMe('u_1', me(2), lockAfter(7, 1))),
+      over: await during(() => store.keepMe('u_1', me(3), lockAfter(7, 0))),
+      behind: await during(() => store.keepChain(lockAfter(7, 0), me(4))),
+    };
+  });
+  const all = ['chains,me'];
+  expect(seen).toEqual({
+    both: { all, pass: 1 },
+    renewed: { all, pass: 2 },
+    over: { all, pass: 2 },
+    behind: { all, pass: 2 },
+  });
 });

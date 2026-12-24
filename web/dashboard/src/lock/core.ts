@@ -629,7 +629,7 @@ export class LockKeeper implements Lock {
     const { store, accountId } = this.d;
     const { pending } = this;
     let next: OwnChain;
-    let current = true;
+    let mine: Me | undefined;
     if (pending !== null) {
       const s = await settle(ours, pending, theirs);
       if (s.what === 'send' || s.what === 'fork') return;
@@ -640,7 +640,7 @@ export class LockKeeper implements Lock {
         const { me } = this;
         // Another tab's touch may have brought another key meanwhile, and this pass is not for that one.
         if (me !== null && hasPass(pending) && same(passKey(pending), me.browserKey) && this.isIn)
-          current = await this.keepMe({ ...me, pass: pending }, ours);
+          mine = { ...me, pass: pending };
       }
       if (s.what === 'lost') this.lost = kindOf(ours, pending);
     } else if (compare(ours, theirs) === 'ahead') {
@@ -649,15 +649,17 @@ export class LockKeeper implements Lock {
     // Kept before this page goes by it, so that no Change is ever made on a state that is not in the
     // store. The history first: a Change still pending that it holds is dropped by the next page.
     const { first, genesis, changes, state } = next;
-    const mine: KeptChain = { account: accountId, lockId: state.lockId, first, genesis, changes };
-    if (sameHistory(await store.keepChain(mine), mine) && current) {
+    const longer: KeptChain = { account: accountId, lockId: state.lockId, first, genesis, changes };
+    if (sameHistory(await store.keepChain(longer, mine), longer)) {
       this.chain = next;
       this.pending = null;
+      if (mine !== undefined) this.me = mine;
       if (pending !== null) await store.dropPending(accountId, pending);
     } else {
       // Another tab was further, or has another lock by now. This page goes by that, or the next Change made
       // here would be on a state that is over already.
       await this.load();
+      if (mine !== undefined && this.isIn) await this.keepLive(mine);
     }
     if (this.chain?.state.locked === false) setFlag(accountId, 'over');
   }
@@ -739,7 +741,7 @@ export class LockKeeper implements Lock {
       // The owner's own machine offered as somebody else's, or as another account's: the way round a pin.
       const all = await this.d.store.anyones(machineId);
       if (guest ? all.length > 0 : all.some((m) => m.account !== this.d.accountId))
-        throw new LockStop('identity');
+        throw new LockStop('owner');
     }
     if (guest || (!this.on && !this.mislaid)) return null;
     const isNamed = (m: KnownMachine) =>
@@ -1324,12 +1326,12 @@ export class LockKeeper implements Lock {
     return this.inForce || (this.chain === null && this.shown.length > 0);
   }
 
-  async look(machines: readonly MachineSummary[]): Promise<'none' | 'locked' | 'silent'> {
+  async look(machines: readonly MachineSummary[], each = false): Promise<'none' | 'locked' | 'silent'> {
     await this.ready();
     const there = machines.filter((m) => m.online).map((m) => m.machine_id);
     this.away(new Set(there));
     if (machines.length > 0 && there.length === 0) return 'silent';
-    const said = await this.lookAt(there);
+    const said = await this.lookAt(there, each);
     if (said === 'silent' && there.length > 0 && there.every((id) => this.outdated.has(id)))
       throw new LockStop('old');
     return said;
@@ -1342,7 +1344,7 @@ export class LockKeeper implements Lock {
     return answered ? 'none' : 'silent';
   }
 
-  private async lookAt(there: readonly string[]): Promise<'none' | 'locked' | 'silent'> {
+  private async lookAt(there: readonly string[], each = false): Promise<'none' | 'locked' | 'silent'> {
     const asked = there.map((id) => this.consult(id));
     const one = new Promise<'locked'>((resolve) => {
       asked.forEach((p, i) => {
@@ -1353,7 +1355,10 @@ export class LockKeeper implements Lock {
         }).catch(() => {});
       });
     });
-    const all = Promise.all(asked).then((a) => this.said(a.length === 0 || a.some((s) => s !== null)));
+    const all = Promise.all(asked).then((a) => {
+      const heard = a.filter((s, i) => s !== null || (each && this.outdated.has(there[i] ?? ''))).length;
+      return this.said(heard === a.length || (!each && heard > 0));
+    });
     return Promise.race([one, all]);
   }
 

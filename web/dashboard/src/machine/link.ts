@@ -452,8 +452,13 @@ export class EnrolFlow {
     const until = Date.now() + STARTING_MS;
     try {
       for (;;) {
-        const { machines } = await this.api.machines();
-        const said = await this.lock.look(machines.filter((m) => m.status === 'active'));
+        const list = await this.api.machines().catch(() => null);
+        if (list === null) return true;
+        // One that is there and says nothing may be locked, whatever the others say.
+        const said = await this.lock.look(
+          list.machines.filter((m) => m.status === 'active'),
+          true,
+        );
         if (said !== 'silent') return said === 'locked';
         if (this.stopped || Date.now() >= until) return true;
         await new Promise((r) => setTimeout(r, AGAIN_MS));
