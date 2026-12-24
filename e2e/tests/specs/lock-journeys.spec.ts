@@ -1314,6 +1314,7 @@ test.describe('the passkeys', () => {
     await ask.getByRole('button', { name: 'Sign out others' }).click();
     const over = me.page.getByRole('dialog', { name: 'Other browsers need your passkey again' });
     await expect(over).toBeVisible({ timeout: 60_000 });
+    await expect(over).toContainText('Your other sign-ins have ended', { timeout: 60_000 });
     await picture(me.page, 'others-signed-out');
     await over.getByRole('button', { name: 'Done' }).click();
 
