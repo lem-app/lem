@@ -65,6 +65,8 @@ retry_ok() { # path, line
   case "$1" in
     e2e/tests/playwright.config.ts | web/tests-runtime/tests/playwright.config.ts) [ "$2" = '  retries: process.env.CI ? 1 : 0,' ] ;;
     *.ts) [ "$2" = '  retries: 0,' ] ;;
+    # What it may be told, by name, and the quarantined tests' run, which has none.
+    web/tests-runtime/tests/lib/deal.mjs) [[ "${2/--retries=0/}" != *retries* || "$2" == *'part(runs, entries, args.every((a) => /^--(config=.*|project=.*|fully-parallel|repeat-each=.*|retries=.*)$/.test(a)));' ]] ;;
     *) return 1 ;;
   esac
 }

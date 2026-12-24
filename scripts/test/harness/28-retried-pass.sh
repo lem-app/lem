@@ -227,6 +227,8 @@ a workflow named .yaml|.github/workflows/go.yaml|jobs:\n  go:\n    steps:\n     
 an action not named, by its name|.github/workflows/go.yml|jobs:\n  go:\n    steps:\n      - uses: some/again@3d3c42e5aac5ba805825da76410c181273ba90b1
 ... in a workflow named .yaml|.github/workflows/go.yaml|jobs:\n  go:\n    steps:\n      - { uses: some/again@3d3c42e5aac5ba805825da76410c181273ba90b1 }
 a config in .mjs|e2e/tests/playwright.config.mjs|export default { retries: 3 }
+a retry of the quarantined tests' run|web/tests-runtime/tests/lib/deal.mjs|  playwright(['--test-list', file, '--retries=1']);
+one more beside its none|web/tests-runtime/tests/lib/deal.mjs|  playwright(['--test-list', file, '--retries=0', '--retries=1']);
 a config in .js|web/tests-runtime/tests/playwright.config.js|module.exports = { retries: 1 }
 EOF
 for w in go bundle installer gate e2e runtime-e2e flake-watch; do
