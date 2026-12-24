@@ -118,8 +118,9 @@ lib_users() {
 # What the change touches of what an independent review reads before it merges
 # (ci-paths.sh: its reviewed areas, and CI's own files), from paths on stdin.
 # REVIEW_TOO is read as well, though its changes need no more suites: the
-# dashboard's half of Lock, and of the wire format.
-REVIEW_TOO='^web/dashboard/src/(lock/|api/wire[.]ts$)'
+# dashboard's half of Lock, and of the wire format; which tests stop nobody, and
+# what lets them.
+REVIEW_TOO='^web/dashboard/src/(lock/|api/wire[.]ts$)|^quarantine[.]json$|^web/tests-runtime/tests/(lib/deal[.]mjs$|meta/held)'
 review_note() {
   local list
   list="$(mktemp)"
@@ -267,7 +268,7 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, the tests' networks, statuses lost to a pipe or a bare !, new fixed waits in tests"
+echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, the tests' networks, statuses lost to a pipe or a bare !, new fixed waits in tests, the quarantined tests"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-doc-refs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-docs.sh >>"$LOGS/always.log" 2>&1 &&
@@ -278,7 +279,8 @@ scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-undone-work.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-networks.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-lost-status.sh >>"$LOGS/always.log" 2>&1 &&
-  scripts/check-test-waits.sh >>"$LOGS/always.log" 2>&1 ||
+  scripts/check-test-waits.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-quarantine.sh >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }
 
 pids=()

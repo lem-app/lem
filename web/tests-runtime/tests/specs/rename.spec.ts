@@ -6,7 +6,7 @@
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, cpState, go, open, resourceFrame, signIn, tab, workspace, paneName, paneItem, splitPane } from '../lib/rt.ts';
 
-test('a terminal renamed from its pane: the pane, the workspace list and the frame say the new name; nothing reconnects', async ({ page }) => {
+test('a terminal renamed from its pane: the pane, the workspace list and the frame say the new name; nothing reconnects', { tag: '@security' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await open(page, RES.termA);
