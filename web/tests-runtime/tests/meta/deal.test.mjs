@@ -5,13 +5,15 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { deal, listed, weigher } from '../lib/deal.mjs';
 
 const table = readFileSync(new URL('../lib/slow-tests.txt', import.meta.url), 'utf8');
-const list = (project) => {
-  const out = spawnSync('pnpm', ['exec', 'playwright', 'test', '--list', '--reporter=list', `--project=${project}`], {
+const list = (project, ...more) => {
+  const out = spawnSync('pnpm', ['exec', 'playwright', 'test', '--list', '--reporter=list', `--project=${project}`, ...more], {
     encoding: 'utf8',
     maxBuffer: 1 << 28,
     env: { ...process.env, RT_ALL_ENGINES: '1' },
@@ -33,6 +35,14 @@ for (const project of ['chromium', 'firefox', 'webkit']) {
     }
   });
 }
+
+test('Playwright finds every test of a part again by its line, one tagged @security too', () => {
+  const { runs } = list('webkit');
+  assert.ok([...list('webkit', '--grep', '@security').runs.keys()].filter((t) => runs.has(t)).length > 0);
+  const file = join(mkdtempSync(join(tmpdir(), 'deal-')), 'part.txt');
+  writeFileSync(file, `${[...runs.keys()].join('\n')}\n`);
+  assert.deepEqual(list('webkit', '--test-list', file).runs, runs);
+});
 
 test('the deal is the same whatever order the tests are listed in', () => {
   const { runs } = list('firefox');

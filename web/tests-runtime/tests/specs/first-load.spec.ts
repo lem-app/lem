@@ -96,7 +96,7 @@ test("a worker WebKit cannot start: the app shows once WebKit gives up on it, th
   await expect.poll(() => appShown(page), { timeout: 60_000 }).toBe(RES.a1.id);
 });
 
-test("a content word forged from the app's realm only shows or hides the hint: no reload, no reconnect, no permit", async ({ page }) => {
+test("a content word forged from the app's realm only shows or hides the hint: no reload, no reconnect, no permit", { tag: '@security' }, async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
   await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
@@ -123,7 +123,7 @@ test("a content word forged from the app's realm only shows or hides the hint: n
   await expect(hint(page)).toBeHidden();
 });
 
-test("a terminal's frame has no content word: one posted from it shows nothing", async ({ page }) => {
+test("a terminal's frame has no content word: one posted from it shows nothing", { tag: '@security' }, async ({ page }) => {
   await signIn(page);
   await open(page, RES.termA);
   const conn = await resourceFrame(page, RES.termA);
