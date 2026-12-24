@@ -8,7 +8,7 @@
 # matrix. A suite's own workflow file runs no more than that suite before the
 # merge, which a step that cannot fail would pass. Every other step that runs
 # something is pinned by its name.
-SS_FILES="ci dashboard go runtime-e2e e2e bundle installer macos macos-installer burn-in"
+SS_FILES="ci dashboard lock-net go runtime-e2e e2e bundle installer macos macos-installer burn-in"
 # Steps that test nothing: they set up, or say what a test step did.
 SS_OTHER='This queue group is still live
 What a pass only on retry does (scripts/retried-pass.sh)
@@ -112,6 +112,17 @@ dashboard
     test -d ../tests-runtime && test -d ../../e2e
     node scripts/check-rules.mjs --self-test
     node scripts/check-rules.mjs
+== lock-net.yml
+lock-net
+- name: The tests see each fault (scripts/faults.sh)
+  run: ./scripts/faults.sh
+lock-net
+- name: The page does what it did (scripts/lock-same.sh)
+  if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+  env:
+    LEM_LOCK_SAME_SEEDED: 4000
+    LEM_LOCK_SAME_JOURNEYS: 300
+  run: ./scripts/lock-same.sh "$(git rev-parse HEAD^1)"
 == go.yml
 go:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go') }}
 go (This queue group is still live)
@@ -404,6 +415,8 @@ while read -r f c; do
 done <<'CMDS'
 ci \.\/scripts\/check-license-headers\.sh
 dashboard pnpm exec vitest run
+lock-net \.\/scripts\/faults\.sh
+lock-net \.\/scripts\/lock-same\.sh
 go LEM_GO_TEST_RACE=0 \.\/scripts\/go-test\.sh
 go LEM_GO_TEST_RACE=cp \.\/scripts\/go-test\.sh
 go LEM_GO_TEST_RACE=engine \.\/scripts\/go-test\.sh

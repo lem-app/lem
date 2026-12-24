@@ -88,7 +88,7 @@ se() { # WHAT FAILS, or nothing, then the run: its status
   (cd "$SE/tree" && env -u LEM_BUILDER -u LEM_HARNESS_BUDGET -u LEM_RETRIED_PASS PATH="$SE/bin:$PATH" SE_FAIL="$fail" GITHUB_ACTIONS=true LEM_CORES_OFF=1 \
     RT_OUT="$SE/out/rt" E2E_OUT="$SE/out/e2e" LEM_INSTALLER_OUT="$SE/out/installer" BURN_IN_OUT="$SE/out/burn-in" timeout 60 "$@") >"$SE/said" 2>&1
 }
-se_script() { grep -oE '(e2e|runtime-e2e|go-test|harness-test|release-test|installer-test|merged-build|burn-in|bundle)\.sh' <<<"$1" | sed 's/^bundle\./bundle-test./'; }
+se_script() { grep -oE '(e2e|runtime-e2e|go-test|faults|harness-test|release-test|installer-test|merged-build|burn-in|bundle)\.sh' <<<"$1" | sed 's/^bundle\./bundle-test./'; }
 se_red() { local rc=0; se "$1" "${SE_RUN[@]}" || rc=$?; [ "$rc" = 1 ]; }
 se_lost() { # what fails, a sed script: with it in the suite's script the run is green all the same
   local f rc=0
@@ -126,6 +126,8 @@ bash scripts/installer-test.sh	-debian12-lifecycle	s/^      rc=1$/      :/
 bash scripts/installer-test.sh	-ubuntu2204-g1-bootstrap	/^\[ "$g" = 0 \] || rc=1$/d
 bash scripts/merged-build.sh	VITEST_MAX_WORKERS	$s/^exit "$rc"$/exit 0/
 bash scripts/merged-build.sh	--name lem-go-test-	s/^  rc=1$/  :/
+bash scripts/faults.sh	--env LEM_FAULTS_AT_ONCE	s/ "${page\[@\]}" || bad=1$/ "${page[@]}" || :/
+bash scripts/faults.sh	--env LEM_FAULTS_AT_ONCE	$s/^exit "$bad"$/exit 0/
 bash scripts/burn-in.sh --repeat 3 specs/a.spec.ts	--project=webkit	$s/^exit "$rc"$/exit 0/
 bash /tmp/se/bundle.sh	.	/^  \[ "$rc" = 0 \] || code=1$/d
 RUNS

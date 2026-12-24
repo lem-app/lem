@@ -40,6 +40,7 @@ run_check() {
         -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)" &&
         lem_dashboard_run "$id"
       ;;
+    lock_net) scripts/faults.sh && LEM_LOCK_SAME_SEEDED=4000 LEM_LOCK_SAME_JOURNEYS=300 scripts/lock-same.sh ;;
     go)
       LEM_GO_TEST_RACE=0 scripts/go-test.sh || return
       local r
@@ -237,7 +238,7 @@ else
   need() { asked "$1" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
 
   checks=()
-  for c in dashboard go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done
+  for c in dashboard lock_net go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done
   if [[ " ${checks[*]} " == *" burn_in "* ]]; then
     bp="$(scripts/burn-in.sh --plan "${paths[@]}")" || { echo "gate: scripts/burn-in.sh --plan gave no specs" >&2; exit 1; }
     GATE_BURN_IN_SPECS="$(sed -n 's/^specs=//p' <<<"$bp")" GATE_BURN_IN_REPEAT="$(sed -n 's/^repeat=//p' <<<"$bp")"

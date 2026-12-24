@@ -29,7 +29,15 @@ import { LockKeeper } from '@/lock/core';
 import { OFF, type KeeperDeps, type Lock, type LockView, type Offer, type Passkeys } from '@/lock/keeper';
 import { createdPasskey, decodeSigned } from '@/lock/passkey';
 import { namesKeyId } from '@/lock/label';
-import { signProof } from '@/lock/proof';
+import {
+  operationMessage,
+  secretMessage,
+  signProof,
+  verifyBrowser,
+  type Binding,
+  type OperationProof,
+} from '@/lock/proof';
+import { MAX_LIFE, verifyPass } from '@/lock/state';
 import { decodeFirst, encodeFirst, ES256, type Passkey } from '@/lock/statements';
 import {
   later,
@@ -45,7 +53,7 @@ import {
 } from '@/lock/store';
 import { begin } from '@/lock/touch';
 import type { NamesKeyStore } from '@/lock/passkey-names';
-import type { OpBinding, SecretBinding } from '@/machine/operate';
+import { secretRequestHash, type OpBinding, type SecretBinding } from '@/machine/operate';
 
 const ecdsa = { name: 'ECDSA', namedCurve: 'P-256' } as const;
 const buffer = (b: Uint8Array): ArrayBuffer => new Uint8Array(b).buffer;
@@ -75,6 +83,8 @@ export class FakeAuthenticator implements Passkeys {
   syncable = true;
   touches = 0;
   refuse = false;
+  /** What its browser says beside what it has to: one may. */
+  more = '';
   /** Where it is: 'cross-platform' for a phone. */
   attachment: 'platform' | 'cross-platform' = 'platform';
   /** Of each touch: the credentials it was asked for, none for any. */
@@ -120,7 +130,14 @@ export class FakeAuthenticator implements Passkeys {
       (o.allowCredentials ?? []).map((d) => encodeBase64Url(new Uint8Array(d.id as ArrayBuffer))),
     );
     const challenge = encodeBase64Url(new Uint8Array(o.challenge as ArrayBuffer));
-    const client = text(JSON.stringify({ type: 'webauthn.get', challenge, origin: this.origin }));
+    const client = text(
+      JSON.stringify({
+        type: 'webauthn.get',
+        challenge,
+        origin: this.origin,
+        ...(this.more && { more: this.more }),
+      }),
+    );
     const auth = await this.data(o.rpId ?? '', 5);
     const signature = der(await signProof(this.keys.privateKey, concat(auth, await sha256(client))));
     return {
@@ -136,6 +153,12 @@ export class FakeAuthenticator implements Passkeys {
   };
 }
 
+/** A browser's own key. */
+export async function browserPair(): Promise<{ key: CryptoKey; browserKey: Uint8Array }> {
+  const { privateKey, publicKey } = await crypto.subtle.generateKey(ecdsa, false, ['sign', 'verify']);
+  return { key: privateKey, browserKey: new Uint8Array(await crypto.subtle.exportKey('raw', publicKey)) };
+}
+
 export interface MadeLock {
   lockId: Uint8Array;
   history: History;
@@ -145,19 +168,22 @@ export interface MadeLock {
 }
 
 /**
- * A lock turned on at now (Unix seconds) by some other browser. extra: more passkeys in its set, such
- * as the owner's own in a lock that is not theirs.
+ * A lock turned on at now (Unix seconds) by some other browser, or by the one with browserKey, whose pass
+ * then lasts as long as one can. extra: more passkeys in its set, such as the owner's own in a lock that is
+ * not theirs.
  */
 export async function makeLock({
   accountId = 'u_1',
   origin = 'https://app.lem.test',
   now,
   extra = [],
+  browserKey,
 }: {
   accountId?: string;
   origin?: string;
   now: number;
   extra?: Passkey[];
+  browserKey?: Uint8Array;
 }): Promise<MadeLock> {
   const lock = await newLock();
   const { lockId } = lock;
@@ -168,14 +194,26 @@ export async function makeLock({
     user: { id: new Uint8Array(lockId), name: 'Lem', displayName: 'Lem' },
   } as unknown as PublicKeyCredentialCreationOptions;
   const passkey = createdPasskey(await phone.create(options), now);
-  const pair = await crypto.subtle.generateKey(ecdsa, false, ['sign', 'verify']);
-  const browserKey = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
-  const pass = { lockId, accountId, browserKey, issuedAt: now, notAfter: now + 60, epoch: lockId };
+  const pass = {
+    lockId,
+    accountId,
+    browserKey: browserKey ?? (await browserPair()).browserKey,
+    issuedAt: now,
+    notAfter: now + (browserKey === undefined ? 60 : MAX_LIFE),
+    epoch: lockId,
+  };
   const state = { lockId, accountId, rpId, origins: [origin], passkeys: [passkey, ...extra], pass };
   const first = await begin(state, phone.touch);
   const genesis = await lock.genesis(encodeFirst(state));
   return { lockId, history: { first, genesis, changes: [] }, passkey, phone };
 }
+
+const OFFER_LIFE = 10 * 60;
+
+export const headOf = (c: Chain): Uint8Array => c.heads.at(-1) ?? new Uint8Array();
+
+/** What a proof over an operation is of, beside the machine: notAfter in milliseconds. */
+export type Asked = Pick<OperationProof, 'requestHash' | 'key' | 'notAfter'>;
 
 /** A machine as far as Lock goes: what it holds, what it reports, and what it was shown. */
 export class LockedMachine {
@@ -186,11 +224,13 @@ export class LockedMachine {
   sharesCut = false;
   /** Added with a lock, whose chain it still waits for. */
   waits: { lockId: Uint8Array; head: Uint8Array } | null = null;
-  /** lem lock off was run on it: it takes no lock again. */
-  unlocked = false;
-  /** A chain handed to it while it has no lock: nothing yet. */
-  /** A lock it was handed and has not taken: in its memory only. */
+  /** The locks that were turned off here, by a Change or by hand: none of them starts again. */
+  private readonly ended = new Set<string>();
+  /** A lock it was handed and has not taken: in its memory only, and not for long. */
   offered: Chain | null = null;
+  private offeredAt = 0;
+  /** Its clock, in Unix seconds. */
+  now = () => Date.now() / 1000;
   /** At most this many Changes in one report. */
   part = 8;
   /** An engine from before the passkeys of a lock had names. */
@@ -239,7 +279,7 @@ export class LockedMachine {
   async withLockKey(): Promise<LockedMachine> {
     const { id, cpOrigin, accountId, keyVersion, signer, machineKey } = this;
     const m = new LockedMachine(id, cpOrigin, accountId, keyVersion, signer, machineKey, await onceKey());
-    return Object.assign(m, { state: this.state, chain: this.chain });
+    return Object.assign(m, { state: this.state, chain: this.chain, now: this.now });
   }
 
   get hostKey(): HostKey {
@@ -262,13 +302,34 @@ export class LockedMachine {
   shown = (lock: string): Promise<Uint8Array | null> =>
     openBox('lem-lock-shown-v1', this.binding, this.box.priv, this.box.pub, decodeBase64Url(lock));
 
+  /** Lock was here before, on or on its way. */
+  private get knewLock(): boolean {
+    return this.state !== 'off' || this.chain !== null || this.ended.size > 0;
+  }
+
   /** What lem lock off does. */
-  unlock(): void {
+  async unlock(): Promise<void> {
+    if (!this.knewLock) return;
+    const lockId = this.chain?.state.lockId ?? this.waits?.lockId;
+    if (lockId !== undefined) this.ended.add(encodeBase64Url(lockId));
     this.state = 'off';
     this.chain = null;
+    this.waits = null;
     this.namesKey = null;
-    this.unlocked = true;
+    await this.renew();
   }
+
+  /** It is added with a lock that is on at this head elsewhere. */
+  async join(lockId: Uint8Array, head: Uint8Array): Promise<void> {
+    if (this.chain !== null) throw new Error('it keeps the chain of a lock');
+    const { knewLock } = this;
+    this.waits = { lockId, head };
+    this.state = 'joining';
+    this.ended.delete(encodeBase64Url(lockId));
+    if (knewLock) await this.renew();
+  }
+
+  hadEnded = (lockId: string): boolean => this.ended.has(lockId);
 
   private told(): Pick<LockReport, 'shares' | 'shares_cut'> {
     if (this.shares === null) return {};
@@ -283,6 +344,9 @@ export class LockedMachine {
         key,
         lock_id: encodeBase64Url(this.waits.lockId),
         head: encodeBase64Url(this.waits.head),
+        ...this.told(),
+        // Nobody comes in before the chain is there.
+        ...(this.shares === null ? {} : { shares: this.shares.map((s) => ({ ...s, ended: true as const })) }),
       };
     if (this.chain === null || this.state === 'unreadable') return { state: this.state, key, ...this.told() };
     const { state, heads, first, genesis, changes } = this.chain;
@@ -319,72 +383,165 @@ export class LockedMachine {
     if (same(await namesKeyId(state.lockId, key), state.namesKeyId)) this.namesKey = key;
   }
 
-  /** As the engine does: the head is the one the Changes end at, and those it has are passed over. */
+  /** As the engine's gate does (internal/engine/gate/chain.go), refusal for refusal. */
   async take(t: LockTake): Promise<LockReport['refused']> {
+    this.dropOffer();
+    if (this.state === 'unreadable' || this.state === 'unwritable') return this.state;
     try {
-      const changes = t.changes.map(decodeBase64Url);
-      const held = this.chain ?? (this.state === 'off' || this.state === 'joining' ? this.offered : null);
-      let next: Chain;
-      if (t.first !== undefined && t.genesis !== undefined && this.chain === null) {
-        const h = { first: decodeBase64Url(t.first), genesis: decodeBase64Url(t.genesis), changes };
-        const id = this.waits?.lockId ?? decodeFirst(decodeSigned(h.first).statement).lockId;
-        next = await openChain(id, h);
-      } else if (held === null) return 'gap';
-      else {
-        const old = changes.filter((c) => held.changes.some((x) => same(x, c))).length;
-        next = held;
-        for (const c of changes.slice(old)) {
-          const { prev } = changeIn(c);
-          if (!held.heads.some((h) => same(h, prev)) && next === held) return 'gap';
-          if (next === held && !same(held.heads.at(-1) ?? new Uint8Array(), prev)) return 'fork';
-          next = await extend(next, [c]);
-        }
-      }
-      if (this.old && next.state.namesKeyId !== undefined) return 'refused';
-      if (t.changes.length > 0 || t.first !== undefined)
-        if (!next.heads.some((h) => same(h, decodeBase64Url(t.head)))) return 'refused';
-      if (this.state === 'off' && this.chain === null) {
-        if (this.unlocked) return 'ended';
-        this.offered = next;
-        return undefined;
-      }
-      const { waits } = this;
-      if (waits !== null && !next.heads.some((h) => same(h, waits.head))) {
-        this.offered = next;
-        return 'gap';
-      }
-      const anew = this.chain !== null && !same(next.state.epoch, this.chain.state.epoch);
-      const namesKeyOf = (c: Chain | null) => c?.state.namesKeyId ?? new Uint8Array();
-      if (!same(namesKeyOf(next), namesKeyOf(this.chain))) this.namesKey = null;
-      this.chain = next;
-      if (waits !== null) {
-        this.waits = null;
-        this.state = 'on';
-      }
-      if (!next.state.locked) {
-        this.state = 'off';
-        this.namesKey = null;
-      }
-      if (t.names_key !== undefined) await this.keepNamesKey(decodeBase64Url(t.names_key));
-      if (anew || !next.state.locked) await this.renew();
+      const isOff = this.state === 'off';
+      // It may keep the chain of a lock that is over: what a part goes on from says which one it is for.
+      if (isOff && (t.first !== undefined || this.goesOn(t))) return await this.takeOffer(t);
+      if (this.waits === null && this.chain === null) return 'gap';
+      const refused = await (this.waits === null ? this.takeChanges(t) : this.arrive(t));
+      if (refused === undefined && t.names_key !== undefined)
+        await this.keepNamesKey(decodeBase64Url(t.names_key));
+      return refused;
     } catch {
       return 'refused';
     }
+  }
+
+  private dropOffer(): void {
+    if (this.now() - this.offeredAt > OFFER_LIFE) this.offered = null;
+  }
+
+  private hold(c: Chain): void {
+    this.offered = c;
+    this.offeredAt = this.now();
+  }
+
+  /** Whether these are the next part of the lock it was handed. */
+  private goesOn(t: LockTake): boolean {
+    const { offered } = this;
+    if (offered === null) return false;
+    const [first] = t.changes;
+    if (first === undefined) return same(headOf(offered), decodeBase64Url(t.head));
+    const { prev } = changeIn(decodeBase64Url(first));
+    return offered.heads.some((h) => same(h, prev));
+  }
+
+  /** Throws for a chain that does not end at this head, or that it could not keep. */
+  private sound(c: Chain, head: string): Chain {
+    if (!same(headOf(c), decodeBase64Url(head))) throw new Error('head');
+    if (c.state.accountId !== this.accountId) throw new Error('account');
+    if (this.old && c.state.namesKeyId !== undefined) throw new Error('names');
+    return c;
+  }
+
+  private async whole(lockId: Uint8Array, t: LockTake): Promise<Chain> {
+    const [first, genesis] = [decodeBase64Url(t.first ?? ''), decodeBase64Url(t.genesis ?? '')];
+    const c = await openChain(lockId, { first, genesis, changes: t.changes.map(decodeBase64Url) });
+    return this.sound(c, t.head);
+  }
+
+  /** The chain with those it lacks after it, or the same one when it has them all. */
+  private async longer(c: Chain, t: LockTake): Promise<Chain | 'gap' | 'fork'> {
+    const lacks: Uint8Array[] = [];
+    for (const change of t.changes.map(decodeBase64Url)) {
+      if (lacks.length === 0) {
+        const at = c.heads.findIndex((h) => same(h, changeIn(change).prev));
+        if (at < 0) return 'gap';
+        const mine = c.changes[at];
+        if (mine !== undefined) {
+          if (!same(decodeSigned(mine).statement, decodeSigned(change).statement)) return 'fork';
+          continue;
+        }
+      }
+      lacks.push(change);
+    }
+    return lacks.length === 0 ? c : this.sound(await extend(c, lacks), t.head);
+  }
+
+  private async takeOffer(t: LockTake): Promise<LockReport['refused']> {
+    if (t.first !== undefined) {
+      const { lockId } = decodeFirst(decodeSigned(decodeBase64Url(t.first)).statement);
+      if (this.ended.has(encodeBase64Url(lockId))) return 'ended';
+      this.hold(await this.whole(lockId, t));
+      return undefined;
+    }
+    if (this.offered === null) return 'gap';
+    const next = await this.longer(this.offered, t);
+    if (typeof next === 'string') return next;
+    this.hold(next);
     return undefined;
   }
 
-  /** lock.start, with the pass and the head that came with it. */
-  async start(args: { lock_id: string; head: string; genesis: string }, shown: Uint8Array): Promise<boolean> {
-    if (this.unlocked || this.chain?.state.locked === true) return false;
-    const id = decodeBase64Url(args.lock_id);
-    const first = shown.slice(97);
-    const chain =
-      this.offered ??
-      (await openChain(id, { first, genesis: decodeBase64Url(args.genesis), changes: [] }).catch(() => null));
-    if (this.old && chain?.state.namesKeyId !== undefined) return false;
-    if (chain === null || !same(chain.heads.at(-1) ?? new Uint8Array(), decodeBase64Url(args.head)))
-      return false;
+  /** For a machine that was added with a lock: nothing is kept before the head it was added with is there. */
+  private async arrive(t: LockTake): Promise<LockReport['refused']> {
+    const { waits, offered } = this;
+    if (waits === null) return undefined;
+    let next: Chain | 'gap' | 'fork';
+    if (t.first !== undefined) next = await this.whole(waits.lockId, t);
+    else if (offered === null || !same(offered.state.lockId, waits.lockId)) return 'gap';
+    else next = await this.longer(offered, t);
+    if (typeof next === 'string') return next;
+    if (!next.heads.some((h) => same(h, waits.head))) {
+      this.hold(next);
+      return 'gap';
+    }
+    this.chain = next;
+    this.waits = null;
+    this.offered = null;
+    this.state = 'on';
+    if (!next.state.locked) this.end(next);
+    return undefined;
+  }
+
+  private end(c: Chain): void {
+    this.state = 'off';
+    this.namesKey = null;
+    this.ended.add(encodeBase64Url(c.state.lockId));
+  }
+
+  private async takeChanges(t: LockTake): Promise<LockReport['refused']> {
+    const was = this.chain;
+    if (was === null) return 'gap';
+    const next = await this.longer(was, t);
+    if (typeof next === 'string') return next;
+    if (next === was) return undefined;
+    this.chain = next;
+    const none = new Uint8Array();
+    if (!same(next.state.namesKeyId ?? none, was.state.namesKeyId ?? none)) this.namesKey = null;
+    if (!next.state.locked) this.end(next);
+    if (!next.state.locked || !same(next.state.epoch, was.state.epoch)) await this.renew();
+    return undefined;
+  }
+
+  /** Whether what was shown is a pass that is good at this chain's head, and that browser's proof of it. */
+  private async proves(c: Chain, shown: Uint8Array, message: (b: Binding) => Promise<Uint8Array>) {
+    if (shown.length <= 97 || shown[0] !== 1) return false;
+    const [head, sig, signed] = [shown.slice(1, 33), shown.slice(33, 97), shown.slice(97)];
+    const pass = await verifyPass(c.state, signed, this.now()).catch(() => null);
+    if (pass === null || !same(head, headOf(c))) return false;
+    const { accountId } = this;
+    const m = await message({ ...this.binding, accountId, head, pass: decodeSigned(signed).statement });
+    return verifyBrowser(pass.browserKey, m, sig);
+  }
+
+  /** Whether it gives its secret, for this one-time key. */
+  async gives(epk: Uint8Array, shown: Uint8Array | null): Promise<boolean> {
+    if (this.state === 'off') return true;
+    if (this.state !== 'on' || this.chain === null || shown === null) return false;
+    return this.proves(this.chain, shown, async (b) =>
+      secretMessage({ ...b, requestHash: await secretRequestHash(epk) }),
+    );
+  }
+
+  /** lock.start, as the operation it came in, with the pass that was shown for that. */
+  async start(args: { lock_id: string; head: string; genesis: string }, o: Asked, shown: Uint8Array) {
+    this.dropOffer();
+    if (this.state !== 'off' || this.ended.has(args.lock_id)) return false;
+    const { offered } = this;
+    const [id, head] = [decodeBase64Url(args.lock_id), decodeBase64Url(args.head)];
+    const isOffered = offered !== null && same(offered.state.lockId, id) && same(headOf(offered), head);
+    const { first, changes } = isOffered ? offered : { first: shown.slice(97), changes: [] };
+    const chain = await openChain(id, { first, genesis: decodeBase64Url(args.genesis), changes })
+      .then((c) => this.sound(c, args.head))
+      .catch(() => null);
+    if (chain === null || !chain.state.locked) return false;
+    if (!(await this.proves(chain, shown, (b) => operationMessage({ ...b, ...o })))) return false;
     this.chain = chain;
+    this.offered = null;
     this.state = 'on';
     await this.renew();
     return true;
@@ -439,7 +596,7 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
   /** Which requests it takes and never passes on, so that nobody answers. */
   drop: (q: LockCreateRequest) => boolean = () => false;
 
-  /** now: the machines' clock, in Unix seconds. */
+  /** now: the clock of every machine it reaches, in Unix seconds. */
   constructor(
     machines: readonly LockedMachine[],
     readonly now: () => number,
@@ -454,6 +611,7 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
       if (code !== null) throw new ProblemError({ type: 'about:blank', title: code, status: 409, code });
       const m = this.machines.get(q.machine_id);
       if (m === undefined || this.drop(q)) throw new Error('not found');
+      m.now = this.now;
       void this.pass(m, q);
       return { key: q.key, host_key: this.nameKey(m) };
     },
@@ -572,9 +730,17 @@ export function lockPage(
       secrets.set(id, held);
       // It does not open there, and the machine cannot say so.
       if (held !== m?.epoch) throw new Error('no answer');
-      const shown = await lock.operation(id, { requestHash: new Uint8Array(32), key: doc.key, notAfter: 1 });
-      const plain = shown === undefined ? null : await m?.shown(shown);
-      if (doc.kind !== 'lock.start' || plain == null || !(await m?.start(doc.args, plain)))
+      const asked = {
+        requestHash: await sha256(text(doc.key)),
+        key: doc.key,
+        notAfter: (o.clock() + 60) * 1000,
+      };
+      const shown = await lock.operation(id, asked);
+      const plain = shown === undefined ? null : ((await m?.shown(shown)) ?? null);
+      if (m === undefined || doc.kind !== 'lock.start') throw new Error('no such operation');
+      const isOver = m.state !== 'off' || m.hadEnded(doc.args.lock_id);
+      if (!isOver && (plain === null || !(await m.start(doc.args, asked, plain)))) throw new Error('refused');
+      if (isOver)
         return { ok: false, error: { code: 'permission_denied', message: 'refused', retryable: false } };
       return { ok: true };
     },
@@ -583,9 +749,10 @@ export function lockPage(
     secret: async (id): Promise<HeldSecret> => {
       const m = cp.machines.get(id);
       // As the engine does: with Lock on, only to a browser that shows a pass.
-      const shown = await lock.secret(id, new Uint8Array(65));
+      const epk = new Uint8Array(65);
+      const shown = await lock.secret(id, epk);
       const plain = shown === undefined ? null : ((await m?.shown(shown)) ?? null);
-      if (m === undefined || (m.state === 'on' && plain === null)) throw new Error('refused');
+      if (m === undefined || !(await m.gives(epk, plain))) throw new Error('refused');
       const key = await crypto.subtle.importKey('raw', buffer(m.secret), 'HKDF', false, ['deriveKey']);
       return { key, epoch: m.epoch, pub: m.machineKey, keyVersion: m.keyVersion };
     },
@@ -609,7 +776,11 @@ export class MemoryLockStore implements LockStore {
   pending = async (a: string) => this.pendings.get(a) ?? null;
   me = async (a: string) => this.mes.get(a) ?? null;
   machine = async (a: string, id: string) => this.known.get(this.at(a, id)) ?? null;
-  machines = async (a: string) => [...this.known.values()].filter((m) => m.account === a);
+  /** In the order of their IDs, as IndexedDB gives them. */
+  machines = async (a: string) =>
+    [...this.known.values()]
+      .filter((m) => m.account === a)
+      .sort((m, n) => (m.machineId < n.machineId ? -1 : 1));
   anyones = async (id: string) => [...this.known.values()].filter((m) => m.machineId === id);
   ended = async (a: string) => this.over.get(a) ?? [];
   replaceChain = async (next: KeptChain, over: Uint8Array | null) => {

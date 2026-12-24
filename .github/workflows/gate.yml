@@ -52,6 +52,7 @@ jobs:
     outputs:
       build: ${{ steps.plan.outputs.build }}
       dashboard: ${{ steps.plan.outputs.dashboard }}
+      lock_net: ${{ steps.plan.outputs.lock_net }}
       go: ${{ steps.plan.outputs.go }}
       runtime: ${{ steps.plan.outputs.runtime }}
       e2e: ${{ steps.plan.outputs.e2e }}
@@ -217,6 +218,11 @@ jobs:
     if: github.event_name == 'pull_request' && needs.static.outputs.dashboard != '[]'
     uses: ./.github/workflows/dashboard.yml
 
+  lock-net:
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.lock_net != '[]'
+    uses: ./.github/workflows/lock-net.yml
+
   go:
     needs: static
     if: github.event_name == 'pull_request' && needs.static.outputs.go != '[]'
@@ -275,7 +281,7 @@ jobs:
   gate:
     name: gate
     if: always()
-    needs: [static, build, dashboard, go, runtime, e2e, bundle, installer, macos, macos-installer, burn-in]
+    needs: [static, build, dashboard, lock-net, go, runtime, e2e, bundle, installer, macos, macos-installer, burn-in]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -305,7 +311,7 @@ jobs:
           esac
           echo "build: $(result build)"
           [ "$(result build)" = "$want" ] || no "build: the plan says build=$(out build) in a $EVENT run, and it ended $(result build)"
-          for j in dashboard go runtime e2e bundle installer macos macos-installer burn-in; do
+          for j in dashboard lock-net go runtime e2e bundle installer macos macos-installer burn-in; do
             plan="$(out "${j//-/_}")" got="$(result "$j")" want=success
             echo "$j: plan $plan, $got"
             [ "${is["static.${j//-/_}:list"]:-}" = true ] || { no "plan output ${j//-/_} is '$plan', not a list of jobs"; continue; }

@@ -181,7 +181,7 @@ check "gate.yml plan step: a head sharing no history with main: fails" not plan_
 # a token left in .git/config would be theirs to read.
 no_token() { # the workflows directory
   local f
-  for f in gate.yml full.yml ci.yml release-check.yml runtime-e2e.yml e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml burn-in.yml flake-watch.yml dashboard.yml; do
+  for f in gate.yml full.yml ci.yml release-check.yml runtime-e2e.yml e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml burn-in.yml flake-watch.yml dashboard.yml lock-net.yml; do
     [ -f "$1/$f" ] || return 1
     awk '/uses: actions\/checkout@/ {n++; w = 1; next}
       w && /^ +persist-credentials: false$/ {ok++; w = 0; next}

@@ -30,6 +30,7 @@ browsers-before-merge yes
 
 job both static      static / license-headers
 job both web         dashboard / dashboard
+job both lock-net    lock-net / Lock (planted faults, same as its base)
 job both go          go / go
 job both race-cp     go / go -race (control plane, protocol)
 job both race-engine go / go -race (engine, installer)
@@ -97,6 +98,7 @@ class deploy               security go,harness,bundle                           
 class pipeline             security every                                              ^scripts/(ci-table\.txt|(ci-paths|queue-entries|main-open|ci-main-red|ci-full-green)\.sh)$|^\.github/workflows/(gate|full)\.yml$
 class ci-static            security harness                                            ^\.github/workflows/ci\.yml$
 class ci-web               security web,harness                                        ^\.github/workflows/dashboard\.yml$
+class ci-lock-net          security lock-net,harness                                   ^\.github/workflows/lock-net\.yml$|^scripts/(faults|lock-same)\.sh$
 class ci-go                security go,race-cp,race-engine,race-holder,harness         ^\.github/workflows/go\.yml$
 class ci-page              security page,page-ffwk,harness                             ^\.github/workflows/runtime-e2e\.yml$
 class ci-e2e               security e2e,probe,samesite,cut,lock,ffwk,harness           ^\.github/workflows/e2e\.yml$
@@ -104,16 +106,18 @@ class ci-bundle            security bundle,harness                              
 class ci-installer         security installer,harness                                  ^\.github/workflows/installer\.yml$
 class ci-macos             security macos,harness                                      ^\.github/workflows/macos(-installer)?\.yml$
 class ci                   security go,harness,smoke                                   ^(\.github|scripts|docker|\.claude)/
+class lock-net-test        review   web,lock-net                                       ^web/dashboard/(src/((components/)?lock/.*\.test\.tsx?$|machine/link\.test\.ts$|test-(lock[^/]*|still)\.tsx?$)|faults/|scripts/faults\.mjs$)
 class dashboard-guard-test review   web                                                ^web/dashboard/src/((App|SignedOut)|(runtime|session|tab|api|admin|lock|machine|components/(lock|own-tab|sharing|workspace|shell|dialogs))/).*\.test\.tsx?$
 class dashboard-test       open     web                                                ^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$
 class lock-go              security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock ^internal/(protocol/lock|engine/gate)/|^internal/(engine/host|cp/live)/locks?(_test)?\.go$
 class lock-cli             security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock,macos ^cmd/lem/lock
-class lock                 security web,page,page-ffwk,smoke,lock                      ^web/dashboard/src/((components/)?lock/|components/settings/LockPage\.|lib/root-lock)|^e2e/tests/(specs/lock-|lib/(lock|passkeys)\.ts$)
+class lock                 security web,page,page-ffwk,smoke,lock,lock-net             ^web/dashboard/src/((components/)?lock/|components/settings/LockPage\.|lib/root-lock)|^e2e/tests/(specs/lock-|lib/(lock|passkeys)\.ts$)
 class frames-go            security web,go,race-cp,page,page-ffwk,e2e,samesite,ffwk,lock,bundle ^internal/cp/serve/
-class frames               security web,go,page,page-ffwk,e2e,samesite,ffwk,lock,cut   ^internal/control/web/(lem-|app-frame|device-shim|ws-shim|label-|clear\.|machine\.|open-stream|connection|runtime-common)
+class frames               security web,go,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^internal/control/web/(lem-|app-frame|device-shim|ws-shim|label-|clear\.|machine\.|open-stream|connection|runtime-common)
+class lock-calls           security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^web/dashboard/src/api/operations\.ts$
 class frames               security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut      ^web/dashboard/([^/]+\.html|vite[^/]*\.config\.ts|term-page\.ts|package\.json|pnpm-lock\.yaml)$|^web/dashboard/src/((main|App|SignedOut)\.|(runtime|session|tab|api|admin|components/(own-tab|sharing))/|components/(pages/TabOpen|settings/SharingPage|workspace/(CopyAsk|LinkAsk|OpenAsk|Panes|conn|keys))|lib/(config|own-tab|open-resource|sharing|share-store)\.)
 class deps                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk,bundle,installer,macos ^go\.(mod|sum)$
-class wire                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk ^(internal/protocol|protocol)/
+class wire                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk,lock-net ^(internal/protocol|protocol)/
 class cp-tests             open     go,race-cp                                         ^internal/cp/(cptest|oidctest)/
 class control-plane        security go,race-cp,e2e,samesite,ffwk,probe,cut,lock,bundle ^(internal/cp|cmd/lem-control)/
 class engine-install       security go,race-engine,race-holder,e2e,probe,cut,lock,installer,macos ^cmd/lem/(install|main|enroll|holder|plugin|open|selfupdate)(_test)?\.go$|^internal/engine/resources/(update(_test)?\.go$|(ptyholder|selfupdate|internal/hostuser)/)|^internal/(agentsetup|agentplugin)/
@@ -123,11 +127,12 @@ class viewer               security web,go,page,page-ffwk,smoke                 
 class terminal             security web,go,page,page-ffwk,smoke                        ^internal/control/([^/]+$|web/(term\.|keybar|dictation|agent-(ask|box|decide|panel|sessions|start|stream|view)\.))
 class terminal-look        review   web,go,page,smoke                                  ^internal/control/
 class sign-in              security web,page,page-ffwk,e2e,ffwk,lock                   ^web/dashboard/src/(components/(ProviderButtons|SecurityLists|settings/(SignIns|SignInProviders|SecurityPage|AccountPage|AccountSection|ThisBrowser))|lib/(router|arming))\.
-class machine              security web,page,page-ffwk,e2e,ffwk,lock,cut               ^web/dashboard/src/(machine/|(components/(AddPage|UpdateMachine|MachineNotices|settings/MachineChanges|dialogs/AddMachineDialog)|lib/(add-link|machine-update))\.)
+class machine              security web,page,page-ffwk,e2e,ffwk,lock,cut,lock-net      ^web/dashboard/src/(machine/|(components/(AddPage|UpdateMachine|MachineNotices|settings/MachineChanges|dialogs/AddMachineDialog)|lib/(add-link|machine-update))\.)
 class dashboard-rules      open     web,harness                                        ^web/dashboard/scripts/
 class account              security web,page,page-ffwk,e2e,samesite,ffwk               ^web/dashboard/src/components/(dialogs/ActivityDialog|shell/AccountMenu)\.
 class dashboard-shell      review   web,page,smoke                                     ^web/dashboard/src/((runtime/(layout/)?|components/(workspace/(tiling/)?|shell/|dialogs/))[^/]+$|components/pages/HomePage\.tsx$|lib/viewport\.ts$|(index|theme)\.css$)
 class dashboard            open     web,page,smoke                                     ^web/dashboard/(([^/]+|src/([^/]+|(lib/|components/((pages|settings|ui)/)?)[^/]+))$|src/assets/)
+class lock-store-spec      review   web,burn-in,lock-net                               ^web/tests-runtime/tests/specs/lock-store\.spec\.ts$
 class spec                 open     web,burn-in                                        ^web/tests-runtime/tests/specs/
 class page-harness         open     web,harness,page                                   ^web/tests-(runtime|draw)/
 class cut-test             open     web,harness,cut                                    ^e2e/tests/specs/cut\.spec\.ts$

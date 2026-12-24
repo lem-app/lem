@@ -39,6 +39,9 @@ jobs:
   dashboard:
     uses: ./.github/workflows/dashboard.yml
 
+  lock-net:
+    uses: ./.github/workflows/lock-net.yml
+
   go:
     uses: ./.github/workflows/go.yml
 
@@ -65,7 +68,7 @@ jobs:
   verdict:
     name: full verdict
     if: ${{ !cancelled() }}
-    needs: [static, dashboard, go, runtime, e2e, bundle, installer, macos, macos-installer]
+    needs: [static, dashboard, lock-net, go, runtime, e2e, bundle, installer, macos, macos-installer]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

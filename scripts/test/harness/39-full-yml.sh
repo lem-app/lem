@@ -9,7 +9,7 @@
 # of the account's 60 runners. Each planted otherwise.
 FY=/tmp/full-yml
 rm -rf "$FY" && mkdir -p "$FY"
-FY_CALLS="ci dashboard go runtime-e2e e2e bundle installer macos macos-installer"
+FY_CALLS="ci dashboard lock-net go runtime-e2e e2e bundle installer macos macos-installer"
 fy_at_once() { # workflows directory: the Linux runners it takes at once, its suites' own verdicts not run
   for c in $FY_CALLS; do cat "$1/$c.yml"; done |
     awk '/^    runs-on: ubuntu/ {n++} /^      max-parallel: / {n += $2 - 1} /^    if: .*inputs\.called/ {n--} END {print n}'

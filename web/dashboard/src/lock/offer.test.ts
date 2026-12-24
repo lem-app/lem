@@ -14,6 +14,7 @@ import {
   memoryStorage,
   MemoryLockStore,
 } from '@/test-lock';
+import { holdStill, quiet } from '@/test-still';
 import type { LockKeeper } from './core';
 import { makesHere, MOST, type KeeperDeps } from './keeper';
 import { createdPasskey } from './passkey';
@@ -42,13 +43,12 @@ async function world({ syncable = true } = {}) {
 }
 const page = (o: Partial<KeeperDeps> = {}) =>
   lockPage(cp, { store, clock, makesHere: async () => true, ...o });
-const soon = () => new Promise((r) => setTimeout(r, 20));
 
 async function unlocked(o: Partial<KeeperDeps> = {}): Promise<LockKeeper> {
   const lock = page(o);
   await lock.look(ALL);
   expect(await lock.unlock(phone)).toBe('done');
-  await soon();
+  await quiet();
   return lock;
 }
 
@@ -58,6 +58,8 @@ async function add(lock: LockKeeper, here: boolean) {
   expect(await lock.change({ add: passkey, name: '' }, phone, ALL)).toBe('done');
   lock.leave(passkey.credentialId);
 }
+
+holdStill();
 
 beforeEach(() => world());
 
@@ -112,7 +114,7 @@ describe('a passkey on this device', () => {
     expect(await again.turnOn(anew, 'Lem', ALL, (go) => go())).toHaveProperty('locked');
     anew.attachment = 'cross-platform';
     expect(await again.unlock(anew)).toBe('done');
-    await soon();
+    await quiet();
     expect(again.view.offer).toBe('here');
   });
 

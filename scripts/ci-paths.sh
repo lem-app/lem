@@ -28,7 +28,7 @@ export LC_ALL=C
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 TABLE="${CI_TABLE:-scripts/ci-table.txt}"
-CALLERS="dashboard go runtime e2e bundle installer macos macos-installer burn-in"
+CALLERS="dashboard lock-net go runtime e2e bundle installer macos macos-installer burn-in"
 BURN_IN_SPEC='^web/tests-runtime/tests/specs/.+\.spec\.ts$' # scripts/burn-in.sh's SPEC_RE
 
 bad() { echo "ci-paths: $*" >&2; exit 2; }

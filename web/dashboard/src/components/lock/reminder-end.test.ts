@@ -24,13 +24,15 @@ beforeEach(() => {
 
 it('the end is the one this browser’s own pass names, whatever the control plane says or withholds', async () => {
   const m = await LockedMachine.make('mch_1');
-  // The machine's clock, a year ahead: what a lie about the time would look like.
-  const cp = new FakeControlPlane([m], () => now + 365 * 86400);
+  let ahead = 0;
+  const cp = new FakeControlPlane([m], () => now + ahead);
   const lock = lockPage(cp, { store: new MemoryLockStore(), clock: () => now });
   const all = [{ machine_id: 'mch_1', online: true } as unknown as MachineSummary];
   expect(await lock.turnOn(new FakeAuthenticator(), 'Lem', all, (again) => again())).toMatchObject({
     locked: ['mch_1'],
   });
+  // The machine's clock, a year ahead: what a lie about the time would look like.
+  ahead = 365 * 86400;
   const until = lock.view.until;
   if (until === null) throw new Error('no pass');
   expect(until - now).toBeGreaterThan(MAX_LIFE - 3600);

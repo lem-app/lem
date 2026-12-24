@@ -62,7 +62,7 @@ WANT
 }
 
 lem_green_full_want() {
-  printf '%s\n' static dashboard go runtime e2e bundle installer macos macos-installer
+  printf '%s\n' static dashboard lock-net go runtime e2e bundle installer macos macos-installer
 }
 
 # lem_green_full_run SHA RUNS.tsv: the newest run of full.yml of main's own on

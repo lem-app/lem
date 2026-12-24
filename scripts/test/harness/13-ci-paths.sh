@@ -24,6 +24,13 @@ check "ci-paths: the notices, shipped in every tarball, run the bundle and the i
 check "ci-paths: a dashboard page: its check, the runtime in Chromium, the smoke lane" runs "web page smoke" web/dashboard/src/components/MachineView.tsx
 check "ci-paths: CI, a script or an image: Go, the harness tests, the smoke lane" \
   eval 'for f in .github/workflows/release-check.yml scripts/gate.sh docker/go.Dockerfile .claude/settings.json; do runs "go harness smoke" "$f" || exit 1; done'
+for f in web/dashboard/src/lock/core.ts web/dashboard/src/components/lock/standing.ts web/dashboard/src/test-lock.ts web/dashboard/src/lock/moves.test.ts web/dashboard/src/machine/link.ts web/dashboard/src/machine/operate.ts web/dashboard/src/api/operations.ts scripts/lock-same.sh \
+  web/dashboard/faults/lock.json web/dashboard/scripts/faults.mjs web/tests-runtime/tests/specs/lock-store.spec.ts protocol/vectors/lock-moves-v1.json internal/control/web/lem-protocol.js; do
+  check "ci-paths: $f puts the planted faults to the tests of Lock" has lock-net "$f"
+done
+for f in web/dashboard/src/components/MachineView.tsx web/dashboard/src/App.tsx web/dashboard/pnpm-lock.yaml cmd/lem/main.go internal/cp/live/x.go internal/control/web/term.js scripts/lib/build.sh; do
+  check "ci-paths: $f does not" not has lock-net "$f"
+done
 check "ci-paths: a change gets the suites of all its paths" runs "go web page smoke" README.md web/dashboard/src/components/MachineView.tsx
 check "ci-paths: the Chromium lanes take the smoke lane's place" runs "web harness e2e samesite go page" e2e/tests/specs/sharing.spec.ts web/dashboard/src/components/MachineView.tsx README.md
 check "ci-paths: a release carries the unit templates" eval 'for f in internal/units/lem-engine.service internal/units/gg.lem.engine.plist; do has installer "$f" && has macos "$f" || exit 1; done'

@@ -42,7 +42,7 @@ verdicts_ok() { # the workflows directory
     [ "$script" = "$first" ] || { echo "$f: its verdict step differs from ${SV_FILES%% *}'s" >&2; return 1; }
   done
   # GitHub calls a job allowed to fail a success, to a verdict and a caller alike.
-  ! (cd "$d" && grep -nE '^[^#]*continue-on-error' $SV_FILES macos.yml dashboard.yml burn-in.yml ci.yml gate.yml full.yml) >&2 || return 1
+  ! (cd "$d" && grep -nE '^[^#]*continue-on-error' $SV_FILES macos.yml dashboard.yml lock-net.yml burn-in.yml ci.yml gate.yml full.yml) >&2 || return 1
   # macos.yml needs none: one job, no matrix, its name already stable.
   [ "$(sv_jobs "$d/macos.yml" | tr '\n' ' ')" = "darwin " ] && ! grep -q '^    strategy:' "$d/macos.yml" ||
     { echo "macos.yml: more than its one job: give it a verdict" >&2; return 1; }
@@ -130,7 +130,7 @@ sv_gate_ok() ( # the step's script; a shell of its own, whose children are the s
   sv_red "$1" "static red" '.static.result = "failure"' || return 1
   sv_red "$1" "no plan_ok" 'del(.static.outputs.plan_ok)' || return 1
   for j in dashboard macos burn-in; do sv_red "$1" "$j failed" ".[\"$j\"].result = \"failure\"" || return 1; done
-  for j in dashboard go runtime e2e bundle installer macos macos-installer burn-in; do
+  for j in dashboard lock-net go runtime e2e bundle installer macos macos-installer burn-in; do
     k="${j//-/_}"
     sv_red "$1" "$j skipped and the plan without its word" "del(.static.outputs.$k) | .[\"$j\"] = {result: \"skipped\", outputs: {}}" || return 1
     sv_red "$1" "$j skipped and a word that is no list" ".static.outputs.$k = \"false\" | .[\"$j\"] = {result: \"skipped\", outputs: {}}" || return 1
@@ -164,7 +164,7 @@ check "suite results: a gate that takes a list that lacks a job fails" svgmut 's
 check "suite results: a gate that knows one job fewer of a suite than it has fails" svgmut 's/ go-race-holder go-harness"/ go-harness"/'
 check "suite results: a gate that reads the jobs and not the call's own result fails" svgmut 's/^  \[ "\$got" = "\$want" \] || no .*/  :/' go
 check "suite results: a gate that does not hold the plan to a list fails" svgmut 's/|| { no "plan output .*/|| continue/'
-check "suite results: a gate that leaves one suite out fails" svgmut 's/^for j in dashboard go runtime e2e bundle /for j in dashboard go runtime bundle /'
+check "suite results: a gate that leaves one suite out fails" svgmut 's/^for j in dashboard lock-net go runtime e2e bundle /for j in dashboard lock-net go runtime bundle /'
 check "suite results: a gate that lets a skipped race pass by fails" svgmut 's/ || want=skipped$/ || continue/;s/^    \[ "\${r#\*=}" = "\$want" \]/      [[ "${r#*=}" = "$want" || "${r#*=}" = skipped ]]/'
 check "suite results: a gate that does not ask for the queue's build fails" svgmut 's/^  merge_group:true) want=success ;;/  merge_group:true) want="$(result build)" ;;/'
 check "suite results: a gate that takes a red plan fails" svgmut 's/^\[ "\$(result static)" = success \] || .*/:/'
@@ -261,6 +261,7 @@ go / go -race (engine, installer)
 go / go -race (terminal holder, screen)
 installer / installer (debian12, ubuntu2204, alma9)
 installer / release pipeline
+lock-net / Lock (planted faults, same as its base)
 macos / darwin unit tests (macos-15 arm64)
 macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify'"'"'s steps)
 macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64)
@@ -304,6 +305,7 @@ Retried tests to the job summary|${{ always() && steps.live.outcome != 'failure'
 Teardown leaves nothing (scripts/e2e-teardown-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
 Tests (vitest)|'!cancelled()'
 The clean script's guards (scripts/e2e-clean-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
+The page does what it did (scripts/lock-same.sh)|${{ !cancelled() && github.event_name == 'pull_request' }}
 The title and the base, as they are now (scripts/pr-now.sh)|github.event_name == 'pull_request'
 This queue group is still live|github.event_name == 'merge_group'
 Type check (tsc --build --noEmit)|'!cancelled()'
@@ -332,7 +334,7 @@ sv_step_ifs() { # workflow files: "name (or what it uses or runs)|condition" of 
     END {out()}' "$@" | sort -u
 }
 sv_step_ifs_ok() ( # the workflows directory
-  cd "$1" && f="$SV_FILES macos.yml dashboard.yml burn-in.yml ci.yml gate.yml full.yml" || exit 1
+  cd "$1" && f="$SV_FILES macos.yml dashboard.yml lock-net.yml burn-in.yml ci.yml gate.yml full.yml" || exit 1
   # Each `if:` at a step's depth is one that was read.
   # shellcheck disable=SC2086
   [ "$(sv_step_ifs $f)" = "$(sort -u <<<"$SV_STEP_IFS")" ] && [ "$(cat $f | grep -cE '^ {6}(- |  )("if"|'"'if'"'|if) *:')" = "$(cat $f | grep -cE '^ {6}(- |  )if: ')" ]

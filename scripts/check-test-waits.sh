@@ -11,7 +11,8 @@
 # ^time\.Sleep$ on test files.
 #
 #   wait-for-timeout  page.waitForTimeout( in web/tests-runtime/ and e2e/ code
-#   timer-sleep       setTimeout(resolve, N) or sleep(N) in their tests/ trees
+#   timer-sleep       setTimeout(resolve, N) or sleep(N) in their tests/ trees,
+#                     and in the dashboard's tests and test-*.ts helpers
 #   go-sleep          time.Sleep( in a _test.go file
 #   sh-elapsed        a shell test comparing $SECONDS, $EPOCHREALTIME or date +%s
 #
@@ -53,7 +54,8 @@ rule_of() {
     */node_modules/*) ;;
     *_test.go) echo go ;;
     web/tests-runtime/tests/*.ts | web/tests-runtime/tests/*.js | web/tests-runtime/tests/*.mjs | \
-      e2e/tests/*.ts | e2e/tests/*.js | e2e/tests/*.mjs) echo js-tests ;;
+      e2e/tests/*.ts | e2e/tests/*.js | e2e/tests/*.mjs | \
+      web/dashboard/src/*.test.ts | web/dashboard/src/*.test.tsx | web/dashboard/src/test-*.ts | web/dashboard/src/test-*.tsx) echo js-tests ;;
     web/tests-runtime/*.ts | web/tests-runtime/*.js | web/tests-runtime/*.mjs | \
       e2e/*.ts | e2e/*.js | e2e/*.mjs) echo js ;;
     scripts/test/*.sh | scripts/*-test.sh | e2e/*.sh) echo sh ;;
@@ -139,7 +141,7 @@ if [ "$all" = 1 ]; then
 fi
 if [ -n "$out" ]; then
   printf '%s\n' "$out" >&2
-  echo "check-test-waits: a fixed wait or a wall-clock assertion in a test fails on a loaded runner: wait for the condition itself (Playwright's expect/expect.poll, a polling loop with a deadline, a channel or event), or say why it must wait with a wait-ok: <reason> comment on the line or the one before" >&2
+  echo "check-test-waits: a fixed wait or a wall-clock assertion in a test fails on a loaded runner: wait for the condition itself (Playwright's expect/expect.poll, vi.waitFor, a polling loop with a deadline, a channel or event; in the dashboard, holdStill() and quiet() of test-still.ts for what must not happen), or say why it must wait with a wait-ok: <reason> comment on the line or the one before" >&2
   [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error title=Test waits::a fixed wait in a test (scripts/check-test-waits.sh)"
   exit 1
 fi
