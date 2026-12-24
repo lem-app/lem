@@ -1095,13 +1095,14 @@ describe('runOperation: the relay', () => {
     for (const b of [...h.bodies, ...h.secrets]) {
       const text =
         JSON.stringify(b) + ('request' in b ? new TextDecoder().decode(decodeBase64Url(b.request)) : '');
+      // Each longer than what sealed bytes hold by chance.
       for (const word of [
         'secret-label',
         'private',
-        '5173',
+        '"port":5173',
         'terminal',
         'app.create',
-        'trm_',
+        'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW',
         '"kind"',
         'not_after',
       ])
