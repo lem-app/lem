@@ -81,6 +81,7 @@ export function standingText(r: LockRow): string {
 
 // The same, with what to do about it where this browser can tell.
 export function rowText(r: LockRow, lockOff: boolean): string {
+  if (r.stands === 'changed') return standingText(r);
   if (lockOff && r.on) {
     if (r.unread) return 'Still locked';
     if (r.stuck && !r.unwritable) return 'Still locked. Remove it, then add it again.';

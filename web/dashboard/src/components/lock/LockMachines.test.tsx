@@ -52,6 +52,13 @@ describe('machines and Lock', () => {
     expect(row('beta').textContent).toBe('betaStill locked');
   });
 
+  it('with Lock off, a machine whose key changed is said to be that before anything else', async () => {
+    const m_a = at('changed', { on: true });
+    await draw({ m_a, m_b: { ...unread, stands: 'changed' } }, { state: 'off' });
+    for (const name of ['alpha', 'beta'])
+      expect(row(name).querySelector('.text-red-700')?.textContent).toBe('Machine key changed');
+  });
+
   it('with Lock off it keeps the machines that were away and are locked still', async () => {
     const m = { m_a: at('unlocked'), m_b: at('offline', { on: true, behind: true }) };
     const lock = await draw(m, { state: 'off' });
