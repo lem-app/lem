@@ -3,26 +3,29 @@
 
 // What this browser keeps of the signed-in account until sign-out, as keys nothing can export: the
 // account's own (HeldAccount), with the newest versions seen, and the one that opens each machine's
-// names (HeldNameKey). Only a convenience: whatever fails here reads as nothing kept, and a machine
-// gives the names again.
+// names (HeldNameKey), and what opens the names of a lock's passkeys. Only a convenience: whatever fails
+// here reads as nothing kept, and a machine gives the names again.
 
-import { bytesEqual } from '@lem/runtime/lem-protocol.js';
+import { bytesEqual, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { Account, DocKind, HeldAccount, HeldNameKey, Seen } from './names';
 
 export const NAMES_DB = 'lem-names';
 const ACCOUNTS = 'accounts';
 // By [account id, machine id].
 const MACHINES = 'machines';
+// By [account id, names key ID].
+const LOCKS = 'locks';
 const FORGET_WAIT_MS = 3_000;
 
 const factory = (): IDBFactory | undefined => globalThis.indexedDB;
 
 function connect(idb: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const r = idb.open(NAMES_DB, 2);
+    const r = idb.open(NAMES_DB, 3);
     r.onupgradeneeded = (e) => {
       if (e.oldVersion < 1) r.result.createObjectStore(ACCOUNTS);
-      r.result.createObjectStore(MACHINES);
+      if (e.oldVersion < 2) r.result.createObjectStore(MACHINES);
+      r.result.createObjectStore(LOCKS);
     };
     r.onsuccess = () => {
       r.result.onversionchange = () => r.result.close();
@@ -36,7 +39,7 @@ function connect(idb: IDBFactory): Promise<IDBDatabase> {
 // One connection per use, so sign-out's deleteDatabase never waits for this tab.
 async function withStore(
   run: (s: IDBObjectStore) => unknown,
-  store: typeof ACCOUNTS | typeof MACHINES = ACCOUNTS,
+  store: typeof ACCOUNTS | typeof MACHINES | typeof LOCKS = ACCOUNTS,
 ): Promise<void> {
   const idb = factory();
   if (idb === undefined) throw new Error('no IndexedDB');
@@ -82,6 +85,12 @@ function readNameKey(v: unknown, machineId: string): HeldNameKey | null {
   return whole ? (h as HeldNameKey) : null;
 }
 
+interface KeptLockKey {
+  under: CryptoKey;
+  iv: Uint8Array<ArrayBuffer>;
+  sealed: ArrayBuffer;
+}
+
 const newer = (x: Seen | null, y: Seen | null) =>
   x === null || (y !== null && y.version > x.version) ? y : x;
 
@@ -112,13 +121,14 @@ export class AccountStore {
           found = mine.result;
         };
       });
-      await withStore((s) => {
-        if (this.over) return;
-        const keys = s.getAllKeys();
-        keys.onsuccess = () => {
-          for (const k of keys.result) if (!Array.isArray(k) || k[0] !== this.a.id) s.delete(k);
-        };
-      }, MACHINES);
+      for (const store of [MACHINES, LOCKS] as const)
+        await withStore((s) => {
+          if (this.over) return;
+          const keys = s.getAllKeys();
+          keys.onsuccess = () => {
+            for (const k of keys.result) if (!Array.isArray(k) || k[0] !== this.a.id) s.delete(k);
+          };
+        }, store);
     } catch {
       return null;
     }
@@ -186,6 +196,49 @@ export class AccountStore {
     }
   }
 
+  // A lock's names key is needed as bytes, to hand to its next machine, so it is kept under one that
+  // nothing can export.
+  async lockNamesKey(id: Uint8Array): Promise<Uint8Array | null> {
+    if (this.over) return null;
+    let found: unknown;
+    try {
+      await withStore((s) => {
+        const r = s.get([this.a.id, encodeBase64Url(id)]);
+        r.onsuccess = () => {
+          found = r.result;
+        };
+      }, LOCKS);
+      const { under, iv, sealed } = found as KeptLockKey;
+      const key = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, under, sealed));
+      return this.over ? null : key;
+    } catch {
+      return null;
+    }
+  }
+
+  // Throws where it is not kept: the only copy there is of a new one must not be lost.
+  async keepLockNamesKey(id: Uint8Array, key: Uint8Array): Promise<void> {
+    const under = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
+      'encrypt',
+      'decrypt',
+    ]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, under, new Uint8Array(key));
+    const kept: KeptLockKey = { under, iv, sealed };
+    await withStore((s) => {
+      if (this.over) throw new Error('signed out');
+      s.put(kept, [this.a.id, encodeBase64Url(id)]);
+    }, LOCKS);
+  }
+
+  async dropLockNamesKey(id: Uint8Array): Promise<void> {
+    try {
+      await withStore((s) => s.delete([this.a.id, encodeBase64Url(id)]), LOCKS);
+    } catch {
+      // It opens nothing of a lock there is, and goes with the rest at sign-out.
+    }
+  }
+
   end(): void {
     this.over = true;
   }
@@ -195,12 +248,13 @@ export class AccountStore {
     this.over = true;
     try {
       await withStore((s) => s.delete(this.a.id));
-      await withStore((s) => {
-        const keys = s.getAllKeys();
-        keys.onsuccess = () => {
-          for (const k of keys.result) if (Array.isArray(k) && k[0] === this.a.id) s.delete(k);
-        };
-      }, MACHINES);
+      for (const store of [MACHINES, LOCKS] as const)
+        await withStore((s) => {
+          const keys = s.getAllKeys();
+          keys.onsuccess = () => {
+            for (const k of keys.result) if (Array.isArray(k) && k[0] === this.a.id) s.delete(k);
+          };
+        }, store);
     } catch {
       // Nothing was kept, or the other account's page removes it as it loads.
     }

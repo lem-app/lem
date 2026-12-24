@@ -8,7 +8,12 @@ import { LockStop, type Outcome } from '@/lock/keeper';
 
 export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   declined: 'No passkey was used.',
-  'other-passkey': 'That passkey is for a different lock. Choose a different one.',
+  'not-made': 'No passkey was created.',
+  'no-screen-lock': 'This device needs a screen lock or PIN first. Set one, then try again.',
+  'other-passkey': 'That passkey is for a different lock. Try again.',
+  elsewhere:
+    "No passkey was used. This lock's passkey works only where it was created. Unlock there and add another.",
+  again: 'Use your passkey once more.',
   removed: 'That passkey was removed from Lock. Choose a different one.',
   unsupported: 'This browser cannot use passkeys. Open Lem in another browser.',
   lost: 'Another change to Lock was made first. Check what there is now, then try again.',
@@ -17,7 +22,12 @@ export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
   locked: 'Lock is on already. Use your passkey instead.',
   'needs-unlock': 'Use your passkey first.',
   'no-passkey-stays': 'Add another passkey first.',
+  'no-names': 'The machines that know the names are offline. Try again once one is online.',
 };
+
+// No machine has them, and whether another browser does nobody can say.
+export const NO_NAMES_LEFT =
+  'No machine in your list has the passkey names. In a browser that still shows them, verify a machine. Without one, they are lost.';
 
 export const FAILED = 'That did not work. Try again.';
 

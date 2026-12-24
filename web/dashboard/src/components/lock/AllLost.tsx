@@ -9,9 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
-import { STANDING_TEXT } from '@/lock/keeper';
 import { useAskAgain } from './ask-again';
-import { isOff, lockRows, untold } from './standing';
+import { isOff, lockRows, standingText, untold } from './standing';
 
 const AGAIN_MS = 15_000;
 
@@ -97,17 +96,19 @@ function Machines() {
         {rows.map((r) => (
           <li key={r.id} className="flex items-center justify-between gap-3 px-3 py-2">
             <span className="min-w-0 truncate">{r.name}</span>
-            <span className="shrink-0 text-secondary-foreground">{STANDING_TEXT[r.stands]}</span>
+            <span className="shrink-0 text-secondary-foreground">{standingText(r)}</span>
           </li>
         ))}
       </ul>
-      {view.mayRetire && (
-        // No name in it: a name is the control plane's word, and could go on in Lem's.
-        <p data-testid="may-turn-on">
-          You can turn on Lock again now.
-          {!rows.every(isOff) && ' Every machine that is not off yet still needs lem lock off.'}
-        </p>
-      )}
+      <div role="status">
+        {(view.mayRetire || view.state === 'off') && (
+          // No name in it: a name is the control plane's word, and could go on in Lem's.
+          <p data-testid="may-turn-on">
+            You can turn on Lock again now.
+            {!rows.every(isOff) && ' Every machine that is not off yet still needs lem lock off.'}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

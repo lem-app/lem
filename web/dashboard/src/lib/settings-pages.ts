@@ -26,12 +26,17 @@ export interface SettingsPageEntry {
   glance?: (f: SettingsFacts) => string | null;
 }
 
+// Turned off, and a machine this browser knows has not taken that.
+const stillLocked = (view: LockView): boolean =>
+  view.state === 'off' && [...view.machines.values()].some((m) => m.on);
+
 // A browser that knows a lock keeps the way to unlock it, or to turn it off, where Lock is not offered.
 export function lockShown(view: LockView): boolean {
   return (
     view.offered ||
     view.account ||
     view.state !== 'off' ||
+    stillLocked(view) ||
     view.kept === 'loading' ||
     view.kept === 'unreadable'
   );
@@ -40,7 +45,7 @@ export function lockShown(view: LockView): boolean {
 // Off is said only of a lock this browser knew: where it knows none, no machine was asked.
 function lockGlance({ lock, lockedOn }: SettingsFacts): string | null {
   if (lock.account || lock.kept !== 'known') return null;
-  if (lock.state === 'off') return 'Off';
+  if (lock.state === 'off') return stillLocked(lock) ? null : 'Off';
   return lock.state === 'locked' && lock.mayRetire ? null : lockedOn;
 }
 

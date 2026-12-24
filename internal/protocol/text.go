@@ -3,7 +3,10 @@
 
 package protocol
 
-import "unicode/utf8"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // Display text is printed by the engine and shown by the dashboard, and names are a spoofing
 // surface: control, bidi and invisible characters would make one read as another.
@@ -25,10 +28,40 @@ func ForbiddenText(r rune) bool {
 	return false
 }
 
+// SpaceText is a character that shows as a gap and nothing else.
+func SpaceText(r rune) bool {
+	switch {
+	case r == ' ', r == 0x00a0, r == 0x1680, r >= 0x2000 && r <= 0x200a, r == 0x202f, r == 0x205f, r == 0x3000:
+		return true
+	}
+	return false
+}
+
+// UnseenText is a character that may be in a name and shows nothing by itself: a filler, a joiner,
+// or a selector that picks how the one before it is drawn, as in many an emoji.
+func UnseenText(r rune) bool {
+	switch {
+	case r == 0x034f, r == 0x115f, r == 0x1160, r == 0x17b4, r == 0x17b5, r >= 0x180b && r <= 0x180f:
+		return true
+	case r == 0x2065, r >= 0x206a && r <= 0x206f, r == 0x2800, r == 0x3164, r >= 0xfe00 && r <= 0xfe0f, r == 0xffa0:
+		return true
+	case r >= 0xfff0 && r <= 0xfff8, r >= 0x1bca0 && r <= 0x1bca3, r >= 0x1d173 && r <= 0x1d17a, r >= 0xe0080 && r <= 0xe0fff:
+		return true
+	}
+	return false
+}
+
+// ShowsText says whether any character of a name shows.
+func ShowsText(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return !ForbiddenText(r) && !SpaceText(r) && !UnseenText(r) })
+}
+
 const maxLabel = 64
 
-// The wire format's `label`: what a machine, a terminal or an app may be called.
-func validLabel(s string) bool {
+// ValidLabel is the wire format's `label`: what a machine, a terminal or an app may be called. It
+// takes one that shows nothing, for some have been stored, and one such name must not cost the
+// message it is in: whoever gives a new name asks ShowsText too.
+func ValidLabel(s string) bool {
 	if s == "" || len(s) > maxLabel || !utf8.ValidString(s) {
 		return false
 	}

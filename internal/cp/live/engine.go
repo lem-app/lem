@@ -28,7 +28,7 @@ import (
 // only those is refused, and one that offers 7 too connects at 7 and is asked only to update.
 var SupportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
 	wire.VersionUpdate, wire.VersionAgentView, wire.VersionSealed, wire.VersionLock,
-	wire.VersionNames}
+	wire.VersionNames, wire.VersionLockNames}
 
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0

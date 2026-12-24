@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/lem-app/lem/internal/protocol"
 )
 
 const (
@@ -86,7 +88,7 @@ func ValidateNewLabel(s string) error {
 	if err := ValidateLabel(s); err != nil {
 		return err
 	}
-	if strings.TrimSpace(s) == "" {
+	if !protocol.ShowsText(s) {
 		return Errorf(ErrInvalidArgument, "label must not be blank", "")
 	}
 	return nil

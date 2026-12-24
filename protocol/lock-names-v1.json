@@ -49,5 +49,250 @@
       "hash": "072_r_S9AcT4GuSLbX6_A_q3rvKvu2f95y0qTBOIxDA",
       "name": "2O63-7L7U-XUA4-J6A2-4SFW"
     }
+  ],
+  "names_key": {
+    "lock_id": "EXmMVT3RnNBg9sxCD8GiaYA5wXS4C1kT3wVFpR2Cw1M",
+    "key": "OHVmKFmGFc69Pej8X7pXYr1jnkph43ZtFxfvUtTERqg",
+    "id": "t_N23afyG82FRdWRePrfzKQdJrHmVCWNab5UFsFtVDk"
+  },
+  "sealed": [
+    {
+      "id": "a-name",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqA",
+      "sealed_name": "uXq42qSLm-krEr8OoOcrXaDHigoozNzCDPpp0a8iDR3k8hlefKotM8hLDCUwjZVnmtvmNg3U8ujsXamVEXWmYIDiNpf72KqLhj5KBGu8zj-YAxA-B7jAVdBM2Yg",
+      "name": "Mac · Brave"
+    },
+    {
+      "id": "longest",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqA",
+      "sealed_name": "uXq42qSLm-krEr8OjOcpHAMRyyk7zMvGbZsIsM5DbHyFk3g_HctMUqkqbURR7PQG-7qHV2y1k4mNPMj0cBTHAeGDV_aaucvq518rZcQXszs9RiHN-MWktkkiGoE",
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "no-name",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqA",
+      "sealed_name": "",
+      "name": ""
+    },
+    {
+      "id": "beside-another-passkey",
+      "credential_id": "LdorgX7m8oj2nK2SrKjsquSjLKP1QB0tbC-D_PbiSfE",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtItiTvkKPvYeFVzj3guJDPHxVSNyQOsi0VKLyCflbGgxspCmSRADzBSFNJJFOB5xcpDAXurMFris8qVZbjQuVQ",
+      "sealed_name": "uXq42qSLm-krEr8OoOcrXaDHigoozNzCDPpp0a8iDR3k8hlefKotM8hLDCUwjZVnmtvmNg3U8ujsXamVEXWmYIDiNpf72KqLhj5KBGu8zj-YAxA-B7jAVdBM2Yg",
+      "name": ""
+    },
+    {
+      "id": "beside-another-key",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtItiTvkKPvYeFVzj3guJDPHxVSNyQOsi0VKLyCflbGgxspCmSRADzBSFNJJFOB5xcpDAXurMFris8qVZbjQuVQ",
+      "sealed_name": "uXq42qSLm-krEr8OoOcrXaDHigoozNzCDPpp0a8iDR3k8hlefKotM8hLDCUwjZVnmtvmNg3U8ujsXamVEXWmYIDiNpf72KqLhj5KBGu8zj-YAxA-B7jAVdBM2Yg",
+      "name": ""
+    },
+    {
+      "id": "of-another-lock",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqA",
+      "sealed_name": "uXq42qSLm-krEr8OoOcrXaDHigoozNzCDPpp0a8iDR3k8hlefKotM8hLDCUwjZVnmtvmNg3U8ujsXamVEXWmYIDiNpf72KqLhj5KBIDAEAFRhwgR-omACf8OA2M",
+      "name": ""
+    },
+    {
+      "id": "under-another-names-key",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqA",
+      "sealed_name": "uXq42qSLm-krEr8OYY9ZkhGcbLtZGEcPwr_1nOY5ZjBlT8C0JekJRzo5a5Tgu2OUaqrTvZZhFFdUffwMQzSXu97o1fVprvW4vQtgM2mq_vQFQ_Ujb6dUVTKsodw",
+      "name": ""
+    },
+    {
+      "id": "empty",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqA",
+      "sealed_name": "uXq42qSLm-krEr8O7YZIfWJwqkharaqnDPpp0a8iDR3k8hlefKotM8hLDCUwjZVnmtvmNg3U8ujsXamVEXWmYIDiNpf72KqLhj5KBB8_JzYh25V7fhAxQt8e0YY",
+      "name": ""
+    },
+    {
+      "id": "text-after-the-end",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqA",
+      "sealed_name": "uXq42qSLm-krEr8OoOcrfSACyz4_raqnDPpp0a8iDR3k8hlefKotM8hLDCUwjZVnmtvmNg3U8ujsXamVEXWmYIDiNpf72KqLhj5KBFS4A5a9vGdSPYpA2UEdQkA",
+      "name": ""
+    },
+    {
+      "id": "not-utf8",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqA",
+      "sealed_name": "uXq42qSLm-krEr8OoOcrgmJwqkharaqnDPpp0a8iDR3k8hlefKotM8hLDCUwjZVnmtvmNg3U8ujsXamVEXWmYIDiNpf72KqLhj5KBKJ8IVrsJyCGyjN_XNp1zsk",
+      "name": ""
+    },
+    {
+      "id": "direction",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqA",
+      "sealed_name": "uXq42qSLm-krEr8OoOcrn-Lezz473-inDPpp0a8iDR3k8hlefKotM8hLDCUwjZVnmtvmNg3U8ujsXamVEXWmYIDiNpf72KqLhj5KBGFJF6KEWPAq6lF2bNbwnZg",
+      "name": ""
+    },
+    {
+      "id": "shows-nothing",
+      "credential_id": "jkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obU",
+      "algorithm": -7,
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZNL6beaFge8WsqhJiZ60emyFBcdUA3xA0wRoIlP20D62WowFv3Ik3NPN2bGM0Nq0T1a6AmOeoWJ8NKyRpPykqA",
+      "sealed_name": "uXq42qSLm-krEr8ODgPsfWJwqkharaqnDPpp0a8iDR3k8hlefKotM8hLDCUwjZVnmtvmNg3U8ujsXamVEXWmYIDiNpf72KqLhj5KBKq1G2PHUPXIyqz-De7z-gg",
+      "name": ""
+    }
+  ],
+  "labels": [
+    {
+      "id": "plain",
+      "name": "Apple Passwords 2",
+      "good": true
+    },
+    {
+      "id": "dot",
+      "name": "Mac · Brave",
+      "good": true
+    },
+    {
+      "id": "emoji",
+      "name": "Phone ❤️",
+      "good": true
+    },
+    {
+      "id": "decomposed",
+      "name": "Café",
+      "good": true
+    },
+    {
+      "id": "64-bytes",
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "good": true
+    },
+    {
+      "id": "65-bytes",
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "good": false
+    },
+    {
+      "id": "64-letters-of-two-bytes",
+      "name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "good": false
+    },
+    {
+      "id": "empty",
+      "name": "",
+      "good": false
+    },
+    {
+      "id": "hash",
+      "name": "Mac #2",
+      "good": false
+    },
+    {
+      "id": "nul",
+      "name": "Mac\u0000",
+      "good": false
+    },
+    {
+      "id": "newline",
+      "name": "Mac\nBrave",
+      "good": false
+    },
+    {
+      "id": "delete",
+      "name": "Mac",
+      "good": false
+    },
+    {
+      "id": "direction",
+      "name": "Mac‮evarB",
+      "good": false
+    },
+    {
+      "id": "zero-width",
+      "name": "Mac​",
+      "good": false
+    },
+    {
+      "id": "space-first",
+      "name": " Mac",
+      "good": false
+    },
+    {
+      "id": "space-last",
+      "name": "Mac ",
+      "good": false
+    },
+    {
+      "id": "space-twice",
+      "name": "Mac  Brave",
+      "good": false
+    },
+    {
+      "id": "space-no-break-last",
+      "name": "Mac ",
+      "good": false
+    },
+    {
+      "id": "space-ideographic-after-space",
+      "name": "Mac 　Brave",
+      "good": false
+    },
+    {
+      "id": "only-space",
+      "name": " ",
+      "good": false
+    },
+    {
+      "id": "only-hangul-filler",
+      "name": "ㅤ",
+      "good": false
+    },
+    {
+      "id": "only-braille-blank",
+      "name": "⠀",
+      "good": false
+    },
+    {
+      "id": "only-grapheme-joiner",
+      "name": "͏",
+      "good": false
+    },
+    {
+      "id": "only-symmetric-swapping",
+      "name": "⁪",
+      "good": false
+    },
+    {
+      "id": "only-variation-selector",
+      "name": "️",
+      "good": false
+    },
+    {
+      "id": "only-variation-selector-17",
+      "name": "󠄀",
+      "good": false
+    },
+    {
+      "id": "only-half-width-filler",
+      "name": "ﾠ",
+      "good": false
+    },
+    {
+      "id": "only-several",
+      "name": "ㅤ⠀",
+      "good": false
+    }
   ]
 }
