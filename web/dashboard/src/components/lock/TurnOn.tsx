@@ -84,7 +84,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     if (machines.length === 0) return show({ s: 'stopped', why: NO_MACHINE });
     lock.look(machines).then(
       (found) => {
-        if (untold(lock.view)) return show({ s: 'stopped', why: STOP_TEXT.storage });
+        if (untold(lock.view)) return show({ s: 'stopped', why: STOP_TEXT[lock.view.unread] });
         if (found === 'locked') return show({ s: 'locked', made: made.current });
         if (found === 'silent') return show({ s: 'stopped', why: SILENT });
         // These are not locked by the touches, so the person hears of them before the first.
@@ -148,7 +148,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
     switch (step.s) {
       case 'locked':
       case 'over':
-        if (untold(view)) return [UNTOLD, STOP_TEXT.storage];
+        if (untold(view)) return [UNTOLD, STOP_TEXT[view.unread]];
         return [
           lockTitle(rows),
           rows.every(isOn)

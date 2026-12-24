@@ -127,6 +127,8 @@ export type Kept =
 
 export interface LockView {
   kept: Kept;
+  // What to say where it cannot be read.
+  unread: Extract<Stop, 'storage' | 'newer'>;
   // off: no lock is known here, or the one that was is over. locked: there is one, and this browser has no
   // pass that is good now, also where the one kept here is over and a machine has another. open: it has.
   state: 'off' | 'locked' | 'open';
@@ -297,6 +299,7 @@ export interface Lock {
 
 export const OFF: LockView = {
   kept: 'none',
+  unread: 'storage',
   state: 'off',
   until: null,
   checked: false,

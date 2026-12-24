@@ -177,7 +177,7 @@ export class LockKeeper implements Lock {
   private up: ReadonlySet<string> | null = null;
   // The store has been read, or there was nothing in it to read.
   private hasRead = false;
-  private unread = false;
+  private unread: LockView['unread'] | null = null;
   private loaded: Promise<void>;
   // One at a time: whatever reads the chain or the pass and then writes it.
   private last: Promise<unknown> = Promise.resolve();
@@ -258,9 +258,9 @@ export class LockKeeper implements Lock {
       this.ended = old;
       this.known.clear();
       for (const m of machines) this.known.set(m.machineId, m);
-      this.unread = false;
-    } catch {
-      this.unread = true;
+      this.unread = null;
+    } catch (e) {
+      this.unread = e instanceof LockError && e.code === 'newer' ? 'newer' : 'storage';
     }
     this.hasRead = true;
     await this.refresh();
@@ -370,6 +370,7 @@ export class LockKeeper implements Lock {
       }
     this.snap = {
       kept: this.kept,
+      unread: this.unread ?? 'storage',
       state: this.state,
       until: this.on && this.live ? this.until : null,
       checked: this.checked,
@@ -728,7 +729,7 @@ export class LockKeeper implements Lock {
     await this.loaded;
     await this.last;
     if (this.over) throw new LockStop('refused');
-    if (this.unread) throw new LockStop('storage');
+    if (this.unread) throw new LockStop(this.unread);
     if (this.stranger) throw new LockStop('account');
   }
 
@@ -909,7 +910,7 @@ export class LockKeeper implements Lock {
   // has no lock that this passkey opens.
   private async readable(): Promise<void> {
     await this.loaded;
-    if (this.over || this.unread) throw new LockStop('storage');
+    if (this.over || this.unread) throw new LockStop(this.unread ?? 'storage');
   }
 
   async unlock(k: Pick<Passkeys, 'touch'>, machineId?: string): Promise<Outcome> {

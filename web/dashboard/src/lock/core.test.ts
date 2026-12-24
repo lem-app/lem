@@ -22,9 +22,9 @@ import { hasPass } from './changes';
 import { concat, same } from './codec';
 import type { LockKeeper } from './core';
 import { forMachine, LockStop, type KeeperDeps, type LockView, type Standing, type Stop } from './keeper';
-import { createdPasskey } from './passkey';
+import { createdPasskey, decodeSigned, getOptions, signedStatement } from './passkey';
 import { MAX_LIFE } from './state';
-import { encodeFirst } from './statements';
+import { challenge, encodeFirst } from './statements';
 import { flagOf, setFlag, forgetPasses } from './store';
 import { readHandover, tabLock, newTabKey, writeHandover, type ConnectionAsk } from './tab';
 import { begin } from './touch';
@@ -42,6 +42,11 @@ const stop = async (p: Promise<unknown>): Promise<Stop | 'none'> => {
     if (e instanceof LockStop) return e.what;
     throw e;
   }
+};
+// The same statement by a release that writes the next version of its kind.
+const later = (kind: string, b: Uint8Array): Uint8Array => {
+  const at = Buffer.from(b).indexOf(`${kind}-v1\0`) + kind.length + 2;
+  return b.map((v, i) => (i === at ? v + 1 : v));
 };
 // How a machine stands to this browser's lock, by all that the view says of it.
 const where = (l: LockKeeper, id = 'mch_1') => {
@@ -491,6 +496,25 @@ describe('what this browser kept', () => {
     const lock = b.page({ store: broken });
     expect(await stop(lock.machine('mch_1', null))).toBe('storage');
     expect(await stop(lock.connection('mch_1', ask()))).toBe('storage');
+  });
+
+  it('that a later release wrote is not read either, and says so', async () => {
+    const { b, phone, all } = await locked();
+    expect(await b.lock.change({ signOut: true }, phone, all)).toBe('done');
+    const kept = await b.store.chain('u_1');
+    const [change] = kept?.changes ?? [];
+    if (kept === null || change === undefined) throw new Error('no Change');
+    const statement = later('lem-lock-change', decodeSigned(change).statement);
+    const signed = signedStatement(
+      statement,
+      await phone.touch(getOptions('app.lem.test', await challenge(statement))),
+    );
+    for (const by of [{ first: later('lem-lock-first', kept.first) }, { changes: [signed] }]) {
+      const lock = b.page({ store: Object.assign(b.store, { chain: async () => ({ ...kept, ...by }) }) });
+      expect(await stop(lock.machine('mch_1', null))).toBe('newer');
+      expect(await stop(lock.connection('mch_1', ask()))).toBe('newer');
+      expect(lock.view).toMatchObject({ kept: 'unreadable', unread: 'newer' });
+    }
   });
 
   it('that is gone leaves nothing to say about what a locked machine has taken', async () => {

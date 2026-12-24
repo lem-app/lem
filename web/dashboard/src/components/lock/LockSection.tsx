@@ -48,7 +48,7 @@ export function LockSection() {
   if (view.kept === 'unreadable')
     return (
       <SettingsSection title="Lock" underPageTitle>
-        <Alert variant="destructive">{STOP_TEXT.storage}</Alert>
+        <Alert variant="destructive">{STOP_TEXT[view.unread]}</Alert>
       </SettingsSection>
     );
   const off = view.state === 'off';
