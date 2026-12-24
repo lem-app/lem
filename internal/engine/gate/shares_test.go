@@ -71,3 +71,28 @@ func TestAShareHasOneAnswer(t *testing.T) {
 	}
 	is("a file that cannot be read", share, false)
 }
+
+// Whoever is the first to ask after the lock file went finds that out: a machine that had a lock and one that
+// never had any both have no file.
+func TestNoShareIsGoodOnceTheLockFileIsGone(t *testing.T) {
+	for who, refused := range map[string]func(*rig) bool{
+		"at the door": func(r *rig) bool { return errors.Is(r.guest(), errShare) },
+		"a session": func(r *rig) bool {
+			return errors.Is(r.g.Holds(Admission{share: share, epoch: r.g.epoch}), errShare)
+		},
+		"ShareGood":  func(r *rig) bool { return !r.g.ShareGood(share) },
+		"the report": func(r *rig) bool { return len(endedIn(r.report(200, share))) == 1 },
+	} {
+		t.Run(who, func(t *testing.T) {
+			r := newRig(t)
+			r.turnOn()
+			r.shared()
+			if err := os.Remove(filepath.Join(r.dir.Path(), File)); err != nil {
+				t.Fatal(err)
+			}
+			if !refused(r) {
+				t.Error("the share is good")
+			}
+		})
+	}
+}

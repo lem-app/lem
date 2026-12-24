@@ -173,5 +173,26 @@
     "Find": "if s.Ended = g.shareRefusal(s.ID) != nil; s.Ended {",
     "Put": "if s.Ended = false; s.Ended {",
     "Test": "TestAShareHasOneAnswer"
+  },
+  {
+    "ID": "share-no-file-before-shut",
+    "File": "chain.go",
+    "Find": "\tif g.shut() != nil {\n\t\treturn errShare\n\t}\n\tif !g.seen.there {\n\t\treturn nil\n\t}\n",
+    "Put": "\tif !g.seen.there {\n\t\treturn nil\n\t}\n\tif g.shut() != nil {\n\t\treturn errShare\n\t}\n",
+    "Test": "TestNoShareIsGoodOnceTheLockFileIsGone"
+  },
+  {
+    "ID": "guest-session-not-looked-up",
+    "File": "gate.go",
+    "Find": "\toff := g.off()\n\tif a.share != \"\" {",
+    "Put": "\toff := g.broken == nil && !g.on\n\tif a.share != \"\" {",
+    "Test": "TestNoShareIsGoodOnceTheLockFileIsGone"
+  },
+  {
+    "ID": "share-good-not-looked-up",
+    "File": "chain.go",
+    "Find": "\tg.sync()\n\treturn g.shareRefusal(id) == nil",
+    "Put": "\treturn g.shareRefusal(id) == nil",
+    "Test": "TestNoShareIsGoodOnceTheLockFileIsGone"
   }
 ]
