@@ -187,7 +187,7 @@ func TestLinkCallbackCSRF(t *testing.T) {
 		}
 		body := string(resp.Body)
 		if !strings.Contains(body, "connect a sign-in provider") || strings.Contains(body, "sign in</a>") ||
-			strings.Contains(body, "/auth/link") {
+			strings.Contains(body, "/auth/link") || !strings.Contains(body, `href="/settings/account"`) {
 			t.Fatalf("the refusal page: %s", body)
 		}
 	})
@@ -402,6 +402,9 @@ func TestConnectAndDisconnectNeedAStepUp(t *testing.T) {
 		http.Header{"Sec-Fetch-Site": {"same-origin"}})
 	if resp.Status == http.StatusFound && strings.HasPrefix(resp.Location, h.Other.Issuer()) {
 		t.Fatalf("a stale session started a link: %s", resp.Location)
+	}
+	if want := auth.StepUpURL("/settings/account"); resp.Status != http.StatusFound || resp.Location != want {
+		t.Fatalf("a stale session's link: %d %q, want %q", resp.Status, resp.Location, want)
 	}
 	if n := count(t, h, `SELECT count(*) FROM login_attempts WHERE link_sid IS NOT NULL`); n != 0 {
 		t.Fatalf("%d link attempts recorded", n)

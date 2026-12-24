@@ -29,7 +29,7 @@ export function writeRail(storage: Storage | null, userId: string, shown: boolea
   }
 }
 
-export type Fold = 'removed' | 'stopped';
+export type Fold = 'removed' | 'stopped' | 'share-history';
 
 export const OPEN_KEY = 'lem.workspace.open.v1.';
 

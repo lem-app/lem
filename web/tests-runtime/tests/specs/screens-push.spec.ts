@@ -19,7 +19,7 @@ async function settings(page: Page): Promise<void> {
   await signIn(page);
   await setHooks(page, ['agent-view']);
   // Loaded anew: the page learns of the Agent view as it starts.
-  await page.goto(`${D}/settings`);
+  await page.goto(`${D}/settings/notifications`);
 }
 
 async function shots(page: Page, name: string) {
@@ -28,7 +28,7 @@ async function shots(page: Page, name: string) {
     ['phone', { width: 390, height: 844 }],
   ] as const) {
     await page.setViewportSize(vp);
-    await go(page, '/settings');
+    await go(page, '/settings/notifications');
     const section = page.getByRole('main').getByRole('region', { name: 'Notifications', exact: true }).last();
     await expect(section).toBeVisible();
     await section.scrollIntoViewIfNeeded();
