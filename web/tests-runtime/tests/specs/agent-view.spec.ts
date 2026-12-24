@@ -319,7 +319,7 @@ for (const what of ['wheel', 'scroll'] as const) {
 }
 
 for (const what of ['wheel', 'keydown'] as const) {
-  test(`the room above is not made again between a ${what} and its scroll`, async ({ page }) => {
+  test(`the room above is made again after the last ${what}, not between two`, async ({ page }) => {
     await agent.session();
     await agent.say(...Array.from({ length: 300 }, (_, i) => says(`m${i}`, `message ${i}\n`.repeat(3))));
     const f = await opened(page);
@@ -333,18 +333,54 @@ for (const what of ['wheel', 'keydown'] as const) {
       await frame();
       await frame();
       const seen = new Set([room()]);
-      s.dispatchEvent(new Event(type));
-      for (let i = 0; i < 2 * VIEW.still; i++) {
+      for (const from = performance.now(); performance.now() - from < 3 * VIEW.still;) {
+        s.dispatchEvent(new Event(type));
         await frame();
         seen.add(room());
       }
-      s.scrollTop -= 1;
       return seen.size;
     }, what);
     expect(rooms).toBe(1);
     await rest();
   });
 }
+
+test('a sideways wheel or a key that scrolls nothing leaves the room above to be made', async ({ page }) => {
+  await agent.session();
+  await agent.say(...Array.from({ length: 300 }, (_, i) => says(`m${i}`, `message ${i}\n`.repeat(3))));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('message 299');
+  await scroller(f).focus();
+  await scroller(f).hover();
+  for (const nothing of [() => page.mouse.wheel(40, 0), () => page.keyboard.press('Shift')]) {
+    await wheeled(f, 1800, async () => {
+      const from = await scroller(f).evaluate((s) => s.scrollTop);
+      await page.mouse.wheel(0, -1800);
+      await scroller(f).evaluate(async (s, to) => {
+        while (s.scrollTop > to) await new Promise((r) => requestAnimationFrame(r));
+      }, from - 1799);
+      await nothing();
+    });
+  }
+});
+
+test('the room above is made again no sooner on a screen of many frames a second', async ({ page }) => {
+  await agent.session();
+  await agent.say(...Array.from({ length: 300 }, (_, i) => says(`m${i}`, `message ${i}\n`.repeat(3))));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('message 299');
+  const [took, still] = await scroller(f).evaluate(async (s) => {
+    const { VIEW } = (await import('/__bitbang__/agent-view.js' as string)) as { VIEW: { still: number } };
+    const list = document.querySelector('.lem-agent-units')!;
+    window.requestAnimationFrame = (fn) => window.setTimeout(() => fn(performance.now()), 1);
+    s.scrollTop -= 900;
+    await new Promise((r) => s.addEventListener('scroll', r, { once: true }));
+    const from = performance.now();
+    await new Promise((r) => new MutationObserver(r).observe(list, { attributeFilter: ['style'] }));
+    return [performance.now() - from, VIEW.still] as const;
+  });
+  expect(took).toBeGreaterThan(still - 50);
+});
 
 test('made narrow and wide again, a wheel goes as far as it is turned', async ({ page }) => {
   await agent.session();
@@ -358,7 +394,7 @@ test('made narrow and wide again, a wheel goes as far as it is turned', async ({
   await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).toBeLessThan(wide);
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).toBe(wide);
-  // WebKit takes a wheel after a resize, but scrolls by it only once the pointer has moved.
+  // In WebKit a wheel after a resize now and then scrolls nothing until the pointer has moved. Why is not known.
   await page.mouse.move(0, 0);
   await scroller(f).hover();
   await wheeled(f, 2000, () => page.mouse.wheel(0, -2000));
@@ -482,6 +518,10 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
     const opened = drawn();
     let drawnMost = 0;
     const gaps: number[] = [];
+    const own: number[] = [];
+    let told = 0;
+    addEventListener('scroll', () => { told = performance.now(); }, true);
+    s.addEventListener('scroll', () => own.push(performance.now() - told));
     let last = await frame();
     for (let i = 0; i < 100; i++) {
       s.scrollTop -= 400;
@@ -491,16 +531,18 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
       drawnMost = Math.max(drawnMost, drawn());
     }
     gaps.sort((a, b) => a - b);
+    own.sort((a, b) => a - b);
     const t1 = performance.now();
     s.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
     await painted();
     const most = drawnMost;
     const home = performance.now() - t1;
-    return { open, opened, most, p50: gaps[50], p95: gaps[95], worst: gaps[99], home, first: document.querySelector('.lem-agent-unit')?.textContent };
+    return { open, opened, most, p50: gaps[50], p95: gaps[95], worst: gaps[99], own: own[own.length >> 1]!, home, first: document.querySelector('.lem-agent-unit')?.textContent };
   });
   console.log(`agent view, 4,000 items, cpu/${slow}: ${JSON.stringify(figures)}`);
   expect(figures.opened).toBeLessThanOrEqual(200);
   expect(figures.most, 'what was scrolled past stayed on the page').toBeLessThanOrEqual(200);
+  expect(figures.own, 'ms that the view takes itself for a scroll').toBeLessThanOrEqual(100);
   expect(figures.first).toContain('Question 0');
   // Back down through what was taken away: each step moves what is in sight by that much and no
   // more, and the questions come in order.

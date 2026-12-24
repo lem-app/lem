@@ -23,10 +23,10 @@ import { fullPath } from './paths.js';
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
 // line: characters. room: heights of the view, held above while there is more to draw. still:
-// frames after a scroll nothing moves the view. Not time: a page held up is told late of the next.
+// how long after a scroll nothing moves the view; and frames, as a page held up is told late of the next.
 // lines: of a diff or an output, before "Show all". under: what the ask bar and a phone's key
 // bar take at the end of the grid, and some. copied: how long Copy says that it did.
-export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, line: 80, room: 40, still: 18, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
+export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, line: 80, room: 40, still: 300, frames: 18, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 const KEPT_KEY = 'lem.term.agent.kept.v1';
@@ -454,7 +454,7 @@ export class AgentView {
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
         // The scroll it makes is told later, how much later is the browser's.
-        for (const type of ['wheel', 'keydown']) this.scroller.addEventListener(type, () => cancelAnimationFrame(this.stillFrame), { passive: true });
+        for (const type of ['wheel', 'keydown']) this.scroller.addEventListener(type, () => { if (this.stillFrame !== 0) this.whenStill(); }, { passive: true });
         const touch = (e) => {
             this.touched = e.touches.length > 0;
             this.whenStill();
@@ -1203,11 +1203,17 @@ export class AgentView {
     // carries off a scroll as rows do.
     whenStill() {
         cancelAnimationFrame(this.stillFrame);
+        this.stillFrame = 0;
         if (this.touched) return;
-        let left = VIEW.still;
+        const until = performance.now() + VIEW.still;
+        let left = VIEW.frames;
         const next = () => {
-            if (left-- > 0) this.stillFrame = requestAnimationFrame(next);
-            else if (this.drawn && this.visible && this.b > this.a) this.refillRoom();
+            if (left-- > 0 || performance.now() < until) {
+                this.stillFrame = requestAnimationFrame(next);
+                return;
+            }
+            this.stillFrame = 0;
+            if (this.drawn && this.visible && this.b > this.a) this.refillRoom();
         };
         next();
     }
