@@ -180,7 +180,7 @@
     {
       "id": "tab-stays-after-its-session",
       "file": "tab/shell.ts",
-      "find": "if (code === 4001)",
+      "find": "if (code === SESSION_ENDED)",
       "put": "if (code === 4000)",
       "test": {
         "file": "tab/shell.test.ts",
@@ -190,7 +190,7 @@
     {
       "id": "tab-asks-at-any-close",
       "file": "tab/shell.ts",
-      "find": "if (code === 4001) void",
+      "find": "if (code === SESSION_ENDED) void",
       "put": "void",
       "test": {
         "file": "tab/shell.test.ts",
