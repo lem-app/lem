@@ -111,6 +111,7 @@ import {
   type Me,
   type Offer,
 } from './store';
+import { IN_FORCE, MAY_RETIRE, NOWHERE, OVER, REPLACED } from './questions';
 import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
 import { joined, sharesIn } from './report';
 import { begin, join, newChange, newPass, type Touch } from './touch';
@@ -358,8 +359,10 @@ export class LockKeeper implements Lock {
   // Each machine known here last signed that it is off, and one of them had this lock: it was taken off at the
   // machines themselves, which no Change tells. One that is only silent goes by what it signed last.
   private get freed(): boolean {
-    const all = [...this.known.values()].map((m) => this.placed(m));
-    return all.includes('unlocked') && all.every((w) => w === 'unlocked' || w === 'never');
+    return (
+      this.machines.some(OVER, ({ where }) => where === 'unlocked') &&
+      this.machines.all(OVER, ({ where }) => where === 'unlocked' || where === 'never')
+    );
   }
 
   // A Change for a lock that is over goes to no machine any more.
@@ -388,9 +391,7 @@ export class LockKeeper implements Lock {
   // The lock kept here is over, and a machine this browser knows has signed for another since. By what is
   // stored: neither its silence nor an answer under another key undoes it.
   private get newer(): boolean {
-    return (
-      this.chain !== null && !this.on && [...this.known.values()].some((m) => this.placed(m) === 'other')
-    );
+    return this.chain !== null && !this.on && this.machines.some(REPLACED, ({ where }) => where === 'other');
   }
 
   // Another account's lock is known here, and none of this one's.
@@ -441,12 +442,10 @@ export class LockKeeper implements Lock {
 
   // Every machine there is has answered on this visit, and none is under this lock.
   private nowhere(lockId: Uint8Array): boolean {
-    const without = (id: string) => {
-      const r = this.seen.get(id)?.report;
-      if (this.answers.get(id) !== true || !this.trusted(id)) return false;
+    return this.machines.all(NOWHERE, ({ heard }) => {
+      const r = heard?.report;
       return r?.state === 'off' || (r?.state === 'on' && r.lock_id !== b64(lockId));
-    };
-    return Boolean(this.listed?.size) && this.everyone.every(without);
+    });
   }
 
   // The passkeys that open nothing any more, by what passkeys of this very lock have signed. Never one for
@@ -750,10 +749,10 @@ export class LockKeeper implements Lock {
   private get mayRetire(): boolean {
     const { chain } = this;
     if (!this.on && !this.mislaid) return false;
-    const off = [...this.seen].some(([id, { report }]) => {
-      if (this.answers.get(id) !== true || !this.trusted(id) || report.state !== 'off') return false;
+    const off = this.machines.some(MAY_RETIRE, ({ heard, pin }) => {
+      if (heard?.report.state !== 'off') return false;
       if (chain === null) return true;
-      const had = this.known.get(id)?.lockId ?? null;
+      const had = pin?.lockId ?? null;
       return had !== null && same(had, chain.state.lockId);
     });
     return off && !this.inForce;
@@ -763,8 +762,9 @@ export class LockKeeper implements Lock {
   // it cannot read.
   private get inForce(): boolean {
     const { chain } = this;
-    return [...this.seen].some(([id, { report: r }]) => {
-      if (this.answers.get(id) !== true || r.state === 'off' || !this.trusted(id)) return false;
+    return this.machines.some(IN_FORCE, ({ heard }) => {
+      const r = heard?.report;
+      if (r === undefined || r.state === 'off') return false;
       // It was away when this lock was turned off, and has yet to be told.
       const old = chain !== null && !this.on && r.lock_id === b64(chain.state.lockId) && r.head !== undefined;
       return !(old && indexOf(chain, decodeBase64Url(r.head ?? '')) >= 0);

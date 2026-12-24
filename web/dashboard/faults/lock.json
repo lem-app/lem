@@ -13,9 +13,9 @@
     },
     {
       "id": "nowhere-empty-list",
-      "file": "lock/core.ts",
-      "find": "return Boolean(this.listed?.size) && this.everyone.every(without);",
-      "put": "return this.everyone.every(without);",
+      "file": "lock/questions.ts",
+      "find": "export const NOWHERE: Question = {\n  of: 'known or listed',\n  by: 'now',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: false,\n  list: 'not empty',",
+      "put": "export const NOWHERE: Question = {\n  of: 'known or listed',\n  by: 'now',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: true,\n  list: 'not needed',",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a lock that was turned off is called old > by no empty list, nor before there is one"
@@ -23,9 +23,9 @@
     },
     {
       "id": "nowhere-list-only",
-      "file": "lock/core.ts",
-      "find": "this.everyone.every(without);",
-      "put": "[...(this.listed ?? [])].every(without);",
+      "file": "lock/questions.ts",
+      "find": "export const NOWHERE: Question = {\n  of: 'known or listed',",
+      "put": "export const NOWHERE: Question = {\n  of: 'listed',",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a lock that was turned off is called old > known accident A1: not while a machine that only this browser knows is silent, though the list is all that is promised"
@@ -33,9 +33,9 @@
     },
     {
       "id": "nowhere-any-key",
-      "file": "lock/core.ts",
-      "find": "if (this.answers.get(id) !== true || !this.trusted(id)) return false;",
-      "put": "if (this.answers.get(id) !== true) return false;",
+      "file": "lock/questions.ts",
+      "find": "export const NOWHERE: Question = {\n  of: 'known or listed',\n  by: 'now',",
+      "put": "export const NOWHERE: Question = {\n  of: 'known or listed',\n  by: 'anyone',",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a lock that was turned off is called old > by no \"off\" under another key than the machine has"
@@ -133,9 +133,9 @@
     },
     {
       "id": "in-force-any-key",
-      "file": "lock/core.ts",
-      "find": "r.state === 'off' || !this.trusted(id)",
-      "put": "r.state === 'off'",
+      "file": "lock/questions.ts",
+      "find": "export const IN_FORCE: Question = {\n  of: 'heard',\n  by: 'now',",
+      "put": "export const IN_FORCE: Question = {\n  of: 'heard',\n  by: 'anyone',",
       "test": {
         "file": "lock/core.test.ts",
         "name": "two locks are never made where there is one > but nobody can keep a lost one in place by an \"on\" under another key than the machine has"
@@ -143,9 +143,9 @@
     },
     {
       "id": "in-force-silent",
-      "file": "lock/core.ts",
-      "find": "if (this.answers.get(id) !== true || r.state === 'off'",
-      "put": "if (r.state === 'off'",
+      "file": "lock/questions.ts",
+      "find": "export const IN_FORCE: Question = {\n  of: 'heard',\n  by: 'now',",
+      "put": "export const IN_FORCE: Question = {\n  of: 'heard',\n  by: 'visit',",
       "test": {
         "file": "lock/core.test.ts",
         "name": "looking > says that there is a lock only when a machine says so now"
@@ -153,9 +153,9 @@
     },
     {
       "id": "may-retire-silent",
-      "file": "lock/core.ts",
-      "find": "if (this.answers.get(id) !== true || !this.trusted(id) || report.state",
-      "put": "if (!this.trusted(id) || report.state",
+      "file": "lock/questions.ts",
+      "find": "export const MAY_RETIRE: Question = {\n  of: 'heard',\n  by: 'now',",
+      "put": "export const MAY_RETIRE: Question = {\n  of: 'heard',\n  by: 'visit',",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a lock nobody can open any more > gives way to a new one when a machine that had it signed that it is off, and none says on"
@@ -163,9 +163,9 @@
     },
     {
       "id": "may-retire-any-key",
-      "file": "lock/core.ts",
-      "find": "if (this.answers.get(id) !== true || !this.trusted(id) || report.state",
-      "put": "if (this.answers.get(id) !== true || report.state",
+      "file": "lock/questions.ts",
+      "find": "export const MAY_RETIRE: Question = {\n  of: 'heard',\n  by: 'now',",
+      "put": "export const MAY_RETIRE: Question = {\n  of: 'heard',\n  by: 'anyone',",
       "test": {
         "file": "lock/core.test.ts",
         "name": "turning Lock on > is off again at a machine that lost its lock, and never by the word of another key"
@@ -274,8 +274,8 @@
     {
       "id": "forget-all",
       "file": "lock/core.ts",
-      "find": "this.answers.delete(machineId);\n      this.draw();",
-      "put": "this.answers.delete(machineId);\n      this.asked.delete(machineId);\n      this.outdated.delete(machineId);\n      for (const k of [...this.showed.keys()]) if (k.startsWith(machineId + ' ')) this.showed.delete(k);\n      const has = [...this.showed.values()];\n      this.shown = this.shown.filter((c) => has.some((id) => same(id, c.state.lockId)));\n      this.draw();",
+      "find": "      this.machines.forget(machineId);\n      this.draw();",
+      "put": "      this.machines.forget(machineId);\n      this.asked.delete(machineId);\n      this.outdated.delete(machineId);\n      for (const k of [...this.showed.keys()]) if (k.startsWith(machineId + ' ')) this.showed.delete(k);\n      const has = [...this.showed.values()];\n      this.shown = this.shown.filter((c) => has.some((id) => same(id, c.state.lockId)));\n      this.draw();",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "looking > known accident A8: a machine that is forgotten leaves the lock it showed, until a reload"
@@ -344,8 +344,8 @@
     {
       "id": "freed-never-counts",
       "file": "lock/core.ts",
-      "find": "w === 'unlocked' || w === 'never')",
-      "put": "w === 'unlocked')",
+      "find": "where === 'unlocked' || where === 'never')\n    );",
+      "put": "where === 'unlocked')\n    );",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a lock is over > though a machine that this browser knows never had it"
@@ -353,9 +353,9 @@
     },
     {
       "id": "newer-hidden-by-a-key",
-      "file": "lock/core.ts",
-      "find": "[...this.known.values()].some((m) => this.placed(m) === 'other')",
-      "put": "[...this.known.keys()].some((id) => this.where(id) === 'other')",
+      "file": "lock/questions.ts",
+      "find": "export const REPLACED: Question = {\n  of: 'known',\n  by: 'last',",
+      "put": "export const REPLACED: Question = {\n  of: 'known',\n  by: 'held',",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a lock is over > and nobody hides that a machine has a newer one by answering for it under another key"
@@ -833,9 +833,9 @@
     },
     {
       "id": "nowhere-silent",
-      "file": "lock/core.ts",
-      "find": "if (this.answers.get(id) !== true || !this.trusted(id)) return false;",
-      "put": "if (!this.trusted(id)) return false;",
+      "file": "lock/questions.ts",
+      "find": "export const NOWHERE: Question = {\n  of: 'known or listed',\n  by: 'now',",
+      "put": "export const NOWHERE: Question = {\n  of: 'known or listed',\n  by: 'visit',",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a lock that was turned off is called old > only while every machine still answers"
@@ -854,8 +854,8 @@
     {
       "id": "freed-by-one",
       "file": "lock/core.ts",
-      "find": "all.includes('unlocked') && all.every((w) => w === 'unlocked' || w === 'never')",
-      "put": "all.includes('unlocked')",
+      "find": "      this.machines.some(OVER, ({ where }) => where === 'unlocked') &&\n      this.machines.all(OVER, ({ where }) => where === 'unlocked' || where === 'never')",
+      "put": "      this.machines.some(OVER, ({ where }) => where === 'unlocked')",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a lock that was taken off at the machines > is over once the last of them has signed it, and none that is only silent counts"
