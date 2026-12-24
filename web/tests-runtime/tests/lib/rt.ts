@@ -479,7 +479,7 @@ export async function go(page: Page, path: string): Promise<void> {
 
 /** The terminals' theme, chosen in Settings with the workspace kept behind it; then back to it. */
 export async function setTheme(page: Page, label: string): Promise<void> {
-  await go(page, '/settings');
+  await go(page, '/settings/appearance');
   // The Agent view's section, after it, has a Theme too.
   await page.getByLabel('Theme', { exact: true }).first().selectOption({ label });
   await go(page, '/workspaces');

@@ -27,6 +27,7 @@ import {
   openButton,
   openFromMachine,
   openSettings,
+  settingsList,
   originOf,
   paneHead,
   paneMenuItem,
@@ -128,7 +129,7 @@ const lockSection = (page: Page): Locator => page.getByRole('region', { name: /^
 /** pictured: takes the pictures of the way there too. */
 async function turnOn({ page, device }: Seat, { pictured = false } = {}): Promise<void> {
   const shoot = (state: string, tall = false) => (pictured ? picture(page, state, { tall }) : undefined);
-  await openSettings(page);
+  await openSettings(page, 'Lock');
   await expect(lockSection(page).getByRole('button', { name: 'Turn on Lock' })).toBeVisible();
   await shoot('settings-off', true);
   await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
@@ -236,7 +237,7 @@ const createPasskey = (page: Page) =>
  * holds one passkey of a lock, so the new one is some other device's. This one is left with `by`.
  */
 async function addPasskey({ page, device }: Seat, by: Credential): Promise<Credential> {
-  await openSettings(page);
+  await openSettings(page, 'Lock');
   await page.getByRole('button', { name: 'Add passkey', exact: true }).click();
   // One that holds a passkey of the lock makes no other.
   await device.drop();
@@ -314,7 +315,7 @@ test.describe('the screens', () => {
       if (r.status() === 429) refused.push(new URL(r.url()).pathname);
     });
     await turnOn(me);
-    await openSettings(me.page);
+    await openSettings(me.page, 'Lock');
     await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
     await me.page
       .getByRole('dialog', { name: 'Turn off Lock?' })
@@ -443,7 +444,7 @@ test.describe('the screens', () => {
     await turnOn(me);
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
     const word = await marked(me.page, t);
-    await openSettings(me.page);
+    await openSettings(me.page, 'Lock');
     await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
     const dialog = me.page.getByRole('dialog', { name: 'Turn off Lock?' });
     await expect(dialog).toBeVisible();
@@ -481,16 +482,17 @@ test.describe('the screens', () => {
       await signIn(me.page, owner);
       await unlock(me);
       await open(me.page, t);
-      await openSettings(me.page);
+      await openSettings(me.page, 'Lock');
       await lockSection(me.page).getByRole('button', { name: 'Turn off' }).click();
       await me.page
         .getByRole('dialog', { name: 'Turn off Lock?' })
         .getByRole('button', { name: 'Turn off Lock' })
         .click();
       for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
-      await me.page.goto(`${D}/settings`);
-      await expect(me.page.getByRole('region', { name: 'Account' })).toBeVisible();
-      await expect(lockSection(me.page), 'what offers to turn Lock on').toHaveCount(0);
+      await me.page.goto(`${D}/settings/lock`);
+      await expect(me.page).toHaveURL(`${D}/settings`);
+      await expect(settingsList(me.page).getByRole('link', { name: 'Account' })).toBeVisible();
+      await expect(settingsList(me.page).getByRole('link', { name: 'Lock' }), 'the page that offers to turn Lock on').toHaveCount(0);
     } finally {
       await ask('offer-lock true');
     }
@@ -841,7 +843,7 @@ test.describe('the passkeys', () => {
     await live(own);
 
     const a = door('a');
-    await openSettings(me.page);
+    await openSettings(me.page, 'Security');
     const press = me.page.getByRole('button', { name: 'Sign out other browsers', exact: true });
     await press.click();
     const ask = me.page.getByRole('alertdialog', { name: 'Sign out other browsers?' });
@@ -907,7 +909,7 @@ test.describe('two at once', () => {
 
     const touches = [];
     for (const p of tabs) {
-      await openSettings(p);
+      await openSettings(p, 'Lock');
       await lockSection(p).getByRole('button', { name: 'Turn on Lock' }).click();
       await expect(p.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('list', { name: 'Machines' })).toBeVisible(
         { timeout: 60_000 },
@@ -926,7 +928,7 @@ test.describe('two at once', () => {
     // Not the words of the dialog that lost: what both tabs show in the end, also when loaded again.
     for (const p of tabs) {
       await p.reload();
-      await openSettings(p);
+      await openSettings(p, 'Lock');
       for (const m of ['a', 'b', 'c'] as const)
         await expect(lockRow(p, m)).toContainText('Locked', { timeout: 60_000 });
     }
@@ -948,7 +950,7 @@ test.describe('the code of a machine', () => {
     test.setTimeout(180_000);
     const me = await seat();
     await turnOn(me);
-    await openSettings(me.page);
+    await openSettings(me.page, 'Lock');
     await verify(me.page, 'b', { wrong: 'a' });
     await expect(lockRow(me.page, 'b')).toContainText('Locked');
   });

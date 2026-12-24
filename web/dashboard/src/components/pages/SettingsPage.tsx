@@ -1,349 +1,105 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { CircleNotchIcon, LinkBreakIcon, ShieldCheckIcon, SignOutIcon } from '@phosphor-icons/react';
-import { useId, useState } from 'react';
-import { linkUrl, stepUpUrl } from '@/api/client';
-import type { MachineNotice } from '@/api/types';
-import { useAgentViewOn, useLem, useLoad, useLock } from '@/app-context';
-import { AgentAppearanceSettings } from '@/components/AgentAppearance';
-import { BrowserNotifications } from '@/components/BrowserNotifications';
+import { CaretLeftIcon } from '@phosphor-icons/react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type RefObject } from 'react';
 import { PageHeader } from '@/components/brand';
-import { LockSection } from '@/components/lock/LockSection';
-import { SignOutOthersDialog } from '@/components/lock/SignOutOthers';
-import { PushNotifications } from '@/components/PushNotifications';
-import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
-import { AppearanceSettings } from '@/components/TerminalAppearance';
-import { MachineChangeList, NOT_YOU, SessionList } from '@/components/SecurityLists';
-import { SettingsSection } from '@/components/pages/SettingsSection';
-import { initials } from '@/components/shell/AccountMenu';
-import { SharingSection } from '@/components/sharing/OwnerSharing';
-import { Button } from '@/components/ui/button';
-import { Alert, Badge, Card, Skeleton } from '@/components/ui/card';
-import { Switch } from '@/components/ui/switch';
-import { leavePage, problemCode } from '@/lib/sharing';
-import { newRendererOn, setNewRenderer } from '@/runtime/renderer-pref';
+import { AccountPage } from '@/components/settings/AccountPage';
+import { AppearancePage } from '@/components/settings/AppearancePage';
+import { LockPage } from '@/components/settings/LockPage';
+import { NotificationsPage } from '@/components/settings/NotificationsPage';
+import { SecurityPage } from '@/components/settings/SecurityPage';
+import { SettingsList, SettingsNav } from '@/components/settings/SettingsList';
+import { SharingPage } from '@/components/settings/SharingPage';
+import { useSettingsPages } from '@/components/settings/use-pages';
+import { backToSettings, settleSettings } from '@/lib/router';
+import { SETTINGS_PATH, type SettingsPageId } from '@/lib/settings-pages';
+import { cn } from '@/lib/utils';
 
-function Loading({ label }: { label: string }) {
-  return (
-    <div className="flex flex-col gap-2" role="status" aria-label={label}>
-      <Skeleton className="h-16 rounded-xl" />
-      <Skeleton className="h-16 rounded-xl" />
-    </div>
-  );
+const CONTENT: Record<SettingsPageId, ComponentType> = {
+  account: AccountPage,
+  security: SecurityPage,
+  lock: LockPage,
+  sharing: SharingPage,
+  appearance: AppearancePage,
+  notifications: NotificationsPage,
+};
+
+export const WIDE_PX = 720;
+
+// By the room Lem's own sidebar leaves, not by the window. Null until measured. A scrollbar counts as
+// room: the page beside the list may bring one that the list alone does not, and the two would take turns.
+function useWide(box: RefObject<HTMLElement | null>): boolean | null {
+  const [wide, setWide] = useState<boolean | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el === null) return;
+    const scroller = el.closest<HTMLElement>('[data-page-scroll]');
+    const read = () => {
+      const bar = scroller === null ? 0 : scroller.offsetWidth - scroller.clientWidth;
+      setWide(el.clientWidth + bar >= WIDE_PX);
+    };
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [box]);
+  return wide;
 }
 
-export function SettingsPage() {
-  const { api, cfg, session, signOut, signOutEverywhere } = useLem();
-  const agentView = useAgentViewOn();
-  const [list, reloadList] = useLoad(() => api.sessions(), 'sessions');
-  const relay = useRelayUsage();
-  const [asking, setAsking] = useState(false);
-  const [others, setOthers] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const unlocked = useLock().state === 'open';
-  const { user } = session;
-
-  const everywhere = () => {
-    setBusy(true);
-    setError(null);
-    signOutEverywhere().catch((e: unknown) => {
-      setBusy(false);
-      setError(e instanceof Error ? e.message : 'Failed.');
-    });
-  };
-
-  return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
-      <PageHeader
-        title="Settings & security"
-        description="Your account, where it is signed in, and the machines added to it."
-      />
-
-      <LockSection />
-
-      <SettingsSection title="Account">
-        <Card className="flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
-          <span
-            aria-hidden="true"
-            className="grid size-10 shrink-0 place-items-center rounded-full bg-highlight text-sm font-semibold text-foreground"
-          >
-            {initials(user.name)}
-          </span>
-          {/* At least 12rem: on a phone the button wraps below, not the details beside it. */}
-          <dl className="flex min-w-48 flex-1 flex-col gap-0.5 text-sm">
-            <dt className="sr-only">Name</dt>
-            <dd className="truncate font-medium">{user.name}</dd>
-            {user.email !== undefined && (
-              <>
-                <dt className="sr-only">Email</dt>
-                <dd className="truncate text-muted-foreground">{user.email}</dd>
-              </>
-            )}
-            {list.state === 'ok' && (
-              <>
-                <dt className="sr-only">Sign-in provider</dt>
-                <dd className="flex items-center gap-1.5 text-muted-foreground">
-                  <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Signed in with {list.value.provider}.</span>
-                </dd>
-              </>
-            )}
-          </dl>
-          <Button variant="outline" size="sm" onClick={signOut}>
-            <SignOutIcon aria-hidden="true" />
-            Sign out of this browser
-          </Button>
-        </Card>
-      </SettingsSection>
-
-      <SettingsSection title="Sign-in providers">
-        {list.state === 'loading' && <Loading label="Loading sign-in providers" />}
-        {list.state === 'error' && <Alert variant="destructive">{list.message}</Alert>}
-        {list.state === 'ok' && (
-          <SignInProviders connected={list.value.connected ?? []} onChanged={reloadList} />
-        )}
-      </SettingsSection>
-
-      <SettingsSection
-        title="Sign-ins"
-        description="Every browser signed in to your Lem account."
-        action={
-          // Under Lock a passkey keeps the others out, and this browser need not go with them.
-          unlocked ? (
-            <Button variant="destructive-outline" size="sm" onClick={() => setOthers(true)}>
-              <SignOutIcon aria-hidden="true" />
-              Sign out other browsers
-            </Button>
-          ) : (
-            !asking && (
-              <Button variant="destructive-outline" size="sm" onClick={() => setAsking(true)}>
-                <SignOutIcon aria-hidden="true" />
-                Sign out everywhere
-              </Button>
-            )
-          )
-        }
-      >
-        {others && <SignOutOthersDialog close={() => setOthers(false)} onEnded={reloadList} />}
-        {asking && !unlocked && (
-          <Alert variant="destructive" icon={SignOutIcon} role="alertdialog" aria-label="Sign out everywhere">
-            <p className="font-medium">Sign out of Lem in every browser, this one included?</p>
-            <p className="mt-1">
-              Open terminals and apps close everywhere. Anyone using this account elsewhere must sign in
-              again.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="destructive" disabled={busy} onClick={everywhere}>
-                {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
-                {busy ? 'Signing out…' : 'Sign out of every session'}
-              </Button>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(false)}>
-                Cancel
-              </Button>
-            </div>
-          </Alert>
-        )}
-        {error !== null && <Alert variant="destructive">{error}</Alert>}
-        {list.state === 'loading' && <Loading label="Loading sign-ins" />}
-        {list.state === 'error' && <Alert variant="destructive">{list.message}</Alert>}
-        {list.state === 'ok' && (
-          <Card>
-            <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3">
-              <p className="text-sm text-secondary-foreground">Active sessions</p>
-              <Badge variant="muted">{list.value.sessions.length} active</Badge>
-            </div>
-            <SessionList sessions={list.value.sessions} label="Sessions" />
-          </Card>
-        )}
-      </SettingsSection>
-
-      <SettingsSection title="Terminal">
-        <Card className="p-5">
-          <AppearanceSettings />
-        </Card>
-      </SettingsSection>
-
-      {/* Every notification comes from the Agent view; without it the switches could do nothing. */}
-      {agentView && (
-        <SettingsSection title="Notifications" description="When a terminal needs you or finishes.">
-          <Card className="p-5">
-            <div className="flex flex-col gap-4">
-              <BrowserNotifications absent />
-              <PushNotifications />
-            </div>
-          </Card>
-        </SettingsSection>
-      )}
-
-      {agentView && (
-        <SettingsSection title="Agent view">
-          <Card className="p-5">
-            <AgentAppearanceSettings />
-          </Card>
-        </SettingsSection>
-      )}
-
-      {cfg.staging && (
-        <SettingsSection title="This device">
-          <Card className="p-5">
-            <NewRenderer />
-          </Card>
-        </SettingsSection>
-      )}
-
-      <SharingSection />
-
-      <SettingsSection title="Machine changes" description="Machines added or re-keyed in the last 90 days.">
-        {list.state === 'loading' && <Loading label="Loading machine changes" />}
-        {list.state === 'error' && (
-          <p className="text-sm text-muted-foreground">Not shown: the list could not be read.</p>
-        )}
-        {list.state === 'ok' && (
-          <MachineChanges
-            changes={list.value.machine_changes ?? []}
-            more={list.value.machine_changes_more === true}
-          />
-        )}
-      </SettingsSection>
-
-      {relay !== null && (
-        <SettingsSection
-          title="Relay usage"
-          description="Traffic relayed when a direct connection is not possible. What is shared with you has its own allowance."
-        >
-          <Card className="p-5">
-            <RelayUsage usage={relay} />
-          </Card>
-        </SettingsSection>
-      )}
-    </div>
-  );
+// Not for a page chosen in the list beside it: there the focus stays in the list.
+function useArrival(screen: string, wide: boolean | null): RefObject<HTMLHeadingElement | null> {
+  const title = useRef<HTMLHeadingElement>(null);
+  const at = useRef<string | null>(null);
+  useEffect(() => {
+    if (wide === null || at.current === screen) return;
+    const first = at.current === null;
+    at.current = screen;
+    if (first ? screen !== SETTINGS_PATH : !wide) title.current?.focus();
+  }, [screen, wide]);
+  return title;
 }
 
-// Connect is a navigation through the provider's sign-in; the control plane attaches the account it
-// returns to this one. The last connected provider cannot be disconnected.
-function SignInProviders({ connected, onChanged }: { connected: string[]; onChanged: () => void }) {
-  const { api, cfg, session } = useLem();
-  const [asking, setAsking] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const many = connected.length > 1;
-  const named = cfg.providers.find((p) => p.slug === asking);
-
-  const disconnect = (slug: string) => {
-    setBusy(true);
-    setError(null);
-    api.disconnectIdentity(slug).then(
-      () => {
-        setBusy(false);
-        setAsking(null);
-        onChanged();
-      },
-      (e: unknown) => {
-        setBusy(false);
-        switch (problemCode(e)) {
-          case 'reauth_required':
-            // Settings again after the sign-in; the person presses Disconnect once more.
-            leavePage.to(stepUpUrl('/settings'));
-            return;
-          case 'conflict':
-            setError('Not disconnected: this account needs another way to sign in that this Lem admits.');
-            return;
-        }
-        setError(e instanceof Error ? e.message : 'Failed.');
-      },
-    );
-  };
-
+export function SettingsPage({ page }: { page?: SettingsPageId }) {
+  const { pages, facts } = useSettingsPages();
+  const box = useRef<HTMLDivElement>(null);
+  const wide = useWide(box);
+  const asked = pages.find((p) => p.id === page);
+  const shown = asked ?? (wide === true ? pages[0] : undefined);
+  const title = useArrival(asked?.id ?? SETTINGS_PATH, wide);
+  useLayoutEffect(() => settleSettings(asked?.id), [page, asked?.id]);
+  const Content = shown && CONTENT[shown.id];
   return (
-    <>
-      {named !== undefined && (
-        <Alert
-          variant="destructive"
-          icon={LinkBreakIcon}
-          role="alertdialog"
-          aria-label={`Disconnect ${named.name}`}
-        >
-          <p className="font-medium">Disconnect {named.name}?</p>
-          <p className="mt-1">
-            You can no longer sign in with it. Browsers signed in with it are signed out.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" variant="destructive" disabled={busy} onClick={() => disconnect(named.slug)}>
-              {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
-              {busy ? 'Disconnecting…' : `Disconnect ${named.name}`}
-            </Button>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(null)}>
-              Cancel
-            </Button>
+    <div ref={box}>
+      {wide !== null && (
+        <div className={cn('mx-auto', wide ? 'flex max-w-[892px] gap-11' : 'max-w-2xl')}>
+          {wide && shown !== undefined && <SettingsNav pages={pages} current={shown.id} />}
+          <div className="flex min-w-0 flex-1 flex-col gap-8">
+            <div className="flex flex-col gap-3">
+              {!wide && shown !== undefined && <BackToList />}
+              <PageHeader title={shown?.name ?? 'Settings'} titleRef={title} />
+            </div>
+            {Content === undefined ? <SettingsList pages={pages} facts={facts} /> : <Content />}
           </div>
-        </Alert>
+        </div>
       )}
-      {error !== null && <Alert variant="destructive">{error}</Alert>}
-      <Card>
-        <ul className="divide-y divide-border" aria-label="Sign-in providers">
-          {cfg.providers.map((p) => {
-            const on = connected.includes(p.slug);
-            return (
-              <li key={p.slug} className="flex items-center gap-3 px-5 py-3.5 text-sm">
-                <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
-                {on && <Badge variant="muted">Connected</Badge>}
-                {on && many && (
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(p.slug)}>
-                    Disconnect
-                  </Button>
-                )}
-                {!on && (
-                  <Button asChild size="sm" variant="outline">
-                    <a href={session.step_up_fresh ? linkUrl(p.slug, '/settings') : stepUpUrl('/settings')}>
-                      Connect
-                    </a>
-                  </Button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
-    </>
-  );
-}
-
-// Kept in this browser; a terminal opened after the change draws by it. On staging only.
-function NewRenderer() {
-  const id = useId();
-  const [on, setOn] = useState(() => newRendererOn(true));
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <label htmlFor={id} className="text-sm font-medium">
-        New terminal renderer
-      </label>
-      <Switch
-        id={id}
-        checked={on}
-        onCheckedChange={(v) => {
-          setNewRenderer(v);
-          setOn(newRendererOn(true));
-        }}
-      />
     </div>
   );
 }
 
-function MachineChanges({ changes, more }: { changes: MachineNotice[]; more: boolean }) {
+function BackToList() {
   return (
-    <>
-      {changes.length === 0 ? (
-        <p className="text-sm text-muted-foreground">None.</p>
-      ) : (
-        <Card>
-          <MachineChangeList changes={changes} label="Machine changes" />
-        </Card>
-      )}
-      {more && <p className="text-xs text-muted-foreground">The {changes.length} most recent.</p>}
-      <p className="text-xs text-muted-foreground">{NOT_YOU}</p>
-    </>
+    <a
+      href={SETTINGS_PATH}
+      className="inline-flex items-center gap-1.5 self-start rounded-md text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={(e) => {
+        e.preventDefault();
+        backToSettings();
+      }}
+    >
+      <CaretLeftIcon className="size-4" aria-hidden="true" />
+      Settings
+    </a>
   );
 }
