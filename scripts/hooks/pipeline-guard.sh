@@ -54,14 +54,14 @@ check_gh() { # SEGMENT WORDS... (after "gh")
   done
   case "${1:-} ${2:-}" in
     "pr merge")
-      refuse "the merge queue is entered through scripts/queue.sh, which checks the gate and keeps changes to CI apart: scripts/queue.sh --wait N [N...]" "$seg" ;;
+      refuse "the merge queue is entered through scripts/queue.sh, which checks the gate and the commit that was reviewed: scripts/queue.sh N@COMMIT [N@COMMIT...]" "$seg" ;;
   esac
   if [ "${1:-}" = api ]; then
     local w
     for w in "$@"; do
       case "$w" in
         *enqueuePullRequest* | *mergePullRequest* | *enablePullRequestAutoMerge* | */pulls/*/merge | */pulls/*/merge\?*)
-          refuse "a merge through the API: the merge queue is entered through scripts/queue.sh --wait N [N...]" "$seg" ;;
+          refuse "a merge through the API: the merge queue is entered through scripts/queue.sh N@COMMIT [N@COMMIT...]" "$seg" ;;
       esac
     done
   fi
